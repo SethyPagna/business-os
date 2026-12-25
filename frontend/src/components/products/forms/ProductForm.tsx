@@ -40,7 +40,8 @@ import { parseServerTimestampMs } from '../../../utils/formatters.ts'
 import { isDraftAuthorityCurrent } from '../../../utils/draftAuthority.ts'
 import { useFrozenDraftAuthority } from '../../../utils/useFrozenDraftAuthority.ts'
 import DraftAuthorityNotice from '../../shared/DraftAuthorityNotice.ts'
-import { readWorkDraft, scheduleWorkDraftWrite, clearWorkDraft, flushPendingWorkDraft, scopedWorkDraftKey, hasUnscopedWorkDraft, clearUnchangedWorkDraft } from '../../../utils/workDrafts.ts'
+import { readWorkDraft, scheduleWorkDraftWrite, writeWorkDraft, clearWorkDraft, flushPendingWorkDraft, scopedWorkDraftKey, hasUnscopedWorkDraft, clearUnchangedWorkDraft } from '../../../utils/workDrafts.ts'
+import { createClientRequestId } from '../../../api/requestIds.ts'
 import { searchProducts as searchProductsForMatch, getProductFilters } from '../../../api/methods.ts'
 import { buildCacheBustedMediaPath, canonicalizePersistedMediaPath } from '../../../utils/mediaUpload.ts'
 import { pickFiles } from '../../../utils/filePicker.ts'
@@ -121,6 +122,8 @@ interface SupplierOption {
 }
 
 export interface ProductFormState extends GroupCandidate {
+  /** Create only: put on the save payload from the draft's request id. */
+  client_request_id?: string
   name?: string
   barcode?: string
   category?: string
@@ -280,6 +283,8 @@ interface PendingImage {
 type ProductFormDraftPayload = {
   form: Partial<ProductFormState>
   imageList: string[]
+  /** Create only: the request id of this draft's save attempt, kept beside the form so that no rebuild of the form drops it. */
+  requestId?: string
 }
 
 interface NumericInputOptions {
@@ -341,11 +346,12 @@ function normalizeGallery(product?: ProductFormState | null, limit = MAX_PRODUCT
   return list
 }
 
-export function normalizeProductFormDraft(value: unknown): { form: Partial<ProductFormState>; imageList?: string[] } {
+export function normalizeProductFormDraft(value: unknown): { form: Partial<ProductFormState>; imageList?: string[]; requestId?: string } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { form: {} }
   const record = value as Record<string, unknown>
   if (record.form && typeof record.form === 'object' && !Array.isArray(record.form)) {
     return {
+      ...(typeof record.requestId === 'string' ? { requestId: record.requestId } : {}),
       form: record.form as Partial<ProductFormState>,
       imageList: Array.isArray(record.imageList)
         ? normalizeGallery({ image_gallery: record.imageList }, ADMIN_MAX_PRODUCT_GALLERY_IMAGES)
@@ -591,6 +597,10 @@ function ProductFormContent({
   const imageHydrationKeyRef = useRef(draftKey)
   const [activeTab, setActiveTab] = useState<ProductFormTab>(initialTab || 'basic')
   const lastTabResetKeyRef = useRef<string>(`${draftKey}:${initialTab || 'basic'}`)
+  // One id per new product draft, minted at the first Save and retired only with the draft (saved, or discarded). It is not
+  // part of the form state: the form object is rebuilt on every edit, and by the name question in the middle of a save.
+  const createRequestIdRef = useRef('')
+  const requestIdInDraft = (): { requestId?: string } => (createRequestIdRef.current ? { requestId: createRequestIdRef.current } : {})
   const [supplierList, setSupplierList] = useState<SupplierOption[]>([])
   // Distinguishes "the names read came back and there are none" from "it has
   // not come back yet"; only the first may say "Nothing saved yet".
@@ -884,6 +894,7 @@ function ProductFormContent({
 
   function clearCurrentProductDraft(): void {
     formDirtyRef.current = false
+    createRequestIdRef.current = ''
     clearWorkDraft(draftKey)
     // Do not erase an ambiguous deployed-version draft merely because a newer
     // standalone draft exists. It belongs to this form only after fallback
@@ -1033,8 +1044,10 @@ function ProductFormContent({
         ? readWorkDraft<Partial<ProductFormState> | ProductFormDraftPayload>(legacyDraftKey, { notOlderThanMs: serverEditedAt || 0 })
         : null
       const restoredDraft = draft || legacyDraft
+      createRequestIdRef.current = ''
       if (restoredDraft?.data) {
         const restored = normalizeProductFormDraft(restoredDraft.data)
+        createRequestIdRef.current = restored.requestId || ''
         setForm((current) => ({ ...current, ...restored.form, ...(!canViewCosts ? { cost_price_usd: '', cost_price_khr: '', purchase_price_usd: '', purchase_price_khr: '' } : {}) }))
         if (canManageImages && restored.imageList) {
           imageListRef.current = restored.imageList
@@ -1072,6 +1085,7 @@ function ProductFormContent({
     return scheduleWorkDraftWrite<ProductFormDraftPayload>(draftKey, {
       form,
       imageList: normalizeGallery({ image_gallery: imageList }, ADMIN_MAX_PRODUCT_GALLERY_IMAGES),
+      ...requestIdInDraft(),
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form, imageList, draftKey])
@@ -1087,7 +1101,7 @@ function ProductFormContent({
     formDirtyRef.current = true
     setImageList(next)
     if (options.persistImmediately) {
-      scheduleWorkDraftWrite<ProductFormDraftPayload>(draftKey, { form: formRef.current, imageList: next })
+      scheduleWorkDraftWrite<ProductFormDraftPayload>(draftKey, { form: formRef.current, imageList: next, ...requestIdInDraft() })
       flushPendingWorkDraft(draftKey)
     }
     return next
@@ -1314,6 +1328,9 @@ function ProductFormContent({
     // 'new' keeps a different typed name where that is actually possible;
     // 'back' returns to editing.
     //
+    // The draft's request id exists before this question, so nothing the answer changes can leave a second Save without it.
+    if (isCreateMode && !createRequestIdRef.current) createRequestIdRef.current = createClientRequestId('product')
+    //
     // Sep 16 2026 owner ruling: an EXACT twin (same name + identity barcode,
     // leading zeros folded) is never a dead-end prompt -- the server folds
     // the create straight into the existing row (POST /products now returns
@@ -1446,7 +1463,12 @@ function ProductFormContent({
     const confirmedSave = await askSaveConfirm()
     if (!canContinueSave()) return
     if (!confirmedSave) { saveInFlightRef.current = false; return }
-    flushPendingWorkDraft(draftKey)
+    // The id is saved in the draft before the request leaves: another Save after a lost answer, even after the form was
+    // closed or the app reloaded, repeats the same request.
+    if (isCreateMode) {
+      payload.client_request_id = createRequestIdRef.current
+      writeWorkDraft<ProductFormDraftPayload>(draftKey, { form, imageList: normalizeGallery({ image_gallery: imageListRef.current }, ADMIN_MAX_PRODUCT_GALLERY_IMAGES), ...requestIdInDraft() })
+    } else flushPendingWorkDraft(draftKey)
     const submittedDraft = readWorkDraft<unknown>(draftKey)
     const submittedLegacyKey = restoredLegacyDraftKeyRef.current
     const submittedLegacyDraft = submittedLegacyKey ? readWorkDraft<unknown>(submittedLegacyKey) : null

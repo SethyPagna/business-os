@@ -29,6 +29,14 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   bulk_delete_queue_unavailable: 'bulk_delete_queue_unavailable',
   bulk_delete_queue_resume_required: 'bulk_delete_queue_resume_required',
   product_has_stock: 'product_has_stock',
+  // A write that came without a usable request id (lib/stockMutationReceipt.ts): the pack says to reload and try again.
+  client_request_id_required: 'client_request_id_required',
+  invalid_client_request_id: 'invalid_client_request_id',
+  // A second Save of a new product with other details (lib/stockMutationReceipt.ts PRODUCT_ALREADY_SAVED).
+  product_already_saved: 'product_already_saved',
+  // A Save that is still being recorded, and a create whose result is unknown (lib/productWrites.ts). Stock lines localize these codes themselves.
+  stock_request_in_flight: 'request_still_saving',
+  product_create_outcome_unknown: 'product_save_result_unknown',
   date_window_reversed: 'date_window_reversed',
   repair_integrity_restore_permission_required: 'repair_integrity_restore_permission_required',
   product_status_unsupported: 'product_status_unsupported',

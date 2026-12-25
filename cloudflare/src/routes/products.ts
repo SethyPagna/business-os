@@ -2672,6 +2672,7 @@ async function findSameProductIdentityProduct(
 // it) lives in lib/createFold.ts so the review applier folds a queued create the same way. Owner ruling 16 (13 Oct
 // 2026): a starting quantity typed on a fold is recorded as a normal stock-in, never dropped.
 import { foldCreateIntoExisting, foldCreateWithStockInResponse, foldStockInPermissionRefusal, startingStockFingerprint } from '../lib/createFold'
+import { normalizeStockMutationRequestId, STOCK_MUTATION_INVALID_ID, STOCK_MUTATION_REQUEST_ID_REQUIRED } from '../lib/stockMutationReceipt'
 
 // Opening stock on a new product is a stock-in, so it takes the inventory:adjust grant a fold's starting quantity takes.
 const openingStockRefusal = (user: SessionUser, body: Record<string, unknown>) =>
@@ -2730,6 +2731,10 @@ app.post('/', async (c) => {
     if (response) return c.json(response.body, response.status)
     throw error
   }
+  // Starting stock needs the caller's request id, so that a repeat of this request cannot add it twice.
+  if (destination.quantity > 0 && !normalizeStockMutationRequestId(body.client_request_id)) {
+    return c.json(String(body.client_request_id ?? '').trim() ? STOCK_MUTATION_INVALID_ID : STOCK_MUTATION_REQUEST_ID_REQUIRED, 400)
+  }
   // Owner, 13 Oct 2026: review is queue-first. The fold is a DIRECT write, so
   // a Review Required create that matches an existing product is queued like
   // any other create below, and the existing product is not changed until a
@@ -2749,7 +2754,15 @@ app.post('/', async (c) => {
       })
       return c.json(normalProductWriteResponse(folded.body), folded.status as 200 | 400 | 403 | 409 | 503)
     }
-    return c.json(normalProductWriteResponse(await foldCreateIntoExisting(c.env, user, duplicate, name, body)))
+    const requestId = normalizeStockMutationRequestId(body.client_request_id)
+    try {
+      return c.json(normalProductWriteResponse(await foldCreateIntoExisting(c.env, user, duplicate, name, body, user,
+        requestId ? { actorId: user.id, requestId, fingerprint: startingStockFingerprint(body, destination) } : undefined)))
+    } catch (error) {
+      const response = productCreateErrorResponse(error)
+      if (response) return c.json(response.body, response.status)
+      throw error
+    }
   }
 
   const imageLimitError = await validateImageGalleryPayload(c.env, user, body)
@@ -2813,7 +2826,9 @@ app.post('/', async (c) => {
     if (response) return c.json(response.body, response.status)
     throw error
   }
-  const { item, id } = created
+  const { item, id, replayed } = created
+  // The first attempt of this request added its stock to an existing product: its answer, as the fold path replays it.
+  if (replayed) return c.json(normalProductWriteResponse({ ...replayed, replayed: true, item, product: item }))
   await bumpVersion(c.env, 'products')
   c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'create', id }))
   return c.json(normalProductWriteResponse({ item, id, success: true }))

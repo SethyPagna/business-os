@@ -67,6 +67,7 @@ function wrapDb(db, counter, env) {
 }
 
 async function before(sqls, env) {
+  strike(sqls, true)
   if (control.barrier && matches(control.barrier.pattern, sqls)) {
     const barrier = control.barrier
     barrier.arrived++
@@ -82,15 +83,18 @@ async function before(sqls, env) {
   }
 }
 
-async function after(sqls) {
+// A fault throws after the statements ran (the answer is lost), or with before:true in their place (nothing is stored).
+function strike(sqls, early) {
   for (const fault of control.ackLoss) {
-    if (fault.times > 0 && matches(fault.pattern, sqls)) {
+    if (Boolean(fault.before) === early && fault.times > 0 && matches(fault.pattern, sqls)) {
       fault.times--
       fault.hits++
       throw new Error(fault.message || 'D1_ERROR: Network connection lost')
     }
   }
 }
+
+async function after(sqls) { strike(sqls, false) }
 
 function instrument(rawEnv, ctx, counter) {
   const pending = []
@@ -535,7 +539,7 @@ async function mainBody() {
       t.eq('one completed receipt', after.receipts.map(x => [x.kind, x.written, x.st]), [['receive', 1, 200]])
     })
 
-    await check('F5', 'the same request id with DIFFERENT details is refused 409 idempotency_conflict and moves nothing', 'high', async (t) => {
+    await check('F5', 'the same request id with DIFFERENT details is refused 409 product_already_saved and moves nothing', 'high', async (t) => {
       const e = await existing(H)
       const body = createBody(e)
       await H.api('POST', '/api/products', body, { as: 'manager' })
@@ -544,7 +548,7 @@ async function mainBody() {
       const r = await H.api('POST', '/api/products', { ...body, stock_quantity: 70 }, { as: 'manager' })
       await H.settle()
       const after = await ledger(H, e)
-      t.eq('status and code', [r.status, r.body && r.body.code], [409, 'idempotency_conflict'])
+      t.eq('status and code', [r.status, r.body && r.body.code], [409, 'product_already_saved'])
       t.eq('nothing moved', [after.product, after.branch, after.lotSum, after.movements.length], [mid.product, mid.branch, mid.lotSum, mid.movements.length])
     })
 
@@ -562,7 +566,7 @@ async function mainBody() {
       await H.settle()
       const after = await ledger(H, e, body.client_request_id)
       t.eq('the fault really fired once', hits, 1)
-      t.ok('the first answer is the success or "outcome unknown", never a refusal', first.status === 200 || (first.body && first.body.code) === 'stock_request_outcome_unknown', { status: first.status, body: first.body })
+      t.eq('the first answer is "outcome unknown" in words for a product, not a stock line', [first.status, first.body && first.body.code, first.body && first.body.error], [503, 'product_create_outcome_unknown', 'The product may already be saved. Check Products before saving again.'])
       t.eq('the batch committed once', [mid.product - before.product, mid.branch - before.branch, mid.movements.length - before.movements.length], [7, 7, 1])
       t.eq('the retry answers from the receipt (200, replayed)', [retry.status, retry.body && retry.body.replayed], [200, true])
       t.eq('and moved nothing again', [after.product, after.branch, after.lotSum, after.movements.length, after.folds.length], [mid.product, mid.branch, mid.lotSum, mid.movements.length, mid.folds.length])
@@ -628,13 +632,49 @@ async function mainBody() {
         (await H.q1('SELECT COUNT(*) n FROM inventory_movements WHERE product_id=?', made.id)).n, (await H.q1("SELECT COUNT(*) n FROM audit_logs WHERE action='fold' AND CAST(entity_id AS INTEGER)=?", made.id)).n], [1, 4, 1, 0])
     })
 
-    await check('F13', 'the same request id with a DIFFERENT product (changed intent) is a new create, not a replay', 'medium', async (t) => {
+    await check('F13', 'the same request id with a DIFFERENT product (changed intent) is refused: neither a replay nor a second stock-in', 'medium', async (t) => {
       const n = ++seq
       const id = requestId()
       const a = await H.api('POST', '/api/products', { name: 'CF Intent A ' + n, barcode: '88970' + String(n).padStart(8, '0'), stock_quantity: 2, branch_id: LC, client_request_id: id }, { as: 'manager' })
       const b = await H.api('POST', '/api/products', { name: 'CF Intent B ' + n, barcode: '88980' + String(n).padStart(8, '0'), stock_quantity: 2, branch_id: LC, client_request_id: id }, { as: 'manager' })
-      t.eq('both answered 200 and are different products', [a.status, b.status, a.body.id !== b.body.id, b.body.replayed], [200, 200, true, undefined])
+      t.eq('the first is created, the second is refused', [a.status, b.status, b.body.code], [200, 409, 'product_already_saved'])
+      t.eq('the second product does not exist', (await H.q1('SELECT COUNT(*) AS n FROM products WHERE name=?', 'CF Intent B ' + n)).n, 0)
     })
+
+    await check('F14', 'the same request sent again while the first is still recording is told to wait, in words for a product, not a stock line', 'medium', async (t) => {
+      const e = await existing(H)
+      const body = createBody(e)
+      await H.control('hooks', { hooks: [{ pattern: 'INSERT INTO branch_batch_stock', request: H.hookRequest('POST', '/api/products', body, 'manager') }] })
+      const first = await H.api('POST', '/api/products', body, { as: 'manager' })
+      const hook = (await H.controlGet('hooks/result'))[0]
+      await H.disarm()
+      await H.settle()
+      const second = JSON.parse((hook.result && hook.result.body) || '{}')
+      t.eq('the first joins and records its stock', [first.status, first.body && first.body.folded_into], [200, e.id])
+      t.eq('the second is told it is still saving', [hook.result && hook.result.status, second.code, second.error], [409, 'stock_request_in_flight', 'Still saving. Wait a moment and try again.'])
+      t.ok('no word about a line', !/\bline\b/i.test(String(second.error)), second.error)
+    })
+
+    for (const [id, when, fault] of [['F15', 'the answer of the stored write is lost', {}], ['F16', 'the first try fails before anything is stored', { before: true }]]) {
+      await check(id, 'a join with NO starting quantity: ' + when + '; the first press answers 200 and everything is written once', 'high', async (t) => {
+        const join = (e) => createBody(e, { stock_quantity: 0 })
+        const calm = await existing(H)
+        await H.api('POST', '/api/products', join(calm), { as: 'manager' })
+        const e = await existing(H)
+        const body = join(e)
+        await H.control('ackloss', { faults: [{ pattern: 'INSERT INTO product_cost_entries', times: 1, message: 'D1_ERROR: Network connection lost', ...fault }] })
+        const r = await H.api('POST', '/api/products', body, { as: 'manager' })
+        const hits = (await H.controlGet('ackloss/result'))[0].hits
+        await H.disarm()
+        await H.settle()
+        const after = await ledger(H, e, body.client_request_id)
+        const costs = (await H.q1('SELECT COUNT(*) n FROM product_cost_entries WHERE product_id=?', e.id)).n
+        t.eq('the fault really fired once', hits, 1)
+        t.eq('the first press answers with the join', [r.status, r.body && r.body.folded_into], [200, e.id])
+        t.eq('one fold audit row, one cost entry, one completed receipt', [after.folds.length, costs, after.receipts.map(x => [x.written, x.st])], [1, 1, [[1, 200]]])
+        t.eq('the cost is averaged once', after.cost, (await ledger(H, calm)).cost)
+      })
+    }
 
     await check('F9', 'control: a fold with NO starting quantity behaves as before (200, barcode cleaned, no lot, no movement, no request id needed)', 'control', async (t) => {
       const e = await existing(H)
@@ -751,7 +791,7 @@ async function mainBody() {
 
     await check('R7', 'control: approving a queued create of a NEW product still creates it whole (the fold is only for a create that matches)', 'control', async (t) => {
       const n = ++seq
-      const fresh = { name: 'CF Approved New ' + n, barcode: '88800' + String(n).padStart(8, '0'), stock_quantity: 4, branch_id: LC }
+      const fresh = { name: 'CF Approved New ' + n, barcode: '88800' + String(n).padStart(8, '0'), stock_quantity: 4, branch_id: LC, client_request_id: requestId() }
       const queued = await H.api('POST', '/api/products', fresh, { as: 'reviewtier' })
       t.eq('queued', queued.status, 202)
       const r = await approve(queued.body.pendingActionId)
