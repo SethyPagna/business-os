@@ -67,7 +67,13 @@ const STATES = [
   ['invoices-customer', ['iv-cust', '.popm [data-act^="iv-c-c"]']],
   ['dashboard', [['nav', 'dashboard']]],
   ['products', [['nav', 'products']]],
-  ['sales', [['nav', 'sales']]]
+  ['sales', [['nav', 'sales']]],
+  ['backup', [['area', 'backup']]],
+  ['backup-done', ['bk-create']],
+  ['backup-doctor', ['bk-doctor', 'bk-run']],
+  ['backup-drive', ['bk-drive', 'bk-connect', 'bk-sync']],
+  ['backup-restore', ['bk-restore', 'bk-restore-go']],
+  ['backup-overview', ['bk-overview']]
 ]
 
 // Rows that fold, and how to reach each from a fresh page.
@@ -85,11 +91,21 @@ const FOLDS = [
   ['view', [['area', 'reports']]],
   ['rs-tab', ['acct-top', 'acct-receipt']],
   ['dash', [['nav', 'dashboard']]],
-  ['iv-s', [['area', 'customers'], 'cu-invoices']]
+  ['iv-s', [['area', 'customers'], 'cu-invoices']],
+  ['bk', [['area', 'backup']]]
 ]
 
 // Guided plays whose list has to scroll first: the area and the play.
-const RINGS = [['till', 'find'], ['till', 'discount'], ['receipts', 'size'], ['count', 'match'], ['customers', 'open']]
+// ALL_PLAYS=1 checks every guided play in demo.js.
+const RINGS = process.env.ALL_PLAYS === '1'
+  ? [...fs.readFileSync(path.join(SITE, 'demo.js'), 'utf8').matchAll(/\{ id: '([a-z]+)', icon: '[a-z]+',(?: (?:pro|loy): true,| tag: '[a-z_]+',)? acts: \[([^\]]+)\]/g)]
+      .flatMap((m) => m[2].split(',').map((s) => [m[1], s.replace(/['\s]/g, '')]))
+  : [['till', 'find'], ['till', 'discount'], ['receipts', 'size'], ['count', 'match'], ['customers', 'open']]
+if (process.env.ALL_PLAYS === '1') {
+  // Counted a second way, so an area the pattern above cannot read does not drop its plays in silence.
+  const plays = fs.readFileSync(path.join(SITE, 'demo.js'), 'utf8').split('const PLAYS = {')[1].split('const ensureStageVisible')[0].match(/^ {4}[a-z]+_[a-z]+: async/gm).length
+  if (plays !== RINGS.length) throw new Error('ALL_PLAYS read ' + RINGS.length + ' plays, demo.js has ' + plays)
+}
 
 // A real pointer press at the centre. A script click would also "work" on a hidden or covered control.
 // The control goes to the middle of each box of the demo that scrolls. From 1100 px the demo is pinned and the
@@ -144,9 +160,19 @@ const click = async (page, sel) => {
 
 const openArea = async (page, id) => {
   await page.locator('#try').scrollIntoViewIfNeeded()
+  // With motion on the page glides there; a press aimed while it moves lands beside the button.
+  let y = -1
+  for (let same = 0, i = 0; same < 4 && i < 75; i += 1) {
+    const now = await page.evaluate(() => window.scrollY)
+    same = now === y ? same + 1 : 0
+    y = now
+    await page.waitForTimeout(40)
+  }
   const shown = page.locator('[data-area="' + id + '"]:visible').first()
   if (!(await shown.count())) await press(page, page.locator('.area-tabs .fold-more'), 'the area menu')
   await press(page, shown, 'area ' + id)
+  // An area may download on first opening; without this the old screen could be measured under its name.
+  await page.waitForFunction((a) => { const p = document.querySelector('.stage [data-play]'); return p && p.dataset.play.startsWith(a + '_') }, id)
 }
 
 const act = async (page, dev, a) => {
@@ -158,10 +184,7 @@ const act = async (page, dev, a) => {
   if (verb === 'area') await openArea(page, x)
   if (verb === 'nav') { if (dev === 'phone') await click(page, 'ph-pages'); await click(page, '.side-item[data-go="' + x + '"]') }
   if (verb === 'fill') await page.evaluate(([id, v]) => { const i = document.querySelector('.stage .screen [data-act="' + id + '"]'); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })) }, [x, y])
-  if (verb === 'view') {
-    if (await page.evaluate(() => !!document.querySelector('.stage .screen select[data-act="view-select"]'))) await act(page, dev, ['fill', 'view-select', x])
-    else await click(page, 'view-' + x)
-  }
+  if (verb === 'view') await click(page, 'view-' + x)
   await page.waitForTimeout(250)
   return null
 }
@@ -227,6 +250,21 @@ const problems = () => {
     if (differs('width') || differs('height')) out.push('unequal buttons: ' + label)
     if (differs('top')) out.push('row on a second line: ' + label)
   }
+  // No text under 12 px and no column name under 13 px. The drawn receipt has its own sizes.
+  for (const e of document.querySelectorAll('.stage .screen *')) {
+    if (e.closest('.rp-paper') || !e.getClientRects().length) continue
+    const head = e.matches('th, .chead span')
+    if (![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && !head) continue
+    const size = parseFloat(getComputedStyle(e).fontSize)
+    if (size < (head ? 13 : 12) && e.textContent.trim()) out.push((head ? 'column name under 13 px: ' : 'text under 12 px: ') + name(e) + ' ' + size)
+  }
+  // From 360 px a row with several choices must show more than one. At 320 it may not fit.
+  if (window.innerWidth >= 360) {
+    for (const f of document.querySelectorAll('.stage .screen .fold[data-n]')) {
+      const set = f.querySelector('.fold-row')
+      if (f.offsetParent && Number(f.dataset.n) > 1 && set.querySelectorAll('button').length === 1) out.push('one choice only: ' + set.getAttribute('aria-label'))
+    }
+  }
   for (const e of document.querySelectorAll('.stage .screen button, .stage .screen strong, .stage .screen .mono, .stage-acts button, .area-tabs button')) {
     // Nothing to cut without text.
     if (!e.offsetParent || !e.clientWidth || !e.textContent.trim()) continue
@@ -255,6 +293,11 @@ const problems = () => {
   return out
 }
 
+// Not a problem, but to be seen: text in a card list that ends in "...".
+const cutTexts = () => [...document.querySelectorAll('.stage .screen .rlist *')]
+  .filter((e) => e.offsetParent && getComputedStyle(e).textOverflow === 'ellipsis' && e.scrollWidth > e.clientWidth + 1)
+  .map((e) => e.textContent)
+
 // With motion on, as a visitor has it: at each press the play makes, the ring's centre must be on the control's,
 // and at each press or typed step the ring must be in the part of the sideways frame that is in sight.
 const rings = async (browser, url, w, lang, dev, add) => {
@@ -266,11 +309,15 @@ const rings = async (browser, url, w, lang, dev, add) => {
         try { localStorage.setItem('bos-site-lang', l); sessionStorage.setItem('bos-demo-device', d) } catch (e) { /* none */ }
         window.ringLog = []
         window.ringOut = []
+        window.ringNone = []
+        window.ringTyped = false
         for (const type of ['click', 'input', 'change']) {
           document.addEventListener(type, (e) => {
             const t = !e.isTrusted && e.target.closest && e.target.closest('.stage .screen button, .stage .screen input, .stage .screen select')
-            const ring = t && document.querySelector('.stage .ring.on')
-            if (!ring) return
+            if (!t) return
+            const ring = document.querySelector('.stage .ring.on')
+            if (!ring) { window.ringNone.push(t.dataset.act); return }
+            if (type !== 'click') window.ringTyped = true
             const b = ring.getBoundingClientRect()
             const frame = document.querySelector('.stage .dev-box')
             if (frame && frame.clientWidth && frame.scrollWidth > frame.clientWidth + 1) {
@@ -304,7 +351,9 @@ const rings = async (browser, url, w, lang, dev, add) => {
       await page.waitForTimeout(500)
       await page.waitForFunction(() => !document.querySelector('.stage .playing'), null, { timeout: 60000 })
       const log = await page.evaluate(() => window.ringLog)
-      if (!log.length) add('the play pressed nothing with the ring on', where)
+      // Some plays only type or pick.
+      if (!log.length && !(await page.evaluate(() => window.ringTyped))) add('the play pressed nothing with the ring on', where)
+      for (const act of await page.evaluate(() => window.ringNone)) add('press with no ring: ' + act, where)
       for (const act of await page.evaluate(() => window.ringOut)) add('ring is outside the visible part of the frame: ' + act, where)
       for (const r of log) if (Math.abs(r.dx) > 8 || Math.abs(r.dy) > 8) add('ring is not on the pressed control: ' + r.act + ' off by ' + r.dx + ', ' + r.dy + ' px', where)
       if (dev === 'computer') {
@@ -331,6 +380,11 @@ const main = async () => {
   const found = new Set()
   const add = (fault, where) => found.add(fault + '  [' + where + ']')
   const url = () => new URL('http:' + '//127.0.0.1:' + srv.address().port + '/').href
+  const notes = new Set()
+  const look = async (page, where) => {
+    for (const p of await page.evaluate(problems)) add(p, where)
+    for (const t of await page.evaluate(cutTexts)) notes.add('cut: ' + t + '  [' + where + ']')
+  }
   try {
     for (const w of widths) for (const lang of langs) for (const dev of views) {
       const where = w + ' ' + lang + ' ' + dev
@@ -356,7 +410,7 @@ const main = async () => {
           add('could not reach ' + state + ': ' + e.message.split('\n')[0], where)
           continue
         }
-        for (const p of await page.evaluate(problems)) add(p, where + ' ' + state)
+        await look(page, where + ' ' + state)
       }
       for (const [stem, actions, item, only] of FOLDS) {
         // From 1100 px up the "Watch it" buttons are not a fold row.
@@ -365,16 +419,30 @@ const main = async () => {
           await fresh()
           // As openArea does: a walk that opens no area has to bring the demo into view itself.
           await page.locator('#try').scrollIntoViewIfNeeded()
+          await page.waitForTimeout(250) // From 1100 px this scroll can change the area; let it finish.
           for (const a of actions) await act(page, dev, a)
           // Inside the demo: the picture at the top of the page draws the same rows.
           const more = page.locator('.stage [data-act="' + stem + '-more"], .area-tabs [data-act="' + stem + '-more"]').first()
           if (!(await more.count())) throw new Error('no menu button')
+          // The walk adds three orders to the first one; an order lost before this would go unseen below.
+          if (stem === 'orders' && (await more.evaluate((b) => b.closest('.fold').getAttribute('data-n'))) !== '4') throw new Error('the orders row was not given 4 orders')
           if (!(await more.isVisible())) { console.log('  all fits, no menu: ' + stem + ' ' + where); continue }
           await press(page, more, stem + ' menu')
-          await press(page, page.locator('.fold-menu ' + (item || '[role^="menuitem"]')).first(), stem + ' menu item')
+          // A menu that did not open is a fault for every row.
+          await page.locator('.fold-menu').first().waitFor({ state: 'visible' })
+          // On the Computer "Close order" is a button beside the row, not a menu item.
+          if (stem === 'orders' && dev === 'phone' && !(await page.locator('.fold-menu [data-act="order-close"]').count())) throw new Error('the menu does not hold Close order')
+          // Where every order fits as a chip, the menu of the orders row holds "Close order" and "Shift" only.
+          // That takes a full row and a menu that holds something: an empty menu would pass for it.
+          if (stem === 'orders' && !(await page.locator('.fold-menu ' + item).count())) {
+            const full = await more.evaluate((b) => { const f = b.closest('.fold'); return f.querySelectorAll('.fold-row > button').length === Number(f.getAttribute('data-n')) })
+            if (!full || !(await page.locator('.fold-menu [role^="menuitem"]').count())) throw new Error('an order is neither in the row nor in the menu')
+            console.log('  all orders fit, the menu holds actions only: orders ' + where)
+            await page.keyboard.press('Escape')
+          } else await press(page, page.locator('.fold-menu ' + (item || '[role^="menuitem"]')).first(), stem + ' menu item')
           await page.waitForTimeout(250)
           if (await page.locator('.fold-menu').count()) add('menu stays open after a choice: ' + stem, where)
-          for (const p of await page.evaluate(problems)) add(p, where + ' menu ' + stem)
+          await look(page, where + ' menu ' + stem)
         } catch (e) {
           add('could not use the menu of ' + stem + ': ' + e.message.split('\n')[0], where)
         }
@@ -390,6 +458,7 @@ const main = async () => {
   }
   for (const line of found) console.log(line)
   console.log(found.size ? found.size + ' problem(s)' : 'no problems')
+  if (notes.size) console.log(['notes:', ...notes].join('\n'))
   process.exitCode = found.size ? 1 : 0
 }
 

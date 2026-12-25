@@ -1,0 +1,20 @@
+/* Screens downloaded after the first load. Loaded with the first pack, after demo.css. */
+.bk { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: auto; }
+.app-phone .bk { height: 100%; }
+.bk-row { flex: none; padding: var(--s-8) var(--s-12); }
+.bk-body { display: flex; flex-direction: column; gap: var(--s-12); padding: 0 var(--s-12) var(--s-12); }
+.bk .dcard { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-12); }
+.bk .dcard h4 { margin: 0; }
+.bk .rlist { align-self: stretch; }
+.bk .rlist div.rowbtn { cursor: default; }
+.app-phone .bk .rlist button.rowbtn { min-height: 40px; }
+.bk .btn-blue[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.app-phone .bk .btn-blue, .app-phone .bk .btn-line { min-height: 40px; }
+.bk-night, .bk-done { margin: 0; }
+.bk-done { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-8); }
+.bk-done .ic, .bk-ok { color: var(--app-green-ink); }
+.bk-state { font-weight: 400; color: var(--app-muted); }
+.bk-bar { align-self: stretch; height: 8px; background: var(--app-fill); border-radius: var(--app-r-chip); overflow: hidden; }
+.bk-bar i { display: block; height: 100%; background: var(--app-blue); animation: bk-fill 1.5s linear forwards; }
+@keyframes bk-fill { from { width: 0; } to { width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .bk-bar i { animation: none; width: 100%; } }
