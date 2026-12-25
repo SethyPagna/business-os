@@ -241,8 +241,7 @@
     if (idx === lastIdx) return
     lastIdx = idx
     const id = AREAS[idx].id
-    goNo += 1
-    window.clearTimeout(restTimer)
+    newChoice()
     if (state.area === id && state.screen === id) return
     // An area not downloaded yet waits until the visitor stays on it, so scrolling past loads nothing.
     if (screens[id]) go(id)
@@ -343,7 +342,8 @@
 
   const goPage = (label, area, close, back) => {
     if (close) close()
-    const refocus = () => { const t = back ? document.querySelector('.stage ' + back) : null; if (t) t.focus({ preventScroll: true }) }
+    // A download may end long after the press: focus the visitor has since put elsewhere stays.
+    const refocus = () => { const t = back ? document.querySelector('.stage ' + back) : null; if (t && (!document.activeElement || document.activeElement === document.body)) t.focus({ preventScroll: true }) }
     if (!area) { toast('msg_page', T(label)); refocus() }
     else if (area !== hereItem(state.screen)) { go(area).then(refocus); settleStage() }
     else refocus()
@@ -477,16 +477,17 @@
   })
   const need = (screen) => {
     const pack = Object.keys(PACKS).find((k) => PACKS[k].includes(screen))
+    if (!pack) return Promise.reject(new Error(screen))
     if (!loading[pack]) {
       moreCss = moreCss || tagIn(document.head, 'link', { rel: 'stylesheet', href: 'demo-more.css' }).catch((e) => { moreCss = null; throw e })
       const file = 'demo-' + pack + '.json'
       const words = fetch(file).then((r) => { if (!r.ok) throw new Error(pack); return r.json() })
       loading[pack] = Promise.all([words, moreCss])
         .then(([d]) => { Object.assign(data.strings, d.strings); (data.packs || (data.packs = {}))[pack] = d.rows; return tagIn(document.body, 'script', { src: 'demo-' + pack + '.js' }) })
-        .then(() => { if (!screens[screen]) throw new Error(pack) })
         .catch((e) => { loading[pack] = null; throw e })
     }
-    return loading[pack]
+    // Every caller asks for its own screen; a script that lacks it is downloaded again next time.
+    return loading[pack].then(() => { if (!screens[screen]) { loading[pack] = null; throw new Error(screen) } })
   }
 
   const show = (area) => {
@@ -508,13 +509,35 @@
     })
   }
 
+  // The area button of a screen still downloading says so.
+  let busyBtn = null
+  const busy = (area) => {
+    if (busyBtn) busyBtn.removeAttribute('aria-busy')
+    busyBtn = area ? el.areaRow.button(area) : null
+    if (busyBtn) busyBtn.setAttribute('aria-busy', 'true')
+  }
+  // Every choice makes an older one stale, whether its download or its scroll timer is still pending.
+  const newChoice = () => {
+    busy(null)
+    window.clearTimeout(restTimer)
+    return (goNo += 1)
+  }
+
   // The old screen stays until the new one is here; only the newest choice is shown.
   const go = (area, opts) => {
     if (!opts || !opts.keepPlay) cancelPlay()
-    window.clearTimeout(restTimer)
-    const no = (goNo += 1)
+    const no = newChoice()
     if (screens[area]) return show(area)
-    return need(area).then(() => (no === goNo ? show(area) : undefined), () => { toast('load_failed') })
+    busy(area)
+    return need(area).then(() => {
+      if (no !== goNo) return undefined
+      busy(null)
+      return show(area)
+    }, () => {
+      if (no !== goNo) return
+      busy(null)
+      toast('load_failed')
+    })
   }
 
   const bubbleFor = (target) => {
@@ -821,14 +844,19 @@
 
   const play = async (area, act, button) => {
     cancelPlay()
+    // A play on the shown screen never calls go, so it makes the older choice stale itself.
+    newChoice()
     const mine = token
     playing = true
     playingKey = area + '_' + act
     el.playingBtn = button
     button.classList.add('playing')
     try {
-      if (state.screen !== area && !(area === 'receipts' && act === 'size')) { await go(area, { keepPlay: true }) }
-      if (mine !== token) throw new Error('cancel')
+      // The receipt size play opens its own screen.
+      const opens = !(area === 'receipts' && act === 'size')
+      if (opens && state.screen !== area) await go(area, { keepPlay: true })
+      // A screen that did not download ends the play here.
+      if (mine !== token || (opens && state.screen !== area)) throw new Error('cancel')
       await ensureStageVisible(area)
       await PLAYS[area + '_' + act]()
     } catch (e) {
@@ -911,8 +939,7 @@
     if (opts && opts.scroll && pinned()) jumpTo(areaIdx(area))
     if (area !== state.screen) return go(area)
     // The screen already shown is chosen again: one still downloading is no longer wanted.
-    goNo += 1
-    window.clearTimeout(restTimer)
+    newChoice()
     return Promise.resolve()
   }
 

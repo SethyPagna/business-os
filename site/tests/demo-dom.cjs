@@ -74,17 +74,22 @@ const fakeDom = () => {
 // The real screens on the small DOM.
 const data = JSON.parse(read('demo-data.json'))
 const strings = data.strings
-// The words of the packs, as the loader would add them.
-Object.assign(strings, JSON.parse(read('demo-shop.json')).strings)
 const demoSrc = read('demo.js')
+// Which screens come in which pack, as the loader has it.
+const PACKS = new Function('return ' + demoSrc.match(/const PACKS = (\{.*\})/)[1])()
 const initial = (name) => new Function('core', 'data', 'return ' + demoSrc.split('const ' + name + ' = ')[1].split(/\r?\n {2}(const|let|\/\/)/)[0])(core, data)
 const stage = (phone, lang) => {
   const doc = global.document
-  for (const f of ['demo-sell.js', 'demo-manage.js', 'demo-views.js', 'demo-shop.js']) require(path.join(SITE, f))
+  for (const f of ['demo-sell.js', 'demo-manage.js', 'demo-views.js', ...Object.keys(PACKS).map((k) => 'demo-' + k + '.js')]) require(path.join(SITE, f))
   const host = doc.createElement('div')
   doc.body.replaceChildren(host)
   doc.activeElement = doc.body
-  const T = (k, v) => String(strings[k] ? strings[k][lang] : k).replace(/\{(\w+)\}/g, (m, n) => (v && n in v ? v[n] : m))
+  // A visitor has a pack's words only after opening one of its screens, so a first-load screen gets none.
+  let words = strings
+  const T = (k, v) => {
+    if (!words[k]) throw new Error('demo string ' + k)
+    return words[k][lang].replace(/\{(\w+)\}/g, (m, n) => (v && n in v ? v[n] : m))
+  }
   const { today } = core.shopDay(Date.now())
   const S = {
     till: { cart: [], customer: null, discount: { type: 'usd', value: '' }, phoneTab: 'cart', search: '', custQ: '', custShow: true, loyalty: true, pays: [{ method: 'cash', usd: null, khr: '' }], chg: { usd: '', khr: '' } },
@@ -96,7 +101,14 @@ const stage = (phone, lang) => {
   const sales = core.buildSales(data, today)
   const env = { doc, host, S, T, width: 400, screen: null, modal: null }
   env.fit = () => doc.body.querySelectorAll('.fold').forEach((f) => { f.w = env.width; f.fit() })
-  env.draw = (name) => { host.replaceChildren(); env.screen = window.BOSScreens[name](env.ctx, host); env.fit() }
+  env.draw = (name) => {
+    const pack = Object.keys(PACKS).find((k) => PACKS[k].includes(name))
+    words = pack ? Object.assign({}, strings, JSON.parse(read('demo-' + pack + '.json')).strings) : strings
+    host.replaceChildren()
+    env.screen = window.BOSScreens[name](env.ctx, host)
+    env.fit()
+  }
+  env.T = T
   env.ctx = { S, data, core, T, raw: T, phone, lang, today, stock: (id) => data.products.find((p) => p.id === id).stock, toast: () => {}, go: () => Promise.resolve(), changed: () => { env.screen.refresh(); env.fit() }, record: () => {}, modal: (s) => { env.modal = s; host.append(s.raw || s.body) }, closeModal: () => {}, fly: () => {}, customers: () => data.customers, customer: (id) => data.customers.find((c) => c.id === id), sales: () => sales, snap: () => ({}), logEdit: () => {}, stamp: () => '', addCustomer: (name, phone) => ({ name, phone }) }
   env.q = (s) => host.querySelector(s)
   env.act = (a) => env.q('[data-act="' + a + '"]')

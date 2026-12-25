@@ -177,6 +177,21 @@ codeFiles.forEach((f) => {
   if (/\bon(?:click|input|change|load|error|submit|pointer\w*|key\w*)\s*=\s*["']/i.test(text) && /\.html$/i.test(f)) refProblems.push(rel(f) + ' inline event handler')
   if (/\b(?:alert|confirm|prompt)\(|window\.open\(/.test(text) && /\.js$/i.test(f)) refProblems.push(rel(f) + ' pop-up or dialog call')
 })
+{
+  // The only downloads and added tags there are. The page policy is the real barrier: this reads text.
+  const own = allFiles.map(rel).filter((f) => /^[^/]+\.js$/i.test(f))
+  const calls = allFiles.filter((f) => /\.js$/i.test(f)).flatMap((f) => [...read(f).matchAll(/\bfetch\b(\([^)]*\)?\)?)?/g)].map((m) => rel(f) + ' ' + m[0]))
+  const allowed = ["demo.js fetch('demo-data.json')", 'demo.js fetch(file)', "site.js fetch(asset('plans.json'))", "site.js fetch(asset('security.json'))", "site.js fetch(asset('site-info.json'))"]
+  if (calls.sort().join('|') !== allowed.join('|')) refProblems.push('downloads are ' + calls.join('|'))
+  const dj = read(path.join(SITE, 'demo.js'))
+  for (const line of ["const file = 'demo-' + pack + '.json'", "tagIn(document.head, 'link', { rel: 'stylesheet', href: 'demo-more.css' })", "tagIn(document.body, 'script', { src: 'demo-' + pack + '.js' })"]) if (dj.split(line).length !== 2) refProblems.push('the loader must hold once: ' + line)
+  if (!/const PACKS = \{ [a-z]+: \[/.test(dj) || (dj.match(/\btagIn\(/g) || []).length !== 2) refProblems.push('the loader adds one style sheet and one script')
+  for (const n of own) {
+    const s = read(path.join(SITE, n))
+    if ((s.match(/['"`](?:script|link)['"`]/g) || []).length !== (n === 'demo.js' ? 2 : 0)) refProblems.push(n + ' names a script or link tag')
+    if (n !== 'site.js' && /\bnew (?:window\.)?Image\b|\bh\(\s*['"`](?:form|iframe|img)['"`]|['"`]password['"`]|type=["']?password/.test(s)) refProblems.push(n + ' adds a picture address, a form, a frame or a password field')
+  }
+}
 check('html, css, js: only relative links, local fetch, no import, url(), inline handler, alert or pop-up', refProblems)
 
 const wordProblems = []
@@ -783,7 +798,8 @@ check('test-file fact: the number on the page is a floor the repository still re
 const barProblems = []
 const headJs = read(path.join(SITE, 'head.js'))
 if (/theme|dark|localStorage/i.test(headJs)) barProblems.push('head.js must only add the js class')
-if (/data-theme|theme-toggle|prefers-color-scheme|isDark|setTheme|paintTheme|THEME_KEY|theme_to_/.test(siteSrc + css + htmlFiles.map(read).join(''))) barProblems.push('no theme attribute, toggle, string or media query may remain on the pages')
+const demoSheets = demoCss + read(path.join(SITE, 'demo-more.css'))
+if (/data-theme|theme-toggle|prefers-color-scheme|isDark|setTheme|paintTheme|THEME_KEY|theme_to_/.test(siteSrc + css + demoSheets + htmlFiles.map(read).join(''))) barProblems.push('no theme attribute, toggle, string or media query may remain on the pages')
 if (!/removeItem\('bos-site-theme'\)/.test(siteSrc) || /getItem\('bos-site-theme'\)|setItem\('bos-site-theme'/.test(siteSrc)) barProblems.push('the old theme key is removed once on load and never read or written')
 if (/theme_to_|moon|sun:/.test(JSON.stringify(STRINGS)) || /\bmoon\b|\bsun:/.test(siteSrc)) barProblems.push('no theme strings or icons in site.js')
 if ('sign_in_url' in plans.product) barProblems.push('product.sign_in_url is no longer used')
@@ -844,7 +860,7 @@ else {
   if (!/language/.test(STRINGS.en.priv_3) || /theme/i.test(STRINGS.en.priv_3 + STRINGS.en.priv_7) || !/demo view/.test(STRINGS.en.priv_3)) privProblems.push('priv_3 must name the two things kept besides the shop address, and no theme')
   if (!/fonts\.googleapis\.com/.test(text) || !/Google Fonts/.test(STRINGS.en.priv_5)) privProblems.push('the font statement needs the font link it describes')
   const csp = read(path.join(SITE, '_headers'))
-  if (!/connect-src 'self'/.test(csp) || !/script-src 'self'/.test(csp)) privProblems.push('the policy must keep connect-src and script-src to the site itself')
+  if (!/connect-src 'self';/.test(csp) || !/script-src 'self';/.test(csp)) privProblems.push('the policy must keep connect-src and script-src to the site itself')
 }
 const pinProblems = []
 const secText = read(secFile)

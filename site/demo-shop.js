@@ -52,7 +52,7 @@
       export: () => [card(T('export'),
         press('bk-create', 'btn-blue', T('export_backup_btn'), create, st.busy),
         st.busy ? h('div', { class: 'bk-bar', role: 'progressbar', 'aria-label': T('export_backup_btn') }, h('i')) : null,
-        !st.busy && st.last ? h('p', { class: 'bk-done' }, ic('check'), h('strong', null, T('completed')), h('span', null, st.last), h('span', null, data.shop.name)) : null,
+        !st.busy && st.last ? h('p', { class: 'bk-done', role: 'status' }, ic('check'), h('strong', null, T('completed')), h('span', null, st.last), h('span', null, data.shop.name)) : null,
         h('p', { class: 'bk-night' }, T('bk_nightly'), ' ', tag(T('from_pro'))))],
       restore: () => [card(T('restore'), press('bk-restore-go', 'btn-line', T('restore'), () => ctx.toast('msg_restore')))],
       drive: () => [card(T('google_drive'),
@@ -71,7 +71,8 @@
       if (act) focusOn(act)
     }
 
-    host.append(h('div', { class: 'bk' }, topTabs(ctx, ['settings', 'users', 't_backup'], 't_backup'), h('div', { class: 'bk-row' }, row), body))
+    // As the other areas: the top tabs are a Computer view row.
+    host.append(h('div', { class: 'bk' }, ctx.phone ? null : topTabs(ctx, ['settings', 'users', 't_backup'], 't_backup'), h('div', { class: 'bk-row' }, row), body))
     paint()
     return { refresh: paint }
   }

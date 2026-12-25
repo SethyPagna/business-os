@@ -124,6 +124,12 @@ const harness = (opts) => {
   const state = { screen: o.screen || 'till', area: o.screen || 'till' }
   const screens = { till: () => {}, reports: () => {} }
   const waits = []
+  const timers = new Map()
+  const order = ['till', 'backup', 'reports']
+  const flags = { pinned: false, at: 0 }
+  const buttons = {}
+  const button = (v) => buttons[v] || (buttons[v] = { attrs: {}, setAttribute (k, x) { this.attrs[k] = x }, removeAttribute (k) { delete this.attrs[k] } })
+  const touched = []
   const fetchStub = (url) => {
     seen.fetches.push(url)
     return new Promise((resolve, reject) => waits.push({
@@ -138,7 +144,7 @@ const harness = (opts) => {
     seen.tags.push(n)
     setImmediate(() => {
       if (failing.delete(n.tag)) { n.props.on.error(); return }
-      if (n.tag === 'script') screens.backup = () => {}
+      if (n.tag === 'script' && !(o.empty && seen.tags.filter((t) => t.tag === 'script').length === 1)) screens.backup = () => {}
       n.props.on.load()
     })
   }
@@ -146,30 +152,49 @@ const harness = (opts) => {
   const none = () => {}
   const strings = {}
   const d = { strings, shop: { name: 'Sample Shop' } }
-  const el = { toast: { classList: { remove: none } }, holder: { classList: { add: none, remove: none } } }
-  const win = { setTimeout: (f) => f(), clearTimeout: none, dispatchEvent: none }
+  const el = { toast: { classList: { remove: none } }, holder: { classList: { add: (c) => touched.push(c), remove: none }, replaceChildren: () => touched.push('emptied') }, areaRow: { button } }
+  let last = 0
+  // Only the 180 ms rest of a scroll waits; the rest runs at once.
+  const win = { setTimeout: (f, ms) => { if (ms !== 180) return f(); last += 1; timers.set(last, f); return last }, clearTimeout: (n) => timers.delete(n), dispatchEvent: none }
   const select = cut('const select = (area, opts) => {', 'const deviceLabel')
+  let loader = cut('  // Areas past the first load', '  const bubbleFor')
+  if (o.packs) {
+    assert.ok(loader.includes('const PACKS = { shop: [\'backup\'] }'))
+    loader = loader.replace('const PACKS = { shop: [\'backup\'] }', 'const PACKS = { shop: ' + JSON.stringify(o.packs) + ' }')
+  }
   const opsGo = cut('  const ops = {', '    wait: (ms)').replace('  const ops = {', '')
   const play = cut('const play = async (area, act, button) => {', 'const areaById')
   const body = [
     'let token = 0; let playing = false; let playingKey = null; let playUndo = null; const toastTimer = 0',
     'const cancelPlay = () => { token += 1 }',
     'const sleep = () => { const mine = token; return Promise.resolve().then(() => { if (mine !== token) throw new Error(\'cancel\') }) }',
-    'const pinned = () => false; const jumpTo = () => {}; const areaIdx = () => 0',
-    cut('  // Areas past the first load', '  const bubbleFor'),
+    'const pinned = () => flags.pinned; const jumpTo = () => {}; const areaIdx = () => 0; const idxAt = () => flags.at',
+    'const AREAS = order.map((id) => ({ id })); let lastIdx = 0',
+    loader,
+    cut('const onTrackScroll = () => {', 'const settleStage'),
     select,
     'const ops = {' + opsGo + '}',
     'const ringOff = () => {}; const unmarkPlaying = () => {}; const changed = () => {}',
     'const ensureStageVisible = () => Promise.resolve()',
     play,
-    'return { go, need, select, ops, play, cancel: cancelPlay }'
+    'return { go, need, select, ops, play, onTrackScroll, cancel: cancelPlay }'
   ].join('\n')
   const PLAYS = {}
-  const api = new Function('screens', 'toast', 'fetch', 'document', 'h', 'data', 'EXTRA', 'AREA_OF', 'state', 'paintAreas', 'window', 'el', 'render', 'reduced', 'CustomEvent', 'PLAYS', body)(
-    screens, (k) => seen.toasts.push(k), fetchStub, doc, hStub, d, [], {}, state, none, win, el, () => seen.rendered.push(state.screen), () => true, function () {}, PLAYS)
+  const api = new Function('screens', 'toast', 'fetch', 'document', 'h', 'data', 'EXTRA', 'AREA_OF', 'state', 'paintAreas', 'window', 'el', 'render', 'reduced', 'CustomEvent', 'PLAYS', 'flags', 'order', body)(
+    screens, (k) => seen.toasts.push(k), fetchStub, doc, hStub, d, [], {}, state, none, win, el, () => seen.rendered.push(state.screen), () => true, function () {}, PLAYS, flags, order)
   PLAYS.backup_make = async () => { await api.ops.go('backup'); seen.pressed.push('bk-create') }
   const settle = async () => { for (let i = 0; i < 6; i += 1) await tick() }
-  return Object.assign(api, { seen, state, screens, data: d, waits, settle })
+  const scrollTo = (id) => { flags.pinned = true; flags.at = order.indexOf(id); api.onTrackScroll(); flags.pinned = false }
+  const rest = () => { const due = [...timers.values()]; timers.clear(); due.forEach((f) => f()) }
+  const busy = () => Object.keys(buttons).filter((k) => buttons[k].attrs['aria-busy'] === 'true')
+  // A play that waits until it is let go, then says which screen it ran on.
+  const slowPlay = () => {
+    let release
+    const gate = new Promise((resolve) => { release = resolve })
+    PLAYS.till_find = async () => { await gate; seen.pressed.push(state.screen) }
+    return release
+  }
+  return Object.assign(api, { seen, state, screens, data: d, waits, settle, scrollTo, rest, timers, busy, touched, slowPlay })
 }
 const playButton = () => ({ classList: { add: () => {} } })
 
@@ -248,6 +273,142 @@ check('a play whose pack does not download presses nothing', async () => {
   for (let i = 0; i < 3; i += 1) { await t.settle(); if (t.waits[i]) t.waits[i].fail() }
   await done
   assert.deepStrictEqual(t.seen.pressed, [])
+  assert.deepStrictEqual([t.seen.fetches.length, t.seen.toasts], [1, ['load_failed']], 'one download, one message')
+})
+
+check('a play for the screen shown makes a download still running stale', async () => {
+  const t = harness()
+  const release = t.slowPlay()
+  t.go('backup')
+  const done = t.play('till', 'find', playButton())
+  await t.settle()
+  t.waits[0].ok()
+  await t.settle()
+  release()
+  await done
+  assert.deepStrictEqual([t.state.screen, t.seen.rendered, t.seen.pressed], ['till', [], ['till']])
+})
+check('a play for the screen shown stops the scroll timer still pending', async () => {
+  const t = harness()
+  const release = t.slowPlay()
+  t.scrollTo('backup')
+  assert.strictEqual(t.timers.size, 1)
+  const done = t.play('till', 'find', playButton())
+  await t.settle()
+  t.rest()
+  if (t.waits[0]) t.waits[0].ok()
+  await t.settle()
+  release()
+  await done
+  assert.deepStrictEqual([t.state.screen, t.seen.fetches, t.seen.pressed], ['till', [], ['till']])
+})
+check('loader: a failed download speaks only for the newest choice, and once', async () => {
+  const other = harness()
+  other.go('backup')
+  other.go('reports')
+  other.waits[0].fail()
+  await other.settle()
+  assert.deepStrictEqual(other.seen.toasts, [], 'another area was opened since')
+  const twice = harness()
+  twice.go('backup')
+  twice.go('backup')
+  twice.waits[0].fail()
+  await twice.settle()
+  assert.deepStrictEqual(twice.seen.toasts, ['load_failed'])
+})
+check('loader: the pressed area button is busy until the screen, the failure or another choice', async () => {
+  for (const end of ['ok', 'fail']) {
+    const t = harness()
+    t.go('backup')
+    assert.deepStrictEqual(t.busy(), ['backup'], 'while loading')
+    t.go('backup')
+    assert.deepStrictEqual(t.busy(), ['backup'], 'pressed twice')
+    t.waits[0][end]()
+    await t.settle()
+    assert.deepStrictEqual(t.busy(), [], end)
+  }
+  const choices = {
+    'another area': (t) => t.go('reports'),
+    'the screen shown': (t) => t.select('till'),
+    scrolling: (t) => t.scrollTo('reports'),
+    'a play': (t) => { t.slowPlay()(); return t.play('till', 'find', playButton()) }
+  }
+  for (const [name, choose] of Object.entries(choices)) {
+    const t = harness()
+    t.go('backup')
+    await choose(t)
+    assert.deepStrictEqual(t.busy(), [], name)
+  }
+  const loaded = harness({ screen: 'reports' })
+  loaded.go('till')
+  assert.deepStrictEqual(loaded.busy(), [], 'a loaded screen')
+})
+check('loader: scrolling to the area shown drops a download still running', async () => {
+  const t = harness()
+  t.scrollTo('backup')
+  t.rest()
+  assert.strictEqual(t.seen.fetches.length, 1)
+  t.scrollTo('till')
+  t.waits[0].ok()
+  await t.settle()
+  assert.deepStrictEqual([t.seen.rendered, t.state.screen], [[], 'till'])
+})
+check('loader: a choice by a press stops the scroll timer', async () => {
+  const t = harness()
+  t.scrollTo('backup')
+  t.go('reports')
+  t.rest()
+  await t.settle()
+  assert.deepStrictEqual([t.seen.fetches, t.state.screen], [[], 'reports'])
+})
+check('loader: a script that defines no screen says so, and a second try works', async () => {
+  const t = harness({ empty: true })
+  t.go('backup')
+  t.waits[0].ok()
+  await t.settle()
+  assert.deepStrictEqual([t.seen.rendered, t.seen.toasts], [[], ['load_failed']])
+  t.go('backup')
+  t.waits[1].ok()
+  await t.settle()
+  assert.deepStrictEqual(t.seen.rendered, ['backup'])
+})
+check('loader: the old screen is neither faded nor emptied before the new one is there', async () => {
+  const t = harness()
+  t.go('backup')
+  await t.settle()
+  assert.deepStrictEqual(t.touched, [])
+  t.waits[0].ok()
+  await t.settle()
+  assert.deepStrictEqual(t.touched, ['leaving'])
+})
+check('loader: a second area of a pack is checked for its own screen', async () => {
+  const t = harness({ packs: ['backup', 'stock'] })
+  t.go('backup')
+  t.go('stock')
+  t.waits[0].ok()
+  await t.settle()
+  assert.deepStrictEqual([t.state.screen, t.seen.rendered, t.seen.toasts], ['till', [], ['load_failed']])
+})
+check('loader: a screen in no pack is refused at once', async () => {
+  const t = harness()
+  await assert.rejects(t.need('nowhere'), /nowhere/)
+  assert.deepStrictEqual([t.seen.fetches, t.seen.tags], [[], []])
+})
+
+check('after a download, focus goes back to the menu button only when nothing else holds it', async () => {
+  for (const [held, want] of [['body', 1], ['search box', 0]]) {
+    let focused = 0
+    const body = {}
+    const doc = { body, activeElement: body, querySelector: () => ({ focus: () => { focused += 1 } }) }
+    let arrive
+    const goPage = new Function('document', 'toast', 'T', 'hereItem', 'state', 'go', 'settleStage', cut('  const goPage = ', '  const acctMenu') + '\nreturn goPage')(
+      doc, () => {}, (k) => k, (s) => s, { screen: 'till' }, () => new Promise((resolve) => { arrive = resolve }), () => {})
+    goPage('ac_settings', 'backup', () => {}, '[data-act="acct-top"]')
+    if (held !== 'body') doc.activeElement = { held }
+    arrive()
+    await tick()
+    assert.strictEqual(focused, want, held)
+  }
 })
 
 check('scrolling past an area not yet downloaded loads nothing; staying on it does', () => {
@@ -259,7 +420,8 @@ check('scrolling past an area not yet downloaded loads nothing; staying on it do
   const win = { scrollY: 0, setTimeout: (f, ms) => { next += 1; timers.set(next, [f, ms]); return next }, clearTimeout: (n) => timers.delete(n) }
   const list = [{ id: 'till' }, { id: 'backup' }, { id: 'reports' }]
   const state = { area: 'till', screen: 'till' }
-  const scroll = new Function('pinned', 'idxAt', 'window', 'AREAS', 'state', 'screens', 'go', 'let lastIdx = 0; let goNo = 0; let restTimer = 0\n' + body + '\nreturn onTrackScroll')(
+  const newChoice = cut('  let busyBtn = null', '  // The old screen stays')
+  const scroll = new Function('pinned', 'idxAt', 'window', 'AREAS', 'state', 'screens', 'go', 'let lastIdx = 0; let goNo = 0; let restTimer = 0\n' + newChoice + '\n' + body + '\nreturn onTrackScroll')(
     () => true, () => at, win, list, state, { till: 1, reports: 1 }, (id) => went.push(id))
   at = 1
   scroll()
@@ -277,16 +439,8 @@ check('scrolling past an area not yet downloaded loads nothing; staying on it do
 // they first saw.
 fakeDom()
 const backup = (phone, lang) => {
-  const pack = JSON.parse(read('demo-shop.json'))
-  Object.assign(data.strings, pack.strings)
   const env = stage(phone, lang)
-  require(path.join(SITE, 'demo-shop.js'))
-  const T = (k, v) => {
-    assert.ok(data.strings[k], 'no string ' + k)
-    return data.strings[k][lang].replace(/\{(\w+)\}/g, (m, n) => (v && n in v ? v[n] : m))
-  }
   env.said = []
-  env.ctx.T = env.ctx.raw = env.T = T
   env.ctx.stamp = () => '25/12/2026 10:00'
   env.ctx.toast = (k) => env.said.push(k)
   env.width = 1000
@@ -330,7 +484,7 @@ check('Backup, both languages and views: create, check, Drive and restore', () =
       assert.deepStrictEqual(marks(), ['ok', 'ok', 'ok', 'ok'], where)
 
       env.press('bk-restore')
-      const kept = () => JSON.stringify([env.S.backup, env.S.till, env.S.receipt, data.products, data.customers])
+      const kept = () => JSON.stringify([env.S, env.ctx.sales(), data.products, data.customers])
       const before = kept()
       env.press('bk-restore-go')
       assert.strictEqual(kept(), before, 'restore must change nothing')
@@ -342,8 +496,11 @@ check('Backup, both languages and views: create, check, Drive and restore', () =
       env.press('bk-overview')
       env.press('bk-open-drive')
       assert.strictEqual(env.S.backup.sec, 'drive')
-      env.press('top-settings')
-      assert.strictEqual(env.said[3], 'msg_page')
+      if (phone) assert.ok(!env.q('.top-tabs') && !env.act('top-settings'), 'no top tabs on the phone ' + lang)
+      else {
+        env.press('top-settings')
+        assert.strictEqual(env.said[3], 'msg_page')
+      }
     }
   }
   for (const p of packFiles()) assert.ok(!/['"]password['"]|type="password"/.test(p.js + p.raw), 'a password field in demo-' + p.pack)
@@ -366,6 +523,41 @@ check('Backup: the card fills for 1.5 s before it says Completed, and a second p
   }
 })
 
+// Every section and every state a press leads to.
+const walkBackup = (env, seen) => {
+  for (const acts of [[], ['bk-create'], ['bk-overview'], ['bk-doctor'], ['bk-run'], ['bk-restore'], ['bk-drive'], ['bk-connect'], ['bk-sync'], ['bk-doctor'], ['bk-export']]) {
+    acts.forEach((a) => env.press(a))
+    seen()
+  }
+}
+check('Backup: every press area on the phone is one of the kinds that are 36 px or more', () => {
+  const env = backup(true, 'en')
+  walkBackup(env, () => {
+    for (const b of env.q('.bk').querySelectorAll('button')) {
+      const ok = env.q('.bk-row').contains(b) || ['btn-blue', 'btn-line', 'rowbtn'].some((c) => b.classList.contains(c))
+      assert.ok(ok, 'a lower control: ' + (b.getAttribute('data-act') || b.className))
+    }
+  })
+})
+check('pack screens: a button with no words has a name, and nothing has a fixed id', () => {
+  for (const phone of [true, false]) {
+    for (const lang of ['en', 'km']) {
+      const env = backup(phone, lang)
+      walkBackup(env, () => {
+        for (const n of env.host.querySelectorAll('*')) {
+          assert.ok(!n.getAttribute('id') && !n.id, 'a fixed id on ' + n.tag + '.' + n.className)
+          if (n.tag === 'button' && !n.textContent.trim()) assert.ok(n.getAttribute('aria-label'), 'no name: ' + n.className)
+        }
+      })
+    }
+  }
+})
+check('Backup: the Completed line is announced', () => {
+  const env = backup(true, 'en')
+  env.press('bk-create')
+  assert.strictEqual(env.q('.bk-done').getAttribute('role'), 'status')
+})
+
 check('demo-more.css: the spacing scale, no text under 12 px, 40 px to press on the phone', () => {
   const css = read('demo-more.css').replace(/\/\*[\s\S]*?\*\//g, '')
   const problems = []
@@ -382,6 +574,7 @@ check('demo-more.css: the spacing scale, no text under 12 px, 40 px to press on 
   // The row's own button is what takes the press, not the card around it.
   assert.ok(/\.app-phone \.bk \.rlist button\.rowbtn[^{]*\{[^}]*min-height:\s*40px/.test(css), 'Overview rows')
   assert.ok(/prefers-reduced-motion/.test(css))
+  assert.ok(/\.area-tabs \[aria-busy="true"\] \{ opacity: \.6; \}/.test(read('demo.css')), 'the busy area button does not fade')
 })
 
 Promise.all(pending).then(() => {

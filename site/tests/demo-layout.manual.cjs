@@ -163,6 +163,8 @@ const openArea = async (page, id) => {
   const shown = page.locator('[data-area="' + id + '"]:visible').first()
   if (!(await shown.count())) await press(page, page.locator('.area-tabs .fold-more'), 'the area menu')
   await press(page, shown, 'area ' + id)
+  // Backup is downloaded on first opening; without this the old screen could be measured under its name.
+  if (id === 'backup') await page.waitForSelector('.stage .bk')
 }
 
 const act = async (page, dev, a) => {
@@ -414,10 +416,14 @@ const main = async () => {
           // Inside the demo: the picture at the top of the page draws the same rows.
           const more = page.locator('.stage [data-act="' + stem + '-more"], .area-tabs [data-act="' + stem + '-more"]').first()
           if (!(await more.count())) throw new Error('no menu button')
+          // The walk adds three orders to the first one; an order lost before this would go unseen below.
+          if (stem === 'orders' && (await more.evaluate((b) => b.closest('.fold').getAttribute('data-n'))) !== '4') throw new Error('the orders row was not given 4 orders')
           if (!(await more.isVisible())) { console.log('  all fits, no menu: ' + stem + ' ' + where); continue }
           await press(page, more, stem + ' menu')
           // A menu that did not open is a fault for every row.
           await page.locator('.fold-menu').first().waitFor({ state: 'visible' })
+          // On the Computer "Close order" is a button beside the row, not a menu item.
+          if (stem === 'orders' && dev === 'phone' && !(await page.locator('.fold-menu [data-act="order-close"]').count())) throw new Error('the menu does not hold Close order')
           // Where every order fits as a chip, the menu of the orders row holds "Close order" and "Shift" only.
           // That takes a full row and a menu that holds something: an empty menu would pass for it.
           if (stem === 'orders' && !(await page.locator('.fold-menu ' + item).count())) {

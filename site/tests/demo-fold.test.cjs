@@ -714,7 +714,7 @@ const goRig = () => {
   const src = 'let token = 0; let toastTimer = 0; let goNo = 0; const restTimer = 0; const screens = { till: 1, receipts: 1, receiptsettings: 1 }; const cancelPlay = () => { token += 1 }\n' +
     cut('const sleep = ', 'const allSales') + '\n' +
     cut('const show = (area) => {', 'const bubbleFor') + '\n' +
-    cut('const ops = {', 'wait: (ms)') + '}\nreturn { ops, go, cancel: cancelPlay, token: () => token }'
+    cut('const ops = {', 'wait: (ms)') + '}\nreturn { ops, go, newChoice, cancel: cancelPlay, token: () => token }'
   const list = { add () {}, remove () {} }
   const window = { setTimeout, clearTimeout, dispatchEvent () {} }
   const state = { screen: 'receipts', area: 'receipts' }
@@ -749,10 +749,10 @@ check('a play cancelled during its first screen change never takes its first ste
   const body = demoSrc.split('const play = async (area, act, button) => {')[1].split('const areaById')[0]
   let ran = 0
   let scrolled = 0
-  const play = new Function('cancelPlay', 'token', 'state', 'go', 'ensureStageVisible', 'PLAYS', 'el', 'ringOff', 'unmarkPlaying', 'changed',
+  const play = new Function('cancelPlay', 'token', 'state', 'go', 'ensureStageVisible', 'PLAYS', 'el', 'ringOff', 'unmarkPlaying', 'changed', 'newChoice',
     'let playing = false; let playingKey = null; let playUndo = null; const play = async (area, act, button) => {' +
     body.replace(/\btoken\b/g, 'token()') + '; return play')(
-    () => {}, rig.token, rig.state, rig.go, () => { scrolled += 1; return Promise.resolve() }, { receipts_lang: async () => { ran += 1 } }, {}, () => {}, () => {}, () => {})
+    () => {}, rig.token, rig.state, rig.go, () => { scrolled += 1; return Promise.resolve() }, { receipts_lang: async () => { ran += 1 } }, {}, () => {}, () => {}, () => {}, rig.newChoice)
   const end = play('receipts', 'lang', { classList: { add () {} } })
   await wait(40)
   rig.cancel()
@@ -1850,13 +1850,14 @@ check('a class counts as used only where it is set as a class', () => {
   assert.ok(classWords('demo-ui.js', "line('r-l9', a)\n").has('r-l9'))
   assert.ok(!classWords('demo-manage.js', "line('refunds', r.refunds)\n").has('refunds'))
 })
-check('no class in demo.css is unused', () => {
+check('no class in demo.css or demo-more.css is unused', () => {
   // Set from something the scan cannot read: two parts ('rs-' + tone, 'tone-' + tone, 'rp-' + rule), a
   // variable ('hist-tag ' + kind, where kind is "redo"), and a fallback (const btn = o.btn || 'fold-b').
   const built = ['rs-blue', 'rs-orange', 'rs-amber', 'tone-return', 'rp-sep', 'redo', 'fold-b']
   const words = usedWords()
   const classes = new Set()
-  for (const r of rules) for (const m of r.sel.replace(/"[^"]*"/g, '').matchAll(/\.([A-Za-z_][\w-]*)/g)) classes.add(m[1])
+  const more = [...read('demo-more.css').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{/g)].map((m) => ({ sel: m[1] }))
+  for (const r of rules.concat(more)) for (const m of r.sel.replace(/"[^"]*"/g, '').matchAll(/\.([A-Za-z_][\w-]*)/g)) classes.add(m[1])
   const unused = [...classes].filter((c) => !words.has(c) && !built.includes(c)).sort()
   assert.deepStrictEqual(unused, [], 'unused: ' + unused.join(' '))
   // "pts" is also the word after a number of points; no element has it as a class.
@@ -2108,6 +2109,16 @@ const runPlays = async (phone) => {
   const missing = []
   const names = Object.keys(new Function(code + '\nreturn PLAYS')())
   assert.ok(names.length > 15)
+  // Where each Backup play must leave the screen.
+  const at = '25/12/2026 10:00'
+  const idle = { last: null, drive: false, sync: null, busy: false, check: null }
+  const ends = {
+    backup_make: { ...idle, sec: 'export', last: at },
+    backup_check: { ...idle, sec: 'doctor', check: 'done' },
+    backup_drive: { ...idle, sec: 'drive', drive: true, sync: at },
+    backup_restore: { ...idle, sec: 'restore' }
+  }
+  let ended = 0
   for (const name of names) {
     const env = stage(phone, 'en')
     const state = Object.assign(env.S, { device: phone ? 'phone' : 'desk', screen: null, rsOpen: {}, reports: { range: 'today', view: 'overview' } })
@@ -2117,6 +2128,7 @@ const runPlays = async (phone) => {
     env.ctx.modal = (s) => { env.modal = s; open(s.raw || s.body); for (const a of s.actions || []) windows[windows.length - 1].append(button(a.act, () => { env.ctx.closeModal(); if (a.run) a.run() })) }
     env.ctx.closeModal = () => { const box = windows.pop(); if (box) box.remove() }
     env.ctx.record = () => open(button('rec-completed', () => env.ctx.closeModal()))
+    env.ctx.stamp = () => at
     env.ctx.go = (area) => { state.screen = area; env.draw(area); return Promise.resolve() }
     const get = (act) => env.doc.body.querySelector('[data-act="' + act + '"]')
     const find = (sel) => {
@@ -2143,11 +2155,13 @@ const runPlays = async (phone) => {
     const plays = new Function('ops', 'state', 'sleep', 'changed', 'let playUndo = null\n' + code + '\nreturn PLAYS')(ops, state, () => Promise.resolve(), () => env.ctx.changed())
     try {
       await plays[name]()
+      if (ends[name]) { ended += 1; assert.deepStrictEqual({ ...state.backup }, ends[name], 'the end of the play') }
     } catch (e) {
       missing.push(name + ': ' + e.message)
     }
   }
   assert.deepStrictEqual(missing, [], (phone ? 'phone ' : 'computer ') + missing.join(' | '))
+  assert.strictEqual(ended, 4, 'a Backup play was not run')
 }
 later('every control a guided play presses is on its screen', () => runPlays(true).then(() => runPlays(false)))
 

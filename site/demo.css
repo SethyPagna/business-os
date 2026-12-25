@@ -1156,6 +1156,7 @@ html[lang="km"] .act > span, html[lang="km"] .area-tabs .fold .opt > span, html[
 .area-tabs { grid-template-columns: minmax(0, 1fr); }
 .area-tabs .fold .opt { flex-direction: column; gap: 0; height: auto; min-height: 44px; padding: 0 var(--s-4); font-size: 12px; line-height: 1.2; }
 .area-tabs .fold .fold-more { width: 44px; min-width: 44px; height: 44px; }
+.area-tabs [aria-busy="true"] { opacity: .6; }
 .stage-acts.folds { display: flex; overflow: visible; -webkit-mask-image: none; mask-image: none; scroll-snap-type: none; }
 .stage-acts .fold .opt { min-width: 0; padding: 0 var(--s-8); }
 .stage-acts .fold .fold-more { height: var(--ctl); }
