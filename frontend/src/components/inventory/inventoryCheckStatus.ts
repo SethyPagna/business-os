@@ -23,6 +23,9 @@ export const ROW_STATUS_WORDS: Record<Exclude<RowStatusKind, 'checked'>, { key: 
 /** The sentence the server records for a differing count that came with no note; the list never shows it. */
 export const DEFAULT_COUNT_NOTE = 'Count differs from stock'
 
+/** The blue of a typed, not yet submitted count. Kept here, not in the rows: the rows carry no colour literal that copies a price tone. */
+export const DRAFT_ICON_TONE = 'text-blue-600 dark:text-blue-400'
+
 /** The moment a recorded status and its approval make: an ok or issue count is waiting while its approval waits, else checked (an old count has no approval and is checked). */
 export function momentOf(recorded: unknown, approval?: unknown): InventoryCheckListMoment | null {
   if (recorded === 'not_checked' || recorded === 'in_check') return recorded

@@ -6,6 +6,7 @@ import Save from 'lucide-react/dist/esm/icons/save.js'
 import { fmtDateOnly } from '../../utils/formatters.ts'
 import type { InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct } from '../../types/inventoryChecks.ts'
 import { datesLeftText, datesMissBranch, lotCountOf, rowSetPlan, type CountProgress, type LotDraft } from './inventoryCheckLots.ts'
+import { UNSAVED_ROW_CLASS } from './inventoryCheckGroups.ts'
 import { signedDelta } from './InventoryCheckCountEditor.tsx'
 
 // The per-received-date entries of the count popover (ic_lot_counts): one count box per batch that holds stock, and, collapsed at the end, the batches that hold 0 ("Show empty received dates (n)").
@@ -21,7 +22,7 @@ export type InventoryCheckLotEntriesProps = {
   /** The row carries its stocked dates in full and they are current: drawn at the first paint, nothing is read. Otherwise they are read once (one request, this product) when this mounts. */
   carried: boolean
   loadLots: (product: InventoryCheckProduct, signal: AbortSignal) => Promise<InventoryCheckLotsAnswer>
-  /** The counted dates, whenever they become known or change (a Set): the popover's Matches stock and Total box work from them. */
+  /** The counted dates, whenever they become known or change (a Set): the popover's Total box works from them. */
   onDates: (rows: InventoryCheckLotRow[], more: boolean) => void
   draftLots: LotDraft | undefined
   canViewCounts: boolean
@@ -74,7 +75,7 @@ export default function InventoryCheckLotEntries({ product, carried, loadLots, o
     return () => abort.abort()
   }, [product.id])
   useEffect(() => { if (lots.state === 'ready') onDates(lots.rows, lots.more) }, [lots])
-  // A direct Set changed what one date holds. A date that holds stock is a counted date; one Set to 0 holds none, so it leaves the counted dates ("Matches stock" must never write a 0 against 0 line for it)
+  // A direct Set changed what one date holds. A date that holds stock is a counted date; one Set to 0 holds none, so it leaves the counted dates (no 0 against 0 line is ever written for it)
   // and waits behind the empty dates, and a date Set up from empty joins the counted ones.
   function setLotQuantity(row: InventoryCheckLotRow, quantity: number) {
     const moved: InventoryCheckLotRow = { ...row, quantity }
@@ -110,7 +111,7 @@ function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, t
     const recorded = canViewCounts && product.check_approval === 'waiting' ? product.check_lines?.find(entry => entry.scope === 'lot' && entry.batch_id === row.batchId) : undefined
     const setLabel = plan ? tr('inventory_check_lot_set', 'Set to {count}').replace('{count}', String(plan.after)) : ''
     const difference = typed.kind === 'valid' ? Math.round((typed.value - row.quantity) * 10000) / 10000 : 0
-    return <li key={row.batchId} data-popover-lot={row.batchId} data-popover-lot-empty={row.quantity > 0 ? undefined : ''} className="flex min-w-0 items-center gap-x-1.5">
+    return <li key={row.batchId} data-popover-lot={row.batchId} data-popover-lot-empty={row.quantity > 0 ? undefined : ''} className={`flex min-w-0 items-center gap-x-1.5 rounded ${text.trim() !== '' ? UNSAVED_ROW_CLASS : ''}`}>
       <span className="min-w-0 flex-1 leading-relaxed">
         <span className="block truncate font-semibold" title={received}>{row.receivedAt ? fmtDateOnly(row.receivedAt) : '—'}{identity ? <span className="ml-1 font-normal text-gray-500 dark:text-gray-400">{identity}</span> : null}</span>
         {row.expiry || recorded ? <span className="flex min-w-0 flex-wrap gap-x-2 text-[11px] text-gray-500 dark:text-gray-400">

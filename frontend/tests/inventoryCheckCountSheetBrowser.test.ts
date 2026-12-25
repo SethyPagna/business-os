@@ -103,8 +103,6 @@ const fixture = String.raw`
       <ListModule.default products={listProducts} drafts={drafts} selecting={editable} canViewStock={showStock} canViewCounts={showStock} focusRequest={focusRequest} t={t} onOpenProduct={() => {}}
         priceText={usd => '$' + Number(usd).toFixed(2)} promotionRules={[]} exchangeRate={4100}
         onCount={(product, value) => patch(product, current => ({ count: value, checked: false, selected: value.trim() !== '' ? true : current.selected }))}
-        onMatches={product => patch(product, () => ({ count: String(product.quantity), checked: true, selected: true }))}
-        onDiffers={product => patch(product, () => ({ count: '', checked: false, selected: true }))}
         onClear={product => patch(product, () => ({ count: '', checked: false, selected: false, note: '' }))}
         onNote={(product, value) => patch(product, () => ({ note: value }))} />
     </>
@@ -311,7 +309,7 @@ await browser.run('PASS Inventory count sheet and list: aligned columns, count e
   assert.equal(await browser.evaluate("document.querySelectorAll('[data-check-note]').length"), 1, 'and only a waiting count has one')
   assert.equal(await browser.evaluate("document.querySelectorAll('[data-check-action=\"status\"]').length"), 16, 'a status icon on every real product, none on the family header')
   assert.equal(await browser.evaluate("document.querySelectorAll('" + row(20) + " [data-check-action], " + row(20) + " [data-check-count]').length"), 0)
-  // A count typed in the row picks it; the status popover's tick fills the stock; a differing count asks for a note; the bar's mark answers the whole page.
+  // A count typed in the row or in its popover picks it; a differing count asks for a note; the bar's mark answers the whole page.
   await browser.mouseClick(row(1) + ' [data-check-count]')
   await type('10')
   await waitFor('row 1 picked', 'window.__drafts[1] && window.__drafts[1].selected === true && window.__drafts[1].count === "10"')
@@ -319,9 +317,10 @@ await browser.run('PASS Inventory count sheet and list: aligned columns, count e
   assert.equal(await browser.evaluate("document.querySelector('" + row(1) + "').hasAttribute('data-selected')"), true, 'typing a count picks the row')
   await browser.mouseClick(row(3) + ' [data-check-action="status"]')
   await waitFor('popover open', "document.querySelector('[data-inventory-check-popover]') !== null")
-  await browser.mouseClick('[data-popover-action="matches"]')
-  await waitFor('row 3 checked', 'window.__drafts[3] && window.__drafts[3].checked === true')
-  assert.equal(await browser.evaluate("document.querySelector('" + row(3) + " [data-check-count]').value"), '10', 'the tick fills the stock')
+  await browser.mouseClick('[data-popover-total]')
+  await type('10')
+  await waitFor('row 3 counted', 'window.__drafts[3] && window.__drafts[3].count === "10"')
+  assert.equal(await browser.evaluate("document.querySelector('" + row(3) + " [data-check-count]').value"), '10', 'the popover total is the row count')
   await browser.mouseClick('[data-popover-action="close"]')
   await waitFor('popover closed', "document.querySelector('[data-inventory-check-popover]') === null")
   // Focus (14 Nov round 2b, review F4): every way out of the popover hands focus back to the status icon it opened from, unless the person tapped into another input.

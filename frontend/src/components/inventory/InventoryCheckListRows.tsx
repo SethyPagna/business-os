@@ -1,8 +1,7 @@
 import Sentences from '../shared/Sentences.tsx'
 import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import Check from 'lucide-react/dist/esm/icons/check.js'
 import CircleDashed from 'lucide-react/dist/esm/icons/circle-dashed.js'
-import ClipboardCheck from 'lucide-react/dist/esm/icons/clipboard-check.js'
+import CircleDot from 'lucide-react/dist/esm/icons/circle-dot.js'
 import ClipboardPlus from 'lucide-react/dist/esm/icons/clipboard-plus.js'
 import Clock from 'lucide-react/dist/esm/icons/clock.js'
 import Hourglass from 'lucide-react/dist/esm/icons/hourglass.js'
@@ -23,12 +22,12 @@ import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
 import type { InventoryCheckId, InventoryCheckListMoment, InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
 import type { PromotionRule } from '../../utils/promotionRules.ts'
 import { countProgress, countsByTotal, datesLeftText, lotTotals, type LotDraft, type StockedDate } from './inventoryCheckLots.ts'
-import { DEFAULT_COUNT_NOTE, isDraftKind, momentOf, rowStatusKind, ROW_STATUS_WORDS, type RowStatusKind } from './inventoryCheckStatus.ts'
+import { DEFAULT_COUNT_NOTE, DRAFT_ICON_TONE, isDraftKind, momentOf, rowStatusKind, ROW_STATUS_WORDS, type RowStatusKind } from './inventoryCheckStatus.ts'
 import InventoryCheckCountPopover, { preloadLotEntries } from './InventoryCheckCountPopover.tsx'
 import { costFact, priceFacts, type PriceMoney } from './inventoryPriceFacts.ts'
 import { finiteQuantity, parseCount, signedDelta } from './InventoryCheckCountEditor.tsx'
 import type { InventoryCheckFocusRequest } from './InventoryCheckRows.tsx'
-import { UNSAVED_ROW_CLASS } from './inventoryCheckGroups.ts'
+import { rowHoldsAction, UNSAVED_ROW_CLASS } from './inventoryCheckGroups.ts'
 import StockQty from './StockQty.tsx'
 import { rowClickOpens } from './inventoryCheckRowClick.ts'
 import { dayLabel } from './inventoryCheckDays.ts'
@@ -36,7 +35,7 @@ import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import { SALES_COLUMNS, type SalesColumnKey, type SalesDays } from './config/inventoryCheckSalesColumns.ts'
 import { useMeasureSalesFold, useSalesFolded } from './useInventoryCheckSalesFold.ts'
 
-/** What a person has entered on one row of the list but not yet submitted. `checked`: the count was filled from Now by the row's check button. */
+/** What a person has entered on one row of the list but not yet submitted. `checked`: the count was filled from Now by the page's mark button. */
 export type ListDraft = { selected: boolean; count: string; checked: boolean; note: string; /** Counts typed per received date (ic_lot_counts); the row's count is their sum. */ lots?: LotDraft; /** The stocked received dates the row listed when a date was last typed on it (so Submit can check, on any page, that none was left out). */ stocked?: readonly StockedDate[]; /** The server refused this count because the stock moved after it was typed: the figure stays and the counter confirms it against the stock now. */ stockMoved?: boolean; /** The server refused this count by date: the product is counted as one total. */ totalOnly?: boolean }
 export type ListDrafts = Readonly<Record<string, ListDraft | undefined>>
 
@@ -64,7 +63,7 @@ export function listColumns(flags: ListFlags): ListField[] {
 }
 
 const CELL_BOX: Record<ListField | SalesColumnKey, string> = {
-  before: 'lg:order-2 lg:w-16', now: 'lg:order-3 lg:w-24', counted: 'lg:order-4 lg:w-16', count: 'lg:order-5 lg:w-28', last: 'lg:order-6 lg:w-40',
+  before: 'lg:order-2 lg:w-16', now: 'lg:order-3 lg:w-24', counted: 'lg:order-4 lg:w-16', count: 'lg:order-5 lg:w-[6.5rem]', last: 'lg:order-6 lg:w-40',
   netSold: 'lg:order-[7] lg:w-20', revenue: 'lg:order-[8] lg:w-24', cogs: 'lg:order-[9] lg:w-24', profit: 'lg:order-[10] lg:w-24',
 }
 
@@ -76,6 +75,7 @@ const salesHeading = (key: SalesColumnKey, days: SalesDays, tr: (key: string, fa
 }
 const WIDE_FIELDS: ReadonlySet<ListField | SalesColumnKey> = new Set<ListField | SalesColumnKey>(['last'])
 const NAME_BOX = 'lg:order-1 lg:min-w-0 lg:flex-1'
+const FACT_ITEM = "relative min-w-0 pl-3 before:absolute before:left-0 before:w-3 before:text-center before:content-['·'] lg:contents lg:before:hidden"
 /** Text read beside its figure on a phone; from 1024px the column header carries it and only screen readers keep it. */
 const BELOW_SHEET_ONLY = 'sr-only max-lg:not-sr-only'
 function cellClass(field: ListField | SalesColumnKey, placeholder = false): string {
@@ -143,6 +143,8 @@ export type InventoryCheckListRowsProps = {
   onOpenCost?: (product: InventoryCheckProduct) => void
   /** Small badges after the barcode line, by product id (the Issues tab's "Open session" chip). */
   adornments?: Readonly<Record<string, ReactNode | undefined>>
+  /** Products a direct Set changed in this visit: highlighted until the list is read again. */
+  changedHere?: ReadonlySet<number>
   /** A line under a row that cannot be submitted as it stands (a received date left out), by product id. It clears as soon as the row no longer needs it. */
   rowRefusals?: Readonly<Record<string, string>>
   /** Scroll one row to the middle, ring it for a moment and focus its Count input or its check button. Send it with the render that shows the row. */
@@ -159,9 +161,7 @@ export type InventoryCheckListRowsProps = {
   lotCounts?: boolean
   loadLots?: (product: InventoryCheckProduct, signal: AbortSignal) => Promise<InventoryCheckLotsAnswer>
   onLotCount?: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => void
-  /** The popover's quick answers: matches stock (the batches given are filled with their stock, else the total), does not match, clear. */
-  onMatches?: (product: InventoryCheckProduct, rows?: InventoryCheckLotRow[]) => void
-  onDiffers?: (product: InventoryCheckProduct) => void
+  /** The popover's Reset. */
   onClear?: (product: InventoryCheckProduct) => void
   /** Full stock adjusters: a Set button beside a typed batch count that differs from stock. Resolves the batch's quantity afterwards (set, or the figure found when stock had moved), null when nothing changed. */
   onLotSet?: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => Promise<number | null>
@@ -187,28 +187,27 @@ type RowProps = Omit<InventoryCheckListRowsProps, 'products' | 'sections' | 'dra
   onAdvance: (id: InventoryCheckId) => void
 }
 
-/** The icon of the count button: a grey dotted circle whatever was recorded (the row's own marks say the rest); a draft wears the icon of what it will be. */
-function statusIconOf(kind: RowStatusKind): { Icon: typeof Check; tone: string } {
+/** The icon of the count button: a grey dotted circle whatever was recorded (the row's own marks say the rest); a typed count wears one neutral dot (owner, 24 Dec: the number beside the figure before says the rest). */
+function statusIconOf(kind: RowStatusKind): { Icon: typeof CircleDot; tone: string } {
   switch (kind) {
     case 'not_checked': case 'waiting': case 'checked': return { Icon: CircleDashed, tone: 'text-gray-400 dark:text-gray-500' }
     case 'in_check': return { Icon: Clock, tone: 'text-sky-600 dark:text-sky-300' }
-    case 'draft_ok': return { Icon: Check, tone: 'text-emerald-600 dark:text-emerald-400' }
-    // A count typed by someone who sees no stock: counted, nothing to compare, so it must not wear the green check of "matches stock".
-    case 'draft_counted': return { Icon: ClipboardCheck, tone: 'text-teal-600 dark:text-teal-400' }
-    case 'draft_issue': case 'draft_empty': return { Icon: X, tone: 'text-red-600 dark:text-red-400' }
+    case 'draft_ok': case 'draft_issue': case 'draft_counted': return { Icon: CircleDot, tone: DRAFT_ICON_TONE }
+    case 'draft_empty': return { Icon: CircleDot, tone: 'text-amber-600 dark:text-amber-400' }
     case 'pending': return { Icon: Hourglass, tone: 'text-amber-600 dark:text-amber-400' }
   }
 }
 
-function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, onCount, onNote, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, onLotCount, onLotSet, onMatches, onDiffers, onClear, questionOpen }: RowProps) {
+function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, changedHere, onCount, onNote, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, onLotCount, onLotSet, onClear, questionOpen }: RowProps) {
   const tr = makeTr(t)
   const id = String(product.id)
   const counting = selecting && countable
   // Where dates cannot tell the whole story the row is counted as one total, typed in directly. Figures typed on dates are not a total, so they are not shown as one.
   const oneTotal = lotCounts && countsByTotal(product, typedDraft)
   const draft = oneTotal && typedDraft && Object.keys(typedDraft.lots ?? {}).length ? { ...typedDraft, count: '', lots: undefined } : typedDraft
-  // Nothing is ticked by default: a row has a draft only after a person typed a count, said "matches stock" or "does not match".
+  // Nothing is ticked by default: a row has a draft only after a person typed a count or used the page's mark button.
   const selected = counting && draft?.selected === true
+  const held = countable && rowHoldsAction({ id }, { drafts: draft ? { [id]: draft } : {}, selecting, picks, changedHere, rowRefusals: refusal ? { [id]: refusal } : undefined })
   const entry = parseCount(draft?.count ?? '')
   const stockKnown = canViewStock && finiteQuantity(product.quantity)
   // Per received date (ic_lot_counts): the count is typed in the popover, per batch; the row shows their sum and opens the popover when it is touched.
@@ -235,7 +234,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   }
   if (wants('now')) {
     const unit = finiteQuantity(product.quantity) ? String(product.unit ?? '').trim() : ''
-    facts.push(['now', <span>{named('now')} {finiteQuantity(product.quantity) ? <StockQty qty={product.quantity} product={product} className="font-semibold tabular-nums" /> : unknownStock}{unit ? <>{' '}<span className="text-gray-500 dark:text-gray-400">{unit}</span></> : null}{finiteQuantity(product.damaged_quantity) && product.damaged_quantity > 0 ? <>{' '}<span data-damaged className="inline-flex items-center rounded-full bg-amber-50 px-1.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200" title={`${tr('inventory_check_held', 'Held')}: ${product.damaged_quantity}`}>{tr('inventory_check_held', 'Held')} {product.damaged_quantity}</span></> : null}</span>])
+    facts.push(['now', <span>{named('now')} {finiteQuantity(product.quantity) ? <StockQty qty={product.quantity} product={product} className="font-semibold tabular-nums" /> : unknownStock}{unit ? <>{' '}<span className="text-gray-500 dark:text-gray-400">{unit}</span></> : null}{finiteQuantity(product.damaged_quantity) && product.damaged_quantity > 0 ? <>{' '}<span data-damaged className="inline-flex items-center rounded bg-amber-50 px-1.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200" title={`${tr('inventory_check_held', 'Held')}: ${product.damaged_quantity}`}>{tr('inventory_check_held', 'Held')} {product.damaged_quantity}</span></> : null}</span>])
   }
   if (wants('counted')) {
     // Counted shows only while the count waits; it is amber when the count differed from the stock it was made against.
@@ -245,7 +244,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   if (wants('last')) {
     const who = product.check_by ? `@${product.check_by}` : ''
     const when = product.check_at ? fmtDateTime24(product.check_at) : ''
-    facts.push(['last', who || when ? <span title={[who, when].filter(Boolean).join(' · ')}><span className="sr-only">{tr('inventory_check_last_checked', 'Last checked')} </span>{[who, when].filter(Boolean).join(' · ')}</span> : null])
+    facts.push(['last', who || when ? <span title={[who, when].filter(Boolean).join(' · ')}><span className="sr-only">{tr('inventory_check_last_checked', 'Last checked')} </span>{[who, when].filter(Boolean).join('\u00a0· ')}</span> : null])
   }
   // A family heading carries no figure: its members need not all be on this page, so any sum here could be short.
   if (sales && !sales.folded) for (const key of sales.columns) {
@@ -266,52 +265,45 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   const popoverWord = worded ? statusWords : undefined
   const statusGlyph = kind ? (() => { const { Icon, tone } = statusIconOf(kind); return <Icon className={`h-5 w-5 ${tone}`} aria-hidden="true" /> })() : null
   const openLabel = tr('inventory_check_open_count', 'Check and count: {name}').replace('{name}', product.name)
-  const statusButtonClass = `inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-0 bg-transparent hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-9 lg:w-9 dark:hover:bg-zinc-800 ${kind && isDraftKind(kind) ? 'ring-2 ring-blue-300 dark:ring-blue-700' : ''}`
+  const statusButtonClass = `inline-flex h-11 w-8 shrink-0 items-center justify-center rounded-full border-0 bg-transparent hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-9 lg:w-9 dark:hover:bg-zinc-800 ${kind && isDraftKind(kind) ? 'ring-2 ring-blue-300 dark:ring-blue-700' : ''}`
   const statusNode = kind === null || !counting ? null : <PortalMenu align="auto" menuClassName="!rounded-xl" closeOnContentClick={false} onOutsidePress={swallowDismissClick} hidden={questionOpen}
       trigger={<button ref={statusRef} type="button" data-check-action="status" data-check-status-kind={kind} aria-label={openLabel} title={popoverWord ?? openLabel} className={statusButtonClass}>{statusGlyph}</button>}
       content={({ closeMenu }) => <InventoryCheckCountPopover product={product} draft={draft} byBatch={byBatch} loadLots={loadLots} canViewStock={canViewStock} canViewCounts={canViewCounts} locked={locked} t={t} statusIcon={statusGlyph} statusText={popoverWord ?? product.name} statusWord={popoverWord}
-        onClose={closeMenu} returnFocus={() => statusRef.current?.focus()} onAdvance={() => onAdvance(product.id)} onCount={onCount} onLotCount={(item, row, value) => onLotCount?.(item, row, value)} onMatches={(item, rows) => onMatches?.(item, rows)} onDiffers={item => onDiffers?.(item)} onClear={item => onClear?.(item)} onLotSet={onLotSet} />} />
+        onClose={closeMenu} returnFocus={() => statusRef.current?.focus()} onAdvance={() => onAdvance(product.id)} onCount={onCount} onLotCount={(item, row, value) => onLotCount?.(item, row, value)} onClear={item => onClear?.(item)} onLotSet={onLotSet} />} />
 
   const barcode = product.barcode || product.sku
   const expiry = expiryBadge(product.next_expiry_date, product.expiry_alert_days)
   const expiryName = expiry ? expiry.tone === 'expired' ? tr('expired', 'Expired') : expiry.tone === 'soon' ? tr('expiring_soon', 'Expiring soon') : tr('expiry', 'Expiry') : ''
-  const identity: Array<[string, ReactNode]> = []
-  if (barcode) identity.push(['barcode', <span {...copy(barcode)} className="break-all">{barcode}</span>])
-  if (product.brand) identity.push(['brand', <span {...copy(product.brand)}>{product.brand}</span>])
-  if (product.category) identity.push(['category', <span>{product.category}</span>])
-  // Price details ride the same wrapping line as the barcode and brand, from the fields the row already carries. The VALUE carries the colour (the Products tones, ProductRowParts VALUE_TONE) and its name only invisibly:
+  // Brand and category are not on the row (owner, 24 Dec): a press opens the product, which shows both.
+  // The prices follow the barcode on one wrapping line, as one group that never breaks inside. The VALUE carries the colour (the Products tones, ProductRowParts VALUE_TONE) and its name only invisibly:
   // sr-only text and a tooltip (owner, 17 Nov: drop the words "Selling price" and "Wholesale price", keep the values, highlighted).
+  const money: Array<[string, ReactNode]> = []
   const prices = priceText ? priceFacts(product as unknown as Record<string, unknown>, promotionRules, exchangeRate) : null
-  const priceFact = (key: 'selling' | 'wholesale', label: string, money: PriceMoney | null) => {
-    if (money && priceText) identity.push([key, <PriceValue data-price={key} tone={key} label={label} className="tabular-nums">{priceText(money.usd, money.khr ?? undefined)}</PriceValue>])
+  const priceFact = (key: 'selling' | 'wholesale', label: string, value: PriceMoney | null) => {
+    if (value && priceText) money.push([key, <PriceValue data-price={key} tone={key} label={label} className="tabular-nums">{priceText(value.usd, value.khr ?? undefined)}</PriceValue>])
   }
   if (prices) {
     priceFact('selling', tr('selling_price', 'Selling price'), prices.selling)
     priceFact('wholesale', tr('wholesale_price', 'Wholesale price'), prices.wholesale)
-    // The promotion is Products' own badge (rose pill); its word is dropped like the others and kept for screen readers and the tooltip.
+    // The promotion is Products' own badge, squared here; its word is dropped like the others and kept for screen readers and the tooltip.
     if (prices.promotion && priceText) {
       const promotion = prices.promotion
       const promotionLabel = tr('promotion', 'Promotion')
-      identity.push(['promotion', <span data-price="promotion" title={promotionLabel}><span className="sr-only">{promotionLabel} </span><ProductDiscountBadge product={{}} promotion={{ active: true, applied_price_usd: promotion.usd }} fmtUSD={usd => priceText(usd, promotion.khr ?? undefined)} label="" /></span>])
+      money.push(['promotion', <span data-price="promotion" className="[&>span:last-child]:rounded" title={promotionLabel}><span className="sr-only">{promotionLabel} </span><ProductDiscountBadge product={{}} promotion={{ active: true, applied_price_usd: promotion.usd }} fmtUSD={usd => priceText(usd, promotion.khr ?? undefined)} label="" /></span>])
     }
   }
   // Cost: only for a viewer who may see it AND only when the row carries it (the server sends it to nobody else). It is a button: the tap opens the calculated-cost float (the page owns it).
   const cost = costText && onOpenCost ? costFact(product as unknown as Record<string, unknown>) : null
   if (cost && costText && onOpenCost) {
     const costLabel = tr('label_cost', 'Cost price')
-    identity.push(['cost', <button type="button" data-price="cost" data-check-cost onClick={() => onOpenCost(product)} title={tr('cost_breakdown_title', 'Calculated cost price')} aria-label={`${costLabel}: ${tr('cost_breakdown_title', 'Calculated cost price')}`}
+    money.push(['cost', <button type="button" data-price="cost" data-check-cost onClick={() => onOpenCost(product)} title={tr('cost_breakdown_title', 'Calculated cost price')} aria-label={`${costLabel}: ${tr('cost_breakdown_title', 'Calculated cost price')}`}
       className="inline-flex min-h-6 items-center rounded border-0 bg-transparent p-0 text-left decoration-dotted underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
       <PriceValue tone="cost" className="tabular-nums">{cost.usd === null ? <CostValue value={null} fmt={value => costText(value)} t={key => tr(key, '')} /> : costText(cost.usd, cost.khr ?? undefined)}</PriceValue></button>])
   }
-  const dotted = (parts: Array<[string, ReactNode]>) => parts.map(([key, node], index) => index > 0
-    // The separator and the part after it are one unit, so a wrapped line can never start with (or hold) a lone "·".
-    ? <span key={key} className="inline-flex min-w-0 items-center gap-x-1.5"><span aria-hidden="true">·</span>{node}</span>
-    : <Fragment key={key}>{node}</Fragment>)
   const edge = moment ? MOMENT_EDGE[moment] : 'border-l-transparent'
   // A note the counter typed shows while the count waits; the server's own default sentence is never shown on the list, and a checked row has no note line.
   const note = waiting && product.check_note && product.check_note !== DEFAULT_COUNT_NOTE ? product.check_note : null
-  const waitingPill = waiting ? <span data-check-waiting className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"><Hourglass className="h-3 w-3" aria-hidden="true" />{waitingWord}</span> : null
-  let shown = 0
+  const waitingPill = waiting ? <span data-check-waiting className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"><Hourglass className="h-3 w-3" aria-hidden="true" />{waitingWord}</span> : null
 
   function onCountKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing || locked) return
@@ -336,39 +328,44 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
 
   return <li data-inventory-check-row={id} data-check-list-status={moment ?? undefined} data-selected={selected ? '' : undefined} data-unsaved={counting && draft ? '' : undefined} data-refused={refusal ? '' : undefined} data-scan-hit={scanHit ? '' : undefined}
     tabIndex={0} onClick={event => rowClickOpens(event, rowAction)} onKeyDown={onRowKeyDown} aria-label={rowOpenLabel}
-    className={`relative min-w-0 max-w-full cursor-pointer border-b border-l-2 border-b-gray-100 py-2 pl-2 pr-1 last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:border-b-gray-800 ${edge} ${counting && draft ? UNSAVED_ROW_CLASS : ''} ${scanHit ? 'rounded-sm ring-2 ring-primary-400 dark:ring-primary-300' : ''}`}>
+    className={`relative min-w-0 max-w-full cursor-pointer border-b border-l-2 border-b-gray-100 py-2 pl-2 pr-1 last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:border-b-gray-800 ${edge} ${held ? UNSAVED_ROW_CLASS : ''} ${scanHit ? 'rounded-sm ring-2 ring-primary-400 dark:ring-primary-300' : ''}`}>
     {/* A count waiting for an approver (ic_fix_stock) is shown ONCE on this surface: the status icon (the hourglass). The gutter mini tag of the review queue would repeat it. */}
-    {/* One compact line where the width allows: the image keeps its square, the name takes the room, the status icon and the count input sit beside it. */}
-    <div className="flex min-w-0 items-center gap-2" data-inventory-check-main>
-      {picks && onPick && countable ? <label className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center lg:h-10 lg:w-10">
+    {/* One compact line where the width allows: the image keeps its square, the name takes the room, the status icon and the count input sit beside it. Below 640px it is a grid: the name and code line reach the
+        right edge, and the icon and input sit beside the facts lines only. */}
+    <div className={`flex min-w-0 items-center gap-2 max-sm:grid max-sm:gap-y-0.5 ${picks && onPick && countable ? 'max-sm:grid-cols-[auto_auto_minmax(0,1fr)_auto]' : 'max-sm:grid-cols-[auto_minmax(0,1fr)_auto]'}`} data-inventory-check-main>
+      {picks && onPick && countable ? <label className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center max-sm:row-span-2 lg:h-10 lg:w-10">
         <input type="checkbox" data-check-pick className="h-5 w-5 cursor-pointer accent-slate-800" checked={picks.has(Number(product.id))} aria-label={product.name} onChange={() => onPick(product)} />
       </label> : null}
-      <button type="button" tabIndex={-1} onClick={openDetail} data-check-image data-row-open className="relative block aspect-square h-12 w-12 shrink-0 overflow-hidden rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:h-10 lg:w-10" aria-label={product.name} title={product.name}>
+      <button type="button" tabIndex={-1} onClick={openDetail} data-check-image data-row-open className="relative block aspect-square h-12 w-12 shrink-0 overflow-hidden rounded-lg max-sm:row-span-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:h-10 lg:w-10" aria-label={product.name} title={product.name}>
         <ProductImage src={product.image_path || undefined} alt="" className="absolute inset-0 h-full w-full rounded-lg object-cover" />
       </button>
-      <div className="min-w-0 flex-1 lg:contents">
-        <span className={`block min-w-0 ${NAME_BOX}`}>
+      <div className="min-w-0 flex-1 max-sm:contents lg:contents">
+        <span className={`block min-w-0 max-sm:col-span-2 ${NAME_BOX}`} data-check-name>
           <span className="block min-w-0" {...copy(product.name)}><ProductNameRail name={product.name} className="text-xs font-semibold leading-5 text-gray-800 dark:text-gray-100" /></span>
-          {identity.length || adornment || expiry || waitingPill ? <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-relaxed text-gray-500">{dotted(identity)}{adornment}{waitingPill}
-            {expiry ? <span data-expiry={expiry.tone} title={`${expiryName}: ${expiry.full}`} className={`inline-flex items-center rounded-full px-1.5 font-semibold ${expiry.tone === 'expired' ? 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300' : expiry.tone === 'soon' ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200' : 'bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-gray-300'}`}>{expiryName} {expiry.text}</span> : null}
+          {barcode || money.length || adornment || expiry || waitingPill ? <span data-check-identity className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-relaxed text-gray-500">
+            {barcode ? <span {...copy(barcode)} className="break-all">{barcode}</span> : null}
+            {money.length ? <span data-check-prices className="scroll-x-clean inline-flex max-w-full flex-nowrap items-center gap-x-2 whitespace-nowrap">{money.map(([key, node]) => <Fragment key={key}>{node}</Fragment>)}</span> : null}
+            {adornment}{waitingPill}
+            {expiry ? <span data-expiry={expiry.tone} title={`${expiryName}: ${expiry.full}`} className={`inline-flex items-center rounded px-1.5 font-semibold ${expiry.tone === 'expired' ? 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300' : expiry.tone === 'soon' ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200' : 'bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-gray-300'}`}>{expiryName} {expiry.text}</span> : null}
           </span> : null}
           {foldedSales}
         </span>
-        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-relaxed text-gray-600 lg:contents lg:text-xs dark:text-gray-300" data-inventory-check-meta>
-          {facts.map(([field, node]) => {
-            if (node === null) return <span key={field} aria-hidden="true" data-cell={field} className={cellClass(field, true)} />
-            const cellNode = <span data-cell={field} className={cellClass(field)}>{node}</span>
-            // Below the sheet width the separator and its cell wrap as one unit (never a lone "·" on a line); from lg up the wrapper vanishes and the cell is a grid cell.
-            return shown++ > 0 ? <span key={field} className="inline-flex min-w-0 items-center gap-x-1.5 lg:contents"><span aria-hidden="true" className="lg:hidden">·</span>{cellNode}</span> : <Fragment key={field}>{cellNode}</Fragment>
-          })}
+        {/* Below the sheet width every fact draws its dot in its own left gap, and the list starts one gap left of a line that clips there: the first fact of any wrapped line shows none. */}
+        <div data-check-facts className={`min-w-0 [clip-path:inset(-4px_0)] lg:contents ${counting ? '' : 'max-sm:col-span-2'} ${counting || facts.some(([, node]) => node !== null) ? '' : 'max-lg:hidden'}`}>
+          <div className="-ml-3 mt-0.5 flex min-w-0 flex-wrap items-center gap-y-1 text-[11px] leading-relaxed text-gray-600 lg:contents lg:text-xs dark:text-gray-300" data-inventory-check-meta>
+            {facts.map(([field, node]) => {
+              if (node === null) return <span key={field} aria-hidden="true" data-cell={field} className={cellClass(field, true)} />
+              return <span key={field} data-check-fact className={FACT_ITEM}><span data-cell={field} className={cellClass(field)}>{node}</span></span>
+            })}
+          </div>
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-1 lg:contents" data-inventory-check-side>
+      <div className={`flex shrink-0 items-center gap-1 max-sm:col-start-[-2] lg:contents ${counting ? '' : 'max-sm:hidden'}`} data-inventory-check-side>
         {selecting && !countable ? <span aria-hidden="true" data-cell="count-input" className={`hidden lg:block ${CELL_BOX.count} lg:shrink-0`} /> : null}
         {counting ? <span data-cell="count-input" className={`inline-flex items-center ${CELL_BOX.count} lg:shrink-0 lg:justify-end`}>
           {statusNode}
           <input data-check-count type="text" inputMode="decimal" autoComplete="off" value={draft?.count ?? ''} readOnly={locked || byBatch} placeholder={nowText} aria-label={countLabel} aria-invalid={entry.kind === 'invalid' ? true : undefined}
-            className={`h-10 w-16 min-w-0 rounded-lg border px-2 text-right text-xs tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 read-only:opacity-60 dark:bg-gray-900 lg:h-9 lg:w-[4.5rem] ${byBatch ? 'cursor-pointer read-only:opacity-100' : ''} ${entry.kind === 'invalid' ? 'border-red-500' : differs ? 'border-amber-500' : 'border-gray-300 dark:border-gray-600'}`}
+            className={`h-10 w-[3.25rem] min-w-0 rounded-lg border px-1.5 text-right text-xs tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 read-only:opacity-60 dark:bg-gray-900 lg:h-9 lg:w-16 ${byBatch ? 'cursor-pointer read-only:opacity-100' : ''} ${entry.kind === 'invalid' ? 'border-red-500' : differs ? 'border-amber-500' : 'border-gray-300 dark:border-gray-600'}`}
             onChange={event => onCount(product, event.target.value)} onClick={byBatch ? () => statusRef.current?.click() : undefined} onFocus={event => event.currentTarget.select()} onKeyDown={onCountKeyDown} />
         </span> : null}
       </div>

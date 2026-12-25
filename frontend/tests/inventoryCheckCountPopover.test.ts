@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createHarness, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
 import { isDraftKind, ROW_STATUS_WORDS, rowStatusKind } from '../src/components/inventory/inventoryCheckStatus.ts'
 import type { InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct } from '../src/types/inventoryChecks.ts'
+import { UNSAVED_ROW_CLASS } from '../src/components/inventory/inventoryCheckGroups.ts'
 
 // 14 Nov: the row's status ICON opens a compact count popover. Counting is per received date (batch) and primary when ic_lot_counts is on: the product's batches are read ONCE when the
 // popover opens (never for the page), a count box on each, the row total is their sum; a product with no batch counts one total. Nothing is ticked by default. No cost anywhere.
@@ -39,7 +40,7 @@ assert.ok(isDraftKind('draft_ok') && !isDraftKind('checked') && !isDraftKind('pe
 // Both language packs name every kind and every popover word (no English in km.json).
 const pack = (name: string) => JSON.parse(readFileSync(new URL(`../src/lang/${name}.json`, import.meta.url), 'utf8')) as Record<string, string>
 const en = pack('en'), km = pack('km')
-const keys = [...Object.values(ROW_STATUS_WORDS).map(entry => entry.key), 'inventory_check_open_count', 'inventory_check_popover_total', 'inventory_check_popover_matches', 'inventory_check_popover_differs', 'inventory_check_popover_clear',
+const keys = [...Object.values(ROW_STATUS_WORDS).map(entry => entry.key), 'inventory_check_open_count', 'inventory_check_popover_total', 'inventory_check_popover_clear',
   'inventory_check_popover_loading', 'inventory_check_popover_failed', 'inventory_check_popover_more', 'inventory_check_lot_dates', 'inventory_check_counted_rows', 'inventory_check_mark_page_checked']
 for (const key of keys) {
   assert.ok(typeof en[key] === 'string' && en[key].length > 0, `en has ${key}`)
@@ -71,8 +72,6 @@ const base = {
   onCount: (item: InventoryCheckProduct, value: string) => { calls.push(['count', item.id, value]) },
   onNote: (item: InventoryCheckProduct, value: string) => { calls.push(['note', item.id, value]) },
   onLotCount: (item: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => { calls.push(['lot', item.id, row.batchId, value]) },
-  onMatches: (item: InventoryCheckProduct, rows?: InventoryCheckLotRow[]) => { calls.push(['matches', item.id, rows?.map(row => row.batchId)]) },
-  onDiffers: (item: InventoryCheckProduct) => { calls.push(['differs', item.id]) },
   onClear: (item: InventoryCheckProduct) => { calls.push(['clear', item.id]) },
 }
 const harness = await createHarness({})
@@ -110,6 +109,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.ok(flat(lots[0]).includes('02/09/2026'), 'the received date')
     assert.ok(flat(lots[0]).includes('6'), 'the stock of the batch now')
     assert.equal(inPopover(s, 'data-popover-lot-count').length, 2, 'a count box on each batch')
+    assert.ok(inPopover(s, 'data-popover-lot-count').every(node => node.className.split(/\s+/).includes('w-14')), 'narrow boxes (owner, 24 Dec)')
     assert.ok(!/cost|price/i.test(popover(s).textContent), 'no cost or price in it')
     await s.click(action(s, 'close'))
     assert.equal(popoverOpen(s), false, 'closed with its X')
@@ -135,6 +135,13 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.deepEqual([texts('data-popover-lot-delta'), texts('data-popover-delta'), texts('data-popover-left')], [['+9'], [], ['1 date left']])
     await s.render({ ...base, drafts: { 701: { selected: true, count: '15', checked: false, note: '', lots: { 91: { count: '5', seen: 6 }, 92: { count: '10', seen: 3 } } } } })
     assert.deepEqual([texts('data-popover-lot-delta'), texts('data-popover-delta'), texts('data-popover-left')], [['−1', '+7'], ['+6'], []])
+  }],
+  ['a per-date entry that holds a typed number wears the row highlight; an empty one does not', async () => {
+    const s = await mount({ drafts: { 701: { selected: true, count: '5', checked: false, note: '', lots: { 91: { count: '5', seen: 6 } } } } })
+    await open(s)
+    const line = (id: number) => inPopover(s, 'data-popover-lot').find(node => node.getAttribute('data-popover-lot') === String(id)) as MemoryNode
+    assert.ok(line(91).className.includes(UNSAVED_ROW_CLASS), 'typed')
+    assert.ok(!line(92).className.includes(UNSAVED_ROW_CLASS), 'empty')
   }],
   ['the row’s own count box shows the sum, is read-only while batches are counted, and touching it opens the same popover', async () => {
     loads.length = 0
@@ -172,19 +179,17 @@ const cases: Array<[string, () => Promise<void>]> = [
     s = await mount({ canViewStock: false, canViewCounts: false })
     await open(s)
     assert.equal(loads.length, 0, 'a viewer who sees no stock reads no batches')
-    assert.equal(s.findAll(node => node.getAttribute('data-popover-action') === 'matches' && popover(s).contains(node)).length, 0, 'and has no "matches stock"')
-    assert.equal(s.findAll(node => node.getAttribute('data-popover-now') !== null).length, 0, 'nor a stock figure')
+    assert.equal(s.findAll(node => node.getAttribute('data-popover-now') !== null).length, 0, 'no stock figure')
   }],
-  ['the options: matches stock (tick), does not match (x) and clear; matches fills every batch it is showing, and clear needs something to clear', async () => {
+  // ---- owner 24 Dec: the typed number sits beside the figure before it, so only Reset stays. ----
+  ['the only actions are Reset and Close, both icons with a name; no check or x button; Reset needs something to clear', async () => {
     const s = await mount()
     await open(s)
+    const names = s.findAll(node => node.tagName === 'BUTTON' && node.getAttribute('data-popover-action') !== null && popover(s).contains(node)).map(node => node.getAttribute('data-popover-action'))
+    assert.deepEqual(names, ['clear', 'close'])
     assert.equal(isDisabled(action(s, 'clear')), true, 'nothing to clear yet')
-    await s.click(action(s, 'matches'))
-    assert.deepEqual(calls.at(-1), ['matches', 701, [91, 92]], 'the tick fills each batch with its own stock')
-    await s.click(action(s, 'differs'))
-    assert.deepEqual(calls.at(-1), ['differs', 701])
-    for (const name of ['matches', 'differs', 'clear', 'close']) {
-      const button = action(s, name)
+    for (const name of names) {
+      const button = action(s, name as string)
       assert.equal(button.textContent.trim(), '', `${name} is an icon`)
       assert.ok((button.getAttribute('aria-label') || '').length > 0 && button.getAttribute('title'), `${name} has a name and a tooltip`)
     }
@@ -193,11 +198,17 @@ const cases: Array<[string, () => Promise<void>]> = [
     await s.click(action(s, 'clear'))
     assert.deepEqual(calls.at(-1), ['clear', 701])
   }],
-  ['a product with no batch: matches stock sends no batches, so the page fills the total', async () => {
-    const s = await mount()
-    await open(s, 702)
-    await s.click(action(s, 'matches'))
-    assert.deepEqual(calls.at(-1), ['matches', 702, undefined])
+  ['the header is two lines: icon, name, Reset, Close; then the status words with Now at the right; entries come first in the focus order, then Reset, then Close', async () => {
+    const s = await mount({ products: [{ id: 701, name: 'Rose serum', quantity: 9, check_status: 'issue', check_approval: 'waiting' }], lotCounts: false })
+    await open(s)
+    assert.equal(inPopover(s, 'data-popover-options').length, 0, 'no separate button row')
+    const header = inPopover(s, 'data-popover-header')[0]
+    const [top, second] = header.children
+    assert.ok(top.contains(action(s, 'clear')) && top.contains(action(s, 'close')) && top.textContent.includes('Rose serum'), 'line 1: name, Reset, Close')
+    assert.ok(second.contains(inPopover(s, 'data-popover-status-word')[0]) && second.contains(inPopover(s, 'data-popover-now')[0]), 'line 2: the status words and Now')
+    assert.ok(header.className.includes('order-first'), 'drawn above the entries')
+    const stops = s.findAll(node => ['BUTTON', 'INPUT'].includes(node.tagName) && popover(s).contains(node)).map(node => node.getAttribute('data-popover-action') ?? 'entry')
+    assert.deepEqual(stops, ['entry', 'clear', 'close'], 'focus order follows the document: the entries, Reset, Close')
   }],
   ['a failed batch read is said in words and nothing can be counted until it is opened again; a locked list changes nothing', async () => {
     failLoads = true
@@ -205,13 +216,13 @@ const cases: Array<[string, () => Promise<void>]> = [
     await open(s)
     assert.equal(inPopover(s, 'data-popover-failed').length, 1, 'the failure is shown, not an empty list')
     assert.equal(inPopover(s, 'data-popover-lot').length + inPopover(s, 'data-popover-single').length, 0, 'no entries to fill in')
-    assert.equal(isDisabled(action(s, 'matches')), true, 'and no answer to give')
+    assert.equal(isDisabled(action(s, 'clear')), true, 'and nothing to reset')
     failLoads = false
     await s.unmount(); live.pop()
     s = await mount({ locked: true })
     await open(s)
     assert.ok(inPopover(s, 'data-popover-lot-count').every(node => node.getAttribute('readonly') !== null || (node as unknown as { readOnly?: boolean }).readOnly === true), 'a submission is on its way: every box is read-only')
-    assert.equal(isDisabled(action(s, 'matches')) && isDisabled(action(s, 'differs')), true)
+    assert.equal(isDisabled(action(s, 'clear')), true, 'and Reset waits too')
   }],
   ['Full stock adjusters get a Set button beside a typed batch count that differs; others never do', async () => {
     const drafts = { 701: { selected: true, count: '4', checked: false, note: '', lots: { 91: { count: '4', seen: 6 }, 92: { count: '3', seen: 3 } } } }
@@ -281,11 +292,11 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(inPopover(s, 'data-popover-status-word').length, 0, 'a checked or not counted row: the product name only, no status word')
   }],
   // ---- E (review F7): a blind count has its own icon; a waiting count keeps its recorded status readable in the header. ----
-  ['a count typed by a viewer who sees no stock wears its own icon, not the green check of matches stock; a pending row names the status recorded before it', async () => {
+  ['a count typed by a viewer who sees no stock wears the one neutral draft icon, never a check or an x; a pending row names the status recorded before it', async () => {
     const blind = await mount({ products: [{ id: 951, name: 'Q', quantity: 5, check_status: 'not_checked' }], canViewStock: false, canViewCounts: false, lotCounts: false, drafts: { 951: { selected: true, count: '4', checked: false, note: '' } } })
     const svg = statusButton(blind, 951).querySelectorAll('svg')[0]
     assert.equal(statusButton(blind, 951).getAttribute('data-check-status-kind'), 'draft_counted')
-    assert.ok((svg.getAttribute('class') ?? '').includes('lucide-clipboard-check') && !(svg.getAttribute('class') ?? '').includes('lucide-check '), 'blind count: its own icon, distinct from the green check')
+    assert.ok((svg.getAttribute('class') ?? '').includes('lucide-circle-dot') && !/lucide-(check|x|clipboard-check) /.test((svg.getAttribute('class') ?? '') + ' '), 'blind count: the neutral draft icon')
     await blind.unmount(); live.pop()
     const s = await mount({ products: [{ id: 952, name: 'P', quantity: 5, check_status: 'issue', check_pending: true }], lotCounts: false })
     await open(s, 952)
@@ -322,7 +333,8 @@ const cases: Array<[string, () => Promise<void>]> = [
     const expected: Array<[number, string, string, string, boolean]> = [
       [801, 'not_checked', 'lucide-circle-dashed', 'text-gray-400', false], [802, 'in_check', 'lucide-clock', 'text-sky-600', false], [803, 'checked', 'lucide-circle-dashed', 'text-gray-400', false],
       [804, 'checked', 'lucide-circle-dashed', 'text-gray-400', false], [805, 'pending', 'lucide-hourglass', 'text-amber-600', false],
-      [806, 'draft_ok', 'lucide-check', 'text-emerald-600', true], [807, 'draft_issue', 'lucide-x', 'text-red-600', true], [808, 'draft_empty', 'lucide-x', 'text-red-600', true],
+      // owner, 24 Dec: a typed count shows one neutral dot, never a check or an x; the words and the amber box carry any difference.
+      [806, 'draft_ok', 'lucide-circle-dot', 'text-blue-600', true], [807, 'draft_issue', 'lucide-circle-dot', 'text-blue-600', true], [808, 'draft_empty', 'lucide-circle-dot', 'text-amber-600', true],
     ]
     for (const [id, kind, icon, tone, ring] of expected) {
       const got = glyph(id)

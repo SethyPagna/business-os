@@ -355,6 +355,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const [detail, setDetail] = useState<InventoryCheckProduct | null>(null)
   const [fixStock, setFixStock] = useState<FixStockOpening | null>(null)
   const [costFor, setCostFor] = useState<InventoryCheckProduct | null>(null)
+  // Products a direct Set changed in this visit: their rows stay highlighted until the list is read again.
+  const [changedHere, setChangedHere] = useState<ReadonlySet<number>>(() => new Set())
+  const markSetHere = (id: number) => setChangedHere(previous => new Set(previous).add(id))
   const [historyPage, setHistoryPage] = useState<number | null>(null)
   const [historyReload, setHistoryReload] = useState(0)
   const [history, setHistory] = useState<InventoryCheckHistoryResult | null>(null)
@@ -522,7 +525,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
                 return
               }
               if (raw.extras.summary) summaryScope.current = stepScope
-              setChangedIds([]); lotsReadSince.current.clear()
+              setChangedIds([]); lotsReadSince.current.clear(); setChangedHere(new Set())
               setData(previous => wiredResult(raw, previous))
               setLoadedKey(scopeKey)
               return
@@ -572,6 +575,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
             if (products.simple !== true) summaryScope.current = ''
             else if (products.facets) summaryScope.current = stepScope
             setData(previous => products.simple && !products.facets && previous ? { ...products, summary: previous.summary, facets: previous.facets, facetsLimited: previous.facetsLimited } : products)
+            setChangedHere(new Set())
             setLoadedKey(scopeKey)
             checkStateRetried.current = false; checkedOnRetried.current = false
           }
@@ -860,16 +864,6 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const draftHandlers = {
     // A typed total replaces any figures typed by date: a product is counted one way or the other.
     onCount: (product: InventoryCheckProduct, value: string) => patchDraft(product, current => ({ count: value, checked: false, selected: value.trim() !== '' ? true : current.selected, lots: undefined, stocked: undefined })),
-    // "Matches stock" from the popover: every batch shown is filled with the stock it showed (a product with no batch, its total).
-    onMatches: (product: InventoryCheckProduct, rows?: InventoryCheckLotRow[]) => {
-      if (rows?.length) patchDraft(product, () => {
-        const lots = Object.fromEntries(rows.map(row => [String(row.batchId), { count: String(row.quantity), seen: row.quantity }]))
-        return { lots, count: countTextFromLots(lots), checked: false, selected: true, stocked: stockedDatesOf(product) }
-      })
-      else if (finiteQuantity(product.quantity)) patchDraft(product, () => ({ count: String(product.quantity), checked: true, selected: true, lots: undefined }))
-    },
-    // "Does not match": the entries are emptied and the row waits, picked, for the count the person found.
-    onDiffers: (product: InventoryCheckProduct) => patchDraft(product, () => ({ count: '', checked: false, selected: true, lots: undefined })),
     onClear: (product: InventoryCheckProduct) => patchDraft(product, () => ({ count: '', checked: false, selected: false, note: '', lots: undefined })),
     onNote: (product: InventoryCheckProduct, value: string) => patchDraft(product, () => ({ note: value })),
     // "Count is right": a count typed by date is from now on measured against what each date holds now, or the next Submit would be refused again.
@@ -883,8 +877,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     }),
   }
   // One tap for the whole page: every countable row without a count is answered "matches stock". Nothing is written until Submit.
-  // Counting per received date (ic_lot_counts): a product whose row carries its stocked batches gets one line per stocked batch (each with the figure it showed; empty dates never), exactly what the popover's
-  // tick writes; submit splits those lines within capabilities.lotLinesPerSubmission. A product with no stocked date, or one counted as one total (countsByTotal), is answered on its total.
+  // Counting per received date (ic_lot_counts): a product whose row carries its stocked batches gets one line per stocked batch (each with the figure it showed; empty dates never); submit splits those lines within
+  // capabilities.lotLinesPerSubmission. A product with no stocked date, or one counted as one total (countsByTotal), is answered on its total.
   async function markPageChecked() {
     if (submitAttempt.current) return
     const perBatch = lotCountsOn && !!branchId
@@ -898,7 +892,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         const product = refreshed.get(Number(listed.id)) ?? listed
         const id = String(product.id), seen = finiteQuantity(product.quantity) ? product.quantity : null
         const entry = result[id]
-        // A row the counter already answered is never overwritten: a chosen status ("Does not match" waits for its count with an empty box), any date typed (valid or not: one typo blanks the row total), or a count.
+        // A row the counter already answered is never overwritten: a picked row whose number was erased (it waits for its count with an empty box), any date typed (valid or not: one typo blanks the row total), or a count.
         if (seen === null || (entry && (entry.selected || entry.count.trim() !== '' || Object.keys(entry.lots ?? {}).length > 0))) continue
         const dates = perBatch && !countsByTotal(product, entry) ? product.lot_rows ?? [] : []
         if (dates.length > 0) {
@@ -965,6 +959,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       setData(previous => wiredResult(next, previous))
       readAgainIfDatesMiss(id, next)
       ownSets.current.set(id, Date.now())
+      markSetHere(id)
       patchDraft(product, current => { const lots = { ...(current.lots ?? {}) }; delete lots[String(plan.batchId)]; return { lots, count: countTextFromLots(lots) } })
       notify(tr('inventory_check_set_done', 'Stock set'), 'success')
       // The writer closes the Issue itself when every recorded line matches after the Set and no approval waits, and says so (issue_closed): the row is patched from that flag, nothing is sent or read.
@@ -1259,7 +1254,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   if (lotCountsOn) for (const [id, entry] of Object.entries(drafts)) if (entry.totalOnly && entry.count.trim() === '') rowRefusals[id] = tr('inventory_check_total_only_row', 'Count as one total')
   // Fetched already (the usual case: it came with the answer): drawn directly, so no Suspense turn and no flat frame. Otherwise the lazy wrapper, as before.
   const GroupedList = groupedListLoaded()?.default ?? InventoryCheckGroupedList
-  const listRowProps = { products: visibleProducts, drafts, selecting, rowRefusals, locked: busy || !!submitAttempt.current, ...(issuingNow ? { picks, onPick: togglePick } : {}), canViewStock: access.fields.stock, canViewCounts,
+  const listRowProps = { products: visibleProducts, drafts, selecting, rowRefusals, changedHere, locked: busy || !!submitAttempt.current, ...(issuingNow ? { picks, onPick: togglePick } : {}), canViewStock: access.fields.stock, canViewCounts,
     ...(access.fields.price ? { priceText, promotionRules: data?.promotionRules, exchangeRate } : {}),
     // Cost only for a viewer canViewAcquisitionCosts allows (fields.cost); the Worker sends the cost keys to nobody else either.
     ...(access.fields.cost ? { costText: priceText, onOpenCost: setCostFor } : {}), focusRequest, onCountEntered: onCommitted, t, onOpenProduct: setDetail, ...draftHandlers, ...(sales ? { sales } : {}),
@@ -1652,7 +1647,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         {fixStock ? <Suspense fallback={null}><FastStockInModal
           branchOptions={branches.map(branch => ({ value: String(branch.id), label: branch.name }))} defaultBranchId={fixStock.branchId} initialMode="set" lockMode="set" initialHeader={{ branchId: String(fixStock.branchId) }}
           initialLines={[{ mode: 'set', quantity: fixStock.quantity, reason: fixStock.reason, ...fixStock.requestId ? { requestId: fixStock.requestId } : {}, product: fixStockCandidate(fixStock, branches.find(branch => branch.id === fixStock.branchId)?.name ?? null) }]}
-          tr={(key: string, fallback?: string) => tr(key, fallback ?? key)} notify={notify} onClose={() => setFixStock(null)} onDone={() => { const id = Number(fixStock.product.id); if (wiredRaw.current && wiredNow && Number.isSafeInteger(id)) void refreshChanged([id]); else reloadAll() }} /></Suspense> : null}
+          tr={(key: string, fallback?: string) => tr(key, fallback ?? key)} notify={notify} onClose={() => setFixStock(null)} onDone={() => { const id = Number(fixStock.product.id); if (wiredRaw.current && wiredNow && Number.isSafeInteger(id)) { markSetHere(id); void refreshChanged([id]) } else reloadAll() }} /></Suspense> : null}
         {sheetTask ? <InventoryCheckTaskDetailsSheet key={sheetTask.id} task={sheetTask} t={t} compact={compact} busy={tasks.busy || controlsLocked} inTask={taskView && sheetTask.id === taskId}
           canWork={access.canWorkTasks} canIssue={tasks.board?.capabilities.issue === true} seeStock={access.fields.stock} onClose={() => setDetailsId('')}
           onOpen={() => { leaveSheet(); onSelect({ branchId, sessionId: '', taskId: sheetTask.id }) }} onApprove={task => { leaveSheet(); void approveTask(task) }}

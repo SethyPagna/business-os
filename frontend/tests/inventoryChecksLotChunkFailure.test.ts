@@ -117,7 +117,6 @@ try {
   const surface = await mount()
   await surface.type(rowInput(surface, '13'), '3')
   await openCount(surface, '12')
-  await surface.click(surface.find(node => node.getAttribute('data-popover-action') === 'differs', 'differs'))
   await new Promise(resolve => setTimeout(resolve, 100))
   console.error = savedError
   assert.ok(attempts >= 1)
@@ -125,7 +124,7 @@ try {
   assert.equal(rowCount(surface, '13').value, '3', 'the unsubmitted count survived')
   assert.equal(surface.findAll(node => node.getAttribute('data-inventory-check-popover') !== null).length, 1, 'the popover stays open')
   assert.equal(surface.findAll(node => node.getAttribute('data-popover-chunk-failed') !== null).length, 1, 'a compact inline message is shown')
-  assert.equal(surface.findAll(node => node.getAttribute('data-popover-action') === 'differs').length, 1, 'the quick answers still work')
+  assert.equal(surface.findAll(node => node.getAttribute('data-popover-action') === 'clear').length, 1, 'Reset still works')
   delete (doubles as Record<string, unknown>)[chunkKey]
   await surface.click(surface.find(node => node.getAttribute('data-popover-action') === 'retry-entries', 'retry'))
   await new Promise(resolve => setTimeout(resolve, 100))
