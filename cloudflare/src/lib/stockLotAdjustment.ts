@@ -541,7 +541,7 @@ export async function applyStockLotSetDates(
   const writeParams = {
     ...guardParams, lines: JSON.stringify(moving.map(change => ({ b: change.line.batchId, to: change.line.quantity }))), branchQty: branchAfter, branchExists: after.branchExists,
     productDelta: exactFigure(branchAfter - branchQuantity), actor: user.id, actorName: actorSnapshot(user), digest: requestDigest, operations: JSON.stringify(operations),
-    group, payload: JSON.stringify({ applier: STOCK_LOT_SET_KIND, operation_id: group, generation: 0 }), label: `Set ${productName} on ${moving.length} received date${moving.length === 1 ? '' : 's'}`,
+    group, payload: JSON.stringify({ applier: STOCK_LOT_SET_KIND, operation_id: group, generation: 0 }), label: `Set ${productName} on ${moving.length} received date${moving.length > 1 ? 's' : ''}`,
   }
   const statements: Statement[] = [
     ...guards,

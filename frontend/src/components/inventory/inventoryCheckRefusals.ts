@@ -23,6 +23,7 @@ export const REFUSAL_MESSAGES: Record<string, { key: string; fallback: string }>
   inventory_check_too_many_lines: { key: 'inventory_check_error_too_many_lines', fallback: 'This count is larger than one submission can carry. Submit part of it, then the rest.' },
   inventory_check_too_many_products: { key: 'inventory_check_error_too_many_lines', fallback: 'This count is larger than one submission can carry. Submit part of it, then the rest.' },
   inventory_check_lots_incomplete: { key: 'inventory_check_error_lots_incomplete', fallback: 'A received date is not counted, or stock arrived on another date. Count every received date, then submit again. Your counts are kept.' },
+  inventory_check_dates_not_total: { key: 'inventory_check_error_dates_not_total', fallback: 'Nothing was submitted. The received dates do not add up to the total. Other counts are kept.' },
   inventory_check_total_only: { key: 'inventory_check_error_total_only', fallback: 'Nothing was submitted. Count the marked products as one total. Other counts are kept.' },
   inventory_check_no_lot: { key: 'inventory_check_error_no_lot', fallback: 'No received date, so this count can\'t be approved. Reject it, then use Set on Products.' },
   inventory_check_stock_write_refused: { key: 'inventory_check_error_write_refused', fallback: 'Stock could not be updated for some products. Try again.' },
