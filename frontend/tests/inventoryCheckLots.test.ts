@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createHarness, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
-import { parseCountDraft } from '../src/components/inventory/inventoryCheckCountDrafts.ts'
+import { parseCountDraft, serializeCountDraft } from '../src/components/inventory/inventoryCheckCountDrafts.ts'
 import { countCheck, countDiffers, countsByTotal, incompleteLotAnswers, lotsSeenNow,lotCountOf, lotLines, lotTotals, splitSubmission, staleLotFigures, stockedDatesOf, submissionLineCost, uncountedDates, type LotDraft } from '../src/components/inventory/inventoryCheckLots.ts'
 import { patchWiredLots, patchWiredRaw, setToAmount, wiredListParams, wiredResult, type WiredList } from '../src/components/inventory/inventoryWired.ts'
 import type { InventoryCheckProduct } from '../src/types/inventoryChecks.ts'
@@ -58,8 +58,8 @@ import type { InventoryCheckProduct } from '../src/types/inventoryChecks.ts'
 
   // A draft stored before this version wrote the sum of the dates as the count: the dates are kept, the total is asked for.
   const old = parseCountDraft({ v: 1, entries: { '5': { selected: true, count: '16', checked: false, note: '', name: 'A', seen: 16, lots: typed('6', '10') }, '6': { selected: true, count: '3', checked: false, note: '', name: 'B', seen: 4 } } })!
-  assert.deepEqual([old.v, old.entries['5'].count, old.entries['5'].lots, old.entries['6'].count], [2, '', typed('6', '10'), '3'])
-  assert.equal(parseCountDraft({ v: 2, entries: { '5': { selected: true, count: '16', checked: false, note: '', name: 'A', seen: 16, lots: typed('6', '10') } } })!.entries['5'].count, '16', 'a typed total stays')
+  assert.deepEqual([old.v, old.entries['5'].count, old.entries['5'].lots, old.entries['6'].count], [1, '', typed('6', '10'), '3'])
+  assert.equal(parseCountDraft({ v: 1, totals: true, entries: { '5': { selected: true, count: '16', checked: false, note: '', name: 'A', seen: 16, lots: typed('6', '10') } } })!.entries['5'].count, '16', 'a typed total stays')
 
   assert.equal(countsByTotal(product), false, 'dates that add up are counted by date')
   assert.equal(countsByTotal({ quantity: 11, lot_rows: [dateRow(1, 5), dateRow(2, 3)] }), true, 'units on no date')
@@ -261,3 +261,14 @@ try {
 } finally { await harness.close() }
 if (failures.length) throw new Error(`${failures.length} of ${cases.length} lot-count cases failed:\n  - ${failures.join('\n  - ')}`)
 console.log(`PASS inventoryCheckLots: rules, 05a red case, stale figures, Set patch with no page read, ${cases.length} mounted row cases`)
+
+// ---- review P1-3: a page rolled back to before this change reads what this one writes, or its autosave erases every count -------------------------------------
+{
+  // The parser of the page at 86b8be62a, as far as it decides whether a record is read at all.
+  const oldPageReads = (raw: { v?: unknown; entries?: Record<string, { count: string; lots?: unknown }> }) => raw.v === 1 && raw.entries ? raw.entries : null
+  const written = serializeCountDraft({ '5': { selected: true, count: '16', checked: false, note: '', name: 'A', seen: 16, lots: { '7': { count: '6', seen: 6 }, '9': { count: '10', seen: 10 } } } }, null)!
+  const read = oldPageReads(JSON.parse(JSON.stringify(written)))
+  assert.ok(read, 'the old page reads the record')
+  assert.deepEqual([read['5'].count, read['5'].lots], ['16', { '7': { count: '6', seen: 6 }, '9': { count: '10', seen: 10 } }], 'total and dates')
+  assert.equal(parseCountDraft(written)!.entries['5'].count, '16', 'this page keeps a typed total')
+}
