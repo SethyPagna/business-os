@@ -3031,20 +3031,9 @@ function ProductsFullEditor() {
         ? tr('bulk_branch_skipped_note', '{count} product(s) with no stock were skipped.').replace('{count}', String(skippedIds.length))
         : ''
       const summary = skippedMessage && !done && !failed ? skippedMessage : [movedMessage, skippedMessage].filter(Boolean).join(' ')
-      // The Undo of a transfer is the server's own entry, listed under Branches: say so, with the way there.
+      // The Undo of a transfer is the server's own entry, listed under Branches: say so.
       const where = tr('product_undo_where_branch_history', 'Undo the stock transfer from Branches → History.', 'ត្រឡប់ការផ្ទេរស្តុកវិញពី សាខា → ប្រវត្តិ។')
-      if (!movedAny || !can('branches', 'transfer')) {
-        notify([summary, movedAny ? where : ''].filter(Boolean).join(' '), failed || skippedIds.length ? 'warning' : 'success')
-        return
-      }
-      const go = await askToConfirm({
-        title: tr('bulk_change_branch', 'Change Branch'),
-        message: summary,
-        items: [{ label: tr('product_undo_where_label', 'Where', 'ទីកន្លែង'), value: where }],
-        confirmLabel: `${tr('branches', 'Branches')} →`,
-        cancelLabel: tr('back', 'Back'),
-      })
-      if (go) navigateTo('branches')
+      notify([summary, movedAny ? where : ''].filter(Boolean).join(' '), failed || skippedIds.length ? 'warning' : 'success')
     } finally {
       setBulkActionBusy(false)
     }

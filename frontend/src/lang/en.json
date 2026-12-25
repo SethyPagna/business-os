@@ -4986,7 +4986,7 @@
   "product_err_too_many": "Choose at most {max} products at a time. Nothing was changed.",
   "product_err_closed_branch": "{name} still has units at {branch}, which is switched off. Nothing was changed.",
   "product_err_undo_removed": "A product of this change was removed since. Nothing was changed.",
-  "product_branch_moved_from":"{count} product(s) moved from {branch}.",
+  "product_branch_moved_from": "{count} product(s) moved from {branch}.",
   "product_branch_not_moved_from": "{count} product(s) not moved from {branch}: {error}",
   "request_still_saving": "Still saving. Wait a moment and try again.",
   "product_save_result_unknown": "The product may already be saved. Check Products before saving again.",

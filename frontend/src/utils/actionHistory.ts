@@ -588,5 +588,5 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
     undoServer,
     redoServer,
     checkReceipt,
-  }), [actorScope, enabled, busy, checkReceipt, forgetPageActions, isAdmin, pushAction,redo, redoServer, redoStack, refreshServerItems, requestServerItems, serverItems, undo, undoServer, undoStack, userFilter, userOptions])
+  }), [actorScope, enabled, busy, checkReceipt, forgetPageActions, isAdmin, pushAction, redo, redoServer, redoStack, refreshServerItems, requestServerItems, serverItems, undo, undoServer, undoStack, userFilter, userOptions])
 }
