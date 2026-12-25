@@ -401,6 +401,22 @@ async function listEnabledChatProviders(env: Env, preferredProviderId?: number |
   return [...preferred, ...others]
 }
 
+const MAX_AGREED_PROVIDERS = 20
+
+/**
+ * The enabled providers this visitor agreed to, or null when the page has to ask (again) with the names.
+ * The sent ids are only compared with the ids the status answer lists. With no named provider the general
+ * wording is all the page could show, so it stands.
+ */
+export async function listAgreedChatProviders(env: Env, preferredProviderId: number | null | undefined, agreed: unknown): Promise<AnyRow[] | null> {
+  const rows = await listEnabledChatProviders(env, preferredProviderId)
+  const named = rows.filter((row) => getProviderMeta(trim(row.provider).toLowerCase()))
+  if (!named.length) return rows
+  const ids = new Set<unknown>(Array.isArray(agreed) ? agreed.slice(0, MAX_AGREED_PROVIDERS) : [])
+  const allowed = named.filter((row) => ids.has(trim(row.provider).toLowerCase()))
+  return allowed.length ? allowed : null
+}
+
 // The providers a shopper's question can reach, in the order the chat tries
 // them, as the public storefront may show them: a display name and a stable
 // id, never the row's own name, model, key or account. A provider this build
@@ -520,14 +536,17 @@ export async function generatePortalAiResponse(env: Env, {
   question,
   products,
   visitorFingerprint = 'anonymous',
+  providers: agreedRows,
 }: {
   config: PortalAiConfig
   profile: AnyRow
   question: string
   products: AnyRow[]
   visitorFingerprint?: string
+  /** From listAgreedChatProviders: the only ones a shopper's question may reach. */
+  providers?: AnyRow[]
 }) {
-  const providers = await listEnabledChatProviders(env, config.aiProviderId)
+  const providers = agreedRows ?? await listEnabledChatProviders(env, config.aiProviderId)
   if (!providers.length) {
     throw new Error('Portal AI provider is not configured yet')
   }

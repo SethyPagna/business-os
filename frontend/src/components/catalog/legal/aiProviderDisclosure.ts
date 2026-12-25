@@ -156,7 +156,16 @@ export function aiConsentOutdated(store: AiConsentStore | null, state: AiProvide
   return agreedIds(store) !== null && !aiConsentGiven(store, state)
 }
 
+// The ids named at the last agreement of this page, for a browser that stores nothing.
+let namedInMemory: string[] = []
+
+/** The companies to send with a question; empty when the visitor agreed to the general wording only. */
+export function aiAgreedProviders(store: AiConsentStore | null): string[] {
+  return (agreedIds(store) ?? namedInMemory).filter(Boolean)
+}
+
 export function saveAiConsent(store: AiConsentStore | null, on: boolean, state: AiProviderState = { kind: 'unknown' }): void {
+  namedInMemory = on ? namedIds(state) : []
   try {
     if (on) store?.setItem(AI_CONSENT_STORAGE_KEY, `${AI_CONSENT_VERSION}|${namedIds(state).join(',')}`)
     else store?.removeItem(AI_CONSENT_STORAGE_KEY)
