@@ -1079,6 +1079,7 @@ function manualChunks(id: string): string | undefined {
     if (normalized.endsWith('/src/components/shared/notificationAlerts.ts')) return 'notification-center'
     // The bell's words: only the bell imports them.
     if (normalized.endsWith('/src/components/shared/notificationCopy.ts')) return 'notification-center'
+    if (normalized.endsWith('/src/components/shared/notificationKinds.ts')) return 'notification-center'
     if (normalized.includes('/src/components/shared/BackgroundImportTracker.tsx')) return 'background-import-tracker'
     // ImportReportModal is imported by both BackgroundImportTracker (its own
     // chunk, above) and Dashboard.tsx (the 'dashboard' route chunk) -- two

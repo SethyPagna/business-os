@@ -67,7 +67,7 @@ function ActionButtons({ row, tr, canWrite, onAction, compact }: {
 
 function TagPill({ row }: { row: TaggedStockRow }) {
   return (
-    <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:bg-orange-900/40 dark:text-orange-300">
+    <span className="rounded bg-orange-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:bg-orange-900/40 dark:text-orange-300">
       {/* Raw English constant -- see the file header. */}
       {stockConditionLabel(row.condition_tag)}
     </span>

@@ -588,7 +588,7 @@ export default function ProductsImageOnlyView() {
                       <span className="detail-scroll-text text-xs text-gray-400 dark:text-gray-500">{metaParts.join(' · ')}</span>
                     ) : null}
                     {showStock ? (
-                      <span className={`inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold ring-1 ${stockTone}`}>
+                      <span className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] font-semibold ring-1 ${stockTone}`}>
                         {t('stock') || 'Stock'}: {stockQty ?? '—'}
                       </span>
                     ) : null}
@@ -754,7 +754,7 @@ export default function ProductsImageOnlyView() {
                     {(() => {
                       const { qty, tone } = stockReading(detailsProduct.stock_quantity, lowStockConfig, detailsProduct)
                       return (
-                        <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ${tone}`}>{qty ?? '—'}</span>
+                        <span className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold ring-1 ${tone}`}>{qty ?? '—'}</span>
                       )
                     })()}
                   </dd>

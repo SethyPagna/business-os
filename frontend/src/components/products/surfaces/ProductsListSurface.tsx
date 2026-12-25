@@ -308,8 +308,8 @@ export default function ProductsListSurface({
                     <div className="h-3 w-72 max-w-[80%] rounded bg-slate-100 dark:bg-slate-800" />
                   </div>
                   <div className="flex items-center gap-2">
-                    <div className="h-5 w-16 rounded-full bg-slate-100 dark:bg-slate-800" />
-                    <div className="h-5 w-16 rounded-full bg-slate-100 dark:bg-slate-800" />
+                    <div className="h-5 w-16 rounded bg-slate-100 dark:bg-slate-800" />
+                    <div className="h-5 w-16 rounded bg-slate-100 dark:bg-slate-800" />
                   </div>
                 </div>
                 <div className="grid grid-cols-5 gap-3">
@@ -454,7 +454,7 @@ export default function ProductsListSurface({
                                     <div className="flex min-w-0 shrink-0 items-center justify-end gap-2">
                                       <div className="hidden xl:flex flex-wrap items-center justify-end gap-2 text-[11px] text-slate-500 dark:text-slate-300">
                                         {getGroupSummaryParts(group).map((part) => (
-                                          <span key={`${group.key}-${part}`} className="rounded-full bg-slate-100 px-2 py-0.5 dark:bg-slate-800">
+                                          <span key={`${group.key}-${part}`} className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">
                                             {part}
                                           </span>
                                         ))}
@@ -625,7 +625,7 @@ export default function ProductsListSurface({
                         </div>
                         <div className="mt-1 flex min-w-0 flex-wrap gap-1 text-[10px] text-slate-500 dark:text-slate-300">
                           {getGroupSummaryParts(group).map((part) => (
-                            <span key={`${group.key}-mobile-${part}`} className="max-w-full truncate rounded-full bg-white px-1.5 py-0.5 dark:bg-slate-700">
+                            <span key={`${group.key}-mobile-${part}`} className="max-w-full truncate rounded bg-white px-1.5 py-0.5 dark:bg-slate-700">
                               {part}
                             </span>
                           ))}

@@ -1156,6 +1156,9 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
 /** Memoized: see the file-level comment above ProductRowCtx. */
 const ProductDesktopRow = memo(ProductDesktopRowComponent)
 
+// Two lines by height, so the floated count badge takes the first line's corner only.
+const CORNER_NAME_STYLE = { display: 'block', maxHeight: '2lh' }
+
 function ProductMobileCardComponent({ product: p, indented = false, ctx }: { product: ProductRecord; indented?: boolean; ctx: ProductRowCtx }) {
   const canViewCosts = canViewAcquisitionCosts(useProductsApp().user)
   const {
@@ -1246,6 +1249,18 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
       toggleSelectionScope(rowScopeIds, !rowSelected)
     }
 
+    const batchCount = Number((p as { batch_count?: number }).batch_count || 0)
+    const countBadge = batchCount > 0 ? (
+      <span className="float-right ml-2 flex">
+        <span
+          className="inline-flex shrink-0 items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold leading-[0.875rem] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+          title={`${batchCount} ${t('batches') || 'received dates'}`}
+        >
+          {batchCount}
+        </span>
+      </span>
+    ) : null
+
     return (
       <div
         key={productId}
@@ -1316,29 +1331,15 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
             </button>
           )}
           <div className="flex-1 min-w-0">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}
-                <div {...getKhmerTextProps(productName, 'min-w-0 text-sm font-semibold text-gray-900 dark:text-white')} {...copy(productName)}>
-                  {/* No link here (owner, 25 Sep 2026): the name opens the product sheet
-                      through the row, like every other bare part of the row. A link that
-                      filtered the list by this name made the name the one region that did
-                      something different from its row. */}
-                  <ProductNameRail name={productName} />
-                </div>
-              </div>
-              {/* Batch count rides the name row as a small YELLOW badge
-                  (user, Aug 30: "add number of batches yellow next to the
-                  standalone product rows and child rows"); the truncating
-                  name above can never touch it. */}
-              {Number((p as { batch_count?: number }).batch_count || 0) > 0 ? (
-                <span
-                  className="mt-0.5 inline-flex shrink-0 items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
-                  title={`${Number((p as { batch_count?: number }).batch_count || 0)} ${t('batches') || 'received dates'}`}
-                >
-                  {Number((p as { batch_count?: number }).batch_count || 0)}
-                </span>
-              ) : null}
+            {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}
+            <div {...getKhmerTextProps(productName, 'min-w-0 text-sm font-semibold text-gray-900 dark:text-white')} {...copy(productName)}>
+              {/* No link here (owner, 25 Sep 2026): the name opens the product sheet
+                  through the row, like every other bare part of the row. A link that
+                  filtered the list by this name made the name the one region that did
+                  something different from its row. */}
+              {/* The batch count is a small YELLOW badge in the first line's corner
+                  (user, Aug 30); the name's second line runs under it (owner, 24 Dec). */}
+              <ProductNameRail name={productName} corner={countBadge} style={countBadge ? CORNER_NAME_STYLE : undefined} />
             </div>
             {/* min-h matches one chip's height (text-[10px] line ~15px +
                 py-0.5 = 19px) so a product with NO barcode/brand keeps the
@@ -1355,7 +1356,7 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
                   useful on the card face. Brand stays. */}
               {barcode ? (
                 <span
-                  className="inline-flex shrink-0 whitespace-nowrap rounded-full bg-slate-100 px-1 py-0.5 font-mono text-[10px] tracking-tight text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                  className="inline-flex shrink-0 whitespace-nowrap rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] tracking-tight text-slate-600 dark:bg-slate-800 dark:text-slate-300"
                   {...copy(barcode)}
                   title={barcode}
                 >
@@ -1364,7 +1365,7 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
               ) : null}
               {brandName ? (
                 <span
-                  className={`inline-block max-w-[4.5rem] detail-scroll-text rounded-full px-1 py-0.5 text-[10px] font-medium sm:max-w-[6rem] ${getBrandColor(brandName) ? '' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}
+                  className={`inline-block max-w-[4.5rem] detail-scroll-text rounded px-1 py-0.5 text-[10px] font-medium sm:max-w-[6rem] ${getBrandColor(brandName) ? '' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}
                   style={getBrandColor(brandName) ? {
                     background: getBrandColor(brandName),
                     color: getContrastingTextColor(getBrandColor(brandName)),
@@ -1376,7 +1377,7 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
                 </span>
               ) : null}
               {selectedBranchName || branchSummaryLabel ? (
-                <span data-product-branch-summary className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold leading-relaxed text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-200">
+                <span data-product-branch-summary className="inline-flex min-w-0 max-w-full items-center gap-1 rounded bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold leading-relaxed text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-200">
                   <Boxes className="h-3 w-3 shrink-0" aria-hidden="true" />
                   <span className="min-w-0 break-words">{selectedBranchName ? `${selectedBranchName}: ${qty || 0}` : branchSummaryLabel}</span>
                 </span>
@@ -3711,7 +3712,7 @@ function ProductsFullEditor() {
       return (
         <span
           key={item.key}
-          {...getKhmerTextProps(label, `${widthClass} rounded-full px-1.5 py-0.5 text-[10px] font-semibold`)}
+          {...getKhmerTextProps(label, `${widthClass} rounded px-1.5 py-0.5 text-[10px] font-semibold`)}
           style={{ background: color, color: getContrastingTextColor(color) }}
           title={label}
         >
@@ -3722,7 +3723,7 @@ function ProductsFullEditor() {
     return (
       <span
         key={item.key}
-        {...getKhmerTextProps(label, `${widthClass} rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${item.className || 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300'}`)}
+        {...getKhmerTextProps(label, `${widthClass} rounded px-1.5 py-0.5 text-[10px] font-semibold ${item.className || 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300'}`)}
         title={label}
       >
         {label}
@@ -3743,7 +3744,7 @@ function ProductsFullEditor() {
     if (!color) return <EntityLink page="products" anchor="hub:products:products" focus={{ unit: unitName }} navigate={navigateTo} title={tr('open_unit_products', 'Open products using this unit', 'បើកផលិតផលដែលប្រើឯកតានេះ')} className="ml-1 text-inherit no-underline hover:text-inherit"><span {...getKhmerTextProps(unitName, 'shrink-0 whitespace-nowrap text-xs font-normal text-gray-400')}>{unitName}</span></EntityLink>
     return (
       <EntityLink page="products" anchor="hub:products:products" focus={{ unit: unitName }} navigate={navigateTo} title={tr('open_unit_products', 'Open products using this unit', 'បើកផលិតផលដែលប្រើឯកតានេះ')} className="ml-1 text-inherit no-underline hover:text-inherit">
-        <span {...getKhmerTextProps(unitName, 'inline-flex shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold')} style={{ background: color, color: getContrastingTextColor(color) }}>{unitName}</span>
+        <span {...getKhmerTextProps(unitName, 'inline-flex shrink-0 whitespace-nowrap rounded px-2 py-0.5 text-[10px] font-semibold')} style={{ background: color, color: getContrastingTextColor(color) }}>{unitName}</span>
       </EntityLink>
     )
   }, [navigateTo, tr, unitMap])
@@ -5066,7 +5067,7 @@ function ProductsFullEditor() {
     // get it back, and lives in a hint rather than inline prose.
     const hiddenRows = Number(group.hiddenZeroStockRowCount || 0)
     const hiddenBadge = hiddenRows > 0 ? (
-      <span className="flex shrink-0 items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
+      <span className="flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
         {`${hiddenRows} ${tr('hidden', 'hidden')}`}
         <InfoHint
           label={tr('hide_out_of_stock_rows', 'Hide out-of-stock rows')}
@@ -5258,11 +5259,12 @@ function ProductsFullEditor() {
             onZeroQuantityCleanup={canZeroQuantityCleanup ? openZeroQuantityCleanup : undefined}
             onWireImages={canWireImages ? openWireImages : undefined}
             historySlot={historyReady ? (
-              <Suspense fallback={<div className="h-9 min-w-0 flex-1 sm:flex-none sm:min-w-[6.5rem]" aria-hidden="true" />}>
-                <ActionHistoryBar history={actionHistory} className="min-w-0 flex-1 sm:flex-none sm:min-w-[6.5rem]" showLabel t={t} />
+              <Suspense fallback={<div className="h-9 w-20 shrink-0 sm:w-auto sm:min-w-[6.5rem]" aria-hidden="true" />}>
+                {/* Below 310px the English word does not fit, so it is dropped whole; Khmer always fits. */}
+                <ActionHistoryBar history={actionHistory} className="shrink-0 sm:min-w-[6.5rem] [&_button>span]:hidden min-[310px]:[&_button>span]:inline [&:lang(km)_button>span]:inline" showLabel t={t} />
               </Suspense>
             ) : (
-              <div className="h-9 min-w-0 flex-1 sm:flex-none sm:min-w-[6.5rem]" aria-hidden="true" />
+              <div className="h-9 w-20 shrink-0 sm:w-auto sm:min-w-[6.5rem]" aria-hidden="true" />
             )}
             /* Stock Changes' primary "Adjust" rides the header row (user, Aug 31).
                One button, straight into the session in Add: the float's own
@@ -5271,13 +5273,13 @@ function ProductsFullEditor() {
               activeProductSection === 'stock_changes' && ledgerActions?.canAdjust ? (
                 <button
                   type="button"
-                  className={primaryToolbarButtonClassName}
+                  className={`${primaryToolbarButtonClassName} min-w-max max-sm:px-2`}
                   onClick={() => ledgerActions?.openFastStockIn('add')}
                   aria-label={tr('adjust', 'Adjust')}
                   title={tr('adjust', 'Adjust')}
                 >
                   <Boxes className="h-4 w-4 shrink-0" />
-                  <span className="min-w-0 truncate">{tr('adjust', 'Adjust')}</span>
+                  <span className="whitespace-nowrap">{tr('adjust', 'Adjust')}</span>
                 </button>
               ) : null
             }

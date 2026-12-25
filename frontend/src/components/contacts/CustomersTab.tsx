@@ -1087,7 +1087,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
           Export into one Manage menu leaves more room for each remaining
           button's label at narrow widths. */}
       <div className="flex min-w-0 items-stretch gap-1.5 overflow-x-auto pb-1">
-        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} summaryMode="compact" t={t} className="min-w-0 flex-1" showLabel dense />
+        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} summaryMode="compact" t={t} className="shrink-0 sm:min-w-0 sm:flex-1" showLabel dense />
         {(canImportContacts || canExportContacts || canRestoreCustomerGender) ? (
         <LazyPortalMenu
           align="auto"
