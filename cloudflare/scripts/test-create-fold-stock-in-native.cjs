@@ -67,6 +67,7 @@ function wrapDb(db, counter, env) {
 }
 
 async function before(sqls, env) {
+  strike(sqls, true)
   if (control.barrier && matches(control.barrier.pattern, sqls)) {
     const barrier = control.barrier
     barrier.arrived++
@@ -82,15 +83,18 @@ async function before(sqls, env) {
   }
 }
 
-async function after(sqls) {
+// A fault throws after the statements ran (the answer is lost), or with before:true in their place (nothing is stored).
+function strike(sqls, early) {
   for (const fault of control.ackLoss) {
-    if (fault.times > 0 && matches(fault.pattern, sqls)) {
+    if (Boolean(fault.before) === early && fault.times > 0 && matches(fault.pattern, sqls)) {
       fault.times--
       fault.hits++
       throw new Error(fault.message || 'D1_ERROR: Network connection lost')
     }
   }
 }
+
+async function after(sqls) { strike(sqls, false) }
 
 function instrument(rawEnv, ctx, counter) {
   const pending = []
@@ -650,6 +654,27 @@ async function mainBody() {
       t.eq('the second is told it is still saving', [hook.result && hook.result.status, second.code, second.error], [409, 'stock_request_in_flight', 'Still saving. Wait a moment and try again.'])
       t.ok('no word about a line', !/\bline\b/i.test(String(second.error)), second.error)
     })
+
+    for (const [id, when, fault] of [['F15', 'the answer of the stored write is lost', {}], ['F16', 'the first try fails before anything is stored', { before: true }]]) {
+      await check(id, 'a join with NO starting quantity: ' + when + '; the first press answers 200 and everything is written once', 'high', async (t) => {
+        const join = (e) => createBody(e, { stock_quantity: 0 })
+        const calm = await existing(H)
+        await H.api('POST', '/api/products', join(calm), { as: 'manager' })
+        const e = await existing(H)
+        const body = join(e)
+        await H.control('ackloss', { faults: [{ pattern: 'INSERT INTO product_cost_entries', times: 1, message: 'D1_ERROR: Network connection lost', ...fault }] })
+        const r = await H.api('POST', '/api/products', body, { as: 'manager' })
+        const hits = (await H.controlGet('ackloss/result'))[0].hits
+        await H.disarm()
+        await H.settle()
+        const after = await ledger(H, e, body.client_request_id)
+        const costs = (await H.q1('SELECT COUNT(*) n FROM product_cost_entries WHERE product_id=?', e.id)).n
+        t.eq('the fault really fired once', hits, 1)
+        t.eq('the first press answers with the join', [r.status, r.body && r.body.folded_into], [200, e.id])
+        t.eq('one fold audit row, one cost entry, one completed receipt', [after.folds.length, costs, after.receipts.map(x => [x.written, x.st])], [1, 1, [[1, 200]]])
+        t.eq('the cost is averaged once', after.cost, (await ledger(H, calm)).cost)
+      })
+    }
 
     await check('F9', 'control: a fold with NO starting quantity behaves as before (200, barcode cleaned, no lot, no movement, no request id needed)', 'control', async (t) => {
       const e = await existing(H)

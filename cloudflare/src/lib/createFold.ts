@@ -152,7 +152,7 @@ export async function foldCreateIntoExisting(
         completedStockMutationReceiptStatement(receipt.actorId, receipt.fingerprint,
           "json_object('success',json('true'),'id',@foldedId,'folded_into',@foldedId)", { foldedId: duplicate.id })!,
         buildAuditStatement(actorId(user), actorSnapshot(user), 'fold', 'product', duplicate.id, details),
-      ], 'once')
+      ], 'retry')
     } catch (error) {
       if (!isRequestIdUsedAbort(error)) throw error
       const first = await joinedFirstAttempt(db, receipt.actorId, receipt.requestId, receipt.fingerprint)
