@@ -1,6 +1,7 @@
 // A text of several sentences is shown numbered, one per row (owner, 25 Dec 2026). This is the one splitter: what ends a sentence, and what only looks like it.
 // Run: node tests/sentences.test.ts
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { splitSentences } from '../src/utils/sentences.ts'
 
 const one = (text: string) => assert.deepEqual(splitSentences(text), [text], `one sentence: ${text}`)
@@ -43,5 +44,29 @@ two('រួចរាល់! បើកបញ្ជី។', 'រួចរាល់
 one('ការរាប់ត្រឹមត្រូវ។')
 one('ទឹកអប់ ក្រែម ។ល។ ទាំងអស់')
 one('តម្លៃ 1.50 ដុល្លារ')
+
+// ---- names and short forms with dots (review, 25 Dec 2026): toasts and confirm questions carry what people typed ----
+for (const name of ['L.A. Girl Cambodia', 'e.l.f. Halo Glow: Choose a received date first', 'E.L.F. Lipstick', 'A.H.C. Eye Cream', 'U.S. Dollar', 'P.S. Call the shop', 'Vit. C Serum', 'Vol. 2 is out',
+  'Ltd. Edition set', 'Tel. 012 345 678', 'eg. Box of 12', 'No. 7 Powder', 'ក្រែម (ឧ. Shop)']) one(name)
+
+// ---- an end inside an open bracket or quotation mark, or inside an address, ends nothing ----
+two('Delete promotion "Vit. C Week"? Prices return to normal.', 'Delete promotion "Vit. C Week"?', 'Prices return to normal.')
+one('Transfer 3 pcs of "L.A. Girl Pro Conceal" from Shop to Warehouse?')
+one('Delete “Glow. Night set” from the list?')
+one('Exchange Rate (1 USD = ? KHR)')
+one('Rows [first. Second] are skipped')
+one('«ក។» រួច')
+one('បញ្ចូល https://... URL')
+two('Saved (all rows). Next one.', 'Saved (all rows).', 'Next one.')
+
+// ---- the pack values the review found cut inside a sentence, and the one that broke once its value was filled in ----
+const km = JSON.parse(fs.readFileSync(new URL('../src/lang/km.json', import.meta.url), 'utf8')) as Record<string, string>
+const en = JSON.parse(fs.readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')) as Record<string, string>
+const rows = (text: string, count: number) => assert.equal(splitSentences(text).length, count, `${count} row(s): ${splitSentences(text).join(' | ')}`)
+rows(en.exchange_rate, 1)
+const KM_ROWS: Record<string, number> = { exchange_rate: 1, csv_info_batch: 6, branch_stat_in_stock_detail: 1, branch_stock_in_detail: 1, brand_name_example_placeholder: 1, csv_info_image_naming: 2,
+  fee_sale_id_placeholder: 1, location_placeholder: 1, print_page_size_mode_driver_forms_desc: 2, rfd_item_qty: 1, sync_enter_url: 1, receipt_preview_dialog_paper_hint: 2, receipt_preview_mode_troubleshoot: 3 }
+for (const [key, count] of Object.entries(KM_ROWS)) rows(km[key], count)
+rows(km.print_driver_forms_dialog_note.replaceAll('{width}', '72'), 2)
 
 console.log('PASS sentences')
