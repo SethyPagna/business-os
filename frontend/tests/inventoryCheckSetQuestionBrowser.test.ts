@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict'
 import { launchResolveFixture } from './resolveBrowserFixture.ts'
+import { shown } from '../e2e/support/shown.ts'
+
+// A text of two or more sentences is drawn as numbered rows, with line breaks in innerText: either form counts, white space aside.
+// A not-there check that knew only the plain form would pass with the text on the screen.
+const onScreen = (page: string, text: string) => [text, shown(text)].some((form) => page.replace(/\s+/g, '').includes(form.replace(/\s+/g, '')))
+assert.ok(onScreen('1.\nCheck not saved.\n2.\nTry again.', 'Check not saved. Try again.') && !onScreen('Try again.', 'Check not saved. Try again.'), 'control: the numbered form is seen, one shared sentence is not')
 
 // Release browser check, 25 Dec 2026: on a phone the count window (a PortalMenu, z 9999) lay over the question its own Set button asks (a dialog, z 1070).
 // The question's buttons could not be tapped, and with the product low in the list a tap on the hidden "Set" landed on "Clear this count" and wiped the typed figure.
@@ -190,8 +196,8 @@ await browser.run('PASS count window: the question asked from it is on top and t
       assert.equal(await browser.evaluate('window.__adjusts.length'), 2, 'sent once more')
       assert.equal(await browser.evaluate('window.__adjusts[0].client_request_id === window.__adjusts[1].client_request_id'), true, 'under the same id')
       const text = await browser.evaluate<string>('document.body.innerText')
-      assert.equal(text.includes(words.inventory_check_save_failed), false, 'never "not saved"')
-      assert.equal(text.includes(words.inventory_check_set_unknown || 'missing key'), net === 'down', 'the unknown sentence, only when there is still no answer')
+      assert.equal(onScreen(text, words.inventory_check_save_failed), false, 'never "not saved"')
+      assert.equal(onScreen(text, words.inventory_check_set_unknown || 'missing key'), net === 'down', 'the unknown sentence, only when there is still no answer')
       console.log(`ok ${tag}`)
     } catch (error) {
       failures.push(`${tag}: ${(error as Error).message.split('\n')[0]}`)
