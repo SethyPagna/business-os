@@ -58,8 +58,7 @@ const CustomerSourceModal = lazyRetry(() => import('../contacts/CustomerSourceMo
 const SaleRecordsFloat = lazyRetry(() => import('./SaleRecordsFloat'), 'sales-sale-records-float')
 const CancelSaleModal = lazyRetry(() => import('./CancelSaleModal'), 'sales-cancel-sale-modal')
 // S4-2: the confirmation every sale status change now goes through -- it
-// states the old status, the new one and what happens to stock, and carries
-// the admin-only, lock-gated "Don't touch stock" option.
+// states the old status, the new one and what happens to stock.
 const SaleStatusConfirmModal = lazyRetry(() => import('./SaleStatusConfirmModal'), 'sales-status-confirm-modal')
 const ExportModal = lazyRetry(() => import('./ExportModal'), 'sales-export-modal')
 const SalesImportModal = lazyRetry(() => import('./SalesImportModal'), 'sales-import')
