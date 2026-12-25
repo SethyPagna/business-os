@@ -227,7 +227,6 @@ const ActionHistoryBar = lazyRetry(() => import('../shared/ActionHistoryBar'), '
 type EntityId = string | number
 type Loader<T = unknown> = () => Promise<T>
 type ProductWriteHelpers = typeof import('./helpers/productWriteHelpers.ts')
-type RecordedStockRemoval = import('./helpers/productWriteHelpers.ts').RecordedStockRemoval
 type RecordedStockTransfer = import('./helpers/productWriteHelpers.ts').RecordedStockTransfer
 type NotificationTone = 'error' | 'info' | 'success' | 'warning' | string
 type SearchMode = 'AND' | 'OR'
@@ -440,6 +439,7 @@ type ProductImageUploadModule = typeof import('../../api/productImageUploadTrans
 
 type ProductApi = {
   adjustStock: (payload: Record<string, unknown>) => Promise<ProductApiResponse | undefined>
+  clearStock: (payload: Record<string, unknown>) => Promise<ProductApiResponse | undefined>
   createProduct: (payload: Record<string, unknown>, assertCurrent?: () => void) => Promise<ProductApiResponse | undefined>
   deleteProduct: (id: EntityId, reason?: string, expectedUpdatedAt?: string | null) => Promise<ProductApiResponse | undefined>
   startBulkDeleteJob: (ids: EntityId[], reason: string) => Promise<{ jobId: string; totalCount: number }>
@@ -560,6 +560,7 @@ function captureProductWriteGuard(assertCurrent?: () => void): () => void {
 
 const productApi: ProductApi = {
   adjustStock: async (payload) => toProductApiResponse(await (await loadInventoryWriteModule()).adjustStock(payload)),
+  clearStock: async (payload) => toProductApiResponse(await (await loadInventoryWriteModule()).clearStock(payload)),
   createProduct: async (payload, assertCurrent) => {
     const check = captureProductWriteGuard(assertCurrent)
     const module = await loadProductWriteModule()
@@ -1973,6 +1974,7 @@ function ProductsFullEditor() {
   // matching "stays until I search again" rather than "stays forever" or
   // "disappears on the very next silent refresh."
   const pinnedEditedProductsRef = useRef<Map<number, ProductRecord>>(new Map())
+  const pendingClearRef = useRef<{ key: string; id: string } | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   // The code of a scan whose exact match has not been revealed yet; typing clears it.
   const pendingScanRef = useRef<string | null>(null)
@@ -2911,47 +2913,49 @@ function ProductsFullEditor() {
       danger: true,
     }))) return
     const snapshots = snapshotProductsByIds(selectedVisibleIds)
+    const wanted = selectedVisibleIds.map((id) => ({ productId: Number(id), shown: Number(productsById.get(Number(id))?.stock_quantity) || 0 }))
+    // One id for one selection and its figures, kept until the server answers for certain: a second press after a
+    // lost answer is the same request, not a second removal.
+    const key = JSON.stringify(wanted)
+    const pending = pendingClearRef.current?.key === key ? pendingClearRef.current : { key, id: createClientRequestId('clear') }
+    pendingClearRef.current = pending
     setBulkActionBusy(true)
     try {
-      const idsToClear = selectedVisibleIds.map(Number)
-      // Pin before the call, not after -- clearProductStockByIds already
-      // awaits its own load(true) internally, so by the time it returns the
-      // refresh has already happened. Same pinning rationale as
-      // runBulkProductUpdates: zeroing stock is exactly what an active
-      // stock-status filter (e.g. "In stock") would otherwise immediately
-      // drop the row for.
+      const result = await runProductStockMutation(
+        () => productApi.clearStock({ client_request_id: pending.id, reason: 'Bulk set out of stock', products: wanted }),
+        'Set products out of stock',
+      )
+      pendingClearRef.current = null
+      // Pin before the reload: an active "In stock" filter would otherwise drop the rows at once.
       for (const snapshot of snapshots) {
-        if (!snapshot?.id || !idsToClear.includes(Number(snapshot.id))) continue
+        if (!snapshot?.id) continue
         const zeroedBranchStock = Array.isArray(snapshot.branch_stock)
           ? snapshot.branch_stock.map((entry) => ({ ...entry, quantity: 0 }))
           : snapshot.branch_stock
-        pinnedEditedProductsRef.current.set(Number(snapshot.id), {
-          ...snapshot,
-          stock_quantity: 0,
-          branch_stock: zeroedBranchStock,
-        } as ProductRecord)
+        pinnedEditedProductsRef.current.set(Number(snapshot.id), { ...snapshot, stock_quantity: 0, branch_stock: zeroedBranchStock } as ProductRecord)
       }
-      const { removed, failedIds } = await clearProductStockByIds(idsToClear, 'Bulk set out of stock')
-      const failed = failedIds.length
-      const done = idsToClear.length - failed
-      const removedProducts = new Set(removed.map((entry) => entry.productId)).size
-      setSelectedIds(new Set(failedIds))
-      if (removed.length) {
-        // REVERT-SET: Undo puts back exactly what this removed, per branch;
-        // Redo takes exactly that again -- never "back to the snapshot" (which
-        // erased deliveries received since) nor "whatever is there now".
-        const recorded = removed
-        actionHistory.pushAction({
-          label: `Set ${removedProducts} product${removedProducts === 1 ? '' : 's'} out of stock`,
-          undo: () => replayRecordedRemovals(recorded, 'undo', 'Undo out-of-stock action'),
-          redo: () => replayRecordedRemovals(recorded, 'redo', 'Redo out-of-stock action'),
-        })
+      setSelectedIds(new Set())
+      await load(true)
+      const changed = Number(result?.changed) || 0
+      if (changed) await actionHistory.refreshServerItems()
+      notify(
+        changed || result?.replayed
+          ? `${changed} product(s) set to out-of-stock`
+          : tr('product_already_out_of_stock', 'Already out of stock.', 'អស់ស្តុករួចហើយ។'),
+        'success',
+      )
+    } catch (error) {
+      const failure = error as { status?: number; code?: string; message?: string; params?: { name?: unknown } | null }
+      const status = Number(failure?.status) || 0
+      if (status >= 400 && status < 500 && failure.code !== 'stock_request_in_flight') {
+        pendingClearRef.current = null
+        await load(true)
       }
       notify(
-        failed
-          ? `${done} product(s) set to out-of-stock, ${failed} failed`
-          : `${done} product(s) set to out-of-stock`,
-        failed ? 'warning' : 'success',
+        failure?.code === 'stock_conflict' && failure.params?.name
+          ? tr('product_clear_stock_went_up', 'Stock of {name} went up. Nothing was changed. Check it and press again.', 'ស្តុករបស់ {name} បានកើនឡើង។ គ្មានអ្វីត្រូវបានផ្លាស់ប្ដូរទេ។ សូមពិនិត្យ រួចចុចម្ដងទៀត។').replace('{name}', String(failure.params.name))
+          : failure?.message || tr('failed', 'Failed', 'បរាជ័យ'),
+        'warning',
       )
     } finally {
       setBulkActionBusy(false)
@@ -4301,27 +4305,6 @@ function ProductsFullEditor() {
     await load(true)
   }, [buildProductWritePayload, fetchProductsByIds, load, runProductWriteMutation])
 
-  // REVERT-SET: the Undo (put back) / Redo (take again) of a recorded
-  // out-of-stock action -- exactly the units it removed, per branch.
-  const replayRecordedRemovals = useCallback(async (removals: RecordedStockRemoval[], direction: 'undo' | 'redo', reason: string) => {
-    const { recordedRemovalReplay, buildProductStockAdjustmentPayload, sendRecordedReplay } = await loadProductWriteHelpers()
-    await sendRecordedReplay(removals, direction, recordedRemovalReplay(removals, direction), (write, clientRequestId) => (
-      runProductStockMutation(
-        () => productApi.adjustStock({
-          ...buildProductStockAdjustmentPayload({ id: write.productId }, {
-            productId: write.productId, type: write.type, quantity: write.quantity, branchId: write.branchId, reason,
-            // Putting back what this action removed is a correction, not a receipt.
-            ...(write.type === 'add' ? { attribution: 'correction' } : {}),
-            user: { id: user?.id, name: user?.name },
-          }),
-          client_request_id: clientRequestId,
-        }),
-        direction === 'undo' ? 'Restore product branch stock' : 'Clear product stock',
-      )
-    ))
-    await load(true)
-  }, [load, runProductStockMutation, user?.id, user?.name])
-
   // REVERT-SET: the Undo (move back) / Redo (move again) of a recorded branch
   // move -- exactly the units it transferred, as a transfer.
   const replayRecordedTransfers = useCallback(async (transfers: RecordedStockTransfer[], direction: 'undo' | 'redo', reason: string) => {
@@ -4468,44 +4451,6 @@ function ProductsFullEditor() {
 
   // Returns what it actually removed, per product and branch (REVERT-SET: the
   // action's Undo/Redo replays exactly that, never "whatever is there now").
-  const clearProductStockByIds = useCallback(async (productIds: EntityId[] = [], reason = 'Set products out of stock'): Promise<{ removed: RecordedStockRemoval[]; failedIds: number[] }> => {
-    const removed: RecordedStockRemoval[] = []
-    if (!productIds.length) return { removed, failedIds: [] }
-    const {
-      buildProductClearStockAdjustments,
-      buildProductStockAdjustmentPayload,
-    } = await loadProductWriteHelpers()
-    const latestProducts = await fetchProductsByIds(productIds)
-    const latestMap = new Map((latestProducts || []).map((product) => [Number(product?.id || 0), product]))
-    const clearRun = await runConcurrentTasks<EntityId, void>(productIds, async (productId: EntityId) => {
-      const currentProduct = latestMap.get(Number(productId))
-      if (!currentProduct) return
-      const adjustments = buildProductClearStockAdjustments(currentProduct)
-      const branchRun = await runConcurrentTasks(adjustments, async (adjustment: { branchId: EntityId; quantity: unknown; unitCostUsd?: unknown; unitCostKhr?: unknown }) => {
-        await runProductStockMutation(
-          () => productApi.adjustStock(buildProductStockAdjustmentPayload(currentProduct, {
-            productId,
-            type: 'remove',
-            quantity: adjustment.quantity,
-            branchId: adjustment.branchId,
-            unitCostUsd: adjustment.unitCostUsd,
-            unitCostKhr: adjustment.unitCostKhr,
-            reason,
-            user: { id: user?.id, name: user?.name },
-          })),
-          'Clear product stock',
-        )
-        removed.push({ productId: Number(productId), branchId: Number(adjustment.branchId), quantity: Number(adjustment.quantity) || 0 })
-      })
-      if (branchRun.failures.length) throw (branchRun.failures[0]?.error || new Error('Failed to clear branch stock'))
-    })
-    // A failed line is reported, not thrown: the lines already removed must still reach History so they can be undone.
-    const failedIds = clearRun.failures.map((failure) => Number(failure.item))
-    for (const id of failedIds) pinnedEditedProductsRef.current.delete(id)
-    await load(true)
-    return { removed, failedIds }
-  }, [fetchProductsByIds, load, user?.id, user?.name])
-
   const moveProductsToBranch = useCallback(async (productIds: EntityId[] = [], branchId: unknown, reason = 'Bulk branch change') => {
     const numericBranchId = Number(branchId || 0)
     if (!productIds.length || !Number.isFinite(numericBranchId) || numericBranchId <= 0) {

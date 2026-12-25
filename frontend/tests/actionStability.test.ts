@@ -797,10 +797,9 @@ await runTest('product page save and delete actions use shared guards and bounde
   assert.match(source, /runProductWriteMutation\([\s\S]*\(\) => productApi\.updateProduct\([\s\S]*'Redo product bulk update'/)
   // REVERT-SET: stock goes back only by replaying the action's RECORDED removal, never from a snapshot figure.
   {
-    const outside = source.replace(/const replayRecordedRemovals = useCallback[\s\S]*?\n  \}, \[load, runProductStockMutation/, '')
-    assert.doesNotMatch(outside, /'Restore product branch stock'/, 'RET-B F2: no Undo writes stock back from a snapshot')
+    assert.doesNotMatch(source, /'Restore product branch stock'/, 'RET-B F2: no Undo writes stock back from a snapshot')
   }
-  assert.match(source, /runProductStockMutation\([\s\S]*\(\) => productApi\.adjustStock\([\s\S]*'Clear product stock'/)
+  assert.match(source, /runProductStockMutation\([\s\S]*\(\) => productApi\.clearStock\([\s\S]*'Set products out of stock'/)
   // The select-mode stock panel queues Items in the Stock Session; the page's
   // own bulk add (and its client-side redo) retired with BulkAddStockModal.
   assert.doesNotMatch(source, /'Bulk add product stock'|addStockToProducts/)
