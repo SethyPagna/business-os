@@ -91,6 +91,7 @@ const reasonNodes = (page: MountedSurface, text: string): MemoryNode[] => page.f
 const addNewCustomer = (page: MountedSurface): MemoryNode => page.find((node) => node.tagName === 'BUTTON' && /Add New|បន្ថែមថ្មី/.test(node.textContent), 'the customer + Add New button')
 const quantityPlus = (page: MountedSurface): MemoryNode => page.find((node) => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === packs.en.increase_quantity, 'the cart quantity + button')
 const byId = (page: MountedSurface, id: string): MemoryNode => page.find((node) => node.getAttribute('id') === id, `#${id}`)
+const genderButton = (page: MountedSurface, label: string): MemoryNode => page.find((node) => node.getAttribute('role') === 'radio' && node.textContent.trim() === label, `the ${label} gender button`)
 const saveButton = (page: MountedSurface, language: 'en' | 'km'): MemoryNode => page.find((node) => node.tagName === 'BUTTON' && node.textContent.trim() === packs[language].save, 'the quick-add Save button')
 
 try {
@@ -208,8 +209,36 @@ try {
     await online.page.type(byId(online.page, 'pos-quick-customer-name'), 'Sok Dara')
     assert.ok(!propsOf(saveButton(online.page, 'en')).disabled, 'live online')
     assert.equal(reasonNodes(online.page, packs.en.pos_saving_needs_connection).length, 0)
+    await online.page.click(genderButton(online.page, packs.en.female))
     await online.page.click(saveButton(online.page, 'en'))
     assert.equal(online.customers.length, 1, 'online control: the customer is created')
+    assert.equal(online.customers[0].gender, 'female')
+  })
+
+  await check('quick-add customer gender: Enter and Save refuse without a tap, reopening clears the red frame, Not known sends the empty value', async () => {
+    const till = await mountTill('en')
+    const group = () => byId(till.page, 'pos-quick-customer-gender')
+    await till.page.click(addNewCustomer(till.page))
+    await till.page.type(byId(till.page, 'pos-quick-customer-name'), 'Sok Dara')
+    await till.page.call(byId(till.page, 'pos-quick-customer-name'), 'onKeyDown', [{ key: 'Enter', nativeEvent: {}, preventDefault: () => {} }])
+    assert.equal(till.customers.length, 0, 'nothing created without a gender')
+    assert.equal(propsOf(group())['aria-invalid'], true, 'red frame on the gender')
+    assert.ok(till.page.text().includes(packs.en.gender_required))
+    await till.page.click(saveButton(till.page, 'en'))
+    assert.equal(till.customers.length, 0)
+
+    const cancel = till.page.find((node) => node.tagName === 'BUTTON' && node.textContent.trim() === packs.en.cancel, 'Cancel')
+    await till.page.click(cancel)
+    const discard = till.page.findAll((node) => node.tagName === 'BUTTON' && node.textContent.trim() === packs.en.discard_changes)
+    if (discard[0]) await till.page.click(discard[0])
+    await till.page.click(addNewCustomer(till.page))
+    assert.ok(!propsOf(group())['aria-invalid'], 'no red frame on a fresh box')
+
+    await till.page.type(byId(till.page, 'pos-quick-customer-name'), 'Sok Dara')
+    await till.page.click(genderButton(till.page, packs.en.not_known))
+    await till.page.call(byId(till.page, 'pos-quick-customer-name'), 'onKeyDown', [{ key: 'Enter', nativeEvent: {}, preventDefault: () => {} }])
+    assert.equal(till.customers.length, 1, 'Enter saves once a gender is chosen')
+    assert.equal(till.customers[0].gender, '')
   })
 
   await check('quick-add delivery contact: Save is blocked beside the reason, and live without it', async () => {

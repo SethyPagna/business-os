@@ -375,6 +375,7 @@ type DeliveryContactRecord = Record<string, unknown> & {
 
 type CustomerFormState = {
   address: string
+  gender?: string
   membership_number: string
   name: string
   phone: string
@@ -1098,6 +1099,7 @@ export default function POS() {
   const [showAddCustomer,  setShowAddCustomer]  = useState(false)
   const [editingCustomerId, setEditingCustomerId] = useState<string | number | null>(null)
   const [newCustomerForm,  setNewCustomerForm]  = useState<CustomerFormState>({ name: '', membership_number: '', phone: '', address: '' })
+  const [customerGenderRefused, setCustomerGenderRefused] = useState(false)
   const [savingCustomer,   setSavingCustomer]   = useState(false)
   const [customerDuplicateCheck, setCustomerDuplicateCheck] = useState<ContactDuplicateCheck | null>(null)
 
@@ -2069,6 +2071,11 @@ export default function POS() {
   const submitNewCustomer = async (duplicateDecision: ContactDuplicateDecision | null = null) => {
     if (savingBlocked) return notify(savingBlockedText, 'error')
     if (!newCustomerForm.name.trim()) return notify(t('name_required'), 'error')
+    if (newCustomerForm.gender === undefined) {
+      setCustomerGenderRefused(true)
+      document.getElementById('pos-quick-customer-gender')?.focus()
+      return
+    }
     if (savingCustomerRef.current) return
     savingCustomerRef.current = true
     setSavingCustomer(true)
@@ -4048,7 +4055,7 @@ export default function POS() {
                     <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 ) : null}
-                {canAddCustomer ? <button onClick={() => { resetQuickCustomerAddressPreset(); setShowAddCustomer(true) }} className="ml-2 text-xs text-blue-500 hover:text-blue-700 font-medium whitespace-nowrap">{t('add_new')||'+ New'}</button> : null}
+                {canAddCustomer ? <button onClick={() => { resetQuickCustomerAddressPreset(); setCustomerGenderRefused(false); setShowAddCustomer(true) }} className="ml-2 text-xs text-blue-500 hover:text-blue-700 font-medium whitespace-nowrap">{t('add_new')||'+ New'}</button> : null}
               </div>
               {showCustomer && (
                 <div className="px-3 pb-3 space-y-2">
@@ -4557,6 +4564,7 @@ export default function POS() {
             closeAddCustomerModal={closeAddCustomerModal}
             closeAddDeliveryModal={closeAddDeliveryModal}
             customerDuplicateCheck={customerDuplicateCheck}
+            customerGenderError={customerGenderRefused && newCustomerForm.gender === undefined ? (t('gender_required') || 'Choose a gender') : ''}
             deliveryDuplicateCheck={deliveryDuplicateCheck}
             handleAddCustomer={handleAddCustomer}
             handleAddDelivery={handleAddDelivery}

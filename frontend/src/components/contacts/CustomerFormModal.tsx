@@ -13,6 +13,7 @@ import { ALL_PHONE_FIELDS_SENT, untouchedPhoneFields, type UntouchedPhoneFields 
 import { CUSTOMER_MEMBERSHIP_PLACEHOLDER } from './customerMembershipNumber'
 import { useContactDuplicateFlag } from './useContactDuplicateFlag'
 import DuplicateFlagBanner from './DuplicateFlagBanner'
+import CustomerGenderChoice from './CustomerGenderChoice.tsx'
 import { createSeparateContactDecision, resolveContactDuplicateSyncError, type ContactDuplicateCheck, type ContactDuplicateDecision, type ContactDuplicateMatch } from './contactDuplicates'
 import ConfirmDialog, { type ConfirmReviewItem } from '../shared/ConfirmDialog.tsx'
 import SavingBlockedNote from '../shared/SavingBlockedNote.tsx'
@@ -298,27 +299,14 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
 
         <DuplicateFlagBanner matches={duplicateMatches} entityLabel="customer" onUseExisting={onUseExisting} t={t} />
 
-        <div>
-          <span className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr(t, 'gender', 'Gender')}{customer ? '' : ' *'}</span>
-          <div id="customer-form-gender" tabIndex={-1} role="radiogroup" aria-label={tr(t, 'gender', 'Gender')} aria-invalid={genderMissing || undefined} className={`grid grid-cols-4 gap-1 rounded-lg border p-0.5 ${genderMissing ? 'border-red-600' : 'border-transparent'}`}>
-            {([['male', 'male', 'Male'], ['female', 'female', 'Female'], ['other', 'other', 'Other'], ['', 'not_known', 'Not known']] as const).map(([value, key, fallback]) => {
-              const chosen = genderChosen && String(form.gender || '').trim().toLowerCase() === value
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  role="radio"
-                  aria-checked={chosen}
-                  className={`min-h-11 rounded-lg border px-1 py-1 text-xs font-medium leading-relaxed lg:min-h-10 ${chosen ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-300 text-gray-600 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700'}`}
-                  onClick={() => { setGenderChosen(true); setField('gender', value) }}
-                >
-                  {tr(t, key, fallback)}
-                </button>
-              )
-            })}
-          </div>
-          {genderMissing ? <p role="alert" className="ui-error-field mt-1"><Sentences text={localError} /></p> : null}
-        </div>
+        <CustomerGenderChoice
+          id="customer-form-gender"
+          t={t}
+          value={genderChosen ? String(form.gender || '') : undefined}
+          required={!customer}
+          error={genderMissing ? localError : ''}
+          onChoose={(value) => { setGenderChosen(true); setField('gender', value) }}
+        />
 
         <div>
           <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
