@@ -124,6 +124,8 @@ let kvReads = 0
 const env = {
   DB: raw,
   PLAN_TIER: process.env.TEST_PLAN_TIER === 'free' ? 'free' : 'paid',
+  // A shop without a Google client gets no Drive notice; this one can connect.
+  GOOGLE_DRIVE_CLIENT_ID: 'client-id.apps.googleusercontent.com',
   CACHE: {
     async get(key) { kvReads += 1; return kv.has(key) ? kv.get(key) : null },
     async put(key, value) { kv.set(key, String(value)) },
