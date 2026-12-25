@@ -17,7 +17,6 @@ const { createHash } = require('node:crypto')
 const fs = require('node:fs')
 const { bootWorld } = require('./read-budget/world.cjs')
 const { writeShapes, measureWrite, resetSequence } = require('./read-budget/writes.cjs')
-const { seedContext } = require('./read-budget/seed.cjs')
 const { loadMoveCapture } = require('./harness/move_capture_load.cjs')
 
 const MUTANTS = {
@@ -112,7 +111,7 @@ async function routePass(world, shapes) {
 async function routes(plain, captured, tables) {
   const before = await snapshot(captured.db, tables)
   const only = new RegExp(process.env.MOVE_CAPTURE_ONLY || '.')
-  const every = writeShapes(seedContext()).filter((shape) => shape.variant === 'base')
+  const every = writeShapes().filter((shape) => shape.variant === 'base')
   // The seed's second branch is retired, which refuses a one-line transfer. A bulk transfer's preparation opens it, and
   // that shape, which runs next, retires it again.
   const openSecondBranch = every.find((shape) => shape.id === 'w-transfer-bulk-5-lines').prepare
@@ -150,7 +149,7 @@ async function routes(plain, captured, tables) {
 }
 
 async function sales(plain, captured) {
-  const shape = writeShapes(seedContext()).find((one) => one.id === 'w-sale-3-lines')
+  const shape = writeShapes().find((one) => one.id === 'w-sale-3-lines')
   const samples = { plain: [], captured: [] }
   // The write shapes end with a sign-out.
   await plain.login()
@@ -181,7 +180,7 @@ async function sales(plain, captured) {
 }
 
 async function cancels(plain, captured) {
-  const shape = writeShapes(seedContext()).find((one) => one.id === 'w-sale-86-cancel')
+  const shape = writeShapes().find((one) => one.id === 'w-sale-86-cancel')
   const samples = { plain: [], captured: [] }
   await plain.login()
   await captured.login()
