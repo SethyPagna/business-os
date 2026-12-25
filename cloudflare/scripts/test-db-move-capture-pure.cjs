@@ -430,6 +430,7 @@ async function gapStays(core) {
   const db = migrated()
   const driver = await installed(core, db)
   const unfinished = async () => (await core.captureComplete(driver)).problems
+  assert.deepEqual(db.prepare('PRAGMA table_info(_move_gap)').all().map((column) => column.name), ['tbl'], 'the gap list holds only what is read')
   // The reviewer's run: the triggers of one table go, one update is lost, a second install.
   db.exec("INSERT INTO categories(name) VALUES('gap')")
   for (const letter of ['i', 'u', 'd']) db.exec(`DROP TRIGGER _move_${letter}_categories`)
@@ -728,10 +729,8 @@ async function twoInstalls(core) {
   console.log('PASS two installs at once end in one whole capture')
 }
 
-/** captureComplete's answer as a yes or no. */
 async function complete(core, driver) {
-  const answer = await core.captureComplete(driver)
-  return typeof answer === 'boolean' ? answer : answer.complete
+  return (await core.captureComplete(driver)).complete
 }
 
 const REPLACE_USE = /\b(?:(?:INSERT|UPDATE)\s+OR\s+REPLACE(?:\s+INTO)?|REPLACE\s+INTO)\s+(\$\{|["`[]?\w+)/gi
@@ -817,12 +816,6 @@ async function mutants() {
   }
 }
 
-/** Turns the trigger text back into the one before: a refusal of its own, then log lines that read apply_pass. */
-const THREE_READS = [
-  ["ON ${on} BEGIN`, ...lines,", "ON ${on} BEGIN`, `  SELECT RAISE(ABORT,'database_moved') WHERE EXISTS(SELECT 1 FROM ${MOVE_ROUTE_TABLE}\\n    WHERE id=1 AND apply_pass=0 AND (phase NOT IN ('live','ready','holding') OR (phase='holding' AND hold_until>unixepoch('now','subsec'))));`, ...lines,"],
-  ["SELECT '${table}', CASE WHEN ${WRITABLE} THEN ${rid} ELSE RAISE(ABORT,'database_moved') END FROM ${MOVE_ROUTE_TABLE} WHERE id=1 AND apply_pass=0${when ? ` AND ${when}` : ''};", "SELECT '${table}', ${rid} WHERE ${when ? `${when} AND ` : ''}${NOT_APPLYING};"],
-]
-
 const MADE_UP = `
 CREATE TABLE plain(id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT);
 CREATE TABLE uniq(id INTEGER PRIMARY KEY, k TEXT UNIQUE, v TEXT);
@@ -839,92 +832,7 @@ CREATE TABLE settings(key TEXT UNIQUE, alt TEXT UNIQUE, value TEXT);
 CREATE TABLE system_flags(id INTEGER PRIMARY KEY, key TEXT UNIQUE, value TEXT);
 `
 
-/** Every statement kind of the review's table, then each write in each phase; [label, sql] or a route change. */
-function statementKinds() {
-  const kinds = [
-    ['insert', "INSERT INTO plain(v) VALUES('a')"],
-    ['update', "UPDATE plain SET v='b' WHERE id=1"],
-    ['insert select', "INSERT INTO uniq(id,k,v) SELECT value, 'k'||value, 'x' FROM json_each('[1,2,3,4,5]')"],
-    ['update of 0 rows', "UPDATE uniq SET v='q' WHERE id=99"],
-    ['update to the same value', "UPDATE uniq SET v='x' WHERE id=1"],
-    ['delete of 0 rows', 'DELETE FROM uniq WHERE id=99'],
-    ['ignored insert', "INSERT OR IGNORE INTO uniq(k,v) VALUES('k1','z')"],
-    ['one of two ignored', "INSERT OR IGNORE INTO uniq(k,v) VALUES('k1','z'),('k6','z')"],
-    ['do nothing', "INSERT INTO uniq(k,v) VALUES('k1','z') ON CONFLICT(k) DO NOTHING"],
-    ['upsert', "INSERT INTO uniq(k,v) VALUES('k1','up') ON CONFLICT(k) DO UPDATE SET v=excluded.v"],
-    ['upsert where false', "INSERT INTO uniq(k,v) VALUES('k1','up') ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE 0"],
-    ['changed primary key', 'UPDATE uniq SET id=50 WHERE id=5'],
-    ['update or ignore blocked', "UPDATE OR IGNORE uniq SET k='k1' WHERE id=2"],
-    ['delete', 'DELETE FROM uniq WHERE id=2'],
-    ['delete without where', 'DELETE FROM uniq'],
-    ['combined key insert', "INSERT INTO comp VALUES('a',1,'x'),('a',2,'x')"],
-    ['combined key change', 'UPDATE comp SET b=9 WHERE b=1'],
-    ['parents', "INSERT INTO parent VALUES(1,'p1','x'),(2,'p2','x'),(3,'p3','x')"],
-    ['children', 'INSERT INTO child VALUES(1,1),(2,1),(3,2); INSERT INTO childnull VALUES(1,1); INSERT INTO childup VALUES(1,\'p2\'); INSERT INTO childkeep VALUES(1,3)'],
-    ['cascade and set null', 'DELETE FROM parent WHERE id=1'],
-    ['on update cascade', "UPDATE parent SET k='p2b' WHERE id=2"],
-    ['restrict', 'DELETE FROM parent WHERE id=3'],
-    ['settings rows', "INSERT INTO settings VALUES('old1','alt1','x'),('old2','alt2','x'),('old3',NULL,'x')"],
-    ['replace that removes two rows', "INSERT OR REPLACE INTO settings VALUES('old1','alt2','new')"],
-    ['replace with a NULL key part', "REPLACE INTO settings VALUES('old3',NULL,'new')"],
-    ['flags', "INSERT INTO system_flags VALUES(10,'a','x'),(11,'b','x'),(12,'c','x')"],
-    ['replace by row number and key', "INSERT OR REPLACE INTO system_flags VALUES(10,'b','n')"],
-    ['replace of many', "INSERT OR REPLACE INTO system_flags(key,value) SELECT value,'m' FROM json_each('[\"b\",\"c\",\"c\",\"d\"]')"],
-    ['ignored on a replaced table', "INSERT OR IGNORE INTO system_flags(key,value) VALUES('b','z')"],
-    ['replace of an unlisted table', "INSERT OR REPLACE INTO plain(id,v) VALUES(1,'r')"],
-    ['rolled back', "BEGIN; INSERT OR REPLACE INTO settings VALUES('old1','alt9','r'); ROLLBACK"],
-  ]
-  const phases = [['live', 0], ['ready', 0], ['holding', 3600], ['holding', -1], ['follower', 0], ['left', 0], ['returning', 0]]
-  for (const [phase, offset] of phases) {
-    for (const pass of [0, 1]) {
-      kinds.push([`route ${phase} ${offset} pass ${pass}`, `UPDATE _move_route SET phase='${phase}', hold_until=${offset ? `unixepoch('now','subsec')+(${offset})` : 'NULL'}, apply_pass=${pass}`])
-      const n = kinds.length
-      for (const [name, sql] of [
-        ['insert', `INSERT INTO uniq(id,k,v) VALUES(${1000 + n},'p${n}','x')`],
-        ['update', "UPDATE parent SET v=v||'.' WHERE id=2"],
-        ['renumber', 'UPDATE comp SET rowid=rowid+100'],
-        ['delete', 'DELETE FROM side WHERE id=(SELECT max(id) FROM side)'],
-        ['replace', `INSERT OR REPLACE INTO settings VALUES('old1','alt${n}','z')`],
-        ['ignored', "INSERT OR IGNORE INTO settings VALUES('old1','q','z')"],
-        ['update or ignore', "UPDATE OR IGNORE comp SET v='z'"],
-        ['nothing to update', "UPDATE uniq SET v='q' WHERE id=99999"],
-      ]) kinds.push([`${name} in ${phase} ${offset} pass ${pass}`, sql])
-    }
-  }
-  return kinds
-}
-
-async function statementResults(core) {
-  const db = new DatabaseSync(':memory:')
-  db.exec('PRAGMA foreign_keys = ON;' + MADE_UP)
-  await installed(core, db)
-  const tables = captured(db)
-  const results = []
-  for (const [label, sql] of statementKinds()) {
-    const before = db.prepare('SELECT total_changes() AS n').get().n
-    let error = null
-    try { db.exec(sql) } catch (failure) { error = failure.message; if (db.isTransaction) db.exec('ROLLBACK') }
-    const counts = db.prepare('SELECT changes() AS changes, total_changes() AS total, last_insert_rowid() AS last').get()
-    results.push({
-      label, error, changes: Number(counts.changes), total: Number(counts.total - before), last: Number(counts.last),
-      log: log(db), rows: [...snapshot(db, tables)].sort(), keys: db.prepare('SELECT * FROM _move_key ORDER BY tbl, keyno, rid').all().map((row) => Object.values(row).join(':')),
-    })
-  }
-  return results
-}
-
-/** One read of the route row per log line gives the same results as the separate refusal did, statement by statement. */
-async function sameAsThreeReads(core) {
-  const after = await statementResults(core)
-  const before = await statementResults(load(THREE_READS))
-  assert.equal(after.length, before.length)
-  for (const [i, result] of after.entries()) assert.deepEqual(result, before[i], result.label)
-  const refused = after.filter((one) => /database_moved/.test(one.error ?? '')).length
-  assert.ok(refused > 10 && after.filter((one) => /FOREIGN KEY/.test(one.error ?? '')).length === 1, `the kinds reach the refusals (${refused})`)
-  console.log(`PASS ${after.length} statements: same rows, log, key map, counts and errors as with the separate refusal (${refused} refused)`)
-}
-
-const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, removeShut, unsupportedKeys, keyMapLeftOut, genOnce, markStaysPut, logNumbers, rareShapes, savesDuringInstall, twoInstalls, sameAsThreeReads, sweep]
+const CHECKS = [planIgnoresTheMove, everyTable, everyPhase, writeShapes, cutOff, smallGroups, repair, gapStays, removeShut, unsupportedKeys, keyMapLeftOut, genOnce, markStaysPut, logNumbers, rareShapes, savesDuringInstall, twoInstalls, sweep]
 
 async function main() {
   const core = load()

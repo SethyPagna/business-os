@@ -77,7 +77,7 @@ const CREATE_TABLES = [
   `CREATE TABLE IF NOT EXISTS ${MOVE_LOG_TABLE}(seq INTEGER PRIMARY KEY, tbl TEXT NOT NULL, rid INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS ${MOVE_KEY_TABLE}(tbl TEXT NOT NULL, keyno INTEGER NOT NULL, rid INTEGER NOT NULL, k TEXT, PRIMARY KEY(tbl,keyno,rid))`,
   `CREATE INDEX IF NOT EXISTS ${MOVE_KEY_INDEX} ON ${MOVE_KEY_TABLE}(tbl,keyno,k)`,
-  `CREATE TABLE IF NOT EXISTS ${MOVE_GAP_TABLE}(tbl TEXT PRIMARY KEY, found_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+  `CREATE TABLE IF NOT EXISTS ${MOVE_GAP_TABLE}(tbl TEXT PRIMARY KEY)`,
 ]
 
 const MOVE_TABLES = [MOVE_ROUTE_TABLE, MOVE_LOG_TABLE, MOVE_KEY_TABLE, MOVE_GAP_TABLE]
@@ -239,9 +239,10 @@ async function keyMapMatches(driver: SqlDriver, { table, rid, keys }: TableCaptu
  * `withoutKeyMap` names replaced tables whose replaced rows need not be logged, because nothing writes them in this
  * database. It is kept in the route row; a later run uses that and refuses another choice.
  *
- * While capture is there, only its own `gen` is taken. A `gen` starts one log here: once that log is removed, the same `gen` is refused, because the new log starts at 1 again
- * and a follower of the old one would skip changes. The mark stays in system_flags after removal. It is this database's
- * own: the copy leaves it out, and its negative row number is one D1 never gives a new row.
+ * While capture is there, only its own `gen` is taken. A `gen` starts one log here: once that log is removed, the same
+ * `gen` is refused, because the new log starts at 1 again and a follower of the old one would skip changes. The mark stays
+ * in system_flags after removal. It is this database's own: the copy leaves it out, and its negative row number is one D1
+ * never gives a new row.
  */
 export async function installCapture(driver: SqlDriver, options: GroupOptions & { phase: MovePhase; gen: number; withoutKeyMap?: readonly string[] }): Promise<{ gapTables: string[] }> {
   const tablesPerGroup = tablesPerGroupOf(options)
