@@ -274,7 +274,7 @@ async function main() {
     const route = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'contacts.ts'), 'utf8')
     assert.match(route, /if \(duplicateDecision\.resolvedExisting\) \{\s*\n\s*const existing = await db\.prepare/, 'POST returns the existing row and skips the insert')
     assert.match(route, /if \(!plainTwin && nameChanged\) \{[\s\S]{0,300}code: 'merge_required'[\s\S]{0,200}const keeper = plainTwin && await db\.prepare/, 'PUT folds only onto a name equal as typed; a hidden-twin rename is asked about')
-    assert.match(route, /mergeSupplierIntoExisting\(c\.env, config, user, keeper, current\)/, 'the rename path reuses the real contact-merge writer, not a copy of it')
+    assert.match(route, /mergeSupplierIntoExisting\(c\.env, config, user, keeper, current, payload\)/, 'the rename path reuses the real contact-merge writer, not a copy of it')
     // A race that loses to a concurrent identical create is re-resolved onto
     // the winner rather than surfacing an error to the loser.
     assert.match(route, /if \(config\.table === 'suppliers'\) \{\s*\n\s*const raceMatch = /)
