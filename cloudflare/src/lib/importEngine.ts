@@ -5809,6 +5809,7 @@ type DuplicateProductSnapshotGroup = {
   expected_quantity: number
   created_in_job: number
   received_date: string
+  row_number: number
 }
 
 // A catalog snapshot may legitimately contain more than one row for the same
@@ -5834,7 +5835,8 @@ export async function reconcileDuplicateProductSnapshotRows(db: D1Compat, jobId:
         CAST(json_extract(result_json, '$.data.branch_id') AS INTEGER) AS branch_id,
         CAST(COALESCE(json_extract(result_json, '$.data.stock_quantity'), 0) AS REAL) AS quantity,
         json_extract(result_json, '$.data.received_date') AS received_date,
-        action
+        action,
+        row_number
       FROM import_job_rows
       WHERE job_id = @id
         AND phase = 'apply'
@@ -5846,6 +5848,7 @@ export async function reconcileDuplicateProductSnapshotRows(db: D1Compat, jobId:
       branch_id,
       SUM(quantity) AS expected_quantity,
       MIN(received_date) AS received_date,
+      MIN(row_number) AS row_number,
       SUM(CASE WHEN action = 'create' THEN 1 ELSE 0 END) AS created_in_job
     FROM normalized
     WHERE product_id IS NOT NULL AND branch_id IS NOT NULL
@@ -5866,6 +5869,7 @@ export async function reconcileDuplicateProductSnapshotRows(db: D1Compat, jobId:
     ...planReconcileBranchSnapshot({
     productId: Number(group.product_id), branchId: Number(group.branch_id),
     quantity: Number(group.expected_quantity), receivedDate: group.received_date,
+    source: { jobId, rowNumber: Number(group.row_number) },
   }).map((statement) => ({ sql: statement.sql, params: statement.params as Record<string, unknown> })),
   ]), D1_IMPORT_BATCH_CHUNK_SIZE, true)
   return groups.length
@@ -7701,6 +7705,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
               rowWriteGroup.push(...planReconcileBranchSnapshot({
                 productId: Number(r.existingId), branchId: Number(d.branch_id),
                 quantity: Number(d.stock_quantity), receivedDate: String(d.received_date), batchId: nextBatchId,
+                source: { jobId, rowNumber: r.rowNumber },
               }).map((statement) => ({ sql: statement.sql, params: statement.params as Record<string, unknown> })))
             }
             // Re-derive the aggregate total from branch_stock every time
@@ -7796,6 +7801,27 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
                 sql: `INSERT INTO branch_batch_stock (batch_id, branch_id, quantity) VALUES (@batchId, @branchId, @qty)`,
                 params: { batchId, branchId: d.branch_id, qty: d.stock_quantity },
             })
+            // The opening stock arrives as a movement too, as every other import receipt does.
+            if (Number(d.stock_quantity) > 0) {
+              rowWriteGroup.push({
+                sql: `INSERT INTO inventory_movements
+                        (product_id, product_name, branch_id, branch_name, movement_type, quantity,
+                         unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, created_at, batch_id)
+                      VALUES (@productId, @productName, @branchId,
+                        (SELECT name FROM branches WHERE id = @branchId), 'add', @qty,
+                        @unitCostUsd, NULL,
+                        @receiptTotalCostUsd, NULL,
+                        @reason, @receivedAt, @batchId)`,
+                params: {
+                  productId: newId, productName: d.name, branchId: d.branch_id,
+                  qty: d.stock_quantity, unitCostUsd: receiptUnitCostUsd,
+                  receiptTotalCostUsd: receiptUnitCostUsd == null ? null : multiplyMoney4(receiptUnitCostUsd, Number(d.stock_quantity)),
+                  reason: `Product import ${jobId}, row ${r.rowNumber}`,
+                  receivedAt: d.received_date,
+                  batchId,
+                },
+              })
+            }
             {
               const createdBatch: ReceiptLotCandidate = {
                 id: batchId,

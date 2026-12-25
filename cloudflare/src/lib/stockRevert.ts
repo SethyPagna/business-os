@@ -77,7 +77,7 @@ export type RevertRefusalCode =
   | 'revert_stock_in_line_edited' | 'revert_nothing_to_revert' | 'revert_not_revertible' | 'revert_session_generation'
   | 'revert_lineage_unresolved' | 'revert_insufficient_branch_stock' | 'revert_insufficient_lot_stock'
   | 'revert_lot_moved' | 'revert_no_received_date' | 'revert_from_sale' | 'revert_from_return'
-  | 'revert_session_undone' | 'revert_from_merge' | 'revert_lots_not_recorded'
+  | 'revert_session_undone' | 'revert_from_merge' | 'revert_lots_not_recorded' | 'revert_import_snapshot'
 
 export type RevertRefusalParams = Record<string, string | number>
 
@@ -416,6 +416,10 @@ export async function applyMovementRevert(db: D1Compat, m: RevertMovementRow, ac
   // row stayed at the figure the restore left it, and they would exist in
   // neither place. The real reversal for these transitions is the tagged
   // row's own Restore / Remove entirely actions, which move both ledgers.
+  // A product import that REPLACED a branch figure records no received date, so a Revert would have to guess one.
+  if (String(m.reference_id ?? '').startsWith('product-import:')) {
+    return refuse(409, 'revert_import_snapshot', 'This change came from a product import that replaced the stock figure. Set the stock by a count instead. Nothing was changed.')
+  }
   if (isDamagedLotReference(m.reference_id)) {
     return refuse(400, 'revert_tagged_row', 'This movement belongs to a tagged (damaged, broken, expired ...) stock row. Reverse it from that row on the product instead, so the tagged quantity moves with the stock.')
   }
