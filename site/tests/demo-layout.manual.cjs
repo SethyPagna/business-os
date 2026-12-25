@@ -233,6 +233,14 @@ const problems = () => {
     if (differs('width') || differs('height')) out.push('unequal buttons: ' + label)
     if (differs('top')) out.push('row on a second line: ' + label)
   }
+  // No text under 12 px and no column name under 13 px. The drawn receipt has its own sizes.
+  for (const e of document.querySelectorAll('.stage .screen *')) {
+    if (e.closest('.rp-paper') || !e.getClientRects().length) continue
+    const head = e.matches('th, .chead span')
+    if (![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && !head) continue
+    const size = parseFloat(getComputedStyle(e).fontSize)
+    if (size < (head ? 13 : 12) && e.textContent.trim()) out.push((head ? 'column name under 13 px: ' : 'text under 12 px: ') + name(e) + ' ' + size)
+  }
   // From 360 px a row with several choices must show more than one. At 320 it may not fit.
   if (window.innerWidth >= 360) {
     for (const f of document.querySelectorAll('.stage .screen .fold[data-n]')) {

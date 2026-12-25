@@ -374,7 +374,7 @@
       parts.push([T('rpt_gross'), core.usd(r.profit) + (r.revenue ? ' (' + (r.profit / r.revenue * 100).toFixed(1) + '%)' : '')])
       const summary = h('p', { class: 'rsum' }, parts.map(([k, v], i) => h('span', null, i ? ' | ' : '', k ? k + ' ' : '', k ? h('b', null, v) : v)))
       if (phone) return h('div', null, summary, rowList(r.rows.map((s) => ({ data: { receipt: s.receipt }, own: s.own, name: s.receipt, amount: core.usd(core.saleMoney(s).net), sub: who(s), side: methodOf(s), note: core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5), tag: h('span', null, statusText(s)), act: 'open-' + s.receipt, run: () => openSale(s.receipt) }))))
-      return h('div', null, summary, h('table', { class: 'rt rt-wide' },
+      return h('div', null, summary, h('table', { class: 'rt rt-wide rt-each' },
         h('thead', null, h('tr', null, ['rpt_receipt', 'rpt_date', 'rpt_customer', 'cashier', 'rpt_payment', 'rpt_status', 'rpt_refunds', 'rpt_revenue'].map((k, i) => h('th', { scope: 'col', class: i > 5 ? 'end' : '' }, T(k))))),
         h('tbody', null, r.rows.map((s) => h('tr', { data: { receipt: s.receipt }, class: (s.own ? 'own ' : '') + 'rowlink' }, h('td', { class: 'mono' }, h('button', { type: 'button', class: 'linkbtn', data: { act: 'open-' + s.receipt }, on: { click: () => openSale(s.receipt) } }, s.receipt)), h('td', null, core.fmtDate(s.ymd) + ' ' + s.time.slice(0, 5)), h('td', null, who(s)), h('td', null, data.cashier), h('td', null, methodOf(s)), h('td', null, statusText(s)), h('td', { class: 'end' }, core.usd(0)), h('td', { class: 'end' }, core.usd(core.saleMoney(s).net)))),
           h('tr', { class: 'strong' }, h('td', null, T('c_total')), ['', '', '', '', ''].map(() => h('td', null)), h('td', { class: 'end' }, core.usd(0)), h('td', { class: 'end' }, core.usd(r.revenue))))))
@@ -466,7 +466,7 @@
           h('thead', null, h('tr', null, [['rpt_receipt', 0], ['rpt_date', 0], ['branch', 0], ['rpt_status', 0], ['c_total', 1]].map(([k, e]) => h('th', { scope: 'col', class: e ? 'end' : '' }, T(k))))),
           h('tbody', null, sales.map((s) => h('tr', { data: { receipt: s.receipt }, class: s.own ? 'own' : '' }, h('td', { class: 'mono' }, h('button', { type: 'button', class: 'linkbtn', data: { act: 'open-' + s.receipt }, on: { click: open(s) } }, s.receipt)), h('td', null, when(s)), h('td', null, T('shop')), h('td', null, state(s)), h('td', { class: 'end' }, core.usd(s.total))))))))
       const body = h('div', { class: 'pw' },
-        h('p', { class: 'daterange' }, core.fmtDate(core.addDays(ctx.today, -29)) + ' 00:00 \u2192 ' + core.fmtDate(ctx.today) + ' 23:59'),
+        h('p', { class: 'daterange' }, spanText(ctx, core.addDays(ctx.today, -29), ctx.today)),
         h('div', { class: 'ptiles' }, tile(T('purchases'), String(sales.length)), tile(T('collected_total'), core.usd(collected)), tile(T('store_discount'), core.usd(off)), tile(T('membership_discount'), core.usd(memOff))),
         sales.length ? list() : h('p', { class: 'empty' }, T('no_purchases')))
       ctx.modal({ raw: win(T('purchases') + ' -- ' + c.name, body, null), label: T('purchases'), cls: 'win-back', focus: null })

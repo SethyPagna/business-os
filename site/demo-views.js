@@ -26,7 +26,7 @@
 
     const chart = (r) => {
       const max = Math.max(1, ...r.series.map((s) => s.cents))
-      const bars = h('div', { class: 'bars', role: 'img', 'aria-label': T('revenue_flow') + ' ' + core.usd(r.revenue) }, r.series.map((s, i) => h('span', { class: 'cbar', title: s.label + ': ' + core.usd(s.cents) }, h('i', { data: { h: Math.round(s.cents / max * 100) } }), h('b', null, r.series.length <= 14 || i % 5 === 0 ? s.label : ''))))
+      const bars = h('div', { class: 'bars', role: 'img', 'aria-label': T('revenue_flow') + ' ' + core.usd(r.revenue) }, r.series.map((s, i) => h('span', { class: 'cbar', title: s.label + ': ' + core.usd(s.cents) }, h('i', { data: { h: Math.round(s.cents / max * 100) } }), h('b', null, i % (r.series.length > 14 ? 5 : ctx.phone && r.series.length > 5 ? 2 : 1) === 0 ? s.label : ''))))
       window.requestAnimationFrame(() => window.requestAnimationFrame(() => bars.querySelectorAll('i').forEach((i) => { i.style.height = i.dataset.h + '%' })))
       return h('div', { class: 'chart' }, h('div', { class: 'chart-head' }, h('span', null, T('revenue_flow')), h('strong', { class: 'chart-total' }, core.usd(r.revenue))), bars)
     }

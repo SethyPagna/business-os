@@ -1856,6 +1856,97 @@ check('round 5 leaves no dead key or rule, and the order close button takes a pr
   assert.ok(/position:\s*relative/.test(bodyOf('.otab-x')) && /inset:\s*-6px/.test(bodyOf('.otab-x::after')) && /content:\s*""/.test(bodyOf('.otab-x::after')))
 })
 
+check('column names are 13 px or more', () => {
+  for (const sel of ['.rt thead th', '.chead', '.cu-table thead th']) {
+    const sizes = [...bodyOf(sel).matchAll(/font-size:\s*([0-9.]+)px/g)].map((m) => Number(m[1]))
+    assert.ok(sizes.length && sizes[sizes.length - 1] >= 13, sel + ' ' + sizes.join(','))
+  }
+})
+// A class is used when a script or a page names it in a string. Press names, string keys and [data-...]
+// selectors are not class names, so they are taken out first.
+const usedWords = () => {
+  const words = new Set()
+  for (const f of fs.readdirSync(SITE).filter((n) => /^demo.*\.js$|^site\.js$|\.html$/.test(n))) {
+    let text = read(f)
+    if (f.endsWith('.js')) text = text.replace(/data: \{[^{}]*\}/g, '').replace(/\bact: '[^']*'/g, '').replace(/\bT\('[^']*'/g, '').replace(/\[data-[^\]]*\]/g, '')
+    const strings = f.endsWith('.js') ? text.match(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`[^`]*`/g) || [] : [...text.matchAll(/class="([^"]*)"/g)].map((m) => m[1])
+    strings.forEach((s) => s.split(/[^\w-]+/).forEach((w) => words.add(w)))
+  }
+  return words
+}
+check('no class in demo.css is unused', () => {
+  // Built from two parts ('rs-' + tone, 'tone-' + tone, 'rp-' + rule), so no script holds the whole word.
+  // .cust-btn: no screen draws it now, but tests/site.test.cjs pins its height among the fields.
+  const built = ['rs-blue', 'rs-orange', 'rs-amber', 'tone-return', 'rp-sep', 'cust-btn']
+  const words = usedWords()
+  const classes = new Set()
+  for (const r of rules) for (const m of r.sel.replace(/"[^"]*"/g, '').matchAll(/\.([A-Za-z_][\w-]*)/g)) classes.add(m[1])
+  const unused = [...classes].filter((c) => !words.has(c) && !built.includes(c)).sort()
+  assert.deepStrictEqual(unused, [], 'unused: ' + unused.join(' '))
+  // "pts" is also the word after a number of points; no element has it as a class.
+  assert.ok(!classes.has('pts'))
+})
+check('no rule is wholly written over by the same selector later, and none says a thing twice', () => {
+  const stack = ['']
+  const seen = new Map()
+  const all = []
+  const lost = []
+  for (const m of css.matchAll(/([^{};]*)\{([^{}]*)\}|([^{};]+)\{|\}/g)) {
+    if (m[3] !== undefined) stack.push(m[3].trim())
+    else if (m[1] === undefined) stack.pop()
+    else {
+      const sel = m[1].trim()
+      // Two values of one property inside one rule are a fallback; the same value twice is not.
+      const lines = m[2].split(';').map((d) => d.replace(/\s+/g, ' ').trim()).filter((d) => d.includes(':'))
+      if (new Set(lines).size !== lines.length) lost.push(sel + ' (twice)')
+      const rule = { sel, props: new Map(lines.map((d) => [d.slice(0, d.indexOf(':')).trim(), d])), over: new Set() }
+      all.push(rule)
+      for (const p of rule.props.keys()) {
+        const key = stack.join('>') + '|' + sel + '|' + p
+        const old = seen.get(key)
+        if (old && !/!important/.test(old.props.get(p))) old.over.add(p)
+        seen.set(key, rule)
+      }
+    }
+  }
+  for (const r of all) if (r.props.size && r.over.size === r.props.size) lost.push(r.sel)
+  assert.deepStrictEqual(lost, [], 'written over: ' + lost.join(' | '))
+})
+check('Purchases window: the date line leaves the times out on the phone, as the other date lines do', () => {
+  for (const phone of [true, false]) {
+    const env = stage(phone, 'en')
+    env.S.customers.tab = 'dir'
+    env.draw('customers')
+    env.act('cu-c1').click()
+    env.act('cd-purchases').click()
+    const line = env.modal.raw.querySelector('.daterange').textContent
+    assert.strictEqual(/00:00/.test(line) || /23:59/.test(line), !phone, line)
+    assert.ok(line.includes('\u2192'), line)
+  }
+})
+
+check('chart days: a phone names every second bar when there are six or more, a computer every one', () => {
+  for (const phone of [true, false]) {
+    const env = stage(phone, 'en')
+    env.S.dash.range = 'week'
+    env.draw('dashboard')
+    const labels = env.host.querySelectorAll('.cbar').map((c) => c.querySelector('b').textContent !== '')
+    assert.strictEqual(labels.length, 7)
+    assert.deepStrictEqual(labels, labels.map((x, i) => !phone || i % 2 === 0))
+  }
+})
+
+check('no icon drawing and no receipt string is left without a user', () => {
+  const ui = read('demo-ui.js')
+  const block = ui.slice(ui.indexOf('const PATHS = {'), ui.indexOf('\n  }', ui.indexOf('const PATHS = {')))
+  const names = [...block.matchAll(/^\s+'?([\w-]+)'?:/gm)].map((m) => m[1])
+  assert.ok(names.length > 20)
+  const scripts = fs.readdirSync(SITE).filter((f) => /^demo.*\.js$/.test(f)).map(read).join('\n').replace(block, '')
+  const lost = names.filter((n) => !new RegExp('[\'"]' + n + '[\'"]').test(scripts))
+  assert.deepStrictEqual(lost, [], 'icons never named: ' + lost.join(' '))
+  for (const k of ['rc_default_footer_placeholder', 'rc_receipt_image_short']) assert.strictEqual(strings[k], undefined, k)
+})
+
 // Last: it looks at focus after the screen's own promise.
 check('a Count tab chosen from the menu keeps keyboard focus', () => {
   const env = stage(false, 'en')
