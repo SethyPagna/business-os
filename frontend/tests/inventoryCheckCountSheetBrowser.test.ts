@@ -357,7 +357,7 @@ await browser.run('PASS Inventory count sheet and list: aligned columns, count e
   await waitFor('difference note', "document.querySelector('" + row(2) + " [data-check-draft-note]') !== null")
   assert.equal(await browser.evaluate("document.querySelector('" + row(2) + " [data-check-difference]').textContent"), '−5', 'the difference is shown with its sign')
   await noSidewaysScroll('1280 list with a note open')
-  assert.equal(await browser.evaluate("document.querySelectorAll('[data-selection-action=\\"mark\\"]').length"), 0, 'no whole-page mark')
+  assert.equal(await browser.evaluate("document.querySelectorAll('[data-selection-action=mark]').length"), 0, 'no whole-page mark')
   await browser.mouseClick('[data-selection-action="submit"]')
   assert.equal(await browser.evaluate('window.__submitted'), 1, 'Submit reaches the page')
   await browser.mouseClick('[data-selection-action="clear"]')
