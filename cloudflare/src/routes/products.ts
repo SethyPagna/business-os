@@ -1372,10 +1372,9 @@ function buildSearchFilters(query: Record<string, string>, lowStock: LowStockCon
 
   const branchId = Number.parseInt(String(query.branchId || query.branch_id || ''), 10)
   // The till can tick several branches ("1,2"): their stock is added up, as the till's own cards do.
-  const branchIds = pickedValues(query.branchId || query.branch_id).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0)
+  const branchIds = [...new Set(pickedValues(query.branchId || query.branch_id).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))]
   if (branchIds.length > 1) {
     params.branchId = JSON.stringify(branchIds)
-    joins.push('LEFT JOIN (SELECT bs.product_id, SUM(bs.quantity) AS quantity FROM branch_stock bs WHERE bs.branch_id IN (SELECT value FROM json_each(@branchId)) GROUP BY bs.product_id) selected_bs ON selected_bs.product_id = p.id')
   } else if (Number.isFinite(branchId) && branchId > 0) {
     params.branchId = branchId
     joins.push('LEFT JOIN branch_stock selected_bs ON selected_bs.product_id = p.id AND selected_bs.branch_id = @branchId')
@@ -1384,7 +1383,8 @@ function buildSearchFilters(query: Record<string, string>, lowStock: LowStockCon
   // exclude inactive branches here: only the displayed branch choices are
   // active-only. The product_id-leading unique index bounds this correlated
   // lookup without joining/fanning out the product-family pagination rows.
-  const stockExpr = params.branchId ? 'COALESCE(selected_bs.quantity, 0)'
+  const stockExpr = branchIds.length > 1 ? '(SELECT COALESCE(SUM(picked_bs.quantity), 0) FROM branch_stock picked_bs WHERE picked_bs.product_id = p.id AND picked_bs.branch_id IN (SELECT value FROM json_each(@branchId)))'
+    : params.branchId ? 'COALESCE(selected_bs.quantity, 0)'
     : '(SELECT COALESCE(SUM(catalog_bs.quantity), 0) FROM branch_stock catalog_bs WHERE catalog_bs.product_id = p.id)'
 
   // `ids` is the by-id lookup the client transport has always sent

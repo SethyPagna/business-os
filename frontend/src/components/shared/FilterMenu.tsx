@@ -174,8 +174,9 @@ function summarizeOptions(options: FilterOption[], t?: (key: string) => string, 
   const allOption = hasRealAllOption ? options[0] : undefined
   const restOptions = hasRealAllOption ? options.slice(1) : options
   if (!restOptions.length) return allOption ? allLabel : optionLabelText(options[0])
-  // An All inside the list (a period's All time beside a sort) is not a pick.
-  const activeOptions = restOptions.filter((option) => option.active && !isAllOptionId(option.id))
+  // An All inside a one-choice list (a period's All time beside a sort) is not a pick; in a several-choice list the id
+  // can be a name that ends in "-all" (the brand Cover-all).
+  const activeOptions = restOptions.filter((option) => option.active && (several || !isAllOptionId(option.id)))
   if (allOption?.active || !activeOptions.length) {
     // A one-choice list with no All row always has one entry chosen, so its own label stands in; a several-choice
     // list with nothing picked filters nothing.

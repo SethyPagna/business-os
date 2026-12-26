@@ -85,7 +85,7 @@ const { outputText } = ts.transpileModule(combined, {
 })
 type ModuleShape = {
   isAllOptionId: (id: string | number) => boolean
-  summarizeOptions: (options: FilterOptionLike[], t?: (key: string) => string) => string
+  summarizeOptions: (options: FilterOptionLike[], t?: (key: string) => string, several?: boolean) => string
   sectionIsActive: (options: FilterOptionLike[]) => boolean
 }
 const moduleObj: { exports: Partial<ModuleShape> } = { exports: {} }
@@ -119,6 +119,14 @@ const sortSection: FilterOptionLike[] = [
 ]
 runTest('DEFECT 1 case 1 (RED on old code): a section without a real All reports its active label, not All', () => {
   assert.equal(summarizeOptions(sortSection), 'Newest first')
+})
+runTest('an All inside a one-choice list is not counted; a picked name ending in "-all" is', () => {
+  const sortWithPeriod = [...sortSection, { id: 'period-all', label: 'All time', active: true }]
+  assert.equal(summarizeOptions(sortWithPeriod), 'Newest first')
+  const brands = (...picked: string[]) => [{ id: 'all', label: 'All', active: !picked.length }, ...['Cover-all', 'MAC'].map((name) => ({ id: name, label: name, active: picked.includes(name) }))]
+  assert.equal(summarizeOptions(brands('Cover-all'), undefined, true), 'Cover-all')
+  assert.equal(summarizeOptions(brands('Cover-all', 'MAC'), undefined, true), 'Cover-all +1')
+  assert.equal(summarizeOptions(brands(), undefined, true), 'All')
 })
 runTest('sectionIsActive: a no-real-All section at its default (first option) is not active', () => {
   assert.equal(sectionIsActive(sortSection), false)

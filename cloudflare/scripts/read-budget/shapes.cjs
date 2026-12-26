@@ -68,6 +68,9 @@ function getEntries(ctx) {
     ['products/search Products category filter', `/api/products/search?${P}&category=Category%203&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
     ['products/search Products brand filter', `/api/products/search?${P}&brand=Brand%207&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
     ['products/search Products supplier filter', `/api/products/search?${P}&supplier=Supplier%209&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
+    // Two branches ticked at the till: their stock is summed for a stock filter only, never for a typed search.
+    ['products/search POS two branches text', '/api/products/search?page=1&pageSize=48&query=cream&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1,2'],
+    ['products/search POS two branches low stock', '/api/products/search?page=1&pageSize=48&stockState=low&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1,2'],
     ['products/search Products branch 1 low stock', `/api/products/search?${P}&branchId=1&stockState=low&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
     ['products/search POS page (name_asc, family, metadata=0)', `/api/products/search?page=1&pageSize=48&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1`],
     ['products/search POS text', `/api/products/search?page=1&pageSize=48&query=cream&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1`],
