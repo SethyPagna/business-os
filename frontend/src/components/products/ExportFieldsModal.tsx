@@ -30,6 +30,8 @@ type ExportFieldsModalProps = {
   onScopeChange?: (id: string) => void
   onConfirm: (groups: ExportFieldGroup[], format: ProductExportFormat) => void
   t?: Translate
+  // Field groups this account may not export.
+  omit?: ExportFieldGroup[]
 }
 
 const GROUP_LABELS: Record<ExportFieldGroup, string> = {
@@ -51,7 +53,8 @@ const GROUP_LABELS: Record<ExportFieldGroup, string> = {
 // state keeps every field group checked and the richest available scope
 // selected, so a plain "Export" click still produces the same result as
 // before -- this only adds the ability to narrow things down.
-export default function ExportFieldsModal({ rowCount, onClose, scopes, selectedScopeId, onScopeChange, onConfirm, t }: ExportFieldsModalProps) {
+export default function ExportFieldsModal({ rowCount, onClose, scopes, selectedScopeId, onScopeChange, onConfirm, t, omit = [] }: ExportFieldsModalProps) {
+  const offered = EXPORT_FIELD_GROUPS.filter((group) => !omit.includes(group.key))
   // t() returns the raw key itself (never undefined/null) on a miss, so
   // `t(key) ?? fallback` never actually falls back -- same fix as
   // ProductDetailModal.tsx/ProductHistoryPreviewModal.tsx's T().
@@ -59,7 +62,7 @@ export default function ExportFieldsModal({ rowCount, onClose, scopes, selectedS
     const value = t?.(key)
     return value && value !== key ? value : fallback
   }
-  const [selected, setSelected] = useState<Set<ExportFieldGroup>>(() => new Set(EXPORT_FIELD_GROUPS.map((g) => g.key)))
+  const [selected, setSelected] = useState<Set<ExportFieldGroup>>(() => new Set(offered.map((g) => g.key)))
   const [format, setFormat] = useState<ProductExportFormat>('xlsx')
 
   const toggle = (key: ExportFieldGroup) => {
@@ -71,7 +74,7 @@ export default function ExportFieldsModal({ rowCount, onClose, scopes, selectedS
     })
   }
 
-  const allSelected = selected.size === EXPORT_FIELD_GROUPS.length
+  const allSelected = selected.size === offered.length
   const activeCount = scopes?.find((scope) => scope.id === selectedScopeId)?.count ?? rowCount
 
   return (
@@ -122,13 +125,13 @@ export default function ExportFieldsModal({ rowCount, onClose, scopes, selectedS
         <button
           type="button"
           className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
-          onClick={() => setSelected(allSelected ? new Set() : new Set(EXPORT_FIELD_GROUPS.map((g) => g.key)))}
+          onClick={() => setSelected(allSelected ? new Set() : new Set(offered.map((g) => g.key)))}
         >
           {allSelected ? tr('deselect_all', 'Deselect all') : tr('select_all', 'Select all')}
         </button>
       </div>
       <div className="space-y-2 mb-4">
-        {EXPORT_FIELD_GROUPS.map(({ key }) => (
+        {offered.map(({ key }) => (
           <label key={key} className="flex items-start gap-2 text-sm text-gray-700 dark:text-gray-200">
             <input
               type="checkbox"

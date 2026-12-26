@@ -1731,7 +1731,7 @@ export default function FilesPage() {
             ) : null}
           </div>
 
-          {!loadingFiles ? <div className="card flex justify-center px-4 py-3"><TopPager>{pager}</TopPager></div> : null}
+          {!loadingFiles ? <div className="flex justify-center"><TopPager>{pager}</TopPager></div> : null}
           {loadingFiles && !files.length ? (
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4" aria-hidden="true">
               {Array.from({ length: 8 }).map((_, index) => (
@@ -1847,7 +1847,7 @@ export default function FilesPage() {
               })}
             </div>
           ) : null}
-          {!loadingFiles ? <div className="card flex justify-center px-4 py-3">{pager}</div> : null}
+          {!loadingFiles ? <div className="flex justify-center">{pager}</div> : null}
         </>
       ) : null}
 

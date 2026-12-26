@@ -222,6 +222,72 @@ export function projectAcquisitionCosts(value: unknown, user: PermissionUser, su
   return project(value, 0)
 }
 
+// ---- "View supplier" (product_supplier_view) --------------------------------------------------------------------------------------------
+// Owner, 26 Dec 2026: a product's supplier is granted like "View product costs": administrators always, a role or person only by an explicit
+// true. It lives beside the cost rule because it is the same wall on the same routes. Choosing a supplier while receiving stock stays with
+// the stock and supplier-edit permissions.
+export function canViewSupplier(user: PermissionUser): boolean {
+  return isAdminControlUser(user) || getMergedPermissions(user).product_supplier_view === true
+}
+
+export const SUPPLIER_VIEW_REFUSAL = {
+  error: 'You do not have permission to view suppliers of products',
+  code: 'product_supplier_view_required',
+} as const
+
+// supplier, suppliers, supplier_name, batch_supplier_id, supplierIds, supplier_state_count ...; not supplier money such as supplier_loss_usd.
+function isSupplierKey(key: string): boolean {
+  const normalized = key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
+  return /(^|_)suppliers?(_(id|ids|name|names|key|state|state_count))?(_json)?$/.test(normalized)
+}
+
+function hideSupplier(value: unknown, depth: number): unknown {
+  // Deeper than any real answer: kept only when it names no supplier at all.
+  if (depth > MAX_DEPTH) return /supplier/i.test(JSON.stringify(value) ?? '') ? null : value
+  if (Array.isArray(value)) return value.map((entry) => hideSupplier(entry, depth + 1))
+  if (!value || typeof value !== 'object') return value
+  const source = value as Record<string, unknown>
+  // A change entry names its field: { field: 'supplier', old, new }.
+  if (typeof source.field === 'string' && isSupplierKey(source.field)) return { field: source.field, redacted: true }
+  const result: Record<string, unknown> = {}
+  for (const [key, child] of Object.entries(source)) {
+    if (isSupplierKey(key)) {
+      // A list stays a list, so a page that maps over it shows nothing instead of failing.
+      if (Array.isArray(child)) result[key] = []
+      continue
+    }
+    if (typeof child === 'string' && isSerializedCostEnvelope(key) && /^\s*[[{]/.test(child)) {
+      try { result[key] = JSON.stringify(hideSupplier(JSON.parse(child), depth + 1)) } catch { result[key] = /supplier/i.test(child) ? null : child }
+      continue
+    }
+    result[key] = hideSupplier(child, depth + 1)
+  }
+  return result
+}
+
+export function projectSupplier<T>(value: T, user: PermissionUser): T {
+  return canViewSupplier(user) ? value : hideSupplier(value, 0) as T
+}
+
+const SUPPLIER_BODY_KEYS = ['supplier', 'supplier_name', 'supplier_id'] as const
+/** A person who cannot see the supplier sends the field back blank: that is "not sent", never "clear it". */
+export function dropUnseenBlankSupplier(body: object, user: PermissionUser): void {
+  if (canViewSupplier(user)) return
+  const fields = body as Record<string, unknown>
+  if (SUPPLIER_BODY_KEYS.some((key) => String(fields[key] ?? '').trim() !== '')) return
+  for (const key of SUPPLIER_BODY_KEYS) delete fields[key]
+}
+
+export function asksBySupplier(query: Record<string, string>): boolean {
+  return ['supplier', 'supplierId', 'supplier_id'].some((key) => {
+    const value = String(query[key] ?? '').trim().toLowerCase()
+    return value !== '' && value !== 'all'
+  })
+}
+
+// The supplier directory and the return records are contacts and returns data with their own permissions, not a product's supplier.
+const SUPPLIER_RECORD_PATHS = /^(\/api)?\/(suppliers|returns)(\/|$)/
+
 /**
  * Installed only on catalog/inventory/history routes. Project the object passed
  * to c.json after cache reads, before serialization. Never buffer/reparse an
@@ -229,8 +295,11 @@ export function projectAcquisitionCosts(value: unknown, user: PermissionUser, su
  */
 export const acquisitionCostResponses: MiddlewareHandler = async (c, next) => {
   const json: Function = c.json
+  const hidesSupplier = !SUPPLIER_RECORD_PATHS.test(c.req.path) && !canViewSupplier(c.get('user'))
+  if (hidesSupplier && c.req.method === 'GET' && asksBySupplier(c.req.query())) return c.json(SUPPLIER_VIEW_REFUSAL, 403)
   c.json = ((...args: Parameters<Context['json']>) => {
     args[0] = projectAcquisitionCosts(args[0], c.get('user'), /^\/api\/suppliers(?:\/|$)/.test(c.req.path)) as typeof args[0]
+    if (hidesSupplier) args[0] = hideSupplier(args[0], 0) as typeof args[0]
     c.header('Cache-Control', 'private, no-store')
     // Preserve Hono's status/header overloads without re-instantiating its
     // recursive JSON type at this already typed serialization boundary.

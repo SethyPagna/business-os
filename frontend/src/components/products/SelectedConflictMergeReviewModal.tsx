@@ -385,7 +385,8 @@ export function SelectedConflictGroupReviewModal({
       }}
       label={tr('actions', 'Actions')}
       t={t}
-      layout="centered"
+      compact
+      rangeAsPageSize
       editablePageInput={false}
       className={working ? 'pointer-events-none opacity-50' : ''}
     />

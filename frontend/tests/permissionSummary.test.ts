@@ -56,7 +56,7 @@ test('levels, extras and fields follow the design: tiered rows offer their middl
   assert.deepEqual(levelsOf(row('settings')), ['none', 'view', 'full'])
   for (const id of ['dashboard', 'pos', 'backup', 'library', 'inventory_checks', 'customer_portal']) assert.deepEqual(levelsOf(row(id)), ['none', 'full'], id)
   const extras = (id: string) => row(id).extras.map((def) => def.key)
-  assert.deepEqual(extras('products'), ['product_cost_view', 'product_cost_edit', 'destructive_delete'], 'the two cost switches are offered again (owner, 17 Nov 2026)')
+  assert.deepEqual(extras('products'), ['product_supplier_view', 'product_cost_view', 'product_cost_edit', 'destructive_delete'], 'the two cost switches are offered again (owner, 17 Nov 2026), and "View supplier" beside them (26 Dec 2026)')
   assert.deepEqual(extras('contacts'), ['contacts_suppliers'])
   assert.deepEqual(extras('dashboard'), ['dashboard_export'])
   assert.deepEqual(extras('backup'), ['backup_restore'])

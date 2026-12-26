@@ -41,7 +41,7 @@ assert.ok(isDraftKind('draft_ok') && !isDraftKind('checked') && !isDraftKind('pe
 const pack = (name: string) => JSON.parse(readFileSync(new URL(`../src/lang/${name}.json`, import.meta.url), 'utf8')) as Record<string, string>
 const en = pack('en'), km = pack('km')
 const keys = [...Object.values(ROW_STATUS_WORDS).map(entry => entry.key), 'inventory_check_open_count', 'inventory_check_popover_total', 'inventory_check_popover_clear',
-  'inventory_check_popover_loading', 'inventory_check_popover_failed', 'inventory_check_popover_more', 'inventory_check_lot_dates', 'inventory_check_counted_rows', 'inventory_check_mark_page_checked']
+  'inventory_check_popover_loading', 'inventory_check_popover_failed', 'inventory_check_popover_more', 'inventory_check_lot_dates', 'inventory_check_counted_rows']
 for (const key of keys) {
   assert.ok(typeof en[key] === 'string' && en[key].length > 0, `en has ${key}`)
   assert.ok(typeof km[key] === 'string' && km[key].length > 0, `km has ${key}`)

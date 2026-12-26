@@ -322,9 +322,9 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
                 the wrapped card list below instead of an 980px table it has to
                 drag sideways. Same split, and the same "click the row to open
                 the detail", as the Sales list. */}
-            <div data-invoice-ledger-scroll className="hidden max-w-full overflow-x-auto overscroll-x-contain rounded-xl border border-gray-200 dark:border-gray-700 md:block">
-              <table className="w-full min-w-[980px] text-left text-xs tabular-nums">
-                <thead className="bg-gray-50 text-[11px] uppercase tracking-wide text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+            <div data-invoice-ledger-scroll className="list-frame hidden max-w-full overflow-x-auto overscroll-x-contain md:block">
+              <table className="list-table w-full min-w-[980px] text-left text-xs tabular-nums">
+                <thead>
                   <tr>
                     <th className="px-3 py-2">{tr('invoice_date', 'Invoice date')}</th>
                     <th className="px-3 py-2">{tr('branch', 'Branch')}</th>
@@ -343,7 +343,7 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
                   {invoices.map((row) => (
                     <tr
                       key={row.id}
-                      className="cursor-pointer border-t border-gray-100 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-700/40"
+                      className="cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40"
                       onClick={() => setDetail(row)}
                     >
                       <td className="whitespace-nowrap px-3 py-2 text-gray-800 dark:text-gray-100"><time dateTime={row.invoice_date}>{fmtDate(row.invoice_date)}</time></td>

@@ -136,7 +136,7 @@ test('PRODUCTS: the selection toolbar draws only the actions whose grant the rol
   assert.ok(productsSource.includes('].filter((option) => option.allowed)'))
   assert.ok(productsSource.includes('{hasSelected && bulkEditOptions.length ? ('), 'no empty option row')
   assert.ok(productsSource.includes('{bulkEditOptions.map(opt => ('), 'the row draws the filtered list, not the five fixed buttons')
-  assert.match(productsSource, /\{canEditSupplier \? \(\s*<div><label[^>]*>\{tr\('supplier', 'Supplier'\)\}<\/label>\s*<input[^>]*bulkEditForm\.supplier/)
+  assert.match(productsSource, /\{canEditSupplier && seesSupplier \? \(\s*<div><label[^>]*>\{tr\('supplier', 'Supplier'\)\}<\/label>\s*<input[^>]*bulkEditForm\.supplier/)
 })
 
 test('PRODUCTS: the bulk Branch move skips (and counts) the products with no stock, in the review and in the mover', () => {

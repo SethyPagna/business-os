@@ -45,6 +45,7 @@ import CostCalculationFloat from '../shared/CostCalculationFloat.tsx'
 import CostValue from '../shared/CostValue.tsx'
 import { useApp } from '../../AppContext'
 import { canEditAcquisitionCosts, canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
+import { canViewSupplier } from '../../utils/supplierAccess.ts'
 
 const FastStockInModal = lazyRetry(() => import('../inventory/FastStockInModal.tsx'), 'stock-session-fast-stock-in')
 
@@ -226,6 +227,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
   const dueDateLabel = tr('due_date', 'Due date')
   const { fmtKHR, user } = useApp() as { fmtKHR: (value: unknown) => string; user: any }
   const canViewCosts = canViewAcquisitionCosts(user)
+  const seesSupplier = canViewSupplier(user)
   // The Worker refuses a cost from anyone who is not an administrator, so
   // the field is only offered to those who have it.
   const canEditCosts = canViewCosts && canEditAcquisitionCosts(user)
@@ -626,13 +628,13 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
       <div className="desktop-dense-only dense-data-shell">
         <div className="scroll-x">
           <table className="dense-data-table min-w-[900px]" aria-label={tr('stock_in_sessions', 'Stock-in Sessions')}>
-            <colgroup><col className="w-[8rem]" /><col className="w-[18%]" /><col className="w-[15%]" /><col className="w-[14%]" /><col className="w-[12%]" /><col className="w-[4.5rem]" /><col className="w-[7rem]" />{canViewCosts ? <col className="w-[7rem]" /> : null}<col /></colgroup>
-            <thead><tr><th>{tr('session_id', 'Session ID')}</th><th data-tone="blue">{tr('supplier', 'Supplier')}</th><th>{tr('branch', 'Branch')}</th><th>{tr('cashier_user', 'User')}</th><th data-tone="violet">{tr('payment', 'Payment')}</th><th className="text-right">{tr('items', 'Items')}</th><th data-tone="emerald" className="text-right">{tr('quantity', 'Quantity')}</th>{canViewCosts ? <th data-tone="amber" className="text-right">{tr('total_cost', 'Total cost')}</th> : null}<th>{tr('time', 'Time')}</th></tr></thead>
+            <colgroup><col className="w-[8rem]" />{seesSupplier ? <col className="w-[18%]" /> : null}<col className="w-[15%]" /><col className="w-[14%]" /><col className="w-[12%]" /><col className="w-[4.5rem]" /><col className="w-[7rem]" />{canViewCosts ? <col className="w-[7rem]" /> : null}<col /></colgroup>
+            <thead><tr><th>{tr('session_id', 'Session ID')}</th>{seesSupplier ? <th data-tone="blue">{tr('supplier', 'Supplier')}</th> : null}<th>{tr('branch', 'Branch')}</th><th>{tr('cashier_user', 'User')}</th><th data-tone="violet">{tr('payment', 'Payment')}</th><th className="text-right">{tr('items', 'Items')}</th><th data-tone="emerald" className="text-right">{tr('quantity', 'Quantity')}</th>{canViewCosts ? <th data-tone="amber" className="text-right">{tr('total_cost', 'Total cost')}</th> : null}<th>{tr('time', 'Time')}</th></tr></thead>
             <tbody>{dayGroups.flatMap((group) => [
-              <tr key={`day-${group.key}`} className="dense-day-row"><td colSpan={canViewCosts ? 9 : 8}>{group.key} · {group.rows.length}</td></tr>,
-              ...group.rows.map((session) => <tr key={session.key} data-clickable="true" tabIndex={0} onClick={() => void open(session)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void open(session) } }} aria-label={`${session.supplier.supplierName || tr('no_supplier_recorded', 'No supplier')}, ${session.quantity}`}>
+              <tr key={`day-${group.key}`} className="dense-day-row"><td colSpan={(canViewCosts ? 9 : 8) - (seesSupplier ? 0 : 1)}>{group.key} · {group.rows.length}</td></tr>,
+              ...group.rows.map((session) => <tr key={session.key} data-clickable="true" tabIndex={0} onClick={() => void open(session)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void open(session) } }} aria-label={`${seesSupplier ? session.supplier.supplierName || tr('no_supplier_recorded', 'No supplier') : stockSessionId(session.createdAt) || session.key}, ${session.quantity}`}>
               <td><span className="dense-cell-truncate dense-id font-semibold text-blue-700 dark:text-blue-300" title={session.key}>{stockSessionId(session.createdAt) || session.key}</span><SessionRevertTag session={session} tr={tr} /></td>
-              <td><span className="detail-scroll-text font-semibold">{session.supplier.supplierName || tr('no_supplier_recorded', 'No supplier')}</span></td>
+              {seesSupplier ? <td><span className="detail-scroll-text font-semibold">{session.supplier.supplierName || tr('no_supplier_recorded', 'No supplier')}</span></td> : null}
               <td><span className="detail-scroll-text">{session.branchName || '—'}</span></td>
               <td><span className="detail-scroll-text">{session.userName || tr('unknown_user', 'Unknown user')}</span></td>
               <td><span className={`inline-flex rounded px-1.5 py-0.5 font-semibold ${session.paymentStatus === 'credit' ? 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-300' : session.paymentStatus === 'paid' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300' : 'bg-gray-100 text-gray-500 dark:bg-gray-800'}`}>{session.paymentStatus === 'credit' ? tr('on_credit', 'Not Yet Paid') : session.paymentStatus === 'paid' ? tr('paid', 'Paid') : tr('not_recorded', 'Not recorded')}</span></td>
@@ -650,7 +652,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
       <div className="mobile-cards-only space-y-1.5">{dayGroups.flatMap((group) => [
         <div key={`day-${group.key}`} className="px-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">{group.key} · {group.rows.length}</div>,
         ...group.rows.map((session) => <button key={session.key} type="button" disabled={opening} onClick={() => void open(session)} className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg border border-gray-200 bg-white px-3 py-2 text-left shadow-sm hover:border-blue-300 disabled:opacity-60 dark:border-gray-700 dark:bg-gray-900">
-          <span className="min-w-0"><span className="block detail-scroll-text text-sm font-semibold text-gray-900 dark:text-white">{session.supplier.supplierName || tr('no_supplier_recorded', 'No supplier')}</span><SessionRevertTag session={session} tr={tr} /><span className="block detail-scroll-text dense-id text-gray-400" title={fmtDateTime24(session.createdAt)}>{stockSessionId(session.createdAt) || session.key} · {fmtClock24(session.createdAt)}</span><span className="block detail-scroll-text text-[11px] text-gray-400">{session.branchName || '—'} · {session.userName || tr('unknown_user', 'Unknown user')} · {session.lineCount} {tr('items', 'Items').toLowerCase()}</span></span>
+          <span className="min-w-0">{seesSupplier ? <span className="block detail-scroll-text text-sm font-semibold text-gray-900 dark:text-white">{session.supplier.supplierName || tr('no_supplier_recorded', 'No supplier')}</span> : null}<SessionRevertTag session={session} tr={tr} /><span className="block detail-scroll-text dense-id text-gray-400" title={fmtDateTime24(session.createdAt)}>{stockSessionId(session.createdAt) || session.key} · {fmtClock24(session.createdAt)}</span><span className="block detail-scroll-text text-[11px] text-gray-400">{session.branchName || '—'} · {session.userName || tr('unknown_user', 'Unknown user')} · {session.lineCount} {tr('items', 'Items').toLowerCase()}</span></span>
           <span className="shrink-0 text-right"><span className="block text-sm font-bold text-emerald-600">+{session.quantity}</span>{canViewCosts ? <span className="block text-[11px] font-semibold text-gray-500">{session.costUsd == null ? '—' : `$${session.costUsd.toFixed(2)}`}</span> : null}</span>
         </button>),
       ])}</div>
@@ -682,7 +684,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
           </div>
           {selected.hasSharedBatch || selected.hasMixedHeader ? <div className="text-[11px] text-amber-700 dark:text-amber-300"><Sentences text={tr('shared_batch_session_edit_blocked', 'This session contains shared received dates or mixed linked headers. Review its receipts before editing; changing them together could rewrite another session.')} /></div> : null}
         </div> : <div className="grid grid-cols-2 gap-x-3 gap-y-1 rounded-lg bg-gray-50 p-2.5 text-xs dark:bg-gray-800/60 sm:grid-cols-4">
-          <div className="col-span-2 min-w-0 sm:col-span-1"><div className="detail-scroll-text font-semibold text-gray-900 dark:text-white">{selected.supplier.supplierName || tr('no_supplier_recorded', 'No supplier')}</div><div className="detail-scroll-text text-gray-400">{selected.branchName || '—'}</div></div>
+          <div className="col-span-2 min-w-0 sm:col-span-1">{seesSupplier ? <div className="detail-scroll-text font-semibold text-gray-900 dark:text-white">{selected.supplier.supplierName || tr('no_supplier_recorded', 'No supplier')}</div> : null}<div className="detail-scroll-text text-gray-400">{selected.branchName || '—'}</div></div>
           <div><div className="text-gray-400">{tr('received_date', 'Received date')}</div><div className="text-gray-700 dark:text-gray-200">{fmtDate(selected.receivedDate || selected.createdAt)}</div></div>
           <div><div className="text-gray-400">{tr('recorded', 'Recorded')}</div><div className="text-gray-700 dark:text-gray-200">{fmtDateTime24(selected.createdAt)}</div></div>
           <div><div className="text-gray-400">{tr('cashier_user', 'User')}</div><div className="detail-scroll-text text-gray-700 dark:text-gray-200">{selected.userName || tr('unknown_user', 'Unknown user')}</div></div>

@@ -9,7 +9,7 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 
 /** For the rows: measure the list and publish whether the sales cells fold under the name. Returns the answer. */
 export function useMeasureSalesFold(ref: RefObject<HTMLElement | null>, input: FoldInput): boolean {
-  const key = `${input.fields.join()}|${input.sales.join()}|${input.picks}|${input.lastShown}`
+  const key = `${input.fields.join()}|${input.sales.join()}|${input.picks}|${input.lastShown}|${input.slot}`
   useLayoutEffect(() => {
     const element = ref.current
     if (!element || input.sales.length === 0) { publish(false); return }

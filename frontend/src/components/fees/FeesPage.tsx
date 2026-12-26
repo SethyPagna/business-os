@@ -81,6 +81,8 @@ import { clearWorkDraft, flushPendingWorkDraft } from '../../utils/workDrafts.ts
 import { draftAuthorityChangedText, isDraftAuthorityCurrent } from '../../utils/draftAuthority.ts'
 import { useFrozenDraftAuthority } from '../../utils/useFrozenDraftAuthority.ts'
 import { saleLinkTarget } from '../sales/salesFocus.ts'
+import ColumnResizeHandle from '../shared/ColumnResizeHandle.tsx'
+import { useColumnWidths } from '../shared/useColumnWidths.ts'
 
 const ExportOptionsDialog = lazyRetry(() => import('../shared/ExportOptionsDialog'), 'fees-export-options')
 const ExpenseLabelManagerModal = lazyRetry(() => import('./ExpenseLabelManagerModal'), 'expense-label-manager-modal')
@@ -226,6 +228,11 @@ export function buildFeeExportRows(rows: FeeRecord[], feeTypeLabel: (type: strin
 // An expense id and a sale id are different numbers: a list row is keyed by both.
 export const feeRowKey = (fee: Pick<FeeRecord, 'id' | 'kind'>): string => `${fee.kind === 'sale_delivery' ? 's' : 'e'}${fee.id}`
 
+// Details takes the spare width. Category is the shorter one below 1280px.
+const FEE_COLUMN_CLASS = { time: 'w-[5.5rem]', type: 'w-[8rem]', category: 'w-[11rem] xl:w-[12rem]', amount: 'w-[9rem]' } as const
+type FeeColumn = keyof typeof FEE_COLUMN_CLASS
+const FEE_COLUMNS = Object.keys(FEE_COLUMN_CLASS) as FeeColumn[]
+
 export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
   const { can, getPermissionTier, t, notify, fmtUSD, fmtKHR, khrToUsd, usdToKhr, displayCurrency, user, navigateTo } = useApp()
   const { askToConfirm, confirmDialog } = useConfirmDialog(t)
@@ -246,6 +253,8 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
   // immediately. Labelling the outcome is the whole job on this page.
   const feesNeedsApproval = getPermissionTier('fees') === 'review'
   const canAddFee = can('fees', 'add')
+  const { widths, change: changeWidth } = useColumnWidths('expenses', user?.id)
+  const columnHandle = (column: FeeColumn, label: string) => <ColumnResizeHandle label={`${tr('column_width', 'Column width')}: ${label}`} edge="right" onResize={(rem) => changeWidth(column, rem)} onReset={() => changeWidth(column, null)} />
   const canEditFee = can('fees', 'edit')
   const canDeleteFee = can('fees', 'delete')
   const canExportFee = can('fees', 'export')
@@ -972,14 +981,14 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
           {/* Rows open a single read-only detail surface. Mutating actions live
               there rather than competing with the record facts in this list. */}
           <div className="dense-data-shell hidden overflow-x-auto md:block">
-            <table className="dense-data-table min-w-[720px]">
-              <colgroup><col className="w-[7rem]" /><col className="w-[7rem]" /><col /><col className="w-[9rem]" /><col className="w-[12rem]" /></colgroup>
+            <table className="dense-data-table min-w-[720px] table-fixed">
+              <colgroup>{FEE_COLUMNS.map((column) => <col key={column} className={FEE_COLUMN_CLASS[column]} style={widths[column] ? { width: `${widths[column]}rem` } : undefined} />)}<col /></colgroup>
               <thead>
                 <tr>
-                  <th>{tr('time', 'Time')}</th>
-                  <th data-tone="violet">{tr('type', 'Type')}</th>
-                  <th data-tone="blue">{tr('expense_category', 'Category')}</th>
-                  <th data-tone="emerald" className="text-right">{tr('amount', 'Amount')}</th>
+                  <th aria-label={tr('time', 'Time')} className="relative">{tr('time', 'Time')}{columnHandle('time', tr('time', 'Time'))}</th>
+                  <th aria-label={tr('type', 'Type')} data-tone="violet" className="relative">{tr('type', 'Type')}{columnHandle('type', tr('type', 'Type'))}</th>
+                  <th aria-label={tr('expense_category', 'Category')} data-tone="blue" className="relative">{tr('expense_category', 'Category')}{columnHandle('category', tr('expense_category', 'Category'))}</th>
+                  <th aria-label={tr('amount', 'Amount')} data-tone="emerald" className="relative text-right">{tr('amount', 'Amount')}{columnHandle('amount', tr('amount', 'Amount'))}</th>
                   <th>{tr('details', 'Details')}</th>
                 </tr>
               </thead>

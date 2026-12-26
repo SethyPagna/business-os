@@ -1,5 +1,7 @@
 import ProductNameRail from '../../shared/ProductNameRail'
 import ScanMissNotice from '../../shared/ScanMissNotice'
+import ColumnResizeHandle from '../../shared/ColumnResizeHandle.tsx'
+import { useColumnWidths } from '../../shared/useColumnWidths.ts'
 import { Fragment } from 'react'
 import type { ReactNode } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
@@ -58,12 +60,14 @@ export const PINNED_BG = 'bg-white dark:bg-zinc-800'
 export const PINNED_BG_SELECTED = 'bg-primary-50 dark:bg-zinc-700'
 // Header cells keep the opaque thead colour from main.css; they only need to sit above the body's pinned cells.
 const PINNED_HEAD = 'sticky z-[6]'
-// Cost and margin take the shared value tones (ProductRowParts VALUE_TONE, which the Inventory rows read too); the selling column's own header ink stays what it was.
+// Cost and margin take the shared value tones (ProductRowParts VALUE_TONE, which the Inventory rows read too); the price column's own header ink stays what it was.
 const COLUMN_TONE: Record<string, string> = {
   cost: `col-highlight-red ${VALUE_TONE.cost}`,
-  selling: 'col-highlight-green text-green-600 dark:text-green-400',
+  price: 'col-highlight-green text-green-600 dark:text-green-400',
   margin: VALUE_TONE.margin,
 }
+/** The headings that keep their colour under the shared table style. */
+const HEADING_TONE: Record<string, string> = { price: 'emerald', cost: 'red', margin: 'blue' }
 /** Padding between the image column and the start of any title text. */
 export const ROW_TEXT_GUTTER = 'px-2'
 // A grouped child row does NOT get a text indent: it aligns exactly with
@@ -127,6 +131,8 @@ type ProductsListSurfaceProps = {
   columns: readonly ProductColumn[]
   // The ColumnChooser, drawn inside the last header cell.
   columnChooser: ReactNode
+  // Whose dragged column widths to use on this device.
+  userId?: unknown
   loading: boolean
   productSections: ProductSection[]
   productTotal?: number
@@ -181,6 +187,7 @@ export default function ProductsListSurface({
   allVisibleIds,
   columns,
   columnChooser,
+  userId,
   loading,
   productSections,
   productTotal,
@@ -207,6 +214,8 @@ export default function ProductsListSurface({
   const skeletonRows = Array.from({ length: 8 }, (_, index) => index)
   const spans = productTableSpans(columns)
   const chooserHost = chooserHostKey(columns)
+  const { widths, change: changeWidth } = useColumnWidths('products', userId)
+  const sizedColumns = columns.map((column) => widths[column.key] ? { ...column, widthRem: widths[column.key] } : column)
   const showDesktopLoadingOverlay = !initialDesktopRevealReady
   // What an empty list says: the refreshing line, the scan's own answer, or the plain empty state.
   const emptyMessage = refreshingProducts
@@ -238,7 +247,7 @@ export default function ProductsListSurface({
       {/* Name is the one auto column: it receives exactly the remaining
           width after the bounded data columns (productTableColumns). */}
       <col />
-      {columns.map((column) => <col key={column.key} style={{ width: `${column.widthRem}rem` }} />)}
+      {sizedColumns.map((column) => <col key={column.key} style={{ width: `${column.widthRem}rem` }} />)}
     </colgroup>
   )
 
@@ -263,15 +272,17 @@ export default function ProductsListSurface({
         <th className={`${PINNED_HEAD} truncate whitespace-nowrap px-2 py-3 text-left font-semibold text-gray-600 dark:text-gray-400`} style={{ left: pinnedLeft('image', selectionModeActive) }}>{t('receipt_image_short') || t('image') || 'Image'}</th>
         <th className={`${PINNED_HEAD} min-w-[140px] ${ROW_TEXT_GUTTER} py-3 text-left font-semibold text-gray-600 dark:text-gray-400`} style={{ left: pinnedLeft('name', selectionModeActive) }}>
           {chooserHost === 'name' ? (
-            <span className="flex items-center justify-between gap-1"><span className="truncate">{t('product_name')}</span>{columnChooser}</span>
-          ) : t('product_name')}
+            <span className="flex items-center justify-between gap-1"><span className="truncate">{t('product')}</span>{columnChooser}</span>
+          ) : t('product')}
         </th>
         {columns.map((column) => {
           const label = t(column.label) || column.label
           const tone = COLUMN_TONE[column.key] || 'text-gray-600 dark:text-gray-400'
           const align = column.align === 'right' ? 'text-right' : 'text-left'
           return (
-            <th key={column.key} title={label} data-column={column.key} className={`truncate whitespace-nowrap px-3 py-3 ${align} font-semibold ${tone}`}>
+            <th key={column.key} title={label} aria-label={label} data-column={column.key}data-tone={HEADING_TONE[column.key]} className={`relative truncate whitespace-nowrap px-3 py-3 ${align} font-semibold ${tone}`}>
+              {/* Name takes the spare width, so a data column is sized at its left edge and that edge follows the mouse. */}
+              <ColumnResizeHandle label={`${tr('column_width', 'Column width')}: ${label}`} edge="left" onResize={(rem) => changeWidth(column.key, rem)} onReset={() => changeWidth(column.key, null)} />
               {column.key === chooserHost ? (
                 <span className={`flex items-center gap-1 ${column.align === 'right' ? 'justify-end' : 'justify-between'}`}><span className="truncate">{label}</span>{columnChooser}</span>
               ) : label}
@@ -340,7 +351,7 @@ export default function ProductsListSurface({
           stays visible while scrolling" behavior, just anchored one level up. */}
       <div className="card hidden min-w-0 max-w-full overflow-hidden xl:flex xl:flex-col">
         <div className="relative overflow-x-auto">
-          <table className="w-full table-fixed text-sm table-bordered" style={{ minWidth: `${productTableMinWidthRem(columns)}rem` }}>
+          <table className="w-full table-fixed text-sm table-bordered" style={{ minWidth: `${productTableMinWidthRem(sizedColumns)}rem` }}>
             {desktopColGroup}
             {renderDesktopTableHead()}
             <tbody className={showDesktopLoadingOverlay ? 'invisible' : ''}>

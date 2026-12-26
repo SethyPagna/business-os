@@ -1225,7 +1225,7 @@ body:has([data-page-bg])      { background-color: var(--ui-page-bg) !important; 
    what this ask says not to do. th/td now only ever set border-bottom;
    border-collapse still applies so that bottom rule reads as a single
    line between rows rather than doubling up. */
-.table-bordered { border-collapse:collapse; border:1px solid #e5e7eb; }
+.table-bordered { border-collapse:collapse; border:1px solid var(--list-row-line, #e5e7eb); }
 .dark .table-bordered { border-color:#3f3f46; }
 .table-bordered th, .table-bordered td { border:0; border-bottom:1px solid #e5e7eb; }
 .table-bordered tbody tr:last-child > td { border-bottom:0; }
@@ -1378,7 +1378,7 @@ body.lang-km .price-strip { line-height: var(--km-line-height, 1.6); }
 
 .dense-data-shell {
   overflow:hidden;
-  border:1px solid #e2e8f0;
+  border:1px solid var(--list-row-line);
   border-radius:.75rem;
   background:#fff;
   box-shadow:0 1px 2px rgb(15 23 42 / .04);
@@ -1423,13 +1423,13 @@ body.lang-km .price-strip { line-height: var(--km-line-height, 1.6); }
   height:2.15rem;
   min-width:0;
   padding:.3rem .5rem;
-  border-bottom:1px solid #f1f5f9;
+  border-bottom:1px solid var(--list-row-line);
   color:#334155;
   font-size:.75rem;
   line-height:1rem;
   vertical-align:middle;
 }
-.dark .dense-data-table td { border-color:#27272a; color:#d4d4d8; }
+.dark .dense-data-table td { color:#d4d4d8; }
 .dense-data-table tbody tr[data-clickable='true'] { cursor:pointer; }
 .dense-data-table tbody tr[data-clickable='true']:hover { background:#eff6ff; }
 .dark .dense-data-table tbody tr[data-clickable='true']:hover { background:rgb(30 58 138 / .15); }
@@ -1445,6 +1445,27 @@ body.lang-km .price-strip { line-height: var(--km-line-height, 1.6); }
   text-transform:uppercase;
 }
 .dark .dense-data-table .dense-day-row td { background:#202024; color:#a1a1aa; }
+/* One table look for every staff list (owner A231, 26 Dec 2026): a grey heading band with a darker line under it, one row line and one frame.
+   A list takes it by class (.list-table, .table-bordered, .dense-data-table; .list-head and .list-row where it is not a table) and never paints its own.
+   The colour a few single headings carry (data-tone) stays. */
+:root { --list-head-bg:#f1f5f9; --list-head-line:#cbd5e1; --list-head-ink:#475569; --list-row-line:#e5e7eb; }
+.dark { --list-head-bg:#1f1f23; --list-head-line:#52525b; --list-head-ink:#a1a1aa; --list-row-line:#3f3f46; }
+.list-table { border-collapse:collapse; }
+.list-table thead th, .table-bordered thead th, .dense-data-table thead th, .list-head, [data-reports-hub] table thead th, [data-reports-fold] table thead th {
+  background:var(--list-head-bg); border-bottom:2px solid var(--list-head-line); color:var(--list-head-ink); font-size:.8125rem; font-weight:600; letter-spacing:normal; text-transform:none;
+}
+.table-bordered.text-sm thead th { font-size:.875rem; }
+.list-table thead th[data-tone='blue'], .table-bordered thead th[data-tone='blue'] { color:#1d4ed8; background:#eff6ff; }
+.list-table thead th[data-tone='emerald'], .table-bordered thead th[data-tone='emerald'] { color:#047857; background:#ecfdf5; }
+.list-table thead th[data-tone='red'], .table-bordered thead th[data-tone='red'] { color:#dc2626; background:#fef2f2; }
+.list-table thead th[data-tone='violet'], .table-bordered thead th[data-tone='violet'] { color:#6d28d9; background:#f5f3ff; }
+.dark .list-table thead th[data-tone='blue'], .dark .table-bordered thead th[data-tone='blue'] { color:#93c5fd; }
+.dark .list-table thead th[data-tone='emerald'], .dark .table-bordered thead th[data-tone='emerald'] { color:#6ee7b7; }
+.dark .list-table thead th[data-tone='red'], .dark .table-bordered thead th[data-tone='red'] { color:#f87171; }
+.dark .list-table thead th[data-tone='violet'], .dark .table-bordered thead th[data-tone='violet'] { color:#c4b5fd; }
+.list-table tbody td, .list-row { border-bottom:1px solid var(--list-row-line); }
+.list-table tbody tr:last-child > td, .list-row:last-child { border-bottom:0; }
+.list-frame { border:1px solid var(--list-row-line); border-radius:.75rem; }
 /* -webkit-touch-callout: press-and-hold on a clipped one of these opens the
    reveal panel (textAffordances.ts's touchstart gate), and iOS would
    otherwise raise its own selection callout on top of it. The controller

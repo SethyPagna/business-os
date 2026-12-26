@@ -212,7 +212,7 @@ export default function ReturnsListSurface({
       <div className="desktop-dense-only dense-data-shell">
         <div className="overflow-x-auto">
           <table className="dense-data-table min-w-[720px]">
-            <thead className="sticky top-0 z-10 bg-gray-50 dark:bg-gray-700/50">
+            <thead className="sticky top-0 z-10">
               <tr>
                 <th className={`${selectionModeActive ? 'w-10' : 'w-0'} ${selectCellPad} py-3`}>
                   {selectionModeActive ? (

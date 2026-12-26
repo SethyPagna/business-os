@@ -79,6 +79,8 @@ const ALWAYS_INCLUDED_COLUMNS = new Set(['Name'])
 
 export type BuildProductExportRowsOptions = {
   canViewCosts?: boolean
+  // false leaves the Supplier column out altogether.
+  canViewSupplier?: boolean
   groups?: ExportFieldGroup[]
   // When set (a branch id, as the export scope's own branch filter -- see
   // Products.tsx's exportProductsCsv), Stock_Quantity and Branch reflect
@@ -196,6 +198,7 @@ export function buildProductExportRows(products: ProductRecord[] = [], options: 
     }
     if (options.canViewCosts === false || product.cost_price_usd === undefined) delete row.Cost_Price_USD
     if (options.canViewCosts === false || product.cost_price_khr === undefined) delete row.Cost_Price_KHR
+    if (options.canViewSupplier === false) delete row.Supplier
     if (!allowedColumns) return row
     const filtered: ProductExportRow = {}
     for (const key of Object.keys(row)) {

@@ -53,21 +53,17 @@ function runTest(name: string, fn: () => void): void {
 // Expected order = the pinned leading cells, then the default data columns.
 const REPORT_COLUMNS: Array<{ align: 'left' | 'right'; label: string }> = [
   { align: 'left', label: 'receipt_image_short' },
-  { align: 'left', label: 'product_name' },
-  { align: 'left', label: 'barcode' },
+  { align: 'left', label: 'product' },
   { align: 'left', label: 'category' },
-  { align: 'left', label: 'brand' },
-  { align: 'left', label: 'unit' },
   { align: 'right', label: 'stock' },
-  { align: 'right', label: 'selling_price_label' },
-  { align: 'right', label: 'wholesale_price' },
-  { align: 'left', label: 'supplier' },
+  { align: 'right', label: 'price' },
   { align: 'right', label: 'cost' },
+  { align: 'left', label: 'supplier' },
   { align: 'right', label: 'margin' },
 ]
 
 function renderDefaultHead(): string {
-  const columns = visibleProductColumns(productColumnsFor({ canViewCosts: true }), (key) => defaultProductColumns(productColumnsFor({ canViewCosts: true })).has(key))
+  const columns = visibleProductColumns(productColumnsFor({ canViewCosts: true, canViewSupplier: true }), (key) => defaultProductColumns(productColumnsFor({ canViewCosts: true, canViewSupplier: true })).has(key))
   return headOf(renderSurface(columns))
 }
 

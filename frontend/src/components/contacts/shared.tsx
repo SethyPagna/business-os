@@ -338,9 +338,9 @@ export function ContactTable<T extends ContactRow>({
           details={loadingDetails}
           onRetry={onRetry}
         />
-        <div className="hidden overflow-x-auto rounded-xl border border-gray-200 dark:border-zinc-700 md:block">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500 dark:bg-zinc-800 dark:text-gray-400">
+        <div className="list-frame hidden overflow-x-auto md:block">
+          <table className="list-table w-full text-sm">
+            <thead className="text-left">
               <tr>
                 {/* Select column collapsed while loading (selection can't be active). */}
                 <th className="w-0 px-0 py-2" />
@@ -354,7 +354,7 @@ export function ContactTable<T extends ContactRow>({
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100 dark:divide-zinc-800">
+            <tbody>
               {skeletonRows.map((row) => (
                 <tr key={`contact-skeleton-row-${row}`} className="animate-pulse">
                   <td className="px-0 py-3" />
@@ -433,9 +433,9 @@ export function ContactTable<T extends ContactRow>({
         </div>
       ) : null}
       <div className="mb-2 flex justify-center"><TopPager>{pager}</TopPager></div>
-      <div className="hidden overflow-x-auto rounded-xl border border-gray-200 dark:border-zinc-700 md:block">
-        <table className="w-full border-collapse text-xs">
-          <thead className="bg-slate-50 text-left text-[11px] uppercase tracking-wide text-slate-500 dark:bg-zinc-800 dark:text-slate-400">
+      <div className="list-frame hidden overflow-x-auto md:block">
+        <table className="list-table w-full text-xs">
+          <thead className="text-left">
             <tr>
               <th className={selectionModeActive ? 'w-10 px-3 py-2' : 'w-0 px-0 py-2'}>
                 {selectionModeActive ? (
@@ -460,7 +460,7 @@ export function ContactTable<T extends ContactRow>({
               <th className="w-10 px-2 py-1.5" />
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100 dark:divide-zinc-800">
+          <tbody>
             {pagedRows.map((row) => renderRow?.(row))}
           </tbody>
         </table>

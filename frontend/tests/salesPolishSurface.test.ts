@@ -45,7 +45,7 @@ assert.match(customerCard, /<DetailRow label=\{t\('customer_name'\)/, 'Customer 
 assert.match(customerCard, /<DetailRow label=\{t\('phone'\)/, 'Customer phone remains in the Customer section at every width')
 assert.doesNotMatch(customerCard, /hidden sm:block/, 'mobile must receive the same compact Customer rows as desktop')
 assert.match(reports, /useState<DateTimeRange>\(\(\) => todayDateTimeRange\(\)\)/)
-assert.match(salesSurface, /border-collapse text-xs/)
+assert.match(salesSurface, /list-table w-full text-xs/)
 assert.match(salesSurface, /setDetailSale\(sale\)/)
 assert.match(salesSurface, /flex flex-nowrap items-center justify-end/)
 assert.match(salesSurface, /space-y-2 md:hidden/, 'sales mobile cards remain separate from the dense desktop table through tablet widths')
@@ -91,14 +91,14 @@ assert.match(salesPagerRow, /leading=\{canUseShifts[\s\S]*?<ShiftHistoryModal/, 
 assert.match(salesPagerRow, /trailing=\{<ActionHistoryBar[\s\S]*?align="right"[\s\S]*?dense/, 'icon-only History trails the centered top pager and opens inward')
 assert.doesNotMatch(salesPagerRow, /<SectionExportAction|translateOr\('manage'/, 'Export and Manage stay with the date range instead of crowding the pager')
 
-assert.match(contactsShared, /border-collapse text-xs/)
+assert.match(contactsShared, /list-table w-full text-xs/)
 assert.match(contactsShared, /space-y-2 md:hidden/, 'contact mobile cards remain separate from the dense desktop table')
 for (const source of [customers, suppliers, delivery]) {
   assert.match(source, /handleContactCellClick/, 'desktop contact cells keep click-to-detail behavior')
   assert.match(source, /px-3 py-1\.5/, 'desktop contact rows use the compact cell rhythm')
 }
 
-assert.equal((promotions.match(/hidden overflow-x-auto rounded-xl border border-slate-200/g) || []).length >= 2, true, 'rules and discounts each expose a desktop table')
+assert.equal((promotions.match(/list-frame hidden overflow-x-auto md:block/g) || []).length >= 2, true, 'rules and discounts each expose a desktop table')
 assert.equal((promotions.match(/space-y-2 md:hidden/g) || []).length >= 2, true, 'promotion mobile cards remain responsive')
 assert.match(promotions, /PR-\{row\.id\}/)
 assert.match(promotions, /PD-\{String\(product\.id\)\}/)

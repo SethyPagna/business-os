@@ -1,6 +1,7 @@
 import Sentences from '../shared/Sentences.tsx'
 import { useApp } from '../../AppContext'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
+import { canViewSupplier } from '../../utils/supplierAccess.ts'
 import ProductNameRail from '../shared/ProductNameRail'
 import History from 'lucide-react/dist/esm/icons/history.js'
 import { createPortal } from 'react-dom'
@@ -380,7 +381,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
               // showing them twice.
               // Supplier is the one row here that is a copyable product
               // field; SKU is an identifier and description is prose.
-              { label: T('label_supplier', 'Supplier'), value: p.supplier, copyable: true },
+              { label: T('label_supplier', 'Supplier'), value: canViewSupplier(user) ? p.supplier : undefined, copyable: true },
               { label: T('label_description', 'Description'), value: p.description },
             ] as Array<{ label: string; value?: string; copyable?: boolean }>).filter((row) => row.value).map((row) => (
               <div key={row.label} className="flex gap-2 text-sm">

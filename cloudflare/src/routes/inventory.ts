@@ -3,7 +3,7 @@ import { getPlanLimits } from '../lib/planTier'
 import { productStockGuardError, productHasStockSql, productStockGuardStatement, assertProductsActive } from '../lib/productStockGuard'
 import { ReceivingBranchError, requireReceivingBranch, receivingBranchAssertion, isReceivingBranchError, RECEIVING_BRANCH_INACTIVE } from '../lib/receivingBranch'
 import { Hono, type Context } from 'hono'
-import { acquisitionCostResponses, hasAcquisitionCostInput } from '../lib/acquisitionCostAccess'
+import { acquisitionCostResponses, dropUnseenBlankSupplier, hasAcquisitionCostInput } from '../lib/acquisitionCostAccess'
 import { getDb, type D1Compat } from '../lib/db'
 import { icTasksNamespace } from '../lib/inventoryCheckTasks'
 import { ordinaryBusinessBatch, runOrdinaryBusinessWrite } from '../lib/businessMaintenanceGuard'
@@ -3346,6 +3346,7 @@ app.post('/stock-in-lines/:movementId/edit', async (c) => {
   const movementId = Number.parseInt(String(c.req.param('movementId') || ''), 10)
   const body = await c.req.json<Record<string, unknown>>().catch(() => null)
   if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: 'A JSON body is required.', code: 'invalid_request' }, 400)
+  dropUnseenBlankSupplier(body, c.get('user'))
   const { announceStockInLineEdit, applyStockInLineEdit, bumpStockInLineEdit } = await import('../lib/stockInLineEdit')
   const result = await applyStockInLineEdit(getDb(c.env), c.get('user'), movementId, body, () => branchRedirectTarget(c))
   if (result.status === 200 && !result.body.unchanged && !result.body.replayed) {

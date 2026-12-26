@@ -176,7 +176,7 @@ runTest('the desktop qty cell keeps its deliberate wrap, and the premise for tha
   // the button that opens the cost calculation, and a button holds phrasing
   // content only. Same line, same column.)
   assert.ok(products.includes(`<span className="block font-medium text-red-700 dark:text-red-400">{costUsd === null ? '—' : fmtUSD(costUsd)}</span>`), 'the desktop cost must stay in its own column')
-  assert.ok(rowParts.includes('font-semibold text-green-700 dark:text-green-400') && rowParts.includes('{fmtUSD(usd)}'), 'the desktop selling price must stay in its own column (ProductPriceCell)')
+  assert.ok(rowParts.includes('font-semibold text-green-700 dark:text-green-400') && rowParts.includes('{priceText(fmtUSD, usd)}'), 'the desktop selling price must stay in its own column (ProductPriceStack)')
   // And the MOBILE strip -- the row where the four values really do share one
   // flex line -- must not have been "fixed" by copying this wrap back onto it.
   assert.doesNotMatch(stripMarkup(), /flex-wrap/, 'the desktop ruling must not leak onto the mobile strip')
@@ -315,13 +315,12 @@ runTest('the model still covers the worst case the acceptance named', () => {
   // assertion above would quietly stop meaning what it says.
   const strip = stripMarkup()
   assert.doesNotMatch(strip, /fmtKHR/, 'the strip must carry no KHR figure, or the width model no longer covers the acceptance worst case')
-  // Positive control: the three riel sites the grep names really are in this
-  // file, so the assertion above is a real distinction and not a dead regex.
-  // 6.0.873: selling/wholesale riel render in ProductPriceCell; Products.tsx keeps the cost's.
-  const partsSource = fs.readFileSync(new URL('../src/components/products/surfaces/ProductRowParts.tsx', import.meta.url), 'utf8')
-  // Two calls, one site: the Khmer-typography probe and the text itself.
-  assert.equal((products.match(/fmtKHR\(/g) || []).length, 2, 'Products.tsx must still hold exactly the desktop cost riel site')
-  assert.equal((partsSource.match(/fmtKHR\(/g) || []).length, 2, 'ProductPriceCell holds the selling/wholesale riel site (probe + text)')
+  // Positive control: the product's details still print riel, so the assertion above is a real distinction and not a dead regex.
+  const details = fs.readFileSync(new URL('../src/components/products/surfaces/ProductDetailModal.tsx', import.meta.url), 'utf8')
+  assert.match(details, /fmtKHR/, 'riel is read in the product details')
+  // Owner A230: the desktop table prints dollars only.
+  const parts = fs.readFileSync(new URL('../src/components/products/surfaces/ProductRowParts.tsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(parts, /fmtKHR/, 'no table cell prints riel')
   // And the four digits actually modelled are the quantity.
   assert.ok(strip.includes('String(qty || 0)'), 'the four-digit token in the model stands in for the strip quantity')
 })

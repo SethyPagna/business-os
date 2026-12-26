@@ -208,6 +208,7 @@ export const PERMISSION_SECTIONS: PermissionSection[] = [
       // Owner, 17 Nov 2026 (reverses the 15 Nov retirement): cost, profit, margin, stock value and removal loss are admin only by
       // default and follow these two switches, per role or per user. Cost and profit share the one switch (price minus profit
       // reveals cost). Backups, restore and Drive sync stay admin only whatever these say. Courier cost has its own grant.
+      { key: 'product_supplier_view', tKey: 'perm_product_supplier_view', label: 'View supplier', sensitivity: 'high', shortTKey: 'perm_short_supplier_view', short: 'See supplier' },
       { key: 'product_cost_view', tKey: 'perm_product_cost_view', label: 'View product costs', sensitivity: 'high', shortTKey: 'perm_short_cost_view', short: 'See costs' },
       { key: 'product_cost_edit', tKey: 'perm_product_cost_edit', label: 'Edit product costs', sensitivity: 'high', shortTKey: 'perm_short_cost_edit', short: 'Enter costs' },
       // Gates the replace-all and replace-columns product imports, in the import picker and in the Worker
