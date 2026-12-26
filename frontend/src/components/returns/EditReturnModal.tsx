@@ -31,7 +31,7 @@ import {
 import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import { ReturnLegacyLockPanel } from './ReturnLegacyConvert.tsx'
-import { RequiredMark } from '../shared/fieldMarks.tsx'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import type { PreparedReturnUpdateRequest } from '../../api/returnsTransport.ts'
 
 const RETURN_UPDATE_TIMEOUT_MS = 15000
@@ -182,6 +182,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
   const existingItems = Array.isArray(ret.items) ? ret.items : []
   const [reason,       setReason]       = useState<string>(ret.reason || RETURN_REASONS[0])
   const [customReason, setCustomReason] = useState(RETURN_REASONS.includes(ret.reason || '') ? '' : ret.reason || '')
+  const [reasonRefused, setReasonRefused] = useState(false)
   const [returnType,   setReturnType]   = useState<ReturnType>(ret.return_type || 'restock')
   const [notes,        setNotes]        = useState(ret.notes || '')
   const [items,        setItems]        = useState<EditableReturnItem[]>(
@@ -256,7 +257,12 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
     // legacy edit request. Its original pending requests remain untouched.
     // A v0 return on a v1 sale is refused by the Worker as well (returnEditLock).
     if (returnEditLock(ret)) return
-    if (!finalReason.trim()) { notify(T('return_reason','Please provide a reason'), 'error'); return }
+    if (!finalReason.trim()) {
+      setReasonRefused(true)
+      document.getElementById('edit-return-reason')?.focus()
+      notify(T('return_reason','Please provide a reason'), 'error')
+      return
+    }
     // A stored retry is resent unchanged so the Worker can replay its receipt.
     if (!activePendingRequest && keepsNoLine) { notify(emptyEditText, 'error'); return }
     if (!beginSingleAction(submitInFlightRef)) return
@@ -512,7 +518,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
               options={RETURN_REASONS.map((returnReason) => ({ value: returnReason, label: returnReason }))}
             />
             {reasonValue === OTHER_LABEL && (
-              <input className="input text-sm"
+              <input id="edit-return-reason" className={`input text-sm ${reasonRefused && !finalReason.trim() ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(reasonRefused && !finalReason.trim()) || undefined}
                 placeholder={T('reason_placeholder','Describe the reason…')}
                 value={customReason}
                 onChange={(event: ChangeEvent<HTMLInputElement>) => setCustomReason(event.target.value)} />

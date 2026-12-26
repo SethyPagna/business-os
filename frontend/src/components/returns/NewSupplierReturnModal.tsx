@@ -484,7 +484,7 @@ export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmt
               options={branchOptions}
               onChange={setBranchId}
               ariaLabel={tr('branch', 'Branch')}
-              prefix={tr('branch', 'Branch')}
+              prefix={`${tr('branch', 'Branch')}${branchId ? '' : ' *'}`}
             />
           )}
           <ContactPicker
@@ -493,7 +493,7 @@ export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmt
             contacts={suppliers}
             value={supplierId}
             onChange={setSupplierId}
-            placeholder={tr('supplier', 'Supplier')}
+            placeholder={`${tr('supplier', 'Supplier')} *`}
             ariaLabel={tr('supplier', 'Supplier')}
           />
           <AppSelect
