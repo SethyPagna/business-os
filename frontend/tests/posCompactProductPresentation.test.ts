@@ -58,6 +58,13 @@ assert.ok(compact.includes('8 bottles'))
 assert.ok(compact.includes('>Deal</span>'), 'promotion remains discoverable in one compact badge')
 assert.ok(!compact.includes('absolute bottom-1'), 'POS has no duplicate promotion overlay')
 assert.ok(compact.includes('max-w-[45%] shrink-0 truncate'), 'long promotion names cannot expand the badge')
+// Owner A230: in the till's default card the quantity stands on the price row, at its right corner; every other card keeps its own row.
+const priceRow = (html: string) => html.match(/<div data-card-price-row[^>]*>.*?<\/div>/)![0]
+assert.match(priceRow(compact), /USD10.*8 bottles/, 'price and quantity share one row')
+assert.match(priceRow(compact), /<p[^>]*class="[^"]*\bml-auto\b[^"]*"[^>]*>8 bottles<\/p>/, 'the quantity sits at the right corner')
+const grouped = renderToStaticMarkup(React.createElement(module.exports.default, { ...props, posPresentation: true, variants: [props.product], groupMeta: { stockTotal: 4000 } }))
+assert.doesNotMatch(priceRow(grouped), /Total/, 'a grouped card keeps its Options / Total row')
 const shared = renderToStaticMarkup(React.createElement(module.exports.default, props))
+assert.doesNotMatch(priceRow(shared), /8 bottles/, 'the sale window card is unchanged')
 assert.ok(shared.includes('KHR40000'), 'non-POS callers keep their currency presentation')
 console.log('PASS POS hides product costs for every permission tier and preserves shared picker behavior')
