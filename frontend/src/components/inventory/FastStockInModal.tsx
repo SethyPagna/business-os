@@ -11,6 +11,7 @@ import { ACTOR_GUARD_KEYS } from '../../api/branchRefusalLanguage.ts'
 import { createPortal } from 'react-dom'
 import { useApp } from '../../AppContext'
 import { canEditAcquisitionCosts, canViewAcquisitionCosts, omitUnauthorizedCatalogCosts } from '../../utils/acquisitionCostAccess.ts'
+import { canViewSupplier } from '../../utils/supplierAccess.ts'
 import { effectivePermissions } from '../../utils/permissions.ts'
 import { useProtectedCostEntry } from '../../utils/useProtectedCostEntry.ts'
 import type { SupplierChoice } from '../shared/SupplierPickerField.tsx'
@@ -1395,6 +1396,7 @@ export default function FastStockInModal({
                   setSupplier(next)
                   if (supplierRefused && next.supplierName.trim()) { setSupplierRefused(false); setLinesInvalidKey('') }
                 }}
+                showSupplier={mode === 'add' || canViewSupplier(user)}
                 supplierInvalid={invalidField === 'supplier' || (supplierRefused && !supplier.supplierName.trim())}
                 branchId={branchId}
                 onBranch={changeBranch}

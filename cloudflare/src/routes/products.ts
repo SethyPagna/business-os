@@ -3,7 +3,7 @@ import { previewMergeCosts, MergeCostPreviewUnavailableError, type MergeCostStep
 import { assertProductStatusInput, assertProductsActive, catalogProductSql, productStockGuardStatement, productHasStockSql, productStockGuardError } from '../lib/productStockGuard'
 import { Hono, type Context } from 'hono'
 import { executeStockTransaction, stockTransactionRefusal, stockTransactionStatementCount } from '../lib/stockTransaction'
-import { acquisitionCostResponses, canEditAcquisitionCosts, canViewAcquisitionCosts, hasCatalogCostWrite, SUPPLIER_VIEW_REFUSAL, canViewSupplier, dropUnseenBlankSupplier } from '../lib/acquisitionCostAccess'
+import { acquisitionCostResponses, canEditAcquisitionCosts, canViewAcquisitionCosts, hasCatalogCostWrite, SUPPLIER_VIEW_REFUSAL, canViewSupplier, copyUnseenSupplier, dropUnseenBlankSupplier } from '../lib/acquisitionCostAccess'
 import { roundMoney4 } from '../lib/moneyPrecision'
 import { PRODUCT_SUPPLIER_REFUSAL, productSupplierChanged } from '../lib/productSupplierGate'
 import { PRODUCT_DISCOUNT_PRICE_FIELDS, PRODUCT_DISCOUNT_PRICE_REFUSAL, PRODUCT_DISCOUNT_SELECT, keepStoredDiscountRendering, normalizeProductDiscountBody, productDiscountChanged, productDiscountWindowNeedsStored, productDiscountWindowRefusal } from '../lib/productDiscountGate'
@@ -3685,6 +3685,7 @@ app.post('/variant', async (c) => {
   if (getActionTier(user, 'products', 'price') === 'none' && productDiscountChanged(null, body)) return c.json(PRODUCT_DISCOUNT_PRICE_REFUSAL, 403)
   const name = String(body.name || '').trim()
   if (!name) return c.json({ error: 'Product name is required' }, 400)
+  await copyUnseenSupplier(body, user, name, (id) => getDb(c.env).prepare('SELECT name, supplier FROM products WHERE id = @id').get<{ name: string; supplier: string | null }>({ id }))
   try {
     await resolveProductImageFields(getDb(c.env), body)
   } catch (error) {

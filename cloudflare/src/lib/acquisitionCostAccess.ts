@@ -278,6 +278,17 @@ export function dropUnseenBlankSupplier(body: object, user: PermissionUser): voi
   for (const key of SUPPLIER_BODY_KEYS) delete fields[key]
 }
 
+/** A new variant takes its product's supplier. A person who cannot see it leaves the box empty: the Worker copies it from the product named. */
+export async function copyUnseenSupplier(body: object, user: PermissionUser, name: string, readProduct: (id: number) => Promise<{ name?: unknown; supplier?: unknown } | null | undefined>): Promise<void> {
+  const fields = body as Record<string, unknown>
+  const fromId = Number(fields.supplier_from_product_id)
+  delete fields.supplier_from_product_id
+  if (canViewSupplier(user) || String(fields.supplier ?? '').trim() || !Number.isSafeInteger(fromId) || fromId <= 0) return
+  const source = await readProduct(fromId)
+  const key = (value: unknown) => String(value ?? '').trim().toLowerCase()
+  if (source && String(source.supplier ?? '').trim() && key(source.name) === key(name)) fields.supplier = source.supplier
+}
+
 export function asksBySupplier(query: Record<string, string>): boolean {
   return ['supplier', 'supplierId', 'supplier_id'].some((key) => {
     const value = String(query[key] ?? '').trim().toLowerCase()

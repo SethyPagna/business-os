@@ -122,12 +122,28 @@ check('the routes that list by supplier, write a supplier or search its name che
   const route = (text, head, length = 700) => { const at = text.indexOf(head); assert.ok(at >= 0, head); return text.slice(at, at + length) }
   assert.match(route(products, "app.get('/:id/supplier-purchases'"), /canViewSupplier/)
   assert.match(route(products, "app.post('/:id/suppliers/backfill'"), /canViewSupplier/)
-  assert.match(route(contacts, "app.get('/suppliers/:id/purchases'"), /canViewSupplier/)
+  // The Suppliers part of Contacts has its own right, for the directory, the purchases and the invoices alike.
+  assert.doesNotMatch(contacts, /canViewSupplier/)
+  assert.match(route(products, "app.post('/variant'", 3000), /copyUnseenSupplier\(body, user, name/)
   assert.match(route(products, "app.post('/lookups/replace'", 1500), /canViewSupplier/)
   assert.match(route(products, "app.get('/stock-in-sessions'", 900), /canViewSupplier/)
   assert.match(route(products, "app.put('/:id'", 9000), /dropUnseenBlankSupplier\(body, user\)[\s\S]*getActionTier\(user, 'products', 'supplier'\)/, 'the blank is dropped before the edit right is judged')
   assert.match(source('src/routes/batches.ts'), /dropUnseenBlankSupplier\(body[^\n]*\n[\s\S]{0,600}lotSupplierChanged/)
   assert.match(source('src/routes/inventory.ts'), /dropUnseenBlankSupplier\(body[\s\S]{0,400}applyStockInLineEdit/)
+})
+
+check('a new variant takes the supplier its author cannot see, from the product of the same name only', async () => {
+  const reads = []
+  const read = async (id) => { reads.push(id); return { name: ' Toner ', supplier: 'Acme' } }
+  const run = async (body, who, name = 'toner') => { await access.copyUnseenSupplier(body, who, name, read); return body }
+  assert.deepEqual(await run({ supplier: '', supplier_from_product_id: 7 }, EMPLOYEE), { supplier: 'Acme' })
+  assert.deepEqual(reads, [7])
+  assert.deepEqual(await run({ supplier: 'Beta', supplier_from_product_id: 7 }, EMPLOYEE), { supplier: 'Beta' }, 'a typed supplier stays')
+  assert.deepEqual(await run({ supplier: '', supplier_from_product_id: 7 }, ADMIN), { supplier: '' }, 'a person who sees it may leave it empty')
+  assert.deepEqual(await run({ supplier: '', supplier_from_product_id: 'x' }, EMPLOYEE), { supplier: '' })
+  assert.deepEqual(await run({ supplier: '' }, EMPLOYEE), { supplier: '' })
+  assert.equal(reads.length, 1, 'nothing else reads a product')
+  assert.deepEqual(await run({ supplier: '', supplier_from_product_id: 7 }, EMPLOYEE, 'Serum'), { supplier: '' }, 'another product gives nothing away')
 })
 
 Promise.all(waiting).then(() => console.log(`${passed} checks passed`)).catch((error) => { console.error(error); process.exitCode = 1 })

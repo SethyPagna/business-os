@@ -517,10 +517,13 @@ export function lotIsoDate(lot: SessionLot): string {
 
 const supplierKey = (name: unknown): string => String(name ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
 
-/** Remove and Set: the shared Supplier narrows the lots to that supplier's (blank = all). */
+/**
+ * Remove and Set: the shared Supplier narrows the lots to that supplier's (blank = all). The Worker leaves the supplier out for a
+ * person without "View supplier": such a lot stays offered, or the line would fall back to the branch total and change other dates.
+ */
 export function lotMatchesSupplier(lot: SessionLot, supplier: SessionSupplier): boolean {
   const typed = supplierKey(supplier.supplierName)
-  if (!typed) return true
+  if (!typed || (lot.supplier_id === undefined && lot.supplier_name === undefined)) return true
   if (supplier.supplierId != null && lot.supplier_id != null) return Number(lot.supplier_id) === Number(supplier.supplierId)
   return supplierKey(lot.supplier_name) === typed
 }

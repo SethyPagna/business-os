@@ -507,7 +507,7 @@ export default function ManageBatchesModal({
                             </button>
                           ) : null,
                           <span>{tr('expiry', 'Expiry')} {batch.expiry_date ? fmtDateOnly(batch.expiry_date) : tr('no_expiry', 'No expiry')}</span>,
-                          <span className={`max-w-[9rem] detail-scroll-text ${hasSupplier(batch.supplier_name) ? '' : 'text-gray-400'}`} title={supplierDisplay(batch.supplier_name, tr)}>{supplierDisplay(batch.supplier_name, tr)}</span>,
+                          batch.supplier_name === undefined ? null : <span className={`max-w-[9rem] detail-scroll-text ${hasSupplier(batch.supplier_name) ? '' : 'text-gray-400'}`} title={supplierDisplay(batch.supplier_name, tr)}>{supplierDisplay(batch.supplier_name, tr)}</span>,
                           !batch.is_active ? <span className="font-medium text-gray-400">{tr('deactivated', 'Deactivated')}</span> : null,
                         ].filter(Boolean).map((node, i) => (
                           <span key={i} className="inline-flex min-w-0 items-center gap-1.5">

@@ -592,7 +592,7 @@ async function applyInner(db: D1Compat, user: SessionUser, movementId: number, b
       if (!lotRow) refuse(409, 'The receiving received date changed. Refresh and retry.', 'target_unresolved')
       T = lotState('target', lotRow, Number(stockRow?.qty) || 0, Number(stockRow?.present) ? 1 : 0)
       if ((T.supplierId != null || T.supplierName) && supplierKey(T.supplierId, T.supplierName) !== supplierKey(supplier.id, supplier.name)) {
-        refuse(409, `That received date already holds a delivery from ${T.supplierName || 'another supplier'} at this cost. Choose another date or supplier.`, 'target_other_supplier')
+        refuse(409, `That received date already holds a delivery from another supplier at this cost. Choose another date or supplier.`, 'target_other_supplier')
       }
     } else {
       targetCreated = true

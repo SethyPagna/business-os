@@ -588,7 +588,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
       return [
         { label: tr('lines', 'Lines'), value: String(session.rows.length) },
         { label: tr('received_date', 'Received date'), value: change(fmtDate(session.receivedDate || session.createdAt), editDate ? fmtDate(editDate) : '') },
-        { label: tr('supplier', 'Supplier'), value: change(session.supplier.supplierName || noSupplier, editSupplier.supplierName || noSupplier) },
+        ...(seesSupplier ? [{ label: tr('supplier', 'Supplier'), value: change(session.supplier.supplierName || noSupplier, editSupplier.supplierName || noSupplier) }] : []),
         { label: tr('payment', 'Payment'), value: change(paymentLabel(session.paymentStatus), paymentLabel(editPayment)) },
         ...(session.paymentStatus === 'credit' || editPayment === 'credit' ? [{
           label: tr('due_date', 'Due date'),
@@ -668,7 +668,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
             <IconField icon={CalendarDays} title={receivedDateLabel}>
               <DateEntryInput className="h-10 w-full pl-8 text-sm" t={t} ariaLabel={receivedDateLabel} placeholder={receivedDateLabel} value={String(editDate || '').slice(0, 10)} onChange={(iso) => setEditDate(iso)} />
             </IconField>
-            <CompactSupplierBox idPrefix="stock-session-edit" value={editSupplier} onChange={setEditSupplier} tr={tr} />
+            {seesSupplier ? <CompactSupplierBox idPrefix="stock-session-edit" value={editSupplier} onChange={setEditSupplier} tr={tr} /> : null}
           </div>
           <div className="grid grid-cols-2 gap-1.5">
             <div role="radiogroup" aria-label={tr('payment', 'Payment')} className="grid h-10 grid-cols-2 gap-0.5 rounded-xl bg-gray-100 p-0.5 dark:bg-gray-900/60">
@@ -704,7 +704,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
             <IconField icon={CalendarDays} title={receivedDateLabel}>
               <DateEntryInput className="h-10 w-full pl-8 text-sm" t={t} ariaLabel={receivedDateLabel} placeholder={receivedDateLabel} value={lineEdit.draft.receivedDate} onChange={(iso) => patchLineDraft({ receivedDate: iso })} />
             </IconField>
-            <CompactSupplierBox idPrefix="stock-in-line-edit" value={{ supplierId: lineEdit.draft.supplierId, supplierName: lineEdit.draft.supplierName }} onChange={(choice) => patchLineDraft({ supplierId: choice.supplierId ?? null, supplierName: choice.supplierName || '' })} tr={tr} />
+            {seesSupplier ? <CompactSupplierBox idPrefix="stock-in-line-edit" value={{ supplierId: lineEdit.draft.supplierId, supplierName: lineEdit.draft.supplierName }} onChange={(choice) => patchLineDraft({ supplierId: choice.supplierId ?? null, supplierName: choice.supplierName || '' })} tr={tr} /> : null}
             <IconField icon={MessageSquare} title={tr('reason', 'Reason')} className="col-span-2 sm:col-span-4">
               <input className="input h-10 w-full pl-8 text-sm" maxLength={512} aria-label={tr('reason', 'Reason')} value={lineEdit.draft.reason} placeholder={tr('stock_in_line_edit_reason_placeholder', 'e.g. typo on the invoice')} onChange={(event) => patchLineDraft({ reason: event.target.value })} />
             </IconField>

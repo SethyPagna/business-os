@@ -1,6 +1,6 @@
 import { LOYALTY_DISABLED_CODE, LOYALTY_DISABLED_MESSAGE } from '../lib/loyaltyEligibility'
 import { Hono, type Context, type Next } from 'hono'
-import { acquisitionCostResponses, canViewSupplier, SUPPLIER_VIEW_REFUSAL } from '../lib/acquisitionCostAccess'
+import { acquisitionCostResponses } from '../lib/acquisitionCostAccess'
 import { getDb } from '../lib/db'
 import { schemaObjectPresent } from '../lib/schemaObjectProbe'
 import { customerPointsReturnSql, loyaltySaleAccrualSql, loyaltySaleSinceSql, loyaltySubmissionSinceSql, loyaltyAdjustmentSinceSql } from '../lib/customerPointsReturn'
@@ -2492,8 +2492,6 @@ registerContactRoutes(DELIVERY_CONTACTS)
 // Matches by supplier_id, plus name-only batches (supplier typed free-text
 // before the id existed, or the import's resolver found no contact row).
 app.get('/suppliers/:id/purchases', async (c) => {
-  // This lists which products came from a supplier: the same right as the supplier on a product.
-  if (!canViewSupplier(c.get('user'))) return c.json(SUPPLIER_VIEW_REFUSAL, 403)
   const db = getDb(c.env)
   const id = Number(c.req.param('id'))
   if (!Number.isFinite(id) || id <= 0) return c.json({ error: 'Invalid supplier id' }, 400)

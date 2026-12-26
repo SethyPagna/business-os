@@ -540,7 +540,8 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
     </>
   )
 
-  // The report keeps one place in the tree at every width, so crossing 1280 px never rebuilds or reloads it.
+  // The Overview keeps one place in the tree at every width, so crossing 1280 px never reloads it. Any other report moves
+  // between the page and its window there, and is read again.
   return (
     <div className={wide ? 'reports-wide' : 'space-y-2'} data-reports-hub data-reports-wide={wide ? '' : undefined}>
       {wide ? (

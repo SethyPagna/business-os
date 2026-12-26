@@ -5,6 +5,7 @@ import { useFormDirty } from '../../../utils/formDirty.ts'
 import { parseNumericInput, sanitizeNumericInput } from '../shared/primitives'
 import { costInputToPayload, editableCostText, isValidCostInput } from '../helpers/productWriteHelpers.ts'
 import { canEditAcquisitionCosts, canViewAcquisitionCosts, omitUnauthorizedCatalogCosts } from '../../../utils/acquisitionCostAccess.ts'
+import { canViewSupplier } from '../../../utils/supplierAccess.ts'
 import { formatPriceNumber, normalizePriceValue } from '../../../utils/pricing.ts'
 import { extractHistoryResultId } from '../../../utils/historyHelpers.ts'
 import { beginSingleAction, finishSingleAction } from '../../../utils/actionGuards.ts'
@@ -134,6 +135,7 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
   }
   const canViewCosts = canViewAcquisitionCosts(user)
   const canEditCosts = canEditAcquisitionCosts(user)
+  const seesSupplier = canViewSupplier(user)
   const [form, setForm] = useState<VariantFormState>({
     // Previously defaulted to `${parent.name} (Variant)` -- but every
     // family/variant grouping check in the app (buildProductGroups here,
@@ -255,6 +257,8 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
       const response = await runVariantMutation(() => getProductVariantApi().createProductVariant(omitUnauthorizedCatalogCosts({
         client_request_id: clientRequestId,
         ...form,
+        // Without "View supplier" the box starts empty; left empty, the Worker copies the supplier of this product.
+        ...(seesSupplier ? {} : { supplier_from_product_id: parent.id }),
         // Name is the only grouping key. Every created row stays ordinary;
         // matching names are wrapped by the virtual group title in the UI.
         selling_price_usd: normalizePriceValue(parseNumericInput(form.selling_price_usd)),
