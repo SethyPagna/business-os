@@ -57,7 +57,7 @@ async function variantPageBody(fields) {
   const scope = {
     saving: false, saveInFlightRef: { current: false }, requestIdRef: { current: '' },
     beginSingleAction: () => true, finishSingleAction: () => {}, setErr: () => {}, setSaving: () => {}, tr: (_k, text) => text,
-    canEditCosts: false, isValidCostInput: () => true, user: { id: 1, name: 'admin' }, parent: { name: fields.name },
+    canEditCosts: false, seesSupplier: true, isValidCostInput: () => true, user: { id: 1, name: 'admin' }, parent: { name: fields.name },
     form: { sku: '', barcode: '', description: '', supplier: '', cost_price_usd: '', cost_price_khr: '', selling_price_usd: '4', selling_price_khr: '0', wholesale_price_usd: '0', wholesale_price_khr: '0', unit: 'pcs', category: '', ...fields },
     createClientRequestId: (prefix) => `${prefix}_${require('node:crypto').randomUUID()}`,
     runVariantMutation: (loader) => loader(), getProductVariantApi: () => ({ createProductVariant: async (body) => { sent = body; return { success: true, id: 1 } } }),

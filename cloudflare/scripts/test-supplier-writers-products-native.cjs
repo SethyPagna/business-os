@@ -18,9 +18,10 @@ const harnessBase = fs.readFileSync(path.join(__dirname, 'test-product-resolve-c
 const checks = `
 async function main() {
   const asUser = (id, own) => ({ id, username: 'u' + id, name: 'u' + id, role_code: 'manager', permissions: JSON.stringify(own) })
-  const NO_SUPPLIER = asUser(31, { products: true, 'products:supplier': false })
-  const WITH_SUPPLIER = asUser(32, { products: true })
-  const LOOKUPS_NO_SUPPLIER = asUser(33, { products: true, 'products:manage_lookups': true, 'products:supplier': false })
+  // Every role here sees suppliers: what is measured is the right to change one.
+  const NO_SUPPLIER = asUser(31, { products: true, product_supplier_view: true, 'products:supplier': false })
+  const WITH_SUPPLIER = asUser(32, { products: true, product_supplier_view: true })
+  const LOOKUPS_NO_SUPPLIER = asUser(33, { products: true, product_supplier_view: true, 'products:manage_lookups': true, 'products:supplier': false })
   const SUPPLIER_CODE = 'product_supplier_edit_required'
   const seedSuppliers = () => {
     state.native.db.exec("UPDATE products SET supplier = 'Acme Trading' WHERE id IN (" + KEEP + ", " + M1 + ")")

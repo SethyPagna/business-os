@@ -324,15 +324,22 @@ async function main() {
     const stored = one('SELECT supplier, name, updated_at FROM products WHERE id = ?', KEEP)
     state.user = EMPLOYEE_USER
     const before = dump()
-    // A different supplier (and a clear) is refused; the same request carrying other edits writes NOTHING, not even those.
-    for (const change of [{ supplier: 'Other Co' }, { supplier: '' }, { supplier: null }, { supplier: 'Other Co', name: 'Renamed With Supplier', brand: 'B2' }]) {
+    // A different supplier is refused; the same request carrying other edits writes NOTHING, not even those.
+    for (const change of [{ supplier: 'Other Co' }, { supplier: 'Other Co', name: 'Renamed With Supplier', brand: 'B2' }]) {
       const refused = await request('PUT', '/api/products/' + KEEP, { ...change, expected_updated_at: stored.updated_at })
       assert.equal(refused.status, 403, JSON.stringify(change) + ' ' + JSON.stringify(refused.body))
       assert.equal(refused.body.code, 'product_supplier_edit_required')
     }
     assert.equal(dump(), before, 'a refused supplier change writes nothing')
-    // The form posts the stored supplier back: any letter case or spacing is the same supplier, the stored spelling stays.
-    const same = await request('PUT', '/api/products/' + KEEP, { supplier: '  ACME trading ', name: 'Glow Serum 30ml Renewed', expected_updated_at: stored.updated_at })
+    // The Employee does not see the supplier, so a blank one means "not sent": it neither clears the supplier nor blocks the edit.
+    for (const blank of ['', null]) {
+      const now = one('SELECT updated_at FROM products WHERE id = ?', KEEP).updated_at
+      const kept = await request('PUT', '/api/products/' + KEEP, { supplier: blank, unit: blank === '' ? 'box' : 'pcs', expected_updated_at: now })
+      assert.equal(kept.status, 200, JSON.stringify(kept.body))
+      assert.deepEqual(one('SELECT supplier, unit FROM products WHERE id = ?', KEEP), { supplier: 'Acme Trading', unit: blank === '' ? 'box' : 'pcs' })
+    }
+    // A form opened before the update posts the stored supplier back: any letter case or spacing is the same supplier, the stored spelling stays.
+    const same = await request('PUT', '/api/products/' + KEEP, { supplier: '  ACME trading ', name: 'Glow Serum 30ml Renewed', expected_updated_at: one('SELECT updated_at FROM products WHERE id = ?', KEEP).updated_at })
     assert.equal(same.status, 200, JSON.stringify(same.body))
     assert.notEqual(same.body.pending, true)
     const afterSame = one('SELECT supplier, name FROM products WHERE id = ?', KEEP)
@@ -359,7 +366,7 @@ async function main() {
     const beforeBackfill = dump()
     const backfill = await request('POST', '/api/products/' + KEEP + '/suppliers/backfill', { supplierId: 501 })
     assert.equal(backfill.status, 403, JSON.stringify(backfill.body))
-    assert.equal(backfill.body.code, 'product_supplier_edit_required')
+    assert.equal(backfill.body.code, 'product_supplier_view_required')
     assert.equal(dump(), beforeBackfill)
     // Discriminating: the same requests pass for a Full Products role with no supplier switch (absent = no opinion), an admin,
     // and fail again for that role once an admin switches the supplier off.
