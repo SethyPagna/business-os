@@ -23,8 +23,9 @@ const end = float.indexOf('})()', float.indexOf('const reviewSummary = (() => {'
 assert.ok(start > 0 && end > start, 'the float review summary located')
 const js = ts.transpileModule(`${float.slice(start, end)}\nreturn reviewSummary`, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
 type Line = { mode: 'add' | 'remove' | 'set' }
-function summaryFor(input: { lines: Line[]; paymentStatus: 'paid' | 'credit'; creditDueDate: string; paidAmount?: string }): string[] {
+function summaryFor(input: { lines: Line[]; paymentStatus: 'paid' | 'credit'; creditDueDate: string; paidAmount?: string; seesSupplier?: boolean }): string[] {
   const bindings = {
+    mode: input.lines[0].mode, user: null, canViewSupplier: () => input.seesSupplier ?? true,
     branchOptions: [{ value: '1', label: 'Store' }], branchId: '1', supplier: { supplierName: 'Supplier A' },
     received: input.lines, paidAmount: input.paidAmount ?? '', itemsTotal: 12.5, canViewCosts: true, usdSymbol: '$',
     paymentStatus: input.paymentStatus, creditDueDate: input.creditDueDate, receivedDate: '2026-09-30',
@@ -37,12 +38,16 @@ const credit = summaryFor({ lines: [{ mode: 'add' }], paymentStatus: 'credit', c
 assert.equal(credit.length, 2)
 assert.match(credit[1], /^30\/09\/2026 · Not Yet Paid \$12\.50 · Due 15\/10\/2026$/, 'a Not Yet Paid receipt shows its due date, day-first')
 
+assert.equal(summaryFor({ lines: [{ mode: 'add' }], paymentStatus: 'paid', creditDueDate: '', seesSupplier: false })[0], 'Store · Supplier A', 'Add names the supplier the person typed')
+
 const paid = summaryFor({ lines: [{ mode: 'add' }], paymentStatus: 'paid', creditDueDate: '2026-10-15', paidAmount: '10' })
 assert.match(paid[1], /· Paid \$10\.00$/, 'a Paid receipt shows Paid and the typed amount, never a due date')
 
 for (const mode of ['remove', 'set'] as const) {
   const summary = summaryFor({ lines: [{ mode }], paymentStatus: 'paid', creditDueDate: '' })
   assert.deepEqual(summary, ['Store · Supplier A'], `a ${mode} session states no payment fact`)
+  const unseen = summaryFor({ lines: [{ mode }], paymentStatus: 'paid', creditDueDate: '', seesSupplier: false })
+  assert.deepEqual(unseen, ['Store'], `a ${mode} session names no supplier to someone who does not see which date is whose`)
 }
 
 assert.match(float, /<StockSessionReviewStep [^\n]*summary=\{reviewSummary\}/, 'the Review step renders that summary')
