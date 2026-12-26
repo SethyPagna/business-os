@@ -12,29 +12,24 @@ import { productColumnsFor } from '../src/components/products/config/productTabl
 import { createHarness } from './mountedComponentHarness.ts'
 
 const parts = await loadSource('components/products/surfaces/ProductRowParts.tsx')
-const PriceCell = parts.ProductPriceCell as React.ComponentType<Record<string, unknown>>
+const PriceCell = parts.ProductPriceStack as React.ComponentType<Record<string, unknown>>
 const PriceValue = parts.PriceValue as React.ComponentType<Record<string, unknown>>
-const ReadOnlyMark = parts.ReadOnlyMark as React.ComponentType<Record<string, unknown>>
 const VALUE_TONE = parts.VALUE_TONE as Record<string, string>
 const h = React.createElement
 const html = (node: React.ReactElement) => renderToStaticMarkup(node)
 const read = (rel: string) => fs.readFileSync(new URL(`../src/${rel}`, import.meta.url), 'utf8').split(String.fromCharCode(13, 10)).join(String.fromCharCode(10))
 const fmt = (value: number) => `$${value.toFixed(2)}`
 
-// The price cell as it was written before PriceValue (khr 0: the riel line is untouched code and not drawn).
-function legacyPriceCell(args: { usd: number; tone: 'selling' | 'wholesale'; lockTip?: string }) {
-  const ink = args.lockTip ? 'text-gray-500 dark:text-gray-400' : args.tone === 'selling' ? 'font-semibold text-green-700 dark:text-green-400' : 'font-medium text-primary-700 dark:text-primary-400'
-  return h('div', { className: 'min-w-0' }, h('div', { className: 'flex items-center justify-end gap-1' }, args.lockTip ? h(ReadOnlyMark, { tip: args.lockTip }) : null, h('span', { className: ink }, fmt(args.usd))))
-}
-const cell = (props: Record<string, unknown>) => h(PriceCell, { khr: 0, fmtUSD: fmt, fmtKHR: (v: number) => `${v}៛`, ...props })
+const cell = (props: Record<string, unknown>) => h(PriceCell, { fmtUSD: fmt, wholesaleLabel: 'Wholesale', ...props })
 
 const cases: Array<[string, () => void | Promise<void>]> = [
-  ['Products price cells are byte-identical to the markup before PriceValue (selling, wholesale, read-only, no wholesale)', () => {
-    for (const args of [{ usd: 12.5, tone: 'selling' }, { usd: 8, tone: 'wholesale' }, { usd: 12.5, tone: 'selling', lockTip: 'No price permission' }, { usd: 8, tone: 'wholesale', lockTip: 'No price permission' }] as const) {
-      assert.equal(html(cell(args)), html(legacyPriceCell(args)), `${args.tone}${'lockTip' in args ? ' (locked)' : ''}`)
-    }
-    assert.match(html(cell({ usd: 0, tone: 'wholesale' })), /<span>—<\/span>/, 'an unset wholesale price still reads as a dash')
-    const withPromotion = html(cell({ usd: 12.5, tone: 'selling', children: h('i', { id: 'promo' }) }))
+  ['the Products price cell reads the shared tones (selling, wholesale, read-only, no wholesale)', () => {
+    const open = html(cell({ usd: 12.5, wholesaleUsd: 8 }))
+    assert.ok(open.includes(`class="${VALUE_TONE.selling} font-bold">$12.50`), open)
+    assert.ok(open.includes(`class="${VALUE_TONE.wholesale}" title="Wholesale"`), open)
+    const locked = html(cell({ usd: 12.5, wholesaleUsd: 8, lockTip: 'No price permission' }))
+    assert.ok(!locked.includes(VALUE_TONE.selling) && locked.includes(VALUE_TONE.muted), locked)
+    const withPromotion = html(cell({ usd: 12.5, wholesaleUsd: 0, children: h('i', { id: 'promo' }) }))
     assert.ok(withPromotion.endsWith('</span></div><i id="promo"></i></div>'), 'children (the promotion line) stay under the value')
   }],
   ['the shared tones are exactly the Products colours: selling green semibold, wholesale primary medium, cost red, margin blue', () => {
@@ -58,7 +53,7 @@ const cases: Array<[string, () => void | Promise<void>]> = [
     const columns = productColumnsFor({ canViewCosts: true })
     const head = headOf(renderSurface(columns))
     const classOf = (key: string) => (head.match(new RegExp(`<th [^>]*data-column="${key}"[^>]*class="([^"]*)"`)) ?? head.match(new RegExp(`<th [^>]*class="([^"]*)"[^>]*data-column="${key}"`)))?.[1] ?? ''
-    for (const [key, tone] of [['cost', 'col-highlight-red text-red-600 dark:text-red-400'], ['selling', 'col-highlight-green text-green-600 dark:text-green-400'], ['margin', 'text-blue-600 dark:text-blue-400']] as const) {
+    for (const [key, tone] of [['cost', 'col-highlight-red text-red-600 dark:text-red-400'], ['price', 'col-highlight-green text-green-600 dark:text-green-400'], ['margin', 'text-blue-600 dark:text-blue-400']] as const) {
       assert.ok(classOf(key).includes(tone), `${key} header keeps "${tone}" (got "${classOf(key)}")`)
     }
   }],

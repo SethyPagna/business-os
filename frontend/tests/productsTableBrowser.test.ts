@@ -19,7 +19,7 @@ const fixture = String.raw`
   import { createRoot } from 'react-dom/client'
   import { AppContext, FALLBACK_APP_CONTEXT } from '/src/app/AppContextCore.tsx'
   import ProductsListSurface, { PINNED_BG, PINNED_CELL, ROW_TEXT_GUTTER, pinnedLeft } from '/src/components/products/surfaces/ProductsListSurface.tsx'
-  import { ProductPriceCell, ProductStockCell, ProductSupplierCell } from '/src/components/products/surfaces/ProductRowParts.tsx'
+  import { ProductPriceStack, ProductStockCell, ProductSupplierCell } from '/src/components/products/surfaces/ProductRowParts.tsx'
   import { buildStockCellModel, defaultProductColumns, productColumnsFor, visibleProductColumns } from '/src/components/products/config/productTableColumns.ts'
   import ColumnChooser from '/src/components/shared/ColumnChooser.tsx'
   import en from '/src/lang/en.json'
@@ -47,8 +47,7 @@ const fixture = String.raw`
   const fmtKHR = (v) => Number(v).toLocaleString('en-US') + '៛'
   const cell = (p, column) => {
     switch (column.key) {
-      case 'selling': return <ProductPriceCell usd={p.selling_price_usd} khr={p.selling_price_khr} tone="selling" lockTip={params.get('lock') === 'yes' ? t('product_price_read_only') : undefined} fmtUSD={fmtUSD} fmtKHR={fmtKHR} />
-      case 'wholesale': return <ProductPriceCell usd={p.wholesale_price_usd} khr={0} tone="wholesale" fmtUSD={fmtUSD} fmtKHR={fmtKHR} />
+      case 'price': return <ProductPriceStack usd={p.selling_price_usd} wholesaleUsd={p.wholesale_price_usd} wholesaleLabel={tr('wholesale_title', 'Wholesale')} lockTip={params.get('lock') === 'yes' ? t('product_price_read_only') : undefined} fmtUSD={fmtUSD} />
       case 'supplier': return <ProductSupplierCell supplier={p.supplier} lockTip={t('product_supplier_read_only')} tr={tr} />
       case 'stock': return <ProductStockCell qty={p.stock_quantity} qtyClassName="text-green-600" unitChip={null} totalLabel={t('total')} inactiveLabel={t('inactive')} model={buildStockCellModel(p, { branchFilter: 'all', selectedBranchName: '', soleBranchName: 'LC Store' })} />
       case 'cost': return <span>$5.00</span>

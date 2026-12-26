@@ -58,10 +58,10 @@ export const PINNED_BG = 'bg-white dark:bg-zinc-800'
 export const PINNED_BG_SELECTED = 'bg-primary-50 dark:bg-zinc-700'
 // Header cells keep the opaque thead colour from main.css; they only need to sit above the body's pinned cells.
 const PINNED_HEAD = 'sticky z-[6]'
-// Cost and margin take the shared value tones (ProductRowParts VALUE_TONE, which the Inventory rows read too); the selling column's own header ink stays what it was.
+// Cost and margin take the shared value tones (ProductRowParts VALUE_TONE, which the Inventory rows read too); the price column's own header ink stays what it was.
 const COLUMN_TONE: Record<string, string> = {
   cost: `col-highlight-red ${VALUE_TONE.cost}`,
-  selling: 'col-highlight-green text-green-600 dark:text-green-400',
+  price: 'col-highlight-green text-green-600 dark:text-green-400',
   margin: VALUE_TONE.margin,
 }
 /** Padding between the image column and the start of any title text. */
@@ -263,8 +263,8 @@ export default function ProductsListSurface({
         <th className={`${PINNED_HEAD} truncate whitespace-nowrap px-2 py-3 text-left font-semibold text-gray-600 dark:text-gray-400`} style={{ left: pinnedLeft('image', selectionModeActive) }}>{t('receipt_image_short') || t('image') || 'Image'}</th>
         <th className={`${PINNED_HEAD} min-w-[140px] ${ROW_TEXT_GUTTER} py-3 text-left font-semibold text-gray-600 dark:text-gray-400`} style={{ left: pinnedLeft('name', selectionModeActive) }}>
           {chooserHost === 'name' ? (
-            <span className="flex items-center justify-between gap-1"><span className="truncate">{t('product_name')}</span>{columnChooser}</span>
-          ) : t('product_name')}
+            <span className="flex items-center justify-between gap-1"><span className="truncate">{t('product')}</span>{columnChooser}</span>
+          ) : t('product')}
         </th>
         {columns.map((column) => {
           const label = t(column.label) || column.label

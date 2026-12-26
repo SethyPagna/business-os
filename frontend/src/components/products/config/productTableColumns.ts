@@ -8,7 +8,7 @@ import type { ChooserColumn } from '../../shared/ColumnChooser.tsx'
 import { COLUMN_STORAGE_PREFIX, defaultVisibleColumns, parseStoredColumns, type TableColumnDef } from '../../shared/columnPreferences.ts'
 
 export type ProductColumnKey =
-  | 'barcode' | 'category' | 'brand' | 'unit' | 'stock' | 'selling' | 'wholesale' | 'supplier'
+  | 'category' | 'stock' | 'price' | 'supplier'
   | 'cost' | 'margin' | 'sku' | 'discount' | 'lots' | 'lowStock' | 'description' | 'updated'
 
 // `label` is the LANGUAGE-PACK KEY for the header and the chooser entry.
@@ -23,15 +23,12 @@ export interface ProductColumn extends TableColumnDef {
 }
 
 export const PRODUCT_COLUMNS: readonly ProductColumn[] = [
-  { key: 'barcode', label: 'barcode', widthRem: 9, align: 'left' },
+  // Brand and barcode are a line above the name, the unit stands with the stock figure, and Price holds selling over wholesale.
   { key: 'category', label: 'category', widthRem: 8, align: 'left' },
-  { key: 'brand', label: 'brand', widthRem: 7, align: 'left' },
-  { key: 'unit', label: 'unit', widthRem: 4.5, align: 'left' },
-  { key: 'stock', label: 'stock', widthRem: 6, align: 'right' },
-  { key: 'selling', label: 'selling_price_label', widthRem: 6.5, align: 'right', lock: 'price' },
-  { key: 'wholesale', label: 'wholesale_price', widthRem: 6, align: 'right', lock: 'price' },
-  { key: 'supplier', label: 'supplier', widthRem: 8, align: 'left', lock: 'supplier' },
+  { key: 'stock', label: 'stock', widthRem: 7, align: 'right' },
+  { key: 'price', label: 'price', widthRem: 7, align: 'right', lock: 'price', replaces: ['selling', 'wholesale'] },
   { key: 'cost', label: 'cost', widthRem: 5.5, align: 'right', requiresCost: true },
+  { key: 'supplier', label: 'supplier', widthRem: 8, align: 'left', lock: 'supplier' },
   { key: 'margin', label: 'margin', widthRem: 5, align: 'right', requiresCost: true },
   { key: 'sku', label: 'sku', widthRem: 7, align: 'left', defaultVisible: false },
   { key: 'discount', label: 'discount', widthRem: 7, align: 'left', defaultVisible: false },
@@ -149,7 +146,7 @@ export function buildStockCellModel(
 export function productChooserColumns(columns: readonly ProductColumn[], t: (key: string) => string): ChooserColumn[] {
   return [
     { key: 'image', label: t('image'), required: true },
-    { key: 'name', label: t('product_name'), required: true },
+    { key: 'name', label: t('product'), required: true },
     ...columns.map((column) => ({ key: column.key, label: t(column.label) })),
   ]
 }

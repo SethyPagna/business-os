@@ -1,12 +1,10 @@
 import type { HTMLAttributes, ReactNode } from 'react'
 import Lock from 'lucide-react/dist/esm/icons/lock.js'
-import Store from 'lucide-react/dist/esm/icons/store.js'
 import { useCopyFloat } from '../../shared/CopyFloat.tsx'
 import { calculateProductDiscount, priceText } from '../../../utils/pricing.ts'
 import { buildBatchPreview } from '../../../utils/productBatches.ts'
 import { batchDisplayLabel } from '../../../utils/batchLabel.ts'
 import EntityLink, { type EntityNavigate } from '../../shared/EntityLink.tsx'
-import { getKhmerTextProps } from '../../../utils/scriptTypography.ts'
 import { branchStockLinesWorthShowing } from '../../../utils/branchScope.ts'
 import type { StockCellModel } from '../config/productTableColumns.ts'
 
@@ -243,29 +241,26 @@ export function PriceValue({ tone, label, className = '', children, ...rest }: P
   return <span {...rest} className={ink} title={label}><span className="sr-only">{label} </span>{children}</span>
 }
 
-type ProductPriceCellProps = {
+type ProductPriceStackProps = {
   usd: number
-  khr: number
-  tone: 'selling' | 'wholesale'
-  /** Set when the user cannot change prices: the value turns muted and gains a lock. */
+  wholesaleUsd: number
+  /** The word the wholesale figure is titled with (read by screen readers, shown on hover). */
+  wholesaleLabel: string
+  /** Set when the user cannot change prices: the values turn muted and gain a lock. */
   lockTip?: string
   fmtUSD: MoneyFormatter
-  fmtKHR: MoneyFormatter
   children?: ReactNode
 }
 
-/** USD on the first line, riel on the second. A wholesale price nobody set reads as a dash. */
-export function ProductPriceCell({ usd, khr, tone, lockTip, fmtUSD, fmtKHR, children }: ProductPriceCellProps) {
-  if (tone === 'wholesale' && !(usd > 0) && !(khr > 0)) {
-    return <div className="flex items-center justify-end gap-1 text-gray-300">{lockTip ? <ReadOnlyMark tip={lockTip} /> : null}<span>—</span></div>
-  }
+/** The Price column: selling in bold, wholesale smaller under it. Dollars only; riel is in the product's details. */
+export function ProductPriceStack({ usd, wholesaleUsd, wholesaleLabel, lockTip, fmtUSD, children }: ProductPriceStackProps) {
   return (
     <div className="min-w-0">
       <div className="flex items-center justify-end gap-1">
         {lockTip ? <ReadOnlyMark tip={lockTip} /> : null}
-        <PriceValue tone={lockTip ? 'muted' : tone}>{fmtUSD(usd)}</PriceValue>
+        <PriceValue tone={lockTip ? 'muted' : 'selling'} className="font-bold">{priceText(fmtUSD, usd)}</PriceValue>
       </div>
-      {khr > 0 ? <div {...getKhmerTextProps(fmtKHR(khr), 'text-xs text-gray-400')}>{fmtKHR(khr)}</div> : null}
+      {wholesaleUsd > 0 ? <div data-price-wholesale="" className="text-[11px] leading-4"><PriceValue tone={lockTip ? 'muted' : 'wholesale'} label={wholesaleLabel}>{priceText(fmtUSD, wholesaleUsd)}</PriceValue></div> : null}
       {children}
     </div>
   )
@@ -313,8 +308,7 @@ export function ProductStockCell({ qty, qtyClassName, unitChip, model, totalLabe
         {unitChip}
       </div>
       {model.chip ? (
-        <div data-stock-branch-chip="" title={model.chip} className="mt-0.5 flex min-w-0 items-center justify-end gap-1 text-[10px] text-gray-500 dark:text-gray-400">
-          <Store className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <div data-stock-branch-chip="" title={model.chip} className="mt-0.5 flex min-w-0 items-center justify-end text-[10px] text-gray-500 dark:text-gray-400">
           <span className="detail-scroll-text min-w-0">{model.chip}</span>
         </div>
       ) : null}

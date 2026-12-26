@@ -43,13 +43,15 @@ async function runTest(name: string, fn: () => void | Promise<void>): Promise<vo
 }
 const src = (rel: string) => fs.readFileSync(new URL(`../src/${rel}`, import.meta.url), 'utf8').split(String.fromCharCode(13, 10)).join(String.fromCharCode(10))
 
-const DEFAULT_ADMIN_KEYS = ['barcode', 'category', 'brand', 'unit', 'stock', 'selling', 'wholesale', 'supplier', 'cost', 'margin']
+// Owner A230 (26 Dec): Image | Product | Category | Stock | Price | Cost | Supplier | the optional ones. Brand, barcode and unit live in
+// the Product and Stock cells; selling and wholesale share Price.
+const DEFAULT_ADMIN_KEYS = ['category', 'stock', 'price', 'cost', 'supplier', 'margin']
 const OPTIONAL_KEYS = ['sku', 'discount', 'lots', 'lowStock', 'description', 'updated']
 const admin = productColumnsFor({ canViewCosts: true })
 const employee = productColumnsFor({ canViewCosts: false })
 const keysOf = (columns: readonly { key: string }[]) => columns.map((column) => column.key)
 
-await runTest('default columns match the design: ten shown for a cost-viewer, six optional and off', () => {
+await runTest('default columns match the design: six shown for a cost-viewer, six optional and off', () => {
   assert.deepEqual(keysOf(admin).filter((key) => defaultProductColumns(admin).has(key)), DEFAULT_ADMIN_KEYS)
   assert.deepEqual(keysOf(admin).filter((key) => !defaultProductColumns(admin).has(key)), OPTIONAL_KEYS)
   assert.deepEqual(keysOf(admin), [...DEFAULT_ADMIN_KEYS, ...OPTIONAL_KEYS], 'fixed order: defaults first, optional after')
@@ -65,12 +67,22 @@ await runTest('a user without product_cost_view has no Cost or Margin column at 
   assert.ok(productChooserColumns(employee, (key) => key).slice(0, 2).every((column) => column.required === true))
 })
 
+await runTest('an old saved choice carries over: selling or wholesale turns Price on, the merged columns are dropped, and nothing blanks the table', () => {
+  const parse = (keys: string[]) => [...(parseStoredProductColumns(JSON.stringify(keys), admin) ?? defaultProductColumns(admin))].sort()
+  assert.deepEqual(parse(['barcode', 'brand', 'unit', 'stock', 'wholesale', 'sku']), ['price', 'sku', 'stock'])
+  assert.deepEqual(parse(['selling', 'category']), ['category', 'price'])
+  assert.deepEqual(parse(['stock', 'cost']), ['cost', 'stock'], 'a choice that had both prices off keeps Price off')
+  assert.deepEqual(parse(['barcode', 'brand', 'unit']), [...defaultProductColumns(admin)].sort(), 'only removed columns saved: the defaults, not an empty table')
+  assert.deepEqual(parse([]), [], 'control: "everything optional off" is still honoured')
+  assert.deepEqual(parse(['price', 'stock']), ['price', 'stock'], 'a choice saved by the new table reads back as it is')
+})
+
 await runTest('a saved choice containing cost, read under an Employee, returns without cost', () => {
-  const saved = JSON.stringify(['barcode', 'cost', 'margin', 'selling', 'sku', 'gone'])
+  const saved = JSON.stringify(['category', 'cost', 'margin', 'price', 'sku', 'gone'])
   const parsed = parseStoredProductColumns(saved, employee)
   assert.ok(parsed)
-  assert.deepEqual([...parsed].sort(), ['barcode', 'selling', 'sku'])
-  assert.deepEqual([...parseStoredProductColumns(saved, admin)!].sort(), ['barcode', 'cost', 'margin', 'selling', 'sku'], 'control: the same blob keeps cost for a cost-viewer')
+  assert.deepEqual([...parsed].sort(), ['category', 'price', 'sku'])
+  assert.deepEqual([...parseStoredProductColumns(saved, admin)!].sort(), ['category', 'cost', 'margin', 'price', 'sku'], 'control: the same blob keeps cost for a cost-viewer')
   // Defence in depth: even a visibility set that names cost cannot render it.
   assert.ok(!keysOf(visibleProductColumns(employee, () => true)).includes('cost'))
   assert.ok(!keysOf(visibleProductColumns(employee, () => true)).includes('margin'))
@@ -97,7 +109,7 @@ await runTest('the choice is stored per user: one sign-in never reads another\'s
 await runTest('spans are derived from the visible columns, never hard-coded', () => {
   assert.deepEqual(productTableSpans([]), { group: 1, band: 2, row: 3 })
   const ten = visibleProductColumns(admin, (key) => defaultProductColumns(admin).has(key))
-  assert.deepEqual(productTableSpans(ten), { group: 11, band: 12, row: 13 })
+  assert.deepEqual(productTableSpans(ten), { group: 7, band: 8, row: 9 })
   assert.ok(productTableMinWidthRem(ten) > productTableMinWidthRem(ten.slice(0, 3)), 'more columns -> a wider scrolling table')
   const surfaceSource = src('components/products/surfaces/ProductsListSurface.tsx')
   assert.doesNotMatch(surfaceSource, /colSpan=\{\d+\}/, 'no numeric colSpan may remain in the list surface')
@@ -136,7 +148,7 @@ await runTest('the chooser lives in the last header cell, headers are single-lin
   const head = headOf(html)
   assert.equal((head.match(/data-chooser/g) || []).length, 1, 'exactly one chooser button')
   assert.ok(head.indexOf('data-chooser') > head.indexOf('data-column="margin"'), 'the chooser sits in the last header (Margin)')
-  assert.match(head, /<th title="barcode" data-column="barcode"/, 'a header carries its full label as a title')
+  assert.match(head, /<th title="price" data-column="price"/, 'a header carries its full label as a title')
   assert.match(head, /<th title="[^"]*" data-column="[a-zA-Z]+" class="truncate whitespace-nowrap/, 'headers truncate on one line')
   assert.equal(chooserHostKey(shown), 'margin')
   assert.equal(chooserHostKey([]), 'name')
@@ -171,25 +183,43 @@ await runTest('stock cell: branch filter shows that branch only; sole branch is 
 })
 
 const partsModule = await loadSource('components/products/surfaces/ProductRowParts.tsx')
-const PriceCell = partsModule.ProductPriceCell as React.ComponentType<Record<string, unknown>>
 const SupplierCell = partsModule.ProductSupplierCell as React.ComponentType<Record<string, unknown>>
 const StockCell = partsModule.ProductStockCell as React.ComponentType<Record<string, unknown>>
 
-await runTest('locked cells are muted with a lock and a translated tooltip; editable ones are not', () => {
-  const props = { usd: 5, khr: 20500, tone: 'selling', fmtUSD: (v: number) => `$${v}`, fmtKHR: (v: number) => `${v}៛` }
-  const locked = renderToStaticMarkup(React.createElement(PriceCell, { ...props, lockTip: 'No price permission' }))
-  assert.match(locked, /aria-label="No price permission"/)
-  assert.match(locked, /title="No price permission"/)
-  assert.match(locked, /text-gray-500/, 'muted ink')
-  assert.doesNotMatch(locked, /text-green-700/)
-  assert.match(locked, /20500៛/, 'riel is the second line')
-  const open = renderToStaticMarkup(React.createElement(PriceCell, props))
-  assert.doesNotMatch(open, /aria-label=/)
-  assert.match(open, /text-green-700/)
-  assert.match(renderToStaticMarkup(React.createElement(PriceCell, { ...props, tone: 'wholesale', usd: 0, khr: 0 })), /—/, 'no wholesale price reads as a dash')
+await runTest('a locked supplier cell is muted with a lock and a translated tooltip', () => {
   const supplier = renderToStaticMarkup(React.createElement(SupplierCell, { supplier: 'Acme', lockTip: 'Open the product', tr: (_k: string, f: string) => f }))
   assert.match(supplier, /Acme/)
   assert.match(supplier, /aria-label="Open the product"/)
+})
+
+await runTest('the price cell shows dollars only: selling bold, wholesale under it titled Wholesale', () => {
+  const Price = partsModule.ProductPriceStack as React.ComponentType<Record<string, unknown>>
+  const html = renderToStaticMarkup(React.createElement(Price, { usd: 12.5, wholesaleUsd: 9, wholesaleLabel: 'Wholesale', fmtUSD: (v: number) => `$${v}` }))
+  assert.match(html, /font-bold[^>]*>\$12\.5</)
+  assert.match(html, /data-price-wholesale[^>]*>.*title="Wholesale".*\$9/)
+  assert.doesNotMatch(html, /៛/)
+  const none = renderToStaticMarkup(React.createElement(Price, { usd: 12.5, wholesaleUsd: 0, wholesaleLabel: 'Wholesale', fmtUSD: (v: number) => `$${v}` }))
+  assert.doesNotMatch(none, /data-price-wholesale/, 'no wholesale price set: nothing under the selling price')
+  const locked = renderToStaticMarkup(React.createElement(Price, { usd: 12.5, wholesaleUsd: 9, wholesaleLabel: 'Wholesale', lockTip: 'No price permission', fmtUSD: (v: number) => `$${v}` }))
+  assert.match(locked, /aria-label="No price permission"/)
+  assert.doesNotMatch(locked, /text-green-700/)
+})
+
+await runTest('the branch under the stock figure has no icon, and figure and unit read as one in the figure colour', () => {
+  const html = renderToStaticMarkup(React.createElement(StockCell, { qty: 8, qtyClassName: 'text-emerald-600', unitChip: React.createElement('span', null, 'bottle'), totalLabel: 'Total', inactiveLabel: 'Inactive', model: { chip: 'LC Store', lines: [] } }))
+  assert.doesNotMatch(html, /<svg/)
+  assert.match(html, /text-emerald-600"><span>8<\/span><span>bottle<\/span>/)
+  assert.doesNotMatch(src('components/products/Products.tsx'), /<Boxes className="h-3 w-3 shrink-0"/, 'the phone card\'s branch line has no icon either')
+})
+
+await runTest('the product cell carries brand and barcode on a small grey line above a bold name; no cell prints riel', () => {
+  const source = src('components/products/Products.tsx')
+  const row = source.slice(source.indexOf('function ProductDesktopRowComponent'), source.indexOf('const ProductDesktopRow = memo'))
+  assert.match(row, /data-product-identity[^>]*text-\[11px\][^>]*text-gray-500/)
+  assert.ok(row.indexOf('data-product-identity') < row.indexOf('<ProductNameRail'))
+  assert.match(row, /font-bold text-gray-900/)
+  assert.doesNotMatch(row, /fmtKHR/)
+  assert.match(source, /item\.key === 'category'\s*\?\s*'[^']*whitespace-normal/, 'the category wraps')
 })
 
 await runTest('stock cell renders the sole-branch chip, and an inactive branch greyed with its (Inactive) tag', () => {

@@ -79,7 +79,7 @@ import type { StockChangeHeaderActions } from './StockChangeSection'
 import {
   ProductBatchPreview,
   ProductDiscountBadge,
-  ProductPriceCell,
+  ProductPriceStack,
   ProductStockCell,
   ProductSupplierCell,
 } from './surfaces/ProductRowParts'
@@ -816,10 +816,10 @@ const SCAN_HIT_CARD_CLASS = 'outline outline-2 -outline-offset-2 outline-primary
 
 function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { product: ProductRecord; indented?: boolean; ctx: ProductRowCtx }) {
   const {
-    branchFilter, branchNameById, catMap, copy, exchangeRate, fmtKHR, fmtUSD,
+    branchFilter, branchNameById, catMap, copy, exchangeRate, fmtUSD,
     getBranchQty, getBranchSummaryLabel, getBrandColor, getLongPressState,
     isSelectionScopeFullySelected, isSelectionScopePartiallySelected, openLightbox,
-    promotionRules, lowStockConfig, renderMetaPill, renderUnitChip, selectionModeActive,
+    promotionRules, lowStockConfig, renderMetaPill, selectionModeActive,
     t, toggleSelectionScope, tr, exactDuplicateIndex, dupResolverBusyKey,
     canMergeDuplicates, handleDuplicateKeepThis, handleDuplicateKeepBoth, navigateTo,
     setDetailProduct, openCostFloat, columns, canEditPrices, canEditSupplier, soleBranchName, scanHitId,
@@ -828,20 +828,17 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
     const scanHit = scanHitId !== null && p.id === scanHitId
     const productName = String(p.name || '')
     const sellingUsd = Number(p.selling_price_usd || 0)
-    const sellingKhr = Number(p.selling_price_khr || 0)
     // Was specialUsd/specialKhr off special_price_*, rendered as "VIP". The
     // 2026-09-04 ruling deleted that tier: it was the wholesale price all
     // along, and migration 0111 moved the very same numbers into
     // wholesale_price_*, so this row keeps showing the same figures under the
     // name they should always have had.
     const wholesaleUsd = Number(p.wholesale_price_usd || 0)
-    const wholesaleKhr = Number(p.wholesale_price_khr || 0)
     const {
       compactMeta,
       marginPct,
       marginUsd,
       promotion,
-      costKhr,
       costUsd,
       qty,
       selectedBranchName,
@@ -908,42 +905,37 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
       }
       toggleSelectionScope(rowScopeIds, !rowSelected)
     }
-    // Barcode, brand and category are columns when chosen; when a column is
-    // hidden its value moves back to the name cell's tag line so nothing
-    // disappears from the row.
     const shownColumns = new Set<string>(columns.map((column) => column.key))
     const pinClass = `${PINNED_CELL} ${rowSelected || scanHit ? PINNED_BG_SELECTED : PINNED_BG}`
-    // Barcode and brand are two of the four copyable product fields.
-    // renderMetaPill stringifies its label, so the affordance cannot go inside
-    // the pill -- this is the same wrapper ProductRowParts uses for the
-    // supplier pill: an inline-flex span with no box of its own.
-    const renderIdentityPill = (item: (typeof compactMeta)[number]) => {
-      const pill = renderMetaPill(item ? {
-        key: String(item.key),
-        label: String(item.label || ''),
-        color: typeof item.color === 'string' ? item.color : undefined,
-        className: typeof item.className === 'string' ? item.className : undefined,
-      } : null)
-      const metaKey = String(item?.key || '')
-      if (!pill || (metaKey !== 'barcode' && metaKey !== 'brand' && metaKey !== 'category')) return pill
-      const focus = metaKey === 'brand'
-        ? { brand: String(item?.label || '') }
-        : metaKey === 'category'
-          ? { category: String(item?.label || '') }
-          : undefined
+    // The grey line above the name: brand, barcode, and the category only while its own column is off.
+    const identityLine = ['brand', 'barcode', ...(shownColumns.has('category') ? [] : ['category'])]
+      .map((key) => compactMeta.find((entry) => String(entry?.key) === key))
+      .filter((item): item is NonNullable<typeof item> => Boolean(item))
+    const dash = <span className="text-gray-300">—</span>
+    // The Category cell: the pill keeps the category's colour. renderMetaPill stringifies its label, so the copy gesture sits on a wrapper.
+    const categoryPill = () => {
+      const item = compactMeta.find((entry) => String(entry?.key) === 'category')
+      const label = String(item?.label || '')
+      if (!item || !label) return dash
       return (
-        <span key={`${metaKey}-copy`} className={`inline-flex min-w-0 ${metaKey === 'barcode' ? 'shrink-0' : 'max-w-full'}`} {...copy(item?.label)}>
-          <EntityLink className="text-inherit no-underline hover:text-inherit hover:no-underline" page="products" anchor="hub:products:products" search={metaKey === 'barcode' ? String(item?.label || '') : undefined} focus={focus} navigate={navigateTo} title={tr('open_product', 'Open product', 'បើកផលិតផល')}>
-            {pill}
+        <span className="inline-flex min-w-0 max-w-full" {...copy(label)}>
+          <EntityLink className="text-inherit no-underline hover:text-inherit hover:no-underline" page="products" anchor="hub:products:products" focus={{ category: label }} navigate={navigateTo} title={tr('open_product', 'Open product', 'បើកផលិតផល')}>
+            {renderMetaPill({ key: 'category', label, color: typeof item.color === 'string' ? item.color : undefined, className: typeof item.className === 'string' ? item.className : undefined })}
           </EntityLink>
         </span>
       )
     }
-    const nameMeta = compactMeta.filter((item) => !shownColumns.has(String(item?.key)))
-    const dash = <span className="text-gray-300">—</span>
-    const identityCell = (key: string) => {
-      const item = compactMeta.find((entry) => String(entry?.key) === key)
-      return item ? renderIdentityPill(item) : dash
+    const identityLink = (item: (typeof identityLine)[number]) => {
+      const key = String(item.key)
+      const label = String(item.label || '')
+      const focus = key === 'brand' ? { brand: label } : key === 'category' ? { category: label } : undefined
+      return (
+        <span key={key} className={`inline-flex min-w-0 ${key === 'barcode' ? 'shrink-0' : 'max-w-full'}`} {...copy(label)}>
+          <EntityLink className="text-inherit no-underline hover:text-inherit hover:no-underline" page="products" anchor="hub:products:products" search={key === 'barcode' ? label : undefined} focus={focus} navigate={navigateTo} title={tr('open_product', 'Open product', 'បើកផលិតផល')}>
+            <span {...getKhmerTextProps(label, key === 'barcode' ? 'whitespace-nowrap font-mono' : 'detail-scroll-text')}>{label}</span>
+          </EntityLink>
+        </span>
+      )
     }
     const priceLockTip = canEditPrices ? undefined : tr('product_price_read_only', 'You do not have permission to change product prices. Adjust the price per sale in the cart instead.', 'អ្នកគ្មានសិទ្ធិប្ដូរតម្លៃផលិតផលទេ។ សូមកែតម្លៃក្នុងការលក់នីមួយៗនៅក្នុងកន្ត្រកជំនួសវិញ។')
     // The table never edits a supplier: it changes in the product sheet, for a user whose supplier action is on.
@@ -955,24 +947,24 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
     ) : null
     const renderDataCell = (column: ProductColumn): ReactNode => {
       switch (column.key) {
-        case 'barcode': return identityCell('barcode')
-        case 'category': return identityCell('category')
-        case 'brand': return identityCell('brand')
-        case 'unit': return renderUnitChip(typeof p.unit === 'string' ? p.unit : undefined) || dash
+        case 'category': return categoryPill()
         case 'stock': return (
           <ProductStockCell
             qty={qty}
             qtyClassName={stockStatusTextClass}
-            unitChip={shownColumns.has('unit') ? null : renderUnitChip(typeof p.unit === 'string' ? p.unit : undefined)}
+            unitChip={p.unit ? (
+              <EntityLink className="text-inherit no-underline hover:text-inherit" page="products" anchor="hub:products:products" focus={{ unit: String(p.unit) }} navigate={navigateTo} title={tr('open_unit_products', 'Open products using this unit', 'បើកផលិតផលដែលប្រើឯកតានេះ')}>
+                <span {...getKhmerTextProps(String(p.unit), 'whitespace-nowrap')}>{String(p.unit)}</span>
+              </EntityLink>
+            ) : null}
             model={buildStockCellModel(p, { branchFilter, selectedBranchName: selectedBranchName ? String(selectedBranchName) : '', soleBranchName })}
             totalLabel={t('total')}
             inactiveLabel={t('inactive')}
           />
         )
-        case 'selling': return (
-          <ProductPriceCell usd={sellingUsd} khr={sellingKhr} tone="selling" lockTip={priceLockTip} fmtUSD={fmtUSD} fmtKHR={fmtKHR}>{promotionLine}</ProductPriceCell>
+        case 'price': return (
+          <ProductPriceStack usd={sellingUsd} wholesaleUsd={wholesaleUsd} wholesaleLabel={tr('wholesale_title', 'Wholesale', 'បោះដុំ')} lockTip={priceLockTip} fmtUSD={fmtUSD}>{promotionLine}</ProductPriceStack>
         )
-        case 'wholesale': return <ProductPriceCell usd={wholesaleUsd} khr={wholesaleKhr} tone="wholesale" lockTip={priceLockTip} fmtUSD={fmtUSD} fmtKHR={fmtKHR} />
         case 'supplier': return <ProductSupplierCell supplier={p.supplier || undefined} lockTip={supplierLockTip} tr={tr} navigateTo={navigateTo} />
         case 'cost': return (
           // The cost opens its own calculation, straight from the list (owner,
@@ -990,7 +982,6 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
             onClick={(event) => { event.stopPropagation(); openCostFloat(p) }}
           >
             <span className="block font-medium text-red-700 dark:text-red-400">{costUsd === null ? '—' : fmtUSD(costUsd)}</span>
-            {costKhr !== null && <span {...getKhmerTextProps(fmtKHR(costKhr), 'block text-xs text-gray-400')}>{fmtKHR(costKhr)}</span>}
             {p.cost_needs_review === true ? <span className="block text-xs text-amber-700 dark:text-amber-400">{tr('merge_cost_needs_review', 'Cost needs review')}</span> : null}
           </button>
         )
@@ -1008,7 +999,7 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
     }
     const dataCellClass = (column: ProductColumn) => {
       const locked = isProductColumnLocked(column, { canEditPrices, canEditSupplier })
-      const tone = column.key === 'cost' ? ' col-highlight-red' : column.key === 'selling' && !locked ? ' col-highlight-green' : ''
+      const tone = column.key === 'cost' ? ' col-highlight-red' : column.key === 'price' && !locked ? ' col-highlight-green' : ''
       return `overflow-hidden px-3 py-2 ${column.align === 'right' ? 'text-right' : 'text-left'}${tone}`
     }
     return (
@@ -1105,21 +1096,14 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
               above the name correctly, it just centers as one unit
               vertically within the row rather than pinning to the top. */}
           <div className="flex min-h-10 flex-col justify-center">
-            {nameMeta.length ? (
-              <div className="mb-1 flex max-w-[18rem] flex-wrap gap-1 lg:max-w-none lg:flex-nowrap lg:overflow-hidden">
-                {nameMeta.map((item) => renderIdentityPill(item))}
+            {identityLine.length ? (
+              <div data-product-identity className="flex min-w-0 flex-wrap gap-x-2 text-[11px] leading-4 text-gray-500 dark:text-gray-400">
+                {identityLine.map((item) => identityLink(item))}
               </div>
             ) : null}
             <div className="flex min-w-0 items-center gap-1.5">
-              {/* Standalone rows (indented === false, i.e. not a child under
-                  an expanded group) now match the group header's own title
-                  weight (font-semibold) instead of font-medium, so a
-                  standalone product reads as the same visual tier as a group
-                  row rather than one step below it -- per the Aug 19 2026
-                  ask. Child rows under a group keep font-medium, same as
-                  before. */}
               {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}
-              <div {...getKhmerTextProps(productName, `min-w-0 text-gray-900 dark:text-white ${indented ? 'font-medium' : 'font-semibold'}`)} {...copy(productName)}>
+              <div {...getKhmerTextProps(productName, 'min-w-0 font-bold text-gray-900 dark:text-white')} {...copy(productName)}>
                 {/* No link here (owner, 25 Sep 2026): the name opens the product sheet
                     through the row, like every other bare part of the row. A link that
                     filtered the list by this name made the name the one region that did
@@ -1379,7 +1363,6 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
               ) : null}
               {selectedBranchName || branchSummaryLabel ? (
                 <span data-product-branch-summary className="inline-flex min-w-0 max-w-full items-center gap-1 rounded bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold leading-relaxed text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-200">
-                  <Boxes className="h-3 w-3 shrink-0" aria-hidden="true" />
                   <span className="min-w-0 break-words">{selectedBranchName ? `${selectedBranchName}: ${qty || 0}` : branchSummaryLabel}</span>
                 </span>
               ) : null}
@@ -3737,7 +3720,10 @@ function ProductsFullEditor() {
     // the secondary brand/category tags compact so barcode values get the
     // space first, instead of wrapping or losing their final digits.
     const fullDetailKeys = new Set(['branch', 'branches', 'sku', 'supplier'])
-    const widthClass = item.key === 'barcode'
+    // The category column wraps between words; it is never cut inside one.
+    const widthClass = item.key === 'category'
+      ? 'inline-block max-w-full whitespace-normal [overflow-wrap:normal] [word-break:normal]'
+      : item.key === 'barcode'
       ? 'shrink-0 whitespace-nowrap'
       : fullDetailKeys.has(item.key)
         ? 'max-w-full whitespace-normal break-words'
