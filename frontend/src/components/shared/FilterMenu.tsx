@@ -193,10 +193,11 @@ function sectionIsActive(options: FilterOption[], several = false): boolean {
   return true
 }
 
-const ROW_CLASS = 'flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500 disabled:opacity-50 [@media(pointer:coarse)]:min-h-10'
+const ROW_CLASS = 'flex min-h-7 w-full items-center gap-2 rounded-lg px-2 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500 disabled:opacity-50 [@media(pointer:coarse)]:min-h-8'
 
 // The choices of one filter, one compact row each, in the list's own order (a real All row first). One choice
-// allowed: the chosen row is tinted and checked. Several: every row has a tick box.
+// allowed: the chosen row is tinted and checked. Several: every row has a tick box, but All stands alone (owner,
+// 26 Dec): it has none, and picking it clears the others.
 export function SectionOptionList({
   options,
   several = false,
@@ -222,7 +223,9 @@ export function SectionOptionList({
     [restOptions, normalizedQuery],
   )
 
-  const renderOptionRow = (option: FilterOption) => (
+  const renderOptionRow = (option: FilterOption) => {
+    const ticked = several && option !== allOption
+    return (
     <button
       key={option.id}
       type="button"
@@ -232,13 +235,13 @@ export function SectionOptionList({
       aria-selected={!!option.active}
       data-filter-choice=""
       className={`${ROW_CLASS} ${
-        option.active && !several
+        option.active && !ticked
           ? 'bg-primary-50 text-primary-800 dark:bg-primary-900/30 dark:text-primary-300'
           : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700'
       }`}
       title={option.title || (typeof option.label === 'string' ? option.label : undefined)}
     >
-      {several ? (
+      {ticked ? (
         <span
           data-filter-tick=""
           className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
@@ -250,11 +253,12 @@ export function SectionOptionList({
         </span>
       ) : null}
       <span className="min-w-0 flex-1 truncate">{option.label}</span>
-      {!several && option.active ? (
+      {!ticked && option.active ? (
         <span data-filter-check="" className="shrink-0" aria-hidden="true"><Check className="h-3.5 w-3.5" /></span>
       ) : null}
     </button>
-  )
+    )
+  }
 
   return (
     <div className="min-w-0">
@@ -321,7 +325,7 @@ function FilterMenuSectionRow({
 
   return (
     <div
-      className={`grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-2 rounded-xl px-2 py-1 ring-1 transition-colors ${
+      className={`[display:grid] grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-2 gap-y-1 rounded-xl px-2 py-1 ring-1 transition-colors ${
         open
           ? 'bg-white ring-primary-200 dark:bg-slate-900 dark:ring-primary-700/60'
           : 'bg-slate-50 ring-slate-100 dark:bg-slate-800 dark:ring-slate-700'
@@ -330,7 +334,7 @@ function FilterMenuSectionRow({
       onKeyDown={moveThroughChoices}
     >
       <span
-        className="col-start-1 row-start-1 min-w-0 break-words py-2 text-xs font-semibold text-gray-600 dark:text-gray-300 [@media(pointer:coarse)]:py-2.5"
+        className="col-start-1 row-start-1 min-w-0 break-words py-1.5 text-xs font-semibold text-gray-600 dark:text-gray-300 [@media(pointer:coarse)]:py-2"
         data-filter-menu-section-label={id}
       >
         {label}
@@ -342,7 +346,7 @@ function FilterMenuSectionRow({
         aria-label={valueText ? `${name}: ${valueText}` : name}
         title={valueText}
         data-filter-value={id}
-        className={`col-start-2 row-start-1 flex min-h-9 w-full min-w-0 items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-white px-2 text-left text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-slate-600 dark:bg-slate-800 [@media(pointer:coarse)]:min-h-10 ${
+        className={`col-start-2 row-start-1 flex min-h-8 w-full min-w-0 items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-white px-2 text-left text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-slate-600 dark:bg-slate-800 [@media(pointer:coarse)]:min-h-9 ${
           isActive ? 'text-primary-700 dark:text-primary-300' : 'text-slate-600 dark:text-slate-300'
         }`}
       >
@@ -350,7 +354,7 @@ function FilterMenuSectionRow({
         <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open ? (
-        <div className="col-start-2 mt-1.5 min-w-0">
+        <div className="col-start-2 min-w-0">
           {section.description ? (
             <p className="mb-1.5 text-xs text-gray-500 dark:text-gray-400">{section.description}</p>
           ) : null}

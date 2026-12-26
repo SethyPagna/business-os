@@ -104,12 +104,12 @@ try {
     await surface.unmount()
   })
 
-  await check('several choices allowed: a tick box on every row, and the value reads "first +N"', async () => {
+  await check('several choices allowed: a tick box on every row but All, and the value reads "first +N"', async () => {
     const surface = await mountMenu(basic)
     await openPanel(surface)
     await openSection(surface, 'movement-type')
     const rows = choices(surface, 'movement-type')
-    assert.deepEqual(rows.map(ticks), [1, 1, 1])
+    assert.deepEqual(rows.map(ticks), [0, 1, 1], 'All stands alone (owner, 26 Dec)')
     assert.equal(valueButton(surface, 'movement-type').textContent, 'Sale +1')
     await surface.unmount()
   })
