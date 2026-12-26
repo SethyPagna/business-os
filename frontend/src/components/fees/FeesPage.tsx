@@ -985,10 +985,10 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
               <colgroup>{FEE_COLUMNS.map((column) => <col key={column} className={FEE_COLUMN_CLASS[column]} style={widths[column] ? { width: `${widths[column]}rem` } : undefined} />)}<col /></colgroup>
               <thead>
                 <tr>
-                  <th className="relative">{tr('time', 'Time')}{columnHandle('time', tr('time', 'Time'))}</th>
-                  <th data-tone="violet" className="relative">{tr('type', 'Type')}{columnHandle('type', tr('type', 'Type'))}</th>
-                  <th data-tone="blue" className="relative">{tr('expense_category', 'Category')}{columnHandle('category', tr('expense_category', 'Category'))}</th>
-                  <th data-tone="emerald" className="relative text-right">{tr('amount', 'Amount')}{columnHandle('amount', tr('amount', 'Amount'))}</th>
+                  <th aria-label={tr('time', 'Time')} className="relative">{tr('time', 'Time')}{columnHandle('time', tr('time', 'Time'))}</th>
+                  <th aria-label={tr('type', 'Type')} data-tone="violet" className="relative">{tr('type', 'Type')}{columnHandle('type', tr('type', 'Type'))}</th>
+                  <th aria-label={tr('expense_category', 'Category')} data-tone="blue" className="relative">{tr('expense_category', 'Category')}{columnHandle('category', tr('expense_category', 'Category'))}</th>
+                  <th aria-label={tr('amount', 'Amount')} data-tone="emerald" className="relative text-right">{tr('amount', 'Amount')}{columnHandle('amount', tr('amount', 'Amount'))}</th>
                   <th>{tr('details', 'Details')}</th>
                 </tr>
               </thead>

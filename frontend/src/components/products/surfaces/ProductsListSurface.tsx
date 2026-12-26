@@ -280,7 +280,7 @@ export default function ProductsListSurface({
           const tone = COLUMN_TONE[column.key] || 'text-gray-600 dark:text-gray-400'
           const align = column.align === 'right' ? 'text-right' : 'text-left'
           return (
-            <th key={column.key} title={label} data-column={column.key} data-tone={HEADING_TONE[column.key]} className={`relative truncate whitespace-nowrap px-3 py-3 ${align} font-semibold ${tone}`}>
+            <th key={column.key} title={label} aria-label={label} data-column={column.key}data-tone={HEADING_TONE[column.key]} className={`relative truncate whitespace-nowrap px-3 py-3 ${align} font-semibold ${tone}`}>
               {/* Name takes the spare width, so a data column is sized at its left edge and that edge follows the mouse. */}
               <ColumnResizeHandle label={`${tr('column_width', 'Column width')}: ${label}`} edge="left" onResize={(rem) => changeWidth(column.key, rem)} onReset={() => changeWidth(column.key, null)} />
               {column.key === chooserHost ? (
