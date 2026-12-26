@@ -2451,7 +2451,9 @@ export default function POS() {
         return stockStates.some((state) => {
           if (state === 'out')      return qty <= asNumber(p.out_of_stock_threshold)
           if (state === 'low')      return qty > asNumber(p.out_of_stock_threshold) && qty <= effectiveLowStockThreshold(lowStockConfig, p.low_stock_threshold)
-          if (state === 'in_stock') return qty > asNumber(p.out_of_stock_threshold) && qty > effectiveLowStockThreshold(lowStockConfig, p.low_stock_threshold)
+          // In stock counts a low product too, as on the server; healthy is the part above the low line.
+          if (state === 'in_stock') return qty > asNumber(p.out_of_stock_threshold)
+          if (state === 'healthy')  return qty > asNumber(p.out_of_stock_threshold) && qty > effectiveLowStockThreshold(lowStockConfig, p.low_stock_threshold)
           return true
         })
       }

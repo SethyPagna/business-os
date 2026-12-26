@@ -217,7 +217,7 @@ try {
     const two = () => [option('all', 'All', true), option('a', 'A'), option('b', 'B')]
     const panels: Array<[string, unknown[], Record<string, boolean>]> = [
       ['Sales', [{ id: 'status', label: 'Status', options: [option('all', 'All', true), option('completed', 'Completed'), option('awaiting_payment', 'Not Paid')] }, { id: 'user', label: 'User', options: two() }, { id: 'sort', label: 'Sort', options: two() }], { status: true, user: true, sort: false }],
-      ['Users', [{ id: 'role', label: 'Role', options: two() }, { id: 'status', label: 'Status', options: two() }], { role: false, status: false }],
+      ['Users', [{ id: 'role', label: 'Role', multiple: true, options: two() }, { id: 'status', label: 'Status', options: two() }], { role: true, status: false }],
       ['Returns', [{ id: 'scope', label: 'Scope', options: two() }, { id: 'type', label: 'Type', options: two() }, { id: 'grouping', label: 'Group by', options: two() }], { scope: false, type: true, grouping: false }],
       ['Expenses', [{ id: 'type', label: 'Type', options: two() }, { id: 'branch', label: 'Branch', options: two() }], { type: false, branch: false }],
       ['Inventory movements', [{ id: 'movement-type', label: 'Activity', options: two() }, { id: 'movement-user', label: 'User', options: two() }, { id: 'movement-sort', label: 'Sort', options: two() }], { 'movement-type': true, 'movement-user': true, 'movement-sort': false }],
@@ -228,7 +228,7 @@ try {
         { id: 'availability', label: 'Availability', parts: [{ id: 'availability-stock', label: 'Stock', options: two() }] },
         { id: 'category', label: 'Category', options: [option('cat-all', 'All', true), option('cat-Hair', 'Hair', false, { multiple: true })] },
         { id: 'brand', label: 'Brand', options: two() }, { id: 'row_visibility', label: 'Rows', options: two() },
-      ], { 'availability-stock': false, category: true, brand: true, row_visibility: false }],
+      ], { 'availability-stock': true, category: true, brand: true, row_visibility: false }],
       ['POS', [{ id: 'availability', label: 'Availability', parts: [{ id: 'availability-stock', label: 'Stock', options: two() }] }, { id: 'brand', label: 'Brand', options: two() }], { 'availability-stock': true, brand: true }],
       ['said by the section', [{ id: 'user', label: 'User', multiple: false, options: two() }, { id: 'x', label: 'X', multiple: true, options: two() }], { user: false, x: true }],
     ]
@@ -251,6 +251,9 @@ try {
       ['returns/Returns.tsx', /setTypeFilter\(toggleMultiValue\(typeFilter/],
       ['inventory/Inventory.tsx', /setMovFilter\(toggleMultiValue\(movFilter/],
       ['inventory/Inventory.tsx', /setMovementUserFilter\(toggleMultiValue\(movementUserFilter/],
+      ['products/Products.tsx', /setStockFilter\(toggleMultiValue\(stockFilter/],
+      ['products/Products.tsx', /setGroupFilter\(toggleMultiValue\(groupFilter/],
+      ['users/Users.tsx', /setRoleFilter\(toggleMultiValue\(roleFilter/],
       ['utils-settings/AuditLog.tsx', /action: toggleMultiValue\(current\.action/],
       ['shared/RecordsFloat.tsx', /if \(next\.has\(kind\)\) next\.delete\(kind\)/],
       ['products/helpers/productMenuHelpers.ts', /setBrandFilter\(toggleMultiFilterValue/],

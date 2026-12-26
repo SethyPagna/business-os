@@ -30,6 +30,7 @@ import ConfirmDialog, { type ConfirmReviewItem } from '../shared/ConfirmDialog.t
 import PortalMenu, { type PortalMenuItem } from '../shared/PortalMenu'
 import ActionHistoryBar from '../shared/ActionHistoryBar'
 import { fmtDate } from '../../utils/formatters'
+import { isMultiActive, matchesMulti, toggleMultiValue } from '../../utils/multiSelect'
 import { useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
 import { summarizeRoleChangesByModule, type RoleChangeRow } from './roleDiff.ts'
 import { levelWord } from './rolePermissionLabel.ts'
@@ -876,7 +877,7 @@ export default function Users() {
     const query = search.trim().toLowerCase()
     const matched = users.filter((user) => {
       if (query && !`${user.name} ${user.username} ${user.phone || ''} ${user.email || ''} ${user.role_name || ''}`.toLowerCase().includes(query)) return false
-      if (roleFilter !== 'all' && String(user.role_id ?? '') !== roleFilter) return false
+      if (!matchesMulti(roleFilter, user.role_id)) return false
       if (statusFilter !== 'all' && Boolean(user.is_active) !== (statusFilter === 'active')) return false
       return true
     })
@@ -896,14 +897,15 @@ export default function Users() {
     {
       id: 'role',
       label: tr('role', 'Role'),
+      multiple: true,
       searchable: roles.length > 6,
       options: [
         { id: 'all', label: tr('all', 'All'), active: roleFilter === 'all', onClick: () => setRoleFilter('all') },
         ...roles.map((role) => ({
           id: String(role.id),
           label: role.name || `Role ${role.id}`,
-          active: roleFilter === String(role.id),
-          onClick: () => setRoleFilter(String(role.id)),
+          active: isMultiActive(roleFilter, String(role.id)),
+          onClick: () => setRoleFilter(toggleMultiValue(roleFilter, String(role.id))),
         })),
       ],
     },

@@ -1360,6 +1360,11 @@ const checkTermsOf = (options: { restrictIdsJson?: string; excludeIdsJson?: stri
 }
 const withCheckTerms = (sql: string, terms: readonly string[]): string => (terms.length ? `${sql} AND ${terms.join(' AND ')}` : sql)
 
+/** "low,out" → ['low', 'out']; '' and 'all' pick nothing. */
+function pickedValues(raw: unknown): string[] {
+  return [...new Set(String(raw || '').toLowerCase().split(',').map((value) => value.trim()).filter((value) => value && value !== 'all'))]
+}
+
 function buildSearchFilters(query: Record<string, string>, lowStock: LowStockConfig, options: ProductSearchOptions = {}) {
   const where: string[] = [`${catalogProductSql()}`]
   const params: Record<string, unknown> = {}
@@ -1502,19 +1507,24 @@ function buildSearchFilters(query: Record<string, string>, lowStock: LowStockCon
     }
   }
 
-  const stockState = String(query.stockState || query.stock_state || '').toLowerCase()
-  if (stockState === 'low') where.push(`${stockExpr} > COALESCE(p.out_of_stock_threshold, 0) AND ${stockExpr} <= ${lowStockThresholdSql(lowStock, 'p.low_stock_threshold')}`)
-  if (stockState === 'out') where.push(`${stockExpr} <= COALESCE(p.out_of_stock_threshold, 0)`)
-  if (stockState === 'in_stock' || stockState === 'positive') where.push(`${stockExpr} > COALESCE(p.out_of_stock_threshold, 0)`)
-  // 'healthy' is a stricter subset of 'in_stock'/'positive' -- above the
-  // low stock threshold specifically, not just above zero/out threshold.
-  // Lets the stock-status filter isolate the same "healthy" bucket the
-  // stats tiles already report separately from low/out.
-  // The out-of-stock half of this clause is not redundant: it used to be
-  // carried implicitly by the low threshold always being >= the out one, an
-  // assumption the owner's switch breaks (alerts off makes the low fragment
-  // -1, and every out-of-stock row is above -1). Stated, it holds either way.
-  if (stockState === 'healthy') where.push(`${stockExpr} > COALESCE(p.out_of_stock_threshold, 0) AND ${stockExpr} > ${lowStockThresholdSql(lowStock, 'p.low_stock_threshold')}`)
+  // The till and Products send several picks as one text ("low,out"): a product matching any of them is shown.
+  const stockClauses = pickedValues(query.stockState || query.stock_state).flatMap((stockState) => {
+    const where: string[] = []
+    if (stockState === 'low') where.push(`${stockExpr} > COALESCE(p.out_of_stock_threshold, 0) AND ${stockExpr} <= ${lowStockThresholdSql(lowStock, 'p.low_stock_threshold')}`)
+    if (stockState === 'out') where.push(`${stockExpr} <= COALESCE(p.out_of_stock_threshold, 0)`)
+    if (stockState === 'in_stock' || stockState === 'positive') where.push(`${stockExpr} > COALESCE(p.out_of_stock_threshold, 0)`)
+    // 'healthy' is a stricter subset of 'in_stock'/'positive' -- above the
+    // low stock threshold specifically, not just above zero/out threshold.
+    // Lets the stock-status filter isolate the same "healthy" bucket the
+    // stats tiles already report separately from low/out.
+    // The out-of-stock half of this clause is not redundant: it used to be
+    // carried implicitly by the low threshold always being >= the out one, an
+    // assumption the owner's switch breaks (alerts off makes the low fragment
+    // -1, and every out-of-stock row is above -1). Stated, it holds either way.
+    if (stockState === 'healthy') where.push(`${stockExpr} > COALESCE(p.out_of_stock_threshold, 0) AND ${stockExpr} > ${lowStockThresholdSql(lowStock, 'p.low_stock_threshold')}`)
+    return where
+  })
+  if (stockClauses.length) where.push(stockClauses.length === 1 ? stockClauses[0] : `(${stockClauses.map((clause) => `(${clause})`).join(' OR ')})`)
 
   // "Issues" quick filter -- see buildIssueStateClauses' own comment in
   // lib/searchMatch.ts for the exact scoped set and why each candidate
@@ -1542,8 +1552,10 @@ function buildSearchFilters(query: Record<string, string>, lowStock: LowStockCon
   // subquery on every request. is_group/parent_id are already plain indexed
   // column reads (cheap, always current, no cache needed), so only the
   // name-duplicate check is replaced here.
-  const groupState = String(query.groupState || query.group_state || '').toLowerCase()
-  if (groupState && groupState !== 'all') {
+  const groupStates = pickedValues(query.groupState || query.group_state)
+  // Grouped and standalone together are every product: no clause.
+  const groupState = groupStates.length > 1 && groupStates.includes('standalone') ? '' : groupStates[0] ?? ''
+  if (groupState) {
     const groupedExpr = `(
       COALESCE(p.is_group, 0) = 1
       OR COALESCE(p.parent_id, 0) > 0

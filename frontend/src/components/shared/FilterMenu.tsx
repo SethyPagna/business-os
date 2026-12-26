@@ -150,8 +150,9 @@ function allowsSeveral(section: FilterSection, panel: ReadonlySet<string>): bool
   const options = (section.options || []).filter(Boolean) as FilterOption[]
   if (options.some((option) => option.multiple)) return true
   const id = String(section.id)
-  // Products replaces the Stock, Branch and Groups choice; the till adds to it. Only Products has a Rows filter.
-  if (id.startsWith('availability-')) return !panel.has('row_visibility')
+  // Products shows one branch's stock at a time; the till adds branches up. Only Products has a Rows filter.
+  if (id === 'availability-branch') return !panel.has('row_visibility')
+  if (id.startsWith('availability-')) return true
   // Brand adds up on Products and the till (both show availability), not in Inventory Check.
   if (id === 'brand') return panel.has('availability-stock')
   // Type adds up on Returns (which has Scope), not on Expenses, Files or Duplicates.

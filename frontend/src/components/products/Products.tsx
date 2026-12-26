@@ -95,6 +95,7 @@ import { cloneHistorySnapshot, extractHistoryResultId, resolveCreatedHistorySnap
 import { UNDO_HIDDEN_VALUE_FALLBACK, undoNeedsHiddenValue, undoNeedsHiddenValueIn } from '../../utils/hiddenValueUndo.ts'
 import { createProductHistoryRequestId, orderProductRestoreSnapshots } from './history/productHistoryHelpers.ts'
 import { toggleIdSet } from '../../utils/recordFilters.ts'
+import { toggleMultiValue } from '../../utils/multiSelect.ts'
 import { aggregateInitialOptions, compareInitialKeys } from '../../utils/initials.ts'
 import { runConcurrentTasks } from '../../utils/bulkOps.ts'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
@@ -4834,9 +4835,10 @@ function ProductsFullEditor() {
       t,
       branches,
       stockFilter,
-      setStockFilter,
+      setStockFilter: (value) => setStockFilter(toggleMultiValue(stockFilter, value)),
       groupFilter,
-      setGroupFilter,
+      setGroupFilter: (value) => setGroupFilter(toggleMultiValue(groupFilter, value)),
+      // One branch at a time: it also decides whose stock figures and received dates the rows show.
       branchFilter,
       setBranchFilter,
     }),

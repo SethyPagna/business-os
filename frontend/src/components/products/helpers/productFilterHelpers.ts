@@ -1,4 +1,5 @@
 import { toMultiFilterSet, type MultiFilterValue } from '../../../utils/recordFilters.ts'
+import { parseMultiValues } from '../../../utils/multiSelect.ts'
 import { matchesSearchTermGroups } from '../../../utils/searchMatch.ts'
 import { DEFAULT_LOW_STOCK_CONFIG, effectiveLowStockThreshold, type LowStockConfig } from '../../../utils/lowStockSettings.ts'
 export { buildProductSearchTerms } from '../../../utils/searchTerms.ts'
@@ -120,6 +121,7 @@ export function filterProductsForPage(products: ProductRecord[] = [], filters: P
   const issueKeys = String(issueFilter || 'all') === 'all'
     ? []
     : String(issueFilter).split(',').map((v) => v.trim()).filter(Boolean)
+  const stockStates = parseMultiValues(String(stockFilter || 'all'))
 
   return products.filter((product) => {
     // Search haystack mirrors the server's own /api/products/search MATCH
@@ -202,13 +204,14 @@ export function filterProductsForPage(products: ProductRecord[] = [], filters: P
     // backend (routes/products.ts, routes/branches.ts). 'in_stock' used
     // to incorrectly require qty above lowStockThreshold, i.e. it silently
     // meant what 'healthy' now means.
-    const matchStock =
-      stockFilter === 'all' ? true
-        : stockFilter === 'out' ? toNumber(qty) <= outOfStockThreshold
-          : stockFilter === 'low' ? toNumber(qty) > outOfStockThreshold && toNumber(qty) <= lowStockThreshold
-            : stockFilter === 'in_stock' ? toNumber(qty) > outOfStockThreshold
-              : stockFilter === 'healthy' ? toNumber(qty) > outOfStockThreshold && toNumber(qty) > lowStockThreshold
-                : true
+    // Several levels can be picked ("low,out"): any of them matches, as on the server.
+    const matchStock = !stockStates.length || stockStates.some((state) => (
+      state === 'out' ? toNumber(qty) <= outOfStockThreshold
+        : state === 'low' ? toNumber(qty) > outOfStockThreshold && toNumber(qty) <= lowStockThreshold
+          : state === 'in_stock' ? toNumber(qty) > outOfStockThreshold
+            : state === 'healthy' ? toNumber(qty) > outOfStockThreshold && toNumber(qty) > lowStockThreshold
+              : true
+    ))
     // "Issues" -- surfaced when the product trips ANY of the selected
     // issue keys (same OR semantics as the server's own
     // buildIssueStateClauses), not every one of them.
