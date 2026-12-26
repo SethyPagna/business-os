@@ -389,6 +389,12 @@
 /* The report title is plain text; Filters and Show sit at the right of its row. */
 .reports-frame-header { width: 100%; flex-wrap: nowrap; }
 
+/* On a phone the buttons go under the title, so the report's name is never squeezed beside them. */
+@media (max-width: 479px) {
+  .reports-frame-header { flex-wrap: wrap; }
+  .reports-frame-header > div:first-child { max-width: 100%; flex: 0 0 auto; }
+}
+
 .reports-title-actions {
   display: flex;
   align-items: center;
@@ -703,6 +709,7 @@
 .reports-side-reset { margin-left: auto; min-height: 40px; }
 .reports-side-report { min-width: 0; }
 .reports-wide .reports-overview-statement { max-width: 44rem; margin-inline: 0; }
+.reports-wide .reports-overview-statement table { width: 100%; }
 
 /* ---------------------------------------------------------------------------
    KHMER: the line box must not be shorter than the cluster's ink extent.

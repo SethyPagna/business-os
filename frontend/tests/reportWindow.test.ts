@@ -37,6 +37,7 @@ for (const width of [360, 800, 1024, 1279]) {
     const inWindow = (predicate: Parameters<MountedSurface['findAll']>[0]) => surface.findAll((node) => predicate(node) && inside(node, isDialog))
     assert.equal(inWindow((node) => node.tagName === 'INPUT' && node.getAttribute('type') === 'search').length, 1, 'the search box is in the window')
     assert.equal(inWindow((node) => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === en.filters).length, 1, 'Filters is in the window')
+    assert.equal(inWindow((node) => node.tagName === 'BUTTON' && nameOf(node) === en.last_year).length, 1, 'the time presets are in the window')
   } finally {
     await harness.close()
   }

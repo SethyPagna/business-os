@@ -46,7 +46,7 @@ assert.doesNotMatch(css, /reports-overview-tabs|reports-frame-secondary-actions/
 assert.match(hub, /<ChipRail label=\{trh\('reports', 'Reports'\)\} data-reports-list="">/, 'the report list is the shared ChipRail: one sideways row')
 assert.match(hub, /showTime=\{supportsTime\}/)
 assert.match(hub, /showTime=\{supportsTime\}\s+continuous/)
-assert.equal((hub.match(/\{presetControls\}/g) || []).length, 2, 'both viewport branches offer the same presets')
+assert.equal((hub.match(/\{presetControls\}/g) || []).length, 3, 'both stacked layouts and the report window offer the same presets')
 assert.match(hub, /<ChipRail label=\{trh\('quick_range', 'Quick range'\)\} data-reports-presets="">\s*\{mobilePresets\.map/, 'preset labels stay readable in the shared horizontally scrolling ChipRail (nowrap, overflow-x auto: chipRail.test.ts)')
 assert.doesNotMatch(css, /reports-mobile-preset/, 'the Reports-only preset row styling is retired')
 assert.match(css, /\.reports-title-actions\s*\{[^}]*display:\s*flex[^}]*white-space:\s*nowrap/, 'Filters and Show share one non-wrapping row')

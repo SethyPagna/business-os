@@ -67,9 +67,11 @@ async function enter(page: Page, context: BrowserContext, language = 'en') {
   await page.goto(`${ADMIN_ORIGIN}/sales#hub:sales:reports`)
   await expect(page.locator('.report-shift-plain')).toContainText('S-')
 }
+// Below 1280 px the report is itself a window, so the history window is named by what it is.
+const historyDialog = (page: Page) => page.locator('.modal-viewport-safe[role="dialog"]')
 async function openHistory(page: Page, label: string) {
   await page.locator('button[aria-haspopup="dialog"]').filter({ hasText: label }).first().click()
-  const dialog = page.getByRole('dialog')
+  const dialog = historyDialog(page)
   await expect(dialog).toBeVisible()
   return dialog
 }
@@ -197,7 +199,7 @@ test('A launcher given a user skips the people level', async ({ page, context })
   await expect(row).toBeVisible()
   state.reads.length = 0
   await row.getByRole('button', { name: en.shift_code, exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = historyDialog(page)
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('heading', { name: en.shift_history })).toBeVisible()
   await expect(dialog).toContainText('S-OPEN-B')

@@ -19,14 +19,15 @@ const at = (needle: string) => {
   assert.ok(i >= 0, `render block contains ${needle}`)
   return i
 }
-const controls = at('className="reports-mobile-controls"')
+const controls = at(' : stackedControls}')
 const body = at('{body}')
 assert.ok(controls < body, 'controls come before the report')
 assert.match(hub, /view\.id === 'shift' \? <ShiftReport/, 'Shift is selectable through the same report switch')
 assert.doesNotMatch(hub, /CurrentShiftSummary|ShiftHistoryPanel/, 'no shift overview is appended beneath every report')
 
 // The one report list sits between the controls and the report; the Overview repeats no choices and no prose summary.
-assert.ok(controls < at('{reportList}') && at('{reportList}') < body, 'the report list is above the report')
+assert.match(hub, /\{reportList\}\s*<\/>/, 'the report list closes the stacked controls')
+assert.ok(controls < body, 'the report list is above the report')
 const overviewRender = overview.slice(overview.lastIndexOf('  return ('))
 assert.doesNotMatch(overview, /ChipRail/, 'the Overview holds no second list of reports')
 assert.doesNotMatch(overviewRender, /summary=\{|summaryNote=/, 'Overview does not render the redundant summary prose')
@@ -65,7 +66,7 @@ assert.match(frameSource, /title=\{title\}/)
 
 // The desktop tier is untouched: sticky ControlRow plus the preset row.
 assert.match(hub, /<ControlRow className="reports-desktop-primary" sticky/)
-assert.equal((hub.match(/\{presetControls\}/g) || []).length, 2, 'both tiers offer the same presets')
+assert.equal((hub.match(/\{presetControls\}/g) || []).length, 3, 'both stacked tiers and the report window offer the same presets')
 assert.match(hub, /showQuickRanges=\{false\}/, 'the picker does not repeat the external preset rail')
 
 // Both packs carry the handle's label.

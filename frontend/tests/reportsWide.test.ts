@@ -75,6 +75,20 @@ for (const account of ACCOUNTS.slice(1)) {
   }
 }
 
+// Turning a tablet or resizing a window across 1280 keeps the report as it is: nothing is read again.
+{
+  const { harness, surface, calls, resize } = await openReports(ACCOUNTS[0], 1440)
+  try {
+    await resize(1100)
+    assert.equal(sides(surface).length, 0, 'stacked after narrowing')
+    await resize(1440)
+    assert.equal(sides(surface).length, 1, 'two sides again')
+    assert.equal(calls.filter((call) => call === 'overview').length, 1, 'the Overview stayed mounted')
+  } finally {
+    await harness.close()
+  }
+}
+
 // The side's look: 272 px, stays in place, scrolls inside itself; presets 28 px with a mouse and 12 px text.
 const css = fs.readFileSync(new URL('../src/components/sales/reports/reports-surface.css', import.meta.url), 'utf8')
 const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)\\s*${selector.replace(/[.[\]()]/g, '\\$&')}\\s*\\{([^}]*)\\}`))?.[1] ?? ''
@@ -86,6 +100,7 @@ assert.match(rule('.reports-side-preset'), /height:\s*32px/, 'touch')
 assert.match(rule('.reports-side-preset'), /font-size:\s*12px/)
 assert.match(css, /@media \(pointer: fine\)\s*\{\s*\.reports-side-preset\s*\{[^}]*height:\s*28px/, '28 px with a mouse')
 assert.match(rule('.reports-wide .reports-overview-statement'), /max-width:\s*44rem;\s*margin-inline:\s*0/, 'the Overview table sits at the left edge')
+assert.match(rule('.reports-wide .reports-overview-statement table'), /width:\s*100%/, 'and fills that width')
 
 // The row around each filter is drawn here, the choices are the shared list: the row keeps FilterMenu's look.
 const rows = fs.readFileSync(new URL('../src/components/sales/reports/ReportFilterRows.tsx', import.meta.url), 'utf8')

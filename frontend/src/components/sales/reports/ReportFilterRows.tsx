@@ -45,7 +45,7 @@ export default function ReportFilterRows({ rows, tr }: { rows: ReportFilterRow[]
                 changed ? 'text-primary-700 dark:text-primary-300' : 'text-slate-600 dark:text-slate-300'
               }`}
             >
-              <span className="min-w-0 truncate">{value}</span>
+              <span className="min-w-0 break-words py-1">{value}</span>
               <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
             </button>
             {open ? (

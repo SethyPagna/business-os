@@ -61,9 +61,13 @@ async function enter(page: Page, context?: BrowserContext, language = 'en') {
   await page.goto(`${ADMIN_ORIGIN}/sales#hub:sales:reports`)
   await expect(page.locator('.report-shift-plain')).toContainText('SHIFT-1')
 }
+// Below 1280 px the report is itself a window, so the history window is named by what it is.
+const historyDialog = (page: Page) => page.locator('.modal-viewport-safe[role="dialog"]')
+// The shift report itself: the window when there is one, else the page.
+const reportArea = async (page: Page) => (await page.locator('.reports-report-window').count()) ? page.locator('.reports-report-window') : page.getByRole('main')
 async function history(page: Page, label = en.shift_history) {
   await page.locator('button[aria-haspopup="dialog"]').filter({ hasText: label }).click()
-  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(historyDialog(page)).toBeVisible()
 }
 async function branch(page: Page, id: string) {
   await page.evaluate(id => { sessionStorage.setItem('pos_branch', id); window.dispatchEvent(new Event('business-os:pos-branch-changed')) }, id)
@@ -92,7 +96,7 @@ for (const language of ['en', 'km'] as const) {
     await expect(page.getByText('1-20 / 245', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: t.next, exact: true }).click()
     await expect(page.locator('.report-shift-plain')).toContainText('SHIFT-21')
-    await page.getByRole('main').getByRole('button', { name: t.back, exact: true }).click()
+    await (await reportArea(page)).getByRole('button', { name: t.back, exact: true }).click()
     await expect(page.getByText('1-20 / 245', { exact: true })).toBeVisible()
     for (let p = 2; p <= 13; p++) {
       await page.getByRole('button', { name: t.next, exact: true }).click()
@@ -116,7 +120,7 @@ for (const language of ['en', 'km'] as const) {
     await expect(page.getByText('21-21 / 21', { exact: true })).toBeVisible()
     state.total = 245
     await history(page, t.shift_history)
-    const dialog = page.getByRole('dialog')
+    const dialog = historyDialog(page)
     await expect(dialog.getByText('1-20 / 245', { exact: true }).first()).toBeVisible()
     // Owner 14 Nov: the history list carries its pager above AND below the rows, from one state.
     await expect(dialog.getByText('1-20 / 245', { exact: true })).toHaveCount(2)
@@ -132,6 +136,9 @@ for (const language of ['en', 'km'] as const) {
     await expect(dialog.getByRole('button', { name: t.next, exact: true }).first()).toBeDisabled()
     for (const width of [1440, 375, 320]) {
       await page.setViewportSize({ width, height: 900 })
+      // Crossing 768 or 1280 px moves the report into another container (sheet, window, page), which closes its history.
+      await frames(page); await frames(page)
+      if (!(await dialog.isVisible())) await history(page, t.shift_history)
       const rect = await dialog.boundingBox()
       expect(rect!.x).toBeGreaterThanOrEqual(0)
       expect(rect!.x + rect!.width).toBeLessThanOrEqual(width + 1)
@@ -155,7 +162,7 @@ for (const language of ['en', 'km'] as const) {
 test('History rejects late detail after branch A-B-A', async ({ page, context }) => {
   const health = collectPageHealth(page), state = await fixture(context)
   await enter(page); await branch(page, '1'); await history(page)
-  const dialog = page.getByRole('dialog')
+  const dialog = historyDialog(page)
   state.holdDetail = 2
   await dialog.getByRole('button').filter({ has: page.getByText('SHIFT-2', { exact: true }) }).click()
   await expect.poll(() => state.heldDetails.length).toBe(1)
@@ -174,7 +181,7 @@ test('History rejects late detail after branch A-B-A', async ({ page, context })
 test('History Refresh observes changed server count without a synthetic push', async ({ page, context }) => {
   const state = await fixture(context)
   await enter(page); await history(page)
-  const dialog = page.getByRole('dialog')
+  const dialog = historyDialog(page)
   await expect(dialog.getByText('1-20 / 245', { exact: true }).first()).toBeVisible()
   const before = state.reads.filter(url => url.pathname === '/api/shifts' && !url.searchParams.has('from')).length
   state.total = 1
@@ -187,7 +194,7 @@ test('History Refresh observes changed server count without a synthetic push', a
 test('History fences late mutation after permission A-B-A and accepts current success', async ({ page, context }) => {
   const health = collectPageHealth(page), state = await fixture(context)
   await enter(page); await history(page)
-  const dialog = page.getByRole('dialog')
+  const dialog = historyDialog(page)
   await dialog.getByRole('button').filter({ has: page.getByText('SHIFT-2', { exact: true }) }).click()
   await dialog.getByRole('button', { name: 'Cancel shift', exact: true }).click()
   await dialog.getByRole('textbox', { name: 'Cancellation reason (required)', exact: true }).fill('Synthetic local test only')

@@ -88,6 +88,7 @@ const useApp = useAppHook as unknown as () => ReportsHubAppContext
 const RETIRED_PAYMENT_METHODS = new Set(['pi pay', 'transfer'])
 const PAYMENT_METHOD_FALLBACK = ['Cash', 'Card', 'ABA Bank', 'Wing', 'KHQR']
 const SEARCH_DEBOUNCE_MS = 250
+const NO_SLOTS = {}
 
 type MobileRangePreset = StatsPresetKey
 
@@ -476,6 +477,7 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
             {rangePicker}
             {filtersButton}
           </div>
+          {presetControls}
           {report({ ...viewProps, titleControl: undefined })}
         </ReportWindow>
       ) : null}
@@ -520,9 +522,28 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
     />
   )
 
-  if (wide) {
-    return (
-      <div className="reports-wide" data-reports-hub data-reports-wide="">
+  const stackedControls = (
+    <>
+      {compact ? (controlsFolded ? foldedControls : (
+        <section className="reports-mobile-controls" aria-label={trh('filters', 'Report filters')}>
+          {searchInput}
+          <div className="reports-mobile-primary">{rangePicker}</div>
+          {presetControls}
+        </section>
+      )) : (
+        <div className="reports-desktop-controls report-segment">
+          <ControlRow className="reports-desktop-primary" sticky search={searchSlot} range={rangePicker} filters={null} actions={null} overflow={null} />
+          {presetControls}
+        </div>
+      )}
+      {reportList}
+    </>
+  )
+
+  // The report keeps one place in the tree at every width, so crossing 1280 px never rebuilds or reloads it.
+  return (
+    <div className={wide ? 'reports-wide' : 'space-y-2'} data-reports-hub data-reports-wide={wide ? '' : undefined}>
+      {wide ? (
         <ReportSide
           tr={trh}
           rangePicker={rangePicker}
@@ -538,33 +559,13 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
           resetDisabled={!menuCount}
           exportRef={setExportSlot}
         />
-        <div className="reports-side-report" data-reports-report="">
-          <ReportSlotsContext.Provider value={sideSlots}>{body}</ReportSlotsContext.Provider>
-        </div>
+      ) : stackedControls}
+
+      <div className="reports-side-report" data-reports-report={wide ? '' : undefined}>
+        <ReportSlotsContext.Provider value={wide ? sideSlots : NO_SLOTS}>{body}</ReportSlotsContext.Provider>
       </div>
-    )
-  }
 
-  return (
-    <div className="space-y-2" data-reports-hub>
-      {compact ? (controlsFolded ? foldedControls : (
-        <section className="reports-mobile-controls" aria-label={trh('filters', 'Report filters')}>
-          {searchInput}
-          <div className="reports-mobile-primary">{rangePicker}</div>
-          {presetControls}
-        </section>
-      )) : (
-        <div className="reports-desktop-controls report-segment">
-          <ControlRow className="reports-desktop-primary" sticky search={searchSlot} range={rangePicker} filters={null} actions={null} overflow={null} />
-          {presetControls}
-        </div>
-      )}
-
-      {reportList}
-
-      {body}
-
-      {fold}
+      {wide ? null : fold}
     </div>
   )
 }

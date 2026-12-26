@@ -68,16 +68,30 @@ export async function openReports(account: Account, width: number, options: { la
   storage.clear()
   for (const [key, value] of Object.entries(options.localStorage ?? {})) storage.setItem(key, value)
   const target = window as unknown as { innerWidth: number; matchMedia: (query: string) => unknown }
-  target.innerWidth = width
+  let current = width
+  const listeners = new Set<() => void>()
+  target.innerWidth = current
   target.matchMedia = (query: string) => {
     const min = query.match(/min-width:\s*(\d+)px/)
     const max = query.match(/max-width:\s*(\d+)px/)
-    const matches = (!min || width >= Number(min[1])) && (!max || width <= Number(max[1])) && !!(min || max)
-    return { matches, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }
+    return {
+      get matches() { return (!min || current >= Number(min[1])) && (!max || current <= Number(max[1])) && !!(min || max) },
+      media: query,
+      addEventListener(_type: string, listener: () => void) { listeners.add(listener) },
+      removeEventListener(_type: string, listener: () => void) { listeners.delete(listener) },
+      addListener(listener: () => void) { listeners.add(listener) },
+      removeListener(listener: () => void) { listeners.delete(listener) },
+    }
   }
   const calls: string[] = []
   const surface: MountedSurface = await harness.mount({ component: 'components/sales/ReportsHub.tsx', app: appFor(account, options.language), doubles: doublesFor(account, calls) })
-  return { harness, surface, calls }
+  const resize = async (next: number) => {
+    current = next
+    target.innerWidth = next
+    for (const listener of [...listeners]) listener()
+    await surface.settle()
+  }
+  return { harness, surface, calls, resize }
 }
 
 export const inside = (node: MemoryNode, predicate: (parent: MemoryNode) => boolean): boolean => {
