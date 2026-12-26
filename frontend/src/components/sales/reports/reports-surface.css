@@ -359,25 +359,9 @@
 }
 
 .reports-filter-grid {
-  display: grid;
   min-width: 0;
-  gap: 1px;
   overflow: hidden;
-  border: 1px solid var(--ui-line-2);
-  border-radius: var(--ui-radius);
-  background: var(--ui-line-2);
-}
-
-.reports-filter-group {
-  min-width: 0;
-  padding: 7px 8px;
-  background: var(--ui-surface-2);
-}
-
-.reports-filter-group > div:last-child,
-.reports-filter-group button {
-  min-width: 0;
-  max-width: 100%;
+  padding: 1px;
 }
 
 /* The trigger stays a high-contrast white surface in light mode even when a
@@ -529,6 +513,8 @@
 .reports-desktop-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .reports-desktop-primary { flex-direction: row; flex-wrap: wrap; max-width: 100%; }
 .reports-desktop-primary > :first-child { flex: 0 1 auto; }
+/* The date box and the presets share a row where both fit; the presets scroll in what is left. */
+.reports-desktop-controls > .chip-rail { min-width: 0; flex: 1 1 14rem; }
 
 @media (max-width: 359px) {
   .reports-mobile-range { font-size: 12px; gap: 4px; padding-inline: 8px; }
@@ -604,7 +590,7 @@
   }
   [data-reports-hub] .reports-overview-statement {
     max-width: 34rem;
-    margin-inline: auto;
+    margin-inline: 0;
   }
 }
 
@@ -631,6 +617,92 @@
     padding-inline: max(clamp(56px, 4vw, 80px), env(safe-area-inset-left, 0px)) max(clamp(56px, 4vw, 80px), env(safe-area-inset-right, 0px));
   }
 }
+
+/* ---------------------------------------------------------------------------
+   TWO SIDES from 1280 px (owner, 24 Dec): the controls at the left stay in place while the page scrolls, the report
+   takes the rest. ReportsHub draws this layout only when wide, so no media query is needed here. */
+[data-reports-hub][data-reports-wide] {
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding-inline: 12px;
+  overflow: visible;
+}
+.reports-side {
+  position: sticky;
+  top: 8px;
+  display: flex;
+  max-height: calc(100 * var(--app-vh, 1vh) - 5rem);
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+}
+.reports-side-scroll {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px;
+}
+.reports-side-scroll > * { flex: 0 0 auto; }
+.reports-side-range { min-height: 32px; }
+.reports-side-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.reports-side-preset {
+  position: relative;
+  display: inline-flex;
+  height: 32px;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-2);
+  color: var(--ui-ink);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.reports-side-preset[aria-pressed='true'] { border-color: var(--ui-accent, #2563eb); background: var(--ui-surface); color: var(--ui-accent, #2563eb); }
+.reports-side-more { grid-column: 1 / -1; }
+@media (pointer: fine) {
+  .reports-side-preset { height: 28px; }
+}
+/* On a wide touch screen the space around a preset is part of its target. */
+@media (pointer: coarse) {
+  .reports-side-preset::after { content: ''; position: absolute; inset: -3px -1px; }
+}
+.reports-side-heading { margin-top: 4px; color: var(--ui-ink-2); font-size: var(--ui-size-meta); font-weight: 600; text-transform: uppercase; }
+.reports-side-list { display: grid; min-width: 0; }
+.reports-side-item {
+  min-height: 28px;
+  padding: 2px 8px;
+  border-left: 3px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-ink);
+  font-size: var(--ui-size-meta);
+  text-align: left;
+}
+.reports-side-item:hover { background: var(--ui-surface-2); }
+.reports-side-item[aria-current='page'] { border-left-color: var(--ui-accent, #2563eb); background: var(--ui-accent-soft); color: var(--ui-accent, #2563eb); font-weight: 600; }
+@media (pointer: coarse) {
+  .reports-side-item { min-height: 36px; }
+}
+.reports-side-foot { display: flex; flex: 0 0 auto; align-items: stretch; gap: 8px; }
+.reports-side-export,
+.reports-side-export .reports-frame-menu,
+.reports-side-export .reports-frame-menu > * { display: flex; min-width: 0; flex: 1 1 auto; }
+.reports-side-export .reports-export-trigger { width: 100%; justify-content: center; }
+.reports-side-reset { margin-left: auto; min-height: 40px; }
+.reports-side-report { min-width: 0; }
+.reports-wide .reports-overview-statement { max-width: 44rem; margin-inline: 0; }
 
 /* ---------------------------------------------------------------------------
    KHMER: the line box must not be shorter than the cluster's ink extent.

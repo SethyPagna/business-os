@@ -346,7 +346,6 @@ const MIGRATED: Array<{ file: string; rails: number; stale: RegExp[] }> = [
   { file: 'components/sales/reports/ExpensesReport.tsx', rails: 0, stale: [/<Chip\b/] },
   { file: 'components/sales/reports/ReturnsReport.tsx', rails: 0, stale: [/<Chip\b/] },
   { file: 'components/sales/reports/ReportFrame.tsx', rails: 1, stale: [/reports-frame-secondary-actions/] },
-  { file: 'components/sales/reports/ReportOptionsFold.tsx', rails: 1, stale: [/<Chip\b/, /inline-flex items-center gap-1"><Table2/] },
   { file: 'components/shared/DateTimeRangePicker.tsx', rails: 1, stale: [/hover:border-blue-300 hover:text-blue-700/] },
   { file: 'components/shared/HubSectionNav.tsx', rails: 1, stale: [/hub-section-pill\b/, /bos-nav-chrome hub-section-pills/, /useActivePillScroll/, /md:inline-flex/] },
   { file: 'components/products/Products.tsx', rails: 1, stale: [/hub-section-pill\b/, /bos-nav-chrome hub-section-pills/, /useActivePillScroll/, /sectionPillsRef/] },
@@ -462,9 +461,7 @@ await runTest('Reports: no Reports-only scrolling row is left (the two old block
   assert.match(shift, /secondaryLabel=\{tr\('shift_history', 'Shift history'\)\}/, 'every secondary row names itself')
   for (const file of ['PeriodReport', 'ExpensesReport', 'ReturnsReport']) assert.match(src(`components/sales/reports/${file}.tsx`), /secondaryLabel=\{/, `${file} names its row`)
   const options = src('components/sales/reports/ReportOptionsFold.tsx')
-  assert.match(options, /<Group rail title=\{tr\('display', 'Display settings'\)\}>/, 'Display is a ChipRail group')
-  assert.match(options, /<Group rail title=\{tr\('rpt_currency', 'Currency'\)\}>/, 'Currency is a ChipRail group')
-  assert.match(options, /\{rail \? <ChipRail label=\{title\}>\{children\}<\/ChipRail> : /, 'a rail group is the shared ChipRail')
+  assert.match(options, /<ReportFilterRows rows=\{rows\}/, 'Display and Currency are filter rows, not chip groups')
 })
 
 await runTest('CSS: counts ride a badge, section switchers keep a 44px phone target, the chip is dense enough for the presets', () => {

@@ -255,16 +255,11 @@ test('Part 548: report figures remain visible on every viewport without duplicat
   assert.ok(frame.includes('data-report-summary'), 'ReportFrame still supports detail-view summaries')
 })
 
-test('Part 549/552: the Reports status/method filters are compact chip-selects', () => {
+test('Part 549/552: the Reports status/method filters are compact rows', () => {
   const report = read('src/components/sales/ReportsHub.tsx')
-  // The menu select controls use the shared h-9 control height for readable
-  // desktop/mobile tap targets.
-  // Part 586 moved these selects into the one filter menu, where they take
-  // the menu column's full width -- so pin the DENSITY rather than the exact
-  // layout around it,
-  // rather than the exact class literal.
-  assert.ok(/buttonClassName="h-9 w-full py-0 px-2 text-\[12px\]"/.test(report), 'status/method use the consistent filter control size')
-  assert.ok(report.includes('options={statusOptions}') && report.includes('options={paymentOptions}'), 'both selects render')
+  // Name at the left, value at the right, in the one filter menu and the wide controls side (owner, 24 Dec).
+  assert.ok(report.includes("pickRow('status'") && report.includes("pickRow('payment'"), 'both filters render')
+  assert.match(read('src/components/sales/reports/ReportFilterRows.tsx'), /flex min-h-8 w-full[^`'"]*text-xs/, 'the value button keeps the compact filter size')
 })
 
 test('Part 564: Sales drops the redundant outside summary; toolbar stays lean', () => {
@@ -362,12 +357,12 @@ test('Part 552: report headers keep exactly four controls; hub tabs fit; branch 
   assert.ok(!/<Icon className="h-4 w-4" \/> \{label\}/.test(hub), 'ReportsHub no longer renders its own standalone section title row')
   const compoundTitle = hub.slice(hub.indexOf('const reportControlRow'), hub.indexOf('const viewProps'))
   assert.match(compoundTitle, /\{filtersButton\}[\s\S]*trh\('show', 'Show'\)/, 'the report title row contributes Filter and Show in order')
-  assert.match(hub, /titleControl: reportControlRow/, 'every report receives the shared compound title')
+  assert.match(hub, /titleControl: wide \? undefined : reportControlRow/, 'every report receives the shared compound title')
   const frame = read('src/components/sales/reports/ReportFrame.tsx')
   assert.match(frame, /const exportButton = menuAction \? <span className="reports-frame-menu">\{menuAction\}<\/span> : null[\s\S]*\{titleControl\}\{slots\.exportSlot === undefined \? exportButton : null\}/, 'the last header control is only the report menu')
   assert.match(frame, /secondaryActions \? <ChipRail label=\{secondaryLabel\}>\{secondaryActions\}<\/ChipRail> : null/, 'mode and history controls remain on the secondary rail, the shared ChipRail')
   // The branch select rides the shared control row's filters slot, not its own line.
-  assert.ok(/const filterSelects = \([\s\S]{0,120}showsBranchHistoryFilter\(branchRows\) \? <AppSelect/.test(hub), 'the branch select is part of the control-row filters')
+  assert.ok(/const filterRows: ReportFilterRow\[\] = \[\s*\.\.\.\(showsBranchHistoryFilter\(branchRows\) \? \[pickRow\('branch'/.test(hub), 'the branch filter is one of the filter rows')
   // Part 586: the selects no longer sit inline on wide screens at all -- they
   // are in the one filter menu at every width (user: "the various options
   // into filtermenu"), which is what gave the search box back its room. The
@@ -375,7 +370,7 @@ test('Part 552: report headers keep exactly four controls; hub tabs fit; branch 
   // shared ControlRow's menu rather than being dropped; reportsHub.test.ts
   // pins the "nothing is dropped at any tier" side of it.
   assert.ok(hub.includes('<ControlRow'), 'the hub renders the shared ControlRow')
-  assert.ok(/filterControls=\{hasFilterControls \? filterSelects : null\}/.test(hub), 'the branch/status/method selects reach the user through the filter menu')
+  assert.ok(/rows=\{filterRows\}/.test(hub), 'the branch/status/method choices reach the user through the filter menu')
 
   // The hub tab row fits one row on phones: equal grid cells with complete,
   // wrapping labels, including Khmer, instead of hiding Reports with an

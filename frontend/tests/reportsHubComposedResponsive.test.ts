@@ -178,14 +178,19 @@ try {
     assert.equal(trigger.page, trigger.viewport, `${width}px ${lang} page stays within the viewport`)
     assert.equal(trigger.startTop, trigger.endTop, `${width}px ${lang} date endpoints share one row`)
     assert.match(trigger.text, /\d{2}\/\d{2}\/\d{4}/)
-    const rail = await evaluate<any>(`(() => { const rail=document.querySelector('[data-reports-hub] [data-chip-rail]'); rail.scrollLeft=rail.scrollWidth; const right=rail.scrollLeft; rail.scrollLeft=0; const shown=[...rail.children].filter(c=>c.getClientRects().length); return {count:rail.querySelectorAll('.chip-rail-item:not([aria-haspopup])').length,folded:rail.querySelectorAll(':scope > .chip-rail-item[data-folded]').length,more:shown.filter(c=>c.matches('[data-rail-more]')).length,right,left:rail.scrollLeft,wrap:getComputedStyle(rail).flexWrap,tops:shown.map(c=>c.getBoundingClientRect().top)} })()`)
-    assert.equal(rail.count, STATS_PRESETS.length)
-    assert.equal(rail.wrap, 'nowrap')
-    assert.equal(new Set(rail.tops).size, 1)
-    assert.equal(rail.left, 0)
-    // On a phone what does not fit is folded into "..." (23 Dec 2026), so there is nothing to scroll to.
-    if (width === 360) assert.ok(rail.right === 0 && rail.folded > 0 && rail.more === 1, `${lang} nothing is off-screen: what does not fit is behind "..."`)
-    else assert.ok(rail.folded === 0 && rail.more === 0, `${lang} a desktop keeps every preset in the row`)
+    if (width < 1280) {
+      const rail = await evaluate<any>(`(() => { const rail=document.querySelector('[data-reports-hub] [data-chip-rail]'); rail.scrollLeft=rail.scrollWidth; const right=rail.scrollLeft; rail.scrollLeft=0; const shown=[...rail.children].filter(c=>c.getClientRects().length); return {count:rail.querySelectorAll('.chip-rail-item:not([aria-haspopup])').length,folded:rail.querySelectorAll(':scope > .chip-rail-item[data-folded]').length,more:shown.filter(c=>c.matches('[data-rail-more]')).length,right,left:rail.scrollLeft,wrap:getComputedStyle(rail).flexWrap,tops:shown.map(c=>c.getBoundingClientRect().top)} })()`)
+      assert.equal(rail.count, STATS_PRESETS.length)
+      assert.equal(rail.wrap, 'nowrap')
+      assert.equal(new Set(rail.tops).size, 1)
+      assert.equal(rail.left, 0)
+      // On a phone what does not fit is folded into "..." (23 Dec 2026), so there is nothing to scroll to.
+      if (width === 360) assert.ok(rail.right === 0 && rail.folded > 0 && rail.more === 1, `${lang} nothing is off-screen: what does not fit is behind "..."`)
+      else assert.ok(rail.folded === 0 && rail.more === 0, `${lang} a desktop keeps every preset in the row`)
+    } else {
+      const side = await evaluate<any>(`(() => { const s=document.querySelector('[data-reports-side]'); const p=s.querySelector('[data-reports-side-presets]'); return { width: Math.round(s.getBoundingClientRect().width), presets: p.querySelectorAll('button').length, cut: [...p.querySelectorAll('button')].filter(b=>b.scrollWidth>b.clientWidth+1).length, rails: document.querySelectorAll('[data-reports-hub] [data-reports-presets]').length } })()`)
+      assert.deepEqual(side, { width: 272, presets: 7, cut: 0, rails: 0 }, `${width}px ${lang} the controls stand at the side`)
+    }
     if (screenshotDirectory) {
       const shot = await send('Page.captureScreenshot', { format: 'png' })
       fs.writeFileSync(path.join(screenshotDirectory, `reports-${lang}-${width}x800-closed.png`), Buffer.from(shot.data, 'base64'))
@@ -206,7 +211,7 @@ try {
       fs.writeFileSync(path.join(screenshotDirectory, `reports-${lang}-${width}x800-picker.png`), Buffer.from(shot.data, 'base64'))
     }
   }
-  console.log('PASS composed ReportsHub toolbar and portaled date picker at 320/390 EN/KM')
+  console.log('PASS composed ReportsHub toolbar and portaled date picker at 320/390/360/1280 EN/KM')
 } catch (error) {
   exitCode = 1
   console.error('FAIL composed ReportsHub toolbar')

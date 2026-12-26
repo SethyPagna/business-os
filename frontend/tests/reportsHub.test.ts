@@ -746,10 +746,10 @@ test('the control row keeps every control at each width: nothing is dropped, not
   const control = hub.slice(hub.indexOf('const reportControlRow'), hub.indexOf('const viewProps'))
   assert.ok(control.includes('{filtersButton}'), 'Filters sits on the title row')
   assert.ok(control.includes("trh('show', 'Show')"), 'Show sits on the title row')
-  assert.ok(/titleControl: reportControlRow/.test(hub), 'every report view receives the same title row controls')
+  assert.ok(/titleControl: wide \? undefined : reportControlRow/.test(hub), 'every report view receives the same title row controls')
   assert.doesNotMatch(hub, /reports-view-picker|const viewPicker/, 'there is no second report picker')
   assert.ok(/reports-mobile-primary">\{rangePicker\}/.test(hub), 'the compact primary row keeps only the range')
-  assert.equal((hub.match(/titleControl: reportControlRow/g) || []).length, 1, 'the title row controls have one render reference')
+  assert.equal((hub.match(/titleControl: wide \? undefined : reportControlRow/g) || []).length, 1, 'the title row controls have one render reference')
   const frame = read('src/components/sales/reports/ReportFrame.tsx')
   assert.match(frame, /title=\{title\}/, 'the title is plain text, the same name as in the report list')
   assert.doesNotMatch(hub, /const collapsedTail/, 'Filters is not duplicated in a second toolbar tail')
@@ -769,10 +769,10 @@ test('the control row keeps every control at each width: nothing is dropped, not
   assert.ok(/min-w-\[9rem\] flex-1/.test(hub), 'the search box keeps a width floor and takes the free space')
 
   // The menu owns filters, display style and currency. Reset clears all three.
-  assert.ok(/filterControls=\{/.test(hub), 'the filter selects are passed into the menu')
-  assert.ok(/onStyleChange=\{/.test(hub), 'the style choice is made in the menu')
+  assert.ok(/rows=\{filterRows\}/.test(hub), 'the filter rows are passed into the menu')
+  assert.ok(/pickRow\('display'/.test(hub) && /pickRow\('currency'/.test(hub), 'the style and currency choices are made in the menu')
   assert.ok(hub.includes('activeFilterCount + (optionsAreDefault ? 0 : 1) + (styleIsDefault ? 0 : 1)'), 'the badge counts filters, non-default currency and explicit style')
-  assert.ok(/onReset=\{\(\) => \{ clearFilters\(\); setStyleChoice\(null\); setOptions\(/.test(hub), 'one Reset clears filters, style and currency together')
+  assert.ok(/const resetChoices = \(\) => \{ clearFilters\(\); setStyleChoice\(null\); setOptions\(/.test(hub) && /onReset=\{resetChoices\}/.test(hub), 'one Reset clears filters, style and currency together')
 
   // The date range is the widest control on a phone row; it only fits because
   // the trigger becomes a full-width field whose labels can truncate.

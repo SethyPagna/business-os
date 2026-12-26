@@ -50,7 +50,7 @@ assert.equal((hub.match(/\{presetControls\}/g) || []).length, 2, 'both viewport 
 assert.match(hub, /<ChipRail label=\{trh\('quick_range', 'Quick range'\)\} data-reports-presets="">\s*\{mobilePresets\.map/, 'preset labels stay readable in the shared horizontally scrolling ChipRail (nowrap, overflow-x auto: chipRail.test.ts)')
 assert.doesNotMatch(css, /reports-mobile-preset/, 'the Reports-only preset row styling is retired')
 assert.match(css, /\.reports-title-actions\s*\{[^}]*display:\s*flex[^}]*white-space:\s*nowrap/, 'Filters and Show share one non-wrapping row')
-assert.match(hub, /titleControl: reportControlRow/, 'the same compact action row reaches every report type')
+assert.match(hub, /titleControl: wide \? undefined : reportControlRow/, 'the same compact action row reaches every report type')
 assert.match(css, /\.reports-desktop-primary\s*\{[^}]*flex-direction: row/)
 const applySource = picker.slice(picker.indexOf('const apply ='), picker.indexOf('// Day clicks alternate'))
 const makeApply = new Function('value', 'continuous', 'setRangeInvalid', 'onChange', `${stripTypeScriptTypes(applySource)}; return apply`)

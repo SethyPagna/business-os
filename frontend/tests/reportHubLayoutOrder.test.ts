@@ -51,7 +51,7 @@ const reportControl = hub.slice(hub.indexOf('const reportControlRow'), hub.index
 assert.match(hub, /const views = useMemo\(\(\) => visibleReportViews\(perms, reportScope\), \[perms, reportScope\]\)/, 'report views remain derived from effective permissions (and the branch rows, for the Branches report)')
 assert.match(hub, /views\.map\(\(v\) => \(\s*<RailChip key=\{v\.id\}/, 'the list offers every permission-scoped view and its translated label')
 assert.match(reportControl, /\{filtersButton\}[\s\S]*trh\('show', 'Show'\)/, 'Filters and Show are in one ordered row')
-assert.match(hub, /titleControl: reportControlRow/, 'all report types receive that same row')
+assert.match(hub, /titleControl: wide \? undefined : reportControlRow/, 'all report types receive that same row')
 const frameSource = read('src/components/sales/reports/ReportFrame.tsx')
 assert.doesNotMatch(
   frameSource,

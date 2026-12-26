@@ -21,7 +21,6 @@ import SearchIcon from 'lucide-react/dist/esm/icons/search.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { makeReportMoneyFormatter } from '../../utils/reportMoney.ts'
 import { useIsCompactViewport, useIsWideViewport } from '../../utils/useViewport.ts'
-import AppSelect, { type AppSelectOption } from '../shared/AppSelect.tsx'
 import DateTimeRangePicker, { todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
 import { statsPresetRange, STATS_PRESETS, type StatsPresetKey } from '../shared/statsStripPresets.ts'
 import { Button, ControlRow, EmptyState, IconButton } from '../shared/kit'
@@ -37,7 +36,10 @@ import ExpensesReport from './reports/ExpensesReport.tsx'
 import GroupedReport from './reports/GroupedReport.tsx'
 import OverviewReport from './reports/OverviewReport.tsx'
 import PeriodReport from './reports/PeriodReport.tsx'
+import type { ReportFilterRow } from './reports/ReportFilterRows.tsx'
 import ReportOptionsFold from './reports/ReportOptionsFold.tsx'
+import ReportSide from './reports/ReportSide.tsx'
+import { ReportSlotsContext } from './reports/reportSlots.ts'
 import ReportWindow from './reports/ReportWindow.tsx'
 import ReturnsReport from './reports/ReturnsReport.tsx'
 import SalesListReport from './reports/SalesListReport.tsx'
@@ -223,15 +225,15 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
 
   // A filter over HISTORY: a retired branch stays selectable (labelled), since
   // its sales still belong to it.
-  const branchOptions = useMemo<AppSelectOption[]>(() => [
+  const branchOptions = useMemo<Array<{ value: string; label: string }>>(() => [
     { value: '', label: trh('all_branches', 'All Branches') },
-    ...(branchRows ?? []).map((branch) => ({ value: branch.id, label: branchHistoryLabel(branch, trh('inactive', 'Inactive')) })),
+    ...(branchRows ?? []).map((branch) => ({ value: String(branch.id), label: branchHistoryLabel(branch, trh('inactive', 'Inactive')) })),
   ], [branchRows, trh])
-  const statusOptions = useMemo<AppSelectOption[]>(() => [
+  const statusOptions = useMemo<Array<{ value: string; label: string }>>(() => [
     { value: '', label: trh('all_statuses', 'All statuses') },
     ...ALL_STATUSES.map((status) => ({ value: status, label: getStatusLabel(status, tStr) })),
   ], [tStr, trh])
-  const paymentOptions = useMemo<AppSelectOption[]>(() => {
+  const paymentOptions = useMemo<Array<{ value: string; label: string }>>(() => {
     const methods = parsePaymentMethods(settings?.pos_payment_methods)
     // A filter picked through a drill-down (e.g. a legacy method) must stay selectable.
     if (paymentFilter && !methods.some((m) => m.toLowerCase() === paymentFilter.toLowerCase())) methods.push(paymentFilter)
@@ -321,14 +323,28 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
   ) : null
   const searchSlot = searchInput ? <div className="min-w-[9rem] flex-1 sm:max-w-[22rem]">{searchInput}</div> : null
 
-  const filterSelects = (
-    <>
-      {showsBranchHistoryFilter(branchRows) ? <AppSelect value={branchFilter} options={branchOptions} onChange={setBranchFilter} ariaLabel={trh('branch', 'Branch')} buttonClassName="h-9 w-full py-0 px-2 text-[12px]" /> : null}
-      {supportsSaleFilters ? <AppSelect value={statusFilter} options={statusOptions} onChange={setStatusFilter} ariaLabel={trh('status', 'Status')} buttonClassName="h-9 w-full py-0 px-2 text-[12px]" /> : null}
-      {supportsSaleFilters ? <AppSelect value={paymentFilter} options={paymentOptions} onChange={setPaymentFilter} ariaLabel={trh('payment_method', 'Payment method')} buttonClassName="h-9 w-full py-0 px-2 text-[12px]" /> : null}
-    </>
-  )
-  const hasFilterControls = showsBranchHistoryFilter(branchRows) || supportsSaleFilters
+  // One row per filter this report uses, then how it is drawn and in which currency.
+  const pickRow = (id: string, label: string, current: string, options: Array<{ value: string; label: string }>, pick: (value: string) => void): ReportFilterRow => ({
+    id,
+    label,
+    options: options.map((o) => ({ id: o.value, label: o.label, active: o.value === current, onClick: () => pick(o.value) })),
+  })
+  const filterRows: ReportFilterRow[] = [
+    ...(showsBranchHistoryFilter(branchRows) ? [pickRow('branch', trh('branch', 'Branch'), branchFilter, branchOptions, setBranchFilter)] : []),
+    ...(supportsSaleFilters ? [
+      pickRow('status', trh('status', 'Status'), statusFilter, statusOptions, setStatusFilter),
+      pickRow('payment', trh('payment_method', 'Payment method'), paymentFilter, paymentOptions, setPaymentFilter),
+    ] : []),
+    pickRow('display', trh('display', 'Display settings'), style, [
+      { value: 'excel', label: trh('rpt_style_excel', 'Excel style') },
+      { value: 'receipt', label: trh('rpt_style_receipt', 'Receipt style') },
+    ], (value) => setStyleChoice(value as ReportStyle)),
+    pickRow('currency', trh('rpt_currency', 'Currency'), options.currency, [
+      { value: 'usd', label: 'USD' },
+      { value: 'khr', label: 'KHR' },
+      { value: 'both', label: trh('rpt_currency_both', 'Both') },
+    ], (value) => onOptionsChange({ currency: value as ReportOptions['currency'] })),
+  ]
   const optionsAreDefault = options.currency === DEFAULT_REPORT_OPTIONS.currency
   const styleIsDefault = styleChoice == null
   // The badge counts everything the menu now owns, so a person can see at a
@@ -349,6 +365,11 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
       ) : null}
     </span>
   )
+
+  const resetChoices = () => { clearFilters(); setStyleChoice(null); setOptions({ ...DEFAULT_REPORT_OPTIONS, granularity: options.granularity }) }
+  // The report draws its export button at the foot of the wide controls side.
+  const [exportSlot, setExportSlot] = useState<HTMLElement | null>(null)
+  const sideSlots = useMemo(() => ({ exportSlot }), [exportSlot])
 
   const showReports = () => {
     setSearch(searchText.trim())
@@ -381,7 +402,7 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
     compact,
     onDrill,
     onOptionsChange,
-    titleControl: reportControlRow,
+    titleControl: wide ? undefined : reportControlRow,
   } : null
 
   const mobilePresets = STATS_PRESETS.map((preset) => ({ id: preset.id, label: trh(preset.key, preset.fallback) }))
@@ -395,7 +416,9 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
       continuous
       showQuickRanges={false}
       showCalendarIcon={false}
-      triggerClassName={compact ? 'reports-mobile-range flex w-full min-w-0 items-center gap-2 rounded-md px-3 py-2' : undefined}
+      compactTriggerLabels={wide}
+      triggerClassName={compact ? 'reports-mobile-range flex w-full min-w-0 items-center gap-2 rounded-md px-3 py-2'
+        : wide ? 'reports-side-range flex w-full min-w-0 items-center justify-center gap-1 rounded-md px-1' : undefined}
     />
   )
 
@@ -485,6 +508,43 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
     </section>
   )
 
+  const fold = (
+    <ReportOptionsFold
+      open={optionsOpen}
+      onClose={() => setOptionsOpen(false)}
+      anchorRef={optionsAnchor}
+      onReset={resetChoices}
+      tr={trh}
+      rows={filterRows}
+      resetDisabled={!menuCount}
+    />
+  )
+
+  if (wide) {
+    return (
+      <div className="reports-wide" data-reports-hub data-reports-wide="">
+        <ReportSide
+          tr={trh}
+          rangePicker={rangePicker}
+          presets={mobilePresets}
+          selectedPreset={selectedMobilePreset}
+          onPreset={(id) => setRange(mobilePresetRange(id))}
+          views={views}
+          viewId={resolvedViewId}
+          onView={setViewId}
+          search={searchInput}
+          filterRows={filterRows}
+          onReset={resetChoices}
+          resetDisabled={!menuCount}
+          exportRef={setExportSlot}
+        />
+        <div className="reports-side-report" data-reports-report="">
+          <ReportSlotsContext.Provider value={sideSlots}>{body}</ReportSlotsContext.Provider>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-2" data-reports-hub>
       {compact ? (controlsFolded ? foldedControls : (
@@ -504,20 +564,7 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
 
       {body}
 
-      <ReportOptionsFold
-        open={optionsOpen}
-        onClose={() => setOptionsOpen(false)}
-        anchorRef={optionsAnchor}
-        options={options}
-        onChange={onOptionsChange}
-        onReset={() => { clearFilters(); setStyleChoice(null); setOptions({ ...DEFAULT_REPORT_OPTIONS, granularity: options.granularity }) }}
-        tr={trh}
-        filterControls={hasFilterControls ? filterSelects : null}
-        style={style}
-        onStyleChange={setStyleChoice}
-        resetDisabled={!menuCount}
-      />
-
+      {fold}
     </div>
   )
 }
