@@ -59,7 +59,7 @@ import { draftAfterSet, rowSetBody, rowSetDatedUnits, rowSetReady, rowSetTotalUn
 import { swallowSecondTap } from './dismissClickSwallow.ts'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import { oldListDropsStatus, productsServerOf, productsWireParams, sessionScopeParams, type ProductsServer } from './inventoryCheckProductsRequest.ts'
-import { groupedParams, groupToAsk, inOpenGroups, type Grouping } from './inventoryCheckGroups.ts'
+import { groupedParams, groupToAsk, type Grouping } from './inventoryCheckGroups.ts'
 import { groupedListLoaded, loadGroupedList } from './inventoryCheckGroupChunk.ts'
 import { activeBranchRows, soleActiveBranch } from '../../utils/branchCollapse.ts'
 import { projectProduct } from './inventoryCheckProject.ts'
@@ -863,8 +863,6 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   // Counts belong to one branch (they are kept per branch on this device), so none can be typed until a branch is chosen: a shop with one active branch has it chosen at open, a shop with several asks first.
   const selecting = listMode && access.canCheck && !!branchId && !issuingNow && (!taskView || access.canWorkTasks)
   const selectedIds = Object.keys(drafts).filter(id => drafts[id].selected)
-  // The page-wide "matches stock" acts only on the rows the person can see: a collapsed group is left alone.
-  const selectable = listMode ? inOpenGroups(visibleProducts.filter(product => !product.is_group && product.checkable !== false), grouping, collapsed) : []
   function patchDraft(product: InventoryCheckProduct, change: (current: DraftEntry) => Partial<ListDraft>) {
     if (submitAttempt.current) return
     setDrafts(previous => {

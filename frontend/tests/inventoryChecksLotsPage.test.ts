@@ -145,7 +145,6 @@ const openEntries = (surface: Awaited<ReturnType<typeof mount>>) => {
   return surface.findAll(node => node.getAttribute('data-popover-count') !== null && !empty.some(line => line.contains(node)))
 }
 const typeStock = async (surface: Awaited<ReturnType<typeof mount>>) => { for (const entry of openEntries(surface)) await surface.type(entry, entry.getAttribute('placeholder') ?? '') }
-const typeThenErase = async (surface: Awaited<ReturnType<typeof mount>>) => { const [entry] = openEntries(surface); await surface.type(entry, '1'); await surface.type(entry, '') }
 
 try {
   // ---- N2 (review 14 Nov round 2): the per-date entries chunk fails to load. It goes first: the chunk is still unloaded, so the fault is real. The page, its rows and every unsubmitted count survive, the person is
