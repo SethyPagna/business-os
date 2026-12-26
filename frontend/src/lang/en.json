@@ -6420,6 +6420,7 @@
   "ar_total_billed": "Total billed",
   "cashier_user": "User",
   "columns": "Columns",
+  "column_width": "Column width",
   "complete_stock_session": "Complete Session",
   "complete_stock_session_changes": "Complete Session",
   "confirm_complete_stock_session_mixed": "Post {lines} stock line(s) — {adds} add · {removes} remove · {sets} set — for {branch}?",

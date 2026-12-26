@@ -6416,6 +6416,7 @@
   "ar_total_billed": "សរុបវិក្កយបត្រ",
   "cashier_user": "អ្នកធ្វើ",
   "columns": "ជួរឈរ",
+  "column_width": "ទទឹងជួរឈរ",
   "complete_stock_session": "បញ្ចប់វគ្គ",
   "complete_stock_session_changes": "បញ្ចប់វគ្គ",
   "confirm_complete_stock_session_mixed": "កត់ត្រា {lines} ជួរស្តុក — បន្ថែម {adds} · លុប {removes} · កំណត់ {sets} — សម្រាប់ {branch} មែនទេ?",

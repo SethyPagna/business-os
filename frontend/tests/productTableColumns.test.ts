@@ -149,7 +149,7 @@ await runTest('the chooser lives in the last header cell, headers are single-lin
   assert.equal((head.match(/data-chooser/g) || []).length, 1, 'exactly one chooser button')
   assert.ok(head.indexOf('data-chooser') > head.indexOf('data-column="margin"'), 'the chooser sits in the last header (Margin)')
   assert.match(head, /<th title="price" data-column="price"/, 'a header carries its full label as a title')
-  assert.match(head, /<th title="[^"]*" data-column="[a-zA-Z]+" class="truncate whitespace-nowrap/, 'headers truncate on one line')
+  assert.match(head, /<th title="[^"]*" data-column="[a-zA-Z]+" class="relative truncate whitespace-nowrap/, 'headers truncate on one line')
   assert.equal(chooserHostKey(shown), 'margin')
   assert.equal(chooserHostKey([]), 'name')
   // Group row cells that are pinned must carry an opaque background class.

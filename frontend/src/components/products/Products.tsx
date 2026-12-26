@@ -5688,6 +5688,7 @@ function ProductsFullEditor() {
           allVisibleIds={visibleIds}
           columns={productColumns}
           columnChooser={columnChooser}
+          userId={user?.id}
           loading={loading}
           productSections={productSections}
           productTotal={searchTooShort ? 0 : productTotal}

@@ -1,5 +1,7 @@
 import ProductNameRail from '../../shared/ProductNameRail'
 import ScanMissNotice from '../../shared/ScanMissNotice'
+import ColumnResizeHandle from '../../shared/ColumnResizeHandle.tsx'
+import { useColumnWidths } from '../../shared/useColumnWidths.ts'
 import { Fragment } from 'react'
 import type { ReactNode } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
@@ -129,6 +131,8 @@ type ProductsListSurfaceProps = {
   columns: readonly ProductColumn[]
   // The ColumnChooser, drawn inside the last header cell.
   columnChooser: ReactNode
+  // Whose dragged column widths to use on this device.
+  userId?: unknown
   loading: boolean
   productSections: ProductSection[]
   productTotal?: number
@@ -183,6 +187,7 @@ export default function ProductsListSurface({
   allVisibleIds,
   columns,
   columnChooser,
+  userId,
   loading,
   productSections,
   productTotal,
@@ -209,6 +214,8 @@ export default function ProductsListSurface({
   const skeletonRows = Array.from({ length: 8 }, (_, index) => index)
   const spans = productTableSpans(columns)
   const chooserHost = chooserHostKey(columns)
+  const { widths, change: changeWidth } = useColumnWidths('products', userId)
+  const sizedColumns = columns.map((column) => widths[column.key] ? { ...column, widthRem: widths[column.key] } : column)
   const showDesktopLoadingOverlay = !initialDesktopRevealReady
   // What an empty list says: the refreshing line, the scan's own answer, or the plain empty state.
   const emptyMessage = refreshingProducts
@@ -240,7 +247,7 @@ export default function ProductsListSurface({
       {/* Name is the one auto column: it receives exactly the remaining
           width after the bounded data columns (productTableColumns). */}
       <col />
-      {columns.map((column) => <col key={column.key} style={{ width: `${column.widthRem}rem` }} />)}
+      {sizedColumns.map((column) => <col key={column.key} style={{ width: `${column.widthRem}rem` }} />)}
     </colgroup>
   )
 
@@ -273,7 +280,9 @@ export default function ProductsListSurface({
           const tone = COLUMN_TONE[column.key] || 'text-gray-600 dark:text-gray-400'
           const align = column.align === 'right' ? 'text-right' : 'text-left'
           return (
-            <th key={column.key} title={label} data-column={column.key} data-tone={HEADING_TONE[column.key]} className={`truncate whitespace-nowrap px-3 py-3 ${align} font-semibold ${tone}`}>
+            <th key={column.key} title={label} data-column={column.key} data-tone={HEADING_TONE[column.key]} className={`relative truncate whitespace-nowrap px-3 py-3 ${align} font-semibold ${tone}`}>
+              {/* Name takes the spare width, so a data column is sized at its left edge and that edge follows the mouse. */}
+              <ColumnResizeHandle label={`${tr('column_width', 'Column width')}: ${label}`} edge="left" onResize={(rem) => changeWidth(column.key, rem)} onReset={() => changeWidth(column.key, null)} />
               {column.key === chooserHost ? (
                 <span className={`flex items-center gap-1 ${column.align === 'right' ? 'justify-end' : 'justify-between'}`}><span className="truncate">{label}</span>{columnChooser}</span>
               ) : label}
@@ -342,7 +351,7 @@ export default function ProductsListSurface({
           stays visible while scrolling" behavior, just anchored one level up. */}
       <div className="card hidden min-w-0 max-w-full overflow-hidden xl:flex xl:flex-col">
         <div className="relative overflow-x-auto">
-          <table className="w-full table-fixed text-sm table-bordered" style={{ minWidth: `${productTableMinWidthRem(columns)}rem` }}>
+          <table className="w-full table-fixed text-sm table-bordered" style={{ minWidth: `${productTableMinWidthRem(sizedColumns)}rem` }}>
             {desktopColGroup}
             {renderDesktopTableHead()}
             <tbody className={showDesktopLoadingOverlay ? 'invisible' : ''}>
