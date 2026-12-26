@@ -179,7 +179,7 @@ assert.match(tiles, /'inventory:tasks': ListTodo,/); assert.match(tiles, /'inven
 assert.match(sessions, /<ListTodo className=/, 'the pickup marker is the Tasks icon'); assert.ok(!/<ClipboardList/.test(sessions), 'and no clipboard-list is left on Count sessions rows')
 assert.ok(/<ClipboardPlus /.test(board) && /<ClipboardPlus /.test(issueBar), 'Issue is a clipboard with a plus on the board and in Issue mode')
 // ---- the pick box is a 44 px target on a phone and 40 px from lg ----
-assert.ok(/<label className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center lg:h-10 lg:w-10">/.test(issueBar) && !/lg:h-9 lg:w-9">\s*<input type="checkbox"/.test(issueBar), 'the pick box label is h-11 w-11, lg:h-10 lg:w-10 (never 36 px)')
+assert.ok(/<label className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center max-sm:row-span-2 lg:h-10 lg:w-10">/.test(issueBar) && !/lg:h-9 lg:w-9">\s*<input type="checkbox"/.test(issueBar), 'the pick box label is h-11 w-11, lg:h-10 lg:w-10 (never 36 px)')
 // ---- the board row starts its one-line layout at xl, where its columns fit ----
 const layout = board.replace(/lg:(h|min-h|w)-1\d/g, '')
 assert.ok(!/\blg:(w-|flex-nowrap|contents|order-|ml-0|shrink-0|block|text-xs)/.test(layout), 'no column or wrap rule of the board row starts at lg')

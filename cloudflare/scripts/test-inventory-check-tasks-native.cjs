@@ -7,6 +7,7 @@
 // against a brute-force oracle over the raw tables. Then every named mutant is planted and must be killed by the scenario that targets it.
 //
 // Run: node scripts/test-inventory-check-tasks-native.cjs [--only=scenarioName] (with --only, just that scenario and the mutants that target it)
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const path = require('node:path')
 const { createInvApp, USERS, person } = require('./harness/inv-app.cjs')
@@ -83,7 +84,7 @@ function build(sourceEdits = {}, { extraProducts = 0, families = 0, familyBrand 
   const release = async (task, who = 'checker') => { as(who); return api('POST', `/tasks/${task}/release`, { requestId: rid('rel') }) }
   const count = async (lines, { task, who = 'checker', branchId = 1 } = {}) => {
     as(who)
-    return api('POST', '/submissions', { branchId, requestId: rid('sub'), ...(task ? { taskId: task } : {}), lines: lines.map((line) => (typeof line === 'number' ? { productId: line, countedQuantity: 10, seenQuantity: 10 } : line)) })
+    return api('POST', '/submissions', explained({ branchId, requestId: rid('sub'), ...(task ? { taskId: task } : {}), lines: lines.map((line) => (typeof line === 'number' ? { productId: line, countedQuantity: 10, seenQuantity: 10 } : line)) }))
   }
   const board = async (who = 'admin', branch = 1) => { await productsVersionReady; as(who); return get(`/tasks?branchId=${branch}`) }
   const close = async (task, who = 'admin') => { as(who); return api('PATCH', `/sessions/${task}`, { expectedRevision: row('SELECT revision FROM inventory_check_sessions WHERE id=?', task).revision, requestId: rid('close'), action: 'close' }) }
@@ -335,7 +336,7 @@ async function autoClose(w, { lotWriter = true } = {}) {
   assert.equal(w.row('SELECT status FROM inventory_check_sessions WHERE id=?', pickup).status, 'open', 'the pickup stays open while the task waits')
   assert.deepEqual(w.rows("SELECT session_id FROM inventory_check_events WHERE action='close'"), [], 'nothing closed')
   assert.equal(JSON.parse(w.row("SELECT after_json FROM inventory_check_events WHERE session_id=? AND request_id LIKE '%-task-waiting-%'", task).after_json).waiting, 1)
-  const replay = await w.api('POST', '/submissions', { branchId: 1, requestId: last.json.receipt.requestId, taskId: task, lines: [counted] })
+  const replay = await w.api('POST', '/submissions', explained({ branchId: 1, requestId: last.json.receipt.requestId, taskId: task, lines: [counted] }))
   assert.equal(replay.status, 200); assert.equal(replay.json.created, false); assert.equal(w.rows("SELECT * FROM inventory_check_events WHERE request_id LIKE '%-task-waiting-%'").length, 1, 'a replay marks nothing again')
   w.app.setSwitch('ic_wired', 'on')
   const view = await taskOf(w, task); assert.equal(view.status, 'open'); assert.equal(view.approval_state, 'waiting'); assert.equal(view.done, 2); assert.equal(view.total, 2); assert.equal(view.can_close, true); assert.equal(view.can_pickup, false)
@@ -361,9 +362,9 @@ async function manualClose(w) {
   const other = (await w.api('POST', '/tasks', { branchId: 2, requestId: w.rid('i'), productIds: [100] })).json.item.id
   const wrongBranch = await w.count([100], { task: other }); assert.equal(wrongBranch.status, 404, 'a task of another branch is not found')
   const sameId = w.rid('same'); as0(w)
-  const a = await w.api('POST', '/submissions', { branchId: 1, requestId: sameId, taskId: task, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] }); assert.equal(a.status, 201)
-  const b = await w.api('POST', '/submissions', { branchId: 1, requestId: sameId, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] }); assert.equal(b.status, 409); assert.equal(b.json.code, 'inventory_check_request_reused', 'the task is part of the request')
-  const badType = await w.api('POST', '/submissions', { branchId: 1, requestId: w.rid('t'), taskId: 5, lines: [{ productId: 102, countedQuantity: 10, seenQuantity: 10 }] }); assert.equal(badType.status, 400)
+  const a = await w.api('POST', '/submissions', explained({ branchId: 1, requestId: sameId, taskId: task, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] })); assert.equal(a.status, 201)
+  const b = await w.api('POST', '/submissions', explained({ branchId: 1, requestId: sameId, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] })); assert.equal(b.status, 409); assert.equal(b.json.code, 'inventory_check_request_reused', 'the task is part of the request')
+  const badType = await w.api('POST', '/submissions', explained({ branchId: 1, requestId: w.rid('t'), taskId: 5, lines: [{ productId: 102, countedQuantity: 10, seenQuantity: 10 }] })); assert.equal(badType.status, 400)
 }
 function as0(w) { w.as('checker') }
 
@@ -515,7 +516,7 @@ async function countBy(w, writer, productId, { branchId = 1, who = 'checker', st
   {
     const requestId = w.rid('sub'), line = { productId, countedQuantity: state === 'issue' ? 9 : 10, seenQuantity: 10 }
     // the older writer answers while ic_wired is OFF, a replay included (the action is part of the request's identity)
-    const send = async () => { w.as(who); if (writer === 'plain') w.app.setSwitch('ic_wired', undefined); try { return await w.api('POST', '/submissions', { branchId, requestId, lines: [line] }) } finally { if (writer === 'plain') w.app.setSwitch('ic_wired', 'on') } }
+    const send = async () => { w.as(who); if (writer === 'plain') w.app.setSwitch('ic_wired', undefined); try { return await w.api('POST', '/submissions', explained({ branchId, requestId, lines: [line] })) } finally { if (writer === 'plain') w.app.setSwitch('ic_wired', 'on') } }
     const measured = around ? await around(send) : null, r = measured ? measured.answer : await send()
     assert.equal(r.status, 201, JSON.stringify(r.json))
     return { answer: r.json, at: r.json.item.started_at, replay: send, measured }

@@ -10,9 +10,10 @@ type Translator = (key: string) => string | null | undefined
 /** The Set of a product (task, product, lots) keeps its request id until it went through, so asking again after a lost answer never sets twice. */
 const setRequestIds = new Map<string, string>()
 // Several dates in one request: other figures are another request, which the server would refuse under the first id.
-const setRequestKey = (taskId: string, rows: readonly InventoryCheckStockDifference[]) => rows.length === 1
+const spreadSign = (row: InventoryCheckStockDifference) => (row.spread ?? []).map(line => `${line.batch_id}=${line.from}>${line.to}`).join(',')
+const setRequestKey = (taskId: string, rows: readonly InventoryCheckStockDifference[]) => rows.length === 1 && !rows[0].spread
   ? `${taskId}:${unitKey(rows[0])}`
-  : `${taskId}:${rows.map(row => `${unitKey(row)}:${row.counted}:${row.stock_now}:${row.branch_now}`).join('|')}`
+  : `${taskId}:${rows.map(row => `${unitKey(row)}:${row.counted}:${row.stock_now}:${row.branch_now}:${spreadSign(row)}`).join('|')}`
 const setRequestId = (key: string) => {
   let id = setRequestIds.get(key)
   if (!id) { id = createClientRequestId('inventory_set'); setRequestIds.set(key, id) }
@@ -144,6 +145,6 @@ export async function approveThenOfferSubject(subject: ApproveSubject, deps: Com
 
 /** The same settable units with the same figures and lots (order does not matter). */
 function sameUnits(a: readonly InventoryCheckStockDifference[], b: readonly InventoryCheckStockDifference[]): boolean {
-  const sign = (rows: readonly InventoryCheckStockDifference[]) => rows.map(row => `${unitKey(row)}:${row.scope}:${row.counted}:${row.stock_now}`).sort().join('|')
+  const sign = (rows: readonly InventoryCheckStockDifference[]) => rows.map(row => `${unitKey(row)}:${row.scope}:${row.counted}:${row.stock_now}:${spreadSign(row)}`).sort().join('|')
   return a.length === b.length && sign(a) === sign(b)
 }

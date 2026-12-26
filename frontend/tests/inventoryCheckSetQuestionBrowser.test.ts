@@ -47,7 +47,8 @@ const fixture = String.raw`
     if (p === '/api/inventory/adjust') {
       window.__adjusts.push(body)
       const before = { lotQuantity: db.a, branchQuantity: db.a + db.b }
-      db.a = body.quantity
+      if (body.lots) for (const line of body.lots) db[line.batchId === 7 ? 'a' : 'b'] = line.quantity
+      else db.a = body.quantity
       if (net === 'down' || (net === 'once' && window.__adjusts.length === 1)) throw new TypeError('Failed to fetch')
       return respond({ productId: 12, branchId: 1, batchId: body.batchId, before, after: { lotQuantity: db.a, branchQuantity: db.a + db.b } })
     }
@@ -98,16 +99,34 @@ const coveredLines = (labels: string[]) => browser.evaluate<string[]>(`(() => {
 })()`)
 const pack = async (lang: string) => (await import(`../src/lang/${lang}.json`, { with: { type: 'json' } })).default as Record<string, string>
 
-/** A fresh page with 15 typed on the first date and the Set question open. */
+const openDates = async (label: string) => {
+  await waitFor(label, q('[data-inventory-check-popover] [data-popover-total]'))
+  await waitFor(label + ' dates', q('[data-popover-action="toggle-dates"]'))
+  if (!await browser.evaluate<boolean>(`!!${q('[data-popover-lot-count="7"]')}`)) await tap(q('[data-popover-action="toggle-dates"]'))
+  await waitFor(label, q('[data-popover-lot-count="7"]'))
+}
+
+/** A count of 25: 15 on the first date (holding 6), 10 on the second. */
+const typeCount = async () => {
+  for (const [field, text] of [['[data-popover-total]', '25'], ['[data-popover-lot-count="9"]', '10'], ['[data-popover-lot-count="7"]', '15']]) {
+    await browser.evaluate(`(() => { const el = ${q(field)}; el.focus(); el.select(); return true })()`)
+    await browser.send('Input.insertText', { text })
+    await browser.pause(100)
+  }
+  // The reason stands in the row: a Set of a count that differs asks only with it.
+  await browser.evaluate(`(() => { const el = ${q('[data-inventory-check-row="12"] [data-check-reason]')}; el.focus(); el.select(); return true })()`)
+  await browser.send('Input.insertText', { text: 'Counted again' })
+  await browser.pause(200)
+}
+
+/** A fresh page with that count typed and the Set question open. */
 const openAsked = async (width: number, height: number, query: string) => {
   await browser.open(width, query, q('[data-inventory-check-row="12"]'), height)
   await browser.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
   await tap(q('[data-inventory-check-row="12"] [data-check-action="status"]'))
-  await waitFor('count window', q('[data-popover-lot-count="7"]'))
-  await browser.evaluate(`(() => { const el = ${q('[data-popover-lot-count="7"]')}; el.focus(); el.select(); return true })()`)
-  await browser.send('Input.insertText', { text: '15' })
-  await browser.pause(200)
-  await tap(q('[data-popover-action="set-lot"]'))
+  await openDates('count window')
+  await typeCount()
+  await tap(q('[data-popover-action="set"]'))
   await waitFor('the question', QUESTION)
   await browser.pause(300)
 }
@@ -121,18 +140,16 @@ await browser.run('PASS count window: the question asked from it is on top and t
       await browser.open(width, `lang=${lang}&pos=${pos}`, q('[data-inventory-check-row="12"]'), height)
       await browser.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
       await tap(q('[data-inventory-check-row="12"] [data-check-action="status"]'))
-      await waitFor('count window', q('[data-popover-lot-count="7"]'))
-      await browser.evaluate(`(() => { const el = ${q('[data-popover-lot-count="7"]')}; el.focus(); el.select(); return true })()`)
-      await browser.send('Input.insertText', { text: '15' })
-      await browser.pause(200)
-      const ask = async () => { await tap(q('[data-popover-action="set-lot"]')); await waitFor('the question', QUESTION); await browser.pause(300) }
+      await openDates('count window')
+      await typeCount()
+      const ask = async () => { await tap(q('[data-popover-action="set"]')); await waitFor('the question', QUESTION); await browser.pause(300) }
 
       await ask()
       const confirm = await centre(button(words.inventory_check_set))
       const cancel = await centre(button(words.cancel))
       assert.ok(await hits(button(words.inventory_check_set), confirm), 'the point at the centre of Set is Set')
       assert.ok(await hits(button(words.cancel), cancel), 'the point at the centre of Cancel is Cancel')
-      assert.deepEqual(await coveredLines([words.inventory_check_set_before_after, words.inventory_check_branch_total]), [], 'nothing lies over the figures')
+      assert.deepEqual(await coveredLines(['6 → 15', '10 → 10', '16 → 25']), [], 'nothing lies over the figures')
 
       await tapAt(cancel)
       await waitFor('the question closed by Cancel', `!(${QUESTION})`)
@@ -149,7 +166,7 @@ await browser.run('PASS count window: the question asked from it is on top and t
       await browser.press('Escape'); await browser.pause(300)
       assert.equal(await browser.evaluate(`!!${WINDOW}`), false, 'Escape 2 closes the count window')
       await tap(q('[data-inventory-check-row="12"] [data-check-action="status"]'))
-      await waitFor('count window again', q('[data-popover-lot-count="7"]'))
+      await openDates('count window again')
       assert.equal(await browser.evaluate(TYPED), '15', 'reopened: the typed figure is still there')
 
       await ask()
@@ -178,8 +195,8 @@ await browser.run('PASS count window: the question asked from it is on top and t
       await browser.pause(900)
       assert.equal(await browser.evaluate('window.__late.join(" | ")'), '', 'the second tap reaches nothing')
       assert.equal(await browser.evaluate('window.__adjusts.length'), 1, 'one Set')
-      assert.equal(await browser.evaluate(SHOWN), true, 'the count window stays')
-      assert.equal(await browser.evaluate('document.querySelectorAll(\'[role="dialog"]\').length'), 1, 'nothing else opened')
+      assert.equal(await browser.evaluate(`!!${WINDOW}`), false, 'the Set closes the count window')
+      assert.equal(await browser.evaluate('document.querySelectorAll(\'[role="dialog"]\').length'), 0, 'nothing else opened')
       console.log(`ok ${tag}`)
     } catch (error) {
       failures.push(`${tag}: ${(error as Error).message.split('\n')[0]}`)

@@ -25,7 +25,7 @@ export default function InventoryCheckGroupedList({ grouping, collapsed, onToggl
     const id = collapseId(grouping.by, key)
     const isCollapsed = collapsed.has(id)
     const label = groupLabel(key, group.label, t)
-    const unsaved = isCollapsed ? unsavedCount(products, props.drafts, props.selecting) : 0
+    const unsaved = isCollapsed ? unsavedCount(products, props) : 0
     const cueText = !unsaved ? '' : unsaved === 1 ? word('inventory_check_group_unsaved_one', '1 unsaved count in this group') : word('inventory_check_group_unsaved_many', '{count} unsaved counts in this group').replace('{count}', String(unsaved))
     return {
       key,

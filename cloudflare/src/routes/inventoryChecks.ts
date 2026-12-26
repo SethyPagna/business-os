@@ -21,7 +21,7 @@ import { canonicalProductsRequest, checkStateRestriction, inventoryChecksVersion
 import { parseOverlayIds, readInventoryOverlay } from '../lib/inventoryCheckOverlay'
 import { availableGroupings, buildGroupingBlock, type GroupingBlock } from '../lib/inventoryCheckGrouping'
 import type { FamilyGroupTotals } from '../lib/familyPagination'
-import { readInventoryCheckLots } from '../lib/inventoryCheckLots'
+import { readInventoryCheckLots, readInventoryCheckSetLine } from '../lib/inventoryCheckLots'
 import { parseSalesFiguresQuery, readSalesFigures } from '../lib/inventoryCheckSalesFigures'
 import { getActionTier } from '../lib/permissions'
 import { attachLotRows, readProductSearchList } from './products'
@@ -294,6 +294,11 @@ app.get('/lots', async c => {
   const user = c.get('user')
   if (!getInventoryCheckAccess(user).canView) throw new InventoryCheckQueryError(403, 'inventory_check_view_required', '')
   const productId = positiveWord(c.req.query('productId'), 'productId'), branchId = positiveWord(c.req.query('branchId'), 'branchId')
+  const total = c.req.query('total')
+  if (total !== undefined) {
+    if (!/^[0-9]{1,12}([.][0-9]{1,9})?$/.test(total)) throw new InventoryCheckQueryError(400, 'inventory_check_invalid_query', 'total')
+    return c.json(await readInventoryCheckSetLine(getDb(c.env), user, { productId, branchId, total: Number(total) }))
+  }
   return c.json(await readInventoryCheckLots(getDb(c.env), user, { productId, branchId, limit: getPlanLimits(c.env).inventoryCheckLotLinesPerProduct }))
 })
 app.get('/sessions', async c => c.json(await listInventoryCheckSessions(getDb(c.env), await principal(c), c.req.query(), { approvals: await fixStockOn(c),

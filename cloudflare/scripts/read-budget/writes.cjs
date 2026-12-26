@@ -154,7 +154,7 @@ async function waitingCount(world, { offset, counting, dated = false, fixStock =
       const seen = dated ? new Map((await world.all('SELECT batch_id, quantity FROM branch_batch_stock WHERE branch_id = 1 AND batch_id IN (' + rows.map(() => '?').join(',') + ')', ...rows.map((r) => r.batch))).map((q) => [q.batch_id, Number(q.quantity)])) : null
       const lines = dated ? rows.map((r) => ({ productId: r.pid, lots: [{ batchId: r.batch, scope: 'lot', counted: seen.get(r.batch) - 2, seen: seen.get(r.batch) }] }))
         : rows.map((r) => ({ productId: r.pid, countedQuantity: 0, seenQuantity: null, checked: false }))
-      const made = await world.send('POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: key('approval-submit'), lines }, { cookie: login.setCookie.split(';')[0] })
+      const made = await world.send('POST', '/api/inventory-checks/submissions', require('../harness/explained-counts.cjs')({ branchId: 1, requestId: key('approval-submit'), lines }), { cookie: login.setCookie.split(';')[0] })
       if (made.status !== 201) throw new Error('approval fixture: submission answered ' + made.status)
       return { id: made.json.item.id, request: key('approval') }
 }
@@ -219,7 +219,7 @@ async function closingSet(world, offset) {
   const login = await world.send('POST', '/api/auth/login', { username: 'budget_counter', password: 'budget-password-1', organizationId: world.orgId, deviceId: 'budget-device' }, { cookie: null })
   if (!login.setCookie) throw new Error('set fixture: the counter could not sign in: ' + login.text.slice(0, 200))
   const lines = [{ productId: row.pid, lots: dates.map((d) => ({ batchId: d.batch, scope: 'lot', counted: d.batch === row.batch ? seen - 1 : Number(d.quantity), seen: Number(d.quantity) })) }]
-  const made = await world.send('POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: key('set-submit'), lines }, { cookie: login.setCookie.split(';')[0] })
+  const made = await world.send('POST', '/api/inventory-checks/submissions', require('../harness/explained-counts.cjs')({ branchId: 1, requestId: key('set-submit'), lines }), { cookie: login.setCookie.split(';')[0] })
   if (made.status !== 201) throw new Error('set fixture: the submission answered ' + made.status + ' ' + made.text.slice(0, 200))
   const rejected = await world.send('POST', '/api/inventory-checks/sessions/' + made.json.item.id + '/approval/lines', { productId: row.pid, action: 'reject', requestId: key('set-reject') })
   if (rejected.status !== 200) throw new Error('set fixture: the rejection answered ' + rejected.status + ' ' + rejected.text.slice(0, 200))
@@ -328,7 +328,7 @@ function writeShapes() {
         return (await world.all('SELECT id FROM products WHERE is_active=1 ORDER BY id LIMIT 20 OFFSET 80')).map((r) => r.id)
       },
       run: async (world, send, ids) => {
-        try { return await send('POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: key('submission'), lines: ids.map((productId) => ({ productId, countedQuantity: 0, seenQuantity: null, checked: false })) }) }
+        try { return await send('POST', '/api/inventory-checks/submissions', require('../harness/explained-counts.cjs')({ branchId: 1, requestId: key('submission'), lines: ids.map((productId) => ({ productId, countedQuantity: 0, seenQuantity: null, checked: false })) })) }
         finally { await world.restoreSwitches() }
       } },
     // ---- INV-B S5 (self-contained block; the lead unions it with builder A's): the count per received date and the direct Set from the row. ----
@@ -343,7 +343,7 @@ function writeShapes() {
         return rows.map((r) => ({ ...r, dates: stocked.filter((q) => q.pid === r.pid).map((q) => ({ batch: q.batch, seen: Number(q.quantity) })) }))
       },
       run: async (world, send, rows) => {
-        try { return await send('POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: key('submission-lots'), lines: rows.map((r) => ({ productId: r.pid, lots: r.dates.map((d, i) => ({ batchId: d.batch, scope: 'lot', counted: i === 0 ? d.seen - 1 : d.seen, seen: d.seen })) })) }) }
+        try { return await send('POST', '/api/inventory-checks/submissions', require('../harness/explained-counts.cjs')({ branchId: 1, requestId: key('submission-lots'), lines: rows.map((r) => ({ productId: r.pid, lots: r.dates.map((d, i) => ({ batchId: d.batch, scope: 'lot', counted: i === 0 ? d.seen - 1 : d.seen, seen: d.seen })) })) })) }
         finally { await world.restoreSwitches() }
       } },
     // The direct Set from the row: the lot Set writer with the expected figure on screen, named as a Fix stock request so the (widened) hold on a waiting count runs first.

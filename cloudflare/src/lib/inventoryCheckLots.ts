@@ -6,8 +6,9 @@
 // so "matches stock" can never write a zero line for it. The submission's guards (createInventoryCheckLotSubmission) re-check the same ids and branch inside their batch, and a stale figure
 // is refused there (409), so a batch that emptied since the page was read cannot be counted against the figure it showed.
 import type { D1Compat } from './db'
+import { spreadTotal } from './countSpread'
 import { getInventoryCheckAccess } from './inventoryCheckAccess'
-import type { PermissionUser } from './permissions'
+import { getActionTier, type PermissionUser } from './permissions'
 import { TILL_LOT_ORDER_SQL } from './productBatches'
 
 export type InventoryCheckLot = { batchId: number; receivedAt: string | null; expiry: string | null; lotCode: string | null; batchNumber: number | null; quantity: number }
@@ -36,7 +37,7 @@ export const INVENTORY_CHECK_LOTS_OF_PRODUCTS_SQL = `SELECT pb.variant_product_i
 
 /** The same stocked batches in the TILL's order, oldest received first: what a count typed as one total is put on (lib/countSpread.ts). */
 export const stockedDatesTillOrderStatement = (branchId: number, productIds: number[]): { sql: string; params: Record<string, unknown> } => ({
-  sql: `SELECT pb.variant_product_id AS product_id, pb.id AS batch_id, pb.received_at AS received_at, pb.expiry_date AS expiry_date, bbs.quantity AS quantity
+  sql: `SELECT pb.variant_product_id AS product_id, pb.id AS batch_id, pb.received_at AS received_at, pb.expiry_date AS expiry_date, pb.synthetic AS synthetic, bbs.quantity AS quantity
   FROM json_each(@ids) p
   CROSS JOIN product_batches pb ON pb.variant_product_id = p.value
   CROSS JOIN branch_batch_stock bbs ON bbs.batch_id = pb.id AND bbs.branch_id = @branchId
@@ -64,6 +65,32 @@ export async function readInventoryCheckLots(db: Pick<D1Compat, 'prepare'>, user
   const rows = await db.prepare(INVENTORY_CHECK_LOTS_SQL).all<LotRow>({ productId: input.productId, branchId: input.branchId, limit: input.limit + 1 })
   const lots = rows.slice(0, input.limit).map(lotOfRow)
   return { ...empty, lots, ...(rows.length > input.limit ? { more: true as const } : {}) }
+}
+
+/** What a Set of one typed total would write now: the branch figure it is guarded by and the date lines, by the rule of the Set after an approval. */
+export type InventoryCheckSetLine = { stock_now: number; batch_id: number; received_at: string | null; spread?: Array<{ batch_id: number; received_at: string | null; expiry_date: string | null; from: number; to: number }> }
+export async function readInventoryCheckSetLine(db: D1Compat, user: PermissionUser, input: { productId: number; branchId: number; total: number }): Promise<{ productId: number; branchId: number; lots: never[]; set: InventoryCheckSetLine | null }> {
+  const access = getInventoryCheckAccess(user), { productId, branchId, total } = input
+  const answer = { productId, branchId, lots: [] as never[], set: null }
+  if (!access.canView || !access.fields.stock || getActionTier(user, 'inventory', 'adjust') !== 'full') return answer
+  const [stock, stocked] = await db.batch([
+    { sql: `SELECT COALESCE(SUM(quantity),0) AS quantity FROM branch_stock WHERE product_id=@productId AND branch_id=@branchId`, params: { productId, branchId } },
+    stockedDatesTillOrderStatement(branchId, [productId]),
+  ])
+  const now = finite((stock.results?.[0] as { quantity?: unknown } | undefined)?.quantity)
+  const dates = (stocked.results ?? []) as Array<{ batch_id: number; received_at: string | null; expiry_date: string | null; synthetic: number; quantity: number }>
+  const { lines, uncovered } = spreadTotal(dates.map((date) => ({ batchId: Number(date.batch_id), quantity: Number(date.quantity) })), now, total)
+  const spread = uncovered ? [] : lines.map((line) => { const date = dates.find((candidate) => Number(candidate.batch_id) === line.batchId)!
+    return { batch_id: line.batchId, received_at: date.received_at ?? null, expiry_date: date.expiry_date || null, from: line.from, to: line.to } })
+  // The newest stocked date, in newestLotStatement's own order; that statement is run only when no date holds stock.
+  let last: { batch_id: number; received_at: string | null } | null = [...dates].sort((a, b) => Number(a.synthetic) - Number(b.synthetic) || String(b.received_at ?? '').localeCompare(String(a.received_at ?? '')) || Number(b.batch_id) - Number(a.batch_id))[0] ?? null
+  if (!dates.length) {
+    const newest = newestLotStatement(branchId, [productId], '', false)
+    last = await db.prepare(`SELECT b.id AS batch_id, b.received_at AS received_at FROM (${newest.sql}) n JOIN product_batches b ON b.id=n.id`).get<{ batch_id: number; received_at: string | null }>(newest.params) ?? null
+  }
+  const chosen = spread.length === 1 ? spread[0] : access.fields.received && spread.length ? spread[0] : last
+  if (uncovered || !chosen) return answer
+  return { ...answer, set: { stock_now: now, batch_id: Number(chosen.batch_id), received_at: access.fields.received ? chosen.received_at ?? null : null, ...(access.fields.received && spread.length ? { spread } : {}) } }
 }
 
 /**

@@ -35,8 +35,6 @@ const fixture = String.raw`
       <ListModule.default products={products} drafts={drafts} selecting canViewStock canViewCounts focusRequest={undefined} t={t} onOpenProduct={item => { window.__opened.push(item.id) }}
         priceText={usd => '$' + Number(usd).toFixed(2)} promotionRules={[]} exchangeRate={4100}
         onCount={(item, value) => patch(item, current => ({ count: value, checked: false, selected: value.trim() !== '' ? true : current.selected }))}
-        onMatches={item => patch(item, () => ({ count: String(item.quantity), checked: true, selected: true }))}
-        onDiffers={item => patch(item, () => ({ count: '', checked: false, selected: true }))}
         onClear={item => patch(item, () => ({ count: '', checked: false, selected: false, note: '' }))}
         onNote={(item, value) => patch(item, () => ({ note: value }))} />
     </>

@@ -8,6 +8,7 @@
 //
 // Real submissions and approvals through the real routes over the real migrations (in-memory SQLite). Each scenario is replayed against the planted old guard and must fail there.
 // Run: node scripts/test-inventory-check-recount-guard-native.cjs
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const { createLotSetWorld } = require('./harness/lot_set_world.cjs')
 
@@ -37,7 +38,7 @@ function kit(sourceEdits) {
     f.raw.exec('UPDATE users SET is_active=0 WHERE id=8') // the sole approver may decide the count he submitted
     return f
   }
-  const submit = (f, requestId, lines) => { planTier.__resetPlanTierCacheForTests(); return w.call(f, 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId, lines }) }
+  const submit = (f, requestId, lines) => { planTier.__resetPlanTierCacheForTests(); return w.call(f, 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId, lines })) }
   const decide = (f, id, body) => { planTier.__resetPlanTierCacheForTests(); return w.call(f, 'POST', `/api/inventory-checks/sessions/${id}/approval`, body) }
   const approvals = f => f.raw.prepare('SELECT * FROM inventory_check_approvals ORDER BY submitted_at, rowid').all()
   const lots = f => f.raw.prepare('SELECT batch_id,quantity FROM branch_batch_stock WHERE batch_id IN (10,11) ORDER BY batch_id').all().map(row => [row.batch_id, row.quantity])

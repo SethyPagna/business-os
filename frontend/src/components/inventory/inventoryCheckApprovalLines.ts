@@ -115,7 +115,7 @@ export function openLinesOf(items: readonly InventoryCheckSessionItem[], approva
   return approvalLines(items, approval).filter(item => { const id = String(item.product_id); return !approval.applied_lines?.[id] && !approval.superseded?.[id] && decisionOf(approval, id)?.decision !== 'reject' })
 }
 
-export type ModifyFigures = { counted: number } | { lots: Array<{ batchId: number; counted: number }> }
+export type ModifyFigures = { note?: string } & ({ counted: number } | { lots: Array<{ batchId: number; counted: number }> })
 /**
  * Why the typed figures cannot be saved, as a refusal code, or null when they can. The same verdict the server gives for the body (the shared validator), plus the one rule it reads from the stored
  * count: a modified line must differ from what the counter saw on some date (otherwise reject the line).

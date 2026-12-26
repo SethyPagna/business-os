@@ -7,6 +7,7 @@
 //   P2.6  the list of one task does not re-read after a count at its branch (its page query does not run again); a task list filtered by check state still does; its status beside the page is live.
 //   P2.1  a CLOSED task shows the figures it closed with, from its close event, even when the products it held are deactivated afterwards; a task closed before the figures were recorded falls back to the live walk.
 // Run: node scripts/test-inventory-check-tasks-cost-native.cjs
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const { buildWorld } = require('./harness/count-tasks-world.cjs')
 
@@ -38,10 +39,10 @@ function kit() {
       return { id, closed: closed.json }
     },
     resume: async (id, who = 'emp1') => { await sleep(4); return ic(who, 'PATCH', `/sessions/${id}`, { expectedRevision: 1, requestId: w.rid('r'), action: 'resume' }) },
-    submit: async (product, branchId = 1, who = 'emp1') => { await sleep(4); return ic(who, 'POST', '/submissions', { branchId, requestId: w.rid('sub'), lines: [{ productId: product, countedQuantity: 10, seenQuantity: 10 }] }) },
+    submit: async (product, branchId = 1, who = 'emp1') => { await sleep(4); return ic(who, 'POST', '/submissions', explained({ branchId, requestId: w.rid('sub'), lines: [{ productId: product, countedQuantity: 10, seenQuantity: 10 }] })) },
     differs: async (product = 130) => {
       await sleep(4)
-      const s = await ic('emp1', 'POST', '/submissions', { branchId: 1, requestId: w.rid('sub'), lines: [{ productId: product, lots: [{ batchId: product * 10 + 1, scope: 'lot', counted: 2, seen: 3 }, { batchId: product * 10 + 2, scope: 'lot', counted: 7, seen: 7 }] }] })
+      const s = await ic('emp1', 'POST', '/submissions', explained({ branchId: 1, requestId: w.rid('sub'), lines: [{ productId: product, lots: [{ batchId: product * 10 + 1, scope: 'lot', counted: 2, seen: 3 }, { batchId: product * 10 + 2, scope: 'lot', counted: 7, seen: 7 }] }] }))
       assert.equal(s.status, 201, JSON.stringify(s.json))
       const rj = await ic('admin', 'POST', `/sessions/${s.json.item.id}/approval/lines`, { productId: product, action: 'reject', requestId: w.rid('rj') }); assert.equal(rj.status, 200, JSON.stringify(rj.json))
     },

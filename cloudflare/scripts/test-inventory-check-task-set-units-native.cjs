@@ -3,6 +3,7 @@
 // World: harness/count-tasks-world.cjs (real routes, real migrations, in-memory SQLite). Then every named mutant is planted and must be killed by the scenario that targets it.
 //
 // Run: node scripts/test-inventory-check-task-set-units-native.cjs
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const { buildWorld, COUNTER } = require('./harness/count-tasks-world.cjs')
 const { person } = require('./harness/inv-app.cjs')
@@ -30,12 +31,12 @@ async function approvedTask(w) {
   const made = await ic(w, 'admin', 'POST', '/tasks', { branchId: BRANCH, requestId: w.rid('iss'), productIds: products }); assert.equal(made.status, 201, JSON.stringify(made.json))
   const task = made.json.item.id; await sleep(4)
   assert.equal((await ic(w, 'emp1', 'POST', `/tasks/${task}/pickup`, { requestId: w.rid('pick') })).status, 201)
-  const counted = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [
+  const counted = await ic(w, 'emp1', 'POST', '/submissions', explained({ branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [
     { productId: 100, countedQuantity: 6, seenQuantity: 10 },
     { productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: 2, seen: 3 }, { batchId: 1302, scope: 'lot', counted: 9, seen: 7 }] },
     { productId: 131, countedQuantity: 8, seenQuantity: 10 },
     { productId: 132, countedQuantity: 7, seenQuantity: 10 },
-    { productId: 133, countedQuantity: 12, seenQuantity: 10 }] })
+    { productId: 133, countedQuantity: 12, seenQuantity: 10 }] }))
   assert.equal(counted.status, 201, JSON.stringify(counted.json)); assert.equal(counted.json.task.waiting, true)
   return task
 }
@@ -89,8 +90,8 @@ async function setUnits(w) {
 async function plainShapes(w) {
   const made = await ic(w, 'admin', 'POST', '/tasks', { branchId: BRANCH, requestId: w.rid('iss'), productIds: [100, 130] }); const task = made.json.item.id; await sleep(4)
   assert.equal((await ic(w, 'emp1', 'POST', `/tasks/${task}/pickup`, { requestId: w.rid('pick') })).status, 201)
-  assert.equal((await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [
-    { productId: 100, countedQuantity: 10, seenQuantity: 10 }, { productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: 3, seen: 3 }, { batchId: 1302, scope: 'lot', counted: 6, seen: 7 }] }] })).status, 201)
+  assert.equal((await ic(w, 'emp1', 'POST', '/submissions', explained({ branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [
+    { productId: 100, countedQuantity: 10, seenQuantity: 10 }, { productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: 3, seen: 3 }, { batchId: 1302, scope: 'lot', counted: 6, seen: 7 }] }] }))).status, 201)
   const units = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json.stock_differences
   assert.deepEqual(units.map((u) => [u.product_id, u.batch_id, u.counted, u.stock_now]), [[130, 1302, 6, 7]], 'a unit is listed only when counted differs from stock now (a lot that matches, and a product that matches, are not)')
   const blind = w.app.users.blind = person(73, 'employee', { inventory_checks: true, inventory_checks_check: true })
@@ -109,7 +110,7 @@ const eventCodes = (w, task) => w.rows('SELECT action FROM inventory_check_event
 async function approveRace(w) {
   const made = await ic(w, 'admin', 'POST', '/tasks', { branchId: BRANCH, requestId: w.rid('iss'), productIds: [100, 101] }); const task = made.json.item.id; await sleep(4)
   assert.equal((await ic(w, 'emp1', 'POST', `/tasks/${task}/pickup`, { requestId: w.rid('pick') })).status, 201)
-  assert.equal((await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }, { productId: 101, countedQuantity: 10, seenQuantity: 10 }] })).status, 201)
+  assert.equal((await ic(w, 'emp1', 'POST', '/submissions', explained({ branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }, { productId: 101, countedQuantity: 10, seenQuantity: 10 }] }))).status, 201)
   assert.equal(waitingOf(w, task).approval_state, 'waiting')
   const events = eventCodes(w, task)
   raceBeforeNextBatch(w, async () => { w.raw.prepare("UPDATE inventory_check_items SET updated_at='2000-01-01 00:00:00' WHERE product_id=101 AND state='done'").run([]) })
@@ -126,7 +127,7 @@ async function closeRace(w) {
   w.raw.prepare('UPDATE roles SET permissions=? WHERE id=?').run([JSON.stringify(grant), u.id]); w.raw.prepare('UPDATE users SET permissions=? WHERE id=?').run([JSON.stringify(grant), u.id])
   const made = await ic(w, 'emp2', 'POST', '/tasks', { branchId: BRANCH, requestId: w.rid('iss'), productIds: [100, 101] }); const task = made.json.item.id; await sleep(4)
   assert.equal((await ic(w, 'emp1', 'POST', `/tasks/${task}/pickup`, { requestId: w.rid('pick') })).status, 201)
-  assert.equal((await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] })).status, 201)
+  assert.equal((await ic(w, 'emp1', 'POST', '/submissions', explained({ branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] }))).status, 201)
   assert.equal(waitingOf(w, task).approval_state, null)
   const revision = w.row('SELECT revision FROM inventory_check_sessions WHERE id=?', task).revision
   // The last product left to count is deactivated at that moment: the task becomes complete (waiting, derived) without any write to the task row, so the revision guard cannot see it.
@@ -144,7 +145,7 @@ async function closeRaceOwnCount(w, counted = true) {
   const made = await ic(w, 'emp2', 'POST', '/tasks', { branchId: BRANCH, requestId: w.rid('iss'), productIds: [100, 101] }); const task = made.json.item.id; await sleep(4)
   const counter = counted ? 'emp2' : 'emp1'
   assert.equal((await ic(w, counter, 'POST', `/tasks/${task}/pickup`, { requestId: w.rid('pick') })).status, 201)
-  assert.equal((await ic(w, counter, 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] })).status, 201)
+  assert.equal((await ic(w, counter, 'POST', '/submissions', explained({ branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] }))).status, 201)
   assert.equal(waitingOf(w, task).approval_state, null)
   const revision = w.row('SELECT revision FROM inventory_check_sessions WHERE id=?', task).revision
   raceBeforeNextBatch(w, async () => { w.stockWrite(() => { w.raw.prepare('UPDATE branch_stock SET quantity=0 WHERE product_id=101').run([]); w.raw.prepare('UPDATE products SET stock_quantity=0 WHERE id=101').run([]); w.raw.prepare('UPDATE products SET is_active=0 WHERE id=101').run([]) }) })
@@ -179,9 +180,9 @@ const MUTANTS = [
 async function datesNotBranch(w) {
   const made = await ic(w, 'admin', 'POST', '/tasks', { branchId: BRANCH, requestId: w.rid('iss'), productIds: [130, 131] }); const task = made.json.item.id; await sleep(4)
   assert.equal((await ic(w, 'emp1', 'POST', `/tasks/${task}/pickup`, { requestId: w.rid('pick') })).status, 201)
-  assert.equal((await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [
+  assert.equal((await ic(w, 'emp1', 'POST', '/submissions', explained({ branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [
     { productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: 2, seen: 3 }, { batchId: 1302, scope: 'lot', counted: 7, seen: 7 }] },
-    { productId: 131, lots: [{ batchId: 1311, scope: 'lot', counted: lotQty(w, 1311) - 1, seen: lotQty(w, 1311) }, { batchId: 1312, scope: 'lot', counted: lotQty(w, 1312), seen: lotQty(w, 1312) }] }] })).status, 201)
+    { productId: 131, lots: [{ batchId: 1311, scope: 'lot', counted: lotQty(w, 1311) - 1, seen: lotQty(w, 1311) }, { batchId: 1312, scope: 'lot', counted: lotQty(w, 1312), seen: lotQty(w, 1312) }] }] }))).status, 201)
   w.stockWrite(() => { w.raw.prepare('UPDATE branch_stock SET quantity=quantity+10 WHERE product_id=130 AND branch_id=?').run([BRANCH]) }) // 10 units on no date, no movement
   assert.equal((await approve(w, task)).status, 200)
   const units = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json.stock_differences
@@ -194,7 +195,7 @@ async function singleCountPartOfProduct(w) {
     w.raw.prepare('UPDATE branch_batch_stock SET quantity=CASE batch_id WHEN 1301 THEN 6 ELSE 0 END WHERE batch_id IN (1301,1302) AND branch_id=?').run([BRANCH])
     w.raw.prepare('UPDATE branch_stock SET quantity=6 WHERE product_id=130 AND branch_id=?').run([BRANCH])
   })
-  const counted = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), lines: [{ productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: 15, seen: 6 }] }] })
+  const counted = await ic(w, 'emp1', 'POST', '/submissions', explained({ branchId: BRANCH, requestId: w.rid('sub'), lines: [{ productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: 15, seen: 6 }] }] }))
   assert.equal(counted.status, 201, JSON.stringify(counted.json))
   w.stockWrite(() => { w.raw.prepare('UPDATE branch_stock SET quantity=16 WHERE product_id=130 AND branch_id=?').run([BRANCH]) })
   const id = counted.json.item.id
@@ -208,9 +209,9 @@ async function countedTotalIsSet(w) {
   w.stockWrite(() => { w.raw.prepare('UPDATE branch_stock SET quantity=16 WHERE product_id=130 AND branch_id=?').run([BRANCH]) })
   const made = await ic(w, 'admin', 'POST', '/tasks', { branchId: BRANCH, requestId: w.rid('iss'), productIds: [130] }); const task = made.json.item.id; await sleep(4)
   assert.equal((await ic(w, 'emp1', 'POST', `/tasks/${task}/pickup`, { requestId: w.rid('pick') })).status, 201)
-  const byDate = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: 15, seen: 3 }, { batchId: 1302, scope: 'lot', counted: 7, seen: 7 }] }] })
+  const byDate = await ic(w, 'emp1', 'POST', '/submissions', explained({ branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: 15, seen: 3 }, { batchId: 1302, scope: 'lot', counted: 7, seen: 7 }] }] }))
   assert.equal(byDate.status, 409, JSON.stringify(byDate.json)); assert.equal(byDate.json.code, 'inventory_check_total_only'); assert.deepEqual(byDate.json.productIds, [130])
-  assert.equal((await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 130, countedQuantity: 15, seenQuantity: 16 }] })).status, 201)
+  assert.equal((await ic(w, 'emp1', 'POST', '/submissions', explained({ branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 130, countedQuantity: 15, seenQuantity: 16 }] }))).status, 201)
   assert.equal((await approve(w, task)).status, 200)
   const [unit] = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json.stock_differences
   const answered = await post(w, bodyOf(w, unit, BRANCH)); assert.equal(answered.status, 200, JSON.stringify(answered.json))
@@ -232,7 +233,7 @@ async function countedTwoDates(w, { a = 15, b = 0, branch = 16 } = {}) {
   holdsOnDates(w, 6, 10, branch)
   const made = await ic(w, 'admin', 'POST', '/tasks', { branchId: BRANCH, requestId: w.rid('iss'), productIds: [130] }); const task = made.json.item.id; await sleep(4)
   assert.equal((await ic(w, 'emp1', 'POST', `/tasks/${task}/pickup`, { requestId: w.rid('pick') })).status, 201)
-  const counted = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: a, seen: 6 }, { batchId: 1302, scope: 'lot', counted: b, seen: 10 }] }] })
+  const counted = await ic(w, 'emp1', 'POST', '/submissions', explained({ branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: a, seen: 6 }, { batchId: 1302, scope: 'lot', counted: b, seen: 10 }] }] }))
   assert.equal(counted.status, 201, JSON.stringify(counted.json))
   assert.equal((await approve(w, task)).status, 200)
   await sleep(4)
@@ -284,7 +285,7 @@ async function datesOneMoved(w) {
   holdsOnDates(w, 6, 10, 21); addDate(w, 1303, 130, BRANCH, 5)
   const made = await ic(w, 'admin', 'POST', '/tasks', { branchId: BRANCH, requestId: w.rid('iss'), productIds: [130] }); const task = made.json.item.id; await sleep(4)
   assert.equal((await ic(w, 'emp1', 'POST', `/tasks/${task}/pickup`, { requestId: w.rid('pick') })).status, 201)
-  const counted = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: 15, seen: 6 }, { batchId: 1302, scope: 'lot', counted: 0, seen: 10 }, { batchId: 1303, scope: 'lot', counted: 5, seen: 5 }] }] })
+  const counted = await ic(w, 'emp1', 'POST', '/submissions', explained({ branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 130, lots: [{ batchId: 1301, scope: 'lot', counted: 15, seen: 6 }, { batchId: 1302, scope: 'lot', counted: 0, seen: 10 }, { batchId: 1303, scope: 'lot', counted: 5, seen: 5 }] }] }))
   assert.equal(counted.status, 201, JSON.stringify(counted.json))
   assert.equal((await approve(w, task)).status, 200)
   w.stockWrite(() => { for (const [batch, by] of [[1302, -1], [1303, 1]]) w.raw.prepare('UPDATE branch_batch_stock SET quantity=quantity+? WHERE batch_id=? AND branch_id=?').run([by, batch, BRANCH]) })
@@ -468,15 +469,16 @@ function shelf(w, a = 2, b = 6, c = 8) {
 async function countedTotal(w, total, seen = 16) {
   const made = await ic(w, 'admin', 'POST', '/tasks', { branchId: BRANCH, requestId: w.rid('iss'), productIds: [130] }); const task = made.json.item.id; await sleep(4)
   assert.equal((await ic(w, 'emp1', 'POST', `/tasks/${task}/pickup`, { requestId: w.rid('pick') })).status, 201)
-  const counted = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 130, countedQuantity: total, seenQuantity: seen }] })
+  const counted = await ic(w, 'emp1', 'POST', '/submissions', explained({ branchId: BRANCH, requestId: w.rid('sub'), taskId: task, lines: [{ productId: 130, countedQuantity: total, seenQuantity: seen }] }))
   assert.equal(counted.status, 201, JSON.stringify(counted.json))
   assert.equal((await approve(w, task)).status, 200)
   await sleep(4)
   const [unit] = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json.stock_differences
   return unit
 }
-const spreadBody = (w, unit) => ({ type: 'set', setScope: 'lot', productId: unit.product_id, branchId: BRANCH, total: unit.counted, expectedBranchQuantity: unit.stock_now,
-  lots: unit.spread.map((line) => ({ batchId: line.batch_id, quantity: line.to, expectedLotQuantity: line.from })), reason: 'Count approved', client_request_id: w.rid('inventory_set') })
+// Parity: the body is the one the page's own builder makes from the unit, posted to the real handler.
+let pageApproval
+const spreadBody = (w, unit) => pageApproval.stockSetBody(unit, BRANCH, 'Count approved', w.rid('inventory_set'))
 const onShelf = (w) => [lotQty(w, 1301), lotQty(w, 1302), lotQty(w, C_DATE), branchQty(w, 130)]
 const moves = (w) => w.rows('SELECT batch_id,movement_type,quantity,total_cost_usd FROM inventory_movements WHERE product_id=130 ORDER BY batch_id').map((r) => [r.batch_id, r.movement_type, r.quantity, r.total_cost_usd])
 async function setTotal(w, total) {
@@ -595,6 +597,7 @@ const SCENARIOS = { ...TOTALS, datesAnswerLost, datesAnswerNever, datesAnswerUnr
 
 async function main() {
   const fs = require('node:fs'), path = require('node:path')
+  pageApproval = await import('../../frontend/src/components/inventory/inventoryCheckTaskApproval.ts')
   for (const [name, run] of Object.entries(SCENARIOS)) await check(name, async () => run(world()))
   if (failures.length) { console.log(`FAILED: ${failures.join(', ')}`); process.exit(1) }
   if (process.argv.includes('--no-mutants')) { console.log('mutants skipped'); return }

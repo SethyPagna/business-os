@@ -103,8 +103,6 @@ const fixture = String.raw`
       <ListModule.default products={listProducts} drafts={drafts} selecting={editable} canViewStock={showStock} canViewCounts={showStock} focusRequest={focusRequest} t={t} onOpenProduct={() => {}}
         priceText={usd => '$' + Number(usd).toFixed(2)} promotionRules={[]} exchangeRate={4100}
         onCount={(product, value) => patch(product, current => ({ count: value, checked: false, selected: value.trim() !== '' ? true : current.selected }))}
-        onMatches={product => patch(product, () => ({ count: String(product.quantity), checked: true, selected: true }))}
-        onDiffers={product => patch(product, () => ({ count: '', checked: false, selected: true }))}
         onClear={product => patch(product, () => ({ count: '', checked: false, selected: false, note: '' }))}
         onNote={(product, value) => patch(product, () => ({ note: value }))} />
     </>
@@ -122,6 +120,8 @@ const ready = `document.querySelector('[data-inventory-check-row="1"]')`
 const visible = `(node) => node.getClientRects().length > 0`
 const focusedIn = (selector: string) => `(() => { const node = document.querySelector(${JSON.stringify(selector)}); return !!node && node === document.activeElement })()`
 const type = async (text: string) => { await browser.send('Input.insertText', { text }) }
+// The window is drawn once, then moved to its button and slid 4 px (120 ms in all). A click aimed in its first 20 ms lands beside it, so wait until it stands still.
+const popoverStands = () => waitFor('popover open and standing still', "(() => { const total = document.querySelector('[data-inventory-check-popover] [data-popover-total]'); if (!total) return false; const box = total.getBoundingClientRect(); const at = box.left + ' ' + box.top; const now = performance.now(); if (!window.__stands || window.__stands.at !== at) { window.__stands = { at, since: now }; return false } return now - window.__stands.since >= 100 })()")
 const saves = () => browser.evaluate<Array<{ id: number; patch: Record<string, unknown>; expectedRevision: number }>>('window.__saves')
 const waitFor = async (label: string, expression: string) => { await browser.waitFor(label, async () => (await browser.evaluate<boolean>(expression)) ? true : null, 8000) }
 const lefts = (selector: string) => browser.evaluate<number[]>(`Array.from(document.querySelectorAll(${JSON.stringify(selector)})).filter(${visible}).map(node => Math.round(node.getBoundingClientRect().left * 10) / 10)`)
@@ -311,23 +311,24 @@ await browser.run('PASS Inventory count sheet and list: aligned columns, count e
   assert.equal(await browser.evaluate("document.querySelectorAll('[data-check-note]').length"), 1, 'and only a waiting count has one')
   assert.equal(await browser.evaluate("document.querySelectorAll('[data-check-action=\"status\"]').length"), 16, 'a status icon on every real product, none on the family header')
   assert.equal(await browser.evaluate("document.querySelectorAll('" + row(20) + " [data-check-action], " + row(20) + " [data-check-count]').length"), 0)
-  // A count typed in the row picks it; the status popover's tick fills the stock; a differing count asks for a note; the bar's mark answers the whole page.
+  // A count typed in the row or in its popover picks it; a differing count asks for a note; the bar's mark answers the whole page.
   await browser.mouseClick(row(1) + ' [data-check-count]')
   await type('10')
   await waitFor('row 1 picked', 'window.__drafts[1] && window.__drafts[1].selected === true && window.__drafts[1].count === "10"')
   assert.equal(await browser.evaluate("document.querySelector('[data-selected-count]').textContent"), '1 counted')
   assert.equal(await browser.evaluate("document.querySelector('" + row(1) + "').hasAttribute('data-selected')"), true, 'typing a count picks the row')
   await browser.mouseClick(row(3) + ' [data-check-action="status"]')
-  await waitFor('popover open', "document.querySelector('[data-inventory-check-popover]') !== null")
-  await browser.mouseClick('[data-popover-action="matches"]')
-  await waitFor('row 3 checked', 'window.__drafts[3] && window.__drafts[3].checked === true')
-  assert.equal(await browser.evaluate("document.querySelector('" + row(3) + " [data-check-count]').value"), '10', 'the tick fills the stock')
+  await popoverStands()
+  await browser.mouseClick('[data-popover-total]')
+  await type('10')
+  await waitFor('row 3 counted', 'window.__drafts[3] && window.__drafts[3].count === "10"')
+  assert.equal(await browser.evaluate("document.querySelector('" + row(3) + " [data-check-count]').value"), '10', 'the popover total is the row count')
   await browser.mouseClick('[data-popover-action="close"]')
   await waitFor('popover closed', "document.querySelector('[data-inventory-check-popover]') === null")
   // Focus (14 Nov round 2b, review F4): every way out of the popover hands focus back to the status icon it opened from, unless the person tapped into another input.
   const statusOf = (id: number) => row(id) + ' [data-check-action="status"]'
   const focusIs = (selector: string) => "document.activeElement === document.querySelector('" + selector + "')"
-  const openPopover = async (id: number) => { await browser.mouseClick(statusOf(id)); await waitFor('popover open', "document.querySelector('[data-inventory-check-popover]') !== null") }
+  const openPopover = async (id: number) => { await browser.mouseClick(statusOf(id)); await popoverStands() }
   await waitFor('X returned focus to the status icon', focusIs(statusOf(3)))
   assert.equal(await browser.evaluate("document.querySelector('[data-inventory-check-popover]')"), null)
   await openPopover(3)

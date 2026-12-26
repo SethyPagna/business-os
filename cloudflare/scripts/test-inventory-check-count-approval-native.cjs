@@ -5,6 +5,7 @@
 // that names a task holds only that task's products; the units of a count (still the newest count, differing lines, no stock field); the queue filter and chip; the alerts; the cost of the new writer.
 //
 // Run: node scripts/test-inventory-check-count-approval-native.cjs
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const { buildWorld, COUNTER } = require('./harness/count-tasks-world.cjs')
 const { person } = require('./harness/inv-app.cjs')
@@ -23,7 +24,7 @@ const EXTRA = {
 const world = () => { const w = buildWorld({}, EXTRA); w.app.setSwitch('ic_fix_stock', 'off'); return w } // production: the per-count approval machine is OFF
 const ic = (w, who, method, url, body) => w.call(who, method, `/api/inventory-checks${url}`, body)
 const plain = (productId, counted, seen = 10, extra = {}) => ({ productId, countedQuantity: counted, seenQuantity: seen, ...extra })
-const submit = (w, who, lines, extra = {}) => ic(w, who, 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), lines, ...extra })
+const submit = (w, who, lines, extra = {}) => ic(w, who, 'POST', '/submissions', explained({ branchId: BRANCH, requestId: w.rid('sub'), lines, ...extra }))
 const row = (w, id) => w.row('SELECT status,revision,approval_state,waiting_at,approved_by,approved_by_name,approved_at FROM inventory_check_sessions WHERE id=?', id)
 const approveCount = (w, who, id, requestId = w.rid('apc')) => ic(w, who, 'POST', `/sessions/${id}/approve`, { requestId })
 const approveTask = (w, who, id) => ic(w, who, 'POST', `/tasks/${id}/approve`, { requestId: w.rid('apt') })
@@ -312,9 +313,9 @@ async function alerts() {
   try {
     const w = world()
     const key = w.rid('sub')
-    const one = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: key, lines: [plain(100, 10)] }); const id = one.json.item.id
+    const one = await ic(w, 'emp1', 'POST', '/submissions', explained({ branchId: BRANCH, requestId: key, lines: [plain(100, 10)] })); const id = one.json.item.id
     assert.deepEqual(calls, [['created', 'count', id]], 'one request per ordinary submission')
-    await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: key, lines: [plain(100, 10)] })
+    await ic(w, 'emp1', 'POST', '/submissions', explained({ branchId: BRANCH, requestId: key, lines: [plain(100, 10)] }))
     assert.equal(calls.length, 1, 'a replay is told once')
     const task = await issue(w, [101]); await pickup(w, 'emp1', task); calls.length = 0
     const named = await submit(w, 'emp1', [plain(101, 10)], { taskId: task }); assert.equal(named.status, 201)

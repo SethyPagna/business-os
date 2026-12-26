@@ -4,6 +4,7 @@
 // is final, is idempotent, and is refused for the wrong person, the wrong product and the wrong moment.
 //
 // Run: node scripts/test-inventory-check-submissions-http.cjs
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -84,7 +85,7 @@ async function send(route, method, url, body, actor = ADMIN, env = {}) {
 }
 const products = (query = '', actor = ADMIN) => send(productsRoute, 'GET', `/${query ? `?${query}` : ''}`, undefined, actor)
 const sessions = (method, url, body, actor = ADMIN) => send(sessionsRoute, method, url, body, actor)
-const submit = (lines, over = {}, actor = COUNTER) => sessions('POST', '/submissions', { branchId: 1, requestId: 'submit-request-01', lines, ...over }, actor)
+const submit = (lines, over = {}, actor = COUNTER) => sessions('POST', '/submissions', explained({ branchId: 1, requestId: 'submit-request-01', lines, ...over }), actor)
 const physical = () => ['products', 'product_batches', 'branch_stock', 'branch_batch_stock', 'damaged_stock_lots', 'sales', 'sale_items', 'inventory_movements', 'audit_logs'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row })))
 const metadata = () => ['inventory_check_sessions', 'inventory_check_items', 'inventory_check_events'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row })))
 const counts = () => metadata().map(rows => rows.length)
@@ -106,7 +107,7 @@ function twoLots(productId = 910001, second = 920001, quantity = 4) {
 const planTier = load(path.join(__dirname, '../src/lib/planTier.ts'))
 const lotSubmit = async (lines, over = {}, actor = COUNTER, env = {}) => {
   planTier.__resetPlanTierCacheForTests()
-  try { return await send(sessionsRoute, 'POST', '/submissions', { branchId: 1, requestId: 'lot-request-001', lines, ...over }, actor, env) } finally { planTier.__resetPlanTierCacheForTests() }
+  try { return await send(sessionsRoute, 'POST', '/submissions', explained({ branchId: 1, requestId: 'lot-request-001', lines, ...over }), actor, env) } finally { planTier.__resetPlanTierCacheForTests() }
 }
 const lotLine = (productId, lots, extra = {}) => ({ productId, lots, ...extra })
 const lot = (batchId, counted, seen) => ({ batchId, scope: 'lot', counted, ...(seen === undefined ? {} : { seen }) })
@@ -209,7 +210,7 @@ async function lotMain() {
     const { getDb } = load(path.join(__dirname, '../src/lib/db.ts'))
     const { createInventoryCheckLotSubmission, inventoryCheckDigest } = load(path.join(__dirname, '../src/lib/inventoryCheckSessions.ts'))
     const who = { id: COUNTER, tokenHash: await inventoryCheckDigest('token-' + COUNTER) }
-    const run = (maxLinesPerProduct, lots, requestId) => createInventoryCheckLotSubmission(getDb({ DB: binding() }), who, { branchId: 1, requestId, lines: [lotLine(910001, lots)] }, { maxLines: 500, maxProducts: 500, maxLinesPerProduct })
+    const run = (maxLinesPerProduct, lots, requestId) => createInventoryCheckLotSubmission(getDb({ DB: binding() }), who, explained({ branchId: 1, requestId, lines: [lotLine(910001, lots)] }), { maxLines: 500, maxProducts: 500, maxLinesPerProduct })
     await assert.rejects(() => run(3, [lot(910001, 5, 5), lot(920001, 4, 4)], 'cap-three-0001'), error => error.code === 'inventory_check_lots_incomplete', 'three stocked dates are within a cap of 3: all must be named')
     const before = metadata(), stock = physical()
     await assert.rejects(() => run(2, [lot(910001, 5, 5), lot(920001, 4, 4)], 'cap-two-00001'), error => error.code === 'inventory_check_total_only' && error.status === 409 && error.details.productIds.join() === '910001', 'three stocked dates are over a cap of 2: counted as one total')
@@ -506,15 +507,15 @@ async function lotMain() {
     const who = { id: COUNTER, tokenHash: await inventoryCheckDigest(`token-${COUNTER}`) }
     const told = []
     const options = { approvals: true, maxLines: 60, maxLinesPerProduct: 50, onApprovalCreated: async created => { told.push(['created', created.sessionId]) }, onApprovalsReplaced: async replaced => { told.push(['replaced', ...replaced.sessionIds]) } }
-    const matching = await createInventoryCheckLotSubmission(handle, who, { branchId: 1, requestId: 'alert-request-01', lines: [lotLine(910001, [lot(910001, 5, 5), lot(920001, 4, 4)])] }, options)
+    const matching = await createInventoryCheckLotSubmission(handle, who, explained({ branchId: 1, requestId: 'alert-request-01', lines: [lotLine(910001, [lot(910001, 5, 5), lot(920001, 4, 4)])] }), options)
     assert.equal(matching.created, true); assert.deepEqual(told, [], 'counts that match stock queue nothing and tell nobody')
-    const first = await createInventoryCheckLotSubmission(handle, who, { branchId: 1, requestId: 'alert-request-02', lines: [lotLine(910001, [lot(910001, 4, 5), lot(920001, 4, 4)])] }, options)
+    const first = await createInventoryCheckLotSubmission(handle, who, explained({ branchId: 1, requestId: 'alert-request-02', lines: [lotLine(910001, [lot(910001, 4, 5), lot(920001, 4, 4)])] }), options)
     assert.deepEqual(told, [['created', first.item.id]], 'a differing count is announced once, by its session')
-    const second = await createInventoryCheckLotSubmission(handle, who, { branchId: 1, requestId: 'alert-request-03', lines: [lotLine(910001, [lot(910001, 3, 5), lot(920001, 4, 4)])] }, options)
+    const second = await createInventoryCheckLotSubmission(handle, who, explained({ branchId: 1, requestId: 'alert-request-03', lines: [lotLine(910001, [lot(910001, 3, 5), lot(920001, 4, 4)])] }), options)
     assert.ok(told.some(entry => entry[0] === 'replaced' && entry[1] === first.item.id), 'the replaced approval is announced as replaced')
     assert.ok(told.some(entry => entry[0] === 'created' && entry[1] === second.item.id), 'and the newer count as created')
     const size = told.length
-    const replay = await createInventoryCheckLotSubmission(handle, who, { branchId: 1, requestId: 'alert-request-03', lines: [lotLine(910001, [lot(910001, 3, 5), lot(920001, 4, 4)])] }, options)
+    const replay = await createInventoryCheckLotSubmission(handle, who, explained({ branchId: 1, requestId: 'alert-request-03', lines: [lotLine(910001, [lot(910001, 3, 5), lot(920001, 4, 4)])] }), options)
     assert.equal(replay.created, false); assert.equal(told.length, size, 'a replay announces nothing')
     planTier.__resetPlanTierCacheForTests()
   })
@@ -549,10 +550,10 @@ async function lotMain() {
     const handle = getDb({ DB: binding() })
     const who = { id: COUNTER, tokenHash: await inventoryCheckDigest('token-' + COUNTER) }
     const limits = { maxLines: 2, maxProducts: 500, maxLinesPerProduct: 50 }
-    await assert.rejects(() => createInventoryCheckLotSubmission(handle, who, { branchId: 1, requestId: 'plain-three-01', lines: plain(3) }, limits), error => error.code === 'inventory_check_too_many_lines' && error.status === 400, 'three plain lines cost 3 against a cap of 2')
-    const two = await createInventoryCheckLotSubmission(handle, who, { branchId: 1, requestId: 'plain-two-001', lines: plain(2) }, limits)
+    await assert.rejects(() => createInventoryCheckLotSubmission(handle, who, explained({ branchId: 1, requestId: 'plain-three-01', lines: plain(3) }), limits), error => error.code === 'inventory_check_too_many_lines' && error.status === 400, 'three plain lines cost 3 against a cap of 2')
+    const two = await createInventoryCheckLotSubmission(handle, who, explained({ branchId: 1, requestId: 'plain-two-001', lines: plain(2) }), limits)
     assert.equal(two.created, true, 'two plain lines fit a cap of 2')
-    await assert.rejects(() => createInventoryCheckLotSubmission(handle, who, { branchId: 1, requestId: 'plain-prod-001', lines: plain(3) }, { ...limits, maxLines: 100, maxProducts: 2 }), error => error.code === 'inventory_check_too_many_products', 'the product cap is its own refusal')
+    await assert.rejects(() => createInventoryCheckLotSubmission(handle, who, explained({ branchId: 1, requestId: 'plain-prod-001', lines: plain(3) }), { ...limits, maxLines: 100, maxProducts: 2 }), error => error.code === 'inventory_check_too_many_products', 'the product cap is its own refusal')
     planTier.__resetPlanTierCacheForTests()
   })
 }

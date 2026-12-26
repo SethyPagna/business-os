@@ -156,6 +156,7 @@ async function employeeSubmits(browser: Browser, testInfo: TestInfo, world: Worl
   await expect(row(page, 11)).toBeVisible({ timeout: 30_000 })
   await row(page, 11).locator('[data-check-count]').fill(String(STOCK))
   await row(page, 12).locator('[data-check-count]').fill(String(world.counted12))
+  for (const reason of await page.locator('[data-check-reason]').all()) await reason.fill('Counted again')
   await page.locator('[data-selection-action="submit"]').click()
   await confirm(page, EN.inventory_check_submit)
   await expect.poll(() => world.submissions.length).toBe(1)

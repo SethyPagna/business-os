@@ -215,8 +215,9 @@ async function idleTenMinutes(page: ResolveBrowser) {
   await page.send('Emulation.setVirtualTimePolicy', { policy: 'advance', budget: 600_000 })
   const waited = await page.waitFor('ten virtual minutes', async () => (await page.evaluate<number>(`Date.now()`)) - started >= 600_000 ? true : null, 120_000)
   assert.ok(waited)
-  await page.send('Emulation.setVirtualTimePolicy', { policy: 'advance' })
+  // The list is read while the clock is still held: a clock running free adds reads on a busy machine.
   const after = await page.evaluate<string[]>(`window.__calls.slice()`)
+  await page.send('Emulation.setVirtualTimePolicy', { policy: 'advance' })
   // owner rule 4 Dec: the visible board re-reads itself every 30 s (20 reads in ten minutes) and nothing else is asked
   const added = after.slice(before.length)
   assert.deepEqual(after.slice(0, before.length), before, 'the earlier requests are untouched')
