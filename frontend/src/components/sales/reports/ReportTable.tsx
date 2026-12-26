@@ -245,7 +245,7 @@ export default function ReportTable<Row>({
       </span>
     )
     return (
-      <th key={c.key} className={[numeric ? '!text-right' : '', 'whitespace-nowrap'].join(' ').trim()} aria-sort={active ? (sort?.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+      <th key={c.key} className={[numeric ? '!text-right' : '!text-left', 'whitespace-nowrap'].join(' ').trim()} aria-sort={active ? (sort?.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
         {onSortChange ? (
           <button type="button" className="h-[var(--ui-row-h)] w-full cursor-pointer text-inherit hover:text-[var(--ui-ink)]" style={{ textAlign: numeric ? 'right' : 'left' }} onClick={() => onSortChange(toggleSort(sort, c.key, c.sortDir || (numeric ? 'desc' : 'asc')))}>
             {content}
@@ -291,7 +291,7 @@ export default function ReportTable<Row>({
                     // `.detail-scroll-text` (styles/main.css) keeps the
                     // whole name on one line and scrolls it sideways, so
                     // nothing is hidden and nothing has to be hovered.
-                    <td key={c.key} className={[numeric ? 'text-right whitespace-nowrap' : 'max-w-[200px]', c.emphasis ? 'font-medium' : '', !c.emphasis && isCountKind(c.kind) ? 'text-[var(--ui-ink-2)]' : ''].join(' ').trim()}>
+                    <td key={c.key} className={[numeric ? 'text-right whitespace-nowrap' : 'max-w-[200px] !text-left', c.emphasis ? 'font-medium' : '', !c.emphasis && isCountKind(c.kind) ? 'text-[var(--ui-ink-2)]' : ''].join(' ').trim()}>
                       {numeric ? formatCell(c, row, fmtMoney) : <span className="detail-scroll-text">{formatCell(c, row, fmtMoney)}</span>}
                     </td>
                   )
