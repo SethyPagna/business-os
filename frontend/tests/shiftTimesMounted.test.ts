@@ -120,7 +120,7 @@ await runTest('the Close form: an employee has no time to pick, is told the shif
   const popup = await mountPopup(EMPLOYEE, openShift)
   try {
     await popup.page.click(closeButtons(popup)[0])
-    assert.equal(popup.page.findAll((node) => node.tagName === 'INPUT' && (node.getAttribute('aria-label') ?? '').startsWith(en.shift_close_time_required)).length, 0,
+    assert.equal(popup.page.findAll((node) => node.tagName === 'INPUT' && (node.getAttribute('aria-label') ?? '').startsWith(en.shift_close_time_label)).length, 0,
       'no closing-time field is offered to an employee')
     assert.ok(popup.page.text().includes(en.shift_close_time_admin_only), 'the translated line says the shift closes now')
     const buttons = closeButtons(popup)
@@ -138,7 +138,7 @@ await runTest('the Close form: an administrator picks the time and the request c
   try {
     await popup.page.click(closeButtons(popup)[0])
     for (const part of [en.date, en.time]) {
-      assert.equal(popup.isDisabled(popup.input(en.shift_close_time_required, part)), false, `Closing ${part} is enabled for an administrator`)
+      assert.equal(popup.isDisabled(popup.input(en.shift_close_time_label, part)), false, `Closing ${part} is enabled for an administrator`)
     }
     const buttons = closeButtons(popup)
     await popup.page.click(buttons[buttons.length - 1])

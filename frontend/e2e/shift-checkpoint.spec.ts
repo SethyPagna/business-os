@@ -190,7 +190,7 @@ test('History fences late mutation after permission A-B-A and accepts current su
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button').filter({ has: page.getByText('SHIFT-2', { exact: true }) }).click()
   await dialog.getByRole('button', { name: 'Cancel shift', exact: true }).click()
-  await dialog.getByRole('textbox', { name: 'Cancellation reason (required)', exact: true }).fill('Synthetic local test only')
+  await dialog.getByRole('textbox', { name: 'Cancellation reason', exact: true }).fill('Synthetic local test only')
   state.holdCancel = true
   await dialog.getByRole('button', { name: 'Cancel shift', exact: true }).last().click()
   await expect.poll(() => state.heldCancels.length).toBe(1)
@@ -205,7 +205,7 @@ test('History fences late mutation after permission A-B-A and accepts current su
   await expect(dialog).toContainText('SHIFT-3')
   state.holdCancel = false
   await dialog.getByRole('button', { name: 'Cancel shift', exact: true }).click()
-  await dialog.getByRole('textbox', { name: 'Cancellation reason (required)', exact: true }).fill('Current synthetic success')
+  await dialog.getByRole('textbox', { name: 'Cancellation reason', exact: true }).fill('Current synthetic success')
   await dialog.getByRole('button', { name: 'Cancel shift', exact: true }).last().click()
   await expect(dialog).toContainText('SAVED-3')
   await expect(page.locator(APP_ROOT)).toBeVisible()

@@ -1,6 +1,7 @@
 import Sentences from '../shared/Sentences.tsx'
 import { useState } from 'react'
 import Modal from '../shared/Modal'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
 import { useApp } from '../../AppContext'
 import { openShift, reopenShift, shiftOpeningCounts, type ShiftState } from '../../api/shiftTransport.ts'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
@@ -125,7 +126,7 @@ function ReopenForm({ shift, onDone }: { shift: NonNullable<ShiftState['shift']>
     <Modal title={t('shift_reopen_title')} size="sm" onClose={() => { if (!busy) onDone() }} unsavedChanges={{ dirty: reason.trim() !== '' }}>
       <div className="space-y-3">
         <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">{t('shift_reopen_hint')}</p>
-        <label className="block text-xs font-semibold">{t('shift_reopen_reason')}
+        <label className="block text-xs font-semibold">{t('shift_reopen_reason_label')}<RequiredMark />
           <textarea className="input mt-1 min-h-20" required autoFocus disabled={busy} value={reason} onChange={(event) => setReason(event.target.value)} />
         </label>
         <ShiftSubmitRow reason={blocker} busy={busy} label={t('shift_action_reopen')} onClick={() => void submit()} />

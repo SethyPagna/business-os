@@ -16,6 +16,7 @@ import ShiftSummary from './ShiftSummary.tsx'
 import { lateCloseReview } from './shiftReportModel.ts'
 import { shiftCloseTimeRefusalText } from './shiftCloseTimeError.ts'
 import { isAdminControlUser } from '../../utils/permissions.ts'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
 import ShiftHeaderRow, { ShiftCodeBreaks } from './ShiftHeaderRow.tsx'
 import ShiftCountPair, { ShiftSubmitRow, shiftCashUsedLabels, shiftCountBlockerKey } from './ShiftCountFields.tsx'
 import {
@@ -728,7 +729,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
                     <div className="space-y-3 rounded-xl border border-gray-200 p-3 dark:border-zinc-700">
                       <h3 className="text-sm font-semibold">{t('shift_amend')}</h3>
                       <fieldset disabled={saving || pending} className="grid min-w-0 gap-3 sm:grid-cols-2 [&_input]:min-w-0 [&_input]:max-w-full">
-                        <div className="text-xs"><span className="block">{t('shift_opened_at')}</span><DateTimeEntryInput className="mt-1" value={edit.openedAt} disabled={!canChooseShiftTime()} onChange={(next) => setEdit({ ...edit, openedAt: next })} t={t} dateAriaLabel={`${t('shift_opened_at')} · ${t('date')}`} timeAriaLabel={`${t('shift_opened_at')} · ${t('time')}`} /></div>
+                        <div className="text-xs"><span className="block">{t('shift_opened_at')}<RequiredMark /></span><DateTimeEntryInput className="mt-1" value={edit.openedAt} disabled={!canChooseShiftTime()} onChange={(next) => setEdit({ ...edit, openedAt: next })} t={t} dateAriaLabel={`${t('shift_opened_at')} · ${t('date')}`} timeAriaLabel={`${t('shift_opened_at')} · ${t('time')}`} /></div>
                         <div className="text-xs"><span className="block">{t('shift_closed_at')}</span><DateTimeEntryInput className="mt-1" value={edit.closedAt} disabled={!selected.closed_at || !canChooseShiftTime()} onChange={(next) => setEdit({ ...edit, closedAt: next })} t={t} dateAriaLabel={`${t('shift_closed_at')} · ${t('date')}`} timeAriaLabel={`${t('shift_closed_at')} · ${t('time')}`} /></div>
                         {canChooseShiftTime() ? null : <p className="text-xs leading-relaxed text-gray-600 dark:text-gray-300 sm:col-span-2">{t('shift_time_admin_only')}</p>}
                         <ShiftCountPair className="sm:col-span-2" label={t('shift_opening_cash')} usdLabel={t('shift_float_usd')} khrLabel={t('shift_float_khr')} usd={edit.openingUsd} khr={edit.openingKhr} storedKhr={selected?.opening_float_khr} onUsd={(value) => setEdit({ ...edit, openingUsd: value })} onKhr={(value) => setEdit({ ...edit, openingKhr: value })} />
@@ -736,7 +737,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
                         <ShiftCountPair className="sm:col-span-2" label={t('shift_counted_cash')} usdLabel={t('shift_counted_usd')} khrLabel={t('shift_counted_khr')} hint={t('shift_registered_cash_hint')} usd={edit.closingUsd} khr={edit.closingKhr} storedKhr={selected?.closing_counted_khr} disabled={!edit.closedAt} onUsd={(value) => setEdit({ ...edit, closingUsd: value })} onKhr={(value) => setEdit({ ...edit, closingKhr: value })} />
                         <label className="text-xs sm:col-span-2">{t('shift_opening_note')}<input className="input mt-1" value={edit.openingNote} onChange={(event) => setEdit({ ...edit, openingNote: event.target.value })} /></label>
                         <label className="text-xs sm:col-span-2">{t('shift_closing_note')}<input className="input mt-1" value={edit.closingNote} disabled={!edit.closedAt} onChange={(event) => setEdit({ ...edit, closingNote: event.target.value })} /></label>
-                        <label className="text-xs font-semibold sm:col-span-2">{t('shift_reason_required')}<textarea className="input mt-1 min-h-20" required value={edit.reason} onChange={(event) => setEdit({ ...edit, reason: event.target.value })} /></label>
+                        <label className="text-xs font-semibold sm:col-span-2">{t('shift_reason_label')}<RequiredMark /><textarea className="input mt-1 min-h-20" required value={edit.reason} onChange={(event) => setEdit({ ...edit, reason: event.target.value })} /></label>
                       </fieldset>
                       <ShiftSubmitRow reason={editReason} busy={saving} label={pending ? t('retry') : t('shift_save_amendment')} onClick={() => void saveEdit()} secondary={cancelAction} />
                     </div>
@@ -756,7 +757,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
                         {!closeIsLate && canChooseShiftTime() && selected.close_before ? <p className="mt-1 text-xs leading-relaxed text-gray-600 dark:text-gray-300"><span className="font-medium">{t('shift_previous_open_close_before')}</span> · {fmtDateTime24(selected.close_before)}</p> : null}</div>
                       <fieldset disabled={saving || pending} className="grid min-w-0 gap-3 sm:grid-cols-2 [&_input]:min-w-0 [&_input]:max-w-full">
                         {closeIsLate ? <div className="space-y-3 sm:col-span-2"><LateCloseFields reason={close.reason} time={close.lateTime} day={selected?.business_date ?? ''} disabled={saving || pending} onReason={(value) => setClose({ ...close, reason: value })} onTime={(value) => setClose({ ...close, lateTime: value })} /></div> : null}
-                        {!closeIsLate && canChooseShiftTime() ? <div className="text-xs font-semibold sm:col-span-2"><span className="block">{t('shift_close_time_required')}</span><DateTimeEntryInput className="mt-1" value={close.closedAt} onChange={(next) => setClose({ ...close, closedAt: next })} t={t} dateAriaLabel={`${t('shift_close_time_required')} · ${t('date')}`} timeAriaLabel={`${t('shift_close_time_required')} · ${t('time')}`} /></div> : null}
+                        {!closeIsLate && canChooseShiftTime() ? <div className="text-xs font-semibold sm:col-span-2"><span className="block">{t('shift_close_time_label')}<RequiredMark /></span><DateTimeEntryInput className="mt-1" value={close.closedAt} onChange={(next) => setClose({ ...close, closedAt: next })} t={t} dateAriaLabel={`${t('shift_close_time_label')} · ${t('date')}`} timeAriaLabel={`${t('shift_close_time_label')} · ${t('time')}`} /></div> : null}
                         <ShiftCountPair className="sm:col-span-2" label={t('shift_additional_cash')} {...shiftCashUsedLabels(t)} hint={t('shift_additional_cash_hint')} hintDetail={t('shift_additional_cash_example')} usd={close.additionalUsd} khr={close.additionalKhr} onUsd={(value) => setClose({ ...close, additionalUsd: value })} onKhr={(value) => setClose({ ...close, additionalKhr: value })} />
                         {closeIsLate
                           ? <div className="sm:col-span-2"><LateCountField hidden={!!selected.close_before} disabled={saving || pending} usd={close.closingUsd} khr={close.closingKhr} onUsd={(value) => setClose({ ...close, closingUsd: value })} onKhr={(value) => setClose({ ...close, closingKhr: value })} /></div>
@@ -771,7 +772,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
                     <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/50 p-3 dark:border-blue-900 dark:bg-blue-950/20">
                       <div><h3 className="text-sm font-semibold">{t('shift_reopen_title')}</h3><p className="mt-1 text-xs leading-relaxed text-gray-600 dark:text-gray-300">{t('shift_reopen_hint')}</p></div>
                       <fieldset disabled={saving || pending} className="grid min-w-0 gap-3 sm:grid-cols-2 [&_input]:min-w-0 [&_input]:max-w-full">
-                        <label className="text-xs font-semibold sm:col-span-2">{t('shift_reopen_reason')}<textarea className="input mt-1 min-h-20" required value={reopen.reason} onChange={(event) => setReopen({ ...reopen, reason: event.target.value })} /></label>
+                        <label className="text-xs font-semibold sm:col-span-2">{t('shift_reopen_reason_label')}<RequiredMark /><textarea className="input mt-1 min-h-20" required value={reopen.reason} onChange={(event) => setReopen({ ...reopen, reason: event.target.value })} /></label>
                         <ShiftCountPair className="sm:col-span-2" disabled label={t('shift_opening_cash')} usdLabel={t('shift_float_usd')} khrLabel={t('shift_float_khr')} hint={t('shift_reopen_float_hint')} usd={countText(selected.closing_counted_usd)} khr={countText(selected.closing_counted_khr)} onUsd={() => undefined} onKhr={() => undefined} />
                         <label className="text-xs sm:col-span-2">{t('shift_opening_note')}<input className="input mt-1" value={reopen.openingNote} onChange={(event) => setReopen({ ...reopen, openingNote: event.target.value })} /></label>
                       </fieldset>
@@ -782,7 +783,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
                   {action === 'cancel' ? (
                     <div className="space-y-3 rounded-xl border border-red-200 bg-red-50/60 p-3 dark:border-red-900 dark:bg-red-950/20">
                       <div><h3 className="text-sm font-semibold">{t('shift_cancel_title')}</h3><p className="mt-1 text-xs leading-relaxed text-gray-600 dark:text-gray-300"><Sentences text={t('shift_cancel_hint')} /></p></div>
-                      <label className="block text-xs font-semibold">{t('shift_cancel_reason')}<textarea className="input mt-1 min-h-20" required maxLength={500} disabled={saving || pending} value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} /></label>
+                      <label className="block text-xs font-semibold">{t('shift_cancel_reason')}<RequiredMark /><textarea className="input mt-1 min-h-20" required maxLength={500} disabled={saving || pending} value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} /></label>
                       <div className="flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={resetAction} disabled={saving || pending}>{t('shift_action_cancel')}</button><button type="button" className="btn-danger" disabled={saving || !cancelReason.trim()} onClick={() => void saveCancel()}>{saving ? t('saving_label') : t('shift_action_cancel_shift')}</button></div>
                     </div>
                   ) : null}
