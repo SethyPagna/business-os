@@ -900,9 +900,9 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
 
   const handleSave = async (form: DeliveryPayload, untouched: UntouchedPhoneFields = ALL_PHONE_FIELDS_SENT) => {
     if (!beginSingleAction(saveInFlightRef)) return
-    if (!String(form.name || '').trim() && !String(form.phone || '').trim()) {
+    if (!String(form.name || '').trim()) {
       finishSingleAction(saveInFlightRef)
-      return notify('Driver name or phone is required', 'error')
+      return notify(t('name_required') || 'Name is required', 'error')
     }
     try {
       const existingSnapshot = selected ? cloneHistorySnapshot(selected) : null
