@@ -144,16 +144,20 @@ try {
     await surface.unmount()
   })
 
-  await check('Escape closes the open filter first and the panel second', async () => {
+  await check('a filter with no choices yet says All in the chosen language', async () => {
+    const surface = await harness.mount({ component: 'components/shared/FilterMenu.tsx', props: { label: 'filters', sections: [{ id: 'period', label: 'Period', options: [] }] }, app: { t: (key: string) => (key === 'all' ? 'KM-ALL' : key), language: 'km' }, doubles: {} })
+    mounted.push(surface)
+    await openPanel(surface)
+    assert.equal(valueButton(surface, 'period').textContent, 'KM-ALL')
+  })
+
+  await check('one Escape closes the panel, with a filter open in it', async () => {
     const surface = await mountMenu(basic)
     await openPanel(surface)
     await openSection(surface, 'branch')
+    assert.ok(choices(surface, 'branch').length > 0, 'a filter is open')
     await pressEscape(surface)
-    assert.ok(panelShown(surface), 'the panel stays')
-    assert.equal(choices(surface, 'branch').length, 0, 'the filter closed')
-    assert.equal(document.activeElement as unknown, valueButton(surface, 'branch'), 'focus returns to the value button')
-    await pressEscape(surface)
-    assert.ok(!panelShown(surface), 'the second Escape closes the panel')
+    assert.ok(!panelShown(surface), 'the panel closed at the first press')
     await surface.unmount()
   })
 

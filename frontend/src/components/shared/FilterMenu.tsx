@@ -3,7 +3,7 @@ import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import Filter from 'lucide-react/dist/esm/icons/filter.js'
 import Search from 'lucide-react/dist/esm/icons/search.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { useApp } from '../../AppContext.tsx'
 import LazyPortalMenu from './LazyPortalMenu'
 
@@ -168,6 +168,7 @@ function summarizeOptions(options: FilterOption[], t?: (key: string) => string, 
     return value && value !== key ? value : fallback
   }
   const allLabel = T('all', 'All')
+  if (!options.length) return allLabel
   const hasRealAllOption = options.length > 0 && isAllOptionId(options[0].id)
   const allOption = hasRealAllOption ? options[0] : undefined
   const restOptions = hasRealAllOption ? options.slice(1) : options
@@ -320,7 +321,7 @@ function FilterMenuSectionRow({
 
   return (
     <div
-      className={`grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-2 rounded-xl p-2 ring-1 transition-colors ${
+      className={`grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-2 rounded-xl px-2 py-1 ring-1 transition-colors ${
         open
           ? 'bg-white ring-primary-200 dark:bg-slate-900 dark:ring-primary-700/60'
           : 'bg-slate-50 ring-slate-100 dark:bg-slate-800 dark:ring-slate-700'
@@ -389,27 +390,8 @@ function FilterMenuPanel({
     ))
     return (activeSection ?? filters[0])?.id ?? null
   })
-  const panelRef = useRef<HTMLDivElement | null>(null)
-
-  // Escape closes the open filter first; with none open it reaches the floating menu, which closes the panel.
-  // Capture phase, because after a mouse pick the focus can still be on the Filters button outside the panel.
-  useEffect(() => {
-    if (openSectionId === null) return undefined
-    const closeOpenFilter = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing) return
-      const layers = document.querySelectorAll('[data-portal-menu-content]')
-      if (!panelRef.current || !layers[layers.length - 1]?.contains(panelRef.current)) return
-      event.preventDefault()
-      event.stopPropagation()
-      panelRef.current.querySelector<HTMLElement>(`[data-filter-value="${openSectionId}"]`)?.focus()
-      setOpenSectionId(null)
-    }
-    document.addEventListener('keydown', closeOpenFilter, true)
-    return () => document.removeEventListener('keydown', closeOpenFilter, true)
-  }, [openSectionId])
-
   return (
-    <div ref={panelRef} className="max-h-[min(32rem,70vh)] overflow-auto rounded-[1.35rem] p-2.5">
+    <div className="max-h-[min(32rem,70vh)] overflow-auto rounded-[1.35rem] p-2.5">
       <div className="mb-2.5 flex items-center justify-between gap-3">
         <div className="text-sm font-semibold text-gray-900 dark:text-white">{label}</div>
         <div className="flex items-center gap-2">
@@ -437,7 +419,7 @@ function FilterMenuPanel({
         </div>
       </div>
 
-      <div className="space-y-1.5">
+      <div className="space-y-1">
         {filters.map((section) => (
           <FilterMenuSectionRow
             key={section.id}
