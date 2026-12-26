@@ -6719,6 +6719,7 @@
   "rpt_couriers": "Couriers",
   "rpt_currency": "Currency",
   "rpt_currency_both": "Both",
+  "rpt_more_ranges": "More ranges",
   "rpt_currency_hint": "Display only. Stored amounts never change; single-currency views convert at the main exchange rate.",
   "rpt_currency_setting": "App setting",
   "rpt_days": "Days",

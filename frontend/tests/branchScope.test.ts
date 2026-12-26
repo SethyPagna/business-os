@@ -305,7 +305,7 @@ await runTest('Dashboard: the branch card and its export entry come from the bra
 
 await runTest('Reports: the branch filter keeps the retired branch (labelled), and the Branches view follows the rows', () => {
   const hub = src('components', 'sales', 'ReportsHub.tsx')
-  assert.match(hub, /showsBranchHistoryFilter\(branchRows\) \? <AppSelect value=\{branchFilter\}/)
+  assert.match(hub, /showsBranchHistoryFilter\(branchRows\) \? \[pickRow\('branch'/)
   assert.match(hub, /branchHistoryLabel\(branch, trh\('inactive', 'Inactive'\)\)/)
   assert.match(hub, /\.\.\.\(branchRows \?\? \[\]\)\.map/, 'every row, active or not, is offered')
   assert.match(hub, /branchComparison: branchRows === null \|\| showsBranchHistoryFilter\(branchRows\)/)

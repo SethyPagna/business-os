@@ -9,22 +9,24 @@ import { useEffect, useState } from 'react'
 // navigation (components/shared/HubSectionNav.tsx), but generic enough for
 // any component that needs to branch on viewport size in JS.
 const COMPACT_MEDIA_QUERY = '(max-width: 767px)'
+// From this width a page may put its controls at one side of the report they make (owner, 24 Dec).
+const WIDE_MEDIA_QUERY = '(min-width: 1280px)'
 
-function readIsCompact(): boolean {
+function readMatches(query: string): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
-  return window.matchMedia(COMPACT_MEDIA_QUERY).matches
+  return window.matchMedia(query).matches
 }
 
-export function useIsCompactViewport(): boolean {
-  // SSR-safe: readIsCompact() returns false when window/matchMedia are
+function useMediaQuery(query: string): boolean {
+  // SSR-safe: readMatches() returns false when window/matchMedia are
   // unavailable (no layout thrash guess, no window.innerWidth read before
   // hydration) -- the effect below reconciles to the real value on mount.
-  const [isCompact, setIsCompact] = useState(readIsCompact)
+  const [matches, setMatches] = useState(() => readMatches(query))
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
-    const mql = window.matchMedia(COMPACT_MEDIA_QUERY)
-    const onChange = (): void => setIsCompact(mql.matches)
+    const mql = window.matchMedia(query)
+    const onChange = (): void => setMatches(mql.matches)
     onChange()
     // Modern addEventListener path; Safari < 14's MediaQueryList only has
     // the older addListener/removeListener pair.
@@ -34,7 +36,15 @@ export function useIsCompactViewport(): boolean {
     }
     mql.addListener(onChange)
     return () => mql.removeListener(onChange)
-  }, [])
+  }, [query])
 
-  return isCompact
+  return matches
+}
+
+export function useIsCompactViewport(): boolean {
+  return useMediaQuery(COMPACT_MEDIA_QUERY)
+}
+
+export function useIsWideViewport(): boolean {
+  return useMediaQuery(WIDE_MEDIA_QUERY)
 }

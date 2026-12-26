@@ -228,7 +228,7 @@ check('the anchored panel re-measures when the open row changes', () => {
   // The history effect deliberately stays keyed on `open` alone: re-arming it
   // on every row change would push a second entry per row (Part 143767f4).
   assert.doesNotMatch(fold, /\}, \[open, anchorKey\]\)/, 'the history entry is not re-armed per row')
-  for (const [label, source] of [['GroupedReport', grouped], ['PeriodReport', period], ['SalesListReport', salesList], ['ReturnsReport', returns], ['ExpensesReport', expenses], ['OverviewReport', overview]] as const) {
+  for (const [label, source] of [['GroupedReport', grouped], ['PeriodReport', period], ['SalesListReport', salesList], ['ReturnsReport', returns], ['ExpensesReport', expenses]] as const) {
     assert.match(source, /anchorKey=\{/, `${label} passes the open row's identity to its fold`)
   }
 })

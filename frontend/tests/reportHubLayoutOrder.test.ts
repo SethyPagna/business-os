@@ -19,23 +19,21 @@ const at = (needle: string) => {
   assert.ok(i >= 0, `render block contains ${needle}`)
   return i
 }
-const controls = at('className="reports-mobile-controls"')
+const controls = at(' : stackedControls}')
 const body = at('{body}')
 assert.ok(controls < body, 'controls come before the report')
 assert.match(hub, /view\.id === 'shift' \? <ShiftReport/, 'Shift is selectable through the same report switch')
 assert.doesNotMatch(hub, /CurrentShiftSummary|ShiftHistoryPanel/, 'no shift overview is appended beneath every report')
 
-// Overview's breakdown choices sit at the top of its body, immediately after
-// the hub controls. The statement no longer repeats those controls with a
-// prose summary before showing the canonical rows.
+// The one report list sits between the controls and the report; the Overview repeats no choices and no prose summary.
+assert.match(hub, /\{reportList\}\s*<\/>/, 'the report list closes the stacked controls')
+assert.ok(controls < body, 'the report list is above the report')
 const overviewRender = overview.slice(overview.lastIndexOf('  return ('))
-const tabs = overviewRender.indexOf("<ChipRail label={tr('details', 'Details')}>")
-const frame = overviewRender.indexOf('<ReportFrame')
-assert.ok(tabs >= 0 && tabs < frame, 'Overview breakdown tabs precede the statement frame')
+assert.doesNotMatch(overview, /ChipRail/, 'the Overview holds no second list of reports')
 assert.doesNotMatch(overviewRender, /summary=\{|summaryNote=/, 'Overview does not render the redundant summary prose')
 
-// Compact tier: Show folds only the date/search card. The one active title,
-// Filters and Show remain together in every report frame.
+// Compact tier: Show folds only the date/search card. The report list, the title,
+// Filters and Show stay.
 assert.match(hub, /const \[controlsFolded, setControlsFolded\] = useState\(false\)/, 'the card starts open')
 assert.match(hub, /if \(compact\) setControlsFolded\(true\)/, 'Show folds the compact date card')
 assert.match(hub, /\{compact \? \(controlsFolded \? foldedControls : \(/, 'only the compact tier folds')
@@ -51,30 +49,24 @@ assert.match(folded, /<button\s+type="button"\s+className="flex min-h-\[44px\] m
 assert.match(hub, /import \{[^}]*rangeSubtitle[^}]*\} from '\.\/reports\/reportTypes\.ts'/)
 
 const reportControl = hub.slice(hub.indexOf('const reportControlRow'), hub.indexOf('const viewProps'))
-const viewPicker = hub.slice(hub.indexOf('const viewPicker'), hub.indexOf('const searchSlot'))
 assert.match(hub, /const views = useMemo\(\(\) => visibleReportViews\(perms, reportScope\), \[perms, reportScope\]\)/, 'report views remain derived from effective permissions (and the branch rows, for the Branches report)')
-assert.match(hub, /const viewOptions = views\.map\(\(v\) => \(\{ value: v\.id, label: trh\(v\.labelKey, v\.fallback\) \}\)\)/, 'picker options preserve every permission-scoped view and its translated label')
-assert.match(viewPicker, /options=\{viewOptions\}/, 'the title picker receives the permission-scoped report options')
-assert.match(viewPicker, /style=\{\{ width: 'auto', flex: '1 1 0%' \}\}/, 'the title picker consumes all header space left by the fixed actions')
-assert.match(viewPicker, /onChange=\{\(value\) => \{ if \(isReportViewId\(value\)\) setViewId\(value\) \}\}/, 'every valid report option selects its corresponding report view')
-assert.match(reportControl, /\{viewPicker\}[\s\S]*\{filtersButton\}[\s\S]*trh\('show', 'Show'\)/, 'option title, Filters and Show are in one ordered row')
-assert.match(hub, /titleControl: reportControlRow/, 'all report types receive that same row')
-assert.equal((reportControl.match(/\{viewPicker\}/g) || []).length, 1, 'the report header renders one report-option control')
+assert.match(hub, /views\.map\(\(v\) => \(\s*<RailChip key=\{v\.id\}/, 'the list offers every permission-scoped view and its translated label')
+assert.match(reportControl, /\{filtersButton\}[\s\S]*trh\('show', 'Show'\)/, 'Filters and Show are in one ordered row')
+assert.match(hub, /titleControl: wide \? undefined : reportControlRow/, 'all report types receive that same row')
 const frameSource = read('src/components/sales/reports/ReportFrame.tsx')
-assert.match(frameSource, /const activeTitle = titleControl \?\? title/)
 assert.doesNotMatch(
   frameSource,
   /import InfoHint|infoHint=\{/,
   'the removed report Info trigger does not return beside the selected report option',
 )
 assert.doesNotMatch(frameSource, /count=\{count\}/, 'result counts stay out of the four-control report header')
-assert.match(frameSource, /actions=\{menuAction \? <span className="reports-frame-menu">\{menuAction\}<\/span> : undefined\}/, 'only the overflow menu occupies the header action slot')
+assert.match(frameSource, /const exportButton = menuAction \? <span className="reports-frame-menu">\{menuAction\}<\/span> : null[\s\S]*\{titleControl\}\{slots\.exportSlot === undefined \? exportButton : null\}/, 'the page controls and the report menu occupy the header action slot')
 assert.match(frameSource, /secondaryActions \? <ChipRail label=\{secondaryLabel\}>\{secondaryActions\}<\/ChipRail> : null/, 'mode chips and Shift History move to the secondary rail, which is the shared ChipRail')
-assert.match(frameSource, /title=\{activeTitle\}/)
+assert.match(frameSource, /title=\{title\}/)
 
 // The desktop tier is untouched: sticky ControlRow plus the preset row.
 assert.match(hub, /<ControlRow className="reports-desktop-primary" sticky/)
-assert.equal((hub.match(/\{presetControls\}/g) || []).length, 2, 'both tiers offer the same presets')
+assert.equal((hub.match(/\{presetControls\}/g) || []).length, 3, 'both stacked tiers and the report window offer the same presets')
 assert.match(hub, /showQuickRanges=\{false\}/, 'the picker does not repeat the external preset rail')
 
 // Both packs carry the handle's label.

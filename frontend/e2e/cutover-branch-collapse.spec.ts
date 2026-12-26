@@ -2,7 +2,6 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import path from 'node:path'
 import { ADMIN_ORIGIN } from './support/harness'
 import { APP_ROOT, E2E_ACCOUNTS, signIn } from './support/session'
-import { appSelect } from './support/selects'
 
 // Branch cutover, readiness gap G-M: the branch UI collapses to one branch from
 // DATA. The fixture server answers /api/branches; each scenario below replaces
@@ -98,16 +97,14 @@ for (const viewport of VIEWPORTS) {
       await page.goto(`${ADMIN_ORIGIN}/sales#hub:sales:reports`)
       await expect(page.locator(APP_ROOT)).toBeVisible()
       await openReportFilters(page)
-      const branchSelect = appSelect(page, 'Branch')
-      await expect(branchSelect).toBeVisible()
-      await branchSelect.click()
+      await expect(branchFilter(page)).toBeVisible()
+      await branchFilter(page).click()
       await expect(page.getByRole('option', { name: 'Shop', exact: true })).toBeVisible()
       await expect(page.getByRole('option', { name: 'Warehouse', exact: true })).toBeVisible()
       await expect(page.getByRole('option', { name: /Inactive/ })).toHaveCount(0)
       await shot(page, 'reports-filter-today', viewport.width)
-      await closeListThenFilters(page)
-      await openViewPicker(page)
-      await expect(page.getByRole('option', { name: 'Branches', exact: true })).toBeVisible()
+      await closeFilters(page)
+      await expect(report(page, 'Branches')).toHaveCount(1)
 
       // after the cutover: the retired branch is still a history filter, labelled
       await context.unrouteAll()
@@ -115,26 +112,23 @@ for (const viewport of VIEWPORTS) {
       await page.goto(`${ADMIN_ORIGIN}/sales#hub:sales:reports`)
       await page.reload()
       await openReportFilters(page)
-      await appSelect(page, 'Branch').click()
+      await branchFilter(page).click()
       await expect(page.getByRole('option', { name: 'LC Store', exact: true })).toBeVisible()
       await expect(page.getByRole('option', { name: 'Old Shop (Inactive)', exact: true })).toBeVisible()
       await shot(page, 'reports-filter-after', viewport.width)
-      await closeListThenFilters(page)
-      await openViewPicker(page)
-      await expect(page.getByRole('option', { name: 'Branches', exact: true })).toBeVisible()
-      await page.keyboard.press('Escape')
+      await closeFilters(page)
+      await expect(report(page, 'Branches')).toHaveCount(1)
 
       // a business with one branch row in total: no branch filter, no Branches view
       await context.unrouteAll()
       await arrange(context, SINGLE, [])
       await page.reload()
       await openReportFilters(page)
-      await expect(appSelect(page, 'Branch')).toHaveCount(0)
+      await expect(branchFilter(page)).toHaveCount(0)
       await shot(page, 'reports-filter-single', viewport.width)
-      await page.keyboard.press('Escape')
-      await openViewPicker(page)
-      await expect(page.getByRole('option', { name: 'Branches', exact: true })).toHaveCount(0)
-      await expect(page.getByRole('option', { name: 'Products', exact: true })).toBeVisible()
+      await closeFilters(page)
+      await expect(report(page, 'Branches')).toHaveCount(0)
+      await expect(report(page, 'Products')).toHaveCount(1)
     })
 
     test('Khmer: the retired branch is labelled in the Khmer pack word', async ({ page, context }) => {
@@ -146,9 +140,8 @@ for (const viewport of VIEWPORTS) {
       await page.getByRole('button', { name: 'Switch to Khmer' }).first().click()
       await expect(page.locator('html')).toHaveAttribute('lang', 'km')
       // lang/km.json `inactive` and `branch`
-      await page.getByRole('button', { name: /^តម្រង/ }).first().click()
-      // the select, not the sidebar item that carries the same Khmer word
-      await appSelect(page, 'សាខា').click()
+      await openReportFilters(page)
+      await branchFilter(page).click()
       await expect(page.getByRole('option', { name: 'Old Shop (អសកម្ម)', exact: true })).toBeVisible()
       await shot(page, 'reports-filter-after-km', viewport.width)
     })
@@ -180,19 +173,21 @@ async function showBranchSection(page: Page, width: number) {
   if (width < 1024) await page.getByRole('tab').nth(2).click()
 }
 
-// The Filters control lives in the report header; its panel holds the branch select.
+// From 1280 px the filters stand at the side; below it the Filters button in the report header opens them.
+const isWide = (page: Page) => (page.viewportSize()?.width ?? 0) >= 1280
+
 async function openReportFilters(page: Page) {
-  const filters = page.getByRole('button', { name: /^Filters/ }).first()
+  if (isWide(page)) return expect(page.locator('[data-reports-side]')).toBeVisible({ timeout: 30_000 })
+  const filters = page.getByRole('button', { name: /^(Filters|តម្រង)/ }).first()
   await expect(filters).toBeVisible({ timeout: 30_000 })
   await filters.click()
 }
 
-async function closeListThenFilters(page: Page) {
-  await page.keyboard.press('Escape')
-  await expect(page.locator('[data-app-select-menu="true"]')).toHaveCount(0)
-  await page.keyboard.press('Escape')
+const branchFilter = (page: Page) => page.locator('[data-reports-side-row="branch"] [data-filter-value]')
+
+async function closeFilters(page: Page) {
+  if (!isWide(page)) await page.keyboard.press('Escape')
 }
 
-async function openViewPicker(page: Page) {
-  await page.getByRole('button', { name: /^View:/ }).first().click()
-}
+// A chip folded into "..." is still in the list.
+const report = (page: Page, name: string) => page.locator('[data-reports-list] button').filter({ hasText: new RegExp(`^${name}$`) })

@@ -6,6 +6,7 @@
 // a search covers every matching receipt in the range, not only the loaded
 // pages.
 import { useMemo, useRef, useState } from 'react'
+import { ReportSlotsContext } from './reportSlots.ts'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import FileSpreadsheet from 'lucide-react/dist/esm/icons/file-spreadsheet.js'
 import Printer from 'lucide-react/dist/esm/icons/printer.js'
@@ -16,7 +17,8 @@ import { fmtDateTime24 } from '../../../utils/formatters.ts'
 import InfoHint from '../../shared/InfoHint.tsx'
 import Modal from '../../shared/Modal.tsx'
 import { toolbarIconButtonClassName } from '../../shared/toolbarButtonStyles.ts'
-import { Button, Fold, OverflowMenu, Skeleton } from '../../shared/kit'
+import { Button, Fold, Skeleton } from '../../shared/kit'
+import ReportExportMenu from './ReportExportMenu.tsx'
 import { getStatusLabel } from '../StatusBadge.tsx'
 import ReceiptSheet from './ReceiptSheet.tsx'
 import ReportFrame from './ReportFrame.tsx'
@@ -217,6 +219,8 @@ export default function SalesListReport(p: ReportViewProps) {
   }
   const exportError = exporter.error ? exporter.error instanceof SalesExportError ? errorMessages[exporter.error.code] : tr('export_failed', 'Export failed') : null
   const [previewLimit, setPreviewLimit] = useState(250)
+  // The preview is its own window: its table's column menu sits in its header, never in the report behind it.
+  const [previewColumns, setPreviewColumns] = useState<HTMLElement | null>(null)
   const completed = exporter.document
 
   const detailLines = (r: SaleRow) => [
@@ -255,7 +259,7 @@ export default function SalesListReport(p: ReportViewProps) {
       title={tr(view.labelKey, view.fallback)}
       titleControl={p.titleControl}
       hint={{ label: tr(view.labelKey, view.fallback), text: tr('rpt_hint_sales_list', 'One row per receipt, newest first, 250 at a time. Revenue per receipt = net sale minus its refunds; Not Paid sales are recognized and only cancelled rows show 0.') }}
-      menuAction={p.canExport() ? <OverflowMenu label={tr('export', 'Export')} items={[...exportMenuItems(tr, p.canExport, exportCsv, exportPrint, { csv: <Download className="h-3.5 w-3.5" />, print: <Printer className="h-3.5 w-3.5" /> }), { label: tr('rpt_export_excel', 'Export Excel'), onSelect: () => { if (p.canExport()) void exporter.prepare() } }]} /> : null}
+      menuAction={p.canExport() ? <ReportExportMenu label={tr('export', 'Export')} items={[...exportMenuItems(tr, p.canExport, exportCsv, exportPrint, { csv: <Download className="h-3.5 w-3.5" />, print: <Printer className="h-3.5 w-3.5" /> }), { label: tr('rpt_export_excel', 'Export Excel'), onSelect: () => { if (p.canExport()) void exporter.prepare() } }]} /> : null}
       summary={summary}
       error={exportError || paged.error}
       onRetry={exporter.error ? () => { void exporter.prepare() } : paged.reload}
@@ -268,6 +272,7 @@ export default function SalesListReport(p: ReportViewProps) {
         size="xl"
         unsavedChanges="read-only"
         headerExtra={<span className="flex shrink-0 items-center">
+          <span ref={setPreviewColumns} />
           <InfoHint label={tr('rpt_export_preview', 'Export preview')} text={tr('rpt_export_money_note', 'Excel amounts are in USD. Preview and print use the selected currency.')} />
           <button type="button" className={toolbarIconButtonClassName} aria-label={tr('export_csv', 'Export CSV')} title={tr('export_csv', 'Export CSV')} onClick={exporter.csv}><Download className="h-4 w-4" aria-hidden="true" /></button>
           <button type="button" className={toolbarIconButtonClassName} aria-label={tr('rpt_export_excel', 'Export Excel')} title={tr('rpt_export_excel', 'Export Excel')} onClick={() => { void exporter.excel() }}><FileSpreadsheet className="h-4 w-4" aria-hidden="true" /></button>
@@ -276,9 +281,11 @@ export default function SalesListReport(p: ReportViewProps) {
       >
         <div data-reports-fold className="min-w-0">
           <p className="mb-2 text-xs">{[completed.subtitle, ...completed.metadata].join(' · ')}</p>
-          <ReportTable surfaceKey={`reports-sales-export-${options.basis}`} columns={completed.columns} rows={completed.rows.slice(0, previewLimit)}
-            rowKey={r => String(r.id)} style="excel" fmtMoney={completed.fmtMoney} labels={labels} totalsRow={completed.totals} maxHeight="calc(50 * var(--app-vh))"
-            footer={completed.rowCount > previewLimit ? <Button size="sm" className="min-h-11 min-w-11" variant="secondary" onClick={() => setPreviewLimit(n => n + 250)}>{tr('load_more', 'Load more')} ({fmtInt(Math.min(previewLimit, completed.rowCount))}/{fmtInt(completed.rowCount)})</Button> : null} />
+          <ReportSlotsContext.Provider value={{ columns: previewColumns }}>
+            <ReportTable surfaceKey={`reports-sales-export-${options.basis}`} columns={completed.columns} rows={completed.rows.slice(0, previewLimit)}
+              rowKey={r => String(r.id)} style="excel" fmtMoney={completed.fmtMoney} labels={labels} totalsRow={completed.totals} maxHeight="calc(50 * var(--app-vh))"
+              footer={completed.rowCount > previewLimit ? <Button size="sm" className="min-h-11 min-w-11" variant="secondary" onClick={() => setPreviewLimit(n => n + 250)}>{tr('load_more', 'Load more')} ({fmtInt(Math.min(previewLimit, completed.rowCount))}/{fmtInt(completed.rowCount)})</Button> : null} />
+          </ReportSlotsContext.Provider>
         </div>
       </Modal> : null}
       <ReportTable

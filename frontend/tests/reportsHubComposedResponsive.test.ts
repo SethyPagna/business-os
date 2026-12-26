@@ -133,24 +133,20 @@ try {
   for (const width of [320, 390]) for (const lang of ['en', 'km'] as const) {
     await navigate(width, lang)
     const geometry = await evaluate<any>(`(() => {
-      const header = document.querySelector('.reports-frame-header').getBoundingClientRect()
       const row = document.querySelector('.reports-title-actions')
-      const picker = row.querySelector('.reports-view-picker').getBoundingClientRect()
-      const filter = row.children[1].getBoundingClientRect()
-      const show = row.children[2].getBoundingClientRect()
+      const filter = row.children[0].getBoundingClientRect()
+      const show = row.children[1].getBoundingClientRect()
       const menu = document.querySelector('.reports-frame-menu').getBoundingClientRect()
-      const dots = document.querySelector('.reports-frame-menu .lucide-more-horizontal')
-      const expected = row.clientWidth - filter.width - show.width - 12
-      const selected = row.querySelector('[data-app-select-selected=true]')
-      return { viewport: document.documentElement.clientWidth, page: document.documentElement.scrollWidth, pickerWidth: picker.width, expected, tops: [picker.top, filter.top, show.top, menu.top], heights: [picker.height, filter.height, show.height, menu.height], dotsTransform: getComputedStyle(dots).transform, selectedClient: selected.clientWidth, selectedScroll: selected.scrollWidth, selectedText: selected.textContent }
+      const title = document.querySelector('.reports-frame-header h2')
+      const list = document.querySelector('[data-reports-list]')
+      return { viewport: document.documentElement.clientWidth, page: document.documentElement.scrollWidth, tops: [filter.top, show.top, menu.top], heights: [filter.height, show.height, menu.height], titleText: title.textContent, titleWidth: title.clientWidth, listWrap: getComputedStyle(list).flexWrap, listTops: [...list.children].filter(c => c.getClientRects().length).map(c => c.getBoundingClientRect().top) }
     })()`)
     assert.equal(geometry.page, geometry.viewport, `${width}px ${lang} has no page-level horizontal overflow`)
-    assert.ok(Math.abs(geometry.pickerWidth - geometry.expected) <= 2, `${width}px ${lang} report selector consumes the full remaining toolbar width`)
-    assert.ok(Math.max(...geometry.tops) - Math.min(...geometry.tops) <= 1, `${width}px ${lang} selector, Filter, Show and menu share one row`)
-    assert.deepEqual(geometry.heights.map(Math.round), [40, 40, 40, 40], `${width}px ${lang} toolbar controls share the 40px height`)
-    assert.notEqual(geometry.dotsTransform, 'none', `${width}px ${lang} overflow dots use the Reports vertical transform`)
-    assert.ok(geometry.selectedText.trim().length > 0, `${width}px ${lang} selected report has an accessible visible label`)
-    assert.ok(geometry.selectedScroll >= geometry.selectedClient, `${width}px ${lang} selected label remains horizontally reachable without ellipsis clipping`)
+    assert.ok(Math.max(...geometry.tops) - Math.min(...geometry.tops) <= 1, `${width}px ${lang} Filter, Show and menu share one row`)
+    assert.deepEqual(geometry.heights.map(Math.round), [40, 40, 40], `${width}px ${lang} toolbar controls share the 40px height`)
+    assert.ok(geometry.titleText.trim().length > 0 && geometry.titleWidth > 0, `${width}px ${lang} the report title is visible beside them`)
+    assert.equal(geometry.listWrap, 'nowrap', `${width}px ${lang} the report list never wraps`)
+    assert.equal(new Set(geometry.listTops.map(Math.round)).size, 1, `${width}px ${lang} the report list is one row`)
 
     // The row hides its own overflow, so the page-width check above cannot see a preset that is off the edge.
     const presetRow = await evaluate<any>(`(() => { const rail=document.querySelector('[data-reports-hub] [data-reports-presets] [data-chip-rail]') || document.querySelector('[data-reports-hub] [data-chip-rail]'); const shown=[...rail.querySelectorAll('button')].filter(b=>b.getClientRects().length); return { spill: rail.scrollWidth - rail.clientWidth, outside: shown.filter(b=>{const r=b.getBoundingClientRect(); return r.left<0||r.right>innerWidth+1}).length, shown: shown.length } })()`)
@@ -182,14 +178,19 @@ try {
     assert.equal(trigger.page, trigger.viewport, `${width}px ${lang} page stays within the viewport`)
     assert.equal(trigger.startTop, trigger.endTop, `${width}px ${lang} date endpoints share one row`)
     assert.match(trigger.text, /\d{2}\/\d{2}\/\d{4}/)
-    const rail = await evaluate<any>(`(() => { const rail=document.querySelector('[data-reports-hub] [data-chip-rail]'); rail.scrollLeft=rail.scrollWidth; const right=rail.scrollLeft; rail.scrollLeft=0; const shown=[...rail.children].filter(c=>c.getClientRects().length); return {count:rail.querySelectorAll('.chip-rail-item:not([aria-haspopup])').length,folded:rail.querySelectorAll(':scope > .chip-rail-item[data-folded]').length,more:shown.filter(c=>c.matches('[data-rail-more]')).length,right,left:rail.scrollLeft,wrap:getComputedStyle(rail).flexWrap,tops:shown.map(c=>c.getBoundingClientRect().top)} })()`)
-    assert.equal(rail.count, STATS_PRESETS.length)
-    assert.equal(rail.wrap, 'nowrap')
-    assert.equal(new Set(rail.tops).size, 1)
-    assert.equal(rail.left, 0)
-    // On a phone what does not fit is folded into "..." (23 Dec 2026), so there is nothing to scroll to.
-    if (width === 360) assert.ok(rail.right === 0 && rail.folded > 0 && rail.more === 1, `${lang} nothing is off-screen: what does not fit is behind "..."`)
-    else assert.ok(rail.folded === 0 && rail.more === 0, `${lang} a desktop keeps every preset in the row`)
+    if (width < 1280) {
+      const rail = await evaluate<any>(`(() => { const rail=document.querySelector('[data-reports-hub] [data-chip-rail]'); rail.scrollLeft=rail.scrollWidth; const right=rail.scrollLeft; rail.scrollLeft=0; const shown=[...rail.children].filter(c=>c.getClientRects().length); return {count:rail.querySelectorAll('.chip-rail-item:not([aria-haspopup])').length,folded:rail.querySelectorAll(':scope > .chip-rail-item[data-folded]').length,more:shown.filter(c=>c.matches('[data-rail-more]')).length,right,left:rail.scrollLeft,wrap:getComputedStyle(rail).flexWrap,tops:shown.map(c=>c.getBoundingClientRect().top)} })()`)
+      assert.equal(rail.count, STATS_PRESETS.length)
+      assert.equal(rail.wrap, 'nowrap')
+      assert.equal(new Set(rail.tops).size, 1)
+      assert.equal(rail.left, 0)
+      // On a phone what does not fit is folded into "..." (23 Dec 2026), so there is nothing to scroll to.
+      if (width === 360) assert.ok(rail.right === 0 && rail.folded > 0 && rail.more === 1, `${lang} nothing is off-screen: what does not fit is behind "..."`)
+      else assert.ok(rail.folded === 0 && rail.more === 0, `${lang} a desktop keeps every preset in the row`)
+    } else {
+      const side = await evaluate<any>(`(() => { const s=document.querySelector('[data-reports-side]'); const p=s.querySelector('[data-reports-side-presets]'); return { width: Math.round(s.getBoundingClientRect().width), presets: p.querySelectorAll('button').length, cut: [...p.querySelectorAll('button')].filter(b=>b.scrollWidth>b.clientWidth+1).length, rails: document.querySelectorAll('[data-reports-hub] [data-reports-presets]').length } })()`)
+      assert.deepEqual(side, { width: 272, presets: 7, cut: 0, rails: 0 }, `${width}px ${lang} the controls stand at the side`)
+    }
     if (screenshotDirectory) {
       const shot = await send('Page.captureScreenshot', { format: 'png' })
       fs.writeFileSync(path.join(screenshotDirectory, `reports-${lang}-${width}x800-closed.png`), Buffer.from(shot.data, 'base64'))
@@ -210,7 +211,7 @@ try {
       fs.writeFileSync(path.join(screenshotDirectory, `reports-${lang}-${width}x800-picker.png`), Buffer.from(shot.data, 'base64'))
     }
   }
-  console.log('PASS composed ReportsHub toolbar and portaled date picker at 320/390 EN/KM')
+  console.log('PASS composed ReportsHub toolbar and portaled date picker at 320/390/360/1280 EN/KM')
 } catch (error) {
   exitCode = 1
   console.error('FAIL composed ReportsHub toolbar')

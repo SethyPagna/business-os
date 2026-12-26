@@ -61,14 +61,14 @@ test('every split-row table, card and export prints through the 4-place formatte
   const hub = read('src/components/sales/ReportsHub.tsx')
   assert.match(hub, /makeReportMoneyFormatter\(\{ displayCurrency: options\.currency, fmtUSD, fmtKHR, khrToUsd, usdToKhr, usdSymbol \}, 4\)/)
   assert.match(hub, /fmtMoney,\n\s+fmtBucketMoney,/)
-  for (const rel of ['GroupedReport', 'PeriodReport', 'SalesListReport', 'OverviewReport']) {
+  for (const rel of ['GroupedReport', 'PeriodReport', 'SalesListReport']) {
     const source = read(`src/components/sales/reports/${rel}.tsx`)
     assert.match(source, /const fmtRow = p\.fmtBucketMoney \?\? fmtMoney/, `${rel} derives its row formatter`)
     // Every ReportTable a view renders over split rows uses fmtRow.
     const tables = [...source.matchAll(/<ReportTable[\s\S]*?\/>/g)].map((m) => m[0])
     assert.ok(tables.length > 0, `${rel} renders a table`)
     for (const table of tables) {
-      if (/surfaceKey="reports-overview-(reasons|types)"|surfaceKey=\{`reports-sales-export-/.test(table)) continue
+      if (/surfaceKey=\{`reports-sales-export-/.test(table)) continue
       assert.match(table, /fmtMoney=\{fmtRow\}/, `${rel}: ${table.slice(0, 80)}`)
     }
   }

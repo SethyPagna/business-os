@@ -2,14 +2,11 @@
 // per-sale profit list, multiple views, excel style + receipt style for
 // mobile, multiple calculation options).
 //
-// One control row drives every view, and since Part 586 it holds exactly
-// three things: the search box · the Start→End date/time range · one Filters
-// menu. The active View picker now sits beside the selected report title;
-// the filter sheet keeps branch/status/payment, display style and currency.
-// Everything else that used to compete with the search box for that row -- a
-// separate Filters fold, the Excel/Receipt style toggle, an Options button and
-// an OverflowMenu -- is inside that one menu now. Below the row exactly ONE view
-// renders (Overview, By period, Sales list, Products, Customers, Cashiers,
+// One control row drives every view: the search box and the Start→End
+// date/time range. Under it sits the ONE report list (every report this account
+// may see, same names as their titles). Filters and Show sit beside the report
+// title; the filter sheet keeps branch/status/payment, display style and
+// currency. Exactly ONE view renders (Overview, By period, Sales list, Products, Customers, Cashiers,
 // Payment methods, Hours, Days of week, Branches, Couriers, Returns,
 // Expenses); each view is a ReportFrame with its own title-row actions,
 // summary line, table/receipt body and drill-down folds. Every figure is a
@@ -23,8 +20,7 @@ import Filter from 'lucide-react/dist/esm/icons/filter.js'
 import SearchIcon from 'lucide-react/dist/esm/icons/search.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { makeReportMoneyFormatter } from '../../utils/reportMoney.ts'
-import { useIsCompactViewport } from '../../utils/useViewport.ts'
-import AppSelect, { type AppSelectOption } from '../shared/AppSelect.tsx'
+import { useIsCompactViewport, useIsWideViewport } from '../../utils/useViewport.ts'
 import DateTimeRangePicker, { todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
 import { statsPresetRange, STATS_PRESETS, type StatsPresetKey } from '../shared/statsStripPresets.ts'
 import { Button, ControlRow, EmptyState, IconButton } from '../shared/kit'
@@ -40,7 +36,11 @@ import ExpensesReport from './reports/ExpensesReport.tsx'
 import GroupedReport from './reports/GroupedReport.tsx'
 import OverviewReport from './reports/OverviewReport.tsx'
 import PeriodReport from './reports/PeriodReport.tsx'
+import type { ReportFilterRow } from './reports/ReportFilterRows.tsx'
 import ReportOptionsFold from './reports/ReportOptionsFold.tsx'
+import ReportSide from './reports/ReportSide.tsx'
+import { ReportSlotsContext } from './reports/reportSlots.ts'
+import ReportWindow from './reports/ReportWindow.tsx'
 import ReturnsReport from './reports/ReturnsReport.tsx'
 import SalesListReport from './reports/SalesListReport.tsx'
 import ShiftReport from './reports/ShiftReport.tsx'
@@ -49,7 +49,6 @@ import {
   REPORT_STORAGE_KEYS,
   defaultReportStyle,
   getReportView,
-  isReportViewId,
   normalizeReportOptions,
   normalizeReportStyle,
   persistReportStyleChoice,
@@ -89,6 +88,7 @@ const useApp = useAppHook as unknown as () => ReportsHubAppContext
 const RETIRED_PAYMENT_METHODS = new Set(['pi pay', 'transfer'])
 const PAYMENT_METHOD_FALLBACK = ['Cash', 'Card', 'ABA Bank', 'Wing', 'KHQR']
 const SEARCH_DEBOUNCE_MS = 250
+const NO_SLOTS = {}
 
 type MobileRangePreset = StatsPresetKey
 
@@ -127,6 +127,7 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
   const trh = useCallback((key: string, fallback: string): string => { const v = t(key); return v && v !== key ? v : fallback }, [t])
   const tStr = useCallback((key: string): string => { const v = t(key); return v == null ? key : v }, [t])
   const compact = useIsCompactViewport()
+  const wide = useIsWideViewport()
 
   // Read effective action authority, not just the coarse tier: an explicit
   // section:view=false must remove that domain's tabs and Overview block.
@@ -225,15 +226,15 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
 
   // A filter over HISTORY: a retired branch stays selectable (labelled), since
   // its sales still belong to it.
-  const branchOptions = useMemo<AppSelectOption[]>(() => [
+  const branchOptions = useMemo<Array<{ value: string; label: string }>>(() => [
     { value: '', label: trh('all_branches', 'All Branches') },
-    ...(branchRows ?? []).map((branch) => ({ value: branch.id, label: branchHistoryLabel(branch, trh('inactive', 'Inactive')) })),
+    ...(branchRows ?? []).map((branch) => ({ value: String(branch.id), label: branchHistoryLabel(branch, trh('inactive', 'Inactive')) })),
   ], [branchRows, trh])
-  const statusOptions = useMemo<AppSelectOption[]>(() => [
+  const statusOptions = useMemo<Array<{ value: string; label: string }>>(() => [
     { value: '', label: trh('all_statuses', 'All statuses') },
     ...ALL_STATUSES.map((status) => ({ value: status, label: getStatusLabel(status, tStr) })),
   ], [tStr, trh])
-  const paymentOptions = useMemo<AppSelectOption[]>(() => {
+  const paymentOptions = useMemo<Array<{ value: string; label: string }>>(() => {
     const methods = parsePaymentMethods(settings?.pos_payment_methods)
     // A filter picked through a drill-down (e.g. a legacy method) must stay selectable.
     if (paymentFilter && !methods.some((m) => m.toLowerCase() === paymentFilter.toLowerCase())) methods.push(paymentFilter)
@@ -287,12 +288,10 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
   // ---- the one filter menu ----
   // Part 586 folded the former four control-row citizens (a Filters fold, a
   // style IconButton, an Options button and an OverflowMenu) into ONE menu,
-  // so the row is just: search · range · Filters. The permission-scoped view
-  // selector now sits beside the report title. That is what freed
-  // the width the search box had been losing.
+  // so the row is just: search · range · Filters.
   const [optionsOpen, setOptionsOpen] = useState(false)
-  // Compact tier only: after Show, the filter card folds to one line (report ·
-  // range · Filters) with a handle, so the results start at the top of the
+  // Compact tier only: after Show, the filter card folds to one line (the
+  // range) with a handle, so the results start at the top of the
   // screen -- the old-POS reference (owner, Sep 5 2026, screenshots #3/#4:
   // the panel collapses behind a handle once SHOW is pressed). It opens
   // again from the handle, and stays open until the next Show.
@@ -313,29 +312,40 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
     </div>
   ) : null
 
-  const viewOptions = views.map((v) => ({ value: v.id, label: trh(v.labelKey, v.fallback) }))
-  const selectedViewLabel = String(viewOptions.find((option) => option.value === resolvedViewId)?.label ?? '')
-  const viewPicker = (
-    <span className="reports-view-picker" style={{ width: 'auto', flex: '1 1 0%' }} title={selectedViewLabel}>
-      <AppSelect
-        value={resolvedViewId || ''}
-        options={viewOptions}
-        onChange={(value) => { if (isReportViewId(value)) setViewId(value) }}
-        ariaLabel={`${trh('view', 'View')}: ${selectedViewLabel}`}
-        buttonClassName="h-10 w-full min-w-0 py-0 px-2 text-[12px]"
-      />
-    </span>
-  )
+  // The one report list: the model's order and permission rules, each name the same as the report's title.
+  const reportList = views.length ? (
+    <ChipRail label={trh('reports', 'Reports')} data-reports-list="">
+      {views.map((v) => (
+        <RailChip key={v.id} selected={resolvedViewId === v.id} onClick={() => setViewId(v.id)}>
+          {trh(v.labelKey, v.fallback)}
+        </RailChip>
+      ))}
+    </ChipRail>
+  ) : null
   const searchSlot = searchInput ? <div className="min-w-[9rem] flex-1 sm:max-w-[22rem]">{searchInput}</div> : null
 
-  const filterSelects = (
-    <>
-      {showsBranchHistoryFilter(branchRows) ? <AppSelect value={branchFilter} options={branchOptions} onChange={setBranchFilter} ariaLabel={trh('branch', 'Branch')} buttonClassName="h-9 w-full py-0 px-2 text-[12px]" /> : null}
-      {supportsSaleFilters ? <AppSelect value={statusFilter} options={statusOptions} onChange={setStatusFilter} ariaLabel={trh('status', 'Status')} buttonClassName="h-9 w-full py-0 px-2 text-[12px]" /> : null}
-      {supportsSaleFilters ? <AppSelect value={paymentFilter} options={paymentOptions} onChange={setPaymentFilter} ariaLabel={trh('payment_method', 'Payment method')} buttonClassName="h-9 w-full py-0 px-2 text-[12px]" /> : null}
-    </>
-  )
-  const hasFilterControls = showsBranchHistoryFilter(branchRows) || supportsSaleFilters
+  // One row per filter this report uses, then how it is drawn and in which currency.
+  const pickRow = (id: string, label: string, current: string, options: Array<{ value: string; label: string }>, pick: (value: string) => void): ReportFilterRow => ({
+    id,
+    label,
+    options: options.map((o) => ({ id: o.value, label: o.label, active: o.value === current, onClick: () => pick(o.value) })),
+  })
+  const filterRows: ReportFilterRow[] = [
+    ...(showsBranchHistoryFilter(branchRows) ? [pickRow('branch', trh('branch', 'Branch'), branchFilter, branchOptions, setBranchFilter)] : []),
+    ...(supportsSaleFilters ? [
+      pickRow('status', trh('status', 'Status'), statusFilter, statusOptions, setStatusFilter),
+      pickRow('payment', trh('payment_method', 'Payment method'), paymentFilter, paymentOptions, setPaymentFilter),
+    ] : []),
+    pickRow('display', trh('display', 'Display settings'), style, [
+      { value: 'excel', label: trh('rpt_style_excel', 'Excel style') },
+      { value: 'receipt', label: trh('rpt_style_receipt', 'Receipt style') },
+    ], (value) => setStyleChoice(value as ReportStyle)),
+    pickRow('currency', trh('rpt_currency', 'Currency'), options.currency, [
+      { value: 'usd', label: 'USD' },
+      { value: 'khr', label: 'KHR' },
+      { value: 'both', label: trh('rpt_currency_both', 'Both') },
+    ], (value) => onOptionsChange({ currency: value as ReportOptions['currency'] })),
+  ]
   const optionsAreDefault = options.currency === DEFAULT_REPORT_OPTIONS.currency
   const styleIsDefault = styleChoice == null
   // The badge counts everything the menu now owns, so a person can see at a
@@ -357,6 +367,11 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
     </span>
   )
 
+  const resetChoices = () => { clearFilters(); setStyleChoice(null); setOptions({ ...DEFAULT_REPORT_OPTIONS, granularity: options.granularity }) }
+  // The report draws its export button at the foot of the wide controls side.
+  const [exportSlot, setExportSlot] = useState<HTMLElement | null>(null)
+  const sideSlots = useMemo(() => ({ exportSlot }), [exportSlot])
+
   const showReports = () => {
     setSearch(searchText.trim())
     setOptionsOpen(false)
@@ -364,7 +379,6 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
   }
   const reportControlRow = (
     <span className="reports-title-actions">
-      {viewPicker}
       {filtersButton}
       <Button className="reports-show-action" icon={<Eye className="h-3.5 w-3.5" />} onClick={showReports}>
         {trh('show', 'Show')}
@@ -389,7 +403,7 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
     compact,
     onDrill,
     onOptionsChange,
-    titleControl: reportControlRow,
+    titleControl: wide ? undefined : reportControlRow,
   } : null
 
   const mobilePresets = STATS_PRESETS.map((preset) => ({ id: preset.id, label: trh(preset.key, preset.fallback) }))
@@ -403,7 +417,9 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
       continuous
       showQuickRanges={false}
       showCalendarIcon={false}
-      triggerClassName={compact ? 'reports-mobile-range flex w-full min-w-0 items-center gap-2 rounded-md px-3 py-2' : undefined}
+      compactTriggerLabels={wide}
+      triggerClassName={compact ? 'reports-mobile-range flex w-full min-w-0 items-center gap-2 rounded-md px-3 py-2'
+        : wide ? 'reports-side-range flex w-full min-w-0 items-center justify-center gap-1 rounded-md px-1' : undefined}
     />
   )
 
@@ -418,24 +434,59 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
     </ChipRail>
   )
 
-  const body = !viewProps || !view ? (
-    <EmptyState icon={<BarChart3 className="h-5 w-5" />} title={trh('reports', 'Reports')} text={trh('rpt_no_access', 'No report is available for your permissions.')} />
-  ) : rangeError ? (
+  const report = (props: ReportViewProps) => rangeError ? (
     <div role="alert" className="min-w-0 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-100">
       <p className="font-semibold">{trh('date_time_range', 'Date and time range')}</p>
       <p className="break-words">{rangeError}</p>
     </div>
-  ) : view.id === 'overview' ? <OverviewReport {...viewProps} />
-    : view.id === 'shift' ? <ShiftReport {...viewProps} />
-      : view.id === 'periods' ? <PeriodReport {...viewProps} />
-      : view.id === 'sales' ? <SalesListReport {...viewProps} />
-        : view.id === 'returns' ? <ReturnsReport {...viewProps} />
-          : view.id === 'expenses' ? <ExpensesReport {...viewProps} />
-            : <GroupedReport key={view.id} {...viewProps} />
+  ) : props.view.id === 'overview' ? <OverviewReport {...props} />
+    : props.view.id === 'shift' ? <ShiftReport {...props} />
+      : props.view.id === 'periods' ? <PeriodReport {...props} />
+        : props.view.id === 'sales' ? <SalesListReport {...props} />
+          : props.view.id === 'returns' ? <ReturnsReport {...props} />
+            : props.view.id === 'expenses' ? <ExpensesReport {...props} />
+              : <GroupedReport key={props.view.id} {...props} />
 
-  // Once Show is pressed, only the date/search card folds. The active report
-  // title and Filters/Show stay together in the report header below, so the
-  // selected title is never repeated in this handle.
+  // Below the two-sided width every other report opens in a window over the Overview. The Overview behind it keeps
+  // the filters it was last shown with, so a change made in the window costs no second read, and one that was never
+  // shown is not read until the window closes.
+  const windowed = !wide && !!view && view.id !== 'overview' && views.some((v) => v.id === 'overview')
+  const overviewSeen = useRef(false)
+  if (view?.id === 'overview') overviewSeen.current = true
+  const overviewFilters = useRef(filters)
+  if (!windowed) overviewFilters.current = filters
+  const overviewBehind: ReportViewProps | null = windowed && overviewSeen.current && viewProps ? {
+    ...viewProps,
+    view: getReportView('overview'),
+    filters: overviewFilters.current,
+    search: '',
+    exportScopeKey: '',
+    canExport: () => reportExportAllowed(getReportView('overview'), permsRef.current, exportPermissionsRef.current),
+  } : null
+
+  const body = !viewProps || !view ? (
+    <EmptyState icon={<BarChart3 className="h-5 w-5" />} title={trh('reports', 'Reports')} text={trh('rpt_no_access', 'No report is available for your permissions.')} />
+  ) : (
+    // The Overview keeps its place in this list, so opening and closing a window never reloads it.
+    <>
+      {!windowed ? report(viewProps) : overviewBehind ? <OverviewReport {...overviewBehind} /> : null}
+      {windowed ? (
+        <ReportWindow title={trh(view.labelKey, view.fallback)} onClose={() => setViewId('overview')}>
+          <div className="reports-window-controls">
+            {searchInput ? <div className="reports-window-search">{searchInput}</div> : null}
+            {rangePicker}
+            {filtersButton}
+          </div>
+          {presetControls}
+          {report({ ...viewProps, titleControl: undefined })}
+        </ReportWindow>
+      ) : null}
+    </>
+  )
+
+  // Once Show is pressed, only the date/search card folds. The report list and
+  // the report's title with Filters/Show stay below, so the selected title is
+  // never repeated in this handle.
   const foldedControls = (
     <section className="reports-mobile-controls" aria-label={trh('filters', 'Report filters')}>
       <div className="flex min-w-0 items-center gap-2">
@@ -459,8 +510,20 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
     </section>
   )
 
-  return (
-    <div className="space-y-2" data-reports-hub>
+  const fold = (
+    <ReportOptionsFold
+      open={optionsOpen}
+      onClose={() => setOptionsOpen(false)}
+      anchorRef={optionsAnchor}
+      onReset={resetChoices}
+      tr={trh}
+      rows={filterRows}
+      resetDisabled={!menuCount}
+    />
+  )
+
+  const stackedControls = (
+    <>
       {compact ? (controlsFolded ? foldedControls : (
         <section className="reports-mobile-controls" aria-label={trh('filters', 'Report filters')}>
           {searchInput}
@@ -473,23 +536,36 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
           {presetControls}
         </div>
       )}
+      {reportList}
+    </>
+  )
 
-      {body}
+  // The report keeps one place in the tree at every width, so crossing 1280 px never rebuilds or reloads it.
+  return (
+    <div className={wide ? 'reports-wide' : 'space-y-2'} data-reports-hub data-reports-wide={wide ? '' : undefined}>
+      {wide ? (
+        <ReportSide
+          tr={trh}
+          rangePicker={rangePicker}
+          presets={mobilePresets}
+          selectedPreset={selectedMobilePreset}
+          onPreset={(id) => setRange(mobilePresetRange(id))}
+          views={views}
+          viewId={resolvedViewId}
+          onView={setViewId}
+          search={searchInput}
+          filterRows={filterRows}
+          onReset={resetChoices}
+          resetDisabled={!menuCount}
+          exportRef={setExportSlot}
+        />
+      ) : stackedControls}
 
-      <ReportOptionsFold
-        open={optionsOpen}
-        onClose={() => setOptionsOpen(false)}
-        anchorRef={optionsAnchor}
-        options={options}
-        onChange={onOptionsChange}
-        onReset={() => { clearFilters(); setStyleChoice(null); setOptions({ ...DEFAULT_REPORT_OPTIONS, granularity: options.granularity }) }}
-        tr={trh}
-        filterControls={hasFilterControls ? filterSelects : null}
-        style={style}
-        onStyleChange={setStyleChoice}
-        resetDisabled={!menuCount}
-      />
+      <div className="reports-side-report" data-reports-report={wide ? '' : undefined}>
+        <ReportSlotsContext.Provider value={wide ? sideSlots : NO_SLOTS}>{body}</ReportSlotsContext.Provider>
+      </div>
 
+      {wide ? null : fold}
     </div>
   )
 }

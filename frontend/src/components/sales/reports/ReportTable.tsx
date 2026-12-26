@@ -9,7 +9,9 @@
 //                  the block title and every visible column as a line.
 // Cell formatting is driven by the column `kind`, so a money column reads
 // through the display-currency-aware fmtMoney in BOTH styles and in CSV.
-import { useMemo, type ReactNode } from 'react'
+import { useContext, useMemo, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { ReportSlotsContext } from './reportSlots.ts'
 import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import Inbox from 'lucide-react/dist/esm/icons/inbox.js'
@@ -169,6 +171,10 @@ export default function ReportTable<Row>({
   const prefs = useColumnPreferences(surfaceKey, columnDefs)
   const visibleColumns = useMemo(() => columns.filter((c) => c.primary || prefs.isVisible(c.key)), [columns, prefs])
   const hasOptional = columns.some((c) => !c.primary)
+  const slot = useContext(ReportSlotsContext).columns
+  const chooser = hasOptional ? <ColumnChooser columns={columnDefs.filter((c) => !columns.find((col) => col.key === c.key)?.primary)} isVisible={prefs.isVisible} toggle={prefs.toggle} reset={prefs.reset} label={labels.columns} resetLabel={labels.reset} /> : null
+  const ownChooser = slot === undefined ? chooser : null
+  const placedChooser = slot && chooser ? createPortal(chooser, slot) : null
 
   const sortedRows = useMemo(() => {
     if (!sort) return rows
@@ -221,11 +227,8 @@ export default function ReportTable<Row>({
     }
     return (
       <div className={className}>
-        {hasOptional ? (
-          <div className="mb-1.5 flex justify-end">
-            <ColumnChooser columns={columnDefs.filter((c) => !columns.find((col) => col.key === c.key)?.primary)} isVisible={prefs.isVisible} toggle={prefs.toggle} reset={prefs.reset} label={labels.columns} resetLabel={labels.reset} />
-          </div>
-        ) : null}
+        {ownChooser ? <div className="mb-1.5 flex justify-end">{ownChooser}</div> : null}
+        {placedChooser}
         <ReceiptSheet blocks={blocks} />
         {footer ? <div className="mt-2">{footer}</div> : null}
       </div>
@@ -258,7 +261,7 @@ export default function ReportTable<Row>({
     <div className={className}>
       <DenseTable
         fit
-        columnChooser={hasOptional ? <ColumnChooser columns={columnDefs.filter((c) => !columns.find((col) => col.key === c.key)?.primary)} isVisible={prefs.isVisible} toggle={prefs.toggle} reset={prefs.reset} label={labels.columns} resetLabel={labels.reset} /> : undefined}
+        columnChooser={ownChooser ?? undefined}
         className={maxHeight ? '[&>div:last-child]:max-h-[var(--report-max-h)] [&>div:last-child]:overflow-y-auto' : ''}
       >
         <thead>
@@ -309,6 +312,7 @@ export default function ReportTable<Row>({
           </tfoot>
         ) : null}
       </DenseTable>
+      {placedChooser}
       {footer ? <div className="mt-2">{footer}</div> : null}
       {maxHeight ? <style>{`:root{--report-max-h:${maxHeight}}`}</style> : null}
     </div>
