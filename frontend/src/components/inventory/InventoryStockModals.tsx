@@ -192,7 +192,7 @@ export default function InventoryStockModals({
                       ? { ...current, batch_id: batch.id, batch_quantity: Number(batch.quantity || 0) }
                       : { ...current, batch_id: '', batch_quantity: '' }))
                   }}
-                  ariaLabel={tr('transfer_pick_batch_optional', 'Received date (optional)')}
+                  ariaLabel={tr('transfer_pick_batch_optional', 'Received date')}
                   disabled={transferBatchesLoading}
                   className="w-full min-w-0"
                   buttonClassName="h-9 w-full text-sm tabular-nums"

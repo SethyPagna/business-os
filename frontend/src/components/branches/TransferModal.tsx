@@ -1613,7 +1613,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
               {hasBatchLots ? (
                 <div>
                   <label className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    {t('transfer_pick_batch_optional') || 'Received date (optional)'}
+                    {t('transfer_pick_batch_optional') || 'Received date'}
                   </label>
                   {loadingBatches ? (
                     <p className="py-3 text-center text-sm text-gray-400">{t('loading') || 'Loading'}...</p>

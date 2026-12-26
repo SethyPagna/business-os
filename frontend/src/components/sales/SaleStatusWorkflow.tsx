@@ -77,7 +77,7 @@ export default function SaleStatusWorkflow({
         </div>
       </div>
       {showNotes ? <div>
-        <textarea id="sale-status-notes" disabled={saving} aria-label={t('notes') || 'Notes'} className="input min-h-[80px] resize-none text-sm" value={notes} onChange={(event) => onNotesChange(event.target.value)} placeholder={t('status_notes_placeholder') || 'Optional notes about this status change'} />
+        <textarea id="sale-status-notes" disabled={saving} aria-label={t('notes') || 'Notes'} className="input min-h-[80px] resize-none text-sm" value={notes} onChange={(event) => onNotesChange(event.target.value)} placeholder={t('status_notes_placeholder') || 'Notes about this status change'} />
       </div> : null}
       {children}
       <div data-sale-status-review-actions="" className="flex items-stretch gap-2">

@@ -1898,7 +1898,7 @@ function ProductFormContent({
                 className="input min-h-11 w-full min-w-0 text-sm"
                 value={(form.tag_label as string) || ''}
                 onChange={(event) => setField('tag_label', event.target.value)}
-                placeholder={t('tag_label_placeholder') || 'Short label (optional)'}
+                placeholder={t('tag_label_placeholder') || 'Your own short label'}
                 maxLength={40}
                 autoComplete="off"
               />

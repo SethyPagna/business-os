@@ -244,7 +244,7 @@ export default function CatalogAccountSection({
               />
             )}
           </Field>
-          <Field label={copy('membershipIdOptional', 'Membership ID (optional)')} hint={copy('signupMemberAsk', 'Bought from us before? Ask us for your membership ID.', 'ធ្លាប់ទិញពីយើងហើយឬ? សូមសុំលេខសមាជិកពីយើង។')}>
+          <Field label={copy('membershipId', 'Membership ID')} hint={copy('signupMemberAsk', 'Bought from us before? Ask us for your membership ID.', 'ធ្លាប់ទិញពីយើងហើយឬ? សូមសុំលេខសមាជិកពីយើង។')}>
             {(fieldId, describedBy) => (
               <input
                 id={fieldId} aria-describedby={describedBy}

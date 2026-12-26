@@ -533,7 +533,7 @@ export default function ReviewQueue() {
         >
           <div>
             <label htmlFor="review-reject-reason" className="mb-1 block text-xs font-medium leading-relaxed text-gray-600 dark:text-gray-300">
-              {tr('reject_reason_prompt', 'Reason for rejecting (optional):')}
+              {tr('reject_reason_prompt', 'Reason for rejecting:')}
             </label>
             <textarea
               id="review-reject-reason"

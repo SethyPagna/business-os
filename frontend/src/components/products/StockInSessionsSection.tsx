@@ -704,7 +704,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
             </IconField>
             <CompactSupplierBox idPrefix="stock-in-line-edit" value={{ supplierId: lineEdit.draft.supplierId, supplierName: lineEdit.draft.supplierName }} onChange={(choice) => patchLineDraft({ supplierId: choice.supplierId ?? null, supplierName: choice.supplierName || '' })} tr={tr} />
             <IconField icon={MessageSquare} title={tr('reason', 'Reason')} className="col-span-2 sm:col-span-4">
-              <input className="input h-10 w-full pl-8 text-sm" maxLength={512} aria-label={tr('reason', 'Reason')} value={lineEdit.draft.reason} placeholder={tr('stock_in_line_edit_reason_placeholder', 'Optional, e.g. typo on the invoice')} onChange={(event) => patchLineDraft({ reason: event.target.value })} />
+              <input className="input h-10 w-full pl-8 text-sm" maxLength={512} aria-label={tr('reason', 'Reason')} value={lineEdit.draft.reason} placeholder={tr('stock_in_line_edit_reason_placeholder', 'e.g. typo on the invoice')} onChange={(event) => patchLineDraft({ reason: event.target.value })} />
             </IconField>
           </fieldset>
           <div className="text-[11px] text-gray-500 dark:text-gray-400"><Sentences text={tr('stock_in_line_edit_hint', 'Lowering the quantity is recorded as a correction, not a loss. Units already sold cannot be taken back.')} /></div>

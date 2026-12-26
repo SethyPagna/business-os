@@ -513,7 +513,7 @@ export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmt
           </div>
         </div>
 
-        <textarea id="supplier-return-notes" className="input min-h-[56px] w-full resize-none text-sm" rows={2} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder={`${tr('notes', 'Notes')} (${tr('optional', 'optional')})`} aria-label={tr('notes', 'Notes')} />
+        <textarea id="supplier-return-notes" className="input min-h-[56px] w-full resize-none text-sm" rows={2} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder={tr('notes', 'Notes')} aria-label={tr('notes', 'Notes')} />
 
         <div className="rounded-xl border border-gray-200 p-2 dark:border-gray-700">
           <div className="mb-2 flex items-center gap-1.5">

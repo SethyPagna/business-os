@@ -1571,7 +1571,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
             {copy('drive_sync_title', 'Google Drive Sync')}
           </h2>
           <p className="text-sm text-gray-500 dark:text-gray-400">
-            {copy('drive_sync_desc', 'Mirror Cloudflare backups to Google Drive on an optional background schedule.')}
+            {copy('drive_sync_desc', 'Mirror Cloudflare backups to Google Drive on a background schedule.')}
           </p>
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
             <Sentences text={copy('drive_sync_images_note', 'A Google Drive copy restores images only while they are still kept in the app’s own backups. Any image no longer kept is listed as missing when you restore.')} />
@@ -2225,7 +2225,7 @@ export default function Backup() {
             </div>
             <p className="text-xs text-blue-700 dark:text-blue-300">
               <Sentences text={folderExportPath
-                ? copy('backup_custom_path_note', 'Export will still use R2; the value below is treated as an optional label.')
+                ? copy('backup_custom_path_note', 'Export will still use R2; the value below is only a label.')
                 : copy('backup_default_path_note', 'Export uses R2 backups/cloudflare/ automatically. No folder choice is needed.')} />
             </p>
 

@@ -1011,12 +1011,12 @@ export default function PromotionsPage() {
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className={labelCls}>{t('promo_starts') || 'Starts (optional)'}</label>
+                  <label className={labelCls}>{t('promo_starts') || 'Starts'}</label>
                   <DateEntryInput className={inputCls} bare t={t} ariaLabel={t('promo_starts') || 'Starts'} value={draft.starts_at}
                     onChange={(iso) => setDraft({ ...draft, starts_at: iso })} />
                 </div>
                 <div>
-                  <label className={labelCls}>{t('promo_ends') || 'Ends (optional)'}</label>
+                  <label className={labelCls}>{t('promo_ends') || 'Ends'}</label>
                   <DateEntryInput className={inputCls} bare t={t} ariaLabel={t('promo_ends') || 'Ends'} value={draft.ends_at}
                     onChange={(iso) => setDraft({ ...draft, ends_at: iso })} />
                 </div>
@@ -1090,7 +1090,7 @@ export default function PromotionsPage() {
 
               <div className="grid grid-cols-[1fr_auto] gap-2">
                 <div>
-                  <label className={labelCls}>{t('promo_discount_label') || 'Label (badge text, optional)'}</label>
+                  <label className={labelCls}>{t('promo_discount_label') || 'Label (badge text)'}</label>
                   <input className={inputCls} value={discountDraft.discount_label} maxLength={60}
                     onChange={(event) => setDiscountDraft({ ...discountDraft, discount_label: event.target.value })} />
                 </div>
@@ -1103,12 +1103,12 @@ export default function PromotionsPage() {
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className={labelCls}>{t('promo_starts') || 'Starts (optional)'}</label>
+                  <label className={labelCls}>{t('promo_starts') || 'Starts'}</label>
                   <DateEntryInput className={inputCls} bare t={t} ariaLabel={t('promo_starts') || 'Starts'} value={discountDraft.discount_starts_at}
                     onChange={(iso) => setDiscountDraft({ ...discountDraft, discount_starts_at: iso })} />
                 </div>
                 <div>
-                  <label className={labelCls}>{t('promo_ends') || 'Ends (optional)'}</label>
+                  <label className={labelCls}>{t('promo_ends') || 'Ends'}</label>
                   <DateEntryInput className={inputCls} bare t={t} ariaLabel={t('promo_ends') || 'Ends'} value={discountDraft.discount_ends_at}
                     onChange={(iso) => setDiscountDraft({ ...discountDraft, discount_ends_at: iso })} />
                 </div>

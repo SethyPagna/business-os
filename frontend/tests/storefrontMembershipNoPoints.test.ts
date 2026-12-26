@@ -26,7 +26,6 @@ const RETIRED_MEMBERSHIP_COMING_SOON = /Membership: coming soon|សមាជិ�
 
 const MEMBERSHIP_ID_WORDING: Record<string, { en: string; km: string }> = {
   membershipId: { en: 'Membership ID', km: 'លេខសមាជិក' },
-  membershipIdOptional: { en: 'Membership ID (optional)', km: 'លេខសមាជិក (ស្រេចចិត្ត)' },
   signupMemberAsk: { en: 'Bought from us before? Ask us for your membership ID.', km: 'ធ្លាប់ទិញពីយើងហើយឬ? សូមសុំលេខសមាជិកពីយើង។' },
   nameOrMembershipId: { en: 'Name or Membership ID', km: 'ឈ្មោះ ឬលេខសមាជិក' },
 }

@@ -658,7 +658,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
 
       <div>
         <label htmlFor="fee-sale-search" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-          {t('fee_matched_sale_id') || 'Linked sale (optional)'}
+          {t('fee_matched_sale_id') || 'Linked sale'}
         </label>
         {selectedSale ? (
           <div className="flex min-h-11 items-center justify-between gap-3 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm dark:border-emerald-700 dark:bg-emerald-950/30">

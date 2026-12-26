@@ -350,7 +350,7 @@ function ProductsResetOptions({
   return (
     <div className="card space-y-2 border border-gray-200 p-4 dark:border-gray-700">
       <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-        {T('reset_products_more_choices', 'Also clear (optional)')}
+        {T('reset_products_more_choices', 'Also clear')}
       </p>
       {rows.map((row) => (
         <label key={row.key} className="flex items-start gap-2 text-sm text-gray-700 dark:text-gray-300">

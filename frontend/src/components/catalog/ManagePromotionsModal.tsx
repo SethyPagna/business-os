@@ -492,7 +492,7 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
               )}
 
               <label className="flex flex-col gap-1 text-sm">
-                <span className="font-medium text-gray-700 dark:text-gray-300">{copy('showFrom', 'Show from (optional)')}</span>
+                <span className="font-medium text-gray-700 dark:text-gray-300">{copy('showFrom', 'Show from')}</span>
                 {/* Typed, not a native picker (Sep 3) -- app-wide rule. */}
                 <DateEntryInput
                   bare
@@ -505,7 +505,7 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
               </label>
 
               <label className="flex flex-col gap-1 text-sm">
-                <span className="font-medium text-gray-700 dark:text-gray-300">{copy('showUntil', 'Show until (optional)')}</span>
+                <span className="font-medium text-gray-700 dark:text-gray-300">{copy('showUntil', 'Show until')}</span>
                 <DateEntryInput
                   bare
                   t={t}

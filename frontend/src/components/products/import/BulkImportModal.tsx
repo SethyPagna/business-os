@@ -2753,7 +2753,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
             className={`order-4 rounded-xl border p-3 transition-colors ${isImageDragActive ? 'border-dashed border-blue-400 bg-blue-50 dark:border-blue-600 dark:bg-blue-900/20' : 'border-gray-200 dark:border-gray-700'}`}
           >
             <p className="mb-1 text-sm font-medium text-gray-700 dark:text-gray-300">
-              {isImageDragActive ? T('zip_drop_file', 'Drop the .zip here') : T('images_optional', 'Product images (optional)')}
+              {isImageDragActive ? T('zip_drop_file', 'Drop the .zip here') : T('images_optional', 'Product images')}
             </p>
             <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">
               <Sentences text={T('images_screen_one_hint', 'Choose the image folder or ZIP here on Screen 1. Screen 2 only reviews the CSV, image matches, and final actions.')} />
@@ -2931,7 +2931,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
           <div className="order-5 rounded-xl bg-blue-50 p-4 text-sm text-blue-700 dark:bg-blue-900/20 dark:text-blue-300">
             <div className="flex items-center justify-between gap-2">
               <p>
-                {T('csv_columns_summary', 'Only ')}<code className="rounded bg-blue-100 px-1 py-0.5 font-mono text-xs dark:bg-blue-900/40">name</code>{T('csv_columns_summary_rest', ' is required -- pricing, stock, images, and variant columns are all optional.')}
+                {T('csv_columns_summary', 'Only ')}<code className="rounded bg-blue-100 px-1 py-0.5 font-mono text-xs dark:bg-blue-900/40">name</code>{T('csv_columns_summary_rest', ' is required -- pricing, stock, images, and variant columns can be left blank.')}
               </p>
               <button
                 type="button"

@@ -1165,7 +1165,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
   )
 
   const reasonLabel = T('return_reason', 'Return Reason')
-  const notesLabel = `${T('return_notes', 'Notes')} (${T('optional', 'optional')})`
+  const notesLabel = T('return_notes', 'Notes')
   const returnTypes = ([
     ['restock', T('return_type_restock', 'Restock'), T('return_type_restock_desc', 'Items back to inventory')],
     ['writeoff', T('return_type_writeoff', 'Write Off'), T('return_type_writeoff_desc', 'Lost / damaged goods')],

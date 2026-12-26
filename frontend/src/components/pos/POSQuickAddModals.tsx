@@ -156,7 +156,7 @@ export default function POSQuickAddModals({
           />
           <div>
             <label htmlFor="pos-quick-customer-membership" className="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
-              {t('customer_membership_id')} <span className="font-normal text-gray-400">({t('optional')})</span>
+              {t('customer_membership_id')}
             </label>
             <input id="pos-quick-customer-membership" name="pos_quick_customer_membership" className="input" value={newCustomerForm.membership_number} onChange={(event) => setNewCustomerForm((form) => ({ ...form, membership_number: event.target.value }))} placeholder={t('membership_auto_generated_if_blank')} autoComplete="off" />
           </div>
