@@ -132,7 +132,6 @@ const setButtons = (surface: Awaited<ReturnType<typeof mount>>) => surface.findA
 const say = async (surface: Awaited<ReturnType<typeof mount>>) => { for (const field of surface.findAll(node => node.getAttribute('data-check-reason') !== null)) if (!(field as unknown as { value: string }).value) await surface.type(field, 'Counted again') }
 const pressSet = async (surface: Awaited<ReturnType<typeof mount>>) => { await say(surface); await surface.click(setButton(surface)); await new Promise(resolve => setTimeout(resolve, 20)); await surface.click(exact(surface, 'Set').at(-1)!); await new Promise(resolve => setTimeout(resolve, 40)) }
 const totalInput = (surface: Awaited<ReturnType<typeof mount>>) => surface.find(node => node.getAttribute('data-popover-total') !== null, 'total')
-const lotLine = (surface: Awaited<ReturnType<typeof mount>>, batch: number) => surface.find(node => node.getAttribute('data-popover-lot') === String(batch), `lot ${batch}`)
 // The open popover's counting, as a person does it: every stocked entry (never an empty date) takes the stock it shows; "differs" is a typed figure erased again.
 const openEntries = (surface: Awaited<ReturnType<typeof mount>>) => {
   const empty = surface.findAll(node => node.getAttribute('data-popover-lot-empty') !== null)

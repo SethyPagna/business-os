@@ -57,7 +57,6 @@ import { approveThenOfferSet, approveThenOfferSubject, type ShownUnits } from '.
 import { approveFiguresReview, approveReview, figuresFromCounted, figuresFromItems, figuresFromUnits, isStockMovedRefusal, isUnknownResult, OWN_REFUSALS, refusalCode, sendSetAgain, stockSetReview } from './inventoryCheckTaskApproval.ts'
 import { draftAfterSet, rowSetBody, rowSetDatedUnits, rowSetReady, rowSetTotalUnit, seenIsNotNow } from './inventoryCheckRowSet.ts'
 import { swallowSecondTap } from './dismissClickSwallow.ts'
-import { stockConflictFigures, type StockWriteAnswer } from './stockAnswerPatch.ts'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import { oldListDropsStatus, productsServerOf, productsWireParams, sessionScopeParams, type ProductsServer } from './inventoryCheckProductsRequest.ts'
 import { groupedParams, groupToAsk, inOpenGroups, type Grouping } from './inventoryCheckGroups.ts'
