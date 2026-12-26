@@ -47,8 +47,8 @@ const src = (rel: string) => fs.readFileSync(new URL(`../src/${rel}`, import.met
 // the Product and Stock cells; selling and wholesale share Price.
 const DEFAULT_ADMIN_KEYS = ['category', 'stock', 'price', 'cost', 'supplier', 'margin']
 const OPTIONAL_KEYS = ['sku', 'discount', 'lots', 'lowStock', 'description', 'updated']
-const admin = productColumnsFor({ canViewCosts: true })
-const employee = productColumnsFor({ canViewCosts: false })
+const admin = productColumnsFor({ canViewCosts: true, canViewSupplier: true })
+const employee = productColumnsFor({ canViewCosts: false, canViewSupplier: true })
 const keysOf = (columns: readonly { key: string }[]) => columns.map((column) => column.key)
 
 await runTest('default columns match the design: six shown for a cost-viewer, six optional and off', () => {

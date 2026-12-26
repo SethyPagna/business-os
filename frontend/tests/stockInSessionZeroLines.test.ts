@@ -99,9 +99,10 @@ runTest('an all-zero session shows authorized $0 and its item count, and says wh
   assert.match(sectionSource, /<td className="text-right tabular-nums text-gray-500">\{session\.lineCount\}<\/td>/)
   const span = sectionSource.match(/colSpan=\{([^}]+)\}/)?.[1]
   assert.ok(span, 'session day-header colspan located')
-  const columnCount = new Function('canViewCosts', `return (${span})`)
-  assert.equal(columnCount(true), 9)
-  assert.equal(columnCount(false), 8, 'day header spans only visible columns')
+  const columnCount = new Function('canViewCosts', 'seesSupplier', `return (${span})`)
+  assert.equal(columnCount(true, true), 9)
+  assert.equal(columnCount(false, true), 8, 'day header spans only visible columns')
+  assert.equal(columnCount(false, false), 7, 'no supplier column without "View supplier"')
   const costCell = sectionSource.match(/\{canViewCosts \? <td[^>]*>\{session\.costUsd[^\n]*?<\/td> : null\}/)?.[0]
   assert.ok(costCell, 'session cost cell located')
   assert.match(renderSessionCost(costCell, true, 0), /\$0\.00/, 'known zero is shown when authorized')

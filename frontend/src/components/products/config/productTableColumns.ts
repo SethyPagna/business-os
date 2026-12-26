@@ -18,6 +18,8 @@ export interface ProductColumn extends TableColumnDef {
   align: 'left' | 'right'
   /** Only users who may see acquisition costs get the column at all. */
   requiresCost?: boolean
+  /** Only users who may see a product's supplier get the column at all. */
+  requiresSupplier?: boolean
   /** Shown read-only with a lock until the user may edit it. */
   lock?: 'price' | 'supplier'
 }
@@ -28,7 +30,7 @@ export const PRODUCT_COLUMNS: readonly ProductColumn[] = [
   { key: 'stock', label: 'stock', widthRem: 7, align: 'right' },
   { key: 'price', label: 'price', widthRem: 7, align: 'right', lock: 'price', replaces: ['selling', 'wholesale'] },
   { key: 'cost', label: 'cost', widthRem: 5.5, align: 'right', requiresCost: true },
-  { key: 'supplier', label: 'supplier', widthRem: 8, align: 'left', lock: 'supplier' },
+  { key: 'supplier', label: 'supplier', widthRem: 8, align: 'left', lock: 'supplier', requiresSupplier: true },
   { key: 'margin', label: 'margin', widthRem: 5, align: 'right', requiresCost: true },
   { key: 'sku', label: 'sku', widthRem: 7, align: 'left', defaultVisible: false },
   { key: 'discount', label: 'discount', widthRem: 7, align: 'left', defaultVisible: false },
@@ -51,9 +53,9 @@ export function isProductColumnLocked(column: ProductColumn, access: { canEditPr
   return false
 }
 
-/** What this user may be offered. Cost and Margin do not exist for a user without cost access. */
-export function productColumnsFor(options: { canViewCosts: boolean }): ProductColumn[] {
-  return PRODUCT_COLUMNS.filter((column) => options.canViewCosts || !column.requiresCost)
+/** What this user may be offered. Cost and Margin do not exist without cost access, nor Supplier without "View supplier". */
+export function productColumnsFor(options: { canViewCosts: boolean; canViewSupplier?: boolean }): ProductColumn[] {
+  return PRODUCT_COLUMNS.filter((column) => (options.canViewCosts || !column.requiresCost) && (options.canViewSupplier === true || !column.requiresSupplier))
 }
 
 /** Per-user AND per-device (localStorage), so one person's choice never reaches another sign-in. */

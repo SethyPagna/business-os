@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { supplierDisplay } from '../../utils/supplierDisplay.ts'
 import { useApp } from '../../AppContext'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
+import { canViewSupplier } from '../../utils/supplierAccess.ts'
 import { getStockLedger, getStockLedgerMovementBalance } from '../../api/productReadTransport.ts'
 import { StockLedgerPager, walkLedgerForExport } from './stockLedgerPaging.ts'
 import { revertStockMovement, editStockMovementReason } from '../../api/inventoryWriteTransport.ts'
@@ -592,7 +593,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
       before: row.before_qty,
       after: row.after_qty,
       batch: row.batch_id ? batchDisplayLabel({ id: row.batch_id, lot_code: row.batch_lot_code, received_at: row.batch_received_at }, tr(t, 'batch', 'Received date')) : '',
-      supplier: historyExportField(row.batch_supplier_name),
+      ...(canViewSupplier(app.user) ? { supplier: historyExportField(row.batch_supplier_name) } : {}),
       // N13: the export carries the SAME columns the table shows. `receipt` is
       // the record a person recognises ("Sale 20260901-193100"); `reference`
       // stays as the raw stored id beside it, for the rows whose reference is
@@ -762,7 +763,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
         ],
       })
     }
-    if (suppliers.length) {
+    if (suppliers.length && canViewSupplier(app.user)) {
       sections.push({
         id: 'supplier',
         label: tr(t, 'supplier', 'Supplier'),
@@ -948,7 +949,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
               <th data-tone="emerald" className="text-center">{tr(t, 'quantity', 'Quantity')}</th>
               <th className="dense-th-wrap text-center">{beforeLabel} → {afterLabel}</th>
               <th>{tr(t, 'branch', 'Branch')}</th>
-              <th>{tr(t, 'supplier', 'Supplier')}</th>
+              <th>{canViewSupplier(app.user) ? tr(t, 'supplier', 'Supplier') : tr(t, 'batch', 'Received date')}</th>
               <th>{tr(t, 'cashier_user', 'User')}</th>
               <th>{tr(t, 'reason', 'Reason')}</th>
             </tr>
@@ -997,7 +998,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
                     <td className="text-center tabular-nums text-gray-500">{row.before_qty} → <b className="text-gray-800 dark:text-gray-100">{row.after_qty}</b></td>
                     <td><span className="detail-scroll-text">{model.branch}</span></td>
                     <td>
-                      <span className="detail-scroll-text">{supplierDisplay(row.batch_supplier_name, (key, fallback) => tr(t, key, fallback))}</span>
+                      {canViewSupplier(app.user) ? <span className="detail-scroll-text">{supplierDisplay(row.batch_supplier_name, (key, fallback) => tr(t, key, fallback))}</span> : null}
                       {row.batch_id ? (
                         // The lot label is the batch's own name, so it scrolls with
                         // the rest of them instead of ending in an ellipsis. It used
@@ -1358,7 +1359,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
               <p className="rounded-xl bg-gray-50 px-3 py-2 text-sm text-gray-600 dark:bg-gray-800/60 dark:text-gray-300">
                 <span className="text-[11px] uppercase tracking-wide text-gray-400">{tr(t, 'batch', 'Received date')}: </span>
                 {batchDisplayLabel({ id: detail.batch_id, lot_code: detail.batch_lot_code, received_at: detail.batch_received_at }, tr(t, 'batch', 'Received date'))}
-                <span className="text-gray-400"> · {supplierDisplay(detail.batch_supplier_name, (key, fallback) => tr(t, key, fallback))}</span>
+                {canViewSupplier(app.user) ? <span className="text-gray-400"> · {supplierDisplay(detail.batch_supplier_name, (key, fallback) => tr(t, key, fallback))}</span> : null}
               </p>
             ) : null}
             {/* N13: the record this movement belongs to. Shown as a fact of

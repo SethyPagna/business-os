@@ -6,6 +6,7 @@ import { createClientRequestId } from '../../api/requestIds.ts'
 import ProductNameRail from '../shared/ProductNameRail'
 import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
 import { canViewAcquisitionCosts, canEditAcquisitionCosts, omitUnauthorizedCatalogCosts } from '../../utils/acquisitionCostAccess.ts'
+import { canViewSupplier } from '../../utils/supplierAccess.ts'
 // Products
 // Main Products page; all sub-modals are imported from sibling files.
 
@@ -1478,6 +1479,7 @@ const ProductMobileCard = memo(ProductMobileCardComponent)
 function ProductsFullEditor() {
   const { can, t, user, settings, notify, fmtUSD, fmtKHR, usdSymbol, khrSymbol, exchangeRate, getPermissionTier, hasPermission, navigateTo } = useProductsApp()
   const canViewCosts = canViewAcquisitionCosts(user)
+  const seesSupplier = canViewSupplier(user)
   const canEditCosts = canEditAcquisitionCosts(user)
   // Settings > Stock Alerts. One config for the badges on every row, the Low
   // filter pill and the same-page re-filter -- so the pill and the badge can
@@ -3818,7 +3820,7 @@ function ProductsFullEditor() {
   // shared print view; CSV exists for re-import/machine use.
   const exportProductsCsv = useCallback(async (rowsToExport = filtered, filePrefix = 'products', groups?: import('./helpers/productExport.ts').ExportFieldGroup[], branchId?: string, format: 'csv' | 'xlsx' | 'pdf' = 'xlsx') => {
     const { buildProductExportRows } = await import('./helpers/productExport.ts')
-    const rows = buildProductExportRows(rowsToExport, { canViewCosts, ...(groups ? { groups } : {}), ...(branchId ? { branchId } : {}) })
+    const rows = buildProductExportRows(rowsToExport, { canViewCosts, canViewSupplier: seesSupplier, ...(groups ? { groups } : {}), ...(branchId ? { branchId } : {}) })
     // Business-day stamp, not the raw UTC date -- an export taken between
     // 00:00 and 06:59 Phnom Penh time is still UTC "yesterday", so slicing
     // toISOString() here named the file and print title a day early.
@@ -4889,7 +4891,7 @@ function ProductsFullEditor() {
   // access -> no Cost or Margin column, not even from a saved choice); the
   // per-user, per-device choice decides which of those are shown. Nothing here
   // reaches the request: hiding a column never changes a search, a filter or an include.
-  const productColumnDefs = useMemo(() => productColumnsFor({ canViewCosts }), [canViewCosts])
+  const productColumnDefs = useMemo(() => productColumnsFor({ canViewCosts, canViewSupplier: seesSupplier }), [canViewCosts, seesSupplier])
   const columnPrefs = useColumnPreferences(productColumnsSurfaceKey(user?.id), productColumnDefs)
   const productColumns = useMemo(() => visibleProductColumns(productColumnDefs, columnPrefs.isVisible), [productColumnDefs, columnPrefs.isVisible])
   const productColumnKeys = useMemo(() => productColumns.map((column) => column.key), [productColumns])
@@ -5436,7 +5438,7 @@ function ProductsFullEditor() {
               />
             </div>
             {/* A changed supplier needs products:supplier (the Employee default has it off); the Worker refuses the whole save otherwise. */}
-            {canEditSupplier ? (
+            {canEditSupplier && seesSupplier ? (
               <div><label className="text-xs text-gray-500 block mb-1">{tr('supplier', 'Supplier')}</label>
                 <input className="input text-xs py-1" value={bulkEditForm.supplier||''} onChange={e=>setBulkEditForm(f=>({...f,supplier:e.target.value}))} placeholder={tr('leave_blank_to_keep', 'Leave blank to keep')} />
               </div>
@@ -6017,6 +6019,7 @@ function ProductsFullEditor() {
         <Suspense fallback={null}>
           <ExportFieldsModal
             rowCount={filtered.length}
+            omit={seesSupplier ? undefined : ['supplier']}
             scopes={productExportScopes.map((scope) => ({ id: scope.id, label: scope.label, count: scope.count }))}
             selectedScopeId={exportScopeId}
             onScopeChange={setExportScopeId}

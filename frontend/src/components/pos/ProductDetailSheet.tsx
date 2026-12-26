@@ -26,6 +26,7 @@ import ProductImage from './ProductImage'
 import CostCalculationFloat from '../shared/CostCalculationFloat.tsx'
 import CostValue from '../shared/CostValue.tsx'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
+import { canViewSupplier } from '../../utils/supplierAccess.ts'
 import { branchStepMatters } from '../../utils/branchScope.ts'
 import SoleBranchLabel from '../shared/SoleBranchLabel.tsx'
 
@@ -834,7 +835,7 @@ export default function ProductDetailSheet({
         <div className="flex-1 overflow-auto p-4 space-y-2 text-sm">
           {([
             [t('label_category') || 'Category', product.category],
-            [t('label_supplier') || 'Supplier', supplierDisplay(product.supplier, (key, fallback) => t(key) || fallback)],
+            [t('label_supplier') || 'Supplier', canViewSupplier(user) ? supplierDisplay(product.supplier, (key, fallback) => t(key) || fallback) : ''],
             [t('label_barcode') || 'Barcode', product.barcode],
             [t('label_description') || 'Description', product.description],
           ] as Array<[string, string | number | undefined]>).map(([label, val]) => val ? (

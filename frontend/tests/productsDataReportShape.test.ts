@@ -63,7 +63,7 @@ const REPORT_COLUMNS: Array<{ align: 'left' | 'right'; label: string }> = [
 ]
 
 function renderDefaultHead(): string {
-  const columns = visibleProductColumns(productColumnsFor({ canViewCosts: true }), (key) => defaultProductColumns(productColumnsFor({ canViewCosts: true })).has(key))
+  const columns = visibleProductColumns(productColumnsFor({ canViewCosts: true, canViewSupplier: true }), (key) => defaultProductColumns(productColumnsFor({ canViewCosts: true, canViewSupplier: true })).has(key))
   return headOf(renderSurface(columns))
 }
 

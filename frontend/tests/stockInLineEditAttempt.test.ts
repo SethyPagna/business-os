@@ -31,7 +31,7 @@ function harness(componentSource = source) {
     useRef(initial: unknown) { const index = slot++; if (!(index in slots)) slots[index] = { current: initial }; return slots[index] },
     // useScannerWedge (6.0.934) listens on the window; these handlers never see a key, so it is a no-op here.
     useCallback: (fn: unknown) => fn, useMemo: (fn: () => unknown) => fn(), useEffect: () => {}, useScannerWedge: () => {},
-    useApp: () => ({ user: state.user, fmtKHR: String }), canViewAcquisitionCosts: () => true, canEditAcquisitionCosts: () => true,
+    useApp: () => ({ user: state.user, fmtKHR: String }), canViewAcquisitionCosts: () => true, canEditAcquisitionCosts: () => true, canViewSupplier: () => true,
     DEFAULT_PAGE_SIZE: 25, clampPage: () => 1, groupByBusinessDay: () => [],
     getStockInSessions: async () => ({ sessions: [], total: 0 }),
     getStockInSessionLines: async () => { state.reads++; if (state.readFailure) throw new Error('Read failed'); return { rows: state.rows.map((r) => ({ ...r })) } },

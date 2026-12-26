@@ -30,6 +30,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, Record<string, DefaultRole
     pos: true,
     shift_close_forgotten: true,
     products: true,
+    product_supplier_view: true,
     product_cost_view: false,
     product_cost_edit: false,
     inventory: true,
@@ -112,6 +113,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, Record<string, DefaultRole
     'products:price': false,
     'products:supplier': false,
     'products:history': false,
+    // Owner, 26 Dec 2026: the supplier of a product is not shown to an Employee (lib/acquisitionCostAccess.ts).
+    product_supplier_view: false,
     product_cost_view: false,
     product_cost_edit: false,
     sales: true,

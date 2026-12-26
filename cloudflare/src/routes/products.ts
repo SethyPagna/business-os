@@ -3,7 +3,7 @@ import { previewMergeCosts, MergeCostPreviewUnavailableError, type MergeCostStep
 import { assertProductStatusInput, assertProductsActive, catalogProductSql, productStockGuardStatement, productHasStockSql, productStockGuardError } from '../lib/productStockGuard'
 import { Hono, type Context } from 'hono'
 import { executeStockTransaction, stockTransactionRefusal, stockTransactionStatementCount } from '../lib/stockTransaction'
-import { acquisitionCostResponses, canEditAcquisitionCosts, canViewAcquisitionCosts, hasCatalogCostWrite } from '../lib/acquisitionCostAccess'
+import { acquisitionCostResponses, canEditAcquisitionCosts, canViewAcquisitionCosts, hasCatalogCostWrite, SUPPLIER_VIEW_REFUSAL, canViewSupplier, dropUnseenBlankSupplier } from '../lib/acquisitionCostAccess'
 import { roundMoney4 } from '../lib/moneyPrecision'
 import { PRODUCT_SUPPLIER_REFUSAL, productSupplierChanged } from '../lib/productSupplierGate'
 import { PRODUCT_DISCOUNT_PRICE_FIELDS, PRODUCT_DISCOUNT_PRICE_REFUSAL, PRODUCT_DISCOUNT_SELECT, keepStoredDiscountRendering, normalizeProductDiscountBody, productDiscountChanged, productDiscountWindowNeedsStored, productDiscountWindowRefusal } from '../lib/productDiscountGate'
@@ -2176,6 +2176,7 @@ app.get('/:id/sales-detail', async (c) => {
 app.get('/:id/supplier-purchases', async (c) => {
   const user = c.get('user')
   if (!canReadProductDetail(user)) return c.json({ error: 'You do not have permission to perform this action' }, 403)
+  if (!canViewSupplier(user)) return c.json(SUPPLIER_VIEW_REFUSAL, 403)
   const productId = Number(c.req.param('id')) || 0
   if (!productId) return c.json({ error: 'Product not found' }, 404)
   const supplierKey = String(c.req.query('supplierKey') || '').trim()
@@ -2213,6 +2214,7 @@ app.post('/:id/suppliers/backfill', async (c) => {
     return c.json({ error: 'You do not have permission to perform this action' }, 403)
   }
   // Attributing lots to a supplier is a supplier change: the same switch as PUT /:id (owner, 19 Oct 2026).
+  if (!canViewSupplier(user)) return c.json(SUPPLIER_VIEW_REFUSAL, 403)
   if (getActionTier(user, 'products', 'supplier') === 'none') return c.json(PRODUCT_SUPPLIER_REFUSAL, 403)
   const productId = Number(c.req.param('id')) || 0
   if (!productId) return c.json({ error: 'Product not found' }, 404)
@@ -2281,7 +2283,8 @@ app.get('/stock-in-sessions', async (c) => {
   const page = clampInt(c.req.query('page'), 1, 1, 100000)
   const pageSize = clampInt(c.req.query('pageSize'), 30, 1, 100)
   const [{ phoneSearchAccessOf }, { searchableColumnSql }] = await Promise.all([import('../lib/phoneAccess'), import('../lib/phoneSearchGuard')])
-  const { groupedSql, params } = buildStockInSessionListQuery(c.req.query('search'), (sql, key) => searchableColumnSql({ sql, key }, phoneSearchAccessOf(user)))
+  const seesSupplier = canViewSupplier(user)
+  const { groupedSql, params } = buildStockInSessionListQuery(c.req.query('search'), (sql, key) => !seesSupplier && key === 'supplier_name' ? "''" : searchableColumnSql({ sql, key }, phoneSearchAccessOf(user)))
   const db = getDb(c.env)
   // The old page did the full legacy grouping twice at the same time: once
   // for COUNT(*) and once for the visible rows. That doubles the D1 work for
@@ -3125,6 +3128,7 @@ app.put('/:id', async (c) => {
   // here, before the image, identity-fold and review-queue steps, so a refusal has no side effect. The form posts
   // the stored supplier back on every save: an unchanged one (any letter case or spacing) is dropped from the body
   // so the stored spelling stays, and the rest of the edit goes through.
+  dropUnseenBlankSupplier(body, user)
   if (getActionTier(user, 'products', 'supplier') === 'none' && Object.prototype.hasOwnProperty.call(body, 'supplier')) {
     const storedSupplier = await getDb(c.env).prepare('SELECT supplier FROM products WHERE id = @id').get<{ supplier: string | null }>({ id })
     if (storedSupplier) {
@@ -10952,7 +10956,7 @@ app.post('/lookups/replace', async (c) => {
   const field = ({ brand: 'brand', category: 'category', unit: 'unit', supplier: 'supplier' } as Record<string, string>)[type]
   if (!field) return c.json({ success: false, error: 'Invalid lookup type' }, 400)
   // Renaming, merging or clearing a supplier rewrites products.supplier on every matching product: a supplier change.
-  if (type === 'supplier' && getActionTier(user, 'products', 'supplier') === 'none') {
+  if (type === 'supplier' && (!canViewSupplier(user) || getActionTier(user, 'products', 'supplier') === 'none')) {
     return c.json({ success: false, ...PRODUCT_SUPPLIER_REFUSAL }, 403)
   }
 

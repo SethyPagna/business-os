@@ -20,6 +20,7 @@ import { formatHistoryReference, historyReference } from '../../../utils/history
 import { isStockSetMovement, revertsMovementId } from '../../../utils/stockMovementDetail.ts'
 import { useApp } from '../../../AppContext'
 import { canViewAcquisitionCosts } from '../../../utils/acquisitionCostAccess.ts'
+import { canViewSupplier } from '../../../utils/supplierAccess.ts'
 import type { PermissionUser } from '../../../utils/permissions.ts'
 import AttributeSupplierModal from './AttributeSupplierModal.tsx'
 import EntityLink from '../../shared/EntityLink.tsx'
@@ -546,7 +547,7 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
       {leadingPills}
       <Pill section="movements" label={tr('stock_change_ledger', 'Stock Changes')} count={movementsTotal} loading={movementsLoading} />
       <Pill section="sales" label={tr('sales', 'Sales')} count={salesTxCount} loading={reportLoading} />
-      <Pill section="suppliers" label={tr('suppliers', 'Suppliers')} count={suppliersCount} loading={reportLoading} />
+      {canViewSupplier(user) ? <Pill section="suppliers" label={tr('suppliers', 'Suppliers')} count={suppliersCount} loading={reportLoading} /> : null}
       {loadError ? <p role="alert" className="ui-error basis-full"><Sentences text={loadError} /></p> : null}
 
       {active && typeof document !== 'undefined' ? createPortal((
