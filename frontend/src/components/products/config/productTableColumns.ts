@@ -31,8 +31,9 @@ export const PRODUCT_COLUMNS: readonly ProductColumn[] = [
   { key: 'price', label: 'price', widthRem: 7, align: 'right', lock: 'price', replaces: ['selling', 'wholesale'] },
   { key: 'cost', label: 'cost', widthRem: 5.5, align: 'right', requiresCost: true },
   { key: 'supplier', label: 'supplier', widthRem: 8, align: 'left', lock: 'supplier', requiresSupplier: true },
-  { key: 'margin', label: 'margin', widthRem: 5, align: 'right', requiresCost: true },
-  { key: 'sku', label: 'sku', widthRem: 7, align: 'left', defaultVisible: false },
+  // Wide enough for its name beside the Columns button: it is the last heading by default.
+  { key: 'margin', label: 'margin', widthRem: 8, align: 'right', requiresCost: true },
+  { key: 'sku',label: 'sku', widthRem: 7, align: 'left', defaultVisible: false },
   { key: 'discount', label: 'discount', widthRem: 7, align: 'left', defaultVisible: false },
   { key: 'lots', label: 'batches', widthRem: 11, align: 'left', defaultVisible: false },
   { key: 'lowStock', label: 'low_stock_threshold', widthRem: 6, align: 'right', defaultVisible: false },
