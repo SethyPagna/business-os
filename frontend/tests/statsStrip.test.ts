@@ -364,7 +364,7 @@ test('Part 552: report headers keep exactly four controls; hub tabs fit; branch 
   assert.match(compoundTitle, /\{filtersButton\}[\s\S]*trh\('show', 'Show'\)/, 'the report title row contributes Filter and Show in order')
   assert.match(hub, /titleControl: reportControlRow/, 'every report receives the shared compound title')
   const frame = read('src/components/sales/reports/ReportFrame.tsx')
-  assert.match(frame, /\{titleControl\}\{menuAction \? <span className="reports-frame-menu">\{menuAction\}<\/span> : null\}/, 'the last header control is only the report menu')
+  assert.match(frame, /const exportButton = menuAction \? <span className="reports-frame-menu">\{menuAction\}<\/span> : null[\s\S]*\{titleControl\}\{slots\.exportSlot === undefined \? exportButton : null\}/, 'the last header control is only the report menu')
   assert.match(frame, /secondaryActions \? <ChipRail label=\{secondaryLabel\}>\{secondaryActions\}<\/ChipRail> : null/, 'mode and history controls remain on the secondary rail, the shared ChipRail')
   // The branch select rides the shared control row's filters slot, not its own line.
   assert.ok(/const filterSelects = \([\s\S]{0,120}showsBranchHistoryFilter\(branchRows\) \? <AppSelect/.test(hub), 'the branch select is part of the control-row filters')

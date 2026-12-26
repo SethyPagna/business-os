@@ -81,7 +81,8 @@ function mount(history: { shift: Record<string, unknown>; amendments: unknown[] 
     if (id.includes('/csv')) return { downloadCSV: (file: string, rows: any[]) => { csv.push({ file, rows }) } }
     if (id.includes('exportOptions')) return { openPrintExport: (input: any) => { prints.push(input) } }
     if (id.includes('ShiftGate')) return { SHIFT_STATE_CHANGED_EVENT: 'shift:test' }
-    if (id.includes('/kit')) return { Button: 'Button', OverflowMenu: 'Menu', Skeleton: 'Skeleton', EmptyState: 'Empty' }
+    if (id.includes('/kit')) return { Button: 'Button', Skeleton: 'Skeleton', EmptyState: 'Empty' }
+    if (id.includes('ReportExportMenu')) return { __esModule: true, default: 'Menu' }
     return { __esModule: true, default: id }
   }, mod, mod.exports)
   const props: any = { filters: { startDate: '', endDate: '', branchId: '' }, tr: (key: string) => key, view: { labelKey: 'shift', fallback: 'Shift' }, canExport: () => true }

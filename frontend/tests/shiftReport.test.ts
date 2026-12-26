@@ -59,7 +59,8 @@ test('mounted Shift selection pages beyond200 and revokes old detail before date
     if (id.includes('reportTypes')) return { exportMenuItems: (_t: any, _can: any, csv: any) => [{ onClick: csv }] }
     if (id.includes('/csv')) return { downloadCSV: (...args: any[]) => exports.push(args) }
     if (id.includes('ShiftGate')) return { SHIFT_STATE_CHANGED_EVENT: 'shift:test' }
-    if (id.includes('/kit')) return { OverflowMenu: 'Menu', Skeleton: 'Skeleton', EmptyState: 'Empty' }
+    if (id.includes('/kit')) return { Skeleton: 'Skeleton', EmptyState: 'Empty' }
+    if (id.includes('ReportExportMenu')) return { __esModule: true, default: 'Menu' }
     return { default: id }
   }, mod, mod.exports)
   const oldWindow = globalThis.window

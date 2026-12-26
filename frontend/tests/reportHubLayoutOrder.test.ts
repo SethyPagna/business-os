@@ -59,7 +59,7 @@ assert.doesNotMatch(
   'the removed report Info trigger does not return beside the selected report option',
 )
 assert.doesNotMatch(frameSource, /count=\{count\}/, 'result counts stay out of the four-control report header')
-assert.match(frameSource, /\{titleControl\}\{menuAction \? <span className="reports-frame-menu">\{menuAction\}<\/span> : null\}/, 'the page controls and the report menu occupy the header action slot')
+assert.match(frameSource, /const exportButton = menuAction \? <span className="reports-frame-menu">\{menuAction\}<\/span> : null[\s\S]*\{titleControl\}\{slots\.exportSlot === undefined \? exportButton : null\}/, 'the page controls and the report menu occupy the header action slot')
 assert.match(frameSource, /secondaryActions \? <ChipRail label=\{secondaryLabel\}>\{secondaryActions\}<\/ChipRail> : null/, 'mode chips and Shift History move to the secondary rail, which is the shared ChipRail')
 assert.match(frameSource, /title=\{title\}/)
 

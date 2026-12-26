@@ -1,7 +1,8 @@
 // Below the two-sided width a report opens in this window over the Overview; closing returns to it.
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Fold from '../../shared/kit/Fold.tsx'
 import { reportWindowShouldClose } from './reportWindowClose.ts'
+import { ReportSlotsContext } from './reportSlots.ts'
 
 const PANEL = '.reports-report-window'
 
@@ -39,9 +40,23 @@ export default function ReportWindow({ title, onClose, children }: { title: stri
     onClose()
   }
 
+  // The report draws its export button and its column menu here, left of the close button.
+  const [exportSlot, setExportSlot] = useState<HTMLElement | null>(null)
+  const [columns, setColumns] = useState<HTMLElement | null>(null)
+  const slots = useMemo(() => ({ columns, exportSlot, windowed: true }), [columns, exportSlot])
+
   return (
-    <Fold open onClose={close} title={title} size="lg" className="reports-fold-panel reports-report-window">
-      <div className="reports-window-body" data-reports-fold="">{children}</div>
+    <Fold
+      open
+      onClose={close}
+      title={title}
+      size="lg"
+      className="reports-fold-panel reports-report-window"
+      actions={<><span ref={setExportSlot} className="reports-window-export" /><span ref={setColumns} className="reports-columns-slot" /></>}
+    >
+      <ReportSlotsContext.Provider value={slots}>
+        <div className="reports-window-body" data-reports-fold="">{children}</div>
+      </ReportSlotsContext.Provider>
     </Fold>
   )
 }

@@ -414,18 +414,25 @@
 
 .reports-show-action { min-height: 40px; height: 40px; flex: 0 0 auto; }
 
-.reports-frame-menu,
-.reports-frame-menu button {
-  width: 40px;
-  min-width: 40px;
+/* Export is the download arrow with its word, never a second "..." beside the column menu. */
+.reports-export-trigger {
+  display: inline-flex;
   height: 40px;
   min-height: 40px;
-  flex: 0 0 40px;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 10px;
+  border: 1px solid var(--ui-line-2);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  font-size: var(--ui-size-body);
+  font-weight: 500;
+  white-space: nowrap;
 }
-
-/* The kit's overflow menu stays horizontal everywhere else. Reports alone
-   use the vertical convention requested for their export/action menu. */
-[data-reports-hub] .lucide-more-horizontal { transform: rotate(90deg); }
+.reports-frame-menu,
+.reports-window-export,
+.reports-columns-slot { display: inline-flex; flex: 0 0 auto; align-items: center; }
 
 /* The report window over the Overview (below the two-sided width). The kit's panel is 28rem, too narrow for a
    report's table; the phone sheet keeps the kit's own size. */

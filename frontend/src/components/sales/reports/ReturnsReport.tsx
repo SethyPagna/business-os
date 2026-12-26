@@ -14,7 +14,8 @@ import { getReturnsReport } from '../../../api/returnsReadTransport.ts'
 import { downloadCSV } from '../../../utils/csv.ts'
 import { openPrintExport } from '../../../utils/exportOptions.ts'
 import { fmtDateOnly, fmtDateTime24 } from '../../../utils/formatters.ts'
-import { Button, Fold, OverflowMenu } from '../../shared/kit'
+import { Button, Fold } from '../../shared/kit'
+import ReportExportMenu from './ReportExportMenu.tsx'
 import { RailChip } from '../../shared/kit/ChipRail.tsx'
 import ReceiptSheet from './ReceiptSheet.tsx'
 import ReportFrame, { useReportData } from './ReportFrame.tsx'
@@ -197,7 +198,7 @@ export default function ReturnsReport(p: ReportViewProps) {
           ))}
         </>
       }
-      menuAction={p.canExport() ? <OverflowMenu label={tr('export', 'Export')} items={[...exportMenuItems(tr, p.canExport, exportCsv, exportPrint, { csv: <Download className="h-3.5 w-3.5" />, print: <Printer className="h-3.5 w-3.5" /> }), ...(mode === 'each' ? [{ label: tr('rpt_export_excel', 'Export Excel'), icon: <FileSpreadsheet className="h-3.5 w-3.5" />, onSelect: () => { if (p.canExport()) void exporter.prepare() } }] : [])]} /> : null}
+      menuAction={p.canExport() ? <ReportExportMenu label={tr('export', 'Export')} items={[...exportMenuItems(tr, p.canExport, exportCsv, exportPrint, { csv: <Download className="h-3.5 w-3.5" />, print: <Printer className="h-3.5 w-3.5" /> }), ...(mode === 'each' ? [{ label: tr('rpt_export_excel', 'Export Excel'), icon: <FileSpreadsheet className="h-3.5 w-3.5" />, onSelect: () => { if (p.canExport()) void exporter.prepare() } }] : [])]} /> : null}
       summary={summary}
       error={exporter.errorMessage || error}
       onRetry={exporter.error ? () => { void exporter.prepare() } : reload}

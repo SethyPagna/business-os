@@ -4,11 +4,13 @@
 // Revenue $X | Profit $Y" -- the app's no-stat-tiles convention), then the
 // body. Also home to useReportData, the small load/reload hook the views
 // share so loading, error and retry look identical everywhere.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import { Button, SectionHeader } from '../../shared/kit'
 import ChipRail from '../../shared/kit/ChipRail.tsx'
 import { loadErrorClass } from '../../../api/readBudgetShed.ts'
+import { ReportSlotsContext } from './reportSlots.ts'
 
 export interface ReportFrameProps {
   title: ReactNode
@@ -33,6 +35,11 @@ export interface ReportFrameProps {
 }
 
 export default function ReportFrame({ title, titleControl, menuAction, secondaryActions, secondaryLabel = '', summary, summaryNote, error, onRetry, retryLabel = 'Retry', children, className = '' }: ReportFrameProps) {
+  const slots = useContext(ReportSlotsContext)
+  const [titleColumns, setTitleColumns] = useState<HTMLElement | null>(null)
+  const columns = slots.windowed ? slots.columns : titleColumns
+  const inner = useMemo(() => ({ columns, windowed: slots.windowed }), [columns, slots.windowed])
+  const exportButton = menuAction ? <span className="reports-frame-menu">{menuAction}</span> : null
   return (
     // Every report view is ONE segment, bordered on all four sides -- the
     // shared .report-segment class in reports-surface.css, applied here so no
@@ -40,12 +47,16 @@ export default function ReportFrame({ title, titleControl, menuAction, secondary
     <section className={['report-segment min-w-0 space-y-1.5', className].join(' ').trim()}>
       {/* Report explanations remain available to exports and future detail
           surfaces, but the title row intentionally has no separate Info
-          trigger. The title is plain text, the same name as in the report list. */}
-      <SectionHeader
-        className="reports-frame-header"
-        title={title}
-        actions={titleControl || menuAction ? <>{titleControl}{menuAction ? <span className="reports-frame-menu">{menuAction}</span> : null}</> : undefined}
-      />
+          trigger. The title is plain text, the same name as in the report list;
+          in a report window the window's own header is that title row. */}
+      {slots.windowed ? null : (
+        <SectionHeader
+          className="reports-frame-header"
+          title={title}
+          actions={<>{titleControl}{slots.exportSlot === undefined ? exportButton : null}<span ref={setTitleColumns} className="reports-columns-slot" /></>}
+        />
+      )}
+      {slots.exportSlot && exportButton ? createPortal(exportButton, slots.exportSlot) : null}
       {secondaryActions ? <ChipRail label={secondaryLabel}>{secondaryActions}</ChipRail> : null}
       {summary ? (
         <p className="min-w-0 text-[length:var(--ui-size-meta)] leading-5 text-[var(--ui-ink-2)] [font-variant-numeric:tabular-nums]" data-report-summary="">
@@ -63,7 +74,7 @@ export default function ReportFrame({ title, titleControl, menuAction, secondary
           {onRetry ? <Button size="sm" variant="secondary" icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={onRetry}>{retryLabel}</Button> : null}
         </div>
       ) : null}
-      {children}
+      <ReportSlotsContext.Provider value={inner}>{children}</ReportSlotsContext.Provider>
     </section>
   )
 }

@@ -51,7 +51,9 @@ function load(file: string): any {
     if (name.includes('reportsTransport')) return { getBusinessSummarySalesPage: async (query: unknown) => { calls.push(query); return transport(query) } }
     if (name.endsWith('/csv.ts')) return { downloadCSV: (_file: string, rows: unknown[]) => downloads.push(rows) }
     if (name.endsWith('/exportOptions.ts')) return { openPrintExport: (input: unknown, current: () => boolean) => { assert.ok(current()); prints.push({ input, current }); return true } }
-    if (name.includes('shared/kit')) return { Button: 'Button', Fold: 'Fold', OverflowMenu: 'OverflowMenu', Skeleton: 'Skeleton' }
+    if (name.includes('shared/kit')) return { Button: 'Button', Fold: 'Fold', Skeleton: 'Skeleton' }
+    if (name === './ReportExportMenu.tsx') return { __esModule: true, default: 'ReportExportMenu' }
+    if (name === './reportSlots.ts') return { ReportSlotsContext: { Provider: 'ReportSlotsProvider' } }
     if (name.endsWith('shared/Modal.tsx') || name.endsWith('shared/InfoHint.tsx')) return { __esModule: true, default: name.includes('Modal') ? 'Modal' : 'InfoHint' }
     if (name.endsWith('toolbarButtonStyles.ts')) return { toolbarIconButtonClassName: 'icon-button' }
     if (name.includes('lucide-react')) return { default: 'Icon' }
