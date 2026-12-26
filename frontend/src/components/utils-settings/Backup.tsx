@@ -516,7 +516,7 @@ const BACKUP_SECTION_OPTIONS: Array<{ value: BackupSectionId; labelKey: string; 
   { value: 'all', labelKey: 'overview', label: 'Overview', hintKey: 'backup_section_overview_hint', hint: 'Open one backup tool at a time so the page stays responsive.' },
   { value: 'doctor', labelKey: 'doctor', label: 'Doctor', hintKey: 'backup_section_doctor_hint', hint: 'Check Cloudflare data, storage, Google Drive, Google login, and backup package readiness.' },
   { value: 'export', labelKey: 'export', label: 'Export', hintKey: 'backup_section_export_hint', hint: 'Create a full Cloudflare-safe backup package.' },
-  { value: 'restore', labelKey: 'restore', label: 'Restore', hintKey: 'backup_section_restore_hint', hint: 'Restore a verified Business OS backup folder.' },
+  { value: 'restore', labelKey: 'restore', label: 'Restore', hintKey: 'backup_section_restore_hint', hint: 'Restore a verified backup folder.' },
   { value: 'drive', labelKey: 'google_drive', label: 'Google Drive', hintKey: 'backup_section_drive_hint', hint: 'Connect and manage Drive sync for backup mirrors.' },
   { value: 'maintenance', labelKey: 'maintenance', label: 'Maintenance', hintKey: 'backup_section_maintenance_hint', hint: 'Advanced maintenance and reset tools.' },
 ]
@@ -540,11 +540,11 @@ const BACKUP_LOCAL_COPY: BackupLocalCopy = {
     export_backup_btn: 'នាំចេញ',
     exporting: 'កំពុងនាំចេញ...',
     import_backup_title: 'ស្ដារបម្រុងទុក',
-    import_backup_desc: 'ស្ដារ backup Business OS ពី R2 ហើយសរសេរជំនួសទិន្នន័យ D1 បច្ចុប្បន្ន។',
+    import_backup_desc: 'ស្ដារ backup ពី R2ហើយសរសេរជំនួសទិន្នន័យ D1 បច្ចុប្បន្ន។',
     folder_restore_placeholder: 'ឈ្មោះ backup ឬ key R2',
     restore_backup_btn: 'ស្ដារ',
     importing_backup: 'កំពុងស្ដារ...',
-    folder_restore_note: 'ការស្ដារទទួលយកតែកញ្ចប់ backup Business OS ចុងក្រោយ ឬ Google Drive datasync version។',
+    folder_restore_note: 'ការស្ដារទទួលយកតែកញ្ចប់ backup ចុងក្រោយ ឬ Google Drive datasync version។',
     rows: 'ជួរ',
     uploads: 'ឯកសារផ្ទុកឡើង',
     custom_tables: 'តារាងផ្ទាល់ខ្លួន',
@@ -1310,7 +1310,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
       return
     }
     if (status && !status.hasClientSecret) {
-      notify(copy('drive_sync_secret_env_required', 'Google Drive client secret is missing from Cloudflare Worker secrets. Add it with Wrangler, then redeploy Business OS.'), 'error')
+      notify(copy('drive_sync_secret_env_required', 'Google Drive client secret is missing from Cloudflare Worker secrets. Add it with Wrangler, then redeploy the app.'), 'error')
       return
     }
 
@@ -1652,7 +1652,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
             ))}
           </div>
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            <Sentences text={copy('drive_sync_interval_note', 'Business OS checks every 6 hours by default (quick choices 1, 3, 6, 12, or 24 hours), but a backup is made only once a day after the shop closes, so Google Drive usually receives one new copy a day. Google Drive keeps up to 10 backup versions.')} />
+            <Sentences text={copy('drive_sync_interval_note', 'The app checks every 6 hours by default (quick choices 1, 3, 6, 12, or 24 hours), but a backup is made only once a day after the shop closes, so Google Drive usually receives one new copy a day. Google Drive keeps up to 10 backup versions.')} />
           </p>
         </label>
       </div>
@@ -1680,7 +1680,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
         <div className="font-medium">{copy('drive_sync_redirect_uri', 'Redirect URI')}</div>
         <div className="mt-1 break-all font-mono text-xs">{status?.redirectUri || '--'}</div>
         <div className="mt-2 text-xs text-blue-700 dark:text-blue-200">
-          {copy('drive_sync_setup_note', 'Add this exact redirect URI to your Google OAuth client, then connect the Drive account that should store the mirrored Business OS data folder.')}
+          {copy('drive_sync_setup_note', 'Add this exact redirect URI to your Google OAuth client, then connect the Drive account that should store the mirrored app data folder.')}
         </div>
         <div className="mt-2 text-xs text-blue-700 dark:text-blue-200">
           <Sentences text={copy('drive_sync_credential_retention_note', 'Disconnect keeps these app credentials in place so reconnecting stays easy. Use Forget app credentials only when you intentionally want to remove them.')} />
@@ -2028,7 +2028,7 @@ export default function Backup() {
         }, 0)
         return
       }
-      throw new Error(copy('backup_job_not_queued', 'Backup job could not be queued. Run Doctor or restart Business OS.'))
+      throw new Error(copy('backup_job_not_queued', 'Backup job could not be queued. Run Doctor or restart the app.'))
     } catch (error) {
       notify(`${copy('export_failed', 'Export failed')}: ${getErrorMessage(error, copy('unknown_error', 'Unknown error'))}`, 'error')
     } finally {
@@ -2115,7 +2115,7 @@ export default function Backup() {
         }, 0)
         return
       }
-      throw new Error(copy('backup_restore_job_not_queued', 'Restore job could not be queued. Run Doctor or restart Business OS.'))
+      throw new Error(copy('backup_restore_job_not_queued', 'Restore job could not be queued. Run Doctor or restart the app.'))
     } catch (error) {
       // A failed restore may have left maintenance on: let the banner say so now rather than at its next poll.
       if (aliveRef.current) setMaintenanceSignal((count) => count + 1)
@@ -2163,7 +2163,7 @@ export default function Backup() {
           icon={HardDriveDownload}
           tone="blue"
           title={copy('backup', 'Backup')}
-          subtitle={copy('backup_page_subtitle', 'Create, restore, and verify full Business OS backups.', 'បង្កើត ស្ដារ និងពិនិត្យ backup Business OS ពេញលេញ។')}
+          subtitle={copy('backup_page_subtitle', 'Create, restore, and verify full backups.', 'បង្កើត ស្ដារ និងពិនិត្យ backup ពេញលេញ។')}
           historySlot={<ActionHistoryBar history={actionHistory} className="flex-shrink-0" t={t} showLabel />}
         />
         <RestoreMaintenanceBanner copy={copy} notify={notify} refreshSignal={maintenanceSignal} />

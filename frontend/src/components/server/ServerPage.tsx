@@ -669,7 +669,7 @@ export default function ServerPage() {
           icon={Server}
           tone="blue"
           title={t('sync_server_title') || 'Sync Server'}
-          subtitle={t('sync_server_desc') || 'Business OS runs on Cloudflare and is always on — there is no local server to start or keep running.'}
+          subtitle={t('sync_server_desc') || 'The app runs on Cloudflare and is always on. Every device opens it in a browser.'}
         />
 
         <div className={`card flex items-center gap-4 p-4 ${
@@ -775,7 +775,7 @@ export default function ServerPage() {
               {securityConfig ? (
                 <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-xs text-gray-600 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-300">
                   <p><strong>Detected mode:</strong> {securityConfig.accessMode || 'local'}</p>
-                  <p><strong>Sign-in:</strong> Browser sessions now use your normal Business OS login after the page loads.</p>
+                  <p><strong>Sign-in:</strong> Browser sessions now use your normal app login after the page loads.</p>
                   <p><strong>Trusted path:</strong> {securityConfig.accessMode === 'tailscale-private' ? 'Legacy private tunnel identity' : 'Cloudflare or direct browser access'}</p>
                 </div>
               ) : null}

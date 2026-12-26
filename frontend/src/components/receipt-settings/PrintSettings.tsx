@@ -84,7 +84,7 @@ function buildFallbackPreviewHtml(printSettings: ReceiptPrintSettings, T: (key: 
   const footerColor = isMaxContrast ? '#000000' : '#777'
   return `
     <div data-receipt-high-contrast="${printSettings.highContrastBold ? 'true' : 'false'}" style="padding:8px;text-align:center;${highContrastStyle}">
-      <div style="font-size:16px;font-weight:bold;margin-bottom:4px;">Business OS</div>
+      <div style="font-size:16px;font-weight:bold;margin-bottom:4px;">FlexOS</div>
       <div style="font-size:11px;color:${metaColor};margin-bottom:8px;">${T('receipt_test_pdf', 'Receipt Test')}</div>
       <div style="border-top:1px dashed #000;margin:6px 0;"></div>
       <div style="font-size:12px;text-align:left;">

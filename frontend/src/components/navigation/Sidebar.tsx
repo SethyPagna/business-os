@@ -396,7 +396,7 @@ export default function Sidebar({ notificationSlot = null, desktopNotificationSl
     ? getNavLabel(NAV_CONFIG_ITEMS.find((item) => item.id === page) || { id: page, key: page, permission: null }, t, language)
     : sectionLabel(currentSection)
   const brandLogo = settings?.customer_portal_logo_image || ''
-  const brandName = settings?.business_name || 'Business OS'
+  const brandName = settings?.business_name || 'FlexOS'
   const sidebarBg = settings?.ui_sidebar_color || ''
   const sidebarTextColor = settings?.ui_sidebar_text_color || ''
   const isDark = sidebarBg ? isDarkColor(sidebarBg) : null

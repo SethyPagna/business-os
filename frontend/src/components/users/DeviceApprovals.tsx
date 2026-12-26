@@ -438,7 +438,7 @@ export default function DeviceApprovals({ t, notify }: DeviceApprovalsProps) {
         <Sentences text={tr(
           t,
           'device_approvals_intro',
-          'Every new user device must be approved here before it can access Business OS. Only approve a device you recognize; approval remains until you revoke it.',
+          'Every new user device must be approved here before it can access the app. Only approve a device you recognize; approval remains until you revoke it.',
         )} />
       </div>
 

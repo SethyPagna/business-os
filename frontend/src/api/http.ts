@@ -314,7 +314,7 @@ function dispatchApiVersionMismatch(error: ApiRuntimeError): void {
 
 export function createApiVersionMismatchError(path: unknown, status = 404): ApiRuntimeError {
   const normalizedPath = getApiMismatchKey(path)
-  const error = new Error('Business OS server update is required. The app is using newer catalog APIs than the running server provides.') as ApiRuntimeError
+  const error = new Error('A server update is required. The app is using newer catalog APIs than the running server provides.') as ApiRuntimeError
   error.status = status
   error.code = 'api_version_mismatch'
   error.path = normalizedPath
@@ -738,7 +738,7 @@ function createEdgeInterferenceError(path: unknown, status: number): ApiRuntimeE
 }
 
 function createCloudflareAccessError(path: unknown): ApiRuntimeError {
-  const error = new Error('Cloudflare Access sign-in is required before Business OS can reach the server.') as ApiRuntimeError
+  const error = new Error('Cloudflare Access sign-in is required before the app can reach the server.') as ApiRuntimeError
   error.status = 401
   error.code = 'cloudflare_access_required'
   error.path = normalizeApiPath(path)
@@ -801,7 +801,7 @@ function dispatchRuntimeVersionMismatch(serverRuntime: LooseRecord = {}): void {
     detail: {
       frontend: FRONTEND_BUILD_INFO,
       backend: serverRuntime,
-      message: 'Business OS server and browser app versions do not match. Restart or update the server before continuing.',
+      message: 'Server and browser app versions do not match. Restart or update the server before continuing.',
       ts: new Date().toISOString(),
     },
   }))

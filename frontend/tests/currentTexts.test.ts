@@ -10,7 +10,7 @@ const km = JSON.parse(read('lang/km.json'))
 assert.doesNotMatch(read('components/server/ServerPage.tsx'), /admin \/ admin|Default login/i, 'no default login is printed')
 
 // Keys the Server and Backup pages draw.
-const DRAWN = ['sync_step1_title', 'sync_step1_desc', 'sync_step2_title', 'sync_step2_desc', 'sync_step3_title', 'sync_auto_connected_desc',
+const DRAWN = ['sync_server_desc', 'sync_step1_title','sync_step1_desc', 'sync_step2_title', 'sync_step2_desc', 'sync_step3_title', 'sync_auto_connected_desc',
   'server_folder_note', 'server_restore_note', 'import_backup_desc', 'drive_sync_secret_env_configured', 'drive_sync_secret_env_missing']
 for (const key of DRAWN) {
   for (const [lang, pack] of [['en', en], ['km', km]] as const) {
@@ -26,6 +26,16 @@ const customers = read('components/contacts/CustomersTab.tsx')
 for (const key of ['points_earned', 'points_redeemed', 'points_reward', 'points_deducted']) {
   assert.ok(en[key] && km[key], `${key} is in both packs`)
   assert.match(customers, new RegExp(`tr\\(t, '${key}', `), `${key} is drawn from the packs`)
+}
+
+// The old product name stays only where it is a file or folder name.
+for (const [lang, pack] of [['en', en], ['km', km]] as const) {
+  const named: string[] = []
+  const walk = (value: unknown, key: string) => {
+    if (typeof value === 'string') { if (/Business OS/.test(value)) named.push(key) } else for (const [name, child] of Object.entries(value as object)) walk(child, key ? `${key}.${name}` : name)
+  }
+  walk(pack, '')
+  assert.deepEqual(named, ['common.data_folder_placeholder', 'sync_step_1'], `${lang}: these texts still name Business OS`)
 }
 
 console.log('PASS corrected texts stay corrected')

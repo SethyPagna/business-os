@@ -2118,7 +2118,7 @@ function CatalogEditorSurfaceContent() {
                 <div>
                   <div className="flex items-center gap-1.5">
                     <label htmlFor="portal-submission-instructions" className="text-sm font-medium text-slate-700">{copy('submissionInstructions', 'Submission instructions')}</label>
-                    <InfoHint label={copy('submissionInstructions', 'Submission instructions')} text={copy('submissionInstructionsHint', 'Customers can only submit screenshots. Staff reviews and awards points inside Business OS.')} />
+                    <InfoHint label={copy('submissionInstructions', 'Submission instructions')} text={copy('submissionInstructionsHint', 'Customers can only submit screenshots. Staff reviews and awards points inside the app.')} />
                   </div>
                   <textarea id="portal-submission-instructions" name="customer_portal_submission_instructions" autoComplete="off" className="input mt-1 resize-none" rows={4} value={editorDraft.customer_portal_submission_instructions || ''} onChange={(event) => setDraft('customer_portal_submission_instructions', event.target.value)} />
                 </div>
