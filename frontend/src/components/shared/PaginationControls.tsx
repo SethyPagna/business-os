@@ -340,10 +340,10 @@ export default function PaginationControls({
     const arrowIconClass = compactCentered ? 'h-3 w-3' : 'h-4 w-4'
     const compactPageDigits = Math.max(1, String(editablePageInput ? pageDraft : safePage).length)
     return (
-      <div className={`mx-auto flex w-fit max-w-full items-center rounded-full border border-slate-300 bg-white font-semibold text-slate-800 shadow-sm dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 ${compactCentered ? 'text-[10px]' : 'text-xs'} ${className}`}>
+      <div className={`mx-auto flex w-fit max-w-full items-center rounded-lg border border-slate-300 bg-white font-semibold text-slate-800 shadow-sm dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 ${compactCentered ? 'text-[10px]' : 'text-xs'} ${className}`}>
         <button
           type="button"
-          className={arrowButtonClass}
+          className={`${arrowButtonClass} rounded-l-lg`}
           disabled={backDisabled}
           onClick={() => onPageChange?.(safePage - 1)}
           aria-label={backLabel}
@@ -355,7 +355,7 @@ export default function PaginationControls({
         <div className={`inline-flex min-w-0 items-center ${compactCentered ? 'gap-0 px-0' : 'gap-0.5 px-0.5'}`}>
           {/* Order per request: the item-range chip FIRST, then the editable
               page number, then the total page count. */}
-          <span data-pager-range translate="no" className="notranslate h-6 whitespace-nowrap rounded-full border border-slate-200 bg-slate-100 px-2 py-1 text-xs font-semibold tabular-nums text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">{rangeText}</span>
+          <span data-pager-range translate="no" className="notranslate whitespace-nowrap px-1 text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-100">{rangeText}</span>
           {editablePageInput ? (
             <>
               <span className="sr-only">{pageLabel}</span>
@@ -378,7 +378,7 @@ export default function PaginationControls({
         </div>
         <button
           type="button"
-          className={arrowButtonClass}
+          className={`${arrowButtonClass} rounded-r-lg`}
           disabled={nextDisabled}
           onClick={() => onPageChange?.(safePage + 1)}
           aria-label={nextLabel}
@@ -408,9 +408,9 @@ export default function PaginationControls({
     const edgePad = dense ? 'px-0.5' : 'px-1'
     const textSize = dense ? 'text-[9px]' : 'text-[11px]'
     return (
-      <div className={`max-w-full rounded-xl border border-slate-200 bg-white/80 ${dense ? 'px-0.5' : 'px-1'} py-1.5 text-xs text-slate-600 shadow-sm dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-300 ${className}`}>
+      <div className={`max-w-full text-xs text-slate-600 dark:text-slate-300 ${className}`}>
         {/* One row, owner 14 Nov order: Back, item range / total, page / pages, Next. */}
-        <div className="mx-auto flex w-fit max-w-full items-center justify-center rounded-full border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-950">
+        <div className="mx-auto flex w-fit max-w-full items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-950">
           <button
             type="button"
             className={`inline-flex h-7 shrink-0 items-center gap-0.5 ${edgePad} text-slate-500 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800`}
@@ -422,7 +422,7 @@ export default function PaginationControls({
             <ChevronLeft className="h-4 w-4" />
             <span className={edgeTextClass}>{backLabel}</span>
           </button>
-          <span data-pager-range translate="no" className={`notranslate shrink-0 whitespace-nowrap rounded-full bg-slate-50 ${dense ? 'px-1' : 'px-1.5'} py-1 ${textSize} font-semibold tabular-nums text-slate-700 dark:bg-slate-800 dark:text-slate-100`}>{rangeText}</span>
+          <span data-pager-range translate="no" className={`notranslate shrink-0 whitespace-nowrap ${dense ? 'px-1' : 'px-1.5'} py-1 ${textSize} font-semibold tabular-nums text-slate-700 dark:text-slate-100`}>{rangeText}</span>
           {compactPageInput ? (
             <div className={`inline-flex shrink-0 items-center justify-center ${dense ? 'gap-0.5 px-0.5' : 'gap-1 px-1'} ${textSize} font-semibold tabular-nums text-slate-700 dark:text-slate-100`}>
               <input
@@ -464,11 +464,11 @@ export default function PaginationControls({
   }
 
   return (
-    <div className={`rounded-xl border border-slate-200 bg-white/80 px-1 py-1.5 text-xs sm:px-3 sm:py-2 text-slate-600 shadow-sm dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-300 ${className}`}>
+    <div className={`text-xs text-slate-600 dark:text-slate-300 ${className}`}>
       {/* P10-20: no rows-per-page selector. Owner 14 Nov: ONE row, Back, the item range of
           the total, page / pages, Next. The long "Showing ... label" wording is for wider
           screens; a phone keeps just "21-40 / 1,234" so the row stays one line. */}
-      <div className="mx-auto flex w-fit max-w-full items-center overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700">
+      <div className="mx-auto flex w-fit max-w-full items-center overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-950">
         <button
           type="button"
           className="inline-flex h-9 shrink-0 items-center gap-0.5 bg-white px-1.5 text-slate-500 sm:px-3 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
@@ -484,7 +484,7 @@ export default function PaginationControls({
           <span className="hidden sm:inline">{showingLabel} </span>{rangeText}<span className="hidden sm:inline"> {label}</span>
         </span>
         {editablePageInput ? (
-          <div className="inline-flex shrink-0 items-center justify-center gap-0.5 bg-slate-50 px-1 py-1.5 font-semibold sm:gap-1 sm:px-3 dark:bg-slate-800">
+          <div className="inline-flex shrink-0 items-center justify-center gap-0.5 px-1 py-1.5 font-semibold sm:gap-1 sm:px-3">
             <span className="sr-only">{pageLabel}</span>
             <input
               type="text"
@@ -499,7 +499,7 @@ export default function PaginationControls({
             <span translate="no" className="notranslate text-slate-500 dark:text-slate-300">/ {totalPages}</span>
           </div>
         ) : (
-          <span className="shrink-0 whitespace-nowrap bg-slate-50 px-2 py-2 sm:px-3 text-center font-semibold dark:bg-slate-800">
+          <span className="shrink-0 whitespace-nowrap px-2 py-2 sm:px-3 text-center font-semibold">
             {pageLabel} <span translate="no" className="notranslate">{safePage}</span> {ofLabel} <span translate="no" className="notranslate">{totalPages}</span>
           </span>
         )}
