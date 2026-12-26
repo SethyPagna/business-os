@@ -174,7 +174,8 @@ function summarizeOptions(options: FilterOption[], t?: (key: string) => string, 
   const allOption = hasRealAllOption ? options[0] : undefined
   const restOptions = hasRealAllOption ? options.slice(1) : options
   if (!restOptions.length) return allOption ? allLabel : optionLabelText(options[0])
-  const activeOptions = restOptions.filter((option) => option.active)
+  // An All inside the list (a period's All time beside a sort) is not a pick.
+  const activeOptions = restOptions.filter((option) => option.active && !isAllOptionId(option.id))
   if (allOption?.active || !activeOptions.length) {
     // A one-choice list with no All row always has one entry chosen, so its own label stands in; a several-choice
     // list with nothing picked filters nothing.
@@ -416,8 +417,8 @@ function FilterMenuPanel({
             type="button"
             className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-700 dark:border-slate-700 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-800 dark:hover:text-white"
             onClick={closeMenu}
-            aria-label={`Close ${label}`}
-            title={`Close ${label}`}
+            aria-label={`${T('close', 'Close')} ${label}`}
+            title={`${T('close', 'Close')} ${label}`}
           >
             <X className="h-4 w-4" />
           </button>

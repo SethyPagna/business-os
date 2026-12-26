@@ -1371,7 +1371,12 @@ function buildSearchFilters(query: Record<string, string>, lowStock: LowStockCon
   const joins: string[] = []
 
   const branchId = Number.parseInt(String(query.branchId || query.branch_id || ''), 10)
-  if (Number.isFinite(branchId) && branchId > 0) {
+  // The till can tick several branches ("1,2"): their stock is added up, as the till's own cards do.
+  const branchIds = pickedValues(query.branchId || query.branch_id).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0)
+  if (branchIds.length > 1) {
+    params.branchId = JSON.stringify(branchIds)
+    joins.push('LEFT JOIN (SELECT bs.product_id, SUM(bs.quantity) AS quantity FROM branch_stock bs WHERE bs.branch_id IN (SELECT value FROM json_each(@branchId)) GROUP BY bs.product_id) selected_bs ON selected_bs.product_id = p.id')
+  } else if (Number.isFinite(branchId) && branchId > 0) {
     params.branchId = branchId
     joins.push('LEFT JOIN branch_stock selected_bs ON selected_bs.product_id = p.id AND selected_bs.branch_id = @branchId')
   }
@@ -1508,7 +1513,9 @@ function buildSearchFilters(query: Record<string, string>, lowStock: LowStockCon
   }
 
   // The till and Products send several picks as one text ("low,out"): a product matching any of them is shown.
-  const stockClauses = pickedValues(query.stockState || query.stock_state).flatMap((stockState) => {
+  const stockStates = pickedValues(query.stockState || query.stock_state)
+  const everyLevel = stockStates.includes('out') && (stockStates.some((state) => state === 'in_stock' || state === 'positive') || (stockStates.includes('low') && stockStates.includes('healthy')))
+  const stockClauses = everyLevel ? [] : stockStates.flatMap((stockState) => {
     const where: string[] = []
     if (stockState === 'low') where.push(`${stockExpr} > COALESCE(p.out_of_stock_threshold, 0) AND ${stockExpr} <= ${lowStockThresholdSql(lowStock, 'p.low_stock_threshold')}`)
     if (stockState === 'out') where.push(`${stockExpr} <= COALESCE(p.out_of_stock_threshold, 0)`)

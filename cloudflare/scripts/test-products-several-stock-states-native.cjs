@@ -19,6 +19,8 @@ const app = createInvApp({
           VALUES(?,?,?,?,'Alpha','Face',?,3,5,20000,2,8000,1,?,'2026-09-05 08:00:00','2026-09-05 08:00:00')`).run([id, name, `SKU${id}`, `88500000${id}`, stock, parent])
         raw.prepare('INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(?,1,?)').run([id, stock])
       }
+      // branch 2: Aloe Gel 9, Dew Mist 2; every other product has nothing there
+      for (const [id, quantity] of [[100, 9], [103, 2]]) raw.prepare('INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(?,2,?)').run([id, quantity])
     })
   },
 })
@@ -34,19 +36,30 @@ const ids = async (query) => {
 const union = (...lists) => [...new Set(lists.flat())].sort((a, b) => a - b)
 
 ;(async () => {
-  const [low, out, healthy, inStock] = [await ids('stockState=low'), await ids('stockState=out'), await ids('stockState=healthy'), await ids('stockState=in_stock')]
+  const [low, out, healthy, inStock] = [await ids('branchId=1&stockState=low'), await ids('branchId=1&stockState=out'), await ids('branchId=1&stockState=healthy'), await ids('branchId=1&stockState=in_stock')]
   check('the fixture separates the levels', () => { assert.deepEqual([low, out, healthy], [[101, 104, 107], [100, 103], [102, 105, 106]]); assert.deepEqual(inStock, union(low, healthy)) })
   for (const [query, want] of [['low,out', union(low, out)], ['out,low', union(low, out)], ['out,healthy', union(out, healthy)], ['LOW, out', union(low, out)], ['low,low', low], ['low,unknown', low]]) {
-    const got = await ids(`stockState=${encodeURIComponent(query)}`)
+    const got = await ids(`branchId=1&stockState=${encodeURIComponent(query)}`)
     check(`stock "${query}" answers the union`, () => assert.deepEqual(got, want))
   }
-  const atBranch = await ids('stockState=low,out&branchId=1')
-  check('the same at one branch', () => assert.deepEqual(atBranch, union(low, out)))
+  const [lowAll, outAll, bothAll] = [await ids('stockState=low'), await ids('stockState=out'), await ids('stockState=low,out')]
+  check('the same with no branch chosen', () => { assert.deepEqual([lowAll, outAll], [[101, 103, 104, 107], []]); assert.deepEqual(bothAll, union(lowAll, outAll)) })
+  const every = await ids('')
+  for (const query of ['in_stock,out', 'low,healthy,out']) {
+    const got = await ids(`stockState=${query}`)
+    check(`stock "${query}" is every product`, () => assert.deepEqual(got, every))
+  }
+  const two = {}
+  for (const state of ['low', 'out', 'healthy', 'in_stock', 'in_stock,low', 'out,healthy']) two[state] = await ids(`branchId=1,2&stockState=${state}`)
+  check('two branches ticked: their stock is added up', () => {
+    assert.deepEqual([two.low, two.out, two.healthy], [[101, 103, 104, 107], [], [100, 102, 105, 106]])
+    assert.deepEqual([two.in_stock, two['in_stock,low'], two['out,healthy']], [every, every, two.healthy])
+  })
   const [group, alone, all] = [await ids('groupState=group'), await ids('groupState=standalone'), await ids('')]
   check('groups and standalone split the list', () => { assert.ok(group.length && alone.length); assert.deepEqual(union(group, alone), all) })
   const both = await ids('groupState=group,standalone')
   check('both picked: every product', () => assert.deepEqual(both, all))
-  const mixed = await ids('stockState=low,out&groupState=standalone')
+  const mixed = await ids('branchId=1&stockState=low,out&groupState=standalone')
   check('with another filter both still hold', () => assert.deepEqual(mixed, union(low, out).filter((id) => alone.includes(id))))
   console.log(`${checks} checks passed`)
   process.exit(0)

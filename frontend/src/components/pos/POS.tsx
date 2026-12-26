@@ -2480,6 +2480,7 @@ export default function POS() {
     catalogRanked,
     categoryFilter,
     hasProductDiscoveryQuery,
+    lowStockConfig,
     products,
     searchMode,
     searchTerms,
