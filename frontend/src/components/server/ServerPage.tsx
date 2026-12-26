@@ -328,10 +328,6 @@ function InfoTab({ syncUrl, syncConnected, active = true }: InfoTabProps) {
           </div>
         </div>
       ) : null}
-
-      <div className="space-y-0.5 border-t border-gray-100 pt-2 text-gray-400 dark:border-gray-700">
-        <p>Default login: admin / admin</p>
-      </div>
     </div>
   )
 }
@@ -709,12 +705,9 @@ export default function ServerPage() {
               <div>
                 <p className="mb-1 font-semibold text-green-800 dark:text-green-200">{t('sync_you_are_set') || 'You are all set!'}</p>
                 <p className="text-sm text-green-700 dark:text-green-300">
-                  {t('sync_auto_connected_desc') || 'This device auto-connected because you opened the app directly from the server URL.'}
+                  {t('sync_auto_connected_desc') || 'This device connected by itself because you opened the app from its address.'}
                   {' '}
                   <span className="break-all font-mono font-medium">{syncUrl}</span>
-                </p>
-                <p className="mt-2 text-xs text-green-600 dark:text-green-400">
-                  {t('sync_default_login') || 'Default login:'} <code className="rounded bg-green-100 px-1 dark:bg-green-900/40">admin / admin</code>
                 </p>
               </div>
             </div>
@@ -726,22 +719,21 @@ export default function ServerPage() {
               <li className="flex gap-2">
                 <span className="flex-shrink-0 font-bold text-blue-800 dark:text-blue-200">1.</span>
                 <div>
-                  <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step1_title') || 'Open the Business OS URL'}</p>
-                  <p className="mt-0.5"><Sentences text={t('sync_step1_desc') || 'Business OS is always on at its Cloudflare address — there is nothing to start. Open the app there and this device connects automatically.'} /></p>
+                  <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step1_title') || 'Open the app address'}</p>
+                  <p className="mt-0.5"><Sentences text={t('sync_step1_desc') || 'The app is always on at its web address. Open it there and this device connects by itself.'} /></p>
                 </div>
               </li>
               <li className="flex gap-2">
                 <span className="flex-shrink-0 font-bold text-blue-800 dark:text-blue-200">2.</span>
                 <div>
-                  <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step2_title') || 'Not connecting automatically?'}</p>
-                  <p className="mt-0.5"><Sentences text={t('sync_step2_desc') || "Open Advanced / manual server settings below, paste in the server URL, then Save and Reconnect."} /></p>
+                  <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step2_title') || 'Not connected?'}</p>
+                  <p className="mt-0.5"><Sentences text={t('sync_step2_desc') || 'Open the manual server settings below, paste the address, then save and reconnect.'} /></p>
                 </div>
               </li>
               <li className="flex gap-2">
                 <span className="flex-shrink-0 font-bold text-blue-800 dark:text-blue-200">3.</span>
                 <div>
                   <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step3_title') || 'Log in'}</p>
-                  <p className="mt-0.5">{t('sync_step3_desc') || 'Default: admin / admin. Change this password after first login in Users.'}</p>
                 </div>
               </li>
             </ol>

@@ -551,7 +551,7 @@ const BACKUP_LOCAL_COPY: BackupLocalCopy = {
     exported: 'បាននាំចេញ',
     clear: 'សម្អាត',
     choose_folder_first: 'សូមជ្រើសថតជាមុន',
-    server_folder_note: 'សកម្មភាពថតប្រើ path នៅលើម៉ាស៊ីនមេ Business OS។ សូមវាយ path ដែលមាននៅលើម៉ាស៊ីនមេ មិនមែនឧបករណ៍ browser ពីចម្ងាយទេ។',
+    server_folder_note: 'បម្រុងទុកនៅក្នុងកន្លែងផ្ទុក Cloudflare R2 មិនមែននៅក្នុងថតលើកុំព្យូទ័រទេ។',
     server_restore_note: 'សូមវាយឈ្មោះ backup R2 ដូចជា business-os-cloudflare-YYYYMMDD-HHmmssZ.json ឬ key ពេញ backups/cloudflare/...។ ការស្ដារនឹងសរសេរជំនួសទិន្នន័យ D1។',
     host_ui_local_only: 'សកម្មភាពនេះដំណើរការបានតែលើម៉ាស៊ីនមេប៉ុណ្ណោះ។ ពេលភ្ជាប់ពីចម្ងាយ សូមវាយ ឬបិទភ្ជាប់ path ម៉ាស៊ីនមេដោយដៃ។',
     restore: 'ស្ដារ',
@@ -1600,8 +1600,8 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
           <div className="font-medium text-gray-800 dark:text-gray-100">{copy('drive_sync_client_secret', 'OAuth client secret')}</div>
           <div className={`mt-1 text-xs font-semibold ${status?.hasClientSecret ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
             {status?.hasClientSecret
-              ? copy('drive_sync_secret_env_configured', 'Stored in server env')
-              : copy('drive_sync_secret_env_missing', 'Missing from server env')}
+              ? copy('drive_sync_secret_env_configured', 'Stored as a Worker secret')
+              : copy('drive_sync_secret_env_missing', 'Not set as a Worker secret')}
           </div>
           <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
             <Sentences text={copy('drive_sync_secret_env_note', 'The secret is never typed or shown in the browser. Store it as a Cloudflare Worker secret when Google Drive sync is enabled.')} />
@@ -2246,7 +2246,7 @@ export default function Backup() {
                   />
                 </div>
                 <p className="text-xs text-blue-700 dark:text-blue-300">
-                  <Sentences text={copy('server_folder_note', 'Folder actions use paths on the Business OS server/container. Type a path that exists on the server machine, not your phone or browser device.')} />
+                  <Sentences text={copy('server_folder_note', 'Backups are kept in Cloudflare R2 storage, not in a folder on a computer.')} />
                 </p>
               </div>
             </details>
@@ -2261,7 +2261,7 @@ export default function Backup() {
             {copy('import_backup_title', 'Restore backup')}
           </h2>
           <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
-            <Sentences text={copy('import_backup_desc', 'Restore a full Business OS backup from R2. This overwrites current D1 data including settings, users, portal records, products, stock, sales, returns, and custom tables.')} />
+            <Sentences text={copy('import_backup_desc', 'Restores a full backup from Cloudflare R2 storage. Current products, sales, returns, contacts, stock, settings, users, website files, uploads, and custom tables will be replaced.')} />
           </p>
 
           {!isBuiltInAdmin(user) ? (
@@ -2311,7 +2311,7 @@ export default function Backup() {
                   />
                 </div>
                 <p className="text-xs text-amber-700 dark:text-amber-300">
-                  <Sentences text={copy('server_restore_note', 'Restore uses an R2 backup key from backups/cloudflare/. It validates the backup format before replacing D1 rows.')} />
+                  <Sentences text={copy('server_restore_note', 'Restore uses a backup file name from Cloudflare R2 storage (backups/cloudflare/). The file is checked before any data is replaced.')} />
                 </p>
               </div>
             </details>
