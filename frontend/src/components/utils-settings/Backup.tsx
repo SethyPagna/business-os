@@ -540,7 +540,7 @@ const BACKUP_LOCAL_COPY: BackupLocalCopy = {
     export_backup_btn: 'នាំចេញ',
     exporting: 'កំពុងនាំចេញ...',
     import_backup_title: 'ស្ដារបម្រុងទុក',
-    import_backup_desc: 'ស្ដារ backup ពី R2ហើយសរសេរជំនួសទិន្នន័យ D1 បច្ចុប្បន្ន។',
+    import_backup_desc: 'ស្ដារ backup ពី R2 ហើយសរសេរជំនួសទិន្នន័យ D1 បច្ចុប្បន្ន។',
     folder_restore_placeholder: 'ឈ្មោះ backup ឬ key R2',
     restore_backup_btn: 'ស្ដារ',
     importing_backup: 'កំពុងស្ដារ...',

@@ -142,7 +142,7 @@ function promotionRuleGaps(draft: RuleDraft): string[] {
   return gaps
 }
 
-// A stored window value can be date-only or carry a time;<input type=date>
+// A stored window value can be date-only or carry a time; <input type=date>
 // only accepts YYYY-MM-DD, so feed it just the date part.
 function dateInputValue(value: unknown): string {
   const raw = String(value || '').trim()

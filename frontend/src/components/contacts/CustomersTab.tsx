@@ -1494,7 +1494,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
               [tr(t, 'points_earned', 'Points earned'), Number(selected.points_earned || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
               [tr(t, 'points_redeemed', 'Points Redeemed'), Number(selected.points_redeemed || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
               [tr(t, 'points_reward', 'Reward points'), Number(selected.points_rewarded || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
-              [tr(t, 'points_deducted', 'Points deducted'),Number(selected.points_deducted || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
+              [tr(t, 'points_deducted', 'Points deducted'), Number(selected.points_deducted || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
             ] as Array<[string, string]> : []),
             [tr(t, 'phone', 'Phone'), selected.phone],
             [tr(t, 'email', 'Email'), selected.email],
