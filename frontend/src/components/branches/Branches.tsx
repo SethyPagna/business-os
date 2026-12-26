@@ -1778,11 +1778,11 @@ export default function Branches({ embedded = false, view, showSectionNavigation
             <table className="table-bordered w-full text-xs" style={{ minWidth: 680 }}>
               <thead className="sticky top-0 z-10">
                 <tr>
-                  <th className="whitespace-nowrap bg-violet-50/70 px-2.5 py-2 text-left font-semibold text-violet-700 dark:bg-violet-950/25 dark:text-violet-300">{tr('reference', 'Reference')}</th>
+                  <th data-tone="violet" className="whitespace-nowrap px-2.5 py-2 text-left">{tr('reference', 'Reference')}</th>
                   <th className="whitespace-nowrap px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('date', 'Date')}</th>
                   <th className="px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('product_name', 'Product')}</th>
                   <th className="whitespace-nowrap px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('route', 'Route')}</th>
-                  <th className="bg-blue-50/60 px-2.5 py-2 text-right font-semibold text-blue-700 dark:bg-blue-950/20 dark:text-blue-300">{tr('quantity', 'Qty')}</th>
+                  <th data-tone="blue" className="px-2.5 py-2 text-right">{tr('quantity', 'Qty')}</th>
                   <th className="px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('transfer_note', 'Note')}</th>
                   <th className="px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('user', 'User')}</th>
                 </tr>

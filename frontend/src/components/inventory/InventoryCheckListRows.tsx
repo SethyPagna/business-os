@@ -99,7 +99,7 @@ function fieldLabel(field: ListField, tr: (key: string, fallback: string) => str
 export function InventoryCheckListHeader({ t, className = '', sales, trailing, ...flags }: ListFlags & { t: InventoryCheckTranslator; className?: string; sales?: Pick<ListSales, 'columns' | 'days' | 'range'>; /** The Columns button, at the far right of the header row. */ trailing?: ReactNode }) {
   const tr = makeTr(t)
   const folded = useSalesFolded()
-  const titles = <div aria-hidden="true" data-inventory-check-sheet-header className={`hidden min-w-0 items-end gap-x-2 border-b border-l-2 border-b-gray-200 border-l-transparent pb-1 pl-2 pr-1 text-[11px] font-semibold leading-relaxed text-gray-500 lg:flex dark:border-b-gray-700 ${trailing ? COLUMNS_SLOT : ''} ${className}`}>
+  const titles = <div aria-hidden="true" data-inventory-check-sheet-header className={`list-head hidden min-w-0 items-end gap-x-2 rounded-t-xl border-x border-l-2 border-l-transparent py-1 pl-2 pr-1 leading-relaxed lg:flex ${trailing ? COLUMNS_SLOT : ''} ${className}`}>
     <span className="w-10 shrink-0" />
     <span className={`${NAME_BOX} text-left`}>{tr('product', 'Product')}</span>
     {listColumns(flags).map(field => <span key={field} className={cellClass(field)}>{fieldLabel(field, tr)}</span>)}
@@ -348,7 +348,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
 
   return <li data-inventory-check-row={id} data-check-list-status={moment ?? undefined} data-selected={selected ? '' : undefined} data-unsaved={counting && draft ? '' : undefined} data-refused={refusal ? '' : undefined} data-scan-hit={scanHit ? '' : undefined}
     tabIndex={0} onClick={event => rowClickOpens(event, rowAction)} onKeyDown={onRowKeyDown} aria-label={rowOpenLabel}
-    className={`relative min-w-0 max-w-full cursor-pointer border-b border-l-2 border-b-gray-100 py-2 pl-2 pr-1 ${columnsSlot ? COLUMNS_SLOT : ''} last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:border-b-gray-800 ${edge} ${held ? UNSAVED_ROW_CLASS : ''} ${scanHit ? 'rounded-sm ring-2 ring-primary-400 dark:ring-primary-300' : ''}`}>
+    className={`list-row relative min-w-0 max-w-full cursor-pointer border-l-2 py-2 pl-2 pr-1 ${columnsSlot ? COLUMNS_SLOT : ''} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${edge} ${held ? UNSAVED_ROW_CLASS : ''} ${scanHit ? 'rounded-sm ring-2 ring-primary-400 dark:ring-primary-300' : ''}`}>
     {/* A count waiting for an approver (ic_fix_stock) is shown ONCE on this surface: the status icon (the hourglass). The gutter mini tag of the review queue would repeat it. */}
     {/* One compact line where the width allows: the image keeps its square, the name takes the room, the status icon and the count input sit beside it. Below 640px it is a grid: the name and code line reach the
         right edge, and the icon and input sit beside the facts lines only. */}
@@ -451,12 +451,12 @@ export default function InventoryCheckListRows({ products, sections, drafts, ado
 
   const label = props.t('inventory_check_products')
   return <div className="min-w-0 max-w-full">
-    <ul ref={listRef} className="min-w-0 max-w-full" aria-label={label && label !== 'inventory_check_products' ? label : 'Inventory checks'}>
+    <ul ref={listRef} className="list-frame min-w-0 max-w-full" aria-label={label && label !== 'inventory_check_products' ? label : 'Inventory checks'}>
       {(sections ?? [{ key: '', header: null, products }]).map(section => <Fragment key={section.key}>
         {section.header ? <li data-inventory-check-group={section.key} className="min-w-0 max-w-full border-b border-b-gray-200 bg-slate-100/90 px-2 py-1 dark:border-b-gray-700 dark:bg-slate-800/80">{section.header}</li> : null}
         {section.products.map(product => <ListRow key={product.id} product={product} draft={drafts[String(product.id)]} adornment={adornments[String(product.id)]} refusal={rowRefusals[String(product.id)]}
           columns={columns} copy={copy} scanHit={hitId === String(product.id)} onAdvance={onAdvance} {...props} sales={sales} countable={product.checkable !== false && !product.is_group} />)}
-        {section.footer ? <li className="min-w-0 border-b border-b-gray-100 px-2 py-0.5 text-[11px] leading-relaxed text-gray-500 dark:border-b-gray-800 dark:text-gray-400">{section.footer}</li> : null}
+        {section.footer ? <li className="list-row min-w-0 px-2 py-0.5 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{section.footer}</li> : null}
       </Fragment>)}
     </ul>
   </div>

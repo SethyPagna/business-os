@@ -64,6 +64,8 @@ const COLUMN_TONE: Record<string, string> = {
   price: 'col-highlight-green text-green-600 dark:text-green-400',
   margin: VALUE_TONE.margin,
 }
+/** The headings that keep their colour under the shared table style. */
+const HEADING_TONE: Record<string, string> = { price: 'emerald', cost: 'red', margin: 'blue' }
 /** Padding between the image column and the start of any title text. */
 export const ROW_TEXT_GUTTER = 'px-2'
 // A grouped child row does NOT get a text indent: it aligns exactly with
@@ -271,7 +273,7 @@ export default function ProductsListSurface({
           const tone = COLUMN_TONE[column.key] || 'text-gray-600 dark:text-gray-400'
           const align = column.align === 'right' ? 'text-right' : 'text-left'
           return (
-            <th key={column.key} title={label} data-column={column.key} className={`truncate whitespace-nowrap px-3 py-3 ${align} font-semibold ${tone}`}>
+            <th key={column.key} title={label} data-column={column.key} data-tone={HEADING_TONE[column.key]} className={`truncate whitespace-nowrap px-3 py-3 ${align} font-semibold ${tone}`}>
               {column.key === chooserHost ? (
                 <span className={`flex items-center gap-1 ${column.align === 'right' ? 'justify-end' : 'justify-between'}`}><span className="truncate">{label}</span>{columnChooser}</span>
               ) : label}

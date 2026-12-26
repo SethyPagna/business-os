@@ -589,9 +589,9 @@ export default function PromotionsPage() {
               </div>
             ) : (
               <>
-                <div className="hidden overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 md:block">
-                  <table className="w-full min-w-[760px] border-collapse text-xs">
-                    <thead className="bg-slate-50 text-left text-[11px] uppercase tracking-wide text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
+                <div className="list-frame hidden overflow-x-auto md:block">
+                  <table className="list-table w-full min-w-[760px] text-xs">
+                    <thead className="text-left">
                       <tr>
                         <th className="px-3 py-2 font-semibold">Ref</th>
                         <th className="px-3 py-2 font-semibold">{t('promotions') || 'Promotion'}</th>
@@ -602,7 +602,7 @@ export default function PromotionsPage() {
                         <th className="px-2 py-2 text-right font-semibold">{t('actions') || 'Actions'}</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    <tbody>
                       {ruleViews.map(({ row, status }) => {
                         const rule = row.normalized
                         const schedule = [rule?.starts_at ? fmtDate(rule.starts_at) : '', rule?.ends_at ? fmtDate(rule.ends_at) : ''].filter(Boolean).join(' – ')
@@ -724,12 +724,12 @@ export default function PromotionsPage() {
               </div>
             ) : (
               <>
-                <div className="hidden overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 md:block">
-                  <table className="w-full min-w-[680px] border-collapse text-xs">
-                    <thead className="bg-slate-50 text-left text-[11px] uppercase tracking-wide text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
+                <div className="list-frame hidden overflow-x-auto md:block">
+                  <table className="list-table w-full min-w-[680px] text-xs">
+                    <thead className="text-left">
                       <tr><th className="px-3 py-2 font-semibold">Ref</th><th className="px-3 py-2 font-semibold">{t('product') || 'Product'}</th><th className="px-3 py-2 font-semibold">{t('price') || 'Price'}</th><th className="px-3 py-2 font-semibold">{t('promo_until') || 'Until'}</th><th className="px-3 py-2 font-semibold">{t('status') || 'Status'}</th><th className="px-2 py-2 text-right font-semibold">{t('actions') || 'Actions'}</th></tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    <tbody>
                       {discountViews.map(({ product, promo, live }) => {
                         const status: PromoStatusKey = computePromoStatus(Boolean(product.discount_enabled), live, product.discount_ends_at)
                         return <tr key={`desktop-${String(product.id)}`} className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50" onClick={() => openDiscountEditor(product)}>

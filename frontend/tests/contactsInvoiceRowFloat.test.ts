@@ -214,7 +214,7 @@ for (const surface of surfaces) {
 // carving it out.
 for (const file of ['ApInvoicesSection.tsx', 'ArInvoicesSection.tsx', 'SupplierPurchasesModal.tsx', 'StockInInvoicesSection.tsx']) {
   const source = read(file)
-  assert.match(source, /className="hidden [^"]*\bmd:block\b/, `${file}: the wide ledger table is large-screen only`)
+  assert.match(source, /className="(?:list-frame )?hidden [^"]*\bmd:block\b/, `${file}: the wide ledger table is large-screen only`)
   assert.match(source, /className="space-y-2 md:hidden"/, `${file}: the phone gets a wrapped card list instead`)
 }
 
