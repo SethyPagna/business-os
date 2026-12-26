@@ -13,6 +13,8 @@ const PICK_REM = 2.5
 const GAP_REM = 0.5
 /** Left border 2px, left padding 0.5rem, right padding 0.25rem. */
 const EDGE_REM = 0.875
+/** The extra right padding of `lg:pr-12` over the usual 0.25rem. */
+const SLOT_REM = 2.75
 
 export interface FoldInput {
   /** The list's own fields that are drawn (before, now, counted, count, last). */
@@ -23,6 +25,8 @@ export interface FoldInput {
   picks: boolean
   /** From 1280px the Last checked column is drawn; below it only a phone-style line is. */
   lastShown: boolean
+  /** The header's Columns button keeps room at the right of every row. */
+  slot?: boolean
 }
 
 /** The row width, in rem, that fixed sales columns need so that the name still gets NAME_MIN_REM. */
@@ -32,7 +36,7 @@ export function fixedColumnsNeedRem(input: FoldInput): number {
     ...input.sales.map(key => SALES_WIDTH_REM[key] ?? 0),
   ]
   const items = cells.length + 2 + (input.picks ? 1 : 0)
-  return EDGE_REM + (input.picks ? PICK_REM : 0) + IMAGE_REM + NAME_MIN_REM + cells.reduce((sum, width) => sum + width, 0) + (items - 1) * GAP_REM
+  return EDGE_REM + (input.slot ? SLOT_REM : 0) + (input.picks ? PICK_REM : 0) + IMAGE_REM + NAME_MIN_REM + cells.reduce((sum, width) => sum + width, 0) + (items - 1) * GAP_REM
 }
 
 /** true: the sales cells go under the name. Under 1024px the row already folds all its facts, so nothing changes there. */

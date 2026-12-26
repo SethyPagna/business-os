@@ -185,6 +185,20 @@ function fixStockCandidate(opening: FixStockOpening, branchName: string | null) 
     stock_quantity: ordinary, branch_stock: [{ branch_id: opening.branchId, branch_name: branchName, quantity: ordinary }] }
 }
 
+/** The list draws its header row from 1024px (the `lg:` classes of InventoryCheckListRows.tsx). */
+const SHEET_QUERY = '(min-width: 1024px)'
+function useSheetWidth(): boolean {
+  const [wide, setWide] = useState(() => typeof window !== 'undefined' && window.matchMedia?.(SHEET_QUERY).matches === true)
+  useEffect(() => {
+    const list = window.matchMedia?.(SHEET_QUERY)
+    if (!list) return
+    const update = () => setWide(list.matches)
+    update()
+    list.addEventListener?.('change', update)
+    return () => list.removeEventListener?.('change', update)
+  }, [])
+  return wide
+}
 
 export default function InventoryChecksPage() {
   const app = useApp() as AppContextCoreValue
@@ -279,6 +293,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   }
   const unknownSaveText = (cause: unknown): string => { const key = unknownSaveKey(cause); return tr(key, unknownSaveFallback(key)) }
   const compact = useIsCompactViewport()
+  const sheetWidth = useSheetWidth()
   // Tasks: for someone who may pick them up or issue them, and until this tab learned the list switch is off (GET /tasks answered 404).
   const tasksAllowed = access.canView &&!inventoryCheckTasksOff(boundary)
   const [section, setSection] = useHubSection<Section>('inventory', () => 'products', ['products', 'sessions', ...(tasksAllowed ? ['tasks'] : [])], navigateTo)
@@ -878,22 +893,6 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       return { lots, checked: false, selected: Object.keys(lots).length > 0 ? true : current.selected, stocked: stockedDatesOf(product) ?? current.stocked }
     }),
   }
-  // One tap for the whole page: every countable row without a count is answered "matches stock". Nothing is written until Submit.
-  // It fills the total only; the dates are the person's to type.
-  function markPageChecked() {
-    if (submitAttempt.current) return
-    setDrafts(previous => {
-      const result = { ...previous }
-      for (const product of selectable) {
-        const id = String(product.id), seen = finiteQuantity(product.quantity) ? product.quantity : null
-        const entry = result[id]
-        // A row the counter already answered is never overwritten: a picked row whose number was erased (it waits for its count with an empty box), any date typed, or a count.
-        if (seen === null || (entry && (entry.selected || entry.count.trim() !== '' || Object.keys(entry.lots ?? {}).length > 0))) continue
-        result[id] = { ...(entry ?? { note: '', name: product.name }), selected: true, count: String(seen), checked: true, seen, lots: undefined, checkAt: product.check_at ?? null }
-      }
-      return result
-    })
-  }
   function clearSelection() {
     if (submitAttempt.current) return
     setDrafts({})
@@ -1268,15 +1267,21 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   if (lotCountsOn) for (const [id, entry] of Object.entries(drafts)) if (entry.totalOnly && entry.count.trim() === '') rowRefusals[id] = tr('inventory_check_total_only_row', 'Count as one total')
   // Fetched already (the usual case: it came with the answer): drawn directly, so no Suspense turn and no flat frame. Otherwise the lazy wrapper, as before.
   const GroupedList = groupedListLoaded()?.default ?? InventoryCheckGroupedList
+  // From 1024px the list has a header row: the pager stands above it and the Columns button at its far right.
+  const headerRow = sheetWidth && listMode && fresh && visibleProducts.length > 0 && !taskBoard
+  const salesControl = (part: 'all' | 'columns' | 'period') => listMode && filters.branchId && salesAllowed.length ? <InventoryCheckSalesControls part={part} columns={salesChooserColumns(salesAllowed, t)} isVisible={salesPrefs.isVisible} toggle={salesPrefs.toggle} reset={salesPrefs.reset}
+    showing={salesShown.length > 0} days={salesDays} onDays={setSalesDays} failed={salesFigures.failed && !salesFigures.denied} onRetry={salesFigures.retry} touch={taskView} t={tr} /> : null
+  const salesControls = salesControl(headerRow ? 'period' : 'all')
+  const headerColumns = headerRow ? salesControl('columns') : null
   const listRowProps = { products: visibleProducts, drafts, selecting, rowRefusals, changedHere, locked: busy || !!submitAttempt.current, ...(issuingNow ? { picks, onPick: togglePick } : {}), canViewStock: access.fields.stock, canViewCounts,
     ...(access.fields.price ? { priceText, promotionRules: data?.promotionRules, exchangeRate } : {}),
     // Cost only for a viewer canViewAcquisitionCosts allows (fields.cost); the Worker sends the cost keys to nobody else either.
-    ...(access.fields.cost ? { costText: priceText, onOpenCost: setCostFor } : {}), focusRequest, onCountEntered: onCommitted, t, onOpenProduct: setDetail, ...draftHandlers, ...(sales ? { sales } : {}),
+    ...(access.fields.cost ? { costText: priceText, onOpenCost: setCostFor } : {}), focusRequest, onCountEntered: onCommitted, t, onOpenProduct: setDetail, ...draftHandlers, ...(sales ? { sales } : {}), ...(headerColumns ? { columnsSlot: true } : {}),
     ...(lotCountsOn && branchId ? { lotCounts: true, loadLots, onSetCount: directSetOn ? setFromRow : undefined } : {}), questionOpen: confirmDialog !== null, needReason }
   const canCheckRows = fresh && canEdit && session?.status === 'open' && canWriteToServer && !lifecycleAttempt.current
   // One column header for the whole list, pinned with the controls: the rows below line up under it from 1024px.
   const sheetHeader = fresh && visibleProducts.length && section !== 'sessions' && !taskBoard
-    ? listMode ? <InventoryCheckListHeader selecting={selecting} canViewStock={access.fields.stock} canViewCounts={canViewCounts} sales={sales} t={t} />
+    ? listMode ? <InventoryCheckListHeader selecting={selecting} canViewStock={access.fields.stock} canViewCounts={canViewCounts} sales={sales} trailing={headerColumns} t={t} />
       : <InventoryCheckSheetHeader canCheck={canCheckRows} inSession={!!sessionId} canViewStock={access.fields.stock} canViewCounts={canViewCounts} t={t} /> : null
 
   // Fix stock and the Sales link (ic_fix_stock) sit in the product's detail: Fix stock for someone who may adjust stock, the link for someone who may read sales.
@@ -1519,8 +1524,6 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       inSession={!!sessionId} showStateFilter={statusFilter} limited={facetsLimited} wired={wiredNow} groupings={!sessionId && fresh ? data?.capabilities?.groupings : undefined} touch={taskView}
       branches={branches} brands={data?.facets?.brands ?? wiredFacets?.brands} categories={data?.facets?.categories ?? wiredFacets?.categories} t={t} />
   </fieldset>
-  const salesControls = listMode && filters.branchId && salesAllowed.length ? <InventoryCheckSalesControls columns={salesChooserColumns(salesAllowed, t)} isVisible={salesPrefs.isVisible} toggle={salesPrefs.toggle} reset={salesPrefs.reset}
-    showing={salesShown.length > 0} days={salesDays} onDays={setSalesDays} failed={salesFigures.failed && !salesFigures.denied} onRetry={salesFigures.retry} touch={taskView} t={tr} /> : null
   // A button of the task's sheet closes it, so the second tap of a double tap would land on the row underneath.
   const leaveSheet = () => { setDetailsId(''); swallowSecondTap('[data-inventory-check-task]', '[data-inventory-check-row]') }
   // Inside a task: one bar with Back and "..." first, then the search; under it the task's own line (number, state, progress, who has it). Every task action is in the sheet "..." opens.
@@ -1587,16 +1590,17 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
               </div>}
               {issuingNow ? <>
                 {/* The list in Issue mode is filtered by the chosen day, and Issue by filter sends it: so the day chips stay on screen (only the rail; no counting controls) and the admin can see and clear it. */}
-                {dayChips.length > 0 ? <InventoryCheckSelectionBar selectedCount={0} blocked="" busy={false} canMarkChecked={false} counting={false} days={dayChips} checkedOn={filters.checkedOn ?? ''} onCheckedOn={chooseDay} daysDisabled={controlsLocked || !fresh} onMarkChecked={() => {}} onClear={() => {}} onSubmit={() => {}} t={t} /> : null}
+                {dayChips.length > 0 ? <InventoryCheckSelectionBar selectedCount={0} blocked="" busy={false} counting={false} days={dayChips} checkedOn={filters.checkedOn ?? ''} onCheckedOn={chooseDay} daysDisabled={controlsLocked || !fresh} onClear={() => {}} onSubmit={() => {}} t={t} /> : null}
                 <InventoryCheckIssueBar pickedCount={picks.size} blocked={issueBlocked} busy={tasks.busy || busy} issueLabel={tasks.retrying === 'issue' ? t('retry') : undefined}
                 onExit={() => { setIssuing(false); setPicks(new Set()) }} onClear={() => setPicks(new Set())} onIssue={() => { void issueTask() }} t={t} /></>
-              : barShown && !(taskView && !access.canWorkTasks) ? <InventoryCheckSelectionBar selectedCount={selectedIds.length} blocked={submitBlocked} busy={busy || !listMode} canMarkChecked={access.fields.stock} openGroupsOnly={collapsed.size > 0}
+              : barShown && !(taskView && !access.canWorkTasks) ? <InventoryCheckSelectionBar selectedCount={selectedIds.length} blocked={submitBlocked} busy={busy || !listMode}
                 counting={access.canCheck && !!branchId} days={dayChips} checkedOn={filters.checkedOn ?? ''} onCheckedOn={chooseDay} daysDisabled={controlsLocked || !fresh}
-                submitLabel={submitAttempt.current ? t('retry') : undefined} onMarkChecked={markPageChecked} onClear={clearSelection} onSubmit={() => { void submit() }} t={t} /> : null}
+                submitLabel={submitAttempt.current ? t('retry') : undefined} onClear={clearSelection} onSubmit={() => { void submit() }} t={t} /> : null}
+              {headerRow ? pagerNode('top') : null}
               {sheetHeader}
             </>}
         </div>
-        {pagerNode('top')}
+        {headerRow ? null : pagerNode('top')}
         {writeError ? <p role="alert" className="ui-error"><Sentences text={writeError} /></p> : null}
         {listMode && access.canCheck && !branchId && branches.length !== 1 && !issuingNow ? <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300" data-count-needs-branch>{tr('inventory_check_count_blocked_branch', 'Choose a branch first.')}</p> : null}
         {taskView && taskRow?.status === 'closed' && !taskClosedBySelf.current ? <p role="status" className="text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-task-status-line="closed">{tr('inventory_check_error_task_closed', 'This task is already closed.')}</p> : null}

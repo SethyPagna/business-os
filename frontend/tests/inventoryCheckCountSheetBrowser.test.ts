@@ -97,8 +97,8 @@ const fixture = String.raw`
     const selectable = listProducts.filter(product => !product.is_group)
     const selectedCount = Object.values(drafts).filter(draft => draft.selected).length
     return <>
-      {editable ? <ListModule.InventoryCheckSelectionBar selectedCount={selectedCount} blocked="" busy={false} canMarkChecked={showStock}
-        onMarkChecked={() => setDrafts(previous => Object.fromEntries(selectable.map(product => [String(product.id), previous[String(product.id)]?.count ? previous[String(product.id)] : { ...(previous[String(product.id)] ?? { note: '' }), selected: true, count: String(product.quantity), checked: true }])))} onClear={() => setDrafts({})} onSubmit={() => { window.__submitted = (window.__submitted || 0) + 1 }} t={t} /> : null}
+      {editable ? <ListModule.InventoryCheckSelectionBar selectedCount={selectedCount} blocked="" busy={false}
+        onClear={() => setDrafts({})} onSubmit={() => { window.__submitted = (window.__submitted || 0) + 1 }} t={t} /> : null}
       <ListModule.InventoryCheckListHeader selecting={editable} canViewStock={showStock} canViewCounts={showStock} t={t} />
       <ListModule.default products={listProducts} drafts={drafts} selecting={editable} canViewStock={showStock} canViewCounts={showStock} focusRequest={focusRequest} t={t} onOpenProduct={() => {}}
         priceText={usd => '$' + Number(usd).toFixed(2)} promotionRules={[]} exchangeRate={4100}
@@ -311,7 +311,7 @@ await browser.run('PASS Inventory count sheet and list: aligned columns, count e
   assert.equal(await browser.evaluate("document.querySelectorAll('[data-check-note]').length"), 1, 'and only a waiting count has one')
   assert.equal(await browser.evaluate("document.querySelectorAll('[data-check-action=\"status\"]').length"), 16, 'a status icon on every real product, none on the family header')
   assert.equal(await browser.evaluate("document.querySelectorAll('" + row(20) + " [data-check-action], " + row(20) + " [data-check-count]').length"), 0)
-  // A count typed in the row or in its popover picks it; a differing count asks for a note; the bar's mark answers the whole page.
+  // A count typed in the row or in its popover picks it; a differing count asks for a note; there is no whole-page mark.
   await browser.mouseClick(row(1) + ' [data-check-count]')
   await type('10')
   await waitFor('row 1 picked', 'window.__drafts[1] && window.__drafts[1].selected === true && window.__drafts[1].count === "10"')
@@ -357,10 +357,7 @@ await browser.run('PASS Inventory count sheet and list: aligned columns, count e
   await waitFor('difference note', "document.querySelector('" + row(2) + " [data-check-draft-note]') !== null")
   assert.equal(await browser.evaluate("document.querySelector('" + row(2) + " [data-check-difference]').textContent"), '−5', 'the difference is shown with its sign')
   await noSidewaysScroll('1280 list with a note open')
-  await browser.mouseClick('[data-selection-action="mark"]')
-  await waitFor('page marked', 'document.querySelector("[data-selected-count]").textContent === "16 counted"')
-  assert.equal(await browser.evaluate("document.querySelectorAll('[data-inventory-check-row][data-selected]').length"), 16, 'every real product on the page is answered')
-  assert.equal(await browser.evaluate("document.querySelector('" + row(2) + " [data-check-count]').value"), '7', 'a count already typed is never overwritten by the page mark')
+  assert.equal(await browser.evaluate("document.querySelectorAll('[data-selection-action=\\"mark\\"]').length"), 0, 'no whole-page mark')
   await browser.mouseClick('[data-selection-action="submit"]')
   assert.equal(await browser.evaluate('window.__submitted'), 1, 'Submit reaches the page')
   await browser.mouseClick('[data-selection-action="clear"]')

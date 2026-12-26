@@ -406,7 +406,7 @@ const cases: Array<[string, () => Promise<void>]> = [
   ['the date chips sit in the Submit row: All then each day (newest first) with its count; a tap says which; a viewer who cannot count gets the rail alone', async () => {
     const taps: string[] = []
     const days = [{ day: '2026-11-12', count: 3 }, { day: '2026-11-10', count: 12 }]
-    const props = (extra: Record<string, unknown> = {}) => ({ selectedCount: 0, blocked: '', busy: false, canMarkChecked: true, t: base.t, onMarkChecked: () => {}, onClear: () => {}, onSubmit: () => {}, days, checkedOn: '', onCheckedOn: (day: string) => { taps.push(day) }, ...extra })
+    const props = (extra: Record<string, unknown> = {}) => ({ selectedCount: 0, blocked: '', busy: false, t: base.t, onClear: () => {}, onSubmit: () => {}, days, checkedOn: '', onCheckedOn: (day: string) => { taps.push(day) }, ...extra })
     const bar = await mountPart('InventoryCheckSelectionBar', props())
     const chips = () => bar.findAll(node => node.getAttribute('data-day-chip') !== null)
     const rail = bar.find(node => node.getAttribute('data-inventory-check-days-rail') !== null, 'date rail')
@@ -477,8 +477,8 @@ const cases: Array<[string, () => Promise<void>]> = [
   }],
   ['the selection bar: how many are counted, mark-the-page / clear as icons, and a Submit that says why it cannot go; there is no select-all', async () => {
     const barCalls: string[] = []
-    const props = (extra: Record<string, unknown> = {}) => ({ selectedCount: 0, blocked: '', busy: false, canMarkChecked: true, t: base.t,
-      onMarkChecked: () => { barCalls.push('mark') }, onClear: () => { barCalls.push('clear') }, onSubmit: () => { barCalls.push('submit') }, ...extra })
+    const props = (extra: Record<string, unknown> = {}) => ({ selectedCount: 0, blocked: '', busy: false, t: base.t,
+      onClear: () => { barCalls.push('clear') }, onSubmit: () => { barCalls.push('submit') }, ...extra })
     const bar = await mountPart('InventoryCheckSelectionBar', props())
     const submit = () => bar.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')
     assert.equal(bar.findAll(node => node.getAttribute('data-check-select-all') !== null || node.getAttribute('type') === 'checkbox').length, 0, 'no select-all box')
@@ -492,15 +492,15 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(submit().textContent.trim().replace(/\d+$/, ''), 'Submit', 'the main action keeps its word (and wears the count as a pill)')
     assert.equal(bar.find(node => node.getAttribute('data-selected-pill') !== null, 'count pill').textContent, '3', '"3 counted" moved into a pill on Submit')
     assert.ok(submit().contains(bar.find(node => node.getAttribute('data-selected-pill') !== null, 'count pill')), 'the pill is inside the Submit button')
-    for (const action of ['mark', 'clear']) {
+    assert.equal(bar.findAll(node => node.getAttribute('data-selection-action') === 'mark').length, 0, 'no whole-page mark')
+    for (const action of ['clear']) {
       const button = bar.find(node => node.getAttribute('data-selection-action') === action, action)
       assert.equal(button.textContent.trim(), '', `${action} is an icon`)
       assert.ok((button.getAttribute('aria-label') || '').length > 0 && button.getAttribute('title'), `${action} has a name and a tooltip`)
     }
-    await bar.click(bar.find(node => node.getAttribute('data-selection-action') === 'mark', 'mark'))
     await bar.click(bar.find(node => node.getAttribute('data-selection-action') === 'clear', 'clear'))
     await bar.click(submit())
-    assert.deepEqual(barCalls, ['mark', 'clear', 'submit'])
+    assert.deepEqual(barCalls, ['clear', 'submit'])
     await bar.render(props({ selectedCount: 2, blocked: 'Enter a count for every selected product.' }))
     assert.equal(submit().getAttribute('aria-disabled'), 'true', 'a blocked Submit is disabled')
     assert.equal(submit().getAttribute('title'), 'Enter a count for every selected product.', 'and says why')
@@ -511,8 +511,6 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(submit().getAttribute('aria-disabled'), 'true', 'busy: Submit waits')
     await bar.render(props({ selectedCount: 2, submitLabel: 'Retry' }))
     assert.equal(submit().textContent.trim().replace(/\d+$/, ''), 'Retry', 'an unconfirmed attempt offers Retry in the same place')
-    await bar.render(props({ selectedCount: 2, canMarkChecked: false }))
-    assert.equal(bar.findAll(node => node.getAttribute('data-selection-action') === 'mark').length, 0, 'no stock figure, no whole-page mark')
   }],
   // Owner, 24 Dec: Now 16, 15 typed on the one date of 6, and the row printed +9. Dates 6 + 10.
   ['the one difference is the typed total minus Now; the dates say what is wrong with them in words', async () => {

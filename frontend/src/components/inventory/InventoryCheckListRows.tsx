@@ -8,7 +8,6 @@ import Hourglass from 'lucide-react/dist/esm/icons/hourglass.js'
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js'
 import Send from 'lucide-react/dist/esm/icons/send.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
-import ListChecks from 'lucide-react/dist/esm/icons/list-checks.js'
 import ProductImage from '../pos/ProductImage.tsx'
 import PortalMenu from '../shared/PortalMenu.tsx'
 import { swallowDismissClick } from './dismissClickSwallow.ts'
@@ -37,7 +36,7 @@ import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import { SALES_COLUMNS, type SalesColumnKey, type SalesDays } from './config/inventoryCheckSalesColumns.ts'
 import { useMeasureSalesFold, useSalesFolded } from './useInventoryCheckSalesFold.ts'
 
-/** What a person has entered on one row of the list but not yet submitted. `checked`: the count was filled from Now by the page's mark button. */
+/** What a person has entered on one row of the list but not yet submitted. `checked`: the count was filled from Now (kept for drafts a device saved while the page had a mark button). */
 export type ListDraft = { selected: boolean; count: string; checked: boolean; note: string; /** Counts typed per received date (ic_lot_counts); the row's count is their sum. */ lots?: LotDraft; /** The stocked received dates the row listed when a date was last typed on it (so Submit can check, on any page, that none was left out). */ stocked?: readonly StockedDate[]; /** The server refused this count because the stock moved after it was typed: the figure stays and the counter confirms it against the stock now. */ stockMoved?: boolean; /** The server refused this count by date: the product is counted as one total. */ totalOnly?: boolean }
 export type ListDrafts = Readonly<Record<string, ListDraft | undefined>>
 
@@ -75,6 +74,8 @@ const salesHeading = (key: SalesColumnKey, days: SalesDays, tr: (key: string, fa
   const column = SALES_COLUMNS.find(candidate => candidate.key === key)
   return `${tr(column?.label ?? key, column?.fallback ?? key)} · ${tr('inventory_check_sales_days_short', '{days}d').replace('{days}', String(days))}`
 }
+/** Room at the right end of every row and of the header for the Columns button standing in the header row. */
+const COLUMNS_SLOT = 'lg:pr-12'
 const WIDE_FIELDS: ReadonlySet<ListField | SalesColumnKey> = new Set<ListField | SalesColumnKey>(['last'])
 const NAME_BOX = 'lg:order-1 lg:min-w-0 lg:flex-1'
 const FACT_ITEM = "relative min-w-0 pl-3 before:absolute before:left-0 before:w-3 before:text-center before:content-['·'] lg:contents lg:before:hidden"
@@ -95,14 +96,19 @@ function fieldLabel(field: ListField, tr: (key: string, fallback: string) => str
 }
 
 /** The column titles of the list, pinned with the controls. Draws nothing below 1024px. */
-export function InventoryCheckListHeader({ t, className = '', sales, ...flags }: ListFlags & { t: InventoryCheckTranslator; className?: string; sales?: Pick<ListSales, 'columns' | 'days' | 'range'> }) {
+export function InventoryCheckListHeader({ t, className = '', sales, trailing, ...flags }: ListFlags & { t: InventoryCheckTranslator; className?: string; sales?: Pick<ListSales, 'columns' | 'days' | 'range'>; /** The Columns button, at the far right of the header row. */ trailing?: ReactNode }) {
   const tr = makeTr(t)
   const folded = useSalesFolded()
-  return <div aria-hidden="true" data-inventory-check-sheet-header className={`hidden min-w-0 items-end gap-x-2 border-b border-l-2 border-b-gray-200 border-l-transparent pb-1 pl-2 pr-1 text-[11px] font-semibold leading-relaxed text-gray-500 lg:flex dark:border-b-gray-700 ${className}`}>
+  const titles = <div aria-hidden="true" data-inventory-check-sheet-header className={`hidden min-w-0 items-end gap-x-2 border-b border-l-2 border-b-gray-200 border-l-transparent pb-1 pl-2 pr-1 text-[11px] font-semibold leading-relaxed text-gray-500 lg:flex dark:border-b-gray-700 ${trailing ? COLUMNS_SLOT : ''} ${className}`}>
     <span className="w-10 shrink-0" />
     <span className={`${NAME_BOX} text-left`}>{tr('product', 'Product')}</span>
     {listColumns(flags).map(field => <span key={field} className={cellClass(field)}>{fieldLabel(field, tr)}</span>)}
     {folded ? null : sales?.columns.map(key => <span key={key} data-sales-heading={key} title={sales.range ? `${sales.range.from} – ${sales.range.to}` : undefined} className={cellClass(key)}>{salesHeading(key, sales.days, tr)}</span>)}
+  </div>
+  if (!trailing) return titles
+  return <div data-inventory-check-header-row className="relative hidden lg:block lg:min-h-8">
+    {titles}
+    <div className="absolute bottom-0 right-0 flex">{trailing}</div>
   </div>
 }
 
@@ -175,6 +181,8 @@ export type InventoryCheckListRowsProps = {
   questionOpen?: boolean
   /** The optional sales columns that are on. Absent: none is drawn. */
   sales?: ListSales
+  /** The header row carries the Columns button, so every row leaves its width free at the right. */
+  columnsSlot?: boolean
   /** Issue mode (picking products for a count task): countable rows get a tick before the image. The ids ticked are the page's own, so they survive paging. */
   picks?: ReadonlySet<number>
   onPick?: (product: InventoryCheckProduct) => void
@@ -204,7 +212,7 @@ function statusIconOf(kind: RowStatusKind): { Icon: typeof CircleDot; tone: stri
   }
 }
 
-function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, changedHere, onCount, onNote, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, onLotCount, onSetCount, needReason, onClear, onClearLots, questionOpen }: RowProps) {
+function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, changedHere, onCount, onNote, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, onLotCount, onSetCount, needReason, onClear, onClearLots, questionOpen, columnsSlot }: RowProps) {
   const tr = makeTr(t)
   const id = String(product.id)
   const counting = selecting && countable
@@ -340,7 +348,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
 
   return <li data-inventory-check-row={id} data-check-list-status={moment ?? undefined} data-selected={selected ? '' : undefined} data-unsaved={counting && draft ? '' : undefined} data-refused={refusal ? '' : undefined} data-scan-hit={scanHit ? '' : undefined}
     tabIndex={0} onClick={event => rowClickOpens(event, rowAction)} onKeyDown={onRowKeyDown} aria-label={rowOpenLabel}
-    className={`relative min-w-0 max-w-full cursor-pointer border-b border-l-2 border-b-gray-100 py-2 pl-2 pr-1 last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:border-b-gray-800 ${edge} ${held ? UNSAVED_ROW_CLASS : ''} ${scanHit ? 'rounded-sm ring-2 ring-primary-400 dark:ring-primary-300' : ''}`}>
+    className={`relative min-w-0 max-w-full cursor-pointer border-b border-l-2 border-b-gray-100 py-2 pl-2 pr-1 ${columnsSlot ? COLUMNS_SLOT : ''} last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:border-b-gray-800 ${edge} ${held ? UNSAVED_ROW_CLASS : ''} ${scanHit ? 'rounded-sm ring-2 ring-primary-400 dark:ring-primary-300' : ''}`}>
     {/* A count waiting for an approver (ic_fix_stock) is shown ONCE on this surface: the status icon (the hourglass). The gutter mini tag of the review queue would repeat it. */}
     {/* One compact line where the width allows: the image keeps its square, the name takes the room, the status icon and the count input sit beside it. Below 640px it is a grid: the name and code line reach the
         right edge, and the icon and input sit beside the facts lines only. */}
@@ -406,7 +414,7 @@ export default function InventoryCheckListRows({ products, sections, drafts, ado
   // Per received date (ic_lot_counts only): the entries' code starts loading when the list draws, so it is there before the first tap. With the switch off it is never requested.
   useEffect(() => { if (props.lotCounts && props.selecting) preloadLotEntries() }, [props.lotCounts, props.selecting])
   const listRef = useRef<HTMLUListElement | null>(null)
-  const folded = useMeasureSalesFold(listRef, { fields: columns, sales: props.sales?.columns ?? [], picks: !!(props.picks && props.onPick), lastShown: typeof window !== 'undefined' && window.matchMedia('(min-width: 1280px)').matches })
+  const folded = useMeasureSalesFold(listRef, { fields: columns, sales: props.sales?.columns ?? [], picks: !!(props.picks && props.onPick), slot: !!props.columnsSlot, lastShown: typeof window !== 'undefined' && window.matchMedia('(min-width: 1280px)').matches })
   const sales = props.sales ? { ...props.sales, folded } : undefined
   const translate = props.t
   const copyTranslate = useCallback((key: string, fallback: string) => { const value = translate(key); return value && value !== key ? value : fallback }, [translate])
@@ -464,11 +472,6 @@ export type InventoryCheckSelectionBarProps = {
   busy: boolean
   /** A word for the main action when it is not Submit (Retry after an unconfirmed attempt). */
   submitLabel?: string
-  /** One tap for the whole page ("matches stock"): offered when the viewer sees stock. Per received date it writes one line per stocked batch the rows carry. */
-  canMarkChecked: boolean
-  /** Some groups are collapsed: the tap acts on the open ones only, and says so. */
-  openGroupsOnly?: boolean
-  onMarkChecked: () => void
   onClear: () => void
   onSubmit: () => void
   /** false: a viewer who cannot count gets the date rail alone (no mark, clear or Submit). Default true. */
@@ -485,13 +488,12 @@ export type InventoryCheckSelectionBarProps = {
 }
 
 /**
- * The row of the page's counting actions: mark-the-page and clear as icons, the main action (Submit, which keeps its word and carries how many are counted as a pill), and in the space between them the DATE CHIPS
+ * The row of the page's counting actions: clear as an icon, the main action (Submit, which keeps its word and carries how many are counted as a pill), and in the space between them the DATE CHIPS
  * (owner, 17 Nov): "All" then each day products were last counted on, newest first, each with its count, in one rail that scrolls sideways (fades, drag, arrow keys; the chosen chip scrolls into view).
  * There is no select-all: nothing is ticked until a person answers a row. A viewer who cannot count still gets the chips.
  */
-export function InventoryCheckSelectionBar({ selectedCount, blocked, busy, submitLabel, canMarkChecked, openGroupsOnly = false, counting = true, days = [], checkedOn = '', onCheckedOn, daysDisabled = false, onMarkChecked, onClear, onSubmit, t }: InventoryCheckSelectionBarProps) {
+export function InventoryCheckSelectionBar({ selectedCount, blocked, busy, submitLabel, counting = true, days = [], checkedOn = '', onCheckedOn, daysDisabled = false, onClear, onSubmit, t }: InventoryCheckSelectionBarProps) {
   const tr = makeTr(t)
-  const mark = openGroupsOnly ? tr('inventory_check_mark_open_groups', 'Mark every product in the open groups as matching stock') : tr('inventory_check_mark_page_checked', 'Mark every product on this page as matching stock')
   const clear = tr('inventory_check_clear_selection', 'Clear selection')
   const submit = submitLabel || tr('inventory_check_submit', 'Submit')
   const countText = selectedCount > 0 ? tr('inventory_check_counted_rows', '{count} counted').replace('{count}', String(selectedCount)) : ''
@@ -505,7 +507,6 @@ export function InventoryCheckSelectionBar({ selectedCount, blocked, busy, submi
     : <span className="min-w-0 flex-1" aria-hidden="true" />
   if (!counting && !(days.length > 0 && onCheckedOn)) return null
   return <div data-inventory-check-selection-bar className="flex min-w-0 items-center gap-1 pl-2">
-    {counting && canMarkChecked ? <button type="button" data-selection-action="mark" className={rowIconButton} aria-label={mark} title={mark} disabled={busy} onClick={onMarkChecked}><ListChecks className="h-5 w-5" aria-hidden="true" /></button> : null}
     {rail}
     {counting ? <>
       {/* The count is announced as words for a screen reader; the sighted see the pill on Submit. */}
