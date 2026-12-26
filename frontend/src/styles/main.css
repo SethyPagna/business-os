@@ -1823,6 +1823,21 @@ body[data-density='spacious'] th, body[data-density='spacious'] td { padding-top
 [data-folded] { display: none !important; }
 /* Rows that fold are tapped, not clicked: a 40px target. */
 @media (max-width: 1023.98px) { :where(.chip-rail) { --chip-rail-h: 2.5rem; } }
+/* Time presets are smaller than the date box beside them (owner, 24 Dec). On touch the space around a chip is part of
+   its target, so 32px of chip still takes a 40px tap. */
+[data-date-presets],
+[data-date-time-range-presets] .chip-rail { --chip-rail-h: 1.75rem; }
+:is([data-date-presets], [data-date-time-range-presets]) .chip-rail-item {
+  font-size: min(var(--ui-chip-size, 12px), 12px);
+  font-weight: 500;
+}
+@media (pointer: coarse), (max-width: 1023.98px) {
+  [data-date-presets],
+  [data-date-time-range-presets] .chip-rail { --chip-rail-h: 2rem; padding-block: 0.25rem; }
+  .chip-rail[data-date-presets] { margin-top: 0; }
+  :is([data-date-presets], [data-date-time-range-presets]) .chip-rail-item { position: relative; }
+  :is([data-date-presets], [data-date-time-range-presets]) .chip-rail-item::after { content: ''; position: absolute; inset: calc(-0.25rem - 1px) -1px; }
+}
 .chip-rail-badge {
   display: inline-flex;
   flex: none;

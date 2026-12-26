@@ -25,7 +25,11 @@ export async function rowFaults(row: Locator): Promise<string[]> {
       const name = (button.getAttribute('aria-label') || button.textContent || '').trim()
       if (rect.right > Math.min(box.right, window.innerWidth) + 1 || rect.left < box.left - 1) faults.push(`outside: ${name}`)
       if (Array.from(button.querySelectorAll('span')).some((span) => span.getBoundingClientRect().width > 0 && span.scrollWidth > span.clientWidth + 1)) faults.push(`cut: ${name}`)
-      if (rect.height < 39.5) faults.push(`short: ${name} ${Math.round(rect.height)}px`)
+      // The tap area: the button plus what around it still answers for it (a small chip carries an invisible edge).
+      const takes = (y: number) => { const hit = document.elementFromPoint(rect.left + rect.width / 2, y); return !!hit && button.contains(hit) }
+      let tap = rect.height
+      while (tap < 40 && takes(rect.top - (tap - rect.height) / 2 - 0.25) && takes(rect.bottom + (tap - rect.height) / 2 + 0.25)) tap += 1
+      if (tap < 39.5) faults.push(`short: ${name} ${Math.round(tap)}px`)
     }
     if (new Set(shown.map((button) => Math.round(button.getBoundingClientRect().top / 8))).size > 1) faults.push('more than one line')
     return faults

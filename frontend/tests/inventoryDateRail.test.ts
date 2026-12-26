@@ -34,15 +34,16 @@ await browser.run('PASS Inventory date/preset rail EN/KM at 320/390/1280, select
       const buttons = Array.from(document.querySelectorAll('[data-inventory] button')).filter(button => button.getBoundingClientRect().width > 0)
       const rects = buttons.map(button => button.getBoundingClientRect())
       const presets = document.querySelector('[data-inventory] [data-date-presets]')
-      return { overflow: document.documentElement.scrollWidth > innerWidth, tops: rects.map(r => Math.round(r.top)), heights: rects.map(r => r.height), dates: buttons[0].textContent, presetOverflow: presets.scrollWidth > presets.clientWidth + 1, defaultSeparate: !document.querySelector('[data-default] [data-stats-range-controls]').contains(document.querySelector('[data-default] [data-date-presets]')) }
+      const inPresets = buttons.map(button => presets.contains(button))
+      return { inPresets, overflow: document.documentElement.scrollWidth > innerWidth, tops: rects.map(r => Math.round(r.top + r.height / 2)), heights: rects.map(r => r.height), dates: buttons[0].textContent, presetOverflow: presets.scrollWidth > presets.clientWidth + 1, defaultSeparate: !document.querySelector('[data-default] [data-stats-range-controls]').contains(document.querySelector('[data-default] [data-date-presets]')) }
     })()`)
     assert.equal(geometry.overflow, false)
     assert.equal(new Set(geometry.tops).size, folds ? 2 : 1, `${width}/${language}: ${folds ? 'the dates row, then one preset row' : 'dates and every preset occupy one row'}`)
     if (folds) assert.equal(geometry.presetOverflow, false, `${width}/${language}: the preset row stays inside its box`)
-    assert.ok(geometry.heights.every((height: number) => height >= 40), 'controls retain touch height')
+    geometry.heights.forEach((height: number, index: number) => assert.equal(height, geometry.inPresets[index] ? (folds ? 32 : 28) : 40, `${width}/${language}: the presets are smaller than the date box`))
     assert.match(geometry.dates, /01\/10\/2026/)
     assert.match(geometry.dates, /19\/10\/2026/)
-    assert.equal(geometry.defaultSeparate, true, 'existing callers retain their separate preset rail')
+    assert.equal(geometry.defaultSeparate, folds, 'the presets stand below the dates on a phone, beside them on a wide screen')
     if (folds) {
       await browser.mouseClick('[data-inventory] [data-rail-more] button')
       await browser.waitFor('the folded presets are listed', async () => await browser.evaluate(`Boolean(document.querySelector('[role=menu] [role^=menuitem]'))`) ? true : null)

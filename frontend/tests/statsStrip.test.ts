@@ -195,7 +195,7 @@ test('compact Stats and range chrome are opt-in, accessible, and preserve full e
   // P9 (Sep 16 2026): floor bumped from 10px to 11px (owner: dates were
   // "too small and out of bounds" on the phone control rows) -- still a
   // bounded clamp(), never a fixed intrinsic-width floor.
-  assert.match(picker, /compactTriggerLabels \? 'text-\[clamp\(11px,2\.75vw,12px\)\]'/, 'compact endpoints use a readable bounded responsive size rather than an intrinsic-width floor')
+  assert.match(picker, /compactTriggerLabels \? 'text-\[clamp\(11px,3\.35vw,12px\)\]'/, 'compact endpoints use a readable bounded responsive size rather than an intrinsic-width floor')
   assert.match(picker, /data-date-range-trigger-values/, 'both complete endpoint values share one shrinkable three-column track')
   assert.match(picker, /triggerEndpoint\(triggerEndpoints\.start\)/, 'the closed trigger shows the full date, and on timed surfaces its time on the same line')
   assert.match(picker, /<TimeEntryInput value=\{value\.startTime\}/, 'selected time remains editable through the shared field inside the picker')
@@ -524,7 +524,7 @@ test('preset buttons execute the shared date-only and timestamp range callbacks'
   new Function('require', 'module', 'exports', compiled)((id: string) => {
     if (id.includes('DateTimeRangePicker')) return () => null
     if (id.includes('ChipRail')) return { __esModule: true, default: 'ChipRail', RailChip: 'RailChip' }
-    if (id.includes('railFold')) return { useRailFolds: () => false }
+    if (id.includes('railFold')) return { useRailFolds: () => true }
     if (id.includes('statsStripPresets')) return require('../src/components/shared/statsStripPresets.ts')
     return require(id)
   }, mod, mod.exports)

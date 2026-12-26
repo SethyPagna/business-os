@@ -13,7 +13,7 @@ const evaluate = (source: string, scope: Record<string, unknown> = {}) => {
   new Function('require', 'module', 'exports', ...Object.keys(scope), code)(require, module, module.exports, ...Object.values(scope))
   return module.exports
 }
-const StatsRangeRow = evaluate(read('shared/StatsRangeRow.tsx').replace(/import DateTimeRangePicker[^\n]+/, 'const DateTimeRangePicker = "test-picker"').replace(/import \{ activeStatsPreset[^\n]+/, 'const { activeStatsPreset, statsPresetRange, STATS_PRESETS } = require("../src/components/shared/statsStripPresets.ts")').replace(/import ChipRail[^\n]+/, 'const ChipRail = "ChipRail", RailChip = "RailChip"').replace(/import \{ useRailFolds[^\n]+/, 'const useRailFolds = () => false')).default
+const StatsRangeRow = evaluate(read('shared/StatsRangeRow.tsx').replace(/import DateTimeRangePicker[^\n]+/, 'const DateTimeRangePicker = "test-picker"').replace(/import \{ activeStatsPreset[^\n]+/, 'const { activeStatsPreset, statsPresetRange, STATS_PRESETS } = require("../src/components/shared/statsStripPresets.ts")').replace(/import ChipRail[^\n]+/, 'const ChipRail = "ChipRail", RailChip = "RailChip"').replace(/import \{ useRailFolds[^\n]+/, 'const useRailFolds = () => true')).default
 const initial = { startDate: '2026-09-18', endDate: '2026-09-19', startTime: '09:30', endTime: '17:15' }
 
 for (const file of [
