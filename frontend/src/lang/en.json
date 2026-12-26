@@ -6954,7 +6954,7 @@
   "shift_staff": "Staff",
   "shift_opened_by": "Opened by",
   "shift_scope_shop_wide": "Shop-wide",
-  "shift_scope_shop_wide_hint": "One staff member opens the branch shift and everyone sells in it. Only that person or an administrator can close it.",
+  "shift_scope_shop_wide_hint": "One staff member opens the branch shift and everyone sells in it. Only that person or an administrator can close it. A shift left open from an earlier day can also be closed by someone allowed to.",
   "shift_scope_per_account": "Per account",
   "shift_scope_per_account_hint": "Each staff account opens and closes its own daily shift.",
   "shift_current_loading": "Loading current shift…",
