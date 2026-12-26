@@ -1,7 +1,7 @@
 import type { HTMLAttributes, ReactNode } from 'react'
 import Lock from 'lucide-react/dist/esm/icons/lock.js'
 import { useCopyFloat } from '../../shared/CopyFloat.tsx'
-import { calculateProductDiscount, priceText } from '../../../utils/pricing.ts'
+import { calculateProductDiscount, priceText, shownPrice } from '../../../utils/pricing.ts'
 import { buildBatchPreview } from '../../../utils/productBatches.ts'
 import { batchDisplayLabel } from '../../../utils/batchLabel.ts'
 import EntityLink, { type EntityNavigate } from '../../shared/EntityLink.tsx'
@@ -78,7 +78,7 @@ export function ProductDiscountBadge({
   const promo = promotion || calculateProductDiscount(product)
   if (!promo?.active) return null
   const className = overlay
-    ? 'absolute right-1 top-1 inline-flex max-w-[9rem] truncate rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 ring-1 ring-rose-100 dark:bg-rose-950/40 dark:text-rose-200 dark:ring-rose-900/60'
+    ? 'absolute inset-x-0 top-[calc(50%+0.5rem)] truncate rounded-b-xl bg-rose-50 px-0.5 text-center text-[10px] font-bold leading-4 text-rose-700 ring-1 ring-rose-100 dark:bg-rose-950/40 dark:text-rose-200 dark:ring-rose-900/60'
     : 'inline-flex max-w-[10rem] truncate rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 ring-1 ring-rose-100 dark:bg-rose-950/40 dark:text-rose-200 dark:ring-rose-900/60'
   // G1: a rule's shown title beats the generic label; a quantity rule
   // ("buy >= X") advertises its deal instead of a price it isn't cutting
@@ -89,9 +89,11 @@ export function ProductDiscountBadge({
   const text = extra.isQuantityHint
     ? (extra.title || `${label} ${extra.minQuantity || 0}+`)
     : [shownLabel, priceText(fmtUSD, promo.applied_price_usd || 0)].filter(Boolean).join(' ')
+  // On the 48px picture only the figure fits; the words are beside the price and in the title.
+  const short = extra.isQuantityHint ? `${extra.minQuantity || 0}+` : priceText(fmtUSD, promo.applied_price_usd || 0)
   return (
     <span className={className} title={text} data-reveal-text={text}>
-      {text}
+      {overlay ? short : text}
     </span>
   )
 }
@@ -244,6 +246,10 @@ export function PriceValue({ tone, label, className = '', children, ...rest }: P
 type ProductPriceStackProps = {
   usd: number
   wholesaleUsd: number
+  /** A price kept in riel only is shown in riel, never as $0.00. */
+  khr: number
+  wholesaleKhr: number
+  fmtKHR: MoneyFormatter
   /** The word the wholesale figure is titled with (read by screen readers, shown on hover). */
   wholesaleLabel: string
   /** Set when the user cannot change prices: the values turn muted and gain a lock. */
@@ -252,15 +258,16 @@ type ProductPriceStackProps = {
   children?: ReactNode
 }
 
-/** The Price column: selling in bold, wholesale smaller under it. Dollars only; riel is in the product's details. */
-export function ProductPriceStack({ usd, wholesaleUsd, wholesaleLabel, lockTip, fmtUSD, children }: ProductPriceStackProps) {
+/** The Price column: selling in bold, wholesale smaller under it. Dollars; riel is in the product's details, or here when there is no dollar price. */
+export function ProductPriceStack({ usd, wholesaleUsd, khr, wholesaleKhr, wholesaleLabel, lockTip, fmtUSD, fmtKHR, children }: ProductPriceStackProps) {
+  const shown = (dollars: number, riel: number) => shownPrice(fmtUSD, fmtKHR, dollars, riel)
   return (
     <div className="min-w-0">
       <div className="flex items-center justify-end gap-1">
         {lockTip ? <ReadOnlyMark tip={lockTip} /> : null}
-        <PriceValue tone={lockTip ? 'muted' : 'selling'} className="font-bold">{priceText(fmtUSD, usd)}</PriceValue>
+        <PriceValue tone={lockTip ? 'muted' : 'selling'} className="font-bold">{shown(usd, khr)}</PriceValue>
       </div>
-      {wholesaleUsd > 0 ? <div data-price-wholesale="" className="text-[11px] leading-4"><PriceValue tone={lockTip ? 'muted' : 'wholesale'} label={wholesaleLabel}>{priceText(fmtUSD, wholesaleUsd)}</PriceValue></div> : null}
+      {wholesaleUsd > 0 || wholesaleKhr > 0 ? <div data-price-wholesale="" className="text-[11px] leading-4"><PriceValue tone={lockTip ? 'muted' : 'wholesale'} label={wholesaleLabel}>{shown(wholesaleUsd, wholesaleKhr)}</PriceValue></div> : null}
       {children}
     </div>
   )

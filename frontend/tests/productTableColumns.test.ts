@@ -212,13 +212,13 @@ await runTest('the branch under the stock figure has no icon, and figure and uni
   assert.doesNotMatch(src('components/products/Products.tsx'), /<Boxes className="h-3 w-3 shrink-0"/, 'the phone card\'s branch line has no icon either')
 })
 
-await runTest('the product cell carries brand and barcode on a small grey line above a bold name; no cell prints riel', () => {
+await runTest('the product cell carries brand and barcode on a small grey line above a bold name; riel only stands in for a missing dollar price', () => {
   const source = src('components/products/Products.tsx')
   const row = source.slice(source.indexOf('function ProductDesktopRowComponent'), source.indexOf('const ProductDesktopRow = memo'))
   assert.match(row, /data-product-identity[^>]*text-\[11px\][^>]*text-gray-500/)
   assert.ok(row.indexOf('data-product-identity') < row.indexOf('<ProductNameRail'))
   assert.match(row, /font-bold text-gray-900/)
-  assert.doesNotMatch(row, /fmtKHR/)
+  assert.doesNotMatch(row, /(priceText\()?fmtKHR\(|priceText\(fmtKHR/)
   assert.match(source, /item\.key === 'category'\s*\?\s*'[^']*whitespace-normal/, 'the category wraps')
 })
 

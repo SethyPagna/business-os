@@ -71,6 +71,10 @@ export function formatPriceNumber(value: unknown): string {
  */
 export const priceText = (format: (amount: number) => string, price: unknown): string => format(normalizePriceValue(price))
 
+/** The dollar price, or the riel price of a product priced in riel only: never $0.00 for a price that exists. */
+export const shownPrice = (fmtUSD: (amount: number) => string, fmtKHR: (amount: number) => string, usd: number, khr: number): string =>
+  usd > 0 || !(khr > 0) ? priceText(fmtUSD, usd) : priceText(fmtKHR, khr)
+
 export function normalizeDiscountPercent(value: unknown): number {
   const num = toFiniteNumber(value, 0)
   return Math.min(100, Math.max(0, roundUpToDecimals(num, 2)))

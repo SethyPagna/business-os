@@ -1,7 +1,7 @@
 import Sentences from '../shared/Sentences.tsx'
 import type { MergeCostReview } from '../../api/productWriteTransport.ts'
 import { loadErrorClass } from '../../api/readBudgetShed.ts'
-import { priceText } from '../../utils/pricing.ts'
+import { priceText, shownPrice } from '../../utils/pricing.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import ProductNameRail from '../shared/ProductNameRail'
 import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
@@ -817,7 +817,7 @@ const SCAN_HIT_CARD_CLASS = 'outline outline-2 -outline-offset-2 outline-primary
 
 function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { product: ProductRecord; indented?: boolean; ctx: ProductRowCtx }) {
   const {
-    branchFilter, branchNameById, catMap, copy, exchangeRate, fmtUSD,
+    branchFilter, branchNameById, catMap, copy, exchangeRate, fmtKHR, fmtUSD,
     getBranchQty, getBranchSummaryLabel, getBrandColor, getLongPressState,
     isSelectionScopeFullySelected, isSelectionScopePartiallySelected, openLightbox,
     promotionRules, lowStockConfig, renderMetaPill, selectionModeActive,
@@ -964,7 +964,7 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
           />
         )
         case 'price': return (
-          <ProductPriceStack usd={sellingUsd} wholesaleUsd={wholesaleUsd} wholesaleLabel={tr('wholesale_title', 'Wholesale', 'បោះដុំ')} lockTip={priceLockTip} fmtUSD={fmtUSD}>{promotionLine}</ProductPriceStack>
+          <ProductPriceStack usd={sellingUsd} wholesaleUsd={wholesaleUsd} khr={Number(p.selling_price_khr || 0)} wholesaleKhr={Number(p.wholesale_price_khr || 0)} fmtKHR={fmtKHR} wholesaleLabel={tr('wholesale_title', 'Wholesale', 'បោះដុំ')} lockTip={priceLockTip} fmtUSD={fmtUSD}>{promotionLine}</ProductPriceStack>
         )
         case 'supplier': return <ProductSupplierCell supplier={p.supplier || undefined} lockTip={supplierLockTip} tr={tr} navigateTo={navigateTo} />
         case 'cost': return (
@@ -1148,7 +1148,7 @@ const CORNER_NAME_STYLE = { display: 'block', maxHeight: '2lh' }
 function ProductMobileCardComponent({ product: p, indented = false, ctx }: { product: ProductRecord; indented?: boolean; ctx: ProductRowCtx }) {
   const canViewCosts = canViewAcquisitionCosts(useProductsApp().user)
   const {
-    branchFilter, branchNameById, copy, exchangeRate, fmtUSD,
+    branchFilter, branchNameById, copy, exchangeRate, fmtKHR, fmtUSD,
     getBranchQty, getBranchSummaryLabel, getBrandColor, getLongPressState,
     isSelectionScopeFullySelected, isSelectionScopePartiallySelected, openLightbox,
     promotionRules, lowStockConfig, renderUnitChip, selectionModeActive,
@@ -1397,7 +1397,7 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
                 digit size (tabular-nums, tighter tracking) rather than in a
                 second line; no value is dropped or hidden. */}
             <div className="price-strip mt-1">
-              <span className="font-semibold text-green-700 dark:text-green-400">{priceText(fmtUSD, sellingUsd)}</span>
+              <span className="font-semibold text-green-700 dark:text-green-400">{shownPrice(fmtUSD, fmtKHR, sellingUsd, Number(p.selling_price_khr || 0))}</span>
               {wholesaleUsd > 0 ? (
                 // The wholesale price (wholesale_price_usd). This used to read
                 // special_price_usd and be labelled "VIP"; the 2026-09-04

@@ -1566,7 +1566,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     ]} onChange={id => { if (!busy && !createAttempt.current) { setSection(id as Section); setScan(null) } }}>
       <div className="page-scroll min-w-0 space-y-2 px-3 pb-3" data-inventory-check-page>
         {/* Pinned: dates (with the Stats chip), then search / scan / Filters beside the context bar, then the column header. Open stat cards scroll inside the cap. */}
-        <div className="sticky top-0 z-30 -mx-3 max-h-[calc(70*var(--app-vh))] min-w-0 space-y-1 overflow-y-auto bg-gray-50 px-3 pb-1 pt-2 dark:bg-gray-900" data-inventory-check-pinned>
+        <div className={`sticky top-0 z-30 -mx-3 max-h-[calc(70*var(--app-vh))] min-w-0 space-y-1 overflow-y-auto bg-gray-50 px-3 pb-1 pt-2 dark:bg-gray-900 ${sheetHeader ? 'lg:!-mb-2 lg:pb-0' : ''}`} data-inventory-check-pinned>
           {taskBoard
             ? <TasksHeader t={t} branches={branches} branchId={branchId} onBranch={id => onSelect({ branchId: id, sessionId: '', ...(branches.length ? { knownBranches: branches } : {}) })} issue={access.canIssueTasks} issueBlocked={headerIssueBlocked} busy={tasks.busy}
               onIssue={() => { issueIntent.current = true; setSection('products') }} />

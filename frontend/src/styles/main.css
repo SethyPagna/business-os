@@ -1450,6 +1450,8 @@ body.lang-km .price-strip { line-height: var(--km-line-height, 1.6); }
    The colour a few single headings carry (data-tone) stays. */
 :root { --list-head-bg:#f1f5f9; --list-head-line:#cbd5e1; --list-head-ink:#475569; --list-row-line:#e5e7eb; }
 .dark { --list-head-bg:#1f1f23; --list-head-line:#52525b; --list-head-ink:#a1a1aa; --list-row-line:#3f3f46; }
+/* Inventory pins its heading with the controls: the list below joins it, as in a table. */
+@media (min-width:1024px) { [data-inventory-check-pinned]:has(.list-head) ~ * .list-frame, [data-inventory-check-pinned]:has(.list-head) ~ .list-frame { border-top:0; border-top-left-radius:0; border-top-right-radius:0; } }
 .list-table { border-collapse:collapse; }
 .list-table thead th, .table-bordered thead th, .dense-data-table thead th, .list-head, [data-reports-hub] table thead th, [data-reports-fold] table thead th {
   background:var(--list-head-bg); border-bottom:2px solid var(--list-head-line); color:var(--list-head-ink); font-size:.8125rem; font-weight:600; letter-spacing:normal; text-transform:none;

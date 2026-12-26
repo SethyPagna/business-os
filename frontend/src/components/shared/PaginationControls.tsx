@@ -161,9 +161,9 @@ export default function PaginationControls({
       {unknownTotal ? `${pageLabel} ${safePage}, ${rangeText}` : `${pageLabel} ${safePage} ${ofLabel} ${totalPages}, ${rangeText}`}
     </span>
   )
-  // One dense row on a 375px phone: below 400px Back/Next keep their icon and carry the label
-  // as tooltip + accessible name (button policy); from 400px up the word is shown too.
-  const edgeTextClass = 'whitespace-nowrap max-[399px]:hidden'
+  // Staff pagers keep the words Back and Next from 340px, every phone in use (owner, 26 Dec 2026). The wider public-shop pager has no room
+  // for them below 400px: there the button keeps its icon, tooltip and accessible name.
+  const edgeTextClass = compact ? 'whitespace-nowrap max-[339px]:hidden' : 'whitespace-nowrap max-[399px]:hidden'
   // The draft follows the committed page IN THE SAME RENDER that commits it (state adjusted during
   // render, not in an effect). The top and bottom mounts each own a draft; with an effect, a page
   // change painted first and the box caught up a render later, so a reader (or a typist, whose

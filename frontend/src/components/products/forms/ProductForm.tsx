@@ -55,6 +55,7 @@ import {
 } from '../../../utils/loaders.ts'
 import { ADMIN_MAX_PRODUCT_GALLERY_IMAGES, MAX_PRODUCT_GALLERY_IMAGES } from '../helpers/productGalleryHelpers.ts'
 import { effectivePermissions, isAdminControlUser } from '../../../utils/permissions.ts'
+import { canViewSupplier } from '../../../utils/supplierAccess.ts'
 import { canChangeProductPrices } from '../../../utils/productMergePriceAccess.ts'
 import { isProductSupplierLocked } from '../../../utils/productSupplierAccess.ts'
 import { canViewAcquisitionCosts, canEditAcquisitionCosts, omitUnauthorizedCatalogCosts } from '../../../utils/acquisitionCostAccess.ts'
@@ -519,6 +520,8 @@ function ProductFormContent({
   // Owner, 19 Oct 2026: the supplier of an existing product is its own action (off for the Employee default). A new
   // product's supplier follows Add, as the Worker does.
   const supplierLocked = isProductSupplierLocked(user, isCreateMode)
+  // The Worker leaves the supplier of a product out for someone without "View supplier": an empty box would look like "no supplier".
+  const supplierHidden = !isCreateMode && !canViewSupplier(user)
   const imageLimit = isAdminControlUser(user) ? ADMIN_MAX_PRODUCT_GALLERY_IMAGES : MAX_PRODUCT_GALLERY_IMAGES
   const draftKey = scopedWorkDraftKey(productFormDraftBaseKey(product?.id, draftScope))
   // The account and server this form was opened under (the form remounts on a new draft key, so this is its own).
@@ -1986,7 +1989,7 @@ function ProductFormContent({
                 emptyHint={emptyHintFor(unitSuggestionsSourced, unitSuggestionOptions.length)}
               />
             </div>
-            <div className="min-w-0" title={supplierLockTip}>
+            {supplierHidden ? null : <div className="min-w-0" title={supplierLockTip}>
               <label htmlFor="product-supplier" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('supplier', 'Supplier', 'អ្នកផ្គត់ផ្គង់')}</label>
               {/* Was a private copy of this control whose match list was
                   `form.supplier ? filter(...) : []` -- so focusing the empty
@@ -2005,7 +2008,7 @@ function ProductFormContent({
                 ariaLabel={tr('supplier', 'Supplier', 'អ្នកផ្គត់ផ្គង់')}
                 emptyHint={emptyHintFor(supplierSuggestionsSourced, supplierSuggestionOptions.length)}
               />
-            </div>
+            </div>}
             <div className="min-w-0 sm:col-span-2 lg:col-span-4">
               <label htmlFor="product-description" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('description')}</label>
               <textarea id="product-description" name="product_description" className="input resize-none" rows={2} value={form.description || ''} onChange={(event) => setField('description', event.target.value)} />

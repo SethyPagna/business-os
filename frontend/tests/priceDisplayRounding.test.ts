@@ -111,7 +111,8 @@ runTest('every surface that shows a price calls priceText: card, sheets, product
   const must: Array<[string, RegExp]> = [
     ['components/pos/ProductCard.tsx', /priceText\(fmtUSD, groupProduct \?/],
     ['components/pos/ProductDetailSheet.tsx', /priceText\(fmtUSD, asNumber\(product\.selling_price_usd\)\)/],
-    ['components/products/Products.tsx', /priceText\(fmtUSD, sellingUsd\)/],
+    // shownPrice prints through priceText; a price kept in riel only is shown in riel.
+    ['components/products/Products.tsx', /shownPrice\(fmtUSD, fmtKHR, sellingUsd, /],
     ['components/products/ProductsImageOnlyView.tsx', /priceText\(fmtUSD, product\.selling_price_usd\)/],
     ['components/products/surfaces/ProductDetailModal.tsx', /priceText\(fmtUSD, sellingUsd\)/],
     ['components/inventory/ProductDetailModal.tsx', /priceText\(fmtUSD, sellingPriceUsd\)/],
@@ -134,3 +135,12 @@ runTest('every surface that shows a price calls priceText: card, sheets, product
 })
 
 if (failed) { console.error(`${failed} test(s) failed`); process.exit(1) }
+
+{
+  const { shownPrice } = await import('../src/utils/pricing.ts')
+  const usd = (value: number) => '$' + value.toFixed(2)
+  const khr = (value: number) => value + ' KHR'
+  assert.equal(shownPrice(usd, khr, 12, 49200), '$12.00', 'a dollar price is shown in dollars')
+  assert.equal(shownPrice(usd, khr, 0, 62000), '62000 KHR', 'a price kept in riel only is shown in riel, never as $0.00')
+  assert.equal(shownPrice(usd, khr, 0, 0), '$0.00', 'no price at all stays $0.00')
+}

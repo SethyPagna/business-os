@@ -109,7 +109,7 @@ runTest('the row does not get taller in exchange for staying on one line', () =>
 runTest('no value on the strip is hidden, clipped or dropped', () => {
   const strip = stripMarkup()
   // Selling and wholesale are PRICES (shown rounded up through priceText, as the till charges them); cost is an amount.
-  for (const marker of ['priceText(fmtUSD, sellingUsd)', 'priceText(fmtUSD, wholesaleUsd)', 'fmtUSD(costUsd)', 'String(qty || 0)', 'renderUnitChip(unitName)']) {
+  for (const marker of ['shownPrice(fmtUSD, fmtKHR, sellingUsd,', 'priceText(fmtUSD, wholesaleUsd)', 'fmtUSD(costUsd)', 'String(qty || 0)', 'renderUnitChip(unitName)']) {
     assert.ok(strip.includes(marker), `the strip must still render ${marker}`)
   }
   assert.equal((strip.match(/price-strip-divider/g) || []).length, 3, 'all three "|" dividers stay visible')
@@ -176,7 +176,7 @@ runTest('the desktop qty cell keeps its deliberate wrap, and the premise for tha
   // the button that opens the cost calculation, and a button holds phrasing
   // content only. Same line, same column.)
   assert.ok(products.includes(`<span className="block font-medium text-red-700 dark:text-red-400">{costUsd === null ? '—' : fmtUSD(costUsd)}</span>`), 'the desktop cost must stay in its own column')
-  assert.ok(rowParts.includes('font-semibold text-green-700 dark:text-green-400') && rowParts.includes('{priceText(fmtUSD, usd)}'), 'the desktop selling price must stay in its own column (ProductPriceStack)')
+  assert.ok(rowParts.includes('font-semibold text-green-700 dark:text-green-400') && rowParts.includes('{shown(usd, khr)}'), 'the desktop selling price must stay in its own column (ProductPriceStack)')
   // And the MOBILE strip -- the row where the four values really do share one
   // flex line -- must not have been "fixed" by copying this wrap back onto it.
   assert.doesNotMatch(stripMarkup(), /flex-wrap/, 'the desktop ruling must not leak onto the mobile strip')
@@ -314,13 +314,19 @@ runTest('the model still covers the worst case the acceptance named', () => {
   // would be a FOURTH money token the model does not price, and every fit
   // assertion above would quietly stop meaning what it says.
   const strip = stripMarkup()
-  assert.doesNotMatch(strip, /fmtKHR/, 'the strip must carry no KHR figure, or the width model no longer covers the acceptance worst case')
+  // One exception: a product priced in riel only shows riel in the selling slot. It has no dollar wholesale beside it, so the widest
+  // riel price must fit where selling, a divider and wholesale stand in the model.
+  assert.equal((strip.match(/fmtKHR/g) || []).length, 1, 'riel only stands in for the selling price')
+  const m = currentModel()
+  const riel = textWidth('9,999,000K', m.fontRem, m.trackingEm, 1.03)
+  const slot = 2 * textWidth('$123.45', m.fontRem, m.trackingEm, 1.01) + textWidth('|', m.fontRem, m.trackingEm)
+  assert.ok(riel <= slot, `a riel price needs ${riel.toFixed(1)}px, the model leaves ${slot.toFixed(1)}px`)
   // Positive control: the product's details still print riel, so the assertion above is a real distinction and not a dead regex.
   const details = fs.readFileSync(new URL('../src/components/products/surfaces/ProductDetailModal.tsx', import.meta.url), 'utf8')
   assert.match(details, /fmtKHR/, 'riel is read in the product details')
-  // Owner A230: the desktop table prints dollars only.
+  // Owner A230: the desktop table prints dollars; riel only through the rule for a product without a dollar price.
   const parts = fs.readFileSync(new URL('../src/components/products/surfaces/ProductRowParts.tsx', import.meta.url), 'utf8')
-  assert.doesNotMatch(parts, /fmtKHR/, 'no table cell prints riel')
+  assert.doesNotMatch(parts, /priceText\(fmtKHR/, 'no table cell prints a riel line beside the dollars')
   // And the four digits actually modelled are the quantity.
   assert.ok(strip.includes('String(qty || 0)'), 'the four-digit token in the model stands in for the strip quantity')
 })
