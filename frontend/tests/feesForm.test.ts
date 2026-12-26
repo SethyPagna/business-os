@@ -65,7 +65,7 @@ assert.equal(carries(postCutover, null), false)
 assert.equal(branchRules.branchCanSellNow(postCutover[0]), true)
 assert.equal(branchRules.branchCanSellNow(postCutover[1]), false, 'Old Shop is never offered as the branch of a new expense')
 assert.match(formSource, /return \[\{ value: '', label: t\('select_branch'\) \|\| 'Select Shop' \}, \.\.\.options\]/, 'manual expenses cannot save an unassigned branch from the picker')
-assert.match(formSource, /if \(!pendingCreate && \(amountsInvalid \|\| dateInvalid \|\| !form\.branch_id\.trim\(\)\)\) return/, 'new edits validate amounts/date/Shop; frozen retries are not rebuilt by new input policy')
+assert.match(formSource, /if \(!pendingCreate && \(amountsInvalid \|\| dateInvalid \|\| !form\.branch_id\.trim\(\)\)\) \{\s*document\.getElementById\([^\n]*\)\?\.focus\(\)\s*return\s*\}/, 'new edits validate amounts/date/Shop; frozen retries are not rebuilt by new input policy')
 
 const detailSource = pageSource.slice(pageSource.indexOf('data-expense-detail=""'), pageSource.indexOf("{modal === 'form'"))
 assert.match(detailSource, /expenseSaleLabel\(selected\.sale_receipt_number, selected\.sale_id, tr\('sale', 'Sale'\)\)/, 'detail uses the localized receipt/id formatter')
@@ -92,7 +92,7 @@ for (const id of ['fee-amount-usd', 'fee-amount-khr']) {
   assert.match(input, /step="any"/, 'native input must permit the raw decimal and historical value before submit normalization')
 }
 const saveSource = stripTypeScriptTypes(formSource.slice(formSource.indexOf('  const handleSave = async () => {'), formSource.indexOf('  const discardPending = () => {')))
-const runSave = new Function('scope', `const { savingRef, setTouched, amountsInvalid, rielCashInvalid, dateInvalid, form, pendingCreate, fee, money, amountUsd, amountKhr, setSaving, onSave, savedRef, dirtyRef, restoredDraftRef, clearWorkDraft, draftKey, onClose, actorId, getPendingFeeCreate, setPendingCreate, setForm, feeCreateBodyToFormState, authority, isDraftAuthorityCurrent, setAuthorityRefused } = scope; ${saveSource}; return handleSave()`)
+const runSave = new Function('scope', `const document = { getElementById: () => null }; const { savingRef, setTouched, amountsInvalid, rielCashInvalid, dateInvalid, form, pendingCreate, fee, money, amountUsd, amountKhr, setSaving, onSave, savedRef, dirtyRef, restoredDraftRef, clearWorkDraft, draftKey, onClose, actorId, getPendingFeeCreate, setPendingCreate, setForm, feeCreateBodyToFormState, authority, isDraftAuthorityCurrent, setAuthorityRefused } = scope; ${saveSource}; return handleSave()`)
 // The riel cash rule (owner, 27 Oct 2026: an expense is drawer cash, so riel is whole 100 notes) is the form's own derived flag; the
 // rounding and payload cases below isolate handleSave from it (their odd riel figures are about rounding), and the rule has its own
 // cases further down, run through the form's real expression.

@@ -4050,7 +4050,7 @@ export default function POS() {
                   <span>{t('pos_customer')||t('customer')||'Customer'}</span>
                   {active.customer.name
                     ? <span className="text-blue-600 detail-scroll-text max-w-[120px]">{active.customer.name}</span>
-                    : <span className="text-gray-400">({t('optional')||'optional'})</span>}
+                    : null}
                   <span className="ml-auto text-[10px] text-gray-400">{showCustomer ? t('hide') : t('show')}</span>
                 </button>
                 {canEditCustomer && active.customer.id ? (

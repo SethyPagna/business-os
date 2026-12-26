@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { useState } from 'react'
 import Sentences from '../../shared/Sentences.tsx'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../../shared/fieldMarks.tsx'
 import Copy from 'lucide-react/dist/esm/icons/copy.js'
 import Eye from 'lucide-react/dist/esm/icons/eye.js'
 import EyeOff from 'lucide-react/dist/esm/icons/eye-off.js'
@@ -28,6 +29,10 @@ type NewPasswordFieldsProps = {
   inputClassName?: string
   // 'columns': new and confirm side by side from the sm breakpoint.
   layout?: 'stack' | 'columns'
+  // Both boxes must be filled for the surrounding form to save: show the red asterisk.
+  needed?: boolean
+  passwordInvalid?: boolean
+  confirmInvalid?: boolean
 }
 
 // Guides Safari's own generator; the app's rule is utils/passwordRules.ts.
@@ -89,6 +94,9 @@ export default function NewPasswordFields({
   disabled = false,
   inputClassName = 'input h-10 text-sm',
   layout = 'stack',
+  needed = false,
+  passwordInvalid = false,
+  confirmInvalid = false,
 }: NewPasswordFieldsProps) {
   const [revealed, setRevealed] = useState(false)
   const [copyNotice, setCopyNotice] = useState('')
@@ -125,7 +133,7 @@ export default function NewPasswordFields({
       <div>
         <div className="mb-1 flex items-center justify-between gap-2">
           <label htmlFor={`${idPrefix}-new`} className="min-w-0 truncate text-xs font-medium text-gray-700 dark:text-gray-300">
-            {tr('new_password', 'New password')}
+            {tr('new_password', 'New password')}<RequiredMark show={needed} />
           </label>
           <div className="flex shrink-0 items-center gap-0.5">
             <IconButton label={tr('password_suggest', 'Suggest a strong password')} onClick={suggest} disabled={disabled}>
@@ -143,7 +151,9 @@ export default function NewPasswordFields({
           id={`${idPrefix}-new`}
           name="new_password"
           type={inputType}
-          className={inputClass}
+          className={`${inputClass} ${passwordInvalid ? INVALID_INPUT_CLASS : ''}`}
+          aria-required={needed || undefined}
+          aria-invalid={passwordInvalid || undefined}
           value={password}
           onChange={(event) => { onPasswordChange(event.target.value); setCopyNotice('') }}
           disabled={disabled}
@@ -171,13 +181,15 @@ export default function NewPasswordFields({
       <div>
         {/* In columns the confirm label is as tall as the icon row, so both inputs line up. */}
         <label htmlFor={`${idPrefix}-confirm`} className={`mb-1 block truncate text-xs font-medium text-gray-700 dark:text-gray-300${columns ? ' sm:h-7 sm:leading-7' : ''}`}>
-          {tr('confirm_new_password', 'Confirm new password')}
+          {tr('confirm_new_password', 'Confirm new password')}<RequiredMark show={needed} />
         </label>
         <input
           id={`${idPrefix}-confirm`}
           name="confirm_password"
           type={inputType}
-          className={inputClass}
+          className={`${inputClass} ${confirmInvalid ? INVALID_INPUT_CLASS : ''}`}
+          aria-required={needed || undefined}
+          aria-invalid={confirmInvalid || undefined}
           value={confirm}
           onChange={(event) => onConfirmChange(event.target.value)}
           disabled={disabled}

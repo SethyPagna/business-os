@@ -51,6 +51,7 @@ import type { DamagedDisposition } from './helpers/returnOptions.ts'
 import { returnRefusalText } from './helpers/returnRefusalError.ts'
 import { normalizeReturnReasonList } from './helpers/returnReasonPresets.ts'
 import { useReturnReasonPresets } from './helpers/useReturnReasonPresets.ts'
+import { INVALID_INPUT_CLASS } from '../shared/fieldMarks.tsx'
 import { captureActorReadScope, isActorReadScopeCurrent } from '../../api/actorReadScope.ts'
 import type { ExchangeQuoteV1, PendingReturnCreateV1, ReturnQuoteV1 } from '../../api/returnsTransport.ts'
 import SaleSettlementEditor from '../sales/SaleSettlementEditor.tsx'
@@ -380,6 +381,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
   const [selectedItems, setSelectedItems] = useState<SaleReturnItem[]>([])
   const [reason,        setReason]        = useState(RETURN_REASONS[0])
   const [customReason,  setCustomReason]  = useState('')
+  const [reasonRefused, setReasonRefused] = useState(false)
   const [returnType,    setReturnType]    = useState<ReturnType>('restock')
   const [notes,         setNotes]         = useState('')
   const [submitting,    setSubmitting]    = useState(false)
@@ -892,6 +894,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
   const methodKinds = parsePaymentMethodKinds(settings?.pos_payment_method_kinds)
   const exchangePayIssue = exchangeActive && exchangeQuote ? exchangePaymentIssue(payRows, exchangeQuote, configuredMethods, methodKinds) : null
   const finalReason    = reason === OTHER_LABEL ? customReason.trim() : reason
+  const refuseReason = () => { setReasonRefused(true); document.getElementById('new-return-reason')?.focus() }
   const quoteIntent = JSON.stringify([foundSale?.id, activeItems.map(it => [it.id, it.returnQty, it.stock_action, it.pickedBatchId]), finalReason, notes, returnType, replacements])
   const quoteIntentRef = useRef(quoteIntent)
   quoteIntentRef.current = quoteIntent
@@ -918,7 +921,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
       return
     }
     if (!activeItems.length) { notify(T('select_items_to_return','Select at least one item to return.'), 'error'); return }
-    if (!finalReason) { notify(T('return_reason','Please provide a return reason.'), 'error'); return }
+    if (!finalReason) { refuseReason(); notify(T('return_reason','Please provide a return reason.'), 'error'); return }
     if (itemsMissingLot.length || replacementsMissingLot.length) {
       notify(T('lot_required', 'Pick the received date for every line first — stock never goes back to, or comes out of, unspecified stock.'), 'error')
       return
@@ -1037,7 +1040,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
   const reviewReturn = async () => {
     if (!pendingLoaded || pendingError) return
     if (!activeItems.length) { notify(T('select_items_to_return', 'Select at least one item to return.'), 'error'); return }
-    if (!finalReason) { notify(T('return_reason', 'Please provide a return reason.'), 'error'); return }
+    if (!finalReason) { refuseReason(); notify(T('return_reason', 'Please provide a return reason.'), 'error'); return }
     if (itemsMissingLot.length || replacementsMissingLot.length) {
       notify(T('lot_required', 'Pick the received date for every line first — stock never goes back to, or comes out of, unspecified stock.'), 'error')
       return
@@ -1165,7 +1168,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
   )
 
   const reasonLabel = T('return_reason', 'Return Reason')
-  const notesLabel = `${T('return_notes', 'Notes')} (${T('optional', 'optional')})`
+  const notesLabel = T('return_notes', 'Notes')
   const returnTypes = ([
     ['restock', T('return_type_restock', 'Restock'), T('return_type_restock_desc', 'Items back to inventory')],
     ['writeoff', T('return_type_writeoff', 'Write Off'), T('return_type_writeoff_desc', 'Lost / damaged goods')],
@@ -1665,7 +1668,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                   options={RETURN_REASONS.map((returnReason) => ({ value: returnReason, label: returnReason }))}
                 />
                 {reason === OTHER_LABEL && (
-                  <input className="input text-sm" placeholder={T('reason_placeholder', 'Describe the reason…')} aria-label={T('reason_placeholder', 'Describe the reason…')}
+                  <input id="new-return-reason" className={`input text-sm ${reasonRefused && !finalReason ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(reasonRefused && !finalReason) || undefined} placeholder={T('reason_placeholder', 'Describe the reason…')} aria-label={T('reason_placeholder', 'Describe the reason…')}
                     value={customReason} onChange={e => setCustomReason(e.target.value)} />
                 )}
                 <textarea className="input text-sm resize-none" rows={2} placeholder={notesLabel} aria-label={notesLabel}

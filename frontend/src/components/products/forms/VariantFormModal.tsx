@@ -11,6 +11,7 @@ import { beginSingleAction, finishSingleAction } from '../../../utils/actionGuar
 import { withLoaderTimeout } from '../../../utils/loaders.ts'
 import AppSelect, { type AppSelectOption } from '../../shared/AppSelect.tsx'
 import SoleBranchLabel from '../../shared/SoleBranchLabel.tsx'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../../shared/fieldMarks.tsx'
 import SuggestionTextInput from '../../shared/SuggestionTextInput.tsx'
 import { loadSupplierNames } from '../../shared/SupplierPickerField.tsx'
 import { suggestionEmptyState } from '../../../utils/suggestionMatching.ts'
@@ -237,6 +238,7 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
     if (!beginSingleAction(saveInFlightRef, { blocked: saving })) return
     if (!form.name.trim()) {
       setErr(tr('variant_name_required', 'Variant name is required', 'ត្រូវការឈ្មោះវ៉ារីយ៉ង់'))
+      document.getElementById('variant-form-name')?.focus()
       finishSingleAction(saveInFlightRef)
       return
     }
@@ -318,12 +320,14 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
         <div data-testid="variant-fields" className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="min-w-0 sm:col-span-2">
             <label htmlFor="variant-form-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-              {tr('variant_name', 'Variant Name', 'ឈ្មោះវ៉ារីយ៉ង់')} *
+              {tr('variant_name', 'Variant Name', 'ឈ្មោះវ៉ារីយ៉ង់')}<RequiredMark />
             </label>
             <input
               id="variant-form-name"
               name="variant_name"
-              className="input min-h-11 min-w-0"
+              className={`input min-h-11 min-w-0 ${err && !form.name.trim() ? INVALID_INPUT_CLASS : ''}`}
+              aria-required="true"
+              aria-invalid={(Boolean(err) && !form.name.trim()) || undefined}
               value={form.name}
               onChange={(event) => setField('name', event.target.value)}
               placeholder={tr('variant_name_placeholder', 'e.g. Product A - Blue, 500ml, Size L', 'ឧ. ផលិតផល A - ពណ៌ខៀវ 500ml ទំហំ L')}

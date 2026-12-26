@@ -1,4 +1,5 @@
-import type { Dispatch, KeyboardEvent, SetStateAction } from 'react'
+import { useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import QuickAddModal from './QuickAddModal'
 import CustomerGenderChoice from '../contacts/CustomerGenderChoice.tsx'
 import SavingBlockedNote from '../shared/SavingBlockedNote.tsx'
@@ -112,23 +113,41 @@ export default function POSQuickAddModals({
   showAddDelivery,
   t,
 }: POSQuickAddModalsProps) {
+  const [refused, setRefused] = useState<'customer' | 'delivery' | null>(null)
   if (!showAddCustomer && !showAddDelivery) return null
+
+  const nameMissing = refused === 'customer' && !newCustomerForm.name.trim()
+  // A delivery contact needs a name or a phone: both carry the mark until one of them is typed.
+  const deliveryMissing = refused === 'delivery' && !newDeliveryForm.name.trim() && !newDeliveryForm.phone.trim()
+  const deliveryNameNeeded = !newDeliveryForm.phone.trim()
+  const deliveryPhoneNeeded = !newDeliveryForm.name.trim()
+
+  const saveCustomer = () => {
+    setRefused('customer')
+    if (!newCustomerForm.name.trim()) document.getElementById('pos-quick-customer-name')?.focus()
+    handleAddCustomer()
+  }
+  const saveDelivery = () => {
+    setRefused('delivery')
+    if (!newDeliveryForm.name.trim() && !newDeliveryForm.phone.trim()) document.getElementById('pos-quick-delivery-name')?.focus()
+    handleAddDelivery()
+  }
 
   const saveCustomerOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter' || event.nativeEvent.isComposing || savingCustomer || customerDuplicateCheck) return
     event.preventDefault()
-    handleAddCustomer()
+    saveCustomer()
   }
 
   return (
     <>
       {showAddCustomer ? (
-        <QuickAddModal title={t('add_new_customer')} saving={savingCustomer} formValue={newCustomerForm} saveDisabled={!!customerDuplicateCheck || !!savingBlockedText} onSave={handleAddCustomer} t={t} onClose={closeAddCustomerModal}>
+        <QuickAddModal title={t('add_new_customer')} saving={savingCustomer} formValue={newCustomerForm} saveDisabled={!!customerDuplicateCheck || !!savingBlockedText} onSave={saveCustomer} t={t} onClose={closeAddCustomerModal}>
           <SavingBlockedNote text={savingBlockedText} />
           <DuplicateDecisionPanel check={customerDuplicateCheck} entityLabel="customer" saving={savingCustomer} onUseExisting={handleUseExistingCustomer} onCreateSeparate={handleCreateSeparateCustomer} onBack={clearCustomerDuplicateCheck} t={t} />
           <div>
-            <label htmlFor="pos-quick-customer-name" className="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">{t('name')} *</label>
-            <input id="pos-quick-customer-name" name="pos_quick_customer_name" className="input" value={newCustomerForm.name} onChange={(event) => setNewCustomerForm((form) => ({ ...form, name: event.target.value }))} onKeyDown={saveCustomerOnEnter} autoComplete="name" autoFocus />
+            <label htmlFor="pos-quick-customer-name" className="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">{t('name')}<RequiredMark /></label>
+            <input id="pos-quick-customer-name" name="pos_quick_customer_name" className={`input ${nameMissing ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={nameMissing || undefined} value={newCustomerForm.name} onChange={(event) => setNewCustomerForm((form) => ({ ...form, name: event.target.value }))} onKeyDown={saveCustomerOnEnter} autoComplete="name" autoFocus />
           </div>
           {/* Phone directly after the name -- the default/first contact
               information (user, Aug 28); membership follows. */}
@@ -156,7 +175,7 @@ export default function POSQuickAddModals({
           />
           <div>
             <label htmlFor="pos-quick-customer-membership" className="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
-              {t('customer_membership_id')} <span className="font-normal text-gray-400">({t('optional')})</span>
+              {t('customer_membership_id')}
             </label>
             <input id="pos-quick-customer-membership" name="pos_quick_customer_membership" className="input" value={newCustomerForm.membership_number} onChange={(event) => setNewCustomerForm((form) => ({ ...form, membership_number: event.target.value }))} placeholder={t('membership_auto_generated_if_blank')} autoComplete="off" />
           </div>
@@ -164,19 +183,19 @@ export default function POSQuickAddModals({
       ) : null}
 
       {showAddDelivery ? (
-        <QuickAddModal title={t('add_delivery_contact') || 'Add Delivery Contact'} saving={savingDelivery} formValue={newDeliveryForm} saveDisabled={!!deliveryDuplicateCheck || !!savingBlockedText} onSave={handleAddDelivery} t={t} onClose={closeAddDeliveryModal}>
+        <QuickAddModal title={t('add_delivery_contact') || 'Add Delivery Contact'} saving={savingDelivery} formValue={newDeliveryForm} saveDisabled={!!deliveryDuplicateCheck || !!savingBlockedText} onSave={saveDelivery} t={t} onClose={closeAddDeliveryModal}>
           <SavingBlockedNote text={savingBlockedText} />
           <DuplicateDecisionPanel check={deliveryDuplicateCheck} entityLabel="delivery contact" saving={savingDelivery} onUseExisting={handleUseExistingDelivery} onCreateSeparate={handleCreateSeparateDelivery} onBack={clearDeliveryDuplicateCheck} t={t} />
           <div>
             <label htmlFor="pos-quick-delivery-name" className="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
-              {t('name')} <span className="font-normal text-gray-400">({t('delivery_driver_or_rider')})</span>
+              {t('name')}<RequiredMark show={deliveryNameNeeded} /> <span className="font-normal text-gray-400">({t('delivery_driver_or_rider')})</span>
             </label>
-            <input id="pos-quick-delivery-name" name="pos_quick_delivery_name" className="input" value={newDeliveryForm.name} onChange={(event) => setNewDeliveryForm((form) => ({ ...form, name: event.target.value }))} autoComplete="name" autoFocus />
+            <input id="pos-quick-delivery-name" name="pos_quick_delivery_name" className={`input ${deliveryMissing ? INVALID_INPUT_CLASS : ''}`} aria-required={deliveryNameNeeded || undefined} aria-invalid={deliveryMissing || undefined} value={newDeliveryForm.name} onChange={(event) => setNewDeliveryForm((form) => ({ ...form, name: event.target.value }))} autoComplete="name" autoFocus />
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label htmlFor="pos-quick-delivery-phone" className="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">{t('phone')}</label>
-              <input id="pos-quick-delivery-phone" name="pos_quick_delivery_phone" className="input" value={newDeliveryForm.phone} onChange={(event) => {
+              <label htmlFor="pos-quick-delivery-phone" className="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">{t('phone')}<RequiredMark show={deliveryPhoneNeeded} /></label>
+              <input id="pos-quick-delivery-phone" name="pos_quick_delivery_phone" className={`input ${deliveryMissing ? INVALID_INPUT_CLASS : ''}`} aria-required={deliveryPhoneNeeded || undefined} aria-invalid={deliveryMissing || undefined} value={newDeliveryForm.phone} onChange={(event) => {
                 const phone = formatPhoneInputElement(event.currentTarget)
                 setNewDeliveryForm((form) => ({ ...form, phone }))
               }} onKeyDown={(event) => handlePhoneInputKeyDown(event, (phone) => setNewDeliveryForm((form) => ({ ...form, phone })))} onBeforeInput={(event) => handlePhoneInputBeforeInput(event, (phone) => setNewDeliveryForm((form) => ({ ...form, phone })))} placeholder="012 345 678" autoComplete="tel" inputMode="tel" />

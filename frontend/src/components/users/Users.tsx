@@ -52,6 +52,7 @@ import { copyPasswordToClipboard, passwordNoticeKey, requestPasswordSave } from 
 import { newPasswordProblem, newPasswordRefusalMessage, passwordProblemMessage } from '../../utils/passwordRules.ts'
 import type { PasswordIdentity } from '../../utils/passwordSuggest.ts'
 import NewPasswordFields from '../auth/password/NewPasswordFields.tsx'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import {
   beginTrackedRequest,
   invalidateTrackedRequest,
@@ -617,6 +618,14 @@ export default function Users() {
   // Part 563: the user-save review dialog is open (handleSaveUser validated +
   // opened it; commitSaveUser writes on confirm).
   const [userConfirmOpen, setUserConfirmOpen] = useState(false)
+  // Which form was saved with a needed field empty or wrong: its fields turn red until they are filled.
+  const [refusedForm, setRefusedForm] = useState<'user' | 'role' | null>(null)
+  const refuseField = (fieldId: string) => {
+    setRefusedForm(fieldId.startsWith('role-') ? 'role' : 'user')
+    document.getElementById(fieldId)?.focus()
+  }
+  const userRefused = refusedForm === 'user'
+  useEffect(() => { setRefusedForm(null) }, [modal])
   // Reset that flag whenever the user modal is not open, so a stale "open" flag
   // can't resurface the dialog the next time the modal is opened.
   useEffect(() => { if (modal !== 'editUser') setUserConfirmOpen(false) }, [modal])
@@ -998,8 +1007,10 @@ export default function Users() {
    * 4.3 Role create/update/delete.
    */
   const handleSaveUser = async () => {
+    setRefusedForm(null)
     if (!userForm.name.trim() || !userForm.username.trim()) {
       notify(tr('name_username_required', 'Name and username are required'), 'error')
+      refuseField(!userForm.name.trim() ? 'user-name' : 'user-username')
       return
     }
     const newUserPasswordError = selectedUser
@@ -1007,6 +1018,7 @@ export default function Users() {
       : passwordEntryError(userForm.password, userForm.passwordConfirm, tr('password_required_new_user', 'Password is required for new users'), tr)
     if (newUserPasswordError) {
       notify(newUserPasswordError, 'error')
+      refuseField(`new-user-password-${!userForm.password || newPasswordProblem(userForm.password) ? 'new' : 'confirm'}`)
       return
     }
     if (selectedUser && !canManageTargetUser(selectedUser)) {
@@ -1015,6 +1027,7 @@ export default function Users() {
     }
     if (!selectedUser && !userForm.role_id) {
       notify(tr('role_required_new_user', 'Choose a role for the new user'), 'error')
+      refuseField('user-role')
       return
     }
     // Part 563: everything validated -- open the review dialog. commitSaveUser
@@ -1305,6 +1318,7 @@ export default function Users() {
   const handleSaveRole = async () => {
     if (!roleForm.name.trim()) {
       notify(tr('role_name_required', 'Role name is required'), 'error')
+      refuseField('role-name')
       return
     }
     // An edit that changes nothing is not sent: the Worker would write nothing
@@ -1748,12 +1762,12 @@ export default function Users() {
           <div className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="user-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('full_name', 'Full name')}</label>
-                <input id="user-name" name="name" autoComplete="name" className="input" value={userForm.name} onChange={(e) => setUserForm((prev) => ({ ...prev, name: e.target.value }))} />
+                <label htmlFor="user-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('full_name', 'Full name')}<RequiredMark /></label>
+                <input id="user-name" name="name" autoComplete="name" className={`input ${userRefused && !userForm.name.trim() ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(userRefused && !userForm.name.trim()) || undefined} value={userForm.name}onChange={(e) => setUserForm((prev) => ({ ...prev, name: e.target.value }))} />
               </div>
               <div>
-                <label htmlFor="user-username" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('username', 'Username')}</label>
-                <input id="user-username" name="new_user_username" autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" className="input" value={userForm.username} onChange={(e) => setUserForm((prev) => ({ ...prev, username: e.target.value }))} />
+                <label htmlFor="user-username" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('username', 'Username')}<RequiredMark /></label>
+                <input id="user-username" name="new_user_username" autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" className={`input ${userRefused && !userForm.username.trim() ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(userRefused && !userForm.username.trim()) || undefined}value={userForm.username} onChange={(e) => setUserForm((prev) => ({ ...prev, username: e.target.value }))} />
               </div>
               <div>
                 <label htmlFor="user-phone" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('phone', 'Phone')}</label>
@@ -1780,11 +1794,14 @@ export default function Users() {
                 identity={{ username: userForm.username, name: userForm.name, phone: userForm.phone }}
                 inputClassName="input"
                 layout="columns"
+                needed
+                passwordInvalid={userRefused && (!userForm.password || Boolean(newPasswordProblem(userForm.password)))}
+                confirmInvalid={userRefused && (!userForm.passwordConfirm || userForm.passwordConfirm !== userForm.password)}
               />
             ) : null}
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="user-role" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('role', 'Role')}</label>
+                <label htmlFor="user-role" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('role', 'Role')}<RequiredMark show={!selectedUser} /></label>
                 <AppSelect
                   id="user-role"
                   name="role_id"
@@ -1792,7 +1809,7 @@ export default function Users() {
                   onChange={(nextValue) => setUserForm((prev) => ({ ...prev, role_id: nextValue }))}
                   ariaLabel={tr('role', 'Role')}
                   className="w-full"
-                  buttonClassName="h-10 w-full"
+                  buttonClassName={`h-10 w-full ${userRefused && !selectedUser && !userForm.role_id ? INVALID_INPUT_CLASS : ''}`}
                   menuClassName="min-w-[12rem]"
                   options={[
                     ...(selectedUser ? [{ value: '', label: t('no_role') || 'No role' }] : [{ value: '', label: tr('choose_role', 'Choose a role') }]),
@@ -1926,7 +1943,7 @@ export default function Users() {
           <div className="space-y-3">
             <div className="flex items-center gap-2">
               <label htmlFor="role-name" className="sr-only">{tr('role_name', 'Role name')}</label>
-              <input id="role-name" name="role_name" autoComplete="off" className="input h-10 min-w-0 flex-1 [@media(pointer:coarse)]:h-11" placeholder={tr('role_name', 'Role name')} value={roleForm.name} onChange={(e) => setRoleForm((prev) => ({ ...prev, name: e.target.value }))} />
+              <input id="role-name" name="role_name" autoComplete="off" className={`input h-10 min-w-0 flex-1 [@media(pointer:coarse)]:h-11 ${refusedForm === 'role' && !roleForm.name.trim() ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(refusedForm === 'role' && !roleForm.name.trim()) || undefined} placeholder={`${tr('role_name', 'Role name')} *`} value={roleForm.name} onChange={(e) => setRoleForm((prev) => ({ ...prev, name: e.target.value }))} />
               {selectedRole ? (
                 roleResetCode ? (
                   <button

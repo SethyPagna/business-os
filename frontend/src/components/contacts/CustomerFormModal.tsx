@@ -14,6 +14,7 @@ import { CUSTOMER_MEMBERSHIP_PLACEHOLDER } from './customerMembershipNumber'
 import { useContactDuplicateFlag } from './useContactDuplicateFlag'
 import DuplicateFlagBanner from './DuplicateFlagBanner'
 import CustomerGenderChoice from './CustomerGenderChoice.tsx'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import { createSeparateContactDecision, resolveContactDuplicateSyncError, type ContactDuplicateCheck, type ContactDuplicateDecision, type ContactDuplicateMatch } from './contactDuplicates'
 import ConfirmDialog, { type ConfirmReviewItem } from '../shared/ConfirmDialog.tsx'
 import SavingBlockedNote from '../shared/SavingBlockedNote.tsx'
@@ -170,6 +171,7 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
   const nameMissing = localError === tr(t, 'name_required', 'Name is required') && !String(form.name || '').trim()
 
   const genderMissing = !genderChosen && localError === tr(t, 'gender_required', 'Choose a gender')
+  const membershipMissing = localError === tr(t, 'membership_number_required', 'Membership number is required') && !String(form.membership_number || '').trim()
 
   const handleSubmit = () => {
     if (saving) return
@@ -192,6 +194,7 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
     // customer, being edited, must still carry one.
     if (customer && !membershipNumber) {
       setLocalError(tr(t, 'membership_number_required', 'Membership number is required'))
+      document.getElementById('customer-form-membership')?.focus()
       return
     }
     const phoneConflict = duplicateMatches.find((match) => match.severity === 'phone_conflict')
@@ -252,8 +255,8 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
     <Modal title={customer ? `${tr(t, 'edit_customer', 'Edit Customer')}` : tr(t, 'add_customer', 'Add Customer')} onClose={onClose} unsavedChanges={{ dirty: formDirty }}>
       <div className="space-y-3">
         <div>
-          <label htmlFor="customer-form-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr(t, 'name', 'Name')} *</label>
-          <input id="customer-form-name" name="customer_name" autoComplete="name" className="input" value={form.name} onChange={(event) => setField('name', event.target.value)} autoFocus aria-invalid={nameMissing || undefined} />
+          <label htmlFor="customer-form-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr(t, 'name', 'Name')}<RequiredMark /></label>
+          <input id="customer-form-name" name="customer_name" autoComplete="name" className={`input ${nameMissing ? INVALID_INPUT_CLASS : ''}`} value={form.name} onChange={(event) => setField('name', event.target.value)} autoFocus aria-required="true" aria-invalid={nameMissing || undefined} />
           {nameMissing ? <p role="alert" className="ui-error-field mt-1"><Sentences text={localError} /></p> : null}
         </div>
 
@@ -273,7 +276,7 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
 
         <div>
           <label htmlFor="customer-form-membership" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-            {tr(t, 'membership_number', 'Membership number')}{customer ? ' *' : ''}
+            {tr(t, 'membership_number', 'Membership number')}<RequiredMark show={!membershipNumberReadOnly} />
           </label>
           {/* Minted by the server, not the browser: the LC- sequence gap-fills,
               which only the database can know. A new customer sees the field
@@ -283,7 +286,9 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
             id="customer-form-membership"
             name="customer_membership_number"
             autoComplete="off"
-            className={`input w-full ${membershipNumberReadOnly ? 'cursor-default bg-gray-50 text-gray-600 dark:bg-zinc-800 dark:text-gray-300' : ''}`}
+            className={`input w-full ${membershipNumberReadOnly ? 'cursor-default bg-gray-50 text-gray-600 dark:bg-zinc-800 dark:text-gray-300' : ''} ${membershipMissing ? INVALID_INPUT_CLASS : ''}`}
+            aria-required={!membershipNumberReadOnly || undefined}
+            aria-invalid={membershipMissing || undefined}
             value={form.membership_number || ''}
             onChange={(event) => setField('membership_number', event.target.value.toUpperCase())}
             placeholder={customer ? CUSTOMER_MEMBERSHIP_PLACEHOLDER : tr(t, 'membership_number_auto', 'Assigned on save')}

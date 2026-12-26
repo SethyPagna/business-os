@@ -18,6 +18,7 @@ import AppSelect from '../shared/AppSelect.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import SearchInput from '../shared/SearchInput.tsx'
 import DateEntryInput from '../shared/DateEntryInput.tsx'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import { nativeChangeAmounts, roundMoney2 } from '../../utils/moneyPrecision.ts'
 import { FEE_TYPE_NAME_MAX_CHARS } from '../../utils/feeTypeName.ts'
 import {
@@ -470,7 +471,10 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
     if (savingRef.current) return
     if (!isDraftAuthorityCurrent(authority)) { setAuthorityRefused(true); return }
     setTouched(true)
-    if (!pendingCreate && (amountsInvalid || dateInvalid || !form.branch_id.trim())) return
+    if (!pendingCreate && (amountsInvalid || dateInvalid || !form.branch_id.trim())) {
+      document.getElementById(amountsInvalid ? 'fee-amount-usd' : dateInvalid ? 'fee-date' : 'fee-branch')?.focus()
+      return
+    }
     if (!pendingCreate && rielCashInvalid) return
     const saleId = form.sale_id.trim() ? Number(form.sale_id.trim()) : null
     const branchId = form.branch_id.trim() ? Number(form.branch_id.trim()) : null
@@ -557,7 +561,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
       <div className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)] gap-3">
         <div>
           <label htmlFor="fee-type" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-            {t('fee_type') || 'Type'} *
+            {t('fee_type') || 'Type'}<RequiredMark />
           </label>
           <AppSelect
             id="fee-type"
@@ -615,11 +619,13 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label htmlFor="fee-amount-usd" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-            {t('amount_usd') || 'Amount (USD)'}
+            {t('amount_usd') || 'Amount (USD)'}<RequiredMark show={!form.amount_khr.trim()} />
           </label>
           <input
             id="fee-amount-usd"
-            className="input"
+            className={`input ${touched && amountsInvalid ? INVALID_INPUT_CLASS : ''}`}
+            aria-required={!form.amount_khr.trim() || undefined}
+            aria-invalid={(touched && amountsInvalid) || undefined}
             type="number"
             min="0"
             step="any"
@@ -632,11 +638,12 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
         </div>
         <div>
           <label htmlFor="fee-amount-khr" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-            {t('amount_khr') || 'Amount (KHR)'}
+            {t('amount_khr') || 'Amount (KHR)'}<RequiredMark show={!form.amount_usd.trim()} />
           </label>
           <input
             id="fee-amount-khr"
-            className="input"
+            className={`input ${touched && amountsInvalid ? INVALID_INPUT_CLASS : ''}`}
+            aria-required={!form.amount_usd.trim() || undefined}
             type="number"
             min="0"
             step="any"
@@ -645,7 +652,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
             onChange={(event) => set('amount_khr', event.target.value)}
             onBlur={() => setTouched(true)}
             placeholder="0"
-            aria-invalid={rielCashInvalid || undefined}
+            aria-invalid={rielCashInvalid || (touched && amountsInvalid) || undefined}
           />
           {rielCashInvalid ? <p className="ui-error-field mt-1" role="alert" data-riel-cash-error>{t('riel_cash_not_hundreds') || 'Cash riel must be whole 100៛ notes.'}</p> : null}
         </div>
@@ -658,7 +665,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
 
       <div>
         <label htmlFor="fee-sale-search" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-          {t('fee_matched_sale_id') || 'Linked sale (optional)'}
+          {t('fee_matched_sale_id') || 'Linked sale'}
         </label>
         {selectedSale ? (
           <div className="flex min-h-11 items-center justify-between gap-3 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm dark:border-emerald-700 dark:bg-emerald-950/30">
@@ -714,10 +721,11 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
 
       <div>
         <label htmlFor="fee-date" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-          {t('fee_date') || 'Date'} *
+          {t('fee_date') || 'Date'}<RequiredMark />
         </label>
         <DateEntryInput
           id="fee-date"
+          className={touched && dateInvalid ? INVALID_INPUT_CLASS : ''}
           t={t}
           ariaLabel={t('fee_date') || 'Date'}
           value={form.fee_date}
@@ -728,12 +736,12 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
 
       <div>
         <label htmlFor="fee-branch" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-          {t('branch') || 'Shop'} *
+          {t('branch') || 'Shop'}<RequiredMark />
         </label>
         <AppSelect
           id="fee-branch"
           value={form.branch_id}
-          buttonClassName="w-full"
+          buttonClassName={`w-full ${touched && !form.branch_id.trim() ? INVALID_INPUT_CLASS : ''}`}
           ariaLabel={t('branch') || 'Branch'}
           options={branchOptions}
           onChange={(value) => set('branch_id', value as string)}

@@ -8,6 +8,7 @@ import Mail from 'lucide-react/dist/esm/icons/mail.js'
 import ShieldCheck from 'lucide-react/dist/esm/icons/shield-check.js'
 import AppSelect from '../shared/AppSelect.tsx'
 import Modal from '../shared/Modal'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import { isDirtySince, stableSnapshot } from '../../utils/formDirty.ts'
 import ConfirmDialog from '../shared/ConfirmDialog.tsx'
 import type { OtpModalProps } from '../utils-settings/OtpModal'
@@ -282,7 +283,6 @@ const PROFILE_KM_FALLBACKS: Record<string, string> = {
   profile_email_note: 'ប្រើសម្រាប់ការចូលប្រើតាមអ៊ីមែល ការប្ដូរពាក្យសម្ងាត់ សេចក្តីជូនដំណឹងគណនី និងការភ្ជាប់ជាមួយអ្នកផ្តល់សេវាដែលមានអ៊ីមែលដូចគ្នា។ Google នៅតែអាចភ្ជាប់ដោយឡែកបាន។',
   account_email_usage: 'អ៊ីមែលគណនី',
   saved: 'បានរក្សាទុក',
-  optional: 'ស្រេចចិត្ត',
   email_login_simple_note: 'មិនត្រូវការការផ្ទៀងផ្ទាត់អ៊ីមែលដាច់ដោយឡែកនៅទីនេះទេ។ រក្សាទុកអ៊ីមែលម្តង ហើយបន្ទាប់មកអាចប្រើ OTP, Google ឬពាក្យសម្ងាត់ដើម្បីចូលប្រើ និងស្ដារគណនី។',
   email_login_ready_note_simple: 'ការចូលប្រើតាមអ៊ីមែលរួចរាល់ហើយ បន្ទាប់ពីរក្សាទុកអ៊ីមែលនេះក្នុងគណនី។',
   sign_in_methods_desc: 'រក្សាទុកគណនីមូលដ្ឋានដែលបង្កើតដោយអ្នកគ្រប់គ្រង ហើយបន្ថែមការចូលតាមអ៊ីមែល ឬ Google នៅពេលណាក៏បាន។',
@@ -522,6 +522,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
   }
   const [loading, setLoading] = useState(true)
   const [savingProfile, setSavingProfile] = useState(false)
+  const [profileRefused, setProfileRefused] = useState(false)
   const [savingPassword, setSavingPassword] = useState(false)
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
   const [profile, setProfile] = useState<ProfileUser | null>(null)
@@ -705,6 +706,8 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
     if (savingProfile || saveProfileInFlightRef.current) return
     if (!profile?.name?.trim() || !profile?.username?.trim()) {
       notify(tr('name_username_required', 'Name and username are required'), 'error')
+      setProfileRefused(true)
+      document.getElementById(!profile?.name?.trim() ? 'profile-name' : 'profile-username')?.focus()
       return
     }
     if (!canAdminOverride && !currentPassword.trim()) {
@@ -1220,12 +1223,12 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="profile-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('full_name', 'Full name')}</label>
-                  <input id="profile-name" name="name" className="input" value={profile.name || ''} onChange={(e) => setProfile((prev) => ({ ...prev, name: e.target.value }))} />
+                  <label htmlFor="profile-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('full_name', 'Full name')}<RequiredMark /></label>
+                  <input id="profile-name" name="name" className={`input ${profileRefused && !profile.name?.trim() ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(profileRefused && !profile.name?.trim()) || undefined} value={profile.name || ''} onChange={(e) => setProfile((prev) => ({ ...prev, name: e.target.value }))} />
                 </div>
                 <div>
-                  <label htmlFor="profile-username" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('username', 'Username')}</label>
-                  <input id="profile-username" name="username" className="input" value={profile.username || ''} onChange={(e) => setProfile((prev) => ({ ...prev, username: e.target.value }))} />
+                  <label htmlFor="profile-username" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('username', 'Username')}<RequiredMark /></label>
+                  <input id="profile-username" name="username" className={`input ${profileRefused && !profile.username?.trim() ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(profileRefused && !profile.username?.trim()) || undefined} value={profile.username || ''} onChange={(e) => setProfile((prev) => ({ ...prev, username: e.target.value }))} />
                 </div>
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
@@ -1250,9 +1253,11 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
                       <label htmlFor="profile-email" className="block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('email', 'Email')}</label>
                       <InfoHint label={tr('account_email_usage', 'Account email')} text={`${tr('profile_email_note', 'Used for email login, password changes, account notices, and matching existing provider records when helpful. Google can still be linked independently.')}\n\n${tr('email_login_simple_note', 'No separate email verification step is required here. Save your email once, then use OTP, Google, or your password for account access and recovery flows.')}`} />
                     </div>
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${profile.email?.trim() ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'}`}>
-                      {profile.email?.trim() ? tr('saved', 'Saved') : tr('optional', 'Optional')}
-                    </span>
+                    {profile.email?.trim() ? (
+                      <span className="shrink-0 rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-semibold text-green-700 dark:bg-green-900/30 dark:text-green-300">
+                        {tr('saved', 'Saved')}
+                      </span>
+                    ) : null}
                   </div>
                   <input
                     id="profile-email"

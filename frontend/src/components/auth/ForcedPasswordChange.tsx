@@ -115,7 +115,7 @@ export default function ForcedPasswordChange() {
           <h1 className="min-w-0 truncate">{tr('forced_password_change_title', 'Change your password')}</h1>
         </div>
         <p className="text-sm text-gray-600 dark:text-gray-300">
-          <Sentences text={tr('forced_password_change_body', 'The password you signed in with is publicly known. Choose a new one to keep using the app.')} />
+          <Sentences text={tr('forced_password_change_body', 'Choose a new password to continue.')} />
         </p>
         {user?.username ? <p className="truncate text-xs text-gray-500 dark:text-gray-400">{user.username}</p> : null}
         <input type="text" name="username" autoComplete="username" value={String(user?.username || '')} readOnly className="sr-only" tabIndex={-1} aria-hidden="true" />

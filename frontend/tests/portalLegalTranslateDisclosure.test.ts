@@ -189,7 +189,7 @@ for (const file of storefrontModules()) {
     assert.ok(retiredKeyUseProblems(withExtra(extra)).length > 0, `control: a first-paint file that ${label} is reported, so the removal-only exemption would not apply`)
   }
 }
-const CODE_FREE_ROWS = new Set(['bos_portal', 'googtrans', 'Business OS app-shell/static caches', 'businessos_device_settings', 'businessos_public_asset_base_url'])
+const CODE_FREE_ROWS = new Set(['bos_portal', 'googtrans', 'App-shell/static caches', 'businessos_device_settings', 'businessos_public_asset_base_url'])
 const everyKeyInSrc = new Set(keysInCode.keys())
 for (const row of LEGAL_STORAGE_ROWS) {
   if (CODE_FREE_ROWS.has(row.name)) continue

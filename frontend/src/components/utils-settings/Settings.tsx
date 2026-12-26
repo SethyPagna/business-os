@@ -1407,7 +1407,7 @@ export default function Settings() {
               <legend className="sr-only">{t('settings_shift_scope_legend') || 'Shift scope'}</legend>
               {([
                 ['per_account', t('shift_scope_per_account') || 'Per account', t('shift_scope_per_account_hint') || 'Each staff account opens and closes its own daily shift.'],
-                ['shop_wide', t('shift_scope_shop_wide') || 'Shop-wide', t('shift_scope_shop_wide_hint') || 'One staff member opens the branch shift and any staff member can close it.'],
+                ['shop_wide', t('shift_scope_shop_wide') || 'Shop-wide', t('shift_scope_shop_wide_hint') || 'One staff member opens the branch shift and everyone sells in it. Only that person or an administrator can close it. A shift left open from an earlier day can also be closed by someone allowed to.'],
               ] as const).map(([value, label, hint]) => (
                 <label key={value} className={`flex cursor-pointer gap-2 rounded-lg border p-3 ${String(form.shift_scope_mode || 'per_account') === value ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/30' : 'border-gray-200 bg-white dark:border-zinc-700 dark:bg-zinc-900'}`}>
                   <input type="radio" name="shift_scope_mode" value={value} checked={String(form.shift_scope_mode || 'per_account') === value} onChange={() => setValue('shift_scope_mode', value)} />

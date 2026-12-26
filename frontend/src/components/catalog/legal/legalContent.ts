@@ -124,7 +124,7 @@ export const LEGAL_STORAGE_ROWS: readonly LegalStorageRow[] = [
   { id: 'signed-in', name: 'business-os:portal-signed-in', kindKey: 'portal_legal_kind_local', purposeKey: 'portal_legal_store_signedin_p', lifetimeKey: 'portal_legal_store_signedin_l' },
   // public-runtime/service-worker.ts -- app shell and same-origin static
   // assets. Cache names are versioned and old versions are pruned on update.
-  { id: 'cache-storage', name: 'Business OS app-shell/static caches', kindKey: 'portal_legal_kind_cache', purposeKey: 'portal_legal_store_cache_storage_p', lifetimeKey: 'portal_legal_store_cache_storage_l' },
+  { id: 'cache-storage', name: 'App-shell/static caches', kindKey: 'portal_legal_kind_cache', purposeKey: 'portal_legal_store_cache_storage_p', lifetimeKey: 'portal_legal_store_cache_storage_l' },
   // Set by this site (the translate controller) and by Google's script when the visitor picks one of the four. This site clears it on Khmer, English or a pause.
   { id: 'googtrans', name: 'googtrans', kindKey: 'portal_legal_kind_cookie', purposeKey: 'portal_legal_store_googtrans_p', lifetimeKey: 'portal_legal_store_googtrans_l' },
   // portalLanguageOptions.ts -- a one-shot flag written only when the account panel is open as translation is switched off; deleted when read.

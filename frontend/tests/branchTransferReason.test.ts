@@ -76,9 +76,9 @@ runTest('the transfer reason field is labelled a required reason on both layouts
     'both layouts must label the field with the transfer_reason pack key',
   )
   assert.equal(
-    (modal.match(/t\('required'\)/g) || []).length,
+    (modal.match(/'Transfer reason'\}<RequiredMark \/>/g) || []).length,
     2,
-    'both layouts must mark the reason required',
+    'both layouts must mark the reason with the red asterisk',
   )
   assert.doesNotMatch(modal, /t\('transfer_note'\)/, 'the optional "Note" label must be gone -- the field is a required reason now')
   assert.doesNotMatch(modal, /id="transfer-note/, 'the optional note inputs must be gone, not left beside the reason')

@@ -516,7 +516,7 @@ const BACKUP_SECTION_OPTIONS: Array<{ value: BackupSectionId; labelKey: string; 
   { value: 'all', labelKey: 'overview', label: 'Overview', hintKey: 'backup_section_overview_hint', hint: 'Open one backup tool at a time so the page stays responsive.' },
   { value: 'doctor', labelKey: 'doctor', label: 'Doctor', hintKey: 'backup_section_doctor_hint', hint: 'Check Cloudflare data, storage, Google Drive, Google login, and backup package readiness.' },
   { value: 'export', labelKey: 'export', label: 'Export', hintKey: 'backup_section_export_hint', hint: 'Create a full Cloudflare-safe backup package.' },
-  { value: 'restore', labelKey: 'restore', label: 'Restore', hintKey: 'backup_section_restore_hint', hint: 'Restore a verified Business OS backup folder.' },
+  { value: 'restore', labelKey: 'restore', label: 'Restore', hintKey: 'backup_section_restore_hint', hint: 'Restore a verified backup folder.' },
   { value: 'drive', labelKey: 'google_drive', label: 'Google Drive', hintKey: 'backup_section_drive_hint', hint: 'Connect and manage Drive sync for backup mirrors.' },
   { value: 'maintenance', labelKey: 'maintenance', label: 'Maintenance', hintKey: 'backup_section_maintenance_hint', hint: 'Advanced maintenance and reset tools.' },
 ]
@@ -540,18 +540,18 @@ const BACKUP_LOCAL_COPY: BackupLocalCopy = {
     export_backup_btn: 'នាំចេញ',
     exporting: 'កំពុងនាំចេញ...',
     import_backup_title: 'ស្ដារបម្រុងទុក',
-    import_backup_desc: 'ស្ដារ backup Business OS ពី R2 ហើយសរសេរជំនួសទិន្នន័យ D1 បច្ចុប្បន្ន។',
+    import_backup_desc: 'ស្ដារ backup ពី R2 ហើយសរសេរជំនួសទិន្នន័យ D1 បច្ចុប្បន្ន។',
     folder_restore_placeholder: 'ឈ្មោះ backup ឬ key R2',
     restore_backup_btn: 'ស្ដារ',
     importing_backup: 'កំពុងស្ដារ...',
-    folder_restore_note: 'ការស្ដារទទួលយកតែកញ្ចប់ backup Business OS ចុងក្រោយ ឬ Google Drive datasync version។',
+    folder_restore_note: 'ការស្ដារទទួលយកតែកញ្ចប់ backup ចុងក្រោយ ឬ Google Drive datasync version។',
     rows: 'ជួរ',
     uploads: 'ឯកសារផ្ទុកឡើង',
     custom_tables: 'តារាងផ្ទាល់ខ្លួន',
     exported: 'បាននាំចេញ',
     clear: 'សម្អាត',
     choose_folder_first: 'សូមជ្រើសថតជាមុន',
-    server_folder_note: 'សកម្មភាពថតប្រើ path នៅលើម៉ាស៊ីនមេ Business OS។ សូមវាយ path ដែលមាននៅលើម៉ាស៊ីនមេ មិនមែនឧបករណ៍ browser ពីចម្ងាយទេ។',
+    server_folder_note: 'បម្រុងទុកនៅក្នុងកន្លែងផ្ទុក Cloudflare R2 មិនមែននៅក្នុងថតលើកុំព្យូទ័រទេ។',
     server_restore_note: 'សូមវាយឈ្មោះ backup R2 ដូចជា business-os-cloudflare-YYYYMMDD-HHmmssZ.json ឬ key ពេញ backups/cloudflare/...។ ការស្ដារនឹងសរសេរជំនួសទិន្នន័យ D1។',
     host_ui_local_only: 'សកម្មភាពនេះដំណើរការបានតែលើម៉ាស៊ីនមេប៉ុណ្ណោះ។ ពេលភ្ជាប់ពីចម្ងាយ សូមវាយ ឬបិទភ្ជាប់ path ម៉ាស៊ីនមេដោយដៃ។',
     restore: 'ស្ដារ',
@@ -1310,7 +1310,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
       return
     }
     if (status && !status.hasClientSecret) {
-      notify(copy('drive_sync_secret_env_required', 'Google Drive client secret is missing from Cloudflare Worker secrets. Add it with Wrangler, then redeploy Business OS.'), 'error')
+      notify(copy('drive_sync_secret_env_required', 'Google Drive client secret is missing from Cloudflare Worker secrets. Add it with Wrangler, then redeploy the app.'), 'error')
       return
     }
 
@@ -1571,7 +1571,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
             {copy('drive_sync_title', 'Google Drive Sync')}
           </h2>
           <p className="text-sm text-gray-500 dark:text-gray-400">
-            {copy('drive_sync_desc', 'Mirror Cloudflare backups to Google Drive on an optional background schedule.')}
+            {copy('drive_sync_desc', 'Mirror Cloudflare backups to Google Drive on a background schedule.')}
           </p>
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
             <Sentences text={copy('drive_sync_images_note', 'A Google Drive copy restores images only while they are still kept in the app’s own backups. Any image no longer kept is listed as missing when you restore.')} />
@@ -1600,8 +1600,8 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
           <div className="font-medium text-gray-800 dark:text-gray-100">{copy('drive_sync_client_secret', 'OAuth client secret')}</div>
           <div className={`mt-1 text-xs font-semibold ${status?.hasClientSecret ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
             {status?.hasClientSecret
-              ? copy('drive_sync_secret_env_configured', 'Stored in server env')
-              : copy('drive_sync_secret_env_missing', 'Missing from server env')}
+              ? copy('drive_sync_secret_env_configured', 'Stored as a Worker secret')
+              : copy('drive_sync_secret_env_missing', 'Not set as a Worker secret')}
           </div>
           <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
             <Sentences text={copy('drive_sync_secret_env_note', 'The secret is never typed or shown in the browser. Store it as a Cloudflare Worker secret when Google Drive sync is enabled.')} />
@@ -1652,7 +1652,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
             ))}
           </div>
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            <Sentences text={copy('drive_sync_interval_note', 'Business OS checks every 6 hours by default (quick choices 1, 3, 6, 12, or 24 hours), but a backup is made only once a day after the shop closes, so Google Drive usually receives one new copy a day. Google Drive keeps up to 10 backup versions.')} />
+            <Sentences text={copy('drive_sync_interval_note', 'The app checks every 6 hours by default (quick choices 1, 3, 6, 12, or 24 hours), but a backup is made only once a day after the shop closes, so Google Drive usually receives one new copy a day. Google Drive keeps up to 10 backup versions.')} />
           </p>
         </label>
       </div>
@@ -1680,7 +1680,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
         <div className="font-medium">{copy('drive_sync_redirect_uri', 'Redirect URI')}</div>
         <div className="mt-1 break-all font-mono text-xs">{status?.redirectUri || '--'}</div>
         <div className="mt-2 text-xs text-blue-700 dark:text-blue-200">
-          {copy('drive_sync_setup_note', 'Add this exact redirect URI to your Google OAuth client, then connect the Drive account that should store the mirrored Business OS data folder.')}
+          {copy('drive_sync_setup_note', 'Add this exact redirect URI to your Google OAuth client, then connect the Drive account that should store the mirrored app data folder.')}
         </div>
         <div className="mt-2 text-xs text-blue-700 dark:text-blue-200">
           <Sentences text={copy('drive_sync_credential_retention_note', 'Disconnect keeps these app credentials in place so reconnecting stays easy. Use Forget app credentials only when you intentionally want to remove them.')} />
@@ -2028,7 +2028,7 @@ export default function Backup() {
         }, 0)
         return
       }
-      throw new Error(copy('backup_job_not_queued', 'Backup job could not be queued. Run Doctor or restart Business OS.'))
+      throw new Error(copy('backup_job_not_queued', 'Backup job could not be queued. Run Doctor or restart the app.'))
     } catch (error) {
       notify(`${copy('export_failed', 'Export failed')}: ${getErrorMessage(error, copy('unknown_error', 'Unknown error'))}`, 'error')
     } finally {
@@ -2115,7 +2115,7 @@ export default function Backup() {
         }, 0)
         return
       }
-      throw new Error(copy('backup_restore_job_not_queued', 'Restore job could not be queued. Run Doctor or restart Business OS.'))
+      throw new Error(copy('backup_restore_job_not_queued', 'Restore job could not be queued. Run Doctor or restart the app.'))
     } catch (error) {
       // A failed restore may have left maintenance on: let the banner say so now rather than at its next poll.
       if (aliveRef.current) setMaintenanceSignal((count) => count + 1)
@@ -2163,7 +2163,7 @@ export default function Backup() {
           icon={HardDriveDownload}
           tone="blue"
           title={copy('backup', 'Backup')}
-          subtitle={copy('backup_page_subtitle', 'Create, restore, and verify full Business OS backups.', 'បង្កើត ស្ដារ និងពិនិត្យ backup Business OS ពេញលេញ។')}
+          subtitle={copy('backup_page_subtitle', 'Create, restore, and verify full backups.', 'បង្កើត ស្ដារ និងពិនិត្យ backup ពេញលេញ។')}
           historySlot={<ActionHistoryBar history={actionHistory} className="flex-shrink-0" t={t} showLabel />}
         />
         <RestoreMaintenanceBanner copy={copy} notify={notify} refreshSignal={maintenanceSignal} />
@@ -2225,7 +2225,7 @@ export default function Backup() {
             </div>
             <p className="text-xs text-blue-700 dark:text-blue-300">
               <Sentences text={folderExportPath
-                ? copy('backup_custom_path_note', 'Export will still use R2; the value below is treated as an optional label.')
+                ? copy('backup_custom_path_note', 'Export will still use R2; the value below is only a label.')
                 : copy('backup_default_path_note', 'Export uses R2 backups/cloudflare/ automatically. No folder choice is needed.')} />
             </p>
 
@@ -2246,7 +2246,7 @@ export default function Backup() {
                   />
                 </div>
                 <p className="text-xs text-blue-700 dark:text-blue-300">
-                  <Sentences text={copy('server_folder_note', 'Folder actions use paths on the Business OS server/container. Type a path that exists on the server machine, not your phone or browser device.')} />
+                  <Sentences text={copy('server_folder_note', 'Backups are kept in Cloudflare R2 storage, not in a folder on a computer.')} />
                 </p>
               </div>
             </details>
@@ -2261,7 +2261,7 @@ export default function Backup() {
             {copy('import_backup_title', 'Restore backup')}
           </h2>
           <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
-            <Sentences text={copy('import_backup_desc', 'Restore a full Business OS backup from R2. This overwrites current D1 data including settings, users, portal records, products, stock, sales, returns, and custom tables.')} />
+            <Sentences text={copy('import_backup_desc', 'Restores a full backup from Cloudflare R2 storage. Current products, sales, returns, contacts, stock, settings, users, website files, uploads, and custom tables will be replaced.')} />
           </p>
 
           {!isBuiltInAdmin(user) ? (
@@ -2311,7 +2311,7 @@ export default function Backup() {
                   />
                 </div>
                 <p className="text-xs text-amber-700 dark:text-amber-300">
-                  <Sentences text={copy('server_restore_note', 'Restore uses an R2 backup key from backups/cloudflare/. It validates the backup format before replacing D1 rows.')} />
+                  <Sentences text={copy('server_restore_note', 'Restore uses a backup file name from Cloudflare R2 storage (backups/cloudflare/). The file is checked before any data is replaced.')} />
                 </p>
               </div>
             </details>

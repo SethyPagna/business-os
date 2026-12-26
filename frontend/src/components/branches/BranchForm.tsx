@@ -12,6 +12,7 @@ import { isDraftAuthorityCurrent, type DraftAuthority } from '../../utils/draftA
 import { useFrozenDraftAuthority } from '../../utils/useFrozenDraftAuthority.ts'
 import DraftAuthorityNotice from '../shared/DraftAuthorityNotice.ts'
 import { useModalClose } from '../shared/modalCloseContext.ts'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
 
 // S4-21: the registry key for this form's unsaved work. Exported so the
 // modal hosting the form asks about the SAME entry the form registers --
@@ -181,7 +182,7 @@ export default function BranchForm({ branch, onSave, onClose, draftAuthority }: 
       {authorityLocked ? <DraftAuthorityNotice t={t} /> : null}
       <div>
         <label htmlFor="branch-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-          {t('branch_name') || 'Branch Name'} *
+          {t('branch_name') || 'Branch Name'}<RequiredMark />
         </label>
         <input
           id="branch-name"

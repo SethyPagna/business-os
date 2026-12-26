@@ -89,6 +89,7 @@ function loadForcedScreen(spies: Spies, appContext: Record<string, unknown> = {}
         if (inner.endsWith('/passwordManager.ts')) return require('../src/utils/passwordManager.ts')
         if (inner.endsWith('/passwordSuggest.ts')) return require('../src/utils/passwordSuggest.ts')
         if (inner.endsWith('/Sentences.tsx')) return { __esModule: true, default: ({ text }: { text?: unknown }) => text ?? null }
+        if (inner.endsWith('/fieldMarks.tsx')) return { INVALID_INPUT_CLASS: '', RequiredMark: () => null }
         return require(inner)
       })
     }

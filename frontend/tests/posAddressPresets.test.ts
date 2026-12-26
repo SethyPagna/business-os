@@ -64,6 +64,9 @@ const quickModule = { exports: {} as any }
 const compiledQuickAdd = transformSync(quickAdd, { loader: 'tsx', format: 'cjs', jsx: 'automatic' }).code
 new Function('require', 'module', 'exports', compiledQuickAdd)((id: string) => {
   if (id === 'react/jsx-runtime') return require(id)
+  // The component is called directly here, outside a renderer, so its one piece of state is stubbed.
+  if (id === 'react') return { useState: (initial: unknown) => [initial, () => {}] }
+  if (id.includes('fieldMarks')) return { INVALID_INPUT_CLASS: '', RequiredMark: () => null }
   if (id.includes('QuickAddModal')) return { __esModule: true, default: ({ children }: { children: React.ReactNode }) => React.createElement('div', null, children) }
   if (id.includes('CustomerGenderChoice')) return { __esModule: true, default: () => null }
   if (id.includes('SavingBlockedNote')) return { __esModule: true, default: ({ text }: { text: string }) => React.createElement('p', null, text) }

@@ -15,7 +15,7 @@ assert.match(choice, /aria-invalid=/)
 assert.match(choice, /\['', 'not_known', 'Not known'\]/, 'Not known stores the empty value')
 assert.match(choice, /grid-cols-4/, 'one row of four')
 assert.match(choice, /min-h-11/, '44 px high on touch')
-assert.match(choice, /\{required \? ' \*' : ''\}/)
+assert.match(choice, /<RequiredMark show=\{required\} \/>/, 'the red asterisk follows the required prop')
 
 assert.match(form, /useState\(Boolean\(customer\)\)/, 'nothing is chosen for a new customer; an old blank one shows Not known')
 assert.match(form, /<CustomerGenderChoice[^]*?id="customer-form-gender"[^]*?required=\{!customer\}/, 'asterisk only for a new customer')
