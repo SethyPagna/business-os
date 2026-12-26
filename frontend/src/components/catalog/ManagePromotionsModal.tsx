@@ -10,6 +10,7 @@ import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import Modal from '../shared/Modal'
 import AppSelect from '../shared/AppSelect.tsx'
 import DateEntryInput from '../shared/DateEntryInput.tsx'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import ConfirmDialog, { type ConfirmReviewItem } from '../shared/ConfirmDialog.tsx'
 import { fmtDateOnly } from '../../utils/formatters.ts'
 import { businessDayBoundIso, businessDayOfBound } from '../../utils/businessTimeBounds.ts'
@@ -133,6 +134,7 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
   const [editingId, setEditingId] = useState<number | 'new' | null>(null)
   const [form, setForm] = useState<EditableFields>(BLANK_FORM)
   const [saving, setSaving] = useState(false)
+  const [refused, setRefused] = useState(false)
   const [uploadBusy, setUploadBusy] = useState(false)
   const [uploadProgress, setUploadProgress] = useState(0)
   const [dragOverId, setDragOverId] = useState<number | null>(null)
@@ -173,12 +175,18 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
     return map
   }, [productOptions])
 
+  const titleMissing = refused && !form.title.trim()
+  const productMissing = refused && form.link_type === 'product' && !form.link_product_id
+  const linkMissing = refused && form.link_type === 'url' && !isSafeLinkUrl(form.link_url)
+
   const startCreate = () => {
+    setRefused(false)
     setForm(BLANK_FORM)
     setEditingId('new')
   }
 
   const startEdit = (promo: Promotion) => {
+    setRefused(false)
     setForm(toFormFields(promo))
     setEditingId(promo.id)
   }
@@ -226,6 +234,8 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
     const validationError = validate()
     if (validationError) {
       notify(validationError, 'error')
+      setRefused(true)
+      document.getElementById(!form.title.trim() ? 'strip-promo-title' : form.link_type === 'product' && !form.link_product_id ? 'strip-promo-product' : 'strip-promo-url')?.focus()
       return
     }
     setSaving(true)
@@ -359,14 +369,17 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="flex flex-col gap-1 text-sm sm:col-span-2">
-                <span className="font-medium text-gray-700 dark:text-gray-300">{copy('title', 'Title')} *</span>
+                <span className="font-medium text-gray-700 dark:text-gray-300">{copy('title', 'Title')}<RequiredMark /></span>
                 <input
                   type="text"
+                  id="strip-promo-title"
+                  aria-required="true"
+                  aria-invalid={titleMissing || undefined}
                   value={form.title}
                   onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))}
                   placeholder={copy('promotionTitlePlaceholder', 'Summer Sale')}
                   maxLength={120}
-                  className="rounded-lg border border-gray-300 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
+                  className={`rounded-lg border border-gray-300 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900 ${titleMissing ? INVALID_INPUT_CLASS : ''}`}
                 />
               </label>
 
@@ -465,10 +478,11 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
 
               {form.link_type === 'product' && (
                 <label className="flex flex-col gap-1 text-sm">
-                  <span className="font-medium text-gray-700 dark:text-gray-300">{copy('product', 'Product')} *</span>
+                  <span className="font-medium text-gray-700 dark:text-gray-300">{copy('product', 'Product')}<RequiredMark /></span>
                   <AppSelect
+                    id="strip-promo-product"
                     value={form.link_product_id}
-                    buttonClassName="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-normal dark:border-gray-700 dark:bg-gray-900"
+                    buttonClassName={`w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-normal dark:border-gray-700 dark:bg-gray-900 ${productMissing ? INVALID_INPUT_CLASS : ''}`}
                     options={[
                       { value: '', label: copy('selectProduct', 'Select a product…') },
                       ...productOptions.map((p) => ({ value: p.id, label: p.name })),
@@ -480,13 +494,16 @@ export default function ManagePromotionsModal({ onClose, productOptions = [] }: 
 
               {form.link_type === 'url' && (
                 <label className="flex flex-col gap-1 text-sm">
-                  <span className="font-medium text-gray-700 dark:text-gray-300">{copy('strip_link_url_label', 'Link URL')} *</span>
+                  <span className="font-medium text-gray-700 dark:text-gray-300">{copy('strip_link_url_label', 'Link URL')}<RequiredMark /></span>
                   <input
                     type="text"
+                    id="strip-promo-url"
+                    aria-required="true"
+                    aria-invalid={linkMissing || undefined}
                     value={form.link_url}
                     onChange={(e) => setForm((p) => ({ ...p, link_url: e.target.value }))}
                     placeholder={copy('linkUrlPlaceholder', '/catalog?category=Skincare or https://…')}
-                    className="rounded-lg border border-gray-300 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
+                    className={`rounded-lg border border-gray-300 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900 ${linkMissing ? INVALID_INPUT_CLASS : ''}`}
                   />
                 </label>
               )}

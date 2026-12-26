@@ -1209,7 +1209,7 @@
   "cancel_lost_fee_hint": "e.g. a delivery fee already paid that the buyer refused to cover. Recorded as an expense on the Expenses page.",
   "cancel_lost_fee_recorded": "A lost fee was recorded on the Expenses page for this cancellation.",
   "cancel_note_placeholder": "Details",
-  "cancel_note_required": "What happened? (required)",
+  "cancel_note_required": "What happened?",
   "cancel_reason_buyer_refused": "Buyer didn't buy",
   "cancel_reason_label": "Why is it cancelled?",
   "cancel_reason_mistake": "Mistake",

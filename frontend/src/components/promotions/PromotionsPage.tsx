@@ -22,6 +22,7 @@ import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import DateEntryInput from '../shared/DateEntryInput.tsx'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
 import { DATE_WINDOW_REVERSED_MESSAGE, dateWindowReversed } from '../../utils/dateWindowOrder.ts'
 import ScanSearchButton from '../shared/ScanSearchButton.tsx'
 import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
@@ -847,6 +848,7 @@ export default function PromotionsPage() {
                     {draft.rule_type === 'next_item'
                       ? (t('promo_buy_count') || 'Buy this many (the NEXT one gets the deal)')
                       : (t('promo_min_qty') || 'Buy at least')}
+                    <RequiredMark />
                   </label>
                   <input className={inputCls} inputMode="numeric" value={draft.min_quantity}
                     onChange={(event) => setDraft({ ...draft, min_quantity: event.target.value })} />
@@ -855,12 +857,12 @@ export default function PromotionsPage() {
               {draft.rule_type === 'spend_save' && (
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className={labelCls}>{t('promo_min_spend_usd') || 'Spend at least (USD)'}</label>
+                    <label className={labelCls}>{t('promo_min_spend_usd') || 'Spend at least (USD)'}<RequiredMark show={!(Number(draft.min_spend_khr) > 0)} /></label>
                     <input className={inputCls} inputMode="decimal" value={draft.min_spend_usd}
                       onChange={(event) => setDraft({ ...draft, min_spend_usd: event.target.value })} />
                   </div>
                   <div>
-                    <label className={labelCls}>{t('promo_min_spend_khr') || 'Spend at least (KHR)'}</label>
+                    <label className={labelCls}>{t('promo_min_spend_khr') || 'Spend at least (KHR)'}<RequiredMark show={!(Number(draft.min_spend_usd) > 0)} /></label>
                     <input className={inputCls} inputMode="numeric" value={draft.min_spend_khr}
                       onChange={(event) => setDraft({ ...draft, min_spend_khr: event.target.value })} />
                   </div>
@@ -872,6 +874,7 @@ export default function PromotionsPage() {
                     {draft.rule_type === 'next_item'
                       ? (t('promo_next_percent') || 'Next item: percent off (%) — leave 0 to use an amount')
                       : (t('promo_percent_label') || 'Percent off (%)')}
+                    <RequiredMark show={draft.rule_type !== 'next_item' || !(Number(draft.save_usd) > 0 || Number(draft.save_khr) > 0)} />
                   </label>
                   <input className={inputCls} inputMode="decimal" value={draft.percent_off}
                     onChange={(event) => setDraft({ ...draft, percent_off: event.target.value })} />
@@ -884,12 +887,13 @@ export default function PromotionsPage() {
                       {draft.rule_type === 'next_item'
                         ? (t('promo_next_amount_usd') || 'Next item: amount off (USD)')
                         : (t('promo_save_usd') || 'Save (USD)')}
+                      <RequiredMark show={!(Number(draft.save_khr) > 0 || (draft.rule_type === 'next_item' && Number(draft.percent_off) > 0))} />
                     </label>
                     <input className={inputCls} inputMode="decimal" value={draft.save_usd}
                       onChange={(event) => setDraft({ ...draft, save_usd: event.target.value })} />
                   </div>
                   <div>
-                    <label className={labelCls}>{t('promo_save_khr') || 'Save (KHR)'}</label>
+                    <label className={labelCls}>{t('promo_save_khr') || 'Save (KHR)'}<RequiredMark show={!(Number(draft.save_usd) > 0 || (draft.rule_type === 'next_item' && Number(draft.percent_off) > 0))} /></label>
                     <input className={inputCls} inputMode="numeric" value={draft.save_khr}
                       placeholder={draft.save_usd ? (t('promo_khr_auto') || 'auto from USD') : ''}
                       onChange={(event) => setDraft({ ...draft, save_khr: event.target.value })} />
@@ -963,7 +967,7 @@ export default function PromotionsPage() {
                   <div className="flex min-w-0 items-start gap-1.5">
                     <div className="relative min-w-0 flex-1">
                       <input ref={pickerSearchRef} className={inputCls} value={pickerQuery}
-                        placeholder={t('promo_pick_products_placeholder') || 'Search products to add...'}
+                        placeholder={`${t('promo_pick_products_placeholder') || 'Search products to add...'}${draft.products.length ? '' : ' *'}`}
                         onChange={(event) => setPickerQuery(event.target.value)} />
                       {pickerResults.length > 0 && (
                         <ul className="absolute z-20 mt-1 max-h-48 w-full overflow-auto rounded-lg border border-gray-200 bg-white shadow-lg dark:border-gray-700 dark:bg-gray-900">
@@ -994,7 +998,7 @@ export default function PromotionsPage() {
                   value={draft.category}
                   onChange={(value: string) => setDraft({ ...draft, category: value })}
                   options={categories}
-                  placeholder={t('promo_pick_category') || 'Choose a category...'}
+                  placeholder={`${t('promo_pick_category') || 'Choose a category...'} *`}
                   ariaLabel={t('promo_pick_category') || 'Choose a category...'}
                 />
               )}
@@ -1004,7 +1008,7 @@ export default function PromotionsPage() {
                   value={draft.brand}
                   onChange={(value: string) => setDraft({ ...draft, brand: value })}
                   options={brands}
-                  placeholder={t('promo_pick_brand') || 'Choose a brand...'}
+                  placeholder={`${t('promo_pick_brand') || 'Choose a brand...'} *`}
                   ariaLabel={t('promo_pick_brand') || 'Choose a brand...'}
                 />
               )}

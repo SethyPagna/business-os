@@ -1209,7 +1209,7 @@
   "cancel_lost_fee_hint": "ឧ. ថ្លៃដឹកដែលបានបង់រួច ប៉ុន្តែអតិថិជនមិនព្រមសង។ កត់ត្រាជាចំណាយនៅទំព័រ «ចំណាយ»។",
   "cancel_lost_fee_recorded": "ថ្លៃខាតត្រូវបានកត់ត្រានៅទំព័រ «ចំណាយ» សម្រាប់ការបោះបង់នេះ។",
   "cancel_note_placeholder": "ព័ត៌មានបន្ថែម",
-  "cancel_note_required": "មានអ្វីកើតឡើង? (ត្រូវការ)",
+  "cancel_note_required": "មានអ្វីកើតឡើង?",
   "cancel_reason_buyer_refused": "អតិថិជនមិនទិញ",
   "cancel_reason_label": "ហេតុអ្វីបោះបង់?",
   "cancel_reason_mistake": "ច្រឡំ",

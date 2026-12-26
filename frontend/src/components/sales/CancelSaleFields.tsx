@@ -52,7 +52,7 @@ export default function CancelSaleFields({ value, onChange, disabled = false, wi
   tr: Translate
 }) {
   const noteRequired = value.cancel_reason === 'other'
-  const noteLabel = noteRequired ? tr('cancel_note_required', 'What happened? (required)') : tr('cancel_note_placeholder', 'Details')
+  const noteLabel = noteRequired ? `${tr('cancel_note_required', 'What happened?')} *` : tr('cancel_note_placeholder', 'Details')
   const feeLabel = tr('cancel_lost_fee', 'Money lost on this sale')
   return (
     <div className="space-y-2">

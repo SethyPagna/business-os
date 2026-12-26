@@ -26,6 +26,7 @@ import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
 import SearchInput from '../shared/SearchInput.tsx'
 import { Skeleton } from '../shared/kit'
 import ContactPicker from '../contacts/ContactPicker.tsx'
+import { INVALID_INPUT_CLASS } from '../shared/fieldMarks.tsx'
 import { useReturnReasonPresets } from './helpers/useReturnReasonPresets.ts'
 import { filterAndRankSupplierReturnProducts } from './supplierReturnSearch.ts'
 import { branchChoiceSettled } from '../../utils/branchScope.ts'
@@ -200,6 +201,7 @@ export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmt
   const [branchId, setBranchId] = useState('')
   const [supplierId, setSupplierId] = useState('')
   const [reason, setReason] = useState('')
+  const [reasonRefused, setReasonRefused] = useState(false)
   const [settlement, setSettlement] = useState<SettlementMethod>('refund')
   const [notes, setNotes] = useState('')
   const [search, setSearch] = useState('')
@@ -394,7 +396,11 @@ export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmt
     if (!canPriceReturn || invalidCompensation) return
     if (!branchId) return notify(tr('branch_required', 'Branch is required'), 'error')
     if (!supplierId) return notify(tr('supplier_required', 'Supplier is required'), 'error')
-    if (!reason.trim()) return notify(tr('return_reason_required', 'Reason is required'), 'error')
+    if (!reason.trim()) {
+      setReasonRefused(true)
+      document.getElementById('supplier-return-reason')?.focus()
+      return notify(tr('return_reason_required', 'Reason is required'), 'error')
+    }
     if (!selectedItems.length) return notify(tr('select_items_to_return', 'Select at least one item to return.'), 'error')
 
     if (!beginSingleAction(submitInFlightRef)) return
@@ -505,7 +511,7 @@ export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmt
             prefix={tr('settlement_method', 'Settlement')}
           />
           <div className="flex min-w-0 items-center gap-1">
-            <input id="supplier-return-reason" list="supplier-return-reason-presets" className="input min-w-0 flex-1 text-sm" value={reason} onChange={(event) => setReason(event.target.value)} placeholder={tr('reason', 'Reason')} aria-label={tr('reason', 'Reason')} />
+            <input id="supplier-return-reason" list="supplier-return-reason-presets" className={`input min-w-0 flex-1 text-sm ${reasonRefused && !reason.trim() ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(reasonRefused && !reason.trim()) || undefined} value={reason} onChange={(event) => setReason(event.target.value)} placeholder={`${tr('reason', 'Reason')} *`} aria-label={tr('reason', 'Reason')} />
             <InfoHint label={tr('reason', 'Reason')} text={tr('return_reason_placeholder', 'Choose a saved reason or type your own')} />
             <datalist id="supplier-return-reason-presets">
               {returnReasonPresets.supplier.map((savedReason) => <option key={savedReason.toLocaleLowerCase()} value={savedReason} />)}

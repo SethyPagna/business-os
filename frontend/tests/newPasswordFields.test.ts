@@ -50,6 +50,7 @@ function loadFields(clipboard: string[], hooks?: Hooks): (props: Record<string, 
     if (id.endsWith('/passwordManager.ts')) return { copyPasswordToClipboard: async (value: string) => { clipboard.push(value); return true } }
     if (id.endsWith('/passwordSuggest.ts')) return require('../src/utils/passwordSuggest.ts')
     if (id.endsWith('/Sentences.tsx')) return { __esModule: true, default: ({ text }: { text?: unknown }) => text ?? null }
+    if (id.endsWith('/fieldMarks.tsx')) return { INVALID_INPUT_CLASS: '', RequiredMark: () => null }
     if (hooks && id === 'react') return hooks
     if (hooks && id === 'react/jsx-runtime') return { jsx: toElement, jsxs: toElement, Fragment: 'Fragment' }
     return require(id)

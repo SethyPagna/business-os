@@ -1,4 +1,5 @@
 import Sentences from '../shared/Sentences.tsx'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
 
 // value undefined = nothing tapped yet; '' = "Not known". Used by the customer form and the till's Add customer box.
 export default function CustomerGenderChoice({ id, t, value, required, error = '', labelClassName = 'mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300', onChoose }: {
@@ -16,8 +17,8 @@ export default function CustomerGenderChoice({ id, t, value, required, error = '
   }
   return (
     <div>
-      <span className={labelClassName}>{tr('gender', 'Gender')}{required ? ' *' : ''}</span>
-      <div id={id} tabIndex={-1} role="radiogroup" aria-label={tr('gender', 'Gender')} aria-invalid={error ? true : undefined} className={`grid grid-cols-4 gap-1 rounded-lg border p-0.5 ${error ? 'border-red-600' : 'border-transparent'}`}>
+      <span className={labelClassName}>{tr('gender', 'Gender')}<RequiredMark show={required} /></span>
+      <div id={id} tabIndex={-1} role="radiogroup" aria-label={tr('gender', 'Gender')} aria-required={required || undefined} aria-invalid={error ? true : undefined} className={`grid grid-cols-4 gap-1 rounded-lg border p-0.5 ${error ? 'border-red-600' : 'border-transparent'}`}>
         {([['male', 'male', 'Male'], ['female', 'female', 'Female'], ['other', 'other', 'Other'], ['', 'not_known', 'Not known']] as const).map(([option, key, fallback]) => {
           const chosen = value !== undefined && value.trim().toLowerCase() === option
           return (

@@ -3,7 +3,8 @@ import type { ReactNode } from 'react'
 import LogOut from 'lucide-react/dist/esm/icons/log-out.js'
 import Eye from 'lucide-react/dist/esm/icons/eye.js'
 import EyeOff from 'lucide-react/dist/esm/icons/eye-off.js'
-import SignupConsentField, { AGE_CONFIRMATION_REQUIRED_CODE, consentRequiredMessage, signupConsentFields } from './legal/SignupConsentField.tsx'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
+import SignupConsentField,{ AGE_CONFIRMATION_REQUIRED_CODE, consentRequiredMessage, signupConsentFields } from './legal/SignupConsentField.tsx'
 import { PortalContactRows } from './PortalSocialRow.tsx'
 import { PORTAL_PRIMARY_BUTTON } from './portalButtons.ts'
 import { PRODUCT_BAND_CLASS, PRODUCT_INSET_CLASS } from './portalProductSurfaces.ts'
@@ -178,7 +179,7 @@ export default function CatalogAccountSection({
 
       {!showSignupForm ? (
         <form onSubmit={onSignIn} className="space-y-3" autoComplete="on">
-          <Field label={copy('nameOrMembershipId', 'Name or Membership ID')}>
+          <Field label={copy('nameOrMembershipId', 'Name or Membership ID')} needed>
             {(fieldId, describedBy) => (
               <input
                 id={fieldId} aria-describedby={describedBy}
@@ -188,7 +189,7 @@ export default function CatalogAccountSection({
               />
             )}
           </Field>
-          <Field label={copy('phoneNumber', 'Phone number')}>
+          <Field label={copy('phoneNumber', 'Phone number')} needed>
             {(fieldId, describedBy) => (
               <input
                 id={fieldId} aria-describedby={describedBy}
@@ -224,7 +225,7 @@ export default function CatalogAccountSection({
         </form>
       ) : (
         <form onSubmit={onSignUp} className="space-y-3" autoComplete="on">
-          <Field label={copy('yourName', 'Your name')}>
+          <Field label={copy('yourName', 'Your name')} needed>
             {(fieldId, describedBy) => (
               <input
                 id={fieldId} aria-describedby={describedBy}
@@ -234,7 +235,7 @@ export default function CatalogAccountSection({
               />
             )}
           </Field>
-          <Field label={copy('phoneNumber', 'Phone number')}>
+          <Field label={copy('phoneNumber', 'Phone number')} needed>
             {(fieldId, describedBy) => (
               <input
                 id={fieldId} aria-describedby={describedBy}
@@ -297,16 +298,17 @@ const submitClass = `${PORTAL_PRIMARY_BUTTON} w-full rounded-xl py-2.5 disabled:
 // A wrapping <label> names its input, but it cannot name anything else: a hint sat outside the accessible name and outside any description, so a
 // reader announced the field with no mention of it. An explicit for/id pair plus an aria-describedby hint fixes both, and gives every field a
 // stable id an error message can point at.
-function Field({ label, hint, children }: {
+function Field({ label, hint, needed, children }: {
   label: string
   hint?: string
+  needed?: boolean
   children: (fieldId: string, describedBy: string | undefined) => React.ReactNode
 }) {
   const fieldId = useId()
   const describedBy = hint ? `${fieldId}-hint` : undefined
   return (
     <div className="block">
-      <label htmlFor={fieldId} className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.14em] text-stone-600 dark:text-neutral-300">{label}</label>
+      <label htmlFor={fieldId} className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.14em] text-stone-600 dark:text-neutral-300">{label}<RequiredMark show={Boolean(needed)} /></label>
       {children(fieldId, describedBy)}
       {hint ? <div id={`${fieldId}-hint`} className="mt-1 text-xs text-stone-600 dark:text-neutral-300">{hint}</div> : null}
     </div>
@@ -327,7 +329,7 @@ function PasswordField({ copy, label, autoComplete, value, onChange, minLength, 
 }) {
   const [visible, setVisible] = useState(false)
   return (
-    <Field label={label} hint={hint}>
+    <Field label={label} hint={hint} needed>
       {(fieldId, describedBy) => (
         <div className="relative">
           <input

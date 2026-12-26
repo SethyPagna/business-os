@@ -8,6 +8,7 @@ import Mail from 'lucide-react/dist/esm/icons/mail.js'
 import ShieldCheck from 'lucide-react/dist/esm/icons/shield-check.js'
 import AppSelect from '../shared/AppSelect.tsx'
 import Modal from '../shared/Modal'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import { isDirtySince, stableSnapshot } from '../../utils/formDirty.ts'
 import ConfirmDialog from '../shared/ConfirmDialog.tsx'
 import type { OtpModalProps } from '../utils-settings/OtpModal'
@@ -521,6 +522,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
   }
   const [loading, setLoading] = useState(true)
   const [savingProfile, setSavingProfile] = useState(false)
+  const [profileRefused, setProfileRefused] = useState(false)
   const [savingPassword, setSavingPassword] = useState(false)
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
   const [profile, setProfile] = useState<ProfileUser | null>(null)
@@ -704,6 +706,8 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
     if (savingProfile || saveProfileInFlightRef.current) return
     if (!profile?.name?.trim() || !profile?.username?.trim()) {
       notify(tr('name_username_required', 'Name and username are required'), 'error')
+      setProfileRefused(true)
+      document.getElementById(!profile?.name?.trim() ? 'profile-name' : 'profile-username')?.focus()
       return
     }
     if (!canAdminOverride && !currentPassword.trim()) {
@@ -1219,12 +1223,12 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="profile-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('full_name', 'Full name')}</label>
-                  <input id="profile-name" name="name" className="input" value={profile.name || ''} onChange={(e) => setProfile((prev) => ({ ...prev, name: e.target.value }))} />
+                  <label htmlFor="profile-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('full_name', 'Full name')}<RequiredMark /></label>
+                  <input id="profile-name" name="name" className={`input ${profileRefused && !profile.name?.trim() ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(profileRefused && !profile.name?.trim()) || undefined} value={profile.name || ''} onChange={(e) => setProfile((prev) => ({ ...prev, name: e.target.value }))} />
                 </div>
                 <div>
-                  <label htmlFor="profile-username" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('username', 'Username')}</label>
-                  <input id="profile-username" name="username" className="input" value={profile.username || ''} onChange={(e) => setProfile((prev) => ({ ...prev, username: e.target.value }))} />
+                  <label htmlFor="profile-username" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('username', 'Username')}<RequiredMark /></label>
+                  <input id="profile-username" name="username" className={`input ${profileRefused && !profile.username?.trim() ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(profileRefused && !profile.username?.trim()) || undefined} value={profile.username || ''} onChange={(e) => setProfile((prev) => ({ ...prev, username: e.target.value }))} />
                 </div>
               </div>
               <div className="grid gap-2 sm:grid-cols-2">

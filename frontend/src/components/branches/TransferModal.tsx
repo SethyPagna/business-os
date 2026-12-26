@@ -10,6 +10,7 @@ import { useCloseGuard } from '../../utils/useCloseGuard.ts'
 import { registerDirtyWork } from '../../utils/dirtyWork.ts'
 import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import {
   beginTrackedRequest,
   invalidateTrackedRequest,
@@ -312,6 +313,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
   // The transfer's documented cause. Required -- see requireTransferReason.
   const [reason, setReason] = useState(initialDraft?.reason || '')
   const [saving, setSaving] = useState(false)
+  const [reasonRefused, setReasonRefused] = useState(false)
   const [loadingProducts, setLoadingProducts] = useState(false)
   const [loadingMoreProducts, setLoadingMoreProducts] = useState(false)
   const [singleStockPage, setSingleStockPage] = useState(1)
@@ -1014,6 +1016,8 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
   const requireTransferReason = (): boolean => {
     if (reason.trim()) return true
     notify(t('transfer_reason_required') || 'A transfer reason is required.', 'error')
+    setReasonRefused(true)
+    ;(document.getElementById('transfer-reason') || document.getElementById('transfer-reason-multi'))?.focus()
     return false
   }
 
@@ -1703,12 +1707,13 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
 
                 <div className="min-w-0">
                   <label htmlFor="transfer-reason" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    {t('transfer_reason') || 'Transfer reason'} ({t('required') || 'Required'})
+                    {t('transfer_reason') || 'Transfer reason'}<RequiredMark />
                   </label>
                   <input
                     id="transfer-reason"
                     name="transfer_reason"
-                    className="input"
+                    className={`input ${reasonRefused && !reason.trim() ? INVALID_INPUT_CLASS : ''}`}
+                    aria-invalid={(reasonRefused && !reason.trim()) || undefined}
                     value={reason}
                     onChange={(event) => setReason(event.target.value)}
                     placeholder={t('transfer_stock_note_placeholder') || 'e.g. Restocking branch 2'}
@@ -1920,12 +1925,13 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
 
               <div className="mt-3">
                 <label htmlFor="transfer-reason-multi" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-                  {t('transfer_reason') || 'Transfer reason'} ({t('required') || 'Required'})
+                  {t('transfer_reason') || 'Transfer reason'}<RequiredMark />
                 </label>
                 <input
                   id="transfer-reason-multi"
                   name="transfer_reason_multi"
-                  className="input"
+                  className={`input ${reasonRefused && !reason.trim() ? INVALID_INPUT_CLASS : ''}`}
+                  aria-invalid={(reasonRefused && !reason.trim()) || undefined}
                   value={reason}
                   onChange={(event) => setReason(event.target.value)}
                   placeholder={t('transfer_bulk_note_placeholder') || 'e.g. Restocking branch 2'}

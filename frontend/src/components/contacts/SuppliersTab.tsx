@@ -23,6 +23,7 @@ import type { QueryParams } from '../../api/query.ts'
 import { isWriteConflictError } from '../../api/http.ts'
 import { fmtDateTime24 } from '../../utils/formatters'
 import Modal from '../shared/Modal'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import { useFormDirty } from '../../utils/formDirty.ts'
 import ConfirmDialog, { type ConfirmReviewItem } from '../shared/ConfirmDialog.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
@@ -286,6 +287,8 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
   const [saving, setSaving] = useState(false)
   const [localError, setLocalError] = useState('')
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [nameRefused, setNameRefused] = useState(false)
+  const nameMissing = nameRefused && !String(form.name || '').trim()
   // P4-2: a same-name supplier is no longer a choice the operator makes --
   // the server (routes/contacts.ts checkContactDuplicateBlock) resolves it
   // straight to the existing record, silently, so there is nothing left to
@@ -314,6 +317,11 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
   // confirm.
   const handleSubmit = () => {
     if (saving) return
+    if (!String(form.name || '').trim()) {
+      setNameRefused(true)
+      document.getElementById('supplier-form-name')?.focus()
+      return
+    }
     const phoneConflict = duplicateMatches.find((match) => match.severity === 'phone_conflict')
     if (phoneConflict) {
       setLocalError(`This phone number already belongs to "${phoneConflict.name}". Each phone number can only be used by one supplier.`)
@@ -367,8 +375,9 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
     <Modal title={supplier ? (t('edit_supplier') || 'Edit Supplier') : (t('add_supplier') || 'Add Supplier')} onClose={onClose} unsavedChanges={{ dirty: formDirty }}>
       <div className="space-y-3">
         <div>
-          <label htmlFor="supplier-form-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('name')} *</label>
-          <input id="supplier-form-name" name="supplier_name" autoComplete="organization" className="input" value={form.name || ''} onChange={(event) => set('name', event.target.value)} autoFocus />
+          <label htmlFor="supplier-form-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('name')}<RequiredMark /></label>
+          <input id="supplier-form-name" name="supplier_name" autoComplete="organization" className={`input ${nameMissing ? INVALID_INPUT_CLASS : ''}`} value={form.name || ''} onChange={(event) => set('name', event.target.value)} autoFocus aria-required="true" aria-invalid={nameMissing || undefined} />
+          {nameMissing ? <p role="alert" className="ui-error-field mt-1"><Sentences text={t('name_required') || 'Name is required'} /></p> : null}
         </div>
         {/* This slot used to edit contact_person, but the label promised one
             thing and the first information a supplier needs is the phone

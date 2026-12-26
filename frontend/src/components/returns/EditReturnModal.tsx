@@ -31,6 +31,7 @@ import {
 import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import { ReturnLegacyLockPanel } from './ReturnLegacyConvert.tsx'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
 import type { PreparedReturnUpdateRequest } from '../../api/returnsTransport.ts'
 
 const RETURN_UPDATE_TIMEOUT_MS = 15000
@@ -498,7 +499,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
           {/* Reason */}
           <div>
             <label className="text-sm font-semibold text-gray-700 dark:text-gray-300 block mb-2">
-              {T('return_reason','Reason')} *
+              {T('return_reason','Reason')}<RequiredMark />
             </label>
             <AppSelect
               value={reasonValue}

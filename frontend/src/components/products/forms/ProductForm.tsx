@@ -20,6 +20,7 @@ import { ModalCloseContext } from '../../shared/modalCloseContext.ts'
 import MinimizeButton from '../../shared/MinimizeButton.tsx'
 import ChipRail, { RailChip } from '../../shared/kit/ChipRail.tsx'
 import AppSelect, { type AppSelectOption } from '../../shared/AppSelect.tsx'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../../shared/fieldMarks.tsx'
 import DateEntryInput from '../../shared/DateEntryInput.tsx'
 import SuggestionTextInput, { type SuggestionOption } from '../../shared/SuggestionTextInput.tsx'
 import { suggestionEmptyState } from '../../../utils/suggestionMatching.ts'
@@ -611,6 +612,8 @@ function ProductFormContent({
   const [scannerField, setScannerField] = useState<ScannerField | ''>('')
   const [scannerLaunchingField, setScannerLaunchingField] = useState<ScannerField | ''>('')
   const [saving, setSaving] = useState(false)
+  // A save was refused for an empty needed field: it turns red until it is filled.
+  const [saveRefused, setSaveRefused] = useState(false)
   const [saveAuthorityWarning, setSaveAuthorityWarning] = useState<string | null>(null)
   const currentFormDraftKeyRef = useRef(draftKey)
   currentFormDraftKeyRef.current = draftKey
@@ -1303,6 +1306,8 @@ function ProductFormContent({
     if (refuseWhileAPhotoFailed()) return
     if (!String(form.name || '').trim()) {
       notify(tr('name_required_alert', 'Name is required', 'ត្រូវការឈ្មោះ'), 'error')
+      setSaveRefused(true)
+      nameInputRef.current?.focus()
       return
     }
     // P7-b: a barcode reading as scientific notation is an Excel export
@@ -1356,6 +1361,8 @@ function ProductFormContent({
     }
     if (isCreateMode && branches.length > 0 && !form.branch_id) {
       notify(tr('branch_required_alert', 'Please choose a branch for this product.', 'សូមជ្រើសរើសសាខាសម្រាប់ផលិតផលនេះ។'), 'error')
+      setSaveRefused(true)
+      document.getElementById('product-initial-branch')?.focus()
       return
     }
     if (canEditCosts && [canViewCosts ? form.cost_price_usd : blindCostInputs.usd, canViewCosts ? form.cost_price_khr : blindCostInputs.khr].some(value => !isValidCostInput(value))) {
@@ -1779,7 +1786,7 @@ function ProductFormContent({
 
           <div data-testid="product-basic-fields" className="grid min-w-0 grid-cols-1 gap-x-3 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="min-w-0 sm:col-span-2 lg:col-span-4">
-              <label htmlFor="product-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('name')} *</label>
+              <label htmlFor="product-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('name')}<RequiredMark /></label>
               <div className="relative">
                 {nameLocked ? (
                   // A grouped product's name is a lock, not a text field: it
@@ -1813,6 +1820,7 @@ function ProductFormContent({
                     filter="none"
                     onChange={(value) => setField('name', value)}
                     ariaLabel={t('name') || 'Name'}
+                    inputClassName={`input min-h-11 w-full min-w-0 ${saveRefused && !String(form.name || '').trim() ? INVALID_INPUT_CLASS : ''}`}
                   />
                 )}
                 {nameLocked ? (
@@ -2174,7 +2182,7 @@ function ProductFormContent({
               </div>
             ) : isCreateMode && branches.length > 0 && !initialBranchSettled ? (
               <div className="min-w-0 lg:col-span-2">
-                <label htmlFor="product-initial-branch" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('assign_initial_branch', 'Assign Initial Stock to Branch *', 'កំណត់ស្តុកដំបូងទៅសាខា *')}</label>
+                <label htmlFor="product-initial-branch" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('assign_initial_branch', 'Assign Initial Stock to Branch', 'កំណត់ស្តុកដំបូងទៅសាខា')}<RequiredMark /></label>
                 <AppSelect
                   id="product-initial-branch"
                   name="product_initial_branch"
@@ -2183,7 +2191,7 @@ function ProductFormContent({
                   onChange={(value) => setField('branch_id', value)}
                   ariaLabel={tr('assign_initial_branch', 'Assign Initial Stock to Branch', 'កំណត់ស្តុកដំបូងទៅសាខា')}
                   className="w-full min-w-0"
-                  buttonClassName="input min-h-11 w-full min-w-0"
+                  buttonClassName={`input min-h-11 w-full min-w-0 ${saveRefused && !form.branch_id ? INVALID_INPUT_CLASS : ''}`}
                 />
               </div>
             ) : null}
