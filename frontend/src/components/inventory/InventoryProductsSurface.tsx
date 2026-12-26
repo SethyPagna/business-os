@@ -1,7 +1,10 @@
+import Sentences from '../shared/Sentences.tsx'
 import ProductNameRail from '../shared/ProductNameRail'
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import { defaultInventoryColumns, inventoryTableMinWidthRem } from './config/inventoryTableColumns.ts'
 import ExternalLink from 'lucide-react/dist/esm/icons/external-link.js'
+import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
+import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
 import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
 import { buildProductGroups } from '../../utils/productGrouping.ts'
 import CostCalculationFloat from '../shared/CostCalculationFloat.tsx'
@@ -322,7 +325,7 @@ export default function InventoryProductsSurface({
         {summaryFields.map(([field, label]) => <div key={field}>{t(label) || label}: <strong>{statsLoading ? '…' : inventoryMoney(serverStats?.[field]) === null ? '—' : field === 'stock_value_usd' ? fmtUSD(Number(serverStats?.[field])) : Number(serverStats?.[field])}</strong></div>)}
         {columnChooser ? <div className="ml-auto" data-inventory-column-chooser="">{columnChooser}</div> : null}
       </div>
-      {statsError ? <p role="alert" className="ui-error-field">{statsError}</p> : null}
+      {statsError ? <p role="alert" className="ui-error-field"><Sentences text={statsError} /></p> : null}
       <div className="flex justify-center"><TopPager>{pager}</TopPager></div>
       <div className="card hidden max-w-full overflow-x-auto md:block">
         <table className="w-full border-collapse text-xs" style={{ minWidth: `${inventoryTableMinWidthRem(columns)}rem` }}>
@@ -339,7 +342,7 @@ export default function InventoryProductsSurface({
             {loading ? (
               Array.from({ length: 5 }, (_, index) => <tr key={index}><td colSpan={columnCount} className="px-3 py-3"><div className="h-4 animate-pulse rounded bg-slate-200 dark:bg-slate-700" /></td></tr>)
             ) : error ? (
-              <tr><td colSpan={columnCount} className="px-3 py-6"><div role="alert" className="ui-error text-center">{error}</div></td></tr>
+              <tr><td colSpan={columnCount} className="px-3 py-6"><div role="alert" className="ui-error text-center"><Sentences text={error} /></div></td></tr>
             ) : groups.length === 0 ? (
               <tr><td colSpan={columnCount} className="px-3 py-10 text-center text-gray-400">{t('no_data') || 'No data'}</td></tr>
             ) : groups.map((group) => (
@@ -347,7 +350,7 @@ export default function InventoryProductsSurface({
                 {group.items.length > 1 ? (
                   <tr className="border-t border-slate-200 bg-slate-50/80 dark:border-slate-700 dark:bg-slate-800/50">
                     {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}
-                    <td colSpan={columnCount} className="px-3 py-1.5 font-semibold text-slate-600 dark:text-slate-300"><button type="button" className="flex min-h-11 w-full items-center gap-1 text-left" aria-expanded={!collapsed.has(group.key)} onClick={() => toggle(group.key)}><span className="shrink-0">{collapsed.has(group.key) ? '▸' : '▾'}</span><span className="min-w-0"><ProductNameRail name={String((group.label) ?? '')} /></span><span className="ml-1 shrink-0 font-normal text-slate-400">{group.items.length}</span></button></td>
+                    <td colSpan={columnCount} className="px-3 py-1.5 font-semibold text-slate-600 dark:text-slate-300"><button type="button" className="flex min-h-11 w-full items-center gap-1 text-left" aria-expanded={!collapsed.has(group.key)} onClick={() => toggle(group.key)}><span className="shrink-0">{collapsed.has(group.key) ? <ChevronRight className="h-4 w-4" aria-hidden="true" /> : <ChevronDown className="h-4 w-4" aria-hidden="true" />}</span><span className="min-w-0"><ProductNameRail name={String((group.label) ?? '')} /></span><span className="ml-1 shrink-0 font-normal text-slate-400">{group.items.length}</span></button></td>
                   </tr>
                 ) : null}
                 {!collapsed.has(group.key) && group.rows.map((product) => (
@@ -366,11 +369,11 @@ export default function InventoryProductsSurface({
 
       <div className="space-y-2 md:hidden">
         {loading ? Array.from({ length: 4 }, (_, index) => <div key={index} className="card h-20 animate-pulse bg-slate-100 dark:bg-slate-800" />)
-          : error ? <div role="alert" className="ui-error text-center">{error}</div>
+          : error ? <div role="alert" className="ui-error text-center"><Sentences text={error} /></div>
             : groups.length === 0 ? <div className="card p-6 text-center text-sm text-gray-400">{t('no_data') || 'No data'}</div>
               : groups.map((group) => <div key={group.key} className="min-w-0 space-y-1">
                 {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}
-                {group.items.length > 1 ? <button type="button" className="min-h-11 w-full min-w-0 text-left text-sm font-semibold" aria-expanded={!collapsed.has(group.key)} onClick={() => toggle(group.key)}>{collapsed.has(group.key) ? '▸' : '▾'} <ProductNameRail name={`${group.label} (${group.items.length})`} /></button> : null}
+                {group.items.length > 1 ? <button type="button" className="min-h-11 w-full min-w-0 text-left text-sm font-semibold" aria-expanded={!collapsed.has(group.key)} onClick={() => toggle(group.key)}>{collapsed.has(group.key) ? <ChevronRight className="mr-1 inline h-4 w-4" aria-hidden="true" /> : <ChevronDown className="mr-1 inline h-4 w-4" aria-hidden="true" />}<ProductNameRail name={`${group.label} (${group.items.length})`} /></button> : null}
                 {!collapsed.has(group.key) && group.rows.map((product) => <div key={String(product.id)} className="card relative min-w-0 p-2 text-sm">
                   <PendingReviewTag section="products" entityType="product" ids={product.__mergedProductIds || [product.id]} className="-left-px top-1" />
                   {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}

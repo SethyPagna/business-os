@@ -89,7 +89,7 @@ function getEntries(ctx) {
     // The "Keep both" rulings every product list reads to decide which unmerged twins keep the Duplicate tag: one covering-index SELECT over product_duplicate_dismissals per cache miss.
     ['products/duplicate-dismissals (twin tag rulings)', '/api/products/duplicate-dismissals'],
     ['products/data-gaps/counts (Conflicts badges)', '/api/products/data-gaps/counts'],
-    ['products/data-gaps', `/api/products/data-gaps?${P}`], ['products/possible-duplicates/merge-batch/reviews/:id', '/api/products/possible-duplicates/merge-batch/reviews/1'],
+    ['products/data-gaps', `/api/products/data-gaps?${P}`], ['products/data-gaps/missing (no brand, no category)', '/api/products/data-gaps/missing'],['products/possible-duplicates/merge-batch/reviews/:id', '/api/products/possible-duplicates/merge-batch/reviews/1'],
     ['products/possible-duplicates/merge-preview', '/api/products/possible-duplicates/merge-preview?ids=1000,1001'],
     ['products/zero-quantity-candidates', '/api/products/zero-quantity-candidates'], ['products/lookups/usage', '/api/products/lookups/usage?type=brand&value=Brand%201'],
     ['categories', '/api/categories'], ['units', '/api/units'],
@@ -265,6 +265,7 @@ function getEntries(ctx) {
     ['inventory-checks/sales-figures wired 100 ids 365 days', `/api/inventory-checks/sales-figures?branchId=1&days=365&ids=${Array.from({ length: 100 }, (_, n) => 1000 + n).join(',')}`, { switches: ['ic_wired'] }],
     // ic_lot_counts: the count popover reads ONE product's batches at ONE branch when it opens (lib/inventoryCheckLots.ts); never a page of them.
     ['inventory-checks/lots one product at a branch', `/api/inventory-checks/lots?productId=1000&branchId=1`, { switches: ['ic_lot_counts'] }],
+    ['inventory-checks/lots what a Set of one total would write', `/api/inventory-checks/lots?productId=1000&branchId=1&total=1`, { switches: ['ic_lot_counts'] }],
     // INV-A S7: the shared ranked scope (switch catalog_ranked_scope, with ic_wired for the Inventory list). The harness runs every GET with the Cache API answering nothing, so these are the FIRST-read
     // cost of a scope (the ranking plus the page's rows); a stored ranking is measured by scripts/test-ranked-scope-reads-native.cjs, which reads a deep page from a stored ranking.
     ['products/search ranked Products default', `/api/products/search?${P}&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`, { switches: ['catalog_ranked_scope'] }],

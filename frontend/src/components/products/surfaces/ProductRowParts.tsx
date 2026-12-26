@@ -80,8 +80,8 @@ export function ProductDiscountBadge({
   const promo = promotion || calculateProductDiscount(product)
   if (!promo?.active) return null
   const className = overlay
-    ? 'absolute right-1 top-1 inline-flex max-w-[9rem] truncate rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 ring-1 ring-rose-100 dark:bg-rose-950/40 dark:text-rose-200 dark:ring-rose-900/60'
-    : 'inline-flex max-w-[10rem] truncate rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 ring-1 ring-rose-100 dark:bg-rose-950/40 dark:text-rose-200 dark:ring-rose-900/60'
+    ? 'absolute right-1 top-1 inline-flex max-w-[9rem] truncate rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 ring-1 ring-rose-100 dark:bg-rose-950/40 dark:text-rose-200 dark:ring-rose-900/60'
+    : 'inline-flex max-w-[10rem] truncate rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 ring-1 ring-rose-100 dark:bg-rose-950/40 dark:text-rose-200 dark:ring-rose-900/60'
   // G1: a rule's shown title beats the generic label; a quantity rule
   // ("buy >= X") advertises its deal instead of a price it isn't cutting
   // yet. Extra fields are optional so pre-G1 promotion objects render
@@ -118,7 +118,7 @@ export function ProductBatchPreview({
         return (
           <span
             key={`${product?.id || 'product'}-batch-${batchId}`}
-            className="inline-flex max-w-[13rem] items-center rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-100 dark:bg-amber-950/30 dark:text-amber-200 dark:ring-amber-900/50"
+            className="inline-flex max-w-[13rem] items-center rounded bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-100 dark:bg-amber-950/30 dark:text-amber-200 dark:ring-amber-900/50"
             title={`${lotCode} / ${expiryDate} / ${quantity}`}
           >
             <span className="detail-scroll-text">{lotCode} / {expiryDate} / {quantity}</span>
@@ -126,7 +126,7 @@ export function ProductBatchPreview({
         )
       })}
       {preview.extraCount ? (
-        <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+        <span className="inline-flex rounded bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
           +{preview.extraCount}
         </span>
       ) : null}

@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { ADMIN_ORIGIN } from './support/harness'
 import { E2E_ACCOUNTS, signIn } from './support/session'
+import { shown } from './support/shown'
 
 test.use({ serviceWorkers: 'block' })
 test.afterEach(async ({ page }, testInfo) => {
@@ -189,7 +190,7 @@ for (const language of ['en', 'km'] as const) for (const recoveryFailure of [fal
   // role="alert" message plus Retry and Remove, and 6.0.912 (21 Oct) removed the last native alert from the product
   // form. The assertion keeps its two halves: the exact translated refusal is shown, and nothing native opened.
   const form = page.getByRole('dialog').last()
-  await expect(form.getByRole('alert').filter({ hasText: labels.product_image_unsupported_type })).toBeVisible()
+  await expect(form.getByRole('alert').filter({ hasText: shown(labels.product_image_unsupported_type) })).toBeVisible()
   expect(alerts, 'the refusal is inline, never a native alert()').toEqual([])
   const failedTile = form.locator('[data-image-tile="failed"]')
   await expect(failedTile).toHaveCount(1)

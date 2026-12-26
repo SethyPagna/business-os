@@ -218,7 +218,7 @@ function SectionChips({ ed, sections, active, dirty, sellerMissing, onSelect, se
   }
 
   return (
-    <div role="tablist" aria-label={sectionsLabel} className="flex min-w-0 flex-1 items-center gap-1" onKeyDown={onKeyDown}>
+    <div role="tablist" aria-label={sectionsLabel} className="flex min-w-0 flex-1 items-center gap-0.5 lg:gap-1" onKeyDown={onKeyDown}>
       {sections.map((section) => {
         const Icon = ICONS[section.icon]
         const words = markerWords(ed, dirty.has(section.id), sellerMissing && section.id === 'contact')

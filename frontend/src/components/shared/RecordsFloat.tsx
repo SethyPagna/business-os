@@ -38,10 +38,11 @@
 //                             that is VIEW ONLY (no inputs, no actions). The
 //                             "tap a record to view details" hint stays beside
 //                             the count.
+import Sentences from './Sentences.tsx'
 import { useEffect, useMemo, useState } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
-import Info from 'lucide-react/dist/esm/icons/info.js'
+import Eye from 'lucide-react/dist/esm/icons/eye.js'
 import Modal from './Modal.tsx'
 import FilterMenu from './FilterMenu.tsx'
 import RecordDetailFloat from './RecordDetailFloat.tsx'
@@ -199,7 +200,7 @@ export function RecordRow({ record, adapter, canViewCosts = false, open, onToggl
               title={label('more_details', 'More Details')}
               onClick={onOpenDetails}
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-blue-700 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-blue-300"
-            ><Info className="h-4 w-4" aria-hidden="true" /></button>
+            ><Eye className="h-4 w-4" aria-hidden="true" /></button>
           ) : null}
         </div>
       ) : null}
@@ -286,7 +287,7 @@ export default function RecordsFloat({ title, recordKey, load, adapter, createdA
         {loading ? (
           <div className="py-8 text-center text-xs text-gray-400">{t('loading') || 'Loading…'}</div>
         ) : error ? (
-          <div role="alert" className="ui-error">{error}</div>
+          <div role="alert" className="ui-error"><Sentences text={error} /></div>
         ) : visible.length === 0 ? (
           <div className="py-8 text-center text-xs text-gray-400">{t('no_data')}</div>
         ) : (

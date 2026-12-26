@@ -16,6 +16,7 @@ import { loadSupplierNames } from '../../shared/SupplierPickerField.tsx'
 import { suggestionEmptyState } from '../../../utils/suggestionMatching.ts'
 import { normalizeProductGroupName } from '../../../utils/productGrouping.ts'
 import { branchChoiceSettled } from '../../../utils/branchScope.ts'
+import { createClientRequestId } from '../../../api/requestIds.ts'
 
 const PRODUCT_VARIANT_MUTATION_TIMEOUT_MS = 12000
 
@@ -192,6 +193,8 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
   // S4-21: dismissing this modal with edits raises the discard prompt.
   const { dirty: formDirty } = useFormDirty(form, String(parent?.id ?? 'new'))
   const saveInFlightRef = useRef(false)
+  // One id from opening the form until a save succeeds, so another press after a lost answer adds no second variant.
+  const requestIdRef = useRef('')
   const { notify } = useApp()
 
   const setField = <Key extends keyof VariantFormState>(key: Key, value: VariantFormState[Key]): void => {
@@ -246,7 +249,7 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
     setSaving(true)
     setErr('')
     try {
-      const clientRequestId = `variant_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+      const clientRequestId = requestIdRef.current || (requestIdRef.current = createClientRequestId('variant'))
       const response = await runVariantMutation(() => getProductVariantApi().createProductVariant(omitUnauthorizedCatalogCosts({
         client_request_id: clientRequestId,
         ...form,
@@ -267,6 +270,7 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
         setErr(response.error || tr('failed', 'Failed', 'បរាជ័យ'))
         return
       }
+      requestIdRef.current = ''
 
       notify(
         tr('variant_added_to_parent', 'Variant "{variant}" added to {product}', 'បានបន្ថែមវ៉ារីយ៉ង់ "{variant}" ទៅ {product}')

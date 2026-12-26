@@ -15,6 +15,7 @@ import {
   storefrontSectionTab,
 } from './support/harness'
 import { framedPicture } from './support/storefrontStub'
+import { shown } from './support/shown'
 
 /**
  * storefront-boot.spec.ts -- the customer storefront comes up, on every engine,
@@ -187,8 +188,8 @@ const REAL_SHOP = {
 }
 const OLD_DEFAULT_TEXT = ['Leang Beauty', 'Welcome to our store.']
 const OLD_DEFAULT_COLOURS = ['#0f172a', '#14532d', '#ea580c', 'rgb(15, 23, 42)', 'rgb(20, 83, 45)', 'rgb(234, 88, 12)']
-const FAILURE_EN = "We couldn't open the shop. Check your connection and try again."
-const FAILURE_KM = 'យើងមិនអាចបើកហាងបានទេ។ សូមពិនិត្យការតភ្ជាប់អ៊ីនធឺណិត ហើយព្យាយាមម្ដងទៀត។'
+const FAILURE_EN = shown("We couldn't open the shop. Check your connection and try again.")
+const FAILURE_KM = shown('យើងមិនអាចបើកហាងបានទេ។ សូមពិនិត្យការតភ្ជាប់អ៊ីនធឺណិត ហើយព្យាយាមម្ដងទៀត។')
 const LOADING_KM = 'កំពុងផ្ទុកគេហទំព័រ...'
 const RAW_FAILURE_TEXT = /Portal (bootstrap|config)|failed: \d{3}|\b5\d\d\b/
 

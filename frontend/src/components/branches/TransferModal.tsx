@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import ProductNameRail from '../shared/ProductNameRail'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -39,7 +40,7 @@ import { batchDisplayLabel } from '../../utils/batchLabel.ts'
 import { fmtDate } from '../../utils/formatters.ts'
 import { unmergedTwinHint } from '../products/unmergedTwinHint.ts'
 import UnmergedTwinTag from '../products/UnmergedTwinTag.tsx'
-import Calendar from 'lucide-react/dist/esm/icons/calendar.js'
+import CalendarDays from 'lucide-react/dist/esm/icons/calendar-days.js'
 import { sortLotsForDisplay } from '../../utils/lotDisplayOrder.ts'
 import ScanSearchButton from '../shared/ScanSearchButton.tsx'
 import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
@@ -1417,7 +1418,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
 
         {savedRun || retryError || retryStorageError ? (
           <div role="status" className="m-4 space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
-            <p className="min-w-0 break-words">{savedRun ? (refusedRun ? t('transfer_run_refused') : t('sale_bulk_pending')) : retryError || retryStorageError}</p>
+            <p className="min-w-0 break-words"><Sentences text={savedRun ? (refusedRun ? t('transfer_run_refused') : t('sale_bulk_pending')) : retryError || retryStorageError} /></p>
             {savedRun ? <>
               <p className="break-words text-xs">{t('from_branch')}: {branchNameById(String(savedRun.requests[0].body.fromBranchId))} → {branchNameById(String(savedRun.requests[0].body.toBranchId))} · {t('transfer_reason')}: {String(savedRun.requests[0].body.reason || '')}</p>
               <p className="text-xs">{t('transfer_chunk_progress').replace('{done}', String(savedRun.next)).replace('{total}', String(savedRun.requests.length))}</p>
@@ -1659,7 +1660,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
                       })}
                       </div>
                       <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                        {t('transfer_optional_lot_hint') || 'Choose a specific received date only when needed. Otherwise, stock is allocated FIFO from available received dates.'}
+                        <Sentences text={t('transfer_optional_lot_hint') || 'Choose a specific received date only when needed. Otherwise, stock is allocated FIFO from available received dates.'} />
                       </p>
                     </>
                   )}
@@ -1846,7 +1847,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
                               {product.__unmergedTwin ? <UnmergedTwinTag label={t('product_duplicate_badge') || 'Duplicate'} hint={unmergedTwinHint(t, can('products', 'merge_duplicates'))} /> : null}
                               {product.__unmergedTwin && product.created_at ? (
                                 <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap leading-relaxed" title={t('date_added') || 'Date added'} data-twin-date="true">
-                                  <Calendar className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <CalendarDays className="h-3 w-3 shrink-0" aria-hidden="true" />
                                   {fmtDate(product.created_at)}
                                 </span>
                               ) : null}

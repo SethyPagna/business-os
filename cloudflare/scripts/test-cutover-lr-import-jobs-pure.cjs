@@ -415,10 +415,15 @@ async function main() {
       // S8 (15 Oct 2026): the imported Toner row has no KHR cost cell, so it now stores an unknown cost (NULL) instead of the 0
       // the oracle wrote, and the product-import receipt movement names its KHR cost columns as unknown.
       const unknownCost = (row, columns) => row.name !== 'Toner' ? row : ({ ...row, ...Object.fromEntries(columns.filter((column) => row[column] === 0).map((column) => [column, null])) })
+      const openingMovement = (rows) => {
+        assert.deepEqual(rows.map((row) => [row.movement_type, row.quantity, row.batch_id !== null]), [['add', 4, true]], 'the opening movement')
+        return rows[0]
+      }
       const expectedRows = type === 'stock_actions'
         ? { ...old.rows, inventory_movements: old.rows.inventory_movements.map((row) => ({ ...row, unit_cost_khr: null, total_cost_khr: null })) }
         : type === 'products'
-          ? { ...old.rows, products: old.rows.products.map((row) => unknownCost(row, ['cost_price_khr'])) }
+          // 26 Dec 2026: a new imported product's opening stock is written as a movement too (the oracle wrote none).
+          ? { ...old.rows, products: old.rows.products.map((row) => unknownCost(row, ['cost_price_khr'])), inventory_movements: [openingMovement(fresh.rows.inventory_movements)] }
           : type === 'sales'
             // The sales sheet states no line cost, so the imported line is unknown (NULL), not the catalog's 4, and its
             // return restock movement carries that same unknown cost instead of the DEFAULT 0 the oracle left.
@@ -473,6 +478,7 @@ async function main() {
           return JSON.stringify(statement)
         }
         const oldLotMoney = (text) => text.replace('COALESCE(?9, 0)', '?9')
+        // The opening movement reads the job's approver from import_jobs, so businessWrites leaves it out; its row is pinned above.
         const now = withoutProductAdmission(fresh.writes)
         const then = withoutProductAdmission(old.writes).map((batch) => batch.map((text) => oldLotMoney(asOracleWrote(text))))
         assert.deepEqual(now, then, `${type}: byte-identical business statements apart from the S8 unknown-cost rewrites`)

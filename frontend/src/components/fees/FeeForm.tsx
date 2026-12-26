@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { registerDirtyWork } from '../../utils/dirtyWork.ts'
@@ -517,7 +518,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
     // only this exact request id, so a late answer cannot drop a newer one.
     void askToConfirm({
       title: t('discard_retry') || 'Discard retry',
-      message: t('write_outcome_unknown') || 'The previous save may already have succeeded.',
+      message: t('expense_discard_retry_warning') || 'It may already be saved. Check the record first.',
       confirmLabel: t('discard_retry') || 'Discard retry',
       danger: true,
     }).then((confirmed) => {
@@ -537,7 +538,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
     >
       {conflicted ? (
         <div role="alert" data-fee-edit-conflict="" className="ui-error flex items-start justify-between gap-2">
-          <span>{(t('write_conflict_older_version') || 'Changed on another device.').replace('{entityLower}', (t('expense') || 'expense').toLowerCase())}</span>
+          <span><Sentences text={(t('write_conflict_older_version') || 'Changed on another device.').replace('{entityLower}', (t('expense') || 'expense').toLowerCase())} /></span>
           {onReloadLatest ? <button type="button" disabled={saving} onClick={onReloadLatest} className="shrink-0 rounded border border-red-300 px-2 py-1 font-semibold dark:border-red-700">{t('write_conflict_reload_latest') || 'Reload latest'}</button> : null}
         </div>
       ) : null}
@@ -569,7 +570,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
           {/* A type renamed or archived since the form opened (or since a draft was saved): it stays visible, and the Worker refuses to book it. */}
           {feeTypes && form.fee_type && form.fee_type !== fee?.fee_type && !feeTypeIsChoosable(feeTypes, form.fee_type) ? (
             <p data-fee-type-gone="" role="alert" className="mt-0.5 text-[11px] leading-snug text-amber-700 dark:text-amber-400">
-              {t('expense_type_gone_hint') || 'This type is archived or was renamed. Choose a type from the list.'}
+              <Sentences text={t('expense_type_gone_hint') || 'This type is archived or was renamed. Choose a type from the list.'} />
             </p>
           ) : null}
         </div>

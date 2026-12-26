@@ -15,6 +15,7 @@
  * Layout (mobile  < md):   Tab bar toggles between Products and Cart views.
  */
 
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
 import SavingBlockedNote from '../shared/SavingBlockedNote.tsx'
@@ -374,6 +375,7 @@ type DeliveryContactRecord = Record<string, unknown> & {
 
 type CustomerFormState = {
   address: string
+  gender?: string
   membership_number: string
   name: string
   phone: string
@@ -1097,6 +1099,7 @@ export default function POS() {
   const [showAddCustomer,  setShowAddCustomer]  = useState(false)
   const [editingCustomerId, setEditingCustomerId] = useState<string | number | null>(null)
   const [newCustomerForm,  setNewCustomerForm]  = useState<CustomerFormState>({ name: '', membership_number: '', phone: '', address: '' })
+  const [customerGenderRefused, setCustomerGenderRefused] = useState(false)
   const [savingCustomer,   setSavingCustomer]   = useState(false)
   const [customerDuplicateCheck, setCustomerDuplicateCheck] = useState<ContactDuplicateCheck | null>(null)
 
@@ -2068,6 +2071,11 @@ export default function POS() {
   const submitNewCustomer = async (duplicateDecision: ContactDuplicateDecision | null = null) => {
     if (savingBlocked) return notify(savingBlockedText, 'error')
     if (!newCustomerForm.name.trim()) return notify(t('name_required'), 'error')
+    if (newCustomerForm.gender === undefined) {
+      setCustomerGenderRefused(true)
+      document.getElementById('pos-quick-customer-gender')?.focus()
+      return
+    }
     if (savingCustomerRef.current) return
     savingCustomerRef.current = true
     setSavingCustomer(true)
@@ -2216,7 +2224,7 @@ export default function POS() {
       )
       notify(t('delivery_contact_added'))
       const created = { ...payload, id: res.id }
-      setDeliveryContacts(prev => [...prev, created])
+      setDeliveryContacts(prev => prev.some(contact => String(contact.id) === String(created.id)) ? prev : [...prev, created])
       selectDelivery(created)
       if (duplicateDecision) resolveContactDuplicateSyncError(deliveryDuplicateCheck)
       setShowAddDelivery(false)
@@ -3817,7 +3825,7 @@ export default function POS() {
                     t('refreshing') || 'Refreshing...'
                   ) : catalogLoadError ? (
                     <div className="flex flex-col items-center gap-2">
-                      <p role="alert" className="ui-error">{catalogLoadError}</p>
+                      <p role="alert" className="ui-error"><Sentences text={catalogLoadError} /></p>
                       <button
                         type="button"
                         onClick={() => void loadCatalogData('POS catalog retry', { forceMetadata: true })}
@@ -3978,7 +3986,7 @@ export default function POS() {
                 </div>
               ) : (
                 <>
-                  {active.checkoutRequestId ? <div role="status" className="px-3 py-2 text-xs text-amber-800 dark:text-amber-300"><p>{t('money_checkout_recovery_required')}</p>{active.checkoutReviewRequestId === active.checkoutRequestId ? <button type="button" className="btn-secondary mt-2" disabled={loading} onClick={reviewCheckoutPrices}>{posCopy('Review prices', 'ពិនិត្យតម្លៃ')}</button> : null}</div> : null}
+                  {active.checkoutRequestId ? <div role="status" className="px-3 py-2 text-xs text-amber-800 dark:text-amber-300"><p><Sentences text={t('money_checkout_recovery_required')} /></p>{active.checkoutReviewRequestId === active.checkoutRequestId ? <button type="button" className="btn-secondary mt-2" disabled={loading} onClick={reviewCheckoutPrices}>{posCopy('Review prices', 'ពិនិត្យតម្លៃ')}</button> : null}</div> : null}
                   <div className="flex items-center justify-between px-3 pt-2 pb-1">
                     <span className="text-xs text-gray-400 font-medium">
                       {(active.cart.length === 1 ? (t('pos_item_line') || '{count} item') : (t('pos_item_lines') || '{count} items')).replace('{count}', String(active.cart.length))}
@@ -4047,7 +4055,7 @@ export default function POS() {
                     <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 ) : null}
-                {canAddCustomer ? <button onClick={() => { resetQuickCustomerAddressPreset(); setShowAddCustomer(true) }} className="ml-2 text-xs text-blue-500 hover:text-blue-700 font-medium whitespace-nowrap">{t('add_new')||'+ New'}</button> : null}
+                {canAddCustomer ? <button onClick={() => { resetQuickCustomerAddressPreset(); setCustomerGenderRefused(false); setShowAddCustomer(true) }} className="ml-2 text-xs text-blue-500 hover:text-blue-700 font-medium whitespace-nowrap">{t('add_new')||'+ New'}</button> : null}
               </div>
               {showCustomer && (
                 <div className="px-3 pb-3 space-y-2">
@@ -4061,7 +4069,7 @@ export default function POS() {
                     {showCustomerDrop && customerSuggestions.length > 0 && (
                       <div className="absolute top-full left-0 right-0 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg z-20 max-h-[min(15rem,40dvh)] overflow-y-auto overscroll-contain mt-0.5">
                         {customerSuggestions.length >= POS_CUSTOMER_PAGE_SIZE && (
-                          <div className="sticky top-0 border-b border-gray-100 bg-white px-3 py-1.5 text-[11px] text-gray-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400">{t('pos_customer_list_capped').replace('{count}', String(POS_CUSTOMER_PAGE_SIZE))}</div>
+                          <div className="sticky top-0 border-b border-gray-100 bg-white px-3 py-1.5 text-[11px] text-gray-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400"><Sentences text={t('pos_customer_list_capped').replace('{count}', String(POS_CUSTOMER_PAGE_SIZE))} /></div>
                         )}
                         {customerSuggestions.map(c => (
                           <button key={c.id} className="w-full text-left px-3 py-2 hover:bg-blue-50 dark:hover:bg-blue-900/20 text-xs" onClick={() => { void selectCustomer(c) }}>
@@ -4135,7 +4143,7 @@ export default function POS() {
                   ) : membershipLoading ? (
                     <p className="text-xs text-emerald-700">{t('pos_membership_checking_points')}</p>
                   ) : membershipError ? (
-                    <p role="alert" className="ui-error-field">{membershipError}</p>
+                    <p role="alert" className="ui-error-field"><Sentences text={membershipError} /></p>
                   ) : (
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -4322,7 +4330,7 @@ export default function POS() {
             <div className="border-t border-gray-200 dark:border-gray-700 px-3 pt-3 pb-2 space-y-3">
               {/* Order summary */}
               <div className="bg-gray-50 dark:bg-gray-700/50 rounded-xl p-2.5 space-y-1 text-xs">
-                {moneyVersion === 1 && v1Basket.error && active.cart.length > 0 ? <div role="alert" className="ui-error">{pricingRefusalText(v1Basket.error)}</div> : null}
+                {moneyVersion === 1 && v1Basket.error && active.cart.length > 0 ? <div role="alert" className="ui-error"><Sentences text={pricingRefusalText(v1Basket.error)} /></div> : null}
                 <div className="flex justify-between text-gray-500"><span>{t('subtotal')}</span><span>{fmtUSD(subtotalUsd)}</span></div>
                 {discUsd > 0 && <div className="flex justify-between text-red-500"><span>{t('discount')}</span><span>-{fmtUSD(discUsd)}</span></div>}
                 {membershipDiscUsd > 0 && <div className="flex justify-between text-emerald-600"><span>{posCopy('Membership discount', 'បញ្ចុះតម្លៃសមាជិក')}</span><span>-{fmtUSD(membershipDiscUsd)}</span></div>}
@@ -4359,7 +4367,7 @@ export default function POS() {
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-xs text-gray-500 font-medium">{t('payment_methods') || 'Payment methods'}</div>
-                  <button type="button" className="text-xs text-blue-600 hover:underline" onClick={addPaymentDetail}>+ {t('add_payment_method') || 'Add payment method'}</button>
+                  <button type="button" className="whitespace-nowrap text-xs text-blue-600 hover:underline" onClick={addPaymentDetail}>+ {t('add_payment_method') || 'Add payment method'}</button>
                 </div>
                 <datalist id="pos-payment-method-options">
                   {posPaymentMethods.map((method) => <option key={method} value={method} />)}
@@ -4510,7 +4518,7 @@ export default function POS() {
               <button onClick={closeStatusPicker} disabled={loading} className="text-gray-400 hover:text-gray-600 text-sm leading-none w-8 h-8 flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed">{t('close')||'Close'}</button>
             </div>
             <div className="p-4 space-y-2">
-              <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">{t('pos_status_choose_desc')||'Choose how this sale is being processed. This will appear in Sales history.'}</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mb-3"><Sentences text={t('pos_status_choose_desc')||'Choose how this sale is being processed. This will appear in Sales history.'} /></p>
               {savingBlocked ? <SavingBlockedNote text={savingBlockedText} className="mb-3" /> : null}
               <CashShiftNote gate={posCashGate} state={posShift.state} branchId={primaryBranchFilterId} branchName={primaryBranchName} canOpenHere={false} className="mb-3" />
               {([
@@ -4556,6 +4564,7 @@ export default function POS() {
             closeAddCustomerModal={closeAddCustomerModal}
             closeAddDeliveryModal={closeAddDeliveryModal}
             customerDuplicateCheck={customerDuplicateCheck}
+            customerGenderError={customerGenderRefused && newCustomerForm.gender === undefined ? (t('gender_required') || 'Choose a gender') : ''}
             deliveryDuplicateCheck={deliveryDuplicateCheck}
             handleAddCustomer={handleAddCustomer}
             handleAddDelivery={handleAddDelivery}

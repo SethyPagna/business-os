@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type BrowserContext, type Frame, type Page, type TestInfo } from '@playwright/test'
 import { ADMIN_ORIGIN, collectPageHealth, type PageHealth } from './support/harness'
+import { chooseInRow } from './support/rows'
+import { shown } from './support/shown'
 import { E2E_ACCOUNTS, gotoAdminPage, signIn } from './support/session'
 
 /**
@@ -182,14 +184,14 @@ async function openAdmin(page: Page, context: BrowserContext, surface: Surface |
 
 async function openPrintPanel(page: Page, context: BrowserContext, surface: Surface | null = null): Promise<Harness> {
   const harness = await openAdmin(page, context, surface, '/receipt-settings')
-  await page.getByRole('button', { name: EN.receipt_print, exact: true }).click()
+  await chooseInRow(page, page.getByRole('group', { name: EN.sections, exact: true }), EN.receipt_print)
   await expect(page.getByRole('button', { name: EN.print_test_this_mode, exact: true })).toBeVisible()
   return harness
 }
 
 const modeCard = (page: Page, label: string) => page.getByRole('button', { name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) })
 const widthField = (page: Page) => page.getByLabel(EN.print_driver_form_width, { exact: true })
-const rollHint = (page: Page) => page.getByText(EN.receipt_preview_driver_hint, { exact: true })
+const rollHint = (page: Page) => page.getByText(shown(EN.receipt_preview_driver_hint), { exact: true })
 
 /** Every receipt_print_settings the page saved, in order (its POST /api/settings bodies). */
 async function savedPrintSettings(page: Page, harness: Harness): Promise<Array<Record<string, unknown>>> {
@@ -463,11 +465,13 @@ test('the print panel defaults to printer paper with one width field, and a widt
     await expect(label).toHaveText(EN.print_driver_form_width)
     const hint = page.getByRole('button', { name: EN.print_driver_forms_title, exact: true })
     await expect(hint).toBeVisible()
-    const labelBox = await label.boundingBox()
-    const hintBox = await hint.boundingBox()
-    expect(labelBox && hintBox, 'label and info hint are both laid out').toBeTruthy()
-    const labelMid = labelBox!.y + labelBox!.height / 2
-    const hintMid = hintBox!.y + hintBox!.height / 2
+    // Both boxes in one frame: read one after the other, a panel still moving puts them apart.
+    const { labelBox, hintBox } = await hint.evaluate((node) => {
+      const box = (element: Element | null) => { const { x, y, width, height } = element!.getBoundingClientRect(); return { x, y, width, height } }
+      return { labelBox: box(document.querySelector('label[for="print-driver-form-width"]')), hintBox: box(node) }
+    })
+    const labelMid = labelBox.y + labelBox.height / 2
+    const hintMid = hintBox.y + hintBox.height / 2
     expect(Math.abs(labelMid - hintMid), 'the info hint sits on the label row').toBeLessThanOrEqual(6)
     expect(hintBox!.x, 'the info hint follows the label').toBeGreaterThan(labelBox!.x)
 
@@ -477,8 +481,8 @@ test('the print panel defaults to printer paper with one width field, and a widt
     // The panel describes what printing does in this mode: the printer paper's
     // width with the capped side margins, and the print dialog settings.
     await expect(page.getByText(EN.print_effective_dimensions.replace('{paper}', '72').replace('{content}', '70'), { exact: true })).toBeVisible()
-    await expect(page.getByText(EN.print_driver_forms_dialog_note.replace('{width}', '72'), { exact: true })).toBeVisible()
-    await expect(page.getByText(EN.print_driver_size_note, { exact: true })).toHaveCount(0)
+    await expect(page.getByText(shown(EN.print_driver_forms_dialog_note.replace('{width}', '72')), { exact: true })).toBeVisible()
+    await expect(page.getByText(shown(EN.print_driver_size_note), { exact: true })).toHaveCount(0)
     await expect(page.getByText(EN.print_margins_printer_paper, { exact: true })).toBeVisible()
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)

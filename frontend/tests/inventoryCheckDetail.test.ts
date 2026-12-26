@@ -75,7 +75,7 @@ const cases: Array<[string, () => Promise<void>]> = [
   ['the check facts fill the slot: status with its note, counted against stock, last checked, last stock change, held, received date', async () => {
     const s = await mount()
     const facts = s.find(node => node.getAttribute('data-inventory-check-detail') !== null, 'check facts').textContent
-    assert.ok(facts.includes('Check statusinventory_check_approval_pending · Two crushed') || facts.includes('Check statusWaiting for approval · Two crushed'), facts)
+    assert.ok(facts.includes('Check statusinventory_check_approval_pending · Two crushed') || facts.includes('Check statusAttention! · Two crushed'), facts)
     assert.ok(facts.includes('Counted5 (−5)'), 'waiting: counted against Before (the stock at the count), amber: ' + facts)
     assert.ok(!/Differs|Checked OK/.test(facts), 'never a Differs or Checked OK on the list detail: ' + facts)
     assert.ok(facts.includes('Last checked@amy'), 'who checked: ' + facts)
@@ -93,6 +93,20 @@ const cases: Array<[string, () => Promise<void>]> = [
     await blind.unmount()
     const quiet = await mount({}, asAdmin, { ...product, last_change_at: null } as unknown as InventoryCheckProduct)
     assert.ok(!quiet.find(node => node.getAttribute('data-inventory-check-detail') !== null, 'facts').textContent.includes('Last stock change'), 'no recorded change: no row')
+  }],
+  // Owner, 24 Dec: "Counted 15 (+9)" beside stock 16. A waiting count typed against one date of 6 carries 6 as its Before.
+  ['a waiting count typed by date prints no difference when the figures its dates showed are not the stock', async () => {
+    const counted = async (quantity: number, lines: Array<{ batch_id: number; scope: 'lot' | 'branch'; counted: number; seen?: number }>) => {
+      const before = lines.reduce((sum, line) => sum + (line.seen ?? 0), 0)
+      const s = await mount({}, asAdmin, { ...product, quantity, check_before: before, check_counted_quantity: 15, check_lines: lines } as unknown as InventoryCheckProduct)
+      const facts = s.find(node => node.getAttribute('data-inventory-check-detail') !== null, 'check facts').textContent
+      await s.unmount()
+      return facts.match(/Counted15( \([^)]*\))?/)?.[0]
+    }
+    assert.equal(await counted(16, [{ batch_id: 7, scope: 'lot', counted: 15, seen: 6 }]), 'Counted15', 'one date of 6 against stock 16: no +9')
+    assert.equal(await counted(16, [{ batch_id: 7, scope: 'lot', counted: 6, seen: 6 }, { batch_id: 9, scope: 'lot', counted: 9, seen: 10 }]), 'Counted15 (−1)', 'every date: the difference stands')
+    assert.equal(await counted(16, [{ batch_id: 7, scope: 'lot', counted: 15 }]), 'Counted15', 'a shown figure that is not known proves nothing')
+    assert.equal(await counted(16, [{ batch_id: 0, scope: 'branch', counted: 15, seen: 16 }]), 'Counted15 (−1)', 'a count typed as one total is measured as before')
   }],
   ['the expiry tier uses the OWN alert window of the product (expiry_alert_days from the received group), and a viewer without received facts sees no expiry at all', async () => {
     const expiry = (offset: number) => offsetDate(offset)

@@ -56,7 +56,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.ok(!(cell(s, 2, 'counted')!.querySelectorAll('span').concat([cell(s, 2, 'counted')!]).some(node => (node.getAttribute('class') ?? '').includes('amber'))), 'a matching count is plain')
     assert.equal(words(s, 2, 'before'), '')
     const pill = s.find(node => node.getAttribute('data-check-waiting') !== null && row(s, 2).contains(node), 'pill')
-    assert.equal(pill.textContent.trim(), 'Waiting for approval')
+    assert.equal(pill.textContent.trim(), 'Attention!')
     assert.ok((row(s, 2).getAttribute('class') ?? '').includes('border-l-amber-500'), 'amber left edge')
     assert.ok(!/emerald|lucide-check /.test(row(s, 2).textContent + (row(s, 2).getAttribute('class') ?? '')), 'no green')
   }],
@@ -122,7 +122,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(Object.hasOwn(en, 'inventory_check_default_note'), false)
     assert.equal(Object.hasOwn(km, 'inventory_check_default_note'), false)
   }],
-  ['the page offers the chips All, Not checked, Waiting for approval and the stat cards Not checked, Waiting; never Checked OK or Differs', async () => {
+  ['the page offers the chips All, Not checked, Attention! and the stat cards Not checked, Waiting; never Checked OK or Differs', async () => {
     const page = readFileSync(new URL('../src/components/inventory/InventoryChecksPage.tsx', import.meta.url), 'utf8')
     assert.ok(page.includes("value: 'waiting'") && page.includes("(['not_checked', 'in_check', 'waiting'] as const)"))
     assert.ok(!page.includes("value: 'ok', label") && !page.includes("value: 'issue', label"), 'no Checked OK or Differs chip')

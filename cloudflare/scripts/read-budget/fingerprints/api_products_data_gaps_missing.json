@@ -1,0 +1,16 @@
+{
+ "products-data-gaps-missing-no-brand-no-category": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "1b6449cc3af3",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?)"
+  ],
+  [
+   "7cabf2680676",
+   "SELECT id, name, sku, image_path, brand, brands, category, categories, updated_at FROM products p WHERE +p.is_"
+  ]
+ ]
+}

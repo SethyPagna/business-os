@@ -3,11 +3,11 @@
 // A client database provisioned from the baseline (baseline + d1_migrations stamp, see
 // ops/scripts/client/provision-database.mjs) must look, to the installed wrangler's own
 // migration runner, like a database that already applied 0001 to 0269. This test provisions a
-// Miniflare D1 file, adds a dummy 0337 beside the 257 real files, and runs the actual
-// `wrangler d1 migrations list` and `apply --local` against it (0270 to 0336 are the real files):
-//   - list names 0270 to 0336 and the dummy 0337 as unapplied
+// Miniflare D1 file, adds a dummy 0338 beside the 258 real files, and runs the actual
+// `wrangler d1 migrations list` and `apply --local` against it (0270 to 0337 are the real files):
+//   - list names 0270 to 0337 and the dummy 0338 as unapplied
 //   - apply runs only 0270 and later, exits 0, and records it
-//   - the schema afterwards equals the full chain + 0337
+//   - the schema afterwards equals the full chain + 0338
 // Everything happens in a temp directory; it never touches .wrangler/state and binds no port.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -20,15 +20,15 @@ const base = require('./harness/client_baseline.cjs')
 const { MIGRATIONS_DIR } = require('./harness/migration_sql.cjs')
 
 const DUMMY = {
-  name: '0337_client_probe.sql',
-  sql: 'CREATE TABLE client_probe_0337 (id INTEGER PRIMARY KEY AUTOINCREMENT, note TEXT);\nALTER TABLE products ADD COLUMN probe_0337 TEXT;\nCREATE INDEX idx_client_probe_0337 ON client_probe_0337 (note);\n',
+  name: '0338_client_probe.sql',
+  sql: 'CREATE TABLE client_probe_0338 (id INTEGER PRIMARY KEY AUTOINCREMENT, note TEXT);\nALTER TABLE products ADD COLUMN probe_0338 TEXT;\nCREATE INDEX idx_client_probe_0338 ON client_probe_0338 (note);\n',
 }
 
 async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bos-client-wrangler-'))
   const persist = path.join(root, 'persist')
   const config = path.join(root, 'wrangler.json')
-  const id = '00000000-0000-0000-0000-000000000337'
+  const id = '00000000-0000-0000-0000-000000000338'
   const wrangler = path.join(path.dirname(require.resolve('wrangler/package.json')), 'bin/wrangler.js')
   const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: 'true' }
   for (const key of Object.keys(env)) if (/^(CLOUDFLARE_|CF_)/.test(key)) delete env[key]
@@ -63,13 +63,13 @@ async function main() {
 
     const listed = run('d1', 'migrations', 'list', 'client-probe')
     assert.equal(listed.status, 0, listed.output)
-    assert.match(listed.output, /0270_permission_extras_materialize\.sql[\s\S]*0337_client_probe\.sql/)
+    assert.match(listed.output, /0270_permission_extras_materialize\.sql[\s\S]*0338_client_probe\.sql/)
     assert.doesNotMatch(listed.output, /0001_init\.sql|0243_stock_schema_epoch\.sql|0269_product_cost_mirror_backfill\.sql/, 'wrangler must see 0001 to 0269 as applied')
-    console.log('PASS wrangler d1 migrations list names 0270 to 0336 and the dummy 0337 as unapplied')
+    console.log('PASS wrangler d1 migrations list names 0270 to 0337 and the dummy 0338 as unapplied')
 
     const applied = run('d1', 'migrations', 'apply', 'client-probe')
     assert.equal(applied.status, 0, applied.output)
-    assert.match(applied.output, /0337_client_probe\.sql/)
+    assert.match(applied.output, /0338_client_probe\.sql/)
     assert.doesNotMatch(applied.output, /0001_init\.sql|0269_product_cost_mirror_backfill\.sql/)
     console.log('PASS wrangler d1 migrations apply --local ran 0270 and later only')
 
@@ -90,14 +90,14 @@ async function main() {
         return `${x.split(' ').slice(0, 2).join(' ')} @${i}: ${JSON.stringify(x.slice(Math.max(0, i - 30), i + 50))} vs ${JSON.stringify(mate.slice(Math.max(0, i - 30), i + 50))}`
       }
       const only = (a, b) => [...a].filter((x) => !b.has(x)).map((x) => firstDiff(x, b))
-      assert.deepEqual({ onlyAfterWrangler: only(got, want), onlyChain: only(want, got) }, { onlyAfterWrangler: [], onlyChain: [] }, 'schema after wrangler applied 0270-0337 differs from the full chain + 0337')
+      assert.deepEqual({ onlyAfterWrangler: only(got, want), onlyChain: only(want, got) }, { onlyAfterWrangler: [], onlyChain: [] }, 'schema after wrangler applied 0270-0338 differs from the full chain + 0338')
       assert.equal(got.size, want.size)
       assert(got.size > 360, `only ${got.size} schema objects compared`)
       const census = base.rowCensus(after)
       for (const table of ['fees', 'organizations', 'user_aliases', 'customers', 'products', 'sales']) assert.equal(census[table] || 0, 0, `${table} must be empty`)
-      assert.deepEqual(census, { d1_migrations: 258, inventory_population_token: 1, system_flags: 9 })
+      assert.deepEqual(census, { d1_migrations: 259, inventory_population_token: 1, system_flags: 9 })
     } finally { after.close(); chain.close() }
-    console.log('PASS ledger lists 258 names, the schema equals the full chain + 0337, and no client rows exist')
+    console.log('PASS ledger lists 259 names, the schema equals the full chain + 0338, and no client rows exist')
 
     const again = run('d1', 'migrations', 'list', 'client-probe')
     assert.match(again.output, /No migrations to apply/i)

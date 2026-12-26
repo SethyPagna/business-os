@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import Sentences from './Sentences.tsx'
 import {
   buildSuggestionMatches,
   nextSuggestionIndex,
@@ -196,7 +197,7 @@ export default function SuggestionTextInput({
             <div className="px-3 py-2 text-[11px] text-gray-400">{loadingLabel || 'Loading...'}</div>
           ) : null}
           {showEmptyHint ? (
-            <div className="px-3 py-2 text-[11px] text-gray-400">{emptyHint}</div>
+            <div className="px-3 py-2 text-[11px] text-gray-400"><Sentences text={emptyHint} /></div>
           ) : null}
           {matches.map((option, index) => (
             <button

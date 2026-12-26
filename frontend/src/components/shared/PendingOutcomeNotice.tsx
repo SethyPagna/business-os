@@ -1,5 +1,6 @@
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
+import Sentences from './Sentences.tsx'
 import { useApp as useAppHook } from '../../app/AppContextCore.tsx'
 import InfoHint from './InfoHint.tsx'
 
@@ -38,7 +39,7 @@ export default function PendingOutcomeNotice({ onRetry, onDiscard, busy = false,
   const buttonClass = 'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg hover:bg-current/10 disabled:cursor-not-allowed disabled:opacity-50'
   return (
     <div role="status" className={`ui-notice is-warn min-w-0 ${className}`.trim()}>
-      <span className="ui-notice-text">{shortMessage}</span>
+      <span className="ui-notice-text"><Sentences text={shortMessage} /></span>
       <InfoHint label={shortMessage} text={detail ?? tr('sale_bulk_pending', 'A previous request has an unknown outcome. Retry the original request or discard it before starting another.')} />
       {onRetry ? <button type="button" className={buttonClass} disabled={busy} onClick={onRetry} aria-label={retryLabel} title={retryLabel}><RefreshCw className="h-4 w-4" aria-hidden="true" /></button> : null}
       {onDiscard ? <button type="button" className={buttonClass} disabled={busy} onClick={onDiscard} aria-label={discardLabel} title={discardLabel}><Trash2 className="h-4 w-4" aria-hidden="true" /></button> : null}

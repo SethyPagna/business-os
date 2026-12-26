@@ -20,7 +20,7 @@ import { sanitizeMediaList } from '../lib/media'
 import { sanitizePortalImageMetadata } from '../lib/portalImagePrivacy'
 import { serveObject } from '../lib/r2'
 import { broadcast } from '../durable-objects/broadcastHub'
-import { generatePortalAiResponse, listPortalAiProviderDisclosures } from '../lib/portalAi'
+import { generatePortalAiResponse, listAgreedChatProviders, listPortalAiProviderDisclosures } from '../lib/portalAi'
 import { ADMIN_MAX_IMAGES_PER_PRODUCT } from '../lib/importImageMatch'
 import { limitSearchTermGroups, normalizeSearchText, SEARCH_MAX_GROUPS, SEARCH_MAX_WORDS, runFuzzyFallbackMatch, tokenizeSearchWords } from '../lib/searchMatch'
 import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, PRODUCT_SEARCH_CANDIDATE_ALIAS, searchCandidateRead } from '../lib/productSearchQuery'
@@ -2039,6 +2039,11 @@ app.post('/ai/chat', async (c) => {
       return c.json({ error: 'Add a question or at least one shopping preference first' }, 400)
     }
 
+    const providers = await listAgreedChatProviders(c.env, config.aiProviderId, body.agreedProviders)
+    if (!providers) {
+      return c.json({ error: 'Confirm the AI data-use notice before sending a request', code: 'ai_data_use_consent_required' }, 400)
+    }
+
     const budget = await reservePortalAiBudget(c.env, visitorFingerprint)
     if (!budget.allowed) {
       c.header('Retry-After', String(budget.retryAfterSeconds))
@@ -2058,6 +2063,7 @@ app.post('/ai/chat', async (c) => {
       question,
       products,
       visitorFingerprint,
+      providers,
     })
 
     const citations = collectRecommendationCitations(response.recommendations)

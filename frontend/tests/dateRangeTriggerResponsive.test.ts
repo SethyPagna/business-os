@@ -80,6 +80,7 @@ const rowCode = transformSync(rowSource, { loader: 'tsx', format: 'cjs', jsx: 'a
 new Function('require', 'module', 'exports', rowCode)((id: string) => {
   if (id.includes('DateTimeRangePicker')) return () => null
   if (id.includes('ChipRail')) return { __esModule: true, default: 'ChipRail', RailChip: 'RailChip' }
+  if (id.includes('railFold')) return { useRailFolds: () => false }
   if (id.includes('statsStripPresets')) return require('../src/components/shared/statsStripPresets.ts')
   return require(id)
 }, rowModule, rowModule.exports)

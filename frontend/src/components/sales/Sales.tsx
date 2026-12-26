@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import type { ComponentProps } from 'react'
 import { toggleMultiValue, isMultiActive } from '../../utils/multiSelect'
@@ -58,8 +59,7 @@ const CustomerSourceModal = lazyRetry(() => import('../contacts/CustomerSourceMo
 const SaleRecordsFloat = lazyRetry(() => import('./SaleRecordsFloat'), 'sales-sale-records-float')
 const CancelSaleModal = lazyRetry(() => import('./CancelSaleModal'), 'sales-cancel-sale-modal')
 // S4-2: the confirmation every sale status change now goes through -- it
-// states the old status, the new one and what happens to stock, and carries
-// the admin-only, lock-gated "Don't touch stock" option.
+// states the old status, the new one and what happens to stock.
 const SaleStatusConfirmModal = lazyRetry(() => import('./SaleStatusConfirmModal'), 'sales-status-confirm-modal')
 const ExportModal = lazyRetry(() => import('./ExportModal'), 'sales-export-modal')
 const SalesImportModal = lazyRetry(() => import('./SalesImportModal'), 'sales-import')
@@ -170,9 +170,8 @@ interface SaleRecord extends Record<string, unknown> {
   updated_at?: string
   sale_status?: string
   status_before_return?: string | null
-  // S4-2 (migration 0114): 1 when an admin deliberately changed this sale's
-  // status without moving stock. The sale stays outside the stock ledger
-  // from then on, so the confirmation says so instead of promising a
+  // S4-2 (migration 0114): 1 on an imported sale whose units the app never
+  // took (set by the import or a migration). It is outside the stock ledger, so the confirmation says so instead of promising a
   // deduction that will not happen.
   stock_skipped?: number
   cashier_name?: string
@@ -269,7 +268,7 @@ type SaleStatusUiResult = boolean | { exchangeRateChanged: number } | { settleme
 
 function statusReplayExtra(request: PreparedSaleStatusRequest): Record<string, unknown> | null {
   const allowedKeys = [
-    'cancel_reason', 'cancel_note', 'cancel_fee_usd', 'cancel_fee_khr', 'cancel_fee_note', 'skip_stock',
+    'cancel_reason', 'cancel_note', 'cancel_fee_usd', 'cancel_fee_khr', 'cancel_fee_note',
     'payment_details', 'expected_exchange_rate', 'replace_existing_payment',
   ] as const
   const entries = allowedKeys
@@ -568,15 +567,14 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
   // routes -- 'single' feeds handleStatusChange with the collected
   // reason/fee payload, 'bulk' feeds handleBulkStatusUpdate.
   const [cancelPrompt, setCancelPrompt] = useState<
-    | { mode: 'single'; saleId: number; notes: string; recordHistory: boolean; label: string }
+    | { mode: 'single'; saleId: number; notes: string; recordHistory: boolean; label: string; stockSkipped: boolean }
     | { mode: 'bulk'; sales: SaleRecord[]; requestSales: SaleRecord[]; sourceStatus: string }
     | null
   >(null)
   const [cancelSaving, setCancelSaving] = useState(false)
   // S4-2 status confirmation: what is about to change, before it changes.
   // 'single' re-enters handleStatusChange with confirmed=true, 'bulk' does
-  // the same for handleBulkStatusUpdate. `skipStock` (admin + unlock) rides
-  // back as the request's skip_stock flag.
+  // the same for handleBulkStatusUpdate.
   const [statusPrompt, setStatusPrompt] = useState<
     | { mode: 'single'; saleId: number; newStatus: string; notes: string; recordHistory: boolean; label: string; fromLabel: string; movesStock: boolean; alreadySkipped: boolean; pendingResult: SingleUseResult<SaleStatusUiResult> }
     | { mode: 'bulk'; nextStatus: string; sales: SaleRecord[]; requestSales: SaleRecord[]; sourceStatus: string; label: string; fromLabel: string; mixed: boolean; movesStock: boolean; alreadySkipped: boolean }
@@ -1330,13 +1328,13 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
         notes,
         recordHistory,
         label: String(previousSale?.receipt_number || `#${numericId}`),
+        stockSkipped: Number(previousSale?.stock_skipped || 0) === 1,
       })
       return false
     }
     // S4-2: the confirmation is a real dialog now, not window.confirm --
-    // it has to show the old status and the new one, and carry the
-    // admin-only "Don't touch stock" lock. Same shape as the cancel prompt
-    // above: first entry opens it and keeps the caller's promise pending,
+    // it has to show the old status and the new one. Same shape as the
+    // cancel prompt above: first entry opens it and keeps the caller's promise pending,
     // then the dialog resolves that same request with the confirmed write's
     // result. This is how an open detail receives the authoritative updated_at
     // for a following payment write. An undo/redo replay (recordHistory=false)
@@ -2290,7 +2288,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         ])
       }
     } catch (error) {
-      notify(getErrorMessage(error, translateOr('load_failed', 'Unable to load choices.')), 'error')
+      notify(getErrorMessage(error, translateOr('load_failed', 'Not loaded')), 'error')
       return
     }
     setBulkChangePrompt({
@@ -2350,7 +2348,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       })
     } catch (error) {
       if ((error as { name?: string } | null)?.name === 'AbortError') throw error
-      notify(getErrorMessage(error, translateOr('load_failed', 'Unable to load choices.')), 'error')
+      notify(getErrorMessage(error, translateOr('load_failed', 'Not loaded')), 'error')
       throw error
     }
   }
@@ -2401,8 +2399,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
     // S4-2: a BULK status flip is exactly what deducted 9 already-counted
     // units on Sep 3 2026 -- it used to apply the moment the button was
     // pressed, with no confirmation at all. It now goes through the same
-    // dialog as a single change, which states the before/after and offers
-    // the admin-only "Don't touch stock" lock for the whole batch.
+    // dialog as a single change, which states the before/after.
     if (!confirmed && !extra) {
       const distinctStatuses = Array.from(new Set(scopeSales.map((sale) => saleStatusDisplay(sale).status)))
       finishSingleAction(bulkStatusInFlightRef)
@@ -2415,9 +2412,9 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         label: translateOr('sale_status_confirm_count', '{n} sales', 'ការលក់ {n}').replace('{n}', String(scopeSales.length)),
         fromLabel: distinctStatuses.map((status) => getStatusLabel(status, t)).join(', '),
         mixed: distinctStatuses.length > 1,
-        // "Can this batch move stock at all" -- true if ANY selected sale's
-        // own transition crosses the held() line.
-        movesStock: distinctStatuses.some((status) => transitionMovesStock(status, nextStatus)),
+        // "Can this batch move stock at all" -- true if ANY selected sale that
+        // is inside the stock ledger crosses the held() line.
+        movesStock: scopeSales.some((sale) => Number(sale.stock_skipped || 0) !== 1 && transitionMovesStock(saleStatusDisplay(sale).status, nextStatus)),
         // Only meaningful when the whole batch is already outside the stock
         // ledger; a mixed batch still moves stock for the rest.
         alreadySkipped: selectedSales.length > 0 && selectedSales.every((sale) => Number(sale.stock_skipped || 0) === 1),
@@ -2441,7 +2438,6 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         }),
         target_status: nextStatus,
         ...(sourceStatus ? { source_status: sourceStatus } : {}),
-        skip_stock: (extra as Record<string, unknown> | null)?.skip_stock === true,
         ...(!perSaleCancel ? sharedCancellation : {}),
       }
       // Preserve the entire frozen body before sending. A retry must not use
@@ -2460,7 +2456,9 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       // The review saw that sale as paid, so this page's copy of it is stale:
       // reload, and the next review names it.
       const unpaid = (error as { code?: string } | null)?.code === 'insufficient_payment_for_status'
-      if (unpaid || (!retryRequest && directMutationRefusedBeforeWrite(error))) {
+      // A request saved before the retired tick can never succeed (a committed one is answered by its receipt).
+      const retired = (error as { code?: string } | null)?.code === 'sale_skip_stock_retired'
+      if (unpaid || retired || (!retryRequest && directMutationRefusedBeforeWrite(error))) {
         savePendingBulkRequest(null)
         void loadSales(true)
       }
@@ -2468,7 +2466,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         ? translateOr('sale_settlement_full_required', 'The full sale balance must be covered before completing it.')
         // A group cancel whose lost fee holds riel that is not whole 100៛ notes (the fee field marks it inline first).
         : (error as { code?: string } | null)?.code === 'riel_cash_not_hundreds' ? translateOr('riel_cash_not_hundreds', 'Cash riel must be whole 100៛ notes.', 'រៀលសាច់ប្រាក់ ត្រូវគត់ ១០០៛។')
-        : getErrorMessage(error, translateOr('update_failed', 'Unable to update the selected sales.')), 'error')
+        : getErrorMessage(error, translateOr('update_failed', 'Changes not saved')), 'error')
     } finally {
       finishSingleAction(bulkStatusInFlightRef)
       setBulkStatusSaving('')
@@ -2529,7 +2527,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         notify(translateOr('riel_cash_not_hundreds', 'Cash riel must be whole 100៛ notes.', 'រៀលសាច់ប្រាក់ ត្រូវគត់ ១០០៛។'), 'error')
         return false
       }
-      notify(cancelled ? cancelledRefusalMessage() : getErrorMessage(error, translateOr('update_failed', 'Unable to update the selected sales.')), 'error')
+      notify(cancelled ? cancelledRefusalMessage() : getErrorMessage(error, translateOr('update_failed', 'Changes not saved')), 'error')
       return false
     } finally {
       finishSingleAction(bulkStatusInFlightRef)
@@ -2580,7 +2578,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
     } catch (error) {
       const code = (error as { code?: string } | null)?.code
       const cancelled = saleCancelledRefusal(error)
-      notify(code === 'window' ? driverWindowClosedMessage() : cancelled ? cancelledRefusalMessage() : getErrorMessage(error, translateOr('update_failed', 'Unable to update the selected sales.')), 'error')
+      notify(code === 'window' ? driverWindowClosedMessage() : cancelled ? cancelledRefusalMessage() : getErrorMessage(error, translateOr('update_failed', 'Changes not saved')), 'error')
       void loadSales(true)
       return null
     }
@@ -2705,7 +2703,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       if (!retryRequest && isKnownUncommittedSaleCustomerChangeError(error)) savePendingBulkFieldRequest(null)
       notify((error as { code?: string } | null)?.code === 'loyalty_reassignment_requires_reconciliation'
         ? translateOr('sale_customer_loyalty_blocked', 'This customer change affects loyalty points and needs reconciliation. The sale was not changed. Ask an administrator to review it.')
-        : saleCancelledRefusal(error) ? cancelledRefusalMessage() : getErrorMessage(error, translateOr('update_failed', 'Unable to update the selected sales.')), 'error')
+        : saleCancelledRefusal(error) ? cancelledRefusalMessage() : getErrorMessage(error, translateOr('update_failed', 'Changes not saved')), 'error')
       return false
     } finally { finishSingleAction(bulkStatusInFlightRef); setBulkFieldSaving(false); setSaleCustomerSaving(false) }
   }
@@ -2996,7 +2994,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       ) : null}
       {canBulkSales && pendingBulkRequest ? (
         <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border p-3 text-sm">
-          <span>{translateOr('sale_bulk_pending', 'A previous request has an unknown outcome. Retry the original request or discard it before starting another.')}</span>
+          <span><Sentences text={translateOr('sale_bulk_pending', 'A previous request has an unknown outcome. Retry the original request or discard it before starting another.')} /></span>
           <button type="button" className="btn-secondary" disabled={!!bulkStatusSaving || !canChangeSaleStatus} onClick={() => handleBulkStatusUpdate(pendingBulkRequest.target_status, null, true, true)}>{translateOr('sale_bulk_retry', 'Retry original request')}</button>
           <button type="button" className="btn-secondary" disabled={!!bulkStatusSaving} onClick={() => {
             void confirmDiscardRetry().then((confirmed) => { if (confirmed) savePendingBulkRequest(null) })
@@ -3024,7 +3022,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
 
       {salesReadError && !loading ? (
         <div role="alert" className="ui-error mb-3 flex flex-wrap items-center justify-between gap-2">
-          <span>{salesReadError}</span>
+          <span><Sentences text={salesReadError} /></span>
           <button type="button" onClick={retrySalesReads} className="btn-secondary px-3 py-1 text-xs">
             {t('retry') || 'Retry'}
           </button>
@@ -3261,8 +3259,6 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
             toLabel={getStatusLabel(statusPrompt.mode === 'single' ? statusPrompt.newStatus : statusPrompt.nextStatus, t)}
             mixed={statusPrompt.mode === 'bulk' ? statusPrompt.mixed : false}
             movesStock={statusPrompt.movesStock}
-            // Admin only, both here and in the Worker (isAdminControlUser).
-            canSkipStock={isAdmin}
             alreadySkipped={statusPrompt.alreadySkipped}
             saving={statusConfirmSaving}
             onClose={() => {
@@ -3274,24 +3270,20 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
               }
               setStatusPrompt((current) => current === prompt ? null : current)
             }}
-            onConfirm={async (skipStock) => {
+            onConfirm={async () => {
               if (!statusPrompt || statusConfirmSaving) return
-              // skip_stock only ever leaves here when an admin unlocked and
-              // ticked it; the Worker refuses it for anyone else with a 403
-              // rather than quietly performing a stock-moving transition.
-              const skipExtra = skipStock ? { skip_stock: true } : null
               setStatusConfirmSaving(true)
               try {
                 if (statusPrompt.mode === 'single') {
                   const prompt = statusPrompt
-                  const result = await handleStatusChange(prompt.saleId, prompt.newStatus, prompt.notes, prompt.recordHistory, skipExtra, true)
+                  const result = await handleStatusChange(prompt.saleId, prompt.newStatus, prompt.notes, prompt.recordHistory, null, true)
                   if (pendingStatusResultRef.current === prompt.pendingResult) {
                     pendingStatusResultRef.current = null
                     prompt.pendingResult.settle(result)
                   }
                   setStatusPrompt((current) => current === prompt ? null : current)
                 } else {
-                  await handleScopedBulkStatusUpdate(statusPrompt.nextStatus, skipExtra, true, false, statusPrompt.sales, statusPrompt.sourceStatus, statusPrompt.requestSales)
+                  await handleScopedBulkStatusUpdate(statusPrompt.nextStatus, null, true, false, statusPrompt.sales, statusPrompt.sourceStatus, statusPrompt.requestSales)
                   setStatusPrompt(null)
                 }
               } finally {
@@ -3304,7 +3296,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       ) : null}
       {(canBulkSales || (canAmendSales && pendingBulkFieldRequest?.action.kind === 'delivery_contact' && pendingBulkFieldRequest.items.length === 1)) && pendingBulkFieldRequest ? (
         <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border p-3 text-sm">
-          <span>{translateOr('sale_bulk_pending', 'A previous request has an unknown outcome. Retry the original request or discard it before starting another.')}</span>
+          <span><Sentences text={translateOr('sale_bulk_pending', 'A previous request has an unknown outcome. Retry the original request or discard it before starting another.')} /></span>
           <button type="button" className="btn-secondary" disabled={bulkFieldSaving} onClick={() => {
             const kind = pendingBulkFieldRequest.action.kind
             if (kind === 'customer_name') {
@@ -3348,6 +3340,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
           {cancelPrompt.mode === 'single' ? (
             <CancelSaleModal
               label={cancelPrompt.label}
+              stockSkipped={cancelPrompt.stockSkipped}
               saving={cancelSaving}
               onClose={() => { if (!cancelSaving) setCancelPrompt(null) }}
               onConfirm={async (payload) => {
@@ -3359,7 +3352,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
             />
           ) : (
             <BulkSaleCancelModal
-              sales={cancelPrompt.sales.map((sale) => ({ id: Number(sale.id), receipt: String(sale.receipt_number || `#${sale.id}`) }))}
+              sales={cancelPrompt.sales.map((sale) => ({ id: Number(sale.id), receipt: String(sale.receipt_number || `#${sale.id}`), stockSkipped: Number(sale.stock_skipped || 0) === 1 }))}
               saving={cancelSaving}
               onClose={() => { if (!cancelSaving) setCancelPrompt(null) }}
               onConfirm={async (drafts) => {

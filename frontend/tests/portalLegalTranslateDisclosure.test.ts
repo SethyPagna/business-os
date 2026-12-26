@@ -140,7 +140,7 @@ assert.match('Google\'s translation script may also write it', EN_HEDGE, 'contro
 assert.match('ក៏អាចសរសេរវាដែរ', KM_CAN_ALSO, 'control: the Khmer can-also pattern catches the retired wording')
 assert.match(PORTAL_LEGAL_EN[googtrans.lifetimeKey], /translation is paused/)
 assert.equal(rowByName.get(AI_CONSENT_STORAGE_KEY)?.kindKey, 'portal_legal_kind_local', 'the assistant-consent key has a local-storage row')
-assert.match(PORTAL_LEGAL_EN[rowByName.get(AI_CONSENT_STORAGE_KEY)!.purposeKey], /Stores whether you agreed to send questions to the AI assistant\. It is kept on this device only/)
+assert.match(PORTAL_LEGAL_EN[rowByName.get(AI_CONSENT_STORAGE_KEY)!.purposeKey], /Stores whether you agreed to send questions to the AI assistant, and which AI companies were named to you\. It is kept on this device only/)
 assert.match(PORTAL_LEGAL_EN[rowByName.get('business-os-portal-list-images-v1')!.purposeKey], /Pictures for the products in your list, on this device/)
 
 // 3. Every storage key the storefront names in code has a row, and every row names a key that exists.

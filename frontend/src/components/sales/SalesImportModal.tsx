@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useRef, useState } from 'react'
 import Modal from '../shared/Modal'
 import { useApp as useAppHook } from '../../AppContext.tsx'
@@ -276,14 +277,14 @@ export default function SalesImportModal({ onClose, onDone }: ImportModalProps) 
         />
       ) : <div className="space-y-4">
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          {tr('sales_import_help', 'Import sales from CSV rows grouped by receipt number. Each row should describe one sold product line.', 'នាំចូលការលក់ពីជួរ CSV ដែលដាក់ជាក្រុមតាមលេខបង្កាន់ដៃ។ មួយជួរគួរតែតំណាងឱ្យមួយបន្ទាត់ផលិតផលដែលបានលក់។')}
+          <Sentences text={tr('sales_import_help', 'Import sales from CSV rows grouped by receipt number. Each row should describe one sold product line.', 'នាំចូលការលក់ពីជួរ CSV ដែលដាក់ជាក្រុមតាមលេខបង្កាន់ដៃ។ មួយជួរគួរតែតំណាងឱ្យមួយបន្ទាត់ផលិតផលដែលបានលក់។')} />
         </p>
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          {tr(
+          <Sentences text={tr(
             'sales_import_stock_help',
             "This just records history and links each line to a product -- it never changes stock on its own. The one exception is sale_status \"returned\" / \"partial_return\": that restocks the returned_quantity (batch_label optional, to restock a specific received date).",
             'នេះគ្រាន់តែកត់ត្រាប្រវត្តិ ហើយភ្ជាប់ជួរនីមួយៗទៅផលិតផល -- វាមិនផ្លាស់ប្តូរស្តុកដោយខ្លួនឯងទេ។ករណីលើកលែងតែមួយគត់គឺ sale_status "returned" / "partial_return"៖ វានឹងបន្ថែម returned_quantity ត្រឡប់ទៅស្តុកវិញ (batch_label ជាជម្រើស សម្រាប់ត្រឡប់ទៅថ្ងៃចូលជាក់លាក់)។',
-          )}
+          )} />
         </p>
         <CsvImportPreview
           columnsLabel={t('csv_columns_header') || 'Columns'}
@@ -315,11 +316,11 @@ export default function SalesImportModal({ onClose, onDone }: ImportModalProps) 
               {tr('sales_import_accrue_loyalty', 'Count loyalty points for these sales', 'គិតពិន្ទុសមាជិកសម្រាប់ការលក់ទាំងនេះ')}
             </span>
             <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">
-              {tr(
+              <Sentences text={tr(
                 'sales_import_accrue_loyalty_hint',
                 'Off by default: historical sales usually should not add points to customer balances. Turn on only if these sales should earn points.',
                 'បិទតាមលំនាំដើម៖ ការលក់ប្រវត្តិសាស្ត្រជាធម្មតាមិនគួរបន្ថែមពិន្ទុទៅសមតុល្យអតិថិជនទេ។ បើកតែក្នុងករណីការលក់ទាំងនេះគួរទទួលបានពិន្ទុ។',
-              )}
+              )} />
             </span>
           </span>
         </label>
@@ -331,7 +332,7 @@ export default function SalesImportModal({ onClose, onDone }: ImportModalProps) 
             </div>
             {result.errors?.length ? (
               <div className="ui-error mt-2 space-y-1">
-                {result.errors.map((message, index) => <div key={`${message}-${index}`}>{message}</div>)}
+                {result.errors.map((message, index) => <div key={`${message}-${index}`}><Sentences text={message} /></div>)}
               </div>
             ) : null}
           </div>

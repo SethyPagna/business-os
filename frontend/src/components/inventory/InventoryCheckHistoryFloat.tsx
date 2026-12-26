@@ -1,5 +1,6 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Fragment, type ReactNode } from 'react'
-import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import Modal from '../shared/Modal.tsx'
 import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
 import type { InventoryCheckHistoryEvent } from '../../api/inventoryChecksTransport.ts'
@@ -62,8 +63,8 @@ export default function InventoryCheckHistoryFloat({ page, history, error, onPag
   return <Modal title={label(t, 'history', 'History')} onClose={onClose} keyboard size="sm" unsavedChanges="read-only">
     {pager ? <div data-inventory-check-history-pager="top"><TopPager>{pager}</TopPager></div> : null}
     {error ? <div role="alert" className="ui-error flex items-center justify-between gap-2">
-      <span className="min-w-0 break-words">{error}</span>
-      <button type="button" className={toolbarIconButtonClassName} aria-label={label(t, 'retry', 'Retry')} title={label(t, 'retry', 'Retry')} onClick={onRetry}><RotateCcw className="h-4 w-4" aria-hidden="true" /></button>
+      <span className="min-w-0 break-words"><Sentences text={error} /></span>
+      <button type="button" className={toolbarIconButtonClassName} aria-label={label(t, 'retry', 'Retry')} title={label(t, 'retry', 'Retry')} onClick={onRetry}><RefreshCw className="h-4 w-4" aria-hidden="true" /></button>
     </div> : !history
       ? <ul className="divide-y" aria-busy="true" data-inventory-check-history-skeleton>
         <li className="sr-only" role="status">{label(t, 'loading', 'Loading...')}</li>

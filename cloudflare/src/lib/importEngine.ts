@@ -2572,9 +2572,9 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
       byPhone.set(phoneKey, contacts)
     }
     if (str(record.name)) {
-      const contacts = byName.get(lower(record.name)) || []
+      const contacts = byName.get(normalizeContactName(record.name)) || []
       contacts.push(record)
-      byName.set(lower(record.name), contacts)
+      byName.set(normalizeContactName(record.name), contacts)
     }
     if (byMembership && str((record as { membership_number?: unknown }).membership_number)) {
       const membershipKey = lower(str((record as { membership_number?: unknown }).membership_number))
@@ -2691,7 +2691,7 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
       && selectedTargetValue > 0
     const selectedTargetId = hasSelectedTarget ? selectedTargetValue : NaN
     const rawNameMatches = !membershipMatch && !phoneMatch
-      ? [...(byName.get(lower(name)) || [])].sort((a, b) => Number(a.id) - Number(b.id))
+      ? [...(byName.get(normalizeContactName(name)) || [])].sort((a, b) => Number(a.id) - Number(b.id))
       : []
     // A name match is this app's best guess, not a real identifier the way
     // phone (suppliers/delivery contacts) or membership_number (customers)
@@ -2724,7 +2724,7 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
     // legitimate name change is common (marriage, correction), but
     // surfaced so a reviewer can catch the "this really is someone else's
     // number" case before it merges in silently.
-    const membershipNameMismatch = !!(membershipMatch && name && str(membershipMatch.name) && lower(name) !== lower(str(membershipMatch.name)))
+    const membershipNameMismatch = !!(membershipMatch && name && str(membershipMatch.name) && normalizeContactName(name) !== normalizeContactName(membershipMatch.name))
     // Contact Options (up to 3 extra name/phone/email/address-or-area
     // entries per contact -- see contactOptions.ts) come from either the
     // legacy indexed contact_label_1../contact_address_1.. CSV columns or a
@@ -2979,7 +2979,7 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
     // instead of queuing a write that manual add would refuse.
     const pendingIndex = pendingMembership?.index
       ?? pendingPhone?.index
-      ?? (forceCreate ? null : pendingCreateByName.get(lower(name)))
+      ?? (forceCreate ? null : pendingCreateByName.get(normalizeContactName(name)))
     if (pendingIndex != null) {
       const pending = results[pendingIndex]
       const pendingData = pending.data as Record<string, unknown>
@@ -3010,11 +3010,11 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
     // was a same-name match/collision this row bypassed) -- kept as a
     // (non-serious) warning purely for the applied-results audit trail, not
     // to re-prompt review of something the reviewer just explicitly decided.
-    const forcedNote: ImportRowWarning[] = forceCreate && (rawNameMatches.length > 0 || pendingCreateByName.has(lower(name)))
+    const forcedNote: ImportRowWarning[] = forceCreate && (rawNameMatches.length > 0 || pendingCreateByName.has(normalizeContactName(name)))
       ? [{ kind: 'other', message: `Created as a separate contact from "${name}" on file/record, per reviewer override.` }]
       : []
     const createWarnings = [...forcedNote]
-    if (!forceCreate) pendingCreateByName.set(lower(name), results.length)
+    if (!forceCreate) pendingCreateByName.set(normalizeContactName(name), results.length)
     rememberPendingPhones(results.length, row._rowNumber, data)
     if (table === 'customers' && membershipKey) pendingCreateByMembership.set(membershipKey, { index: results.length, rowNumber: row._rowNumber, name })
     results.push({
@@ -5809,6 +5809,9 @@ type DuplicateProductSnapshotGroup = {
   expected_quantity: number
   created_in_job: number
   received_date: string
+  row_number: number
+  addressed_id: number | null
+  addressed_name: string | null
 }
 
 // A catalog snapshot may legitimately contain more than one row for the same
@@ -5834,7 +5837,10 @@ export async function reconcileDuplicateProductSnapshotRows(db: D1Compat, jobId:
         CAST(json_extract(result_json, '$.data.branch_id') AS INTEGER) AS branch_id,
         CAST(COALESCE(json_extract(result_json, '$.data.stock_quantity'), 0) AS REAL) AS quantity,
         json_extract(result_json, '$.data.received_date') AS received_date,
-        action
+        action,
+        row_number,
+        json_extract(result_json, '$.data.branch_redirect_addressed_id') AS addressed_id,
+        json_extract(result_json, '$.data.branch_addressed_name') AS addressed_name
       FROM import_job_rows
       WHERE job_id = @id
         AND phase = 'apply'
@@ -5846,6 +5852,9 @@ export async function reconcileDuplicateProductSnapshotRows(db: D1Compat, jobId:
       branch_id,
       SUM(quantity) AS expected_quantity,
       MIN(received_date) AS received_date,
+      MIN(row_number) AS row_number,
+      MAX(addressed_id) AS addressed_id,
+      MAX(addressed_name) AS addressed_name,
       SUM(CASE WHEN action = 'create' THEN 1 ELSE 0 END) AS created_in_job
     FROM normalized
     WHERE product_id IS NOT NULL AND branch_id IS NOT NULL
@@ -5866,7 +5875,11 @@ export async function reconcileDuplicateProductSnapshotRows(db: D1Compat, jobId:
     ...planReconcileBranchSnapshot({
     productId: Number(group.product_id), branchId: Number(group.branch_id),
     quantity: Number(group.expected_quantity), receivedDate: group.received_date,
-  }).map((statement) => ({ sql: statement.sql, params: statement.params as Record<string, unknown> })),
+    source: { jobId, rowNumber: Number(group.row_number) },
+  }).map((statement) => ({ sql: statement.sql, params: statement.params as Record<string, unknown> }))
+    // Rows sent on to another branch keep the closed branch's name on their movement, as every import movement does.
+    .map((statement) => (group.addressed_id == null ? statement
+      : labelAddressedMovements([statement], { branch_redirect_addressed_id: group.addressed_id, branch_addressed_name: group.addressed_name })[0])),
   ]), D1_IMPORT_BATCH_CHUNK_SIZE, true)
   return groups.length
 }
@@ -7701,6 +7714,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
               rowWriteGroup.push(...planReconcileBranchSnapshot({
                 productId: Number(r.existingId), branchId: Number(d.branch_id),
                 quantity: Number(d.stock_quantity), receivedDate: String(d.received_date), batchId: nextBatchId,
+                source: { jobId, rowNumber: r.rowNumber },
               }).map((statement) => ({ sql: statement.sql, params: statement.params as Record<string, unknown> })))
             }
             // Re-derive the aggregate total from branch_stock every time
@@ -7796,6 +7810,30 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
                 sql: `INSERT INTO branch_batch_stock (batch_id, branch_id, quantity) VALUES (@batchId, @branchId, @qty)`,
                 params: { batchId, branchId: d.branch_id, qty: d.stock_quantity },
             })
+            // The opening stock arrives as a movement too, as every other import receipt does.
+            if (Number(d.stock_quantity) > 0) {
+              rowWriteGroup.push({
+                // The person is the job's approver, as on the replaced-figure movement.
+                sql: `INSERT INTO inventory_movements
+                        (product_id, product_name, branch_id, branch_name, movement_type, quantity,
+                         unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, created_at, batch_id, user_id, user_name)
+                      SELECT @productId, @productName, @branchId,
+                        (SELECT name FROM branches WHERE id = @branchId), 'add', @qty,
+                        @unitCostUsd, NULL,
+                        @receiptTotalCostUsd, NULL,
+                        @reason, @receivedAt, @batchId, who.id, (SELECT COALESCE(name, username) FROM users WHERE id = who.id)
+                      FROM (SELECT (SELECT COALESCE(json_extract(policy_json, '$.apply_authorized_by_id'), created_by_id) FROM import_jobs WHERE id = @jobId) AS id) who`,
+                params: {
+                  jobId,
+                  productId: newId, productName: d.name, branchId: d.branch_id,
+                  qty: d.stock_quantity, unitCostUsd: receiptUnitCostUsd,
+                  receiptTotalCostUsd: receiptUnitCostUsd == null ? null : multiplyMoney4(receiptUnitCostUsd, Number(d.stock_quantity)),
+                  reason: `Product import ${jobId}, row ${r.rowNumber}`,
+                  receivedAt: d.received_date,
+                  batchId,
+                },
+              })
+            }
             {
               const createdBatch: ReceiptLotCandidate = {
                 id: batchId,

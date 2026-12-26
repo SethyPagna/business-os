@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ButtonHTMLAttributes, ComponentType, ReactNode } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
@@ -165,6 +166,8 @@ interface OauthClient {
 }
 
 interface DriveSyncStatus {
+  // false: this shop has no Google client, so Drive cannot be connected.
+  configured?: boolean
   clientId?: string
   folderName?: string
   deleteMissing?: boolean
@@ -386,11 +389,11 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal }: { copy: CopyF
     >
       <ShieldAlert className="h-4 w-4 shrink-0" />
       <span className={`font-semibold leading-relaxed${auditPending ? ' min-w-0 flex-1' : ''}`}>
-        {auditPending
+        <Sentences text={auditPending
           ? copy('restore_audit_pending_title', 'Restored, but not recorded in the audit log. Writes are paused.')
           : failed
             ? copy('restore_maintenance_failed', 'A restore CRASHED mid-way -- the database is read-only and half-restored')
-            : copy('restore_maintenance_running', 'Restore in progress -- the system is read-only')}
+            : copy('restore_maintenance_running', 'Restore in progress -- the system is read-only')} />
       </span>
       {detail ? <span className="min-w-0 flex-1 truncate text-xs opacity-90" title={detail}>{detail}</span> : null}
       {failed ? (
@@ -429,7 +432,7 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal }: { copy: CopyF
       ) : null}
       {auditPending ? (
         <p className="basis-full text-xs leading-relaxed opacity-90">
-          {copy('restore_audit_pending_hint', 'Clear maintenance, then run the same restore again straight away. The second run replaces all data with the backup again and records the restore.')}
+          <Sentences text={copy('restore_audit_pending_hint', 'Clear maintenance, then run the same restore again straight away. The second run replaces all data with the backup again and records the restore.')} />
         </p>
       ) : null}
       {confirmDialog}
@@ -616,7 +619,7 @@ function JobProgressCard({ job, copy, onClear, onCancel }: JobProgressCardProps)
     <div data-testid="backup-job-progress" className={`mt-4 rounded-2xl border p-4 text-sm ${failed ? 'ui-error' : completed ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200' : 'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900/40 dark:bg-blue-900/20 dark:text-blue-100'}`}>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <div className="font-semibold">{job.message || copy('job_running', 'Working...')}</div>
+          <div className="font-semibold"><Sentences text={job.message || copy('job_running', 'Working...')} /></div>
           <div className="mt-1 text-xs opacity-80" data-testid="backup-job-meta">
             {job.type || 'system job'} | {job.phase || job.status || 'queued'}
           </div>
@@ -672,7 +675,7 @@ function DoctorStatusPill({ label, check }: DoctorStatusPillProps) {
         <CheckCircle2 className={`h-3.5 w-3.5 ${ok ? 'text-emerald-600 dark:text-emerald-300' : 'text-amber-600 dark:text-amber-300'}`} />
         <span>{label}</span>
       </div>
-      {check?.message ? <div className="mt-1 break-words opacity-80">{check.message}</div> : null}
+      {check?.message ? <div className="mt-1 break-words opacity-80"><Sentences text={check.message} /></div> : null}
     </div>
   )
 }
@@ -725,7 +728,9 @@ function IntegrationDoctorCard({ copy, notify, active, driveInPlan = true, autoB
 
   const checks = doctor?.checks || {}
   const runtime = doctor?.runtime || {}
-  const drive = checks.googleDrive || {}
+  const drive = checks.googleDrive?.status === 'not_set_up'
+    ? { ...checks.googleDrive, message: copy('drive_sync_not_set_up', 'Google Drive is not set up for this shop.') }
+    : checks.googleDrive || {}
   const google_login = checks.googleLogin || {}
   const storage = checks.objectStorage || {}
   const oauth = doctor?.expectedOauth || {}
@@ -1532,6 +1537,31 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
 
   const activeDriveJobRunning = ['queued', 'running', 'cancelling'].includes(String(activeJob?.status || '').toLowerCase())
 
+  if (status?.configured === false) {
+    return (
+      <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between" data-testid="backup-drive-not-set-up">
+        <div className="text-sm text-gray-600 dark:text-gray-300">
+          <p className="flex items-center gap-2">
+            <Cloud className="h-4 w-4 shrink-0" />
+            {copy('drive_sync_not_set_up', 'Google Drive is not set up for this shop.')}
+          </p>
+          {status.connected && status.lastSyncedAt ? (
+            <p className="mt-1 text-amber-700 dark:text-amber-300">
+              {copy('drive_sync_no_copies_since', 'No Drive copies since {date}.').replace('{date}', formatDateTime(status.lastSyncedAt))}
+            </p>
+          ) : null}
+        </div>
+        {canControl && status.connected ? (
+          <PathActionButton data-testid="backup-drive-disconnect-stored" onClick={disconnect} disabled={!!busy}>
+            <Link2Off className="h-4 w-4" />
+            {busy === 'disconnect' ? copy('disconnecting', 'Disconnecting...') : copy('disconnect', 'Disconnect')}
+          </PathActionButton>
+        ) : null}
+        {driveConfirmDialog}
+      </div>
+    )
+  }
+
   return (
     <div className="card p-5 sm:p-6">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
@@ -1544,7 +1574,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
             {copy('drive_sync_desc', 'Mirror Cloudflare backups to Google Drive on an optional background schedule.')}
           </p>
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            {copy('drive_sync_images_note', 'A Google Drive copy restores images only while they are still kept in the app’s own backups. Any image no longer kept is listed as missing when you restore.')}
+            <Sentences text={copy('drive_sync_images_note', 'A Google Drive copy restores images only while they are still kept in the app’s own backups. Any image no longer kept is listed as missing when you restore.')} />
           </p>
         </div>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -1574,7 +1604,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
               : copy('drive_sync_secret_env_missing', 'Missing from server env')}
           </div>
           <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-            {copy('drive_sync_secret_env_note', 'The secret is never typed or shown in the browser. Store it as a Cloudflare Worker secret when Google Drive sync is enabled.')}
+            <Sentences text={copy('drive_sync_secret_env_note', 'The secret is never typed or shown in the browser. Store it as a Cloudflare Worker secret when Google Drive sync is enabled.')} />
           </p>
         </div>
         <label className="grid gap-1.5 text-sm text-gray-600 dark:text-gray-300">
@@ -1622,7 +1652,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
             ))}
           </div>
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            {copy('drive_sync_interval_note', 'Business OS checks every 6 hours by default (quick choices 1, 3, 6, 12, or 24 hours), but a backup is made only once a day after the shop closes, so Google Drive usually receives one new copy a day. Google Drive keeps up to 10 backup versions.')}
+            <Sentences text={copy('drive_sync_interval_note', 'Business OS checks every 6 hours by default (quick choices 1, 3, 6, 12, or 24 hours), but a backup is made only once a day after the shop closes, so Google Drive usually receives one new copy a day. Google Drive keeps up to 10 backup versions.')} />
           </p>
         </label>
       </div>
@@ -1653,7 +1683,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
           {copy('drive_sync_setup_note', 'Add this exact redirect URI to your Google OAuth client, then connect the Drive account that should store the mirrored Business OS data folder.')}
         </div>
         <div className="mt-2 text-xs text-blue-700 dark:text-blue-200">
-          {copy('drive_sync_credential_retention_note', 'Disconnect keeps these app credentials in place so reconnecting stays easy. Use Forget app credentials only when you intentionally want to remove them.')}
+          <Sentences text={copy('drive_sync_credential_retention_note', 'Disconnect keeps these app credentials in place so reconnecting stays easy. Use Forget app credentials only when you intentionally want to remove them.')} />
         </div>
       </div>
 
@@ -1692,7 +1722,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
 
       {status?.lastError ? (
         <div className="ui-error mt-3">
-          {status.lastError}
+          <Sentences text={status.lastError} />
         </div>
       ) : null}
 
@@ -1858,7 +1888,7 @@ function DriveRemovalOnly({ copy, notify, askToConfirm, active }: {
   }
   return (
     <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between" data-testid="backup-drive-removal-only">
-      <p className="text-sm text-gray-600 dark:text-gray-300">{copy('plan_drive_remove_stored', 'Google Drive is not in your plan. A saved connection is still stored.')}</p>
+      <p className="text-sm text-gray-600 dark:text-gray-300"><Sentences text={copy('plan_drive_remove_stored', 'Google Drive is not in your plan. A saved connection is still stored.')} /></p>
       <PathActionButton data-testid="backup-drive-removal" onClick={remove} disabled={working}>
         <Link2Off className="h-4 w-4" />
         {working ? copy('disconnecting', 'Disconnecting...') : copy('disconnect', 'Disconnect')}
@@ -2145,6 +2175,7 @@ export default function Backup() {
         <div className="flex min-w-0 items-center gap-2">
           <SectionSwitcher
             label=""
+            name={copy('backup', 'Backup')}
             className="min-w-0 flex-1"
             options={backupSectionOptions}
             value={backupSection}
@@ -2173,9 +2204,9 @@ export default function Backup() {
             {copy('export_backup_title', 'Export backup')}
           </h2>
           <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
-            {!autoBackupInPlan
+            <Sentences text={!autoBackupInPlan
               ? copy('export_backup_cloudflare_desc_manual', 'Creates a full backup of your shop data: settings, users, stock, sales and returns, with what is needed to restore it.')
-              : copy('export_backup_cloudflare_desc', 'Creates a full backup of your shop data: settings, users, stock, sales and returns, with what is needed to restore it. Automatic backups run once a day after the shop closes and keep the newest 7 days.')}
+              : copy('export_backup_cloudflare_desc', 'Creates a full backup of your shop data: settings, users, stock, sales and returns, with what is needed to restore it. Automatic backups run once a day after the shop closes and keep the newest 7 days.')} />
           </p>
           <div className="mb-3 flex flex-wrap gap-2">
             {QUICK_BACKUP_SECTIONS.map((section) => (
@@ -2193,9 +2224,9 @@ export default function Backup() {
               </PrimaryActionButton>
             </div>
             <p className="text-xs text-blue-700 dark:text-blue-300">
-              {folderExportPath
+              <Sentences text={folderExportPath
                 ? copy('backup_custom_path_note', 'Export will still use R2; the value below is treated as an optional label.')
-                : copy('backup_default_path_note', 'Export uses R2 backups/cloudflare/ automatically. No folder choice is needed.')}
+                : copy('backup_default_path_note', 'Export uses R2 backups/cloudflare/ automatically. No folder choice is needed.')} />
             </p>
 
             <details className="rounded-xl border border-blue-100 bg-white/60 p-3 text-sm dark:border-blue-900/50 dark:bg-zinc-900/40">
@@ -2215,7 +2246,7 @@ export default function Backup() {
                   />
                 </div>
                 <p className="text-xs text-blue-700 dark:text-blue-300">
-                  {copy('server_folder_note', 'Folder actions use paths on the Business OS server/container. Type a path that exists on the server machine, not your phone or browser device.')}
+                  <Sentences text={copy('server_folder_note', 'Folder actions use paths on the Business OS server/container. Type a path that exists on the server machine, not your phone or browser device.')} />
                 </p>
               </div>
             </details>
@@ -2230,12 +2261,12 @@ export default function Backup() {
             {copy('import_backup_title', 'Restore backup')}
           </h2>
           <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
-            {copy('import_backup_desc', 'Restore a full Business OS backup from R2. This overwrites current D1 data including settings, users, portal records, products, stock, sales, returns, and custom tables.')}
+            <Sentences text={copy('import_backup_desc', 'Restore a full Business OS backup from R2. This overwrites current D1 data including settings, users, portal records, products, stock, sales, returns, and custom tables.')} />
           </p>
 
           {!isBuiltInAdmin(user) ? (
             <p className="rounded-2xl border border-amber-100 bg-amber-50/70 p-4 text-sm text-amber-800 dark:border-amber-900/40 dark:bg-amber-900/10 dark:text-amber-200" data-testid="backup-restore-builtin-admin-only">
-              {copy('restore_builtin_admin_only', 'Only the built-in admin account can restore a backup.')}
+              <Sentences text={copy('restore_builtin_admin_only', 'Only the built-in admin account can restore a backup.')} />
             </p>
           ) : (
           <div className="grid gap-3 rounded-2xl border border-amber-100 bg-amber-50/70 p-4 dark:border-amber-900/40 dark:bg-amber-900/10">
@@ -2280,7 +2311,7 @@ export default function Backup() {
                   />
                 </div>
                 <p className="text-xs text-amber-700 dark:text-amber-300">
-                  {copy('server_restore_note', 'Restore uses an R2 backup key from backups/cloudflare/. It validates the backup format before replacing D1 rows.')}
+                  <Sentences text={copy('server_restore_note', 'Restore uses an R2 backup key from backups/cloudflare/. It validates the backup format before replacing D1 rows.')} />
                 </p>
               </div>
             </details>

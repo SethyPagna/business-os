@@ -176,6 +176,8 @@ function expand(node: unknown): unknown {
   if (!node || typeof node !== 'object') return node
   const el = node as Node
   if (typeof el.type === 'function' && (el.type as { name?: string }).name === 'SignupConsentField') return expand((el.type as (p: Json) => unknown)(el.props))
+  // The words as written, without the numbered rows (sentencesShown.test.ts covers those).
+  if (typeof el.type === 'function' && (el.type as { name?: string }).name === 'Sentences') return (el.props as { text?: unknown }).text
   return { ...el, props: { ...el.props, children: expand(el.props.children) } }
 }
 function walk(node: unknown, visit: (el: Node) => void) {

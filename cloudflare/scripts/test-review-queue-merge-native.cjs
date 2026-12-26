@@ -513,6 +513,16 @@ async function main() {
       t.eq('the same key for another edit is refused', [e3.status, e3.body && e3.body.code], [409, 'idempotency_conflict'])
     })
 
+    await check('M5c', 'F5: a retry that differs only in the device stamps the page adds to every request returns the queued row', 'high', async t => {
+      const base = await count(H, "SELECT COUNT(*) n FROM pending_actions")
+      const press = stamp => ({ name: 'RQ Stamp', barcode: '88515900001', selling_price_usd: 3, client_request_id: 'rq-stamp-0001',
+        clientTime: stamp, deviceTz: stamp, deviceName: stamp, client_time: stamp, device_tz: stamp, device_name: stamp })
+      const a = await H.api('POST', '/api/products', press('first'), { as: 'sokha' })
+      const b = await H.api('POST', '/api/products', press('second'), { as: 'sokha' })
+      t.eq('both answer 202 with one row', [a.status, b.status, b.body && b.body.pendingActionId === a.body.pendingActionId], [202, 202, true])
+      t.eq('one row queued', (await count(H, "SELECT COUNT(*) n FROM pending_actions")) - base, 1)
+    })
+
     await check('M6', 'F3: ?fields= answers 400 invalid_fields when empty, repeated or unknown on both lists; absent and targets are accepted', 'high', async t => {
       for (const [list, as] of [['/api/review', 'dara'], ['/api/review/mine', 'sokha']]) {
         for (const query of ['?fields=', '?fields=targets&fields=targets', '?fields=targets&fields=', '?fields=&fields=targets', '?fields=all', '?fields=Targets']) {

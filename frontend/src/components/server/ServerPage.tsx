@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import type { ChangeEvent, ReactNode } from 'react'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
@@ -10,6 +11,8 @@ import Wifi from 'lucide-react/dist/esm/icons/wifi.js'
 import WifiOff from 'lucide-react/dist/esm/icons/wifi-off.js'
 import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
 import PageHeader from '../shared/PageHeader'
+import RailMore from '../shared/kit/RailMore.tsx'
+import { useRailFold } from '../shared/kit/railFold.ts'
 import ReadSwitchesPanel from './ReadSwitchesPanel'
 import { isAdminControlUser, type PermissionUser } from '../../utils/permissions.ts'
 import { useIsPageActive } from '../shared/pageActivity'
@@ -340,6 +343,7 @@ function DiagnosticsPanel({ syncUrl, syncConnected, active = true, initialDebugL
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null)
   const [writeErrors, setWriteErrors] = useState<WriteErrorEntry[]>([])
   const [tab, setTab] = useState<DiagnosticsTab>('client')
+  const tabRow = useRailFold('')
   const [autoRefresh, setAutoRefresh] = useState(true)
   const mounted = useRef(true)
   const serverLogRequestRef = useRef(0)
@@ -431,7 +435,7 @@ function DiagnosticsPanel({ syncUrl, syncConnected, active = true, initialDebugL
             />
             {copy('auto', 'Auto', 'ស្វ័យប្រវត្តិ')}
           </label>
-          <button onClick={fetchServerLog} className="text-xs text-blue-600 hover:underline">{copy('refresh', 'Refresh', 'ស្រស់ថ្មី')}</button>
+          <button onClick={fetchServerLog} className="min-h-10 shrink-0 whitespace-nowrap text-xs text-blue-600 hover:underline sm:min-h-0">{copy('refresh', 'Refresh', 'ស្រស់ថ្មី')}</button>
           <button onClick={() => { getServerApi().clearCallLog?.(); setClientLog([]) }} className="text-xs text-gray-400 hover:text-red-500">{copy('clear', 'Clear', 'សម្អាត')}</button>
         </div>
       </div>
@@ -448,7 +452,7 @@ function DiagnosticsPanel({ syncUrl, syncConnected, active = true, initialDebugL
         </div>
       ) : null}
 
-      <div className="flex border-b border-gray-200 dark:border-gray-700">
+      <div ref={tabRow.rowRef} className="flex min-w-0 border-b border-gray-200 dark:border-gray-700">
         {[
           { id: 'client', label: `${copy('client', 'Client', 'ឧបករណ៍')} (${clientLog.length})` },
           { id: 'server', label: `${copy('server', 'Server', 'ម៉ាស៊ីនមេ')} (${serverLog.length})`, disabled: !syncUrl },
@@ -459,11 +463,13 @@ function DiagnosticsPanel({ syncUrl, syncConnected, active = true, initialDebugL
             key={id}
             disabled={!!disabled}
             onClick={() => setTab(id as DiagnosticsTab)}
-            className={`border-b-2 px-4 py-2 text-xs font-medium ${tab === id ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500'} ${disabled ? 'cursor-not-allowed opacity-40' : ''}`}
+            aria-pressed={tab === id}
+            className={`min-h-10 shrink-0 whitespace-nowrap border-b-2 px-4 py-2 text-xs font-medium sm:min-h-0 ${tab === id ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500'} ${disabled ? 'cursor-not-allowed opacity-40' : ''}`}
           >
             {label}
           </button>
         ))}
+        {tabRow.folds ? <RailMore moreRef={tabRow.moreRef} hidden={tabRow.hidden} rowLabel={copy('server', 'Server', 'ម៉ាស៊ីនមេ')} className="inline-flex h-10 min-w-10 items-center justify-center text-gray-500" /> : null}
       </div>
 
       <div className="overflow-y-auto bg-white dark:bg-gray-900" style={{ maxHeight: 280 }}>
@@ -691,7 +697,7 @@ export default function ServerPage() {
             </div>
             {hasServer ? <div className="mt-0.5 truncate font-mono text-xs text-gray-500 dark:text-gray-400">{syncUrl}</div> : null}
             {onlineCount !== null ? <div className="mt-0.5 text-xs text-blue-600 dark:text-blue-400">{(t('sync_online_devices') || '{n} device(s) currently online').replace('{n}', String(onlineCount))}</div> : null}
-            {!hasServer ? <div className="mt-0.5 text-xs text-gray-400">{t('sync_local_only_desc') || 'Data stored locally on this device only.'}</div> : null}
+            {!hasServer ? <div className="mt-0.5 text-xs text-gray-400"><Sentences text={t('sync_local_only_desc') || 'Data stored locally on this device only.'} /></div> : null}
           </div>
           {hasServer ? <button onClick={handleDisconnect} className="btn-danger flex-shrink-0 px-3 py-1 text-xs">{t('sync_disconnect') || 'Disconnect'}</button> : null}
         </div>
@@ -721,14 +727,14 @@ export default function ServerPage() {
                 <span className="flex-shrink-0 font-bold text-blue-800 dark:text-blue-200">1.</span>
                 <div>
                   <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step1_title') || 'Open the Business OS URL'}</p>
-                  <p className="mt-0.5">{t('sync_step1_desc') || 'Business OS is always on at its Cloudflare address — there is nothing to start. Open the app there and this device connects automatically.'}</p>
+                  <p className="mt-0.5"><Sentences text={t('sync_step1_desc') || 'Business OS is always on at its Cloudflare address — there is nothing to start. Open the app there and this device connects automatically.'} /></p>
                 </div>
               </li>
               <li className="flex gap-2">
                 <span className="flex-shrink-0 font-bold text-blue-800 dark:text-blue-200">2.</span>
                 <div>
                   <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step2_title') || 'Not connecting automatically?'}</p>
-                  <p className="mt-0.5">{t('sync_step2_desc') || "Open Advanced / manual server settings below, paste in the server URL, then Save and Reconnect."}</p>
+                  <p className="mt-0.5"><Sentences text={t('sync_step2_desc') || "Open Advanced / manual server settings below, paste in the server URL, then Save and Reconnect."} /></p>
                 </div>
               </li>
               <li className="flex gap-2">
@@ -755,7 +761,7 @@ export default function ServerPage() {
             <div className="card mt-2 space-y-4 p-5">
               {autoDetected ? (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-700 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-300">
-                  {t('sync_auto_detected_note') || 'Your server was auto-detected from the page URL. Only change these settings if you need to connect to a different server.'}
+                  <Sentences text={t('sync_auto_detected_note') || 'Your server was auto-detected from the page URL. Only change these settings if you need to connect to a different server.'} />
                 </div>
               ) : null}
 
@@ -771,7 +777,7 @@ export default function ServerPage() {
                   placeholder="https://admin.example.com"
                   className="input text-sm"
                 />
-                <p className="mt-1 text-xs text-gray-400">{t('sync_manual_url_hint') || 'No trailing slash.'}</p>
+                <p className="mt-1 text-xs text-gray-400"><Sentences text={t('sync_manual_url_hint') || 'No trailing slash.'} /></p>
               </div>
 
               {securityConfig ? (

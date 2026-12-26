@@ -43,7 +43,8 @@ check('the same assertion rides FIRST in the write batch, so a branch retired af
     assert.ok(start >= 0)
     const batch = text.slice(start)
     assert.match(batch, /await executeStockTransaction\(db, addressedStatements\(landing, \[\s*receivingBranchAssertion\(branchId\),\s*\.\.\.removal\.statements/)
-    assert.match(batch, /\]\), 'retry'\)/)
+    // Single attempt: the batch carries the request's receipt, so it is never repeated by the driver.
+    assert.match(batch, /\]\), 'once'\)/)
     assert.strictEqual((text.match(/await executeStockTransaction\(/g) || []).length, 1)
   }
   verify(moveRow)

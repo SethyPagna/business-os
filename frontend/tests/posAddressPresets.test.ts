@@ -65,6 +65,7 @@ const compiledQuickAdd = transformSync(quickAdd, { loader: 'tsx', format: 'cjs',
 new Function('require', 'module', 'exports', compiledQuickAdd)((id: string) => {
   if (id === 'react/jsx-runtime') return require(id)
   if (id.includes('QuickAddModal')) return { __esModule: true, default: ({ children }: { children: React.ReactNode }) => React.createElement('div', null, children) }
+  if (id.includes('CustomerGenderChoice')) return { __esModule: true, default: () => null }
   if (id.includes('SavingBlockedNote')) return { __esModule: true, default: ({ text }: { text: string }) => React.createElement('p', null, text) }
   if (id.includes('phoneInput')) return { formatPhoneInputElement: () => '', handlePhoneInputBeforeInput() {}, handlePhoneInputKeyDown() {} }
   throw new Error(`Unexpected quick-add dependency ${id}`)
@@ -169,6 +170,7 @@ new Function('require', 'module', 'exports', compiledPicker)((id: string) => {
   if (id === 'react/jsx-runtime') return require(id)
   if (id.startsWith('lucide-react/')) return { __esModule: true, default: () => null }
   if (id.includes('../shared/Modal')) return { __esModule: true, default: ({ children }: { children: React.ReactNode }) => React.createElement('div', null, children) }
+  if (id.endsWith('/Sentences.tsx')) return { __esModule: true, default: ({ text }: { text?: unknown }) => text ?? null }
   // Stubbed like Modal above: this test pins the actor-scope late-write
   // guard around the GET (does a loaded preset actually reach the mounted
   // tree, and does Loading clear), not SuggestionTextInput's own combobox

@@ -206,7 +206,8 @@ test.describe('POS barcode scanner', () => {
     if (browserName === 'webkit') {
       // Record what WebKit actually does here, so a future change of behaviour
       // shows up as a diff in this file rather than as a silent shift.
-      expect(panelText).toMatch(/Camera scanning is not available here\. Type the barcode instead\./)
+      // Two sentences are drawn as numbered rows.
+      expect(panelText).toMatch(/Camera scanning is not available here\.\s*2\.\s*Type the barcode instead\./)
     }
 
     expectNoRuntimeErrors(health)

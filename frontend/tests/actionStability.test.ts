@@ -485,6 +485,27 @@ await runTest('customer undo/redo replays flag themselves as restores, the manua
   assert.match(source, /Restore deleted customers'\)/, 'the bulk-restore call site must still exist')
 })
 
+await runTest('delivery contact undo/redo replays flag themselves as restores, the manual form does not', () => {
+  const source = readFrontend('src/components/contacts/DeliveryTab.tsx')
+
+  // Without the flag the Worker answers a second same-name, no-phone restore with the first one (repeated-save rule),
+  // so undoing a bulk delete of two such drivers would bring back only one.
+  assert.match(source, /const buildDeliveryPayload = useCallback\([\s\S]*?isUndoRestore: true,[\s\S]*?\}\), \[/, 'the undo/redo replay payload must mark itself as a restore')
+
+  const manualSave = source.slice(source.indexOf('const handleSave = async'), source.indexOf('const handleDelete'))
+  assert.ok(manualSave.length > 0, 'handleSave should still be findable')
+  assert.doesNotMatch(manualSave, /isUndoRestore/, 'the manual Add/Edit driver submit must never claim to be a restore')
+
+  assert.equal((source.match(/isUndoRestore: true/g) || []).length, 2, 'buildDeliveryPayload and the bulk-restore literal set the flag')
+  assert.match(source, /isUndoRestore: true,\s*\}\), 'Restore deleted delivery contacts'\)/, 'the bulk restore itself is flagged')
+})
+
+await runTest('till driver quick-add never lists the same driver twice', () => {
+  // A repeated Save is answered with the first driver's id, so the till must not append that id a second time.
+  const source = readFrontend('src/components/pos/POS.tsx')
+  assert.match(source, /setDeliveryContacts\(prev => prev\.some\(contact => String\(contact\.id\) === String\(created\.id\)\) \? prev : \[\.\.\.prev, created\]\)/)
+})
+
 await runTest('contact tabs use same-tick guards and bounded mutations', () => {
   const targets = [
     {
@@ -562,7 +583,7 @@ await runTest('sales status and customer actions use shared guards and bounded m
   assert.match(bulk, /if \(!canChangeSaleStatus\)/, 'bulk changes retain the sales.status permission gate')
   assert.match(bulk, /items: bulkStatusSelectionRef\.current/, 'one bulk request carries the selection frozen for confirmation')
   assert.match(bulk, /target_status: nextStatus/, 'bulk request retains the confirmed target status')
-  assert.match(bulk, /skip_stock:[^\n]*=== true/, 'skip-stock is an explicit boolean choice')
+  assert.doesNotMatch(bulk, /skip_stock\s*:/, 'the retired skip-stock tick is never sent')
   assert.match(bulk, /nextStatus === 'cancelled' \? \{ cancel_reason:/, 'cancellation fields only accompany cancellation')
   assert.equal((bulk.match(/await updateSalesBulkStatus\(/g) || []).length, 1, 'bulk confirmation submits one grouped request')
   assert.match(bulk, /const request: BulkSaleStatusPayload = retryRequest \|\| \{[\s\S]*client_request_id: crypto.randomUUID\(\)/, 'new requests mint one key; retries retain the original frozen body')
@@ -776,15 +797,14 @@ await runTest('product page save and delete actions use shared guards and bounde
   assert.match(source, /runProductWriteMutation\([\s\S]*\(\) => productApi\.updateProduct\([\s\S]*'Redo product bulk update'/)
   // REVERT-SET: stock goes back only by replaying the action's RECORDED removal, never from a snapshot figure.
   {
-    const outside = source.replace(/const replayRecordedRemovals = useCallback[\s\S]*?\n  \}, \[load, runProductStockMutation/, '')
-    assert.doesNotMatch(outside, /'Restore product branch stock'/, 'RET-B F2: no Undo writes stock back from a snapshot')
+    assert.doesNotMatch(source, /'Restore product branch stock'/, 'RET-B F2: no Undo writes stock back from a snapshot')
   }
-  assert.match(source, /runProductStockMutation\([\s\S]*\(\) => productApi\.adjustStock\([\s\S]*'Clear product stock'/)
+  assert.match(source, /runProductStockMutation\([\s\S]*\(\) => productApi\.clearStock\([\s\S]*'Set products out of stock'/)
   // The select-mode stock panel queues Items in the Stock Session; the page's
   // own bulk add (and its client-side redo) retired with BulkAddStockModal.
   assert.doesNotMatch(source, /'Bulk add product stock'|addStockToProducts/)
-  assert.match(source, /runProductStockMutation\([\s\S]*\(\) => productApi\.transferStock\([\s\S]*'Move product branch stock'/)
-  assert.match(source, /runProductStockMutation\([\s\S]*\(\) => productApi\.adjustStock\([\s\S]*'Initialize product branch stock'/)
+  assert.match(source, /runProductStockMutation\([\s\S]*\(\) => productApi\.transferStockBulk\([\s\S]*'Move product branch stock'/)
+  assert.doesNotMatch(source, /'Initialize product branch stock'/)
   assert.doesNotMatch(source, /await\s+(?:window\.api|productApi)\.(adjustStock|transferStock|createProduct|updateProduct|deleteProduct)\(/)
   assert.match(source, /finally \{[\s\S]*finishSingleAction\(productSaveInFlightRef\)/)
   // Delete now goes through DeleteConfirmModal (progress.md part 202: "show

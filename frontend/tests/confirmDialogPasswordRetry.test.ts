@@ -37,8 +37,10 @@ const react = {
 const listeners = new Set<(e: any) => void>()
 ;(globalThis as any).document = { addEventListener: (_: string, fn: any) => listeners.add(fn), removeEventListener: (_: string, fn: any) => listeners.delete(fn) }
 function pressEscape() { const event = { key: 'Escape', defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }; for (const fn of [...listeners]) fn(event); return event }
-const jsx = (type: unknown, props: Record<string, any>): Node => ({ type, props })
 const DialogStub = (): null => null
+// The words as written, without the numbered rows (sentencesShown.test.ts covers those).
+const SentencesStub = (): null => null
+const jsx = (type: unknown, props: Record<string, any>): any => type === SentencesStub ? props.text : ({ type, props })
 
 const source = fs.readFileSync(new URL('../src/components/shared/useConfirmDialog.tsx', import.meta.url), 'utf8')
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } })
@@ -48,6 +50,7 @@ const stubs: Record<string, unknown> = {
   'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
   '../../app/AppContextCore.tsx': { useApp: () => ({ t: (key: string) => key }) },
   './ConfirmDialog': { __esModule: true, default: DialogStub },
+  './Sentences.tsx': { __esModule: true, default: SentencesStub },
 }
 new Function('exports', 'require', 'module', outputText)(loaded.exports, (id: string) => (id in stubs ? stubs[id] : require(id)), loaded)
 

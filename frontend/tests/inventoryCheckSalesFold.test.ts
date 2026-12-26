@@ -6,9 +6,9 @@ import { FIELD_WIDTH_REM, NAME_MIN_REM, SALES_WIDTH_REM, fixedColumnsNeedRem, sa
 
 const base = { fields: ['before', 'now', 'counted', 'count', 'last'], sales: ['netSold', 'revenue', 'cogs', 'profit'], picks: false, lastShown: true }
 const need = fixedColumnsNeedRem(base)
-// 0.875 edge + 2.5 image + 12 name + (4+6+4+7+10) + (5+6+6+6) + 10 gaps of 0.5
-assert.equal(need, 0.875 + 2.5 + 12 + 31 + 23 + 5, 'all columns need 74.375rem')
-assert.equal(fixedColumnsNeedRem({ ...base, lastShown: false }), 0.875 + 2.5 + 12 + 21 + 23 + 4.5, 'Last checked is not a column below 1280px')
+// 0.875 edge + 2.5 image + 12 name + (4+6+4+6.5+10) + (5+6+6+6) + 10 gaps of 0.5
+assert.equal(need, 0.875 + 2.5 + 12 + 30.5 + 23 + 5, 'all columns need 73.875rem')
+assert.equal(fixedColumnsNeedRem({ ...base, lastShown: false }), 0.875 + 2.5 + 12 + 20.5 + 23 + 4.5,'Last checked is not a column below 1280px')
 assert.equal(fixedColumnsNeedRem({ ...base, picks: true }), need + 3, 'the issue tick adds its box and a gap')
 assert.ok(fixedColumnsNeedRem({ ...base, sales: ['netSold'] }) < need, 'fewer sales columns need less')
 
@@ -25,7 +25,8 @@ assert.equal(at(70, { sales: ['netSold', 'revenue'] }), false, 'two columns fit 
 const rows = fs.readFileSync(new URL('../src/components/inventory/InventoryCheckListRows.tsx', import.meta.url), 'utf8')
 const box = rows.match(/const CELL_BOX[^{]*\{([\s\S]*?)\n\}/)?.[1] ?? ''
 for (const [key, rem] of [...Object.entries(FIELD_WIDTH_REM), ...Object.entries(SALES_WIDTH_REM)]) {
-  assert.match(box, new RegExp(`${key}: '[^']*lg:w-${rem * 4}[ ']`), `${key} is lg:w-${rem * 4} (${rem}rem) in CELL_BOX, as the fold arithmetic assumes`)
+  const width = Number.isInteger(rem) ? `lg:w-${rem * 4}` : `lg:w-\\[${rem}rem\\]`
+  assert.match(box, new RegExp(`${key}: '[^']*${width}[ ']`), `${key} is ${rem}rem wide in CELL_BOX, as the fold arithmetic assumes`)
 }
 assert.equal(NAME_MIN_REM, 12)
 assert.match(rows, /sales\?\.folded|sales\.folded/, 'the row reads the fold')

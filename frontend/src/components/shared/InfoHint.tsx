@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import Info from 'lucide-react/dist/esm/icons/info.js'
 import type { ReactNode } from 'react'
 import { helpPopoverGeometry } from '../../utils/helpPopoverGeometry.ts'
+import Sentences from './Sentences.tsx'
 
 type InfoHintProps = {
   /** The detail text to reveal. */
@@ -169,7 +170,7 @@ export default function InfoHint({ text, label, className, children, triggerClas
           // and disappearing behind the modal that owns their trigger.
           className="fixed z-[1200] overflow-y-auto overflow-x-hidden overscroll-contain whitespace-pre-line rounded-lg border border-slate-200 bg-white p-2.5 text-left text-xs font-normal leading-relaxed text-slate-600 shadow-xl dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300"
         >
-          {children ?? text}
+          {children ?? <Sentences text={text} />}
         </div>,
         document.body,
       ) : null}

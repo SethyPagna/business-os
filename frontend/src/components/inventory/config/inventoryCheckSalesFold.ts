@@ -5,7 +5,7 @@
 /** The narrowest the product name may get while sales columns are fixed columns. */
 export const NAME_MIN_REM = 12
 
-export const FIELD_WIDTH_REM: Readonly<Record<string, number>> = { before: 4, now: 6, counted: 4, count: 7, last: 10 }
+export const FIELD_WIDTH_REM: Readonly<Record<string, number>> = { before: 4, now: 6, counted: 4, count: 6.5, last: 10 }
 export const SALES_WIDTH_REM: Readonly<Record<string, number>> = { netSold: 5, revenue: 6, cogs: 6, profit: 6 }
 
 const IMAGE_REM = 2.5

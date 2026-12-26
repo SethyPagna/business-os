@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
@@ -484,7 +485,7 @@ function PasswordHandover({ tr, name, password, onDone }: { tr: Translate; name:
     <div className="space-y-3">
       <div>
         <p className="text-sm font-semibold text-gray-900 dark:text-white">{tr('password_admin_handover_title', 'New password for {name}').replace('{name}', name)}</p>
-        <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{tr('password_admin_handover_body', 'Give it to them now. It is shown only this once.')}</p>
+        <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400"><Sentences text={tr('password_admin_handover_body', 'Give it to them now. It is shown only this once.')} /></p>
       </div>
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1 select-all break-all rounded-md bg-gray-50 px-2 py-1.5 font-mono text-sm text-gray-800 dark:bg-slate-900 dark:text-gray-100">{password}</div>
@@ -492,7 +493,7 @@ function PasswordHandover({ tr, name, password, onDone }: { tr: Translate; name:
           <Copy className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
-      {copyNotice ? <p className="text-xs text-gray-600 dark:text-gray-300" role="status">{copyNotice}</p> : null}
+      {copyNotice ? <p className="text-xs text-gray-600 dark:text-gray-300" role="status"><Sentences text={copyNotice} /></p> : null}
       <div className="flex justify-end">
         <button type="button" className={MAIN_ACTION_BUTTON_CLASS} onClick={onDone}>
           <Check className="h-4 w-4" aria-hidden="true" />
@@ -938,7 +939,7 @@ export default function Users() {
 
   const openEditUser = async (user: UserRecord): Promise<void> => {
     if (!canManage) return notify(t('no_permission') || 'No permission', 'error')
-    if (!canManageTargetUser(user)) return notify(tr('cannot_manage_admin_account', 'You cannot manage this account.'), 'error')
+    if (!canManageTargetUser(user)) return notify(tr('cannot_manage_admin_account', "Can't change other admin accounts"), 'error')
     if (!rolesLoadedOnceRef.current && !roles.length) {
       await loadRoles({ silent: false })
     }
@@ -1007,7 +1008,7 @@ export default function Users() {
       return
     }
     if (selectedUser && !canManageTargetUser(selectedUser)) {
-      notify(tr('cannot_manage_admin_account', 'You cannot manage this account.'), 'error')
+      notify(tr('cannot_manage_admin_account', "Can't change other admin accounts"), 'error')
       return
     }
     if (!selectedUser && !userForm.role_id) {
@@ -1112,7 +1113,7 @@ export default function Users() {
   const handleResetPassword = async () => {
     if (!selectedUser?.id) return
     if (!canManageTargetUser(selectedUser)) {
-      notify(tr('cannot_manage_admin_account', 'You cannot manage this account.'), 'error')
+      notify(tr('cannot_manage_admin_account', "Can't change other admin accounts"), 'error')
       return
     }
     const { currentPassword, newPassword, confirmPassword } = passwordForm
@@ -1449,7 +1450,7 @@ export default function Users() {
     <div className="page-scroll flex flex-col p-3 sm:p-6">
       {!canManage ? (
           <div className="mb-4 rounded-xl border border-yellow-200 bg-yellow-50 p-3 text-sm text-yellow-700 dark:border-yellow-700 dark:bg-yellow-900/20 dark:text-yellow-300">
-            {tr('users_view_only_note', 'View-only mode for shared users. Account details and OTP can still be managed from your profile button.')}
+            <Sentences text={tr('users_view_only_note', 'View-only mode for shared users. Account details and OTP can still be managed from your profile button.')} />
           </div>
       ) : null}
 
@@ -1543,7 +1544,7 @@ export default function Users() {
           onReset={(userId) => {
             const target = users.find((candidate) => Number(candidate.id) === Number(userId))
             if (!target || !canManageTargetUser(target)) {
-              notify(tr('cannot_manage_admin_account', 'You cannot manage this account.'), 'error')
+              notify(tr('cannot_manage_admin_account', "Can't change other admin accounts"), 'error')
               return
             }
             setSelectedUser(target)

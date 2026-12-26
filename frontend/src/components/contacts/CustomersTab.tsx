@@ -603,7 +603,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
         { id: 'gender-male', label: tr(t, 'male', 'Male'), active: genderFilter === 'male', onClick: () => setGenderFilter('male') },
         { id: 'gender-female', label: tr(t, 'female', 'Female'), active: genderFilter === 'female', onClick: () => setGenderFilter('female') },
         { id: 'gender-other', label: tr(t, 'other', 'Other'), active: genderFilter === 'other', onClick: () => setGenderFilter('other') },
-        { id: 'gender-unspecified', label: tr(t, 'unspecified', 'Unspecified'), active: genderFilter === 'unspecified', onClick: () => setGenderFilter('unspecified') },
+        { id: 'gender-unspecified', label: tr(t, 'no_gender', 'No gender'), active: genderFilter === 'unspecified', onClick: () => setGenderFilter('unspecified') },
       ],
     },
 
@@ -1087,7 +1087,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
           Export into one Manage menu leaves more room for each remaining
           button's label at narrow widths. */}
       <div className="flex min-w-0 items-stretch gap-1.5 overflow-x-auto pb-1">
-        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} summaryMode="compact" t={t} className="min-w-0 flex-1" showLabel dense />
+        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} summaryMode="compact" t={t} className="shrink-0 sm:min-w-0 sm:flex-1" showLabel dense />
         {(canImportContacts || canExportContacts || canRestoreCustomerGender) ? (
         <LazyPortalMenu
           align="auto"
@@ -1147,7 +1147,8 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
           aria-label={tr(t, 'add_customer', 'Add Customer')}
         >
           <Plus className="h-4 w-4 shrink-0" />
-          <span className="truncate">{tr(t, 'add_customer', 'Add Customer')}</span>
+          <span className="sm:hidden">{tr(t, 'add', 'Add')}</span>
+          <span className="hidden truncate sm:inline">{tr(t, 'add_customer', 'Add Customer')}</span>
         </button>
         ) : null}
       </div>

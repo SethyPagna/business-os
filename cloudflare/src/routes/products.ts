@@ -40,6 +40,7 @@ import { admitRequestBody } from '../lib/requestBodyGuard'
 import { audit, buildAuditStatement, changedFields, isSecretShapedAuditKey } from '../lib/audit'
 import { getPlanLimits } from '../lib/planTier'
 import { countProductDataGaps, findOpenConflictMarkRequest, listProductDataGaps, parseProductConflictMarkInput, parseProductDataGapKind, preflightProductConflictMark, ProductConflictMarkError, readConfirmedValue, setProductConflictMark } from '../lib/productDataGaps'
+import { fillProductDetails, listMissingDetails, BRAND_LIBRARY_CHANGED, mergeBrandSpellings, parseBrandMergeBody, parseProductFillBody, ProductFillError } from '../lib/productFillDetails'
 import type { PossiblySameProductCluster, PossiblySameProductEntry } from '../lib/productIdentity'
 import { absorbedBarcodes, keeperFollowsBarcode, listTwinDismissals, productIdsInOneCluster } from '../lib/productIdentity'
 import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGroups, findPossiblySameProductClusters, findSameIdentityProduct, identityBarcodeKey, identityBarcodeLeadingZeroFoldSql, isRealBarcode, normalizeProductClusterKey, sqliteNameKey, productsShareExactIdentity, resolveProductIdentityEdit } from '../lib/productIdentity'
@@ -2672,6 +2673,7 @@ async function findSameProductIdentityProduct(
 // it) lives in lib/createFold.ts so the review applier folds a queued create the same way. Owner ruling 16 (13 Oct
 // 2026): a starting quantity typed on a fold is recorded as a normal stock-in, never dropped.
 import { foldCreateIntoExisting, foldCreateWithStockInResponse, foldStockInPermissionRefusal, startingStockFingerprint } from '../lib/createFold'
+import { normalizeStockMutationRequestId, STOCK_MUTATION_INVALID_ID, STOCK_MUTATION_REQUEST_ID_REQUIRED } from '../lib/stockMutationReceipt'
 
 // Opening stock on a new product is a stock-in, so it takes the inventory:adjust grant a fold's starting quantity takes.
 const openingStockRefusal = (user: SessionUser, body: Record<string, unknown>) =>
@@ -2730,6 +2732,10 @@ app.post('/', async (c) => {
     if (response) return c.json(response.body, response.status)
     throw error
   }
+  // Starting stock needs the caller's request id, so that a repeat of this request cannot add it twice.
+  if (destination.quantity > 0 && !normalizeStockMutationRequestId(body.client_request_id)) {
+    return c.json(String(body.client_request_id ?? '').trim() ? STOCK_MUTATION_INVALID_ID : STOCK_MUTATION_REQUEST_ID_REQUIRED, 400)
+  }
   // Owner, 13 Oct 2026: review is queue-first. The fold is a DIRECT write, so
   // a Review Required create that matches an existing product is queued like
   // any other create below, and the existing product is not changed until a
@@ -2749,7 +2755,15 @@ app.post('/', async (c) => {
       })
       return c.json(normalProductWriteResponse(folded.body), folded.status as 200 | 400 | 403 | 409 | 503)
     }
-    return c.json(normalProductWriteResponse(await foldCreateIntoExisting(c.env, user, duplicate, name, body)))
+    const requestId = normalizeStockMutationRequestId(body.client_request_id)
+    try {
+      return c.json(normalProductWriteResponse(await foldCreateIntoExisting(c.env, user, duplicate, name, body, user,
+        requestId ? { actorId: user.id, requestId, fingerprint: startingStockFingerprint(body, destination) } : undefined)))
+    } catch (error) {
+      const response = productCreateErrorResponse(error)
+      if (response) return c.json(response.body, response.status)
+      throw error
+    }
   }
 
   const imageLimitError = await validateImageGalleryPayload(c.env, user, body)
@@ -2813,9 +2827,11 @@ app.post('/', async (c) => {
     if (response) return c.json(response.body, response.status)
     throw error
   }
-  const { item, id } = created
+  const { item, id, replayed } = created
   await bumpVersion(c.env, 'products')
-  c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'create', id }))
+  c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: replayed ? 'update' : 'create', id }))
+  // The first attempt of this request added its stock to an existing product: its answer, as the fold path replays it.
+  if (replayed) return c.json(normalProductWriteResponse({ ...replayed, replayed: true, item, product: item }))
   return c.json(normalProductWriteResponse({ item, id, success: true }))
 })
 
@@ -6882,6 +6898,55 @@ app.get('/data-gaps/counts', async (c) => {
   if (canViewAcquisitionCosts(c.get('user'))) return c.json({ success: true, counts })
   const { unknown_cost: _hidden, ...visible } = counts
   return c.json({ success: true, counts: visible })
+})
+
+// Products with no brand or category, with the value the shop's own products suggest (lib/productFillDetails.ts). Cached like the counts.
+app.get('/data-gaps/missing', async (c) => {
+  const denied = denyDataGaps(c)
+  if (denied) return denied
+  const missing = await cachedJsonResponse(new Request(c.req.url, { method: 'GET' }), c.executionCtx,
+    await catalogReadVersion(c.env, ['products', 'stock']), 300, () => listMissingDetails(getDb(c.env)), cacheIdentity(c))
+  return c.json({ success: true, ...missing })
+})
+
+// Fills only a field that is still empty; a product changed meanwhile is skipped and named. Same right as the other lookup changes.
+app.post('/data-gaps/fill', async (c) => {
+  const user = c.get('user')
+  if (getActionTier(user, 'products', 'manage_lookups') !== 'full') {
+    return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
+  }
+  try {
+    const { field, items } = parseProductFillBody(await c.req.json().catch(() => null))
+    const result = await fillProductDetails(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, field, items)
+    if (result.filled) {
+      await bumpVersion(c.env, 'products')
+      c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'fill-details' }))
+    }
+    return c.json({ success: true, ...result })
+  } catch (error) {
+    if (error instanceof ProductFillError) return c.json({ success: false, error: error.message, code: error.code }, error.statusCode)
+    throw error
+  }
+})
+
+// One brand written in several ways, merged into one spelling: one batch with the brand library, audit row and undo record.
+app.post('/data-gaps/merge-brands', async (c) => {
+  const user = c.get('user')
+  if (getActionTier(user, 'products', 'manage_lookups') !== 'full') {
+    return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
+  }
+  try {
+    const { from, to } = parseBrandMergeBody(await c.req.json().catch(() => null))
+    const result = await mergeBrandSpellings(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, from, to)
+    if (result.products) {
+      await bumpVersions(c.env, ['products', 'settings'])
+      c.executionCtx.waitUntil(Promise.all([broadcast(c.env, 'products', { action: 'rename-brand' }), broadcast(c.env, 'settings', BRAND_LIBRARY_CHANGED)]))
+    }
+    return c.json({ success: true, ...result })
+  } catch (error) {
+    if (error instanceof ProductFillError) return c.json({ success: false, error: error.message, code: error.code }, error.statusCode)
+    throw error
+  }
 })
 
 app.get('/data-gaps', async (c) => {

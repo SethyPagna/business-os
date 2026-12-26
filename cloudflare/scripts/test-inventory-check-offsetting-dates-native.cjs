@@ -2,6 +2,7 @@
 // R1: a count typed per received date whose per-date errors cancel out (A counted 6 of 5, B counted 3 of 4: the sums agree) is an Issue and creates an approval. The engine must see the
 // same lines the creation counted, or approve, reject and close all refuse that approval for ever (409 inventory_check_approval_lines_changed). One rule (countDiffersSql) decides both.
 // Run: node scripts/test-inventory-check-offsetting-dates-native.cjs
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const { createLotSetWorld } = require('./harness/lot_set_world.cjs')
 
@@ -18,7 +19,7 @@ const decide = (f, id, body) => { planTier.__resetPlanTierCacheForTests(); retur
 async function offsetting() {
   const f = w.world({ switches: ON }); dates(f)
   f.raw.exec('UPDATE users SET is_active=0 WHERE id=8')
-  const made = await w.call(f, 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: 'offset-submit-01', lines: [{ productId: 1, lots: [{ batchId: 10, scope: 'lot', counted: 6, seen: 5 }, { batchId: 11, scope: 'lot', counted: 3, seen: 4 }] }] })
+  const made = await w.call(f, 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: 'offset-submit-01', lines: [{ productId: 1, lots: [{ batchId: 10, scope: 'lot', counted: 6, seen: 5 }, { batchId: 11, scope: 'lot', counted: 3, seen: 4 }] }] }))
   assert.equal(made.status, 201, JSON.stringify(made.body))
   const approval = f.raw.prepare('SELECT session_id,lines,status FROM inventory_check_approvals').get()
   assert.equal(approval.lines, 1, 'the creation rule counts the product: its dates differ'); assert.equal(approval.status, 'pending')
@@ -47,7 +48,7 @@ async function main() {
   })
   await check('control: a count whose dates all agree creates no approval; a plain item-level difference still counts one line', async () => {
     const f = w.world({ switches: ON }); dates(f)
-    const same = await w.call(f, 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: 'offset-same-001', lines: [{ productId: 1, lots: [{ batchId: 10, scope: 'lot', counted: 5, seen: 5 }, { batchId: 11, scope: 'lot', counted: 4, seen: 4 }] }] })
+    const same = await w.call(f, 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: 'offset-same-001', lines: [{ productId: 1, lots: [{ batchId: 10, scope: 'lot', counted: 5, seen: 5 }, { batchId: 11, scope: 'lot', counted: 4, seen: 4 }] }] }))
     assert.equal(same.status, 201, JSON.stringify(same.body)); assert.equal(f.raw.prepare('SELECT COUNT(*) AS n FROM inventory_check_approvals').get().n, 0)
     const g = w.world({ switches: ON }); dates(g); w.dateCount(g, { lines: [[10, 5, 5], [11, 2, 4]] })
     const done = await decide(g, 'dated-session-1', { decision: 'approve' })

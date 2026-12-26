@@ -215,6 +215,8 @@ const routePreloadChunkNames = {
     'app-routing',
     'app-shell',
     'app-shared',
+    // The "Restart now" bar: preloaded and installed with the shell, as when it rode app-shared.
+    'app-update',
     'Sidebar',
     'shared-ui',
     'api-http-core',
@@ -222,13 +224,16 @@ const routePreloadChunkNames = {
     'app-api',
     'app-auth',
     'app-bootstrap',
+    'notes-widget',
   ],
   login: [
     'AdminRoot',
     'app-shared',
+    'app-update',
     'auth-login',
     'app-auth',
     'app-bootstrap',
+    'notes-widget',
   ],
   public: [
     'PublicCatalogRoot',
@@ -698,6 +703,11 @@ function manualChunks(id: string): string | undefined {
     // public catalog closure would carry that admin transport (+9.9 KB) for a tag it never shows. Their own chunk is imported by the shell and the staff lists only.
     if (normalized.endsWith('/src/utils/productTwinDismissals.ts') || normalized.endsWith('/src/components/shared/twinDismissalsTransport.ts')
       || normalized.endsWith('/src/components/shared/useTwinDismissalsLoader.ts')) return 'twin-dismissals'
+    // The "Restart now" bar and the restart behind it: only the signed-in app draws it. Left to the catch-alls they ride 'app-shared', which the
+    // storefront loads. The staff imports stay static, so the bar arrives with the admin root and cannot fail to load on its own.
+    // translationFallback.ts is the banner's (and other staff screens') fallback helper; unpinned, Rollup files it here anyway.
+    if (normalized.endsWith('/src/utils/appUpdate.ts') || normalized.endsWith('/src/components/shared/AppUpdateBanner.tsx')
+      || normalized.endsWith('/src/utils/translationFallback.ts')) return 'app-update'
     // The branch-rule refusal localizer (its message tables are large) is wanted by the operator screens only, never by the
     // storefront catalog closure that shares app-api-methods.
     if (normalized.endsWith('/src/api/branchRuleErrors.ts') || normalized.endsWith('/src/api/transferRunRefusal.ts')) return 'branch-rule-errors'
@@ -1069,6 +1079,9 @@ function manualChunks(id: string): string | undefined {
     if (normalized.includes('/src/components/shared/NotificationCenter.tsx')) return 'notification-center'
     // Only the bell imports the announcer (which items pop up, and the memory of what did). Under the catch-all it rode app-shared, which the storefront loads.
     if (normalized.endsWith('/src/components/shared/notificationAlerts.ts')) return 'notification-center'
+    // The bell's words: only the bell imports them.
+    if (normalized.endsWith('/src/components/shared/notificationCopy.ts')) return 'notification-center'
+    if (normalized.endsWith('/src/components/shared/notificationKinds.ts')) return 'notification-center'
     if (normalized.includes('/src/components/shared/BackgroundImportTracker.tsx')) return 'background-import-tracker'
     // ImportReportModal is imported by both BackgroundImportTracker (its own
     // chunk, above) and Dashboard.tsx (the 'dashboard' route chunk) -- two
@@ -1129,6 +1142,8 @@ function manualChunks(id: string): string | undefined {
     ) {
       return 'resolve-grid'
     }
+    // Staff only; the catch-all would ship Notes, and its icons, to the public catalog. App imports NotesProvider statically, so the admin and login preload lists name this chunk.
+    if (normalized.endsWith('/src/components/shared/NotesWidget.tsx')) return 'notes-widget'
     if (normalized.includes('/src/components/shared/QuickPreferenceToggles.tsx')) return 'shared-ui'
     if (normalized.includes('/src/components/shared/PaginationControls.tsx')) return 'shared-ui'
     if (normalized.includes('/src/components/shared/FilterMenu.tsx')) return 'shared-ui'

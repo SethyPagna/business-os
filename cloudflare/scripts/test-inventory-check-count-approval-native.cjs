@@ -5,6 +5,7 @@
 // that names a task holds only that task's products; the units of a count (still the newest count, differing lines, no stock field); the queue filter and chip; the alerts; the cost of the new writer.
 //
 // Run: node scripts/test-inventory-check-count-approval-native.cjs
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const { buildWorld, COUNTER } = require('./harness/count-tasks-world.cjs')
 const { person } = require('./harness/inv-app.cjs')
@@ -23,7 +24,7 @@ const EXTRA = {
 const world = () => { const w = buildWorld({}, EXTRA); w.app.setSwitch('ic_fix_stock', 'off'); return w } // production: the per-count approval machine is OFF
 const ic = (w, who, method, url, body) => w.call(who, method, `/api/inventory-checks${url}`, body)
 const plain = (productId, counted, seen = 10, extra = {}) => ({ productId, countedQuantity: counted, seenQuantity: seen, ...extra })
-const submit = (w, who, lines, extra = {}) => ic(w, who, 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), lines, ...extra })
+const submit = (w, who, lines, extra = {}) => ic(w, who, 'POST', '/submissions', explained({ branchId: BRANCH, requestId: w.rid('sub'), lines, ...extra }))
 const row = (w, id) => w.row('SELECT status,revision,approval_state,waiting_at,approved_by,approved_by_name,approved_at FROM inventory_check_sessions WHERE id=?', id)
 const approveCount = (w, who, id, requestId = w.rid('apc')) => ic(w, who, 'POST', `/sessions/${id}/approve`, { requestId })
 const approveTask = (w, who, id) => ic(w, who, 'POST', `/tasks/${id}/approve`, { requestId: w.rid('apt') })
@@ -85,7 +86,9 @@ async function countApprove() {
   const old = await submit(w, 'emp1', [plain(102, 10)]); w.raw.prepare('UPDATE inventory_check_sessions SET approval_state=NULL,waiting_at=NULL WHERE id=?').run([old.json.item.id])
   const legacy = await approveCount(w, 'admin', old.json.item.id); assert.equal(legacy.status, 409); assert.equal(legacy.json.code, 'inventory_check_count_not_waiting')
   const task = await issue(w, [103]); const notCount = await approveCount(w, 'admin', task); assert.equal(notCount.status, 409)
-  // own count: barred while another approver exists, allowed for the only one
+  // an administrator approves a count of their own while other approvers exist (owner, 25 Dec 2026)
+  const adminsOwn = (await submit(w, 'admin', [plain(104, 10)])).json.item.id, approved = await approveCount(w, 'admin', adminsOwn); assert.equal(approved.status, 200, JSON.stringify(approved.json)); assert.equal(row(w, adminsOwn).approved_by, 71)
+  // own count of anyone else: barred while another approver exists, allowed for the only one
   const mine = (await submit(w, 'approver', [plain(104, 10)])).json.item.id
   const own = await approveCount(w, 'approver', mine); assert.equal(own.status, 403); assert.equal(own.json.code, 'inventory_check_self_approval')
   assert.equal((await approveCount(w, 'approver2', mine)).status, 200, 'another approver may')
@@ -230,7 +233,7 @@ async function units() {
   const got = (await read('admin')).json.units
   assert.deepEqual(got.map(strip), [
     { product_id: 100, name: 'Item 100', scope: 'branch', batch_id: null, received_at: null, counted: 6, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false, differs: true },
-    { product_id: 130, name: 'Lotted 130', scope: 'lot', batch_id: 1301, received_at: '2026-09-02', counted: 2, stock_now: 3, seen: 3, counted_at: 'string', moved_since_count: false, differs: true },
+    { product_id: 130, name: 'Lotted 130', scope: 'lot', batch_id: 1301, received_at: '2026-09-02', counted: 2, stock_now: 3, branch_now: 10, seen: 3, counted_at: 'string', moved_since_count: false, differs: true },
   ], 'only the lines that differ from stock now')
   const every = (await ic(w, 'admin', 'GET', `/sessions/${id}/units?all=1`)).json.units
   assert.deepEqual(every.map((u) => [u.product_id, u.counted, u.stock_now, u.differs, u.moved_since_count]), [[100, 6, 10, true, false], [101, 10, 10, false, false], [130, 2, 3, true, false], [130, 7, 7, false, false]], 'all=1 lists the matching lines too, against the stock now')
@@ -295,6 +298,9 @@ async function queue() {
   // the own-count rule shows in the queue too
   const mine = (await submit(w, 'approver', [plain(105, 10)])).json.item.id
   assert.equal((await list('approver')).json.items.find((i) => i.id === mine).review.can_approve, false); assert.equal((await list('approver2')).json.items.find((i) => i.id === mine).review.can_approve, true)
+  const adminsOwn = (await submit(w, 'admin', [plain(105, 10)])).json.item.id
+  assert.equal((await list('admin')).json.items.find((i) => i.id === adminsOwn).review.can_approve, true, 'an administrator is offered their own count'); assert.equal((await ic(w, 'admin', 'GET', `/sessions/${adminsOwn}`)).json.review.can_approve, true)
+  assert.equal((await approveCount(w, 'admin', adminsOwn)).status, 200)
   // finishing the task by approval moves its submission out of the task and into approved
   assert.equal((await submit(w, 'emp1', [plain(104, 10)], { taskId: task })).json.task.waiting, true)
   assert.equal((await approveTask(w, 'admin', task)).status, 200)
@@ -307,9 +313,9 @@ async function alerts() {
   try {
     const w = world()
     const key = w.rid('sub')
-    const one = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: key, lines: [plain(100, 10)] }); const id = one.json.item.id
+    const one = await ic(w, 'emp1', 'POST', '/submissions', explained({ branchId: BRANCH, requestId: key, lines: [plain(100, 10)] })); const id = one.json.item.id
     assert.deepEqual(calls, [['created', 'count', id]], 'one request per ordinary submission')
-    await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: key, lines: [plain(100, 10)] })
+    await ic(w, 'emp1', 'POST', '/submissions', explained({ branchId: BRANCH, requestId: key, lines: [plain(100, 10)] }))
     assert.equal(calls.length, 1, 'a replay is told once')
     const task = await issue(w, [101]); await pickup(w, 'emp1', task); calls.length = 0
     const named = await submit(w, 'emp1', [plain(101, 10)], { taskId: task }); assert.equal(named.status, 201)

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import Check from 'lucide-react/dist/esm/icons/check.js'
-import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js'
+import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
 import { getStatusBadgeLabel as getStatusLabel } from './StatusBadge.tsx'
 import { saleStatusDestinations, type SaleReturnTag } from '../../utils/saleStatusDisplay.ts'
@@ -82,7 +82,7 @@ export default function SaleStatusWorkflow({
       {children}
       <div data-sale-status-review-actions="" className="flex items-stretch gap-2">
         <button type="button" disabled={saving} className="btn-secondary inline-flex min-h-11 w-11 shrink-0 items-center justify-center px-0" aria-label={backLabel} title={backLabel} onClick={() => setStep('destination')}>
-          <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         </button>
         <button type="button" className="btn-primary inline-flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 px-2 text-sm" disabled={saving || confirmDisabled || selectedStatus === currentStatus} onClick={onConfirm}>
           {saving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}

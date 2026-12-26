@@ -1,6 +1,7 @@
 import type { MergeCostQuotation, MergeCostReview } from '../../api/productWriteTransport.ts'
 import { useEffect, useState } from 'react'
 import ConfirmDialog from '../shared/ConfirmDialog'
+import Sentences from '../shared/Sentences.tsx'
 import InfoHint from '../shared/InfoHint'
 import { formatMergeCost } from '../../utils/mergeCostPreview.ts'
 import { normalizePriceValue } from '../../utils/pricing.ts'
@@ -194,9 +195,9 @@ export default function MergeStockChoiceDialog({
       message={(
         <span>
           {T('keep', 'Keep')} <strong>{keeperName}</strong> — <strong>{discardedName}</strong>{' '}
-          {needsChoice
+          <Sentences text={needsChoice
             ? T('merge_stock_choice_lead', 'still holds stock. Choose what happens to it.')
-            : T('merge_stock_choice_lead_empty', 'holds no stock and will be merged into it.')}
+            : T('merge_stock_choice_lead_empty', 'holds no stock and will be merged into it.')} />
         </span>
       )}
       items={needsChoice ? [

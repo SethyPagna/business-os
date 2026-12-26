@@ -206,7 +206,7 @@ try {
     const after = requestsOf()
     return { lists: after.lists - before.lists, overlays: after.overlays - before.overlays, older: after.older - before.older }
   }
-  const statusTap = await afterTap(() => dated.click(dated.button('Waiting for approval')))
+  const statusTap = await afterTap(() => dated.click(dated.button('Attention!')))
   assert.deepEqual(statusTap, { lists: 1, overlays: 1, older: 0 }, 'a status chip tap: one list, one overlay')
   assert.equal(listCalls.at(-1)!.query.get('checkState'), 'waiting')
   const dayTap = await afterTap(() => dated.click(chipsOf().find(node => node.getAttribute('data-day-chip') === '2026-11-12')!))

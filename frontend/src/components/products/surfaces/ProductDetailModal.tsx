@@ -3,9 +3,9 @@ import { useApp } from '../../../AppContext'
 import { canViewAcquisitionCosts } from '../../../utils/acquisitionCostAccess.ts'
 import type { PermissionUser } from '../../../utils/permissions.ts'
 import X from 'lucide-react/dist/esm/icons/x.js'
-import PlusCircle from 'lucide-react/dist/esm/icons/plus-circle.js'
+import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
-import SlidersHorizontal from 'lucide-react/dist/esm/icons/sliders-horizontal.js'
+import Boxes from 'lucide-react/dist/esm/icons/boxes.js'
 import Layers from 'lucide-react/dist/esm/icons/layers.js'
 import { useState, Suspense, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -27,7 +27,7 @@ import { branchStockLinesWorthShowing } from '../../../utils/branchScope.ts'
 import { computeExpiryStatus } from '../../pos/posCore.ts'
 import { fmtDateOnly } from '../../../utils/formatters.ts'
 import { VALUE_TONE } from './ProductRowParts.tsx'
-import ScrollText from 'lucide-react/dist/esm/icons/scroll-text.js'
+import History from 'lucide-react/dist/esm/icons/history.js'
 
 // Loaded when the float is opened. The field history is a rare read behind a
 // permission tier; imported statically it joins this page's startup closure
@@ -265,7 +265,7 @@ export default function ProductDetailModal({
           onClick={() => setFieldHistoryOpen(true)}
           className={`${LINK_CHIP} bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700/60 dark:text-gray-300 dark:hover:bg-gray-700`}
         >
-          <ScrollText className="h-3.5 w-3.5 shrink-0" />
+          <History className="h-3.5 w-3.5 shrink-0" />
           {/* leading-relaxed: Khmer subscripts clip in a Latin line box. */}
           <span className="detail-scroll-text min-w-0 leading-relaxed">{T('field_history', 'Records')}</span>
         </button>
@@ -490,7 +490,7 @@ export default function ProductDetailModal({
                   aria-label={T('add_variant', 'Add variant')}
                   title={T('add_variant', 'Add variant')}
                 >
-                  <PlusCircle className="h-4 w-4" />
+                  <Plus className="h-4 w-4" />
                 </button>
               ) : null}
               {onAdjustStock ? (
@@ -501,7 +501,7 @@ export default function ProductDetailModal({
                   aria-label={T('adjust_stock', 'Adjust stock')}
                   title={T('adjust_stock', 'Adjust stock')}
                 >
-                  <SlidersHorizontal className="h-4 w-4" />
+                  <Boxes className="h-4 w-4" />
                 </button>
               ) : null}
               {onEdit ? (

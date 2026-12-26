@@ -40,6 +40,22 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/components/catalog/portalMultiValue.ts', 'catalog-public-utils'],
   ['/src/components/catalog/PortalFilterCombobox.tsx', 'catalog-public-controls'],
   ['/src/components/catalog/PortalPromoStrip.tsx', 'catalog-public-controls'],
+  // Rows of choices and their "..." fold are staff screens only. Left in the shared catch-all the storefront would download
+  // them; every shared module that imports them is listed too, or the catch-all would import this chunk back.
+  ['/src/components/shared/kit/ChipRail.tsx', 'staff-rows'],
+  ['/src/components/shared/kit/index.ts', 'staff-rows'],
+  ['/src/components/shared/kit/chipRailMath.ts', 'staff-rows'],
+  ['/src/components/shared/kit/railFold.ts', 'staff-rows'],
+  ['/src/components/shared/kit/RailMore.tsx', 'staff-rows'],
+  ['/src/components/shared/DateTimeRangePicker.tsx', 'staff-rows'],
+  ['/src/components/shared/StatsRangeRow.tsx', 'staff-rows'],
+  ['/src/components/shared/StatsStrip.tsx', 'staff-rows'],
+  ['/src/components/shared/ExportRangeDialog.tsx', 'staff-rows'],
+  ['/src/components/shared/HubSectionNav.tsx', 'staff-rows'],
+  ['/src/components/shared/SectionSwitcher.tsx', 'staff-rows'],
+  ['/src/components/receipt/ActionListMenu.tsx', 'staff-rows'],
+  // The app shell reads it too; unpinned it follows HubSectionNav into 'staff-rows' and closes a cycle.
+  ['/src/utils/sectionNavPreference.ts', 'app-shared'],
   ['/src/components/shared/UnsavedChangesPrompt.tsx', 'shared-modal'],
   ['/src/components/shared/MinimizeButton.tsx', 'shared-modal'],
   ['/src/components/shared/modalCloseContext.ts', 'shared-modal'],
@@ -71,6 +87,9 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/utils/searchCore.ts', 'product-search-index'],
   ['/src/utils/rowSearch.ts', 'product-search-index'],
   ['/src/components/shared/InfoHint.tsx', 'shared-ui'],
+  // Numbered sentences are drawn by the hint pop-up and by the shared catch-all alike: with the pop-up, or the two import each other.
+  ['/src/components/shared/Sentences.tsx', 'shared-ui'],
+  ['/src/utils/sentences.ts', 'shared-ui'],
   ['/src/components/shared/TruncatedText.tsx', 'shared-ui'],
   ['/src/components/shared/textAffordances.ts', 'shared-ui'],
   ['/src/components/shared/usePullToRefresh.ts', 'shared-ui'],

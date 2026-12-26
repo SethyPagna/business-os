@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FeeBranchOption } from './FeeForm.tsx'
 
@@ -12,6 +13,7 @@ import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Receipt from 'lucide-react/dist/esm/icons/receipt.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import History from 'lucide-react/dist/esm/icons/history.js'
+import HandCoins from 'lucide-react/dist/esm/icons/hand-coins.js'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
 import Tags from 'lucide-react/dist/esm/icons/tags.js'
 import { useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
@@ -947,7 +949,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
 
       {loadError ? (
         <div className="ui-error mb-3">
-          {loadError}
+          <Sentences text={loadError} />
           <button type="button" className="ml-2 inline-flex h-8 w-8 items-center justify-center rounded-full align-middle hover:bg-red-100 dark:hover:bg-red-900/40" onClick={() => load()} aria-label={tr('try_again', 'Try again')} title={tr('try_again', 'Try again')}>
             <RefreshCw className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -962,7 +964,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
         </div>
       ) : fees.length === 0 ? (
         <div className="flex flex-col items-center gap-2 py-16 text-center text-sm text-slate-400">
-          <Receipt className="h-8 w-8 text-slate-300" />
+          <HandCoins className="h-8 w-8 text-slate-300" />
           <span>{tr('no_fees', 'No expenses recorded yet.')}</span>
         </div>
       ) : (
@@ -1175,7 +1177,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
               <DetailRow label={tr('courier', 'Courier')} value={selected.delivery_contact_name} />
               <DetailRow label={tr('branch', 'Branch')} value={selected.branch_name} />
             </DetailRowGroup>
-            <p className="text-xs text-slate-500 dark:text-slate-400">{tr('expense_sale_delivery_note', 'This is the courier cost recorded on the sale. Change it on the sale.')}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400"><Sentences text={tr('expense_sale_delivery_note', 'This is the courier cost recorded on the sale. Change it on the sale.')} /></p>
             {canViewSales && navigateTo ? (
               <div className="flex justify-end border-t border-slate-200 pt-3 text-sm dark:border-slate-700">
                 <EntityLink page="sales" anchor="hub:sales:sales" {...saleLinkTarget(selected.sale_id, selected.sale_receipt_number)} navigate={navigateTo}>

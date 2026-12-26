@@ -14,11 +14,13 @@ export type WriteErrorPresentation = {
   unknownOutcome: boolean
   /** The one line the global bar draws without a tap: an unknown save must say to check before saving again. */
   barText: string
+  /** The app build is too old to save: the bar offers Restart now itself. */
+  restart?: boolean
 }
 
 type RejectionDetail = readonly [key: string, fallback: string]
 
-const GENERIC_REJECTION_DETAIL: RejectionDetail = ['write_rejected_details', 'Open View for the reason.']
+const GENERIC_REJECTION_DETAIL: RejectionDetail = ['write_rejected_details', 'Not saved. Check the details, then try again.']
 
 // Keyed by the Worker's refusal code (cloudflare/src/routes/settings.ts).
 const REJECTION_DETAILS: ReadonlyMap<string, RejectionDetail> = new Map<string, RejectionDetail>([
@@ -85,7 +87,8 @@ export function presentWriteError(error: WriteErrorDetail, t: WriteErrorTranslat
       title,
       detail: copy(t, 'write_failed_app_out_of_date', 'Old app. Not saved. Tap Restart now.'),
       unknownOutcome: false,
-      barText: title,
+      barText: copy(t, 'write_failed_app_out_of_date_bar', 'Old app. Not saved.'),
+      restart: true,
     }
   }
 

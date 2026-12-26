@@ -7,7 +7,7 @@ import type { Context, Next } from 'hono'
 import { getDb } from './db'
 import { getPlanLimits } from './planTier'
 import { shareWork } from './buildShare'
-import { acceptPlanGrant, PLAN_GRANT_KEY, planConnected, planGrantKnown } from './planGrant'
+import { acceptPlanGrant, currentPlanGrant, PLAN_GRANT_KEY, planConnected, planGrantKnown, planRowMissing } from './planGrant'
 import type { Env } from '../index'
 
 export const PLAN_GRANT_SQL = 'SELECT key, value FROM system_flags WHERE key = @key'
@@ -30,15 +30,18 @@ export async function loadPlanGrant(env: Env, now: number = Date.now()): Promise
 
 async function readGrant(env: Env, now: number): Promise<void> {
   reading = now
+  let read = false
   try {
     const rows = await getDb(env).prepare(PLAN_GRANT_SQL).all<{ key: string; value: string }>({ key: PLAN_GRANT_KEY })
     acceptPlanGrant(rows[0] ? String(rows[0].value ?? '') : null, String(env.PLAN_SHOP_ID ?? '').trim())
+    read = true
   } catch (error) {
     // The grant this isolate already holds stays.
     console.error('[plan] grant read failed', (error as Error)?.message || error)
   }
-  // With nothing known yet, the next request reads again.
-  if (planGrantKnown()) readAt = now
+  // A read that answered is remembered, also when its row is unusable. After a failed one, only a grant in hand or a
+  // known empty row waits for the next period; otherwise the next request reads again.
+  if (read || currentPlanGrant() || planRowMissing()) readAt = now
   reading = null
   answered += 1
 }

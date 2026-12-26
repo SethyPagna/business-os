@@ -3,6 +3,7 @@
 // checked after EVERY step against an independent oracle written from docs/contracts/inventory-check-tasks-20261119.md and the owner's rules (18-19 Nov), never from the Worker's SQL.
 // Two organizations (null and 2) at two branches, 26 products (plain, received-date, a family, inactive), six users.
 // Run: node scripts/test-inventory-check-tasks-property-native.cjs --seeds=1..20 --steps=120 [--mutant=set-autoclose|undo-ticks|undo-no-takeback|redo-now|reopen-hand|plain-revert-no-takeback|cap-outside] [--focus=cap|takeback] [--shrink] [--trace]
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const { buildWorld, PLAIN, LOTTED, FAMILY, INACTIVE, batchesOf } = require('./harness/count-tasks-world.cjs')
 
@@ -289,7 +290,7 @@ async function runSequence(seed, ops, { mutant = null, trace = false } = {}) {
         // a submission that names a task counts that task's products only (inventory_check_task_products_only): the person ticks nothing else
         lines = lines.filter((line) => t.products.has(line.productId)); if (!lines.length) return }
       const before = stockSnapshot()
-      const r = await send(d.who, 'POST', ic('/submissions'), { branchId: b, requestId: w.rid('sub'), ...(named ? { taskId: named } : {}), lines })
+      const r = await send(d.who, 'POST', ic('/submissions'), explained({ branchId: b, requestId: w.rid('sub'), ...(named ? { taskId: named } : {}), lines }))
       expect(stockSnapshot() === before, 'Stock: a submission moved stock')
       if (expectStatus === 404) { expect(r.status === 404 && r.json.code === 'inventory_check_task_not_found', 'Isolation: a submission named a task of another organization or branch', r.json); return }
       expect(r.status === 201, 'Submit: refused', { r: r.json, lines })
@@ -452,7 +453,7 @@ async function runSequence(seed, ops, { mutant = null, trace = false } = {}) {
       } else if (d.kind === 'modify') {
         if (line.lots) return
         const counted = Math.max(0, line.counted + 1)
-        const r = await send('admin', 'POST', ic(`/sessions/${a.id}/approval/lines`), { productId: p, action: 'modify', counted, requestId: w.rid('md') })
+        const r = await send('admin', 'POST', ic(`/sessions/${a.id}/approval/lines`), { productId: p, action: 'modify', note: 'Checked again', counted, requestId: w.rid('md') })
         if (r.status !== 200) { m.uncertain.push(['modify', r.status, r.json?.code]); return }
         line.counted = counted; expect(stockSnapshot() === before, 'Stock: a modify moved stock')
       } else {

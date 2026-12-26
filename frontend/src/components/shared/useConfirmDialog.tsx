@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp as useAppHook } from '../../app/AppContextCore.tsx'
 import ConfirmDialog, { type ConfirmDialogLayer, type ConfirmReviewItem } from './ConfirmDialog'
+import Sentences from './Sentences.tsx'
 
 // The awaitable form of the shared ConfirmDialog -- the drop-in replacement
 // for `if (!window.confirm(text)) return` (FX-ui, 27 Sep 2026). The owner
@@ -86,6 +87,9 @@ export function useConfirmDialog(t?: Translate) {
     pendingRef.current = next
     setPending(next)
   }), [])
+
+  // For a host whose reason to ask has gone.
+  const cancelConfirm = useCallback(() => settle(false), [settle])
 
   // The same dialog with a current-password field (the step-up the Worker asks
   // for before a destructive write). Confirm stays disabled until one is typed,
@@ -181,11 +185,11 @@ export function useConfirmDialog(t?: Translate) {
             onChange={(event) => { passwordRef.current = event.target.value; setPassword(event.target.value) }}
             onKeyDown={(event) => { if (event.key === 'Enter' && passwordRef.current) { event.preventDefault(); void submitPassword() } }}
           />
-          {passwordError ? <p role="alert" className="ui-error-field mt-1">{passwordError}</p> : null}
+          {passwordError ? <p role="alert" className="ui-error-field mt-1"><Sentences text={passwordError} /></p> : null}
         </div>
       ) : null}
     </ConfirmDialog>
   ) : null
 
-  return { askToConfirm, askForPassword, confirmDialog }
+  return { askToConfirm, askForPassword, cancelConfirm, confirmDialog }
 }

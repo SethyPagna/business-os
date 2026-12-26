@@ -1,8 +1,10 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import RenameCascadeModal, { type RenameCascadeChoice, type RenameCascadeRequest } from '../shared/RenameCascadeModal.tsx'
 import { getRenameImpact } from '../../api/renameCascadeTransport.ts'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { contactWriteAccess, isContactFormAllowed } from './contactWriteAccess.ts'
+import { supplierFoldNotice } from './supplierFoldNotice.ts'
 import { contactBulkKeptMessage, isContactHistoryRefusal, localizeContactHistoryRefusal } from './deliveryRefusal'
 import { consumeLongPressClick, createLongPressHandlers } from '../../utils/longPress.ts'
 import { columnsFromRows } from '../../utils/exportOptions.ts'
@@ -142,6 +144,8 @@ interface SupplierPayload {
   userId?: string | number | null
   userName?: string | null
   __rename_cascade?: 'carry' | 'record_only'
+  // A replay by Undo or Redo: the Worker then adds nothing to a same-name supplier that is already there.
+  isUndoRestore?: boolean
 }
 
 interface SupplierMutationResult {
@@ -461,7 +465,7 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
 
         {localError ? (
           <div className="ui-error">
-            {localError}
+            <Sentences text={localError} />
           </div>
         ) : null}
 
@@ -926,7 +930,12 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
         notify(result.error || 'Failed', 'error')
         return
       }
-      if (useUpdate && existingSnapshot) {
+      // The save landed on a same-name supplier. A merge has no undo, and undoing an "add" would delete the supplier that was
+      // already there, so nothing is put into history.
+      const folded = supplierFoldNotice(result, tr)
+      if (folded) {
+        // no history entry
+      } else if (useUpdate && existingSnapshot) {
         const nextSnapshot = cloneHistorySnapshot({ ...existingSnapshot, ...payload, id: (selected as { id: number | string }).id })
         const undoBlocked = undoNeedsHiddenPhone(existingSnapshot, untouched) || undoNeedsHiddenValue(existingSnapshot, nextSnapshot)
         actionHistory.pushAction({
@@ -956,16 +965,17 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
           actionHistory.pushAction({
             label: `Add supplier ${createdSnapshot.name || ''}`.trim(),
             undo: async () => {
+              if (createdSupplierId <= 0) return
               await runSupplierMutation(() => getSupplierApi().deleteSupplier(createdSupplierId), 'Undo supplier create')
               await load({ silent: true, label: 'Suppliers undo create' })
             },
             redo: async () => {
               const recreateResult = await runSupplierMutation(
-                () => getSupplierApi().createSupplier(buildSupplierPayload(createdSnapshot)),
+                () => getSupplierApi().createSupplier({ ...buildSupplierPayload(createdSnapshot), isUndoRestore: true }),
                 'Redo supplier create',
               )
               if (recreateResult?.success === false) throw new Error(recreateResult.error || 'Failed to recreate supplier')
-              createdSupplierId = extractHistoryResultId(recreateResult)
+              createdSupplierId = supplierFoldNotice(recreateResult, tr) ? 0 : extractHistoryResultId(recreateResult)
               await load({ silent: true, label: 'Suppliers redo create' })
             },
           })
@@ -974,9 +984,10 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
       // Part 157: same partial-save signal CustomersTab handles -- see
       // routes/contacts.ts's PUT handler.
       if (selected && (result as { partial?: boolean } | null)?.partial) {
-        notify(t('contact_partial_update_notice') || 'Only the name was saved -- your other changes need Full Access to Contacts.', 'warning')
+        const partialNotice = t('contact_partial_update_notice') || 'Only the name was saved -- your other changes need Full Access to Contacts.'
+        notify(folded ? `${folded} ${partialNotice}` : partialNotice, 'warning')
       } else {
-        notify(selected ? (t('supplier_updated') || 'Updated') : (t('supplier_added') || 'Added'))
+        notify(folded || (selected ? (t('supplier_updated') || 'Updated') : (t('supplier_added') || 'Added')))
       }
       setModal(null)
       setSelected(null)
@@ -988,7 +999,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
       // selected, so that path (like every create) still needs the full
       // load() to find where the new row landed on the server-sorted/
       // paginated list.
-      if (useUpdate && result && typeof result === 'object') {
+      if (useUpdate && !folded && result && typeof result === 'object') {
         const patched = patchSupplierRow(suppliers, (selected as { id: number | string }).id, result as Record<string, unknown>)
         if (patched) {
           setSuppliers(patched)
@@ -1049,16 +1060,17 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
         label: `Delete supplier ${snapshot.name || ''}`.trim(),
         undo: async () => {
           const restoreResult = await runSupplierMutation(
-            () => getSupplierApi().createSupplier(buildSupplierPayload(snapshot)),
+            () => getSupplierApi().createSupplier({ ...buildSupplierPayload(snapshot), isUndoRestore: true }),
             'Undo supplier delete',
           )
           if (restoreResult?.success === false) throw new Error(restoreResult.error || 'Failed to restore supplier')
-          restoredSupplierId = extractHistoryResultId(restoreResult)
+          // -1: a same-name supplier is already there, so there is nothing of ours to delete again.
+          restoredSupplierId = supplierFoldNotice(restoreResult, tr) ? -1 : extractHistoryResultId(restoreResult)
           await load({ silent: true, label: 'Suppliers undo delete' })
         },
         redo: async () => {
           const targetId = restoredSupplierId || Number(snapshot.id || 0)
-          if (!targetId) return
+          if (targetId <= 0) return
           await runSupplierMutation(() => getSupplierApi().deleteSupplier(targetId), 'Redo supplier delete')
           await load({ silent: true, label: 'Suppliers redo delete' })
         },
@@ -1118,8 +1130,9 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
                 notes: snapshot.notes || '',
                 userId: user?.id,
                 userName: user?.name,
+                isUndoRestore: true,
               }), 'Restore deleted suppliers')
-              return { restoredId: Number(result?.id || result?.data?.id || 0) }
+              return { restoredId: supplierFoldNotice(result, tr) ? 0 : Number(result?.id || result?.data?.id || 0) }
             })
             if (restoreRun.failures.length) throw (restoreRun.failures[0]?.error || new Error('Failed to restore supplier'))
             restoredEntries = restoreRun.successes.map((entry) => entry.value as { restoredId: number })
@@ -1186,7 +1199,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
           Products/Delivery/Customers use) / History / Add Supplier --
           History before Manage per the ordering used on those tabs. */}
       <div className="flex min-w-0 items-stretch gap-1.5 overflow-x-auto pb-1">
-        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} t={t} className="min-w-0 flex-1" showLabel dense />
+        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} t={t} className="shrink-0 sm:min-w-0 sm:flex-1" showLabel dense />
         {(canImportContacts || canExportContacts) ? (
         <LazyPortalMenu
           align="auto"
@@ -1251,7 +1264,8 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
           aria-label={tr('add_supplier', 'Add Supplier', 'បន្ថែមអ្នកផ្គត់ផ្គង់')}
         >
           <Plus className="h-4 w-4 shrink-0" />
-          <span className="truncate">{tr('add_supplier', 'Add Supplier', 'បន្ថែមអ្នកផ្គត់ផ្គង់')}</span>
+          <span className="sm:hidden">{tr('add', 'Add', 'បន្ថែម')}</span>
+          <span className="hidden truncate sm:inline">{tr('add_supplier', 'Add Supplier', 'បន្ថែមអ្នកផ្គត់ផ្គង់')}</span>
         </button>
         ) : null}
       </div>

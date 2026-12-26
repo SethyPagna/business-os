@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { priceText } from '../../utils/pricing.ts'
 import { createPortal } from 'react-dom'
@@ -20,6 +21,7 @@ import { BRANCH_REDIRECT_REQUIRED_CODE, askBranchRedirect, clientBranchRedirectD
 import { useBranchRows } from '../../utils/useBranchRows.ts'
 import { branchIsActive } from '../../utils/branchRoles.ts'
 import ConfirmDialog, { type ConfirmReviewItem } from '../shared/ConfirmDialog.tsx'
+import { listOwnsEscape } from '../shared/useDialogKeyboard.ts'
 import { fmtDateOnly, fmtDateTime24, fmtTime } from '../../utils/formatters.ts'
 import { getSaleReturnBlockReason } from '../../utils/saleReturnGuard.ts'
 import { DELIVERY_AMOUNT_ERROR_KEYS, deliveryAmountChanged, parseDeliveryAmountUsd } from '../../utils/deliveryAmounts.ts'
@@ -1391,12 +1393,21 @@ export default function SaleDetailModal({
     return () => previousFocus?.focus()
   }, [saleId])
 
+  // The review dialogs drawn above this window; they do not take the keyboard themselves.
+  const reviewOpen = addConfirmOpen || !!driverConfirm || !!amendConfirm || (lineReviewConfirm?.actor === lineMutationActor && lineReviewConfirm.detail === detailScope && isActorReadScopeCurrent(lineReviewConfirm.scope))
+
   useEffect(() => {
     if (!saleId || addSheetGroup || replacePicking || closeGuard.promptOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (listOwnsEscape()) return
         event.preventDefault()
         event.stopPropagation()
+        if (reviewOpen) {
+          // What each review's own Cancel does; while a write runs they are all refused.
+          if (!saleWriteBusy) { setAddConfirmOpen(false); setAmendConfirm(null); setDriverConfirm(null); setLineReviewConfirm(null) }
+          return
+        }
         closeGuard.requestClose()
         return
       }
@@ -1419,7 +1430,7 @@ export default function SaleDetailModal({
     }
     document.addEventListener('keydown', onKeyDown, true)
     return () => document.removeEventListener('keydown', onKeyDown, true)
-  }, [addSheetGroup, replacePicking, closeGuard.promptOpen, closeGuard.requestClose, saleId])
+  }, [addSheetGroup, replacePicking, closeGuard.promptOpen, closeGuard.requestClose, saleId, reviewOpen, saleWriteBusy])
 
   if (!sale) return null
 
@@ -1551,7 +1562,7 @@ export default function SaleDetailModal({
         className="input w-full text-sm"
       />
       {deliveryContactsLoading ? <div className="text-[11px] text-gray-400">{t('loading') || 'Loading…'}</div> : null}
-      {deliveryContactsError ? <div role="alert" className="ui-error-field">{deliveryContactsError}</div> : null}
+      {deliveryContactsError ? <div role="alert" className="ui-error-field"><Sentences text={deliveryContactsError} /></div> : null}
       {!deliveryContactsLoading && !deliveryContactsError ? (
         <div className="max-h-36 space-y-1 overflow-y-auto">
           {deliveryOptions.map((option) => (
@@ -1896,7 +1907,7 @@ export default function SaleDetailModal({
             right-aligned line. */}
         {(pendingLineMutation?.actor === lineMutationActor || lineRecoveryError) ? (
           <div role="alert" className="border-b border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
-            <p>{translateOr('sale_line_recovery_pending', 'An earlier change to this sale needs confirmation. Its original request is saved; other changes remain paused.', 'ការកែប្រែមុនលើការលក់នេះត្រូវការការបញ្ជាក់។ សំណើដើមត្រូវបានរក្សាទុក ហើយការកែប្រែផ្សេងទៀតត្រូវបានផ្អាក។')}</p>
+            <p><Sentences text={translateOr('sale_line_recovery_pending', 'An earlier change to this sale needs confirmation. Its original request is saved; other changes remain paused.', 'ការកែប្រែមុនលើការលក់នេះត្រូវការការបញ្ជាក់។ សំណើដើមត្រូវបានរក្សាទុក ហើយការកែប្រែផ្សេងទៀតត្រូវបានផ្អាក។')} /></p>
             {(() => {
               // Display the durable reviewed request, never a fresh Settings
               // calculation: a reload must not hide the amount Retry sends.
@@ -2050,7 +2061,7 @@ export default function SaleDetailModal({
                         <button type="button" disabled={amendSaving} onClick={stageDeliveryAddition} className="rounded bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
                           {translateOr('amend_apply', 'Apply', 'អនុវត្ត')}
                         </button>
-                        {amendMutationError && !amendConfirm ? <div role="alert" className="ui-error-field">{amendMutationError}</div> : null}
+                        {amendMutationError && !amendConfirm ? <div role="alert" className="ui-error-field"><Sentences text={amendMutationError} /></div> : null}
                       </div>
                     ) : null}
                   </div>
@@ -2094,7 +2105,7 @@ export default function SaleDetailModal({
                         {canAmendDeliveryMoney ? <button type="button" disabled={amendSaving} onClick={() => { amendDraftRef.current = captureLineDraft(); setActualCostText(actualCostUsd === null ? '' : String(actualCostUsd)); setActualCostEditing(true); setAmendMutationError('') }} className="min-h-10 shrink-0 rounded px-1 text-xs font-semibold text-blue-700 dark:text-blue-300">{t('edit') || 'Edit'}</button> : null}
                       </>}
                     </div>
-                    {amendMutationError && actualCostEditing && !amendConfirm ? <p role="alert" className="ui-error-field">{amendMutationError}</p> : null}
+                    {amendMutationError && actualCostEditing && !amendConfirm ? <p role="alert" className="ui-error-field"><Sentences text={amendMutationError} /></p> : null}
                   </div>
                 ) : null}
                 {/* The note the cashier typed at checkout. It used to be a
@@ -2366,7 +2377,7 @@ export default function SaleDetailModal({
                                 ) : null}
                                 {addSearchError ? (
                                   <div role="alert" className="ui-error mt-1.5 flex items-start justify-between gap-2">
-                                    <span className="min-w-0 flex-1 break-words">{addSearchError}</span>
+                                    <span className="min-w-0 flex-1 break-words"><Sentences text={addSearchError} /></span>
                                     <button type="button" disabled={addSearching || addLoadingMore} onClick={retryAddProductSearch} className="min-h-7 shrink-0 rounded px-1.5 font-semibold underline underline-offset-2">{t('retry') || 'Retry'}</button>
                                   </div>
                                 ) : null}
@@ -2421,7 +2432,7 @@ export default function SaleDetailModal({
                                 ) : null}
                               </div>
                             ) : null}
-                            {amendMutationError && !amendConfirm && amendMutationError !== editorRefusal ? <p role="alert" data-sale-line-edit-error="" className="ui-error-field mt-1">{amendMutationError}</p> : null}
+                            {amendMutationError && !amendConfirm && amendMutationError !== editorRefusal ? <p role="alert" data-sale-line-edit-error="" className="ui-error-field mt-1"><Sentences text={amendMutationError} /></p> : null}
                             </div>
                           </td>
                         </tr>
@@ -2558,7 +2569,7 @@ export default function SaleDetailModal({
                             The editor stays open and the typed value stays put:
                             a failed action keeps the form. */}
                         {amendMutationError && !amendConfirm ? (
-                          <p role="alert" className="ui-error-field mt-1 text-right">{amendMutationError}</p>
+                          <p role="alert" className="ui-error-field mt-1 text-right"><Sentences text={amendMutationError} /></p>
                         ) : null}
                       </td>
                     </tr>
@@ -2685,7 +2696,7 @@ export default function SaleDetailModal({
               ) : null}
               {addSearchError ? (
                 <div role="alert" className="ui-error mt-2 flex items-start justify-between gap-2">
-                  <span className="min-w-0 flex-1 break-words">{addSearchError}</span>
+                  <span className="min-w-0 flex-1 break-words"><Sentences text={addSearchError} /></span>
                   <button type="button" disabled={addSearching || addLoadingMore} onClick={retryAddProductSearch} className="min-h-8 shrink-0 rounded px-2 font-semibold underline underline-offset-2">{t('retry') || 'Retry'}</button>
                 </div>
               ) : null}
@@ -2804,7 +2815,7 @@ export default function SaleDetailModal({
                         </div>
                         {addStockMoves && (line.stockQuantity <= 0 || line.quantity > line.stockQuantity) ? (
                           <p role="alert" className="ui-error-field mt-1">
-                            {`${t('error') || 'Error'}: ${line.stockQuantity <= 0 ? t('no_stock_in_branch') : t('not_enough_stock')}`}
+                            <Sentences text={`${t('error') || 'Error'}: ${line.stockQuantity <= 0 ? t('no_stock_in_branch') : t('not_enough_stock')}`} />
                           </p>
                         ) : null}
                       </li>
@@ -2845,7 +2856,7 @@ export default function SaleDetailModal({
                   >
                     {addSaving ? (t('loading') || 'Saving') : (translateOr('add_items_submit', 'Add to sale', 'បន្ថែមទៅការលក់'))}
                   </button>
-                  {addMutationError && !addConfirmOpen ? <p role="alert" className="ui-error-field mt-1">{addMutationError}</p> : null}
+                  {addMutationError && !addConfirmOpen ? <p role="alert" className="ui-error-field mt-1"><Sentences text={addMutationError} /></p> : null}
                 </>
               )}
             </section>
@@ -2874,7 +2885,7 @@ export default function SaleDetailModal({
                    and printing the second when the first is true would be a
                    lie about the record. */
                 <div className="text-xs text-amber-600 dark:text-amber-400">
-                  {translateOr('amendment_history_failed', 'The change history could not be loaded. It has not been lost — reopen this sale to try again.', 'មិនអាចផ្ទុកប្រវត្តិការកែប្រែបានទេ។ វាមិនបាត់ទេ — សូមបើកការលក់នេះឡើងវិញដើម្បីព្យាយាមម្តងទៀត។')}
+                  <Sentences text={translateOr('amendment_history_failed', 'The change history could not be loaded. It has not been lost — reopen this sale to try again.', 'មិនអាចផ្ទុកប្រវត្តិការកែប្រែបានទេ។ វាមិនបាត់ទេ — សូមបើកការលក់នេះឡើងវិញដើម្បីព្យាយាមម្តងទៀត។')} />
                 </div>
               ) : (
                 <ol className="space-y-2">
@@ -3051,7 +3062,7 @@ export default function SaleDetailModal({
               >
               {pendingStatus ? (
                 <div role="status" data-sale-status-recovery="" className="grid min-w-0 grid-cols-1 gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/20 dark:text-amber-100">
-                  <p className="break-words leading-relaxed">{translateOr('sale_bulk_pending', 'A previous request has an unknown outcome. Retry the original request or discard it before starting another.')}</p>
+                  <p className="break-words leading-relaxed"><Sentences text={translateOr('sale_bulk_pending', 'A previous request has an unknown outcome. Retry the original request or discard it before starting another.')} /></p>
                   <div className="flex flex-wrap gap-2">
                     <button type="button" disabled={statusSaving || !onRetryStatus} onClick={async () => { setStatusSaving(true); try { await onRetryStatus?.() } finally { setStatusSaving(false) } }} className="btn-secondary min-w-0 flex-1 text-xs">{translateOr('retry_original_request', 'Retry original request')}</button>
                     <button type="button" disabled={statusSaving} onClick={onDiscardStatus} className="btn-secondary min-w-0 flex-1 text-xs">{translateOr('discard_retry', 'Discard retry')}</button>

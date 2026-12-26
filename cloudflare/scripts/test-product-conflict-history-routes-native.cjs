@@ -51,9 +51,13 @@ async function main() {
     params: { u: userId, n: userName, a: action, e: entity, i: entityId, d: JSON.stringify(details) } }) }
   const gaps = load('lib/productDataGaps.ts', { './audit': audit, './businessMaintenanceGuard': load('lib/businessMaintenanceGuard.ts') })
   const cost = load('lib/acquisitionCostAccess.ts', { './permissions': permissions })
+  const fill = load('lib/productFillDetails.ts', {
+    './audit': audit, './businessMaintenanceGuard': load('lib/businessMaintenanceGuard.ts'), './productDataGaps': gaps,
+    './productWrites': load('lib/productWrites.ts'), './searchMatch': load('lib/searchMatch.ts'),
+  })
   const appliers = load('lib/undoAppliers.ts', {
     './stockTransaction': stockTransaction, './permissions': permissions, './actorSnapshot': actor, './db': { getDb: () => db },
-    './productDataGaps': gaps, './acquisitionCostAccess': cost, './cache': { bumpVersion: async () => {} },
+    './productDataGaps': gaps, './productFillDetails': fill,'./acquisitionCostAccess': cost, './cache': { bumpVersion: async () => {} },
     '../durable-objects/broadcastHub': { broadcast: async () => {} },
   })
   const history = load('routes/actionHistory.ts', {
@@ -139,6 +143,20 @@ async function main() {
     assert.equal(redo.status, 409, JSON.stringify(redo.json))
     assert.equal(redo.json.code, 'undo_record_changed')
     assert.ok(!marks().includes('5:no_barcode'))
+  })
+
+  await check('a filled brand is undone and redone by History, and needs manage_lookups', async () => {
+    const made = await fill.fillProductDetails(db, actorStaff, 'brand', [{ id: 1, value: 'Invented', updated_at: raw.prepare('SELECT updated_at u FROM products WHERE id = 1').get().u }])
+    assert.equal(made.filled, 1)
+    const brand = () => raw.prepare('SELECT brand FROM products WHERE id = 1').get().brand
+    const refused = await call(role({ ...CONFLICTS, 'products:manage_lookups': false }), made.action_history_id, 'undo')
+    assert.equal(refused.status, 403, JSON.stringify(refused.json))
+    assert.equal(brand(), 'Invented')
+    const undone = await call(role(CONFLICTS), made.action_history_id, 'undo')
+    assert.equal(undone.status, 200, JSON.stringify(undone.json))
+    assert.equal(brand(), null)
+    assert.equal((await call(ADMIN, made.action_history_id, 'redo')).status, 200)
+    assert.equal(brand(), 'Invented')
   })
 
   if (failed) throw new Error(failed + ' history route checks failed')

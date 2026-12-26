@@ -525,6 +525,8 @@ export function planImportCountIncrease(input: { productId: number; branchId: nu
 // without reactivating them; growth belongs in an active reconciliation lot.
 export function planReconcileBranchSnapshot(input: {
   productId: number; branchId: number; quantity: number; receivedDate: string; batchId?: number
+  /** The product import row that asks: its change is then written as a movement. */
+  source?: { jobId: string; rowNumber: number }
 }): StockWriteStatement[] {
   const receivedAt = normalizeTypedDate(input.receivedDate)
   if (!receivedAt) throw new Error('A valid received date is required for a stock snapshot')
@@ -533,7 +535,18 @@ export function planReconcileBranchSnapshot(input: {
   const params = { ...input, batchId: input.batchId ?? null, receivedAt, batchKey: snapshotLotBatchKey(input.branchId, receivedAt), lotCode: dateToBatchCode(receivedAt) }
   const available = branchLotQuantitySql('@productId', '@branchId')
   const snapshotKey = snapshotLotKeySql('@productId', '@batchKey')
+  // FIRST, so it reads the branch before anything below changes it. No movement when the figure is the same, which is also what a redelivered row finds.
+  const actorSql = `(SELECT COALESCE(json_extract(policy_json,'$.apply_authorized_by_id'),created_by_id) FROM import_jobs WHERE id=@jobId)`
+  const figure = (value: string) => `RTRIM(RTRIM(printf('%.6f',${value}),'0'),'.')`
+  const movement: StockWriteStatement[] = input.source ? [{ sql: `INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,movement_type,quantity,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,created_at)
+      SELECT @productId,(SELECT name FROM products WHERE id=@productId),@branchId,(SELECT name FROM branches WHERE id=@branchId),
+        CASE WHEN @quantity > held.q THEN 'in' ELSE 'out' END,ABS(@quantity-held.q),NULL,NULL,NULL,NULL,
+        'Product import ' || @jobId || ', row ' || CAST(@rowNumber AS INTEGER) || ' (stock from ' || ${figure('held.q')} || ' to ' || ${figure('@quantity')} || ')',
+        'product-import:' || @jobId || ':' || CAST(@rowNumber AS INTEGER),${actorSql},(SELECT COALESCE(name,username) FROM users WHERE id=${actorSql}),CURRENT_TIMESTAMP
+      FROM (SELECT COALESCE((SELECT quantity FROM branch_stock WHERE product_id=@productId AND branch_id=@branchId),0) AS q) held WHERE @quantity <> held.q`,
+    params: { productId: input.productId, branchId: input.branchId, quantity: input.quantity, jobId: input.source.jobId, rowNumber: input.source.rowNumber } }] : []
   return [
+    ...movement,
     { sql: `INSERT INTO product_batches(id,variant_product_id,batch_key,lot_code,received_at,is_active,notes,batch_number,received_branch_id,received_branch_name)
       SELECT @batchId,@productId,${snapshotKey},@lotCode,@receivedAt,1,'Stock reconciled from product import snapshot',
         (SELECT COALESCE(MAX(batch_number),0)+1 FROM product_batches WHERE variant_product_id=@productId),@branchId,(SELECT name FROM branches WHERE id=@branchId)
@@ -1026,13 +1039,14 @@ export type FifoLotAvailability = {
 // Active lots with sellable stock at the branch, oldest received_at first
 // (NULL received dates sort last -- an undated legacy lot is drawn only
 // after every dated one), then batch_number/id for a stable tiebreak.
+export const TILL_LOT_ORDER_SQL = '(pb.received_at IS NULL) ASC, pb.received_at ASC, pb.batch_number ASC, pb.id ASC'
 export async function readFifoLotAvailability(db: D1Compat, productId: number, branchId: number): Promise<FifoLotAvailability[]> {
   const rows = await db.prepare(`
     SELECT pb.id AS batch_id, pb.lot_code, pb.received_at, pb.expiry_date, bbs.quantity AS available
     FROM product_batches pb
     CROSS JOIN branch_batch_stock bbs ON bbs.batch_id = pb.id AND bbs.branch_id = @branchId
     WHERE pb.variant_product_id = @productId AND pb.is_active = 1 AND bbs.quantity > 0
-    ORDER BY (pb.received_at IS NULL) ASC, pb.received_at ASC, pb.batch_number ASC, pb.id ASC
+    ORDER BY ${TILL_LOT_ORDER_SQL}
   `).all<{ batch_id: number; lot_code: string | null; received_at: string | null; expiry_date: string | null; available: number }>({ productId, branchId })
   return rows.map((row) => ({
     batchId: Number(row.batch_id),
@@ -1068,7 +1082,7 @@ export async function readFifoLotAvailabilityForCart(
       AND bbs.branch_id IN (${branchIds.map(() => '?').join(',')})
       AND pb.is_active = 1 AND bbs.quantity > 0
     ORDER BY pb.variant_product_id ASC, bbs.branch_id ASC,
-             (pb.received_at IS NULL) ASC, pb.received_at ASC, pb.batch_number ASC, pb.id ASC
+             ${TILL_LOT_ORDER_SQL}
   `).all<{ product_id: number; branch_id: number; batch_id: number; lot_code: string | null; received_at: string | null; expiry_date: string | null; available: number }>([...chunk, ...branchIds]))
   for (const row of rows) {
     const key = `${Number(row.product_id)}:${Number(row.branch_id)}`

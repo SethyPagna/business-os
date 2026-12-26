@@ -14,8 +14,11 @@ import { installMenuRoute, promptAppInstall, subscribeInstallOffer } from '../..
 import type { LucideIcon } from 'lucide-react'
 import BadgeDollarSign from 'lucide-react/dist/esm/icons/badge-dollar-sign.js'
 import BookUser from 'lucide-react/dist/esm/icons/book-user.js'
-import Building2 from 'lucide-react/dist/esm/icons/building-2.js'
-import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js'
+import Store from 'lucide-react/dist/esm/icons/store.js'
+import Gift from 'lucide-react/dist/esm/icons/gift.js'
+import ScrollText from 'lucide-react/dist/esm/icons/scroll-text.js'
+import UserCog from 'lucide-react/dist/esm/icons/user-cog.js'
+import PackageSearch from 'lucide-react/dist/esm/icons/package-search.js'
 import DatabaseBackup from 'lucide-react/dist/esm/icons/database-backup.js'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import FolderOpen from 'lucide-react/dist/esm/icons/folder-open.js'
@@ -23,7 +26,7 @@ import LayoutDashboard from 'lucide-react/dist/esm/icons/layout-dashboard.js'
 import LogOut from 'lucide-react/dist/esm/icons/log-out.js'
 import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal.js'
 import Package from 'lucide-react/dist/esm/icons/package.js'
-import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
+import StickyNote from 'lucide-react/dist/esm/icons/sticky-note.js'
 import Receipt from 'lucide-react/dist/esm/icons/receipt.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import ClipboardCheck from 'lucide-react/dist/esm/icons/clipboard-check.js'
@@ -31,8 +34,6 @@ import Server from 'lucide-react/dist/esm/icons/server.js'
 import Settings from 'lucide-react/dist/esm/icons/settings.js'
 import ShoppingBag from 'lucide-react/dist/esm/icons/shopping-bag.js'
 import ShoppingCart from 'lucide-react/dist/esm/icons/shopping-cart.js'
-import Ticket from 'lucide-react/dist/esm/icons/ticket.js'
-import Users from 'lucide-react/dist/esm/icons/users.js'
 import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js'
 import { useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
 import { ACCOUNT_NAV_IDS, DEFAULT_MOBILE_PINNED, NAV_ITEMS as NAV_CONFIG_ITEMS, orderNavItems, parseNavSetting, type NavigationItem } from '../shared/navigationConfig'
@@ -165,18 +166,18 @@ const UserProfileModal = lazyRetry(async () => ({
 
 const ICONS_BY_ID: Record<string, LucideIcon> = {
   dashboard: LayoutDashboard,
-  notes: Pencil,
+  notes: StickyNote,
   catalog: ShoppingBag,
-  loyalty_points: Ticket,
+  loyalty_points: Gift,
   pos: ShoppingCart,
   products: Package,
-  inventory: ClipboardList,
-  branches: Building2,
+  inventory: PackageSearch,
+  branches: Store,
   sales: BadgeDollarSign,
   contacts: BookUser,
-  users: Users,
+  users: UserCog,
   review: ClipboardCheck,
-  audit_log: ClipboardList,
+  audit_log: ScrollText,
   receipt_settings: Receipt,
   backup: DatabaseBackup,
   files: FolderOpen,

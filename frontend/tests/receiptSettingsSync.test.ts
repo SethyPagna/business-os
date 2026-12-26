@@ -141,7 +141,7 @@ assert.match(printSettingsSource, /\{onPrinterPaper\s*\? T\('print_driver_forms_
 assert.match(printSettingsSource, /\{onPrinterPaper && testRendition === 'full' \? \(/,
   'the margins section says what printer paper does with the margins, for the roll')
 assert.match(printSettingsSource,
-  /\['58mm', '72mm', '80mm'\]\.includes\(ps\.paperSize\) && !\['driver-forms', 'driver'\]\.includes\(ps\.pageSizeMode \|\| 'driver-forms'\) \? \(\s*<div className="mt-1">\s*\{T\('receipt_preview_driver_hint'/,
+  /\['58mm', '72mm', '80mm'\]\.includes\(ps\.paperSize\) && !\['driver-forms', 'driver'\]\.includes\(ps\.pageSizeMode \|\| 'driver-forms'\) \? \(\s*<div className="mt-1">\s*<Sentences text=\{T\('receipt_preview_driver_hint'/,
   'the roll-paper / blank-band hint is shown only for modes that send a page size, never for the printer-paper default')
 // Sep 23 2026: the 80x50 card prints through the page length mode too, so its
 // paper shows the mode picker and "Test print this mode" -- the card test

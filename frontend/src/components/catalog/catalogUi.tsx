@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import type { ComponentType, ReactNode } from 'react'
 import { containsKhmerScript } from '../../utils/scriptTypography.ts'
+import Sentences from '../shared/Sentences.tsx'
 
 type StockStatus = 'out_of_stock' | 'low_stock' | 'in_stock' | string
 type SummaryTone = 'blue' | 'dark' | 'green' | 'amber'
@@ -59,7 +60,7 @@ export function SectionShell({ title, subtitle, action, children }: SectionShell
       <div className="mb-5 flex items-start justify-between gap-4">
         <div>
           {title ? <h2 className="text-lg font-semibold text-slate-900 dark:text-neutral-100">{title}</h2> : null}
-          {subtitle ? <p className="mt-1 text-sm text-slate-500 dark:text-neutral-400">{subtitle}</p> : null}
+          {subtitle ? <p className="mt-1 text-sm text-slate-500 dark:text-neutral-400"><Sentences text={subtitle} /></p> : null}
         </div>
         {action}
       </div>
