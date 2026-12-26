@@ -117,7 +117,7 @@ await browser.run('PASS Products Excel-style table: no page overflow, inner scro
         return result
       })()`)
       assert.equal(report.pageOverflow, false, `${language}/${extra || 'default'}: the page itself must not scroll sideways`)
-      assert.equal(report.innerScrolls, true, `${language}/${extra || 'default'}: the table scrolls inside its own container`)
+      assert.equal(report.innerScrolls, Boolean(extra), `${language}/${extra || 'default'}: the default columns fit at 1280, more columns scroll inside their own container`)
       assert.deepEqual(report.multiLine, [], `${language}/${extra || 'default'}: headers stay on one line`)
       assert.ok(report.pinnedAlpha.slice(0, 2).every((value) => value === 1), `${language}: pinned body cells are opaque (${report.pinnedAlpha})`)
       assert.deepEqual(report.pinnedMoved, [false, false], `${language}: Image and Name stay at the left edge while data scrolls under them`)
