@@ -122,7 +122,8 @@ assert.doesNotMatch(handler, /transfer_pick_batch_first/, 'Inventory transfer no
 assert.match(handler, /const transferBatchId = Number\(transferForm\.batch_id\) > 0 \? Number\(transferForm\.batch_id\) : null/)
 assert.match(handler, /quantity > sourceAvailable/, 'Inventory transfer is bounded by the source branch total')
 assert.match(modals, /tr\('transfer_auto_fifo', 'Automatic \(FIFO\)'\)/, 'Inventory offers Automatic (FIFO)')
-assert.match(modals, /tr\('transfer_pick_batch_optional', 'Received date \(optional\)'\)/)
+// Only required fields are marked (red asterisk): this one says no more than its name.
+assert.match(modals, /tr\('transfer_pick_batch_optional', 'Received date'\)/)
 
 // 6. Both language packs carry the copy used above.
 for (const pack of ['en', 'km']) {

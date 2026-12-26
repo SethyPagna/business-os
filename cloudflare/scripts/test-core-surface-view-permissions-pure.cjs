@@ -111,7 +111,10 @@ async function main() {
     await reachesData(url, staff({ products: true, products_image_only: true }, revoked))
   }
   for (const url of detail) {
-    await reachesData(url, staff({ products: true, inventory: 'review' }, { 'products:view': false }))
+    // What came from a supplier also needs "View supplier"; without it the answer is 403 before any read.
+    const bySupplier = url.includes('/supplier-purchases')
+    await reachesData(url, staff({ products: true, inventory: 'review', ...(bySupplier ? { product_supplier_view: true } : {}) }, { 'products:view': false }))
+    if (bySupplier) await denied(url, staff({ products: true, inventory: 'review' }))
     await denied(url, staff({ products: true, products_image_only: true }, revoked))
   }
   await reachesData('/products/filters', staff({ promotions: 'view' }))
