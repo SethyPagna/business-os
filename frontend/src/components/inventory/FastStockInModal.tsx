@@ -1249,7 +1249,7 @@ export default function FastStockInModal({
   // ---- review ----
   const branchName = branchOptions.find((option) => String(option.value) === String(branchId))?.label || ''
   const reviewSummary = (() => {
-    const first = [branchName, supplier.supplierName.trim()].filter(Boolean).join(' · ')
+    const first = [branchName, mode === 'add' || canViewSupplier(user) ? supplier.supplierName.trim() : ''].filter(Boolean).join(' · ')
     if (!received.some((line) => line.mode === 'add')) return [first].filter(Boolean)
     const typedPaid = paidAmount.trim() === '' ? itemsTotal : Number(paidAmount)
     const amount = canViewCosts ? ` ${usdSymbol}${(Number.isFinite(typedPaid) ? typedPaid : itemsTotal).toFixed(2)}` : ''

@@ -28,7 +28,7 @@ const scope = {
   form: { name: 'Serum', stock_quantity: '5' }, createClientRequestId,
   runVariantMutation: (loader: () => Promise<unknown>) => loader(),
   getProductVariantApi: () => ({ createProductVariant: (body: { client_request_id: string }) => { sent.push(body.client_request_id); return answer() } }),
-  omitUnauthorizedCatalogCosts: (value: unknown) => value, normalizePriceValue: Number, parseNumericInput: Number,
+  seesSupplier: true, omitUnauthorizedCatalogCosts: (value: unknown) => value, normalizePriceValue: Number, parseNumericInput: Number,
   costInputToPayload: () => null, notify: () => {}, onDone: () => {}, extractHistoryResultId: () => 1,
   getErrorMessage: () => 'failed',
 }

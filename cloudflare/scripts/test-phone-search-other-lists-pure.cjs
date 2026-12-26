@@ -173,7 +173,7 @@ function run(w, source = {}) {
     assert.ok(!reports.includes('hideNumericName'), 'the single-column special case is gone')
   })
   check('Stock-in sessions and Movement log routes pass the account\'s phone access into the shared query', () => {
-    assert.ok(src('routes/products.ts').includes("buildStockInSessionListQuery(c.req.query('search'), (sql, key) => searchableColumnSql({ sql, key }, phoneSearchAccessOf(user)))"), 'stock-in sessions route')
+    assert.ok(src('routes/products.ts').includes("buildStockInSessionListQuery(c.req.query('search'), (sql, key) => !seesSupplier && key === 'supplier_name' ? \"''\" : searchableColumnSql({ sql, key }, phoneSearchAccessOf(user)))"), 'stock-in sessions route')
     assert.ok(src('routes/inventory.ts').includes("movementSearchHaystackSql('inventory_movements', (sql, key) => searchableColumnSql({ sql, key }, phoneAccess))"), 'movements route')
   })
   check('the helpers that read a column for an account: a holder gets the column as stored, everybody else the rule', () => {
