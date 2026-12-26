@@ -166,6 +166,7 @@ const broadcastModule = { broadcast: async () => {} }
 // The AI provider is a different lane's surface entirely.
 let portalAiFailure = null
 const portalAiModule = {
+  listAgreedChatProviders: async () => [],
   generatePortalAiResponse: async () => {
     if (portalAiFailure) throw portalAiFailure
     return { answer: '' }
@@ -263,7 +264,7 @@ async function run() {
     const res = await request('/ai/chat', {
       method: 'POST',
       headers: JSON_HEADERS,
-      body: JSON.stringify({ question: 'Which cleanser?', dataUseConsent: true }),
+      body: JSON.stringify({ question: 'Which cleanser?', dataUseConsent: true, agreedProviders: ['groq'] }),
     })
     portalAiFailure = null
     assert.strictEqual(res.status, 502)

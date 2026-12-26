@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useCallback, type ReactNode } from 'react'
 import BarChart3 from 'lucide-react/dist/esm/icons/bar-chart-3.js'
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js'
@@ -44,7 +45,7 @@ const STATE_LABELS = {
   done: ['inventory_check_done', 'Done'],
   issue: ['inventory_check_issue', 'Differs'],
 } as const
-const LIST_LABELS = { not_checked: ['inventory_check_status_not_checked', 'Not checked'], in_check: ['inventory_check_status_in_check', 'In check'], waiting: ['inventory_check_approval_pending', 'Waiting for approval'], checked: ['', ''] } as const
+const LIST_LABELS = { not_checked: ['inventory_check_status_not_checked', 'Not checked'], in_check: ['inventory_check_status_in_check', 'In check'], waiting: ['inventory_check_approval_pending', 'Attention!'], checked: ['', ''] } as const
 
 /** The fields of the Inventory row that ProductDetailModal reads, in the shape it reads them. Only what the viewer's grants left on the row crosses: nothing is guessed, nothing is re-read. */
 export function detailRecord(product: InventoryCheckProduct, fields: InventoryCheckAccess['fields']): Record<string, unknown> {
@@ -89,6 +90,9 @@ export default function InventoryCheckDetail({ product, observation, unavailable
   // The list's rows: Counted only while the count waits (against Before, the stock it was made against); Before only once it is checked.
   const before = fields.stock && finiteQuantity(product.check_before) ? product.check_before : null
   const counted = observation ? (finiteQuantity(observation.counted_quantity) ? observation.counted_quantity : null) : (moment === 'waiting' && finiteQuantity(product.check_counted_quantity) ? product.check_counted_quantity : null)
+  // A waiting count typed by date has as its Before the figures its dates showed. When those are not the product's stock, "counted - before" is a difference against part of it, so none is printed.
+  const dates = product.check_lines?.filter(line => line.scope === 'lot') ?? []
+  const partOfStock = dates.length > 0 && !(now !== null && Math.abs(dates.reduce((sum, line) => sum + (line.seen ?? Number.NaN), 0) - now) <= 1e-9)
   const received = String(product.latest_received_at ?? '').match(/^\d{4}-\d{2}-\d{2}/)?.[0]
   const amber = 'text-amber-700 dark:text-amber-300'
   const state = observation?.state
@@ -102,7 +106,7 @@ export default function InventoryCheckDetail({ product, observation, unavailable
     start !== null ? [tr('inventory_check_starting_stock', 'Starting stock'), start] : null,
     start !== null && now !== null ? [tr('inventory_check_difference', 'Difference'), <span key="difference" className={now !== start ? amber : undefined}>{signedDelta(now - start)}</span>] : null,
     fields.stock && finiteQuantity(product.damaged_quantity) ? [tr('inventory_check_held', 'Held'), product.damaged_quantity] : null,
-    counted !== null ? [tr('inventory_check_counted', 'Counted'), !observation && before !== null && counted !== before ? <span key="counted">{counted} <span className={amber}>({signedDelta(counted - before)})</span></span> : observation && now !== null && counted !== now ? <span key="counted">{counted} <span className={amber}>({signedDelta(counted - now)})</span></span> : counted] : null,
+    counted !== null ? [tr('inventory_check_counted', 'Counted'), !observation && !partOfStock && before !== null && counted !== before ? <span key="counted">{counted} <span className={amber}>({signedDelta(counted - before)})</span></span> : observation && now !== null && counted !== now ? <span key="counted">{counted} <span className={amber}>({signedDelta(counted - now)})</span></span> : counted] : null,
     listStatus === 'checked' && before !== null ? [tr('before_qty', 'Before'), before] : null,
     state ? [tr('inventory_check_state', 'Check status'), <span key="state">{tr(STATE_LABELS[state][0], STATE_LABELS[state][1])}{state === 'issue' && observation?.reason ? <> · <span className={amber}>{observation.reason}</span></> : null}</span>] : null,
     listStatus && listStatus !== 'checked' ? [tr('inventory_check_state', 'Check status'), <span key="status">{tr(LIST_LABELS[listStatus][0], LIST_LABELS[listStatus][1])}{listStatus === 'waiting' && product.check_note && product.check_note !== DEFAULT_COUNT_NOTE ? <> · {product.check_note}</> : null}</span>] : null,
@@ -115,7 +119,7 @@ export default function InventoryCheckDetail({ product, observation, unavailable
   const shown = rows.flatMap(entry => entry ? [entry] : [])
 
   return <ProductDetailModal p={detailRecord(product, fields)} visible={detailVisibility(product, fields)} report={false} fmtUSD={fmtUSD} fmtKHR={fmtKHR} navigateTo={navigateTo} t={key => t(key) ?? undefined} onClose={onClose}>
-    {unavailable ? <p className={`mb-2 text-xs leading-relaxed ${amber}`}>{tr('inventory_check_unavailable_member_hint', 'This original product is unavailable. Its saved check remains read-only.')}</p> : null}
+    {unavailable ? <p className={`mb-2 text-xs leading-relaxed ${amber}`}><Sentences text={tr('inventory_check_unavailable_member_hint', 'This original product is unavailable. Its saved check remains read-only.')} /></p> : null}
     {shown.length ? <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-xs leading-relaxed" data-inventory-check-detail>
       {shown.flatMap(([label, value]) => [<dt key={`${label}-label`} className="text-gray-500 leading-relaxed">{label}</dt>, <dd key={`${label}-value`} className="min-w-0 break-words text-right font-medium tabular-nums text-gray-800 dark:text-gray-100">{value}</dd>])}
     </dl> : null}

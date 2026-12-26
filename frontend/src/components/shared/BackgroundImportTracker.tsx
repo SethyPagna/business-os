@@ -10,8 +10,8 @@ import FileDown from 'lucide-react/dist/esm/icons/file-down.js'
 import FileWarning from 'lucide-react/dist/esm/icons/file-warning.js'
 import GripVertical from 'lucide-react/dist/esm/icons/grip-vertical.js'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
-import PlayCircle from 'lucide-react/dist/esm/icons/play-circle.js'
-import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
+import Check from 'lucide-react/dist/esm/icons/check.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import XCircle from 'lucide-react/dist/esm/icons/x-circle.js'
 import { useApp as useAppHook } from '../../app/AppContextCore.tsx'
@@ -1626,7 +1626,7 @@ export default function BackgroundImportTracker() {
                     <span className="rounded-full bg-black/10 px-2 py-1 text-xs font-semibold dark:bg-white/10">{jobProgress.label}</span>
                     {isJobCancellable ? (
                       <button type="button" className="btn-secondary px-2 py-1 text-xs" disabled={busyJobId === job.id} aria-label={`${cancelLabel} ${getJobLabel(job)}`} onClick={() => handleCancel(job)}>
-                        <XCircle className="mr-1 inline h-3.5 w-3.5" /> {cancelLabel}
+                        <X className="mr-1 inline h-3.5 w-3.5" /> {cancelLabel}
                       </button>
                     ) : null}
                     {isJobDismissable ? (
@@ -1652,7 +1652,7 @@ export default function BackgroundImportTracker() {
                     ) : null}
                     {isAwaitingReview ? (
                       <button type="button" className="btn-primary px-2 py-1 text-xs" disabled={busyJobId === job.id} aria-label={`${approveLabel} ${getJobLabel(job)}`} onClick={() => handleApprove(job)}>
-                        <PlayCircle className="mr-1 inline h-3.5 w-3.5" /> {approveLabel}
+                        <Check className="mr-1 inline h-3.5 w-3.5" /> {approveLabel}
                       </button>
                     ) : null}
                     {REVIEW_STATUSES.has(jobStatus) && !isAwaitingReview ? (
@@ -1661,13 +1661,13 @@ export default function BackgroundImportTracker() {
                           <FileDown className="mr-1 inline h-3.5 w-3.5" /> {errorsLabel}
                         </button>
                         <button type="button" className="btn-secondary px-2 py-1 text-xs" disabled={busyJobId === job.id} aria-label={`${retryLabel} ${getJobLabel(job)}`} onClick={() => handleRetry(job)}>
-                          <RotateCcw className="mr-1 inline h-3.5 w-3.5" /> {retryLabel}
+                          <RefreshCw className="mr-1 inline h-3.5 w-3.5" /> {retryLabel}
                         </button>
                       </>
                     ) : null}
                     {isJobDismissable ? (
                       <button type="button" className="btn-secondary px-2 py-1 text-xs" disabled={busyJobId === job.id} aria-label={`${closeLabel} ${getJobLabel(job)}`} onClick={() => handleDismiss(job)}>
-                        <CheckCircle2 className="mr-1 inline h-3.5 w-3.5" /> {closeLabel}
+                        <X className="mr-1 inline h-3.5 w-3.5" /> {closeLabel}
                       </button>
                     ) : null}
                     {isJobRemovable ? (

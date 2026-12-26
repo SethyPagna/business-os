@@ -1,5 +1,6 @@
-import type { Dispatch, SetStateAction } from 'react'
+import type { Dispatch, KeyboardEvent, SetStateAction } from 'react'
 import QuickAddModal from './QuickAddModal'
+import CustomerGenderChoice from '../contacts/CustomerGenderChoice.tsx'
 import SavingBlockedNote from '../shared/SavingBlockedNote.tsx'
 import { formatPhoneInputElement, handlePhoneInputBeforeInput, handlePhoneInputKeyDown } from '../../utils/phoneInput.ts'
 import type { ContactDuplicateCheck, ContactDuplicateMatch } from '../contacts/contactDuplicates.ts'
@@ -8,6 +9,7 @@ type Translator = (key: string) => string
 
 type CustomerFormState = {
   address: string
+  gender?: string
   membership_number: string
   name: string
   phone: string
@@ -23,6 +25,7 @@ type POSQuickAddModalsProps = {
   closeAddCustomerModal: () => void
   closeAddDeliveryModal: () => void
   customerDuplicateCheck: ContactDuplicateCheck | null
+  customerGenderError?: string
   deliveryDuplicateCheck: ContactDuplicateCheck | null
   clearCustomerDuplicateCheck: () => void
   clearDeliveryDuplicateCheck: () => void
@@ -87,6 +90,7 @@ export default function POSQuickAddModals({
   closeAddCustomerModal,
   closeAddDeliveryModal,
   customerDuplicateCheck,
+  customerGenderError = '',
   deliveryDuplicateCheck,
   clearCustomerDuplicateCheck,
   clearDeliveryDuplicateCheck,
@@ -110,6 +114,12 @@ export default function POSQuickAddModals({
 }: POSQuickAddModalsProps) {
   if (!showAddCustomer && !showAddDelivery) return null
 
+  const saveCustomerOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing || savingCustomer || customerDuplicateCheck) return
+    event.preventDefault()
+    handleAddCustomer()
+  }
+
   return (
     <>
       {showAddCustomer ? (
@@ -118,7 +128,7 @@ export default function POSQuickAddModals({
           <DuplicateDecisionPanel check={customerDuplicateCheck} entityLabel="customer" saving={savingCustomer} onUseExisting={handleUseExistingCustomer} onCreateSeparate={handleCreateSeparateCustomer} onBack={clearCustomerDuplicateCheck} t={t} />
           <div>
             <label htmlFor="pos-quick-customer-name" className="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">{t('name')} *</label>
-            <input id="pos-quick-customer-name" name="pos_quick_customer_name" className="input" value={newCustomerForm.name} onChange={(event) => setNewCustomerForm((form) => ({ ...form, name: event.target.value }))} autoComplete="name" autoFocus />
+            <input id="pos-quick-customer-name" name="pos_quick_customer_name" className="input" value={newCustomerForm.name} onChange={(event) => setNewCustomerForm((form) => ({ ...form, name: event.target.value }))} onKeyDown={saveCustomerOnEnter} autoComplete="name" autoFocus />
           </div>
           {/* Phone directly after the name -- the default/first contact
               information (user, Aug 28); membership follows. */}
@@ -128,13 +138,22 @@ export default function POSQuickAddModals({
               <input id="pos-quick-customer-phone" name="pos_quick_customer_phone" className="input" value={newCustomerForm.phone} onChange={(event) => {
                 const phone = formatPhoneInputElement(event.currentTarget)
                 setNewCustomerForm((form) => ({ ...form, phone }))
-              }} onKeyDown={(event) => handlePhoneInputKeyDown(event, (phone) => setNewCustomerForm((form) => ({ ...form, phone })))} onBeforeInput={(event) => handlePhoneInputBeforeInput(event, (phone) => setNewCustomerForm((form) => ({ ...form, phone })))} autoComplete="tel" inputMode="tel" />
+              }} onKeyDown={(event) => { handlePhoneInputKeyDown(event, (phone) => setNewCustomerForm((form) => ({ ...form, phone }))); saveCustomerOnEnter(event) }} onBeforeInput={(event) => handlePhoneInputBeforeInput(event, (phone) => setNewCustomerForm((form) => ({ ...form, phone })))} autoComplete="tel" inputMode="tel" />
             </div>
             <div>
               <label htmlFor="pos-quick-customer-address" className="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">{t('address')}</label>
               <input id="pos-quick-customer-address" name="pos_quick_customer_address" className="input cursor-pointer" value={newCustomerForm.address} onChange={(event) => setNewCustomerForm((form) => ({ ...form, address: event.target.value }))} onClick={onOpenCustomerAddressPresets} aria-haspopup="dialog" autoComplete="street-address" />
             </div>
           </div>
+          <CustomerGenderChoice
+            id="pos-quick-customer-gender"
+            t={t}
+            value={newCustomerForm.gender}
+            required
+            error={customerGenderError}
+            labelClassName="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400"
+            onChoose={(gender) => setNewCustomerForm((form) => ({ ...form, gender }))}
+          />
           <div>
             <label htmlFor="pos-quick-customer-membership" className="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
               {t('customer_membership_id')} <span className="font-normal text-gray-400">({t('optional')})</span>

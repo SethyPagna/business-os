@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import RotateCw from 'lucide-react/dist/esm/icons/rotate-cw.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import { useApp, useSync } from '../../AppContext'
 import { ConflictIcon, CONFLICT_ICON_CLASS } from '../shared/ConflictIcon.ts'
 import ConfirmDialog from '../shared/ConfirmDialog.tsx'
@@ -14,11 +14,15 @@ import {
   PRODUCT_DATA_GAP_PAGE_SIZE,
   getProductDataGapCounts,
   getProductDataGaps,
+  getProductMissingDetails,
   setProductConflictMark,
   type ProductConflictMark,
   type ProductDataGapKind,
   type ProductDataGapRow,
+  type ProductFillField,
+  type ProductMissingDetails,
 } from '../../api/productWriteTransport.ts'
+import ProductFillDetailsList from './ProductFillDetailsList.tsx'
 
 // Products -> Conflicts, second block: the gaps no merge can settle, only an edit or a decision (owner, 14-15 Oct 2026).
 //   Unknown cost  every unknown-cost item: a catalog cost never recorded, received dates with units and no cost, held damaged lots
@@ -36,6 +40,11 @@ const KINDS: ReadonlyArray<{ kind: ProductDataGapKind; labelKey: string; labelFa
   { kind: 'unknown_cost', labelKey: 'conflict_type_unknown_cost', labelFallback: 'Unknown cost', emptyKey: 'product_data_gaps_none_unknown_cost', emptyFallback: 'No products with an unknown cost.' },
   { kind: 'empty_barcode', labelKey: 'conflict_type_empty_barcode', labelFallback: 'No barcode', emptyKey: 'product_data_gaps_none_empty_barcode', emptyFallback: 'No products without a barcode.' },
   { kind: 'placeholder_barcode', labelKey: 'conflict_type_placeholder_barcode', labelFallback: 'Barcode 0', emptyKey: 'product_data_gaps_none_placeholder_barcode', emptyFallback: 'No products with a placeholder barcode.' },
+]
+
+const FILL_KINDS: ReadonlyArray<{ field: ProductFillField; kind: 'no_brand' | 'no_category'; labelKey: string; labelFallback: string }> = [
+  { field: 'brand', kind: 'no_brand', labelKey: 'conflict_type_no_brand', labelFallback: 'No brand' },
+  { field: 'category', kind: 'no_category', labelKey: 'conflict_type_no_category', labelFallback: 'No category' },
 ]
 
 type Pending = { mark: ProductConflictMark; row: ProductDataGapRow }
@@ -60,6 +69,20 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
   const [state, setState] = useState<DataGapsState>({ kind: kinds[0].kind, page: 1, rows: [], hasMore: false, status: 'loading', counts: null })
   const [pending, setPending] = useState<Pending | null>(null)
   const [saving, setSaving] = useState(false)
+  const [fillField, setFillField] = useState<ProductFillField | null>(null)
+  // The no brand / no category lists and their counts come from one read, made when the section opens.
+  const [missing, setMissing] = useState<ProductMissingDetails | null>(null)
+  const [missingFailed, setMissingFailed] = useState(false)
+  const [missingReload, setMissingReload] = useState(0)
+  useEffect(() => {
+    let current = true
+    setMissingFailed(false)
+    getProductMissingDetails()
+      .then((result) => { if (current) setMissing(result) })
+      .catch(() => { if (current) setMissingFailed(true) })
+    return () => { current = false }
+  }, [missingReload])
+  const canFill = Boolean(can?.('products', 'manage_lookups')) && !queuesForReview
 
   useEffect(() => {
     const pager = createDataGapsPager({ fetchPage: getProductDataGaps, fetchCounts: getProductDataGapCounts }, kinds[0].kind)
@@ -75,6 +98,7 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
   useEffect(() => {
     if (firstRefresh.current === refreshToken) return
     firstRefresh.current = refreshToken
+    setMissingReload((n) => n + 1)
     void pagerRef.current?.start()
   }, [refreshToken])
   const syncTs = Number(syncChannel?.ts || 0)
@@ -82,7 +106,10 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
   useEffect(() => {
     if (syncTs === handledSync.current) return
     handledSync.current = syncTs
-    if (syncChannel?.channel === 'products' && syncChannel?.reason !== 'cache-refresh') void pagerRef.current?.reload()
+    if (syncChannel?.channel === 'products' && syncChannel?.reason !== 'cache-refresh') {
+      setMissingReload((n) => n + 1)
+      void pagerRef.current?.reload()
+    }
   }, [syncTs, syncChannel?.channel, syncChannel?.reason])
 
   const active = kinds.find((item) => item.kind === state.kind) || kinds[0]
@@ -132,9 +159,17 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
               <RailChip
                 key={item.kind}
                 data-product-data-gap-kind={item.kind}
-                selected={state.kind === item.kind}
-                onClick={() => void pagerRef.current?.setKind(item.kind)}
+                selected={!fillField && state.kind === item.kind}
+                onClick={() => { setFillField(null); void pagerRef.current?.setKind(item.kind) }}
               >
+                {t(item.labelKey) || item.labelFallback}{typeof count === 'number' && count > 0 ? ` · ${count}` : ''}
+              </RailChip>
+            )
+          })}
+          {FILL_KINDS.map((item) => {
+            const count = missing?.products.filter((row) => row.need.includes(item.field)).length
+            return (
+              <RailChip key={item.kind} data-product-data-gap-kind={item.kind} selected={fillField === item.field} onClick={() => setFillField(item.field)}>
                 {t(item.labelKey) || item.labelFallback}{typeof count === 'number' && count > 0 ? ` · ${count}` : ''}
               </RailChip>
             )
@@ -142,12 +177,15 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
         </ChipRail>
       </div>
 
-      {state.status === 'error' ? (
+      {fillField ? (
+        <ProductFillDetailsList field={fillField} data={missing} failed={missingFailed} t={t} notify={notify} canFill={canFill} onPreviewProduct={onPreviewProduct}
+          reload={() => { setMissingReload((n) => n + 1); void pagerRef.current?.reload() }} />
+      ) : state.status === 'error' ? (
         <div role="alert" data-product-data-gap-error className="ui-error flex items-center justify-center gap-2 py-4">
           <span>{t('product_data_gaps_load_failed') || 'Could not load these products'}</span>
           <button type="button" onClick={() => void pagerRef.current?.retry()} title={t('retry') || 'Retry'} aria-label={t('retry') || 'Retry'}
             className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10">
-            <RotateCw aria-hidden="true" className="h-4 w-4" />
+            <RefreshCw aria-hidden="true" className="h-4 w-4" />
           </button>
         </div>
       ) : state.status === 'loading' && !state.rows.length ? (

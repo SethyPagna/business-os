@@ -89,7 +89,11 @@ const cases: Array<[string, () => Promise<void>]> = [
     await saved.unmount()
     const viewer = await mountGrouped({ drafts, selecting: false, collapsed: new Set([collapseId('checked', 'd:2026-11-12')]) })
     assert.equal(cue(viewer, 0), null, 'a viewer who cannot count has no unsaved rows')
-    assert.equal(unsavedCount([{ id: 1, is_group: true }, { id: 2, checkable: false }, { id: 3 }], { 1: draft, 2: draft, 3: draft }, true), 1, 'header and uncheckable rows do not count')
+    assert.equal(unsavedCount([{ id: 1, is_group: true }, { id: 2, checkable: false }, { id: 3 }], { drafts: { 1: draft, 2: draft, 3: draft }, selecting: true }), 1, 'header and uncheckable rows do not count')
+    // owner, 24 Dec: the cue counts the same rows the blue highlight marks, a tick in Issue mode and a Set made here included.
+    await viewer.unmount()
+    const marked = await mountGrouped({ drafts: {}, selecting: false, picks: new Set([1]), onPick: () => {}, changedHere: new Set([2]), collapsed: new Set([collapseId('checked', 'd:2026-11-12')]) })
+    assert.equal(cue(marked, 0)?.getAttribute('data-inventory-check-unsaved-cue'), '2', 'the ticked row and the row Set in this visit')
   }],
   ['the toggle names its group by the by:key id', async () => {
     const seen: string[] = []

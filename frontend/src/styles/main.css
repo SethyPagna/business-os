@@ -327,6 +327,29 @@ body:has([data-page-bg])      { background-color: var(--ui-page-bg) !important; 
   --dm-text-3: #d4d4d4;    /* neutral-300, portal's 600 override */
   --dm-text-4: #a3a3a3;    /* neutral-400, portal's 500 override */
 }
+/* The kit's sheet (shared/kit/Fold.tsx) also opens outside Reports, where the lazily loaded reports-surface.css has not arrived and the sheet would be see-through.
+   Its values at zero weight, so that file's own declarations always win. */
+:where(:root) {
+  --ui-surface: #ffffff;
+  --ui-surface-2: #f3f4f6;
+  --ui-ink: #111827;
+  --ui-ink-2: #4b5563;
+  --ui-line: rgba(17, 24, 39, .10);
+  --ui-line-2: rgba(17, 24, 39, .20);
+  --ui-radius-lg: 12px;
+  --ui-shadow-3: 0 12px 32px rgba(17, 24, 39, .22);
+  --ui-backdrop: rgba(0, 0, 0, .5);
+  --ui-size-h3: 15px;
+  --z-fold: 1020;
+}
+:where(.dark) {
+  --ui-surface: var(--dm-card, #262626);
+  --ui-surface-2: var(--dm-card-hover, #303030);
+  --ui-ink: var(--dm-text, #fafafa);
+  --ui-ink-2: var(--dm-text-3, #d4d4d4);
+  --ui-line: var(--dm-border, rgba(82, 82, 82, .6));
+  --ui-line-2: var(--dm-border-strong, #404040);
+}
 .dark body                   { background-color: var(--dm-page); color: var(--dm-text); }
 .dark .card                  { background-color: var(--dm-card) !important; border-color: var(--dm-border) !important; box-shadow: 0 8px 22px rgba(0,0,0,0.32) !important; }
 .dark .input                 { background-color: var(--dm-input) !important; border-color: var(--dm-border-strong) !important; color: var(--dm-text) !important; }
@@ -1796,6 +1819,27 @@ body[data-density='spacious'] th, body[data-density='spacious'] td { padding-top
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 .chip-rail-item > svg { flex: none; }
+/* What a folded row hides: the same buttons are offered in its "..." list (shared/kit/railFold.ts). */
+[data-folded] { display: none !important; }
+/* Rows that fold are tapped, not clicked: a 40px target. */
+@media (max-width: 1023.98px) { :where(.chip-rail) { --chip-rail-h: 2.5rem; } }
+/* Time presets are smaller than the date box beside them (owner, 24 Dec). On touch the space around a chip is part of
+   its target, so 32px of chip still takes a 40px tap. */
+[data-date-presets],
+[data-reports-presets],
+[data-date-time-range-presets] .chip-rail { --chip-rail-h: 1.75rem; }
+:is([data-date-presets], [data-reports-presets], [data-date-time-range-presets]) .chip-rail-item {
+  font-size: min(var(--ui-chip-size, 12px), 12px);
+  font-weight: 500;
+}
+@media (pointer: coarse), (max-width: 1023.98px) {
+  [data-date-presets],
+  [data-reports-presets],
+  [data-date-time-range-presets] .chip-rail { --chip-rail-h: 2rem; padding-block: 0.25rem; }
+  .chip-rail[data-date-presets] { margin-top: 0; }
+  :is([data-date-presets], [data-reports-presets], [data-date-time-range-presets]) .chip-rail-item { position: relative; }
+  :is([data-date-presets], [data-reports-presets], [data-date-time-range-presets]) .chip-rail-item::after { content: ''; position: absolute; inset: calc(-0.25rem - 1px) -1px; }
+}
 .chip-rail-badge {
   display: inline-flex;
   flex: none;
@@ -1811,10 +1855,12 @@ body[data-density='spacious'] th, body[data-density='spacious'] td { padding-top
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
-.chip-rail-item:hover:not(:disabled):not([aria-pressed='true']):not([aria-selected='true']) {
+.chip-rail-item:hover:not(:disabled):not([aria-pressed='true']):not([aria-selected='true']):not(.chip-rail-item-on) {
   background-color: var(--chip-hover-ground, #fffdf8);
   color: var(--chip-hover-ink, #23201b);
 }
+/* -item-on: the "..." button of a row while a choice that is on sits in its list. */
+.chip-rail-item.chip-rail-item-on,
 .chip-rail-item[aria-pressed='true'],
 .chip-rail-item[aria-selected='true'] {
   background-color: var(--chip-open-ground, #fffdf8);

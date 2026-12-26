@@ -98,6 +98,8 @@ export type InventoryCheckTask = {
   approved_by?: string | null
   approved_at?: string | null
   can_approve?: boolean
+  /** Why Approve is off for an account that holds the permission: it counted a product of this task and another approver exists. */
+  approve_blocked?: 'own_count'
   branch_id: number
   title: string
   status: 'open' | 'closed'
@@ -239,9 +241,10 @@ export function readInventoryCheckSalesFigures<T>(params: { branchId: number | s
 }
 
 /** ic_lot_counts: ONE product's batches at ONE branch, read only when its count popover opens (never for a page of rows). Answers 404 while the switch is OFF. */
-export function readInventoryCheckLots(params: { productId: number | string; branchId: number | string }, signal?: AbortSignal): Promise<InventoryCheckLotsAnswer> {
-  return apiFetch('GET', appendQuery(`${base}/lots`, buildQueryString({ productId: params.productId, branchId: params.branchId })), undefined, undefined, { signal })
+export function readInventoryCheckLots(params: { productId: number | string; branchId: number | string; /** Asks what a Set of this typed total would write. */ total?: number }, signal?: AbortSignal): Promise<InventoryCheckLotsAnswer & { set?: InventoryCheckSetLine | null }> {
+  return apiFetch('GET', appendQuery(`${base}/lots`, buildQueryString({ productId: params.productId, branchId: params.branchId, total: params.total })), undefined, undefined, { signal })
 }
+export type InventoryCheckSetLine = Pick<InventoryCheckStockDifference, 'stock_now' | 'received_at' | 'spread'> & { batch_id: number }
 
 export function readInventoryCheckSessions(params: InventoryCheckSessionsParams = {}, signal?: AbortSignal): Promise<{ items: InventoryCheckSession[]; total: number; page: number; pageSize: number; approvals?: boolean; /** The viewer may approve counts (ic_fix_stock off): the list is filtered by the count's own approval. */ count_approval?: boolean }> {
   return apiFetch('GET', appendQuery(`${base}/sessions`, buildQueryString(params)), undefined, undefined, { signal })
@@ -275,14 +278,13 @@ export type InventoryCheckSubmission = {
   taskId?: string
   /** Names the session in History (a count recorded after a Set from the row says so). */
   title?: string
-  /** A line is a product's one count, or (ic_lot_counts) the counts typed per received date, each with the figure it showed. */
-  lines: Array<{ productId: number; countedQuantity: number; seenQuantity: number | null; checked: boolean; note?: string }
-    | { productId: number; lots: Array<{ batchId: number; scope: 'lot' | 'branch'; counted: number; seen: number | null }>; checked: boolean; note?: string }>
+  /** A line is a product's one total, with (ic_lot_counts) the counts typed per received date, each with the figure it showed; they add up to the total. */
+  lines: Array<{ productId: number; countedQuantity: number; seenQuantity: number | null; checked: boolean; note?: string; lots?: Array<{ batchId: number; scope: 'lot' | 'branch'; counted: number; seen: number | null }> }>
 }
 export function submitInventoryCheckCounts(scope: InventoryCheckWriteScope, input: InventoryCheckSubmission): Promise<{ item: InventoryCheckSession; receipt: InventoryCheckReceipt; created: boolean; /** Present when the submission named a task: `closed` is always false from a count; `waiting` is true only when this write completed the task and it now waits for approval. */ task?: { id: string; closed: boolean; waiting: boolean }; closedTasks?: string[] }> {
   if (scope.context.sessionId) throw new Error('Counts are submitted from the list, not from inside a session.')
   if (!Number.isSafeInteger(input.branchId) || input.branchId < 1) throw new Error('Choose a branch before submitting counts.')
-  return write(scope, `${base}/submissions`, 'POST', input)
+  return write(scope, `${base}/submissions`, 'POST', { ...input, reasons: 1 })
 }
 
 /** Approve, reject or close the open session's submitted count. Approving is repeated with the SAME requestId until the answer says done; closing ends an approval that cannot be finished (no stock moves). */
@@ -294,7 +296,7 @@ export function decideInventoryCheckApproval(scope: InventoryCheckWriteScope, in
 /** Reject, modify or reopen ONE line of the open session's pending approval. One request, replay-safe under its requestId; the answer carries the new approval. */
 export function decideInventoryCheckLine(scope: InventoryCheckWriteScope, input: { productId: number; action: 'reject' | 'modify' | 'reopen'; counted?: number; lots?: Array<{ batchId: number; counted: number }>; note?: string; requestId: string }): Promise<InventoryCheckLineAnswer> {
   if (!scope.context.sessionId) throw new Error('An Inventory session is required.')
-  return write(scope, `${sessionPath(scope.context.sessionId)}/approval/lines`, 'POST', input)
+  return write(scope, `${sessionPath(scope.context.sessionId)}/approval/lines`, 'POST', input.action === 'modify' ? { ...input, reasons: 1 } : input)
 }
 
 export function changeInventoryCheckSession(scope: InventoryCheckWriteScope, action: 'close' | 'resume', expectedRevision: number, requestId: string): Promise<{ item: InventoryCheckSession; receipt: InventoryCheckReceipt }> {
@@ -314,7 +316,7 @@ export type InventoryCheckTaskEvent = { at: string; code: 'issued' | 'picked_up'
  * counted by dates, a 'branch' unit a branch total landing on a lot the Worker chose; `batch_id: null` means no received date (cannot be set here).
  * An older Worker sends no `scope`: such an item is information only.
  */
-export type InventoryCheckStockDifference = { product_id: number; name: string; scope?: 'lot' | 'branch'; batch_id?: number | null; received_at?: string | null; counted: number; stock_now: number; seen: number | null; counted_at: string | null; /** Stock moved after the count (or the figure seen is unknown): never set from this count. */ moved_since_count: boolean }
+export type InventoryCheckStockDifference = { product_id: number; name: string; scope?: 'lot' | 'branch'; batch_id?: number | null; received_at?: string | null; counted: number; stock_now: number; /** A received-date unit: the branch quantity at the read; the one Set of all the product's dates is guarded by it. */ branch_now?: number; seen: number | null; counted_at: string | null;/** Stock moved after the count (or the figure seen is unknown): never set from this count. */ moved_since_count: boolean; /** A branch-total unit that differs: the date figures its Set writes, oldest first. Absent: the Set writes one line on `batch_id`. */ spread?: Array<{ batch_id: number; received_at: string | null; expiry_date: string | null; from: number; to: number }> }
 export type InventoryCheckTaskDetails = {
   task: InventoryCheckTask
   issued: { by: string | null; at: string }

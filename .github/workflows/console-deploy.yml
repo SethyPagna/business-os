@@ -1,0 +1,159 @@
+# Puts the FlexOS console (cloudflare/console/) on its public address: a Worker named
+# "flexos-console" with its own D1 database, at https://flexos-console.<account subdomain>.workers.dev.
+#
+# Runs ONLY when someone presses "Run workflow" from main, and refuses to start unless the confirm box
+# holds the word console-deploy. It deploys the commit of main it was started from; no other ref can be
+# chosen. It refuses a re-run, and a commit that is no longer the tip of main. It uses the secrets of the
+# `bm` environment (the account the console lives in) and touches nothing else: no other Worker or
+# database, no R2, no route and no domain.
+# ops/scripts/console-deploy-guard.mjs stops the run unless the config describes the console alone and
+# the name is free or already the console. It makes APP_ENCRYPTION_KEY and PASSWORD_PEPPER only when the
+# Worker lacks them and never prints them. SETUP_CODE is never set here: only the owner adds it, by hand.
+# Before the first run: an empty D1 database named flexos-console must exist in that account.
+# Also before the first run, for the repository owner: GitHub, Settings, Environments, bm: both Cloudflare
+# secrets set there, deployment branches and tags limited to the branch main, with a required reviewer.
+# An edited copy of this file on a branch could drop every check in it.
+# About the two Cloudflare secrets: when the environment lacks one, GitHub silently uses a repository-level secret of the same
+# name, and a job cannot see which level a value came from. Other workflows here use the same two names for another account.
+# So the guard does not trust where the secrets came from: before anything is made it asks Cloudflare for the account's
+# workers.dev subdomain, which belongs to exactly one account, and refuses every account but the expected one. A missing name
+# stops it too.
+# For the repository owner: keep no repository-level copy of the two that no workflow needs.
+# Before SETUP_CODE is set: send about 20 sign-ins, each with a different made-up user name, and read the
+# processor time of those answered 401 in the Worker's logs. With no account they do the same hashing
+# work. The Free limit is 10 ms; pass at 8 ms or less, and read the first real sign-in too. No test
+# measures this: Node on a build machine is not a Worker.
+# For the owner, once deployed: SETUP_CODE must be 32 or more hexadecimal characters (0-9, a-f), made
+# at random; anything else leaves /setup closed. In PowerShell this makes one: [guid]::NewGuid().ToString('N')
+# Delete the secret after setup, and set a new one only to reset a lost sign-in (that also ends all
+# sessions and any lock strangers caused).
+name: Console deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type console-deploy to confirm
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: console-deploy
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Check the confirm word and the branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # GitHub's "Re-run" repeats an old run with its old commit, so it is refused here and in the deploy job.
+      - name: Refuse a re-run
+        shell: bash
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ "$RUN_ATTEMPT" != "1" ]; then
+            echo '::error::This is a re-run. Start a new run from main.'
+            exit 1
+          fi
+
+      - name: Check the confirm word and the branch
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          DISPATCHED_FROM: ${{ github.ref }}
+        run: |
+          if (-not [string]::Equals($env:CONFIRM, 'console-deploy', [System.StringComparison]::Ordinal)) {
+            Write-Output '::error::Type console-deploy in the confirm box to run this workflow.'
+            exit 1
+          }
+          if (-not [string]::Equals($env:DISPATCHED_FROM, 'refs/heads/main', [System.StringComparison]::Ordinal)) {
+            Write-Output '::error::Run this workflow from main.'
+            exit 1
+          }
+
+  deploy:
+    name: Deploy the console
+    needs: gate
+    runs-on: ubuntu-latest
+    environment: bm
+    timeout-minutes: 15
+    steps:
+      - name: Refuse a re-run
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ "$RUN_ATTEMPT" != "1" ]; then
+            echo '::error::This is a re-run. Start a new run from main.'
+            exit 1
+          fi
+
+      # The commit of main the run was started from, and no other: the deploy token only ever meets
+      # code that is on main. There is no ref to choose; to go back, revert on main and run again.
+      - name: Check out this commit of main
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # Asked of the repository now, after any wait for approval, not of the event that started the run.
+      - name: Refuse anything but the current tip of main
+        run: |
+          tip="$(git ls-remote origin refs/heads/main | awk '$2 == "refs/heads/main" { print $1 }')" || tip=''
+          if [ -z "$tip" ] || [ "$(git rev-parse HEAD)" != "$tip" ]; then
+            echo '::error::This is not the current tip of main. Start a new run from main.'
+            exit 1
+          fi
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install the pinned packages
+        working-directory: cloudflare
+        run: npm ci --no-audit --no-fund
+
+      - name: Check the console
+        working-directory: cloudflare
+        run: |
+          npx tsc --noEmit
+          for test in scripts/test-console-*.cjs; do node "$test"; done
+
+      - name: Check the config and the name, find the database
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node ops/scripts/console-deploy-guard.mjs before cloudflare/console/wrangler.toml
+
+      - name: Apply the console's migrations
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler d1 migrations apply flexos-console --remote --config console/wrangler.toml
+
+      - name: Deploy the console Worker
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy --config console/wrangler.toml
+
+      - name: Make the machine secrets that are missing
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node ops/scripts/console-deploy-guard.mjs secrets
+
+      - name: Check the public address
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node ops/scripts/console-deploy-guard.mjs after

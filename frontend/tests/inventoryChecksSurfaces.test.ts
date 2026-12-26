@@ -263,12 +263,8 @@ try {
     const rowOf = (id: number) => counting.find(node => node.getAttribute('data-inventory-check-row') === String(id), `row ${id}`)
     const countOf = (id: number) => counting.find(node => node.getAttribute('data-check-count') !== null && rowOf(id).contains(node), `count of ${id}`)
     const submitButton = () => counting.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')
-    // No select-all and no check box (14 Nov): a row is picked by answering it. "Does not match" in the status popover picks it and waits for its count.
-    const pickAll = async () => { for (const id of [12, 13]) {
-      await counting.click(counting.find(node => node.getAttribute('data-check-action') === 'status' && rowOf(id).contains(node), `status of ${id}`))
-      await counting.click(counting.find(node => node.getAttribute('data-popover-action') === 'differs', 'does not match'))
-      await counting.click(counting.find(node => node.getAttribute('data-popover-action') === 'close', 'close'))
-    } }
+    // No select-all and no check box (14 Nov): a row is picked by typing its count. Erasing the number keeps it picked, waiting for one.
+    const pickAll = async () => { for (const id of [12, 13]) { await counting.type(countOf(id), '1'); await counting.type(countOf(id), '') } }
     assert.equal(counting.findAll(node => node.tagName === 'BUTTON' && (node.getAttribute('aria-label') ?? '').startsWith(`${pack.inventory_check_start_page} (`)).length, 0, `${language}: no Count (n) button on the list`)
     assert.equal(counting.findAll(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === pack.refresh).length, 0, `${language}: and no Refresh button`)
     // Counts belong to one branch (they are kept per branch on this device), so with several branches and none chosen NOTHING can be typed: no status button, no count box, no Submit -- and the page says why.
@@ -286,6 +282,7 @@ try {
     await counting.type(countOf(13), '7')
     assert.equal(submitButton().getAttribute('aria-disabled'), null, `${language}: Submit is live once every picked row has a count`)
     assert.equal(submitButton().getAttribute('title'), pack.inventory_check_submit)
+    for (const field of counting.findAll(node => node.getAttribute('data-check-reason') !== null)) await counting.type(field, 'Counted again')
     await counting.click(submitButton())
     const review = counting.find(node => node.tagName === 'DL', 'submit review').textContent
     assert.ok(review.includes(pack.products) && review.includes('2') && review.includes('Second') && review.includes(pack.inventory_check_differences + '1'), `${language}: the review shows 2 products, the branch and how many differ: ${review}`)

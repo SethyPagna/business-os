@@ -1,7 +1,7 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useState } from 'react'
 import Modal from '../shared/Modal'
 import { useFormDirty } from '../../utils/formDirty.ts'
-import AppSelect from '../shared/AppSelect.tsx'
 import {
   CONTACT_OPTION_LIMIT,
   createContactOption,
@@ -13,6 +13,7 @@ import { ALL_PHONE_FIELDS_SENT, untouchedPhoneFields, type UntouchedPhoneFields 
 import { CUSTOMER_MEMBERSHIP_PLACEHOLDER } from './customerMembershipNumber'
 import { useContactDuplicateFlag } from './useContactDuplicateFlag'
 import DuplicateFlagBanner from './DuplicateFlagBanner'
+import CustomerGenderChoice from './CustomerGenderChoice.tsx'
 import { createSeparateContactDecision, resolveContactDuplicateSyncError, type ContactDuplicateCheck, type ContactDuplicateDecision, type ContactDuplicateMatch } from './contactDuplicates'
 import ConfirmDialog, { type ConfirmReviewItem } from '../shared/ConfirmDialog.tsx'
 import SavingBlockedNote from '../shared/SavingBlockedNote.tsx'
@@ -129,6 +130,8 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
   const [form, setForm] = useState<CustomerFormState>(initial)
   // S4-21: dismissing this modal with edits raises the discard prompt.
   const { dirty: formDirty } = useFormDirty(form, String(customer?.id ?? 'new'))
+  // A new customer starts with no gender chosen; "Not known" and nothing chosen both store ''.
+  const [genderChosen, setGenderChosen] = useState(Boolean(customer))
   // The Contact Options as the form first showed them: a save that leaves them alone does not send them (contactPhoneFields.ts).
   const [initialOptions] = useState(() => {
     const parsed = parseContactOptions(initial.address)
@@ -164,7 +167,9 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
   // onSave once confirmed. The old exact-duplicate window.confirm() is folded
   // INTO the review dialog (danger note when an exact match exists) so there is
   // one on-brand confirmation instead of a native popup plus a save.
-  const nameMissing = !!localError && !String(form.name || '').trim()
+  const nameMissing = localError === tr(t, 'name_required', 'Name is required') && !String(form.name || '').trim()
+
+  const genderMissing = !genderChosen && localError === tr(t, 'gender_required', 'Choose a gender')
 
   const handleSubmit = () => {
     if (saving) return
@@ -175,6 +180,11 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
       setLocalError(tr(t, 'name_required', 'Name is required'))
       // The field sits at the top of a long form; the error must be seen where it is.
       document.getElementById('customer-form-name')?.focus()
+      return
+    }
+    if (!genderChosen) {
+      setLocalError(tr(t, 'gender_required', 'Choose a gender'))
+      document.getElementById('customer-form-gender')?.focus()
       return
     }
     // A new customer has no number yet -- the server mints the next one in
@@ -244,7 +254,7 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
         <div>
           <label htmlFor="customer-form-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr(t, 'name', 'Name')} *</label>
           <input id="customer-form-name" name="customer_name" autoComplete="name" className="input" value={form.name} onChange={(event) => setField('name', event.target.value)} autoFocus aria-invalid={nameMissing || undefined} />
-          {nameMissing ? <p role="alert" className="ui-error-field mt-1">{localError}</p> : null}
+          {nameMissing ? <p role="alert" className="ui-error-field mt-1"><Sentences text={localError} /></p> : null}
         </div>
 
         {/* Phone comes right after the name -- it is the default/first piece
@@ -289,25 +299,14 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
 
         <DuplicateFlagBanner matches={duplicateMatches} entityLabel="customer" onUseExisting={onUseExisting} t={t} />
 
-        <div>
-          <label htmlFor="customer-form-gender" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr(t, 'gender', 'Gender')}</label>
-          <AppSelect
-            id="customer-form-gender"
-            name="customer_gender"
-            value={form.gender || ''}
-            onChange={(nextValue) => setField('gender', nextValue)}
-            ariaLabel={tr(t, 'gender', 'Gender')}
-            className="w-full sm:w-1/2"
-            buttonClassName="h-10 w-full"
-            menuClassName="min-w-[10rem]"
-            options={[
-              { value: '', label: tr(t, 'unspecified', 'Unspecified') },
-              { value: 'male', label: tr(t, 'male', 'Male') },
-              { value: 'female', label: tr(t, 'female', 'Female') },
-              { value: 'other', label: tr(t, 'other', 'Other') },
-            ]}
-          />
-        </div>
+        <CustomerGenderChoice
+          id="customer-form-gender"
+          t={t}
+          value={genderChosen ? String(form.gender || '') : undefined}
+          required={!customer}
+          error={genderMissing ? localError : ''}
+          onChoose={(value) => { setGenderChosen(true); setField('gender', value) }}
+        />
 
         <div>
           <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -339,9 +338,9 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
           <textarea id="customer-form-notes" name="customer_notes" autoComplete="off" className="input resize-none" rows={2} value={form.notes || ''} onChange={(event) => setField('notes', event.target.value)} />
         </div>
 
-        {localError && !nameMissing ? (
+        {localError && !nameMissing && !genderMissing ? (
           <div role="alert" className="ui-error">
-            {localError}
+            <Sentences text={localError} />
           </div>
         ) : null}
 

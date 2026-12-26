@@ -52,14 +52,20 @@ const PLAN_CODES = ["stock_session_query_budget_exceeded","customer_return_over_
 const CODES = [...PLAN_CODES,'branch_not_sellable', 'sale_branch_mismatch', 'sale_identity_conflict', 'unrecorded_stock_line_invalid', 'fee_branch_invalid', 'fee_sale_invalid', 'fee_sale_branch_mismatch', ...REDIRECT_CODES, 'product_has_stock', 'product_status_unsupported', 'product_replacement_incomplete', 'product_merge_permission_required', ...BULK_CODES, 'bulk_price_outcome_unknown']
 const refusal = (code: unknown, message = 'Worker English', status = 400) => Object.assign(new Error(message), { status, code })
 const STOCK_ALIASES = { stock_schema_unavailable: 'stock_receipt_unavailable', stock_transaction_outcome_unknown: 'stock_request_outcome_unknown' }
+// Add product form codes whose own pack key is already a stock-line sentence.
+const FORM_ALIASES = { stock_request_in_flight: 'request_still_saving', product_create_outcome_unknown: 'product_save_result_unknown' }
 // A step-up refusal of a destructive system route (cloudflare/src/lib/destructiveStepUp.ts), restated like the branch rules.
 CODES.push('repair_integrity_restore_permission_required')
 CODES.push('loyalty_points_disabled')
+// A create that came without a usable request id: the pack tells the cashier to reload and try again.
+CODES.push('client_request_id_required', 'invalid_client_request_id')
 // Return money and product supplier refusals (6.0.930): each pack's English is the Worker's own sentence, word for word.
 // [Worker file, code, status the Worker answers with (409 when not named)].
 const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, number]> = {
   customer_return_owed_unreadable: ['lib/returnRefundSplit.ts', 'customer_return_owed_unreadable'],
   return_refund_khr_unavailable: ['routes/returns.ts', 'return_refund_khr_unavailable'],
+  // A second Save of a new product with a corrected figure: it must say the product is saved, never to add it again.
+  product_already_saved: ['lib/stockMutationReceipt.ts', 'product_already_saved'],
   return_reopens_paid_sale_debt: ['lib/returnRefundSplit.ts', 'return_reopens_paid_sale_debt'],
   product_supplier_edit_required: ['lib/productSupplierGate.ts', 'product_supplier_edit_required'],
   // 6.0.926: a replacement line priced under the floor (403), and the two fixed texts that replaced the database's own message on a failed save (500).
@@ -90,6 +96,27 @@ const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, 
   // 6.0.3602: the one refusal every plan-gated feature answers (planRefusalBody, always 403), word for word.
   plan_feature_unavailable: ['lib/productPlan.ts', 'plan_feature_unavailable', 403],
   plan_limit_reached: ['lib/planGuard.ts', 'plan_limit_reached', 403],
+  sale_items_required: ['routes/sales.ts', 'sale_items_required', 400],
+  sale_points_customer_required: ['routes/sales.ts', 'sale_points_customer_required', 400],
+  sale_points_off: ['routes/sales.ts', 'sale_points_off', 400],
+  sale_status_no_stock_admin_only: ['routes/sales.ts', 'sale_status_no_stock_admin_only', 403],
+  // 6.0.3818: the retired "Don't touch stock" tick, one rule for the single and bulk status routes.
+  sale_skip_stock_retired: ['lib/saleTransitions.ts', 'sale_skip_stock_retired', 400],
+  sale_reason_note_required: ['routes/sales.ts', 'sale_reason_note_required', 400],
+  sale_payment_only_not_paid: ['routes/sales.ts', 'sale_payment_only_not_paid', 400],
+  sale_payment_separately: ['routes/sales.ts', 'sale_payment_separately', 400],
+  sale_lines_limit: ['routes/sales.ts', 'sale_lines_limit', 400],
+  delivery_driver_required: ['routes/sales.ts', 'delivery_driver_required', 400],
+  delivery_amount_invalid: ['routes/sales.ts', 'delivery_amount_invalid', 400],
+  delivery_cost_unchanged: ['routes/sales.ts', 'delivery_cost_unchanged', 400],
+  delivery_fee_unchanged: ['routes/sales.ts', 'delivery_fee_unchanged', 400],
+  sale_line_required: ['routes/sales.ts', 'sale_line_required', 400],
+  sale_line_not_found: ['routes/sales.ts', 'sale_line_not_found', 404],
+  sale_use_remove: ['routes/sales.ts', 'sale_use_remove', 400],
+  sale_units_add_required: ['routes/sales.ts', 'sale_units_add_required', 400],
+  sale_units_remove_required: ['routes/sales.ts', 'sale_units_remove_required', 400],
+  sale_replacement_required: ['routes/sales.ts', 'sale_replacement_required', 400],
+  sale_replacement_qty_required: ['routes/sales.ts', 'sale_replacement_qty_required', 400],
 }
 // idempotency_conflict is the one restated code that is NOT one Worker sentence: about fifteen sentences across sales, returns, expenses,
 // transfers and stock carry it, so its pack text is a single operator-language sentence for the class (checked below).
@@ -108,6 +135,18 @@ await runTest('return money and supplier refusals carry the Worker sentence as E
     assert.equal(error.message, KM[code]); assert.equal(error.code, code); assert.equal((error as { status?: number }).status, status, code + ' keeps its status')
   }
   uiLanguage = 'en'
+})
+
+await runTest('each sales refusal is one Worker response: its sentence, its code and its fixed status', () => {
+  const sales = read(WORKER, 'routes', 'sales.ts')
+  const entries = Object.entries(WORKER_SENTENCE_CODES).filter(([, [file]]) => file === 'routes/sales.ts')
+  assert.equal(entries.length, 19)
+  for (const [code, [, , status]] of entries) {
+    const sites = [...sales.matchAll(new RegExp(`code: '${code}'[^{}]*\\}, ?(\\d{3})\\)`, 'g'))]
+    assert.ok(sites.length > 0, code + ' is answered by the Worker')
+    for (const site of sites) assert.equal(Number(site[1]), status, code + ' is answered with its status')
+    assert.ok(sales.includes(`error: '${EN[code]}', code: '${code}'`), code + ' is sent with the pack English')
+  }
 })
 
 await runTest('the failed-save and price-floor texts are the Worker fixed sentences, with the response status and code beside them', () => {
@@ -174,6 +213,23 @@ await runTest('loyalty refusal is localized without promising retroactive points
   assert.match(KM.loyalty_points_disabled, /មុនការកំណត់ពិន្ទុឡើងវិញ.*មិនអាចទទួលពិន្ទុបានទេ/)
 })
 
+await runTest('a second Save still running and an unknown create are read in Khmer on the Add product form', async () => {
+  const constants = read(WORKER, 'lib', 'stockMutationReceipt.ts').replace(/\r\n/g, '\n')
+  const writers = read(WORKER, 'lib', 'productWrites.ts') + read(WORKER, 'lib', 'createFold.ts')
+  uiLanguage = 'km'; packServed = KM
+  for (const [code, key, constant, status] of [['stock_request_in_flight', 'request_still_saving', 'PRODUCT_SAVE_IN_FLIGHT', 409], ['product_create_outcome_unknown', 'product_save_result_unknown', 'PRODUCT_SAVE_UNKNOWN', 503]] as const) {
+    assert.ok(EN[key] && KM[key] && !/\bline\b/i.test(EN[key]), key + ': both packs, and it names no stock line')
+    assert.ok(constants.includes(`export const ${constant} = {\n  error: '${EN[key]}',\n  code: '${code}',\n}`), key + ': the English pack text is the Worker sentence for ' + code)
+    assert.ok(writers.includes(constant), constant + ' is what the product create answers with')
+    assert.ok(!writers.includes(`new ProductCreateError('${code}',`), code + ': no second sentence on the create path')
+    const error = refusal(code, EN[key], status)
+    await lang.restateBranchRefusal(error)
+    assert.equal(error.message, KM[key], code)
+    assert.equal((error as { status?: number }).status, status, code + ' keeps its status')
+  }
+  uiLanguage = 'en'
+})
+
 await runTest('queue-unavailable HTTP refusal keeps retryable 503 and stable code in Khmer', async () => {
   uiLanguage = 'km'; packServed = KM
   const error = refusal('import_queue_required', EN.import_queue_required, 503)
@@ -226,7 +282,7 @@ await runTest('money_precision_review_needed: six Worker sites, one accurate cla
 })
 
 await runTest('the restated codes match the Worker refusals and their language pack keys', () => {
-  assert.deepEqual(Object.keys(lang.RESTATED_REFUSAL_KEYS).sort(), [...CODES, ...Object.keys(STOCK_ALIASES)].sort())
+  assert.deepEqual(Object.keys(lang.RESTATED_REFUSAL_KEYS).sort(), [...CODES, ...Object.keys(STOCK_ALIASES), ...Object.keys(FORM_ALIASES)].sort())
   for (const code of CODES) {
     assert.equal(lang.RESTATED_REFUSAL_KEYS[code], code)
     assert.ok(EN[code] && KM[code] && EN[code] !== KM[code] && /[ក-៿]/.test(KM[code]), `${code} is a real pair`)
@@ -399,6 +455,21 @@ await runTest('bulk job status strings translate by exact code without classifyi
   assert.ok(products.includes('localizeBranchRuleError(status.lastError, t)'), 'the polling consumer translates the saved job code')
   const route = read(WORKER, 'routes', 'products.ts')
   assert.ok(route.includes("code === 'bulk_delete_queue_unavailable'"), 'admission failure preserves the stable code')
+})
+
+await runTest('a refusal that quotes a reason or a figure uses the exact words the screen draws', () => {
+  const screen = (file: string) => read(FRONTEND, 'src', 'components', 'sales', file)
+  assert.ok(screen('CancelSaleFields.tsx').includes("['other', 'cancel_reason_other', 'Other']"), 'the cancel reason is drawn from cancel_reason_other')
+  assert.ok(screen('SaleDetailModal.tsx').includes("translateOr('delivery_actual_cost',"), 'the cost figure is labelled from delivery_actual_cost')
+  assert.ok(KM.sale_reason_note_required.includes(`«${KM.cancel_reason_other}»`), 'Khmer quotes the reason as listed')
+  assert.ok(EN.sale_reason_note_required.includes(`"${EN.cancel_reason_other}"`), 'English quotes the reason as listed')
+  assert.ok(KM.delivery_cost_unchanged.includes(KM.delivery_actual_cost), 'Khmer names the figure as labelled')
+  assert.ok(EN.delivery_cost_unchanged.toLowerCase().includes(EN.delivery_actual_cost.toLowerCase()), 'English names the figure as labelled')
+})
+
+await runTest('the admin-only status refusal says stock is not moved, never that there is no stock', () => {
+  assert.match(EN.sale_status_no_stock_admin_only, /without moving stock\.$/)
+  assert.ok(KM.sale_status_no_stock_admin_only.includes('ដោយមិនផ្លាស់ប្ដូរស្តុក'))
 })
 
 if (failed) { console.error(`${failed} test(s) failed`); process.exit(1) }

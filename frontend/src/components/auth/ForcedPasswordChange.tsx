@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import type { FormEvent } from 'react'
 import { useState } from 'react'
 import LockKeyhole from 'lucide-react/dist/esm/icons/lock-keyhole.js'
@@ -114,7 +115,7 @@ export default function ForcedPasswordChange() {
           <h1 className="min-w-0 truncate">{tr('forced_password_change_title', 'Change your password')}</h1>
         </div>
         <p className="text-sm text-gray-600 dark:text-gray-300">
-          {tr('forced_password_change_body', 'The password you signed in with is publicly known. Choose a new one to keep using the app.')}
+          <Sentences text={tr('forced_password_change_body', 'The password you signed in with is publicly known. Choose a new one to keep using the app.')} />
         </p>
         {user?.username ? <p className="truncate text-xs text-gray-500 dark:text-gray-400">{user.username}</p> : null}
         <input type="text" name="username" autoComplete="username" value={String(user?.username || '')} readOnly className="sr-only" tabIndex={-1} aria-hidden="true" />
@@ -132,7 +133,7 @@ export default function ForcedPasswordChange() {
           identity={{ username: user?.username, name: user?.name }}
           disabled={saving}
         />
-        {error ? <div role="alert" className="ui-error">{error}</div> : null}
+        {error ? <div role="alert" className="ui-error"><Sentences text={error} /></div> : null}
         <button type="submit" className="btn-primary h-10 w-full text-sm" disabled={saving}>
           {saving ? tr('saving', 'Saving...') : tr('change_password', 'Change password')}
         </button>

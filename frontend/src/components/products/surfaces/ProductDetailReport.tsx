@@ -1,3 +1,4 @@
+import Sentences from '../../shared/Sentences.tsx'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { supplierDisplay } from '../../../utils/supplierDisplay.ts'
 import { createPortal } from 'react-dom'
@@ -5,7 +6,7 @@ import X from 'lucide-react/dist/esm/icons/x.js'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import History from 'lucide-react/dist/esm/icons/history.js'
 import TrendingUp from 'lucide-react/dist/esm/icons/trending-up.js'
-import Users from 'lucide-react/dist/esm/icons/users.js'
+import Factory from 'lucide-react/dist/esm/icons/factory.js'
 import type { LucideIcon } from 'lucide-react'
 import { getProductDetailReport, getStockLedger, getProductSalesDetail, getProductSupplierPurchases } from '../../../api/productReadTransport.ts'
 import { movementColorClass, translateMovementRowType } from '../../inventory/movementGroups.ts'
@@ -134,7 +135,7 @@ const SECTION_PILL: Record<Exclude<OpenSection, null>, { icon: LucideIcon; pill:
     accent: 'text-red-500/80 dark:text-red-300/70',
   },
   suppliers: {
-    icon: Users,
+    icon: Factory,
     pill: 'bg-purple-50/70 text-purple-700 hover:bg-purple-50 dark:bg-purple-950/20 dark:text-purple-200 dark:hover:bg-purple-950/30',
     accent: 'text-purple-500/80 dark:text-purple-300/70',
   },
@@ -546,7 +547,7 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
       <Pill section="movements" label={tr('stock_change_ledger', 'Stock Changes')} count={movementsTotal} loading={movementsLoading} />
       <Pill section="sales" label={tr('sales', 'Sales')} count={salesTxCount} loading={reportLoading} />
       <Pill section="suppliers" label={tr('suppliers', 'Suppliers')} count={suppliersCount} loading={reportLoading} />
-      {loadError ? <p role="alert" className="ui-error basis-full">{loadError}</p> : null}
+      {loadError ? <p role="alert" className="ui-error basis-full"><Sentences text={loadError} /></p> : null}
 
       {active && typeof document !== 'undefined' ? createPortal((
         <div

@@ -8,6 +8,7 @@
 // Run: node scripts/test-inventory-check-approvals-world-native.cjs
 'use strict'
 process.env.READ_BUDGET_DEADLINE_MS = process.env.READ_BUDGET_DEADLINE_MS || '180000'
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const bcrypt = require('bcryptjs')
 const { bootWorld } = require('./read-budget/world.cjs')
@@ -78,7 +79,7 @@ async function main() {
         { productId: RAISE, countedQuantity: total(RAISE) + 3, seenQuantity: total(RAISE), checked: false },
         { productId: SAME, countedQuantity: total(SAME), seenQuantity: total(SAME), checked: true },
       ]
-      const made = await as('counter', 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: key('submit'), lines })
+      const made = await as('counter', 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: key('submit'), lines }))
       assert.equal(made.status, 201, made.text.slice(0, 400))
       assert.equal(made.json.approval.status, 'pending'); assert.equal(made.json.approval.lines, 2); assert.equal(made.json.approval.can_approve, false)
       world.sessionId = made.json.item.id
@@ -143,7 +144,7 @@ async function main() {
         { productId: REJECT_A, countedQuantity: total(REJECT_A) + 5, seenQuantity: total(REJECT_A), checked: false },
         { productId: REJECT_B, countedQuantity: Math.max(0, total(REJECT_B) - 4), seenQuantity: total(REJECT_B), checked: false },
       ]
-      const made = await as('counter', 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: key('submit'), lines })
+      const made = await as('counter', 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: key('submit'), lines }))
       assert.equal(made.status, 201, made.text.slice(0, 300))
       const id = made.json.item.id
       const stockBefore = await snapshot([REJECT_A, REJECT_B])
@@ -178,7 +179,7 @@ async function main() {
       const [VAR_RAISE, VAR_LOW, BELOW] = rows.slice(8, 11).map(row => row.pid)
       await breakTwo(VAR_LOW); await breakTwo(BELOW)
       const start = await snapshot([VAR_RAISE, VAR_LOW, BELOW]), totalOf = pid => start[pid].ordinary + start[pid].damaged
-      const submit = lines => as('counter', 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: key('submit'), lines })
+      const submit = lines => as('counter', 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: key('submit'), lines }))
       const made = await submit([
         { productId: VAR_RAISE, countedQuantity: totalOf(VAR_RAISE) + 2, seenQuantity: totalOf(VAR_RAISE), checked: false },
         { productId: VAR_LOW, countedQuantity: totalOf(VAR_LOW) - 3, seenQuantity: totalOf(VAR_LOW), checked: false }])
@@ -200,7 +201,7 @@ async function main() {
 
     await check('N2 queue-first on the real Worker: a later count of a product whose count waits replaces it (the older approval is rejected in the same commit), and a count is never stacked on a correction a person made after it', async () => {
       const pid = rows[7].pid, start = await stock(pid), total = start.ordinary + start.damaged
-      const submit = (counted, who = 'counter') => as(who, 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: key('submit'), lines: [{ productId: pid, countedQuantity: counted, seenQuantity: total, checked: false }] })
+      const submit = (counted, who = 'counter') => as(who, 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: key('submit'), lines: [{ productId: pid, countedQuantity: counted, seenQuantity: total, checked: false }] }))
       const first = await submit(total - 2)
       assert.equal(first.status, 201, first.text.slice(0, 300))
       const second = await submit(total - 2, 'lead')
@@ -226,9 +227,9 @@ async function main() {
     await check('a lost answer on the real stock writers (a removal, then a lot-level raise): the approval is claimed, cannot be rejected, and each repeat replays the write that landed instead of applying it twice', async () => {
       const [LOST_LOW, LOST_RAISE] = [rows[11].pid, rows[5].pid].sort((a, b) => a - b)
       const start = await snapshot([LOST_LOW, LOST_RAISE])
-      const made = await as('counter', 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: key('submit'), lines: [
+      const made = await as('counter', 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: key('submit'), lines: [
         { productId: LOST_LOW, countedQuantity: start[LOST_LOW].ordinary - 2, seenQuantity: start[LOST_LOW].ordinary, checked: false },
-        { productId: LOST_RAISE, countedQuantity: start[LOST_RAISE].ordinary + 2, seenQuantity: start[LOST_RAISE].ordinary, checked: false }] })
+        { productId: LOST_RAISE, countedQuantity: start[LOST_RAISE].ordinary + 2, seenQuantity: start[LOST_RAISE].ordinary, checked: false }] }))
       assert.equal(made.status, 201, made.text.slice(0, 300))
       const id = made.json.item.id, request = key('approve'), url = `/api/inventory-checks/sessions/${id}/approval`
       const step = () => as('lead', 'POST', url, { decision: 'approve', requestId: request })
@@ -245,7 +246,7 @@ async function main() {
       const reject = await as('lead', 'POST', url, { decision: 'reject', requestId: key('reject') })
       assert.equal(reject.status, 409); assert.equal(reject.json.code, 'inventory_check_approval_in_progress')
       // A line being applied is never replaced by a newer count, whatever the figure (even one that matches stock): the answer names the product and tells nobody what the stock holds.
-      const busy = await as('lead', 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: key('busy'), lines: [{ productId: LOST_RAISE, countedQuantity: start[LOST_RAISE].ordinary, seenQuantity: start[LOST_RAISE].ordinary, checked: true }] })
+      const busy = await as('lead', 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: key('busy'), lines: [{ productId: LOST_RAISE, countedQuantity: start[LOST_RAISE].ordinary, seenQuantity: start[LOST_RAISE].ordinary, checked: true }] }))
       assert.equal(busy.status, 409, busy.text.slice(0, 300)); assert.equal(busy.json.code, 'inventory_check_count_in_progress'); assert.deepEqual(busy.json.productIds, [LOST_RAISE])
       const other = await as('admin', 'POST', url, { decision: 'approve', requestId: key('other') })
       assert.equal(other.status, 409); assert.equal(other.json.code, 'inventory_check_approval_in_progress', 'only the approver who started continues: the stock writers receipts are per approver')
@@ -268,7 +269,7 @@ async function main() {
 
     await check('N1 on the real Worker: when the approver who started an approval is gone, another approver takes it over from the stock receipts and finishes it: the stock changes once, inside the Free call limit', async () => {
       const pid = rows[7].pid, start = await stock(pid), total = start.ordinary + start.damaged
-      const made = await as('counter', 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: key('submit'), lines: [{ productId: pid, countedQuantity: total - 2, seenQuantity: total, checked: false }] })
+      const made = await as('counter', 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: key('submit'), lines: [{ productId: pid, countedQuantity: total - 2, seenQuantity: total, checked: false }] }))
       assert.equal(made.status, 201, made.text.slice(0, 300))
       const id = made.json.item.id, url = `/api/inventory-checks/sessions/${id}/approval`, request = key('approve')
       // The lead starts it and the removal lands, but the answer is lost before the approval records it.
@@ -297,9 +298,9 @@ async function main() {
     await check('R1 on the real stock writers: a line written under an approval commits only while that approval is still claimed by its writer; otherwise nothing is written, the receipt is released, and the answer says so', async () => {
       const [LOWER, RAISER] = [REJECT_A, REJECT_B]
       const start = await snapshot([LOWER, RAISER])
-      const made = await as('counter', 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: key('submit'), lines: [
+      const made = await as('counter', 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: key('submit'), lines: [
         { productId: LOWER, countedQuantity: start[LOWER].ordinary - 2, seenQuantity: start[LOWER].ordinary, checked: false },
-        { productId: RAISER, countedQuantity: start[RAISER].ordinary + 2, seenQuantity: start[RAISER].ordinary, checked: false }] })
+        { productId: RAISER, countedQuantity: start[RAISER].ordinary + 2, seenQuantity: start[RAISER].ordinary, checked: false }] }))
       assert.equal(made.status, 201, made.text.slice(0, 300))
       const id = made.json.item.id, claimKey = key('claim')
       const batchOf = pid => world.all('SELECT b.id FROM product_batches b JOIN branch_batch_stock s ON s.batch_id=b.id AND s.branch_id=1 WHERE b.variant_product_id=? ORDER BY b.id LIMIT 1', pid).then(found => found[0].id)
@@ -351,7 +352,7 @@ async function main() {
 
     await check('Fix stock is held on both real stock write routes while its count waits for approval, opens no receipt, and goes through once the count is rejected', async () => {
       const pid = rows[6].pid, start = await stock(pid), total = start.ordinary + start.damaged
-      const made = await as('counter', 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: key('submit'), lines: [{ productId: pid, countedQuantity: total - 1, seenQuantity: total, checked: false }] })
+      const made = await as('counter', 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: key('submit'), lines: [{ productId: pid, countedQuantity: total - 1, seenQuantity: total, checked: false }] }))
       assert.equal(made.status, 201, made.text.slice(0, 300))
       const id = made.json.item.id, set = { productId: pid, type: 'set', quantity: start.ordinary - 1, reason: 'Inventory check: fix', branchId: 1 }
       const single = await as('admin', 'POST', '/api/inventory/adjust', { ...set, client_request_id: `icfix_${id}_${pid}_a1b2c3d4e5f60001` })
@@ -370,7 +371,7 @@ async function main() {
       await flags({ ic_simple: 'on' })
       const gone = await as('lead', 'POST', `/api/inventory-checks/sessions/${world.sessionId}/approval`, { decision: 'approve', requestId: key('off') })
       assert.equal(gone.status, 404); assert.equal(gone.json.code, 'inventory_check_not_available')
-      const made = await as('counter', 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: key('submit'), lines: [{ productId: SAME, countedQuantity: total(SAME) + 1, seenQuantity: total(SAME), checked: false }] })
+      const made = await as('counter', 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: key('submit'), lines: [{ productId: SAME, countedQuantity: total(SAME) + 1, seenQuantity: total(SAME), checked: false }] }))
       assert.equal(made.status, 201); assert.equal('approval' in made.json, false)
       assert.equal((await world.all('SELECT COUNT(*) AS n FROM inventory_check_approvals WHERE session_id=?', made.json.item.id))[0].n, 0)
     })

@@ -1,15 +1,8 @@
-import { SectionOptionList, type FilterSection } from './FilterMenu'
+import type { FilterSection } from './FilterMenu'
 import { isMultiActive } from '../../utils/multiSelect'
 
-// Shared "Availability" section: Stock Status + Groups + Branch merged into
-// one flyout instead of three separate top-level filter sections. Started
-// life inside components/pos/FilterPanel.tsx (see that file's own comment
-// for the original reasoning -- these three are commonly set together,
-// "healthy stock, standalone items, at Branch X", and each collapsed to its
-// own single summary row anyway) and is pulled out here so Products and
-// Inventory can render the exact same merged section instead of drifting
-// their own copies. POS's FilterPanel now calls this too, so there is a
-// single implementation of the merged section, not three.
+// Stock, Branch and Groups for Products and the till, built once. FilterMenu draws `parts` as three ordinary
+// filters; `summary` and `active` describe the three together.
 
 interface NamedOption {
   id?: string | number
@@ -92,33 +85,10 @@ export function buildAvailabilityFilterSection({
     label: T('availability', 'Availability'),
     summary: availabilitySummary,
     active: availabilityActive,
-    render: () => (
-      // Capped and independently scrolled (rather than trusting the
-      // popover's own cap alone) so on a short/tablet screen the combined
-      // content can't push the flyout's own close button out of reach --
-      // see the original POS FilterPanel comment this was lifted from.
-      <div className="max-h-[45vh] space-y-3 overflow-y-auto pr-0.5">
-        <div>
-          <div className="mb-1 px-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-            {T('stock_status', 'Stock Status')}
-          </div>
-          <SectionOptionList options={stockOptions} />
-        </div>
-        {branches.length > 0 ? (
-          <div>
-            <div className="mb-1 px-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-              {T('branch', 'Branch')}
-            </div>
-            <SectionOptionList options={branchOptions} />
-          </div>
-        ) : null}
-        <div>
-          <div className="mb-1 px-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-            {T('groups', 'Groups')}
-          </div>
-          <SectionOptionList options={groupOptions} />
-        </div>
-      </div>
-    ),
+    parts: [
+      { id: 'availability-stock', label: T('stock', 'Stock'), options: stockOptions },
+      ...(branches.length > 0 ? [{ id: 'availability-branch', label: T('branch', 'Branch'), options: branchOptions }] : []),
+      { id: 'availability-group', label: T('groups', 'Groups'), options: groupOptions },
+    ],
   }
 }

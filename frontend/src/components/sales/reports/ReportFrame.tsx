@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import { Button, SectionHeader } from '../../shared/kit'
 import ChipRail from '../../shared/kit/ChipRail.tsx'
+import Sentences from '../../shared/Sentences.tsx'
 import { loadErrorClass } from '../../../api/readBudgetShed.ts'
 import { ReportSlotsContext } from './reportSlots.ts'
 
@@ -70,7 +71,7 @@ export default function ReportFrame({ title, titleControl, menuAction, secondary
               app's rule for space) instead of losing its tail to an ellipsis.
               A truncated failure reason is the one string a user has to read
               in full before pressing Retry. */}
-          <span className="min-w-0 flex-1 whitespace-normal break-words">{error}</span>
+          <span className="min-w-0 flex-1 whitespace-normal break-words"><Sentences text={error} /></span>
           {onRetry ? <Button size="sm" variant="secondary" icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={onRetry}>{retryLabel}</Button> : null}
         </div>
       ) : null}

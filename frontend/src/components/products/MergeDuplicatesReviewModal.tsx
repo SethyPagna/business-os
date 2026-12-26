@@ -1,6 +1,7 @@
+import Sentences from '../shared/Sentences.tsx'
 import type { MergeCostAuthority, MergeCostReview } from '../../api/productWriteTransport.ts'
 import { useEffect, useRef, useState } from 'react'
-import GitMerge from 'lucide-react/dist/esm/icons/git-merge.js'
+import Merge from 'lucide-react/dist/esm/icons/merge.js'
 import Info from 'lucide-react/dist/esm/icons/info.js'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
 import AlertCircle from 'lucide-react/dist/esm/icons/alert-circle.js'
@@ -193,14 +194,14 @@ export default function MergeDuplicatesReviewModal({ t, onClose, onConfirm, onLo
       : T('merge_duplicate_products', 'Merge duplicate products')} onClose={close} size="lg" unsavedChanges="read-only">
       <div className="space-y-4 text-sm text-gray-700 dark:text-gray-300">
         <div className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-900/50 dark:bg-blue-950/20">
-          <GitMerge className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+          <Merge className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
           <p className="text-blue-800 dark:text-blue-300">
-            {scope === 'leading_zero'
+            <Sentences text={scope === 'leading_zero'
               ? T('merge_leading_zero_summary', 'Only exact-name product pairs whose barcodes differ by leading zeros are eligible. Cross-name collisions, stock mismatches, changed links, and larger clusters remain quarantined.')
               : T(
                 'merge_duplicates_summary',
                 'Scans every active product and folds branch-only duplicates -- rows that are identical in every identity field but landed in the catalog separately, usually from two import runs (e.g. one file per branch) that never saw each other -- into a single row.',
-              )}
+              )} />
           </p>
         </div>
 
@@ -212,18 +213,18 @@ export default function MergeDuplicatesReviewModal({ t, onClose, onConfirm, onLo
                 {T('merge_duplicates_unknown_outcome_title', 'The previous merge request has an unknown outcome.')}
               </p>
               <p>
-                {T(
+                <Sentences text={T(
                   'merge_duplicates_unknown_outcome_counts',
                   'The browser received confirmation for {products} product(s) in {groups} completed group(s) before the interruption. The failed request may have saved more complete groups.',
                 )
                   .replace('{products}', String(recoveryNotice.mergedProducts))
-                  .replace('{groups}', String(recoveryNotice.mergedGroups))}
+                  .replace('{groups}', String(recoveryNotice.mergedGroups))} />
               </p>
               <p>
-                {T(
+                <Sentences text={T(
                   'merge_duplicates_unknown_outcome_rescan',
                   'The old preview was cleared. Re-scan and review the current remaining products before confirming again. No merge write will be retried automatically.',
-                )}
+                )} />
               </p>
               <p className="text-xs opacity-80">{recoveryNotice.detail}</p>
             </div>
@@ -235,10 +236,10 @@ export default function MergeDuplicatesReviewModal({ t, onClose, onConfirm, onLo
             {T('merge_duplicates_what_counts_title', 'What counts as a duplicate')}
           </h3>
           <p>
-            {T(
+            <Sentences text={T(
               'merge_duplicates_authority_body',
               'Two products are merged only when their normalized names match exactly and their barcodes are equal after the leading-zero comparison rule. Cost follows the received-cost calculation shown for each group; an empty cost needs review. The highest retail and wholesale prices are kept.',
-            )}
+            )} />
           </p>
         </section>
 
@@ -248,22 +249,22 @@ export default function MergeDuplicatesReviewModal({ t, onClose, onConfirm, onLo
           </h3>
           <ul className="list-disc space-y-1 pl-5">
             <li>
-              {T(
+              <Sentences text={T(
                 'merge_duplicates_quantity_kept',
                 'The kept product is chosen in a fixed order. For leading-zero barcode duplicates, the row with the fewest extra leading zeros is preferred. Next, the row with the highest current stock is preferred; remaining ties keep the lowest ID. Every other row in the group is merged into it.',
-              )}
+              )} />
             </li>
             <li>
-              {T(
+              <Sentences text={T(
                 'merge_duplicates_quantity_summed',
                 'Per branch, quantities are ADDED together, never overwritten or picked. If both the kept row and a duplicate already had stock at the same branch, the result is the sum of both (e.g. 5 + 3 = 8) -- not one replacing the other.',
-              )}
+              )} />
             </li>
             <li>
-              {T(
+              <Sentences text={T(
                 'merge_duplicates_quantity_zero_skip',
                 'A branch where the duplicate had zero quantity is skipped entirely -- no empty stock row or empty movement record is created for it.',
-              )}
+              )} />
             </li>
           </ul>
         </section>
@@ -274,28 +275,28 @@ export default function MergeDuplicatesReviewModal({ t, onClose, onConfirm, onLo
           </h3>
           <ul className="list-disc space-y-1 pl-5">
             <li>
-              {T(
+              <Sentences text={T(
                 'merge_duplicates_trail_movement',
                 'Every branch that actually receives quantity gets a real inventory movement record, naming the absorbed product by name and id -- visible in that branch\u2019s normal stock history.',
-              )}
+              )} />
             </li>
             <li>
-              {T(
+              <Sentences text={T(
                 'merge_duplicates_trail_audit',
                 'Every merged product\u2019s catalog changes, audit record, and undo record are saved together.',
-              )}
+              )} />
             </li>
             <li>
-              {T(
+              <Sentences text={T(
                 'merge_duplicates_trail_soft_delete',
                 'The absorbed duplicate is deactivated. Product-linked sales, returns, inventory, RFID, promotion, image, batch, and stock records are moved to the kept product; a reversible stock session blocks the case until that session is resolved.',
-              )}
+              )} />
             </li>
             <li>
-              {T(
+              <Sentences text={T(
                 'merge_duplicates_trail_batches',
                 'Received-date records (their codes and expiry dates) move to the kept product too, the same way quantity does -- they stay visible under "Manage Received Dates" after merging, not just the stock number. If both products already had the same received date, those two records are combined into one rather than kept as duplicates.',
-              )}
+              )} />
             </li>
           </ul>
         </section>
@@ -337,16 +338,16 @@ export default function MergeDuplicatesReviewModal({ t, onClose, onConfirm, onLo
 
           {!previewLoading && !previewError && preview && groups.length === 0 && (
             <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-gray-600 dark:border-gray-700 dark:bg-gray-800/40 dark:text-gray-400">
-              {T('merge_duplicates_preview_none', 'No duplicate products found. Nothing to merge right now.')}
+              <Sentences text={T('merge_duplicates_preview_none', 'No duplicate products found. Nothing to merge right now.')} />
             </div>
           )}
 
           {!previewLoading && !previewError && preview && groups.length > 0 && (
             <div className="space-y-2">
               <p className="text-xs text-gray-500 dark:text-gray-400">
-                {T('merge_duplicates_preview_count', 'Found {groups} group(s) containing {products} duplicate product candidate(s). Blocked groups shown below remain unchanged.')
+                <Sentences text={T('merge_duplicates_preview_count', 'Found {groups} group(s) containing {products} duplicate product candidate(s). Blocked groups shown below remain unchanged.')
                   .replace('{groups}', String(groups.length))
-                  .replace('{products}', String(duplicateProductCount))}
+                  .replace('{products}', String(duplicateProductCount))} />
               </p>
               {costRefusalCount > 0 && (
                 <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-300">
@@ -425,10 +426,10 @@ export default function MergeDuplicatesReviewModal({ t, onClose, onConfirm, onLo
         <div className="flex items-start gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/40">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-gray-500 dark:text-gray-400" />
           <p className="text-gray-600 dark:text-gray-400">
-            {T(
+            <Sentences text={T(
               'merge_duplicates_preview_staleness',
               'This preview reflects the catalog now. Each case is checked again while it is saved. Changed or blocked cases stay unmerged and can be resumed; large runs are saved in bounded batches.',
-            )}
+            )} />
           </p>
         </div>
 
@@ -441,10 +442,10 @@ export default function MergeDuplicatesReviewModal({ t, onClose, onConfirm, onLo
             onChange={(event) => setAcknowledged(event.target.checked)}
           />
           <span>
-            {T(
+            <Sentences text={T(
               'merge_duplicates_acknowledge',
               'I understand this one confirmation starts a bounded, resumable merge; quantities and linked records move to the kept products. Undo is available while linked records remain unchanged.',
-            )}
+            )} />
           </span>
         </label>
 

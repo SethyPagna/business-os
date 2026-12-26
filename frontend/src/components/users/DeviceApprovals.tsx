@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useApp } from '../../AppContext.tsx'
 import { captureActorReadScope, isActorReadScopeCurrent, type ActorReadScope } from '../../api/actorReadScope.ts'
@@ -434,16 +435,16 @@ export default function DeviceApprovals({ t, notify }: DeviceApprovalsProps) {
   return (
     <div className="space-y-6">
       <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/20 dark:text-amber-300">
-        {tr(
+        <Sentences text={tr(
           t,
           'device_approvals_intro',
           'Every new user device must be approved here before it can access Business OS. Only approve a device you recognize; approval remains until you revoke it.',
-        )}
+        )} />
       </div>
 
       {error ? (
         <div className="ui-error">
-          {error}
+          <Sentences text={error} />
         </div>
       ) : null}
 
@@ -640,7 +641,7 @@ export default function DeviceApprovals({ t, notify }: DeviceApprovalsProps) {
           {tr(t, 'shop_devices', 'Shop devices')}
         </h3>
         <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">
-          {tr(t, 'shop_devices_intro', 'A shop device is a till you mark once. Every active employee signs in there without a separate approval and without using one of their own device slots. To mark one, use the shop button on its request or approved device above.')}
+          <Sentences text={tr(t, 'shop_devices_intro', 'A shop device is a till you mark once. Every active employee signs in there without a separate approval and without using one of their own device slots. To mark one, use the shop button on its request or approved device above.')} />
         </p>
         {loading ? null : !shopDevices.length ? (
           <div className="text-sm text-gray-500 dark:text-gray-400">{tr(t, 'no_shop_devices', 'No shop devices yet.')}</div>
@@ -714,7 +715,7 @@ export default function DeviceApprovals({ t, notify }: DeviceApprovalsProps) {
         <Modal title={tr(t, 'device_replace_title', 'Replace a device')} onClose={() => setReplacing(null)} size="sm" layer="nested" keyboard unsavedChanges={{ dirty: false }}>
           <div className="space-y-3">
             <p className="text-sm text-gray-600 dark:text-gray-300">
-              {tr(t, 'device_replace_intro', 'This account has reached its device limit. Choose one approved device to remove; it is signed out right away and the new device is approved.')}
+              <Sentences text={tr(t, 'device_replace_intro', 'This account has reached its device limit. Choose one approved device to remove; it is signed out right away and the new device is approved.')} />
             </p>
             <div>
               <div className="text-xs font-semibold uppercase text-gray-500 dark:text-gray-400">{tr(t, 'device_replace_new', 'New device')}</div>

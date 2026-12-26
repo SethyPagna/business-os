@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import Eye from 'lucide-react/dist/esm/icons/eye.js'
 import Upload from 'lucide-react/dist/esm/icons/upload.js'
 import InfoHint from '../shared/InfoHint'
@@ -96,7 +97,7 @@ export default function CatalogImageField({
         ) : null}
       </div>
       {hint ? <p className="text-xs text-slate-500">{hint}</p> : null}
-      {error ? <p id={errorId} role="alert" className="rounded-2xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p> : null}
+      {error ? <p id={errorId} role="alert" className="ui-error-field"><Sentences text={error} /></p> : null}
       {isUploading ? (
         <div className="rounded-2xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-700">
           <div className="flex items-center justify-between gap-3">
@@ -110,12 +111,12 @@ export default function CatalogImageField({
       ) : null}
       {uploadState?.processingStatus && uploadState.processingStatus !== 'idle' && uploadState?.status === 'uploaded' ? (
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
-          {uploadState.processingStatus === 'queued' ? uploadedQueuedLabel : uploadedReadyLabel}
+          <Sentences text={uploadState.processingStatus === 'queued' ? uploadedQueuedLabel : uploadedReadyLabel} />
         </div>
       ) : null}
       {uploadState?.error ? (
-        <div className="rounded-2xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-          {uploadState.error}
+        <div role="alert" className="ui-error-field">
+          <Sentences text={uploadState.error} />
         </div>
       ) : null}
       {value ? (

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
-import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js'
+import Tags from 'lucide-react/dist/esm/icons/tags.js'
 import Modal from '../shared/Modal'
 import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
 import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
@@ -127,7 +127,7 @@ export default function DeleteConfirmModal({
             aria-label={T('manage_reasons', 'Manage reasons')}
             title={T('manage_reasons', 'Manage reasons')}
           >
-            <Settings2 className="h-4 w-4" aria-hidden="true" />
+            <Tags className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 

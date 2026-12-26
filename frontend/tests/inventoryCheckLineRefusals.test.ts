@@ -99,7 +99,7 @@ const APPROVAL_FILES = ['lib/inventoryCheckApprovals.ts', 'lib/inventoryCheckLin
 const UNKNOWN_RESULTS = ['inventory_check_outcome_unknown', 'inventory_check_saved_refresh']
 // The session, list and observation routes raise more codes, which those screens show in their own words or as the generic "not saved". They are named here, each once, so a NEW code cannot pass unnoticed.
 const OTHER_SCREENS = ['inventory_check_revision_required', 'inventory_check_schema_unavailable', 'inventory_check_membership_unavailable', 'inventory_check_invalid_filter', 'inventory_check_invalid_page',
-  'inventory_check_stock_schema_unavailable', 'inventory_check_invalid_title', 'inventory_check_invalid_scope', 'inventory_check_invalid_state', 'inventory_check_reason_required', 'inventory_check_item_not_found',
+  'inventory_check_stock_schema_unavailable', 'inventory_check_invalid_title', 'inventory_check_invalid_scope', 'inventory_check_invalid_state', 'inventory_check_item_not_found',
   'inventory_check_session_final', 'inventory_check_invalid_query', 'inventory_check_view_required', 'invalid_session',
   // the list and product-read routes (raised in other files, shown by the Inventory list in its own words or as a failed read)
   'inventory_check_field_hidden', 'inventory_check_filter_too_large', 'inventory_check_family_page_too_large']

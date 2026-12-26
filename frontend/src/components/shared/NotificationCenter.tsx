@@ -10,7 +10,7 @@ import ExternalLink from 'lucide-react/dist/esm/icons/external-link.js'
 import Info from 'lucide-react/dist/esm/icons/info.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import Search from 'lucide-react/dist/esm/icons/search.js'
-import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js'
+import SettingsIcon from 'lucide-react/dist/esm/icons/settings.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { useApp as useAppHook, useSync as useSyncHook } from '../../app/AppContextCore.tsx'
 import { announceFreshAlerts, browserAlertStore, isSectionComplete, popUpAlerts, sectionsSwitchedOff, summaryCameFromWorker } from './notificationAlerts.ts'
@@ -32,31 +32,24 @@ import { startVisibleInterval } from '../../utils/visibilityPolling.ts'
 import { FOREGROUND_RESUME_REASON } from '../../utils/permissionRefreshAccumulator.ts'
 import { planThrottledSyncReload } from '../../api/syncRuntime.ts'
 import { IMPORT_JOBS_SHARED_LIMIT, onImportJobPush } from '../../utils/importJobRefresh.ts'
-import AppSelect from './AppSelect'
 import PaginationControls from './PaginationControls'
+import ChipRail, { RailChip } from './kit/ChipRail.tsx'
+import { chipIdOfKind, chipsWithAlerts, sectionOfChip } from './notificationKinds.ts'
 import { getStatusBadgeLabel } from '../sales/StatusBadge.tsx'
+import { createNotificationCopy, notificationLabel, SECTION_LABEL_KEYS, type CopyParams } from './notificationCopy.ts'
 import { settingsSaveSucceeded } from '../../utils/settingsSave.ts'
 import { usePageVisible } from '../../utils/usePageVisible.ts'
 
 type Tone = 'danger' | 'warning' | 'success' | 'info'
-type ToneFilter = Tone | 'all'
 type VisibilityMode = 'always' | 'desktop' | 'mobile'
 type LabelTuple = [key: string, fallbackEn: string, fallbackKm: string]
-type CopyParams = Record<string, unknown>
-type TranslateFn = (key: string) => string
-// Most renderers are pure text; the ones that name a domain value (a sale
-// status) take the translator so they read the language packs instead of
-// keeping a second copy of the words.
-type LocalizedCopy = {
-  en: (params: CopyParams, t?: TranslateFn) => string
-  km: (params: CopyParams, t?: TranslateFn) => string
-}
 
 type NotificationItem = {
   id: string
   label?: string
   // A language-pack key for the label; the English `label` is the fallback for a client or row that has none.
   labelKey?: string
+  labelParams?: CopyParams
   meta?: string
   metaKey?: string
   metaParams?: CopyParams
@@ -174,8 +167,7 @@ const DEFAULT_COLLAPSED: Record<string, boolean> = {
   imports: false,
 }
 
-const NOTIFICATION_FILTER_OPTIONS: ToneFilter[] = ['all', 'danger', 'warning', 'info', 'success']
-const NOTIFICATION_PAGE_SIZE_OPTIONS = [10, 20, 50, 100]
+const NOTIFICATION_PAGE_SIZE = 20
 const NOTIFICATION_SUMMARY_TIMEOUT_MS = 8000
 // How often loadSummary re-polls GET /api/notifications/summary while a tab
 // sits open and visible with nothing else prompting a refresh. This is a
@@ -221,17 +213,6 @@ const TONE_ICON_COMPONENT: Record<Tone, LucideIcon> = {
   info: Info,
 }
 
-const SECTION_LABEL_KEYS: Record<string, LabelTuple> = {
-  inventory: ['notification_inventory', 'Inventory', 'ស្តុកទំនិញ'],
-  sales: ['sales', 'Sales', 'ការលក់'],
-  loyalty: ['loyalty_points', 'Loyalty', 'ពិន្ទុស្មោះត្រង់'],
-  portal: ['customer_portal', 'Website Editor', 'កម្មវិធីកែសម្រួលគេហទំព័រ'],
-  system: ['system', 'System', 'ប្រព័ន្ធ'],
-  imports: ['notification_imports', 'Imports', 'ការនាំចូល'],
-}
-
-SECTION_LABEL_KEYS.expiry = ['notification_expiry_title', 'Product expiry', 'ផុតកំណត់ផលិតផល']
-
 const TONE_LABEL_KEYS: Record<Tone, LabelTuple> = {
   danger: ['status_danger', 'Danger', 'បន្ទាន់'],
   warning: ['status_warning', 'Warning', 'ប្រុងប្រយ័ត្ន'],
@@ -239,138 +220,7 @@ const TONE_LABEL_KEYS: Record<Tone, LabelTuple> = {
   info: ['status_info', 'Info', 'ព័ត៌មាន'],
 }
 
-const salesSummaryCopy = ({ awaitingPaymentCount, awaitingDeliveryCount }: CopyParams, t?: TranslateFn): string => [
-  awaitingPaymentCount ? `${awaitingPaymentCount} ${getStatusBadgeLabel('awaiting_payment', t)}` : null,
-  awaitingDeliveryCount ? `${awaitingDeliveryCount} ${getStatusBadgeLabel('awaiting_delivery', t)}` : null,
-].filter(Boolean).join(' • ')
-
-const SECTION_SUMMARY_COPY: Record<string, LocalizedCopy> = {
-  notification_inventory_summary: {
-    en: ({ outCount, lowCount }) => [outCount ? `${outCount} out of stock` : null, lowCount ? `${lowCount} low stock` : null].filter(Boolean).join(' • '),
-    km: ({ outCount, lowCount }) => [outCount ? `${outCount} អស់ស្តុក` : null, lowCount ? `${lowCount} ស្តុកទាប` : null].filter(Boolean).join(' • '),
-  },
-  // Sep 22 2026: this summary carried its own second copy of the sale status
-  // names and had drifted to the retired "awaiting payment" /
-  // "កំពុងរង់ចាំបង់ប្រាក់" wording after the rest of the app moved to
-  // Not Paid / ប្រាក់ជំពាក់. Both renderers now read the same pack keys the
-  // status badges read, through the badge helper that drops the decorative
-  // prefix, so these two words have one source of truth.
-  notification_sales_summary: {
-    en: salesSummaryCopy,
-    km: salesSummaryCopy,
-  },
-  notification_loyalty_summary: {
-    en: ({ count, threshold }) => `${count} customer${count === 1 ? '' : 's'} reached ${threshold}+ points`,
-    km: ({ count, threshold }) => `${count} អតិថិជនឈានដល់ ${threshold}+ ពិន្ទុ`,
-  },
-  notification_portal_summary: {
-    en: ({ count }) => `${count} pending customer submission${count === 1 ? '' : 's'}`,
-    km: ({ count }) => `${count} សំណើអតិថិជនកំពុងរង់ចាំ`,
-  },
-  notification_security_summary: {
-    en: ({ deviceCount, countryCount }) => [
-      Number(deviceCount) ? `${deviceCount} device${Number(deviceCount) === 1 ? '' : 's'} waiting for approval` : null,
-      Number(countryCount) ? `${countryCount} sign-in${Number(countryCount) === 1 ? '' : 's'} from a new country` : null,
-    ].filter(Boolean).join(', '),
-    km: ({ deviceCount, countryCount }) => [
-      Number(deviceCount) ? `ឧបករណ៍ ${deviceCount} កំពុងរង់ចាំការអនុម័ត` : null,
-      Number(countryCount) ? `ការចូលពីប្រទេសថ្មី ${countryCount}` : null,
-    ].filter(Boolean).join(', '),
-  },
-  notification_system_backup_summary: {
-    en: () => 'Backup needs attention',
-    km: () => 'ការបម្រុងទុកត្រូវការការយកចិត្តទុកដាក់',
-  },
-  notification_system_drive_sync_summary: {
-    en: () => 'Google Drive sync needs attention',
-    km: () => 'Google Drive sync ត្រូវការការយកចិត្តទុកដាក់',
-  },
-}
-
-SECTION_SUMMARY_COPY.notification_expiry_summary = {
-  en: ({ expiredCount, expiringCount, days }) => [expiredCount ? `${expiredCount} expired` : null, expiringCount ? `${expiringCount} expiring within ${days} days` : null].filter(Boolean).join(' • '),
-  km: ({ expiredCount, expiringCount, days }) => [expiredCount ? `${expiredCount} ផុតកំណត់` : null, expiringCount ? `${expiringCount} នឹងផុតកំណត់ក្នុង ${days} ថ្ងៃ` : null].filter(Boolean).join(' • '),
-}
-
-const ITEM_META_COPY: Record<string, LocalizedCopy> = {
-  notification_inventory_out_of_stock: {
-    en: () => 'Out of stock',
-    km: () => 'អស់ស្តុក',
-  },
-  notification_inventory_low_stock: {
-    en: ({ quantity }) => `Low stock (${quantity})`,
-    km: ({ quantity }) => `ស្តុកទាប (${quantity})`,
-  },
-  // Sep 23 2026: a third hand-written copy of the sale-status words lived
-  // here and had drifted too ("Awaiting payment" / "រង់ចាំបង់ប្រាក់"). Both
-  // renderers read the packs now, through the same helper the status badges
-  // use, so the bell row and the Sales row cannot disagree.
-  notification_sales_awaiting_payment: {
-    en: ({ totalUsd }, t) => `${getStatusBadgeLabel('awaiting_payment', t)} • $${totalUsd}`,
-    km: ({ totalUsd }, t) => `${getStatusBadgeLabel('awaiting_payment', t)} • $${totalUsd}`,
-  },
-  notification_sales_awaiting_delivery: {
-    en: ({ totalUsd }, t) => `${getStatusBadgeLabel('awaiting_delivery', t)} • $${totalUsd}`,
-    km: ({ totalUsd }, t) => `${getStatusBadgeLabel('awaiting_delivery', t)} • $${totalUsd}`,
-  },
-  notification_loyalty_points_balance: {
-    en: ({ balance }) => `${balance} points`,
-    km: ({ balance }) => `${balance} ពិន្ទុ`,
-  },
-  notification_portal_pending_review: {
-    en: () => 'Pending review',
-    km: () => 'កំពុងរង់ចាំពិនិត្យ',
-  },
-  notification_portal_pending_review_platform: {
-    en: ({ platform }) => `Pending review • ${platform}`,
-    km: ({ platform }) => `កំពុងរង់ចាំពិនិត្យ • ${platform}`,
-  },
-  notification_device_pending: {
-    en: ({ username }) => `Approve new sign-in: ${username}`,
-    km: ({ username }) => `អនុម័តការចូលថ្មី៖ ${username}`,
-  },
-  notification_device_new_country: {
-    en: ({ previousCountry, newCountry }) => `New country: ${newCountry || 'unknown'}, was ${previousCountry || 'unknown'}`,
-    km: ({ previousCountry, newCountry }) => `ប្រទេសថ្មី ${newCountry || 'មិនស្គាល់'} (មុន ${previousCountry || 'មិនស្គាល់'})`,
-  },
-  notification_supplier_credit_overdue: {
-    en: ({ days, dueDate }) => `Overdue ${days} day${Number(days) === 1 ? '' : 's'} • ${dueDate}`,
-    km: ({ days, dueDate }) => `ហួស ${days} ថ្ងៃ • ${dueDate}`,
-  },
-  notification_supplier_credit_due: {
-    en: ({ days, dueDate }) => `Due in ${days} day${Number(days) === 1 ? '' : 's'} • ${dueDate}`,
-    km: ({ days, dueDate }) => `ត្រូវបង់ក្នុង ${days} ថ្ងៃ • ${dueDate}`,
-  },
-  notification_import_warnings: {
-    en: ({ count }) => `${count} warning${Number(count) === 1 ? '' : 's'} to check`,
-    km: ({ count }) => `ការព្រមាន ${count} ត្រូវពិនិត្យ`,
-  },
-  notification_drive_off_meta: {
-    en: () => 'No off-site copy. Connect in Backup.',
-    km: () => 'គ្មានច្បាប់ចម្លងក្រៅ។ ភ្ជាប់នៅ «បម្រុងទុក»។',
-  },
-  notification_drive_sync_off_meta: {
-    en: () => 'No off-site copy',
-    km: () => 'គ្មានច្បាប់ចម្លងក្រៅ',
-  },
-  notification_backup_missing_meta: {
-    en: ({ hours }) => `No new backup for ${hours} h`,
-    km: ({ hours }) => `គ្មានការបម្រុងទុកថ្មី ${hours} ម៉ោង`,
-  },
-  notification_system_drive_sync_reconnect: {
-    en: () => 'Reconnect Google Drive to resume sync',
-    km: () => 'ភ្ជាប់ Google Drive ឡើងវិញដើម្បីបន្ត sync',
-  },
-}
-
-ITEM_META_COPY.notification_product_expired = {
-  en: ({ days, expiryDate }) => `Expired ${days} day${Number(days) === 1 ? '' : 's'} ago • ${expiryDate}`,
-  km: ({ days, expiryDate }) => `ផុតកំណត់ ${days} ថ្ងៃមុន • ${expiryDate}`,
-}
-ITEM_META_COPY.notification_product_expiring = {
-  en: ({ days, expiryDate }) => `Expires in ${days} day${Number(days) === 1 ? '' : 's'} • ${expiryDate}`,
-  km: ({ days, expiryDate }) => `នឹងផុតកំណត់ក្នុង ${days} ថ្ងៃ • ${expiryDate}`,
-}
+const NOTIFICATION_COPY = createNotificationCopy(getStatusBadgeLabel)
 
 function preferenceValue(key: string | undefined, settings: Record<string, unknown> = {}, fallback = true): boolean {
   if (!key) return fallback
@@ -525,9 +375,8 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
   const [loading, setLoading] = useState(false)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(DEFAULT_COLLAPSED)
   const [savingKey, setSavingKey] = useState('')
-  const [toneFilter, setToneFilter] = useState<ToneFilter>('all')
+  const [kindFilter, setKindFilter] = useState('all')
   const [notificationSearch, setNotificationSearch] = useState('')
-  const [itemLimit, setItemLimit] = useState(20)
   const [sectionPages, setSectionPages] = useState<Record<string, number>>({})
   const [visibilityActive, setVisibilityActive] = useState(() => matchesVisibilityMode(visibility))
   const pageVisible = usePageVisible()
@@ -547,6 +396,8 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
   const [fullSectionGeneratedAt, setFullSectionGeneratedAt] = useState<Record<string, string>>({})
   const [loadingMoreIds, setLoadingMoreIds] = useState<Record<string, boolean>>({})
   const expandedSectionsRef = useRef<Set<string>>(new Set())
+  // A full list that did not arrive: the panel must not then say there is nothing.
+  const [loadFailed, setLoadFailed] = useState(false)
   // Recently finished import jobs, fetched independently of the server
   // notification summary and folded into `effectiveSections` below --
   // this is what makes a completed import's report reachable "whenever"
@@ -600,7 +451,8 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
     } catch (error) {
       if (!silent) {
         expandedSectionsRef.current.delete(sectionId)
-        notify(getErrorMessage(error) || tr('failed_to_load_data', 'Not loaded', 'បរាជ័យក្នុងការផ្ទុកទិន្នន័យ'), 'error')
+        setLoadFailed(true)
+        notify(getErrorMessage(error) || tr('failed_to_load_data', 'Not loaded', 'មិនបានផ្ទុក'), 'error')
       }
     } finally {
       if (!silent && aliveRef.current) setLoadingMoreIds((current) => ({ ...current, [sectionId]: false }))
@@ -635,6 +487,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
       )
       if (!aliveRef.current || !isTrackedRequestCurrent(requestRef, requestId)) return
       failureCountRef.current = 0
+      if (!result?.unavailable) setLoadFailed(false)
       const nextSections: NotificationSection[] = Array.isArray(result?.sections) ? result.sections : []
       setSummary((current) => {
         if (result?.unavailable && !nextSections.length && (current?.sections || []).length) {
@@ -749,10 +602,13 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
           const status = normalizeImportJobStatus(job)
           const failed = Number(job?.failed_rows || job?.summary?.failed || 0)
           const tone: Tone = status === 'failed' ? 'danger' : (status === 'completed_with_errors' || failed > 0) ? 'warning' : 'success'
+          const rawType = String(job?.type || '')
           return {
             id: `import-job-${job?.id}`,
             label: `${type.charAt(0).toUpperCase()}${type.slice(1)} import`,
+            labelKey: ['products', 'inventory', 'sales', 'customers', 'suppliers', 'delivery_contacts'].includes(rawType) ? `notification_import_${rawType}` : 'notification_import_other',
             meta: status.replaceAll('_', ' '),
+            metaKey: `notification_import_state_${status}`,
             tone,
             kind: 'import_job',
             importJobId: String(job?.id || ''),
@@ -849,6 +705,8 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent | TouchEvent) => {
       const target = event.target
+      // The filter row's "..." list is portalled to <body>.
+      if (target instanceof Element && target.closest('[data-portal-menu-content]')) return
       if (target instanceof Node && !containerRef.current?.contains(target) && !panelRef.current?.contains(target)) {
         setOpen(false)
       }
@@ -861,28 +719,23 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
     }
   }, [])
 
-  const renderStructuredCopy = useCallback((key: string, params: CopyParams = {}, fallback = ''): string => {
-    const entry = SECTION_SUMMARY_COPY[key] || ITEM_META_COPY[key]
-    if (!entry) return fallback || ''
-    const renderer = isKhmer ? entry.km : entry.en
-    return typeof renderer === 'function' ? renderer(params || {}, t) : (fallback || '')
-  }, [isKhmer, t])
+  const renderStructuredCopy = useCallback((key: string, params: CopyParams = {}, fallback = ''): string => (
+    NOTIFICATION_COPY[key]?.(params || {}, t) || fallback || ''
+  ), [t])
 
   // The one place a row's title and detail are built: the bell rows and the bell-item pop-ups both use it.
   const itemText = useCallback((item: NotificationItem): { displayLabel: string; displayMeta: string } => ({
-    displayLabel: item.labelKey ? tr(item.labelKey, item.label || '') : (item.label || ''),
+    displayLabel: notificationLabel(t, item.labelKey, item.labelParams, item.label || ''),
     displayMeta: item.metaKey
       ? renderStructuredCopy(item.metaKey, item.metaParams, item.meta || '')
       : (item.meta || ''),
-  }), [renderStructuredCopy, tr])
+  }), [renderStructuredCopy, t])
 
   const normalizedNotificationSearch = notificationSearch.trim().toLowerCase()
 
   const effectiveSections = useMemo<EffectiveNotificationSection[]>(() => (
     ([...(summary.sections || []), ...(importJobsSection ? [importJobsSection] : [])]).map((section) => {
-      const displayLabel = SECTION_LABEL_KEYS[section.id]
-        ? tr(...SECTION_LABEL_KEYS[section.id])
-        : (section.label || '')
+      const displayLabel = notificationLabel(t, SECTION_LABEL_KEYS[section.id], undefined, section.label || '')
       const displaySummary = section.summaryKey
         ? renderStructuredCopy(section.summaryKey, section.summaryParams, section.summary || '')
         : (section.summary || '')
@@ -891,7 +744,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
         ? sectionItems.map((item) => ({ ...item, ...itemText(item) }))
         : []
       const filteredItems = decoratedItems.filter((item) => {
-        if (toneFilter !== 'all' && item.tone !== toneFilter) return false
+        if (kindFilter !== 'all' && chipIdOfKind(item.kind) !== kindFilter) return false
         if (!normalizedNotificationSearch) return true
         const haystack = [
           displayLabel,
@@ -910,24 +763,37 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
         ].filter((value) => value !== undefined && value !== null).join(' ').toLowerCase()
         return haystack.includes(normalizedNotificationSearch)
       })
-      const totalPages = Math.max(1, Math.ceil(filteredItems.length / itemLimit))
+      const totalPages = Math.max(1, Math.ceil(filteredItems.length / NOTIFICATION_PAGE_SIZE))
       const page = Math.max(1, Math.min(totalPages, Number(sectionPages[section.id] || 1)))
-      const startIndex = (page - 1) * itemLimit
+      const startIndex = (page - 1) * NOTIFICATION_PAGE_SIZE
       return {
         ...section,
         displayLabel,
         displaySummary,
-        items: filteredItems.slice(startIndex, startIndex + itemLimit),
-        hiddenItemCount: Math.max(0, filteredItems.length - (startIndex + itemLimit)),
+        items: filteredItems.slice(startIndex, startIndex + NOTIFICATION_PAGE_SIZE),
+        hiddenItemCount: Math.max(0, filteredItems.length - (startIndex + NOTIFICATION_PAGE_SIZE)),
         filteredItemCount: filteredItems.length,
         unloadedCount: section.truncated ? Math.max(0, Number(section.count || 0) - decoratedItems.length) : 0,
         page,
         totalPages,
         enabled: preferenceValue(section.enabledKey, settings, true),
       }
-    }).filter((section) => section.filteredItemCount > 0 || (toneFilter === 'all' && !normalizedNotificationSearch))
+    }).filter((section) => section.filteredItemCount > 0 || (kindFilter === 'all' && !normalizedNotificationSearch)
+      // While its full list loads, a section the current filter still asks for keeps its heading.
+      || (loadingMoreIds[section.id] && (kindFilter === 'all' || sectionOfChip(kindFilter) === section.id)))
       .sort((a, b) => (a.id === 'security' ? -1 : b.id === 'security' ? 1 : 0))
-  ), [fullSectionItems, importJobsSection, itemLimit, itemText, normalizedNotificationSearch, renderStructuredCopy, sectionPages, settings, summary.sections, toneFilter, tr])
+  ), [fullSectionItems, importJobsSection, itemText, kindFilter, loadingMoreIds, normalizedNotificationSearch, renderStructuredCopy, sectionPages, settings, summary.sections, tr])
+
+  // One chip per kind that has alerts now, whatever the current filter or search hides.
+  const kindChips = useMemo(() => chipsWithAlerts(
+    [...(summary.sections || []), ...(importJobsSection ? [importJobsSection] : [])]
+      // The Worker's full list has a row limit too, so a loaded list can still be a cut one.
+      .map((section) => (fullSectionItems[section.id] ? { ...section, truncated: fullSectionItems[section.id].length < Number(section.count || 0), items: fullSectionItems[section.id] } : section)),
+  ), [fullSectionItems, importJobsSection, summary.sections])
+
+  useEffect(() => {
+    if (kindFilter !== 'all' && !kindChips.some((chip) => chip.id === kindFilter)) setKindFilter('all')
+  }, [kindChips, kindFilter])
 
   // Silent indicator: a pending device approve/reject/revoke request (or a
   // new-country sign-in on an already-approved device) that this admin's
@@ -958,19 +824,20 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
 
   useEffect(() => {
     setSectionPages({})
-  }, [itemLimit, normalizedNotificationSearch, toneFilter])
+    setLoadFailed(false)
+  }, [normalizedNotificationSearch, kindFilter])
 
-  // Searching or filtering by tone has to look at every row, as it did when the whole list was in the
-  // summary -- a preview of the first 50 would hide matches (low-stock rows sit behind the out-of-stock
-  // ones) -- so either one loads the rest of each preview section.
+  // Searching has to look at every row, so it loads the rest of each preview section (low-stock rows sit
+  // behind the out-of-stock ones). A kind lives in one section, so choosing it loads only that one.
   useEffect(() => {
-    if (!open || (!normalizedNotificationSearch && toneFilter === 'all')) return
+    if (!open || (!normalizedNotificationSearch && kindFilter === 'all')) return
     for (const section of summary.sections || []) {
+      if (!normalizedNotificationSearch && section.id !== sectionOfChip(kindFilter)) continue
       if (section.truncated && !fullSectionItems[section.id] && !expandedSectionsRef.current.has(section.id)) {
         void loadMoreItemsRef.current(section.id)
       }
     }
-  }, [fullSectionItems, normalizedNotificationSearch, open, summary.sections, toneFilter])
+  }, [fullSectionItems, kindFilter, normalizedNotificationSearch, open, summary.sections])
 
   const toggleSectionPreference = useCallback(async (section: EffectiveNotificationSection) => {
     if (!section?.enabledKey || savingKey) return
@@ -981,7 +848,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
       if (!settingsSaveSucceeded(result)) return
       void loadSummary(true)
     } catch (error) {
-      notify(getErrorMessage(error) || tr('notification_setting_update_failed', 'Setting not saved', 'បរាជ័យក្នុងការកែប្រែការជូនដំណឹង'), 'error')
+      notify(getErrorMessage(error) || tr('notification_setting_update_failed', 'Setting not saved', 'មិនបានរក្សាទុក'), 'error')
     } finally {
       if (aliveRef.current) setSavingKey('')
     }
@@ -1045,7 +912,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
       },
       manyMessage: (count) => formatCopy('notification_alerts_need_attention', { count }, `${count} alerts`, `ការជូនដំណឹង ${count}`),
       open: (item) => {
-        setToneFilter('all')
+        setKindFilter('all')
         setNotificationSearch('')
         const sectionId = item ? rows.find((row) => row.item.id === item.id)?.sectionId : undefined
         if (sectionId) setCollapsed((current) => ({ ...current, [sectionId]: false }))
@@ -1216,45 +1083,52 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
       {open && typeof document !== 'undefined' ? createPortal((
         <div ref={panelRef} className="fixed left-2 right-2 top-[4.75rem] z-[1010] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 sm:left-auto sm:right-4 sm:top-16 sm:w-[min(92vw,24rem)] sm:max-w-[calc(100vw-1rem)]">
           <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-3 dark:border-slate-700 sm:px-4">
-            <div>
+            <div className="min-w-0">
               <div className="text-sm font-semibold text-slate-900 dark:text-white">{tr('notifications', 'Notifications', 'ការជូនដំណឹង')}</div>
-              <div className="text-xs text-slate-500 dark:text-slate-400">
-                {activeAlertCount
-                  ? formatCopy(
-                    'notification_active_count',
-                    { count: activeAlertCount },
-                    `${activeAlertCount} active alert${activeAlertCount === 1 ? '' : 's'}`,
-                    `${activeAlertCount} ការជូនដំណឹងកំពុងដំណើរការ`,
-                  )
-                  : tr('notification_all_clear', 'Everything looks calm right now', 'មិនមានការជូនដំណឹងសំខាន់នៅពេលនេះទេ')}
-              </div>
-              <div className="flex items-center gap-1 text-xs leading-5 text-slate-400 dark:text-slate-500" data-notification-as-of>
-                {asOfLine ? <span>{asOfLine}</span> : null}
-                <button
-                  type="button"
-                  onClick={refreshNow}
-                  disabled={loading}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-blue-700 disabled:opacity-50 dark:hover:bg-slate-800 dark:hover:text-blue-300"
-                  aria-label={tr('refresh', 'Refresh', 'ផ្ទុកឡើងវិញ')}
-                  title={tr('refresh', 'Refresh', 'ផ្ទុកឡើងវិញ')}
-                >
-                  <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-                </button>
+              {/* Two whole parts on one row; on a narrow panel the second drops below, never splitting or starting with the dot. */}
+              <div className="flex flex-wrap items-center gap-x-1 text-xs leading-5" data-notification-status>
+                <span className="text-slate-500 dark:text-slate-400">
+                  {activeAlertCount === 1
+                    ? tr('notification_active_count_one', '1 alert', '1 ការជូនដំណឹង')
+                    : activeAlertCount
+                    ? formatCopy(
+                      'notification_active_count',
+                      { count: activeAlertCount },
+                      `${activeAlertCount} alerts`,
+                      `${activeAlertCount} ការជូនដំណឹង`,
+                    )
+                    : tr('notification_all_clear', 'Everything looks calm right now', 'មិនមានការជូនដំណឹងសំខាន់នៅពេលនេះទេ')}
+                  {asOfLine ? ' ·' : ''}
+                </span>
+                <span className="inline-flex items-center gap-1 whitespace-nowrap text-slate-400 dark:text-slate-500" data-notification-as-of>
+                  {asOfLine ? <span>{asOfLine}</span> : null}
+                  <button
+                    type="button"
+                    onClick={refreshNow}
+                    disabled={loading}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-blue-700 disabled:opacity-50 dark:hover:bg-slate-800 dark:hover:text-blue-300"
+                    aria-label={tr('refresh', 'Refresh', 'ផ្ទុកឡើងវិញ')}
+                    title={tr('refresh', 'Refresh', 'ផ្ទុកឡើងវិញ')}
+                  >
+                    <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  </button>
+                </span>
               </div>
             </div>
             <button
               type="button"
-              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:border-blue-300 hover:text-blue-700 dark:border-slate-700 dark:text-slate-300 dark:hover:border-blue-500 dark:hover:text-blue-300 sm:px-2.5 sm:text-xs"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-500 transition hover:border-blue-300 hover:text-blue-700 dark:border-slate-700 dark:text-slate-300 dark:hover:border-blue-500 dark:hover:text-blue-300"
               onClick={() => navigateTo('settings')}
+              aria-label={tr('settings', 'Settings', 'ការកំណត់')}
+              title={tr('settings', 'Settings', 'ការកំណត់')}
             >
-              <Settings2 className="h-3.5 w-3.5" />
-              {tr('settings', 'Settings', 'ការកំណត់')}
+              <SettingsIcon className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
 
           <div className="max-h-[70vh] overflow-y-auto px-2 py-2 sm:px-3 sm:py-3">
-            <div className="mb-3 grid gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-800/60 sm:grid-cols-[1fr_auto]">
-              <label className="relative sm:col-span-2">
+            <div className="mb-3 grid gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-800/60">
+              <label className="relative">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
                 <input
                   type="search"
@@ -1276,36 +1150,14 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
                   </button>
                 ) : null}
               </label>
-              <div className="flex flex-wrap gap-1.5">
-                {NOTIFICATION_FILTER_OPTIONS.map((tone) => {
-                  const label = tone === 'all' ? tr('all', 'All', 'ទាំងអស់') : (TONE_LABEL_KEYS[tone] ? tr(...TONE_LABEL_KEYS[tone]) : tone)
-                  return (
-                    <button
-                      key={tone}
-                      type="button"
-                      className={`inline-flex min-h-7 items-center justify-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${toneFilter === tone ? 'bg-slate-950 text-white dark:bg-white dark:text-slate-950' : 'bg-white text-slate-600 hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-700'}`}
-                      onClick={() => setToneFilter(tone)}
-                      title={label}
-                      aria-label={label}
-                    >
-                      {label}
-                    </button>
-                  )
-                })}
-              </div>
-              <label className="flex items-center gap-2 text-[11px] font-medium text-slate-500 dark:text-slate-300">
-                {tr('per_page', 'Per page', 'ក្នុងមួយទំព័រ')}
-                <AppSelect
-                  value={itemLimit}
-                  onChange={(nextValue) => setItemLimit(Number(nextValue) || 20)}
-                  ariaLabel={tr('per_page', 'Per page', 'ក្នុងមួយទំព័រ')}
-                  className="h-8 w-16"
-                  buttonClassName="h-8 w-16 rounded-lg px-2 py-1 text-xs shadow-none"
-                  menuClassName="min-w-[4rem]"
-                  optionClassName="text-xs"
-                  options={NOTIFICATION_PAGE_SIZE_OPTIONS.map((value) => ({ value, label: value }))}
-                />
-              </label>
+              <ChipRail label={tr('filter', 'Filter', 'តម្រង')} className="min-w-0" data-notification-filters>
+                <RailChip selected={kindFilter === 'all'} onClick={() => setKindFilter('all')}>{tr('all', 'All', 'ទាំងអស់')}</RailChip>
+                {kindChips.map((chip) => (
+                  <RailChip key={chip.id} selected={kindFilter === chip.id} onClick={() => { setKindFilter(chip.id); setCollapsed((current) => ({ ...current, [chip.section]: false })) }}>
+                    {chip.saleStatus ? getStatusBadgeLabel(chip.saleStatus, t) : tr(chip.labelKey || '', chip.fallbackEn, chip.fallbackKm)}
+                  </RailChip>
+                ))}
+              </ChipRail>
             </div>
 
             {loading && !effectiveSections.length ? (
@@ -1314,7 +1166,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
               </div>
             ) : null}
 
-            {!loading && !effectiveSections.length ? (
+            {!loading && !loadFailed && !effectiveSections.length ? (
               <div className="rounded-xl border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-slate-400 dark:border-slate-700">
                 {tr('no_active_notifications', 'No active notifications.', 'មិនមានការជូនដំណឹងកំពុងដំណើរការ។')}
               </div>
@@ -1350,10 +1202,16 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
                             disabled={savingKey === section.enabledKey}
                             onChange={() => toggleSectionPreference(section)}
                           />
-                          {tr('on', 'On', 'បើក')}
+                          {tr('on', 'on', 'បើក')}
                         </label>
                       ) : null}
                     </div>
+
+                    {!isCollapsed && loadingMoreIds[section.id] ? (
+                      <div className="border-t border-slate-200 px-3 py-2 text-center text-xs text-slate-400 dark:border-slate-700">
+                        {tr('loading_notifications', 'Loading notifications...', 'កំពុងផ្ទុកការជូនដំណឹង...')}
+                      </div>
+                    ) : null}
 
                     {!isCollapsed && section.items?.length ? (
                       <div className="border-t border-slate-200 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900/60">
@@ -1400,7 +1258,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
                             </button>
                           ))}
                         </div>
-                        <div className="mt-2 flex justify-center"><PaginationControls compact rangeAsPageSize page={section.page} pageSize={itemLimit} totalItems={section.filteredItemCount} label={tr('notifications', 'notifications', 'ការជូនដំណឹង')} t={(key) => tr(key, key, key)} onPageChange={(nextPage) => setSectionPages((current) => ({ ...current, [section.id]: nextPage }))} /></div>
+                        <div className="mt-2 flex justify-center"><PaginationControls compact rangeAsPageSize page={section.page} pageSize={NOTIFICATION_PAGE_SIZE} totalItems={section.filteredItemCount} label={tr('notifications', 'Notifications', 'ការជូនដំណឹង')} t={(key) => tr(key, key, key)} onPageChange={(nextPage) => setSectionPages((current) => ({ ...current, [section.id]: nextPage }))} /></div>
                         {section.truncated && !fullSectionItems[section.id] && section.unloadedCount > 0 ? (
                           <div className="mt-2 flex justify-center">
                             <button

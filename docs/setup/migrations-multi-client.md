@@ -110,7 +110,7 @@ a ledger stamp, and then only the migrations numbered 0270 and later run on it.
 4. Stamp `d1_migrations` with the 215 file names 0001 to 0269, in file order.
 5. Verify the `sqlite_master` fingerprint equals the baseline's, the ledger count is 215, and every
    business table is empty.
-6. `wrangler d1 migrations apply` now sees 0270 and later as the only pending files: the 42 files 0270 to 0336 (29 SCHEMA, 12 GENERIC-DATA, and 0310 which forces a role policy but changes nothing on an empty `roles` table; all pass the lint) and anything newer. They write the generic rows listed in `test-migration-fresh-chain-rows-pure.cjs` (six `system_flags` keys and the count-population stamp).
+6. `wrangler d1 migrations apply` now sees 0270 and later as the only pending files: the 43 files 0270 to 0337 (29 SCHEMA, 13 GENERIC-DATA, and 0310 which forces a role policy but changes nothing on an empty `roles` table; all pass the lint) and anything newer. They write the generic rows listed in `test-migration-fresh-chain-rows-pure.cjs` (six `system_flags` keys and the count-population stamp).
 
 Locally, one command does 3 to 5 and refuses anything but an empty database:
 
@@ -127,6 +127,43 @@ node ops/scripts/client/provision-database.mjs --verify-schema-json <f>  # compa
 ```
 
 `--config` must name the client's own wrangler file: without it wrangler uses the folder's config, which points at a different account and database.
+A relative path is read from the `cloudflare/` directory, where the D1 commands run. In the stamp and schema steps,
+write `<tmp>` as an absolute path.
+Run the two lines that use `>` in Git Bash or PowerShell 7: Windows PowerShell 5.1 writes such a file as UTF-16, which the next command cannot read.
+
+The script prints no command, and exits 1, when:
+
+| It refuses | Why |
+|---|---|
+| A `--database` that is not 1 to 63 of `A-Z a-z 0-9 _ -`, or starts with `-` | The commands are pasted into a shell. |
+| A `--config` that is empty, starts with `-`, or holds anything but letters, digits and `. _ - / \ :` | The same. A space or `~` is refused too. |
+| `--database=x`, `--config=x`, or either one given twice | One clear value each. |
+| `--through` or `--baseline` with `--remote` | The plan is for the shipped baseline only; the printed stamp command takes neither. |
+| A `--config` that does not end in lower-case `.toml` | wrangler reads any other file as empty. |
+| A config file that does not exist or cannot be read | It cannot be checked. |
+| Any `wrangler*.toml` in `cloudflare/` or `cloudflare/console/` | These are the repository's own files. Give a client's file another name or folder. |
+| A `--database` that is a database name in the repository's own wrangler files | A new client has its own database. |
+| A config with no `account_id` above its first `[` table header | Without it the credentials choose the account. |
+| An `account_id` anywhere in the config that is not 32 hex characters in plain quotes | It may not be read as wrangler reads it. |
+| An `account_id` that any of the repository's own wrangler files holds | A new client never lives in that account. |
+| A `database_id` or `database_name` that is not one plain quoted value on its own line | The same. An inline table is refused too. |
+| Triple quotes, or a `\u` or `\x` escape, outside comments | The same. |
+| A `database_id` or `database_name` that the repository's own wrangler files hold | A new client has its own database. |
+| A config that does not list the `--database` name as a `database_name` | The name and the file must belong together. |
+| Any quoted value holding an email address or email domain of the repository's own wrangler files | One client's identity never appears in another's set-up. Public mail providers do not count as a domain. |
+| Any quoted value holding a host of their URLs, routes, mail domain or error-tracking address | The same. Another path on the host counts; shared platforms such as `accounts.google.com` or another `workers.dev` name do not. |
+| Any quoted value holding a name under one of those hosts | A subdomain is the same identity. A `workers.dev` name is compared whole, and the parent of their subdomain is not refused. |
+| A value of theirs under a key naming the organisation or shop (`ORGANIZATION`, `ORGANISATION`, `SHOP_NAME`, `MEMBERSHIP_PREFIX` in the key) | A new client has its own name and address word. Worker and binding names are not compared. |
+| Any quoted value holding a Google client id of theirs, unless it is their Drive client id under `GOOGLE_DRIVE_CLIENT_ID` | The same. The plan shows a notice for the shared Drive client. |
+
+A new client must set `BUSINESS_OS_ADMIN_URL` and `BUSINESS_OS_PUBLIC_URL` to its own addresses: the Worker needs both. It also sets its own organisation name and address word, sender address, sign-in client and error tracking, or leaves those keys out. A commented-out line is not checked.
+The Drive client (`GOOGLE_DRIVE_CLIENT_ID`) may be shared by the owner's decision, because each shop connects its own Drive.
+
+Put the client's own `account_id` at the top of its file.
+Backslashes in the path are printed as forward slashes.
+
+wrangler looks for the migrations folder beside the config file, so a client config kept outside `cloudflare/`
+needs `migrations_dir` pointing back to `cloudflare/migrations`.
 
 Every step it prints is marked READ or WRITE. A WRITE is a production change and needs the owner's explicit
 approval in that account. The baseline goes in with `wrangler d1 execute --remote --file`, which uploads the

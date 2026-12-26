@@ -334,7 +334,7 @@ test.describe('Inventory page: optional sales columns', () => {
       for (const label of [EN.inventory_check_col_net_sold, EN.revenue, EN.cogs, EN.inventory_check_col_profit]) await toggleColumn(page, label)
       await expect.poll(() => api.figureReads.length).toBe(1)
       await expect(salesCell(page, 101, 'profit')).toBeVisible()
-      const nameBox = rowOf(page, 101).locator('[data-inventory-check-meta]').locator('xpath=preceding-sibling::span[1]')
+      const nameBox = rowOf(page, 101).locator('[data-check-name]')
       const nameWidth = (await nameBox.boundingBox())?.width ?? 0
       expect(nameWidth, 'the name keeps at least 12rem').toBeGreaterThanOrEqual(192)
       const overflow = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }))

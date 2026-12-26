@@ -1,8 +1,9 @@
+import Check from 'lucide-react/dist/esm/icons/check.js'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import Filter from 'lucide-react/dist/esm/icons/filter.js'
 import Search from 'lucide-react/dist/esm/icons/search.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { useApp } from '../../AppContext.tsx'
 import LazyPortalMenu from './LazyPortalMenu'
 
@@ -15,6 +16,8 @@ export type FilterOption = {
   active?: boolean
   disabled?: boolean
   onClick?: () => void
+  // Set by a shared builder whose picks add up (categories).
+  multiple?: boolean
 }
 
 export type FilterSection = {
@@ -22,6 +25,10 @@ export type FilterSection = {
   label: ReactNode
   description?: ReactNode
   options?: Array<FilterOption | null | undefined | false>
+  // Several choices at once; left out, allowsSeveral decides.
+  multiple?: boolean
+  // Drawn as these separate filters instead of one.
+  parts?: FilterSection[]
   render?: (helpers: { closeMenu: CloseMenu }) => ReactNode
   // Shows a small search box above this section's pills once it has more
   // options than SEARCH_THRESHOLD -- long lists (brands, suppliers, users,
@@ -61,6 +68,8 @@ type FilterMenuProps = {
   // to stay both label-first and easy to tap at any breakpoint.
   large?: boolean
   onOpenChange?: ((open: boolean) => void) | null
+  /** Extra classes for the button that opens the menu (a page that needs a larger touch area). */
+  triggerClassName?: string
 }
 
 const SECTION_LABEL_FALLBACKS: Record<string, string> = {
@@ -133,80 +142,73 @@ function isAllOptionId(id: FilterOption['id']): boolean {
   return typeof id === 'string' && id.endsWith('-all')
 }
 
-// Each section collapses to a single "Label: summary ▾" row by default
-// (matching a standard multiselect combobox) and expands in place to reveal
-// the search box + pill list -- rather than showing every section's full
-// pill wall open at all times, which made the panel tall and hard to scan
-// once a page had more than two or three filter dimensions.
-function summarizeOptions(options: FilterOption[], t?: (key: string) => string): string {
+// Pages hand their sections over without saying whether picks add up, so this follows how each page handles a
+// pick (tests/filterMenuColumns.test.ts holds the pages to it). `panel` is the ids of the filters shown together:
+// the same id means different things on different pages.
+function allowsSeveral(section: FilterSection, panel: ReadonlySet<string>): boolean {
+  if (section.multiple !== undefined) return section.multiple
+  const options = (section.options || []).filter(Boolean) as FilterOption[]
+  if (options.some((option) => option.multiple)) return true
+  const id = String(section.id)
+  // Products shows one branch's stock at a time; the till adds branches up. Only Products has a Rows filter.
+  if (id === 'availability-branch') return !panel.has('row_visibility')
+  if (id.startsWith('availability-')) return true
+  // Brand adds up on Products and the till (both show availability), not in Inventory Check.
+  if (id === 'brand') return panel.has('availability-stock')
+  // Type adds up on Returns (which has Scope), not on Expenses, Files or Duplicates.
+  if (id === 'type') return panel.has('scope')
+  // Status adds up on Sales only, whose choices are the sale states.
+  if (id === 'status') return options.some((option) => option.id === 'awaiting_payment')
+  return ['user', 'movement-type', 'movement-user', 'action', 'record_kind'].includes(id)
+}
+
+// The value button's words: what is chosen, "first +N" when there are more.
+function summarizeOptions(options: FilterOption[], t?: (key: string) => string, several = false): string {
   const T = (key: string, fallback: string): string => {
     const value = t?.(key)
     return value && value !== key ? value : fallback
   }
   const allLabel = T('all', 'All')
+  if (!options.length) return allLabel
   const hasRealAllOption = options.length > 0 && isAllOptionId(options[0].id)
   const allOption = hasRealAllOption ? options[0] : undefined
   const restOptions = hasRealAllOption ? options.slice(1) : options
   if (!restOptions.length) return allOption ? allLabel : optionLabelText(options[0])
-  if (allOption?.active || restOptions.every((option) => !option.active)) {
-    // No real All option: every mandatory single-choice list always has
-    // exactly one active entry (that IS the current value), so fall back to
-    // its label instead of a misleading "All" that no click here produces.
-    return allOption ? allLabel : optionLabelText(restOptions[0])
+  // An All inside a one-choice list (a period's All time beside a sort) is not a pick; in a several-choice list the id
+  // can be a name that ends in "-all" (the brand Cover-all).
+  const activeOptions = restOptions.filter((option) => option.active && (several || !isAllOptionId(option.id)))
+  if (allOption?.active || !activeOptions.length) {
+    // A one-choice list with no All row always has one entry chosen, so its own label stands in; a several-choice
+    // list with nothing picked filters nothing.
+    return allOption || several ? allLabel : optionLabelText(restOptions[0])
   }
-  const activeOptions = restOptions.filter((option) => option.active)
-  if (!activeOptions.length) return allOption ? allLabel : optionLabelText(restOptions[0])
-  if (activeOptions.length === 1) return optionLabelText(activeOptions[0])
-  return T('filter_selected_count', '{count} selected').replace('{count}', String(activeOptions.length))
+  const first = optionLabelText(activeOptions[0])
+  return activeOptions.length === 1 ? first : `${first} +${activeOptions.length - 1}`
 }
 
-// Row highlight + auto-open heuristic: independent of the summary TEXT above.
-// A section is active when it is OFF ITS DEFAULT. The default is the first
-// option -- the All row when the section has one, otherwise the mandatory
-// single-choice list's own default value (Returns' Scope = Customer, a sort
-// pair's first direction). So Returns Scope = Supplier still highlights and
-// auto-opens exactly as it did before the All-row fix (owner rule: keep
-// existing behaviour); only the summary TEXT and the pinned-row rendering
-// distinguish a real All option from a plain default. This is the pre-fix
-// positional formula, for sections with and without an All option alike.
-function sectionIsActive(options: FilterOption[]): boolean {
+// A section is highlighted and opened first when it is off its default: the first option, All or not (Returns'
+// Scope = Customer, a sort pair's first direction). A several-choice list with no All row has no default.
+function sectionIsActive(options: FilterOption[], several = false): boolean {
+  if (several && options.length && !isAllOptionId(options[0].id)) return options.some((option) => option.active)
   const [defaultOption, ...restOptions] = options
   if (!restOptions.length) return false
   if (defaultOption?.active || restOptions.every((option) => !option.active)) return false
   return true
 }
 
-// Every section renders as a single column, one option per row -- a
-// checkbox list under the search box, a solid dark "All" row pinned at
-// the top -- matching the storefront catalog's filter panel style.
-// (Previously, any section that wasn't both `searchable` and over
-// SEARCH_THRESHOLD options fell back to a flex-wrap pill wall that
-// visually broke into several pills per row -- i.e. laid out in columns
-// -- instead of a single scannable column; every section now shares this
-// one row-per-option list regardless of length or the `searchable` flag,
-// so a short list like Stock Status looks and behaves the same way as a
-// long one like Brand.)
-//
-// Selected options used to also render a second time, pinned in their own
-// block directly under "All" -- so ticking "Haircare - Others" showed it
-// once pinned at the top AND again in its normal spot further down the
-// same list, and a hierarchical group (parent + several children) could
-// show as four or five duplicated rows. That never matched the storefront
-// catalog's own filter panel (PortalFilterCombobox), which only ever shows
-// a selected option once, checked, in its natural place in the list. This
-// now matches that: no pinned duplicate block, a selected row's checkbox
-// simply shows checked right where it already lives in the list.
-// Exported (not just used internally) so a page can compose several
-// option lists inside one custom `render` section -- see POSFilterPanel's
-// merged Stock/Branch/Groups "Availability" section, built from three of
-// these stacked under their own sub-labels instead of three separate
-// top-level FilterMenu sections.
+const ROW_CLASS = 'flex min-h-7 w-full items-center gap-2 rounded-lg px-2 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500 disabled:opacity-50 [@media(pointer:coarse)]:min-h-8'
+
+// The choices of one filter, one compact row each, in the list's own order (a real All row first). One choice
+// allowed: the chosen row is tinted and checked. Several: every row has a tick box, but All stands alone (owner,
+// 26 Dec): it has none, and picking it clears the others.
 export function SectionOptionList({
   options,
-  searchable: _searchable = false,
+  several = false,
+  name,
 }: {
   options: FilterOption[]
-  searchable?: boolean
+  several?: boolean
+  name?: string
 }) {
   const { t } = useApp() as { t?: (key: string) => string }
   const T = (key: string, fallback: string): string => {
@@ -215,11 +217,7 @@ export function SectionOptionList({
   }
   const [query, setQuery] = useState('')
   const normalizedQuery = query.trim().toLowerCase()
-  // Only a REAL All option (see isAllOptionId) is pulled out and pinned as
-  // the sticky dark row below -- a mandatory single-choice section (Returns'
-  // Scope, sort/group-by pairs, the AND/OR search mode, FilesPage's
-  // rows-per-page) has none, so every one of its options renders as an
-  // ordinary row like any other peer choice instead of losing its first entry.
+  // Searching never hides a REAL All option (see isAllOptionId).
   const hasRealAllOption = options.length > 0 && isAllOptionId(options[0].id)
   const allOption = hasRealAllOption ? options[0] : undefined
   const restOptions = hasRealAllOption ? options.slice(1) : options
@@ -228,32 +226,42 @@ export function SectionOptionList({
     [restOptions, normalizedQuery],
   )
 
-  const renderOptionRow = (option: FilterOption, keyPrefix: string) => (
+  const renderOptionRow = (option: FilterOption) => {
+    const ticked = several && option !== allOption
+    return (
     <button
-      key={`${keyPrefix}${option.id}`}
+      key={option.id}
       type="button"
       disabled={option.disabled}
       onClick={() => option.onClick?.()}
       role="option"
       aria-selected={!!option.active}
-      className={`mt-0.5 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:opacity-50 ${
-        option.active
+      data-filter-choice=""
+      className={`${ROW_CLASS} ${
+        option.active && !ticked
           ? 'bg-primary-50 text-primary-800 dark:bg-primary-900/30 dark:text-primary-300'
-          : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'
+          : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700'
       }`}
       title={option.title || (typeof option.label === 'string' ? option.label : undefined)}
     >
-      <span
-        className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
-          option.active ? 'border-primary-600 bg-primary-600 dark:border-primary-400 dark:bg-primary-400' : 'border-slate-300 dark:border-slate-600'
-        }`}
-        aria-hidden="true"
-      >
-        {option.active ? <span className="h-1.5 w-1.5 rounded-sm bg-white dark:bg-slate-900" /> : null}
-      </span>
-      <span className="min-w-0 truncate">{option.label}</span>
+      {ticked ? (
+        <span
+          data-filter-tick=""
+          className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+            option.active ? 'border-primary-600 bg-primary-600 text-white' : 'border-slate-400 dark:border-slate-500'
+          }`}
+          aria-hidden="true"
+        >
+          {option.active ? <Check className="h-3 w-3" /> : null}
+        </span>
+      ) : null}
+      <span className="min-w-0 flex-1 truncate">{option.label}</span>
+      {!ticked && option.active ? (
+        <span data-filter-check="" className="shrink-0" aria-hidden="true"><Check className="h-3.5 w-3.5" /></span>
+      ) : null}
     </button>
-  )
+    )
+  }
 
   return (
     <div className="min-w-0">
@@ -265,103 +273,95 @@ export function SectionOptionList({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={`${T('search', 'Search')}...`}
-            className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-2.5 text-xs text-slate-700 outline-none transition focus:border-primary-300 focus:ring-2 focus:ring-primary-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-primary-500/50 dark:focus:ring-primary-500/15"
+            className="min-h-9 w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-2 text-xs text-slate-700 outline-none transition focus:border-primary-300 focus:ring-2 focus:ring-primary-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 [@media(pointer:coarse)]:min-h-10"
           />
         </label>
       ) : null}
-      <div className="max-h-56 overflow-y-auto rounded-lg" role="listbox">
-        {allOption ? (
-          <button
-            type="button"
-            disabled={allOption.disabled}
-            onClick={() => allOption.onClick?.()}
-            className={`sticky top-0 z-[1] flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition-colors disabled:opacity-50 ${
-              allOption.active
-                ? 'bg-slate-950 text-white dark:bg-white dark:text-slate-950'
-                : 'bg-slate-50 text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-            }`}
-            title={allOption.title || (typeof allOption.label === 'string' ? allOption.label : optionLabelText(allOption))}
-          >
-            {allOption.label}
-          </button>
-        ) : null}
-        {matchingOptions.map((option) => renderOptionRow(option, ''))}
+      <div className="max-h-56 overflow-y-auto rounded-lg" role="listbox" aria-label={name} aria-multiselectable={several || undefined}>
+        {allOption ? renderOptionRow(allOption) : null}
+        {matchingOptions.map(renderOptionRow)}
         {!matchingOptions.length ? (
-          <div className="px-2.5 py-3 text-center text-[11px] text-slate-400">{T('noMatches', 'No matches')}</div>
+          <div className="px-2 py-3 text-center text-xs text-slate-400">{T('noMatches', 'No matches')}</div>
         ) : null}
       </div>
     </div>
   )
 }
 
-// Redesign (Aug 30 2026): each section is an ACCORDION row inside the one
-// panel -- tap the header, its options expand inline right below it; tap
-// another header, it swaps. The previous design floated a SECOND popover
-// over the panel per section (button -> panel -> flyout), which stacked two
-// popovers, hid the other sections' state while adjusting one, and capped
-// every label at a 5rem grid column. One panel, one scroll, no nesting;
-// the header keeps the label (natural width now) with the live summary and
-// a rotating chevron on the right, and lights up when its section has picks.
+// Up and Down move through a filter's choices; from the value button or the search box they land on the chosen one.
+function moveThroughChoices(event: ReactKeyboardEvent<HTMLDivElement>) {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+  const rows = (Array.from(event.currentTarget.querySelectorAll('[data-filter-choice]')) as HTMLButtonElement[]).filter((row) => !row.disabled)
+  if (!rows.length) return
+  event.preventDefault()
+  const step = event.key === 'ArrowDown' ? 1 : -1
+  const at = rows.indexOf(document.activeElement as HTMLButtonElement)
+  const chosen = rows.findIndex((row) => row.getAttribute('aria-selected') === 'true')
+  const start = chosen >= 0 ? chosen : step > 0 ? 0 : rows.length - 1
+  rows[at >= 0 ? (at + step + rows.length) % rows.length : start].focus()
+}
+
+// One filter, two columns: its name (and nothing else) at the left; at the right the chosen value, with the
+// choices opening under it in the same column (owner, 24 Dec 2026).
 function FilterMenuSectionRow({
   section,
+  several,
   closeMenu,
   open,
   onToggle,
 }: {
   section: FilterSection
+  several: boolean
   closeMenu: CloseMenu
   open: boolean
   onToggle: () => void
 }) {
   const { t } = useApp() as { t?: (key: string) => string }
+  const id = String(section.id)
   const options = (section.options || []).filter(Boolean) as FilterOption[]
   const isCustomRender = typeof section.render === 'function'
-  const summary = isCustomRender ? (section.summary ?? null) : summarizeOptions(options, t)
-  // sectionIsActive (off-its-default, positional), not a `summary !== 'All'`
-  // text compare: the summary is now translated and, for a section with no
-  // real All option, is its active option's own label -- so a text compare
-  // would read every such section as active, even at its default.
-  const isActive = isCustomRender ? !!section.active : sectionIsActive(options)
+  const label = resolveSectionLabel(section)
+  const name = typeof label === 'string' ? label : id
+  const value = isCustomRender ? (section.summary ?? name) : summarizeOptions(options, t, several)
+  const valueText = typeof value === 'string' ? value : undefined
+  const isActive = isCustomRender ? !!section.active : sectionIsActive(options, several)
 
   return (
     <div
-      className={`overflow-hidden rounded-[1.1rem] ring-1 transition-colors ${
+      className={`[display:grid] grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-2 gap-y-1 rounded-xl px-2 py-1 ring-1 transition-colors ${
         open
           ? 'bg-white ring-primary-200 dark:bg-slate-900 dark:ring-primary-700/60'
           : 'bg-slate-50 ring-slate-100 dark:bg-slate-800 dark:ring-slate-700'
       }`}
-      data-filter-menu-section={String(section.id)}
+      data-filter-menu-section={id}
+      onKeyDown={moveThroughChoices}
     >
+      <span
+        className="col-start-1 row-start-1 min-w-0 break-words py-1.5 text-xs font-semibold text-gray-600 dark:text-gray-300 [@media(pointer:coarse)]:py-2"
+        data-filter-menu-section-label={id}
+      >
+        {label}
+      </span>
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={open}
-        aria-label={typeof section.label === 'string' ? section.label : String(section.id)}
-        className="flex w-full min-w-0 items-center justify-between gap-2 px-3 py-2 text-left"
+        aria-label={valueText ? `${name}: ${valueText}` : name}
+        title={valueText}
+        data-filter-value={id}
+        className={`col-start-2 row-start-1 flex min-h-8 w-full min-w-0 items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-white px-2 text-left text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-slate-600 dark:bg-slate-800 [@media(pointer:coarse)]:min-h-9 ${
+          isActive ? 'text-primary-700 dark:text-primary-300' : 'text-slate-600 dark:text-slate-300'
+        }`}
       >
-        <span
-          className="min-w-0 shrink-0 text-[10px] font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400"
-          data-filter-menu-section-label={String(section.id)}
-        >
-          {resolveSectionLabel(section)}
-        </span>
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span
-            className={`min-w-0 truncate text-xs font-semibold ${
-              isActive ? 'text-primary-700 dark:text-primary-300' : 'text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            {isCustomRender ? (summary ?? (typeof section.label === 'string' ? section.label : 'Options')) : summary}
-          </span>
-          <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
-        </span>
+        <span className="min-w-0 truncate">{value}</span>
+        <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open ? (
-        <div className="border-t border-slate-100 px-2.5 pb-2.5 pt-2 dark:border-slate-700/60">
+        <div className="col-start-2 min-w-0">
           {section.description ? (
-            <p className="mb-1.5 text-[11px] leading-snug text-gray-500 dark:text-gray-400">{section.description}</p>
+            <p className="mb-1.5 text-xs text-gray-500 dark:text-gray-400">{section.description}</p>
           ) : null}
-          {isCustomRender ? section.render!({ closeMenu }) : <SectionOptionList options={options} searchable={!!section.searchable} />}
+          {isCustomRender ? section.render!({ closeMenu }) : <SectionOptionList options={options} several={several} name={name} />}
         </div>
       ) : null}
     </div>
@@ -387,13 +387,15 @@ function FilterMenuPanel({
     const value = t?.(key)
     return value && value !== key ? value : fallback
   }
+  const filters = sections.flatMap((section) => section.parts ?? [section])
+  const panel = new Set(filters.map((section) => String(section.id)))
   const [openSectionId, setOpenSectionId] = useState<string | number | null>(() => {
-    const activeSection = sections.find((section) => (
+    const activeSection = filters.find((section) => (
       typeof section.render === 'function'
         ? !!section.active
-        : sectionIsActive((section.options || []).filter(Boolean) as FilterOption[])
+        : sectionIsActive((section.options || []).filter(Boolean) as FilterOption[], allowsSeveral(section, panel))
     ))
-    return (activeSection ?? sections[0])?.id ?? null
+    return (activeSection ?? filters[0])?.id ?? null
   })
   return (
     <div className="max-h-[min(32rem,70vh)] overflow-auto rounded-[1.35rem] p-2.5">
@@ -416,19 +418,20 @@ function FilterMenuPanel({
             type="button"
             className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-700 dark:border-slate-700 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-800 dark:hover:text-white"
             onClick={closeMenu}
-            aria-label={`Close ${label}`}
-            title={`Close ${label}`}
+            aria-label={`${T('close', 'Close')} ${label}`}
+            title={`${T('close', 'Close')} ${label}`}
           >
             <X className="h-4 w-4" />
           </button>
         </div>
       </div>
 
-      <div className="space-y-1.5">
-        {sections.map((section) => (
+      <div className="space-y-1">
+        {filters.map((section) => (
           <FilterMenuSectionRow
             key={section.id}
             section={section}
+            several={allowsSeveral(section, panel)}
             closeMenu={closeMenu}
             open={openSectionId === section.id}
             onToggle={() => setOpenSectionId((current) => (current === section.id ? null : section.id))}
@@ -449,6 +452,7 @@ export default function FilterMenu({
   iconOnly = false,
   large = false,
   onOpenChange = null,
+  triggerClassName = '',
 }: FilterMenuProps) {
   const hasActions = typeof onClear === 'function'
   const triggerLabel = activeCount > 0 ? `${label} (${activeCount})` : label
@@ -475,7 +479,7 @@ export default function FilterMenu({
             // is bumped to match, so it stays visibly a step above the
             // (now bigger) default rather than collapsing to the same size.
             iconOnly
-              ? `relative inline-flex shrink-0 items-center justify-center rounded-xl border transition-colors ${large ? 'h-10 w-10' : 'h-9 w-9'} ${
+              ? `relative inline-flex shrink-0 items-center justify-center rounded-xl border transition-colors ${large ? 'h-10 w-10' : 'h-9 w-9'} ${triggerClassName} ${
                   activeCount > 0
                     ? 'border-primary-700 bg-primary-600 text-white shadow-sm'
                     : 'border-slate-300 bg-white text-slate-700 shadow-sm hover:border-primary-400 hover:text-primary-800 hover:bg-primary-50/60 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-primary-500 dark:hover:text-primary-300 dark:hover:bg-slate-700/80'

@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useState } from 'react'
 import Modal from '../shared/Modal.tsx'
 import CustomerFormModal from './CustomerFormModal'
@@ -71,7 +72,7 @@ export default function CustomerSourceModal({ customerId = null, source, t, noti
     return (
       <Modal title={tr(t, 'edit_customer', 'Edit Customer')} onClose={onClose} unsavedChanges="read-only" size="sm">
         {loadError
-          ? <div role="alert" className="ui-error">{loadError}</div>
+          ? <div role="alert" className="ui-error"><Sentences text={loadError} /></div>
           : <p role="status" className="text-sm text-gray-500">{tr(t, 'loading', 'Loading...')}</p>}
       </Modal>
     )
@@ -89,7 +90,7 @@ export default function CustomerSourceModal({ customerId = null, source, t, noti
         ? await updateCustomer(customerId, payload)
         : await createCustomer(payload)) as CustomerRow | null
       if (!record || (record as { success?: boolean }).success === false) {
-        notify(String((record as { error?: unknown } | null)?.error || tr(t, 'update_failed', 'Failed')), 'error')
+        notify(String((record as { error?: unknown } | null)?.error || tr(t, 'update_failed', 'Changes not saved')), 'error')
         return { success: false }
       }
       invalidateCustomerReadCache()
@@ -112,7 +113,7 @@ export default function CustomerSourceModal({ customerId = null, source, t, noti
       const duplicateDecisionRequired = readContactDuplicateDecisionError(error)
       if (duplicateDecisionRequired) return { duplicateDecisionRequired }
       const refusal = SALE_SOURCE_REFUSALS[String((error as { code?: unknown } | null)?.code || '')]
-      notify(refusal ? tr(t, refusal[0], refusal[1]) : error instanceof Error ? error.message : tr(t, 'update_failed', 'Failed'), 'error')
+      notify(refusal ? tr(t, refusal[0], refusal[1]) : error instanceof Error ? error.message : tr(t, 'update_failed', 'Changes not saved'), 'error')
       return { success: false }
     }
   }

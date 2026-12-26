@@ -890,7 +890,7 @@ assert.deepEqual(limitForDialog(['a', 'b', 'c'], true, true), ['a'], 'a dialog b
   const drawn = { getClientRects: () => ({ length: 1 }) }
   const undrawn = { getClientRects: () => ({ length: 0 }) }
   // The session-quarantine host is always in the body with aria-modal and display:none: it must never count as an open dialog.
-  const doc = { body: {}, querySelectorAll: (sel: string) => { assert.equal(sel, '[aria-modal="true"]'); return modal ? [undrawn, drawn] : [undrawn] } }
+  const doc = { body: {}, querySelectorAll: (sel: string) => { assert.equal(sel, '[aria-modal="true"], .modal-viewport-safe'); return modal ? [undrawn, drawn] : [undrawn] } }
   let trigger: () => void = () => {}
   let disconnected = 0
   const Observer = class { constructor(cb: () => void) { trigger = cb } observe() {} disconnect() { disconnected++ } }
@@ -918,8 +918,10 @@ const packs: Record<string, Record<string, string>> = Object.fromEntries(['en', 
 type Entry = { key: string; message: string; type: string; duration: number; fromSlot?: boolean; onActivate?: () => void }
 function loadNotification(opts: { visible: Entry[]; slot?: Entry | null; dialogOpen?: boolean; narrow?: boolean; lang?: string; dismissed?: string[]; refs?: any[]; doc?: any; effects?: Array<{ run: () => unknown; deps: unknown[] }>; resumed?: string[] }) {
   const win = { requestAnimationFrame: (fn: () => void) => { fn(); return 1 } }
-  const factory = new Function('React', 'useEffect', 'releaseHeldToasts', 'useRef', 'useApp', 'useToastStack', 'useDialogOpen', 'useNarrowViewport', 'limitForDialog', 'toastStackTop', 'getNotificationColor', 'getNotificationKind', 'createPortal', 'document', 'window', `${component}\nreturn Notification`)
+  const factory = new Function('Sentences', 'React', 'useEffect', 'releaseHeldToasts', 'useRef', 'useApp', 'useToastStack', 'useDialogOpen', 'useNarrowViewport', 'limitForDialog', 'toastStackTop', 'getNotificationColor', 'getNotificationKind', 'createPortal', 'document', 'window', `${component}\nreturn Notification`)
   return factory(
+    // The message as written, without the numbered rows (sentencesShown.test.ts covers those).
+    ({ text }: { text: React.ReactNode }) => text,
     React,
     (run: () => unknown, deps: unknown[]) => { opts.effects?.push({ run, deps }) },
     hookExports.releaseHeldToasts,

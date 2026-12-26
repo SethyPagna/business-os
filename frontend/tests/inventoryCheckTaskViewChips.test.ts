@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createTasksWorld, open, pack, task, taskRowOf, viewerUser } from './inventoryCheckTasksWorld.ts'
+import { createTasksWorld, open, openTask, pack, task, viewerUser } from './inventoryCheckTasksWorld.ts'
 import { forgetDeviceDrafts } from './inventoryCheckDeviceDrafts.ts'
 
 // Inside a task view the status chips carry no figures: the task's list is read with summary=0, and a branch-wide count (Not checked 25, ...) beside four rows of a task would be wrong.
@@ -16,7 +16,7 @@ assert.ok(/\d/.test(rail()), `the plain list shows figures on its chips (${rail(
 await surface.unmount()
 
 open('tasks'); surface = await world.mount()
-await surface.click(surface.find(node => node.getAttribute('data-task-open') !== null && taskRowOf(surface, 't1').contains(node), 'task row'))
+await openTask(surface, 't1')
 assert.equal(world.ofRoute('list').at(-1)?.params.summary, 0, 'the task list is read without a summary')
 const chips = surface.findAll(node => node.getAttribute('data-inventory-check-status-rail') !== null).map(node => node.textContent).join('')
 assert.ok(!/\d/.test(chips), `no figure on the chips inside a task (${chips})`)

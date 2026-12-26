@@ -495,6 +495,14 @@ await runTest('the condition row is named "Condition" in English and Khmer, not 
   assert.notEqual(km.stock_condition_label, en.stock_condition_label)
 })
 
+await runTest('time presets are smaller than the date box beside them, and still take a 40px tap (owner, 24 Dec)', () => {
+  const css = src('styles/main.css').replace(/\r\n/g, '\n')
+  assert.match(css, /\[data-date-presets\],\n\[data-reports-presets\],\n\[data-date-time-range-presets\] \.chip-rail \{ --chip-rail-h: 1\.75rem; \}/, '28px with a mouse, the date box is 40')
+  assert.match(css, /--chip-rail-h: 2rem; padding-block: 0\.25rem;/, '32px on touch, with 4px above and below')
+  assert.match(css, /chip-rail-item::after \{ content: ''; position: absolute; inset: calc\(-0\.25rem - 1px\) -1px; \}/, 'the space around a chip belongs to its tap')
+  assert.match(css, /font-size: min\(var\(--ui-chip-size, 12px\), 12px\);\s*font-weight: 500;/, 'never above 12px, whatever chip size the shop stored')
+})
+
 await harness.close()
 if (failed) {
   console.error(`${failed} chipRail test(s) failed`)

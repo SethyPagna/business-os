@@ -1,4 +1,5 @@
 
+import Sentences from '../shared/Sentences.tsx'
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import type { LucideIcon } from 'lucide-react'
@@ -203,12 +204,12 @@ function ReceiptQrSettingsTab({ tpl, setT, t }: ReceiptQrSettingsTabProps) {
                 {showAdminWarning && (
                   <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900/40 dark:bg-red-900/20 dark:text-red-400">
                     <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-                    <span>{t('qr_admin_url_warning') || 'This looks like a link to your admin dashboard, not your public website. Printing this on a receipt could let a customer open (or attempt to log into) your store management pages. Use your public website link instead.'}</span>
+                    <span><Sentences text={t('qr_admin_url_warning') || 'This looks like a link to your admin dashboard, not your public website. Printing this on a receipt could let a customer open (or attempt to log into) your store management pages. Use your public website link instead.'} /></span>
                   </div>
                 )}
                 <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-700 dark:border-amber-900/40 dark:bg-amber-900/20 dark:text-amber-400">
                   <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-                  <span>{t('qr_public_url_safety_note') || 'Only ever put your public, customer-facing link here. Never paste an admin/staff login link — anyone who scans the receipt can open it.'}</span>
+                  <span><Sentences text={t('qr_public_url_safety_note') || 'Only ever put your public, customer-facing link here. Never paste an admin/staff login link — anyone who scans the receipt can open it.'} /></span>
                 </div>
               </div>
             )}
@@ -426,7 +427,7 @@ export default function ReceiptSettings() {
           className="sticky top-0 z-20 mb-4 flex items-center gap-2 border-b border-gray-200 bg-gray-50 px-4 pb-1 pt-4 dark:border-gray-800 dark:bg-zinc-950 sm:px-6 sm:pt-6"
           title={t('rs_auto_save_hint') || 'Toggle any field on/off. All changes auto-save and apply instantly to the live preview and to receipts printed from POS & Sales.'}
         >
-          <ChipRail label={t('sections') || 'Sections'} className="flex-1 pb-3 sm:flex-wrap sm:overflow-visible">
+          <ChipRail label={t('sections') || 'Sections'} className="min-w-0 flex-1 pb-3 lg:flex-wrap lg:overflow-visible">
             {SECTIONS.map((section) => {
               const Icon = section.icon
               return (

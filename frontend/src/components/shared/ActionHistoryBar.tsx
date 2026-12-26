@@ -302,7 +302,7 @@ export default function ActionHistoryBar({
               // var(--dm-card) in dark mode, the same raised surface every
               // card/input/other toolbar button uses.
               showLabel
-                ? `btn-secondary inline-flex h-8 ${dense ? 'min-h-8 ' : ''}w-full shrink-0 items-center justify-center gap-1.5 px-2.5 text-xs font-semibold`
+                ? `btn-secondary inline-flex h-8 ${dense ? 'min-h-8 ' : ''}w-full shrink-0 items-center justify-center gap-1.5 px-2.5 text-xs font-semibold max-sm:px-2`
                 : `btn-secondary inline-flex h-8 ${dense ? 'min-h-8 ' : ''}w-full min-w-8 items-center justify-center gap-1.5 px-1.5`
             }
             onMouseEnter={() => { clearPreviewTimer(); history.requestServerItems?.(); if (!open) setPreviewOpen(true) }}

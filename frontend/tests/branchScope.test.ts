@@ -372,7 +372,7 @@ await runTest('create stock tab displays the settled sole branch without a dropd
 })
 
 const availability = await load('components/shared/AvailabilityFilterOptions.tsx') as {
-  buildAvailabilityFilterSection: (props: Record<string, unknown>) => { summary: string; render: () => React.ReactNode }
+  buildAvailabilityFilterSection: (props: Record<string, unknown>) => { summary: string; parts: Array<{ label: string; options: Array<{ label: string; active: boolean }> }> }
 }
 await runTest('Availability renders the sole branch and preserves selected scope in EN/KM', () => {
   for (const branchWord of ['Branch', 'សាខា']) {
@@ -381,9 +381,8 @@ await runTest('Availability renders the sole branch and preserves selected scope
       branches: [{ id: 1, name: 'Current Shop' }], branchFilter: '1', setBranchFilter() {},
       stockFilter: 'all', setStockFilter() {}, groupFilter: 'all', setGroupFilter() {},
     })
-    const html = quietLayoutEffectWarning(() => renderToStaticMarkup(section.render()))
-    assert.match(html, /Current Shop/)
-    assert.ok(html.includes(branchWord))
+    const branch = section.parts.find((part) => part.label === branchWord)!
+    assert.deepEqual(branch.options.filter((option) => option.active).map((option) => option.label), ['Current Shop'])
     assert.equal(section.summary, 'Current Shop')
   }
 })

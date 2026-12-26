@@ -2,6 +2,7 @@ import { type ReactNode } from 'react'
 import DateTimeRangePicker, { type DateTimeRange, type DateTimeRangeSource } from './DateTimeRangePicker.tsx'
 import { activeStatsPreset, statsPresetRange, STATS_PRESETS } from './statsStripPresets.ts'
 import ChipRail, { RailChip } from './kit/ChipRail.tsx'
+import { useRailFolds } from './kit/railFold.ts'
 
 type TranslateFn = (key: string) => string | undefined
 
@@ -25,7 +26,12 @@ export default function StatsRangeRow({
   className?: string
 }) {
   const active = activeStatsPreset(range)
-  const scrolling = layout === 'scroll'
+  // A phone has no room for the one scrolling line: the presets go below, where they fold into "...".
+  const folds = useRailFolds()
+  const scrolling = layout === 'scroll' && !folds
+  // On a wide screen the date box is as wide as its dates and the presets stand beside it (owner, 24 Dec); in a narrow
+  // window they still wrap below.
+  const beside = !scrolling && !folds
   const quickRangeLabel = t('quick_range')
   const presetChips = STATS_PRESETS.map(({ id, key, fallback }) => {
     const label = t(key)
@@ -43,7 +49,7 @@ export default function StatsRangeRow({
   const presets = showPresets ? (
     scrolling
       ? <div className="flex shrink-0 flex-nowrap gap-1" data-date-presets>{presetChips}</div>
-      : <ChipRail label={presetLabel} className="mt-1" data-date-presets>{presetChips}</ChipRail>
+      : <ChipRail label={presetLabel} className={beside ? 'min-w-0 flex-1 basis-56' : 'mt-1'} data-date-presets>{presetChips}</ChipRail>
   ) : null
   const rangeLabel = t('date_time_range')
   const controls = (
@@ -57,12 +63,12 @@ export default function StatsRangeRow({
         showCalendarIcon={false}
         compactTriggerLabels={compactRange}
         showQuickRanges={!showPresets}
-        className={scrolling ? `w-56 shrink-0 ${showTime ? '' : 'min-w-[14rem]'}` : `flex-1 ${showTime ? '' : 'min-w-[10.5rem]'}`}
+        className={scrolling ? `w-56 shrink-0 ${showTime ? '' : 'min-w-[14rem]'}` : beside ? `flex-none ${showTime ? '' : 'min-w-[14rem]'}` : `flex-1 ${showTime ? '' : 'min-w-[10.5rem]'}`}
         triggerClassName={compactRange
           ? `flex h-10 !min-h-10 min-w-0 w-full items-center justify-center gap-1 rounded-md ${showTime ? 'px-0.5' : 'px-1'} py-0 text-[11px]`
           : `flex h-10 !min-h-10 min-w-0 w-full items-center justify-center gap-1 rounded-md ${showTime ? 'px-0.5' : 'px-1'} py-0 sm:gap-2 sm:px-3`}
       />
-      {scrolling ? presets : null}
+      {scrolling || beside ? presets : null}
       {actions ? <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1">{actions}</div> : null}
     </>
   )
@@ -71,7 +77,7 @@ export default function StatsRangeRow({
       {scrolling
         ? <ChipRail label={rangeLabel && rangeLabel !== 'date_time_range' ? rangeLabel : 'Date range'} className="[--chip-rail-h:2.5rem]" data-stats-range-controls>{controls}</ChipRail>
         : <div className="flex min-w-0 flex-wrap items-center gap-1" data-stats-range-controls>{controls}</div>}
-      {!scrolling ? presets : null}
+      {!scrolling && !beside ? presets : null}
     </div>
   )
 }

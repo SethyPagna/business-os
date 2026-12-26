@@ -14,6 +14,8 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
   AI_PROVIDER_DISCLOSURE,
+  aiAgreedProviders,
+  saveAiConsent,
   aiProviderNames,
   aiProviderRetention,
   aiProviderState,
@@ -50,7 +52,7 @@ const Paragraphs = loadModule('components/catalog/legal/LegalPages.tsx').AiProvi
 type Lang = 'en' | 'km'
 const copyFor = (language: Lang) => (_key: string, fallback = '', fallbackKm = fallback) => (language === 'km' ? fallbackKm : fallback)
 const KHMER = /[ក-៿]/
-const ids = ['groq', 'mistral', 'cerebras', 'google']
+const ids = ['groq', 'mistral', 'cerebras', 'google', 'anthropic']
 
 let failed = 0
 function runTest(name: string, fn: () => void): void {
@@ -110,7 +112,9 @@ runTest('the status answer decides what the page may say', () => {
   assert.equal(named.kind, 'named')
   assert.equal(aiProviderNames(named, 'en'), 'Groq and Google AI')
   assert.equal(aiProviderNames(named, 'km'), 'Groq និង Google AI')
-  assert.equal(aiProviderNames(aiProviderState({ providers: ids.map((id) => ({ id })) }), 'en'), 'Groq, Mistral AI, Cerebras and Google AI')
+  assert.equal(aiProviderNames(aiProviderState({ providers: ids.map((id) => ({ id })) }), 'en'), 'Groq, Mistral AI, Cerebras, Google AI and Anthropic Claude')
+  assert.match(AI_PROVIDER_DISCLOSURE.anthropic.retention.en, /within 30 days\.[^.]*does not train/)
+  assert.match(AI_PROVIDER_DISCLOSURE.anthropic.retention.km, /៣០ ថ្ងៃ/)
 })
 
 for (const language of ['en', 'km'] as const) {
@@ -179,8 +183,8 @@ for (const language of ['en', 'km'] as const) {
 runTest('several providers are all named and all described, since the chat fails over between them', () => {
   const html = policyHtml('en', { providers: ids.map((id) => ({ id })) })
   for (const id of ids) assert.ok(html.includes(`data-portal-ai-provider="${id}"`), `${id} paragraph`)
-  assert.ok(plain(html).includes('Groq, Mistral AI, Cerebras and Google AI'))
-  for (const name of ['Groq', 'Mistral AI', 'Cerebras', 'Google AI']) assert.match(html, new RegExp(`<span translate="no" class="notranslate">\\s*${name}\\s*</span>`), `${name} is not translated`)
+  assert.ok(plain(html).includes('Groq, Mistral AI, Cerebras, Google AI and Anthropic Claude'))
+  for (const name of ['Groq', 'Mistral AI', 'Cerebras', 'Google AI', 'Anthropic Claude']) assert.match(html, new RegExp(`<span translate="no" class="notranslate">\\s*${name}\\s*</span>`), `${name} is not translated`)
 })
 
 runTest('template fill leaves neither a placeholder nor stray spacing in the neutral case', () => {
@@ -217,6 +221,19 @@ runTest('sources: both surfaces read the one map, and the stale fixed wording is
   assert.match(pages, /aiState=\{aiState\} pick=\{pick\}/, 'the reader is handed the provider state')
   assert.doesNotMatch(secondary, /assistantDisclosure\?\.provider/)
   assert.match(read('components/catalog/PublicCatalogPage.tsx'), /setAssistantDisclosure\(aiProviderState\(result\)\)/)
+})
+
+runTest('the question carries the companies agreed to, also with storage blocked', () => {
+  const named = aiProviderState({ providers: [{ id: 'mistral' }, { id: 'groq' }] })
+  saveAiConsent(null, true, named)
+  assert.deepEqual(aiAgreedProviders(null), ['groq', 'mistral'], 'blocked storage: the ids named when agreeing')
+  saveAiConsent(null, false, named)
+  assert.deepEqual(aiAgreedProviders(null), [])
+  saveAiConsent(null, true)
+  assert.deepEqual(aiAgreedProviders(null), [], 'the general wording names nobody')
+  const page = fs.readFileSync(path.join(SRC, 'components/catalog/PublicCatalogPage.tsx'), 'utf8')
+  assert.match(page, /agreedProviders: aiAgreedProviders\(/)
+  assert.match(page, /'ai_data_use_consent_required'\)[\s\S]{0,300}saveAiConsent\(/, 'a refused question asks again')
 })
 
 if (failed) {

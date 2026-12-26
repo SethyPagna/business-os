@@ -106,6 +106,7 @@ const module = { exports: {} as Record<string, any> }
 const compiled = transformSync(surface, { loader: 'tsx', format: 'cjs', jsx: 'automatic' }).code
 new Function('require', 'module', 'exports', compiled)((id: string) => {
   if (id === 'react' || id === 'react/jsx-runtime') return require(id)
+  if (id.endsWith('/Sentences.tsx')) return { __esModule: true, default: ({ text }: { text?: unknown }) => text ?? null }
   if (id.includes('inventoryTableColumns')) return require('../src/components/inventory/config/inventoryTableColumns.ts')
   if (id.includes('productGrouping')) return require('../src/utils/productGrouping.ts')
   if (id.includes('unmergedTwinHint')) return { unmergedTwinHint: () => '' }

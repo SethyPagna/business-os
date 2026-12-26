@@ -1,5 +1,4 @@
 import Gift from 'lucide-react/dist/esm/icons/gift.js'
-import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { freeRowText, linePaidTotal, type StockSessionLine } from '../../utils/stockSessionDraft.ts'
 
@@ -15,7 +14,7 @@ const DOT: Record<StockSessionLine['status'], string> = {
 const ICON_BUTTON = 'flex h-8 w-8 shrink-0 items-center justify-center rounded-md disabled:opacity-50'
 
 /**
- * The session's lines (spec 3.5): one row each, tap to edit, trash to remove.
+ * The session's lines (spec 3.5): one row each, tap to edit, x to remove.
  * An Add item's free units are its own row underneath (owner, 30 Sep), opened
  * from the item's Free action; only the quantity is typed there.
  */
@@ -97,7 +96,7 @@ export default function StockSessionItems({
                     title={tr('remove', 'Remove')}
                     className={`${ICON_BUTTON} hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 ${line.needsRemoval ? 'bg-red-50 text-red-600 dark:bg-red-900/20' : 'text-gray-400'}`}
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <X className="h-4 w-4" />
                   </button>
                 ) : null}
               </div>

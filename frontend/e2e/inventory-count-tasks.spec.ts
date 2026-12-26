@@ -5,6 +5,7 @@ import { ADMIN_ORIGIN, seedDeviceSettings } from './support/harness'
 import { ROLES, deriveRole, type RoleDef } from './support/roleMatrix'
 import { openAsRole, type RoleSession } from './support/roleSession'
 import { gotoAdminPage } from './support/session'
+import { shown } from './support/shown'
 
 // Count tasks through the sidebar: pick up, count half, Back, reopen, submit, waiting for approval with its T-number, details, approve, the second
 // review that sets stock (one guarded Set per differing product, none for a moved line), declining, a refused Set on its own line, a view-only
@@ -195,6 +196,15 @@ async function openSection(page: Page, id: 'tasks' | 'sessions'): Promise<void> 
 }
 
 const taskRow = (page: Page, id = 't-7'): Locator => page.locator(`[data-inventory-check-task="${id}"]`)
+/** The row's "..." opens the task's sheet: its facts and every action. */
+async function openSheet(page: Page, id = 't-7'): Promise<Locator> {
+  await taskRow(page, id).locator('[data-task-action="more"]').click()
+  const sheet = page.locator(`[data-task-details="${id}"]`)
+  await expect(sheet).toBeVisible()
+  return sheet
+}
+/** The sheet, then Details: the task's own products. */
+const openTask = async (page: Page, id = 't-7') => { await (await openSheet(page, id)).locator('[data-task-action="details"]').click() }
 const productRow = (page: Page, id: number): Locator => page.locator(`[data-inventory-check-row="${id}"]`)
 const countInput = (page: Page, id: number): Locator => productRow(page, id).locator('[data-check-count]')
 const dialog = (page: Page): Locator => page.getByRole('dialog')
@@ -225,10 +235,11 @@ async function employeeCounts(browser: Browser, testInfo: TestInfo, world: World
   await expect(page.getByText(EN.inventory_check_counts_saved_device).first()).toBeVisible()
   await expect(taskRow(page)).toContainText(EN.inventory_check_task_device_counts.replace('{count}', '2'))
   if (options.shots) await shot(page, 'employee-back-saved-message', testInfo)
-  await taskRow(page).locator('[data-task-open]').first().click()
+  await openTask(page)
   await expect(countInput(page, 11)).toHaveValue(TYPED[11]); await expect(countInput(page, 12)).toHaveValue(TYPED[12])
   if (options.shots) await shot(page, 'employee-reopened-counts-there', testInfo)
   await countInput(page, 13).fill(TYPED[13]); await countInput(page, 14).fill(TYPED[14])
+  for (const reason of await page.locator('[data-check-reason]').all()) await reason.fill('Counted again')
   await page.locator('[data-selection-action="submit"]').click()
   await confirm(page, EN.inventory_check_submit)
   await expect.poll(() => world.submissions.length).toBe(1)
@@ -252,21 +263,22 @@ test.describe('Count tasks', () => {
     await expect(taskRow(page)).toContainText(EN.inventory_check_task_device_counts.replace('{count}', '2'))
     await shot(page, 'employee-back-saved-message', testInfo)
     expect(world.submissions, 'Back sends no count').toHaveLength(0)
-    await taskRow(page).locator('[data-task-open]').first().click()
+    await openTask(page)
     await expect(countInput(page, 11)).toHaveValue(TYPED[11]); await expect(countInput(page, 12)).toHaveValue(TYPED[12])
     await shot(page, 'employee-reopened-counts-there', testInfo)
     await countInput(page, 13).fill(TYPED[13]); await countInput(page, 14).fill(TYPED[14])
+    for (const reason of await page.locator('[data-check-reason]').all()) await reason.fill('Counted again')
     await page.locator('[data-selection-action="submit"]').click()
     await confirm(page, EN.inventory_check_submit)
     await expect.poll(() => world.submissions.length).toBe(1)
     expect(world.submissions[0].taskId).toBe('t-7')
     expect((world.submissions[0].lines as Array<{ productId: number }>).map(line => line.productId).sort()).toEqual(PRODUCTS)
-    await expect(page.getByText(EN.inventory_check_task_done_waiting).first()).toBeVisible()
+    await expect(page.getByText(shown(EN.inventory_check_task_done_waiting)).first()).toBeVisible()
     await expect(taskRow(page).locator('[data-task-waiting]')).toBeVisible()
     await expect(taskRow(page).locator('[data-task-no]')).toHaveText('T-7')
-    await expect(taskRow(page).locator('[data-task-action="close"]'), 'a counter has no Close on a waiting task').toHaveCount(0)
     await expect(taskRow(page).locator('[data-task-action="approve"]')).toHaveCount(0)
     await shot(page, 'employee-waiting-for-approval', testInfo)
+    await expect((await openSheet(page)).locator('[data-task-action="close"]'), 'a counter has no Close on a waiting task').toHaveCount(0)
     await session.close()
   })
 
@@ -294,15 +306,14 @@ test.describe('Count tasks', () => {
     const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin')
     await openSection(page, 'tasks')
     await expect(taskRow(page).locator('[data-task-waiting]')).toBeVisible({ timeout: 30_000 })
-    await taskRow(page).locator('[data-task-action="details"]').click()
-    const sheet = page.locator('[data-task-details="t-7"]')
-    await expect(sheet).toBeVisible()
-    await expect(sheet.locator('[data-task-detail-row="issued"]')).toContainText('@boss')
-    await expect(sheet.locator('[data-task-detail-row="doing"]')).toContainText('@sok')
-    await expect(sheet.locator('[data-task-detail-row="state"]')).toContainText(EN.inventory_check_task_waiting)
+    const sheet = await openSheet(page)
+    await expect(sheet.locator('[data-task-detail-row="created_by"]')).toContainText('@boss')
+    await expect(sheet.locator('[data-task-detail-row="picked_up"]')).toContainText('@sok')
+    await expect(dialog(page).locator('[data-task-waiting]')).toHaveText(EN.inventory_check_task_waiting)
+    await sheet.locator('[data-task-action="history"]').click()
     await expect(sheet.locator('[data-task-event="issued"]')).toBeVisible()
     await shot(page, 'admin-details-waiting', testInfo)
-    await sheet.locator('[data-task-details-approve]').click()
+    await sheet.locator('[data-task-action="approve"]').click()
     await expect(dialog(page)).toContainText(EN.inventory_check_task_approve_review_title)
     await confirm(page, EN.inventory_check_task_approve)
     await expect(dialog(page)).toContainText(EN.inventory_check_task_set_title)
@@ -356,18 +367,28 @@ test.describe('Count tasks', () => {
     await session.close()
   })
 
-  test('a Set refused as selected_lot_unavailable shows its own sentence on its own line and the other is set', async ({ browser }, testInfo) => {
+  test('a Set refused as selected_lot_unavailable: a dated line says the date no longer has that stock, a one-total line says the newest date is too small, and the other is set', async ({ browser }, testInfo) => {
     const world = new World()
-    world.setPlan = body => body.productId === 14 ? { status: 409, json: { success: false, error: 'selected lot unavailable', code: 'selected_lot_unavailable' } } : undefined
+    // Product 13 is counted on two received dates (one request); 14 is counted as one total. Both are refused the same way.
+    const date = { scope: 'lot', counted_at: NOW, product_id: 13, name: 'Task product 13', seen: 0, branch_now: 10, moved_since_count: false }
+    world.diffs = [...new World().differences(), { ...date, batch_id: 131, received_at: '2026-10-01', counted: 4, stock_now: 6 }, { ...date, batch_id: 132, received_at: '2026-11-05', counted: 1, stock_now: 4 }]
+    world.setPlan = body => body.productId === 13 || body.productId === 14 ? { status: 409, json: { success: false, error: 'selected lot unavailable', code: 'selected_lot_unavailable' } } : undefined
     await employeeCounts(browser, testInfo, world)
     const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin')
     await openSection(page, 'tasks')
     await taskRow(page).locator('[data-task-action="approve"]').click()
     await confirm(page, EN.inventory_check_task_approve)
     await confirm(page, EN.inventory_check_set)
-    await expect.poll(() => world.sets.length).toBe(2)
+    await expect.poll(() => world.sets.length).toBe(3)
     const result = dialog(page)
-    await expect(result).toContainText(EN.inventory_check_error_lot_unavailable)
+    const line = (text: string) => result.locator('dl > *').filter({ hasText: text })
+    for (const dated of ['Task product 13 · 01/10/2026', 'Task product 13 · 05/11/2026']) {
+      await expect(line(dated)).toContainText(EN.inventory_check_error_lot_unavailable)
+      await expect(line(dated)).not.toContainText(EN.inventory_check_error_newest_date_small)
+    }
+    await expect(line('Task product 14')).toContainText(EN.inventory_check_error_newest_date_small)
+    await expect(line('Task product 14')).not.toContainText(EN.inventory_check_error_lot_unavailable)
+    await expect(line('Task product 12'), 'its stock moved before the Set, so it was never sent').toContainText(EN.inventory_check_task_line_moved)
     await expect(result.getByText('Task product 14')).toBeVisible()
     await expect(result.getByText('Task product 11')).toHaveCount(0)
     await session.close()
@@ -378,10 +399,10 @@ test.describe('Count tasks', () => {
     world.approval = 'waiting'; for (const id of PRODUCTS) world.counts.set(id, TYPED[id]); world.pickedUpBy = 'sok'
     const admin = await openAs(browser, testInfo, ADMIN, world, 'admin')
     await openSection(admin.page, 'tasks')
-    await taskRow(admin.page, 't-6').locator('[data-task-action="details"]').click()
-    const sheet = admin.page.locator('[data-task-details="t-6"]')
+    const sheet = await openSheet(admin.page, 't-6')
     await expect(sheet.locator('[data-task-detail-row="closed"]')).toContainText(EN.inventory_check_task_closed_unapproved)
     await expect(sheet.locator('[data-task-detail-row="closed"]')).toContainText('@dara')
+    await sheet.locator('[data-task-action="history"]').click()
     await expect(sheet.locator('[data-task-event="closed_without_approval"]')).toBeVisible()
     await expect(sheet).not.toContainText(EN.inventory_check_task_approved_by.replace('{name}', ''))
     await shot(admin.page, 'details-closed-without-approval', testInfo)
@@ -391,11 +412,10 @@ test.describe('Count tasks', () => {
     await expect(taskRow(viewer.page)).toBeVisible({ timeout: 30_000 })
     await expect(taskRow(viewer.page).locator('[data-task-no]')).toHaveText('T-7')
     await expect(taskRow(viewer.page).locator('[data-task-waiting]')).toBeVisible()
-    await expect(viewer.page.locator('[data-task-action]:not([data-task-action="details"])'), 'no action is offered').toHaveCount(0)
+    await expect(viewer.page.locator('[data-task-action]:not([data-task-action="more"])'), 'no action is offered').toHaveCount(0)
     await expect(viewer.page.locator('[data-task-issue]')).toHaveCount(0)
-    await taskRow(viewer.page).locator('[data-task-action="details"]').click()
-    await expect(viewer.page.locator('[data-task-details="t-7"]')).toBeVisible()
-    await expect(viewer.page.locator('[data-task-details-approve]')).toHaveCount(0)
+    const viewed = await openSheet(viewer.page)
+    await expect(viewed.locator('[data-task-action="approve"]')).toHaveCount(0)
     await shot(viewer.page, 'view-only-details', testInfo)
     await viewer.session.close()
   })
@@ -409,7 +429,7 @@ test.describe('Count tasks', () => {
     await expect(taskRow(page).locator('[data-task-waiting]')).toBeVisible({ timeout: 30_000 })
     await taskRow(page).locator('[data-task-action="approve"]').click()
     await confirm(page, EN.inventory_check_task_approve)
-    await expect(page.getByText(EN.inventory_check_error_task_incomplete).first()).toBeVisible()
+    await expect(page.getByText(shown(EN.inventory_check_error_task_incomplete)).first()).toBeVisible()
     await expect(taskRow(page).locator('[data-task-waiting]'), 'the board was read again: the task is open, not waiting').toHaveCount(0)
     expect(world.sets, 'no stock request').toHaveLength(0)
     await shot(page, 'approve-incomplete-409', testInfo)
@@ -421,9 +441,9 @@ test.describe('Count tasks', () => {
     world.closeRefused = true; world.pickedUpBy = 'sok'
     const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin')
     await openSection(page, 'tasks')
-    await taskRow(page).locator('[data-task-action="close"]').click()
+    await (await openSheet(page)).locator('[data-task-action="close"]').click()
     await confirm(page, EN.inventory_check_task_close)
-    await expect(page.getByText(EN.inventory_check_error_task_waiting).first()).toBeVisible()
+    await expect(page.getByText(shown(EN.inventory_check_error_task_waiting)).first()).toBeVisible()
     await shot(page, 'close-refused-waiting', testInfo)
     await session.close()
   })
@@ -449,7 +469,7 @@ test.describe('Count tasks', () => {
 
 
   for (const [width, language] of [[1280, 'en'], [1024, 'en'], [375, 'en'], [375, 'km']] as const) {
-    test(`waiting task, approver, ${width} px ${language}: one state chip, the title and every button inside the page, no side scroll`, async ({ browser }, testInfo) => {
+    test(`waiting task, approver, ${width} px ${language}: one state chip, Approve and "..." on one line inside the page, no side scroll`, async ({ browser }, testInfo) => {
       const world = new World(); world.pickedUpBy = 'sokvannak1'; world.issuedBy = 'bossleader'; world.approval = 'waiting'; world.title = 'Shelf A upper left'; for (const id of PRODUCTS) world.counts.set(id, TYPED[id])
       const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin', { ...(language === 'km' ? { language: 'km' as const } : {}), viewport: { width, height: 900 } })
       await openSection(page, 'tasks')
@@ -458,20 +478,23 @@ test.describe('Count tasks', () => {
       expect(await row.locator('[data-task-waiting], [data-session-status]').count(), 'one state chip').toBe(1)
       await expect(row.locator('[data-task-waiting]')).toBeVisible()
       const name = row.locator('[data-task-name] span')
-      const fits = await name.evaluate(node => { const text = node.firstChild as Text; const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, Math.min(12, text.length)); return range.getBoundingClientRect().right <= node.getBoundingClientRect().right + 1 })
-      expect(fits, 'the first 12 characters of the title show').toBe(true)
+      // A phone row has no name: number, state, the action and "..." on line 1.
+      if (width < 768) await expect(name).toBeHidden()
+      else expect(await name.evaluate(node => { const text = node.firstChild as Text; const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, Math.min(12, text.length)); return range.getBoundingClientRect().right <= node.getBoundingClientRect().right + 1 }), 'the first 12 characters of the title show').toBe(true)
       if (width >= 1280 && language === 'en') {
-        for (const [selector, whole] of [['[data-task-picker]', 'sokvannak1'], ['[data-task-issuer]', 'bossleader']] as const) {
-          const cell = row.locator(selector)
-          await expect(cell, selector).toContainText(`@${whole}`)
-          expect(await cell.evaluate(node => node.scrollWidth <= node.clientWidth), `${selector}: a 10-character name is not cut`).toBe(true)
-        }
-        await expect(row.locator('[data-task-issuer]')).toContainText(`${EN.inventory_check_created_by} @bossleader`)
+        const cell = row.locator('[data-task-picker]')
+        await expect(cell).toContainText('@sokvannak1')
+        expect(await cell.evaluate(node => node.scrollWidth <= node.clientWidth), 'a 10-character name is not cut').toBe(true)
       }
-      for (const action of ['details', 'approve', 'close']) {
+      const boxes: Array<{ x: number; y: number; width: number; height: number }> = []
+      for (const action of ['approve', 'more']) {
         const box = await row.locator(`[data-task-action="${action}"]`).boundingBox()
         expect(box, action).not.toBeNull(); expect(box!.x + box!.width, `${action} inside the viewport`).toBeLessThanOrEqual(width)
+        boxes.push(box!)
       }
+      const chip = (await row.locator('[data-task-waiting]').boundingBox())!
+      const middle = (box: { y: number; height: number }) => box.y + box.height / 2
+      for (const box of boxes) expect(Math.abs(middle(box) - middle(chip)), 'the buttons never go to a second row').toBeLessThanOrEqual(6)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
       if (width >= 1024) expect((await row.boundingBox())!.height, 'dense: one line when there is room').toBeLessThanOrEqual(width >= 1280 ? 64 : 200)
       await shot(page, `p2-waiting-${width}-${language}`, testInfo)
@@ -479,7 +502,7 @@ test.describe('Count tasks', () => {
     })
   }
 
-  test('1280 px: the "counts on this device" chip sits inside the title cell and moves no column', async ({ browser }, testInfo) => {
+  test('1280 px: the "counts on this device" chip takes its room from the title and moves no column', async ({ browser }, testInfo) => {
     const world = new World(); world.title = 'Shelf A upper left'
     const { session, page } = await openAs(browser, testInfo, EMPLOYEE, world, 'employee', { viewport: { width: 1280, height: 900 } })
     await openSection(page, 'tasks')
@@ -492,12 +515,11 @@ test.describe('Count tasks', () => {
     await expect(taskRow(page)).toBeVisible()
     await expect(taskRow(page).locator('[data-task-device-counts]'), 'no chip before anything is typed').toHaveCount(0)
     const without = await columns()
-    await taskRow(page).locator('[data-task-open]').first().click()
+    await openTask(page)
     await countInput(page, 11).fill(TYPED[11]); await countInput(page, 12).fill(TYPED[12])
     await back()
     const chip = taskRow(page).locator('[data-task-device-counts]')
     await expect(chip).toBeVisible()
-    await expect(taskRow(page).locator('[data-task-name]').locator('[data-task-device-counts]'), 'the chip is inside the title cell').toHaveCount(1)
     const withChip = await columns()
     for (const [selector, left] of Object.entries(without)) expect(Math.abs((withChip[selector] ?? -1000) - (left ?? 1000)), `${selector} keeps its x with the chip`).toBeLessThanOrEqual(1)
     const title = taskRow(page).locator('[data-task-name] span').first()
@@ -533,11 +555,9 @@ test.describe('Count tasks', () => {
     await expect(closed.locator('[data-session-status="closed"]'), 'the Closed chip stays on a closed row at xl').toBeVisible()
     const cell = closed.locator('[data-task-progress]')
     const removedWords = EN.inventory_check_task_removed.replace('{count}', '2')
-    const compact = closed.locator('[data-task-removed-compact]')
-    await expect(compact).toBeVisible()
-    await expect(compact).toHaveText('−2')
-    await expect(compact).toHaveAttribute('title', removedWords)
-    await expect(compact).toHaveAttribute('aria-label', removedWords)
+    const removed = closed.locator('[data-task-removed]')
+    await expect(removed).toBeVisible()
+    await expect(removed).toHaveText('−2')
     await expect(cell).toHaveAttribute('aria-label', `${EN.inventory_check_task_progress_closed.replace('{done}', '3').replace('{total}', '3')} · ${removedWords}`)
     expect((await cell.innerText()).replace(/\s+/g, ''), 'the figure and the minus figure').toBe('3/3−2')
     expect(await cell.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'nothing clipped').toBe(true)
@@ -562,7 +582,7 @@ test.describe('Count tasks', () => {
     await taskRow(page).locator('[data-task-action="approve"]').click()
     await confirm(page, EN.inventory_check_task_approve)
     const review = dialog(page)
-    await expect(review).toContainText('2 products will be set. Cancel changes no stock.')
+    await expect(review).toContainText(/2 products will be set\.\s*2\.\s*Cancel changes no stock\./)
     await expect(review).toContainText(EN.inventory_check_task_recount_group)
     await expect(review).toContainText('counted 3')
     const text = await textOf(review)
@@ -584,7 +604,7 @@ test.describe('Count tasks', () => {
     await again.session.close()
   })
 
-  const SENT = ['type', 'setScope', 'productId', 'branchId', 'batchId', 'quantity', 'expectedLotQuantity', 'expectedBranchQuantity', 'reason']
+  const SENT = ['type', 'setScope', 'productId', 'branchId', 'batchId', 'quantity', 'expectedLotQuantity', 'expectedBranchQuantity', 'lots', 'reason']
   const sentFigures = (world: World) => world.sets.map(body => Object.fromEntries(Object.entries(body).filter(([key]) => SENT.includes(key))))
     .sort((a, b) => a.productId - b.productId || a.batchId - b.batchId)
   const approveAndAsk = async (browser: Browser, testInfo: TestInfo, world: World) => {
@@ -597,28 +617,29 @@ test.describe('Count tasks', () => {
   }
   const unitRow = { counted_at: NOW, seen: 0 }
 
-  test('set units: one product on two received dates is two Sets with their own lots, a branch total is one; a moved unit and a unit with no received date are not sent', async ({ browser }, testInfo) => {
+  test('set units: one product on two received dates is one Set naming both lots, a branch total is one; a moved unit and a unit with no received date are not sent', async ({ browser }, testInfo) => {
     const world = new World()
     world.diffs = [
-      { ...unitRow, product_id: 11, name: 'Task product 11', scope: 'lot', batch_id: 31, received_at: '2026-10-01', counted: 4, stock_now: 6, moved_since_count: false },
-      { ...unitRow, product_id: 11, name: 'Task product 11', scope: 'lot', batch_id: 32, received_at: '2026-11-05', counted: 9, stock_now: 3, moved_since_count: false },
+      { ...unitRow, product_id: 11, name: 'Task product 11', scope: 'lot', batch_id: 31, received_at: '2026-10-01', counted: 4, stock_now: 6, branch_now: 9, moved_since_count: false },
+      { ...unitRow, product_id: 11, name: 'Task product 11', scope: 'lot', batch_id: 32, received_at: '2026-11-05', counted: 9, stock_now: 3, branch_now: 9, moved_since_count: false },
       { ...unitRow, product_id: 12, name: 'Task product 12', scope: 'lot', batch_id: 41, received_at: '2026-09-09', counted: 1, stock_now: 5, moved_since_count: true },
       { ...unitRow, product_id: 13, name: 'Task product 13', scope: 'branch', batch_id: null, received_at: null, counted: 2, stock_now: 7, moved_since_count: false },
       { ...unitRow, product_id: 14, name: 'Task product 14', scope: 'branch', batch_id: 914, received_at: '2026-11-01', counted: 2, stock_now: 8, moved_since_count: false }]
     const { session, page } = await approveAndAsk(browser, testInfo, world)
     const review = dialog(page)
-    await expect(review).toContainText('2 products will be set. Cancel changes no stock.')
+    await expect(review).toContainText(/2 products will be set\.\s*2\.\s*Cancel changes no stock\./)
     const text = await textOf(review)
     for (const line of ['Task product 11 · 01/10/2026', 'Task product 11 · 05/11/2026', 'Task product 14 · Branch total', '6 → 4', '3 → 9', '8 → 2', EN.inventory_check_task_recount_group, 'Task product 12 · 09/09/2026', EN.inventory_check_task_nolot_group, 'Task product 13 · Branch total']) expect(text, line).toContain(line)
     expect(text.indexOf(EN.inventory_check_task_recount_group), 'groups in order').toBeLessThan(text.indexOf(EN.inventory_check_task_nolot_group))
     await shot(page, 'p4-set-units-review', testInfo)
     await confirm(page, EN.inventory_check_set)
-    await expect.poll(() => world.sets.length).toBe(3)
+    await expect.poll(() => world.sets.length).toBe(2)
     expect(sentFigures(world)).toEqual([
-      { type: 'set', setScope: 'lot', productId: 11, branchId: 1, batchId: 31, quantity: 4, expectedLotQuantity: 6, reason: EN.inventory_check_fix_stock_reason },
-      { type: 'set', setScope: 'lot', productId: 11, branchId: 1, batchId: 32, quantity: 9, expectedLotQuantity: 3, reason: EN.inventory_check_fix_stock_reason },
+      { type: 'set', setScope: 'lot', productId: 11, branchId: 1, lots: [{ batchId: 31, quantity: 4, expectedLotQuantity: 6 }, { batchId: 32, quantity: 9, expectedLotQuantity: 3 }], expectedBranchQuantity: 9, reason: EN.inventory_check_fix_stock_reason },
       { type: 'set', setScope: 'branch', productId: 14, branchId: 1, batchId: 914, quantity: 2, expectedBranchQuantity: 8, reason: EN.inventory_check_fix_stock_reason }])
-    expect(new Set(world.sets.map(body => body.client_request_id)).size, 'a request id per unit').toBe(3)
+    const ids = world.sets.map(body => body.client_request_id)
+    expect(ids.every(id => typeof id === 'string' && id.length >= 8), 'each request has its id').toBe(true)
+    expect(new Set(ids).size, 'a request id per product').toBe(2)
     expect(world.stockReads, 'the dialog read plus one read when Set was pressed').toBe(2)
     await expect(dialog(page), 'the result names only the unit whose stock moved').toContainText('Task product 12 · 09/09/2026')
     await expect(dialog(page)).not.toContainText('Task product 13')
@@ -666,8 +687,7 @@ test.describe('Count tasks', () => {
     await openSection(page, 'tasks')
     await expect(taskRow(page)).toBeVisible({ timeout: 30_000 })
     await noSideScroll(page); await shot(page, 'w375-board', testInfo)
-    await taskRow(page).locator('[data-task-action="details"]').click()
-    await expect(page.locator('[data-task-details="t-7"]')).toBeVisible()
+    await openSheet(page)
     await noSideScroll(page); await shot(page, 'w375-details', testInfo)
     await page.keyboard.press('Escape')
     await openSection(page, 'sessions')
@@ -681,26 +701,26 @@ test.describe('Count tasks', () => {
     const { session, page } = await openAs(browser, testInfo, ADMIN, world, 'admin', { language: 'km' })
     await openSection(page, 'tasks')
     await expect(taskRow(page).locator('[data-task-waiting]')).toHaveText(KM.inventory_check_task_waiting, { timeout: 30_000 })
-    await taskRow(page).locator('[data-task-action="details"]').click()
-    const sheet = page.locator('[data-task-details="t-7"]')
-    await expect(sheet).toContainText(KM.inventory_check_task_issued_by)
-    await expect(sheet).toContainText(KM.inventory_check_task_events)
+    const sheet = await openSheet(page)
+    await expect(sheet).toContainText(KM.inventory_check_created_by)
+    await expect(sheet.locator('[data-task-action="history"]')).toHaveText(KM.history)
     await shot(page, 'khmer-details', testInfo)
     await session.close()
   })
 
   test('a newer screen on an older Worker: a submission that answers task.closed (no waiting key) says the task is closed; no task key says only that counts were submitted', async ({ browser }, testInfo) => {
     const old = new World(); old.submitTask = 'closed'
-    await employeeCounts(browser, testInfo, old, { toast: EN.inventory_check_task_done_closed })
+    await employeeCounts(browser, testInfo, old, { toast: shown(EN.inventory_check_task_done_closed) })
     expect(old.open, 'the older Worker closed the task itself').toBe(false)
     const quiet = new World(); quiet.submitTask = 'none'
     const { session, page } = await openAs(browser, testInfo, EMPLOYEE, quiet, 'employee')
     await openSection(page, 'tasks')
     await taskRow(page).locator('[data-task-action="pickup"]').click(); await confirm(page, EN.inventory_check_task_pickup)
     for (const id of PRODUCTS) await countInput(page, id).fill(TYPED[id])
+    for (const reason of await page.locator('[data-check-reason]').all()) await reason.fill('Counted again')
     await page.locator('[data-selection-action="submit"]').click(); await confirm(page, EN.inventory_check_submit)
     await expect(page.getByText(EN.inventory_check_submitted).first()).toBeVisible()
-    await expect(page.getByText(EN.inventory_check_task_done_waiting)).toHaveCount(0)
+    await expect(page.getByText(shown(EN.inventory_check_task_done_waiting))).toHaveCount(0)
     await shot(page, 'old-worker-no-task-key', testInfo)
     await session.close()
   })

@@ -1,4 +1,4 @@
-import { SectionOptionList, type FilterSection } from './FilterMenu'
+import type { FilterSection } from './FilterMenu'
 import type { SearchMode } from './SearchModeToggle'
 
 // Restores the AND/OR search-mode choice (removed as a standalone button
@@ -11,15 +11,11 @@ import type { SearchMode } from './SearchModeToggle'
 // AvailabilityFilterOptions.tsx already is, so the three pages don't drift
 // three separate copies of this.
 //
-// Deliberately a plain two-row SectionOptionList (AND / OR, one always
-// active) rather than an "All + choices" list -- there is no "off" state,
-// exactly one of AND/OR is always the current mode. FilterMenu pins an All
-// row only for a real All id ('all', '' or '-all', see isAllOptionId), so
-// neither AND nor OR is rendered as one; for highlight/auto-open FilterMenu
-// treats a no-All list's FIRST option as its default and marks the section
-// active once any other option is chosen (sectionIsActive). `summary`/
-// `active` are still supplied explicitly here because this is a custom
-// render section, same as the merged Availability section.
+// Deliberately two choices (AND / OR, one always active) rather than an
+// "All + choices" list -- there is no "off" state, exactly one of AND/OR is
+// always the current mode. Neither id is an All id (see isAllOptionId), so
+// FilterMenu treats AND, the first, as the default and marks the section
+// active once OR is chosen (sectionIsActive).
 export interface BuildSearchModeFilterSectionParams {
   t?: (key: string) => string | undefined
   searchMode: SearchMode
@@ -62,6 +58,6 @@ export function buildSearchModeFilterSection({
     // same convention every other section here uses for its own default.
     summary: searchMode,
     active: searchMode === 'OR',
-    render: () => <SectionOptionList options={options} />,
+    options,
   }
 }

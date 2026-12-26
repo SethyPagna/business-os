@@ -6,6 +6,24 @@ const DISMISS_CLICK_GRACE_MS = 300
 // A press that never gets released (focus lost mid-gesture) must not leave the page eating clicks.
 const DISMISS_CLICK_GIVE_UP_MS = 10000
 
+const SECOND_TAP_MS = 400
+
+/**
+ * The second tap of a double tap on a question's button lands on whatever is under it once the question has gone (a row, or a button of the count window). For a moment a new press does nothing.
+ * Window capture, so it is ahead of the menus' document listeners as well as the controls.
+ * With `only` selectors, just presses inside what they name: after a button that goes on to ask a question, the question has to stay pressable.
+ */
+export function swallowSecondTap(...only: string[]) {
+  const events = ['pointerdown', 'touchstart', 'mousedown', 'mouseup', 'click'] as const
+  const eat = (event: Event) => {
+    if (only.length && !only.some((selector) => (event.target as Element | null)?.closest?.(selector))) return
+    event.stopPropagation()
+    if (event.cancelable) event.preventDefault()
+  }
+  for (const name of events) window.addEventListener(name, eat, { capture: true, passive: false })
+  window.setTimeout(() => { for (const name of events) window.removeEventListener(name, eat, true) }, SECOND_TAP_MS)
+}
+
 /**
  * Eats exactly the click that completes the press which just dismissed a menu, so tapping a ROW to close the menu does not also open that row. It listens in the capture phase on the document, so the click
  * reaches neither the element under the finger nor React's root handlers. A click on a real control (button, link, input, select, textarea, label, role=button...; the same rule the rows use to leave

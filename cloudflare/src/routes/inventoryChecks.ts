@@ -14,13 +14,14 @@ import type { InventoryContext } from './inventory'
 import type { StockInCommitLine } from './stockInCommit'
 import { bumpVersions, cacheIdentity, cachedJsonResponse, getVersionWithFallback, getVersionsWithFallback } from '../lib/cache'
 import { stockVisibleProductSql } from '../lib/productStockGuard'
-import { canApproveInventoryCounts, canApproveInventoryCountTasks, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, InventoryCheckQueryError } from '../lib/inventoryCheckAccess'
+import { canApproveInventoryCounts, canApproveInventoryCountTasks, ownCountBars, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, InventoryCheckQueryError } from '../lib/inventoryCheckAccess'
+import { unitsForViewer } from '../lib/countSpread'
 import { icTasksNamespace, readTaskCountedUnits, readTaskDetails, readTaskProducts, readTaskRow, readTaskRows, tasksCountedBy, type TaskRow } from '../lib/inventoryCheckTasks'
 import { canonicalProductsRequest, checkStateRestriction, inventoryChecksVersion, LIST_MAX_PAGE_SIZE, planInventoryList, projectInventoryList, readCheckStateSets, readCheckSummary, type CheckStateSets } from '../lib/inventoryCheckList'
 import { parseOverlayIds, readInventoryOverlay } from '../lib/inventoryCheckOverlay'
 import { availableGroupings, buildGroupingBlock, type GroupingBlock } from '../lib/inventoryCheckGrouping'
 import type { FamilyGroupTotals } from '../lib/familyPagination'
-import { readInventoryCheckLots } from '../lib/inventoryCheckLots'
+import { readInventoryCheckLots, readInventoryCheckSetLine } from '../lib/inventoryCheckLots'
 import { parseSalesFiguresQuery, readSalesFigures } from '../lib/inventoryCheckSalesFigures'
 import { getActionTier } from '../lib/permissions'
 import { attachLotRows, readProductSearchList } from './products'
@@ -293,6 +294,11 @@ app.get('/lots', async c => {
   const user = c.get('user')
   if (!getInventoryCheckAccess(user).canView) throw new InventoryCheckQueryError(403, 'inventory_check_view_required', '')
   const productId = positiveWord(c.req.query('productId'), 'productId'), branchId = positiveWord(c.req.query('branchId'), 'branchId')
+  const total = c.req.query('total')
+  if (total !== undefined) {
+    if (!/^[0-9]{1,12}([.][0-9]{1,9})?$/.test(total)) throw new InventoryCheckQueryError(400, 'inventory_check_invalid_query', 'total')
+    return c.json(await readInventoryCheckSetLine(getDb(c.env), user, { productId, branchId, total: Number(total) }))
+  }
   return c.json(await readInventoryCheckLots(getDb(c.env), user, { productId, branchId, limit: getPlanLimits(c.env).inventoryCheckLotLinesPerProduct }))
 })
 app.get('/sessions', async c => c.json(await listInventoryCheckSessions(getDb(c.env), await principal(c), c.req.query(), { approvals: await fixStockOn(c),
@@ -325,6 +331,8 @@ const taskView = (row: TaskRow, user: SessionUser, canApprove: boolean) => {
     approval_state: open ? row.approval_state : row.approval_state === 'approved' ? 'approved' : null, waiting_at: open ? row.waiting_at : null, approved_by: row.approval_state === 'approved' ? row.approved_by_name : null, approved_at: row.approval_state === 'approved' ? row.approved_at : null, ...(row.atClose ? { at_close: true } : {}), selection,
     picked_up_by: row.pickup_id ? row.picker : null, picked_up_at: row.pickup_id ? row.picked_at : null, mine, ...(mine ? { pickup_session_id: row.pickup_id } : {}),
     can_pickup: open && row.pickup_id === null && canWorkInventoryCountTasks(user), can_release: open && row.pickup_id !== null && (mine || canIssueInventoryCountTasks(user)), can_close: open && canIssueInventoryCountTasks(user) && (row.approval_state !== 'waiting' || canApprove), can_approve: canApprove,
+    // Why Approve is off for an account that holds the permission: it counted a product of this task and another approver exists (approvableTasks already knows, so this reads nothing).
+    ...(open && row.approval_state === 'waiting' && !canApprove && canApproveInventoryCountTasks(user) ? { approve_blocked: 'own_count' as const } : {}),
     // A task whose count was taken back (owner, 19 Nov): the reason and when; who took it back only for a viewer who may see staff identity, as issued_by.
     ...(open && row.reopened ? { reopened: { at: row.reopened.at, reason: row.reopened.cause === 'set_undone' ? 'set_undone' : 'count_reopened', ...(row.reopened.name !== null ? { by: row.reopened.name } : {}) } } : {}) }
 }
@@ -332,6 +340,7 @@ const taskView = (row: TaskRow, user: SessionUser, canApprove: boolean) => {
 async function approvableTasks(env: Env, user: SessionUser, rows: TaskRow[]): Promise<Set<string>> {
   const waiting = rows.filter((row) => row.status === 'open' && row.approval_state === 'waiting').map((row) => row.id)
   if (!waiting.length || !canApproveInventoryCountTasks(user)) return new Set()
+  if (!ownCountBars(user)) return new Set(waiting)
   const db = getDb(env), counted = await tasksCountedBy(db, { organization: user.organization_id ?? null, actorId: user.id, taskIds: waiting })
   if (counted.size && await anotherTaskApproverExists(db, { id: user.id, organization_id: user.organization_id ?? null })) return new Set(waiting.filter((id) => !counted.has(id)))
   return new Set(waiting)
@@ -340,7 +349,7 @@ async function approvableTasks(env: Env, user: SessionUser, rows: TaskRow[]): Pr
 async function approvableBoardTasks(c: IcContext, branchId: number, closedPage: number, board: { rows: TaskRow[]; version: string; productsVersion: string }): Promise<Set<string>> {
   const user = c.get('user')
   if (!board.rows.some((row) => row.status === 'open' && row.approval_state === 'waiting') || !canApproveInventoryCountTasks(user)) return new Set()
-  const ids = await cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-tasks-approvable?branchId=${branchId}&closedPage=${closedPage}&user=${user.id}&order=3`, { method: 'GET' }), c.executionCtx, `ictap:${board.version}:${board.productsVersion}:${closedPage}`,
+  const ids = await cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-tasks-approvable?branchId=${branchId}&closedPage=${closedPage}&user=${user.id}&order=4`, { method: 'GET' }), c.executionCtx, `ictap:${board.version}:${board.productsVersion}:${closedPage}`,
     getPlanLimits(c.env).productListCacheSeconds, async () => [...await approvableTasks(c.env, user, board.rows)], cacheIdentity(c))
   return new Set(ids)
 }
@@ -394,9 +403,9 @@ app.get('/tasks/:id', async c => {
   const db = getDb(c.env), organization = user.organization_id ?? null, id = c.req.param('id'), limits = getInventoryCheckTaskLimits(c.env)
   const row = /^[A-Za-z0-9_-]{1,128}$/.test(id) ? await readTaskRow(db, { organization, id }) : null
   if (!row) throw new InventoryCheckSessionError(404, 'inventory_check_task_not_found')
-  const [details, differences, approvable] = await Promise.all([readTaskDetails(db, { organization, id, limit: limits.taskEventsShown }),
+  const [details, units, approvable] = await Promise.all([readTaskDetails(db, { organization, id, limit: limits.taskEventsShown }),
     readTaskCountedUnits(db, { organization, id, limit: limits.maxProducts }), approvableTasks(c.env, user, [row])])
-  const seeStock = access.fields.stock
+  const seeStock = access.fields.stock, differences = unitsForViewer(units, access.fields.received)
   const view = taskView(row, user, approvable.has(id)), approved = row.approval_state === 'approved'
   return c.json({ task: view, issued: { by: view.issued_by, at: row.started_at }, picked_up: row.pickup_id ? { by: row.picker, at: row.picked_at } : null,
     approval: { state: view.approval_state, waiting_at: view.waiting_at, approved_by: view.approved_by, approved_at: view.approved_at },

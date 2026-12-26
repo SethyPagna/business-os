@@ -1,7 +1,7 @@
 'use strict'
 
 ;(function (root) {
-  const { h, ic, art, seg, reduced, popover } = root.BOSUI
+  const { h, ic, art, seg, reduced, popover, foldRow, closeMenu } = root.BOSUI
   const core = root.BOSCore
   const screens = root.BOSScreens
 
@@ -10,17 +10,19 @@
     { id: 'receipts', icon: 'receipt', acts: ['lang', 'size', 'print'] },
     { id: 'count', icon: 'clip', pro: true, acts: ['type', 'match', 'submit', 'waiting'] },
     { id: 'reports', icon: 'cash', acts: ['range', 'overview', 'receipts', 'methods'] },
-    { id: 'customers', icon: 'users', loy: true, acts: ['search', 'open', 'add'] }
+    { id: 'customers', icon: 'users', loy: true, acts: ['search', 'open', 'add'] },
+    { id: 'backup', icon: 'save', tag: 'backup_pro', acts: ['make', 'check', 'drive', 'restore'] }
   ]
   const NAV = [['dashboard', 'dash', 'dashboard'], ['notes', 'pencil', null], ['web_editor', 'bag', null], ['promotions', 'dash', null], ['pos', 'pos', 'till'], ['products', 'box', 'products'], ['inventory', 'cliplist', 'count'], ['branches', 'building', null], ['sales', 'cash', 'sales'], ['contacts', 'contact', 'customers'], ['review', 'clip', null], ['receipt_settings', 'receiptd', 'receiptsettings'], ['library', 'folderopen', null]]
   const EXTRA = ['dashboard', 'products', 'sales']
   const AREA_OF = { receiptsettings: 'receipts' }
-  const PHONE_TITLE = { receiptsettings: 'receipt_settings', till: 'pos', receipts: 'pos', count: 'inventory', reports: 'reports', customers: 'customers', dashboard: 'dashboard', products: 'products', sales: 'sales' }
+  const PHONE_TITLE = { receiptsettings: 'receipt_settings', till: 'pos', receipts: 'pos', count: 'inventory', reports: 'reports', customers: 'customers', dashboard: 'dashboard', products: 'products', sales: 'sales', backup: 'ac_settings' }
   const DEFAULT_SHOW = { name: true, address: true, phone: true, email: false, tax: true, number: true, date: true, cashier: true, payment: true, rate: true, cname: true, cphone: true, caddress: true, membership: true, dl_contact: true, dl_dname: true, dl_dphone: true, dl_addr: true, dl_fee: true, it_sku: false, it_qty: true, it_price: true, it_khr: false, it_disc: true, it_sep: true, subtotal: true, discount: true, tt_dkhr: false, tt_mem: true, tt_mkhr: false, tt_points: true, tt_tax: true, tt_deliv: true, tt_dvkhr: false, tkhr: true, tt_paid: true, tt_change: true }
   const defaultTpl = () => ({ order: ['header', 'order_info', 'customer', 'delivery', 'items', 'subtotal', 'discount', 'tax', 'delivery_fee', 'total', 'payment', 'change', 'footer'], compact: false, abaName: '', abaNumber: '', abaImg: '', note: 'none', font: 'monospace', size: 12, contrast: 'normal', align: 'center', hsep: '=', fsep: '-', isep: '-', header: '', footer: '', dfooter: '', dvPos: 'totals', discPos: 'before_tax', qr: { on: false, portal: true, url: '', label: '', social: false, links: [] }, dark: false, paper: '80', margins: { top: '0', bottom: '0', left: '0', right: '0' } })
   const hereItem = (screen) => (screen === 'reports' ? 'sales' : screen === 'receipts' ? 'till' : screen)
   const PIN_QUERY = '(min-width: 1100px) and (min-height: 640px)'
-  const STRETCH = [0.9, 0.6, 0.6, 0.6, 0.6]
+  const WIDE_QUERY = '(min-width: 1100px)'
+  const STRETCH = AREAS.map((a, i) => (i ? 0.4 : 0.9))
   const LAYOUT_W = 1000
   const LAYOUT_H = 650
   const MIN_SCALE = 0.6
@@ -239,7 +241,11 @@
     if (idx === lastIdx) return
     lastIdx = idx
     const id = AREAS[idx].id
-    if (state.area !== id || state.screen !== id) go(id)
+    newChoice()
+    if (state.area === id && state.screen === id) return
+    // An area not downloaded yet waits until the visitor stays on it, so scrolling past loads nothing.
+    if (screens[id]) go(id)
+    else restTimer = window.setTimeout(() => go(id), 180)
   }
 
   const settleStage = () => {
@@ -336,7 +342,8 @@
 
   const goPage = (label, area, close, back) => {
     if (close) close()
-    const refocus = () => { const t = back ? document.querySelector('.stage ' + back) : null; if (t) t.focus({ preventScroll: true }) }
+    // A download may end long after the press: focus the visitor has since put elsewhere stays.
+    const refocus = () => { const t = back ? document.querySelector('.stage ' + back) : null; if (t && (!document.activeElement || document.activeElement === document.body)) t.focus({ preventScroll: true }) }
     if (!area) { toast('msg_page', T(label)); refocus() }
     else if (area !== hereItem(state.screen)) { go(area).then(refocus); settleStage() }
     else refocus()
@@ -344,7 +351,7 @@
 
   const acctMenu = (close) => [
     h('button', { type: 'button', class: 'popm-item prof', 'aria-label': T('ac_profile'), data: { act: 'acct-profile' }, on: { click: () => { close(); toast('msg_profile') } } }, h('span', { class: 'avatar sm' }, 'D'), h('span', { class: 'grow' }, h('strong', null, data.cashier), h('small', null, T('admin')))),
-    h('button', { type: 'button', class: 'popm-item', data: { act: 'acct-settings' }, on: { click: () => goPage('ac_settings', null, close, '[data-act^="acct-"][aria-haspopup]') } }, ic('gear'), ' ', T('ac_settings')),
+    h('button', { type: 'button', class: 'popm-item', data: { act: 'acct-settings' }, on: { click: () => goPage('ac_settings', 'backup', close, '[data-act^="acct-"][aria-haspopup]') } }, ic('gear'), ' ', T('ac_settings')),
     h('button', { type: 'button', class: 'popm-item', data: { act: 'acct-receipt' }, on: { click: () => goPage('receipt_settings', 'receiptsettings', close, '[data-act^="acct-"][aria-haspopup]') } }, ic('receipt'), ' ', T('receipt_settings')),
     h('button', { type: 'button', class: 'popm-item tone-blue', data: { act: 'acct-update' }, on: { click: () => { close(); toast('msg_update') } } }, ic('rotate'), ' ', T('ac_update')),
     h('button', { type: 'button', class: 'popm-item tone-red', data: { act: 'acct-logout' }, on: { click: () => { close(); toast('msg_logout') } } }, ic('logout'), ' ', T('ac_logout'))]
@@ -420,8 +427,7 @@
   const centerFrame = () => {
     const box = el.devBox
     if (!box || state.device !== 'computer' || el.devWrap.dataset.pan !== '1') return
-    box.scrollLeft = Math.max(0, (box.scrollWidth - box.clientWidth) / 2)
-    paintFade()
+    glide(box, (box.scrollWidth - box.clientWidth) / 2, true)
   }
 
   const render = () => {
@@ -454,12 +460,37 @@
     const side = el.holder.querySelector('.app-side')
     if (side) side.querySelectorAll('.side-item').forEach((b) => { if (b.dataset.go) b.setAttribute('aria-current', b.dataset.go === hereItem(state.screen) ? 'page' : 'false'); else b.removeAttribute('aria-current') })
     hideBubble()
-    el.screen.querySelectorAll('[data-receipt]').forEach((r) => { r.setAttribute('tabindex', '0'); r.setAttribute('title', T('receipt')) })
+    el.screen.querySelectorAll('[data-receipt]').forEach((r) => { if (!r.querySelector('button.rowbtn')) r.setAttribute('tabindex', '0'); r.setAttribute('title', T('receipt')) })
+    el.screen.querySelectorAll('.fold').forEach((f) => f.fit())
     paintMarks()
   }
 
-  const go = (area, opts) => {
-    if (!opts || !opts.keepPlay) cancelPlay()
+  // Areas past the first load come as packs, downloaded when a visitor first opens one.
+  const PACKS = { shop: ['backup'] }
+  const loading = {}
+  let moreCss = null
+  let goNo = 0
+  let restTimer = 0
+  const tagIn = (parent, tag, props) => new Promise((resolve, reject) => {
+    const n = h(tag, Object.assign({ on: { load: resolve, error: () => { n.remove(); reject(new Error(tag)) } } }, props))
+    parent.append(n)
+  })
+  const need = (screen) => {
+    const pack = Object.keys(PACKS).find((k) => PACKS[k].includes(screen))
+    if (!pack) return Promise.reject(new Error(screen))
+    if (!loading[pack]) {
+      moreCss = moreCss || tagIn(document.head, 'link', { rel: 'stylesheet', href: 'demo-more.css' }).catch((e) => { moreCss = null; throw e })
+      const file = 'demo-' + pack + '.json'
+      const words = fetch(file).then((r) => { if (!r.ok) throw new Error(pack); return r.json() })
+      loading[pack] = Promise.all([words, moreCss])
+        .then(([d]) => { Object.assign(data.strings, d.strings); (data.packs || (data.packs = {}))[pack] = d.rows; return tagIn(document.body, 'script', { src: 'demo-' + pack + '.js' }) })
+        .catch((e) => { loading[pack] = null; throw e })
+    }
+    // Every caller asks for its own screen; a script that lacks it is downloaded again next time.
+    return loading[pack].then(() => { if (!screens[screen]) { loading[pack] = null; throw new Error(screen) } })
+  }
+
+  const show = (area) => {
     const same = area === state.screen
     const extra = EXTRA.includes(area)
     if (!extra) state.area = AREA_OF[area] || area
@@ -475,6 +506,41 @@
         if (!extra) window.dispatchEvent(new CustomEvent('bos-area', { detail: { id: AREA_OF[area] || area } }))
         resolve()
       }, reduced() ? 0 : 110)
+    })
+  }
+
+  // The button of an area still downloading says so: in the row of areas, on its "..." when folded away, and
+  // in the page's side list, which takes the row's place on wide screens.
+  let busyBtns = []
+  const busy = (area) => {
+    busyBtns.forEach((b) => b.removeAttribute('aria-busy'))
+    busyBtns = []
+    if (!area) return
+    const own = el.areaRow.button(area)
+    busyBtns = [own && own.isConnected ? own : el.areaRow.querySelector('.fold-more'), ...document.querySelectorAll('.rail-sub [data-area="' + area + '"]')].filter(Boolean)
+    busyBtns.forEach((b) => b.setAttribute('aria-busy', 'true'))
+  }
+  // Every choice makes an older one stale, whether its download or its scroll timer is still pending.
+  const newChoice = () => {
+    busy(null)
+    window.clearTimeout(restTimer)
+    return (goNo += 1)
+  }
+
+  // The old screen stays until the new one is here; only the newest choice is shown.
+  const go = (area, opts) => {
+    if (!opts || !opts.keepPlay) cancelPlay()
+    const no = newChoice()
+    if (screens[area]) return show(area)
+    busy(area)
+    return need(area).then(() => {
+      if (no !== goNo) return undefined
+      busy(null)
+      return show(area)
+    }, () => {
+      if (no !== goNo) return
+      busy(null)
+      toast('load_failed')
     })
   }
 
@@ -557,6 +623,39 @@
     })
   }
 
+  // Moves the sideways frame like a hand would. It stops when the visitor moves the frame, the play is
+  // cancelled or a newer move starts. A cancelled play gets the same error as from the other waits.
+  // keep: the move is not part of a play, so a cancel does not stop it.
+  const GLIDE_MS = 260
+  let glideNo = 0
+  const glide = (box, to, keep) => {
+    const no = (glideNo += 1)
+    const mine = token
+    const from = box.scrollLeft
+    const end = Math.max(0, Math.min(to, box.scrollWidth - box.clientWidth))
+    const place = (x) => { box.scrollLeft = x; paintFade() }
+    if (reduced() || document.hidden || Math.abs(end - from) < 2) { place(end); return Promise.resolve() }
+    return new Promise((resolve, reject) => {
+      const t0 = performance.now()
+      let last = from
+      let over = false
+      const cancelled = () => !keep && mine !== token
+      const stop = () => { over = true; if (cancelled()) reject(new Error('cancel')); else resolve() }
+      const step = (now) => {
+        if (over) return
+        if (no !== glideNo || cancelled() || Math.abs(box.scrollLeft - last) > 2) { stop(); return }
+        const k = Math.max(0, Math.min(1, (now - t0) / GLIDE_MS))
+        place(from + (end - from) * (1 - Math.pow(1 - k, 3)))
+        last = box.scrollLeft
+        if (k < 1) window.requestAnimationFrame(step)
+        else stop()
+      }
+      window.requestAnimationFrame(step)
+      // A hidden tab gets no frames.
+      window.setTimeout(() => { if (!over) { if (no === glideNo && !cancelled()) place(end); stop() } }, GLIDE_MS + 140)
+    })
+  }
+
   const reveal = (target) => {
     let a = target.parentElement
     while (a && a !== el.screen) {
@@ -565,27 +664,76 @@
         const ar = a.getBoundingClientRect()
         const tr = target.getBoundingClientRect()
         const k = el.scale || 1
-        if (tr.top < ar.top || tr.bottom > ar.bottom) a.scrollTo({ top: a.scrollTop + (tr.top - ar.top - ar.height / 3) / k, behavior: reduced() ? 'auto' : 'smooth' })
+        // At once: the ring is measured right after.
+        if (tr.top < ar.top || tr.bottom > ar.bottom) a.scrollTo({ top: a.scrollTop + (tr.top - ar.top - ar.height / 3) / k, behavior: 'auto' })
       }
       if (/(auto|scroll)/.test(cs.overflowX) && a.scrollWidth > a.clientWidth + 1) {
         const ar = a.getBoundingClientRect()
         const tr = target.getBoundingClientRect()
         const k2 = el.scale || 1
-        if (tr.left < ar.left || tr.right > ar.right) a.scrollTo({ left: a.scrollLeft + (tr.left - ar.left) / k2 - 20, behavior: reduced() ? 'auto' : 'smooth' })
+        if (tr.left < ar.left || tr.right > ar.right) a.scrollTo({ left: a.scrollLeft + (tr.left - ar.left) / k2 - 20, behavior: 'auto' })
       }
       a = a.parentElement
     }
+    // In Computer view on a narrow window the frame itself pans sideways, outside the screen.
+    const box = el.devBox
+    if (box && box.scrollWidth > box.clientWidth + 1) {
+      const br = box.getBoundingClientRect()
+      const tr = target.getBoundingClientRect()
+      // The right margin also clears the 34 px fade over that edge.
+      const from = br.left + 12
+      const to = br.right - 34
+      let by = 0
+      if (tr.width > to - from) by = tr.left + tr.width / 2 - br.left - br.width / 2
+      else if (tr.left < from) by = tr.left - from
+      else if (tr.right > to) by = tr.right - to
+      return by ? glide(box, box.scrollLeft + by) : Promise.resolve()
+    }
+    return Promise.resolve()
   }
 
-  const cancelPlay = () => {
+  // The next frame after a scroll, when the target is where it will stay. The timer covers a hidden tab.
+  const settle = () => {
+    const mine = token
+    return new Promise((resolve, reject) => {
+      const done = () => (mine === token ? resolve() : reject(new Error('cancel')))
+      window.requestAnimationFrame(done)
+      window.setTimeout(done, 100)
+    })
+  }
+
+  // A folded "Watch it" button is not in the page, so it is remembered.
+  const unmarkPlaying = () => {
+    if (el.playingBtn) el.playingBtn.classList.remove('playing')
+    el.playingBtn = null
+  }
+  const cancelPlay = (e) => {
+    // A play may have left "..." open. A pointer press inside that menu is the visitor's own, so it stays;
+    // a key closes it, and Escape or Tab get the "..." button back.
+    const wrap = e && e.target && e.target.closest ? e.target.closest('.popw') : null
+    const byKey = !!(e && e.type === 'keydown')
+    if (playing && (!wrap || byKey)) {
+      closeMenu()
+      const back = wrap && (e.key === 'Escape' || e.key === 'Tab') ? wrap.querySelector('[aria-haspopup]') : null
+      if (back) back.focus({ preventScroll: true })
+    }
     playing = false
+    playingKey = null
     token += 1
     ringOff()
-    document.querySelectorAll('.act.playing').forEach((b) => b.classList.remove('playing'))
+    unmarkPlaying()
   }
 
   const ops = {
-    go: async (a) => { if (state.screen !== a) { await go(a, { keepPlay: true }); await sleep(250) } },
+    // go() does not watch for a cancel, and a wait started after it would take the new token.
+    go: async (a) => {
+      if (state.screen === a) return
+      const mine = token
+      await go(a, { keepPlay: true })
+      // A screen that did not download ends the play as a cancel does.
+      if (mine !== token || state.screen !== a) throw new Error('cancel')
+      await sleep(250)
+    },
     wait: (ms) => sleep(ms),
     find: async (sel) => {
       for (let i = 0; i < 6; i += 1) {
@@ -600,8 +748,12 @@
       await ops.tap('[data-act=tab-' + name + ']')
     },
     tap: async (sel) => {
+      const act = sel.match(/^\[data-act=([\w-]+)\]$/)
+      const fold = act && !el.screen.querySelector(sel) ? el.screen.querySelector('.fold[data-fold~="' + act[1] + '"]') : null
+      if (fold) await ops.tap('[data-act=' + fold.querySelector('.fold-more').dataset.act + ']')
       const n = await ops.find(sel)
-      reveal(n)
+      await reveal(n)
+      await settle()
       await sleep(120)
       ringTo(n)
       await sleep(520)
@@ -612,7 +764,8 @@
     },
     type: async (sel, text) => {
       const n = await ops.find(sel)
-      reveal(n)
+      await reveal(n)
+      await settle()
       ringTo(n)
       await sleep(420)
       n.focus({ preventScroll: true })
@@ -625,19 +778,13 @@
       }
       await sleep(260)
     },
-    pick: async (sel, value) => {
-      const n = await ops.find(sel)
-      reveal(n)
-      await sleep(120)
-      ringTo(n)
-      await sleep(620)
-      n.value = value
-      n.dispatchEvent(new Event('change', { bubbles: true }))
-      await sleep(420)
-    },
     clear: async (sel) => {
       const n = await ops.find(sel)
       if (!n.value) return
+      await reveal(n)
+      await settle()
+      ringTo(n)
+      await sleep(300)
       n.value = ''
       n.dispatchEvent(new Event('input', { bubbles: true }))
       await sleep(180)
@@ -670,10 +817,14 @@
     count_match: async () => { await ops.go('count'); await ops.tap('[data-act=ctab-all]'); await ops.tap('[data-act=st-oat-soap]'); await ops.tap('[data-act=match-oat-soap]') },
     count_submit: async () => { await ops.go('count'); if (!ops.counted()) await fillCount(); await ops.tap('[data-act=submit]'); await ops.tap('[data-act=review-submit]') },
     count_waiting: async () => { await ops.go('count'); if (!Object.keys(state.count.waiting).length) { if (!ops.counted()) await fillCount(); await ops.tap('[data-act=submit]'); await ops.tap('[data-act=review-submit]') } await ops.tap('[data-act=ctab-wait]') },
+    backup_make: async () => { await ops.go('backup'); await ops.tap('[data-act=bk-export]'); await ops.tap('[data-act=bk-create]'); await ops.wait(1600) },
+    backup_check: async () => { await ops.go('backup'); await ops.tap('[data-act=bk-doctor]'); await ops.tap('[data-act=bk-run]'); await ops.wait(1000) },
+    backup_drive: async () => { await ops.go('backup'); await ops.tap('[data-act=bk-drive]'); if (!(state.backup && state.backup.drive)) await ops.tap('[data-act=bk-connect]'); await ops.tap('[data-act=bk-sync]') },
+    backup_restore: async () => { await ops.go('backup'); await ops.tap('[data-act=bk-restore]'); await ops.tap('[data-act=bk-restore-go]') },
     reports_range: async () => { await ops.go('reports'); await ops.tap('[data-act=range-week]'); await ops.tap('[data-act=show]'); await sleep(400); await ops.tap('[data-act=range-month30]'); await ops.tap('[data-act=show]') },
-    reports_overview: async () => { await ops.go('reports'); await ops.tap('[data-act=range-today]'); await ops.tap('[data-act=show]'); await ops.pick('[data-act=view-select]', 'overview') },
-    reports_receipts: async () => { await ops.go('reports'); await ops.pick('[data-act=view-select]', 'receipts') },
-    reports_methods: async () => { await ops.go('reports'); if (state.reports.view === 'methods') await ops.pick('[data-act=view-select]', 'overview'); await ops.tap('[data-act=view-methods]') },
+    reports_overview: async () => { await ops.go('reports'); await ops.tap('[data-act=range-today]'); await ops.tap('[data-act=show]'); await ops.tap('[data-act=view-overview]') },
+    reports_receipts: async () => { await ops.go('reports'); await ops.tap('[data-act=view-receipts]') },
+    reports_methods: async () => { await ops.go('reports'); await ops.tap('[data-act=view-methods]') },
     customers_search: async () => { await ops.go('customers'); await ops.type('[data-act=cu-search]', 'sre') },
     customers_open: async () => { await ops.go('customers'); await ops.clear('[data-act=cu-search]'); await ops.tap('[data-act=cu-c1]'); await sleep(500); await ops.tap('[data-act=cd-purchases]') },
     customers_add: async () => { await ops.go('customers'); await ops.tap('[data-act=add-customer]'); await ops.type('[data-act=add-name]', 'Kunthea Pich'); await ops.tap('[data-act=add-save]') }
@@ -697,19 +848,26 @@
 
   const play = async (area, act, button) => {
     cancelPlay()
+    // A play on the shown screen never calls go, so it makes the older choice stale itself.
+    newChoice()
     const mine = token
     playing = true
     playingKey = area + '_' + act
+    el.playingBtn = button
     button.classList.add('playing')
     try {
-      if (state.screen !== area && !(area === 'receipts' && act === 'size')) { await go(area, { keepPlay: true }) }
+      // The receipt size play opens its own screen.
+      const opens = !(area === 'receipts' && act === 'size')
+      if (opens && state.screen !== area) await go(area, { keepPlay: true })
+      // A screen that did not download ends the play here.
+      if (mine !== token || (opens && state.screen !== area)) throw new Error('cancel')
       await ensureStageVisible(area)
       await PLAYS[area + '_' + act]()
     } catch (e) {
       if (e && e.message !== 'cancel') console.warn(e.message)
     } finally {
       if (playUndo) { const undo = playUndo; playUndo = null; undo(); changed() }
-      if (mine === token) { ringOff(); playingKey = null; el.acts.querySelectorAll('.playing').forEach((b) => b.classList.remove('playing')); playing = false }
+      if (mine === token) { ringOff(); playingKey = null; unmarkPlaying(); playing = false }
     }
   }
 
@@ -728,6 +886,23 @@
     el.builtFor = headKey()
   }
 
+  // Wide screens have room for every "Watch it" button; narrower ones fold them into "...".
+  const buildActs = (a) => {
+    const wide = window.matchMedia(WIDE_QUERY).matches
+    const label = (act) => T('p_' + a.id + '_' + act)
+    el.acts.classList.toggle('folds', !wide)
+    if (wide) {
+      el.acts.replaceChildren(...a.acts.map((act) => h('button', { type: 'button', class: 'opt act', data: { play: a.id + '_' + act }, on: { click: (e) => play(a.id, act, e.currentTarget) } }, ic('play'), h('span', { 'data-clamp': '' }, label(act)))))
+    } else {
+      const now = a.acts.find((act) => playingKey === a.id + '_' + act)
+      const row = foldRow({ label: T('a_' + a.id), more: T('more_actions'), onText: T('fold_on'), act: 'play', btn: 'opt', fill: true, current: now || null,
+        items: a.acts.map((act) => ({ v: act, text: label(act), icon: 'play', act: 'play-' + act, data: { play: a.id + '_' + act }, run: () => { row.paint(act); play(a.id, act, row.button(act)) } })) })
+      el.acts.replaceChildren(row)
+    }
+    const on = el.acts.querySelector('[data-play="' + playingKey + '"]')
+    if (on) { on.classList.add('playing'); el.playingBtn = on }
+  }
+
   const buildHead = () => {
     if (EXTRA.includes(state.screen)) { buildHeadExtra(); return }
     const a = areaById(state.area)
@@ -735,14 +910,16 @@
     el.headName.textContent = T('a_' + a.id)
     el.headLine.textContent = T('l_' + a.id)
     el.sideLine.textContent = T('l_' + a.id)
-    const tagKey = a.pro ? 'from_pro' : 'loyalty_pro'
-    el.headPill.hidden = !(a.pro || a.loy)
+    const tagKey = a.tag || (a.pro ? 'from_pro' : 'loyalty_pro')
+    const tagged = !!(a.tag || a.pro || a.loy)
+    el.headPill.hidden = !tagged
     el.headPill.setAttribute('title', T(tagKey))
     el.headPill.setAttribute('aria-label', T(tagKey))
     el.headPill.firstChild.textContent = T(tagKey)
-    el.pillRow.hidden = !(a.pro || a.loy)
+    el.headPill.lastChild.textContent = tagKey.endsWith('_max') ? 'Max' : 'Pro'
+    el.pillRow.hidden = !tagged
     el.pillRow.firstChild.textContent = T(tagKey)
-    el.acts.replaceChildren(...a.acts.map((act) => h('button', { type: 'button', class: 'opt act' + (playingKey === a.id + '_' + act ? ' playing' : ''), data: { play: a.id + '_' + act }, on: { click: (e) => play(a.id, act, e.currentTarget) } }, ic('play'), h('span', { 'data-clamp': '' }, T('p_' + a.id + '_' + act)))))
+    buildActs(a)
     el.headLine.setAttribute('data-clamp', '')
     el.sideLine.setAttribute('data-clamp', '')
     el.builtFor = a.id
@@ -751,12 +928,13 @@
 
   const paintAreas = () => {
     if (el.builtFor !== headKey()) buildHead()
-    el.tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(!EXTRA.includes(state.screen) && b.dataset.area === state.area)))
+    el.areaRow.paint(EXTRA.includes(state.screen) ? null : state.area)
   }
 
   const buildAreas = () => {
-    el.tabs.replaceChildren(...AREAS.map((a) => h('button', { type: 'button', class: 'opt', 'aria-pressed': 'false', data: { area: a.id }, on: { click: () => select(a.id, { scroll: false }) } }, ic(a.icon), h('span', null, T('t_' + a.id)))))
-    el.tabs.setAttribute('aria-label', T('areas_label'))
+    el.areaRow = foldRow({ label: T('areas_label'), more: T('more_actions'), onText: T('fold_on'), act: 'area', btn: 'opt', fill: true, moreW: 44, current: state.area, onPick: (id) => select(id, { scroll: false }),
+      items: AREAS.map((a) => ({ v: a.id, text: T('t_' + a.id), icon: a.icon, act: 'area-' + a.id, data: { area: a.id } })) })
+    el.tabs.replaceChildren(el.areaRow)
     buildHead()
     paintAreas()
   }
@@ -764,6 +942,8 @@
   const select = (area, opts) => {
     if (opts && opts.scroll && pinned()) jumpTo(areaIdx(area))
     if (area !== state.screen) return go(area)
+    // The screen already shown is chosen again: one still downloading is no longer wanted.
+    newChoice()
     return Promise.resolve()
   }
 
@@ -829,14 +1009,15 @@
     el.screen.addEventListener('focusin', (e) => { const t = e.target.closest ? e.target.closest('[data-hint]') : null; if (t && t.matches(':focus-visible')) bubbleFor(t) })
     el.screen.addEventListener('focusout', () => hideBubble())
     el.screen.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideBubble() })
-    el.screen.addEventListener('pointerdown', () => { cancelPlay(); if (state.hints) hideBubble() }, true)
-    ;['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown', 'mousedown'].forEach((ev) => document.addEventListener(ev, (e) => { if (e.isTrusted && token > 0 && playing) cancelPlay() }, { capture: true, passive: true }))
+    el.screen.addEventListener('pointerdown', (e) => { cancelPlay(e); if (state.hints) hideBubble() }, true)
+    ;['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown', 'mousedown'].forEach((ev) => document.addEventListener(ev, (e) => { if (e.isTrusted && token > 0 && playing) cancelPlay(e) }, { capture: true, passive: true }))
     el.screen.addEventListener('scroll', () => { hideBubble(); paintMarks() }, true)
     el.screen.addEventListener('animationend', () => { if (state.hints) paintMarks() }, true)
     const stillIfHidden = () => el.stageBox.classList.toggle('still', document.hidden)
     document.addEventListener('visibilitychange', stillIfHidden)
     stillIfHidden()
-    const refit = () => { fit(); paintMarks() }
+    const refit = () => { fit(); mount.querySelectorAll('.fold').forEach((f) => f.fit()); paintMarks() }
+    window.matchMedia(WIDE_QUERY).addEventListener('change', () => { el.builtFor = null; paintAreas() })
     window.addEventListener('resize', refit)
     window.addEventListener('orientationchange', () => window.setTimeout(refit, 60))
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit)
@@ -884,7 +1065,7 @@
     today = day.today
     state.sales = core.buildSales(data, today, day.sec)
     state.receipt.id = state.sales.filter((s) => s.ago === 0).sort((a, b) => (a.time < b.time ? -1 : 1))[0].receipt
-    el.tabs = h('div', { class: 'seg area-tabs', role: 'group', 'aria-label': T('areas_label') })
+    el.tabs = h('div', { class: 'area-tabs' })
     buildStage()
     el.sticky = h('div', { class: 'stage-sticky' }, el.stageBox)
     el.track = h('div', { class: 'try-track' }, el.sticky, h('div', { class: 'stretches', 'aria-hidden': 'true' }, STRETCH.map((k) => { const d = h('div', { class: 'stretch' }); d.style.height = (k * 100) + 'vh'; return d })))

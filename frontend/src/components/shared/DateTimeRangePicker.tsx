@@ -190,7 +190,7 @@ export default function DateTimeRangePicker({
       // to <body>, outside rootRef) must NOT close the panel -- otherwise
       // choosing a month or year slams the whole picker shut before the
       // navigation lands.
-      if (target && typeof target.closest === 'function' && target.closest('[data-app-select-menu]')) return
+      if (target && typeof target.closest === 'function' && target.closest('[data-app-select-menu], [data-portal-menu-content]')) return
       if (rootRef.current?.contains(target as Node) || panelRef.current?.contains(target as Node)) return
       setOpen(false)
     }
@@ -374,7 +374,7 @@ export default function DateTimeRangePicker({
   // a wrapping host moves its neighbouring buttons down before it would ever
   // squeeze a time out of the box -- measured from the real text, in any font.
   const triggerEndpoint = ({ date, time }: TriggerEndpoint) => (
-    <span className={`inline-flex min-w-0 items-baseline justify-center ${time ? 'gap-0.5 tracking-tight' : 'gap-1'} whitespace-nowrap tabular-nums leading-none overflow-hidden ${compactTriggerLabels ? 'text-[clamp(11px,2.75vw,12px)]' : 'text-[clamp(11px,3vw,14px)]'}`}>
+    <span className={`inline-flex min-w-0 items-baseline justify-center ${time ? 'gap-0.5 tracking-tight' : 'gap-1'} whitespace-nowrap tabular-nums leading-none overflow-hidden ${compactTriggerLabels ? 'text-[clamp(11px,3.35vw,12px)]' : 'text-[clamp(11px,3.35vw,14px)]'}`}>
       <span>{date}</span>
       {time ? <span className="font-medium opacity-80">{time}</span> : null}
     </span>

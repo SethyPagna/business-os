@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { useApp } from '../../AppContext.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
+import Sentences from '../shared/Sentences.tsx'
 import { shiftRielCountInvalid, type ShiftCountIssue } from './shiftCountRules.ts'
 
 /**
@@ -99,7 +100,7 @@ export default function ShiftCountPair({ label, usd, khr, onUsd, onKhr, usdLabel
         </span>
       </div>
       {rielInvalid ? <p className="ui-error-field mt-1 text-right" role="alert" data-riel-cash-error>{t('riel_cash_not_hundreds')}</p> : null}
-      <p className="mt-1 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{hint ?? t('shift_blank_count_hint')}</p>
+      <p className="mt-1 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400"><Sentences text={hint ?? t('shift_blank_count_hint')} /></p>
     </div>
   )
 }

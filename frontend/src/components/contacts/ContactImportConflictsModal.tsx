@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useMemo, useState } from 'react'
 import Merge from 'lucide-react/dist/esm/icons/merge.js'
 import { ConflictIcon, CONFLICT_ICON_CLASS } from '../shared/ConflictIcon.ts'
@@ -20,6 +21,7 @@ import {
   type ContactReviewSort as ReviewSort,
   type ContactRowChoice as RowChoice,
 } from './contactImportReviewModel'
+import { normalizeContactName } from '../../utils/contactName'
 
 type TranslateFn = (key: string) => string | undefined
 type NotifyFn = (message: string, tone?: string) => void
@@ -249,8 +251,8 @@ export default function ContactImportConflictsModal({ jobId, entityLabel, t, not
       notify(tr('contacts_import_conflict_name_required', 'Enter a name for this contact before saving'), 'error')
       return
     }
-    const existingNames = new Set(rows.map((r) => String(r.data?.name || '').trim().toLowerCase()).filter(Boolean))
-    if (existingNames.has(newName.toLowerCase()) && newName.toLowerCase() !== String(row.data?.name || '').trim().toLowerCase()) {
+    const existingNames = new Set(rows.map((r) => normalizeContactName(r.data?.name)).filter(Boolean))
+    if (existingNames.has(normalizeContactName(newName)) && normalizeContactName(newName) !== normalizeContactName(row.data?.name)) {
       // Only a soft heads-up against colliding with another row already
       // queued in this same review list -- the real, authoritative check
       // (against the live database, including this row's own new
@@ -416,10 +418,10 @@ export default function ContactImportConflictsModal({ jobId, entityLabel, t, not
     <Modal title={<span className="inline-flex min-w-0 items-center gap-2"><ConflictIcon aria-hidden="true" className={`h-4 w-4 shrink-0 ${CONFLICT_ICON_CLASS}`} /><span className="min-w-0">{tr('contacts_import_conflicts_title', 'Resolve name conflicts').replace('{type}', entityLabel)}</span></span>} onClose={onClose} size="lg" draggable unsavedChanges={{ dirty: hasTypedRenameDraft }}>
       <div className="space-y-4">
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          {tr(
+          <Sentences text={tr(
             'contacts_import_conflicts_intro',
             'Review name and phone conflicts before importing. Every action says exactly what will happen, and saved choices remain when you change pages or reopen this review.',
-          )}
+          )} />
         </p>
 
         {loading ? (
@@ -428,7 +430,7 @@ export default function ContactImportConflictsModal({ jobId, entityLabel, t, not
             {tr('loading', 'Loading...')}
           </div>
         ) : error ? (
-          <div role="alert" className="ui-error my-4 text-center">{error}</div>
+          <div role="alert" className="ui-error my-4 text-center"><Sentences text={error} /></div>
         ) : total === 0 && !searchQuery && conflictFilter === 'all' ? (
           <div className="flex items-center gap-2 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-700 dark:border-green-900/40 dark:bg-green-900/10 dark:text-green-400">
             <CheckCircle2 className="h-4 w-4" />

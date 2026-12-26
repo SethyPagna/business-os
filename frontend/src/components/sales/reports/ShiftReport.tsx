@@ -1,3 +1,4 @@
+import Sentences from '../../shared/Sentences.tsx'
 import { useEffect, useMemo, useState } from 'react'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import Printer from 'lucide-react/dist/esm/icons/printer.js'
@@ -150,7 +151,7 @@ export default function ShiftReport(p: ReportViewProps) {
           vertically, so the list a search box drops would be cut off there.
           Here it floats over the report below it. It is never disabled while
           a page loads -- that would drop the keyboard mid-word. */}
-      <p className="text-xs text-gray-500 dark:text-gray-400">{tr('shift_opening_time_filter', 'Opening time; each selected shift is reported in full.')}</p>
+      <p className="text-xs text-gray-500 dark:text-gray-400"><Sentences text={tr('shift_opening_time_filter', 'Opening time; each selected shift is reported in full.')} /></p>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <SuggestionTextInput
           id="shift-report-search"

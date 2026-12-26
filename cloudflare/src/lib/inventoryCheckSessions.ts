@@ -1,13 +1,14 @@
 import type { D1Compat } from './db'
 import type { SessionUser } from './auth'
 import { resolveLowStockConfig, type LowStockConfig } from './lowStockSettings'
-import { canApproveInventoryCounts, canApproveInventoryCountTasks, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, projectInventoryCheckProduct, validateInventoryCheckQuery } from './inventoryCheckAccess'
+import { canApproveInventoryCounts, canApproveInventoryCountTasks, ownCountBars, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, projectInventoryCheckProduct, validateInventoryCheckQuery } from './inventoryCheckAccess'
+import { unitsForViewer } from './countSpread'
 import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, newerCountSql, readSessionCountedUnits, type StockUnit, closedTaskIds, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, readTaskLeftToCount, reopenedTaskIds, TASK_COUNTABLE_SQL, taskItemCountableSql, taskLeftSql, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy, taskCountedByActorSql } from './inventoryCheckTasks'
 import { buildInventoryCheckStockQuery, readInventoryCheckStock, resetInventoryCheckStockSchemaMemo, type InventoryCheckStockRow } from './inventoryCheckStock'
 import { buildInventoryCheckProductMembershipQuery } from './inventoryCheckProducts'
 import { hasPermission, isAdminControlUser } from './permissions'
 import { stockVisibleProductSql } from './productStockGuard'
-import { INVENTORY_CHECK_LOTS_OF_PRODUCTS_SQL, lotOfRow, type LotRow } from './inventoryCheckLots'
+import { datesCannotTellSql, INVENTORY_CHECK_LOTS_OF_PRODUCTS_SQL, lotOfRow, type LotRow } from './inventoryCheckLots'
 import { actorSnapshot } from './actorSnapshot'
 import { productsInFlight } from './inventoryCheckPlan'
 import { localDateExpr } from './businessDateWindow'
@@ -344,7 +345,7 @@ async function sessionApproval(db: D1Compat, actor: Actor, id: string, options: 
 async function countReview(actor: Actor, row: SessionRow, taskOpen: boolean, another: () => Promise<boolean>): Promise<InventoryCheckCountReview | undefined> {
   const state = row.approval_state
   if ((state !== 'waiting' && state !== 'approved') || [TASK_MEMBERSHIP, PICKUP_MEMBERSHIP].includes(membershipOf(row))) return undefined
-  const canApprove = state === 'waiting' && !taskOpen && canApproveInventoryCountTasks(actor) && !(row.created_by === actor.id && await another())
+  const canApprove = state === 'waiting' && !taskOpen && canApproveInventoryCountTasks(actor) && !(row.created_by === actor.id && ownCountBars(actor) && await another())
   return { state, waiting_at: row.waiting_at ?? null, approved_at: state === 'approved' ? row.approved_at ?? null : null,
     ...(state === 'approved' && row.approved_by != null && row.approved_by_name && canSeeStaffIdentity(actor, row.approved_by) ? { approved_by_name: row.approved_by_name } : {}),
     can_approve: canApprove, ...(taskOpen ? { task_open: true as const } : {}) }
@@ -386,8 +387,9 @@ export async function getInventoryCheckSession(db: D1Compat, principal: Inventor
 export async function readInventoryCheckSessionUnits(db: D1Compat, principal: InventoryCheckPrincipal, id: string, limit: number, all = false): Promise<StockUnit[] | null> {
   const actor = await currentInventoryCheckActor(db, principal); await schemaReady(db)
   const session = await sessionRow(db, actor, id)
-  if (!getInventoryCheckAccess(actor).fields.stock) return null
-  const units = await readSessionCountedUnits(db, { organization: session.organization_id, id, limit })
+  const { fields } = getInventoryCheckAccess(actor)
+  if (!fields.stock) return null
+  const units = unitsForViewer(await readSessionCountedUnits(db, { organization: session.organization_id, id, limit }), fields.received)
   return all ? units : units.filter((unit) => unit.differs)
 }
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
@@ -533,6 +535,7 @@ async function commit(db: D1Compat, principal: InventoryCheckPrincipal, actor: A
     if (text.includes('inventory_check_task_not_found')) fail(404, 'inventory_check_task_not_found')
     if (text.includes('inventory_check_task_closed')) fail(409, 'inventory_check_task_closed')
     if (text.includes('inventory_check_task_picked_up')) fail(409, 'inventory_check_task_picked_up')
+    if (text.includes('inventory_check_total_only')) fail(409, 'inventory_check_total_only')
     if (text.includes('inventory_check_lots_incomplete')) fail(409, 'inventory_check_lots_incomplete')
     if (text.includes('inventory_check_conflict') || text.includes('inventory_check_baseline_changed')) {
       physicalSignature = undefined // a refused guard may mean the remembered signature is stale; the next attempt reads it again
@@ -734,6 +737,9 @@ function supersedeStatements(params: Record<string, unknown>): Statement[] {
 }
 /** A differing count with no typed note carries this sentence; the page shows its own translation in its place. */
 export const DEFAULT_COUNT_NOTE = 'Count differs from stock'
+// Lenient for ONE release (lead, 26 Dec): a page without `reasons: 1` has no Reason field, so its differing count is recorded with the sentence above, as before.
+// Release 40 is the first whose page sends the mark; release 41 drops this and asks every request.
+const asksForReasons = (body: Record<string, unknown>): boolean => body.reasons === 1
 /** What a submission told about the approvals it ended: the ones the system ended (every line replaced, no person involved) and the ones a PERSON's rejected lines ended (decided by that approver). */
 export type ReplacedApprovals = { sessionIds: string[]; byPerson?: Array<{ sessionId: string; by: string; rejectedLines: number }> }
 async function announceReplaced(announce: ((replaced: ReplacedApprovals) => Promise<void>) | undefined, rows: unknown[] | undefined): Promise<void> {
@@ -846,7 +852,8 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
     const baseline = byId.get(line.productId), quantity = baseline?.quantity ?? null
     const matched = access.fields.stock && quantity !== null && Math.abs(quantity - line.counted) <= COUNT_EPSILON
     const state: 'done' | 'issue' = !access.fields.stock || matched ? 'done' : 'issue'
-    return { line, baseline, matched, state, reason: state === 'issue' ? line.note ?? DEFAULT_COUNT_NOTE : null }
+    // Without the stock field nobody is asked (that would tell them it differs). Their line is Done, and a Done line holds no reason (CHECK, migration 0259).
+    return { line, baseline, matched, state, reason: state === 'issue' ? line.note ?? (asksForReasons(body) ? null : DEFAULT_COUNT_NOTE) : null }
   })
   // The figure the counter saw is checked against the stock of now by the server, never trusted: a count that differs is measured from that stock, so a screen that is
   // out of date (or a made-up figure) is a recount. Only a viewer who sees stock has a screen to be out of date; for everyone else the figure means nothing and is ignored.
@@ -854,6 +861,11 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
     && !item.matched && Math.abs(item.baseline.quantity - item.line.seen) > COUNT_EPSILON
   const stale = resolved.filter(item => (item.line.checked && !item.matched) || staleScreen(item)).map(item => item.line.productId)
   if (stale.length) fail(409, 'inventory_check_stock_changed', { productIds: stale })
+  // Judged against the stock of now. A line the person saw as a match is a stale screen, not a missing reason.
+  const unexplained = resolved.filter(item => item.state === 'issue' && !item.reason)
+  const movedSince = unexplained.filter(item => item.line.seen !== null && Math.abs(item.line.seen - item.line.counted) <= COUNT_EPSILON)
+  if (movedSince.length) fail(409, 'inventory_check_stock_changed', { productIds: movedSince.map(item => item.line.productId) })
+  if (unexplained.length) fail(400, 'inventory_check_reason_required', { productIds: unexplained.map(item => item.line.productId) })
   const now = new Date().toISOString(), id = crypto.randomUUID()
   const members = await Promise.all(resolved.map(async item => ({ product_id: item.line.productId, product: productById.get(item.line.productId), baseline: item.baseline,
     state: item.state, counted: item.line.counted, reason: item.reason,
@@ -927,6 +939,7 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
 // the approval plan work as they always did; the lines ride in inventory_check_lot_lines. A refused stale figure answers with the figures of now, read only on that refusal path.
 type LotLine = { batchId: number; scope: 'lot' | 'branch'; counted: number; seen: number | null }
 // A plain line (countedQuantity / seenQuantity, as the older writer takes it) counts the product's branch total with no received-date lines: a submission may mix both kinds.
+// A count is one total per product (owner A203): a line may carry that total AND its received dates (`plain` beside `lots`), and the dates must then add up to it.
 type LotSubmissionLine = { productId: number; checked: boolean; note: string | null; lots: LotLine[]; plain?: { counted: number; seen: number | null } }
 const LOT_SUBMISSION_LINE_KEYS = new Set(['productId', 'lots', 'checked', 'note'])
 const PLAIN_SUBMISSION_LINE_KEYS = new Set(['productId', 'countedQuantity', 'seenQuantity', 'checked', 'note'])
@@ -943,7 +956,8 @@ function lotSubmissionLine(value: unknown, sighted: boolean, perProduct: number)
     if (sighted && plainSeen === null) fail(400, 'inventory_check_invalid_request')
     return { productId: positive(line.productId), checked: line.checked === true, note: plainNote, lots: [], plain: { counted: submissionQuantity(line.countedQuantity), seen: sighted ? plainSeen : null } }
   }
-  if (Object.keys(line).some(key => !LOT_SUBMISSION_LINE_KEYS.has(key))) fail(400, 'inventory_check_invalid_request')
+  const totalled = line.countedQuantity !== undefined
+  if (Object.keys(line).some(key => !(totalled ? PLAIN_SUBMISSION_LINE_KEYS.has(key) || key === 'lots' : LOT_SUBMISSION_LINE_KEYS.has(key)))) fail(400, 'inventory_check_invalid_request')
   if (line.checked !== undefined && typeof line.checked !== 'boolean') fail(400, 'inventory_check_invalid_request')
   const note = line.note == null ? null : typeof line.note === 'string' ? line.note.trim() || null : fail(400, 'inventory_check_invalid_note')
   if (note !== null && note.length > 500) fail(400, 'inventory_check_invalid_note')
@@ -960,7 +974,11 @@ function lotSubmissionLine(value: unknown, sighted: boolean, perProduct: number)
   // A product is counted by received date or by its branch total, not both; a received date is counted once.
   if (lots.some(lot => lot.scope === 'branch') && lots.length !== 1) fail(400, 'inventory_check_invalid_request')
   if (new Set(lots.map(lot => lot.batchId)).size !== lots.length) fail(400, 'inventory_check_invalid_id')
-  return { productId: positive(line.productId), checked: line.checked === true, note, lots }
+  if (!totalled) return { productId: positive(line.productId), checked: line.checked === true, note, lots }
+  if (lots.some(lot => lot.scope !== 'lot')) fail(400, 'inventory_check_invalid_request')
+  const seen = line.seenQuantity == null ? null : submissionQuantity(line.seenQuantity)
+  if (sighted && seen === null) fail(400, 'inventory_check_invalid_request')
+  return { productId: positive(line.productId), checked: line.checked === true, note, lots, plain: { counted: submissionQuantity(line.countedQuantity), seen: sighted ? seen : null } }
 }
 /** The quantity a line stands for right now: the received date's quantity at the branch, or the branch quantity for a branch-total line. */
 const LIVE_LINE_SQL = (line: string) => `CASE json_extract(${line},'$.scope')
@@ -970,16 +988,16 @@ const ACTIVE_LOT_SQL = (productId: string, batchId?: string) => `EXISTS(SELECT 1
   WHERE pb.variant_product_id=${productId} AND pb.is_active=1${batchId ? ` AND pb.id=${batchId}` : ''})`
 // A count that names SOME of a product's stocked received dates is not a count of the product: the dates it leaves out were never counted, yet the item would read Done. So every stocked date
 // (active, quantity above 0 at this branch: the list /lots answers) of a product counted by date must be named, and the batch refuses (409 inventory_check_lots_incomplete) when one is not. That
-// is how a stock-in on another device is caught: its new date is not on the screen that counted. One exemption: a product stocked on MORE dates than one count may carry
-// (getPlanLimits.inventoryCheckLotLinesPerProduct) can never name them all, so it is counted on the dates the page lists, exactly as before (the popover says more dates exist). The rule needs
-// no per-line work: one pass over the stocked dates of the submitted products, each tested against the set of named batch ids (built once); the cap test runs only for a date that is missing.
+// is how a stock-in on another device is caught: its new date is not on the screen that counted. The rule needs no per-line work: one pass over the stocked dates of the submitted products, each
+// tested against the set of named batch ids (built once).
+// Before that, a product whose dates cannot stand for its stock (they do not add up to the branch, or it is stocked on more dates than one count may carry,
+// getPlanLimits.inventoryCheckLotLinesPerProduct) is refused by date altogether (409 inventory_check_total_only): it is counted as one total.
+const TOTAL_ONLY_SQL = `SELECT p.value AS product_id FROM json_each(@lotProducts) p WHERE ${datesCannotTellSql('p.value', 'COALESCE(SUM(bbs.quantity>0),0)>@perProduct')}`
 const UNNAMED_STOCKED_LOT_SQL = `SELECT p.value AS product_id FROM json_each(@lotProducts) p
   CROSS JOIN product_batches pb ON pb.variant_product_id=p.value
   CROSS JOIN branch_batch_stock bbs ON bbs.batch_id=pb.id AND bbs.branch_id=@branchId
   WHERE pb.is_active=1 AND bbs.quantity>0
-    AND pb.id NOT IN (SELECT json_extract(e.value,'$.batch_id') FROM json_each(@lines) e WHERE json_extract(e.value,'$.scope')='lot')
-    AND (SELECT COUNT(*) FROM (SELECT 1 FROM product_batches q CROSS JOIN branch_batch_stock qs ON qs.batch_id=q.id AND qs.branch_id=@branchId
-      WHERE q.variant_product_id=p.value AND q.is_active=1 AND qs.quantity>0 LIMIT @capPlusOne))<=@perProduct`
+    AND pb.id NOT IN (SELECT json_extract(e.value,'$.batch_id') FROM json_each(@lines) e WHERE json_extract(e.value,'$.scope')='lot')`
 export async function createInventoryCheckLotSubmission(db: D1Compat, principal: InventoryCheckPrincipal, input: unknown,
   options: { approvals?: boolean; maxLines: number; maxProducts: number; maxLinesPerProduct: number; onApprovalCreated?: (created: { sessionId: string }) => Promise<void>; onApprovalsReplaced?: (replaced: ReplacedApprovals) => Promise<void> }) {
   const body = object(input), actor = await currentInventoryCheckActor(db, principal, true); await schemaReady(db)
@@ -993,6 +1011,9 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
   const productIds = lines.map(line => line.productId)
   if (new Set(productIds).size !== productIds.length) fail(400, 'inventory_check_invalid_id')
   if (lines.reduce((sum, line) => sum + Math.max(1, line.lots.length), 0) > options.maxLines) fail(400, 'inventory_check_too_many_lines')
+  // The page's addition is never trusted: with the shown figures of the dates guarded in the batch and every stocked date named, this proves total = dates = the whole product.
+  const offTotal = lines.filter(line => line.plain && line.lots.length && Math.abs(line.lots.reduce((sum, lot) => sum + lot.counted, 0) - line.plain.counted) > COUNT_EPSILON).map(line => line.productId)
+  if (offTotal.length) fail(400, 'inventory_check_dates_not_total', { productIds: offTotal })
   const title = body.title === undefined ? '' : typeof body.title === 'string' ? body.title.trim() : fail(400, 'inventory_check_invalid_title')
   if (title.length > 120) fail(400, 'inventory_check_invalid_title')
   if (!sighted && lines.some(line => line.checked)) fail(400, 'inventory_check_invalid_request')
@@ -1014,10 +1035,12 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
     // Every typed date must equal what it showed: a shortage on one date and a surplus on another (sums equal) is still two wrong figures.
     const matched = seen !== null && Math.abs(seen - counted) <= COUNT_EPSILON && line.lots.every(lot => lot.seen !== null && Math.abs(lot.seen - lot.counted) <= COUNT_EPSILON)
     const state: 'done' | 'issue' = !sighted || matched ? 'done' : 'issue'
-    return { line, counted, seen, matched, state, reason: state === 'issue' ? line.note ?? DEFAULT_COUNT_NOTE : null }
+    return { line, counted, seen, matched, state, reason: state === 'issue' ? line.note ?? (asksForReasons(body) ? null : DEFAULT_COUNT_NOTE) : null }
   })
   const stale = resolved.filter(item => item.line.checked && !item.matched).map(item => item.line.productId)
   if (stale.length) fail(409, 'inventory_check_stock_changed', { productIds: stale })
+  const unexplained = resolved.filter(item => item.state === 'issue' && !item.reason).map(item => item.line.productId)
+  if (unexplained.length) fail(400, 'inventory_check_reason_required', { productIds: unexplained })
   const now = new Date().toISOString(), id = crypto.randomUUID()
   const members = await Promise.all(resolved.map(async item => ({ product_id: item.line.productId, product: productById.get(item.line.productId), baseline: item.seen,
     state: item.state, counted: item.counted, reason: item.reason,
@@ -1027,7 +1050,8 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
     members: JSON.stringify(members), lines: JSON.stringify(lotLines),
     plain: JSON.stringify(resolved.filter(item => item.line.plain).map(item => ({ product_id: item.line.productId, seen: item.line.plain!.seen }))), count: productIds.length, sighted: sighted ? 1 : 0, eps: COUNT_EPSILON }
   const lotProducts = resolved.filter(item => item.line.lots.some(lot => lot.scope === 'lot')).map(item => item.line.productId)
-  const incompleteParams = { lotProducts: JSON.stringify(lotProducts), lines: params.lines, branchId, perProduct: options.maxLinesPerProduct, capPlusOne: options.maxLinesPerProduct + 1 }
+  const totalOnlyParams = { lotProducts: JSON.stringify(lotProducts), branchId, perProduct: options.maxLinesPerProduct, eps: COUNT_EPSILON }
+  const incompleteParams = { lotProducts: totalOnlyParams.lotProducts, lines: params.lines, branchId }
   const supersede = options.approvals ? supersedeStatements({ ...params, submitted: JSON.stringify(productIds), key, hash }) : []
   const lineAlias = 'e.value'
   const statements: Statement[] = [
@@ -1043,8 +1067,9 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
     // A plain line is measured against the branch total the counter saw, inside the same batch.
     ...(sighted ? [guard(`NOT EXISTS(SELECT 1 FROM json_each(@plain) e WHERE abs(COALESCE((SELECT bs.quantity FROM branch_stock bs WHERE bs.product_id=json_extract(e.value,'$.product_id') AND bs.branch_id=@branchId),0)-json_extract(e.value,'$.seen'))>@eps)`, 'inventory_check_stock_changed', params)] : []),
     ...(sighted ? [guard(`NOT EXISTS(SELECT 1 FROM json_each(@lines) e WHERE abs(${LIVE_LINE_SQL(lineAlias)}-json_extract(${lineAlias},'$.seen'))>@eps)`, 'inventory_check_stock_changed', params)] : []),
-    // Every stocked date of a product counted by date is named (see UNNAMED_STOCKED_LOT_SQL); after the figure guards, so a moved quantity is reported first.
-    ...(lotProducts.length ? [guard(`NOT EXISTS(${UNNAMED_STOCKED_LOT_SQL})`, 'inventory_check_lots_incomplete', incompleteParams)] : []),
+    // Both after the figure guards, so a moved quantity is reported first (see TOTAL_ONLY_SQL): dates that cannot tell the whole story, then a stocked date left out.
+    ...(lotProducts.length ? [guard(`NOT EXISTS(${TOTAL_ONLY_SQL})`, 'inventory_check_total_only', totalOnlyParams),
+      guard(`NOT EXISTS(${UNNAMED_STOCKED_LOT_SQL})`, 'inventory_check_lots_incomplete', incompleteParams)] : []),
     ...supersede,
     { sql: `INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at,approval_state,waiting_at)
       VALUES(@id,@organization,@branchId,@actorId,@title,'closed',0,@scopeJson,@now,@now,@now,'waiting',@now)`, params },
@@ -1080,8 +1105,15 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
       const busy = await db.prepare(`SELECT DISTINCT i.product_id ${BEING_APPLIED_SQL} ORDER BY i.product_id`).all<{ product_id: number }>({ organization: actor.organization_id, branchId, submitted: JSON.stringify(productIds) }).catch(() => [])
       fail(409, 'inventory_check_count_in_progress', { productIds: busy.map(row => row.product_id) })
     }
+    if (error instanceof InventoryCheckSessionError && error.code === 'inventory_check_total_only') {
+      // Read only because the write was refused. The page switches the named products to one total, so the code is never answered without them: nothing was written and the same request may be sent again.
+      let told: Array<{ product_id: number }> = []
+      try { told = await db.prepare(`${TOTAL_ONLY_SQL} ORDER BY p.value`).all<{ product_id: number }>(totalOnlyParams) } catch { /* answered as unavailable below */ }
+      if (!told.length) throw new Error('total-only refusal with no product to name')
+      fail(409, 'inventory_check_total_only', { productIds: told.map(row => Number(row.product_id)) })
+    }
     if (error instanceof InventoryCheckSessionError && error.code === 'inventory_check_lots_incomplete') {
-      // Read only because the write was refused: which products left a stocked date out, and the dates each holds now (bounded by the per-product cap: a product over it is exempt, never listed here).
+      // Read only because the write was refused: which products left a stocked date out, and the dates each holds now (bounded by the per-product cap: a product over it was refused as total only).
       const missing = await db.prepare(`SELECT DISTINCT u.product_id FROM (${UNNAMED_STOCKED_LOT_SQL}) u ORDER BY u.product_id`).all<{ product_id: number }>(incompleteParams).catch(() => [])
       const ids = missing.map(row => Number(row.product_id))
       const canList = access.fields.stock && access.fields.received
@@ -1185,7 +1217,7 @@ export async function patchInventoryCheckSession(db: D1Compat, principal: Invent
   const notWaiting = taskClose && !waitingClose
   const stillOpen = `EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND approval_state IS NULL AND (${taskLeftSql('inventory_check_sessions')}
       OR NOT EXISTS(SELECT 1 FROM inventory_check_items cn WHERE cn.session_id=@id AND ${taskItemCountableSql('cn')})))`
-  const notWaitingGuard = !notWaiting ? null : canApproveInventoryCountTasks(actor)
+  const notWaitingGuard = !notWaiting || (canApproveInventoryCountTasks(actor) && !ownCountBars(actor)) ? null : canApproveInventoryCountTasks(actor)
     ? guard(`(${stillOpen} OR NOT EXISTS(SELECT 1 FROM inventory_check_sessions t WHERE t.id=@id AND ${taskCountedByActorSql('t')}))`, 'inventory_check_task_waiting', { id, org: actor.organization_id, actor: actor.id })
     : guard(stillOpen, 'inventory_check_task_waiting', { id, org: actor.organization_id })
   const statements: Statement[] = [sessionGuard(actor, session, expected, action === 'close' ? 'open' : 'closed'),
@@ -1341,9 +1373,10 @@ export async function mayApproveTaskNow(db: D1Compat, actor: Actor, taskId: stri
   if (!canApproveInventoryCountTasks(actor)) return false
   return mayApproveNow(db, actor, async () => (await tasksCountedBy(db, { organization: actor.organization_id, actorId: actor.id, taskIds: [taskId] })).has(taskId))
 }
-/** THE approval rule of a task and of a count: the approve permission, and not a count the person made while another approver exists. `counted` is read only for a holder. */
+/** THE approval rule of a task and of a count: the approve permission, and not a count the person made while another approver exists (an administrator is exempt). `counted` is read only for a holder. */
 export async function mayApproveNow(db: D1Compat, actor: Actor, counted: () => boolean | Promise<boolean>): Promise<boolean> {
   if (!canApproveInventoryCountTasks(actor)) return false
+  if (!ownCountBars(actor)) return true
   return !(await counted() && await anotherTaskApproverExists(db, actor))
 }
 async function taskIsComplete(db: D1Compat, actor: Actor, id: string): Promise<boolean> {

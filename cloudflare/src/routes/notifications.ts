@@ -110,9 +110,10 @@ type NotificationItem = {
   label: string
   // The panel renders `label` from the language packs when `labelKey` names a pack entry, else the English `label`.
   labelKey?: string
+  labelParams?: Record<string, unknown>
   meta: string
   // The panel renders `meta` from the language packs when `metaKey` names an
-  // entry in NotificationCenter.tsx's ITEM_META_COPY, and falls back to the
+  // entry in the frontend's components/shared/notificationCopy.ts, and falls back to the
   // English `meta` above when it does not (an older cached bundle, or a row
   // this route has no copy entry for). Keeping both is what lets the wording
   // change without breaking a client that has not reloaded.
@@ -132,7 +133,7 @@ type NotificationSection = {
   pageId: string
   count: number
   summary: string
-  /** As `metaKey`/`metaParams` above, against SECTION_SUMMARY_COPY. */
+  /** As `metaKey`/`metaParams` above. */
   summaryKey?: string
   summaryParams?: Record<string, unknown>
   items: NotificationItem[]
@@ -181,7 +182,8 @@ async function loadPreferences(env: Env) {
     backupMissing: getPlanLimits(env).scheduledBackupEnabled && planHasFeature(env, 'backup_auto')
       ? scheduledBackupMissing(parseRotationState(map[CRON_HEAVY_STATE_KEY]), Date.now(), getPlanLimits(env).scheduledBackupStaleHours)
       : null,
-    driveInPlan: planHasFeature(env, 'gdrive'),
+    // Without a Google client nobody can connect Drive here, so no notice may lead to it.
+    driveOffered: planHasFeature(env, 'gdrive') && Boolean(String(env.GOOGLE_DRIVE_CLIENT_ID || '').trim()),
   }
 }
 
@@ -395,6 +397,8 @@ async function buildInventorySection(env: Env, config: LowStockConfig, itemLimit
       outCount ? `${outCount} out of stock` : null,
       lowCount ? `${lowCount} low stock` : null,
     ]),
+    summaryKey: 'notification_inventory_summary',
+    summaryParams: { outCount, lowCount },
     items,
     ...(items.length < count ? { itemsTotal: count, truncated: true } : {}),
     enabledKey: 'notifications_inventory_enabled',
@@ -465,6 +469,8 @@ async function buildExpirySection(env: Env, days: number): Promise<NotificationS
       expiredCount ? `${expiredCount} expired` : null,
       expiringCount ? `${expiringCount} expiring within ${days} days` : null,
     ]),
+    summaryKey: 'notification_expiry_summary',
+    summaryParams: { expiredCount, expiringCount, days },
     items,
     enabledKey: 'notifications_expiry_enabled',
   }
@@ -503,9 +509,11 @@ async function buildSupplierCreditSection(env: Env, days: number): Promise<Notif
     const daysLeft = Number(row.days_until_due || 0)
     if (daysLeft < 0) overdueCount += 1
     const who = row.supplier_name || 'supplier'
+    const product = `${row.product_name}${row.lot_code ? ` (${row.lot_code})` : ''}`
     return {
       id: `supplier-credit-${row.id}`,
-      label: `${who} — ${row.product_name}${row.lot_code ? ` (${row.lot_code})` : ''}`,
+      label: `${who} — ${product}`,
+      ...(row.supplier_name ? {} : { labelKey: 'notification_label_supplier_lot', labelParams: { product } }),
       meta: daysLeft < 0
         ? `Overdue ${Math.abs(daysLeft)} day${Math.abs(daysLeft) === 1 ? '' : 's'} - ${formatDateDmy(row.credit_due_date)}`
         : `Due in ${daysLeft} day${daysLeft === 1 ? '' : 's'} - ${formatDateDmy(row.credit_due_date)}`,
@@ -527,6 +535,8 @@ async function buildSupplierCreditSection(env: Env, days: number): Promise<Notif
       overdueCount ? `${overdueCount} overdue` : null,
       dueSoonCount ? `${dueSoonCount} due within ${days} days` : null,
     ]),
+    summaryKey: 'notification_supplier_credit_summary',
+    summaryParams: { overdueCount, dueCount: dueSoonCount, days },
     items,
     enabledKey: 'notifications_supplier_credit_enabled',
   }
@@ -553,6 +563,7 @@ async function buildSalesSection(env: Env): Promise<NotificationSection | null> 
       id: `pay-${sale.id}`,
       tone: 'warning' as const,
       label: sale.receipt_number || `Sale #${sale.id}`,
+      ...(sale.receipt_number ? {} : { labelKey: 'notification_label_sale', labelParams: { id: sale.id } }),
       meta: `Awaiting payment${SUMMARY_SEPARATOR}$${Number(sale.total_usd || 0).toFixed(2)}`,
       metaKey: 'notification_sales_awaiting_payment',
       metaParams: { totalUsd: Number(sale.total_usd || 0).toFixed(2) },
@@ -563,6 +574,7 @@ async function buildSalesSection(env: Env): Promise<NotificationSection | null> 
       id: `delivery-${sale.id}`,
       tone: 'info' as const,
       label: sale.receipt_number || `Sale #${sale.id}`,
+      ...(sale.receipt_number ? {} : { labelKey: 'notification_label_sale', labelParams: { id: sale.id } }),
       meta: `Awaiting delivery${SUMMARY_SEPARATOR}$${Number(sale.total_usd || 0).toFixed(2)}`,
       metaKey: 'notification_sales_awaiting_delivery',
       metaParams: { totalUsd: Number(sale.total_usd || 0).toFixed(2) },
@@ -669,10 +681,13 @@ async function buildLoyaltySection(env: Env, threshold: number, statementsUsed: 
     pageId: 'loyalty_points',
     count: matches.length,
     summary: `${matches.length} customer${matches.length === 1 ? '' : 's'} reached ${threshold}+ points`,
+    summaryKey: 'notification_loyalty_summary',
+    summaryParams: { count: matches.length, threshold },
     items: preview.map((customer) => ({
       id: `loyalty-${customer.id}`,
       tone: 'success' as const,
       label: nameMap.get(customer.id) || `Customer #${customer.id}`,
+      ...(nameMap.get(customer.id) ? {} : { labelKey: 'notification_label_customer', labelParams: { id: customer.id } }),
       meta: `${customer.balance} points`,
       metaKey: 'notification_loyalty_points_balance',
       metaParams: { balance: customer.balance },
@@ -740,6 +755,8 @@ function importsSectionFor(rows: ImportWarningRow[], user: SessionUser): Notific
     pageId: 'dashboard',
     count: visible.length,
     summary: `${visible.length} recent import${visible.length === 1 ? '' : 's'} with warnings to review`,
+    summaryKey: 'notification_imports_summary',
+    summaryParams: { count: visible.length },
     items: visible.slice(0, 20).map((job) => {
       const type = String(job.type || 'products').trim().toLowerCase()
       const named = IMPORT_LABELS[type]
@@ -747,7 +764,7 @@ function importsSectionFor(rows: ImportWarningRow[], user: SessionUser): Notific
         id: `import-${job.id}`,
         tone: job.status === 'completed_with_errors' ? 'danger' as const : 'warning' as const,
         label: named || `${type.replaceAll('_', ' ')} import`,
-        ...(named ? { labelKey: `notification_import_${type}` } : {}),
+        labelKey: named ? `notification_import_${type}` : 'notification_import_other',
         meta: `${job.warning_count} warning${job.warning_count === 1 ? '' : 's'} to check`,
         metaKey: 'notification_import_warnings',
         metaParams: { count: job.warning_count },
@@ -774,10 +791,13 @@ async function buildPortalSection(env: Env): Promise<NotificationSection | null>
     pageId: 'catalog',
     count: rows.length,
     summary: `${rows.length} pending customer submission${rows.length === 1 ? '' : 's'}`,
+    summaryKey: 'notification_portal_summary',
+    summaryParams: { count: rows.length },
     items: rows.map((entry) => ({
       id: `portal-${entry.id}`,
       tone: 'info' as const,
       label: entry.customer_name || entry.membership_number || `Submission #${entry.id}`,
+      ...(entry.customer_name || entry.membership_number ? {} : { labelKey: 'notification_label_submission', labelParams: { id: entry.id } }),
       meta: entry.platform ? `Pending review${SUMMARY_SEPARATOR}${entry.platform}` : 'Pending review',
       metaKey: entry.platform ? 'notification_portal_pending_review_platform' : 'notification_portal_pending_review',
       metaParams: { platform: entry.platform || '' },
@@ -787,7 +807,7 @@ async function buildPortalSection(env: Env): Promise<NotificationSection | null>
   }
 }
 
-function buildSystemSection(driveSyncEnabled: boolean, driveSyncConnected: boolean, backupMissing: { hours: number } | null = null, driveInPlan = true): NotificationSection | null {
+function buildSystemSection(driveSyncEnabled: boolean, driveSyncConnected: boolean, backupMissing: { hours: number } | null = null, driveOffered = true): NotificationSection | null {
   // The Drive OAuth flow IS fully implemented (lib/googleDrive.ts +
   // compat.ts's /system/drive-sync/* routes) -- the comment that used to
   // live here claiming it wasn't was STALE, and it hid the exact failure
@@ -797,7 +817,7 @@ function buildSystemSection(driveSyncEnabled: boolean, driveSyncConnected: boole
   // critical, so "not connected" is now a standing warning until the
   // admin either connects Drive or has deliberately disabled sync AND
   // been told what that means once.
-  const driveItem = !driveInPlan || (driveSyncConnected && driveSyncEnabled) ? null : !driveSyncConnected
+  const driveItem = !driveOffered || (driveSyncConnected && driveSyncEnabled) ? null : !driveSyncConnected
     ? {
         id: 'system-drive-sync',
         tone: 'warning' as const,
@@ -885,6 +905,7 @@ async function buildDeviceApprovalSection(env: Env): Promise<NotificationSection
       id: `device-country-${entry.id}`,
       tone: 'warning' as const,
       label: parsed.deviceName || `User #${entry.user_id ?? '?'} device`,
+      ...(parsed.deviceName ? {} : { labelKey: 'notification_label_device', labelParams: { id: entry.user_id ?? '?' } }),
       meta: `New country: ${parsed.newCountry || 'unknown'}, was ${parsed.previousCountry || 'unknown'}`,
       metaKey: 'notification_device_new_country',
       metaParams: { previousCountry: parsed.previousCountry || '', newCountry: parsed.newCountry || '' },
@@ -934,7 +955,7 @@ async function buildDeviceApprovalSection(env: Env): Promise<NotificationSection
 app.get('/summary', async (c) => {
   const user = c.get('user')
   // The loyalty switch is a cache-key input only; it is not part of the public preferences object.
-  const { loyaltyPointsEnabled, backupMissing, driveInPlan, ...preferences } = await loadPreferences(c.env)
+  const { loyaltyPointsEnabled, backupMissing, driveOffered, ...preferences } = await loadPreferences(c.env)
   const sections: NotificationSection[] = []
   const cachedSection = sectionCacheFor(c, user)
 
@@ -967,7 +988,7 @@ app.get('/summary', async (c) => {
   // silently suppressed by their own earlier mute choice.
   if (hasPermission(user, 'customer_portal')) tasks.push(cachedSection('portal', ['customers'], 'pending-share-submissions', () => buildPortalSection(c.env), { ttlOnly: true }))
   if (hasAnyPermission(user, ['products', 'contacts', 'inventory', 'sales'])) tasks.push(cachedSection('imports', ['products', 'customers', 'sales'], 'warnings-2d', () => readImportWarningRows(c.env), { ttlOnly: true }).then((rows) => importsSectionFor(rows, user)))
-  if (preferences.systemEnabled && hasPermission(user, 'backup')) tasks.push(Promise.resolve(buildSystemSection(preferences.driveSyncEnabled, preferences.driveSyncConnected, isAdminControlUser(user) ? backupMissing : null, driveInPlan)))
+  if (preferences.systemEnabled && hasPermission(user, 'backup')) tasks.push(Promise.resolve(buildSystemSection(preferences.driveSyncEnabled, preferences.driveSyncConnected, isAdminControlUser(user) ? backupMissing : null, driveOffered)))
   // Supplier credit reminders (0065): money owed to suppliers is cost
   // data, and Part 383's supplier-privacy rule keeps that with the people
   // who can act on it — admin-control users only (was: anyone with

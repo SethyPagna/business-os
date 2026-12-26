@@ -1,14 +1,17 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useState, type ReactNode } from 'react'
-import Ban from 'lucide-react/dist/esm/icons/ban.js'
 import Check from 'lucide-react/dist/esm/icons/check.js'
+import Lock from 'lucide-react/dist/esm/icons/lock.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
-import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
+import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import type { InventoryCheckApproval, InventoryCheckSessionItem } from '../../api/inventoryChecksTransport.ts'
 import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
 import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 import { ApprovalChip, approvalChipStatus } from './InventoryCheckSessionsList.tsx'
 import { approvalLines, approvalResult, approvalShortfall, baselineOf, decisionOf, effectiveLotCounted, figureOf, lineShapeOf, lineStateOf, modifyProblem, type ModifyFigures } from './inventoryCheckApprovalLines.ts'
+import { DEFAULT_COUNT_NOTE } from './inventoryCheckStatus.ts'
+import { INVALID_INPUT_CLASS } from '../shared/fieldMarks.tsx'
 import { REFUSAL_MESSAGES } from './inventoryCheckRefusals.ts'
 
 type Translator = (key: string) => string | null | undefined
@@ -62,7 +65,7 @@ function LineButton({ name, text, disabled, onClick, children }: { name: string;
 }
 
 /** The figure boxes of one line being modified: one total, or one per received date the count holds. */
-type Editor = { id: string; values: Record<string, string> }
+type Editor = { id: string; values: Record<string, string>; reason?: string; asked?: boolean }
 
 /**
  * The decision on a submitted count, shown above the session's rows: where it stands, what approving will leave per product (the stock of now moved by what the count found) and, for someone
@@ -89,6 +92,8 @@ export default function InventoryCheckApprovalPanel({ approval, items, canDecide
     setEditor({ id, values: Object.fromEntries((item.lot_lines ?? []).filter(line => line.scope === 'lot').map(line => [String(line.batch_id), String(effectiveLotCounted(item, approval, line))])) })
   }
   /** What the editor holds as figures for the validator; null while a box is empty. */
+  // The counter's reason stands; a line without one needs the person changing its figure to say why.
+  const needsReason = (item: InventoryCheckSessionItem) => !item.reason || item.reason === DEFAULT_COUNT_NOTE
   function figuresOf(item: InventoryCheckSessionItem, values: Record<string, string>): ModifyFigures | null {
     if (!lineShapeOf(item).dated) { const counted = figureOf(values['']); return counted === null ? null : { counted } }
     const lots = Object.entries(values).map(([batchId, text]) => ({ batchId: Number(batchId), counted: figureOf(text) }))
@@ -96,7 +101,9 @@ export default function InventoryCheckApprovalPanel({ approval, items, canDecide
   }
   async function saveEdit(item: InventoryCheckSessionItem, figures: ModifyFigures) {
     if (!onModify) return
-    if (await onModify(Number(item.product_id), figures)) setEditor(null)
+    const reason = editor?.reason?.trim() ?? ''
+    if (needsReason(item) && !reason) { setEditor(previous => previous && { ...previous, asked: true }); return }
+    if (await onModify(Number(item.product_id), { ...figures, ...(reason ? { note: reason } : {}) })) setEditor(null)
   }
   const problemText = (code: string | null) => { if (!code) return ''; const entry = Object.hasOwn(REFUSAL_MESSAGES, code) ? REFUSAL_MESSAGES[code] : undefined; return entry ? label(t, entry.key, entry.fallback) : '' }
 
@@ -121,7 +128,7 @@ export default function InventoryCheckApprovalPanel({ approval, items, canDecide
           <X className="h-5 w-5" aria-hidden="true" />
         </button> : null}
         {closable && (canClose || canDecide) && onClose ? <button type="button" data-approval-action="close" className={`${toolbarIconButtonClassName} disabled:opacity-50`} aria-label={close} title={close} disabled={busy} onClick={onClose}>
-          <Ban className="h-5 w-5" aria-hidden="true" />
+          <Lock className="h-5 w-5" aria-hidden="true" />
         </button> : null}
       </span>
     </div>
@@ -157,7 +164,7 @@ export default function InventoryCheckApprovalPanel({ approval, items, canDecide
           (decidable || resumable) && canDecide && onAccept ? <LineButton key="accept" name="accept" text={label(t, 'inventory_check_line_accept', 'Accept line')} disabled={busy} onClick={() => onAccept(productId)}><Check className="h-4 w-4" aria-hidden="true" /></LineButton> : null,
           decidable && canDecide && onModify ? <LineButton key="modify" name="modify" text={label(t, 'inventory_check_line_modify', 'Modify')} disabled={busy} onClick={() => startEdit(item)}><Pencil className="h-4 w-4" aria-hidden="true" /></LineButton> : null,
           decidable && canClose && onRejectLine ? <LineButton key="reject" name="reject" text={label(t, 'inventory_check_line_reject', 'Reject line')} disabled={busy} onClick={() => onRejectLine(productId)}><X className="h-4 w-4" aria-hidden="true" /></LineButton> : null,
-          (state === 'rejected' || state === 'modified') && canClose && onReopen ? <LineButton key="reopen" name="reopen" text={label(t, 'inventory_check_line_reopen', 'Reopen line')} disabled={busy} onClick={() => onReopen(productId)}><Undo2 className="h-4 w-4" aria-hidden="true" /></LineButton> : null,
+          (state === 'rejected' || state === 'modified') && canClose && onReopen ? <LineButton key="reopen" name="reopen" text={label(t, 'inventory_check_line_reopen', 'Reopen line')} disabled={busy} onClick={() => onReopen(productId)}><RotateCcw className="h-4 w-4" aria-hidden="true" /></LineButton> : null,
         ].filter(Boolean) : []
         return <li key={id} data-approval-line={id} data-approval-line-state={state} className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1">
           <span className="min-w-0 flex-1 basis-40 break-words font-medium">{item.product_snapshot?.name ?? item.current_product_name ?? id}</span>
@@ -167,7 +174,7 @@ export default function InventoryCheckApprovalPanel({ approval, items, canDecide
           {replacedBy || short === null ? null : <span data-approval-clamped={id} className="tabular-nums text-amber-700 dark:text-amber-300">{label(t, 'inventory_check_approval_clamped', 'Stock ran out, short by')} {short}</span>}
           {replacedBy ? <span data-approval-superseded={id} className="text-gray-600 dark:text-gray-300">{label(t, 'inventory_check_approval_superseded', 'Replaced by a newer count')}</span> : null}
           {notApplied ? <span data-approval-not-applied={id} className="text-amber-700 dark:text-amber-300">{label(t, 'inventory_check_approval_not_applied', 'Not applied')}: {reasonLabel(t, notApplied)}</span> : null}
-          {cannot ? <span data-approval-refused={id} className="ui-error-field">{label(t, 'inventory_check_approval_cannot_apply', 'Cannot apply')}: {reasonLabel(t, cannot)}</span> : null}
+          {cannot ? <span data-approval-refused={id} className="ui-error-field"><Sentences text={`${label(t, 'inventory_check_approval_cannot_apply', 'Cannot apply')}: ${reasonLabel(t, cannot)}`} /></span> : null}
           {dated ? <ul data-approval-lot-lines={id} className="flex basis-full flex-wrap gap-x-3 tabular-nums text-gray-600 dark:text-gray-300">
             {item.lot_lines!.map(line => {
               const own = effectiveLotCounted(item, approval, line)
@@ -184,18 +191,21 @@ export default function InventoryCheckApprovalPanel({ approval, items, canDecide
               ? (item.lot_lines ?? []).filter(line => line.scope === 'lot').map(line => <label key={line.batch_id} className="inline-flex items-center gap-1 tabular-nums">
                 <span>{label(t, 'inventory_check_lot_received', 'Received {date}').replace('{date}', line.received_at ? fmtDateOnly(line.received_at) : '—')}{finite(line.seen) ? ` (${line.seen} →)` : ''}</span>
                 <input data-approval-figure={`${id}:${line.batch_id}`} inputMode="numeric" autoComplete="off" value={editing.values[String(line.batch_id)] ?? ''} disabled={busy} aria-invalid={!!problem}
-                  className="input h-9 w-20 px-2 text-xs tabular-nums lg:h-8" onChange={event => setEditor({ id, values: { ...editing.values, [String(line.batch_id)]: event.target.value } })}
+                  className="input h-9 w-20 px-2 text-xs tabular-nums lg:h-8" onChange={event => setEditor({ ...editing, values: { ...editing.values, [String(line.batch_id)]: event.target.value } })}
                   onKeyDown={event => { if (event.key === 'Escape') setEditor(null); else if (event.key === 'Enter' && figures && !problem) { event.preventDefault(); void saveEdit(item, figures) } }} />
               </label>)
               : <input data-approval-figure={id} inputMode="numeric" autoComplete="off" autoFocus value={editing.values[''] ?? ''} disabled={busy} aria-invalid={!!problem} aria-label={label(t, 'inventory_check_line_modify', 'Modify')}
-                className="input h-9 w-24 px-2 text-xs tabular-nums lg:h-8" onChange={event => setEditor({ id, values: { '': event.target.value } })}
+                className="input h-9 w-24 px-2 text-xs tabular-nums lg:h-8" onChange={event => setEditor({ ...editing, values: { '': event.target.value } })}
                 onKeyDown={event => { if (event.key === 'Escape') setEditor(null); else if (event.key === 'Enter' && figures && !problem) { event.preventDefault(); void saveEdit(item, figures) } }} />}
+            {needsReason(item) ? <input data-approval-reason={id} type="text" value={editing.reason ?? ''} maxLength={500} disabled={busy} placeholder={`${label(t, 'inventory_check_reason', 'Reason')} *`} aria-label={label(t, 'inventory_check_reason', 'Reason')}
+              aria-required="true" aria-invalid={editing.asked && !editing.reason?.trim() ? true : undefined} className={`input h-9 min-w-0 flex-1 basis-40 px-2 text-xs lg:h-8 ${editing.asked && !editing.reason?.trim() ? INVALID_INPUT_CLASS : ''}`}
+              onChange={event => setEditor({ ...editing, reason: event.target.value })} onKeyDown={event => { if (event.key === 'Escape') setEditor(null); else if (event.key === 'Enter' && figures && !problem) { event.preventDefault(); void saveEdit(item, figures) } }} /> : null}
             {preview !== null ? <span data-approval-preview={id} className="tabular-nums font-semibold">{label(t, 'inventory_check_approval_set_to', 'Set to')} {preview}</span> : null}
-            {problem ? <span data-approval-problem={id} role="alert" className="ui-error-field">{problemText(problem)}</span> : null}
+            {problem ? <span data-approval-problem={id} role="alert" className="ui-error-field"><Sentences text={problemText(problem)} /></span> : null}
             <LineButton name="confirm" text={label(t, 'inventory_check_line_modify_save', 'Save figure')} disabled={busy || !figures || !!problem} onClick={() => { if (figures) void saveEdit(item, figures) }}><Check className="h-4 w-4" aria-hidden="true" /></LineButton>
             <LineButton name="cancel" text={label(t, 'cancel', 'Cancel')} disabled={busy} onClick={() => setEditor(null)}><X className="h-4 w-4" aria-hidden="true" /></LineButton>
           </div> : null}
-          {error ? <span data-approval-line-error={id} role="alert" className="ui-error-field basis-full">{error}</span> : null}
+          {error ? <span data-approval-line-error={id} role="alert" className="ui-error-field basis-full"><Sentences text={error} /></span> : null}
           {actions.length ? <span data-approval-line-actions={id} className="ml-auto inline-flex shrink-0 items-center gap-2">{actions}</span> : null}
         </li>
       })}

@@ -1,3 +1,4 @@
+import Sentences from '../../shared/Sentences.tsx'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import Camera from 'lucide-react/dist/esm/icons/camera.js'
@@ -54,7 +55,7 @@ export default function BarcodeScannerModal({ open, title, onClose, onDetected, 
     startCamera: tr('start_camera', 'Start camera', 'ចាប់ផ្តើមកាមេរ៉ា'),
     tryCameraAgain: tr('try_camera_again', 'Try camera again', 'សាកកាមេរ៉ាម្តងទៀត'),
     requestingCamera: tr('requesting_camera', 'Requesting camera access...', 'កំពុងស្នើសុំការអនុញ្ញាតកាមេរ៉ា...'),
-    scanFailed: tr('scan_failed', 'Camera not started', 'មិនអាចចាប់ផ្តើមការស្កេនកាមេរ៉ាបានទេនៅពេលនេះ។'),
+    scanFailed: tr('scan_failed', 'Camera not started', 'មិនបានបើកកាមេរ៉ា'),
     scanFromPhoto: tr('scan_from_photo', 'Scan from photo', 'ស្កេនពីរូបថត'),
     scanFromPhotoBusy: tr('scan_from_photo_busy', 'Reading photo...', 'កំពុងអានរូបថត...'),
     scanPhotoFailed: tr('scan_photo_failed', 'We could not read a barcode from that photo. Try another photo or type the barcode instead.', 'យើងមិនអាចអានបាកូដពីរូបថតនោះបានទេ។ សាករូបថតផ្សេង ឬវាយបាកូដជំនួសវិញ។'),
@@ -183,7 +184,7 @@ export default function BarcodeScannerModal({ open, title, onClose, onDetected, 
                   <div className="scanner-scan-line absolute inset-x-[6%] top-1/2 h-0.5 -translate-y-1/2 rounded-full bg-gradient-to-r from-transparent via-white to-transparent shadow-[0_0_16px_rgba(255,255,255,0.8)]" />
                 </div>
                 {torchFailed ? (
-                  <p role="alert" className="absolute inset-x-3 bottom-3 rounded-xl bg-black/70 px-3 py-2 text-center text-xs leading-5 text-amber-200">{labels.torchFailed}</p>
+                  <p role="alert" className="absolute inset-x-3 bottom-3 rounded-xl bg-black/70 px-3 py-2 text-center text-xs leading-5 text-amber-200"><Sentences text={labels.torchFailed} /></p>
                 ) : null}
               </div>
             ) : (
@@ -193,8 +194,8 @@ export default function BarcodeScannerModal({ open, title, onClose, onDetected, 
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-3 px-6 pb-4 pt-14 text-center">
             {blocked ? <ShieldAlert className="h-9 w-9 flex-shrink-0 text-red-400" /> : <Camera className="h-9 w-9 flex-shrink-0" />}
-            <p className="max-w-sm text-sm leading-6 text-white/85">{emptyStateMessage}</p>
-            {iosTipKind ? <p className="max-w-sm text-xs leading-6 text-white/60">{labels.iosTips[iosTipKind]}</p> : null}
+            <p className="max-w-sm text-sm leading-6 text-white/85"><Sentences text={emptyStateMessage} /></p>
+            {iosTipKind ? <p className="max-w-sm text-xs leading-6 text-white/60"><Sentences text={labels.iosTips[iosTipKind]} /></p> : null}
             {showCameraAction ? (
               <button
                 type="button"

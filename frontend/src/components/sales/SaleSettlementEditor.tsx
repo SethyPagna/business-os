@@ -1,6 +1,7 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect } from 'react'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
-import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
+import X from 'lucide-react/dist/esm/icons/x.js'
 import type { SettlementRow } from './saleSettlement.ts'
 import { paymentMethodIdentity, settlementOutstandingUsd, settlementRowRielCashInvalid, settlementRowsIssue, settlementTotals } from './saleSettlement.ts'
 import type { PaymentMethodKindMap } from '../../utils/paymentMethodKind.ts'
@@ -71,9 +72,9 @@ export default function SaleSettlementEditor({ rows, configuredMethods, exchange
         {translate('record_payment', 'Record payment', 'កត់ត្រាការទូទាត់')}
       </div>
       <p className="mt-1 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
-        {(allowRecordedEdits
+        <Sentences text={(allowRecordedEdits
           ? translate('sale_payment_correction_hint', 'Correct the recorded tender method or amount. This creates an audited correction receipt.', 'កែវិធី ឬចំនួនទឹកប្រាក់ដែលបានកត់ត្រា។ វានឹងបង្កើតបង្កាន់ដៃកែតម្រូវដែលមានកំណត់ត្រា។')
-          : translate('sale_settlement_rate_hint', 'Current rate: 1 USD = {rate} KHR. Recorded USD and KHR amounts stay in their original currency.', 'អត្រាបច្ចុប្បន្ន៖ 1 USD = {rate} រៀល។ ចំនួន USD និង KHR ដែលបានកត់ត្រា នៅតែរក្សារូបិយប័ណ្ណដើម។')).replace('{rate}', rateText)}
+          : translate('sale_settlement_rate_hint', 'Current rate: 1 USD = {rate} KHR. Recorded USD and KHR amounts stay in their original currency.', 'អត្រាបច្ចុប្បន្ន៖ 1 USD = {rate} រៀល។ ចំនួន USD និង KHR ដែលបានកត់ត្រា នៅតែរក្សារូបិយប័ណ្ណដើម។')).replace('{rate}', rateText)} />
       </p>
 
       <div className="mt-3 flex max-w-full flex-wrap items-center gap-1.5" aria-label={translate('payment_methods', 'Payment methods', 'វិធីទូទាត់')}>
@@ -114,7 +115,7 @@ export default function SaleSettlementEditor({ rows, configuredMethods, exchange
                 disabled={saving || row.refundCredit === true || (!allowRecordedEdits && (rows.length === 1 || row.id.startsWith('recorded-')))}
                 onClick={() => onChange(rows.filter((entry) => entry.id !== row.id))}
               >
-                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -160,7 +161,7 @@ export default function SaleSettlementEditor({ rows, configuredMethods, exchange
         <div className="flex items-center justify-between gap-3"><dt>{remaining > 0 ? translate('outstanding_balance', 'Outstanding', 'នៅជំពាក់') : translate('change', 'Change', 'ប្រាក់អាប់')}</dt><dd className={`text-right font-semibold ${remaining > 0 ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-300'}`}>{balanceText}</dd></div>
       </dl>
       {cashShift && settlementTakesCash(rows, methodKinds, allowRecordedEdits) ? <SettlementCashShiftNote rows={rows} cashShift={cashShift} onBlockedChange={onCashShiftBlockedChange ?? noop} /> : null}
-      {error || reviewError ? <p className="ui-error mt-2" role="alert">{error || reviewError}</p> : null}
+      {error || reviewError ? <p className="ui-error mt-2" role="alert"><Sentences text={error || reviewError} /></p> : null}
     </div>
   )
 }

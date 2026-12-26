@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { patchProductFromStockAnswer, patchProductFromStockConflict, stockConflictFigures, type StockWriteAnswer } from '../src/components/inventory/stockAnswerPatch.ts'
+import { patchProductFromStockAnswer, patchProductFromStockConflict, type StockWriteAnswer } from '../src/components/inventory/stockAnswerPatch.ts'
 
 // INV-A S2 (Inventory replan 2.7): a Set's answer, or its stale-quantity refusal, patches the Products row. Nothing re-reads stock.
 
@@ -50,14 +50,8 @@ assert.equal(patchProductFromStockAnswer({ id: '12', stock_quantity: 5, branch_s
 const bare = patchProductFromStockAnswer({ id: 12, stock_quantity: 10, branch_stock: [{ branch_id: 1, quantity: 8 }] }, answer())
 assert.deepEqual(bare, { id: 12, stock_quantity: 8, branch_stock: [{ branch_id: 1, quantity: 6 }] })
 
-// The refusal's figures patch the row the same way, and are read off the error the transport threw (error.current).
-const refusal = Object.assign(new Error('Stock changed'), { status: 409, code: 'stock_conflict', current: { lotQuantity: 2, branchQuantity: 7 } })
-const figures = stockConflictFigures(refusal)
-assert.deepEqual(figures, { lotQuantity: 2, branchQuantity: 7 })
-const shown = patchProductFromStockConflict(row(), { productId: 12, branchId: 1, batchId: 100, current: figures! })
+// A refusal's figures patch the row the same way.
+const shown = patchProductFromStockConflict(row(), { productId: 12, branchId: 1, batchId: 100, current: { lotQuantity: 2, branchQuantity: 7 } })
 assert.equal(shown.branch_stock[0].quantity, 7); assert.equal(shown.stock_quantity, 9); assert.equal(shown.lots[0].branches[0].quantity, 2)
-assert.equal(stockConflictFigures(Object.assign(new Error('Stock changed'), { status: 409, code: 'stock_conflict', current: null })), null, 'an older server sends none')
-assert.equal(stockConflictFigures(Object.assign(new Error('x'), { current: { lotQuantity: 'a', branchQuantity: 1 } })), null)
-assert.equal(stockConflictFigures(null), null)
 
 console.log('stockAnswerPatch: Set answers and stale-quantity refusals patch the Products row, nothing is re-read')

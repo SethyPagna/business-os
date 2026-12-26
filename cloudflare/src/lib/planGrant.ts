@@ -54,13 +54,16 @@ export function parsePlanGrant(raw: string | null | undefined): PlanGrant | null
 
 let held: PlanGrant | null = null
 let rowMissing = false
+let unreadable = false
+
+const sameShop = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 
 // Why `next` may not replace the held grant, or null. Ordered by issue time before serial, so a new link that
 // restarts the serial is followed, while a restored or copied older row is not.
 function refusalOf(next: PlanGrant, shopId: string): string | null {
-  if (shopId && next.shop !== shopId) return 'it is for another shop'
+  if (shopId && !sameShop(next.shop, shopId)) return 'it is for another shop'
   if (!held) return null
-  if (next.shop !== held.shop) return 'it is for another shop'
+  if (!sameShop(next.shop, held.shop)) return 'it is for another shop'
   const later = Date.parse(next.issued_at) - Date.parse(held.issued_at) || next.serial - held.serial
   if (later > 0 || (later === 0 && JSON.stringify(next) === JSON.stringify(held))) return null
   return `it is older than the one held (serial ${next.serial}, held ${held.serial})`
@@ -69,10 +72,13 @@ function refusalOf(next: PlanGrant, shopId: string): string | null {
 // Called after each successful read; raw is null when there is no row. A missing, unreadable or refused row never
 // displaces the last good grant. shopId is PLAN_SHOP_ID; empty accepts whichever shop the first grant names.
 export function acceptPlanGrant(raw: string | null, shopId = ''): void {
-  if (raw === null) { rowMissing = true; return }
+  rowMissing = raw === null
+  unreadable = false
+  if (raw === null) return
   const next = parsePlanGrant(raw)
+  const refusal = next ? refusalOf(next, shopId) : null
+  unreadable = !next || !!refusal
   if (!next) return console.error('[plan] the stored grant is not usable: it is not one this build reads, or it names no features')
-  const refusal = refusalOf(next, shopId)
   if (refusal) console.error(`[plan] stored grant refused: ${refusal}`)
   else held = next
 }
@@ -82,10 +88,14 @@ export const currentPlanGrant = (): PlanGrant | null => held
 // A read found no row. With nothing held, a valid PRODUCT_PLAN then stands in.
 export const planRowMissing = (): boolean => rowMissing
 
-// False until some read has answered usably. A failed read or an unusable row is no answer.
-export const planGrantKnown = (): boolean => !!held || rowMissing
+// The last read found a row this isolate could not take: not a grant it reads, or one it refused.
+export const planGrantUnreadable = (): boolean => unreadable
+
+// False until some read has answered. A failed read is no answer.
+export const planGrantKnown = (): boolean => !!held || rowMissing || unreadable
 
 export function __resetPlanGrantForTests(): void {
   held = null
   rowMissing = false
+  unreadable = false
 }

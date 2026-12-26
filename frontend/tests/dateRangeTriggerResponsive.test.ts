@@ -75,11 +75,13 @@ runTest('no sm:min-w-[15rem]-style min-width is applied below the sm breakpoint'
 })
 
 const require = createRequire(import.meta.url)
+let narrow = false
 const rowModule = { exports: {} as { default?: (props: Record<string, unknown>) => any } }
 const rowCode = transformSync(rowSource, { loader: 'tsx', format: 'cjs', jsx: 'automatic' }).code
 new Function('require', 'module', 'exports', rowCode)((id: string) => {
   if (id.includes('DateTimeRangePicker')) return () => null
   if (id.includes('ChipRail')) return { __esModule: true, default: 'ChipRail', RailChip: 'RailChip' }
+  if (id.includes('railFold')) return { useRailFolds: () => narrow }
   if (id.includes('statsStripPresets')) return require('../src/components/shared/statsStripPresets.ts')
   return require(id)
 }, rowModule, rowModule.exports)
@@ -88,14 +90,27 @@ const renderRow = (layout?: 'wrap' | 'scroll') => rowModule.exports.default!({
   t: (key: string) => key, actions: 'Action', ...(layout ? { layout } : {}),
 })
 
-runTest('StatsRangeRow default action row wraps and retains a readable picker floor', () => {
-  const row = renderRow(), wrapper = row.props.children[0], controls = wrapper.props.children, picker = controls.props.children[1]
+runTest('on a phone the default row wraps, keeps a readable picker floor and puts the presets below', () => {
+  narrow = true
+  const row = renderRow()
+  narrow = false
+  const wrapper = row.props.children[0], controls = wrapper.props.children, picker = controls.props.children[1]
   assert.match(wrapper.props.className, /(?:^| )flex-wrap(?: |$)/)
   assert.doesNotMatch(wrapper.props.className, /flex-nowrap/)
   assert.match(picker.props.className, /min-w-\[10\.5rem\]/)
   assert.match(picker.props.className, /flex-1/)
   assert.equal(controls.props.children[2], null, 'default presets stay below the action row')
   assert.ok(row.props.children[1], 'default presets remain available')
+})
+
+runTest('on a wide screen the date box is as wide as its dates and the presets stand beside it (owner, 24 Dec)', () => {
+  const row = renderRow(), wrapper = row.props.children[0], controls = wrapper.props.children, picker = controls.props.children[1], presets = controls.props.children[2]
+  assert.match(wrapper.props.className, /(?:^| )flex-wrap(?: |$)/, 'in a narrow window the presets still wrap below')
+  assert.match(picker.props.className, /flex-none/)
+  assert.doesNotMatch(picker.props.className, /flex-1/, 'the box is never stretched')
+  assert.ok('data-date-presets' in presets.props)
+  assert.match(presets.props.className, /flex-1/)
+  assert.equal(row.props.children[1], null, 'the presets are drawn once')
 })
 
 runTest('StatsRangeRow opt-in scroll rail keeps picker and presets on one local row', () => {

@@ -84,6 +84,13 @@ assert.deepEqual(
   'branch out-of-stock filtering keeps only branch rows at or below threshold',
 )
 
+{
+  const at = (stockFilter: string) => filterProductsForPage(products, { branchFilter: '1', stockFilter }).map((product) => product.id)
+  const union = products.map((product) => product.id).filter((id) => at('low').includes(id) || at('out').includes(id))
+  assert.deepEqual(at('low,out'), union, 'several stock levels picked at once show any of them (owner, 26 Dec)')
+  assert.deepEqual(at('in_stock,out'), at('all'), 'in stock and out together are everything')
+}
+
 // groupFilter/parentProductIds are accepted but must NOT exclude rows
 // client-side — see filterProductsForPage's own comment in
 // productFilterHelpers.ts. The server's /api/products/search groupState

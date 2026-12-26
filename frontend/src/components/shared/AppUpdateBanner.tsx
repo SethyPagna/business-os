@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import Info from 'lucide-react/dist/esm/icons/info.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
+import X from 'lucide-react/dist/esm/icons/x.js'
 import { useApp } from '../../AppContext.tsx'
 import { restartIntoLatestApp } from '../../utils/appUpdate.ts'
 import { translateOr } from '../../utils/translationFallback.ts'
@@ -50,7 +51,7 @@ export default function AppUpdateBanner({ update, onDismiss }: AppUpdateBannerPr
           </button>
           <button type="button" onClick={onDismiss} aria-label={translateOr(t, 'dismiss_notification', 'Dismiss notification')}
             className="flex h-9 w-9 items-center justify-center rounded-full text-xl leading-none opacity-70 hover:bg-current/10 hover:opacity-100">
-            <span aria-hidden="true">×</span>
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </div>

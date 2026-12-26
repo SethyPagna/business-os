@@ -1,4 +1,6 @@
 import React from 'react'
+import Sentences from '../shared/Sentences.tsx'
+import { useApp } from '../../AppContext.tsx'
 
 type ErrorBoundaryProps = {
   children: React.ReactNode
@@ -13,6 +15,16 @@ function formatError(error: unknown) {
     return error.stack || error.message
   }
   return String(error)
+}
+
+function CrashNotice({ detail }: { detail: string }) {
+  const { t } = useApp() as { t: (key: string) => string }
+  return (
+    <div className="p-4">
+      <div role="alert" className="ui-error"><Sentences text={t('receipt_settings_crashed')} /></div>
+      <pre className="mt-3 overflow-auto rounded bg-gray-100 p-2 text-xs text-gray-900 dark:bg-gray-800 dark:text-gray-100">{detail}</pre>
+    </div>
+  )
 }
 
 export default class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
@@ -31,13 +43,7 @@ export default class ErrorBoundary extends React.Component<ErrorBoundaryProps, E
 
   render() {
     if (this.state.error) {
-      return (
-        <div className="p-4">
-          <h3 className="text-lg font-semibold text-red-600">Receipt Settings failed to load</h3>
-          <p className="text-sm text-gray-600 mt-2">An unexpected error occurred while rendering this page. Details shown below for debugging.</p>
-          <pre className="mt-3 p-2 bg-gray-100 rounded text-xs text-red-700 overflow-auto">{formatError(this.state.error)}</pre>
-        </div>
-      )
+      return <CrashNotice detail={formatError(this.state.error)} />
     }
     return this.props.children
   }

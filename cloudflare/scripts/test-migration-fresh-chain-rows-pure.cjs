@@ -1,6 +1,6 @@
 // What the shared migration chain leaves in a database that started EMPTY.
 //
-// This is the known-bad baseline. Replaying every migration (257 files through 0336) on an empty SQLite
+// This is the known-bad baseline. Replaying every migration (258 files through 0337) on an empty SQLite
 // does not give a clean database: it gives a default organization, the first client's
 // loyalty shutdown and a few other rows. That is why a new
 // client is provisioned from cloudflare/baseline/schema-0269.sql + the ledger

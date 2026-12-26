@@ -1,6 +1,6 @@
 import type { ComponentType, ReactNode } from 'react'
 import Award from 'lucide-react/dist/esm/icons/award.js'
-import Truck from 'lucide-react/dist/esm/icons/truck.js'
+import Factory from 'lucide-react/dist/esm/icons/factory.js'
 import Store from 'lucide-react/dist/esm/icons/store.js'
 import CalendarDays from 'lucide-react/dist/esm/icons/calendar-days.js'
 import AppSelect from '../shared/AppSelect.tsx'
@@ -66,7 +66,7 @@ export function InsetNumberField({ label, value, onChange, disabled = false, inv
 }
 
 /**
- * Supplier as one box: the Truck icon and the placeholder name it. The names
+ * Supplier as one box: the Factory icon and the placeholder name it. The names
  * read and the exact-name resolver are SupplierPickerField's own hook; the
  * box lives here so components/shared (the catalog's app-shared) stays as it was.
  */
@@ -81,7 +81,7 @@ function CompactSupplierField({ value, onChange, tr, disabled, invalid }: {
   const label = tr('supplier', 'Supplier')
   const shown = value.supplierName.trim()
   return (
-    <IconField icon={Truck} title={shown ? `${label}: ${shown}` : label}>
+    <IconField icon={Factory} title={shown ? `${label}: ${shown}` : label}>
       <SuggestionTextInput
         id="stock-session-supplier"
         value={value.supplierName}

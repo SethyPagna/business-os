@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import type { ChangeEvent, ComponentProps, ComponentType, ReactNode } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { fmtDateTime24, parseServerTimestampMs } from '../../utils/formatters.ts'
@@ -20,6 +21,8 @@ import PageHeader from '../shared/PageHeader'
 import Modal from '../shared/Modal'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import ActionHistoryBar from '../shared/ActionHistoryBar'
+import RailMore from '../shared/kit/RailMore.tsx'
+import { useRailFold } from '../shared/kit/railFold.ts'
 import FilterMenu from '../shared/FilterMenu'
 import PaginationControls, { TopPager } from '../shared/PaginationControls'
 import { useIsPageActive } from '../shared/pageActivity'
@@ -441,7 +444,7 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
         <div className="rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
           <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Used by</div>
           {usageError ? (
-            <div className="ui-error-field">{usageError}</div>
+            <div className="ui-error-field"><Sentences text={usageError} /></div>
           ) : !usage ? (
             <div className="text-xs text-slate-400">Loading usage…</div>
           ) : referenceCount === 0 && promotionReferences.length === 0 && usage.settings.length === 0 ? (
@@ -681,6 +684,7 @@ export default function FilesPage() {
   const filesApi = useMemo(() => getFilesApi(), [])
   const [activeTabState, setActiveTab] = useState<FilesTab>('assets')
   const activeTab: FilesTab = canUseAiProviders ? activeTabState : 'assets'
+  const tabRow = useRailFold('')
   const [wireImagesOpen, setWireImagesOpen] = useState(false)
   const [wireImagesBusy, setWireImagesBusy] = useState(false)
 
@@ -1502,7 +1506,8 @@ export default function FilesPage() {
     <button
       type="button"
       onClick={() => setActiveTab(id)}
-      className={`inline-flex min-w-0 items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-semibold transition sm:text-sm ${activeTab === id ? 'bg-slate-950 text-white shadow-sm dark:bg-white dark:text-slate-950' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'}`}
+      aria-pressed={activeTab === id}
+      className={`inline-flex min-h-10 min-w-0 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-[11px] font-semibold transition sm:text-sm lg:min-h-0 lg:shrink ${activeTab === id ? 'bg-slate-950 text-white shadow-sm dark:bg-white dark:text-slate-950' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'}`}
     >
       <Icon className="h-4 w-4" />
       <span className="truncate">{compactTabLabel(label)}</span>
@@ -1531,10 +1536,11 @@ export default function FilesPage() {
         // deliberately leaves untouched).
         historySlot={activeTab === 'assets' ? <ActionHistoryBar history={actionHistory as unknown as ActionHistoryProp} t={t} /> : null}
         actions={(
-          <div className="inline-flex min-w-0 items-center gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+          <div ref={tabRow.rowRef} className="flex min-w-0 items-center gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-sm dark:border-slate-700 dark:bg-slate-900">
           {tabButton('assets', tr('library_assets', 'Assets'), FolderOpen)}
           {canUseAiProviders ? tabButton('providers', tr('library_ai_providers', 'AI Providers', 'AI Providers'), KeyRound) : null}
           {canUseAiProviders ? tabButton('responses', tr('library_ai_responses', 'AI Responses', 'ចម្លើយ AI'), History) : null}
+          {tabRow.folds ? <RailMore moreRef={tabRow.moreRef} hidden={tabRow.hidden} rowLabel={tr('library', 'Library')} className="inline-flex h-10 min-w-10 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800" /> : null}
           </div>
         )}
       />
@@ -1543,7 +1549,7 @@ export default function FilesPage() {
         <>
           {canRemoveStoredProviders && providers.length > 0 ? (
             <div className="mb-2 rounded-2xl border border-slate-200 bg-white p-3 text-sm dark:border-slate-700 dark:bg-slate-900" data-testid="library-ai-removal-only">
-              <p className="text-slate-600 dark:text-slate-300">{tr('plan_ai_remove_stored', 'The AI assistant is not in your plan. Saved AI keys are still stored.')}</p>
+              <p className="text-slate-600 dark:text-slate-300"><Sentences text={tr('plan_ai_remove_stored', 'The AI assistant is not in your plan. Saved AI keys are still stored.')} /></p>
               <ul className="mt-2 space-y-1">
                 {providers.map((provider) => (
                   <li key={String(provider.id)} className="flex flex-wrap items-center justify-between gap-2">
@@ -1591,12 +1597,12 @@ export default function FilesPage() {
                 <input id="library-upload-file" name="library_upload_file" type="file" accept="image/*,video/mp4,video/quicktime,video/webm" className="hidden" onChange={handleUpload} disabled={uploading || deletingAssetId != null} />
               </label>
               <p className="basis-full text-right text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                {tr('library_upload_media_hint', 'Images (JPEG, PNG, WebP, GIF, AVIF) and videos (MP4, MOV, WebM) only. Up to {mb} MB each.').replace('{mb}', String(MAX_UPLOAD_MEGABYTES))}
+                <Sentences text={tr('library_upload_media_hint', 'Images (JPEG, PNG, WebP, GIF, AVIF) and videos (MP4, MOV, WebM) only. Up to {mb} MB each.').replace('{mb}', String(MAX_UPLOAD_MEGABYTES))} />
               </p>
             </div>
           ) : (
             <div className="mb-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-400">
-              {tr('library_view_only_hint', 'You can browse and preview the library. Uploading, downloading, renaming, and deleting need Full Access to Library.')}
+              <Sentences text={tr('library_view_only_hint', 'You can browse and preview the library. Uploading, downloading, renaming, and deleting need Full Access to Library.')} />
             </div>
           )}
 
@@ -1977,7 +1983,7 @@ export default function FilesPage() {
         <Modal title={tr('delete_files', 'Delete files')} onClose={closeBulkDeleteConfirm} size="sm" unsavedChanges="read-only">
           <div className="flex flex-col gap-4">
             <p className="text-sm text-slate-700 dark:text-slate-200">
-              {selectedAssets.length - bulkDeletableAssets.length > 0
+              <Sentences text={selectedAssets.length - bulkDeletableAssets.length > 0
                 ? tr(
                   'delete_selected_partial_confirm',
                   `Delete ${bulkDeletableAssets.length} selected files? ${selectedAssets.length - bulkDeletableAssets.length} file(s) are still in use and will be skipped.`,
@@ -1987,7 +1993,7 @@ export default function FilesPage() {
                   'delete_selected_confirm',
                   `Delete ${bulkDeletableAssets.length} selected file(s)?`,
                   `លុបឯកសារដែលបានជ្រើស ${bulkDeletableAssets.length} មែនទេ?`,
-                )}
+                )} />
             </p>
             <div>
               <label className="mb-1 block text-sm text-slate-600 dark:text-slate-300">

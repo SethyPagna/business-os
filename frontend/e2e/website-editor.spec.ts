@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { ADMIN_ORIGIN, DEVICE_SETTINGS_KEY, collectPageHealth, expectNoRuntimeErrors, seedDeviceSettings } from './support/harness'
 import { E2E_ACCOUNTS, gotoAdminPage, signIn } from './support/session'
+import { shown } from './support/shown'
 
 /**
  * website-editor.spec.ts -- the Website Editor round trip (AB-F; EDITOR-REDESIGN-FINAL E2E-4, E2E-5, AF-3, AF-9),
@@ -208,7 +209,7 @@ test.describe('Website Editor round trip', () => {
       ? route.fulfill({ status: 400, json: { error: 'The About picture must be a picture uploaded to this site.', code: 'invalid_about_image' } })
       : route.fallback()))
     await clickSave(page)
-    const message = 'The About picture must be a picture uploaded to this site. Upload it again.'
+    const message = shown('The About picture must be a picture uploaded to this site. Upload it again.')
     await expect(aboutPicture(page).getByRole('alert')).toHaveText(message)
     await expect(page.getByText(message).first()).toBeVisible()
     await expect(saveButton(page)).toBeEnabled()
@@ -275,7 +276,8 @@ test.describe('Website Editor fixes (ED-0)', () => {
     const posLink = page.locator('[data-bos-nav-id="pos"]:visible').first()
     await posLink.click()
     await expect(guardDialog(page)).toBeVisible()
-    await expect(guardDialog(page).getByRole('listitem')).toHaveText(['Website Editor'])
+    // The page list only: the hint under it is drawn as numbered rows, which are list items too.
+    await expect(guardDialog(page).locator('ul > li')).toHaveText(['Website Editor'])
     await expect(guardDialog(page).getByRole('button', { name: 'Save & Leave' })).toBeVisible()
     await guardDialog(page).getByRole('button', { name: 'Stay' }).click()
     await expect(name).toHaveValue('Discarded name')

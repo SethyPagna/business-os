@@ -371,6 +371,11 @@ async function run() {
   user={id:2,name:'View',role_code:'user',permissions:{sales:'view'}}
   assert.equal((await f.call(sales,'/bulk-status',request(f))).status,403);assert.equal(snapshot(f),before)
   user={id:1,name:'Admin',username:'admin',role_code:'admin',permissions:{all:true}}
+  // The tick is retired (6.0.3818): refused on unmarked sales; a sale the import or a migration marked still moves nothing.
+  const unmarked=snapshot(f)
+  const retired=await f.call(sales,'/bulk-status',{...request(f,'cancelled'),skip_stock:true})
+  assert.equal(retired.status,400);assert.equal(retired.body.code,'sale_skip_stock_retired');assert.equal(snapshot(f),unmarked)
+  f.sql.exec('UPDATE sales SET stock_skipped=1')
   const skipped=await f.call(sales,'/bulk-status',{...request(f,'cancelled'),skip_stock:true});assert.equal(skipped.status,200)
   assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM inventory_movements').get().n,0)
   assert.equal((await replay(f,skipped.body.actionHistoryId)).status,200)

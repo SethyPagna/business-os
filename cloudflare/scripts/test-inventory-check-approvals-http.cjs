@@ -6,6 +6,7 @@
 // scripts/read-budget/test-inventory-check-approvals-world.cjs on the real Worker).
 //
 // Run: node scripts/test-inventory-check-approvals-http.cjs
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -150,7 +151,7 @@ async function send(route, method, url, body, actor = ADMIN) {
 }
 const products = (query = '', actor = ADMIN) => send(productsRoute, 'GET', `/${query ? `?${query}` : ''}`, undefined, actor)
 const sessions = (method, url, body, actor = ADMIN) => send(sessionsRoute, method, url, body, actor)
-const submit = (lines, over = {}, actor = COUNTER) => sessions('POST', '/submissions', { branchId: 1, requestId: 'submit-request-01', lines, ...over }, actor)
+const submit = (lines, over = {}, actor = COUNTER) => sessions('POST', '/submissions', explained({ branchId: 1, requestId: 'submit-request-01', lines, ...over }), actor)
 const decide = (id, body, actor = ADMIN) => sessions('POST', `/sessions/${id}/approval`, { requestId: 'approve-request-01', decision: 'approve', ...body }, actor)
 const stockRows = () => ['products', 'product_batches', 'branch_stock', 'branch_batch_stock', 'damaged_stock_lots', 'inventory_movements', 'audit_logs'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row })))
 const approvalRow = () => ({ ...db.prepare('SELECT * FROM inventory_check_approvals').get() })
@@ -1441,6 +1442,29 @@ async function main() {
     const legacy = await submit([line(910002, 3, { seenQuantity: 5 })], { requestId: 'legacy-count-01' })
     assert.equal((await decide(legacy.body.item.id, { requestId: 'approve-request-02' })).status, 200); assert.equal(ordinary(910002), 3)
     assert.equal(writer.calls[1].batchId, 910002); assert.equal(writer.calls[1].setScope, 'branch')
+  })
+
+  await check('a stored count by date is not applied when its dates were not the whole product: units on no date, or a date stocked at the count and left out; a date received since is no reason', async () => {
+    const refusal = async id => {
+      const before = stockRows(), done = await decide(id, {})
+      assert.deepEqual([done.status, done.body.code, done.body.productIds], [409, 'inventory_check_total_only', [910001]], JSON.stringify(done.body))
+      assert.deepEqual(stockRows(), before); assert.equal(writer.calls.length, 0)
+    }
+    reset(); withDates()
+    const unlotted = await dated(910001, [[910001, 5, 5], [920001, 2, 4]])
+    db.exec('UPDATE branch_stock SET quantity=quantity+10 WHERE product_id=910001 AND branch_id=1')
+    await refusal(unlotted.body.item.id)
+    reset(); withDates()
+    db.exec("UPDATE branch_batch_stock SET quantity=0 WHERE batch_id=920001; UPDATE branch_stock SET quantity=5 WHERE product_id=910001 AND branch_id=1; UPDATE product_batches SET created_at='2026-10-25 00:00:00' WHERE id=920001")
+    const partial = await dated(910001, [[910001, 3, 5]])
+    assert.equal(partial.status, 201, JSON.stringify(partial.body))
+    db.exec('UPDATE branch_batch_stock SET quantity=4 WHERE batch_id=920001; UPDATE branch_stock SET quantity=9 WHERE product_id=910001 AND branch_id=1') // as a count stored before every date had to be named
+    await refusal(partial.body.item.id)
+    reset(); withDates()
+    const whole = await dated(910001, [[910001, 5, 5], [920001, 2, 4]])
+    db.exec("INSERT INTO product_batches(id,variant_product_id,batch_key,received_at,is_active,created_at) VALUES(920002,910001,'batch-920002','2026-10-26',1,datetime('now','+5 seconds')); INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(920002,1,3); UPDATE branch_stock SET quantity=12 WHERE product_id=910001 AND branch_id=1")
+    const done = await decide(whole.body.item.id, {})
+    assert.equal(done.status, 200, JSON.stringify(done.body)); assert.deepEqual([lotQty(910001), lotQty(920001), ordinary(910001)], [5, 2, 10])
   })
 
   console.log(`${groups} groups passed`)

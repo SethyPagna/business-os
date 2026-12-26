@@ -1,10 +1,10 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import BadgeDollarSign from 'lucide-react/dist/esm/icons/badge-dollar-sign.js'
 import Gift from 'lucide-react/dist/esm/icons/gift.js'
 import Save from 'lucide-react/dist/esm/icons/save.js'
 import Search from 'lucide-react/dist/esm/icons/search.js'
-import Ticket from 'lucide-react/dist/esm/icons/ticket.js'
 import ClipboardCheck from 'lucide-react/dist/esm/icons/clipboard-check.js'
 import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook } from '../../AppContext.tsx'
 import { isAdminControlUser, type PermissionUser } from '../../utils/permissions.ts'
@@ -627,7 +627,7 @@ export default function LoyaltyPointsPage() {
               <div className="flex flex-col gap-4 border-b border-gray-100 pb-4 dark:border-gray-700 sm:flex-row sm:items-start sm:justify-between">
                 <div className="flex items-start gap-3">
                   <div className="rounded-2xl bg-amber-100 p-3 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
-                    <Ticket className="h-5 w-5" />
+                    <Gift className="h-5 w-5" />
                   </div>
                   <div>
                     <h2 className="text-lg font-semibold text-gray-900 dark:text-white">{copy('policyTitle', 'Point policy')}</h2>
@@ -825,7 +825,7 @@ export default function LoyaltyPointsPage() {
                   <ul className="mt-3 space-y-2 text-sm text-gray-600 dark:text-gray-300">
                     <li>{copy('behavior1', 'Eligible completed sales earn points based on the active earning basis.')}</li>
                     <li>{copy('behavior2', 'Returns reverse points only for sales that earned them.')}</li>
-                    <li>{copy('behavior3', 'Not Paid and cancelled sales do not earn points. Completing a sale created before the reset or while loyalty was off does not add points. First paying an unpaid sale while loyalty is off permanently skips earning, even if it was on when the sale was created.')}</li>
+                    <li><Sentences text={copy('behavior3', 'Not Paid and cancelled sales do not earn points. Completing a sale created before the reset or while loyalty was off does not add points. First paying an unpaid sale while loyalty is off permanently skips earning, even if it was on when the sale was created.')} /></li>
                     <li>{copy('behavior4', 'Attaching a customer later adds points only for an eligible sale.')}</li>
                   </ul>
                   <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">{copy('attachHint', 'Use Sales > sale details > attach customer to link an eligible anonymous sale to a member.')}</p>
@@ -883,7 +883,7 @@ export default function LoyaltyPointsPage() {
 
               {lookupError ? (
                 <div className="ui-error mt-3">
-                  {lookupError}
+                  <Sentences text={lookupError} />
                 </div>
               ) : null}
 

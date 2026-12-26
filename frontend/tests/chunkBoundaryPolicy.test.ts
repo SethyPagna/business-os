@@ -63,6 +63,9 @@ const boundaries: Array<[string, string]> = [
   ['components/shared/ResolveGrid.tsx', 'resolve-grid'],
   ['components/shared/ResolveModal.tsx', 'resolve-grid'],
   ['components/shared/InfoHint.tsx', 'shared-ui'],
+  // The hint pop-up draws numbered sentences; left to the shared catch-all the component closes an app-shared / shared-ui cycle.
+  ['components/shared/Sentences.tsx', 'shared-ui'],
+  ['utils/sentences.ts', 'shared-ui'],
   ['components/shared/TruncatedText.tsx', 'shared-ui'],
   ['components/shared/AlphaIndexRail.tsx', 'shared-ui'],
   ['utils/alphaRail.ts', 'shared-ui'],
@@ -75,8 +78,13 @@ const boundaries: Array<[string, string]> = [
   ['api/generalCustomerMembershipRepairTransport.ts', 'backup-reset-tools'],
   ['components/shared/lightboxSwipe.ts', 'image-lightbox'],
   ['components/shared/documentScrollLock.ts', 'app-shell'],
+  // The "Restart now" bar and its restart are staff only; in app-shared they rode the storefront's first download.
+  ['utils/appUpdate.ts', 'app-update'],
+  ['components/shared/AppUpdateBanner.tsx', 'app-update'],
+  ['utils/translationFallback.ts', 'app-update'],
   // The bell's announcer travels with the bell; the pop-up channel stays in app-shared because AppContext (and the storefront) import it.
   ['components/shared/notificationAlerts.ts', 'notification-center'],
+  ['components/shared/notificationCopy.ts', 'notification-center'],
   ['components/shared/toastChannel.ts', 'app-shared'],
   ['components/navigation/Sidebar.tsx', 'Sidebar'],
   ['utils/useDebouncedValue.ts', 'shared-ui'],

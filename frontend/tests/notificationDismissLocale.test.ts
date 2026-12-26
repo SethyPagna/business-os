@@ -40,7 +40,9 @@ function load(browser: boolean, channelDismissed: string[]): (props: ToastProps)
     slot: slot ? { key: 'slot-1', message: slot.message, type: slot.type, duration: Infinity, fromSlot: true } : null,
     dismiss: (key: string) => { channelDismissed.push(key) }, pause() {}, resume() {},
   })
-  return new Function('React', 'useEffect', 'releaseHeldToasts', 'useRef', 'useApp', 'useToastStack', 'useDialogOpen', 'useNarrowViewport', 'limitForDialog', 'toastStackTop', 'getNotificationColor', 'getNotificationKind', 'createPortal', 'document', 'window', compiled + '\nreturn Notification')(
+  return new Function('Sentences', 'React', 'useEffect', 'releaseHeldToasts', 'useRef', 'useApp', 'useToastStack', 'useDialogOpen', 'useNarrowViewport', 'limitForDialog', 'toastStackTop', 'getNotificationColor', 'getNotificationKind', 'createPortal', 'document', 'window', compiled + '\nreturn Notification')(
+    // The message as written, without the numbered rows (sentencesShown.test.ts covers those).
+    ({ text }: { text?: unknown }) => text ?? null,
     React,
     () => {},
     releaseHeldToasts,
