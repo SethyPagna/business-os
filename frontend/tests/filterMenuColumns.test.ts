@@ -182,6 +182,33 @@ try {
     await surface.unmount()
   })
 
+  await check('the Auto-merged and Search mode builders draw through the same rows', async () => {
+    const require = createRequire(import.meta.url)
+    const load = (file: string) => {
+      const code = transformSync(readFileSync(new URL(`../src/components/${file}`, import.meta.url), 'utf8'), { loader: 'tsx', format: 'cjs', jsx: 'automatic' }).code
+      const built = { exports: {} as Record<string, unknown> }
+      new Function('require', 'module', 'exports', code)((id: string) => (id === 'react/jsx-runtime' ? require(id) : {}), built, built.exports)
+      return built.exports as Record<string, (params: Record<string, unknown>) => Record<string, unknown>>
+    }
+    const merged = load('products/AutoMergedFilterOptions.tsx').buildAutoMergedFilterSection({ mergedFilter: 'auto', setMergedFilter: (value: string) => picked.push(value) })
+    const mode = load('shared/SearchModeFilterOptions.tsx').buildSearchModeFilterSection({ searchMode: 'AND', setSearchMode: (value: string) => picked.push(value) })
+    for (const section of [merged, mode]) assert.equal(section.render, undefined, `${section.id} has no look of its own`)
+    const surface = await mountMenu([merged, mode])
+    await openPanel(surface)
+    await openSection(surface, 'auto_merged')
+    assert.deepEqual(choices(surface, 'auto_merged').map((row) => row.textContent), ['All', 'Auto-merged rows only'])
+    assert.equal(valueButton(surface, 'auto_merged').textContent, 'Auto-merged rows only')
+    assert.equal(ticks(sectionOf(surface, 'auto_merged')), 0)
+    await surface.click(choices(surface, 'auto_merged')[0])
+    assert.equal(picked.at(-1), 'all')
+    await openSection(surface, 'search_mode')
+    assert.deepEqual(choices(surface, 'search_mode').map((row) => row.textContent), ['AND', 'OR'])
+    assert.equal(valueButton(surface, 'search_mode').textContent, 'AND')
+    await surface.click(choices(surface, 'search_mode')[1])
+    assert.equal(picked.at(-1), 'OR')
+    await surface.unmount()
+  })
+
   await check('which filters take several choices follows how each page handles a pick', async () => {
     const two = () => [option('all', 'All', true), option('a', 'A'), option('b', 'B')]
     const panels: Array<[string, unknown[], Record<string, boolean>]> = [
