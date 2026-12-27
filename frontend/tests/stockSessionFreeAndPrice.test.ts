@@ -208,7 +208,7 @@ runTest('spec 4.1: Next re-checks every Add item against the receipt gate with t
   assert.equal(sessionLinesRefusal([line({ status: 'saved' })], { supplierName: '' }), null, 'a saved item is history')
   assert.equal(sessionLinesRefusal([line({ quantity: 0, freeQuantity: 0, createPayload: { name: 'New' } })], { supplierName: '' }), null, 'a create-only item receives nothing')
   const modal = src('components/inventory/FastStockInModal.tsx')
-  assert.equal((modal.match(/sessionLinesRefusal\(received, \{ supplierName: supplier\.supplierName \}\)/g) || []).length, 2, 'both Next steps (Items and Payment) run it with the live supplier')
+  assert.equal((modal.match(/sessionLinesRefusal\(received, \{ supplierName: supplier\.supplierName, supplierHidden: !canViewSupplier\(user\) \}\)/g) || []).length, 2, 'both Next steps (Items and Payment) run it with the live supplier')
 })
 
 runTest('the entry row is [Qty][Cost][Price]; the free row lives in Items; Price is disabled without products edit, Cost without cost access', () => {

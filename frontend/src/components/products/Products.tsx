@@ -442,6 +442,7 @@ type ProductApi = {
   clearStock: (payload: Record<string, unknown>) => Promise<ProductApiResponse | undefined>
   createProduct: (payload: Record<string, unknown>, assertCurrent?: () => void) => Promise<ProductApiResponse | undefined>
   deleteProduct: (id: EntityId, reason?: string, expectedUpdatedAt?: string | null) => Promise<ProductApiResponse | undefined>
+  undoRemoval: (historyId: number, generation: number) => Promise<ProductApiResponse | undefined>
   startBulkDeleteJob: (ids: EntityId[], reason: string) => Promise<{ jobId: string; totalCount: number }>
   getBulkDeleteJobStatus: (jobId: string) => Promise<BulkDeleteJobStatus>
   cancelBulkDeleteJob: (jobId: string) => Promise<void>
@@ -567,6 +568,7 @@ const productApi: ProductApi = {
     return toProductApiResponse(await module.createProduct(payload, check))
   },
   deleteProduct: async (id, reason, expectedUpdatedAt) => toProductApiResponse(await (await loadProductWriteModule()).deleteProduct(id, reason, expectedUpdatedAt)),
+  undoRemoval: async (historyId, generation) => toProductApiResponse(await (await import('../../api/actionHistoryTransport.ts')).undoActionHistory(historyId, { require_applied: true, expected_generation: generation })),
   startBulkDeleteJob: async (ids, reason) => (await loadProductWriteModule()).startBulkDeleteJob(ids as Array<string | number>, reason),
   getBulkDeleteJobStatus: async (jobId) => (await loadProductWriteModule()).getBulkDeleteJobStatus(jobId),
   cancelBulkDeleteJob: async (jobId) => { await (await loadProductWriteModule()).cancelBulkDeleteJob(jobId) },
@@ -4436,24 +4438,36 @@ function ProductsFullEditor() {
     const baseSnapshot = cloneHistorySnapshot(snapshot)
     let activeCreatedProductId = Number(baseSnapshot?.id || 0)
     if (!activeCreatedProductId) return false
-    let restoredEntries: RestoredProductEntry[] = []
+    // The removal Undo made. Redo restores that very record: a copy rebuilt here lacks what this person may not see.
+    let removal: { historyId: number; generation: number; pending: boolean } = { historyId: 0, generation: 0, pending: false }
+    // A product that holds stock cannot be removed: Undo is shown, and says why.
+    const holdsStock = snapshotHoldsStock(baseSnapshot)
     actionHistory.pushAction({
       label: label || `Add product ${baseSnapshot?.name || ''}`.trim(),
+      undoRefused: holdsStock,
       undo: async () => {
-        const result = await runProductDeleteMutation(() => productApi.deleteProduct(activeCreatedProductId), 'Undo product creation')
+        if (holdsStock) throw new Error(tr('product_has_stock', 'Products with stock cannot be removed. Stock can only be added to products that have not been removed.'))
+        const reason = tr('product_create_undo_reason', 'Undo new product')
+        const result = await runProductDeleteMutation(() => productApi.deleteProduct(activeCreatedProductId, reason), 'Undo product creation')
         if (result?.success === false) throw new Error(result.error || 'Failed to undo product creation')
+        removal = { historyId: Number(result?.action_history_id || 0), generation: Number(result?.generation || 0), pending: result?.pending === true }
+        if (removal.pending) notify(tr('reason_submitted_for_review', 'Submitted for review -- changes will appear once approved.'))
         await load(true)
       },
-      // F2: a product created with stock is removed with stock by its Undo;
-      // Redo would re-create it with that old figure, so it is refused.
-      redoRefused: snapshotHoldsStock(baseSnapshot),
-      redo: snapshotHoldsStock(baseSnapshot) ? () => refuseStockUndo('removed_with_stock') : async () => {
-        restoredEntries = await restoreDeletedProducts([baseSnapshot])
-        activeCreatedProductId = Number(restoredEntries[0]?.restoredId || activeCreatedProductId)
+      redo: async () => {
+        if (removal.pending) throw new Error(tr('product_redo_waiting_review', 'This removal went to review. Once approved, undo "Remove product" in History.'))
+        if (removal.historyId) {
+          const result = await productApi.undoRemoval(removal.historyId, removal.generation)
+          if (result?.success === false) throw new Error(result.error || 'Failed to restore the product')
+          await load(true)
+          return
+        }
+        const restored = await restoreDeletedProducts([baseSnapshot])
+        activeCreatedProductId = Number(restored[0]?.restoredId || activeCreatedProductId)
       },
     })
     return true
-  }, [actionHistory, load, refuseStockUndo, restoreDeletedProducts, runProductDeleteMutation])
+  }, [actionHistory, load, notify, restoreDeletedProducts, runProductDeleteMutation, tr])
 
   const handleVariantDone = useCallback(async (payload: { createdProductId?: EntityId; snapshot?: ProductRecord } = {}) => {
     setVariantModal(null)
