@@ -224,6 +224,12 @@ export function applierAlsoActionDenied(user: SessionUser, applier: { permission
   return getActionTier(user, applier.permission, applier.alsoAction) === 'none'
 }
 
+/** What a replay of a Conflicts decision answers when the person may not use Conflicts; the name is the one on the roles page. */
+export const CONFLICTS_ACCESS_REFUSAL = {
+  error: 'A decision in Conflicts needs the right "Merge duplicates and edits that merge".',
+  code: 'product_conflicts_access_required',
+} as const
+
 // ---------------------------------------------------------------------------
 // product.merge -- reload-durable undo/redo for a duplicate-product merge.
 //

@@ -49,12 +49,17 @@ async function check(name, fn) {
     assert.equal(made.json.updated, 2, JSON.stringify(made.json))
     const id = made.json.actionHistoryId
     const after = lots()
-    const without = { 'cannot see suppliers': role({ products: true }), 'cannot set suppliers': role({ products: true, product_supplier_view: true, 'products:supplier': false }), 'cannot edit products': role({ products: true, product_supplier_view: true, 'products:edit': false }) }
+    // The refusal names the right that is missing, the same one the forward route names.
+    const without = { 'cannot see suppliers': [role({ products: true }), 'product_supplier_view_required', 'You do not have permission to view suppliers of products'],
+      'cannot set suppliers': [role({ products: true, product_supplier_view: true, 'products:supplier': false }), 'product_supplier_edit_required', 'You do not have permission to change the product supplier'],
+      'cannot edit products': [role({ products: true, product_supplier_view: true, 'products:edit': false }), undefined, 'You do not have permission to perform this action'] }
     for (const [direction, from, to] of [['undo', after, before], ['redo', before, after]]) {
       const was = status(id)
-      for (const [name, user] of Object.entries(without)) {
-        assert.equal((await forward('/1/suppliers/backfill', { supplierId: 5 }, user)).status, 403, `by hand, ${name}`)
-        assert.equal((await replay(id, direction, user)).status, 403, `${direction}, ${name}`)
+      for (const [name, [user, code, sentence]] of Object.entries(without)) {
+        const byHand = await forward('/1/suppliers/backfill', { supplierId: 5 }, user)
+        assert.deepEqual([byHand.status, byHand.json.code], [403, code], `by hand, ${name}`)
+        const refused = await replay(id, direction, user)
+        assert.deepEqual([refused.status, refused.json.code, refused.json.error], [403, code, sentence], `${direction}, ${name}`)
         assert.equal(await offered(id, user), false, `no ${direction} button, ${name}`)
         assert.deepEqual(lots(), from)
         assert.equal(status(id), was)
@@ -79,9 +84,13 @@ async function check(name, fn) {
       for (const user of partial) {
         assert.equal((await forward('/data-gaps/marks', body, user)).status, 403)
         const refused = await replay(id, direction, user)
-        assert.deepEqual([refused.status, refused.json.code], [409, 'undo_refused'], `${direction}: ${JSON.stringify(refused.json)}`)
+        assert.deepEqual([refused.status, refused.json.code], [409, 'zero_cost_rights_required'], `${direction}: ${JSON.stringify(refused.json)}`)
+        assert.match(refused.json.error, /needs View product costs and Edit product costs/)
         assert.deepEqual(marks(), before)
       }
+      const noConflicts = await replay(id, direction, role({ products: true, product_cost_view: true, product_cost_edit: true, 'products:merge_duplicates': false }))
+      assert.deepEqual([noConflicts.status, noConflicts.json.code], [403, 'product_conflicts_access_required'], `${direction}: ${JSON.stringify(noConflicts.json)}`)
+      assert.deepEqual(marks(), before)
       assert.equal((await replay(id, direction, full)).status, 200)
       assert.equal(marks().length, count)
     }
