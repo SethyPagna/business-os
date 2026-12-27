@@ -187,7 +187,7 @@ function requiredMoney(value: unknown, field: string): number {
   return Math.round(parsed * 100) / 100
 }
 
-function normalizedBatchLabel(value: unknown): string {
+export function normalizedBatchLabel(value: unknown): string {
   return String(value || '').trim().replace(/[\u0000-\u001f]/g, '').slice(0, 120).toLowerCase().replace(/\s+/g, ' ')
 }
 
@@ -280,7 +280,8 @@ export async function ensureUnifiedStockProduct(db: D1Compat, input: UnifiedStoc
   return { productId, created, clientRequestId }
 }
 
-export async function applyUnifiedStockAdd(db: D1Compat, input: UnifiedStockAddInput): Promise<UnifiedStockCommitResult> {
+/** `together`: statements of the same sheet row (a branch that goes down) that must be written with this delivery or not at all. */
+export async function applyUnifiedStockAdd(db: D1Compat, input: UnifiedStockAddInput, together: ReadonlyArray<{ sql: string; params: Record<string, unknown> }> = []): Promise<UnifiedStockCommitResult> {
   const jobId = String(input.jobId || '').trim()
   if (!jobId) throw new Error('Import job id is required')
   const rowNumber = positiveInteger(input.rowNumber, 'Row number')
@@ -505,6 +506,7 @@ export async function applyUnifiedStockAdd(db: D1Compat, input: UnifiedStockAddI
             WHERE job_id = @jobId AND action_key = @actionKey AND status = 'pending'`,
       params,
     },
+    ...together,
   ], 'retry').catch(rethrowBranchGuardFailure)
 
   // No post-commit verify read: db.batch is atomic and its final statement

@@ -98,6 +98,7 @@ function makeDb() {
     CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, phone TEXT, phone_normalized TEXT, is_anonymous INTEGER DEFAULT 0);
     CREATE TABLE delivery_contacts (id INTEGER PRIMARY KEY, name TEXT, phone TEXT);
     CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, name TEXT, is_active INTEGER DEFAULT 1);
+    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE product_batches (id INTEGER PRIMARY KEY AUTOINCREMENT, variant_product_id INTEGER,
       batch_key TEXT, lot_code TEXT, expiry_date TEXT, received_at TEXT, is_active INTEGER DEFAULT 1,
       notes TEXT, batch_number INTEGER, supplier_id INTEGER, supplier_name TEXT, unit_cost_usd REAL,
@@ -352,7 +353,8 @@ function seedCatalog(sqlite) {
         barcode TEXT, selling_price_usd REAL DEFAULT 0, wholesale_price_usd REAL DEFAULT 0,
         cost_price_usd REAL DEFAULT 0, is_active INTEGER DEFAULT 1);
       CREATE TABLE branches (id INTEGER PRIMARY KEY, name TEXT, is_default INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1, role TEXT, canonical_key TEXT, successor_branch_id INTEGER);
-      CREATE TABLE product_batches (id INTEGER PRIMARY KEY AUTOINCREMENT, variant_product_id INTEGER,
+      CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE product_batches (id INTEGER PRIMARY KEY AUTOINCREMENT, variant_product_id INTEGER,
         batch_key TEXT, lot_code TEXT, is_active INTEGER DEFAULT 1);
       CREATE TABLE branch_stock (product_id INTEGER, branch_id INTEGER, quantity REAL DEFAULT 0);
       INSERT INTO branches (id, name, is_default) VALUES (1, 'Shop', 1), (2, 'Warehouse', 0);

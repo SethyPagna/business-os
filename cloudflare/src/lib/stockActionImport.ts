@@ -12,6 +12,7 @@ import { indexCanonicalImportBranches, resolveImportBranchRequest, type Canonica
 import { identityBarcodeKey, identityBarcodeClassKey, barcodeIdentityMatches } from './productDetailRule'
 import { foldNativeDigits } from './searchMatch'
 import {
+  isKnownStockAction,
   resolveStockActions,
   type StockActionMode,
   type StockActionPlan,
@@ -243,6 +244,7 @@ export function resolveUnifiedStockImportRows(
     const wholesale = optionalMoney(raw.wholesale_price ?? raw.vip_price ?? raw.special_price, 'Wholesale price', true)
     const cost = optionalMoney(raw.cost_price, 'cost price')
     const errors = [shop.error, warehouse.error, store.error, selling.error, wholesale.error, cost.error].filter((value): value is string => !!value)
+    if (mode === 'direct' && !isKnownStockAction(action)) errors.push(`The action "${action}" is not known. Write add or sale, or leave it empty.`)
     if (!name && !barcode) errors.push('Name or barcode is required.')
     if (!date) errors.push('Date must be mm/dd/yyyy (month first, as this column has always been) or yyyy-mm-dd.')
     if (![shop, warehouse, store].some((cell) => cell.value != null || cell.error)) errors.push('Enter a shop, warehouse or store quantity.')
@@ -349,7 +351,19 @@ export function resolveUnifiedStockImportRows(
     })
   })
 
-  const resolution = resolveStockActions(stockRows, current, mode, (row) => provisional.find((item) => item.rowNumber === row.rowNumber)?.identityKey || `row:${row.rowNumber}`)
+  const provisionalByRow = new Map(provisional.map((row) => [row.rowNumber, row]))
+  const refusalOf = (plan: StockActionPlan, refs: UnifiedStockResolvedRow['branchRefs']): string | null => {
+    const nameOf = (branchId: number) => String(branches.find((entry) => Number(entry.id) === branchId)?.name ?? '').trim()
+    if (plan.contradicts) return `Row ${plan.contradicts.rowNumber} already counts this product at ${nameOf(plan.contradicts.branchId)}. Keep one count per product and branch.`
+    return unknownBranchRefusal(plan, refs) ?? planRefusal(plan, (branchId) => {
+      const branch = branches.find((entry) => Number(entry.id) === branchId)
+      return branch && !(branchIndex.byRole.get('shop') ?? []).includes(branch) ? nameOf(branchId) : null
+    })
+  }
+  const resolution = resolveStockActions(stockRows, current, mode, (row) => provisionalByRow.get(row.rowNumber)?.identityKey || `row:${row.rowNumber}`, (row, plan) => {
+    const read = provisionalByRow.get(row.rowNumber)
+    return Boolean(read) && !read!.errors.length && !(read!.productId == null && read!.conflicts.length > 0) && !refusalOf(plan, read!.branchRefs)
+  })
   const planByRow = new Map(resolution.plans.map((plan) => [plan.rowNumber, plan]))
   return provisional.map((row) => {
     // An ambiguous catalog identity is reviewable, but never actionable.
@@ -358,10 +372,7 @@ export function resolveUnifiedStockImportRows(
     // can provide the exact product; until then apply must have no plan.
     const unresolvedIdentity = row.productId == null && row.conflicts.length > 0
     const plan = row.errors.length || unresolvedIdentity ? null : planByRow.get(row.rowNumber) || null
-    const refusal = plan ? unknownBranchRefusal(plan, row.branchRefs) ?? planRefusal(plan, (branchId) => {
-      const branch = branches.find((entry) => Number(entry.id) === branchId)
-      return branch && !(branchIndex.byRole.get('shop') ?? []).includes(branch) ? String(branch.name ?? '').trim() : null
-    }) : null
+    const refusal = plan ? refusalOf(plan, row.branchRefs) : null
     if (refusal) return { ...row, plan: null, errors: [refusal], refusedAlone: true }
     return { ...row, plan, conflicts: [...row.conflicts, ...(plan?.conflicts || [])] }
   })
@@ -374,7 +385,7 @@ function unknownBranchRefusal(plan: StockActionPlan, refs: UnifiedStockResolvedR
   return unknown ? `Branch "${unknown.branchName}" must uniquely match an existing active Shop or Warehouse.` : null
 }
 
-/** A row is written whole or not at all. A rise is a delivery and a drop is part of the day's sale: two writers, so no row may hold both. */
+/** A row is written whole or not at all. A rise is a delivery and a typed sale is part of the day's receipt: two writers, so no row may hold both. */
 function planRefusal(plan: StockActionPlan, nameIfNotSelling: (branchId: number) => string | null): string | null {
   const steps = (direction: 'add' | 'sale') => plan.branchActions.filter((step) => step.direction === direction && step.quantity > 0)
   if (steps('add').length && steps('sale').length) return 'One branch goes up and the other goes down. Put each branch on its own row.'

@@ -12,6 +12,9 @@ export interface ImportFieldChange { field: string; count?: number; examples?: A
 export interface RefusedRow { rowNumber: number; identifier?: string | null; code?: string | null; params?: Record<string, unknown> | null; message?: string | null }
 export interface ImportPlan extends StockChangeSummary {
   created?: number
+  /** A stock sheet only: products booked as a sale and for how much, and products whose stock is corrected downward. */
+  sold?: { count: number; usd: number }
+  lowered?: { count: number }
   refused?: { count: number; rows: RefusedRow[] }
   fields?: ImportFieldChange[]
   /** Values in the file that stay unwritten: `from` is what the product keeps, `to` what the file says. */

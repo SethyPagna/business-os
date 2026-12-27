@@ -427,7 +427,8 @@ async function test(name, fn) {
     seedProduct(sqlite, { id: 52, name: 'Bounded', barcode: 'B52' })
     const rows = Array.from({ length: STOCK_ACTION_MAX_UNITS + 1 }, (_, index) => ({
       _rowNumber: index + 2, name: 'Bounded', barcode: 'B52', shop: String(index + 1), warehouse: '',
-      date: '08/27/2026', action: 'add', selling_price: '', vip_price: '', cost_price: '4', supplier: 'Bong Long', batch: '',
+      // A day each: two different counts of one day contradict each other and are refused.
+      date: new Date(Date.UTC(2025, 0, 1 + index)).toISOString().slice(0, 10), action: 'add', selling_price: '', vip_price: '', cost_price: '4', supplier: 'Bong Long', batch: '',
     }))
     seedJob(sqlite, 'job-units-bound', rows, { stock_action_mode: 'reconcile' })
     await assert.rejects(

@@ -104,9 +104,13 @@ assert.strictEqual(freeGoodsRows[2].freeGoods, false)
 
 const reconcile = subject.resolveUnifiedStockImportRows([
   { name: 'Serum', barcode: 'ABC', shop: '10', warehouse: '1', date: '2026-08-27', action: '' },
+  { name: 'Serum', barcode: 'ABC', shop: '12', warehouse: '0', date: '2026-08-28', action: 'sale' },
 ], 'reconcile', products, branches, current)
-// Up at one branch, down at the other: only one of the two would be written, so the row is refused whole.
-assert.deepStrictEqual([reconcile[0].plan, reconcile[0].errors, reconcile[0].refusedAlone],
+// Up at one branch, down at the other: a delivery and a correction, written together (owner, 27 Dec 2026: a count is no sale).
+assert.deepStrictEqual([reconcile[0].plan.kind, reconcile[0].plan.saleGroupKey, reconcile[0].plan.branchActions.map((step) => [step.direction, step.quantity]), reconcile[0].errors],
+  ['add', null, [['add', 2], ['lower', 3]], []])
+// With the word sale the two need two writers, so the row is refused whole. It is judged after the row before it (10 and 1).
+assert.deepStrictEqual([reconcile[1].plan, reconcile[1].errors, reconcile[1].refusedAlone],
   [null, ['One branch goes up and the other goes down. Put each branch on its own row.'], true])
 
 const created = subject.resolveUnifiedStockImportRows([

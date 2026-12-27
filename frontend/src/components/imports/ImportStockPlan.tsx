@@ -98,6 +98,8 @@ export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirme
             <span>{tr('stock', 'Stock')} · {importQuantityText(plan.lineCount)}</span>
             <span className="tabular-nums">{importQuantityText(plan.totals.from)} → {importQuantityText(plan.totals.to)}</span>
           </h4>
+          {plan.sold?.count ? <p className="mt-1 font-medium">{fillCount(tr('import_plan_sold', '{count} product(s) will be booked as a sale, revenue ${usd}.'), { count: importQuantityText(plan.sold.count), usd: plan.sold.usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) })}</p> : null}
+          {plan.lowered?.count ? <p className="mt-1">{fillCount(tr('import_plan_lowered', '{count} product(s) go down. The stock is corrected, nothing is booked as a sale.'), { count: importQuantityText(plan.lowered.count) })}</p> : null}
           <ul className="mt-1 max-h-60 overflow-y-auto">{plan.lines.map(change)}</ul>
           {more(plan.lines.length, plan.lineCount)}
         </section>

@@ -251,7 +251,7 @@ export default function StockActionImportModal({ onClose, onDone, t, notify, top
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {([
                 ['direct', tr('stock_import_mode_direct', 'Direct — the number IS the change', 'ផ្ទាល់ — លេខគឺជាការផ្លាស់ប្តូរ'), tr('stock_import_mode_direct_help', 'shop/warehouse/store are how much to add or sell; the action column says which.', 'shop/warehouse/store គឺជាចំនួនត្រូវបន្ថែម ឬលក់។')],
-                ['reconcile', tr('stock_import_mode_reconcile', 'Reconcile — the number is the total count', 'ផ្ទៀងផ្ទាត់ — លេខគឺជាចំនួនសរុប'), tr('stock_import_mode_reconcile_help', 'shop/warehouse/store are the counted total on that date; the system computes the delta.', 'shop/warehouse/store គឺជាចំនួនសរុបនៅថ្ងៃនោះ។')],
+                ['reconcile', tr('stock_import_mode_reconcile', 'Reconcile — the number is the total count', 'ផ្ទៀងផ្ទាត់ — លេខគឺជាចំនួនសរុប'), tr('stock_import_mode_reconcile_help', 'shop/warehouse/store are the counted total on that date. A lower count corrects the stock. It is a sale only when the action column says sale.', 'shop/warehouse/store គឺជាចំនួនសរុបនៅថ្ងៃនោះ។')],
               ] as const).map(([value, label, help]) => (
                 <ProductImportOptionCard
                   key={value}

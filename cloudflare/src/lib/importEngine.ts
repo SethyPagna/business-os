@@ -105,7 +105,7 @@ import { sanitizeMediaPath } from './media'
 import { resolveProductImagePathIdentities } from './productImagePermission'
 import { classifyUnifiedStockActions, type StockActionImportResult } from './stockActionCatalog'
 import { countUnifiedStockConfirmationRows, sealUnifiedStockAnalyzeConflicts } from './stockActionSeal'
-import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
+import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, normalizedBatchLabel, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
 import { parseStockAction, saleGroupKeyFor, stockActionPlanChangesStock } from './stockActionResolver'
 import { applyHistoricalSaleImport, MAX_HISTORICAL_SALE_LINES, planHistoricalSaleReceiptNumbers } from './salesImportCommit'
 import { getUnifiedStockMode, type UnifiedStockResolvedRow } from './stockActionImport'
@@ -5656,7 +5656,8 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
 
     const windowRows = windowEntries
       ? windowEntries.flatMap(([, rows]) => rows)
-      : await readMaterializedWindow(db, jobId, cursor, chunkRows, decisions)
+      // A counted sheet is read in one piece, as it is applied: its rows about one product follow each other.
+      : await readMaterializedWindow(db, jobId, cursor, meta.type === 'stock_actions' && getUnifiedStockMode(meta.policyJson) === 'reconcile' ? meta.totalRows : chunkRows, decisions)
     const groupIndexByRowNumber = windowEntries
       ? new Map(windowEntries.flatMap(([, rows], i) => rows.map((r) => [r._rowNumber, cursor + i] as const)))
       : undefined
@@ -6347,14 +6348,86 @@ function makeSupplierIdResolver(db: D1Compat): ResolveSupplierId {
   }
 }
 
-// Dispatches one single-row unit (create / add / noop). Mutates r.action to
-// 'skip' for a noop and r.existingId for a create; throws on failure and the
-// caller records the error on the row.
+const STOCK_SHEET_LOWER_ACTION = 'stock_sheet_lower'
+
+/**
+ * The branches a counted sheet row lowers, as the statements "Set exact count" writes: the units leave the received dates in
+ * the till's order (or the one the row names) at those dates' own cost. Empty when this import wrote them already.
+ */
+async function planStockSheetLowering(db: D1Compat, jobId: string, resolved: UnifiedStockResolvedRow, productId: number, reason: () => Promise<string>): Promise<{ statements: ImportStatement[]; branches: ImportRowResult[] }> {
+  const falls = resolved.plan!.branchActions.filter((action) => action.direction === 'lower' && action.quantity > 0)
+  if (!falls.length) return { statements: [], branches: [] }
+  const guardKey = `row:${resolved.rowNumber}`
+  const written = await db.prepare(`SELECT 1 AS n FROM import_stock_action_guards WHERE job_id=@jobId AND action_key=@actionKey AND guard_key=@guardKey`)
+    .get<{ n: number }>({ jobId, actionKey: STOCK_SHEET_LOWER_ACTION, guardKey: `${guardKey}:0` })
+  if (written) return { statements: [], branches: [] }
+  const onHand = await readBranchOnHand(db, falls.map((fall) => [productId, fall.branchId] as const))
+  const lots = await db.prepare(`SELECT bbs.branch_id, pb.id AS batch_id, bbs.quantity, pb.unit_cost_usd, COALESCE(NULLIF(pb.batch_key,''), pb.lot_code) AS label
+    FROM product_batches pb JOIN branch_batch_stock bbs ON bbs.batch_id=pb.id AND bbs.quantity>0
+    WHERE pb.variant_product_id=@productId AND pb.is_active=1 AND bbs.branch_id IN (SELECT value FROM json_each(@branches))
+    ORDER BY (pb.expiry_date IS NULL), pb.expiry_date, pb.received_at, pb.id`)
+    .all<{ branch_id: number; batch_id: number; quantity: number; unit_cost_usd: number | null; label: string | null }>({ productId, branches: JSON.stringify(falls.map((fall) => fall.branchId)) })
+  const wanted = normalizedBatchLabel(resolved.batchLabel)
+  const entries: StockGroupEntry[] = []
+  for (const fall of falls) {
+    const refs = resolved.branchRefs.filter((ref) => ref.branchId === fall.branchId)
+    const now = onHand.get(`${productId}:${fall.branchId}`) ?? 0
+    const need = fall.target == null ? fall.quantity : Math.round((now - fall.target) * 1e6) / 1e6
+    if (!(need > 0)) continue
+    if (need > now) {
+      const branch = refs[0]?.branchName ?? ''
+      throw Object.assign(new Error(`Only ${now} on hand at ${branch} -- cannot remove ${need}.`), { code: INVENTORY_IMPORT_INSUFFICIENT_STOCK_CODE, params: { onHand: now, branch, quantity: need } })
+    }
+    const here = lots.filter((lot) => Number(lot.branch_id) === fall.branchId && (!wanted || normalizedBatchLabel(lot.label) === wanted))
+    if (wanted && !here.length) throw new Error(`Row ${resolved.rowNumber} received date was not found`)
+    const takes: StockGroupEntry['takes'] = []
+    const components: MovementCostComponent[] = []
+    let remaining = need
+    for (const lot of here) {
+      if (!(remaining > 0)) break
+      const quantity = Math.min(remaining, Number(lot.quantity) || 0)
+      takes.push({ batchId: Number(lot.batch_id), quantity })
+      components.push({ quantity, unitCostUsd: lot.unit_cost_usd })
+      remaining -= quantity
+    }
+    if (wanted && remaining > 1e-7) throw new Error(`Row ${resolved.rowNumber} has insufficient stock`)
+    const addressed = refs.find((ref) => ref.addressedBranchId != null && !ref.redirectPending)
+    entries.push({
+      productId, branchId: fall.branchId, delta: -need, takes, increase: null, cost: resolveMovementCostSnapshot({ quantity: need, components }),
+      row: { rowNumber: resolved.rowNumber, action: 'update', identifier: resolved.identifier, existingId: productId, message: null, changes: {}, data: {
+        product_id: productId, product_name: resolved.productName, branch_id: fall.branchId, branch_name: refs[0]?.branchName ?? '', movement_type: 'out', quantity: need, signedQuantity: -need,
+        reason: await reason(), created_at: resolved.date,
+        ...(addressed ? { branch_redirect_addressed_id: addressed.addressedBranchId, branch_addressed_name: addressed.addressedName ?? null } : {}),
+      } },
+    })
+  }
+  if (!entries.length) return { statements: [], branches: [] }
+  let ordinal = 0
+  const statements = inventoryStockGroupStatements(entries, () => ({
+    sql: `INSERT INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value) VALUES (@jobId, @actionKey, @guardKey, 1)`,
+    params: { jobId, actionKey: STOCK_SHEET_LOWER_ACTION, guardKey: `${guardKey}:${ordinal++}` },
+  }), new Date().toISOString())
+  return { statements, branches: entries.map((entry) => entry.row) }
+}
+
+/** What a correction of a stock sheet carries as its reason: the file and the line, for example "count.csv, line 12". */
+function makeSheetReason(db: D1Compat, jobId: string): (rowNumber: number) => Promise<string> {
+  let name: string | null = null
+  return async (rowNumber) => {
+    name ??= (await db.prepare(`SELECT original_name FROM import_job_files WHERE job_id=@jobId AND kind='csv' ORDER BY id DESC LIMIT 1`).get<{ original_name: string | null }>({ jobId }))?.original_name || 'import.csv'
+    return `${name.slice(0, 120)}, line ${rowNumber}`
+  }
+}
+
+// Dispatches one single-row unit (create / add / lower / noop). Mutates
+// r.action to 'skip' for a noop and r.existingId for a create; throws on
+// failure and the caller records the error on the row.
 async function dispatchStockActionSingle(
   db: D1Compat,
   jobId: string,
   r: StockActionImportResult,
   resolveSupplierId: ResolveSupplierId,
+  sheetReason: (rowNumber: number) => Promise<string>,
 ): Promise<void> {
   const resolved = r.data as unknown as UnifiedStockResolvedRow
   const plan = resolved.plan!
@@ -6400,28 +6473,45 @@ async function dispatchStockActionSingle(
   // row's positive per-branch quantities through the same atomic writer.
   const adds = plan.branchActions.filter((a) => a.direction === 'add' && a.quantity > 0)
   const supplierId = supplierName ? await resolveSupplierId(supplierName) : null
-  for (const add of adds) {
-    await applyUnifiedStockAdd(db, {
-      jobId,
-      rowNumber: resolved.rowNumber,
-      productId,
-      productName: resolved.productName,
-      branchId: add.branchId,
-      branchName: branchNameById.get(add.branchId) || '',
-      addressedBranchName: addressedById.get(add.branchId) ?? null,
-      ...(addressedIdById.has(add.branchId) ? { addressedBranchId: addressedIdById.get(add.branchId) } : {}),
-      quantity: add.quantity,
-      date: resolved.date,
-      batchLabel: resolved.batchLabel,
-      sellingPriceUsd: resolved.sellingPriceUsd,
-      wholesalePriceUsd: resolved.wholesalePriceUsd,
-      costPriceUsd: resolved.costPriceUsd,
-      sheetCostPriceUsd: resolved.sheetCostPriceUsd,
-      supplierName,
-      supplierId,
-      freeGoods: resolved.freeGoods,
-    })
+  const write = async () => {
+    const lowering = await planStockSheetLowering(db, jobId, resolved, productId, () => sheetReason(resolved.rowNumber))
+    const writeDb = lowering.branches.length
+      ? withCanonicalImportBranchWriteGuard(db, lowering.branches.map((branch) => Number(branch.data.branch_id)), importRowRedirectGuards(lowering.branches)) : db
+    let together = lowering.statements
+    for (const add of adds) {
+      await applyUnifiedStockAdd(writeDb, {
+        jobId,
+        rowNumber: resolved.rowNumber,
+        productId,
+        productName: resolved.productName,
+        branchId: add.branchId,
+        branchName: branchNameById.get(add.branchId) || '',
+        addressedBranchName: addressedById.get(add.branchId) ?? null,
+        ...(addressedIdById.has(add.branchId) ? { addressedBranchId: addressedIdById.get(add.branchId) } : {}),
+        quantity: add.quantity,
+        date: resolved.date,
+        batchLabel: resolved.batchLabel,
+        sellingPriceUsd: resolved.sellingPriceUsd,
+        wholesalePriceUsd: resolved.wholesalePriceUsd,
+        costPriceUsd: resolved.costPriceUsd,
+        sheetCostPriceUsd: resolved.sheetCostPriceUsd,
+        supplierName,
+        supplierId,
+        freeGoods: resolved.freeGoods,
+      }, together)
+      together = []
+    }
+    if (together.length) await executeStockTransaction(writeDb, together, 'retry')
   }
+  // Sold in the moment between looking and writing: nothing was written, so look once more.
+  await write().catch((error) => {
+    if (!/stock_removal_conflict|captured_batch_allocation_conflict/.test(error instanceof Error ? error.message : '')) throw error
+    return write()
+  }).catch((error) => {
+    const named = error as { code?: string; params?: Record<string, string | number> }
+    if (named?.code === INVENTORY_IMPORT_INSUFFICIENT_STOCK_CODE) Object.assign(r, { code: named.code, params: named.params })
+    throw error
+  })
 }
 
 // Dispatches one whole sale group (= one receipt) atomically. Returns
@@ -6802,8 +6892,10 @@ async function applyStockActionsContinuation(
     }
 
     if (reconcile) {
-      const singles = results.filter(row => row.action !== 'error' && (row.data as unknown as UnifiedStockResolvedRow).plan && (row.data as unknown as UnifiedStockResolvedRow).plan!.kind !== 'sale').length
-      const units = rowsByGroupKey.size + singles
+      const planned = results.filter((row) => row.action !== 'error').map((row) => row.data as unknown as UnifiedStockResolvedRow).filter((row) => row.plan && row.plan.kind !== 'sale')
+      // The falls of one day are cheap corrections and count as one action, as they did when a day's falls were one receipt.
+      const lowered = planned.filter((row) => row.plan!.kind === 'lower')
+      const units = rowsByGroupKey.size + planned.length - lowered.length + new Set(lowered.map((row) => row.date)).size
       if (units > limits.stockActionMaxUnits) throw Object.assign(new Error(`This stock import resolves to ${units} actions; split it into files of at most ${limits.stockActionMaxUnits} actions before importing.${freePlanRefusalSuffix(env)}`), { code: 'stock_import_over_tier_cap' })
     }
     const windowKeys = [...new Set([...rowsByGroupKey.keys(), ...windowPoisoned])]
@@ -6878,6 +6970,7 @@ async function applyStockActionsContinuation(
     .all<{ group_key: string }>({ id: jobId })
   const poisoned = new Set(poisonedRows.map((row) => row.group_key))
   const resolveSupplierId = makeSupplierIdResolver(db)
+  const sheetReason = makeSheetReason(db, jobId)
   const touched: StockActionImportResult[] = []
   const touchedGroupIndex = new Map<number, number>()
   const parseRow = (json: string): StockActionImportResult | null => {
@@ -6926,7 +7019,7 @@ async function applyStockActionsContinuation(
             const outcome = await dispatchStockActionSaleGroup(db, jobId, plan.saleGroupKey, unitRows, actor)
             if (outcome === 'skipped') for (const member of unitRows) member.action = 'skip'
           }
-        } else await dispatchStockActionSingle(db, jobId, r, resolveSupplierId)
+        } else await dispatchStockActionSingle(db, jobId, r, resolveSupplierId, sheetReason)
         touched.push(...unitRows)
         delete stock.deferredRow
       } catch (error) {

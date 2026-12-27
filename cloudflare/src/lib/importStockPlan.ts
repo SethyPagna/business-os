@@ -12,10 +12,12 @@ export interface StockEffect {
   quantity: number
   /** The file states what is there, not what came or went. Only a count can empty a product by mistake. */
   counted: boolean
+  /** Only a sale of a stock sheet: the price of one unit. Every other fall is a correction. */
+  salePrice?: number
 }
 
 export interface StockChange { productId: number; name: string; branchId: number; branch: string; from: number; to: number }
-interface CountedChange extends StockChange { counted: boolean }
+interface CountedChange extends StockChange { counted: boolean; soldUsd?: number }
 
 export interface StockChangeSummary {
   lines: StockChange[]
@@ -30,6 +32,9 @@ export interface ImportPlanJob { id: string; type: string; policy_json: string |
 export interface ImportFieldChange { field: string; count: number; examples: Array<{ name: string; from: unknown; to: unknown }> }
 export interface ImportPlan extends StockChangeSummary {
   created: number
+  /** A stock sheet only: products whose fall is booked as a sale and for how much, and products whose stock is only corrected. */
+  sold?: { count: number; usd: number }
+  lowered?: { count: number }
   refused: { count: number; rows: Array<{ rowNumber: number; identifier: string | null; code: string | null; params: unknown; message: string | null }> }
   fields: ImportFieldChange[]
   unused: ImportFieldChange[]
@@ -69,8 +74,10 @@ export function projectStockChanges(effects: readonly StockEffect[], onHand: Rea
     const key = pairKey(effect.productId, effect.branchId)
     const from = onHand.get(key) ?? 0
     const change = changes.get(key) ?? { productId: effect.productId, name: effect.name, branchId: effect.branchId, branch: branchName(effect.branchId), from, to: from, counted: false }
+    const before = change.to
     change.to = effect.kind === 'set' ? effect.quantity : effect.kind === 'add' ? change.to + effect.quantity : change.to - effect.quantity
     change.to = Math.round(change.to * 1e6) / 1e6
+    if (effect.salePrice != null && change.to < before) change.soldUsd = (change.soldUsd ?? 0) + (before - change.to) * effect.salePrice
     change.counted = change.counted || effect.counted
     changes.set(key, change)
   }
@@ -86,7 +93,7 @@ async function zeroKey(lines: readonly StockChange[]): Promise<string> {
 }
 
 export async function summarizeStockChanges(changes: readonly CountedChange[]): Promise<StockChangeSummary> {
-  const plain = ({ counted: _counted, ...line }: CountedChange): StockChange => line
+  const plain = ({ counted: _counted, soldUsd: _sold, ...line }: CountedChange): StockChange => line
   const zero = changes.filter((change) => change.counted && change.from > 0 && change.to <= 0).map(plain)
   const fraction = changes.filter((change) => change.counted && !Number.isInteger(change.to) && Number.isInteger(change.from)).map(plain)
   return {
@@ -161,30 +168,21 @@ async function importStockEffects(db: D1Compat, job: ImportPlanJob): Promise<Sto
     }
   } else if (job.type === 'stock_actions') {
     const counted = policy.stock_action_mode === 'reconcile'
-    const rows = await db.staging.prepare(`SELECT job_row.row_number AS row_number, json_extract(job_row.result_json,'$.data.productId') AS product_id, json_extract(job_row.result_json,'$.data.productName') AS name,
-        json_extract(step.value,'$.branchId') AS branch_id, json_extract(step.value,'$.direction') AS direction, json_extract(step.value,'$.quantity') AS quantity
-      FROM import_job_rows job_row, json_each(job_row.result_json,'$.data.plan.branchActions') step
+    // A counted sheet is judged again when it is written, so it is shown by its counts and not by the differences of the
+    // reading: a product ends at the count of its last date, whatever came in or was sold since.
+    const steps = counted ? { path: 'branchRefs', direction: "'set'", quantity: "SUM(json_extract(step.value,'$.value'))" }
+      : { path: 'plan.branchActions', direction: "json_extract(step.value,'$.direction')", quantity: "json_extract(step.value,'$.quantity')" }
+    const rows = await db.staging.prepare(`SELECT json_extract(job_row.result_json,'$.data.productId') AS product_id, json_extract(job_row.result_json,'$.data.productName') AS name,
+        json_extract(job_row.result_json,'$.data.plan.kind') AS kind, json_extract(job_row.result_json,'$.data.sellingPriceUsd') AS price,
+        json_extract(step.value,'$.branchId') AS branch_id, ${steps.direction} AS direction, ${steps.quantity} AS quantity
+      FROM import_job_rows job_row, json_each(job_row.result_json,'$.data.${steps.path}') step
       WHERE job_row.job_id=@id AND job_row.phase='analyze' AND job_row.action IN ('create','update') AND json_extract(job_row.result_json,'$.data.productId') IS NOT NULL
-        AND json_extract(job_row.result_json,'$.data.plan.kind')<>'noop' ORDER BY job_row.row_number`)
-      .all<{ row_number: number; product_id: number; name: string | null; branch_id: number; direction: string; quantity: number }>({ id: job.id })
-    // A counted sheet is judged again when it is written: a product counted once at a branch ends at its count, whatever came
-    // in or was sold since the reading. Counted on several rows it takes each row's difference, as the writer does.
-    const counts = counted ? await db.staging.prepare(`SELECT job_row.row_number AS row_number, json_extract(job_row.result_json,'$.data.productId') AS product_id, json_extract(job_row.result_json,'$.data.productName') AS name,
-        json_extract(ref.value,'$.branchId') AS branch_id, SUM(json_extract(ref.value,'$.value')) AS quantity
-      FROM import_job_rows job_row, json_each(job_row.result_json,'$.data.branchRefs') ref
-      WHERE job_row.job_id=@id AND job_row.phase='analyze' AND job_row.action='update' AND json_extract(job_row.result_json,'$.data.productId') IS NOT NULL
-      GROUP BY job_row.row_number, branch_id ORDER BY job_row.row_number`)
-      .all<{ row_number: number; product_id: number; name: string | null; branch_id: number; quantity: number }>({ id: job.id }) : []
-    const rowsOf = new Map<string, number>()
-    for (const row of counts) rowsOf.set(pairKey(Number(row.product_id), Number(row.branch_id)), (rowsOf.get(pairKey(Number(row.product_id), Number(row.branch_id))) ?? 0) + 1)
-    for (const row of counts) {
-      if (rowsOf.get(pairKey(Number(row.product_id), Number(row.branch_id))) !== 1) continue
-      effects.push({ productId: Number(row.product_id), name: String(row.name ?? ''), branchId: Number(row.branch_id), kind: 'set', quantity: Number(row.quantity) || 0, counted: true })
-    }
+        AND ${counted ? 'TRUE' : "json_extract(step.value,'$.direction')<>'none'"} ${counted ? 'GROUP BY job_row.row_number, branch_id' : ''}
+      ORDER BY ${counted ? "json_extract(job_row.result_json,'$.data.date')," : ''} job_row.row_number`)
+      .all<{ product_id: number; name: string | null; kind: string; price: number | null; branch_id: number; direction: string; quantity: number }>({ id: job.id })
     for (const row of rows) {
-      if (decisions[String(row.row_number)]?.action === 'skip' || (row.direction !== 'add' && row.direction !== 'sale')) continue
-      if (rowsOf.get(pairKey(Number(row.product_id), Number(row.branch_id))) === 1) continue
-      effects.push({ productId: Number(row.product_id), name: String(row.name ?? ''), branchId: Number(row.branch_id), kind: row.direction === 'add' ? 'add' : 'remove', quantity: Number(row.quantity) || 0, counted })
+      const kind = row.direction === 'set' ? 'set' as const : row.direction === 'add' ? 'add' as const : 'remove' as const
+      effects.push({ productId: Number(row.product_id), name: String(row.name ?? ''), branchId: Number(row.branch_id), kind, quantity: Number(row.quantity) || 0, counted, ...(row.kind === 'sale' ? { salePrice: Number(row.price) || 0 } : {}) })
     }
   }
   return effects
@@ -199,12 +197,21 @@ export async function readStockOnHand(db: D1Compat, productIds: Iterable<number>
   return new Map(rows.map((row) => [pairKey(Number(row.product_id), Number(row.branch_id)), Number(row.quantity) || 0]))
 }
 
-export async function planImportStock(db: D1Compat, job: ImportPlanJob): Promise<StockChangeSummary> {
+export async function planImportStock(db: D1Compat, job: ImportPlanJob): Promise<StockChangeSummary & Pick<ImportPlan, 'sold' | 'lowered'>> {
   const effects = await importStockEffects(db, job)
   if (!effects.length) return summarizeStockChanges([])
   const onHand = await readStockOnHand(db, effects.map((effect) => effect.productId))
   const branches = new Map((await db.prepare('SELECT id, name FROM branches').all<{ id: number; name: string | null }>()).map((row) => [Number(row.id), String(row.name ?? '')]))
-  return summarizeStockChanges(projectStockChanges(effects, onHand, (id) => branches.get(id) ?? ''))
+  const changes = projectStockChanges(effects, onHand, (id) => branches.get(id) ?? '')
+  const summary = await summarizeStockChanges(changes)
+  if (job.type !== 'stock_actions') return summary
+  const products = (list: CountedChange[]) => new Set(list.map((change) => change.productId)).size
+  const sold = changes.filter((change) => change.soldUsd != null)
+  return {
+    ...summary,
+    sold: { count: products(sold), usd: Math.round(sold.reduce((sum, change) => sum + change.soldUsd!, 0) * 100) / 100 },
+    lowered: { count: products(changes.filter((change) => change.soldUsd == null && change.to < change.from)) },
+  }
 }
 
 /** The same summary for a dated count, whose own plan already says what each branch will hold. */
