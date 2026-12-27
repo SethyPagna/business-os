@@ -59,12 +59,12 @@ function metered(db, meter) {
 
 export default {
   async fetch(request, env) {
-    const { action, direction, jobId, searchTerms, budget, items } = await request.json()
+    const { action, direction, jobId, searchTerms, pageRows, budget, items } = await request.json()
     const zero = () => ({ calls: 0, rowsRead: 0, rowsWritten: 0, ms: 0 })
     const meter = { figures: zero(), rest: zero() }
     const ends = copyEnds(direction === 'to-turso' ? { ...env, DB: metered(env.DB, meter) } : { ...env, DB_BACKEND: 'libsql', DB_COPY_TARGET: metered(env.FRESH, meter) }, direction)
     try {
-      if (action === 'create') return Response.json({ job: await createCopyJob(ends, { jobId, searchTerms }) })
+      if (action === 'create') return Response.json({ job: await createCopyJob(ends, { jobId, searchTerms, pageRows }) })
       if (action === 'job') return Response.json({ job: (await readCopyJob(ends.target, jobId)).job })
       if (action === 'figures') {
         const differ = []
@@ -207,7 +207,8 @@ async function ask(mf, direction, jobId, body) {
 }
 
 async function run(mf, direction, jobId) {
-  await ask(mf, direction, jobId, { action: 'create', searchTerms: SEARCH_TERMS })
+  // The largest page when measuring, so that one direction fits in one run.
+  await ask(mf, direction, jobId, { action: 'create', searchTerms: SEARCH_TERMS, pageRows: LARGE ? 500 : undefined })
   const started = Date.now()
   const before = { ...turso }
   const total = { figures: {}, rest: {} }
@@ -318,11 +319,12 @@ async function main() {
     console.log('table: rows / rows read by the copy and the row check')
     for (const [name, t] of read.slice(0, LARGE ? 40 : 8)) console.log(`  ${name}: ${t.rows} / ${t.rowsRead}`)
     // The copy reads a row twice (its size, which bounds the answer, then its values); the check reads its values once.
-    for (const [name, t] of read) assert.ok(t.rowsRead <= 3 * t.rows,`${name}: ${t.rowsRead} rows read for ${t.rows} rows`)
+    // Where rows are long, a table's first look at sizes reads more of them than the page then takes: at most one page more.
+    for (const [name, t] of read) assert.ok(t.rowsRead <= 3 * t.rows + (LARGE ? 500 : 0), `${name}: ${t.rowsRead} rows read for ${t.rows} rows`)
     assert.equal(server.db.prepare("SELECT CAST(value AS TEXT) AS v FROM settings WHERE key='copy_int64'").get().v, '9223372036854775807')
     assert.equal(server.db.prepare("SELECT hex(value) AS h FROM settings WHERE key='copy_nul'").get().h, '610062')
-    if (LARGE) await figuresAlone(mf, 'to-turso', 'native-job-1', forward)
     if (PART === 'out') return
+    if (LARGE) await figuresAlone(mf, 'to-turso', 'native-job-1', forward)
 
     // The new database is opened and used for a day. The first one is not written again.
     const asLeft = await contents(old, copiedTables)
