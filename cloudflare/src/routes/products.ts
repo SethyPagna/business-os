@@ -3064,6 +3064,20 @@ async function identityFoldRefusal(
   return null
 }
 
+// Everything a product edit may carry: what the editor, the bulk editor, Undo/Redo, the image-only view and Promotions
+// send and edit, then the request's own control keys (never written to the row). Anything else in the body -- the rest of
+// the row a form re-sends, a figure, a stamp, a search or status column -- is ignored.
+const PRODUCT_UPDATE_FIELDS = new Set([
+  'name', 'sku', 'barcode', 'category', 'categories', 'brand', 'brands', 'unit', 'description', 'tag_label', 'supplier', 'custom_fields',
+  'selling_price_usd', 'selling_price_khr', 'wholesale_price_usd', 'wholesale_price_khr',
+  'cost_price_usd', 'cost_price_khr', 'purchase_price_usd', 'purchase_price_khr',
+  'discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_label', 'discount_badge_color', 'discount_starts_at', 'discount_ends_at',
+  'low_stock_threshold', 'out_of_stock_threshold', 'expiry_date', 'expiry_alert_days', 'image_path', 'image_gallery', 'is_group', 'parent_id',
+  'expectedUpdatedAt', 'expected_updated_at', 'updated_at', 'updatedAt', 'client_request_id', 'device_name', 'device_tz', 'client_time', 'userId', 'userName', '__rename_scope',
+  // Server-owned: a client that sends either is refused by prepareProductMoneyWrite.
+  PRODUCT_MONEY_VERSION, PRODUCT_MONEY_PLAN,
+])
+
 app.put('/:id', async (c) => {
   const user = c.get('user')
   const body = (await c.req.json<Record<string, unknown>>().catch(() => ({}))) as Record<string, unknown>
@@ -3086,6 +3100,8 @@ app.put('/:id', async (c) => {
   if (getActionTier(user, 'products', 'edit') === 'none' && !isImageOnlyEdit) {
     return c.json({ error: 'You do not have permission to perform this action' }, 403)
   }
+  // After the gates above, which judge the body as sent.
+  for (const key of Object.keys(body)) if (!PRODUCT_UPDATE_FIELDS.has(key)) delete body[key]
   // RET-B F2: an edit never writes stock (lib/productWrites.ts
   // omitProductUpdateStock, which updateRow also applies). Dropped here, after
   // the permission check, so neither the audit diff, the edit-fold nor the
