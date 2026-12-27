@@ -6,7 +6,7 @@ import { changedFields } from '../lib/audit'
 import { hasPermission, getPermissionTier, getActionTier } from '../lib/permissions'
 import { bumpVersion } from '../lib/cache'
 import { normalizePromotionRule, isRuleActive } from '../lib/promotionRules'
-import { LIVE_RULE_SQL, liveRulesSince, MAX_PRICING_RULES } from '../lib/saleItemPricing'
+import { LIVE_RULE_SQL, liveRulesSince, MAX_PRICING_RULE_PRODUCT_BYTES, MAX_PRICING_RULES } from '../lib/saleItemPricing'
 import { normalizeTypedDate } from '../lib/batchCode'
 import { broadcast } from '../durable-objects/broadcastHub'
 import type { Env } from '../index'
@@ -150,12 +150,13 @@ const TYPE_USES = {
 } as const
 
 type RuleInput = Record<string, unknown>
+const MOST_LISTED_PRODUCTS = 200
 
 function normalizeRuleWrite(body: RuleInput = {}) {
   const ruleType = RULE_TYPES.has(String(body.rule_type)) ? String(body.rule_type) : 'percent_off'
   const scopeType = RULE_SCOPES.has(String(body.scope_type)) ? String(body.scope_type) : 'products'
   const ids = Array.isArray(body.product_ids) ? body.product_ids : []
-  const productIds = Array.from(new Set(ids.map((v) => Number(v)).filter((v) => Number.isInteger(v) && v > 0))).slice(0, 200)
+  const productIds = Array.from(new Set(ids.map((v) => Number(v)).filter((v) => Number.isInteger(v) && v > 0)))
   const money = (v: unknown) => Math.max(0, Math.round((Number(v) || 0) * 100) / 100)
   const dateOnly = (v: unknown) => {
     const raw = String(v || '').trim()
@@ -184,6 +185,9 @@ function normalizeRuleWrite(body: RuleInput = {}) {
     is_active: body.is_active === false || body.is_active === 0 ? 0 : 1,
   }
 }
+
+/** Refused, never cut: a promotion that quietly dropped the products past the limit would sell them at the full price. */
+const listsTooMany = (input: ReturnType<typeof normalizeRuleWrite>): boolean => JSON.parse(input.product_ids).length > MOST_LISTED_PRODUCTS
 
 function ruleWriteError(input: ReturnType<typeof normalizeRuleWrite>, body: RuleInput): string | null {
   if (!RULE_TYPES.has(input.rule_type)) return 'Unknown rule type'
@@ -228,16 +232,24 @@ app.get('/rules', requireReadKey('promotions'), async (c) => {
   })))
 })
 
-// A sale prices against every live rule at once (lib/saleItemPricing.ts), so a rule past the limit would stop every sale: it is refused here. An ended or switched-off rule takes no place, and a rule that
-// already had its place keeps it. The condition is part of the write, so two saves at the same moment cannot pass it together.
-const RULE_HAS_ROOM = `(NOT (@is_active=1 AND (@ends_at IS NULL OR @ends_at>=@rules_since))
+// A sale prices against every live rule at once (lib/saleItemPricing.ts), so a rule past the limit, or product lists too long to be part of a sale, would stop sales: they are refused here. An ended or
+// switched-off rule takes no place, a rule that already had its place keeps it, and a list that does not grow is never refused. The conditions are part of the write, so two saves at the same moment
+// cannot pass them together.
+const RULE_IS_LIVE = '(@is_active=1 AND (@ends_at IS NULL OR @ends_at>=@rules_since))'
+const LISTED_BYTES = "length(CAST(COALESCE(product_ids,'') AS BLOB))"
+const RULE_HAS_PLACE = `(NOT ${RULE_IS_LIVE}
         OR EXISTS (SELECT 1 FROM promotion_rules WHERE id=@rule_id AND ${LIVE_RULE_SQL})
         OR (SELECT COUNT(*) FROM promotion_rules WHERE ${LIVE_RULE_SQL})<${MAX_PRICING_RULES})`
+const RULE_LISTS_FIT = `(NOT ${RULE_IS_LIVE}
+        OR length(CAST(@product_ids AS BLOB))<=COALESCE((SELECT ${LISTED_BYTES} FROM promotion_rules WHERE id=@rule_id AND ${LIVE_RULE_SQL}),2)
+        OR length(CAST(@product_ids AS BLOB))+(SELECT COALESCE(SUM(${LISTED_BYTES}),0) FROM promotion_rules WHERE id IS NOT @rule_id AND ${LIVE_RULE_SQL})<=${MAX_PRICING_RULE_PRODUCT_BYTES})`
+const RULE_HAS_ROOM = `${RULE_HAS_PLACE} AND ${RULE_LISTS_FIT}`
 const RULE_LIMIT_REFUSAL = { error: 'There are already 100 promotions switched on. Switch off or delete one first.', code: 'promotion_rule_limit' }
+const RULE_LISTS_REFUSAL = { error: 'The promotions list too many products. Use a category or a brand instead.', code: 'promotion_rule_products' }
 
-async function ruleHasRoom(db: PromotionDb, params: Record<string, unknown>): Promise<boolean> {
-  const row = await db.prepare(`SELECT ${RULE_HAS_ROOM} AS room`).get<{ room: number }>(params)
-  return row?.room !== 0
+async function ruleRoomRefusal(db: PromotionDb, params: Record<string, unknown>): Promise<{ error: string; code: string } | null> {
+  const row = await db.prepare(`SELECT ${RULE_HAS_PLACE} AS place, ${RULE_LISTS_FIT} AS fits`).get<{ place: number; fits: number }>(params)
+  return row?.place === 0 ? RULE_LIMIT_REFUSAL : row?.fits === 0 ? RULE_LISTS_REFUSAL : null
 }
 
 app.post('/rules', requireAction('promotions', 'manage'), async (c) => {
@@ -248,6 +260,7 @@ app.post('/rules', requireAction('promotions', 'manage'), async (c) => {
   const input = normalizeRuleWrite(body)
   const error = ruleWriteError(input, body)
   if (error) return c.json({ error }, 400)
+  if (listsTooMany(input)) return c.json(RULE_LISTS_REFUSAL, 400)
   const db = getDb(c.env)
   const receipt: Receipt = {
     key: { actorId: Number(user.id), action: 'create', entity: 'promotion_rule', requestId: requestId.id },
@@ -256,7 +269,7 @@ app.post('/rules', requireAction('promotions', 'manage'), async (c) => {
   const respond: Responder = (row, entityId) => c.json(row ?? { id: entityId, replayed: true })
   const prior = await replayFromReceipt(c, db, receipt, 'promotion_rules', respond)
   if (prior) return prior
-  const room = { is_active: input.is_active, ends_at: input.ends_at, rules_since: liveRulesSince(), rule_id: null }
+  const room = { is_active: input.is_active, ends_at: input.ends_at, product_ids: input.product_ids, rules_since: liveRulesSince(), rule_id: null }
   const results = await db.batch([
     {
       sql: `INSERT INTO promotion_rules (
@@ -278,7 +291,8 @@ app.post('/rules', requireAction('promotions', 'manage'), async (c) => {
     // Its twin committed between the replay lookup and this batch.
     const twin = await replayFromReceipt(c, db, receipt, 'promotion_rules', respond)
     if (twin) return twin
-    if (!(await ruleHasRoom(db, room))) return c.json(RULE_LIMIT_REFUSAL, 409)
+    const refusal = await ruleRoomRefusal(db, room)
+    if (refusal) return c.json(refusal, 409)
     return c.json({ error: 'The promotion could not be confirmed. Check the list before retrying.', code: 'write_outcome_unknown', outcome: 'unknown' }, 503)
   }
   const newId = Number(results[0].meta?.last_row_id ?? 0)
@@ -302,6 +316,7 @@ app.put('/rules/:id', requireAction('promotions', 'manage'), async (c) => {
   const input = normalizeRuleWrite(body)
   const error = ruleWriteError(input, body)
   if (error) return c.json({ error }, 400)
+  if (listsTooMany(input)) return c.json(RULE_LISTS_REFUSAL, 400)
   const db = getDb(c.env)
   const receipt: Receipt = {
     key: { actorId: Number(user.id), action: 'update', entity: 'promotion_rule', requestId: requestId.id },
@@ -321,7 +336,7 @@ app.put('/rules/:id', requireAction('promotions', 'manage'), async (c) => {
   // search (the promoted-first ordering lives inside them).
   const change = changedFields(current, input as Record<string, unknown>, { keys: Object.keys(input) })
   if (!change) return c.json(current)
-  const room = { is_active: input.is_active, ends_at: input.ends_at, rules_since: liveRulesSince(), rule_id: id }
+  const room = { is_active: input.is_active, ends_at: input.ends_at, product_ids: input.product_ids, rules_since: liveRulesSince(), rule_id: id }
   const results = await db.batch([
     {
       sql: `UPDATE promotion_rules SET
@@ -343,7 +358,8 @@ app.put('/rules/:id', requireAction('promotions', 'manage'), async (c) => {
   ])
   if (!(Number(results[0]?.meta?.changes ?? 0) > 0)) {
     const latest = await db.prepare('SELECT * FROM promotion_rules WHERE id = ?').get<Record<string, unknown>>([id])
-    if (latest && !versionConflict(c, 'promotion rule', latest, expectedUpdatedAt) && !(await ruleHasRoom(db, room))) return c.json(RULE_LIMIT_REFUSAL, 409)
+    const refusal = latest && !versionConflict(c, 'promotion rule', latest, expectedUpdatedAt) ? await ruleRoomRefusal(db, room) : null
+    if (refusal) return c.json(refusal, 409)
     return lostWriteResponse(c, db, receipt, 'promotion_rules', 'promotion rule', id, expectedUpdatedAt, respond)
   }
   await bumpVersion(c.env, 'products')

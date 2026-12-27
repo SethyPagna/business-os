@@ -96,6 +96,7 @@ export const BRANCH_RULE_CODE_KEYS: Readonly<Record<string, string>> = {
   product_has_stock: 'product_has_stock',
   date_window_reversed: 'date_window_reversed',
   promotion_rule_limit: 'promotion_rule_limit',
+  promotion_rule_products: 'promotion_rule_products',
   request_rate_limited: 'request_rate_limited',
   repair_integrity_restore_permission_required: 'repair_integrity_restore_permission_required',
   product_status_unsupported: 'product_status_unsupported',

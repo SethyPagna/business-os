@@ -109,6 +109,17 @@ async function main() {
   assert.equal(await guard(run("DELETE FROM promotion_rules WHERE title='Past 7'")), 'saved', 'an ended rule deleted')
   console.log('ok  the guard of a sale: 6 kinds of rule change, right each time')
 
+  // A sale route that reads the live rules and guards without the day it read them for would be refused for ever once one ended rule exists: every guard names it, or no rule of that route is read this way.
+  const forgets = (text) => {
+    const guards = [...text.matchAll(/(?:pricingSourceGuard|classifyPricingSourceConflict)\(([^()]*)\)/g)].map((match) => match[1].split(',').map((part) => part.trim()).filter(Boolean))
+    return text.includes('LIVE_RULES_SQL') && guards.some((args) => !/since$/i.test(args.at(-1)))
+  }
+  const readers = fs.readdirSync(path.join(SRC, 'routes')).filter((name) => name.endsWith('.ts')).map((name) => [name, fs.readFileSync(path.join(SRC, 'routes', name), 'utf8')])
+  assert.ok(readers.some(([, text]) => /pricingSourceGuard\(/.test(text)))
+  assert.deepEqual(readers.filter(([, text]) => forgets(text)).map(([name]) => name), [])
+  assert.ok(forgets('LIVE_RULES_SQL; pricingSourceGuard(products, rows)') && !forgets('LIVE_RULES_SQL; pricingSourceGuard([product],rows,pricingRulesSince)'), 'control')
+  console.log('ok  every sale route guards the rules it read')
+
   // 3. the limit where rules are written
   clear()
   const RULE = { title: 'Ten off', rule_type: 'percent_off', percent_off: 10, scope_type: 'category', category: 'Drinks', is_active: 1, ends_at: day(20) }
@@ -144,6 +155,38 @@ async function main() {
   insert('Past the limit already', null)
   assert.equal((await update(row(off), { is_active: 1, title: 'Renamed' })).status, 200, 'a shop already past the limit can still edit')
   console.log('ok  the limit: 100 open rules, never 101, and ended or switched-off rules take no place')
+
+  // 4. the product lists of all open rules together stay short enough for a sale's capture
+  clear()
+  const ids = (from, count) => Array.from({ length: count }, (_, index) => from + index)
+  const ofProducts = (count, from = 10_000) => ({ scope_type: 'products', category: null, product_ids: ids(from, count) })
+  const TOO_MANY = { error: 'The promotions list too many products. Use a category or a brand instead.', code: 'promotion_rule_products' }
+  const single = await create({ ...ofProducts(201), title: 'Long' })
+  assert.deepEqual([single.status, single.body, total()], [400, TOO_MANY, 0], '201 products: refused, not cut to 200')
+  for (let index = 0; index < 19; index += 1) assert.equal((await create({ ...ofProducts(200, 10_000 + index * 200), title: `List ${index}` })).status, 200)
+  const before = [total(), bumps]
+  const over = await create({ ...ofProducts(200, 20_000), title: 'Too much' })
+  assert.deepEqual([over.status, over.body], [409, TOO_MANY])
+  assert.deepEqual([total(), bumps], before, 'a refusal writes nothing')
+  assert.equal((await create({ ...ofProducts(190, 20_000), title: 'Fits' })).status, 200)
+  assert.equal((await create({ title: 'Whole category' })).status, 200, 'a category lists no product')
+  assert.equal((await create({ ...ofProducts(200, 20_000), title: 'Off', is_active: 0 })).status, 200, 'a rule that is off')
+  const change = (title, extra) => { const one = base.prepare('SELECT * FROM promotion_rules WHERE title = ?').get([title]); return update(one, { scope_type: one.scope_type, category: one.category, product_ids: JSON.parse(one.product_ids), ...extra }) }
+  assert.equal((await change('Off', { is_active: 1 })).body.code, 'promotion_rule_products', 'switching it on')
+  assert.equal((await change('Fits', { product_ids: ids(20_000, 200) })).body.code, 'promotion_rule_products', 'a longer list')
+  assert.equal((await change('Fits', { product_ids: ids(30_000, 190), percent_off: 12 })).status, 200, 'other products, as many')
+  base.prepare("UPDATE promotion_rules SET product_ids = ? WHERE title = 'List 0'").run([JSON.stringify(ids(10_000, 2000))])
+  assert.equal((await change('Fits', { percent_off: 13 })).status, 200, 'a shop already past the limit can still edit')
+  assert.equal((await change('Fits', { product_ids: ids(30_000, 100) })).status, 200, 'and shorten a list')
+
+  // The largest set of lists with 100 rules leaves room for a basket of 100 lines.
+  const product = { id: 99999, category: 'ផលិតផលថែរក្សាស្បែក', brand: 'A brand with a long name', selling_price_usd: 12.34, selling_price_khr: 50600, wholesale_price_usd: 10.11, discount_enabled: 0, discount_type: 'percent',
+    discount_percent: 0, discount_amount_usd: 0, discount_amount_khr: 0, discount_starts_at: null, discount_ends_at: null, discount_label: null, discount_badge_color: null }
+  const rules = Array.from({ length: pricing.MAX_PRICING_RULES }, (_, index) => ({ ...row(first.body.id) ?? base.prepare('SELECT * FROM promotion_rules LIMIT 1').get([]), id: index + 1, product_ids: JSON.stringify(ids(10_000, 38)) }))
+  const bytes = Buffer.byteLength(JSON.stringify({ rules, products: Array(100).fill(product) }))
+  assert.ok(rules.reduce((sum, rule) => sum + rule.product_ids.length, 0) > pricing.MAX_PRICING_RULE_PRODUCT_BYTES * 0.95)
+  assert.ok(bytes < pricing.MAX_PRICING_SNAPSHOT_BYTES * 0.95, `${bytes} bytes for 100 rules and 100 lines`)
+  console.log(`ok  the product lists: at most ${pricing.MAX_PRICING_RULE_PRODUCT_BYTES} bytes together, so 100 rules and 100 lines take ${bytes} of ${pricing.MAX_PRICING_SNAPSHOT_BYTES}`)
   console.log('PASS test-promotion-rule-limit-pure')
 }
 main().catch((error) => { console.error(error); process.exitCode = 1 })
