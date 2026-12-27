@@ -20,7 +20,8 @@ import { applyManualDiscount } from '../src/components/pos/posCore.ts'
 import { authenticatedOrganizationId, frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, organizationAssignedSince, OFFLINE_OWNER_REVIEW_MESSAGE } from '../src/api/offlineQueueOwnership.ts'
 import { saleSubmitRefusalText } from '../src/api/saleSubmitErrors.ts'
 import { saleRefusalReleaseKind } from '../src/components/pos/cashShiftRefusalRelease.ts'
-import { newSaleRequestId } from '../src/components/pos/posOrderTabs.ts'
+import { newSaleRequestId, savedSaleIsSent, savedSalePaidOtherwise } from '../src/components/pos/posOrderTabs.ts'
+import { saleStatusDisplay } from '../src/utils/saleStatusDisplay.ts'
 
 const saved = { id: 17, subtotal_usd: 1.2345, discount_usd: 0, membership_discount_usd: 0, tax_usd: 0, exchange_rate: 4000, amount_paid_usd: 1.23, amount_paid_khr: 0, items: [{ quantity: 1, applied_price_usd: 1.2345, total_usd: 1.2345 }], money_precision_version: 1, calculated_total_usd: 1.2345, rounding_adjustment_usd: -0.0045, total_usd: 1.23, subtotal_khr: 4938, discount_khr: 0, membership_discount_khr: 0, tax_khr: 0, total_khr: 4920, delivery_fee_usd: 0, delivery_fee_khr: 0, change_usd: 0, change_khr: 0 }
 const pricingJson = serializeSaleItemPricing({ version: 1, pool_key: 'callback-pool', evaluation_time: '2026-09-13T00:00:00.000Z', exchange_rate: 4000, rules: [], lines: [{ line_key: 'callback-line', source: 'manual', product: { id: 7, selling_price_usd: 1.24 }, selling_price_input_usd: 1.24, manual: { type: 'fixed', value: 0.0055 } }] }, { 'callback-line': 1 }, 'callback-line', { version: 1, lines: [{ line_key: 'callback-line', amount: 1.2345 }], discount_usd: 0, membership_discount_usd: 0, tax_usd: 0 })
@@ -86,7 +87,10 @@ assert.equal(priceUpdates.length, 2)
 const callbackStart = posSource.indexOf('  const handleCheckout = async')
 const callbackEnd = posSource.indexOf('\n  }\n', callbackStart) + 4
 assert.ok(callbackStart > 0 && callbackEnd > callbackStart)
-const callbackCode = transformSync(posSource.slice(callbackStart, callbackEnd), { loader: 'tsx' }).code
+const keepStart = posSource.indexOf('  const keepChangedOrder = ')
+assert.ok(keepStart > 0)
+const keepCode = transformSync(posSource.slice(keepStart, callbackStart), { loader: 'tsx' }).code // with notedReceipt, which stands between them
+const callbackCode = keepCode + transformSync(posSource.slice(callbackStart, callbackEnd), { loader: 'tsx' }).code
 const changeStart = posSource.indexOf('  const totalPaid    =')
 const changeEnd = posSource.indexOf('\n\n', posSource.indexOf('  const changeKhr    =', changeStart))
 const changeCode = transformSync(posSource.slice(changeStart, changeEnd), { loader: 'tsx' }).code
@@ -133,7 +137,7 @@ async function checkoutProbe(options: { body?: Record<string, unknown>; proof?: 
     t: (key: string) => key, notify: (message: string) => notices.push(message),
     getErrorMessage: (error: Error) => error.message, localizeBranchRuleError: (error: unknown) => error,
     // POS.tsx imports it; the extracted callback runs with the real one.
-    saleSubmitRefusalText, saleRefusalReleaseKind, newSaleRequestId, takeOrdersFromOtherTab: () => false,
+    saleSubmitRefusalText, saleRefusalReleaseKind, newSaleRequestId, savedSaleIsSent, takeOrdersFromOtherTab: () => false,
   }
   const callback = new Function('env', `with(env) { ${callbackCode}; return handleCheckout }`)(env)
   await callback()
@@ -393,7 +397,7 @@ console.log('PASS actual v1 add/amend transport: exact repeated bodies, no devic
 // substituted; the receipt ordering, state guards and durable write are real.
 const reviewStart = posSource.indexOf('  const reviewCheckoutPrices = async')
 const reviewEnd = posSource.indexOf('\n  }\n', reviewStart) + 4
-const reviewCode = transformSync(posSource.slice(reviewStart, reviewEnd).replace("import('../../api/productReadTransport.ts')", 'loadProductTransport()'), { loader: 'tsx' }).code
+const reviewCode = keepCode + transformSync(posSource.slice(reviewStart, reviewEnd).replace("import('../../api/productReadTransport.ts')", 'loadProductTransport()'), { loader: 'tsx' }).code
 async function reviewProbe(options: { proof?: unknown; marker?: boolean; denied?: boolean; stale?: boolean; refusedRate?: number; readRate?: unknown; presses?: number } = {}) {
   const initial = { id: 'order1', checkoutRequestId: 'request-1', checkoutPayload: frozen, checkoutReviewRequestId: options.marker === false ? undefined : 'request-1', checkoutReviewRate: options.refusedRate, cart: [{ ...cart[0], batch_id: 9, branch_id: 2, manual_discount_type: 'fixed', manual_discount_value: 0.1234 }] }
   const ordersRef = { current: [initial] }
@@ -408,7 +412,7 @@ async function reviewProbe(options: { proof?: unknown; marker?: boolean; denied?
     getSaleWriteTransport: async () => ({ recoverSaleCreateReceipt: async () => { calls.push('receipt'); return options.proof ?? { committed: false } } }),
     loadSettings: async (settingsOptions: { force?: boolean }) => { calls.push(settingsOptions?.force === true ? 'settings' : 'settings from the cache'); return { exchange_rate: options.readRate ?? '4000' } },
     loadProductTransport: async () => ({ getProductsByIds: async () => { calls.push('products'); if (options.denied) throw new Error('403'); if (options.stale) generation++; return { items: [{ id: 7, selling_price_usd: 12 }], promotion_rules: capturedPool.rules } } }),
-    quoteSaleCartLines, exchangeRate: 4000, checkoutRequestIdsRef: { current: new Map([['order1', 'request-1']]) },
+    savedSaleIsSent, savedSalePaidOtherwise, saleStatusDisplay, getStatusBadgeLabel: (status: string) => status, fmtUSD: String, fmtKHR: String, newSaleRequestId, quoteSaleCartLines, exchangeRate: 4000, checkoutRequestIdsRef: { current: new Map([['order1', 'request-1']]) },
     posOrdersStorageKey: 'actor-scoped-draft', writePosDraft: (key: string, value: string) => { calls.push('persist'); stored.set(key, value) },
     // The draft read-back goes through POS.tsx's guarded readPosStorage now:
     // touching window.localStorage throws outright on an iOS device with site
@@ -436,6 +440,8 @@ for (const options of [{ denied: true }, { stale: true }]) {
   assert.equal(failed.calls.includes('persist'), false)
 }
 assert.deepEqual((await reviewProbe({ proof: { committed: true, response: { id: 17, sale: saved } } })).calls, ['receipt', 'print', 'close'])
+const landedEarlier = await reviewProbe({ proof: { committed: true, response: { id: 17, duplicate: true, sale: { ...saved, customer_name: 'Another buyer' } } } })
+assert.deepEqual([landedEarlier.calls, landedEarlier.ordersRef.current[0].checkoutRequestId, landedEarlier.notices], [['receipt', 'print', 'kept'], '', ['pos_earlier_press_saved']], 'a sale of an earlier press does not close the changed order')
 console.log('PASS actual explicit price Review: proof-first, no auto submit, intent preserved, uncertainty/denial/stale actor frozen')
 
 // The shop's rate changed (27 Dec 2026): the server names it when it refuses, and a settings read that fails answers the settings on the screen without a word.

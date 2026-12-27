@@ -17,7 +17,6 @@
 
 import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import { flushSync } from 'react-dom'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
 import SavingBlockedNote from '../shared/SavingBlockedNote.tsx'
 import KeyboardRoom from '../shared/KeyboardRoom.tsx'
@@ -121,12 +120,14 @@ import { saleSubmitRefusalText } from '../../api/saleSubmitErrors.ts'
 import { cashShiftRefusalOutcome, saleRefusalReleaseKind } from './cashShiftRefusalRelease.ts'
 import { changeWasTyped, typedChangeAmounts, typedChangeProblem } from './posActualChange.ts'
 import { customerIsGone, customerSetAside, typedCustomerPatch, withoutGoneCustomer, type SetAsideCustomer } from './posOrderCustomer.ts'
-import { newSaleRequestId, ordersFromOtherTab, type OtherTabNews } from './posOrderTabs.ts'
+import { newSaleRequestId, ordersFromOtherTab, savedSaleIsSent, savedSalePaidOtherwise, type OtherTabNews } from './posOrderTabs.ts'
 import { contactDisplayAddress, deliveryDisplayAddress } from '../contacts/contactOptionUtils.ts'
 import { filterSelectableCustomerRows, isAnonymousCustomerIdentity, isSelectableCustomerIdentity } from '../../utils/customerIdentity.ts'
 import type { BatchSelection } from '../../api/batchesTransport.ts'
 import { captureActorReadScope, isActorReadScopeCurrent, assertActorSessionDispatchAllowed } from '../../api/actorReadScope.ts'
 import { authenticatedOrganizationId, captureOfflineSaleOwner, frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, organizationAssignedSince, stampOfflineSaleOwner, OFFLINE_OWNER_REVIEW_MESSAGE } from '../../api/offlineQueueOwnership.ts'
+import { getStatusBadgeLabel } from '../sales/StatusBadge.tsx'
+import { saleStatusDisplay } from '../../utils/saleStatusDisplay.ts'
 import { useSaleMoneyCapability } from '../sales/useSaleMoneyCapability.ts'
 import { saleSecurityFingerprint } from '../sales/saleSettlementConfig.ts'
 import { canonicalSaleReceipt, frozenSaleCheckoutBody, SaleCheckoutRecoveryRequiredError } from '../../utils/saleMoneyV1.ts'
@@ -405,6 +406,8 @@ type PosOrder = Record<string, unknown> & {
   checkoutReviewRequestId?: string
   // The shop's exchange rate, when the refused sale quoted another one.
   checkoutReviewRate?: number
+  /** The receipt an earlier press of this order saved before the order was changed. */
+  earlierReceipt?: string
   customPayment?: boolean
   customer: CustomerRecord & {
     _baseCustomer?: CustomerRecord
@@ -2887,7 +2890,7 @@ export default function POS() {
     }
     // Said only when the line went in and it really adds nothing.
     if (addsNothingForWantOfDollars(product, priceValues.applied_price_usd)) notify(t('pos_no_usd_price'), 'warning')
-    patchActive({ cart: newCart, money_precision_version: version, saleRequestId: (active.cart.length > 0 && active.saleRequestId) || newSaleRequestId() })
+    patchActive({ cart: newCart, money_precision_version: version, earlierReceipt: active.cart.length > 0 ? active.earlierReceipt : undefined, saleRequestId: (active.cart.length > 0 && active.saleRequestId) || newSaleRequestId() })
     // Clear + refocus the search only on desktop -- both exist for the
     // barcode-scanner workflow (scan -> item added -> search cleared ->
     // ready for the next scan without touching the keyboard). On mobile
@@ -2924,11 +2927,15 @@ export default function POS() {
   // cart change re-evaluates 'promotion'-mode lines through the shared
   // kernel (repricePromotionCartLines is pure and returns changed=false
   // when prices already agree, so this settles immediately).
-  useEffect(() => {
-    if (active.checkoutRequestId) return
-    if (moneyVersion === 1 && promotionReadVersion !== 1) return
+  const repricePromotions = (): boolean => {
+    if (active.checkoutRequestId) return false
+    if (moneyVersion === 1 && promotionReadVersion !== 1) return false
     const { cart, changed } = repricePromotionCartLines(active.cart, promotionRules, exchangeRate, moneyVersion)
     if (changed) patchActive({ cart: cart as CartLineRecord[] })
+    return changed
+  }
+  useEffect(() => {
+    repricePromotions()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active.cart, promotionRules, exchangeRate, moneyVersion, promotionReadVersion])
 
@@ -2941,10 +2948,14 @@ export default function POS() {
   // this settles in one pass and cannot loop. It only moves lines it is
   // allowed to move (plain 'selling', no manual price edit) and only reverses
   // its own work, so it never fights the promotion pass or the cashier.
-  useEffect(() => {
-    if (active.checkoutRequestId) return
+  const repriceWholesale = (): boolean => {
+    if (active.checkoutRequestId) return false
     const { cart, changed } = applyWholesaleAutoPricing(active.cart, wholesaleAutoRule, exchangeRate, {}, moneyVersion)
     if (changed) patchActive({ cart: cart as CartLineRecord[] })
+    return changed
+  }
+  useEffect(() => {
+    repriceWholesale()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active.cart, wholesaleAutoRule, exchangeRate])
 
@@ -3266,14 +3277,19 @@ export default function POS() {
   const basketRounding = moneyVersion === 1 ? v1Basket.totals?.rounding ?? null : null
   const totalUsd     = basketRounding?.payableTotal2 ?? calculatedTotalUsd
   const totalKhr     = moneyVersion === 1 ? v1Basket.totals?.totalKhr ?? 0 : Math.round(afterDiscKhr + taxKhr + customerFeeKhr)
-  // On a tablet a touched button does not leave the box being typed in: its number is taken first, and Exact pays the total it makes.
-  const totalsRef = useRef({ usd: totalUsd, khr: totalKhr })
-  totalsRef.current = { usd: totalUsd, khr: totalKhr }
+  // On a tablet a touched button does not leave the box being typed in: its number is taken first. The promotion and wholesale prices follow that number one
+  // drawing later, so Exact waits until neither changes a price any more, and pays the total of that drawing.
+  const [exactDue, setExactDue] = useState<'usd' | 'khr' | null>(null)
   const payExact = (currency: 'usd' | 'khr') => {
     const typing = document.activeElement as HTMLElement | null
-    if (typing?.tagName === 'INPUT') flushSync(() => typing.blur())
-    setExactPayment(currency, totalsRef.current[currency])
+    if (typing?.tagName === 'INPUT') typing.blur()
+    setExactDue(currency)
   }
+  useEffect(() => {
+    if (!exactDue || repricePromotions() || repriceWholesale()) return
+    setExactDue(null)
+    setExactPayment(exactDue, exactDue === 'usd' ? totalUsd : totalKhr)
+  })
 
   // An order waiting for its answer shows the payment that was sent, which is the one that will be recorded.
   const sentPayment = active.checkoutRequestId ? sentPaymentRows(active.checkoutPayload) : null
@@ -3438,6 +3454,28 @@ export default function POS() {
     setNewDeliveryForm({ name: '', phone: '', area: '' })
   }, [])
 
+  /** The server answers a number it knows with the sale it saved under it. When that is not what was sent now, an earlier press landed after the order had been
+   *  opened again and changed: the order stays open under a number of its own, and says which receipt to look at. */
+  const keepChangedOrder = (orderId: string, result: unknown, saved: Record<string, unknown>, sent: Record<string, unknown> | undefined): boolean => {
+    if (!sent || (result as { duplicate?: unknown } | null)?.duplicate !== true || savedSaleIsSent(saved, sent)) return false
+    const earlierReceipt = String(saved.receipt_number || saved.id || ''), saleRequestId = newSaleRequestId()
+    checkoutRequestIdsRef.current.delete(orderId)
+    setOrders(previous => previous.map(order => order.id === orderId ? { ...order, saleRequestId, earlierReceipt, checkoutRequestId: '', checkoutPayload: undefined, checkoutReviewRequestId: undefined, checkoutReviewRate: undefined } : order))
+    notify(t('pos_earlier_press_saved').replace('{number}', earlierReceipt), 'error')
+    return true
+  }
+
+  /** The same sale, saved by an earlier press with another payment, status or change than this press sent: it is not sold again, and the page and its receipt say
+   *  how it was saved, or the drawer would be wrong and nobody would know. */
+  const notedReceipt = (result: unknown, saved: Record<string, unknown>, sent: Record<string, unknown> | undefined): Record<string, unknown> => {
+    if (!sent || (result as { duplicate?: unknown } | null)?.duplicate !== true || !savedSaleIsSent(saved, sent)) return saved
+    const otherwise = savedSalePaidOtherwise(saved, sent, { status: sale => getStatusBadgeLabel(saleStatusDisplay(sale).status, t), change: t('change'), usd: fmtUSD, khr: fmtKHR })
+    if (!otherwise) return saved
+    const note = t('pos_saved_otherwise').replace('{saved}', () => otherwise.saved).replace('{sent}', () => otherwise.sent)
+    notify(note, 'warning')
+    return { ...saved, till_note: note }
+  }
+
   /** `orderId` is the order the press was made for: only that one is ever sent. */
   const handleCheckout = async (saleStatus = 'completed', orderId: string | null | undefined = resolvedActiveId) => {
     if (loading || checkoutInFlightRef.current) return
@@ -3448,13 +3486,14 @@ export default function POS() {
     if (!saved || orderId !== resolvedActiveId || (saved !== active && orderText(saved) !== orderText(active))) return notify(t(saved ? 'pos_order_changed_elsewhere' : 'pos_order_finished_elsewhere'), 'error')
     const checkoutScope = captureActorReadScope('pos-checkout')
     const orderKey = String(resolvedActiveId || 'pos-order')
+    let sentBody = active.checkoutPayload
     const finishRecorded = (result: unknown) => {
       if (!isActorReadScopeCurrent(checkoutScope)) return
       try {
-        const receipt = canonicalSaleReceipt(result)
+        const receipt = notedReceipt(result, canonicalSaleReceipt(result), sentBody)
         setReceiptQueue(queue => [...queue, receipt])
         checkoutRequestIdsRef.current.delete(orderKey)
-        if (resolvedActiveId) closeOrder(resolvedActiveId, true)
+        if (resolvedActiveId && !keepChangedOrder(resolvedActiveId, result, receipt, sentBody)) closeOrder(resolvedActiveId, true)
         // Announce first so read caches drop before the one authoritative reload;
         // POS skips its own echo (POS_CHECKOUT_SYNC_SOURCE), other pages hear it.
         window.dispatchEvent(new CustomEvent('sync:update', { detail: { channel: 'inventory', source: POS_CHECKOUT_SYNC_SOURCE } }))
@@ -3678,6 +3717,7 @@ export default function POS() {
       assertActorSessionDispatchAllowed(checkoutScope)
       const frozen = frozenSaleCheckoutBody(clientRequestId, undefined, () => stampOfflineSaleOwner(saleData))
       assertPosCheckoutOwner(frozen, user)
+      sentBody = frozen
       submittedRequestId = clientRequestId
       // The order keeps this number when it is refused and opened again: a refused number was never recorded, and two tabs that press the order in the same
       // moment then send the same one, so that the server answers the second with the first sale.
@@ -3760,9 +3800,9 @@ export default function POS() {
       const proof = await transport.recoverSaleCreateReceipt(requestId) as { committed?: boolean; response?: unknown }
       if (!isActorReadScopeCurrent(scope)) return
       if (proof.committed === true) {
-        const receipt = canonicalSaleReceipt(proof.response)
+        const receipt = notedReceipt(proof.response, canonicalSaleReceipt(proof.response), order.checkoutPayload)
         setReceiptQueue(previous => [...previous, receipt as SaleResult])
-        closeOrder(orderId, true)
+        if (!keepChangedOrder(orderId, proof.response, receipt, order.checkoutPayload)) closeOrder(orderId, true)
         return
       }
       if (proof.committed !== false) throw new SaleCheckoutRecoveryRequiredError()
@@ -4142,6 +4182,7 @@ export default function POS() {
               ) : (
                 <>
                   {active.checkoutRequestId ? <div role="status" className="px-3 py-2 text-xs text-amber-800 dark:text-amber-300"><p><Sentences text={t('money_checkout_recovery_required')} /></p>{active.checkoutReviewRequestId === active.checkoutRequestId ? <button type="button" className="btn-secondary mt-2" disabled={loading} onClick={reviewCheckoutPrices}>{posCopy('Review prices', 'ពិនិត្យតម្លៃ')}</button> : null}</div> : null}
+                  {active.earlierReceipt ? <div role="status" className="px-3 py-2 text-xs text-amber-800 dark:text-amber-300"><Sentences text={t('pos_earlier_press_saved').replace('{number}', active.earlierReceipt)} /></div> : null}
                   <div className="flex items-center justify-between px-3 pt-2 pb-1">
                     <span className="text-xs text-gray-400 font-medium">
                       {(active.cart.length === 1 ? (t('pos_item_line') || '{count} item') : (t('pos_item_lines') || '{count} items')).replace('{count}', String(active.cart.length))}
@@ -4850,11 +4891,14 @@ export default function POS() {
             />
           ) : null}
           {receiptQueue.length > 0 ? (
-            <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
+            <div className="fixed inset-0 bg-black/70 z-[210] flex items-center justify-center p-4">{/* above the red bar of an unanswered save (200, App.tsx) */}
               <div className="relative w-full max-w-md max-h-modal-90 flex flex-col bg-white dark:bg-gray-800 rounded-2xl overflow-hidden shadow-2xl">
                 {receiptQueue.length > 1 && (
                   <div className="flex-shrink-0 bg-blue-600 text-white text-xs text-center py-1 px-3">{t('pos_receipts_waiting').replace('{count}', String(receiptQueue.length))}</div>
                 )}
+                {receiptQueue[0].till_note ? (
+                  <div role="status" className="flex-shrink-0 border-b border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-200"><Sentences text={String(receiptQueue[0].till_note)} /></div>
+                ) : null}
                 <Receipt
                   sale={receiptQueue[0]}
                   settings={settings}
