@@ -5,8 +5,10 @@
 //   3. Nothing old: after a new product, a rename, a price, a stock move, a category, a removal, a discount, a promotion rule and a branch switched off, the very next
 //      answer is the one a fresh read gives. A discount that begins by the clock ends the kept order at that second.
 //      A change no version announced (an import still running, a version not seen yet) and a new low-stock line are in it too.
-//   4. A database without the index answers as before, and says so in the log.
-//   5. Controls: a kept order that forgets the products version, which products are promoted, or the clock is caught.
+//   4. The database raises the order's version itself (migration 0340): a price, a stock move, a photo or a cost keeps the order; a name, a parent, a removal, a discount, a category ends it, whoever
+//      wrote it and whether or not a version was raised. Without that row the order is kept under the products version, with the same answers.
+//   5. A database without the index answers as before, and says so in the log.
+//   6. Controls: a kept order that forgets the products version, which products are promoted, the stamp or the clock is caught.
 //
 // Run: node scripts/test-products-list-walk-route-pure.cjs
 'use strict'
@@ -110,6 +112,7 @@ async function main() {
 
   // 3. nothing old. Each write is followed by the lists a till and the Products page ask for first.
   const WATCHED = [LISTS[0], LISTS[2], LISTS[12]]
+  const nothingOld = async (app, fresh) => {
   const stock = (write) => app.seedStockFixture(app.raw.db, write)
   const bump = app.load('lib/cache.ts').bumpVersion
   const must = async (label, promise) => { const r = await promise; assert.ok(r.status >= 200 && r.status < 300, `${label}: ${r.status} ${r.text.slice(0, 200)}`); return r }
@@ -145,21 +148,26 @@ async function main() {
   assert.ok(created && JSON.stringify(created).includes('Aaa New Cream'))
   const moved = seen.filter((answer, index) => index === 0 || answer !== seen[index - 1]).length
   assert.ok(moved >= seen.length - 1, `the writes are visible in what is compared (${moved} of ${seen.length})`)
-  console.log(`ok  ${Object.keys(WRITES).length} kinds of change are in the very next answer of the till, its opening and Products`)
+  return Object.keys(WRITES).length
+  }
+  const kinds = await nothingOld(app, fresh)
+  console.log(`ok  ${kinds} kinds of change are in the very next answer of the till, its opening and Products`)
 
-  const begins = async (application, freshly) => {
-    application.raw.db.prepare("UPDATE products SET discount_enabled = 1, discount_type = 'percent', discount_percent = 20, discount_starts_at = ? WHERE id = 71").run(utc(2))
-    await application.load('lib/cache.ts').bumpVersion(application.env, 'products')
+  const begins = async (application, freshly, id = 71, announced = true) => {
+    await application.get(url(LISTS[0]))
+    application.raw.db.prepare("UPDATE products SET discount_enabled = 1, discount_type = 'percent', discount_percent = 20, discount_starts_at = ? WHERE id = ?").run(utc(2), id)
+    if (announced) await application.load('lib/cache.ts').bumpVersion(application.env, 'products')
     const before = await application.get(url(LISTS[0]))
     await new Promise((resolve) => setTimeout(resolve, 2600))
     const after = await application.get(url(LISTS[0]))
     return { moved: before.text !== after.text, right: after.text === (await freshly(LISTS[0])).text }
   }
   assert.deepEqual(await begins(app, fresh), { moved: true, right: true }, 'a discount that begins by the clock moves its product to the front at that second')
+  assert.deepEqual(await begins(app, fresh, 22, false), { moved: true, right: true }, 'and one that an import wrote without raising a version')
   console.log('ok  a discount that begins by the clock ends the kept order')
 
   // A kept order that the versions do not know to be old: a product written by an import that is still running, and a family that is gone. Every list and the till's opening show the truth at once.
-  const unannounced = async (application, freshly) => {
+  const unannounced = async (application, freshly, stamped = true) => {
     const right = []
     const step = async (write) => {
       for (const list of WATCHED) await application.get(url(list))
@@ -169,10 +177,38 @@ async function main() {
     await step(() => application.raw.db.exec("INSERT INTO products(name,brand,selling_price_usd,is_active,created_at,updated_at) VALUES(' Aa Import Row','Alpha',2,1,'2026-12-01 08:00:00','2026-12-01 08:00:00')"))
     const [first] = application.raw.db.prepare("SELECT id FROM products WHERE is_active = 1 AND name_key > '' AND stock_quantity = 0 AND name_key IN (SELECT name_key FROM products GROUP BY name_key HAVING COUNT(*) = 1) ORDER BY name_key LIMIT 1").all()
     await step(() => application.raw.db.prepare('UPDATE products SET is_active = 0 WHERE id = ?').run(first.id))
+    if (!stamped) return right.every(Boolean)
+    await step(() => application.raw.db.prepare('UPDATE products SET is_active = 1 WHERE id = ?').run(first.id))
+    await step(() => application.raw.db.exec("UPDATE products SET name = '  Aab by an import' WHERE id = 7"))
+    await step(() => application.raw.db.exec('UPDATE products SET parent_id = 7 WHERE id = 8'))
+    await step(() => application.raw.db.exec("UPDATE products SET created_at = '2026-12-20 08:00:00' WHERE id = 9"))
+    await step(() => application.raw.db.exec("UPDATE products SET discount_enabled = 1, discount_type = 'fixed', discount_amount_usd = 1 WHERE id = 10"))
+    await step(() => application.raw.db.exec('UPDATE products SET discount_enabled = 0 WHERE id = 10'))
+    await step(() => application.raw.db.exec("INSERT INTO promotion_rules(id,title,rule_type,percent_off,scope_type,category,is_active) VALUES(9501,'Lip week','percent_off',5,'category','Lip',1)"))
+    await step(() => application.raw.db.exec("UPDATE products SET category = 'Lip', categories = NULL WHERE id = 11"))
+    await step(() => application.raw.db.exec('DELETE FROM promotion_rules WHERE id = 9501'))
     return right.every(Boolean)
   }
   assert.ok(await unannounced(app, fresh), 'a change no version announced is in the next list')
-  console.log('ok  a product added by a running import, and a family that is gone, are noticed without any version')
+  console.log('ok  11 kinds of change by a running import are noticed without any version')
+
+  // What cannot move a product keeps the order, whatever versions it raises.
+  const keeps = async (application) => {
+    application.clearCaches()
+    await application.get(url(LISTS[0]))
+    const answers = []
+    for (const fields of [{ selling_price_usd: 3.21 }, { cost_price_usd: 1.5 }, { image_path: 'x.webp' }, { barcode: '123' }, { name: application.raw.db.prepare('SELECT name FROM products WHERE id = 12').get().name, selling_price_khr: 9000 }]) {
+      application.seedStockFixture(application.raw.db, () => application.raw.db.prepare(`UPDATE products SET ${Object.keys(fields).map((key) => `${key} = ?`).join(', ')} WHERE id = 12`).run(...Object.values(fields)))
+      await application.load('lib/cache.ts').bumpVersion(application.env, 'products')
+      const mark = application.mark(), now = await application.get(url(LISTS[0]))
+      answers.push(application.since(mark).filter((sql) => WALK.test(sql) || SORTED.test(sql)).length)
+      assert.equal(now.status, 200)
+    }
+    return answers
+  }
+  assert.deepEqual(await keeps(app), [0, 0, 0, 0, 0], 'a price, a cost, a photo, a barcode and a save that repeats the name rank nothing')
+  assert.equal((await app.get(url(LISTS[0]))).text, (await fresh(LISTS[0])).text)
+  console.log('ok  a price, a cost, a photo and a barcode keep the order')
 
   // The low-stock line is a setting: raising it is in the next Low list of the till's opening and of the grid.
   const lowLine = async (application, freshly) => {
@@ -211,7 +247,7 @@ async function main() {
   assert.ok(await lowLine(app, fresh), 'the new line is in the next Low list')
   console.log('ok  a new low-stock line is in the next Low list of the grid and of the opening')
 
-  // 4. no index
+  // 5. no index
   app.raw.db.exec('DROP INDEX idx_products_list_order')
   app.clearCaches()
   const said = [], error = console.error
@@ -222,24 +258,39 @@ async function main() {
   assert.equal(said.filter((line) => /list order by index failed/.test(line)).length, 1)
   console.log('ok  without the index the list is ranked as before, and the log says so')
 
-  // 5. controls
+  // A database without the stamp's row (a world of its own: two worlds share one Cache API).
+  const unstamped = world()
+  unstamped.setSwitch('catalog_ranked_scope', 'on'); unstamped.setSwitch('products_list_walk', 'on')
+  unstamped.raw.db.exec("DELETE FROM system_flags WHERE key = 'product_list_stamp'")
+  assert.equal(await nothingOld(unstamped, freshOf(unstamped)), kinds)
+  assert.ok(await unannounced(unstamped, freshOf(unstamped), false), 'a new product and a family that is gone')
+  assert.deepEqual(await keeps(unstamped), [1, 1, 1, 1, 1], 'each save ranks again')
+  console.log(`ok  without the stamp: the same ${kinds} kinds of change, a new product and a family that is gone; a price ranks again`)
+
+  // 6. controls
   const CONTROLS = {
     'the kept order forgets the products version': { 'lib/rankedScope.ts': [["cacheKeyRequest(url.toString(), scope.versions, scope.identity)", "cacheKeyRequest(url.toString(), 'v', scope.identity)"]] },
     'the kept order forgets which products are promoted': { 'lib/productListOrder.ts': [["url.searchParams.set('rk_promo', promotedKey(read))", 'void promotedKey']] },
-    'the kept order does not prove itself': { 'routes/products.ts': [["newest === ranked.newest && new Set(rows.map((row) => row.__family_root_id)).size === pageKeys().length", 'true']] },
+    'the kept order does not prove itself': { 'routes/products.ts': [['proof !== null && proof === ranked.proof && new Set(rows.map((row) => row.__family_root_id)).size === pageKeys().length', 'true']] },
     'a Low list forgets the low-stock line': { 'routes/products.ts': [[':line:${line.enabled ? 1 : 0}:${line.mode}:${line.threshold}`', '`']] },
     'a Low list is filtered with a second read of the line': { 'routes/products.ts': [['options.lowStock ?? loadLowStockConfig(env)', 'loadLowStockConfig(env)']] },
+    'a stamped order takes the next beginning from an older read': { 'routes/products.ts': [['const edge = stamped ? null : readPromotionEdge(scope, nextEdge)', 'const edge = readPromotionEdge(scope, nextEdge)']] },
     'the kept order forgets the clock': { 'lib/rankedScope.ts': [["return entry.edgeAt === null || (typeof entry.edgeAt === 'string' && now < utcDate(entry.edgeAt))", 'return true']] },
   }
   for (const [label, edits] of Object.entries(CONTROLS)) {
     const wrong = world(edits)
     wrong.setSwitch('catalog_ranked_scope', 'on'); wrong.setSwitch('products_list_walk', 'on')
     let caught
+    if (/products version/.test(label)) wrong.raw.db.exec("DELETE FROM system_flags WHERE key = 'product_list_stamp'")
     if (/promoted/.test(label)) caught = !(await fine(wrong, freshOf(wrong)))
     else if (/prove itself/.test(label)) caught = !(await unannounced(wrong, freshOf(wrong)))
     else if (/Low list/.test(label)) caught = !(await lowLine(wrong, freshOf(wrong)))
+    else if (/older read/.test(label)) caught = !(await begins(wrong, freshOf(wrong), 22, false)).right
     else if (/clock/.test(label)) caught = !(await begins(wrong, freshOf(wrong))).right
     else {
+      // The first list learns that the shop has no stamp; the second is kept under the products version.
+      await wrong.get(url(LISTS[0]))
+      wrong.clearCaches()
       await wrong.get(url(LISTS[0]))
       wrong.raw.db.prepare("UPDATE products SET name = 'Aaa moved' WHERE id = 1").run()
       await wrong.load('lib/cache.ts').bumpVersion(wrong.env, 'products')

@@ -14,7 +14,7 @@ import { getImportFencedDb, isImportMaintenanceFenceError } from '../lib/importM
 import { INTRA_FAMILY_NAME_BARCODE_SQL, PRODUCT_LIST_MAX_PAGE_SIZE, pageFamiliesByKeys, paginateProductFamilies, paginateRankedIdFamilies, rankProductFamilies, typedOrderDrivenRead, typedOrderEligible, type FamilyGroupTotals, type FamilyPaginationOptions } from '../lib/familyPagination'
 import { groupingPlan, type InventoryCheckGrouping } from '../lib/inventoryCheckGrouping'
 import { nextPromotionEdge, readPromotionEdge, readRankedScope, type RankedScope } from '../lib/rankedScope'
-import { listOrderRequest, readNewestProduct, readStoredListOrder, storedListOrder, type ListOrderRead } from '../lib/productListOrder'
+import { listOrderIsStamped, listOrderRequest, readListProof, readStoredListOrder, STAMPED_ORDER, storedListOrder, type ListOrderRead } from '../lib/productListOrder'
 import { loadLowStockConfig, lowStockThresholdSql, type LowStockConfig } from '../lib/lowStockSettings'
 import { ImageOnlyQueryError, parseImageOnlyQuery, pushReceivedWindow, type ImageOnlyGrants, type ImageOnlyReceivedWindow } from '../lib/productImageOnlyQuery'
 import { cachedJsonResponse, getVersionWithFallback, getVersionsWithFallback, bumpVersion, bumpVersions } from '../lib/cache'
@@ -1088,29 +1088,33 @@ async function paginateRankedFamilies(opts: FamilyPaginationOptions, scope: Rank
     other: Boolean(opts.candidateSql || opts.rankCteSql || opts.matchRankSql || opts.matchTierSql || opts.familySortValueSql || opts.familyNumericSortSql) }
   const listOrder = scope.listWalk ? storedListOrder(listRead) : null
   if (scope.storedOnly && !listOrder) return paginateProductFamilies<Record<string, unknown>>(opts)
+  const stamped = listOrder !== null && listOrderIsStamped()
   const rank = async () => {
-    const walked = listOrder ? await readStoredListOrder(listRead).catch((error: unknown) => {
+    const walked = listOrder ? await readStoredListOrder(listRead, stamped).catch((error: unknown) => {
       console.error('[products] list order by index failed, using the default statement', error instanceof Error ? error.message.slice(0, 200) : 'non-error throw')
       return null
     }) : null
-    // The newest product is read before the ranking, so one added in between is noticed, not hidden.
-    return walked ?? { newest: listOrder ? await readNewestProduct(opts.db) : undefined, ...await rankProductFamilies(opts) }
+    // The proof is read before the ranking, so a product added or moved in between is noticed, not hidden.
+    return walked ?? { proof: listOrder ? await readListProof(opts.db, stamped) : undefined, ...await rankProductFamilies(opts) }
   }
-  const kept = listOrder ? { ...scope, request: listOrderRequest(listOrder, listRead) } : scope
+  const kept = listOrder ? { ...scope, request: listOrderRequest(listOrder, listRead), ...(stamped ? STAMPED_ORDER : {}) } : scope
   let produced = false
   const produce = async () => {
     produced = true
-    const [ranking, edgeAt] = await Promise.all([rank(), readPromotionEdge(scope, () => nextPromotionEdge(opts.db, new Date()))])
-    return { keys: ranking.keys, total: ranking.total, edgeAt, ...(ranking.newest === undefined ? {} : { newest: ranking.newest }) }
+    // A stamped order reads its own edge, after the stamp: one kept under the products version, or read a moment earlier, may not know the discount that raised the stamp.
+    const nextEdge = () => nextPromotionEdge(opts.db, new Date())
+    const edge = stamped ? null : readPromotionEdge(scope, nextEdge)
+    const ranking = await rank(), edgeAt = await (edge ?? nextEdge())
+    return { keys: ranking.keys, total: ranking.total, edgeAt, ...(ranking.proof === undefined ? {} : { proof: ranking.proof }) }
   }
   let ranked = await readRankedScope(kept, produce)
   const pageKeys = () => ranked.keys.slice(offset, offset + pageSize)
   let items: Array<Record<string, unknown>>
   if (!listOrder || produced) items = await pageFamiliesByKeys<Record<string, unknown>>(opts, pageKeys())
   else {
-    // A kept order proves itself on every use: a product added since, or a family of this page that is no longer there, and it is read again.
-    const [rows, newest] = await Promise.all([pageFamiliesByKeys<Record<string, unknown>>(opts, pageKeys(), true), readNewestProduct(opts.db)])
-    if (newest === ranked.newest && new Set(rows.map((row) => row.__family_root_id)).size === pageKeys().length) items = rows.map(({ __family_root_id, ...row }) => row)
+    // A kept order proves itself on every use: another proof than the one it was read with, or a family of this page that is no longer there, and it is read again.
+    const [rows, proof] = await Promise.all([pageFamiliesByKeys<Record<string, unknown>>(opts, pageKeys(), true), readListProof(opts.db, stamped)])
+    if (proof !== null && proof === ranked.proof && new Set(rows.map((row) => row.__family_root_id)).size === pageKeys().length) items = rows.map(({ __family_root_id, ...row }) => row)
     else {
       ranked = await readRankedScope({ ...kept, renew: true }, produce)
       items = await pageFamiliesByKeys<Record<string, unknown>>(opts, pageKeys())

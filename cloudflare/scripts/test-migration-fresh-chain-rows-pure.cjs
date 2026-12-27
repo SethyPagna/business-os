@@ -25,7 +25,7 @@ const CHAIN_LEAVES = {
   organizations: { rows: 1, from: '0030', note: 'a neutral Business OS row; the runtime renames it to the configured organization (PREVIOUS_IDENTITIES)' },
   organization_groups: { rows: 1, from: '0030', note: 'Main group of that org' },
   settings: { rows: 3, from: '0118 + 0179 + 0251', note: 'shift_scope_mode, shift_admin_exempt (generic), loyalty_points_enabled = false (the first client\'s loyalty shutdown)' },
-  system_flags: { rows: 10, from: '0243 + 0250 + 0251 + 0273 + 0288 + 0308 + 0310 + 0323', note: 'stock_schema_epoch, stock_schema_receipt_boundary, multilot_revert_watermark, cost_zero_watermark, data_epoch, sales_daily_coverage and the two 0310 and one 0323 count flags (generic, written by 0270+ on every client), loyalty_points_reset (the first client\'s)' },
+  system_flags: { rows: 11, from: '0243 + 0250 + 0251 + 0273 + 0288 + 0308 + 0310 + 0323 + 0340', note: 'the stamp of the product list order (0340), stock_schema_epoch, stock_schema_receipt_boundary, multilot_revert_watermark, cost_zero_watermark, data_epoch, sales_daily_coverage and the two 0310 and one 0323 count flags (generic, written by 0270+ on every client), loyalty_points_reset (the first client\'s)' },
   inventory_population_token: { rows: 1, from: '0317', note: 'the singleton count-population stamp, one random row on every client' },
   audit_logs: { rows: 1, from: '0251', note: 'reset_data / loyalty checkpoint audit row' },
   loyalty_points_reset_log: { rows: 2, from: '0117 + 0179', note: 'two loyalty reset log rows, zero counts' },
@@ -54,7 +54,7 @@ check('part 1 (known-bad): the full chain on an empty database leaves exactly th
     assert.deepEqual(leang, [], 'no text cell of a database built from the chain names the first client')
     assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'loyalty_points_enabled'").get().value, 'false')
     assert.deepEqual(db.prepare('SELECT key FROM settings ORDER BY key').all().map((r) => r.key), ['loyalty_points_enabled', 'shift_admin_exempt', 'shift_scope_mode'])
-    assert.deepEqual(db.prepare('SELECT key FROM system_flags ORDER BY key').all().map((r) => r.key), ['cost_zero_watermark', 'dashboard_staff_roles_0310_changed', 'dashboard_staff_roles_0310_users_with_own_keys', 'data_epoch', 'loyalty_points_reset', 'multilot_revert_watermark', 'sales_daily_coverage', 'shift_close_forgotten_0323_changed', 'stock_schema_epoch', 'stock_schema_receipt_boundary'])
+    assert.deepEqual(db.prepare('SELECT key FROM system_flags ORDER BY key').all().map((r) => r.key), ['cost_zero_watermark', 'dashboard_staff_roles_0310_changed', 'dashboard_staff_roles_0310_users_with_own_keys', 'data_epoch', 'loyalty_points_reset', 'multilot_revert_watermark', 'product_list_stamp', 'sales_daily_coverage', 'shift_close_forgotten_0323_changed', 'stock_schema_epoch', 'stock_schema_receipt_boundary'])
     for (const t of ['user_aliases', 'customers', 'products', 'sales']) assert.equal(db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n, 0, `${t} is empty after the chain (0103 seeds aliases only for users that already exist)`)
   } finally { db.close() }
 })

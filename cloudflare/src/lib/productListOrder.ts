@@ -93,9 +93,27 @@ export function mergeListOrder(walk: readonly ListFamily[], apart: readonly List
 const FAMILY_KEY = "COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent.id, p.id))"
 const WALK = `FROM products INDEXED BY ${LIST_ORDER_INDEX} WHERE is_active = 1 AND parent_id IS NULL`
 
-/** The newest product. A kept order remembers it, so a product added since (an import still running, a version not seen yet in another place) is noticed by the next list whatever the versions say. */
-export const NEWEST_PRODUCT_SQL = 'SELECT MAX(id) AS id FROM products'
-export const readNewestProduct = async (db: D1Compat): Promise<number> => Number((await db.prepare(NEWEST_PRODUCT_SQL).get<{ id: number | null }>())?.id ?? 0)
+/** What a kept order is compared with on every use. It is read with the order, or before it, and the same value now means the order is still right. */
+export type ListProof = string | number | null
+// The database's own version of the order (migration 0340): every write that can move a product raises it, whoever makes it. An order under it needs no other version, so a price or a photo keeps it.
+const LIST_STAMP_SQL = "SELECT value AS proof FROM system_flags WHERE key = 'product_list_stamp'"
+// Without that row the order is kept under the products version, and the newest product notices one that no version announced.
+const NEWEST_PRODUCT_SQL = 'SELECT COALESCE(MAX(id), 0) AS proof FROM products'
+/** The version of every order that the database's stamp proves, and how long one is kept: the stamp ends it, the hour is only a ceiling. */
+export const STAMPED_ORDER = { versions: 'stamped', ttlSeconds: 3600 }
+
+// A database without the stamp is asked again after a minute.
+let noStampUntil = 0
+export const listOrderIsStamped = (now: number = Date.now()): boolean => now >= noStampUntil
+
+function proofOf(row: Record<string, unknown> | null | undefined, stamped: boolean): ListProof {
+  const proof = row?.proof
+  if (!stamped) return Number(proof ?? 0)
+  if (typeof proof === 'string' && proof) return proof
+  noStampUntil = Date.now() + 60_000
+  return null
+}
+export const readListProof = async (db: D1Compat, stamped: boolean): Promise<ListProof> => proofOf(await db.prepare(stamped ? LIST_STAMP_SQL : NEWEST_PRODUCT_SQL).get<Record<string, unknown>>(), stamped)
 
 /** The three reads of one ranking. `discountOnly`: no promotion rule is active, so only products with their own discount can lead. */
 export function listOrderStatements(order: ListOrder, promotedRankSql: string, discountOnly: boolean): string[] {
@@ -114,11 +132,11 @@ export function listOrderStatements(order: ListOrder, promotedRankSql: string, d
 const textOrNull = (value: unknown): value is string | null => value === null || typeof value === 'string'
 
 /** The ordered keys and total of an unfiltered list, or null when the walk does not answer this read (the caller runs the sorted statement). */
-export async function readStoredListOrder(read: ListOrderRead): Promise<{ keys: string[]; total: number; newest: number } | null> {
+export async function readStoredListOrder(read: ListOrderRead, stamped: boolean): Promise<{ keys: string[]; total: number; proof: ListProof } | null> {
   const order = storedListOrder(read)
   if (!order || !read.promotedRankSql) return null
   const [walk, apart, lead] = listOrderStatements(order, read.promotedRankSql, promotedRankReadsDiscountOnly(read.promotedRankSql))
-  const statements = [{ sql: walk }, { sql: apart }, { sql: lead, params: read.params }, { sql: NEWEST_PRODUCT_SQL }]
+  const statements = [{ sql: walk }, { sql: apart }, { sql: lead, params: read.params }, { sql: stamped ? LIST_STAMP_SQL : NEWEST_PRODUCT_SQL }]
   const answers = await read.db.batch(statements)
   // Never a partial list: an answer that is not whole is no answer.
   if (answers.length !== statements.length || answers.some((answer) => !Array.isArray(answer?.results))) return null
@@ -134,5 +152,5 @@ export async function readStoredListOrder(read: ListOrderRead): Promise<{ keys: 
     others.push({ k: row.k, fn: row.fn, c: row.c })
   }
   const keys = mergeListOrder(families, others, new Set(rowsOf(2).map((row) => String(row.k))), order)
-  return { keys, total: keys.length, newest: Number(rowsOf(3)[0]?.id ?? 0) }
+  return { keys, total: keys.length, proof: proofOf(rowsOf(3)[0], stamped) }
 }

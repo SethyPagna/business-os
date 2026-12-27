@@ -3,6 +3,7 @@
 //
 //   1. The first list of a data version, and the kept one: rows read with the switch off and on, same bytes. Pinned: the first list reads less than 40% of what it did, the till's opening less than 10%.
 //   2. After each real save (a rename, a Khmer name, a category, a price, a new product) the till's first page, its opening and Products show what today's production shows after the same save.
+//   3. A price keeps the order (migration 0340: only what can move a product ends it): the list after it reads less than a tenth of today's; the list after a rename is ranked again.
 //
 // Run: node scripts/test-products-list-walk-native.cjs
 'use strict'
@@ -45,16 +46,21 @@ async function main() {
       ['a price', 'PUT', `/api/products/${listed[5]}`, async (world) => { const p = await product(world, listed[5]); return { ...p, selling_price_usd: 77, expected_updated_at: p.updated_at, client_request_id: `speed-price-${world === on}` } }],
       ['a new product', 'POST', '/api/products', { name: '0000 New Cream', barcode: '7770001234', selling_price_usd: 3, selling_price_khr: 12000 }],
     ]
+    const after = {}
     for (const [label, method, url, body] of SAVES) {
       for (const list of [TILL, OPENING, PRODUCTS]) await ask(on, list)
       await both(label, method, url, body)
       const next = await ask(on, TILL) // the very next request, no wait
       const right = await ask(off, TILL)
+      after[label] = { today: right.rr, now: next.rr }
       const shape = (r) => JSON.stringify(JSON.parse(r.text).items.map((row) => [row.name, row.category, row.selling_price_usd, row.stock_quantity]))
       assert.equal(shape(next), shape(right), `the till's first page after ${label}`)
       assert.equal(shape(await ask(on, OPENING)), shape(await ask(off, OPENING)), `the till's opening after ${label}`)
       assert.equal(shape(await ask(on, PRODUCTS)), shape(await ask(off, PRODUCTS)), `Products after ${label}`)
     }
+    console.table(after)
+    assert.ok(after['a price'].now * 10 < after['a price'].today, `a price keeps the order: ${after['a price'].now} rows`)
+    assert.ok(after['a rename to the front'].now > after['a price'].now * 3, 'a rename ends it')
     assert.match((await ask(on, TILL)).text, /0000 New Cream/)
     console.log(`ok  ${SAVES.length} saves through the routes are in the till's very next list, its opening and Products`)
     console.log('PASS test-products-list-walk-native')
