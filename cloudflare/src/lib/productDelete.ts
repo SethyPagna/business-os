@@ -60,6 +60,8 @@ export type ProductRemoveReviewPlan = {
   blocked: { code: string; message: string } | null
 }
 
+export const PRODUCT_IN_STOCK_IN_MESSAGE = 'A stock-in in History can still be undone for this product. Undo it there first.'
+
 export class ProductRemoveError extends Error {
   constructor(readonly code: string, message: string, readonly status: 400 | 404 | 409 | 413 = 409) {
     super(message)
@@ -70,6 +72,14 @@ export class ProductRemoveError extends Error {
 // Worked out by triggers from the name and the other products of that name (migration 0261): a removal and its Undo change it
 // by themselves, so a saved removal neither compares it nor writes it back.
 const TRIGGER_OWNED_PRODUCT_COLUMNS = new Set(['is_grouped_cached'])
+
+// A stock-in still holds a sold-out product only while its Undo could work: a line of units cannot be taken back from a
+// product at zero, a line of none can. A stock-in already undone holds nothing: putting units on a removed product is refused.
+function undoableStockInSql(product: string): string {
+  return `EXISTS(SELECT 1 FROM stock_session_members sm JOIN stock_session_operations so ON so.id=sm.operation_id
+    JOIN action_history ah ON ah.id=so.history_id WHERE sm.product_id=${product} AND ah.status='undoable'
+    GROUP BY so.id HAVING MAX(sm.quantity)=0)`
+}
 
 function byteLength(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).length
@@ -96,6 +106,9 @@ export async function prepareProductRemovePlan(
     throw new ProductRemoveError('product_not_removable', 'Only an active non-group product can be removed.')
   }
   await assertProductsHaveNoStock(db, [productId])
+  if (await db.prepare(`SELECT 1 FROM products WHERE id=@product AND ${undoableStockInSql('@product')}`).get({ product: productId })) {
+    throw new ProductRemoveError('product_in_stock_in', PRODUCT_IN_STOCK_IN_MESSAGE)
+  }
   const lotCount = await db.prepare('SELECT COUNT(*) AS count FROM product_batches WHERE variant_product_id=@product')
     .get<{ count: number }>({ product: productId })
   if (Number(lotCount?.count) > PRODUCT_REMOVE_MAX_LOTS) {
@@ -585,8 +598,7 @@ export function productRemoveApplyStatements(args: {
         AND ((@review IS NULL AND review_id IS NULL) OR review_id=@review)
         AND ((@pending IS NULL AND pending_action_id IS NULL) OR pending_action_id=@pending))
       AND (@pending IS NULL OR EXISTS(SELECT 1 FROM pending_actions WHERE id=@pending AND status='open'))
-      AND NOT EXISTS(SELECT 1 FROM stock_session_members sm JOIN stock_session_operations so ON so.id=sm.operation_id
-        JOIN action_history ah ON ah.id=so.history_id WHERE sm.product_id=@product AND ah.status IN ('undoable','redoable'))
+      AND NOT ${undoableStockInSql('@product')}
       THEN 1 ELSE json_extract('', '$') END AS product_remove_receipt_guard`,
     params: { operation: args.operationId, actor: receiptActorId, source: args.source, request: args.requestId,
       product: plan.product_id, stateDigest: plan.state_digest, planDigest: args.planDigest,
