@@ -49,7 +49,7 @@ runTest('an ordinary save error stays at layer 200', () => {
 // After a sale without an answer the bar stands there when the receipt opens; on a phone it lay over the receipt's Back button and over the line on how the sale was saved.
 runTest('the receipt window of the till is above an ordinary save error', () => {
   const pos = readFileSync(new URL('../src/components/pos/POS.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-  const layer = /\{receiptQueue\.length > 0 \? \(\s*<div className="fixed inset-0[^"\n]*? z-\[?(\d+)\]?[ "]/.exec(pos)?.[1]
+  const layer = /\{receiptQueue\.length > 0 \? \(\s*<div [^\n]*?className="fixed inset-0[^"\n]*? z-\[?(\d+)\]?[ "]/.exec(pos)?.[1]
   assert.ok(Number(layer) > layerOf(rootClasses(bannerFn(app)).ordinary), `the receipt window stands at ${layer}`)
 })
 
