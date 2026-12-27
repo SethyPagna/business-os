@@ -773,6 +773,7 @@ export default function FastStockInModal({
       batchChoice,
       batchLabel: lotLabelFor(batchChoice),
       ...(mode === 'add' && String(chosenLot?.supplier_name || '').trim() ? { lotSupplierName: String(chosenLot?.supplier_name).trim() } : {}),
+      ...(mode === 'add' && chosenLot?.source_known === false ? { lotSourceKnown: false } : {}),
       ...(mode === 'set' && chosenLot ? { setScope: 'lot' as const } : {}),
       ...(mode !== 'add' && chosenLot ? { expectedLotQuantity: Number(chosenLot.quantity) || 0 } : {}),
       reason: reason.trim(),

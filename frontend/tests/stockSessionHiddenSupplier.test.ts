@@ -35,8 +35,16 @@ assert.equal(sessionLinesRefusal([line] as never, { supplierName: '', supplierHi
 assert.equal(sessionLinesRefusal([line] as never, { supplierName: '' })?.field, 'supplier', 'a person who sees suppliers is asked')
 assert.equal(sessionLinesRefusal([{ ...line, batchChoice: 'new' }] as never, { supplierName: '', supplierHidden: true })?.field, 'supplier', 'a new date still asks')
 
+// A date that truly names no supplier: the list says so (the name itself is never sent), and it is asked for before anything is sent.
+const bare = { ...unseen[2], source_known: false }
+assert.equal(lineEntryRefusal({ ...entry, lot: bare })?.gate, 'supplier_required', 'a hidden-right top-up of a date with no supplier asks')
+assert.equal(lineEntryRefusal({ ...entry, lot: { ...unseen[1], source_known: true } }), null)
+assert.equal(sessionLinesRefusal([{ ...line, lotSourceKnown: false }] as never, { supplierName: '', supplierHidden: true })?.field, 'supplier', 'Next asks too')
+assert.equal(sessionLinesRefusal([{ ...line, lotSourceKnown: false }] as never, { supplierName: 'ABC', supplierHidden: true }), null, 'a typed one passes')
+
 const modal = fs.readFileSync(new URL('../src/components/inventory/FastStockInModal.tsx', import.meta.url), 'utf8')
 assert.equal((modal.match(/sessionLinesRefusal\(received, \{ supplierName: supplier\.supplierName, supplierHidden: !canViewSupplier\(user\) \}\)/g) || []).length, 2, 'both Next checks know the right')
+assert.match(modal, /chosenLot\?\.source_known === false \? \{ lotSourceKnown: false \}/, 'the line remembers it')
 assert.match(modal, /showSupplier=\{mode === 'add' \|\| canViewSupplier\(user\)\}/, 'Remove and Set do not ask for a supplier that could narrow nothing')
 
 const read = (file: string) => fs.readFileSync(new URL(`../src/components/${file}`, import.meta.url), 'utf8')

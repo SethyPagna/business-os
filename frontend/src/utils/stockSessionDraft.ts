@@ -57,6 +57,8 @@ export type StockSessionLine = {
   batchLabel: string
   /** Add onto an existing lot: the supplier it already names (first attribution sticks). */
   lotSupplierName?: string
+  /** False: that lot names no supplier, so one is asked for even of a person who cannot see suppliers. */
+  lotSourceKnown?: boolean
   setScope?: 'lot' | 'branch'
   /** The lot figure the line was previewed against (Set guard, Remove/Set review). */
   expectedLotQuantity?: number
@@ -134,6 +136,7 @@ function normalizeLine(raw: unknown, mintRequestId: () => string): StockSessionL
     batchChoice: normalizeLotChoice(line.batchChoice),
     batchLabel: asString(line.batchLabel),
     ...(asString(line.lotSupplierName).trim() ? { lotSupplierName: asString(line.lotSupplierName).trim() } : {}),
+    ...(line.lotSourceKnown === false ? { lotSourceKnown: false } : {}),
     ...(line.setScope === 'lot' || line.setScope === 'branch' ? { setScope: line.setScope } : {}),
     ...(Number.isFinite(Number(line.expectedLotQuantity)) && line.expectedLotQuantity != null ? { expectedLotQuantity: Number(line.expectedLotQuantity) } : {}),
     reason: asString(line.reason),
@@ -506,6 +509,7 @@ export type SessionLot = {
   batch_number?: number | null
   supplier_id?: number | null
   supplier_name?: string | null
+  source_known?: boolean
 }
 
 /** The lot's received date as ISO, read the way it is displayed (business day). */
@@ -635,8 +639,8 @@ export function lineEntryRefusal(input: {
   if (!input.canEditCosts) return { key: 'product_cost_edit_required', fallback: 'Entering costs on received stock needs Edit product costs.', field: 'cost' }
   const lotSupplier = typeof input.lotChoice === 'number' ? String(input.lot?.supplier_name || '').trim() : ''
   // Qty 0: every unit of this item comes from its free row, which is the free declaration.
-  // Without "View supplier" a date arrives with no supplier at all: unknown, not missing. The Worker reads the date's own.
-  const lotAttributionDeferred = typeof input.lotChoice === 'number' && Boolean(input.lot) && input.lot?.supplier_name === undefined
+  // Without "View supplier" a date arrives with no supplier name: the Worker reads the date's own, unless the list says it has none.
+  const lotAttributionDeferred = typeof input.lotChoice === 'number' && Boolean(input.lot) && input.lot?.supplier_name === undefined && input.lot?.source_known !== false
   const gate = stockReceiptGateCode(qty === 0
     ? { isStockIn: true, supplierName: input.supplierName, lotSupplierName: lotSupplier, lotAttributionDeferred, unitCostUsd: 0, freeGoods: true }
     : { isStockIn: true, supplierName: input.supplierName, lotSupplierName: lotSupplier, lotAttributionDeferred, unitCostUsd: input.unitCost, quantity: qty })
@@ -680,7 +684,7 @@ export function sessionLinesRefusal(lines: readonly StockSessionLine[], shared: 
       isStockIn: true,
       supplierName: shared.supplierName,
       lotSupplierName: typeof line.batchChoice === 'number' ? line.lotSupplierName : '',
-      lotAttributionDeferred: typeof line.batchChoice === 'number' && shared.supplierHidden === true,
+      lotAttributionDeferred: typeof line.batchChoice === 'number' && shared.supplierHidden === true && line.lotSourceKnown !== false,
       unitCostUsd: lineWireUnitCost(line) ?? '',
       freeGoods: line.freeGoods,
       quantity: line.quantity,
