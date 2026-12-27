@@ -4,7 +4,7 @@
 //
 //   node scripts/test-exact-walks-pure.cjs                                          the fixed seeds of the gate and the controls (under a minute)
 //   node scripts/test-exact-walks-pure.cjs --from=1000 --walks=500 --seconds=600     a long run by hand: other seeds, stops after the time given
-//   node scripts/test-exact-walks-pure.cjs --from=1000 --walks=1 --wide              also the combinations that are only walked by hand; --wide=torn,drawer,stockin,tax,points,sheet,cells names them
+//   node scripts/test-exact-walks-pure.cjs --from=1000 --walks=1 --wide              also the combinations that are only walked by hand; --wide=torn,drawer,stockin,tax,points,sheet,cells,note names them
 //   node scripts/test-exact-walks-pure.cjs --from=1000 --walks=50 --files            with files: stock to add, take off or set, prices, new products, the stock sheet, the count of a day
 //   node scripts/test-exact-walks-pure.cjs --from=1000 --walks=50 --shifts           the shift is ended and opened again on the way (slower: it waits for whole seconds)
 //   node scripts/test-exact-walks-pure.cjs --from=1000 --walks=50 --late             older actions are undone and done again after other things have happened

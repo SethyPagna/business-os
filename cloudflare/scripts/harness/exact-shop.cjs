@@ -127,7 +127,7 @@ async function createExactShop(options = {}) {
     { sale_status: status, payment_details: payment, client_request_id: key, expected_exchange_rate: Number(shop.saleRow(id).exchange_rate), expected_updated_at: shop.saleRow(id).updated_at, ...extra })
   shop.status = (id, status, extra = {}) => shop.call('PATCH', `/api/sales/${id}/status`, { sale_status: status, client_request_id: shop.key('st'), expected_updated_at: shop.saleRow(id).updated_at, ...extra })
   shop.cancel = (id, extra = {}) => shop.status(id, 'cancelled', { cancel_reason: 'mistake', ...extra })
-  shop.bringBack = (id) => shop.status(id, shop.saleRow(id).status_before_cancel || 'completed')
+  shop.bringBack = (id, extra = {}) => shop.status(id, shop.saleRow(id).status_before_cancel || 'completed', extra)
   shop.addItems = (id, items, key = shop.key('add')) => shop.reviewed('POST', `/api/sales/${id}/items`, {
     money_precision_version: 1, expected_exchange_rate: Number(shop.saleRow(id).exchange_rate), client_request_id: key, expected_updated_at: shop.saleRow(id).updated_at, items: items.map((item, index) => line(item, index, key)),
   })

@@ -44,7 +44,7 @@ const PHOTO = {
     WHERE is_active=1 OR EXISTS(SELECT 1 FROM branch_batch_stock b WHERE b.batch_id=product_batches.id AND b.quantity<>0) ORDER BY id`,
   damaged: 'SELECT product_id,branch_id,batch_id,quantity_remaining FROM damaged_stock_lots WHERE quantity_remaining<>0 ORDER BY id',
   sales: `SELECT id,sale_status,return_state,delivery_pending,subtotal_usd,discount_usd,tax_usd,total_usd,total_khr,calculated_total_usd,rounding_adjustment_usd,amount_paid_usd,amount_paid_khr,change_usd,change_khr,change_is_actual,
-    payment_method,payment_details,is_delivery,delivery_fee_usd,delivery_fee_paid_by,delivery_actual_cost_usd,customer_id,membership_points_redeemed,membership_discount_usd FROM sales ORDER BY id`,
+    payment_method,payment_details,is_delivery,delivery_fee_usd,delivery_fee_paid_by,delivery_actual_cost_usd,customer_id,membership_points_redeemed,membership_discount_usd,COALESCE(notes,'') AS notes FROM sales ORDER BY id`,
   // A line is named by its sale and its place in it: a redo writes the line again and gives it a new row number.
   sale_items: `SELECT sale_id,${PLACE} AS place,product_id,quantity,applied_price_usd,total_usd,total_khr,manual_discount_usd,returned_quantity,batch_id,damaged_lot_id FROM sale_items i ORDER BY 1,2`,
   taken: `SELECT i.sale_id,${PLACE} AS place,a.batch_id,a.branch_id,SUM(a.quantity-a.released_quantity) AS held FROM sale_item_batch_allocations a JOIN sale_items i ON i.id=a.sale_item_id GROUP BY 1,2,3,4 HAVING held<>0 ORDER BY 1,2,3,4`,
@@ -79,7 +79,13 @@ const shelf = (line) => (line.damaged_lot_id ? TORN : SHOP)
 function newBooks(shop) {
   const stock = new Map()
   for (const p of PRODUCTS) { for (const b of [SHOP, STORE]) stock.set(`${p.id}:${b}`, shop.stock(p.id, b)); stock.set(`${p.id}:${TORN}`, torn(shop, p.id)) }
-  return { stock, seedStock: new Map(stock), drawer: { usd: 0, khr: 0 }, cash: new Map(), undo: [], redo: [] }
+  return { stock, seedStock: new Map(stock), drawer: { usd: 0, khr: 0 }, cash: new Map(), notes: new Map(), undo: [], redo: [] }
+}
+/** The note box that travels with a status change: usually left empty, sometimes typed in. Only a typed note may replace the note a sale has. */
+function noteBox(shop, r) {
+  if (!shop.allows('note')) return { sent: {}, keep() {} }
+  const typed = r.chance(0.35) ? `Note ${r.int(1, 9999)}` : null
+  return { sent: { notes: typed ?? r.pick(['', '  ']) }, keep(books, id) { if (typed) books.notes.set(id, typed) } }
 }
 const move = (books, product, branch, units) => { const key = `${product}:${branch}`; books.stock.set(key, (books.stock.get(key) ?? 0) + units) }
 
@@ -117,6 +123,7 @@ async function recount(shop, books, { drawer = false, revenue = false } = {}) {
     if (!near(live, explained)) fail('every change has a movement', `product ${product} branch ${branch}: ${live}, start and movements give ${explained}`)
   }
   recountMoney(shop, books)
+  for (const [id, note] of books.notes) if (String(shop.saleRow(id).notes ?? '') !== note) fail('a sale keeps its note', `sale ${id}: "${shop.saleRow(id).notes ?? ''}", the last typed note is "${note}"`)
   if (drawer) await recountDrawer(shop, books)
   if (drawer && shop.points) await recountPoints(shop)
   if (revenue) await recountRevenue(shop)
@@ -342,22 +349,24 @@ const STEPS = {
     const lowered = shop.world.row("SELECT COALESCE(SUM(owed_reduction_usd),0) AS n FROM returns WHERE sale_id=? AND COALESCE(status,'completed')<>'cancelled'", sale.id).n
     const owes = Math.max(0, (cents(sale.total_usd) - cents(lowered)) / 100)
     const money = tender(shop, r, owes)
-    return shop.settle(sale.id, money.payment, money.change)
+    return shop.settle(sale.id, money.payment, { ...money.change, ...(shop.allows('note') ? { notes: '' } : {}) })
   },
   async cancel(shop, books, r) {
     const sale = someSale(shop, r, "sale_status<>'cancelled'"); if (!sale) return null
     const plan = books.stock; const copy = new Map(plan)
     takeBack({ stock: copy }, shop, sale.id, 1)
-    const answer = await shop.cancel(sale.id, { ...(r.chance(0.3) ? { cancel_reason: 'other', cancel_note: 'walk' } : {}), ...(r.chance(0.2) ? { cancel_fee_usd: 1.5, cancel_fee_note: 'walk' } : {}) })
-    if (done(answer) && shop.saleRow(sale.id).sale_status === 'cancelled') books.stock = copy
+    const extra = { ...(r.chance(0.3) ? { cancel_reason: 'other', cancel_note: 'walk' } : {}), ...(r.chance(0.2) ? { cancel_fee_usd: 1.5, cancel_fee_note: 'walk' } : {}) }, note = noteBox(shop, r)
+    const answer = await shop.cancel(sale.id, { ...extra, ...note.sent })
+    if (done(answer) && shop.saleRow(sale.id).sale_status === 'cancelled') { books.stock = copy; note.keep(books, sale.id) }
     return answer
   },
   async bringBack(shop, books, r) {
     const sale = someSale(shop, r, "sale_status='cancelled'"); if (!sale) return null
     const copy = new Map(books.stock)
     takeBack({ stock: copy }, shop, sale.id, -1)
-    const answer = await shop.bringBack(sale.id)
-    if (done(answer) && shop.saleRow(sale.id).sale_status !== 'cancelled') books.stock = copy
+    const note = noteBox(shop, r)
+    const answer = await shop.bringBack(sale.id, note.sent)
+    if (done(answer) && shop.saleRow(sale.id).sale_status !== 'cancelled') { books.stock = copy; note.keep(books, sale.id) }
     return answer
   },
   async addItems(shop, books, r) {
@@ -471,9 +480,11 @@ const STEPS = {
     const target = r.pick(['cancelled', 'cancelled', 'completed', 'awaiting_payment'])
     const ids = shop.world.rows('SELECT id FROM sales ORDER BY id DESC LIMIT 5').map((row) => row.id).filter(() => r.chance(0.6)); if (!ids.length) return null
     const was = new Map(ids.map((id) => [id, { status: shop.saleRow(id).sale_status, out: stillOut(shop, id) }]))
-    const answer = await shop.bulkStatus(ids, target)
+    const note = noteBox(shop, r)
+    const answer = await shop.bulkStatus(ids, target, note.sent)
     if (done(answer)) for (const [id, sale] of was) {
       const now = shop.saleRow(id).sale_status
+      if (now !== sale.status) note.keep(books, id)
       const sign = sale.status !== 'cancelled' && now === 'cancelled' ? 1 : sale.status === 'cancelled' && now !== 'cancelled' ? -1 : 0
       for (const line of sale.out) if (sign) move(books, line.product_id, shelf(line), sign * (line.quantity - line.back))
     }
@@ -643,7 +654,7 @@ async function takeStep(shop, books, step, tally) {
     const now = photograph(world)
     const lost = difference(target.photo, now)
     if (lost) fail(step.kind === 'undo' ? 'undo gives the exact start' : 'redo gives the exact end', `${entry.kind} (${entry.label}): ${lost}`)
-    books.stock = new Map(target.stock)
+    books.stock = new Map(target.stock); books.notes = new Map(target.notes)
     stack.pop()
     const standing = photograph(world, true)
     books[step.kind === 'undo' ? 'redo' : 'undo'].push({ ...entry, standing })
@@ -652,7 +663,7 @@ async function takeStep(shop, books, step, tally) {
     return
   }
 
-  const before = { photo: photograph(world), stock: new Map(books.stock) }
+  const before = { photo: photograph(world), stock: new Map(books.stock), notes: new Map(books.notes) }
   const standing = photograph(world, true)
   if (step.kind === 'twice') {
     // The same request sent again (a lost answer, a double tap): it may answer or refuse, it may not act a second time.
@@ -673,6 +684,7 @@ async function takeStep(shop, books, step, tally) {
     if (answer.status >= 500) fail('the server answers', `late ${direction} ${answer.status} ${answer.text.slice(0, 300)}`)
     count(`late ${done(answer) ? 'ok' : 'refused'} ${direction} ${entry.kind}${done(answer) ? '' : ` ${answer.json?.code ?? String(answer.json?.error ?? '').slice(0, 50)}`}`)
     if (!done(answer)) { const changed = difference(standing, photograph(world, true)); if (changed) fail('a refusal changes nothing', `late ${direction} of ${entry.kind}: ${changed}`); return }
+    for (const [id, was, is] of entry.notes) { const back = direction === 'undo' ? was : is; if (back === undefined) books.notes.delete(id); else books.notes.set(id, back) }
     for (const [key, units] of entry.delta) books.stock.set(key, (books.stock.get(key) ?? 0) + (direction === 'undo' ? -units : units))
     shop.last = { ...shop.last, late: `${direction} of ${entry.kind} (${entry.label})` }
     books.undo.length = 0; books.redo.length = 0; books.lastDone = null
@@ -694,7 +706,7 @@ async function takeStep(shop, books, step, tally) {
   if (answer.status >= 500) fail('the server answers', `${step.kind}: ${answer.status} ${answer.text.slice(0, 400)} for ${JSON.stringify(shop.last?.body).slice(0, 400)}`)
   if (!done(answer)) {
     count(`${step.kind} refused ${answer.json?.code ?? String(answer.json?.error ?? '').slice(0, 60)}`)
-    books.stock = before.stock
+    books.stock = before.stock; books.notes = before.notes
     const changed = difference(standing, photograph(world, true))
     if (changed) fail('a refusal changes nothing', `${step.kind} ${JSON.stringify(answer.json).slice(0, 200)}: ${changed}`)
     return
@@ -705,9 +717,9 @@ async function takeStep(shop, books, step, tally) {
   const nowCounted = photograph(world, true)
   books.redo.length = 0
   const byHand = (step.kind === 'stockIn' && !shop.allows('stockin')) || (step.kind === 'addItems' && shop.tax && !shop.allows('tax'))
-  if (!byHand && history && history.reversible && history.status === 'undoable') books.undo = [{ kind: step.kind, label: history.label, history: history.id, before, after: { photo: photograph(world), stock: new Map(books.stock) }, standing: nowCounted }]
+  if (!byHand && history && history.reversible && history.status === 'undoable') books.undo = [{ kind: step.kind, label: history.label, history: history.id, before, after: { photo: photograph(world), stock: new Map(books.stock), notes: new Map(books.notes) }, standing: nowCounted }]
   else books.undo.length = 0
-  if (!byHand && history && history.reversible) (books.log ??= []).push({ kind: step.kind, label: history.label, history: history.id, delta: [...books.stock].map(([key, units]) => [key, units - (before.stock.get(key) ?? 0)]).filter(([, units]) => units) })
+  if (!byHand && history && history.reversible) (books.log ??= []).push({ kind: step.kind, label: history.label, history: history.id, notes: [...books.notes].filter(([id, note]) => before.notes.get(id) !== note).map(([id, note]) => [id, before.notes.get(id), note]), delta: [...books.stock].map(([key, units]) => [key, units - (before.stock.get(key) ?? 0)]).filter(([, units]) => units) })
 }
 
 /** Two steps started in the same moment on one database: their reads and writes interleave at every await. */
