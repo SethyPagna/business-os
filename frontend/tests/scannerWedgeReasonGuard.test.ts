@@ -56,7 +56,7 @@ runTest('the opt-in changes nothing else: the search field, numbers, selects, fr
   assert.equal(classifyWedgeFocus(null, false), 'idle')
 })
 
-runTest('exactly the two Reason boxes opt in, and the stock-session one goes through the shared input\'s prop', () => {
+runTest('exactly the four Reason boxes opt in, and the stock-session one goes through the shared input\'s prop', () => {
   const walk = (dir: string): string[] => readdirSync(path.join(frontend, dir), { withFileTypes: true }).flatMap((entry) => (
     entry.isDirectory() ? walk(path.join(dir, entry.name)) : /\.tsx?$/.test(entry.name) ? [path.join(dir, entry.name).replace(/\\/g, '/')] : []
   ))
@@ -65,6 +65,8 @@ runTest('exactly the two Reason boxes opt in, and the stock-session one goes thr
   const users = walk('src').filter((file) => /SCAN_GUARD_PROPS|guardScans/.test(code(file))).sort()
   assert.deepEqual(users, [
     'src/components/inventory/InventoryCheckCountEditor.tsx',
+    'src/components/inventory/InventoryCheckCountPanel.tsx',
+    'src/components/inventory/InventoryCheckListRows.tsx',
     'src/components/shared/SuggestionTextInput.tsx',
     'src/components/stock-session/StockSessionLineEntry.tsx',
     'src/utils/scannerWedge.ts',
@@ -75,6 +77,12 @@ runTest('exactly the two Reason boxes opt in, and the stock-session one goes thr
   const editor = read('src/components/inventory/InventoryCheckCountEditor.tsx')
   assert.match(editor, /<input ref=\{reasonRef\} id=\{reasonId\}[^\n]*\n[^\n]*\{\.\.\.SCAN_GUARD_PROPS\} \/>/, 'the count editor\'s Reason box')
   assert.equal((editor.match(/SCAN_GUARD_PROPS/g) || []).length, 2, 'the import and the one box; the Count box is guarded by its numeric input mode')
+  // The count list's own Reason box and the one in the product window: a scanned barcode never becomes a reason there either.
+  for (const file of ['src/components/inventory/InventoryCheckCountPanel.tsx', 'src/components/inventory/InventoryCheckListRows.tsx']) {
+    const source = read(file)
+    assert.match(source, /<input [^\n]*data-check-reason \{\.\.\.SCAN_GUARD_PROPS\} type="text"/, `${file}: the Reason box`)
+    assert.equal((source.match(/SCAN_GUARD_PROPS/g) || []).length, 2, `${file}: the import and the one box`)
+  }
   const shared = read('src/components/shared/SuggestionTextInput.tsx')
   assert.match(shared, /\{\.\.\.\(guardScans \? SCAN_GUARD_PROPS : \{\}\)\}/)
   assert.match(shared, /guardScans = false/, 'every other suggestion field is unguarded by default')
