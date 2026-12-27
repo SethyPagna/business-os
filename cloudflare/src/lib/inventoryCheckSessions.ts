@@ -1,7 +1,7 @@
 import type { D1Compat } from './db'
 import type { SessionUser } from './auth'
 import { resolveLowStockConfig, type LowStockConfig } from './lowStockSettings'
-import { canApproveInventoryCounts, canApproveInventoryCountTasks, ownCountBars, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, pickedBranchIds, projectInventoryCheckProduct, validateInventoryCheckQuery } from './inventoryCheckAccess'
+import { canApproveInventoryCounts, canApproveInventoryCountTasks, ownCountBars, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, INVENTORY_CHECK_MAX_BOARD_BRANCHES, pickedBranchIds, projectInventoryCheckProduct, validateInventoryCheckQuery } from './inventoryCheckAccess'
 import { unitsForViewer } from './countSpread'
 import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, newerCountSql, readSessionCountedUnits, type StockUnit, closedTaskIds, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, readTaskLeftToCount, reopenedTaskIds, TASK_COUNTABLE_SQL, taskItemCountableSql, taskLeftSql, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy, taskCountedByActorSql } from './inventoryCheckTasks'
 import { buildInventoryCheckStockQuery, readInventoryCheckStock, resetInventoryCheckStockSchemaMemo, type InventoryCheckStockRow } from './inventoryCheckStock'
@@ -418,7 +418,7 @@ export async function listInventoryCheckSessions(db: D1Compat, principal: Invent
   let actor = await currentInventoryCheckActor(db, principal); await schemaReady(db)
   const page = pageNumber(query.page, 1, 100000), pageSize = pageNumber(query.pageSize, 20, SESSION_LIST_MAX_PAGE_SIZE)
   // The view of the counts outside a task may name several branches (looking only); the list without a view takes one.
-  const branches = query.view === 'outside' && query.branchId?.includes(',') ? pickedBranchIds(query.branchId) : null
+  const branches = query.view === 'outside' && query.branchId?.includes(',') ? pickedBranchIds(query.branchId, INVENTORY_CHECK_MAX_BOARD_BRANCHES) : null
   const branchId = branches ? branches.length === 1 ? branches[0] : null : query.branchId ? positive(Number(query.branchId)) : null
   const filters = sessionListFilters(query)
   const outsideView = query.view == null || query.view === '' ? false : query.view === 'outside' ? true : fail(400, 'inventory_check_invalid_filter')
@@ -440,7 +440,7 @@ export async function listInventoryCheckSessions(db: D1Compat, principal: Invent
     const found = (activeRows.results || []) as SessionListRow[], shown = found.slice(0, SESSION_LIST_MAX_PAGE_SIZE)
     const listed = await sessionListItems(db, actor, organization, [...shown, ...(doneRows.results || []) as SessionListRow[]], showsApprovals, options.tasks)
     return { items: listed.slice(shown.length), page, pageSize, total: Number((count.results?.[0] as { total: number })?.total || 0), ...flags,
-      view: 'outside' as const, active: listed.slice(0, shown.length), activeMore: found.length > SESSION_LIST_MAX_PAGE_SIZE }
+      view: 'outside' as const, active: listed.slice(0, shown.length), activeMore: found.length > SESSION_LIST_MAX_PAGE_SIZE, ...(several ? { branchIds: branches } : {}) }
   }
   const where = `organization_id IS @organization AND (@branchId IS NULL OR branch_id=@branchId) AND (@status IS NULL OR status=@status)
     AND json_extract(scope_json, '$.membership') IS NOT 'task' AND (@mine=0 OR created_by=@actorId) AND (@startDate IS NULL OR ${localDateExpr('started_at')}>=@startDate) AND (@endDate IS NULL OR ${localDateExpr('started_at')}<=@endDate)${waiting

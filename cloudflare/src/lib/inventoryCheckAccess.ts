@@ -107,6 +107,8 @@ export class InventoryCheckQueryError extends Error {
 
 // Several choices are for LOOKING only (the list, its overlay and its sales columns). Every writer takes exactly one branch.
 export const INVENTORY_CHECK_MAX_BRANCHES = 20
+/** The Tasks page (its boards and its counts) names fewer: a board is read as one branch's, at up to four D1 calls each. */
+export const INVENTORY_CHECK_MAX_BOARD_BRANCHES = 10
 
 /** The choices of a comma list, each once; none when it names nothing or one of them is "all". */
 export function pickedChoices(value: string | undefined): string[] {
@@ -115,10 +117,10 @@ export function pickedChoices(value: string | undefined): string[] {
 }
 
 /** branchId as one id or several, ascending; none means no restriction. */
-export function pickedBranchIds(value: string | undefined): number[] {
+export function pickedBranchIds(value: string | undefined, most = INVENTORY_CHECK_MAX_BRANCHES): number[] {
   const invalid = (): never => { throw new InventoryCheckQueryError(400, 'inventory_check_invalid_query', 'branchId') }
   const ids = [...new Set(pickedChoices(value).map((word) => /^\d+$/.test(word) && Number.isSafeInteger(Number(word)) && Number(word) > 0 ? Number(word) : invalid()))]
-  return ids.length > INVENTORY_CHECK_MAX_BRANCHES ? invalid() : ids.sort((a, b) => a - b)
+  return ids.length > most ? invalid() : ids.sort((a, b) => a - b)
 }
 
 const QUERY_ALIASES: Record<string, string> = {

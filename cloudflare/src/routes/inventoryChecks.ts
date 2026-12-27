@@ -14,7 +14,7 @@ import type { InventoryContext } from './inventory'
 import type { StockInCommitLine } from './stockInCommit'
 import { bumpVersions, cacheIdentity, cachedJsonResponse, getVersionWithFallback, getVersionsWithFallback } from '../lib/cache'
 import { stockVisibleProductSql } from '../lib/productStockGuard'
-import { canApproveInventoryCounts, canApproveInventoryCountTasks, ownCountBars, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, InventoryCheckQueryError, pickedBranchIds } from '../lib/inventoryCheckAccess'
+import { canApproveInventoryCounts, canApproveInventoryCountTasks, ownCountBars, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, INVENTORY_CHECK_MAX_BOARD_BRANCHES, InventoryCheckQueryError, pickedBranchIds } from '../lib/inventoryCheckAccess'
 import { unitsForViewer } from '../lib/countSpread'
 import { icTasksNamespace, readTaskCountedUnits, readTaskDetails, readTaskProducts, readTaskRow, readTaskRows, tasksCountedBy, type TaskRow } from '../lib/inventoryCheckTasks'
 import { canonicalProductsRequest, checkStateRestriction, inventoryChecksVersion, LIST_MAX_PAGE_SIZE, planInventoryList, projectInventoryList, readBranchCheckStateSets, readCheckSummary, type CheckStateSets } from '../lib/inventoryCheckList'
@@ -354,10 +354,8 @@ async function approvableBoardTasks(c: IcContext, branchId: number, closedPage: 
   return new Set(ids)
 }
 const taskCapabilities = (env: Env, user: SessionUser) => ({ issue: canIssueInventoryCountTasks(user), work: canWorkInventoryCountTasks(user), approve: canApproveInventoryCountTasks(user), maxProducts: getInventoryCheckTaskLimits(env).maxProducts, maxOpenTasks: getInventoryCheckTaskLimits(env).maxOpenTasks })
-// Several branches are for looking only: each board is read and cached as one branch's, at up to four D1 calls each, so fewer may be named here than on the list.
-const TASK_BOARDS_MAX_BRANCHES = 10
+// Several branches are for looking only: each board is read and cached as one branch's, and a task is issued to exactly one.
 async function readSeveralTaskBoards(c: IcContext, branchIds: number[], closedPage: number) {
-  if (branchIds.length > TASK_BOARDS_MAX_BRANCHES) throw new InventoryCheckQueryError(400, 'inventory_check_invalid_query', 'branchId')
   const user = c.get('user')
   const boards = await Promise.all(branchIds.map(async (branchId) => {
     const board = await readTaskBoard(c, branchId, closedPage)
@@ -373,7 +371,7 @@ app.get('/tasks', async c => {
   singleValued(c)
   const user = c.get('user')
   if (!getInventoryCheckAccess(user).canView) throw new InventoryCheckQueryError(403, 'inventory_check_view_required', '')
-  const word = c.req.query('branchId'), picked = word?.includes(',') ? pickedBranchIds(word) : null
+  const word = c.req.query('branchId'), picked = word?.includes(',') ? pickedBranchIds(word, INVENTORY_CHECK_MAX_BOARD_BRANCHES) : null
   const branchId = picked?.[0] ?? positiveWord(word, 'branchId'), closedPage = c.req.query('closedPage') === undefined ? 1 : positiveWord(c.req.query('closedPage'), 'closedPage')
   if (picked && picked.length > 1) return c.json(await readSeveralTaskBoards(c, picked, closedPage))
   const { rows, more, pageSize, version, productsVersion } = await readTaskBoard(c, branchId, closedPage)
