@@ -46,7 +46,7 @@ function till(boxes: Box, options: { paid?: number; language?: string; frozen?: 
     t: (key: string) => packs[options.language ?? 'en'][key], fmtUSD: (value: number) => `$${value.toFixed(2)}`, fmtKHR: (value: number) => `${value.toLocaleString('en-US')}\u17DB`,
     patchActive: (patch: object) => Object.assign(active, patch), notify: (text: string) => notes.push(text),
     setChangeCheckedText: (text: string) => { checked = text }, setShowStatusPicker: (open: boolean) => { picker = open }, handleCheckout: (...args: unknown[]) => { checkouts.push(args) },
-    document: { getElementById: (id: string) => ({ focus: () => focused.push(id) }) },
+    document: { getElementById: (id: string) => ({ focus: () => focused.push(id) }), querySelector: () => null },
   }
   const run = (body: string): any => { env.changeCheckedText = checked; return new Function('env', `with(env) { ${changeCode}\n${openCode}\n${body} }`)(env) }
   return {

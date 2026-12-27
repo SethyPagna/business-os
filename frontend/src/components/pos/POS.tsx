@@ -3310,6 +3310,8 @@ export default function POS() {
   const refuseTypedChange = () => {
     setChangeCheckedText(changeBoxesText())
     document.getElementById(active.changeGivenUsd.trim() ? 'pos-change-given-usd' : 'pos-change-given-khr')?.focus()
+    // The sentence under the boxes is drawn next and would sit behind the Complete bar.
+    setTimeout(() => document.querySelector('[data-change-error]')?.scrollIntoView({ block: 'nearest' }))
     notify(changeProblem || t('invalid_actual_change_total'), 'error')
   }
 
