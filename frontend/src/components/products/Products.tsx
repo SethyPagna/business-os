@@ -27,6 +27,8 @@ import AlphaIndexRail from '../shared/AlphaIndexRail'
 import FilterMenu from '../shared/FilterMenu'
 import InfoHint from '../shared/InfoHint'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
+import { useStockKindNoteDialog } from '../inventory/useStockKindNoteDialog.tsx'
+import { stockKindNoteWire, type StockKindNoteValue } from '../../utils/stockKindNote.ts'
 import PortalMenu from '../shared/PortalMenu'
 import AppSelect from '../shared/AppSelect'
 import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
@@ -1875,6 +1877,7 @@ function ProductsFullEditor() {
   // discarded twin that still holds stock asks what happens to it first.
   const { mergeWithChoice, mergeStockChoiceDialog } = useMergeStockChoice(t)
   const { askToConfirm, confirmDialog } = useConfirmDialog(t)
+  const { askStockKindNote, stockKindNoteDialog } = useStockKindNoteDialog(tr)
   // The label the bulk-edit form itself shows for a field, so a bulk review
   // (FX-ui) names each change the way the operator just entered it. Every
   // field buildProductBulkInfoUpdates / buildProductBulkPricingUpdates and the
@@ -1959,7 +1962,7 @@ function ProductsFullEditor() {
   // matching "stays until I search again" rather than "stays forever" or
   // "disappears on the very next silent refresh."
   const pinnedEditedProductsRef = useRef<Map<number, ProductRecord>>(new Map())
-  const pendingClearRef = useRef<Map<string, string>>(new Map())
+  const pendingClearRef = useRef<Map<string, { id: string; words: StockKindNoteValue }>>(new Map())
   const pendingMovesRef = useRef<Map<string, string>>(new Map())
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   // The code of a scan whose exact match has not been revealed yet; typing clears it.
@@ -2893,17 +2896,18 @@ function ProductsFullEditor() {
     // zeroes stock_quantity and each branch_stock row), so the before is the
     // selection's total on hand.
     const stockBefore = selectedVisibleIds.reduce((sum, id) => sum + (Number(productsById.get(Number(id))?.stock_quantity) || 0), 0)
-    if (!(await askToConfirm({
+    const wanted = selectedVisibleIds.map((id) => ({ productId: Number(id), shown: Number(productsById.get(Number(id))?.stock_quantity) || 0 }))
+    const words = await askStockKindNote({
       title: tr('bulk_out_of_stock', 'Set No Stock'),
       items: [
         { label: tr('products', 'Products'), value: selectedVisibleCount },
         { label: tr('quantity', 'Quantity'), value: `${stockBefore.toLocaleString()} → 0` },
       ],
       confirmLabel: tr('bulk_out_of_stock', 'Set No Stock'),
-      danger: true,
-    }))) return
+      initial: pendingClearRef.current.get(JSON.stringify(wanted.slice(0, 100)))?.words,
+    })
+    if (!words) return
     const snapshots = snapshotProductsByIds(selectedVisibleIds)
-    const wanted = selectedVisibleIds.map((id) => ({ productId: Number(id), shown: Number(productsById.get(Number(id))?.stock_quantity) || 0 }))
     setBulkActionBusy(true)
     try {
       const { stockWriteRefusalText } = await loadProductWriteHelpers()
@@ -2917,11 +2921,13 @@ function ProductsFullEditor() {
       for (let at = 0; at < wanted.length && !refusal; at += 100) {
         const part = wanted.slice(at, at + 100)
         const key = JSON.stringify(part)
-        const id = pendingClearRef.current.get(key) || createClientRequestId('clear')
-        pendingClearRef.current.set(key, id)
+        // Unanswered before: the same words are the same request. Other words are a new one; it can only take out what is still there.
+        const unanswered = pendingClearRef.current.get(key)
+        const id = unanswered && unanswered.words.kind === words.kind && unanswered.words.note === words.note ? unanswered.id : createClientRequestId('clear')
+        pendingClearRef.current.set(key, { id, words })
         try {
           const result = await runProductStockMutation(
-            () => productApi.clearStock({ client_request_id: id, reason: 'Bulk set out of stock', products: part }),
+            () => productApi.clearStock({ client_request_id: id, ...stockKindNoteWire(words, 'kind-note'), products: part }),
             'Set products to no stock',
           )
           pendingClearRef.current.delete(key)
@@ -2934,7 +2940,7 @@ function ProductsFullEditor() {
           answered = status >= 400 && status < 500 && failure.code !== 'stock_request_in_flight'
           // A reload may have dropped the id while this request was out: an unknown outcome keeps it.
           if (answered) pendingClearRef.current.delete(key)
-          else pendingClearRef.current.set(key, id)
+          else pendingClearRef.current.set(key, { id, words })
           refusal = stockWriteRefusalText(error, tr)
         }
       }
@@ -6132,6 +6138,7 @@ function ProductsFullEditor() {
 
       {/* The merge/remove stock decision behind an exact-duplicate "Keep this". */}
       {mergeStockChoiceDialog}
+      {stockKindNoteDialog}
       {confirmDialog}
     </div>
   )

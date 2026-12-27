@@ -74,6 +74,7 @@ export default function StockSessionItems({
                       <span className="ml-auto whitespace-nowrap text-xs tabular-nums text-gray-500 dark:text-gray-400">
                         <span className={`font-semibold ${tone}`}>{amount}</span>
                         {line.batchLabel ? ` · ${line.batchLabel}` : ''}
+                        {line.kind ? ` · ${tr(`stock_kind_${line.kind}`, line.kind)}` : ''}
                         {cost ? ` · ${cost}` : ''}
                       </span>
                     </span>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { hasSupplier, supplierDisplay } from '../../utils/supplierDisplay.ts'
 import { createPortal } from 'react-dom'
 import { fmtDateOnly } from '../../utils/formatters'
@@ -10,7 +10,9 @@ import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
 import AppSelect, { type AppSelectOption } from '../shared/AppSelect'
 import SectionCard from '../shared/SectionCard'
-import { deactivateBatch, getProductBatches, updateBatch, updateBatchBranchQuantity, type ProductBatch } from '../../api/batchesTransport.ts'
+import { deactivateBatch, getProductBatches, updateBatch, type ProductBatch } from '../../api/batchesTransport.ts'
+import { lazyRetry } from '../../utils/lazyImport.ts'
+import { adjustBranchQuantity } from '../../utils/stockReceiptFields.ts'
 import SupplierPickerField from '../shared/SupplierPickerField.tsx'
 import { getInventoryMovements } from '../../api/inventoryTransport.ts'
 import { batchDisplayLabel, batchReceivedIsoDay } from '../../utils/batchLabel.ts'
@@ -50,6 +52,9 @@ function movementTime(createdAt: string | null | undefined): string | null {
   // standing in for an unknown time, not a real 00:00 receipt.
   return match[1] === '00:00' ? null : match[1]
 }
+
+const FastStockInModal = lazyRetry(() => import('./FastStockInModal.tsx'), 'manage-batches-stock-session')
+const lotTotal = (lots: readonly ProductBatch[]): number => lots.reduce((sum, lot) => sum + (Number(lot.quantity) || 0), 0)
 
 type InventoryId = number | string
 type Translator = (key: string) => string | undefined
@@ -114,7 +119,11 @@ export default function ManageBatchesModal({
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [editingId, setEditingId] = useState<InventoryId | null>(null)
-  const [draft, setDraft] = useState<{ expiryDate: string; receivedAt: string; notes: string; quantity: string; supplierId: number | null; supplierName: string }>({ expiryDate: '', receivedAt: '', notes: '', quantity: '', supplierId: null, supplierName: '' })
+  const [draft, setDraft] = useState<{ expiryDate: string; receivedAt: string; notes: string; supplierId: number | null; supplierName: string }>({ expiryDate: '', receivedAt: '', notes: '', supplierId: null, supplierName: '' })
+  // The received date whose quantity is being set, in the stock window. The totals of the lots when each branch was first read: what was set since is added to
+  // the product this window was opened with, so a second Set starts from the figure of now.
+  const [settingBatchId, setSettingBatchId] = useState<number | null>(null)
+  const firstLotTotals = useRef(new Map<string, number>())
   const [savingId, setSavingId] = useState<InventoryId | null>(null)
   // Synchronous double-submit guard for the batch edit save. State (savingId)
   // updates asynchronously, so two fast clicks can both pass a state check
@@ -136,7 +145,10 @@ export default function ManageBatchesModal({
     setLoadError('')
     try {
       const res = await getProductBatches(productId, branchId)
-      setBatches(Array.isArray(res?.batches) ? res.batches : [])
+      const lots = Array.isArray(res?.batches) ? res.batches : []
+      const branchKey = `${productId}:${branchId}`
+      if (!firstLotTotals.current.has(branchKey)) firstLotTotals.current.set(branchKey, lotTotal(lots))
+      setBatches(lots)
     } catch (e: unknown) {
       setLoadError(e instanceof Error ? e.message : tr('load_failed', 'Not loaded'))
     } finally {
@@ -189,32 +201,21 @@ export default function ManageBatchesModal({
 
   const startEdit = (batch: ProductBatch) => {
     setEditingId(batch.id)
-    setDraft({ expiryDate: batch.expiry_date || '', receivedAt: batchReceivedIsoDay(batch.received_at), notes: batch.notes || '', quantity: String(batch.quantity ?? 0), supplierId: batch.supplier_id ?? null, supplierName: String(batch.supplier_name || '') })
+    setDraft({ expiryDate: batch.expiry_date || '', receivedAt: batchReceivedIsoDay(batch.received_at), notes: batch.notes || '', supplierId: batch.supplier_id ?? null, supplierName: String(batch.supplier_name || '') })
   }
 
   const cancelEdit = () => setEditingId(null)
 
   const saveEdit = async (batch: ProductBatch) => {
-    const nextQuantity = Number(draft.quantity)
-    const quantityChange = Number.isFinite(nextQuantity) && nextQuantity >= 0 && nextQuantity !== Number(batch.quantity)
     const batchLabel = batchDisplayLabel({ id: batch.id, lot_code: batch.lot_code ?? null, received_at: batch.received_at ?? null, batch_number: batch.batch_number ?? null }, t('batch') || 'Received date')
-    const quantityNote = quantityChange
-      ? ` ${tr('batch_quantity_change_note', 'Quantity will change from {from} to {to} at this branch.')
-          .replace('{from}', String(batch.quantity))
-          .replace('{to}', String(nextQuantity))}`
-      : ''
     if (!(await askToConfirm({
       title: tr('save_changes', 'Save Changes'),
       message: tr(
         'confirm_update_batch_details',
-        'Update {batch} for {product}?{note}',
+        'Update received date {batch} for {product}?',
       )
         .replace('{batch}', batchLabel)
-        .replace('{product}', product.name || 'this product')
-        .replace('{note}', quantityNote),
-      items: quantityChange
-        ? [{ label: tr('quantity', 'Quantity'), value: `${batch.quantity} → ${nextQuantity}` }]
-        : undefined,
+        .replace('{product}', product.name || 'this product'),
       confirmLabel: tr('save', 'Save'),
       cancelLabel: tr('cancel', 'Cancel'),
     }))) return
@@ -238,27 +239,12 @@ export default function ManageBatchesModal({
         return
       }
 
-      // Quantity is a separate scoped correction (PATCH .../branches/:id,
-      // a stock-take SET for this batch at this branch only) rather than
-      // part of the lot/expiry/notes PATCH above -- it moves
-      // branch_stock/products.stock_quantity too, so it's only sent when
-      // the field actually changed. This is what lets a stock change be
-      // applied to one specific batch instead of the product overall.
-      if (Number.isFinite(nextQuantity) && nextQuantity >= 0 && nextQuantity !== Number(batch.quantity)) {
-        const qtyRes = await updateBatchBranchQuantity(batch.id, branchId, nextQuantity, Number(batch.quantity))
-        if ((qtyRes as any)?.success === false) {
-          notify((qtyRes as any)?.error || tr('update_failed', 'Changes not saved'), 'error')
-          return
-        }
-      }
-
       notify(tr('batch_updated', 'Received date updated'))
       setEditingId(null)
       await load()
       onChanged()
     } catch (e: unknown) {
-      // A Set is held while a count of this product waits for approval: said in the person's language, not the Worker's English.
-      notify((e as { code?: unknown } | null)?.code === 'inventory_check_count_pending' ? tr('inventoryCheckCountPending', 'Set is blocked while a count of this product is waiting for approval. Approve or reject that count first.') : e instanceof Error ? e.message : tr('update_failed', 'Changes not saved'), 'error')
+      notify(e instanceof Error ? e.message : tr('update_failed', 'Changes not saved'), 'error')
     } finally {
       finishSingleAction(saveBatchInFlightRef)
       setSavingId(null)
@@ -300,6 +286,30 @@ export default function ManageBatchesModal({
   // One branch to look at and it is already chosen: no picker, but the name stays visible.
   const soleBranch = branchChoiceSettled(branchSelectOptions.map((option) => option.value), branchId) ? branchSelectOptions[0] : null
   const soleBranchName = soleBranch && (typeof soleBranch.label === 'string' || typeof soleBranch.label === 'number') ? String(soleBranch.label) : ''
+
+  if (settingBatchId !== null) {
+    const lotsNow = lotTotal(batches)
+    const onHand = Array.isArray(product.branch_stock)
+      ? adjustBranchQuantity(product.branch_stock, branchId, 0) + lotsNow - (firstLotTotals.current.get(`${productId}:${branchId}`) ?? lotsNow)
+      : lotsNow
+    return (
+      <Suspense fallback={null}>
+        <FastStockInModal
+          branchOptions={branchSelectOptions.filter((option) => String(option.value) === String(branchId)).map((option) => ({ value: String(option.value), label: String(option.label) }))}
+          defaultBranchId={branchId}
+          initialHeader={{ branchId: String(branchId) }}
+          initialMode="set"
+          lockMode="set"
+          initialProduct={{ ...product, id: Number(product.id), branch_stock: [{ branch_id: Number(branchId), quantity: onHand }] }}
+          initialBatchId={settingBatchId}
+          tr={(key: string, fallback?: string) => tr(key, fallback ?? key)}
+          notify={notify}
+          onClose={() => setSettingBatchId(null)}
+          onDone={() => { void load(); onChanged() }}
+        />
+      </Suspense>
+    )
+  }
 
   return createPortal(
     <>
@@ -447,23 +457,6 @@ export default function ManageBatchesModal({
                         />
                       </label>
                     </div>
-                    <label className="block">
-                      <span className="mb-1 block text-[11px] font-medium text-gray-600 dark:text-gray-400">
-                        {tr('batch_quantity_at_branch', 'Quantity at this branch')}
-                      </span>
-                      <input
-                        className="input w-full text-sm"
-                        type="number"
-                        min={0}
-                        step="any"
-                        inputMode="decimal"
-                        value={draft.quantity}
-                        onChange={(event) => setDraft((prev) => ({ ...prev, quantity: event.target.value }))}
-                      />
-                      <span className="mt-1 block text-[11px] text-gray-400">
-                        {tr('batch_quantity_scoped_hint', 'A stock-take correction for this received date only -- other received dates of this product are not affected.')}
-                      </span>
-                    </label>
                     {/* The stored supplier is posted back unchanged on save; only a role holding Change supplier may pick another. */}
                     {canChangeSupplier ? (
                       <SupplierPickerField
@@ -527,6 +520,12 @@ export default function ManageBatchesModal({
                       {/* Edit and Deactivate are Inventory writes (Adjust / receive at Full); a role without them sees the lots, not buttons the Worker refuses. */}
                       {canEditBatches ? (
                         <div className="flex items-center gap-0.5">
+                          {/* The quantity is a stock change like any other: the stock window, on this received date. */}
+                          {batch.is_active ? (
+                            <button type="button" className="rounded-lg px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/30" title={tr('set_stock', 'Set stock', 'កំណត់ស្តុក')} aria-label={tr('set_stock', 'Set stock', 'កំណត់ស្តុក')} onClick={() => setSettingBatchId(Number(batch.id))} disabled={isSaving}>
+                              {tr('set', 'Set', 'កំណត់')}
+                            </button>
+                          ) : null}
                           <button type="button" className="rounded-lg px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/30" onClick={() => startEdit(batch)} disabled={isSaving}>
                             {t('edit') || 'Edit'}
                           </button>

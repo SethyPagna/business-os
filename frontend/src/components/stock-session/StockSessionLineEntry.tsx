@@ -15,6 +15,7 @@ import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
 import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
 import StockConditionTagRow from '../inventory/StockConditionTagRow.tsx'
 import StockQty from '../inventory/StockQty.tsx'
+import StockKindNote, { type StockKindNoteProps } from '../inventory/StockKindNote.tsx'
 import type { SavedStockReason } from '../../utils/useSavedStockReasons.ts'
 import type { LineEntryField, StockMode, StockSessionProduct } from '../../utils/stockSessionDraft.ts'
 import { IconField, InsetNumberField, INVALID_RING } from './StockSessionSharedDetails.tsx'
@@ -77,7 +78,8 @@ type LineEntryProps = {
   conditionTag: string
   onConditionTag: (next: string) => void
   tagDisabled: boolean
-  // E4
+  // E4: Remove and Set ask Operation and Note once a product is picked; Add has its own reason, which may stay blank.
+  kindNote: Pick<StockKindNoteProps, 'value' | 'onChange' | 'asks' | 'refusals' | 'above'> | null
   reason: string
   onReason: (next: string) => void
   savedReasons: SavedStockReason[]
@@ -97,7 +99,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
     picked, pickedStock, pickedIsNew, onClearPick, quantity, onQuantity,
     unitCost, onUnitCost, canViewCosts, canEditCosts, canReceive, sellingPrice, onSellingPrice, canEditPrice,
     expiryDate, onExpiryDate, lotOptions, lotValue, onLot, conditionTag, onConditionTag, tagDisabled,
-    reason, onReason, savedReasons, onManageReasons, onAdd, editing, refusal, invalidField,
+    kindNote, reason, onReason, savedReasons, onManageReasons, onAdd, editing, refusal, invalidField,
   } = props
   const ring = (field: LineEntryField): boolean => invalidField === field
   // The scanner gun. Qty, Cost and Price add the line on Enter, so a burst into one
@@ -154,6 +156,19 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
       disabled={busy || !picked || tagDisabled}
       id="stock-session-condition-tag"
     />
+  )
+
+  const addButton = (size: string) => (
+    <button
+      type="button"
+      onClick={onAdd}
+      disabled={busy}
+      aria-disabled={refusal ? true : undefined}
+      title={refusal || undefined}
+      className={`btn-primary ${size} px-2 text-sm ${refusal ? 'opacity-50' : ''}`}
+    >
+      {editing ? tr('save', 'Save') : tr('add', 'Add')}
+    </button>
   )
 
   return (
@@ -269,8 +284,15 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
         </div>
       )}
 
-      {/* E4: the reason box (saved reasons, free text), manage, then Add. Lives
-          here, not in components/shared, so the catalog closure does not grow. */}
+      {/* E4: Remove and Set: Operation and Note, then Add across the row on a phone. */}
+      {mode !== 'add' ? (
+        <>
+          {kindNote ? <StockKindNote {...kindNote} tr={tr} disabled={busy} onEnter={onAdd} /> : null}
+          <div className="flex justify-end">{addButton('min-h-11 w-full sm:w-32')}</div>
+        </>
+      ) : (
+      // Add: the reason box (saved reasons, free text), manage, then Add. Lives
+      // here, not in components/shared, so the catalog closure does not grow.
       <div
         className="flex min-w-0 items-center gap-1.5"
         onKeyDown={(event) => {
@@ -305,17 +327,9 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
             <Tags className="h-4 w-4" />
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={onAdd}
-          disabled={busy}
-          aria-disabled={refusal ? true : undefined}
-          title={refusal || undefined}
-          className={`btn-primary h-10 w-16 shrink-0 px-2 text-sm ${refusal ? 'opacity-50' : ''}`}
-        >
-          {editing ? tr('save', 'Save') : tr('add', 'Add')}
-        </button>
+        {addButton('h-10 w-16 shrink-0')}
       </div>
+      )}
     </div>
   )
 }

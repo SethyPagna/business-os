@@ -8,6 +8,7 @@
 // into sentences in the reader's language.
 
 import { batchReceivedIsoDay } from './batchLabel.ts'
+import { stockKindNoteRefusal, stockKindNoteWire, type StockKind, type StockKindNoteAsks } from './stockKindNote.ts'
 
 export type StockInLineEditRow = {
   id: number | null
@@ -28,6 +29,9 @@ export type StockInLineEditDraft = {
   receivedDate: string
   supplierId: number | null
   supplierName: string
+  /** A lowered quantity: the Operation. */
+  kind: StockKind | ''
+  /** A lowered quantity: the Note. Any other edit: the reason, which may be blank. */
   reason: string
 }
 
@@ -42,6 +46,9 @@ export type StockInLineEditBody = {
   supplier_id?: number | null
   supplier_name?: string | null
   reason?: string
+  removal_kind?: StockKind
+  /** The line is taken back whole (Revert), which is not a correction and asks for nothing. */
+  revert?: true
 }
 
 export const STOCK_IN_LINE_REASON_MAX = 512
@@ -75,8 +82,15 @@ export function stockInLineDraft(row: StockInLineEditRow): StockInLineEditDraft 
     receivedDate: batchReceivedIsoDay(row.batch_received_at),
     supplierId: row.batch_supplier_id == null ? null : Number(row.batch_supplier_id),
     supplierName: String(row.batch_supplier_name || ''),
+    kind: '',
     reason: '',
   }
+}
+
+/** A line that is lowered says its Operation and Note; every other edit asks for neither. */
+export function stockInLineAsks(row: StockInLineEditRow, quantity: string): StockKindNoteAsks | null {
+  const wanted = parseNumber(quantity)
+  return wanted !== null && wanted < Math.abs(Number(row.quantity) || 0) ? 'kind-note' : null
 }
 
 function parseNumber(value: string): number | null {
@@ -88,7 +102,13 @@ function parseNumber(value: string): number | null {
 
 export type StockInLineEditBuild =
   | { ok: true; changed: boolean; body: StockInLineEditBody }
-  | { ok: false; errorKey: string; fallback: string }
+  | { ok: false; errorKey: string; fallback: string; field?: 'kind' }
+
+/** Revert of a line that was edited before: the same request with nothing left. */
+export function buildStockInLineRevertBody(row: StockInLineEditRow, requestId: string): StockInLineEditBuild {
+  const built = buildStockInLineEditBody(row, stockInLineDraft(row), requestId, false)
+  return built.ok ? { ok: true, changed: true, body: { ...built.body, quantity: 0, revert: true } } : built
+}
 
 /**
  * Validate the draft and build the wire body. Mirrors the Worker's parser
@@ -136,7 +156,11 @@ export function buildStockInLineEditBody(
   }
   const reason = draft.reason.trim()
   if (reason.length > STOCK_IN_LINE_REASON_MAX) return { ok: false, errorKey: 'stock_in_line_error_reason', fallback: 'The reason is too long (max 512 characters).' }
-  if (reason) body.reason = reason
+  const asks = stockInLineAsks(row, draft.quantity), words = { kind: draft.kind, note: draft.reason }
+  const missing = stockKindNoteRefusal(words, asks)
+  if (missing) return { ok: false, errorKey: missing, fallback: STOCK_IN_LINE_EDIT_ERRORS[missing][1], field: 'kind' }
+  if (asks) Object.assign(body, stockKindNoteWire(words, asks))
+  else if (reason) body.reason = reason
   return { ok: true, changed, body }
 }
 
@@ -155,6 +179,8 @@ export const STOCK_IN_LINE_EDIT_ERRORS: Record<string, [string, string]> = {
   product_cost_edit_required: ['stock_in_line_error_cost_permission', 'Changing receipt costs needs Edit product costs.'],
   permission_denied: ['stock_in_line_error_permission', 'You do not have permission to edit stock-in lines.'],
   migration_required: ['stock_in_line_error_migration', 'Editing stock-in lines is not available on this server yet. Nothing was changed.'],
+  stock_kind_required: ['stock_kind_required', 'Choose Count, Broken or Lost.'],
+  stock_note_required: ['stock_note_required', 'Write a note.'],
   // The receipt gate the Worker re-runs on a changed supplier / cost.
   supplier_required: ['supplier_required', 'Supplier is required'],
   free_goods_required: ['stock_in_line_error_free_goods', 'A $0.00 cost is only accepted for goods received free. Record free goods from Stock-in.'],
@@ -204,6 +230,7 @@ export function isKnownStockInLineEditRefusal(error: unknown, hadUnknownOutcome 
     'invalid_client_request_id', 'reason_too_long', 'stale_line', 'stale_state', 'line_not_editable', 'session_undone', 'session_undo_closed',
     'product_not_found', 'batch_mismatch', 'supplier_not_found', 'supplier_mismatch', 'supplier_required', 'free_goods_required',
     'shared_lot', 'move_consumed', 'below_consumed', 'branch_below_zero', 'target_unresolved', 'target_other_supplier',
+    'stock_kind_required', 'stock_note_required',
   ]).has(String(detail.code || ''))
 }
 

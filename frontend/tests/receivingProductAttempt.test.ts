@@ -68,7 +68,7 @@ const code = (expected: string) => (error: unknown) => (error as { code?: string
 const rawKey = (id: string) => [...store.data.keys()].find(key => key.startsWith('businessos_receiving_product_attempt') && decodeURIComponent(key).includes(`"${id}"`))!
 const entryFor = (id: string): StockSessionLine => ({ key: id, requestId: `stock-${id}`, createRequestId: id, createPayload: { name: 'New' },
   product: { id: '', name: 'New' }, productName: 'New', mode: 'add', quantity: 2, freeQuantity: 0, unitCost: '3.25', sellingPrice: '5',
-  expiryDate: '2027-01-01', freeGoods: false, batchChoice: 'new', batchLabel: '', reason: 'Delivery', conditionTag: '', createdProduct: false, status: 'queued', detail: '' })
+  expiryDate: '2027-01-01', freeGoods: false, batchChoice: 'new', batchLabel: '', kind: '', reason: 'Delivery', conditionTag: '', createdProduct: false, status: 'queued', detail: '' })
 function controller(id: string, response: (payload: Record<string, unknown>) => Promise<unknown>, api = loadAttempts(), source = controllerSource) {
   const entry = entryFor(id)
   const submissionsRef = { current: restoreReceivingSubmissions(null, []) }
@@ -100,7 +100,7 @@ function controller(id: string, response: (payload: Record<string, unknown>) => 
   const draftDeps = { ...deps, receivingDetailsLocked, retainReceivingSubmissions, received: [entry], sessionIdRef: { current: 123 },
     mode: 'add', currentStep: 'items', brand: '', receivedDate: '2026-09-03', supplier: { supplierId: 7, supplierName: 'Supplier' },
     paymentStatus: 'credit', creditDueDate: '2026-10-10', paidAmount: '13', query: '', picked: null, quantity: '2', protectedUnitCost: '3.25',
-    sellingPrice: '5', expiryDate: '2027-01-01', reason: '', conditionTag: '', batchChoice: 'new', createPayload: null, createRequestId: '', scannedBarcode: '', createdProductIds: [] }
+    sellingPrice: '5', expiryDate: '2027-01-01', kind: '', reason: '', conditionTag: '', batchChoice: 'new', createPayload: null, createRequestId: '', scannedBarcode: '', createdProductIds: [] }
   const snapshot = new Function(...Object.keys(draftDeps), js(draftSource) + ';return currentDraft')(...Object.values(draftDeps)) as () => { receivingSubmissions?: typeof submissionsRef.current; receivedDate: string; paidAmount: string }
   return { entry, api, submissionsRef, destinationRef, create: () => create(entry), calls: () => calls, failDraft: (value: boolean) => { failDraft = value },
     snapshot,

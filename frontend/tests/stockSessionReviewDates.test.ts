@@ -14,7 +14,7 @@ new Function('require', 'exports', 'module', compiled)(createRequire(import.meta
 const Component = moduleBox.exports.default!
 const line: StockSessionLine = {
   key: 'selected', requestId: 'stockline-selected', product: { id: 1, name: 'Date fixture', stock_quantity: 20, branch_stock: [{ branch_id: 1, quantity: 20 }], cost_price_usd: 4, selling_price_usd: 12 },
-  productName: 'Date fixture', mode: 'add', quantity: 5, freeQuantity: 0, unitCost: '4', sellingPrice: '12', freeGoods: false, expiryDate: '', batchChoice: 547, batchLabel: '01/07/2026', lotSupplierName: 'Fixture supplier', reason: '', conditionTag: '', createdProduct: false, status: 'queued', detail: '',
+  productName: 'Date fixture', mode: 'add', quantity: 5, freeQuantity: 0, unitCost: '4', sellingPrice: '12', freeGoods: false, expiryDate: '', batchChoice: 547, batchLabel: '01/07/2026', lotSupplierName: 'Fixture supplier', kind: '', reason: '', conditionTag: '', createdProduct: false, status: 'queued', detail: '',
 }
 const context: LineRequestContext = { branchId: '1', receivedDate: '2026-12-31', supplier: { supplierId: 4, supplierName: 'Fixture supplier' }, paymentStatus: 'paid', creditDueDate: '', sessionId: 7, canEditPrice: true, reasonFor: () => 'Date fixture' }
 const selectedRequest = buildStockLineRequest(line, context)

@@ -1,4 +1,4 @@
-import type { MergeCostQuotation, MergeCostReview } from '../../api/productWriteTransport.ts'
+import type { MergeCostQuotation, MergeCostReview, MergeRemovalWords } from '../../api/productWriteTransport.ts'
 import { useEffect, useState } from 'react'
 import ConfirmDialog from '../shared/ConfirmDialog'
 import Sentences from '../shared/Sentences.tsx'
@@ -8,6 +8,8 @@ import { normalizePriceValue } from '../../utils/pricing.ts'
 import { useApp } from '../../AppContext'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import type { PermissionUser } from '../../utils/permissions.ts'
+import StockKindNote from '../inventory/StockKindNote.tsx'
+import { EMPTY_STOCK_KIND_NOTE, LOSS_STOCK_KINDS, stockKindNoteRefusal, stockKindNoteWire } from '../../utils/stockKindNote.ts'
 
 // "What happens when I save one and the other row also has stock?"
 //
@@ -117,7 +119,8 @@ export default function MergeStockChoiceDialog({
    */
   needsChoice: boolean
   working: boolean
-  onConfirm: (choice: MergeStockChoice, costReview?: MergeCostReview) => void
+  /** `removal`: Operation and Note, given when the stock is removed. */
+  onConfirm: (choice: MergeStockChoice, costReview?: MergeCostReview, removal?: MergeRemovalWords) => void
   onClose: () => void
   loadCost?: (choice: MergeStockChoice, signal: AbortSignal) => Promise<MergeCostQuotation>
 }) {
@@ -125,6 +128,9 @@ export default function MergeStockChoiceDialog({
   // dangerous case (a distracted Enter) pick a disposition nobody chose, which
   // is the exact failure this dialog exists to remove.
   const [choice, setChoice] = useState<MergeStockChoice | null>(null)
+  const removes = needsChoice && choice === 'write_off'
+  const [removal, setRemoval] = useState(EMPTY_STOCK_KIND_NOTE)
+  const [removalRefusals, setRemovalRefusals] = useState(0)
   const user = (useApp() as { user: PermissionUser }).user
   const canViewCosts = canViewAcquisitionCosts(user)
   const T = (key: string, fallback: string): string => {
@@ -184,6 +190,13 @@ export default function MergeStockChoiceDialog({
     },
   ]
 
+  const confirm = () => {
+    if (!pageActive || (canViewCosts && !quotation)) return
+    if (removes && stockKindNoteRefusal(removal, 'kind-note', LOSS_STOCK_KINDS)) { setRemovalRefusals((count) => count + 1); return }
+    onConfirm(needsChoice ? (choice as MergeStockChoice) : 'merge', canViewCosts ? quotation?.costReview : undefined,
+      removes ? stockKindNoteWire(removal, 'kind-note', LOSS_STOCK_KINDS) : undefined)
+  }
+
   return (
     <ConfirmDialog
       t={(key, fallback) => t(key) || fallback}
@@ -212,7 +225,7 @@ export default function MergeStockChoiceDialog({
       danger={choice === 'write_off' || identityDiffers}
       working={working}
       confirmDisabled={!pageActive || (needsChoice && !choice) || (canViewCosts && !authority)}
-      onConfirm={() => { if(pageActive && (!canViewCosts || quotation)) onConfirm(needsChoice ? (choice as MergeStockChoice) : 'merge', canViewCosts ? quotation?.costReview : undefined) }}
+      onConfirm={confirm}
       onClose={onClose}
     >
       {identityDiffers ? (
@@ -268,6 +281,8 @@ export default function MergeStockChoiceDialog({
           </label>
         ))}
       </div>
+      {/* Removed stock is a loss, so a count is not offered. */}
+      {removes ? <StockKindNote asks="kind-note" offers={LOSS_STOCK_KINDS} value={removal} onChange={setRemoval} tr={T} refusals={removalRefusals} disabled={working} /> : null}
 
       {priceChanges.length ? (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-900/40 dark:bg-amber-950/30">
