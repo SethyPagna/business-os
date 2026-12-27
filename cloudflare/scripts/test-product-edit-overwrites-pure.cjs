@@ -191,6 +191,15 @@ const cases = {
       assert.deepEqual([row(kept).discount_enabled, row(kept).discount_type, row(kept).discount_percent, row(kept).discount_amount_usd], [1, 'percent', 20, 0], keptHas)
     }
   },
+  async mergeApprovalLeftOut() {
+    // L-7: what an approved merging edit left out never lists the request's own control keys.
+    const kept = product(), edited = product()
+    seedStockFixture(raw, () => run(`UPDATE products SET stock_quantity=0 WHERE id IN (${kept},${edited})`))
+    const target = row(kept)
+    const res = await approve(await queue(edited, { name: target.name, barcode: target.barcode, description: 'Black', userId: 2, userName: 'staff' }))
+    assert.equal(res.json.code, 'review_merge_confirm_required', JSON.stringify(res.json))
+    assert.deepEqual(res.json.preview.restUnapplied, ['description'])
+  },
   async mergeUndoBarcodeTaken() {
     // Another product took the old barcode since: the Undo is refused, never two products with one barcode.
     const kept = product(), edited = product(), later = product()
