@@ -27,9 +27,8 @@ const RID = /^-?\d{1,19}$/
 const columnFigure = (value: string): string =>
   `count(${value}) || ':' || coalesce(sum(CASE typeof(${value}) WHEN 'integer' THEN ${value} % ${MOD} WHEN 'real' THEN CAST(round(${value} * 10000) AS INTEGER) % ${MOD} ELSE length(CAST(${value} AS BLOB)) END), 0)`
 
-function tableFigureSql(table: string, columns: readonly string[], after: string | null, upTo: string | null): string {
+function tableFigureSql(table: string, rid: string, columns: readonly string[], after: string | null, upTo: string | null): string {
   if ([after, upTo].some((bound) => bound !== null && !RID.test(bound))) throw new CopyRefusal('keyset_invalid', table)
-  const rid = ridColumnFor(columns)
   const where = [...(after === null ? [] : [`${rid} > ${after}`]), ...(upTo === null ? [] : [`${rid} <= ${upTo}`]), ...(NOT_COPIED_ROWS[table] ? [NOT_COPIED_ROWS[table]] : [])]
   const part = `SELECT ${rid} AS k, ${columns.map((column, i) => `${quoteIdent(column)} AS v${i}`).join(', ')} FROM ${quoteIdent(table)}${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY ${rid} LIMIT ${FIGURE_PART_ROWS}`
   return `SELECT count(*) AS n, CAST(min(k) AS TEXT) AS lo, CAST(max(k) AS TEXT) AS hi, ${columns.map((_, i) => `${columnFigure(`v${i}`)} AS f${i}`).join(', ')} FROM (${part})`
@@ -49,18 +48,19 @@ export interface TablePart {
  */
 export async function compareTablePart(source: SqlDriver, target: SqlDriver, table: string, after: string | null): Promise<TablePart> {
   const columns = (await rowsOf(source, `PRAGMA table_info(${quoteIdent(table)})`)).map((column) => String(column.name))
+  const rid = ridColumnFor(columns)
   let same = true
   let rows = 0
   let hi: string | null = null
   let last = true
   for (let at = 0; at < columns.length; at += COLUMNS_PER_STATEMENT) {
     const group = columns.slice(at, at + COLUMNS_PER_STATEMENT)
-    const [old] = await rowsOf(source, tableFigureSql(table, group, after, null))
+    const [old] = await rowsOf(source, tableFigureSql(table, rid, group, after, null))
     rows = Number(old.n)
     last = rows < FIGURE_PART_ROWS
     hi = last ? null : String(old.hi)
     // The last part has no upper bound, and in a bounded one an extra row lowers the highest row number: both show.
-    const [copy] = await rowsOf(target, tableFigureSql(table, group, after, hi))
+    const [copy] = await rowsOf(target, tableFigureSql(table, rid, group, after, hi))
     same &&= written(old) === written(copy)
   }
   return { same, rows, next: hi }

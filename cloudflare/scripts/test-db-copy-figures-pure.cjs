@@ -274,5 +274,8 @@ async function largeInTheJob() {
   names()
   await figures()
   await large()
+  await blindStatement()
+  await inTheJob()
+  await largeInTheJob()
   console.log('\nOK')
 })().catch((error) => { process.stderr.write(`${util.inspect(error)}\n`); process.exitCode = 1 })

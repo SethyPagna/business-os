@@ -361,6 +361,20 @@ async function redaction() {
   assert.ok(JSON.stringify(job).includes(planted), 'control: the term is in the job row, which never leaves the server')
   w.server.close()
   console.log('PASS a failing row leaves only the phase, table, page and code')
+
+  // An unusual amount, followed through every figure the job works out: in one expense, so it is also the table's sum.
+  const amount = 7731559.0913
+  const money = world()
+  money.data.prepare("INSERT INTO fees(fee_type, amount_usd, amount_khr, fee_date) VALUES ('expense', ?, 0, '2026-01-15')").run(amount)
+  await started(money)
+  const from = logged.length
+  const ended = await finished(money, { budget: 3 })
+  assert.equal(ended.outcome, 'verified', JSON.stringify(ended.job.failure))
+  assert.ok(ended.job.figures.some((one) => one.name === 'expenses_by_type' && one.same), 'control: the figure was worked out')
+  const out = JSON.stringify([money.core.copySummary(ended.job), ended.job, logged.slice(from)])
+  for (const figure of [String(amount), '7731559', String(Math.round(amount * 10000))]) assert.ok(!out.includes(figure), `${figure} leaked`)
+  money.server.close()
+  console.log('PASS no amount and no sum is in an answer, the job row or a log line')
 }
 
 async function refusals() {
@@ -428,12 +442,9 @@ async function wayBack() {
 }
 
 ;(async () => {
-  await fullCopy()
-  await interrupted()
-  await verifierControls()
-  await skippedTables()
-  await redaction()
-  await refusals()
-  await wayBack()
+  const all = [fullCopy, interrupted, verifierControls, skippedTables, redaction, refusals, wayBack]
+  // Names as arguments run those alone, so that a busy laptop can take the file in parts.
+  const named = process.argv.slice(2)
+  for (const check of all) if (!named.length || named.includes(check.name)) await check()
   console.log('\nOK')
 })().catch((error) => { process.stderr.write(`${util.inspect(error)}\n`); process.exitCode = 1 })

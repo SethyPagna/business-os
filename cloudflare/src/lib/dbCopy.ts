@@ -4,7 +4,8 @@
 // running job. Every write is one batch that first checks the row's sequence number: two runners, or a write whose answer
 // was lost, can never load the same rows twice. The values of each source row are read twice: once to copy them and once to
 // prove the source did not change; the target is read once against the same fingerprint. The source is also asked each row's
-// size before the copy, and the target before the check, to bound the answers.
+// size before the copy, and the target before the check, to bound the answers. Last, each database works out its own
+// figures (lib/dbFigures.ts), which reads every row once more on each side without the statements used above.
 //
 // Rows carry passwords, keys and customer data. A failure records only the phase, table, page number and a fixed code, and
 // nothing here logs a value, a statement, a database message, the address or the token.
@@ -22,6 +23,7 @@ import {
   MOVE_LIVE_KEY, chainHash, chunkRows, classOfTable,collapseSql, insertStmt, loadOrder, fitPage, pageRows, pageSql, planSchema, quoteIdent, ridColumnFor, sizeSql,
   type MasterRow, type PageRow,type SchemaPlan, type TableClass,
 } from './dbCopyCore'
+import { SHOP_FIGURES, compareShopFigure, compareTablePart } from './dbFigures'
 
 export { CopyRefusal }
 
@@ -49,7 +51,7 @@ export interface TableProgress {
   cursor: string | null
   rows: number
   pages: number
-  /** Source rows this job has read from the table, as the source database counts them. */
+  /** Source rows the copy and the row check have read from the table, as the source database counts them. */
   rowsRead: number
   hash: string
   shapeAt?: number
@@ -60,6 +62,8 @@ export interface TableProgress {
 
 export interface SearchCheck { table: string; term: number; source: number; target: number; same: boolean }
 export interface CopyFailure { phase: string; table: string | null; page: number; code: string }
+/** A copied table or a shop figure: never more than whether the two agree, and a table's row count. */
+export interface FigureCheck { name: string; rows?: number; same: boolean }
 
 export interface CopyJob {
   id: string
@@ -74,6 +78,10 @@ export interface CopyJob {
   step: number
   warnings: string[]
   search: SearchCheck[]
+  /** Absent on a job written before the figures were added. */
+  figures?: FigureCheck[]
+  /** The table whose figures are under way, when it takes more than one part. */
+  figurePart?: { after: string; rows: number; same: boolean }
   failure: CopyFailure | null
   /** When the job was last written, epoch ms: a slow job moves, a dead one does not. */
   progressAt?: number
@@ -96,7 +104,7 @@ const MASTER_SQL = 'SELECT type, name, tbl_name, sql FROM sqlite_master'
 /** Worth another try later: the cursor has not moved past anything that was not committed. */
 const TRANSIENT = new Set(['busy', 'network', 'outcome_unknown', 'overloaded'])
 /** The copy and the source disagree: only a new, empty target can answer that. */
-const VERDICTS = new Set(['source_changed', 'target_differs', 'schema_differs', 'foreign_key_differs', 'search_differs', 'sequence_differs'])
+const VERDICTS = new Set(['source_changed', 'target_differs', 'schema_differs', 'foreign_key_differs', 'search_differs', 'sequence_differs', 'figures_differ'])
 const MAX_SEARCH_TERMS = 10
 const MAX_SEARCH_TERM = 64
 const SEARCH_LIMIT = 1000
@@ -519,15 +527,37 @@ class Run {
       if (at >= searched.length * this.job.searchTerms.length) {
         const differs = this.job.search.find((check) => !check.same)
         if (differs) throw new CopyRefusal('search_differs', differs.table)
-        // Read again: the lock can have been lifted during this run, and then the copy may already be behind.
-        await this.requireLock()
-        this.job.state = 'verified'
-        this.job.phase = 'done'
-        return this.commit()
+        return this.compareFigures()
       }
       await this.compareSearch(searched[at % searched.length], Math.floor(at / searched.length))
     }
     this.job.step += 1
+    return this.commit()
+  }
+
+  /** One part of a copied table, or one shop figure. Every difference is recorded, and the job fails when all are done. */
+  private async compareFigures(): Promise<void> {
+    const copied = this.job.order.filter((name) => this.job.tables[name].cls === 'copy')
+    const done = this.job.figures ??= []
+    const table = copied[done.length]
+    const shop = SHOP_FIGURES[done.length - copied.length]
+    if (table !== undefined) {
+      const before = this.job.figurePart
+      const part = await compareTablePart(this.source, this.target, table, before?.after ?? null)
+      const rows = (before?.rows ?? 0) + part.rows
+      const same = (before?.same ?? true) && part.same
+      if (part.next === null) done.push({ name: table, rows, same })
+      this.job.figurePart = part.next === null ? undefined : { after: part.next, rows, same }
+    } else if (shop) {
+      done.push({ name: shop.name, same: await compareShopFigure(this.source, this.target, shop) })
+    } else {
+      // Read again: the lock can have been lifted during this run, and then the copy may already be behind.
+      await this.requireLock()
+      const differs = done.find((one) => !one.same)
+      if (differs) throw new CopyRefusal('figures_differ', differs.name)
+      this.job.state = 'verified'
+      this.job.phase = 'done'
+    }
     return this.commit()
   }
 
@@ -599,7 +629,7 @@ export function resumeCopyJob(ends: CopyEnds, jobId: string): Promise<CopyJob> {
 export function reverifyCopyJob(ends: CopyEnds, jobId: string): Promise<CopyJob> {
   return change(ends, jobId, (job) => {
     if (job.state === 'aborted' || (job.phase !== 'verify' && job.phase !== 'done')) throw new CopyRefusal('job_not_copied')
-    Object.assign(job, { state: 'running', phase: 'verify', verifyStartedAt: Date.now(), at: 0, step: 0, search: [], failure: null })
+    Object.assign(job, { state: 'running', phase: 'verify', verifyStartedAt: Date.now(), at: 0, step: 0, search: [], figures: [], figurePart: undefined, failure: null })
     for (const progress of Object.values(job.tables)) {
       delete progress.check
       delete progress.shapeAt
@@ -639,12 +669,13 @@ export async function runCopyMessage(env: CopyQueueEnv, message: DatabaseCopyMes
 /** A running job that has not moved for this long has no message left (queue.ts waits less than this in all). */
 export const COPY_STALLED_MS = 20 * 60_000
 
-/** What may leave the server: names of tables, counts and fixed codes. The search terms and every row stay behind. */
+/** What may leave the server: names of tables and figures, counts and fixed codes. The search terms, every row and every figure stay behind. */
 export function copySummary(job: CopyJob): Record<string, unknown> {
   const stalled = job.state === 'running' && Date.now() - (job.progressAt ?? 0) > COPY_STALLED_MS
   return {
     jobId: job.id, direction: job.direction, state: stalled ? 'stalled' : job.state, progressAt: new Date(job.progressAt ?? 0).toISOString(), phase: job.phase, pageRows: job.pageRows, failure: job.failure,
-    warnings: job.warnings, search: job.search,
+    warnings: job.warnings, search: job.search, figures: job.figures ?? [],
+    notCompared: job.order.filter((name) => job.tables[name].cls === 'skip'),
     tables: job.order.map((name) => {
       const progress = job.tables[name]
       return { name, class: progress.cls, rows: progress.rows, pages: progress.pages, rowsRead: progress.rowsRead, verified: progress.verified === true }
