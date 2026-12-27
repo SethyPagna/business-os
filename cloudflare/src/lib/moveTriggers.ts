@@ -94,7 +94,8 @@ export async function setTriggerGates(driver: SqlDriver, mode: 'gated' | 'origin
     await ensureMoveState(driver)
   }
   const all = await shopTriggers(driver)
-  const state = (value: '0' | '1') => stmt(`INSERT INTO ${MOVE_STATE_TABLE}(key,value) VALUES('gated','${value}') ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
+  // The table name is written out: the daily-totals write scan reads an interpolated one as a write to any table.
+  const state = (value: '0' | '1') => stmt(`INSERT INTO _move_state(key,value) VALUES('gated','${value}') ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
   if (mode === 'gated' || (await hasTable(MOVE_STATE_TABLE))) await driver.atomic([state('0')])
   const byTable = new Map<string, Array<{ name: string; sql: string }>>()
   for (const trigger of all) {

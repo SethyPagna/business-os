@@ -1,12 +1,14 @@
 // The follower of the database move: it reads again the rows the serving side's log names and writes them to the other
 // database, in both directions. Nothing in the Worker calls this yet.
 //
-// The log says WHICH rows to read, never in which order to write them. The rows written and the position stored come from
-// one atomic read of the source, and go into the follower in one transaction that checks the position first, so an answer
-// that was lost and a second runner do no harm. While a tail is applied in parts the follower equals no moment of the
-// source: _move_tail lists those rows until the last part is in.
+// One part, in this order: read the follower's position; read the log after it, then in ONE read batch of the source the
+// log again, the rows it names, the counters and the newest log number; cut the part before the first row that batch did
+// not read; write it in ONE follower transaction that begins by checking that the position is still the one read. That
+// check is why an answer that was lost and a second runner cannot write a part twice. The log says which rows to read,
+// never in which order to write them. While a tail is applied in parts the follower equals no moment of the source, and
+// _move_tail lists its rows until the last part is in.
 
-import { CopyRefusal, insertStmt, loadOrder, NOT_COPIED_ROWS, pageRows, pageSql, planSchema, quoteIdent, ridColumnFor, type MasterRow, type PageRow, type SchemaPlan } from './dbCopyCore'
+import { CopyRefusal, insertStmt, loadOrder, NOT_COPIED_ROWS, pageRows, pageSql, planSchema, quoteIdent, ridColumnFor, type MasterRow, type PageRow } from './dbCopyCore'
 import { CAPTURE_COUNT_SQL, captureComplete, MOVE_GAP_TABLE, MOVE_LOG_TABLE, MOVE_ROUTE_TABLE, NOT_CAPTURED } from './moveCapture'
 import { ensureMoveState, MOVE_STATE_TABLE } from './moveState'
 import { shopTriggers, textOnFollower } from './moveTriggers'
@@ -20,18 +22,17 @@ export const MOVE_TAIL_TABLE = '_move_tail'
 /** A part is at most this many rows and about this many bytes of values. */
 const PART_ROWS = 500
 const PART_BYTES = 256 * 1024
-/** A part that took longer halves the next one; Turso ends a transaction at LIMIT_MS. */
+/** A part that took longer halves the next one. Turso refuses a transaction at LIMIT_MS. */
 const SLOW_MS = 1500
 const LIMIT_MS = 5000
 const LIST_ROWS = 2000
 /** After this many written rows the whole capture check runs again. */
 const CHECK_ROWS = 10_000
-const ROUNDS = 40
 
 export interface ApplyOptions {
   /** No new part is begun after this time (Date.now()); one part is always tried. */
   untilMs: number
-  /** The first filling: the whole tail is not listed, and the follower counts as not whole until it has all of it. */
+  /** The first filling: its tail is as long as the database, so it is not listed; the follower is not whole until it has it all. */
   first?: boolean
   /** The caller's own mark, stored on the follower in the transaction that stores the position. */
   seen?: string
@@ -51,7 +52,9 @@ class Stop extends Error {
 }
 
 type Row = Record<string, unknown>
-type Entry = { seq: number; tbl: string; rid: string }
+/** Table name to row numbers. */
+type Wanted = Map<string, Set<string>>
+interface Entry { seq: number; tbl: string; rid: string }
 
 const read = async (driver: SqlDriver, stmts: Stmt[]): Promise<Row[][]> => (stmts.length ? (await driver.atomic(stmts, { readOnly: true })).map((result) => result.rows as Row[]) : [])
 
@@ -62,6 +65,17 @@ const int = (value: unknown): number => {
 }
 
 const keyOf = (tbl: string, rid: string): string => `${tbl}\u0000${rid}`
+const copied = (table: string): boolean => !NOT_CAPTURED.includes(table) && !table.startsWith('_move_')
+
+/** Adds a row number; says whether it was new. */
+function want(wanted: Wanted, tbl: string, rid: string): boolean {
+  const rids = wanted.get(tbl) ?? new Set<string>()
+  const added = !rids.has(rid)
+  wanted.set(tbl, rids.add(rid))
+  return added
+}
+
+// ---- the schema: columns, unique keys, links ----
 
 interface UniqueKey {
   exprs: string[]
@@ -73,48 +87,43 @@ interface UniqueKey {
 interface ForeignKey { from: string[]; parent: string; to: string[] }
 interface Table { name: string; rid: string; columns: string[]; keys: UniqueKey[]; links: ForeignKey[] }
 
-/** The parts of an index definition between its top parentheses, and its condition. */
-function indexParts(sql: string): { exprs: string[]; where: string | null } {
-  const open = sql.indexOf('(', sql.search(/\bON\b/i))
-  const exprs: string[] = []
-  let depth = 0
-  let quote = ''
-  let start = open + 1
-  for (let i = open; i < sql.length; i += 1) {
-    const c = sql[i]
-    if (quote) { if (c === quote) quote = '' } else if (c === "'" || c === '"') quote = c
-    else if (c === '(') depth += 1
-    else if (c === ')' && --depth === 0) {
-      exprs.push(sql.slice(start, i))
-      const where = /^\s*WHERE\b([\s\S]*?);?\s*$/i.exec(sql.slice(i + 1))?.[1]
-      return { exprs: exprs.map((expr) => expr.trim().replace(/\s+(?:ASC|DESC)$/i, '')), where: where?.trim() ?? null }
-    } else if (c === ',' && depth === 1) { exprs.push(sql.slice(start, i)); start = i + 1 }
-  }
-  throw new Stop('index_unreadable')
-}
-
-/** Every text inside a CHECK( ... ) of a table's definition. */
-function checkTexts(sql: string): string {
-  let texts = ''
-  for (const match of sql.matchAll(/\bCHECK\s*\(/gi)) {
-    let depth = 1
-    let i = (match.index ?? 0) + match[0].length
-    const start = i
-    for (; i < sql.length && depth; i += 1) depth += sql[i] === '(' ? 1 : sql[i] === ')' ? -1 : 0
-    texts += ` ${sql.slice(start, i - 1)}`
-  }
-  return texts.replace(/'(?:[^']|'')*'/g, ' ')
-}
-
+const unquoted = (sql: string): string => sql.replace(/'(?:[^']|'')*'/g, ' ')
 const word = (name: string) => new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$')}(?![\\w$])`, 'i')
 
-/** A value nobody holds, in the first column of the key that may take one: NULL, else a mark of the row's own number. */
+/** Where the bracket that opens at `open - 1` closes; `comma` gets each comma directly inside it. */
+function closing(sql: string, open: number, comma?: (at: number) => void): number {
+  let depth = 1
+  let quote = ''
+  for (let at = open; at < sql.length; at += 1) {
+    const c = sql[at]
+    if (quote) { if (c === quote) quote = '' } else if (c === "'" || c === '"') quote = c
+    else if (c === '(') depth += 1
+    else if (c === ')' && --depth === 0) return at
+    else if (c === ',' && depth === 1) comma?.(at)
+  }
+  throw new Stop('schema_unreadable')
+}
+
+/** The parts of an index definition between its brackets, and its condition. */
+function indexParts(sql: string): { exprs: string[]; where: string | null } {
+  const open = sql.indexOf('(', sql.search(/\bON\b/i)) + 1
+  const commas = [open - 1]
+  const end = closing(sql, open, (at) => commas.push(at))
+  const exprs = commas.map((from, i) => sql.slice(from + 1, commas[i + 1] ?? end).trim().replace(/\s+(?:ASC|DESC)$/i, ''))
+  return { exprs, where: /^\s*WHERE\b([\s\S]*?);?\s*$/i.exec(sql.slice(end + 1))?.[1].trim() ?? null }
+}
+
+const checkTexts = (sql: string): string => unquoted([...sql.matchAll(/\bCHECK\s*\(/gi)].map((match) => {
+  const open = (match.index ?? 0) + match[0].length
+  return sql.slice(open, closing(sql, open))
+}).join(' '))
+
+/** A value nobody holds, in the first column of the key that may take one: NULL, else a mark made of the row's own number. */
 function parkOf(exprs: string[], columns: string[], info: Row[], checks: string): UniqueKey['park'] {
-  const text = exprs.join(' ')
   for (const column of columns) {
     const own = info.find((one) => one.name === column) as Row
-    if (!Number(own.notnull) && !new RegExp(`(?:coalesce|ifnull)\\s*\\([^)]*${column}`, 'i').test(text)) return { column, value: 'NULL' }
-    // A column with its own CHECK takes no made-up value.
+    // coalesce() turns NULL into a value that another row can hold.
+    if (!Number(own.notnull) && !new RegExp(`(?:coalesce|ifnull)\\s*\\([^)]*${column}`, 'i').test(exprs.join(' '))) return { column, value: 'NULL' }
     if (word(column).test(checks)) continue
     const type = String(own.type)
     if (/INT/i.test(type)) return { column, value: '-9000000000000000 - rowid' }
@@ -125,27 +134,24 @@ function parkOf(exprs: string[], columns: string[], info: Row[], checks: string)
 
 /** Columns, unique keys and links of the named tables, read in two batches. */
 export async function loadTables(driver: SqlDriver, master: MasterRow[], names: string[]): Promise<Table[]> {
-  const first = await read(driver, names.flatMap((name) => [
-    stmt(`PRAGMA table_info(${quoteIdent(name)})`), stmt(`PRAGMA foreign_key_list(${quoteIdent(name)})`), stmt(`PRAGMA index_list(${quoteIdent(name)})`),
-  ]))
-  const indexNames = names.map((_, i) => first[i * 3 + 2].filter((index) => Number(index.unique) === 1).map((index) => String(index.name)))
-  const indexed = await read(driver, indexNames.flat().map((index) => stmt(`PRAGMA index_xinfo(${quoteIdent(index)})`)))
+  const pragmas = await read(driver, names.flatMap((name) => ['table_info', 'foreign_key_list', 'index_list'].map((pragma) => stmt(`PRAGMA ${pragma}(${quoteIdent(name)})`))))
+  const unique = names.map((_, i) => pragmas[i * 3 + 2].filter((index) => Number(index.unique) === 1).map((index) => String(index.name)))
+  const columnsOfIndexes = await read(driver, unique.flat().map((index) => stmt(`PRAGMA index_xinfo(${quoteIdent(index)})`)))
   let at = 0
   return names.map((name, i) => {
-    const info = first[i * 3]
+    const info = pragmas[i * 3]
     const columns = info.map((column) => String(column.name))
     const checks = checkTexts(master.find((row) => row.type === 'table' && row.name === name)?.sql ?? '')
-    const keys = indexNames[i].map((index): UniqueKey => {
+    const keys = unique[i].map((index): UniqueKey => {
       const made = master.find((row) => row.type === 'index' && row.name === index)?.sql
-      const parts = made
-        ? indexParts(made)
-        : { exprs: indexed[at].filter((column) => Number(column.key) === 1).sort((a, b) => Number(a.seqno) - Number(b.seqno)).map((column) => `${quoteIdent(String(column.name))}${column.coll === 'BINARY' ? '' : ` COLLATE ${String(column.coll)}`}`), where: null }
-      at += 1
-      const used = columns.filter((column) => parts.exprs.some((expr) => word(column).test(expr.replace(/'(?:[^']|'')*'/g, ' '))))
+      // An index SQLite made for a constraint has no text of its own.
+      const own = columnsOfIndexes[at++].filter((column) => Number(column.key) === 1).sort((a, b) => Number(a.seqno) - Number(b.seqno))
+      const parts = made ? indexParts(made) : { exprs: own.map((column) => `${quoteIdent(String(column.name))} COLLATE ${String(column.coll)}`), where: null }
+      const used = columns.filter((column) => parts.exprs.some((expr) => word(column).test(unquoted(expr))))
       return { ...parts, columns: used, park: parkOf(parts.exprs, used, info, checks) }
     })
     const links = new Map<number, ForeignKey>()
-    for (const row of [...first[i * 3 + 1]].sort((a, b) => Number(a.seq) - Number(b.seq))) {
+    for (const row of [...pragmas[i * 3 + 1]].sort((a, b) => Number(a.seq) - Number(b.seq))) {
       const link = links.get(Number(row.id)) ?? { from: [], parent: String(row.table), to: [] }
       link.from.push(String(row.from))
       link.to.push(row.to === null ? 'rowid' : String(row.to))
@@ -155,187 +161,214 @@ export async function loadTables(driver: SqlDriver, master: MasterRow[], names: 
   })
 }
 
-const filterOf = (table: string): string => (NOT_COPIED_ROWS[table] ? ` AND (${NOT_COPIED_ROWS[table]})` : '')
+/** The follower's tables, loaded when first needed; the source must have the same columns. */
+async function schemaOf(source: SqlDriver, target: SqlDriver) {
+  const master = (await read(target, [stmt('SELECT type, name, tbl_name, sql FROM sqlite_master')]))[0] as unknown as MasterRow[]
+  const tables = planSchema(master).tables.filter((table) => !table.virtual)
+  const order = loadOrder(tables)
+  const known = new Map<string, Table>()
+  const load = async (names: string[]): Promise<Table[]> => {
+    const missing = names.filter((name) => !known.has(name))
+    for (const name of missing) if (!order.includes(name)) throw new Stop('table_missing', name)
+    if (missing.length) {
+      const theirs = await read(source, missing.map((name) => stmt(`PRAGMA table_info(${quoteIdent(name)})`)))
+      ;(await loadTables(target, master, missing)).forEach((table, i) => {
+        if (theirs[i].map((column) => String(column.name)).join() !== table.columns.join()) throw new Stop('schema_differs', table.name)
+        known.set(table.name, table)
+      })
+    }
+    return names.map((name) => known.get(name) as Table)
+  }
+  const linksTo = async (parent: string) => {
+    const names = tables.filter((table) => new RegExp(`\\bREFERENCES\\s+["\`\\[]?${parent}\\b`, 'i').test(table.sql)).map((table) => table.name)
+    return (await load(names)).flatMap((child) => child.links.filter((link) => link.parent === parent).map((link) => ({ child, link })))
+  }
+  return { order, load, linksTo }
+}
+type Schema = Awaited<ReturnType<typeof schemaOf>>
+
+// ---- rows ----
 
 /** The rows of a table by number, each value as the text the copy tool uses. */
-function rowsStmt(table: Table, rids: string[]): Stmt {
-  const head = pageSql(table.name, table.columns, table.rid, null, 1).split(` FROM ${quoteIdent(table.name)}`)[0]
-  return stmt(`${head} FROM ${quoteIdent(table.name)} WHERE ${table.rid} IN (SELECT CAST(value AS INTEGER) FROM json_each(?))${filterOf(table.name)}`, [JSON.stringify(rids)])
+function rowsStmt(table: Table, rids: Iterable<string>): Stmt {
+  const name = quoteIdent(table.name)
+  const values = pageSql(table.name, table.columns, table.rid, null, 1).split(` FROM ${name}`)[0]
+  const copiedRows = NOT_COPIED_ROWS[table.name] ? ` AND (${NOT_COPIED_ROWS[table.name]})` : ''
+  return stmt(`${values} FROM ${name} WHERE ${table.rid} IN (SELECT CAST(value AS INTEGER) FROM json_each(?))${copiedRows}`, [JSON.stringify([...rids])])
 }
 
-/** `WITH n(columns) AS (VALUES(...))`, the row as the copy tool would insert it. */
-function asRow(table: Table, row: PageRow): { sql: string; args: Stmt['args'] } {
+const byNumber = (rows: Row[], table: Table): Map<string, PageRow> => new Map(pageRows(rows, table.columns.length, table.name).map((row) => [row.rid, row]))
+
+/** `WITH n(columns) AS (VALUES(...)) <sql>`: a statement about one row, its values as the copy tool would insert them. */
+function withRow(table: Table, row: PageRow, sql: string, args: Stmt['args'] = []): Stmt {
   const insert = insertStmt(table.name, table.rid, table.columns, row)
   const names = [table.rid, ...table.columns.map(quoteIdent)].join(',')
-  return { sql: `WITH n(${names}) AS (${insert.sql.slice(insert.sql.indexOf(' VALUES(') + 1)})`, args: insert.args }
+  return { sql: `WITH n(${names}) AS (${insert.sql.slice(insert.sql.indexOf(' VALUES(') + 1)}) ${sql}`, args: [...insert.args, ...args] }
 }
 
 const list = (columns: string[]) => columns.map((column) => (column === 'rowid' ? column : quoteIdent(column))).join(',')
 
-interface Writes { table: Table; inserts: PageRow[]; updates: Array<{ row: PageRow; old: PageRow }>; deletes: PageRow[] }
+interface Change { row: PageRow; old: PageRow }
+interface Writes { table: Table; inserts: PageRow[]; updates: Change[]; deletes: PageRow[] }
 
-const changedIn = (table: Table, columns: string[], a: PageRow, b: PageRow): boolean => columns.some((column) => {
+const differs = (table: Table, columns: string[], { row, old }: Change): boolean => columns.some((column) => {
   const i = table.columns.indexOf(column)
-  return i >= 0 && a.values[i] !== b.values[i]
+  return row.values[i] !== old.values[i]
 })
 
-interface Plan { needs: Array<{ tbl: string; rid: string }>; parks: Array<{ table: string; statement: Stmt }>; early: Set<string> }
-
-/**
- * What the writes need first: the old holders of unique values are parked (or, when no column can be, written before the
- * others), and every row another depends on is in the part. `enforced` is a follower that checks links itself: it also
- * needs the parents of what is written and the children of what goes, or its cascades would remove rows the source has.
- */
-async function prepare(source: SqlDriver, target: SqlDriver, writes: Writes[], wanted: Map<string, Set<string>>, enforced: boolean, children: (parent: string) => Promise<Array<{ table: Table; link: ForeignKey }>>, tableOf: (name: string) => Promise<Table>): Promise<Plan> {
-  const needs: Plan['needs'] = []
-  const need = (tbl: string, rids: Row[]) => { for (const row of rids) if (!wanted.get(tbl)?.has(String(row.r))) needs.push({ tbl, rid: String(row.r) }) }
-  const holders: Array<{ table: Table; key: UniqueKey; row: PageRow }> = []
-  for (const { table, inserts, updates } of writes) {
-    for (const key of table.keys) {
-      for (const row of inserts) holders.push({ table, key, row })
-      for (const { row, old } of updates) if (changedIn(table, key.columns, row, old) || key.where) holders.push({ table, key, row })
-    }
+/** What makes the follower's wanted rows equal the source's. */
+function writesOf(table: Table, rids: Iterable<string>, theirs: Map<string, PageRow>, mine: Map<string, PageRow>): Writes {
+  const writes: Writes = { table, inserts: [], updates: [], deletes: [] }
+  for (const rid of rids) {
+    const row = theirs.get(rid)
+    const old = mine.get(rid)
+    if (row && !old) writes.inserts.push(row)
+    else if (!row && old) writes.deletes.push(old)
+    else if (row && old && row.values.some((value, i) => value !== old.values[i])) writes.updates.push({ row, old })
   }
-  const found = await read(target, holders.map(({ table, key, row }) => {
-    const n = asRow(table, row)
-    const where = key.where ? ` WHERE ${key.where}` : ''
-    const also = key.where ? ` AND (${key.where})` : ''
-    return stmt(`${n.sql} SELECT CAST(${table.rid} AS TEXT) AS r FROM ${quoteIdent(table.name)} WHERE (${key.exprs.join(',')}) IN (SELECT ${key.exprs.join(',')} FROM n${where})${also} AND ${table.rid} <> ${row.rid}`, n.args)
-  }))
-  const parks: Plan['parks'] = []
-  const early = new Set<string>()
-  holders.forEach(({ table, key }, i) => {
-    need(table.name, found[i])
-    for (const holder of found[i]) {
-      const rid = String(holder.r)
-      if (key.park) parks.push({ table: table.name, statement: stmt(`UPDATE ${quoteIdent(table.name)} SET ${quoteIdent(key.park.column)} = ${key.park.value} WHERE ${table.rid} = ${rid}`) })
-      else early.add(keyOf(table.name, rid))
-    }
-  })
-  if (!enforced) return { needs, parks, early }
-
-  const going = new Map<string, string[]>()
-  for (const { table, updates, deletes } of writes) {
-    going.set(table.name, [...deletes.map((row) => row.rid), ...updates.map(({ row }) => row.rid)])
-  }
-  for (const { table, inserts, updates } of writes) {
-    for (const link of table.links) {
-      const written = [...inserts, ...updates.filter(({ row, old }) => changedIn(table, link.from, row, old)).map(({ row }) => row)]
-      if (!written.length) continue
-      const parent = await tableOf(link.parent)
-      const notNull = link.from.map((column) => `${quoteIdent(column)} IS NOT NULL`).join(' AND ')
-      const match = `(${list(link.to)}) IN (SELECT ${list(link.from)} FROM n)`
-      const present = await read(target, written.map((row) => {
-        const n = asRow(table, row)
-        return stmt(`${n.sql} SELECT (SELECT count(*) FROM n WHERE ${notNull}) AS asked, EXISTS(SELECT 1 FROM ${quoteIdent(parent.name)} WHERE ${match} AND ${parent.rid} NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))) AS found`, [...n.args, JSON.stringify(going.get(parent.name) ?? [])])
-      }))
-      const missing = written.filter((_, i) => Number(present[i][0].asked) && !Number(present[i][0].found))
-      const theirs = await read(source, missing.map((row) => {
-        const n = asRow(table, row)
-        return stmt(`${n.sql} SELECT CAST(${parent.rid} AS TEXT) AS r FROM ${quoteIdent(parent.name)} WHERE ${match}`, n.args)
-      }))
-      for (const rows of theirs) {
-        // The source itself holds a row whose parent is not there: taking it along would never end.
-        if (!rows.length) throw new Stop('link_broken', table.name)
-        need(parent.name, rows)
-      }
-    }
-  }
-  for (const { table, updates, deletes } of writes) {
-    if (!deletes.length && !updates.length) continue
-    for (const { table: child, link } of await children(table.name)) {
-      const leaving = [...deletes, ...updates.filter(({ row, old }) => changedIn(table, link.to, row, old)).map(({ old }) => old)]
-      const rows = await read(target, leaving.map((row) => {
-        const n = asRow(table, row)
-        return stmt(`${n.sql} SELECT CAST(${child.rid} AS TEXT) AS r FROM ${quoteIdent(child.name)} WHERE (${list(link.from)}) IN (SELECT ${list(link.to)} FROM n)`, n.args)
-      }))
-      for (const some of rows) need(child.name, some)
-    }
-  }
-  return { needs, parks, early }
+  return writes
 }
 
-// Row numbers no row has, negative like the marks, and still exact as a JavaScript number.
-const PERMIT_ROWS = [['-9007199254740001', 'stock_transaction_permit'], ['-9007199254740000', 'stock_schema_epoch']] as const
+// ---- what a part needs beside its own rows ----
 
-/** The stock permit for the applying transaction; the epoch too when the follower does not have it yet (the first filling). */
-const permitIn = PERMIT_ROWS.map(([rowid, key]) => `INSERT INTO system_flags(rowid, key, value) SELECT ${rowid}, '${key}', '${STOCK_SCHEMA_EPOCH}' WHERE NOT EXISTS (SELECT 1 FROM system_flags WHERE key='${key}')`)
-const permitOut = PERMIT_ROWS.map(([rowid]) => `DELETE FROM system_flags WHERE rowid = ${rowid}`)
+interface Park { table: string; statement: Stmt }
 
-/** The rows of one part as statements: park, update, delete the gone (children first), insert the missing (parents first). */
-function writeStmts(writes: Writes[], plan: Plan, order: string[]): Stmt[] {
-  const byOrder = [...writes].sort((a, b) => order.indexOf(a.table.name) - order.indexOf(b.table.name))
-  const update = (table: Table, row: PageRow): Stmt => {
-    const n = asRow(table, row)
-    const columns = table.columns.map(quoteIdent).join(',')
-    return stmt(`${n.sql} UPDATE ${quoteIdent(table.name)} SET (${columns}) = (SELECT ${columns} FROM n) WHERE ${table.rid} = ${row.rid}`, n.args)
+/**
+ * The old holder of a unique value that a written row takes is parked: it gets a value nobody holds, until its own write
+ * in this same transaction. A holder that is not in the part is added to `wanted`, and `added` says to read again. The
+ * few keys with no column that may take another value are the keys of receipts, which never pass from row to row: if one
+ * ever did, the transaction is refused.
+ */
+async function parkHolders(target: SqlDriver, writes: Writes[], wanted: Wanted): Promise<{ parks: Park[]; added: boolean }> {
+  const takers = writes.flatMap((one) => one.table.keys.flatMap((key) => [
+    ...one.inserts.map((row) => ({ table: one.table, key, row })),
+    ...one.updates.filter((change) => key.where || differs(one.table, key.columns, change)).map(({ row }) => ({ table: one.table, key, row })),
+  ]))
+  const holders = await read(target, takers.map(({ table, key, row }) => {
+    const condition = key.where ? ` WHERE ${key.where}` : ''
+    const also = key.where ? ` AND (${key.where})` : ''
+    return withRow(table, row, `SELECT CAST(${table.rid} AS TEXT) AS r FROM ${quoteIdent(table.name)} WHERE (${key.exprs.join(',')}) IN (SELECT ${key.exprs.join(',')} FROM n${condition})${also} AND ${table.rid} <> ${row.rid}`)
+  }))
+  const parks: Park[] = []
+  let added = false
+  takers.forEach(({ table, key }, i) => {
+    for (const holder of holders[i]) {
+      const rid = String(holder.r)
+      if (want(wanted, table.name, rid)) added = true
+      else if (key.park) parks.push({ table: table.name, statement: stmt(`UPDATE ${quoteIdent(table.name)} SET ${quoteIdent(key.park.column)} = ${key.park.value} WHERE ${table.rid} = ${rid}`) })
+    }
+  })
+  return { parks, added }
+}
+
+/**
+ * For a follower that checks links itself: the parents of what is written come along, and so do the children of what
+ * goes, or its cascades would remove rows the source still has. `moment` is the newest log number the part was read at.
+ */
+async function linkedRows(source: SqlDriver, target: SqlDriver, schema: Schema, writes: Writes[], wanted: Wanted, moment: number): Promise<'whole' | 'grown' | 'read again'> {
+  let added = false
+  const take = (tbl: string, rows: Row[]) => { for (const row of rows) added = want(wanted, tbl, String(row.r)) || added }
+  for (const { table, inserts, updates, deletes } of writes) {
+    for (const link of table.links) {
+      const written = [...inserts, ...updates.filter((change) => differs(table, link.from, change)).map(({ row }) => row)]
+      if (!written.length) continue
+      const [parent] = await schema.load([link.parent])
+      const goingAway = writes.find((one) => one.table.name === parent.name)
+      const going = JSON.stringify(goingAway ? [...goingAway.deletes, ...goingAway.updates.map(({ row }) => row)].map((row) => row.rid) : [])
+      const match = `(${list(link.to)}) IN (SELECT ${list(link.from)} FROM n)`
+      const set = link.from.map((column) => `${quoteIdent(column)} IS NOT NULL`).join(' AND ')
+      const there = await read(target, written.map((row) => withRow(table, row,
+        `SELECT (SELECT count(*) FROM n WHERE ${set}) AS asked, EXISTS(SELECT 1 FROM ${quoteIdent(parent.name)} WHERE ${match} AND ${parent.rid} NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))) AS found`, [going])))
+      const missing = written.filter((_, i) => Number(there[i][0].asked) && !Number(there[i][0].found))
+      if (!missing.length) continue
+      const [[top], ...parents] = await read(source, [newestStmt, ...missing.map((row) => withRow(table, row, `SELECT CAST(${parent.rid} AS TEXT) AS r FROM ${quoteIdent(parent.name)} WHERE ${match}`))])
+      for (const rows of parents) {
+        // Nothing written since the moment: the source itself holds a row without its parent, and taking it along would
+        // never end. Otherwise the parent has just gone, its row with it, and the part is read again.
+        if (!rows.length) {
+          if (int(top.seq) === moment) throw new Stop('link_broken', table.name)
+          return 'read again'
+        }
+        take(parent.name, rows)
+      }
+    }
+    if (!deletes.length && !updates.length) continue
+    for (const { child, link } of await schema.linksTo(table.name)) {
+      const leaving = [...deletes, ...updates.filter((change) => differs(table, link.to, change)).map(({ old }) => old)]
+      const rows = await read(target, leaving.map((row) => withRow(table, row, `SELECT CAST(${child.rid} AS TEXT) AS r FROM ${quoteIdent(child.name)} WHERE (${list(link.from)}) IN (SELECT ${list(link.to)} FROM n)`)))
+      take(child.name, rows.flat())
+    }
   }
-  const remove = (table: Table, row: PageRow) => stmt(`DELETE FROM ${quoteIdent(table.name)} WHERE ${table.rid} = ${row.rid}`)
-  const statements = (of: Writes[], flags: boolean): Stmt[] => {
-    const isEarly = (table: Table, row: PageRow) => plan.early.has(keyOf(table.name, row.rid))
+  return added ? 'grown' : 'whole'
+}
+
+// ---- the statements of one part ----
+
+function updateStmt(table: Table, row: PageRow): Stmt {
+  const columns = table.columns.map(quoteIdent).join(',')
+  return withRow(table, row, `UPDATE ${quoteIdent(table.name)} SET (${columns}) = (SELECT ${columns} FROM n) WHERE ${table.rid} = ${row.rid}`)
+}
+
+// Row numbers no row has, negative like the marks, and exact as a JavaScript number.
+const PERMIT_ROWS = [['-9007199254740001', 'stock_transaction_permit'], ['-9007199254740000', 'stock_schema_epoch']] as const
+/** The stock permit for the applying transaction; the epoch too while the follower does not have it yet (the first filling). */
+const permitIn = PERMIT_ROWS.map(([rowid, key]) => stmt(`INSERT INTO system_flags(rowid, key, value) SELECT ${rowid}, '${key}', '${STOCK_SCHEMA_EPOCH}' WHERE NOT EXISTS (SELECT 1 FROM system_flags WHERE key='${key}')`))
+const permitOut = PERMIT_ROWS.map(([rowid]) => stmt(`DELETE FROM system_flags WHERE rowid = ${rowid}`))
+
+/** Park, update, delete what is gone (children first), insert what is missing (parents first). Never OR REPLACE. */
+function dataStmts(writes: Writes[], parks: Park[], order: string[]): Stmt[] {
+  if (!writes.some(({ inserts, updates, deletes }) => inserts.length + updates.length + deletes.length)) return []
+  const parentsFirst = [...writes].sort((a, b) => order.indexOf(a.table.name) - order.indexOf(b.table.name))
+  const stmtsOf = (flags: boolean): Stmt[] => {
+    const own = parentsFirst.filter(({ table }) => (table.name === 'system_flags') === flags)
     return [
-      ...of.flatMap(({ table, deletes }) => deletes.filter((row) => isEarly(table, row)).map((row) => remove(table, row))),
-      ...of.flatMap(({ table, updates }) => updates.filter(({ row }) => isEarly(table, row)).map(({ row }) => update(table, row))),
-      ...of.flatMap(({ table, updates }) => updates.filter(({ row }) => !isEarly(table, row)).map(({ row }) => update(table, row))),
-      ...[...of].reverse().flatMap(({ table, deletes }) => deletes.filter((row) => !isEarly(table, row)).map((row) => remove(table, row))),
-      ...of.flatMap(({ table, inserts }) => inserts.flatMap((row) => [
+      ...parks.filter((park) => (park.table === 'system_flags') === flags).map((park) => park.statement),
+      ...own.flatMap(({ table, updates }) => updates.map(({ row }) => updateStmt(table, row))),
+      ...[...own].reverse().flatMap(({ table, deletes }) => deletes.map((row) => stmt(`DELETE FROM ${quoteIdent(table.name)} WHERE ${table.rid} = ${row.rid}`))),
+      ...own.flatMap(({ table, inserts }) => inserts.flatMap((row) => [
         // One of the follower's own rows that are not copied may sit on the number.
         ...(flags ? [stmt(`UPDATE system_flags SET rowid = (SELECT min(rowid) - 1 FROM system_flags) WHERE rowid = ${row.rid} AND NOT (${NOT_COPIED_ROWS.system_flags})`)] : []),
         insertStmt(table.name, table.rid, table.columns, row),
       ])),
     ]
   }
-  if (!byOrder.some(({ inserts, updates, deletes }) => inserts.length + updates.length + deletes.length)) return []
-  const flags = byOrder.filter(({ table }) => table.name === 'system_flags')
-  const others = byOrder.filter(({ table }) => table.name !== 'system_flags')
-  const permits = order.includes('system_flags')
-  const parks = (flags: boolean) => plan.parks.filter((park) => (park.table === 'system_flags') === flags).map((park) => park.statement)
-  // system_flags first: the stock epoch must be there before a stock row is written, parked or not.
-  return [
-    ...parks(true),
-    ...statements(flags, true),
-    ...(permits ? permitIn.map((sql) => stmt(sql)) : []),
-    ...parks(false),
-    ...statements(others, false),
-    ...(permits ? permitOut.map((sql) => stmt(sql)) : []),
-  ]
+  // system_flags first: the stock epoch must be there before a stock row is written.
+  return [...stmtsOf(true), ...permitIn, ...stmtsOf(false), ...permitOut]
 }
 
-/** `inserted`: an insert raises the follower's counter to the row's number, which a renumbered row can put past the source's. */
-function counterStmts(source: Map<string, string>, target: Map<string, string>, inserted: Set<string>): Stmt[] {
+/** The counters that differ. An insert raises the follower's to the row's number, which a renumbered row puts past the source's. */
+function counterStmts(order: string[], source: Row[], target: Row[], writes: Writes[]): Stmt[] {
+  const counters = (rows: Row[]) => new Map(rows.filter((row) => order.includes(String(row.name)) && copied(String(row.name))).map((row) => [String(row.name), String(row.seq)]))
+  const theirs = counters(source)
+  const mine = counters(target)
+  const inserted = new Set(writes.filter((one) => one.inserts.length).map((one) => one.table.name))
   const out: Stmt[] = []
-  for (const [name, seq] of source) {
-    if (target.get(name) === seq && !inserted.has(name)) continue
+  for (const [name, seq] of theirs) {
+    if (mine.get(name) === seq && !inserted.has(name)) continue
     if (!/^\d{1,19}$/.test(seq)) throw new Stop('number_malformed', name)
     out.push(stmt(`UPDATE sqlite_sequence SET seq = ${seq} WHERE name = ?`, [name]))
     out.push(stmt(`INSERT INTO sqlite_sequence(name, seq) SELECT ?, ${seq} WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = ?)`, [name, name]))
   }
-  for (const name of new Set([...target.keys(), ...inserted])) if (!source.has(name)) out.push(stmt('DELETE FROM sqlite_sequence WHERE name = ?', [name]))
+  for (const name of new Set([...mine.keys(), ...inserted])) if (!theirs.has(name)) out.push(stmt('DELETE FROM sqlite_sequence WHERE name = ?', [name]))
   return out
 }
 
-const setState = (key: string, value: string): Stmt => stmt(`INSERT INTO ${MOVE_STATE_TABLE}(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, [key, value])
-const dropState = (key: string): Stmt => stmt(`DELETE FROM ${MOVE_STATE_TABLE} WHERE key=?`, [key])
-const listStmt = (entries: Entry[]): Stmt => stmt(
-  `INSERT OR IGNORE INTO ${MOVE_TAIL_TABLE}(tbl,rid) SELECT json_extract(value,'$[0]'), CAST(json_extract(value,'$[1]') AS INTEGER) FROM json_each(?)`,
-  [JSON.stringify(entries.filter((entry) => copied(entry.tbl)).map((entry) => [entry.tbl, entry.rid]))],
-)
-const copied = (table: string): boolean => !NOT_CAPTURED.includes(table) && !table.startsWith('_move_')
+const COUNTERS = 'SELECT name, CAST(seq AS TEXT) AS seq FROM sqlite_sequence'
 
-const logStmt = (after: number, limit: number): Stmt => stmt(`SELECT seq, tbl, CAST(rid AS TEXT) AS rid FROM ${MOVE_LOG_TABLE} WHERE seq > ${after} ORDER BY seq LIMIT ${limit}`)
-const entriesOf = (rows: Row[]): Entry[] => rows.map((row) => ({ seq: int(row.seq), tbl: String(row.tbl), rid: String(row.rid) }))
+// ---- the follower's own state ----
 
 interface Follower {
   phase: string
   gen: number
   position: number
   state: Map<string, string>
+  /** A tail is listed: the follower equals no moment of the source. */
   listed: boolean
 }
 
 async function followerOf(target: SqlDriver): Promise<Follower> {
-  const [tables] = await read(target, [stmt(`SELECT name FROM sqlite_master WHERE type='table' AND name IN ('${MOVE_ROUTE_TABLE}','${MOVE_STATE_TABLE}','${MOVE_TAIL_TABLE}')`)])
-  const names = new Set(tables.map((row) => String(row.name)))
+  const [found] = await read(target, [stmt(`SELECT name FROM sqlite_master WHERE type='table' AND name IN ('${MOVE_ROUTE_TABLE}','${MOVE_STATE_TABLE}','${MOVE_TAIL_TABLE}')`)])
+  const names = new Set(found.map((row) => String(row.name)))
   if (!names.has(MOVE_ROUTE_TABLE)) throw new Stop('target_no_capture')
   if (!names.has(MOVE_STATE_TABLE)) await ensureMoveState(target)
   if (!names.has(MOVE_TAIL_TABLE)) await target.atomic([stmt(`CREATE TABLE IF NOT EXISTS ${MOVE_TAIL_TABLE}(tbl TEXT NOT NULL, rid INTEGER NOT NULL, PRIMARY KEY(tbl,rid))`)])
@@ -349,252 +382,221 @@ async function followerOf(target: SqlDriver): Promise<Follower> {
   return { phase: String(route.phase), gen: int(route.gen), position: int(route.position), state: values, listed: Number(tail.listed) === 1 || values.has('listed') }
 }
 
-/** Whole: no unfinished tail, and a new follower has had its first filling. */
-const isWhole = (follower: Follower): boolean => !follower.listed && (follower.phase !== 'follower' || follower.state.has('filledAt'))
+/** A new follower is not whole before its first filling is done. */
+const hasFilled = (follower: Follower): boolean => follower.phase !== 'follower' || follower.state.has('filledAt')
 
+/** The first statement of every follower transaction: it fails unless the follower is still as it was read. */
 const stillFollower = (gen: number, position: number): Stmt => stmt(
   `SELECT CASE WHEN EXISTS(SELECT 1 FROM ${MOVE_ROUTE_TABLE} WHERE id=1 AND phase IN ('follower','left') AND gen=${gen} AND position=${position}) AND EXISTS(SELECT 1 FROM ${MOVE_STATE_TABLE} WHERE key='gated' AND value='1') THEN 1 ELSE json_extract('[1]','$[move_follower_changed]') END`,
 )
+
+const setState = (key: string, value: string): Stmt => stmt(`INSERT INTO ${MOVE_STATE_TABLE}(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, [key, value])
+const dropState = (key: string): Stmt => stmt(`DELETE FROM ${MOVE_STATE_TABLE} WHERE key=?`, [key])
+const filled = (): Stmt => setState('filledAt', String(Date.now()))
+const closeTail = (): Stmt[] => [stmt(`DELETE FROM ${MOVE_TAIL_TABLE}`), dropState('listed'), dropState('part')]
+
+/** Adds to the list of the unfinished rows; `_move_state.listed` is the last log number it covers. */
+const listTail = (entries: Entry[], upTo: number): Stmt[] => [
+  stmt(`INSERT OR IGNORE INTO ${MOVE_TAIL_TABLE}(tbl,rid) SELECT json_extract(value,'$[0]'), CAST(json_extract(value,'$[1]') AS INTEGER) FROM json_each(?)`,
+    [JSON.stringify(entries.filter((entry) => copied(entry.tbl)).map((entry) => [entry.tbl, entry.rid]))]),
+  setState('listed', String(entries.length ? entries[entries.length - 1].seq : upTo)),
+]
+
+// ---- reading the source ----
+
+const newestStmt = stmt(`SELECT coalesce(max(seq),0) AS seq FROM ${MOVE_LOG_TABLE}`)
+const logStmt = (after: number, limit: number): Stmt => stmt(`SELECT seq, tbl, CAST(rid AS TEXT) AS rid FROM ${MOVE_LOG_TABLE} WHERE seq > ${after} ORDER BY seq LIMIT ${limit}`)
+const entriesOf = (rows: Row[]): Entry[] => rows.map((row) => ({ seq: int(row.seq), tbl: String(row.tbl), rid: String(row.rid) }))
+
+/** The rows the next part is to hold: those of the first `size` different entries. */
+async function nextRows(source: SqlDriver, position: number, size: number): Promise<Wanted> {
+  const wanted: Wanted = new Map()
+  let count = 0
+  for (const { tbl, rid } of entriesOf((await read(source, [logStmt(position, Math.min(size * 4, LIST_ROWS))]))[0])) {
+    if (!wanted.get(tbl)?.has(rid) && ++count > size) break
+    want(wanted, tbl, rid)
+  }
+  return wanted
+}
+
+/** Everything a part is made of, in one moment of the source. Stops, by name, when the log cannot be followed. */
+async function readMoment(source: SqlDriver, follower: Follower, tables: Table[], wanted: Wanted, size: number, listFrom: number | null) {
+  const { gen, position } = follower
+  const [[route], gaps, [triggers], [top], [atPosition], log, later, counters, ...rows] = await read(source, [
+    stmt(`SELECT gen, pruned_upto FROM ${MOVE_ROUTE_TABLE} WHERE id=1`),
+    stmt(`SELECT tbl FROM ${MOVE_GAP_TABLE} ORDER BY tbl LIMIT 1`),
+    stmt(CAPTURE_COUNT_SQL),
+    newestStmt,
+    stmt(`SELECT tbl, CAST(rid AS TEXT) AS rid FROM ${MOVE_LOG_TABLE} WHERE seq = ${position}`),
+    logStmt(position, Math.min(size * 4, LIST_ROWS)),
+    logStmt(listFrom ?? 0, listFrom === null ? 0 : LIST_ROWS + 1),
+    stmt(COUNTERS),
+    ...tables.map((table) => rowsStmt(table, wanted.get(table.name) as Set<string>)),
+  ])
+  const newest = int(top.seq)
+  if (!route) throw new Stop('source_no_capture')
+  if (int(triggers.present) !== int(triggers.captured)) throw new Stop('capture_incomplete')
+  if (gaps[0]) throw new Stop('capture_gap', String(gaps[0].tbl))
+  if (int(route.gen) !== gen) throw new Stop('gen_differs')
+  if (newest < position) throw new Stop('source_went_back')
+  const pruned = int(route.pruned_upto)
+  if (pruned > position) throw new Stop('source_pruned')
+  // The entry at the follower's position never changes, unless the log was started or set back and has grown past it.
+  const anchor = JSON.parse(follower.state.get('anchor') ?? 'null')
+  if (anchor?.gen === gen && anchor.position === position && (atPosition || pruned < position)
+    && (atPosition?.tbl !== anchor.tbl || String(atPosition?.rid) !== anchor.rid)) throw new Stop('source_log_changed')
+  return { newest, log: entriesOf(log), later: entriesOf(later), counters, rows: new Map(tables.map((table, i) => [table.name, byNumber(rows[i], table)])) }
+}
+
+/** The part ends before the first entry whose row was not read, and before PART_BYTES. */
+function cutPart(log: Entry[], rows: Map<string, Map<string, PageRow>>, wanted: Wanted) {
+  const part: Entry[] = []
+  const different = new Set<string>()
+  const encoder = new TextEncoder()
+  let bytes = 0
+  for (const entry of log) {
+    if (!wanted.get(entry.tbl)?.has(entry.rid)) break
+    const key = keyOf(entry.tbl, entry.rid)
+    if (!different.has(key)) {
+      const own = rows.get(entry.tbl)?.get(entry.rid)?.values.reduce((n, value) => n + encoder.encode(value).length, 0) ?? 0
+      if (different.size && bytes + own > PART_BYTES) return { part, rows: different.size, tooBig: true }
+      bytes += own
+      different.add(key)
+    }
+    part.push(entry)
+  }
+  return { part, rows: different.size, tooBig: false }
+}
+
+// ---- applying ----
 
 async function wholeCheck(source: SqlDriver): Promise<void> {
   const { complete, problems } = await captureComplete(source)
   if (!complete) throw new Stop('capture_incomplete', problems[0].split(':')[1] ?? null)
 }
 
-async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, result: Applied): Promise<void> {
-  if (options.check) await wholeCheck(source)
-  const masters = await read(target, [stmt('SELECT type, name, tbl_name, sql FROM sqlite_master')])
-  const master = masters[0] as unknown as MasterRow[]
-  const schema: SchemaPlan = planSchema(master)
-  const order = loadOrder(schema.tables.filter((table) => !table.virtual))
-  const known = new Map<string, Table>()
-  const tablesOf = async (names: string[]): Promise<Table[]> => {
-    const missing = names.filter((name) => !known.has(name))
-    for (const name of missing) if (!order.includes(name)) throw new Stop('table_missing', name)
-    if (missing.length) {
-      const [theirs, mine] = [await read(source, missing.map((name) => stmt(`PRAGMA table_info(${quoteIdent(name)})`))), await loadTables(target, master, missing)]
-      mine.forEach((table, i) => {
-        if (theirs[i].map((column) => String(column.name)).join() !== table.columns.join()) throw new Stop('schema_differs', table.name)
-        known.set(table.name, table)
-      })
-    }
-    return names.map((name) => known.get(name) as Table)
-  }
-  const tableOf = async (name: string) => (await tablesOf([name]))[0]
-  const childrenOf = async (parent: string) => {
-    const names = schema.tables.filter((table) => !table.virtual && new RegExp(`\\bREFERENCES\\s+["\`\\[]?${parent}\\b`, 'i').test(table.sql)).map((table) => table.name)
-    return (await tablesOf(names)).flatMap((table) => table.links.filter((link) => link.parent === parent).map((link) => ({ table, link })))
-  }
-  const counted = master.some((row) => row.name === 'sqlite_sequence')
-
-  let follower = await followerOf(target)
-  const stored = follower.state.get('part')
-  let size = stored ? int(JSON.parse(stored).rows) : PART_ROWS
-  let ceiling = stored ? int(JSON.parse(stored).ceiling) : PART_ROWS
-  let parts = 0
-  let written = 0
-  let refused = 0
-  const wanted = new Map<string, Set<string>>()
-  let rounds = 0
-
-  for (;;) {
-    result.position = follower.position
-    if (follower.phase !== 'follower' && follower.phase !== 'left') throw new Stop('target_takes_saves')
-    if (follower.state.get('gated') !== '1') throw new Stop('target_not_gated')
-    const { gen, position } = follower
-    // The first filling: the list of its whole tail would be as long as the database.
-    const filling = options.first === true && !follower.state.has('filledAt') && !follower.listed
-    const listedFrom = Math.max(position, int(follower.state.get('listed') ?? 0))
-
-    if (!wanted.size) {
-      rounds = 0
-      const [found] = await read(source, [logStmt(position, Math.min(size * 4, LIST_ROWS))])
-      let distinct = 0
-      for (const entry of entriesOf(found)) {
-        const rids = wanted.get(entry.tbl) ?? new Set<string>()
-        if (!rids.has(entry.rid)) {
-          if (distinct === size) break
-          distinct += 1
-        }
-        wanted.set(entry.tbl, rids.add(entry.rid))
-      }
-    }
-    if (++rounds > ROUNDS) throw new Stop('part_unresolvable', [...wanted.keys()][0] ?? null)
-
-    const names = [...wanted.keys()].filter(copied)
-    const tables = await tablesOf(names)
-    const [route, gaps, triggers, [top], [anchorRow], log, later, counters, ...theirs] = await read(source, [
-      stmt(`SELECT gen, pruned_upto FROM ${MOVE_ROUTE_TABLE} WHERE id=1`),
-      stmt(`SELECT tbl FROM ${MOVE_GAP_TABLE} ORDER BY tbl LIMIT 1`),
-      stmt(CAPTURE_COUNT_SQL),
-      stmt(`SELECT coalesce(max(seq),0) AS seq FROM ${MOVE_LOG_TABLE}`),
-      stmt(`SELECT tbl, CAST(rid AS TEXT) AS rid FROM ${MOVE_LOG_TABLE} WHERE seq = ${position}`),
-      logStmt(position, Math.min(size * 4, LIST_ROWS)),
-      logStmt(listedFrom, filling ? 0 : LIST_ROWS + 1),
-      stmt(counted ? 'SELECT name, CAST(seq AS TEXT) AS seq FROM sqlite_sequence' : 'SELECT 1 WHERE 0'),
-      ...tables.map((table) => rowsStmt(table, [...(wanted.get(table.name) as Set<string>)])),
-    ])
-    const newest = int(top.seq)
-    result.newest = newest
-    if (!route[0]) throw new Stop('source_no_capture')
-    if (int(triggers[0].present) !== int(triggers[0].captured)) throw new Stop('capture_incomplete')
-    if (gaps[0]) throw new Stop('capture_gap', String(gaps[0].tbl))
-    if (int(route[0].gen) !== gen) throw new Stop('gen_differs')
-    if (newest < position) throw new Stop('source_went_back')
-    const pruned = int(route[0].pruned_upto)
-    if (pruned > position) throw new Stop('source_pruned')
-    const anchor = follower.state.get('anchor') ? JSON.parse(follower.state.get('anchor') as string) : null
-    if (anchor && anchor.gen === gen && anchor.position === position && (anchorRow || pruned < position) && (anchorRow?.tbl !== anchor.tbl || String(anchorRow?.rid) !== anchor.rid)) throw new Stop('source_log_changed')
-
-    // One moment: the part ends before the first entry whose row was not read.
-    const rows = new Map(tables.map((table, i) => [table.name, new Map(pageRows(theirs[i], table.columns.length, table.name).map((row) => [row.rid, row]))]))
-    const part: Entry[] = []
-    const sized = new Set<string>()
-    let bytes = 0
-    let full = false
-    for (const entry of entriesOf(log)) {
-      if (!wanted.get(entry.tbl)?.has(entry.rid)) break
-      const key = keyOf(entry.tbl, entry.rid)
-      if (!sized.has(key)) {
-        const row = rows.get(entry.tbl)?.get(entry.rid)
-        const own = row ? row.values.reduce((n, value) => n + new TextEncoder().encode(value).length, 0) : 0
-        if (sized.size && bytes + own > PART_BYTES) { full = true; break }
-        bytes += own
-        sized.add(key)
-      }
-      part.push(entry)
-    }
-    if (full && rounds === 1) {
-      size = sized.size
-      wanted.clear()
-      continue
-    }
-    const end = part.length ? part[part.length - 1].seq : position
-    const last = end === newest
-    const after = entriesOf(later)
-    if (!last && !filling && after.length > LIST_ROWS) {
-      const some = after.slice(0, LIST_ROWS)
-      await target.atomic([stillFollower(gen, position), listStmt(some), setState('listed', String(some[some.length - 1].seq))])
-      follower = await followerOf(target)
-      wanted.clear()
-      if (Date.now() >= options.untilMs) break
-      continue
-    }
-
-    const inParts = !last || follower.listed || filling
-    const writer = options.loader && inParts ? options.loader : target
-    const enforced = writer !== options.loader
-    const mine = await read(target, [
-      stmt(counted ? 'SELECT name, CAST(seq AS TEXT) AS seq FROM sqlite_sequence' : 'SELECT 1 WHERE 0'),
-      ...tables.map((table) => rowsStmt(table, [...(wanted.get(table.name) as Set<string>)])),
-    ])
-    const writes = tables.map((table, i): Writes => {
-      const have = new Map(pageRows(mine[i + 1], table.columns.length, table.name).map((row) => [row.rid, row]))
-      const out: Writes = { table, inserts: [], updates: [], deletes: [] }
-      for (const rid of wanted.get(table.name) as Set<string>) {
-        const row = rows.get(table.name)?.get(rid)
-        const old = have.get(rid)
-        if (row && !old) out.inserts.push(row)
-        else if (!row && old) out.deletes.push(old)
-        else if (row && old && row.values.some((value, at) => value !== old.values[at])) out.updates.push({ row, old })
-      }
-      return out
-    })
-    const plan = await prepare(source, target, writes, wanted, enforced, childrenOf, tableOf)
-    if (plan.needs.length) {
-      for (const { tbl, rid } of plan.needs) wanted.set(tbl, (wanted.get(tbl) ?? new Set<string>()).add(rid))
-      continue
-    }
-
-    const changes = writes.reduce((n, one) => n + one.inserts.length + one.updates.length + one.deletes.length, 0)
-    const of = (names: Row[]) => new Map(names.filter((row) => order.includes(String(row.name)) && copied(String(row.name))).map((row) => [String(row.name), String(row.seq)]))
-    const counts = counted ? counterStmts(of(counters), of(mine[0]), new Set(writes.filter((one) => one.inserts.length).map((one) => one.table.name))) : []
-    // A follower written without its link check is called whole only after one over all of it.
-    const unchecked = last && !enforced && (follower.listed || filling)
-    const tail: Stmt[] = last
-      ? unchecked
-        ? (filling ? [setState('listed', String(end))] : [])
-        : [stmt(`DELETE FROM ${MOVE_TAIL_TABLE}`), dropState('listed'), dropState('part'), ...(filling ? [setState('filledAt', String(Date.now()))] : [])]
-      : filling ? [] : [listStmt(after), setState('listed', String(after.length ? after[after.length - 1].seq : listedFrom))]
-    const data = writeStmts(writes, plan, order)
-    const moved = end !== position
-    const seen = options.seen !== undefined && follower.state.get('seen') !== options.seen
-    const finishing = last && (follower.listed || filling) && !unchecked
-
-    if (moved || data.length || counts.length || finishing || seen || unchecked) {
-      const lastEntry = part[part.length - 1]
-      const statements = [
-        stillFollower(gen, position),
-        ...(enforced ? [stmt('PRAGMA defer_foreign_keys=ON')] : []),
-        stmt('UPDATE _move_route SET apply_pass=1 WHERE id=1'),
-        ...data,
-        ...counts,
-        ...tail,
-        stmt(`UPDATE _move_route SET position=${end}, apply_pass=0 WHERE id=1`),
-        ...(lastEntry ? [setState('anchor', JSON.stringify({ gen, position: end, tbl: lastEntry.tbl, rid: lastEntry.rid }))] : []),
-        ...(options.seen !== undefined ? [setState('seen', options.seen)] : []),
-      ]
-      const started = Date.now()
-      try {
-        await writer.atomic(statements)
-      } catch (error) {
-        if (!(error instanceof SqlError)) throw error
-        const took = Date.now() - started
-        // The answer may be all that was lost: the follower's position decides. A refusal by the check above is another
-        // runner's part, not ours.
-        const now = await followerOf(target)
-        if (!(moved && now.position === end && writeCode(error) === 'answer_lost')) {
-          if (error.guardCode === 'move_follower_changed' && refused++ < 3) { follower = now; wanted.clear(); continue }
-          if (took >= LIMIT_MS * 0.9) {
-            if (sized.size <= 1) throw new Stop('row_too_slow', lastEntry?.tbl ?? null)
-            ceiling = sized.size - 1
-            size = Math.max(1, sized.size >> 1)
-            await target.atomic([setState('part', JSON.stringify({ rows: size, ceiling }))])
-            follower = await followerOf(target)
-            wanted.clear()
-            if (Date.now() >= options.untilMs) break
-            continue
-          }
-          throw new Stop(writeCode(error))
-        }
-      }
-      const took = Date.now() - started
-      const next = took > SLOW_MS ? Math.max(1, sized.size >> 1) : Math.min(PART_ROWS, ceiling, size * 2)
-      if (next !== size && !last) await target.atomic([setState('part', JSON.stringify({ rows: next, ceiling }))])
-      size = next
-      result.rows += changes
-      written += changes
-      parts += 1
-    }
-
-    if (unchecked) {
-      const [[broken]] = await read(writer, [stmt('SELECT "table" AS name FROM pragma_foreign_key_check LIMIT 1')])
-      if (broken) throw new Stop('link_broken', String(broken.name))
-      await target.atomic([
-        stillFollower(gen, end), stmt(`DELETE FROM ${MOVE_TAIL_TABLE}`), dropState('listed'), dropState('part'),
-        ...(filling || (options.first && !follower.state.has('filledAt')) ? [setState('filledAt', String(Date.now()))] : []),
-      ])
-    }
-
-    // After the last part the follower is known without another read: no list, and a first filling is done.
-    follower = last
-      ? { ...follower, position: end, listed: false, state: filling ? new Map([...follower.state, ['filledAt', '1']]) : follower.state }
-      : await followerOf(target)
-    if (unchecked) follower = await followerOf(target)
-    wanted.clear()
-    result.position = follower.position
-    if (written > CHECK_ROWS) { await wholeCheck(source); written = 0 }
-    if (last) break
-    if (parts && Date.now() >= options.untilMs) break
-  }
-  result.whole = result.position === result.newest && isWhole(follower)
-}
-
-function writeCode(error: SqlError): string {
+/** Fixed codes only: what a database says can hold a value of a row. */
+function codeOf(error: SqlError): string {
+  if (error.guardCode === 'move_follower_changed') return 'follower_changed'
   if (error.code === 'outcome_unknown' || error.code === 'network') return 'answer_lost'
   if (error.code === 'busy' || error.code === 'overloaded') return 'follower_busy'
   if (error.code === 'quota_blocked') return 'quota_blocked'
-  return error.guardCode === 'move_follower_changed' ? 'follower_changed' : 'apply_failed'
+  return 'apply_failed'
+}
+
+async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, result: Applied): Promise<void> {
+  if (options.check) await wholeCheck(source)
+  const schema = await schemaOf(source, target)
+  let follower = await followerOf(target)
+  // The size of a part is kept on the follower: a size Turso refused must not be tried again by the next call.
+  const kept = JSON.parse(follower.state.get('part') ?? 'null')
+  let size = int(kept?.rows ?? PART_ROWS)
+  let ceiling = int(kept?.ceiling ?? PART_ROWS)
+  let unchecked = 0
+  let wanted: Wanted | null = null
+
+  for (let parts = 0; !parts || Date.now() < options.untilMs;) {
+    const { gen, position } = follower
+    result.position = position
+    if (follower.phase !== 'follower' && follower.phase !== 'left') throw new Stop('target_takes_saves')
+    if (follower.state.get('gated') !== '1') throw new Stop('target_not_gated')
+    const firstFill = options.first === true && !follower.state.has('filledAt')
+    const unlisted = firstFill && !follower.listed
+    const listFrom = unlisted ? null : Math.max(position, int(follower.state.get('listed') ?? 0))
+
+    // Read one moment. `wanted` grows until the part holds everything its writes depend on.
+    wanted ??= await nextRows(source, position, size)
+    const tables = await schema.load([...wanted.keys()].filter(copied))
+    const moment = await readMoment(source, follower, tables, wanted, size, listFrom)
+    result.newest = moment.newest
+    const cut = cutPart(moment.log, moment.rows, wanted)
+    if (cut.tooBig && cut.rows < size) {
+      size = cut.rows
+      wanted = null
+      continue
+    }
+    const end = cut.part.length ? cut.part[cut.part.length - 1].seq : position
+    const last = end === moment.newest
+    // A tail too long to list together with its part is listed first, on its own.
+    if (!last && moment.later.length > LIST_ROWS) {
+      await target.atomic([stillFollower(gen, position), ...listTail(moment.later.slice(0, LIST_ROWS), position)])
+      follower = await followerOf(target)
+      wanted = null
+      continue
+    }
+
+    // A Turso follower keeps its own link check while the tail fits in one part.
+    const writer = options.loader && (!last || follower.listed || firstFill) ? options.loader : target
+    const enforced = writer !== options.loader
+    const [counters, ...mine] = await read(target, [stmt(COUNTERS), ...tables.map((table) => rowsStmt(table, (wanted as Wanted).get(table.name) as Set<string>))])
+    const writes = tables.map((table, i) => writesOf(table, (wanted as Wanted).get(table.name) as Set<string>, moment.rows.get(table.name) as Map<string, PageRow>, byNumber(mine[i], table)))
+    const { parks, added } = await parkHolders(target, writes, wanted)
+    if (added) continue
+    if (enforced) {
+      const links = await linkedRows(source, target, schema, writes, wanted, moment.newest)
+      if (links === 'read again') wanted = null
+      if (links !== 'whole') continue
+    }
+
+    // Write it in one transaction. A follower written without its link check is whole only after a check over all of it.
+    const checkLinks = last && !enforced && (follower.listed || firstFill)
+    const tail = !last ? (unlisted ? [] : listTail(moment.later, listFrom as number))
+      : checkLinks ? (unlisted ? [setState('listed', String(end))] : [])
+        : [...closeTail(), ...(firstFill ? [filled()] : [])]
+    const lastEntry = cut.part[cut.part.length - 1]
+    if (end !== position || (last && (follower.listed || firstFill))) {
+      const started = Date.now()
+      try {
+        await writer.atomic([
+          stillFollower(gen, position),
+          ...(enforced ? [stmt('PRAGMA defer_foreign_keys=ON')] : []),
+          stmt('UPDATE _move_route SET apply_pass=1 WHERE id=1'),
+          ...dataStmts(writes, parks, schema.order),
+          ...counterStmts(schema.order, moment.counters, counters, writes),
+          ...tail,
+          stmt(`UPDATE _move_route SET position=${end}, apply_pass=0 WHERE id=1`),
+          ...(lastEntry ? [setState('anchor', JSON.stringify({ gen, position: end, tbl: lastEntry.tbl, rid: lastEntry.rid }))] : []),
+          ...(options.seen !== undefined ? [setState('seen', options.seen)] : []),
+        ])
+      } catch (error) {
+        if (!(error instanceof SqlError)) throw error
+        // The answer may be all that was lost: the follower's position decides.
+        const lost = codeOf(error) === 'answer_lost'
+        if (!(lost && end !== position && (await followerOf(target)).position === end)) {
+          if (!(lost && Date.now() - started >= LIMIT_MS * 0.9)) throw new Stop(codeOf(error))
+          // Refused for its time: the same rows again, in half.
+          if (cut.rows <= 1) throw new Stop('row_too_slow', lastEntry?.tbl ?? null)
+          ceiling = cut.rows - 1
+          size = cut.rows >> 1
+          await target.atomic([setState('part', JSON.stringify({ rows: size, ceiling }))])
+          follower = await followerOf(target)
+          wanted = null
+          continue
+        }
+      }
+      const next = Date.now() - started > SLOW_MS ? Math.max(1, cut.rows >> 1) : Math.min(PART_ROWS, ceiling, size * 2)
+      if (next !== size && !last) await target.atomic([setState('part', JSON.stringify({ rows: next, ceiling }))])
+      size = next
+      const changed = writes.reduce((n, one) => n + one.inserts.length + one.updates.length + one.deletes.length, 0)
+      result.rows += changed
+      unchecked += changed
+      parts += 1
+    }
+    result.position = end
+
+    if (checkLinks) {
+      const [[broken]] = await read(writer, [stmt('SELECT "table" AS name FROM pragma_foreign_key_check LIMIT 1')])
+      if (broken) throw new Stop('link_broken', String(broken.name))
+      await target.atomic([stillFollower(gen, end), ...closeTail(), ...(firstFill ? [filled()] : [])])
+    }
+    if (unchecked > CHECK_ROWS) { await wholeCheck(source); unchecked = 0 }
+    if (last) {
+      result.whole = firstFill || hasFilled(follower)
+      return
+    }
+    follower = await followerOf(target)
+    wanted = null
+  }
 }
 
 /**
@@ -607,32 +609,36 @@ export async function applyChanges(source: SqlDriver, target: SqlDriver, options
     await run(source, target, options, result)
   } catch (error) {
     if (error instanceof Stop || error instanceof CopyRefusal) result.stopped = { code: error.code, table: error.table }
-    else if (error instanceof SqlError) result.stopped = { code: error.code === 'quota_blocked' ? 'quota_blocked' : error.retryable || error.code === 'outcome_unknown' ? 'answer_lost' : 'database_error', table: null }
+    else if (error instanceof SqlError) result.stopped = { code: codeOf(error), table: null }
     else throw error
   }
   return result
 }
 
+// ---- is it whole, may it be opened ----
+
 /** Whether the follower is whole, and if not, which rows are unfinished. */
 export async function unfinishedRows(target: SqlDriver): Promise<{ whole: boolean; rows: Array<{ tbl: string; rid: string }> }> {
   const follower = await followerOf(target)
   const [rows] = await read(target, [stmt(`SELECT tbl, CAST(rid AS TEXT) AS rid FROM ${MOVE_TAIL_TABLE} ORDER BY tbl, rid`)])
-  return { whole: isWhole(follower), rows: rows.map((row) => ({ tbl: String(row.tbl), rid: String(row.rid) })) }
+  return { whole: !follower.listed && hasFilled(follower), rows: rows.map((row) => ({ tbl: String(row.tbl), rid: String(row.rid) })) }
 }
 
 /** Why this side may not be opened yet; empty when it may. `triggers` is how many shop triggers it must have. */
 export async function openingProblems(side: SqlDriver, triggers: number): Promise<string[]> {
-  const problems: string[] = []
   const found = await shopTriggers(side)
-  if (found.length !== triggers) problems.push(`trigger_count:${found.length}`)
-  for (const trigger of found) if (trigger.sql !== textOnFollower(trigger)) problems.push(`trigger_text:${trigger.name}`)
+  const problems = found.length === triggers ? [] : [`trigger_count:${found.length}`]
+  problems.push(...found.filter((trigger) => trigger.sql !== textOnFollower(trigger)).map((trigger) => `trigger_text:${trigger.name}`))
   const [[route]] = await read(side, [stmt(`SELECT apply_pass FROM ${MOVE_ROUTE_TABLE} WHERE id=1`)])
   if (!route || Number(route.apply_pass) !== 0) problems.push('apply_pass')
   if (!(await unfinishedRows(side)).whole) problems.push('not_whole')
   return [...problems, ...(await captureComplete(side)).problems.map((problem) => `capture:${problem}`)]
 }
 
-/** For the transaction that opens a side, after openingProblems said nothing: it fails that transaction if a shop trigger, apply_pass or the tail has changed. */
+/**
+ * For the transaction that opens a side, after openingProblems said nothing: it fails that transaction if a shop trigger,
+ * apply_pass or the tail has changed since.
+ */
 export async function openingGuard(side: SqlDriver, triggers: number): Promise<Stmt> {
   const texts = JSON.stringify((await shopTriggers(side)).map((trigger) => [trigger.name, textOnFollower(trigger)]))
   return stmt(`SELECT CASE WHEN (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND substr(name,1,6)<>'_move_')=${int(triggers)}

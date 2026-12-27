@@ -276,8 +276,8 @@ export async function installCapture(driver: SqlDriver, options: GroupOptions & 
       .flatMap((guard) => [...(present.has(guard.name) ? [stmt(`DROP TRIGGER ${quoteIdent(guard.name)}`)] : []), stmt(guard.sql)]),
     ...(begun ? [] : [stmt('INSERT INTO system_flags(rowid, key, value) SELECT min(coalesce(min(rowid), 0) - 1, -1), ?, ? FROM system_flags', [genMark, '1'])]),
     stmt(`INSERT INTO ${MOVE_ROUTE_TABLE}(id, phase, gen, unmapped) SELECT 1, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM ${MOVE_ROUTE_TABLE} WHERE id=1)`, [options.phase, options.gen, unmapped.join()]),
-    // How many capture triggers there must be; the cheap check at every apply compares it (captureQuickSql).
-    stmt(`UPDATE ${MOVE_ROUTE_TABLE} SET captured=? WHERE id=1`, [expected.reduce((n, one) => n + one.triggers.length, GUARDS.length)]),
+    // How many capture triggers there must be; the cheap check at every apply compares it (CAPTURE_COUNT_SQL).
+    stmt('UPDATE _move_route SET captured=? WHERE id=1', [expected.reduce((n, one) => n + one.triggers.length, GUARDS.length)]),
     ...(begun ? wanted.map((one) => stmt(`INSERT OR IGNORE INTO ${MOVE_GAP_TABLE}(tbl) VALUES(?)`, [one.table])) : []),
   ])
   await inGroups(driver, chunk(wanted, tablesPerGroup).map((group) => group.flatMap(({ triggers, seed }) => [

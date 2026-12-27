@@ -10,6 +10,7 @@ const os = require('node:os')
 const { d1Over } = require('./harness/db_backend_world.cjs')
 const { migrated, seed, permitted, KHMER } = require('./harness/db_copy_world.cjs')
 const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
+const { makeKernelWorld } = require('./harness/kernel_sqlite_world.cjs')
 const { loadAll } = require('./harness/load_migrations.cjs')
 const { loadMove } = require('./harness/move_capture_load.cjs')
 
@@ -329,6 +330,21 @@ async function partsLinksAndHeldValues(core) {
     assert.ok(reads >= 2)
     assert.ok(positionOf(to.db) <= before || contents(core, to.db).categories.join().includes('between'), `${label}: never a position without its row`)
     await applied(core, from, to, `${label}: after the write between`)
+
+    // A new parent goes again, its child with it, after the moment was read and before it is looked up: not a broken link.
+    // The child's entry comes first, so a part of one row reads it without its parent.
+    q("UPDATE user_notes SET content = 'late' WHERE id = 9001")
+    q(`INSERT INTO users(id, username, name, password, permissions, is_active) VALUES (806,'fay','F','x','{}',1)`)
+    q('UPDATE user_notes SET user_id = 806 WHERE id = 9001')
+    let gone = false
+    const vanishing = { ...from, driver: { ...from.driver, atomic: async (stmts, options) => {
+      if (!gone && stmts.some((one) => one.sql.includes('FROM "users" WHERE ("id") IN'))) { gone = true; q('DELETE FROM users WHERE id = 806') }
+      return from.driver.atomic(stmts, options)
+    } } }
+    await onePart(core, vanishing, to, 1)
+    // Only a follower that checks links itself looks the parent up.
+    if (label === 'turso to d1') assert.ok(gone, `${label}: the parent went between the moment and its lookup`)
+    await applied(core, from, to, `${label}: after a parent that went`)
     equalSides(core, from.db, to.db, `${label}: end`)
     console.log(`PASS ${label}: parts, list of the unfinished rows, parents, children, traded and moved unique values`)
   }
@@ -587,6 +603,108 @@ async function fillingUnderWrites(core) {
   }
 }
 
+// ---- the stored daily sales totals ----
+
+const DAY = '2026-02-02'
+const storedDays = (db) => ['sales_daily_totals', 'sales_day_row', 'sale_write_revisions'].map((table) => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map((row) => ({ ...row })))
+
+/** The report's own reading of one day, by the real sales kernel, from a copy of the tables it reads. */
+async function reportOf(db) {
+  const world = makeKernelWorld()
+  for (const table of ['customers', 'products', 'system_flags', 'fees', 'sales', 'sale_items', 'returns', 'return_items']) {
+    const columns = world.sqlite.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name)
+    const insert = world.sqlite.prepare(`INSERT INTO ${table}(${columns}) VALUES(${columns.map(() => '?')})`)
+    for (const row of db.prepare(`SELECT ${columns} FROM ${table}`).all()) insert.run(...columns.map((column) => row[column]))
+  }
+  const out = await world.analytics.readSalesReportTotals(world.env, { startDate: DAY, endDate: DAY })
+  return { totals: out.totals, sales: out.sale_count, cancelled: out.cancelled_count }
+}
+
+/** A day with sales, stored as the cron stores it: clean, with its rows. */
+async function storedDay(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  from.db.exec('PRAGMA foreign_keys = ON')
+  permitted(from.db, () => {
+    from.db.exec("INSERT INTO branches(id, name) VALUES (990001, 'Day floor')")
+    for (const n of [1, 2, 3]) {
+      from.db.exec(`INSERT INTO sales(id, receipt_number, branch_id, sale_status, total_usd, subtotal_usd, created_at) VALUES (99000${n}, 'D-${n}', 990001, 'completed', ${10 * n}, ${10 * n}, '${DAY} 0${n}:00:00')`)
+      from.db.exec(`INSERT INTO sale_items(id, sale_id, product_id, quantity, total_usd, branch_id) VALUES (99000${n}, 99000${n}, ${n}, 1, ${10 * n}, 990001)`)
+    }
+  })
+  from.db.exec(`UPDATE sales_daily_totals SET state = 0, payload = '{"stored":1}', computed_at = '2026-02-03' WHERE business_date = '${DAY}'`)
+  from.db.exec(`INSERT INTO sales_day_row(business_date, branch_key, count, revenue_usd) VALUES ('${DAY}', 990001, 3, 60)`)
+  await applied(core, from, to, 'the stored day')
+  return { from, to }
+}
+
+const changeTheDay = (db) => permitted(db, () => {
+  db.exec("UPDATE sales SET sale_status = 'cancelled' WHERE id = 990001")
+  db.exec('INSERT INTO sale_items(id, sale_id, product_id, quantity, total_usd, branch_id) VALUES (990004, 990002, 4, 1, 5, 990001)')
+  db.exec("UPDATE sales SET created_at = '2026-02-09 03:00:00' WHERE id = 990003")
+})
+
+async function dailyTotals(core) {
+  const { from, to } = await storedDay(core)
+  changeTheDay(from.db)
+  await applied(core, from, to, 'the day changed')
+  assert.deepEqual(storedDays(to.db), storedDays(from.db), 'stored days, their rows and the revision numbers are the source\'s, none added here')
+  const report = await reportOf(from.db)
+  assert.ok(report.cancelled === 1 && report.sales > 0, JSON.stringify(report))
+  assert.deepEqual(await reportOf(to.db), report, 'the report of the day')
+
+  // Control: with this follower's own mark triggers left as they are on a serving side, the same change does not arrive.
+  const other = await storedDay(core)
+  for (const { name, sql } of other.from.db.prepare("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND (name GLOB 'sale_revision*' OR name GLOB 'sales_daily_mark*')").all()) {
+    other.to.db.exec(`DROP TRIGGER "${name}"`)
+    other.to.db.exec(sql)
+  }
+  changeTheDay(other.from.db)
+  const result = await apply(core, other.from, other.to)
+  assert.ok(result.stopped || JSON.stringify(storedDays(other.to.db)) !== JSON.stringify(storedDays(other.from.db)), 'the follower added revisions of its own')
+  console.log(`PASS control: ungated mark triggers on the follower: ${result.stopped ? result.stopped.code : 'revision numbers differ'}`)
+  console.log('PASS daily totals: stored day, day rows, revision numbers and the day\'s report equal; the follower\'s mark triggers added nothing')
+}
+
+/** The stored day's row and a changed sale of that day in different parts. */
+async function dailyTotalsInParts(core) {
+  const { from, to } = await storedDay(core)
+  from.db.exec(`UPDATE sales_daily_totals SET payload = '{"stored":2}' WHERE business_date = '${DAY}'`)
+  permitted(from.db, () => from.db.exec('UPDATE sales SET total_usd = 77 WHERE id = 990002'))
+  const first = await onePart(core, from, to, 1)
+  assert.deepEqual([first.whole, to.db.prepare(`SELECT payload FROM sales_daily_totals WHERE business_date = '${DAY}'`).get().payload, to.db.prepare('SELECT total_usd FROM sales WHERE id = 990002').get().total_usd], [false, '{"stored":2}', 20], 'the day is here, its sale not yet: not whole')
+  assert.ok((await core.openingProblems(to.driver, 247)).includes('not_whole'))
+  await applied(core, from, to, 'all parts')
+  assert.deepEqual(storedDays(to.db), storedDays(from.db))
+  console.log('PASS daily totals: the stored day and its sale in different parts, not whole in between')
+}
+
+// ---- bytes, the mover's mark, a holding source, many rows ----
+
+async function limitsAndMarks(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  // 150,000 bytes each and 50,000 letters each: two fit 256 KB only when letters are counted.
+  for (const letter of ['ក', 'ខ']) from.db.prepare('INSERT INTO categories(name) VALUES (?)').run(letter.repeat(50_000))
+  const first = await apply(core, from, to, { untilMs: 0, seen: 'ticket-1' })
+  assert.deepEqual([first.stopped, first.rows, first.whole], [undefined, 1, false], 'a part is cut by bytes')
+  const seen = () => to.db.prepare("SELECT value FROM _move_state WHERE key = 'seen'").get()?.value
+  assert.equal(seen(), 'ticket-1', 'the mover\'s mark is stored with the position')
+  from.db.exec("UPDATE _move_route SET phase = 'holding', hold_until = unixepoch('now','subsec') + 3600 WHERE id = 1")
+  await applied(core, from, to, 'from a holding source')
+  assert.equal(seen(), 'ticket-1', 'a call without a mark leaves it')
+  from.db.exec("UPDATE _move_route SET phase = 'live', hold_until = NULL WHERE id = 1")
+  // A changed trigger text passes the cheap check; after more than 10,000 rows the whole check runs and sees it.
+  from.db.exec('DROP TRIGGER _move_u_sales')
+  from.db.exec('CREATE TRIGGER "_move_u_sales" AFTER UPDATE ON "sales" BEGIN SELECT 1; END')
+  const many = (n, tag) => from.db.exec(`INSERT INTO categories(name) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${n}) SELECT '${tag}' || i FROM n`)
+  many(9_000, 'a')
+  assert.equal((await apply(core, from, to)).stopped, undefined, '9,000 rows: the cheap check only')
+  many(10_500, 'b')
+  const big = await apply(core, from, to)
+  assert.deepEqual(big.stopped, { code: 'capture_incomplete', table: 'sales' }, 'more than 10,000 rows: the whole check')
+  assert.ok(big.rows > 10_000)
+  console.log('PASS 256 KB counted in bytes, the mover\'s mark, a holding source, the whole check after 10,000 rows')
+}
+
 // ---- opening, slow follower, private values ----
 
 async function opening(core) {
@@ -630,7 +748,7 @@ function checkClauses(sql) {
   })
 }
 
-/** Every unique key of the schema: its old holder takes a value its columns allow, or is written before the others. */
+/** Every unique key of the schema: its old holder takes a value its columns allow. The keys that cannot are named. */
 async function parkedValues(core) {
   const db = migrated()
   const driver = core.createD1Driver(d1Over(db))
@@ -638,18 +756,20 @@ async function parkedValues(core) {
   const names = core.planSchema(rows).tables.filter((table) => !table.virtual).map((table) => table.name)
   const tables = await core.loadTables(driver, rows, names)
   const checked = []
-  const early = []
+  const never = []
   db.exec('PRAGMA foreign_keys = OFF')
   for (const table of tables) {
     const clauses = checkClauses(rows.find((row) => row.type === 'table' && row.name === table.name).sql)
     for (const key of table.keys) {
-      if (!key.park) { early.push(`${table.name}(${key.exprs.join(',')})`); continue }
+      if (!key.park) { never.push(`${table.name}(${key.exprs.join(',')})`); continue }
       const own = key.columns.filter((column) => clauses.some((clause) => new RegExp(`\\b${column}\\b`, 'i').test(clause)))
       if (own.length) checked.push(`${table.name}(${key.columns.join(',')}): CHECK on ${own.join(',')}, parked ${key.park.column}=${key.park.value}`)
       assert.ok(key.park.value === 'NULL' || !own.includes(key.park.column), `${table.name}.${key.park.column} takes a made-up value past its CHECK`)
     }
   }
-  console.log(`PASS unique keys: ${tables.reduce((n, table) => n + table.keys.length, 0)} of the schema; written early instead of parked: ${early.join(' ') || 'none'}`)
+  // All keys of receipts and repairs, plus the one-active-cutover key. A new one in this list: can its value pass between rows?
+  assert.equal(never.length, 14, `cannot be parked: ${never.join(' ')}`)
+  console.log(`PASS unique keys: ${tables.reduce((n, table) => n + table.keys.length, 0)} of the schema; cannot be parked: ${never.join(' ')}`)
   if (process.env.MOVE_APPLY_REPORT) console.log(`parked in a table that has a CHECK: ${checked.join(' ')}`)
 }
 
@@ -709,7 +829,7 @@ async function privateValues(core) {
     results.push(await apply(core, from, { ...to, driver: failing, loader: failing }))
     results.push(await apply(core, from, { ...to, driver: { ...failing, atomic: async () => { throw new core.SqlError({ code: 'unknown', retryable: false, raw: planted.join(' ') }) } } }))
   } finally { Object.assign(console, quiet) }
-  assert.deepEqual(results.map((result) => result.stopped), [{ code: 'apply_failed', table: null }, { code: 'database_error', table: null }])
+  assert.deepEqual(results.map((result) => result.stopped), [{ code: 'apply_failed', table: null }, { code: 'apply_failed', table: null }])
   for (const value of planted) assert.ok(!`${JSON.stringify(results)} ${said.join(' ')}`.includes(value), 'no value of a row in an answer or a log line')
   console.log('PASS a planted name and amount appear in no answer and no log line')
 }
@@ -741,19 +861,24 @@ async function originalTriggers(core) {
 }
 
 async function controls() {
-  await mustFail('the row is replaced instead of updated', [['moveApply.ts', "return stmt(`${n.sql} UPDATE ${quoteIdent(table.name)} SET (${columns}) = (SELECT ${columns} FROM n) WHERE ${table.rid} = ${row.rid}`, n.args)",
-    "const insert = insertStmt(table.name, table.rid, table.columns, row)\n    return { ...insert, sql: insert.sql.replace('INSERT INTO', 'INSERT OR REPLACE INTO') + (columns && n ? '' : '') }"]], bothDirections)
-  await mustFail('nothing is parked', [['moveApply.ts', 'if (key.park) parks.push(', 'if (key.park) void (']], partsLinksAndHeldValues)
-  await mustFail('no parents or children are taken along', [['moveApply.ts', 'if (!enforced) return', 'if (enforced !== null) return']], partsLinksAndHeldValues)
-  await mustFail('the list is never stored', [['moveApply.ts', ": filling ? [] : [listStmt(after), setState('listed', String(after.length ? after[after.length - 1].seq : listedFrom))]", ': []']], partsLinksAndHeldValues)
+  await mustFail('the row is replaced instead of updated', [['moveApply.ts', 'return withRow(table, row, `UPDATE ${quoteIdent(table.name)} SET (${columns}) = (SELECT ${columns} FROM n) WHERE ${table.rid} = ${row.rid}`)',
+    "const insert = insertStmt(table.name, table.rid, table.columns, row)\n  return columns ? { ...insert, sql: insert.sql.replace('INSERT INTO', 'INSERT OR REPLACE INTO') } : insert"]], partsLinksAndHeldValues)
+  await mustFail('nothing is parked', [['moveApply.ts', 'else if (key.park) parks.push(', 'else if (key.park) void (']], partsLinksAndHeldValues)
+  await mustFail('no parents or children are taken along', [['moveApply.ts', 'if (enforced) {', 'if (enforced === null) {']], partsLinksAndHeldValues)
+  await mustFail('the list is never stored', [['moveApply.ts', '(unlisted ? [] : listTail(moment.later, listFrom as number))', '([])']], partsLinksAndHeldValues)
   await mustFail('the position is not checked in the transaction', [['moveApply.ts', 'AND gen=${gen} AND position=${position})', 'AND gen=${gen})']], twoRunners)
   await mustFail('a new log number counts as read', [['moveApply.ts', 'if (!wanted.get(entry.tbl)?.has(entry.rid)) break', 'if (!wanted.has(entry.tbl)) break']], fillingUnderWrites)
+  await mustFail('a parent that just went counts as a broken link', [['moveApply.ts', 'if (int(top.seq) === moment) throw', 'if (moment) throw']], partsLinksAndHeldValues)
   await mustFail('a rewritten log is not noticed', [['moveApply.ts', "throw new Stop('source_log_changed')", 'void 0']], stops)
   await mustFail('no link check after parts', [['moveApply.ts', "if (broken) throw new Stop('link_broken', String(broken.name))", 'void broken']], brokenLink)
+  await mustFail('the gate is off the revision and daily-total mark triggers', [['moveTriggers.ts', 'export const textOnFollower = (trigger: ShopTrigger): string => (trigger.cls ===', 'export const textOnFollower = (trigger: ShopTrigger): string => (!/^(sales_daily_mark|sale_revision)/.test(trigger.name) && trigger.cls ===']], dailyTotals)
+  await mustFail('letters are counted instead of bytes', [['moveApply.ts', 'encoder.encode(value).length', '(encoder && value.length)']], limitsAndMarks)
+  await mustFail('the mark of the mover is not stored', [['moveApply.ts', "[setState('seen', options.seen)]", '[]']], limitsAndMarks)
+  await mustFail('no whole check after many rows', [['moveApply.ts', 'unchecked > CHECK_ROWS', 'unchecked < 0']], limitsAndMarks)
   await mustFail('the permit triggers are gated too', [['moveTriggers.ts', "return PERMIT_BODY.test(body) ? 'permit' : 'gated'", "return 'gated'"]], triggerClasses)
 }
 
-const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, privateValues, fillingUnderWrites, originalTriggers, randomChanges]
+const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndMarks, randomChanges]
 
 async function main() {
   const core = await loadMove()
