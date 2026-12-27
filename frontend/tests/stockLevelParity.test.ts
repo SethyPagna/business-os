@@ -304,7 +304,7 @@ async function failuresOf(read: Read, fe: any, firstOnly = false): Promise<strin
   const family = loadWorker(read, 'src/lib/familyStockStats.ts')
   const bellList = loadWorker(read, 'src/lib/lowStockList.ts')
   const read2 = (rel: string) => read(`src/${rel}`)
-  const BELL_CALL = /readLowStockList\(getDb\(env\), lowStockThresholdSql\(config, '([\w.]+)'\), itemLimit\)/
+  const BELL_CALL = /readLowStockList\(getDb\(env\), lowStockThresholdSql\(config, '([\w.]+)'\), itemLimit, await removedProductsWithStock\(env\)\)/
   const bellSource = read2('routes/notifications.ts')
   const sameSet = (got: number[], want: number[], label = 'ids') => assert.deepEqual([...got].sort((a, b) => a - b), want, label)
 

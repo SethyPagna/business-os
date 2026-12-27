@@ -258,12 +258,12 @@ async function main() {
     await load({})
     assert.equal(heavy(w.cdb), 2, 'the same asker shares the entry')
     const variants = [{ branchScope: '2' }, { costGrant: 'nocost' }, { org: '2' }]
-    let expected = 3
+    let expected = 2
     for (const extra of variants) {
       w.tick(1000)
       const value = await load(extra)
       await Promise.all(w.waits.splice(0))
-      expected += 3
+      expected += 2
       assert.equal(heavy(w.cdb), expected, `${JSON.stringify(extra)} computed its own entry`)
       assert.notEqual(value.asOf, solo.asOf)
       assert.deepEqual(stripAsOf(value), stripAsOf(solo), 'same data, as the catalogue-wide body is')

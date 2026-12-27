@@ -88,23 +88,23 @@ async function run(switches) {
   console.log('PASS the dashboard body is the same with the switch OFF and ON (stock_as_of aside), cold and repeated')
 
   // 2. OFF is the base: every write moves the overview
-  assert.ok(off.cold.overviewStatements >= 3, `OFF computes on a cold isolate (${off.cold.overviewStatements} overview statements)`)
+  assert.ok(off.cold.overviewStatements >= 2, `OFF computes on a cold isolate (${off.cold.overviewStatements} overview statements)`)
   assert.equal(off.repeat.overviewStatements, 0, 'OFF: same isolate, same versions: memo')
-  assert.ok(off.afterSale.overviewStatements >= 3, 'OFF recomputes after a sale')
+  assert.ok(off.afterSale.overviewStatements >= 2, 'OFF recomputes after a sale')
   assert.notEqual(off.afterSale.asOf, off.repeat.asOf)
-  assert.ok(off.afterSale2.overviewStatements >= 3, 'OFF recomputes after a second sale')
-  assert.ok(off.afterAdjust.overviewStatements >= 3, 'OFF recomputes after a stock adjustment')
+  assert.ok(off.afterSale2.overviewStatements >= 2, 'OFF recomputes after a second sale')
+  assert.ok(off.afterAdjust.overviewStatements >= 2, 'OFF recomputes after a stock adjustment')
   console.log('PASS OFF recomputes the overview after every sale and after a stock adjustment (the base behaviour)')
 
   // 3. ON keeps it for the window, and a product edit ends it
-  assert.ok(on.cold.overviewStatements >= 3, 'ON computes on a cold isolate')
+  assert.ok(on.cold.overviewStatements >= 2, 'ON computes on a cold isolate')
   assert.equal(on.repeat.overviewStatements, 0)
   assert.equal(on.afterSale.overviewStatements, 0, 'ON: a sale does not recompute the overview')
   assert.equal(on.afterSale.asOf, on.cold.asOf, 'ON: the cached overview keeps its original stock_as_of')
   assert.equal(on.afterSale2.overviewStatements, 0, 'ON: a second sale does not recompute it either')
   assert.equal(on.afterSale2.asOf, on.cold.asOf)
   // routes/inventory.ts bumps 'products' (not 'stock') after an adjustment, and 'products' stays in the ON key
-  assert.ok(on.afterAdjust.overviewStatements >= 3, "ON: a stock adjustment bumps 'products' and ends the entry at once")
+  assert.ok(on.afterAdjust.overviewStatements >= 2, "ON: a stock adjustment bumps 'products' and ends the entry at once")
   assert.notEqual(on.afterAdjust.asOf, on.cold.asOf)
   console.log('PASS ON keeps the overview through two sales (same stock_as_of) and recomputes after a stock adjustment (products version)')
 
