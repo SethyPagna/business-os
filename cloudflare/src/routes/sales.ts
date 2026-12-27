@@ -909,11 +909,17 @@ app.post('/', async (c) => {
     `).all<{ product_id: number; branch_id: number; quantity: number }>([branchId, ...chunk]))
     for (const row of rows) knownLotQuantityByKey.set(`${row.product_id}:${row.branch_id}`, Number(row.quantity) || 0)
   }
+  // The stock a line was picked from (a received date, pieces without one, a damaged lot) is short although the branch total is not. Same code as the
+  // branch shortage above, so every till frees the order; the source says which pieces. The label is the till's own words for the date, only sent back.
+  const pickedStockShort = (error: string, productId: number, requested: number, available: number, source: { received_date: string | null } | { stock: 'no_received_date' | 'damaged' }) => {
+    const product = productMap.get(productId)?.name || `product #${productId}`
+    return c.json({ error, code: 'insufficient_stock_for_item', params: { product, requested, available, ...source } }, 409)
+  }
   for (const [key, request] of requestedUnlottedByKey.entries()) {
     const aggregate = stockByBranch.get(request.branchId)?.get(request.productId) || 0
     const knownLots = knownLotQuantityByKey.get(key) || 0
     const available = Math.max(0, aggregate - knownLots)
-    if (request.quantity > available) return c.json({ error: `Insufficient unrecorded stock: requested ${request.quantity}, available ${available}` }, 409)
+    if (request.quantity > available) return pickedStockShort(`Insufficient unrecorded stock: requested ${request.quantity}, available ${available}`, request.productId, request.quantity, available, { stock: 'no_received_date' })
   }
 
   const explicitBatchResolution = resolveExplicitSaleLineBatches(
@@ -935,7 +941,10 @@ app.post('/', async (c) => {
     lotsByProductBranch,
   )
   if (!explicitBatchResolution.ok) {
-    return c.json({ error: explicitBatchResolution.error }, 409)
+    const { error, short } = explicitBatchResolution
+    if (!short) return c.json({ error }, 409)
+    const item = normalized[short.lineIndex]
+    return pickedStockShort(error, item.product_id, short.requested, short.available, { received_date: String(item.batch_label ?? '').trim().slice(0, 120) || null })
   }
   for (const [itemIndex, resolved] of explicitBatchResolution.lines.entries()) {
     const item = normalized[itemIndex]
@@ -970,11 +979,14 @@ app.post('/', async (c) => {
       const lot = damagedLotMap.get(Number(item.damaged_lot_id))
       const name = productMap.get(item.product_id)?.name || `product #${item.product_id}`
       if (!lot || Number(lot.product_id) !== Number(item.product_id)) {
-        return c.json({ error: `The damaged lot picked for ${name} no longer exists for that product. Refresh and pick again.` }, 409)
+        return pickedStockShort(`The damaged lot picked for ${name} no longer exists for that product. Refresh and pick again.`, item.product_id, item.quantity, 0, { stock: 'damaged' })
       }
-      if (item.quantity > (Number(lot.quantity_remaining) || 0)) {
-        return c.json({ error: `Insufficient damaged stock for ${name}: requested ${item.quantity}, available ${Number(lot.quantity_remaining) || 0}` }, 409)
+      const available = Number(lot.quantity_remaining) || 0
+      if (item.quantity > available) {
+        return pickedStockShort(`Insufficient damaged stock for ${name}: requested ${item.quantity}, available ${available}`, item.product_id, item.quantity, available, { stock: 'damaged' })
       }
+      // The next line of the same damaged lot has what this one leaves.
+      lot.quantity_remaining = available - item.quantity
     }
   }
 
@@ -2297,7 +2309,9 @@ app.post('/:id/line-receipt/:kind', async (c) => {
   const kind = c.req.param('kind')
   if (kind !== 'add_items' && kind !== 'amendment') return c.json({ error: 'Invalid receipt kind.' }, 400)
   const user = c.get('user')
-  if (getActionTier(user, 'sales', kind === 'add_items' ? 'add_items' : 'amend') !== 'full') return c.json({ error: 'You do not have permission to perform this action' }, 403)
+  // Whether the caller's OWN earlier change was saved, for whoever may still see sales: one who lost the right to change them, or whose edit window
+  // closed, cannot send it again, and only this answer ends the wait on his screen. The row is looked up by his id, so nobody else's is ever told.
+  if (getActionTier(user, 'sales', 'view') === 'none') return c.json({ error: 'You do not have permission to perform this action' }, 403)
   const body = await c.req.json<Record<string, unknown>>()
   const id = Number(c.req.param('id'))
   const requestId = normalizeClientRequestId(body.client_request_id)
@@ -5474,8 +5488,6 @@ app.post('/:id/amendments', async (c) => {
   } catch (error) {
     const stockGuard = productStockGuardError(error)
     if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
-    const damagedRefusal = soldDamagedLotRefusal(error)
-    if (damagedRefusal) return c.json(damagedRefusal, 409)
     const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
       WHERE actor_id=@actor AND mutation_kind='amendment' AND request_id=@request`)
       .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: amendmentRequestId })
@@ -5484,6 +5496,8 @@ app.post('/:id/amendments', async (c) => {
       return c.json(storedMutationResponse(retry.response_json))
     }
     if (retry) return c.json({ error: 'client_request_id was already used with different amendment data.', code: 'idempotency_conflict' }, 409)
+    const damagedRefusal = soldDamagedLotRefusal(error)
+    if (damagedRefusal) return c.json(damagedRefusal, 409)
     const message = (error as Error).message || ''
     if (/CHECK constraint|constraint failed|malformed JSON/i.test(message)) {
       return c.json({ error: 'The sale, stock, or monetary settings changed. Refresh and review this amendment again.', code: 'write_conflict' }, 409)

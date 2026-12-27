@@ -72,6 +72,7 @@ export default function StockSessionPaymentStep({
             ariaLabel={dueLabel}
             placeholder={dueLabel}
             disabled={busy || paymentStatus !== 'credit'}
+            when="future"
             value={paymentStatus === 'credit' ? creditDueDate : ''}
             onChange={onCreditDueDate}
           />
