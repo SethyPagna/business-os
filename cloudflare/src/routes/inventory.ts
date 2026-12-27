@@ -1704,7 +1704,7 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
   // resolve to a sibling variant. Preserve all receipt/session metadata so
   // choosing a variant does not make that line disappear from its session.
   const expiryDate = body.expiryDate != null ? String(body.expiryDate).trim() || null : null
-  if (!isStorableDate(expiryDate)) return c.json({ error: 'The expiry date cannot be read. មិនអាចអានកាលបរិច្ឆេទផុតកំណត់បានទេ។', code: 'invalid_expiry_date' }, 400)
+  if (expiryDate && !isStorableDate(expiryDate)) return c.json({ error: 'The expiry date cannot be read. មិនអាចអានកាលបរិច្ឆេទផុតកំណត់បានទេ។', code: 'invalid_expiry_date' }, 400)
   let unitCostUsd: number | null = null
   if (body.unitCostUsd != null) {
     try { unitCostUsd = explicitReceiptMoney4(body.unitCostUsd, 'Unit cost') }
