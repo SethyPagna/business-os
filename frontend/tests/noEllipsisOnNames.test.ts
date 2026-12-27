@@ -623,7 +623,7 @@ const SCROLLED_VALUES: Array<[string, string]> = [
   ['components/branches/Branches.tsx', 'formatTransferReference(transfer.id)'],
   ['components/dashboard/Dashboard.tsx', 'sale.receipt_number'],
   ['components/products/import/ImportHub.tsx', 'entry.name'],
-  ['components/files/FilePickerModal.tsx', 'asset.original_name'],
+  ['components/files/FileTile.tsx', 'name'],
   ['components/files/FilesPage.tsx', 'assetUrl'],
   ['components/shared/AppSelect.tsx', 'option.label'],
   ['components/shared/CategoryFilterOptions.tsx', 'child.label'],

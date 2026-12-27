@@ -3072,12 +3072,12 @@ assert.match(
 )
 assert.match(
   filePickerModal,
-  /normalizedInitialSelectedKey = Array\.isArray\(initialSelected\) \? initialSelected\.filter\(Boolean\)\.join\('\\u0000'\) : ''[\s\S]*normalizedInitialSelectedKey \? normalizedInitialSelectedKey\.split\('\\u0000'\) : EMPTY_INITIAL_SELECTED[\s\S]*current\.length === next\.length && current\.every\(\(entry, index\) => entry === next\[index\]\)[\s\S]*\}, \[normalizedInitialSelectedKey, loadFiles, open\]\)/,
-  'file picker should not reset selected state or reload only because the normalized initial selection array identity changed',
+  /normalizedInitialSelectedKey = Array\.isArray\(initialSelected\) \? initialSelected\.filter\(Boolean\)\.join\('\\u0000'\) : ''[\s\S]*normalizedInitialSelectedKey \? normalizedInitialSelectedKey\.split\('\\u0000'\) : EMPTY_INITIAL_SELECTED[\s\S]*current\.length === next\.length && current\.every\(\(entry, index\) => entry === next\[index\]\)[\s\S]*\}, \[normalizedInitialSelectedKey, open\]\)[\s\S]{0,200}if \(open\) loadFiles\(\)\s*\}, \[loadFiles, open\]\)/,
+  'file picker should not reset selected state or reload only because the normalized initial selection array identity changed, and a page or search change keeps the ticks',
 )
 assert.match(
   filePickerModal,
-  /const notifyRef = useRef\(notify\)[\s\S]*notifyRef\.current = notify[\s\S]*notifyRef\.current\(getErrorMessage\(error, 'Failed to load files'\), 'error'\)[\s\S]*\}, \[mediaType, page, pageSize, search\]\)/,
+  /const notifyRef = useRef\(notify\)[\s\S]*notifyRef\.current = notify[\s\S]*notifyRef\.current\(getErrorMessage\(error, loadFailedText\.current\), 'error'\)[\s\S]*\}, \[mediaType, page, pageSize, search\]\)/,
   'file picker load effect should avoid unstable notify dependencies while retaining every request-scope dependency (page and pageSize each select a separate fetch)',
 )
 assert.match(

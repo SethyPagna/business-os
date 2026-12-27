@@ -28,7 +28,7 @@ import ButtonGuidePopover from '../shared/ButtonGuidePopover'
 import EntityLink from '../shared/EntityLink.tsx'
 import LazyPortalMenu from '../shared/LazyPortalMenu'
 import SearchInput from '../shared/SearchInput'
-import FileTile, { FILE_GRID_CLASS, FileTileSkeleton, fileUrl, formatFileSize } from './FileTile.tsx'
+import FileTile, { FILE_GRID_CLASS, FileTileSkeleton, TILE_CONTROL_CLASS, TILE_CORNER_CLASS, fileUrl, formatFileSize } from './FileTile.tsx'
 import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 import PaginationControls, { TopPager } from '../shared/PaginationControls'
 import { useIsPageActive } from '../shared/pageActivity'
@@ -591,8 +591,6 @@ function emptyProviderForm(): ProviderFormState {
 }
 
 const FILES_PAGE_SIZE = 50
-const TILE_CORNER_CLASS = 'flex h-10 w-10 items-center justify-center'
-const TILE_CONTROL_CLASS = 'flex h-6 w-6 items-center justify-center rounded-md bg-white/90 text-slate-700 shadow-sm dark:bg-slate-900/90 dark:text-slate-200'
 
 function downloadAssetFile(asset: FileAsset) {
   if (!asset?.id || typeof document === 'undefined') return
@@ -706,6 +704,7 @@ export default function FilesPage() {
   const [providers, setProviders] = useState<AiProvider[]>([])
   const [providerMeta, setProviderMeta] = useState<ProviderMetaMap>({})
   const [providerForm, setProviderForm] = useState(() => emptyProviderForm())
+  const [providerTried, setProviderTried] = useState(false)
   const [loadingProviders, setLoadingProviders] = useState(false)
   const [savingProvider, setSavingProvider] = useState(false)
   const [testingProviderId, setTestingProviderId] = useState<string | number | null>(null)
@@ -742,7 +741,7 @@ export default function FilesPage() {
     apiKey: tr('api_key', 'API key', 'សោ API'),
     apiKeyHint: tr('api_key_hint', 'Keys are encrypted before they are stored and only shown later in masked form.', 'សោត្រូវបានអ៊ិនគ្រីបមុនពេលរក្សាទុក ហើយពេលក្រោយនឹងបង្ហាញតែជាទម្រង់លាក់ប៉ុណ្ណោះ។'),
     defaultModel: tr('default_model', 'Default model', 'ម៉ូឌែលលំនាំដើម'),
-    endpointOverride: tr('endpoint_override', 'Endpoint override', 'ប្ដូរ endpoint'),
+    endpointOverride: tr('files_endpoint', 'Other API address', 'អាសយដ្ឋាន API ផ្សេង'),
     priority: tr('priority', 'Priority', 'អាទិភាព'),
     priorityHint: tr('priority_hint', 'Lower numbers are tried first.', 'លេខតូចជាង នឹងត្រូវសាកមុន។'),
     rpm: tr('requests_per_minute', 'Requests / minute', 'សំណើ / នាទី'),
@@ -753,8 +752,8 @@ export default function FilesPage() {
     supportedModels: tr('supported_models', 'Supported models', 'ម៉ូឌែលដែលគាំទ្រ'),
     notes: tr('notes', 'Notes', 'កំណត់ចំណាំ'),
     enabled: tr('enabled', 'Enabled', 'បើក'),
-    saveProvider: tr('save_provider', 'Save provider', 'រក្សាទុក provider'),
-    addProvider: tr('add_provider', 'Add provider', 'បន្ថែម provider'),
+    saveProvider: tr('files_save_key', 'Save key', 'រក្សាទុកកូនសោ'),
+    addProvider: tr('files_add_key', 'Add key', 'បន្ថែមកូនសោ'),
     saving: tr('saving', 'Saving...', 'កំពុងរក្សាទុក...'),
   }
 
@@ -891,7 +890,7 @@ export default function FilesPage() {
       // guard also protects the UI against a proxy or stale runtime that
       // resolves without the expected payload shape.
       if (!result || !Array.isArray(result.items)) {
-        throw new Error('Files library returned an invalid response')
+        throw new Error(tr('files_load_failed', 'Failed to load files', 'មិនអាចផ្ទុកឯកសារបានទេ'))
       }
       const nextFiles = result.items
       setFiles(nextFiles)
@@ -907,7 +906,7 @@ export default function FilesPage() {
       })
     } catch (error) {
       if (!isTrackedRequestCurrent(fileLoadRequestRef, requestId)) return
-      notify(getErrorMessage(error, 'Failed to load files'), 'error')
+      notify(getErrorMessage(error, tr('files_load_failed', 'Failed to load files', 'មិនអាចផ្ទុកឯកសារបានទេ')), 'error')
     } finally {
       if (isTrackedRequestCurrent(fileLoadRequestRef, requestId)) setLoadingFiles(false)
     }
@@ -954,7 +953,7 @@ export default function FilesPage() {
       return result
     } catch (error) {
       if (!isTrackedRequestCurrent(providerLoadRequestRef, requestId)) return null
-      notify(getErrorMessage(error, 'Failed to load AI providers'), 'error')
+      notify(getErrorMessage(error, tr('files_keys_load_failed', 'Failed to load AI keys', 'មិនអាចផ្ទុកកូនសោ AI បានទេ')), 'error')
       return null
     } finally {
       if (isTrackedRequestCurrent(providerLoadRequestRef, requestId)) {
@@ -973,7 +972,7 @@ export default function FilesPage() {
       return result
     } catch (error) {
       if (!isTrackedRequestCurrent(responseLoadRequestRef, requestId)) return null
-      notify(getErrorMessage(error, 'Failed to load AI responses'), 'error')
+      notify(getErrorMessage(error, tr('files_answers_load_failed', 'Failed to load AI answers', 'មិនអាចផ្ទុកចម្លើយ AI បានទេ')), 'error')
       return null
     } finally {
       if (isTrackedRequestCurrent(responseLoadRequestRef, requestId)) {
@@ -1345,20 +1344,13 @@ export default function FilesPage() {
           FILES_ASSET_DELETE_TIMEOUT_MS,
         )
       }
-      notify(
-        tr(
-          'selected_files_deleted',
-          `${bulkDeletableAssets.length} file(s) deleted`,
-          `បានលុបឯកសារ ${bulkDeletableAssets.length}`,
-        ),
-        'success',
-      )
+      notify(tr('selected_files_deleted', '{count} file(s) deleted', 'បានលុបឯកសារ {count}').replace('{count}', String(bulkDeletableAssets.length)), 'success')
       setSelectedAssetIds(new Set())
       setBulkDeleteConfirmOpen(false)
       setBulkDeleteConfirmText('')
       await loadFiles({ refreshMeta: true })
     } catch (error) {
-      notify(getErrorMessage(error, 'Bulk delete failed'), 'error')
+      notify(getErrorMessage(error, tr('files_delete_failed', 'Delete failed', 'លុបមិនបានសម្រេច')), 'error')
     } finally {
       deleteInFlightRef.current = false
       setDeletingAssetId(null)
@@ -1366,6 +1358,7 @@ export default function FilesPage() {
   }
 
   function startCreateProvider() {
+    setProviderTried(false)
     setProviderForm({
       ...emptyProviderForm(),
       provider: providerOptions[0]?.[0] || 'groq',
@@ -1382,6 +1375,7 @@ export default function FilesPage() {
   }
 
   function startEditProvider(provider: AiProvider) {
+    setProviderTried(false)
     setProviderForm({
       id: provider.id,
       updated_at: provider.updated_at || '',
@@ -1426,16 +1420,17 @@ export default function FilesPage() {
       userName: user?.name,
       expectedUpdatedAt: providerForm.updated_at || undefined,
     }
-    if (!payload.name.trim()) {
-      notify('Provider name is required', 'error')
+    // An empty needed field is marked on the form itself, and the screen moves to the first one.
+    const emptyField = !payload.name.trim() ? 'provider-form-name' : (!providerForm.id && !payload.api_key.trim() ? 'provider-form-api-key' : '')
+    if (emptyField) {
+      setProviderTried(true)
+      const input = document.getElementById(emptyField)
+      input?.scrollIntoView({ block: 'center' })
+      input?.focus()
       return
     }
     if (!payload.provider) {
-      notify('Choose a provider', 'error')
-      return
-    }
-    if (!providerForm.id && !payload.api_key.trim()) {
-      notify('API key is required for a new provider', 'error')
+      notify(tr('files_choose_service', 'Choose an AI service', 'សូមជ្រើសសេវា AI'), 'error')
       return
     }
 
@@ -1447,20 +1442,20 @@ export default function FilesPage() {
         ? await runProviderMutation(() => filesApi.updateAiProvider(providerForm.id as string | number, payload), 'Update AI provider')
         : await runProviderMutation(() => filesApi.createAiProvider(payload), 'Create AI provider')
       const savedProvider = cloneHistorySnapshot(result?.item || { ...payload, id: providerForm.id || extractHistoryResultId(result) })
-      notify(providerForm.id ? 'Provider updated' : 'Provider added', 'success')
+      notify(providerForm.id ? tr('files_key_saved', 'Key saved', 'បានរក្សាទុកកូនសោ') : tr('files_key_added', 'Key added', 'បានបន្ថែមកូនសោ'), 'success')
       startCreateProvider()
       await loadProviders()
       if (previousSnapshot?.id && !String(payload.api_key || '').trim()) {
         actionHistory.pushAction({
-          label: `Edit provider ${previousSnapshot.name || savedProvider.name || ''}`.trim(),
+          label: `${tr('files_edit_key', 'Edit key', 'កែកូនសោ')} ${previousSnapshot.name || savedProvider.name || ''}`.trim(),
           undo: async () => {
             const undoResult = await runProviderMutation(() => filesApi.updateAiProvider(previousSnapshot.id, buildProviderPayload(previousSnapshot)), 'Undo provider update')
-            if (undoResult?.success === false) throw new Error(undoResult.error || 'Failed to restore provider')
+            if (undoResult?.success === false) throw new Error(undoResult.error || tr('files_undo_failed', 'Could not undo', 'មិនអាចត្រឡប់វិញបានទេ'))
             await loadProviders()
           },
           redo: async () => {
             const redoResult = await runProviderMutation(() => filesApi.updateAiProvider(savedProvider.id, buildProviderPayload(savedProvider)), 'Redo provider update')
-            if (redoResult?.success === false) throw new Error(redoResult.error || 'Failed to reapply provider changes')
+            if (redoResult?.success === false) throw new Error(redoResult.error || tr('files_redo_failed', 'Could not redo', 'មិនអាចធ្វើឡើងវិញបានទេ'))
             await loadProviders()
           },
         })
@@ -1468,22 +1463,22 @@ export default function FilesPage() {
         let createdProviderId = Number(savedProvider.id || 0)
         const createdProviderPayload = buildProviderPayload(savedProvider, { api_key: payload.api_key })
         actionHistory.pushAction({
-          label: `Add provider ${savedProvider.name || ''}`.trim(),
+          label: `${tr('files_add_key', 'Add key', 'បន្ថែមកូនសោ')} ${savedProvider.name || ''}`.trim(),
           undo: async () => {
             const undoResult = await runProviderMutation(() => filesApi.deleteAiProvider(createdProviderId, { userId: user?.id, userName: user?.name, expectedUpdatedAt: savedProvider.updated_at || undefined }), 'Undo provider creation')
-            if (undoResult?.success === false) throw new Error(undoResult.error || 'Failed to undo provider creation')
+            if (undoResult?.success === false) throw new Error(undoResult.error || tr('files_undo_failed', 'Could not undo', 'មិនអាចត្រឡប់វិញបានទេ'))
             await loadProviders()
           },
           redo: async () => {
             const redoResult = await runProviderMutation(() => filesApi.createAiProvider(createdProviderPayload), 'Redo provider creation')
-            if (redoResult?.success === false) throw new Error(redoResult.error || 'Failed to recreate provider')
+            if (redoResult?.success === false) throw new Error(redoResult.error || tr('files_redo_failed', 'Could not redo', 'មិនអាចធ្វើឡើងវិញបានទេ'))
             createdProviderId = extractHistoryResultId(redoResult)
             await loadProviders()
           },
         })
       }
     } catch (error) {
-      notify(getErrorMessage(error, 'Failed to save provider'), 'error')
+      notify(getErrorMessage(error, tr('files_key_save_failed', 'Could not save the key', 'មិនអាចរក្សាទុកកូនសោបានទេ')), 'error')
     } finally {
       finishSingleAction(saveProviderInFlightRef)
       setSavingProvider(false)
@@ -1497,13 +1492,13 @@ export default function FilesPage() {
     try {
       const result = await runProviderTest(() => filesApi.testAiProvider(providerId, { userId: user?.id, userName: user?.name }), 'Test AI provider')
       if (result?.passed === false) {
-        notify(result?.message || 'Provider test failed', 'error')
+        notify(result?.message || tr('files_test_failed', 'Test failed', 'ការសាកមិនបានសម្រេច'), 'error')
       } else {
-        notify(result?.message || 'Provider test passed', 'success')
+        notify(result?.message || tr('files_test_passed', 'Test passed', 'ការសាកបានសម្រេច'), 'success')
       }
       await loadProviders()
     } catch (error) {
-      notify(getErrorMessage(error, 'Provider test failed'), 'error')
+      notify(getErrorMessage(error, tr('files_test_failed', 'Test failed', 'ការសាកមិនបានសម្រេច')), 'error')
       await loadProviders()
     } finally {
       finishSingleAction(testProviderInFlightRef)
@@ -1526,11 +1521,11 @@ export default function FilesPage() {
     setDeletingProviderId(provider.id)
     try {
       await runProviderMutation(() => filesApi.deleteAiProvider(provider.id, { userId: user?.id, userName: user?.name, expectedUpdatedAt: provider.updated_at || undefined }), 'Delete AI provider')
-      notify('Provider deleted', 'success')
+      notify(tr('files_key_deleted', 'Key deleted', 'បានលុបកូនសោ'), 'success')
       if (providerForm.id === provider.id) startCreateProvider()
       await loadProviders()
     } catch (error) {
-      notify(getErrorMessage(error, 'Failed to delete provider'), 'error')
+      notify(getErrorMessage(error, tr('files_delete_failed', 'Delete failed', 'លុបមិនបានសម្រេច')), 'error')
     } finally {
       finishSingleAction(deleteProviderInFlightRef)
       setDeletingProviderId(null)
@@ -1717,7 +1712,7 @@ export default function FilesPage() {
       ) : null}
 
       {activeTab === 'providers' ? (
-        <Suspense fallback={<section className="card p-4 text-sm text-slate-500 sm:p-5">{tr('loading_providers', 'Loading providers...')}</section>}>
+        <Suspense fallback={<section className="card p-4 text-sm text-slate-500 sm:p-5">{tr('loading', 'Loading...', 'កំពុងផ្ទុក...')}</section>}>
           <FilesProvidersTab
             tr={tr}
             loadingProviders={loadingProviders}
@@ -1734,7 +1729,7 @@ export default function FilesPage() {
             selectedProviderMeta={selectedProviderMeta}
             setProviderForm={setProviderForm}
             providerText={providerText}
-            isKhmer={isKhmer}
+            missing={{ name: providerTried && !providerForm.name.trim(), apiKey: providerTried && !providerForm.id && !providerForm.api_key.trim() }}
             startCreateProvider={startCreateProvider}
             saveProvider={saveProvider}
             savingProvider={savingProvider}
@@ -1743,7 +1738,7 @@ export default function FilesPage() {
       ) : null}
 
       {activeTab === 'responses' ? (
-        <Suspense fallback={<section className="card p-4 text-sm text-slate-500 sm:p-5">{tr('loading_ai_responses', 'Loading AI responses...')}</section>}>
+        <Suspense fallback={<section className="card p-4 text-sm text-slate-500 sm:p-5">{tr('loading', 'Loading...', 'កំពុងផ្ទុក...')}</section>}>
           <FilesResponsesTab
             tr={tr}
             loadResponses={loadResponses}
@@ -1841,9 +1836,6 @@ export default function FilesPage() {
               />
             </div>
             <div className="flex justify-end gap-2">
-              <button type="button" className="btn-secondary text-sm" onClick={closeDeleteConfirm} disabled={deletingAssetId != null}>
-                {tr('cancel', 'Cancel')}
-              </button>
               <button
                 type="button"
                 className="btn-danger text-sm"
@@ -1865,17 +1857,11 @@ export default function FilesPage() {
         <Modal title={tr('delete_files', 'Delete files')} onClose={closeBulkDeleteConfirm} size="sm" unsavedChanges="read-only">
           <div className="flex flex-col gap-4">
             <p className="text-sm text-slate-700 dark:text-slate-200">
-              <Sentences text={selectedAssets.length - bulkDeletableAssets.length > 0
-                ? tr(
-                  'delete_selected_partial_confirm',
-                  `Delete ${bulkDeletableAssets.length} selected files? ${selectedAssets.length - bulkDeletableAssets.length} file(s) are still in use and will be skipped.`,
-                  `លុបឯកសារដែលបានជ្រើស ${bulkDeletableAssets.length} មែនទេ? មាន ${selectedAssets.length - bulkDeletableAssets.length} ឯកសារកំពុងត្រូវបានប្រើ ហើយនឹងត្រូវរំលង។`,
-                )
-                : tr(
-                  'delete_selected_confirm',
-                  `Delete ${bulkDeletableAssets.length} selected file(s)?`,
-                  `លុបឯកសារដែលបានជ្រើស ${bulkDeletableAssets.length} មែនទេ?`,
-                )} />
+              <Sentences text={(selectedAssets.length - bulkDeletableAssets.length > 0
+                ? tr('delete_selected_partial_confirm', 'Delete {count} selected files? {blocked} file(s) are still in use and will be skipped.', 'លុបឯកសារដែលបានជ្រើស {count} មែនទេ? មាន {blocked} ឯកសារកំពុងត្រូវបានប្រើ ហើយនឹងត្រូវរំលង។')
+                : tr('delete_selected_confirm', 'Delete {count} selected file(s)?', 'លុបឯកសារដែលបានជ្រើស {count} មែនទេ?'))
+                .replace('{count}', String(bulkDeletableAssets.length))
+                .replace('{blocked}', String(selectedAssets.length - bulkDeletableAssets.length))} />
             </p>
             <div>
               <label className="mb-1 block text-sm text-slate-600 dark:text-slate-300">
@@ -1891,9 +1877,6 @@ export default function FilesPage() {
               />
             </div>
             <div className="flex justify-end gap-2">
-              <button type="button" className="btn-secondary text-sm" onClick={closeBulkDeleteConfirm} disabled={deletingAssetId != null}>
-                {tr('cancel', 'Cancel')}
-              </button>
               <button
                 type="button"
                 className="btn-danger text-sm"

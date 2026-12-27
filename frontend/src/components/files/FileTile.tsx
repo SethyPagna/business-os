@@ -7,6 +7,10 @@ import { resolvePublicAssetUrl } from '../../utils/publicAssetUrls.ts'
 
 export const FILE_GRID_CLASS = 'grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 min-[1440px]:grid-cols-7'
 
+/** The 40 px press area of a picture corner, and the small box drawn inside it. */
+export const TILE_CORNER_CLASS = 'flex h-10 w-10 items-center justify-center'
+export const TILE_CONTROL_CLASS = 'flex h-6 w-6 items-center justify-center rounded-md bg-white/90 text-slate-700 shadow-sm dark:bg-slate-900/90 dark:text-slate-200'
+
 export type TileAsset = {
   public_path?: string | null
   browser_public_path?: string | null
