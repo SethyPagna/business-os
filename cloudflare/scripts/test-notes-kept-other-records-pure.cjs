@@ -10,6 +10,16 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
 ;(async () => {
   const shop = await createExactShop({ accounts: { helper: { permissions: { branches: 'review', contacts: true } } } })
   const { world, SHOP } = shop
+  let betweenReadAndSave = null
+  const proto = Object.getPrototypeOf(world.raw), prepare = proto.prepare
+  proto.prepare = function (sql) {
+    const statement = prepare.call(this, sql)
+    if (sql.includes('review_note FROM customer_share_submissions WHERE id = ')) {
+      const all = statement.all.bind(statement)
+      statement.all = (...bind) => { const rows = all(...bind); const act = betweenReadAndSave; betweenReadAndSave = null; act?.(); return rows }
+    }
+    return statement
+  }
   const ok = (answer, at) => { assert.ok(answer.status >= 200 && answer.status < 300, `${at}: ${answer.status} ${answer.text.slice(0, 400)}`); return answer.json }
   const call = async (method, url, body, options) => ok(await shop.call(method, url, body, options), `${method} ${url}`)
   const records = async (entity, id) => (await call('GET', `/api/system/audit-logs?entity=${entity}&entityId=${id}&page=1&pageSize=100`)).items.reverse()
@@ -49,6 +59,18 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
     await review({ status: 'approved', review_note: 'New photo is fine' })
     const [, second] = (await records('portal_submission', id)).map(values)
     assert.deepEqual(second, [{ status: 'rejected', review_note: 'The photo is not of our shop' }, { status: 'approved', review_note: 'New photo is fine' }, 'admin'])
+
+    const send = (note) => shop.call('PATCH', `/api/portal/submissions/${id}/review`, { status: 'approved', review_note: note })
+    const kept = 'Somebody else was faster'
+    betweenReadAndSave = () => world.raw.prepare('UPDATE customer_share_submissions SET review_note=? WHERE id=?').run(kept, id)
+    assert.equal((await send('Too late')).status, 409, 'a review that somebody else replaced in between is refused')
+    assert.equal(betweenReadAndSave, null, 'the other review came between reading and saving')
+    assert.equal(world.row('SELECT review_note AS note FROM customer_share_submissions WHERE id=?', id).note, kept)
+    assert.equal((await records('portal_submission', id)).length, 2, 'and leaves no history row')
+
+    world.exec("CREATE TRIGGER no_history BEFORE INSERT ON audit_logs WHEN NEW.entity='portal_submission' BEGIN SELECT RAISE(ABORT,'history failed'); END")
+    assert.ok((await send('Lost words')).status >= 500)
+    assert.equal(world.row('SELECT review_note AS note FROM customer_share_submissions WHERE id=?', id).note, kept, 'no review without its history row')
   })
   pass('a second photo review keeps the first note and decision')
 

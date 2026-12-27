@@ -8,7 +8,7 @@ import { readDataEpoch } from '../lib/readSwitches'
 import { admitRequestBody, SMALL_BODY_BYTES, PORTAL_SCREENSHOT_BODY_BYTES, requireJsonSameOriginCredentialPost } from '../lib/requestBodyGuard'
 import { requireAuth, type SessionUser } from '../lib/auth'
 import { hasPermission } from '../lib/permissions'
-import { audit, changedFields } from '../lib/audit'
+import { audit, buildAuditStatement, changedFields } from '../lib/audit'
 import { checkRateLimit, getClientNetworkKey, peekRateLimit, recordRateLimitEvent, releaseRateLimitSlot } from '../lib/rateLimit'
 import { getPlanLimits } from '../lib/planTier'
 import { BUSINESS_UTC_OFFSET_MINUTES, businessToday, dayBoundSql, explicitWindowBound } from '../lib/businessDateWindow'
@@ -2866,20 +2866,31 @@ app.patch('/submissions/:id/review', requireAuth, async (c) => {
   const existing = await db.prepare('SELECT id, status, reward_points, review_note FROM customer_share_submissions WHERE id = @id').get<Record<string, unknown>>({ id })
   if (!existing) return c.json({ error: 'Submission not found' }, 404)
 
+  // A second review replaces the first one's note: the old note, decision and points go into the history in the same save, and a review
+  // that somebody else replaced in between is refused, so the old values are the true ones.
+  const reviewed = { status, reward_points: status === 'approved' ? rewardPoints : 0, review_note: reviewNote || null }
   try {
-    await db.prepare(`
-      UPDATE customer_share_submissions
-      SET status = @status, reward_points = @rewardPoints, review_note = @reviewNote,
-          reviewed_by_id = @reviewedById, reviewed_by_name = @reviewedByName, reviewed_at = CURRENT_TIMESTAMP
-      WHERE id = @id
-    `).run({
-      id,
-      status,
-      rewardPoints: status === 'approved' ? rewardPoints : 0,
-      reviewNote: reviewNote || null,
-      reviewedById: user?.id ?? null,
-      reviewedByName: actorSnapshot(user),
-    })
+    const [saved] = await db.batch([{
+      sql: `
+        UPDATE customer_share_submissions
+        SET status = @status, reward_points = @rewardPoints, review_note = @reviewNote,
+            reviewed_by_id = @reviewedById, reviewed_by_name = @reviewedByName, reviewed_at = CURRENT_TIMESTAMP
+        WHERE id = @id AND status IS @oldStatus AND reward_points IS @oldRewardPoints AND review_note IS @oldReviewNote
+      `,
+      params: {
+        id,
+        status,
+        rewardPoints: reviewed.reward_points,
+        reviewNote: reviewed.review_note,
+        reviewedById: user?.id ?? null,
+        reviewedByName: actorSnapshot(user),
+        oldStatus: existing.status ?? null,
+        oldRewardPoints: existing.reward_points ?? null,
+        oldReviewNote: existing.review_note ?? null,
+      },
+    }, buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'review', 'portal_submission', id ?? null, { status, rewardPoints },
+      changedFields(existing, reviewed, { keys: ['status', 'reward_points', 'review_note'] }), { onlyAfterChange: true })])
+    if (Number(saved.meta?.changes ?? 0) === 0) return c.json({ error: 'Somebody else reviewed this in the meantime. Refresh and try again.', code: 'write_conflict' }, 409)
   } catch (error) {
     if (String(error).includes(LOYALTY_DISABLED_CODE)) {
       return c.json({ error: LOYALTY_DISABLED_MESSAGE, code: LOYALTY_DISABLED_CODE }, 400)
@@ -2887,9 +2898,6 @@ app.patch('/submissions/:id/review', requireAuth, async (c) => {
     throw error
   }
 
-  // A second review replaces the first one's note: the old note, decision and points stay in the history.
-  await audit(c.env, user?.id ?? null, actorSnapshot(user), 'review', 'portal_submission', id ?? null, { status, rewardPoints },
-    changedFields(existing, { status, reward_points: status === 'approved' ? rewardPoints : 0, review_note: reviewNote || null }, { keys: ['status', 'reward_points', 'review_note'] }))
   await bumpVersion(c.env, 'customers')
   c.executionCtx.waitUntil(broadcast(c.env, 'portalSubmissions', { action: 'review', id }))
   return c.json({ success: true })
