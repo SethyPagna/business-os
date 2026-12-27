@@ -78,6 +78,7 @@ const relMap = {
   './sqlBinding.ts': () => loadReal('lib/sqlBinding.ts'),
   './batchCode': () => loadReal('lib/batchCode.ts'),
   './batchCode.ts': () => loadReal('lib/batchCode.ts'),
+  './importQuantities': () => loadReal('lib/importQuantities.ts'),
   './datedStockCountImport': () => loadReal('lib/datedStockCountImport.ts'),
   './datedStockCountImport.ts': () => loadReal('lib/datedStockCountImport.ts'),
   './stockTransaction': () => loadReal('lib/stockTransaction.ts'),

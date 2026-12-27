@@ -69,6 +69,7 @@ import { productSupplierChanged } from './productSupplierGate'
 import { productDiscountChanged } from './productDiscountGate'
 import { DATE_WINDOW_REVERSED_CODE, DATE_WINDOW_REVERSED_MESSAGE, dateWindowReversed } from './productDiscountGate'
 import { getDb, getImportFencedDb, isImportMaintenanceFenceError, isRetryableD1Error, type D1Compat } from './db'
+import { buildAuditStatement, changedFields } from './audit'
 import { purgeImportIncomingFiles } from './importIncomingFiles'
 import { freePlanRefusalSuffix, getPlanLimits } from './planTier'
 import { chunkRowsForAttempt, dispatchImportWork } from './queueDispatch'
@@ -85,7 +86,7 @@ import {
   findBlankHeaderIndexes,
   type ParsedCsvRow,
 } from './importCsv'
-import { parseImportCost, importCostSource, parseImportNumericValue, normalizeImportMoney, normalizeImportSellingPrice } from './importNumbers'
+import { exportedStockCell, isStoredAmountAsShown, parseImportCost, importCostSource, parseImportNumericValue, normalizeImportMoney, normalizeImportSellingPrice } from './importNumbers'
 import { addRowQuantityEvidence, importQuantityRefusal, quantityCellText, readImportQuantity, rowHasGroupedQuantity, settleQuantityRow, type QuantityEvidenceByColumn } from './importQuantities'
 import { createMembershipNumberAllocator, membershipGlob } from './membershipNumber'
 import { buildImportedContactState, contactDisplayAddress, deliveryDisplayAddress } from './contactOptions'
@@ -266,6 +267,8 @@ export type ImportRowResult = {
   // update + branch_stock quantity REPLACE), so old imports and every
   // other row shape keep writing exactly as before.
   plannedMode?: 'merge_stock' | 'override_add' | 'override_replace'
+  // Inventory "Set exact count" only: the count this row states and where (lib/importStockPlan.ts).
+  stockTarget?: { branchId: number; quantity: number }
   // Contacts-only write snapshot. Apply reclassifies each chunk immediately
   // before writing, then verifies this exact value in the same D1 batch as
   // the UPDATE so a concurrent manual edit cannot be overwritten.
@@ -2378,6 +2381,7 @@ export async function classifyProducts(
       continue
     }
     if (match) {
+      keepStoredValuesTheRowRepeats(data, match as unknown as Record<string, unknown>, row)
       Object.assign(data, resolveMergedPricing([
         match as unknown as Record<string, unknown>,
         data,
@@ -2448,6 +2452,17 @@ export async function classifyProducts(
     if (numberRefusal && requestedRowMode !== 'skip_row') {
       results.push({ rowNumber: row._rowNumber, action: 'error', ...numberRefusal, identifier: sku || barcode || name || null,
         existingId: match?.id ?? null, changes: {}, data: row })
+      continue
+    }
+    // A row of this app's own export carries a count, never a delivery: untouched, it says nothing about stock; changed, it
+    // is only clear when it replaces the one branch that held stock. Adding it takes the person's own choice on the row.
+    const addChosen = requestedRowMode === 'merge_stock' || requestedRowMode === 'override_add'
+    const exported = match && rowWritesStock && !addChosen && stockCell.kind === 'number' ? exportedStockCell(row, stockCell.value) : null
+    if (exported?.untouched) Object.assign(data, { stock_quantity: 0, __stockGiven: 0 })
+    else if (exported && !(productImportMode === 'replace_all' && exported.single) && requestedRowMode !== 'skip_row') {
+      const value = String((stockCell as { value: number }).value)
+      results.push({ rowNumber: row._rowNumber, action: 'error', code: 'import_exported_stock_edited', params: { value }, identifier: sku || barcode || name || null, existingId: match?.id ?? null,
+        message: `This file was exported from the app, so ${value} is a count, not a delivery. Use Inventory, Import, Set exact count, or leave this cell empty.`, changes: {}, data: row })
       continue
     }
     keepStoredFieldsOnBlankCells(data, match as unknown as Record<string, unknown> | null, row)
@@ -2535,6 +2550,8 @@ export const CONTACT_IMPORT_COLUMNS: Record<'customers' | 'suppliers' | 'deliver
 // null-safe, and COLLATE BINARY keeps a case-only change a change should a column ever gain a NOCASE collation.
 const PRODUCT_IMPORT_TEXT_COLUMNS = ['name', 'name_normalized', 'sku', 'barcode', 'category', 'categories', 'unit', 'unit_normalized', 'description', 'brand', 'brands', 'brand_compact', 'supplier', 'discount_type', 'discount_label', 'discount_badge_color', 'discount_starts_at', 'discount_ends_at', 'expiry_date'] as const
 const PRODUCT_IMPORT_NUMERIC_COLUMNS = ['selling_price_usd', 'selling_price_khr', 'wholesale_price_usd', 'wholesale_price_khr', 'cost_price_usd', 'cost_price_khr', 'low_stock_threshold', 'out_of_stock_threshold', 'discount_enabled', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'expiry_alert_days'] as const
+const PRODUCT_IMPORT_HISTORY_COLUMNS: readonly string[] = [...PRODUCT_IMPORT_TEXT_COLUMNS, ...PRODUCT_IMPORT_NUMERIC_COLUMNS, 'image_path']
+  .filter((column) => !['name_normalized', 'unit_normalized', 'brand_compact'].includes(column))
 export function productImportChangedGuardSql(includesImage: boolean): string {
   const differs = [
     ...PRODUCT_IMPORT_TEXT_COLUMNS.map((column) => `${column} IS NOT @${column} COLLATE BINARY`),
@@ -3887,6 +3904,7 @@ async function judgeAgainstBranchStock(db: D1Compat, inventoryAction: InventoryI
         continue
       }
       firstCountRow.set(pair, result.rowNumber)
+      result.stockTarget = { branchId: Number(data.branch_id), quantity }
       const signedQuantity = quantity - here
       if (signedQuantity === 0) {
         Object.assign(result, { action: 'skip', message: `Already at ${quantity} -- no movement needed.`, code: INVENTORY_IMPORT_ROW_CODES.alreadyAtCount, params: { quantity }, data: row })
@@ -4596,6 +4614,9 @@ const PRODUCT_DISCOUNT_FIELDS = ['discount_enabled', 'discount_type', 'discount_
 // Companion multi-value columns follow their primary field, so categories/brands always describe the same product as
 // category/brand (migrations/0033_product_multi_category_brand.sql).
 const MULTI_VALUE_COMPANION: Record<string, string> = { category: 'categories', brand: 'brands' }
+// A kept field keeps its list as stored, an empty one too: keeping changes nothing.
+const storedCompanion = (match: Record<string, unknown>, field: string, companion: string): unknown =>
+  (match[companion] === undefined ? match[field] : match[companion]) ?? null
 
 function isBlankFieldValue(value: unknown): boolean {
   return value === null || value === undefined || String(value).trim() === ''
@@ -4622,7 +4643,7 @@ function applyProductDetailFieldRules(data: Record<string, unknown>, match: Reco
     const companion = MULTI_VALUE_COMPANION[key]
     if (rule === 'keep_existing') {
       data[key] = match[key] ?? null
-      if (companion) data[companion] = match[companion] ?? match[key] ?? null
+      if (companion) data[companion] = storedCompanion(match, key, companion)
     } else if (rule === 'merge_blank_only') {
       // "Fill blanks only": only let the CSV's value land when the
       // existing product doesn't already have one -- an already-filled
@@ -4630,7 +4651,7 @@ function applyProductDetailFieldRules(data: Record<string, unknown>, match: Reco
       // this file happens to carry for it.
       if (!isBlankFieldValue(match[key])) {
         data[key] = match[key]
-        if (companion) data[companion] = match[companion] ?? match[key] ?? null
+        if (companion) data[companion] = storedCompanion(match, key, companion)
       }
     }
     // 'use_imported' (or no rule set for this key) -- leave data[key] (and
@@ -4664,7 +4685,7 @@ function applyFillBlankOnlyMode(data: Record<string, unknown>, match: Record<str
     // branch above for the six fields it already covers.
     data[key] = match[key]
     const companion = MULTI_VALUE_COMPANION[key]
-    if (companion) data[companion] = match[companion] ?? match[key] ?? null
+    if (companion) data[companion] = storedCompanion(match, key, companion)
   }
 }
 
@@ -4679,11 +4700,8 @@ function applyFillBlankOnlyMode(data: Record<string, unknown>, match: Record<str
 //
 // The rule this enforces: on a matched row, a blank money cell means "no
 // value provided -- keep what the product already has", never "set to 0".
-// An explicit 0 in the file still lands as 0. Exported for the pure test
-// harness. Only the merge path calls it -- replace_all/replace_columns are
-// deliberately destructive, fill_blank already protects every non-blank
-// existing value, and a reviewer-chosen override_replace is an explicit
-// "take this row's fields as they are".
+// An explicit 0 in the file still lands as 0. Every import mode calls it.
+// Exported for the pure test harness.
 export const PRODUCT_MONEY_FIELD_SOURCES: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
   ['selling_price_usd', ['selling_price_usd', 'price_usd']],
   ['selling_price_khr', ['selling_price_khr', 'price_khr']],
@@ -4731,6 +4749,27 @@ const PRODUCT_FIELD_SOURCES: ReadonlyArray<readonly [string, readonly string[]]>
   ['discount_badge_color', ['discount_badge_color']],
 ]
 const PRODUCT_TEXT_FIELDS = ['sku', 'barcode', 'category', 'brand', 'supplier', 'description', 'discount_label', 'discount_starts_at', 'discount_ends_at', 'expiry_date'] as const
+/**
+ * A cell that repeats what the product has, as the export writes it, changes nothing: money rounded to the cent, only the first
+ * category and brand, a description with its own headings, and 0 or "percent" where nothing is stored.
+ */
+function keepStoredValuesTheRowRepeats(data: Record<string, unknown>, match: Record<string, unknown>, row: Record<string, unknown>): void {
+  const isCost = (field: string) => field.startsWith('cost_price_')
+  for (const field of [...PRODUCT_MONEY_FIELD_SOURCES.map(([name]) => name), 'discount_percent', 'discount_amount_usd', 'discount_amount_khr']) {
+    if (isCost(field) && match[field] == null) continue
+    if (isStoredAmountAsShown(match[field], data[field])) data[field] = match[field] ?? null
+  }
+  for (const field of ['description', 'category', 'brand', 'expiry_date', 'discount_starts_at', 'discount_ends_at']) {
+    const companion = MULTI_VALUE_COMPANION[field]
+    if (isBlankFieldValue(match[field]) || str(row[field]) !== str(match[field]) || (companion && !isBlankFieldValue(row[companion]))) continue
+    data[field] = match[field]
+    if (companion) data[companion] = storedCompanion(match, field, companion)
+  }
+  for (const [field, empty] of [['discount_enabled', 0], ['discount_type', 'percent'], ['low_stock_threshold', 0]] as const) {
+    if (match[field] == null && data[field] === empty) data[field] = null
+  }
+}
+
 function keepStoredFieldsOnBlankCells(data: Record<string, unknown>, match: Record<string, unknown> | null, row: Record<string, unknown>): void {
   if (!match) return
   for (const [field, sources] of PRODUCT_FIELD_SOURCES) {
@@ -4740,7 +4779,7 @@ function keepStoredFieldsOnBlankCells(data: Record<string, unknown>, match: Reco
     if (!isBlankFieldValue(data[field])) continue
     data[field] = match[field] ?? null
     const companion = MULTI_VALUE_COMPANION[field]
-    if (companion) data[companion] = match[companion] ?? match[field] ?? null
+    if (companion) data[companion] = storedCompanion(match, field, companion)
   }
 }
 
@@ -5516,6 +5555,8 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
     const summary = {
       created: byAction.create, updated: byAction.update, skipped: byAction.skip, errored: byAction.error, warned, total,
       analyzed_rows: total,
+      // Which reading of a file these rows come from (lib/importStockPlan.ts importAnalysisIsOld).
+      analysis_rules: 2,
       ...(meta.type === 'stock_actions' ? {
         requires_stock_action_confirmation: stockActionConfirmationRows > 0,
         stock_action_confirmation_rows: stockActionConfirmationRows,
@@ -7467,6 +7508,16 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
           }, importCostActor)
           if (statement) rowWriteGroup.push(statement)
         }
+        // The product's own Records say what the import changed, from and to. It follows the UPDATE it describes: a row the
+        // UPDATE left alone (a repeated window, an unchanged file) writes none.
+        const pushProductHistory = (columns: readonly string[] = PRODUCT_IMPORT_HISTORY_COLUMNS) => {
+          const moved = columns.filter((column) => r.changes[column] && PRODUCT_IMPORT_HISTORY_COLUMNS.includes(column))
+          const change = changedFields(Object.fromEntries(moved.map((column) => [column, r.changes[column].from])), Object.fromEntries(moved.map((column) => [column, d[column]])))
+          if (change) {
+            rowWriteGroup.push(buildAuditStatement(importCostActor.id, importCostActor.name, 'update', 'product', String(Number(r.existingId)), // text: a bound number lands in entity_id as "105.0"
+              { source: 'import', importJobId: jobId, row: r.rowNumber }, change, { onlyAfterChange: true }))
+          }
+        }
         let rowWriteGroupFinished = false
         const finishProductRowWriteGroup = () => {
           if (rowWriteGroupFinished) return
@@ -7534,6 +7585,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
               sql: `UPDATE products SET name=@name, name_normalized=@name_normalized, sku=@sku, barcode=@barcode, category=@category, categories=@categories, unit=@unit, unit_normalized=@unit_normalized, description=@description, brand=@brand, brands=@brands, brand_compact=@brand_compact, supplier=@supplier, selling_price_usd=@selling_price_usd, selling_price_khr=@selling_price_khr, wholesale_price_usd=@wholesale_price_usd, wholesale_price_khr=@wholesale_price_khr, cost_price_usd=@cost_price_usd, cost_price_khr=@cost_price_khr, purchase_price_usd=${costMirrorSql('@cost_price_usd')}, purchase_price_khr=${costMirrorSql('@cost_price_khr')}, low_stock_threshold=@low_stock_threshold, out_of_stock_threshold=@out_of_stock_threshold, discount_enabled=@discount_enabled, discount_type=@discount_type, discount_percent=@discount_percent, discount_amount_usd=@discount_amount_usd, discount_amount_khr=@discount_amount_khr, discount_label=@discount_label, discount_badge_color=@discount_badge_color, discount_starts_at=@discount_starts_at, discount_ends_at=@discount_ends_at, expiry_date=@expiry_date, expiry_alert_days=@expiry_alert_days, updated_at=@updated_at${d.image_path ? ', image_path=@image_path' : ''} WHERE id=@id${productImportChangedGuardSql(Boolean(d.image_path))}`,
               params: { ...d, id: r.existingId, updated_at: nowIso },
             })
+            pushProductHistory()
             finishProductRowWriteGroup()
             continue
           }
@@ -7571,10 +7623,14 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
               })
               const params: Record<string, unknown> = { id: r.existingId, updated_at: nowIso }
               for (const col of allSetColumns) params[col] = d[col]
+              const differs = [...allSetColumns.map((col) => `${col} IS NOT @${col} COLLATE BINARY`),
+                ...allSetColumns.filter((col): col is keyof typeof COST_MIRROR_COLUMNS => col in COST_MIRROR_COLUMNS)
+                  .map((col) => `${COST_MIRROR_COLUMNS[col]} IS NOT ${costMirrorSql(`@${col}`)}`)].join(' OR ')
               rowWriteGroup.push({
-                sql: `UPDATE products SET ${setClause}, updated_at=@updated_at WHERE id=@id`,
+                sql: `UPDATE products SET ${setClause}, updated_at=@updated_at WHERE id=@id AND (${differs})`,
                 params,
               })
+              pushProductHistory(setColumns)
             }
             finishProductRowWriteGroup()
             continue
@@ -7606,6 +7662,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
               sql: `UPDATE products SET name=@name, name_normalized=@name_normalized, sku=@sku, barcode=@barcode, category=@category, categories=@categories, unit=@unit, unit_normalized=@unit_normalized, description=@description, brand=@brand, brands=@brands, brand_compact=@brand_compact, supplier=@supplier, selling_price_usd=@selling_price_usd, selling_price_khr=@selling_price_khr, wholesale_price_usd=@wholesale_price_usd, wholesale_price_khr=@wholesale_price_khr, cost_price_usd=@cost_price_usd, cost_price_khr=@cost_price_khr, purchase_price_usd=${costMirrorSql('@cost_price_usd')}, purchase_price_khr=${costMirrorSql('@cost_price_khr')}, low_stock_threshold=@low_stock_threshold, out_of_stock_threshold=@out_of_stock_threshold, discount_enabled=@discount_enabled, discount_type=@discount_type, discount_percent=@discount_percent, discount_amount_usd=@discount_amount_usd, discount_amount_khr=@discount_amount_khr, discount_label=@discount_label, discount_badge_color=@discount_badge_color, discount_starts_at=@discount_starts_at, discount_ends_at=@discount_ends_at, expiry_date=@expiry_date, expiry_alert_days=@expiry_alert_days, updated_at=@updated_at${d.image_path ? ', image_path=@image_path' : ''} WHERE id=@id${productImportChangedGuardSql(Boolean(d.image_path))}`,
               params: { ...d, id: r.existingId, updated_at: nowIso },
             })
+            pushProductHistory()
           }
 
           if (mode === 'override_replace') {

@@ -44,6 +44,9 @@ const ImportReportModal = lazyRetry(() => import('./ImportReportModal'), 'Backgr
 // ContactImportConflictsModal.tsx's own header comment.
 const ContactImportConflictsModal = lazyRetry(() => import('../contacts/ContactImportConflictsModal'), 'BackgroundImportTracker-ContactImportConflictsModal')
 const ProductImportConflictsModal = lazyRetry(() => import('../products/import/ProductImportConflictsModal'), 'BackgroundImportTracker-ProductImportConflictsModal')
+// A job that waits because products would go to 0: the reason in its row, and the list with the button that applies it.
+const ImportWaiting = lazyRetry(() => import('../imports/ImportWaiting'), 'BackgroundImportTracker-ImportWaiting')
+const STOCK_JOB_TYPES = new Set(['products', 'inventory', 'stock_actions'])
 const CONTACT_JOB_TYPES = new Set(['customers', 'suppliers', 'delivery_contacts'])
 const CONTACT_JOB_TYPE_LABELS: Record<string, string> = {
   customers: 'Customers',
@@ -789,6 +792,7 @@ export default function BackgroundImportTracker() {
   const [reportJobId, setReportJobId] = useState<string | null>(null)
   const [conflictsJob, setConflictsJob] = useState<{ id: string; entityLabel: string } | null>(null)
   const [productConflictsJobId, setProductConflictsJobId] = useState('')
+  const [waitingJobId, setWaitingJobId] = useState('')
   // Per-session "has this job's conflicts list been opened at least once"
   // set -- see importJobApproveGate.ts's header comment. Deliberately not
   // persisted (readDismissedJobs-style) -- this only needs to survive
@@ -1276,6 +1280,12 @@ export default function BackgroundImportTracker() {
       if ((error as { code?: string } | null)?.code === 'product_conflicts_unresolved') {
         setProductConflictsJobId(jobId)
         notify(t('import_resolve_product_conflicts') || 'Some rows need a decision — resolve them to continue.', 'info')
+      } else if ((error as { code?: string } | null)?.code === 'import_stock_to_zero') {
+        setExpanded(true)
+        setWaitingJobId(jobId)
+      } else if ((error as { code?: string } | null)?.code === 'import_read_again') {
+        notify(t('import_read_again') || getErrorMessage(error), 'info')
+        await loadJobs()
       } else {
         notify(getErrorMessage(error) || (t('import_apply_failed') || 'Could not approve import'), 'error')
       }
@@ -1584,6 +1594,15 @@ export default function BackgroundImportTracker() {
                       <div className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">
                         {lastError || (t('import_stalled_no_error') || 'No updates for a while — likely stopped; safe to cancel or remove.')}
                       </div>
+                    ) : null}
+                    {isAwaitingReview && STOCK_JOB_TYPES.has(String(job.type || '')) ? (
+                      <Suspense fallback={null}>
+                        <ImportWaiting
+                          jobId={String(job.id || '')} revision={String(job.updated_at || '')} stockActions={String(job.type || '') === 'stock_actions'} t={t}
+                          open={waitingJobId === String(job.id || '')} onOpen={() => setWaitingJobId(String(job.id || ''))} onClose={() => setWaitingJobId('')}
+                          onApproved={() => { setWaitingJobId(''); notify(t('import_apply_started') || 'Applying in the background.', 'success'); void loadJobs() }}
+                        />
+                      </Suspense>
                     ) : null}
                     {hasFoldableDetails ? (
                       <div className="mt-1">

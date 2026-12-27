@@ -44,6 +44,8 @@ import {
   applyDatedStockCount as apiApply,
 } from '../../../api/methods.ts'
 import { datedStockCountApplyErrorText } from '../../../utils/datedStockCountApplyError.ts'
+import ImportStockPlan from '../../imports/ImportStockPlan.tsx'
+import { readImportPlan, type ImportPlan } from '../../imports/importPlan.ts'
 
 type TranslateFn = (key: string, fallback?: string, km?: string) => string
 type EntityId = string | number
@@ -205,6 +207,10 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
   const [combinedResolved, setCombinedResolved] = useState<ResolvedRow[]>([])
   const [applyErrors, setApplyErrors] = useState<{ rowNumber: number; error: string }[]>([])
   const [plan, setPlan] = useState<{ movementsToCreate: PlanMovement[] } | null>(null)
+  // Stock from and to; a count that empties products waits for a yes to exactly those (components/imports/ImportStockPlan.tsx).
+  const [stock, setStock] = useState<ImportPlan | null>(null)
+  const [zeroConfirmed, setZeroConfirmed] = useState('')
+  const zeroOpen = Boolean(stock?.zero.count && zeroConfirmed !== stock.zero.key)
   const [working, setWorking] = useState(false)
 
   async function pickFile(): Promise<void> {
@@ -359,13 +365,15 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
         return
       }
       const entries = (result.resolved || []).map((row) => ({ date: row.date, productId: row.productId, branchId: row.branchId, count: row.count }))
-      const previewResult = await apiPreview(entries) as { success?: boolean; error?: string; plan?: { movementsToCreate: PlanMovement[] } } | null
+      const previewResult = await apiPreview(entries) as { success?: boolean; error?: string; plan?: { movementsToCreate: PlanMovement[] }; stock?: ImportPlan } | null
       if (!previewResult || previewResult.success === false || !previewResult.plan) {
         setError(previewResult?.error || T('dated_count_preview_failed', 'Could not build a preview for this import.'))
         setStep('review')
         return
       }
       setPlan(previewResult.plan)
+      setStock(readImportPlan({ plan: previewResult.stock }))
+      setZeroConfirmed('')
       setStep('plan')
     } catch (e) {
       setError(e instanceof Error ? e.message : T('dated_count_apply_decisions_failed', 'Could not apply those decisions.'))
@@ -381,7 +389,7 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
     setStep('applying')
     try {
       const entries = combinedResolved.map((row) => ({ date: row.date, productId: row.productId, branchId: row.branchId, count: row.count }))
-      const result = await apiApply(entries) as { success?: boolean; error?: string; code?: string } | null
+      const result = await apiApply(entries, zeroConfirmed) as { success?: boolean; error?: string; code?: string } | null
       if (!result || result.success === false) {
         setError(datedStockCountApplyErrorText(result, T))
         setStep('plan')
@@ -607,6 +615,7 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
             <CheckCircle2 className="h-4 w-4 text-green-600 dark:text-green-400" />
             {T('dated_count_plan_summary', '{n} stock movement(s) will be created.').replace('{n}', String(plan.movementsToCreate.length))}
           </div>
+          {stock ? <ImportStockPlan plan={stock} t={(key) => T(key, key)} disabled={working} zeroConfirmed={!zeroOpen} onZeroConfirmed={(yes) => setZeroConfirmed(yes ? stock.zero.key : '')} /> : null}
           <div className="max-h-72 overflow-auto rounded-xl border border-gray-200 dark:border-gray-700">
             <table className="w-full text-left text-xs">
               <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800">
@@ -673,7 +682,7 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
           </button>
         ) : null}
         {step === 'plan' ? (
-          <button type="button" onClick={() => void runApply()} disabled={working} className="inline-flex min-w-0 items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:opacity-40">
+          <button type="button" onClick={() => void runApply()} disabled={working || zeroOpen} className="inline-flex min-w-0 items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:opacity-40">
             {T('dated_count_confirm_import', 'Confirm Import')}
             <ArrowRight className="h-3.5 w-3.5" />
           </button>

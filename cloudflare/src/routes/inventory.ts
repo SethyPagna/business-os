@@ -53,6 +53,7 @@ import { appendReceiptNotes, FREE_GOODS_REASON_NOTE, FREE_QUANTITY_NOT_RECEIPT, 
 import { effectiveUnitCost } from '../lib/stockSessionMath'
 import { hasColumn } from '../lib/schemaProbe'
 import { parseDatedStockCountEntries, buildDatedStockCountPlan } from '../lib/datedStockCountRoute'
+import { planDatedCountStock, stockToZeroRefusal } from '../lib/importStockPlan'
 import { applyDatedStockCountPlan, DatedStockCountConflictError } from '../lib/datedStockCountApply'
 import { parseRawDatedCountRows, resolveDatedStockCountRows } from '../lib/datedStockCountResolve'
 import { applyDatedStockCountDecisions, type DatedCountDecision } from '../lib/datedStockCountDecisions'
@@ -2901,7 +2902,7 @@ app.post('/dated-stock-count/preview', async (c) => {
   }
   if ('error' in built) return c.json({ success: false, error: built.error }, built.status)
 
-  return c.json({ success: true, plan: built.plan })
+  return c.json({ success: true, plan: built.plan, stock: await planDatedCountStock(getDb(c.env), built.plan) })
 })
 
 app.post('/dated-stock-count/apply', async (c) => {
@@ -2925,6 +2926,10 @@ app.post('/dated-stock-count/apply', async (c) => {
     throw error
   }
   if ('error' in built) return c.json({ success: false, error: built.error }, built.status)
+
+  // A count that empties products needs a yes for exactly those products (lib/importStockPlan.ts, the same gate as a file import).
+  const zeroRefusal = stockToZeroRefusal((await planDatedCountStock(db, built.plan)).zero, body.confirm_zero_key)
+  if (zeroRefusal) return c.json({ success: false, ...zeroRefusal }, 409)
 
   // One atomic batch (lib/datedStockCountApply.ts): a conflict means the
   // prior-run history changed between plan and write -- e.g. a double

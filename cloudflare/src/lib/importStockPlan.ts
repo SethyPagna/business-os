@@ -1,0 +1,236 @@
+// What an analyzed import is about to change, for the step before applying: stock from and to per product and branch, the
+// products a count sets to 0, the refused rows, and each product field from and to. The apply decides nothing from this; the
+// approval uses it for one thing: a count that takes a product with stock to 0 needs a yes that names exactly those products.
+import type { D1Compat } from './db'
+import type { StockCountPlan } from './datedStockCountImport'
+
+export interface StockEffect {
+  productId: number
+  name: string
+  branchId: number
+  kind: 'add' | 'remove' | 'set'
+  quantity: number
+  /** The file states what is there, not what came or went. Only a count can empty a product by mistake. */
+  counted: boolean
+}
+
+export interface StockChange { productId: number; name: string; branchId: number; branch: string; from: number; to: number }
+interface CountedChange extends StockChange { counted: boolean }
+
+export interface StockChangeSummary {
+  lines: StockChange[]
+  lineCount: number
+  totals: { from: number; to: number }
+  zero: { count: number; key: string; lines: StockChange[] }
+  /** Counts with a fraction where the stock had none: 1200 to 1.125 is more often a thousands point than a real count. */
+  fraction: { count: number; lines: StockChange[] }
+}
+
+export interface ImportPlanJob { id: string; type: string; policy_json: string | null }
+export interface ImportFieldChange { field: string; count: number; examples: Array<{ name: string; from: unknown; to: unknown }> }
+export interface ImportPlan extends StockChangeSummary {
+  created: number
+  refused: { count: number; rows: Array<{ rowNumber: number; identifier: string | null; code: string | null; params: unknown; message: string | null }> }
+  fields: ImportFieldChange[]
+}
+
+const SHOWN_LINES = 200
+const SHOWN_REFUSED = 50
+const SHOWN_EXAMPLES = 5
+/** Product fields a person knows by name; normalized copies and the server's own notes are not listed. */
+const SHOWN_FIELDS = ['name', 'sku', 'barcode', 'category', 'categories', 'brand', 'brands', 'unit', 'supplier', 'description', 'selling_price_usd', 'selling_price_khr', 'wholesale_price_usd',
+  'wholesale_price_khr', 'cost_price_usd', 'cost_price_khr', 'low_stock_threshold', 'out_of_stock_threshold', 'expiry_date', 'expiry_alert_days', 'discount_enabled', 'discount_type',
+  'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_label', 'discount_badge_color', 'discount_starts_at', 'discount_ends_at', 'image_path']
+
+export const IMPORT_TO_ZERO_CODE = 'import_stock_to_zero'
+
+/**
+ * True for a file that was read before an empty cell and a count were told apart (summary_json.analysis_rules below 2). Its
+ * stored rows cannot say what goes to 0, so it is read once more instead of being judged or applied from them.
+ */
+export function importAnalysisIsOld(summary: Record<string, unknown>): boolean {
+  return Number(summary.analyzed_rows) > 0 && !(Number(summary.analysis_rules) >= 2)
+}
+export const IMPORT_READ_AGAIN = {
+  code: 'import_read_again',
+  error: 'The app was updated after this file was read. It is being read again now. Look at it in a moment and confirm.',
+} as const
+
+const parse = (text: string | null | undefined): Record<string, any> => {
+  try { const value = text ? JSON.parse(text) : {}; return value && typeof value === 'object' ? value : {} } catch (_) { return {} }
+}
+const pairKey = (productId: number, branchId: number) => `${productId}:${branchId}`
+
+/** Runs the effects in file order over the stock that is there now. */
+export function projectStockChanges(effects: readonly StockEffect[], onHand: ReadonlyMap<string, number>, branchName: (id: number) => string): CountedChange[] {
+  const changes = new Map<string, CountedChange>()
+  for (const effect of effects) {
+    const key = pairKey(effect.productId, effect.branchId)
+    const from = onHand.get(key) ?? 0
+    const change = changes.get(key) ?? { productId: effect.productId, name: effect.name, branchId: effect.branchId, branch: branchName(effect.branchId), from, to: from, counted: false }
+    change.to = effect.kind === 'set' ? effect.quantity : effect.kind === 'add' ? change.to + effect.quantity : change.to - effect.quantity
+    change.to = Math.round(change.to * 1e6) / 1e6
+    change.counted = change.counted || effect.counted
+    changes.set(key, change)
+  }
+  return [...changes.values()].filter((change) => Math.abs(change.to - change.from) > 1e-9)
+}
+
+/** The same products going to 0 always have the same key, whatever else the file or the shop did meanwhile. */
+async function zeroKey(lines: readonly StockChange[]): Promise<string> {
+  if (!lines.length) return ''
+  const text = lines.map((line) => pairKey(line.productId, line.branchId)).sort().join(',')
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
+  return `${lines.length}-${[...digest.slice(0, 8)].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`
+}
+
+export async function summarizeStockChanges(changes: readonly CountedChange[]): Promise<StockChangeSummary> {
+  const plain = ({ counted: _counted, ...line }: CountedChange): StockChange => line
+  const zero = changes.filter((change) => change.counted && change.from > 0 && change.to <= 0).map(plain)
+  const fraction = changes.filter((change) => change.counted && !Number.isInteger(change.to) && Number.isInteger(change.from)).map(plain)
+  return {
+    fraction: { count: fraction.length, lines: fraction.slice(0, SHOWN_REFUSED) },
+    lines: changes.slice(0, SHOWN_LINES).map(plain),
+    lineCount: changes.length,
+    totals: { from: changes.reduce((sum, change) => sum + change.from, 0), to: changes.reduce((sum, change) => sum + change.to, 0) },
+    zero: { count: zero.length, key: await zeroKey(zero), lines: zero.slice(0, SHOWN_LINES) },
+  }
+}
+
+/** null when nothing has to be confirmed, or when the yes names exactly the products that go to 0 now. */
+export function stockToZeroRefusal(zero: StockChangeSummary['zero'], confirmedKey: unknown) {
+  if (!zero.count || String(confirmedKey ?? '') === zero.key) return null
+  return {
+    // An older page has no list to confirm: the sentence sends the person to the one that has.
+    error: `${zero.count} product(s) will have 0 left. Reload the page, open this import, look at the list and confirm.`,
+    code: IMPORT_TO_ZERO_CODE,
+    params: { count: zero.count },
+    zero: { count: zero.count, lines: zero.lines },
+    confirm: { confirm_zero_key: zero.key },
+  }
+}
+
+type RowDecision = { action?: string; field_overrides?: { _action?: string } }
+
+async function importStockEffects(db: D1Compat, job: ImportPlanJob): Promise<StockEffect[]> {
+  const policy = parse(job.policy_json)
+  const decisions = (policy.decisionsByRowNumber && typeof policy.decisionsByRowNumber === 'object' ? policy.decisionsByRowNumber : {}) as Record<string, RowDecision>
+  const effects: StockEffect[] = []
+  if (job.type === 'products') {
+    const mode = String(policy.import_mode || 'merge')
+    if (mode === 'fill_blank' || (mode === 'replace_columns' && Array.isArray(policy.replace_columns) && policy.replace_columns.length)) return []
+    const rows = await db.staging.prepare(`SELECT row_number, json_extract(result_json,'$.existingId') AS product_id, json_extract(result_json,'$.plannedMode') AS planned,
+        json_extract(result_json,'$.data.name') AS name, json_extract(result_json,'$.data.branch_id') AS branch_id, json_extract(result_json,'$.data.stock_quantity') AS quantity
+      FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action='update' AND json_extract(result_json,'$.existingId') IS NOT NULL
+        AND json_extract(result_json,'$.data.branch_id') IS NOT NULL AND json_extract(result_json,'$.data.branch_id_explicit') AND json_extract(result_json,'$.data.__stockGiven') IS NOT 0
+      ORDER BY row_number`).all<{ row_number: number; product_id: number; planned: string | null; name: string | null; branch_id: number; quantity: number | null }>({ id: job.id })
+    for (const row of rows) {
+      const decision = decisions[String(row.row_number)]
+      const planned = decision?.field_overrides?._action || row.planned
+      if (decision?.action === 'skip' || planned === 'skip_row' || planned === 'override_replace') continue
+      const adds = planned === 'merge_stock' || planned === 'override_add'
+      effects.push({ productId: Number(row.product_id), name: String(row.name ?? ''), branchId: Number(row.branch_id), kind: adds ? 'add' : 'set', quantity: Number(row.quantity) || 0, counted: !adds })
+    }
+  } else if (job.type === 'inventory') {
+    // A Set row keeps the count it states in stockTarget, also when it was already there at analysis: stock may have come since.
+    const rows = await db.staging.prepare(`SELECT row_number, action, json_extract(result_json,'$.existingId') AS product_id, COALESCE(json_extract(result_json,'$.data.product_name'), identifier) AS name,
+        json_extract(result_json,'$.data.branch_id') AS branch_id, json_extract(result_json,'$.data.signedQuantity') AS moved,
+        json_extract(result_json,'$.stockTarget.branchId') AS target_branch, json_extract(result_json,'$.stockTarget.quantity') AS target
+      FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action<>'error' AND json_extract(result_json,'$.existingId') IS NOT NULL ORDER BY row_number`)
+      .all<{ row_number: number; action: string; product_id: number; name: string | null; branch_id: number | null; moved: number | null; target_branch: number | null; target: number | null }>({ id: job.id })
+    for (const row of rows) {
+      if (decisions[String(row.row_number)]?.action === 'skip') continue
+      const base = { productId: Number(row.product_id), name: String(row.name ?? '') }
+      if (row.target != null) effects.push({ ...base, branchId: Number(row.target_branch), kind: 'set', quantity: Number(row.target), counted: true })
+      else if (row.action !== 'skip' && row.branch_id != null && Number(row.moved)) {
+        effects.push({ ...base, branchId: Number(row.branch_id), kind: Number(row.moved) > 0 ? 'add' : 'remove', quantity: Math.abs(Number(row.moved)), counted: false })
+      }
+    }
+  } else if (job.type === 'stock_actions') {
+    const counted = policy.stock_action_mode === 'reconcile'
+    const rows = await db.staging.prepare(`SELECT job_row.row_number AS row_number, json_extract(job_row.result_json,'$.data.productId') AS product_id, json_extract(job_row.result_json,'$.data.productName') AS name,
+        json_extract(step.value,'$.branchId') AS branch_id, json_extract(step.value,'$.direction') AS direction, json_extract(step.value,'$.quantity') AS quantity
+      FROM import_job_rows job_row, json_each(job_row.result_json,'$.data.plan.branchActions') step
+      WHERE job_row.job_id=@id AND job_row.phase='analyze' AND job_row.action IN ('create','update') AND json_extract(job_row.result_json,'$.data.productId') IS NOT NULL
+        AND json_extract(job_row.result_json,'$.data.plan.kind')<>'noop' ORDER BY job_row.row_number`)
+      .all<{ row_number: number; product_id: number; name: string | null; branch_id: number; direction: string; quantity: number }>({ id: job.id })
+    for (const row of rows) {
+      if (decisions[String(row.row_number)]?.action === 'skip' || (row.direction !== 'add' && row.direction !== 'sale')) continue
+      effects.push({ productId: Number(row.product_id), name: String(row.name ?? ''), branchId: Number(row.branch_id), kind: row.direction === 'add' ? 'add' : 'remove', quantity: Number(row.quantity) || 0, counted })
+    }
+  }
+  return effects
+}
+
+/** Current branch stock of the products, one read whatever their number. */
+export async function readStockOnHand(db: D1Compat, productIds: Iterable<number>): Promise<Map<string, number>> {
+  const ids = [...new Set(productIds)]
+  if (!ids.length) return new Map()
+  const rows = await db.prepare('SELECT product_id, branch_id, quantity FROM branch_stock WHERE product_id IN (SELECT value FROM json_each(@ids))')
+    .all<{ product_id: number; branch_id: number; quantity: number | null }>({ ids: JSON.stringify(ids) })
+  return new Map(rows.map((row) => [pairKey(Number(row.product_id), Number(row.branch_id)), Number(row.quantity) || 0]))
+}
+
+export async function planImportStock(db: D1Compat, job: ImportPlanJob): Promise<StockChangeSummary> {
+  const effects = await importStockEffects(db, job)
+  if (!effects.length) return summarizeStockChanges([])
+  const onHand = await readStockOnHand(db, effects.map((effect) => effect.productId))
+  const branches = new Map((await db.prepare('SELECT id, name FROM branches').all<{ id: number; name: string | null }>()).map((row) => [Number(row.id), String(row.name ?? '')]))
+  return summarizeStockChanges(projectStockChanges(effects, onHand, (id) => branches.get(id) ?? ''))
+}
+
+/** The same summary for a dated count, whose own plan already says what each branch will hold. */
+export async function planDatedCountStock(db: D1Compat, plan: Pick<StockCountPlan, 'finalBranchStock' | 'movementsToCreate'>): Promise<StockChangeSummary> {
+  const onHand = await readStockOnHand(db, plan.finalBranchStock.map((row) => row.productId))
+  const named = new Map(plan.movementsToCreate.map((movement) => [pairKey(movement.productId, movement.branchId), movement]))
+  return summarizeStockChanges(plan.finalBranchStock.flatMap((row) => {
+    const key = pairKey(row.productId, row.branchId)
+    const from = onHand.get(key) ?? 0
+    const movement = named.get(key)
+    return Math.abs(row.quantity - from) > 1e-9
+      ? [{ productId: row.productId, name: movement?.productName ?? '', branchId: row.branchId, branch: movement?.branchName ?? '', from, to: row.quantity, counted: true }] : []
+  }))
+}
+
+/** Everything the step before applying shows. */
+export async function planImport(db: D1Compat, job: ImportPlanJob): Promise<ImportPlan> {
+  const stock = await planImportStock(db, job)
+  const counts = await db.staging.prepare("SELECT action, COUNT(*) AS n FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action IN ('create','error') GROUP BY action")
+    .all<{ action: string; n: number }>({ id: job.id })
+  const count = (action: string) => Number(counts.find((row) => row.action === action)?.n || 0)
+  const refusedRows = count('error') ? await db.staging.prepare(`SELECT row_number, identifier, json_extract(result_json,'$.code') AS code, json_extract(result_json,'$.params') AS params,
+      json_extract(result_json,'$.message') AS message FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action='error' ORDER BY row_number LIMIT ${SHOWN_REFUSED}`)
+    .all<{ row_number: number; identifier: string | null; code: string | null; params: string | null; message: string | null }>({ id: job.id }) : []
+  return {
+    ...stock,
+    created: count('create'),
+    refused: {
+      count: count('error'),
+      rows: refusedRows.map((row) => ({ rowNumber: row.row_number, identifier: row.identifier, code: row.code, params: row.params ? parse(row.params) : null, message: row.message })),
+    },
+    fields: job.type === 'products' ? await planProductFields(db, job) : [],
+  }
+}
+
+async function planProductFields(db: D1Compat, job: ImportPlanJob): Promise<ImportFieldChange[]> {
+  const policy = parse(job.policy_json)
+  const chosen = policy.import_mode === 'replace_columns' && Array.isArray(policy.replace_columns) ? policy.replace_columns.map(String) : null
+  const fields = SHOWN_FIELDS.filter((field) => !chosen || chosen.includes(field))
+  const decisions = (policy.decisionsByRowNumber && typeof policy.decisionsByRowNumber === 'object' ? policy.decisionsByRowNumber : {}) as Record<string, RowDecision>
+  const leftOut = Object.entries(decisions).filter(([, decision]) => decision?.action === 'skip' || ['merge_stock', 'skip_row'].includes(String(decision?.field_overrides?._action || ''))).map(([row]) => Number(row))
+  const rows = await db.staging.prepare(`SELECT field, n, name, old_value, new_value FROM (
+      SELECT change.key AS field, COUNT(*) OVER (PARTITION BY change.key) AS n, ROW_NUMBER() OVER (PARTITION BY change.key ORDER BY job_row.row_number) AS place,
+        json_extract(job_row.result_json,'$.data.name') AS name, json_extract(change.value,'$.from') AS old_value, json_extract(change.value,'$.to') AS new_value
+      FROM import_job_rows job_row, json_each(job_row.result_json,'$.changes') change
+      WHERE job_row.job_id=@id AND job_row.phase='analyze' AND job_row.action='update' AND json_extract(job_row.result_json,'$.plannedMode') IS NOT 'merge_stock'
+        AND change.key IN (SELECT value FROM json_each(@fields)) AND job_row.row_number NOT IN (SELECT value FROM json_each(@left_out)))
+    WHERE place<=${SHOWN_EXAMPLES} ORDER BY n DESC, field, place`)
+    .all<{ field: string; n: number; name: string | null; old_value: unknown; new_value: unknown }>({ id: job.id, fields: JSON.stringify(fields), left_out: JSON.stringify(leftOut) })
+  const byField = new Map<string, ImportFieldChange>()
+  for (const row of rows) {
+    const change = byField.get(row.field) ?? { field: row.field, count: Number(row.n), examples: [] }
+    change.examples.push({ name: String(row.name ?? ''), from: row.old_value, to: row.new_value })
+    byField.set(row.field, change)
+  }
+  return [...byField.values()]
+}

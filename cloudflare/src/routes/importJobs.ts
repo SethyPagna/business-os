@@ -11,6 +11,7 @@ import { sanitizeOriginalFileName, buildUniqueStoredName, getMediaType } from '.
 import { classifyImportUpload, validateUploadedBuffer, EMBEDDED_MARKUP_MESSAGE, MISMATCHED_UPLOAD_MESSAGE, UNSUPPORTED_IMAGE_MESSAGE, UNSUPPORTED_UPLOAD_MESSAGE } from '../lib/uploadSecurity'
 import { runImportAnalyze, runImportApply, buildErrorsCsv, loadAndClassify, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
 import { IMPORT_BRANCH_REDIRECT_POLICY_KEY } from '../lib/importBranchAuthority'
+import { IMPORT_READ_AGAIN, importAnalysisIsOld, planImport, planImportStock, stockToZeroRefusal } from '../lib/importStockPlan'
 import { branchRedirectTarget } from '../lib/branchEffect'
 import { readCentralDirectory, extractZipEntry, ZipFormatError, type ZipEntry } from '../lib/zipReader'
 import { MAX_IMAGES_PER_PRODUCT, buildImageDisplayName } from '../lib/importImageMatch'
@@ -528,7 +529,7 @@ app.post('/', async (c) => {
   // The confirmed redirect landing is recorded only by /approve and /retry, from the operator's own confirmation.
   const requestedPolicy = body?.policy || {}
   if (requestedPolicy && typeof requestedPolicy === 'object') {
-    for (const key of BRANCH_REDIRECT_POLICY_KEYS) if (key in requestedPolicy) delete (requestedPolicy as Record<string, unknown>)[key]
+    for (const key of [...BRANCH_REDIRECT_POLICY_KEYS, 'zero_stock_confirmed']) if (key in requestedPolicy) delete (requestedPolicy as Record<string, unknown>)[key]
   }
   await db.prepare(`
     INSERT INTO import_jobs (id, type, status, phase, queue_driver, policy_json, created_by_id, created_by_name)
@@ -665,6 +666,21 @@ app.get('/:id/review', async (c) => {
   const warningSummary = summarizeImportWarnings(pageResults)
 
   return c.json({ success: true, rows: pageResultsWithDecisions, page, pageSize, total, counts, warned: warnedRow?.n || 0, warningSummary, unresolvedContactConflicts, unresolvedProductConflicts })
+})
+
+// GET /:id/stock-plan -- the step before applying: stock from and to, the products a count sets to 0, each product field from
+// and to, and the refused rows (lib/importStockPlan.ts). Read-only.
+app.get('/:id/stock-plan', async (c) => {
+  const id = c.req.param('id')
+  const job = await getJob(c.env, id)
+  if (!job) return c.json({ success: false, error: 'Import job not found' }, 404)
+  const denied = await requireImportPermission(c as any, job)
+  if (denied) return denied
+  if (String(job.status || '').toLowerCase() !== 'awaiting_review') return c.json({ success: false, error: 'This import is not waiting for review.', code: 'import_not_in_review' }, 409)
+  // Read by an older version: /approve reads the file again, so there is nothing to show from the old rows.
+  if (importAnalysisIsOld(safeJsonParse<Record<string, unknown>>(job.summary_json as string, {}))) return c.json({ success: true, plan: null })
+  const plan = await planImport(getDb(c.env), { id, type: String(job.type || ''), policy_json: job.policy_json as string | null })
+  return c.json({ success: true, plan })
 })
 
 // GET /:id/report -- the full import report for a finished (or in-progress)
@@ -1513,6 +1529,14 @@ app.post('/:id/approve', async (c) => {
   const body = await c.req.json().catch(() => ({}))
   const summary = safeJsonParse<Record<string, unknown>>(job.summary_json as string, {})
   const policy = safeJsonParse<Record<string, any>>(job.policy_json as string, {})
+  if (isStockAdjustImportType(String(job.type || '')) && importAnalysisIsOld(summary)) {
+    const requeued = await (await getImportFencedDb(c.env)).prepare(`
+      UPDATE import_jobs SET status = 'queued', phase = 'queued', processed_rows = 0, failed_rows = 0, last_error = NULL, updated_at = CURRENT_TIMESTAMP
+      WHERE id = @id AND status = 'awaiting_review'
+    `).run({ id })
+    if (Number(requeued.changes ?? 0) > 0) await dispatchImportWork(c.env, { jobId: id, kind: 'analyze' })
+    return c.json({ success: false, ...IMPORT_READ_AGAIN }, 409)
+  }
   if (['customers', 'suppliers', 'delivery_contacts'].includes(String(job.type || ''))) {
     const decisions = policy.decisionsByRowNumber && typeof policy.decisionsByRowNumber === 'object'
       ? policy.decisionsByRowNumber
@@ -1563,6 +1587,12 @@ app.post('/:id/approve', async (c) => {
       confirmationRows: Number(summary.stock_action_confirmation_rows || 0),
     }, 409)
   }
+
+  // A count that empties products needs a yes for exactly those products, whoever asks: the page, an older page or a script.
+  const zeroRefusal = isStockAdjustImportType(String(job.type || ''))
+    ? stockToZeroRefusal((await planImportStock(getDb(c.env), { id, type: String(job.type), policy_json: job.policy_json as string | null })).zero, body?.confirm_zero_key) : null
+  if (zeroRefusal) return c.json({ success: false, ...zeroRefusal }, 409)
+  if (body?.confirm_zero_key) policy.zero_stock_confirmed = { key: String(body.confirm_zero_key), by: c.get('user')?.id ?? null, at: new Date().toISOString() }
 
   const db = await getImportFencedDb(c.env)
   // CUTOVER-LR: rows addressed to a disabled branch go nowhere until this request names the active branch the

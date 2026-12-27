@@ -70,6 +70,8 @@ function loadReal(relPath) {
 // ./branchRoles and
 // ./productIdentity (which reaches ./productDetailRule for the barcode fold).
 const relMap = {
+  './importQuantities': () => loadReal('lib/importQuantities.ts'),
+  './importNumbers': () => loadReal('lib/importNumbers.ts'),
   './moneyPrecision': () => loadReal('lib/moneyPrecision.ts'),
   './moneyPrecision.ts': () => loadReal('lib/moneyPrecision.ts'),
   './sqlBinding': () => loadReal('lib/sqlBinding.ts'),
@@ -197,9 +199,13 @@ async function main() {
     assert.strictEqual(result.rows[0].sellingPriceKhr, 50000)
   })
 
-  test('parseRawDatedCountRows leaves an unparseable non-empty price as null, not 0 (0 would look like a real imported price)', () => {
-    const result = parseRawDatedCountRows({ rows: [{ date: '2026-08-10', branchName: 'Main', sku: 'A', count: 1, sellingPriceUsd: 'garbage' }] })
-    assert.strictEqual(result.rows[0].sellingPriceUsd, null)
+  await testAsync('an unreadable non-empty price is never 0 and never dropped in silence: the row is refused as invalid_price', async () => {
+    const result = parseRawDatedCountRows({ rows: [{ date: '2026-08-10', branchName: 'Shop', sku: 'A', count: 1, sellingPriceUsd: 'garbage' }, { date: '2026-08-10', branchName: 'Shop', sku: 'A', count: 1, sellingPriceUsd: '' }] })
+    assert.deepStrictEqual(result.rows.map((row) => [row.sellingPriceUsd, row.priceUnreadable === true]), [[undefined, true], [undefined, false]])
+    const { db, rawDb } = freshDb()
+    seedBranch(rawDb, 1, 'Shop')
+    const { unresolved } = await resolveDatedStockCountRows(db, result.rows.slice(0, 1))
+    assert.deepStrictEqual(unresolved.map((row) => row.reason), ['invalid_price'])
   })
 
   await testAsync('a parsed row with a NaN count is reported invalid_count by resolveDatedStockCountRows, not silently dropped', async () => {

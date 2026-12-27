@@ -19,6 +19,10 @@ const read = (value, options) => { const cell = readImportQuantity(value, option
 for (const blank of [undefined, null, '', '   ', '\u00a0']) assert.equal(read(blank), null, `${JSON.stringify(blank)} says nothing`)
 for (const [cell, value] of [['0', 0], [0, 0], ['0.0', 0], ['12', 12], [' 12 ', 12], ['+12', 12], ['12.5', 12.5], ['.5', 0.5], ['១២០០', 1200], ["'12", 12], [12.25, 12.25]]) assert.equal(read(cell), value, `${cell}`)
 for (const cell of ['abc', '12 pcs', '12 or 13', '1,200', '1,20', '1 200', '1.234.567', '1e3', '8809612345678', 'n/a', '-', '#N/A', '12-13', Number.NaN]) assert.equal(read(cell), 'unreadable', `${cell} is refused`)
+// A point and three digits ending in 0 is as unclear as "1,200"; a fraction that needs its three digits is clear.
+for (const cell of ['1.200', '1.000', '12.500', '+1.200', '១.២០០']) assert.equal(read(cell), 'unreadable', `${cell} can be thousands or a fraction`)
+assert.equal(read('-1.200', { allowNegative: true }), 'unreadable')
+for (const [cell, value] of [['1.125', 1.125], ['0.500', 0.5], ['1200.000', 1200], ['1.2', 1.2], ['1.20', 1.2], [1.2, 1.2]]) assert.equal(read(cell), value, `${cell} is clear`)
 for (const cell of ['-5', '- 5', '(5)', -5, "'-2", '-1,200']) assert.equal(read(cell), 'negative', `${cell} is below zero`)
 assert.equal(read('-5', { allowNegative: true }), -5)
 assert.equal(read('(5)', { allowNegative: true }), -5)

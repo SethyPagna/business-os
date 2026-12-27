@@ -11,6 +11,8 @@ import { beginSingleAction, finishSingleAction } from '../../../utils/actionGuar
 import { importPollDelayMs } from '../../../utils/importPoll'
 import { importRowMessage } from '../../../utils/dateWindowOrder.ts'
 import { importRowMessageText } from '../../imports/importRowText.ts'
+import ImportStockPlan, { useImportPlan } from '../../imports/ImportStockPlan.tsx'
+import { importApprovalErrorText, importPlanNeedsALook } from '../../imports/importPlan.ts'
 import { visibleTimeout } from '../../../utils/visibilityPolling.ts'
 
 const PAGE_SIZE = 50
@@ -117,6 +119,13 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
   // unresolved conflicts; `autoAttemptedRef` makes the auto-approve fire once.
   const [autoFellBack, setAutoFellBack] = useState(false)
   const autoAttemptedRef = useRef(false)
+  // What the import is about to change. Read again after a decision on a row and after a refused approval.
+  const [planRevision, setPlanRevision] = useState(0)
+  // Counts the times the server read the file once more (import_read_again): the status is followed again.
+  const [readAgain, setReadAgain] = useState(0)
+  const { plan, ready: planReady, error: planError } = useImportPlan(jobId, status === 'awaiting_review', planRevision)
+  const [zeroConfirmed, setZeroConfirmed] = useState('')
+  const zeroOpen = Boolean(plan?.zero.count && zeroConfirmed !== plan.zero.key)
 
   useEffect(() => {
     const timer = window.setTimeout(() => { setQuery(queryDraft.trim()); setPage(1) }, 300)
@@ -150,7 +159,7 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
     void poll()
     return () => { cancelled = true; cancelNextPoll?.() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobId, jobRevision])
+  }, [jobId, jobRevision, readAgain])
 
   const loadRows = async () => {
     setLoadingRows(true)
@@ -179,6 +188,7 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
     setSavingRow(row.rowNumber)
     try {
       await updateImportJobDecisions(jobId, { [String(row.rowNumber)]: decisionFor(choice) })
+      setPlanRevision((current) => current + 1)
       await loadRows()
     } catch (error) {
       notify(error instanceof Error ? error.message : tr('import_decision_failed', 'Could not save this decision.'), 'error')
@@ -199,12 +209,20 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
     if (!beginSingleAction(approvalRef)) return
     setApproving(true)
     try {
-      await approveImportJob(jobId, { source: 'products_modal' })
+      await approveImportJob(jobId, { source: 'products_modal', ...(zeroConfirmed ? { confirmZeroKey: zeroConfirmed } : {}) })
       if (!auto) notify(tr('import_approved_now', 'Confirmed — the import is applying now.'), 'success')
       await onApproved()
     } catch (error) {
+      setPlanRevision((current) => current + 1)
       const code = (error as { code?: string } | null)?.code
       const httpStatus = (error as { status?: number } | null)?.status
+      if (code === 'import_read_again') {
+        autoAttemptedRef.current = false
+        setStatus('queued')
+        setReadAgain((current) => current + 1)
+        notify(importApprovalErrorText(error, tr), 'info')
+        return
+      }
       // Direct-apply hit real conflicts the client couldn't pre-resolve: drop to
       // the manual review table (no scary toast) so the operator can resolve
       // them, rather than silently applying a risky default.
@@ -213,7 +231,7 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
         await loadRows()
         return
       }
-      notify(error instanceof Error ? error.message : tr('import_apply_failed', 'Could not approve import.'), 'error')
+      notify(importApprovalErrorText(error, tr), 'error')
       await loadRows()
     } finally {
       finishSingleAction(approvalRef)
@@ -223,15 +241,31 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
 
   // Direct-apply mode: once the server finishes analysis (awaiting_review),
   // approve automatically. Fires once; `autoFellBack` disables it if the server
-  // sent us back to the manual table.
+  // sent us back to the manual table; it waits when the plan has something to
+  // look at.
+  const needsALook = importPlanNeedsALook(plan)
   useEffect(() => {
     if (!autoApprove || autoFellBack) return
-    if (status !== 'awaiting_review') return
+    if (status !== 'awaiting_review' || !planReady || needsALook) return
     if (approvalRef.current || autoAttemptedRef.current) return
     autoAttemptedRef.current = true
     void confirm({ auto: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, autoApprove, autoFellBack])
+  }, [status, autoApprove, autoFellBack, planReady, needsALook])
+
+  const step = plan && needsALook ? <ImportStockPlan plan={plan} t={t} disabled={approving || !canEditCosts} zeroConfirmed={!zeroOpen} onZeroConfirmed={(yes) => setZeroConfirmed(yes ? plan.zero.key : '')} /> : null
+  if (step && autoApprove && !autoFellBack) {
+    return <div className="space-y-4">
+      <h3 className="text-sm font-semibold">{tr('import_review_title', 'Review before importing')} — {tr('products', 'Products')}</h3>
+      {step}
+      <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+        <button type="button" className="btn-secondary" disabled={!canEditCosts || approving} onClick={() => void onCancel()}>{tr('cancel_import', 'Cancel import')}</button>
+        <button type="button" className="btn-secondary" disabled={approving} onClick={() => void onReviewLater()}>{tr('review_later', 'Review later')}</button>
+        {/* Rows that still need a decision open the table (confirm falls back on the server's 409). */}
+        <button type="button" className="btn-primary" disabled={!canEditCosts || approving || zeroOpen} onClick={() => void confirm({ auto: true })}>{approving ? tr('approving', 'Approving…') : tr('confirm_import', 'Confirm & import')}</button>
+      </div>
+    </div>
+  }
 
   const summary = ['create', 'update', 'skip', 'error']
     .filter((key) => Number(counts[key] || 0) > 0)
@@ -252,6 +286,7 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
       {!terminal ? <Loader2 className="mx-auto h-6 w-6 animate-spin text-blue-500" /> : <AlertTriangle className="mx-auto h-6 w-6 text-amber-500" />}
       <p className="text-sm font-semibold">{terminal ? tr('import_analysis_stopped', 'Import analysis stopped') : tr('import_applying_now', 'Importing…')}</p>
       <p className="text-xs text-slate-500 dark:text-slate-400">{jobError || (terminal ? status : (progressDetail || tr('import_applying_hint', 'Applying your reviewed import. This closes when it starts.')))}</p>
+      {planError ? <div role="alert" className="ui-error-field"><Sentences text={planError} /> <button type="button" className="btn-secondary text-sm" onClick={() => setPlanRevision((current) => current + 1)}>{tr('try_again', 'Try again')}</button></div> : null}
       <div className="flex justify-center gap-2"><button type="button" className="btn-secondary text-sm" disabled={!canEditCosts} onClick={() => void onCancel()}>{tr('cancel_import', 'Cancel import')}</button><button type="button" className="btn-secondary text-sm" onClick={() => void onReviewLater()}>{tr('continue_in_background', 'Continue in background')}</button></div>
     </div>
   }
@@ -272,6 +307,7 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
   return <div className="space-y-4">
     <div><h3 className="text-sm font-semibold">{tr('import_review_title', 'Review before importing')} — Products</h3><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{summary || tr('import_review_no_actions', 'No actionable rows were found.')}</p>{replaceAll ? <p className="mt-1 text-xs text-slate-500 dark:text-slate-400"><Sentences text={tr('import_replace_skip_note', 'Replace entire catalog: a row you skip keeps its product. Only products the file never mentions are removed.')} /></p> : null}</div>
     {unresolved > 0 ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100"><Sentences text={tr('import_flagged_rows_hint', '{n} rows need a choice. A barcode or SKU that another product has makes a separate product. Accept that, or skip the row.').replace('{n}', String(unresolved))} /></div> : null}
+    {step}
     <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
       <label className="relative block"><Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input type="search" value={queryDraft} onChange={(event) => setQueryDraft(event.target.value)} placeholder={tr('search_rows', 'Search rows')} className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-8 pr-3 text-sm dark:border-slate-700 dark:bg-slate-900" /></label>
       <AppSelect value={filter} onChange={(value) => { setFilter(value); setPage(1) }} ariaLabel="Filter rows" buttonClassName="w-full px-2.5 py-2 text-sm" options={[{ value: 'all', label: 'All' }, { value: 'create', label: 'Create' }, { value: 'update', label: 'Update' }, { value: 'skip', label: 'Skip' }, { value: 'error', label: 'Errors' }]} />
@@ -294,7 +330,7 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
     </div>
     <div className="flex justify-center">{pager}</div>
     {jobError ? <p role="alert" className="ui-error-field"><Sentences text={jobError} /></p> : null}
-    <div className="sticky bottom-0 -mx-5 -mb-5 flex justify-end gap-2 border-t border-slate-100 bg-white px-5 pb-5 pt-3 dark:border-slate-800 dark:bg-slate-900"><button type="button" className="btn-secondary" disabled={approving} onClick={() => void onReviewLater()}>Review later</button><button type="button" className="btn-primary" disabled={!canEditCosts || approving || loadingRows || unresolved > 0} onClick={() => void confirm()}>{approving ? 'Approving…' : 'Confirm & import'}</button></div>
+    <div className="sticky bottom-0 -mx-5 -mb-5 flex justify-end gap-2 border-t border-slate-100 bg-white px-5 pb-5 pt-3 dark:border-slate-800 dark:bg-slate-900"><button type="button" className="btn-secondary" disabled={approving} onClick={() => void onReviewLater()}>Review later</button><button type="button" className="btn-primary" disabled={!canEditCosts || approving || loadingRows || unresolved > 0 || zeroOpen} onClick={() => void confirm()}>{approving ? 'Approving…' : 'Confirm & import'}</button></div>
   </div>
 }
 

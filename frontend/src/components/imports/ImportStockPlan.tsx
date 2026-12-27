@@ -1,0 +1,110 @@
+import { useEffect, useState } from 'react'
+import { getImportJobStockPlan } from '../../api/importJobsTransport'
+import { importRowMessageText } from './importRowText.ts'
+import {
+  fillCount, importFieldLabel, importFieldValue, importQuantityText, readImportPlan,
+  type ImportPlan, type StockChange,
+} from './importPlan.ts'
+
+type TranslateFn = (key: string) => string | undefined
+
+/**
+ * Reads the plan of a job that waits for a yes. `ready` stays false until the answer is there, so nothing is applied before
+ * it was seen; an older server without this page answers 404 and the import goes on as it did.
+ */
+export function useImportPlan(jobId: string | number, waiting: boolean, revision: number | string): { plan: ImportPlan | null; ready: boolean; error: string } {
+  const [state, setState] = useState<{ key: string; plan: ImportPlan | null; error: string }>({ key: '', plan: null, error: '' })
+  const key = `${jobId}:${revision}`
+  useEffect(() => {
+    if (!waiting) return
+    let cancelled = false
+    getImportJobStockPlan(jobId).then((raw) => { if (!cancelled) setState({ key, plan: readImportPlan(raw), error: '' }) }, (error) => {
+      if (cancelled) return
+      const missing = (error as { status?: number } | null)?.status === 404
+      setState({ key, plan: null, error: missing ? '' : (error instanceof Error ? error.message : 'error') })
+    })
+    return () => { cancelled = true }
+  }, [jobId, key, waiting])
+  const current = waiting && state.key === key
+  return { plan: current ? state.plan : null, ready: current && !state.error, error: current ? state.error : '' }
+}
+
+/** The step before an import is applied: rows left out, products that go to 0, stock from and to, fields from and to. */
+export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirmed, disabled = false }: {
+  plan: ImportPlan
+  t: TranslateFn
+  zeroConfirmed: boolean
+  onZeroConfirmed: (confirmed: boolean) => void
+  disabled?: boolean
+}) {
+  const tr = (key: string, fallback: string): string => {
+    const value = t(key)
+    return value && value !== key ? value : fallback
+  }
+  const more = (shown: number, all: number) => all > shown ? <p className="mt-1 text-slate-500 dark:text-slate-400">{fillCount(tr('import_plan_more', 'and {count} more'), { count: importQuantityText(all - shown) })}</p> : null
+  const change = (line: StockChange) => (
+    <li key={`${line.productId}:${line.branch}`} className="flex items-baseline justify-between gap-3 py-0.5">
+      <span className="min-w-0 break-words">{line.name}{line.branch ? <span className="text-slate-500 dark:text-slate-400"> · {line.branch}</span> : null}</span>
+      <span className="shrink-0 tabular-nums">{importQuantityText(line.from)} → <strong>{importQuantityText(line.to)}</strong></span>
+    </li>
+  )
+  const refused = plan.refused
+  const fields = plan.fields || []
+  return (
+    <div className="space-y-3 text-left text-xs text-slate-700 dark:text-slate-200" data-import-plan="">
+      {refused?.count ? (
+        <section className="ui-error" role="alert">
+          <h4 className="font-semibold">{fillCount(tr('import_plan_refused', '{count} row(s) will be left out'), { count: importQuantityText(refused.count) })}</h4>
+          <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto">
+            {refused.rows.map((row) => <li key={row.rowNumber} className="break-words">{tr('row', 'Row')} {row.rowNumber}{row.identifier ? ` · ${row.identifier}` : ''}: {importRowMessageText(row.message, tr, row.code, row.params)}</li>)}
+          </ul>
+          {more(refused.rows.length, refused.count)}
+        </section>
+      ) : null}
+      {plan.zero.count ? (
+        <section className="rounded-xl border border-red-300 bg-red-50 p-3 dark:border-red-900/60 dark:bg-red-950/30">
+          <h4 className="font-semibold text-red-700 dark:text-red-300">{fillCount(tr('import_plan_zero', '{count} product(s) go to 0'), { count: importQuantityText(plan.zero.count) })}</h4>
+          <ul className="mt-1 max-h-48 overflow-y-auto">{plan.zero.lines.map(change)}</ul>
+          {more(plan.zero.lines.length, plan.zero.count)}
+          <label className="mt-2 flex items-center gap-2 font-semibold">
+            <input type="checkbox" checked={zeroConfirmed} disabled={disabled} onChange={(event) => onZeroConfirmed(event.target.checked)} />
+            <span>{tr('import_plan_zero_yes', 'Yes, set these to 0')}</span>
+          </label>
+        </section>
+      ) : null}
+      {plan.fraction?.count ? (
+        <section className="rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-900/60 dark:bg-amber-950/30">
+          <h4 className="font-semibold">{fillCount(tr('import_plan_fraction', '{count} count(s) are not whole. Is it right?'), { count: importQuantityText(plan.fraction.count) })}</h4>
+          <ul className="mt-1 max-h-40 overflow-y-auto">{plan.fraction.lines.map(change)}</ul>
+          {more(plan.fraction.lines.length, plan.fraction.count)}
+        </section>
+      ) : null}
+      {plan.lineCount ? (
+        <section className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+          <h4 className="flex items-baseline justify-between gap-3 font-semibold">
+            <span>{tr('stock', 'Stock')} · {importQuantityText(plan.lineCount)}</span>
+            <span className="tabular-nums">{importQuantityText(plan.totals.from)} → {importQuantityText(plan.totals.to)}</span>
+          </h4>
+          <ul className="mt-1 max-h-60 overflow-y-auto">{plan.lines.map(change)}</ul>
+          {more(plan.lines.length, plan.lineCount)}
+        </section>
+      ) : null}
+      {fields.length ? (
+        <section className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+          <h4 className="font-semibold">{tr('import_plan_fields', 'Product details that change')}</h4>
+          {fields.map((entry) => (
+            <details key={entry.field} className="mt-1" open={fields.length <= 3}>
+              <summary className="cursor-pointer">{importFieldLabel(entry.field, tr)} · {importQuantityText(entry.count)}</summary>
+              <ul className="ml-4 mt-0.5">
+                {entry.examples.map((example, index) => (
+                  <li key={index} className="break-words py-0.5">{example.name}: {importFieldValue(entry.field, example.from, tr)} → <strong>{importFieldValue(entry.field, example.to, tr)}</strong></li>
+                ))}
+              </ul>
+              <div className="ml-4">{more(entry.examples.length, entry.count)}</div>
+            </details>
+          ))}
+        </section>
+      ) : null}
+    </div>
+  )
+}

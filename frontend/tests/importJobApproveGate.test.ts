@@ -88,7 +88,7 @@ await runTest('the products modal uses one persisted server review instead of ad
   assert.match(modal, /<ProductServerImportReviewScreen/)
   assert.match(screen, /getImportJobReview\(jobId, \{ page, pageSize: PAGE_SIZE/)
   assert.match(screen, /updateImportJobDecisions\(jobId, \{ \[String\(row\.rowNumber\)\]: decisionFor\(choice\) \}\)/)
-  assert.match(screen, /approveImportJob\(jobId, \{ source: 'products_modal' \}\)/)
+  assert.match(screen, /approveImportJob\(jobId, \{ source: 'products_modal', \.\.\.\(zeroConfirmed \? \{ confirmZeroKey: zeroConfirmed \} : \{\}\) \}\)/)
 })
 
 await runTest('serious product warnings require a visible durable choice and approval is fail-closed', () => {
@@ -97,12 +97,13 @@ await runTest('serious product warnings require a visible durable choice and app
   assert.match(screen, /if \(needsDecision && !row\.decision\) return 'needs_decision'/)
   // Cost-edit authority is additive: all three existing fail-closed blockers
   // still apply, and a denied edit grant must block even a fully loaded review.
-  const disabledExpression = screen.match(/disabled=\{(!canEditCosts \|\| approving \|\| loadingRows \|\| unresolved > 0)\}/)?.[1]
-  assert.ok(disabledExpression, 'approval retains permission, in-flight, loading and unresolved-row guards')
-  const disabled = new Function('canEditCosts', 'approving', 'loadingRows', 'unresolved', `return ${disabledExpression}`)
+  // So does a list of products that go to 0 and has no yes yet.
+  const disabledExpression = screen.match(/disabled=\{(!canEditCosts \|\| approving \|\| loadingRows \|\| unresolved > 0 \|\| zeroOpen)\}/)?.[1]
+  assert.ok(disabledExpression, 'approval retains permission, in-flight, loading, unresolved-row and products-to-0 guards')
+  const disabled = new Function('canEditCosts', 'approving', 'loadingRows', 'unresolved', 'zeroOpen', `return ${disabledExpression}`)
   for (const canEditCosts of [false, true]) for (const approving of [false, true]) {
-    for (const loadingRows of [false, true]) for (const unresolved of [0, 1]) {
-      assert.equal(disabled(canEditCosts, approving, loadingRows, unresolved), !canEditCosts || approving || loadingRows || unresolved > 0)
+    for (const loadingRows of [false, true]) for (const unresolved of [0, 1]) for (const zeroOpen of [false, true]) {
+      assert.equal(disabled(canEditCosts, approving, loadingRows, unresolved, zeroOpen), !canEditCosts || approving || loadingRows || unresolved > 0 || zeroOpen)
     }
   }
   assert.match(screen, /const confirm = async[^]*?if \(!canEditCosts\) return/,

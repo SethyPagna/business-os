@@ -30,6 +30,8 @@ export function quantityCellText(value: unknown): string {
 }
 
 const PLAIN = /^\+?(?:\d+(?:\.\d*)?|\.\d+)$/
+// "1.200" can be 1200 or 1.2, exactly like "1,200". A fraction is not written with a closing 0; "1.125" and "0.500" are clear.
+const UNCLEAR_POINT = /^\+?[1-9]\d{0,2}\.\d{2}0$/
 const NEGATIVE = /^(?:-\s*[\d.,]*\d[\d.,]*|\([\d.,]*\d[\d.,]*\))$/
 const GROUPED = /^\+?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/
 
@@ -101,7 +103,7 @@ export function readImportQuantity(
   if (negative && !options.allowNegative) return { kind: 'refused', reason: 'negative', shown }
   let digits = negative ? text.replace(/[()\s-]/g, '') : text
   if (options.form === 'thousands' && GROUPED.test(digits)) digits = digits.replace(/,/g, '')
-  const parsed = PLAIN.test(digits) ? Number(digits) : Number.NaN
+  const parsed = PLAIN.test(digits) && !UNCLEAR_POINT.test(digits) ? Number(digits) : Number.NaN
   // A barcode pasted into the quantity column is not a count.
   if (!Number.isFinite(parsed) || parsed >= 1e9) return { kind: 'refused', reason: 'unreadable', shown }
   return { kind: 'number', value: negative && parsed !== 0 ? -parsed : parsed }

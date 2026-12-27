@@ -10,6 +10,8 @@ import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards'
 import { importPollDelayMs } from '../../utils/importPoll'
 import { visibleTimeout } from '../../utils/visibilityPolling.ts'
 import { importRowDetailText, type ImportReviewWarning } from './importRowText.ts'
+import ImportStockPlan, { useImportPlan } from './ImportStockPlan.tsx'
+import { importApprovalErrorText, importPlanNeedsALook } from './importPlan.ts'
 
 type TranslateFn = (key: string) => string | undefined
 type NotifyFn = (message: string, tone?: string) => void
@@ -88,6 +90,13 @@ export default function ServerImportReviewScreen({ jobId, label, source, t, noti
   // error; autoAttemptedRef makes the auto-approve fire once.
   const [autoFellBack, setAutoFellBack] = useState(false)
   const autoAttemptedRef = useRef(false)
+  // What the import is about to change; a refused approval reads it again, for the shop goes on selling meanwhile.
+  const [planRevision, setPlanRevision] = useState(0)
+  // Counts the times the server read the file once more (import_read_again): the status is followed again.
+  const [readAgain, setReadAgain] = useState(0)
+  const { plan, ready: planReady, error: planError } = useImportPlan(jobId, status === 'awaiting_review', planRevision)
+  const [zeroConfirmed, setZeroConfirmed] = useState('')
+  const zeroOpen = Boolean(plan?.zero.count && zeroConfirmed !== plan.zero.key)
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -125,7 +134,7 @@ export default function ServerImportReviewScreen({ jobId, label, source, t, noti
       cancelNextPoll?.()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobId])
+  }, [jobId, readAgain])
 
   useEffect(() => {
     // Skip the paged review fetch in the clean direct-apply case -- the screen
@@ -158,14 +167,22 @@ export default function ServerImportReviewScreen({ jobId, label, source, t, noti
     if (!beginSingleAction(approvingRef)) return
     setApproving(true)
     try {
-      await approveImportJob(jobId, { source, ...(confirmStockActions ? { confirmStockActions: true } : {}) })
+      await approveImportJob(jobId, { source, ...(confirmStockActions ? { confirmStockActions: true } : {}), ...(zeroConfirmed ? { confirmZeroKey: zeroConfirmed } : {}) })
       if (!auto) notify(tr('import_approved_now', 'Confirmed — the import is applying now.'), 'success')
       await onApproved()
     } catch (error) {
+      setPlanRevision((current) => current + 1)
+      if ((error as { code?: string } | null)?.code === 'import_read_again') {
+        autoAttemptedRef.current = false
+        setStatus('queued')
+        setReadAgain((current) => current + 1)
+        notify(importApprovalErrorText(error, tr), 'info')
+        return
+      }
       // Direct-apply hit an unexpected error: drop to the manual review so the
       // operator can see it and retry, rather than a dead-ended spinner.
       if (auto) setAutoFellBack(true)
-      notify(error instanceof Error ? error.message : tr('import_apply_failed', 'Could not approve import'), 'error')
+      notify(importApprovalErrorText(error, tr), 'error')
     } finally {
       finishSingleAction(approvingRef)
       setApproving(false)
@@ -173,15 +190,31 @@ export default function ServerImportReviewScreen({ jobId, label, source, t, noti
   }
 
   // Direct-apply mode: approve automatically once analysis reaches
-  // awaiting_review. Fires once; disabled after a fallback.
+  // awaiting_review, unless the plan has something to look at. Fires once;
+  // disabled after a fallback.
+  const needsALook = importPlanNeedsALook(plan)
   useEffect(() => {
     if (!autoApprove || autoFellBack) return
-    if (status !== 'awaiting_review') return
+    if (status !== 'awaiting_review' || !planReady || needsALook) return
     if (approvingRef.current || autoAttemptedRef.current) return
     autoAttemptedRef.current = true
     void confirm({ auto: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, autoApprove, autoFellBack])
+  }, [status, autoApprove, autoFellBack, planReady, needsALook])
+
+  const step = plan && needsALook ? <ImportStockPlan plan={plan} t={t} disabled={approving} zeroConfirmed={!zeroOpen} onZeroConfirmed={(yes) => setZeroConfirmed(yes ? plan.zero.key : '')} /> : null
+  if (step && autoApprove && !autoFellBack) {
+    return (
+      <div className="space-y-4">
+        <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{tr('import_review_title', 'Review before importing')} — {label}</h3>
+        {step}
+        <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+          <button type="button" className="btn-secondary" disabled={approving} onClick={() => void onReviewLater()}>{tr('review_later', 'Review later')}</button>
+          <button type="button" className="btn-primary" disabled={approving || zeroOpen} onClick={() => void confirm()}>{approving ? tr('approving', 'Approving...') : tr('confirm_import', 'Confirm & import')}</button>
+        </div>
+      </div>
+    )
+  }
 
   // Direct-apply mode (no second review): one progress state while the server
   // analyzes and we auto-approve; the modal closes on onApproved and the apply
@@ -201,6 +234,7 @@ export default function ServerImportReviewScreen({ jobId, label, source, t, noti
         <p className="text-xs text-slate-500 dark:text-slate-400">
           {jobError || (terminal ? status : (progressDetail || tr('import_applying_hint', 'Applying your reviewed import. This closes when it starts.')))}
         </p>
+        {planError ? <div role="alert" className="ui-error-field"><Sentences text={planError} /> <button type="button" className="btn-secondary text-sm" onClick={() => setPlanRevision((current) => current + 1)}>{tr('try_again', 'Try again')}</button></div> : null}
         <button type="button" className="btn-secondary text-sm" onClick={() => void onReviewLater()}>
           {tr('continue_in_background', 'Continue in background')}
         </button>
@@ -235,6 +269,7 @@ export default function ServerImportReviewScreen({ jobId, label, source, t, noti
         <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{tr('import_review_title', 'Review before importing')} — {label}</h3>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{summary || tr('import_review_no_actions', 'No actionable rows were found.')}</p>
       </div>
+      {step}
       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
         <label className="relative block">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -260,7 +295,7 @@ export default function ServerImportReviewScreen({ jobId, label, source, t, noti
       {jobError ? <p role="alert" className="ui-error-field"><Sentences text={jobError} /></p> : null}
       <div className="flex justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
         <button type="button" className="btn-secondary" disabled={approving} onClick={() => void onReviewLater()}>{tr('review_later', 'Review later')}</button>
-        <button type="button" className="btn-primary" disabled={approving || loadingRows} onClick={() => void confirm()}>{approving ? tr('approving', 'Approving…') : tr('confirm_import', 'Confirm & import')}</button>
+        <button type="button" className="btn-primary" disabled={approving || loadingRows || zeroOpen} onClick={() => void confirm()}>{approving ? tr('approving', 'Approving…') : tr('confirm_import', 'Confirm & import')}</button>
       </div>
     </div>
   )

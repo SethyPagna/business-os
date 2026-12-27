@@ -3,7 +3,7 @@
 // stripping) plus backend/src/money.ts's normalizePriceValue. Exact
 // behavioral port -- no native/Node dependencies in the original either.
 
-import { MAX_MONEY_ABS, roundMoney4, sellingPriceCeilCent } from './moneyPrecision'
+import { MAX_MONEY_ABS, roundMoney2, roundMoney4, sellingPriceCeilCent } from './moneyPrecision'
 
 const KHMER_ZERO = 0x17e0
 const ARABIC_INDIC_ZERO = 0x0660
@@ -117,6 +117,33 @@ export function parseImportCost(value: unknown): number | null | 'invalid' {
   const number = parseImportNumericValue(value, NaN)
   if (!Number.isFinite(number) || number < 0 || number > MAX_MONEY_ABS || !Number.isSafeInteger(Math.round(number * 10000))) return 'invalid'
   try { return roundMoney4(number) } catch { return 'invalid' }
+}
+
+/**
+ * True when a figure from a file is the stored figure as this app writes it into an export: a price raised to the next cent,
+ * a cost to the nearest one. Such a cell changes nothing: 2.17 beside a stored 2.161 is the same price come back.
+ */
+export function isStoredAmountAsShown(stored: unknown, given: unknown): boolean {
+  if (typeof given !== 'number') return false
+  const kept = Number(stored ?? 0)
+  if (!Number.isFinite(kept) || kept < 0) return false
+  try { return given === roundMoney2(kept) || given === sellingPriceCeilCent(kept) } catch { return false }
+}
+
+/**
+ * The product export writes what every branch held (Branch_Stock_JSON) beside Stock_Quantity, so a file that comes back says
+ * itself whether anyone changed the figure. null: not an exported row. `single`: at most one branch held stock, so the figure
+ * can only mean that branch.
+ */
+export function exportedStockCell(row: Record<string, unknown>, quantity: number): { untouched: boolean; single: boolean } | null {
+  let branches: Array<{ branch_name?: unknown; quantity?: unknown }>
+  try { branches = JSON.parse(String(row.branch_stock_json ?? '')) } catch { return null }
+  if (!Array.isArray(branches)) return null
+  const held = (list: typeof branches) => list.reduce((sum, branch) => sum + (Number(branch?.quantity) || 0), 0)
+  const named = String(row.branch ?? '').trim().toLowerCase()
+  const own = branches.filter((branch) => String(branch?.branch_name ?? '').trim().toLowerCase() === named)
+  const same = (value: number) => Math.abs(value - quantity) < 1e-9
+  return { untouched: same(held(branches)) || same(held(own)), single: branches.filter((branch) => Number(branch?.quantity) > 0).length <= 1 }
 }
 
 export function importCostSource(row: Record<string, unknown>, fields: readonly string[]): unknown {

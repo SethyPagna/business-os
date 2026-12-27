@@ -165,6 +165,15 @@ export function getImportJobReport(id: string | number): Promise<unknown> {
   )
 }
 
+/** The step before applying: stock and product fields from and to, products that go to 0, refused rows. */
+export function getImportJobStockPlan(id: string | number): Promise<unknown> {
+  return route(
+    `importJobs:stockPlan:${id}`,
+    () => apiFetch('GET', `/api/import-jobs/${encodeId(id)}/stock-plan`),
+    null,
+  )
+}
+
 export function updateImportJobDecisions(id: string | number, decisions: ImportJobPayload = {}): Promise<unknown> {
   return route(
     `importJobs:decisions:${id}`,
@@ -269,7 +278,8 @@ export function startImportJob(id: string | number, options: ImportJobOptions = 
 // apply any conflicted plan (see cloudflare/src/routes/importJobs.ts's
 // requires_stock_action_confirmation check). Harmless for every other import
 // type and for a stock-action import with no conflicts.
-export function approveImportJob(id: string | number, options: ImportJobOptions & { confirmStockActions?: boolean } = {}): Promise<unknown> {
+// `confirmZeroKey` is the person's yes to exactly the products the plan listed as going to 0.
+export function approveImportJob(id: string | number, options: ImportJobOptions & { confirmStockActions?: boolean; confirmZeroKey?: string } = {}): Promise<unknown> {
   // See IMPORT_JOB_SYNC_ACTION_TIMEOUT_MS's comment above -- approve
   // immediately flips status and enqueues the apply phase, which is fast on
   // its own, but this route is what Part-254-class false "server offline"
@@ -277,7 +287,10 @@ export function approveImportJob(id: string | number, options: ImportJobOptions 
   // preflight call in the same UI action was the slow one -- this timeout
   // is raised too for the same margin-of-safety reason Reset's write got
   // raised, not because /approve itself is known to be slow).
-  const extraBody = options.confirmStockActions ? { confirm_stock_actions: true } : {}
+  const extraBody = {
+    ...(options.confirmStockActions ? { confirm_stock_actions: true } : {}),
+    ...(options.confirmZeroKey ? { confirm_zero_key: options.confirmZeroKey } : {}),
+  }
   return runImportJobAction(id, 'approve', options, IMPORT_JOB_SYNC_ACTION_TIMEOUT_MS, extraBody)
 }
 
