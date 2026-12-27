@@ -1510,7 +1510,7 @@ export async function replayStockSession(env: Env, user: SessionUser, direction:
   // A redo receives again: a cost or a discount in the session needs the right that entering it needed. An unset cost is not an entered one.
   if (direction === 'redo') {
     const entered = request.items.map(({ unit_cost_usd: cost, ...line }) => (cost == null ? line : { ...line, unit_cost_usd: cost }))
-    if (hasAcquisitionCostInput({ items: entered }, user)) fail('Entering costs on received stock needs Edit product costs.', 403, 'product_cost_edit_required')
+    if (hasAcquisitionCostInput({ items: entered }, user)) fail('Entering receipt costs needs Edit product costs.', 403, 'product_cost_edit_required')
     refuseDiscountWithoutPrice(user, request)
   }
   const targetStatus = direction === 'undo' ? 'redoable' : 'undoable'
