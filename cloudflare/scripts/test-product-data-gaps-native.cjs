@@ -289,7 +289,7 @@ async function main() {
     const actor = { id: 7, name: 'Admin' }
     const replay = (direction, payload, canEditCosts = true) => lib.replayProductConflictMark(h.db, actor, canEditCosts, direction, payload)
     const payload = { applier: 'product.conflict_mark', product_id: 2, mark: 'zero_cost_confirmed', set: true }
-    await assert.rejects(replay('undo', payload, false), error => error.code === 'undo_refused' && error.statusCode === 409)
+    await assert.rejects(replay('undo', payload, false), error => error.code === 'zero_cost_rights_required' && error.statusCode === 409)
     await replay('undo', payload)
     assert.ok(ids(await get('/data-gaps?kind=unknown_cost&limit=100')).includes(2), 'undo brings the product back to the list')
     await assert.rejects(replay('undo', payload), error => error.code === 'undo_already_done')

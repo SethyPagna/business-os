@@ -224,6 +224,12 @@ export function applierAlsoActionDenied(user: SessionUser, applier: { permission
   return getActionTier(user, applier.permission, applier.alsoAction) === 'none'
 }
 
+/** What a replay of a Conflicts decision answers when the person may not use Conflicts; the name is the one on the roles page. */
+export const CONFLICTS_ACCESS_REFUSAL = {
+  error: 'A decision in Conflicts needs the right "Merge duplicates and edits that merge".',
+  code: 'product_conflicts_access_required',
+} as const
+
 // ---------------------------------------------------------------------------
 // product.merge -- reload-durable undo/redo for a duplicate-product merge.
 //
@@ -1570,12 +1576,11 @@ function legacyMergeExpectation(
 
 // Checks the derived state of the whole run now, and returns one in-batch
 // twin per fold (index = the fold's position) that aborts that fold's undo
-// batch through a malformed JSON path if its products change in between. Null
-// for a fingerprinted snapshot, which assertMergeStateUnchanged has checked.
+// batch through a malformed JSON path if its products change in between. Only
+// for a snapshot without a fingerprint (undoSavedMerge).
 async function assertLegacyMergeUnchanged(
-  db: ReturnType<typeof getDb>, reversals: MergeReversal[], expected: string | undefined, canChangeProductImages: boolean,
-): Promise<AtomicMergeStatement[] | null> {
-  if (expected) return null
+  db: ReturnType<typeof getDb>, reversals: MergeReversal[], canChangeProductImages: boolean,
+): Promise<AtomicMergeStatement[]> {
   const folds: LegacyMergeFold[] = []
   for (const reversal of reversals) {
     const fold = legacyMergeFold(reversal)
@@ -2626,37 +2631,50 @@ async function buildMergeReversalStatements(env: Env, r: MergeReversal, canChang
   return stmts
 }
 
-async function applyMergeReversal(
-  env: Env, r: MergeReversal, canChangeProductImages = true, legacyGuard?: AtomicMergeStatement,
+const mergeChangedMeanwhile = () => new UndoConflictError(
+  'These products changed while the merge was being undone, so the undo stopped before overwriting that change.', UNDO_RECORD_CHANGED_CODE)
+
+/**
+ * Undoes one saved merge, or every fold of a bulk merge, and marks the record reversed. The newest fold goes first: a later fold may have folded into a lot an
+ * earlier one moved, so only that order gives the old state back.
+ *
+ * With a fingerprint, all of it is ONE batch. In front stand the comparisons once more, made inside the batch: the record is still applied, and every row is
+ * still the one just compared. A sale, a removal or a second Undo in between stops the whole undo.
+ * Without one (before 5 Sep 2026) each fold is a batch behind its own check from assertLegacyMergeUnchanged.
+ */
+async function undoSavedMerge(
+  env: Env, snapshotId: number, reversals: MergeReversal[], fingerprint: string | undefined, canChangeProductImages: boolean,
 ): Promise<void> {
   const db = getDb(env)
-  const statements = await buildMergeReversalStatements(env, r, canChangeProductImages)
-  if (!legacyGuard) {
-    await executeStockTransaction(db, statements, 'retry')
+  const markReversed = { sql: "UPDATE undo_snapshots SET status = 'reversed', updated_at = CURRENT_TIMESTAMP WHERE id = @id", params: { id: snapshotId } }
+  if (!fingerprint) {
+    await assertMergeStateUnchanged(db, reversals)
+    const legacyGuards = await assertLegacyMergeUnchanged(db, reversals, canChangeProductImages)
+    for (let i = reversals.length - 1; i >= 0; i--) {
+      const statements = await buildMergeReversalStatements(env, reversals[i], canChangeProductImages)
+      try {
+        await executeStockTransaction(db, [legacyGuards[i], ...statements], 'retry')
+      } catch (error) {
+        if (/JSON path error|product_merge_changed/i.test(String((error as Error)?.message ?? error))) throw mergeChangedMeanwhile()
+        throw error
+      }
+    }
+    await db.prepare(markReversed.sql).run(markReversed.params)
     return
   }
-  // assertLegacyMergeUnchanged's in-batch twin runs first, inside the batch.
+  const statements: AtomicMergeStatement[] = [{
+    sql: "SELECT CASE WHEN EXISTS(SELECT 1 FROM undo_snapshots WHERE id = @id AND status = 'applied') THEN 1 ELSE json_extract('', '$') END AS merge_applied_guard",
+    params: { id: snapshotId },
+  }]
+  await assertMergeStateUnchanged(db, reversals, fingerprint, statements)
+  for (let i = reversals.length - 1; i >= 0; i--) statements.push(...await buildMergeReversalStatements(env, reversals[i], canChangeProductImages))
   try {
-    await executeStockTransaction(db, [legacyGuard, ...statements], 'retry')
+    await executeStockTransaction(db, [...statements, markReversed], 'retry')
   } catch (error) {
-    if (/JSON path error|product_merge_changed/i.test(String((error as Error)?.message ?? error))) {
-      throw new UndoConflictError('These products changed while the merge was being undone, so the undo stopped before overwriting that change.', UNDO_RECORD_CHANGED_CODE)
-    }
-    throw error
-  }
-}
-
-// Undo a whole bulk merge: replay each fold's reversal in REVERSE application
-// order. Order matters -- a later fold in a group folded into batches an
-// earlier fold had already moved onto the keeper, so peeling the newest fold
-// first restores the keeper to the exact state the next-oldest reversal was
-// captured against. Each reversal runs in its own batch (validating the two
-// products still exist); a cleanup undo is a rare admin op, not a hot path.
-async function applyBulkMergeReversal(
-  env: Env, reversals: MergeReversal[], canChangeProductImages = true, legacyGuards?: AtomicMergeStatement[] | null,
-): Promise<void> {
-  for (let i = reversals.length - 1; i >= 0; i--) {
-    await applyMergeReversal(env, reversals[i], canChangeProductImages, legacyGuards?.[i])
+    if (!/malformed JSON/i.test(String((error as Error)?.message ?? error))) throw error
+    const now = await db.prepare('SELECT status FROM undo_snapshots WHERE id = ?').get<{ status: string }>([snapshotId])
+    if (now?.status !== 'applied') throw new UndoConflictError('This merge has already been undone.', UNDO_ALREADY_DONE_CODE)
+    throw mergeChangedMeanwhile()
   }
 }
 
@@ -4405,11 +4423,8 @@ const APPLIERS: Record<string, UndoApplierDef> = {
 
       if (ctx.direction === 'undo') {
         if (String(snap.status) !== 'applied') throw new UndoConflictError('This merge has already been undone.', UNDO_ALREADY_DONE_CODE)
-        await assertMergeStateUnchanged(db, [reversal], reversal.mergedStateFingerprint)
         const canChangeImages = !!ctx.user && getActionTier(ctx.user, 'products', 'image') === 'full'
-        const legacyGuards = await assertLegacyMergeUnchanged(db, [reversal], reversal.mergedStateFingerprint, canChangeImages)
-        await applyMergeReversal(ctx.env, reversal, canChangeImages, legacyGuards?.[0])
-        await db.prepare("UPDATE undo_snapshots SET status = 'reversed', updated_at = CURRENT_TIMESTAMP WHERE id = @id").run({ id: snapshotId })
+        await undoSavedMerge(ctx.env, snapshotId, [reversal], reversal.mergedStateFingerprint, canChangeImages)
       } else {
         if (String(snap.status) !== 'reversed') throw new UndoConflictError('This merge is already in place; there is nothing to redo.', UNDO_ALREADY_DONE_CODE)
         if (!mergeFoldFn) throw new Error('This merge cannot be redone in the current server build.')
@@ -4454,7 +4469,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
   // Payload shape: { applier: 'product.merge.bulk', snapshot_id }. The snapshot
   // holds { reversals: MergeReversal[] } -- every fold from one whole-catalog
   // POST /merge-duplicates run, in application order. UNDO replays them in
-  // reverse (applyBulkMergeReversal); REDO re-runs the folds forward
+  // reverse (undoSavedMerge); REDO re-runs the folds forward
   // (redoBulkMergeFolds) and overwrites the snapshot with the fresh reversals.
   // Same granular gate as the single merge (products -> merge_duplicates, full).
   'product.merge.bulk': {
@@ -4485,11 +4500,8 @@ const APPLIERS: Record<string, UndoApplierDef> = {
 
       if (ctx.direction === 'undo') {
         if (String(snap.status) !== 'applied') throw new UndoConflictError('This merge has already been undone.', UNDO_ALREADY_DONE_CODE)
-        await assertMergeStateUnchanged(db, reversals, mergedStateFingerprint)
         const canChangeImages = !!ctx.user && getActionTier(ctx.user, 'products', 'image') === 'full'
-        const legacyGuards = await assertLegacyMergeUnchanged(db, reversals, mergedStateFingerprint, canChangeImages)
-        await applyBulkMergeReversal(ctx.env, reversals, canChangeImages, legacyGuards)
-        await db.prepare("UPDATE undo_snapshots SET status = 'reversed', updated_at = CURRENT_TIMESTAMP WHERE id = @id").run({ id: snapshotId })
+        await undoSavedMerge(ctx.env, snapshotId, reversals, mergedStateFingerprint, canChangeImages)
       } else {
         if (String(snap.status) !== 'reversed') throw new UndoConflictError('This merge is already in place; there is nothing to redo.', UNDO_ALREADY_DONE_CODE)
         const fresh = await redoBulkMergeFolds(ctx.env, ctx.user, reversals)
