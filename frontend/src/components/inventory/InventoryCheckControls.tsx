@@ -1,5 +1,6 @@
-import type { Ref } from 'react'
+import type { ReactNode, Ref } from 'react'
 import FilterMenu, { type FilterOption, type FilterSection } from '../shared/FilterMenu.tsx'
+import { isMultiActive, toggleMultiValue } from '../../utils/multiSelect.ts'
 import ScanSearchButton from '../shared/ScanSearchButton.tsx'
 import SearchInput from '../shared/SearchInput.tsx'
 import { isImeComposingKey } from '../../utils/imeComposition.ts'
@@ -65,16 +66,20 @@ type Props = {
   onCheckedOn?: (day: string) => void
   /** Inside a task's bar: on a phone Scan and Filters are as large as Back beside them. */
   touch?: boolean
+  /** The branch chip beside Search (All, one or several). Given, the branch is not also a Filters choice. */
+  branchPick?: ReactNode
   t: (key: string) => string
 }
 
-export default function InventoryCheckControls({ query, onQueryChange, onQuerySubmit, searchRef, scanLabelled = false, filters, onFiltersChange, onClear, fields, branches, brands = [], categories = [], inSession = false, showStateFilter = true, limited = {}, wired = false, groupings, days = [], checkedOn = '', onCheckedOn, touch = false, t }: Props) {
+export default function InventoryCheckControls({ query, onQueryChange, onQuerySubmit, searchRef, scanLabelled = false, filters, onFiltersChange, onClear, fields, branches, brands = [], categories = [], inSession = false, showStateFilter = true, limited = {}, wired = false, groupings, days = [], checkedOn = '', onCheckedOn, touch = false, branchPick, t }: Props) {
   const soleBranch = branches.length === 1
+  // Stock state, check state, brand and category take several choices at once, with All alone (owner, 27 Dec 2026). The older list (ic_wired off) takes one.
   const choice = (key: typeof FILTER_KEYS[number], value: string, text: string): FilterOption => ({
-    id: value === '' ? 'all' : value, label: text, active: filters[key] === value, onClick: () => onFiltersChange({ [key]: value }),
+    id: value === '' ? 'all' : value, label: text, active: value === '' ? filters[key] === '' : wired ? isMultiActive(filters[key], value) : filters[key] === value,
+    onClick: () => { const next = value === '' || !wired ? value : toggleMultiValue(filters[key], value); onFiltersChange({ [key]: next === 'all' ? '' : next }) },
   })
   const section = (key: typeof FILTER_KEYS[number], text: string, options: Array<[string, string]>, searchable = false, capped = false): FilterSection => ({
-    id: key, label: text, searchable, description: capped ? t('inventory_check_filter_options_limited') : undefined,
+    id: key, label: text, searchable, multiple: wired, description: capped ? t('inventory_check_filter_options_limited') : undefined,
     options: [choice(key, '', t('all')), ...options.map(([value, optionText]) => choice(key, value, optionText))],
   })
 
@@ -100,9 +105,10 @@ export default function InventoryCheckControls({ query, onQueryChange, onQuerySu
     groupChoiceOption('none', t('inventory_check_group_none'), !grouped),
   ] })
   if (!grouped) sections.push({ id: 'sort', label: t('sort'), options: sortOptions })
-  if (!soleBranch) sections.push({
+  if (!soleBranch && !branchPick) sections.push({
     id: 'branchId', label: t('branch'), searchable: true,
-    options: [choice('branchId', '', t('all_branches')), ...branches.map(branch => choice('branchId', String(branch.id), branch.name))],
+    options: [{ id: 'all', label: t('all_branches'), active: filters.branchId === '', onClick: () => onFiltersChange({ branchId: '' }) },
+      ...branches.map(branch => ({ id: String(branch.id), label: branch.name, active: filters.branchId === String(branch.id), onClick: () => onFiltersChange({ branchId: String(branch.id) }) }))],
   })
   if (days.length && onCheckedOn) sections.push({ id: 'checkedOn', label: t('inventory_check_last_checked'), options: [
     { id: 'all', label: t('all'), active: checkedOn === '', onClick: () => onCheckedOn('') },
@@ -115,13 +121,14 @@ export default function InventoryCheckControls({ query, onQueryChange, onQuerySu
   if (fields.stock) sections.push(section('stockState', t('stock_status'), [['in_stock', t('in_stock')], ['low_stock', t('low_stock')], ['out_of_stock', t('out_of_stock')]]))
   if (fields.brand && brands.length) sections.push(section('brand', t('brand'), brands.map(brand => [brand, brand]), true, limited.brands))
   if (fields.category && categories.length) sections.push(section('category', t('category'), categories.map(category => [category, category]), true, limited.categories))
-  const activeCount = countActiveFilters(filters, { branch: !soleBranch, state: showStateFilter && !wired, group: !!groupings?.length }) + (checkedOn ? 1 : 0)
+  const activeCount = countActiveFilters(filters, { branch: !soleBranch && !branchPick, state: showStateFilter && !wired, group: !!groupings?.length }) + (checkedOn ? 1 : 0)
 
   return (
     <div className="flex min-w-0 items-center gap-1" data-inventory-check-controls data-inventory-check-search-row>
       <SearchInput id="inventory-check-search" value={query} onChange={onQueryChange} inputRef={searchRef}
         ariaLabel={t('search')} placeholder={t('search')} className="block min-w-0 flex-1" inputClassName="h-10"
         onKeyDown={event => { if (event.key === 'Enter' && !isImeComposingKey(event)) { event.preventDefault(); onQuerySubmit(event.currentTarget.value) } }} />
+      {branchPick}
       {/* A scan only fills Search and narrows the list; nothing is saved or picked for the person. */}
       <ScanSearchButton onDetected={onQuerySubmit} showLabel={scanLabelled} t={t} className={touch ? 'max-lg:min-h-11 max-lg:min-w-11' : ''} />
       <FilterMenu label={t('filters')} activeCount={activeCount} sections={sections} onClear={onClear} iconOnly large triggerClassName={touch ? 'max-lg:min-h-11 max-lg:min-w-11' : ''} />

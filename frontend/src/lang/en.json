@@ -8126,6 +8126,7 @@
   "inventory_check_created_by": "Created by",
   "inventory_check_started": "Started",
   "inventory_check_counts_load_failed": "Counts not loaded. Try again.",
+  "inventory_check_count_one_branch": "Choose one branch to count.",
   "inventory_check_filter_creator_mine": "Mine",
   "inventory_check_sessions_empty": "No count sessions yet.",
   "inventory_check_sessions_no_match": "No count sessions match these filters.",

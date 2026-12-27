@@ -8126,6 +8126,7 @@
   "inventory_check_created_by": "បង្កើតដោយ",
   "inventory_check_started": "ចាប់ផ្តើម",
   "inventory_check_counts_load_failed": "មិនបានផ្ទុកការរាប់។ សូមព្យាយាមម្ដងទៀត។",
+  "inventory_check_count_one_branch": "ជ្រើសសាខាតែមួយ ដើម្បីរាប់។",
   "inventory_check_filter_creator_mine": "របស់ខ្ញុំ",
   "inventory_check_sessions_empty": "មិនទាន់មានវគ្គរាប់ស្តុកនៅឡើយទេ។",
   "inventory_check_sessions_no_match": "គ្មានវគ្គរាប់ស្តុកត្រូវនឹងតម្រងទាំងនេះទេ។",

@@ -44,6 +44,8 @@ import InventoryCheckListRows, { InventoryCheckIssueBar, InventoryCheckListHeade
 import InventoryCheckTaskDetailsSheet from './InventoryCheckTaskDetails.tsx'
 import InventoryCheckTasksPager from './InventoryCheckTasksPager.tsx'
 import InventoryCheckCountDetailsSheet from './InventoryCheckCountDetails.tsx'
+import BranchPick from '../shared/BranchPick.tsx'
+import { isMultiActive, parseMultiValues, toggleMultiValue } from '../../utils/multiSelect.ts'
 import { useInventoryCheckOutsideCounts } from './useInventoryCheckOutsideCounts.ts'
 import InventoryCheckTasksList, { TaskMoreButton, TaskNumber, TaskPicker, TasksHeader, TasksReadError, TaskStateChip } from './InventoryCheckTasksList.tsx'
 import { inventoryCheckTasksOff, useInventoryCheckTasks } from './useInventoryCheckTasks.ts'
@@ -66,7 +68,7 @@ import { groupedListLoaded, loadGroupedList } from './inventoryCheckGroupChunk.t
 import { activeBranchRows, soleActiveBranch } from '../../utils/branchCollapse.ts'
 import { projectProduct } from './inventoryCheckProject.ts'
 import type { PromotionRule } from '../../utils/promotionRules.ts'
-import { loadWired, mergeWiredRows, NotWired, patchWiredLots, patchWiredRaw, readWiredRows, rememberWiredMode, wiredMode, wiredResult, type Branch, type WiredAccess, type WiredDeps, type WiredExtras, type WiredList, type WiredRaw } from './inventoryWired.ts'
+import { loadWired, mergeWiredRows, NotWired, patchWiredLots, patchWiredRaw, readWiredRows, rememberWiredMode, wiredMode, wiredResult, chosenBranchIds, type Branch, type WiredAccess, type WiredDeps, type WiredExtras, type WiredList, type WiredRaw } from './inventoryWired.ts'
 import { withAppliedStock } from './inventoryCheckApprovalLines.ts'
 import { withAppliedRowStock } from './inventoryCheckAppliedRows.ts'
 import { useInventoryCheckApproval } from './useInventoryCheckApproval.ts'
@@ -119,7 +121,7 @@ type ProductsResult = {
   capabilities?: { groupings?: Array<'checked' | 'category'>; fixStock?: boolean; approveCounts?: boolean; lotCounts?: boolean; directSet?: boolean; lotLinesPerSubmission?: number; productsPerSubmission?: number }
 }
 /** creatorName rides along from the Sessions list: the single-session read does not send it. */
-type Selection = { branchId: string; sessionId: string; /** The count task being counted (the Tasks section's task view); '' or absent: the board. */ taskId?: string; /** The branch list the Tasks board read before choosing the sole branch: the remount takes it along instead of reading it again. */ knownBranches?: Branch[]; creatorName?: string | null; bootstrapIntent?: ControlIntent; /** The open count was reached from the Tasks list, so leaving it goes back there. */ fromTasks?: boolean }
+type Selection = { branchId: string; sessionId: string; /** The count task being counted (the Tasks section's task view); '' or absent: the board. */ taskId?: string; /** The branch list the Tasks board read before choosing the sole branch: the remount takes it along instead of reading it again. */ knownBranches?: Branch[]; creatorName?: string | null; bootstrapIntent?: ControlIntent; /** The open count was reached from the Tasks list, so leaving it goes back there. */ fromTasks?: boolean; /** Several branches chosen for looking: a comma list of two or more ids; `branchId` is then ''. */ look?: string }
 /** What the remount after the sole branch was found carries: the open request's answer, so the remount sends no second list request. */
 type WiredSeed = { list: WiredList; branches: Branch[]; extras: WiredExtras }
 type Section = 'products' | 'sessions' | 'tasks'
@@ -248,10 +250,10 @@ function InventorySelection({ boundary, access, isCurrent }: { boundary: string;
   const changeSelection = (next: Selection) => {
     // The branch list the Tasks board found travels with the selection: Back, a task and a branch choice never read it again.
     const value = next.knownBranches || !selected.current.knownBranches ? next : { ...next, knownBranches: selected.current.knownBranches }
-    if (selected.current.branchId === value.branchId && selected.current.sessionId === value.sessionId && (selected.current.taskId ?? '') === (value.taskId ?? '')) return
+    if (selected.current.branchId === value.branchId && selected.current.sessionId === value.sessionId && (selected.current.taskId ?? '') === (value.taskId ?? '') && (selected.current.look ?? '') === (value.look ?? '')) return
     selected.current = value; setSelection(value)
   }
-  return <InventoryWorkspace key={`${selection.branchId}:${selection.sessionId}:${selection.taskId ?? ''}`} boundary={boundary} access={access} selection={selection} onSelect={changeSelection} heldDrafts={heldDrafts.current} isCurrent={() => isCurrent() && selected.current === selection} />
+  return <InventoryWorkspace key={`${selection.branchId}:${selection.sessionId}:${selection.taskId ?? ''}:${selection.look ?? ''}`}boundary={boundary} access={access} selection={selection} onSelect={changeSelection} heldDrafts={heldDrafts.current} isCurrent={() => isCurrent() && selected.current === selection} />
 }
 
 /** One icon-only action: the translated name is both its tooltip and its accessible name. */
@@ -323,7 +325,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const searchRef = useRef<HTMLInputElement | null>(null)
   const [searchFocus, setSearchFocus] = useState(0)
   const [gunScan, setGunScan] = useState<{ code: string; token: number; origin: ScanOrigin } | null>(null)
-  const [filters, setFilters] = useState<InventoryCheckFilters>({ ...(bootstrapIntent?.filters ?? initialFilters), branchId })
+  // What the list shows: the branch being counted, or the several chosen for looking.
+  const [filters, setFilters] = useState<InventoryCheckFilters>({ ...(bootstrapIntent?.filters ?? initialFilters), branchId: selection.look || branchId })
   const [pagination, setPagination] = useState<{ section: Section; page: number }>(bootstrapIntent?.pagination ?? { section, page: 1 })
   const page = pagination.section === section ? pagination.page : 1
   const setPage = (value: number) => setPagination({ section, page: value })
@@ -542,12 +545,12 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         } else {
           const stepScope = JSON.stringify([{ ...params, page: undefined }, section, refresh])
           // ic_wired: the Products rows plus the overlay. Only the products list of one branch or all branches: a session's own list and the all-branches Issues view keep today's path.
-          if (!sessionId && wiredMode() !== 'old' && ((!params.checkState && !params.checkedOn) || branchId)) {
+          if (!sessionId && wiredMode() !== 'old' && ((!params.checkState && !params.checkedOn) || params.branchId)) {
             const epoch = currentDataEpoch()
             const seed = wiredSeed.current
             wiredSeed.current = null
             try {
-              const result = await loadWired({ params: { ...asked, branchId }, known: wiredKnown.current, seed: seed?.list ?? null, skipSummary: taskView || summaryScope.current === stepScope, bypassStore: refresh > 0, access: wiredAccess, deps: wiredDeps, signal: abort.signal })
+              const result = await loadWired({ params: { ...asked, branchId: params.branchId },known: wiredKnown.current, seed: seed?.list ?? null, skipSummary: taskView || summaryScope.current === stepScope, bypassStore: refresh > 0, access: wiredAccess, deps: wiredDeps, signal: abort.signal })
               await chunkIn(result.raw.list.grouping)
               if (!publish()) return
               // The data epoch moved while this was in flight: the answer belongs to the old epoch, so it is dropped and the screen reads again.
@@ -699,7 +702,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     if (!raw || !rowIds.length || !current()) return
     const epoch = currentDataEpoch(), key = requestKey
     try {
-      const fresh = await readWiredRows(rowIds, raw.branchId, wiredDeps, wiredAccess)
+      const fresh = await readWiredRows(rowIds, raw.branchIds?.join(',') ?? raw.branchId, wiredDeps, wiredAccess)
       const latest = wiredRaw.current
       if (!latest || !current() || queryFence.current !== key || currentDataEpoch() !== epoch) return
       const next = mergeWiredRows(latest, fresh)
@@ -745,7 +748,10 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   // Another branch remounts the list; the typed counts are kept on this device per branch (and per task), so nothing is lost and nothing is asked.
   function changeFilters(patch: Partial<InventoryCheckFilters>) {
     if (controlsLocked) return
-    if (patch.branchId !== undefined && patch.branchId !== branchId) { onSelect({ branchId: patch.branchId, sessionId: '' }); return }
+    if (patch.branchId !== undefined && patch.branchId !== (selection.look || branchId)) {
+      const several = patch.branchId.includes(',')
+      onSelect({ branchId: several ? '' : patch.branchId, sessionId: '', ...(several ? { look: patch.branchId } : {}) }); return
+    }
     setFilters(previous => ({ ...previous, ...patch, ...(patch.group && patch.group !== 'none' ? NAME_ORDER : {}) })); setPage(1); setScan(null)
   }
   function changeSessionFilters(patch: Partial<SessionListFilters>) {
@@ -755,7 +761,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   // Clears search, dates and every Filters-menu choice (Sort included). A chosen branch is a selection, so clearing it re-selects "all branches".
   function clearFilters() {
     if (controlsLocked) return
-    if (branchId && branches.length > 1) { onSelect({ branchId: '', sessionId: '' }); return }
+    if ((branchId || selection.look) && branches.length > 1) { onSelect({ branchId: '', sessionId: '' }); return }
     if (section === 'sessions') { setSessionFilters(initialSessionFilters); setSessionRange(statsPresetRange('all')) } else {
       setFilters(previous => ({ ...initialFilters, branchId: previous.branchId }))
       setQuery(''); setAppliedQuery(''); setScan(null)
@@ -1212,12 +1218,18 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     ...(data?.capabilities?.fixStock && chipCounts?.waiting === undefined && chipCounts?.pending !== undefined ? [{ value: 'pending', label: tr('inventory_check_approval_pending', 'Attention!'), count: chipCounts.pending }] : [])]
   const rowEditing = Object.values(editingRows).some(Boolean)
   const controlsLocked = busy || !!createAttempt.current || rowEditing
-  // The date chips (the wired list at one branch only: counts are per branch, and the server sends no days for too many products). The chosen day stays on the rail even if the summary stops listing it, so "All" is always one tap away.
-  const dayChips = wiredNow && !sessionId && section === 'products' && branchId && !tooLarge ? dayChipsOf(checkDaysOf(data?.summary), filters.checkedOn ?? '') : []
+  // The date chips (the wired list with a branch or several chosen: counts are per branch, and the server sends no days for too many products). The chosen day stays on the rail even if the summary stops listing it, so "All" is always one tap away.
+  const dayChips = wiredNow && !sessionId && section === 'products' && filters.branchId && !tooLarge ? dayChipsOf(checkDaysOf(data?.summary), filters.checkedOn ?? '') : []
   // The row stays on screen while a read is under way (the chips wait, the counting buttons are disabled): it never flickers away with the list.
   const barShown = checkInfo && section !== 'sessions' && (access.canCheck || dayChips.length > 0)
   // "Not checked" products have no date, so a date beside it would always be an empty list: choosing a date leaves that status.
-  function chooseDay(day: string) { changeFilters({ checkedOn: day, ...(day && filters.checkState === 'not_checked' ? { checkState: '' } : {}) }) }
+  function chooseDay(day: string) { changeFilters({ checkedOn: day, ...(day && isMultiActive(filters.checkState, 'not_checked') ? { checkState: parseMultiValues(filters.checkState).filter(value => value !== 'not_checked').join(',') } : {}) }) }
+  // The rail takes several states at once with All alone; the older list (one state per read) takes one.
+  function chooseCheckState(value: string) {
+    const next = !value || !wiredNow ? value : toggleMultiValue(filters.checkState, value)
+    const checkState = next === 'all' ? '' : next
+    changeFilters({ checkState, ...(isMultiActive(checkState, 'not_checked') ? { checkedOn: '' } : {}) })
+  }
   // Typing is read after a pause. A row being edited holds the list still (the controls are disabled), so the pause restarts once it is done.
   useEffect(() => {
     if (query === appliedQuery || controlsLocked) return
@@ -1310,7 +1322,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const rights = effectivePermissions(user)
   const offered = fresh && !!detail && data?.capabilities?.fixStock === true
   const fixOpening = offered && detail && canWriteToServer && rights.can('inventory', 'adjust')
-    ? fixStockOpening(detail, { session: sessionId && session ? { id: sessionId, branchId: Number(session.branch_id) } : null, observation: observations[String(detail.id)], listBranchId: filters.branchId,
+    ? fixStockOpening(detail, { session: sessionId && session ? { id: sessionId, branchId: Number(session.branch_id) } : null, observation: observations[String(detail.id)], listBranchId: branchId,
       pending: detail.check_pending === true || (!!sessionId && approval?.status === 'pending'),
       canViewStock: access.fields.stock, label: tr('inventory_check_fix_stock_reason', 'Inventory check') })
     : null
@@ -1547,7 +1559,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     <InventoryCheckControls query={query} onQueryChange={typeQuery} onQuerySubmit={submitQuery} searchRef={searchRef} scanLabelled={compact && !!sessionId && canCheckRows}
       filters={filters} onFiltersChange={changeFilters} onClear={clearFilters} fields={access.fields}
       inSession={!!sessionId} showStateFilter={statusFilter} limited={facetsLimited} wired={wiredNow} groupings={!sessionId && fresh ? data?.capabilities?.groupings : undefined} touch={taskView}
-      days={dayChips} checkedOn={filters.checkedOn ?? ''} onCheckedOn={chooseDay} branches={branches} brands={data?.facets?.brands ?? wiredFacets?.brands} categories={data?.facets?.categories ?? wiredFacets?.categories} t={t} />
+      days={dayChips} checkedOn={filters.checkedOn ?? ''} onCheckedOn={chooseDay} branches={branches} brands={data?.facets?.brands ?? wiredFacets?.brands} categories={data?.facets?.categories ?? wiredFacets?.categories} t={t}
+      branchPick={sessionId || taskView || !wiredNow || branches.length < 2 ? undefined :<BranchPick branches={branches} value={chosenBranchIds(filters.branchId)} onChange={ids => changeFilters({ branchId: [...ids].sort((a, b) => a - b).join(',') })} t={t} className="max-w-[7.5rem] sm:max-w-none" />} />
   </fieldset>
   // A button of the task's sheet closes it, so the second tap of a double tap would land on the row underneath.
   const leaveSheet = () => { setDetailsId(''); setCountId(''); swallowSecondTap('[data-inventory-check-task]', '[data-inventory-check-count]', '[data-inventory-check-row]') }
@@ -1606,9 +1619,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
                 <InventoryCheckSessionFilterMenu value={sessionFilters} onChange={changeSessionFilters} approvals={sessions?.approvals === true || sessions?.count_approval === true} branches={branches} branchId={branchId} onBranchChange={id => changeFilters({ branchId: id })} onClear={clearFilters} t={t} />
               </fieldset>} />
             : <>
-              {checkInfo && !tooLarge && !(wiredNow && statusFilter && branchId) ? <StatsStrip layout="scroll" cards={cards} t={t} loading={loading || !fresh} /> : null}
-              {checkInfo && !tooLarge && statusFilter && branchId ? <ChipRail label={t('inventory_check_state')} data-inventory-check-status-rail>
-                {statusChips.map(chip => <RailChip key={chip.value || 'all'} selected={filters.checkState === chip.value} disabled={controlsLocked} onClick={() => changeFilters({ checkState: chip.value, ...(chip.value === 'not_checked' ? { checkedOn: '' } : {}) })}
+              {checkInfo && !tooLarge && !(wiredNow && statusFilter && filters.branchId) ? <StatsStrip layout="scroll" cards={cards} t={t} loading={loading || !fresh} /> : null}
+              {checkInfo && !tooLarge && statusFilter && filters.branchId ? <ChipRail label={t('inventory_check_state')} multiple={wiredNow} data-inventory-check-status-rail>
+                {statusChips.map(chip => <RailChip key={chip.value || 'all'} selected={chip.value ? isMultiActive(filters.checkState, chip.value) : filters.checkState === ''} disabled={controlsLocked} onClick={() => chooseCheckState(chip.value)}
                   badge={chip.count === undefined ? undefined : <span className="tabular-nums opacity-70">{chip.count}</span>}>{chip.label}</RailChip>)}
               </ChipRail> : null}
               {taskView ? taskBar : <div className="flex min-w-0 flex-col gap-1 lg:flex-row lg:items-center lg:gap-2">
@@ -1628,7 +1641,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         </div>
         {headerRow ? null : pagerNode('top')}
         {writeError ? <p role="alert" className="ui-error"><Sentences text={writeError} /></p> : null}
-        {listMode && access.canCheck && !branchId && branches.length !== 1 && !issuingNow ? <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300" data-count-needs-branch>{tr('inventory_check_count_blocked_branch', 'Choose a branch first.')}</p> : null}
+        {listMode && access.canCheck && !branchId && branches.length !== 1 && !issuingNow ? <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300" data-count-needs-branch>{selection.look ? tr('inventory_check_count_one_branch', 'Choose one branch to count.') : tr('inventory_check_count_blocked_branch', 'Choose a branch first.')}</p> : null}
         {taskView && taskRow?.status === 'closed' && !taskClosedBySelf.current ? <p role="status" className="text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-task-status-line="closed">{tr('inventory_check_error_task_closed', 'This task is already closed.')}</p> : null}
         {taskView && tasks.handedBack && taskRow?.status === 'open' ? <p role="status" className="text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-task-status-line="handed-back"><Sentences text={tr('inventory_check_task_handed_back', 'This task was handed back. Your counts are kept.')} /></p> : null}
         {section === 'tasks' && tasks.refusal ? <p role="alert" className="ui-error" data-tasks-refusal><Sentences text={tasks.refusal} /></p> : null}
@@ -1688,7 +1701,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
           onCount: draftHandlers.onCount, onNote: draftHandlers.onNote, onConfirmMoved: draftHandlers.onConfirmMoved, onLotCount: draftHandlers.onLotCount, onClear: draftHandlers.onClear, onClearLots: draftHandlers.onClearLots,
           onSet: lotCountsOn && directSetOn ? setFromRow : undefined, onAdvance: () => setAdvanceRequest(previous => ({ id: detailNow.id, token: (previous?.token ?? 0) + 1 })) } : undefined} observation={observations[String(detailNow.id)]} unavailable={unavailableIds.has(String(detailNow.id))} fields={access.fields} priceText={access.fields.price ? priceText : undefined} promotionRules={data?.promotionRules} exchangeRate={exchangeRate} fmtUSD={fmtUSD} fmtKHR={fmtKHR} navigateTo={navigateTo} t={t} onClose={() => setDetail(null)}
           onFixStock={fixOpening ? () => openFixStock(fixOpening) : undefined}
-          onOpenRequest={offered && detail.check_pending === true && pendingSessionOf(detail) && detail.check_branch_id != null ? () => openRequest(String(detail.check_branch_id), String(pendingSessionOf(detail))) : undefined}
+          onOpenRequest={offered && !selection.look && detail.check_pending === true && pendingSessionOf(detail) && detail.check_branch_id != null ?() => openRequest(String(detail.check_branch_id), String(pendingSessionOf(detail))) : undefined}
           onSales={offered && rights.can('sales', 'view') ? () => { queueReportsFocus(productSalesFocus(detail.name)); navigateTo('sales', hubAnchor('sales', 'reports')) } : undefined} /></Suspense> : null}
         {costFor && access.fields.cost ? <Suspense fallback={null}><CostCalculationFloat productId={costFor.id} productName={costFor.name} onClose={() => setCostFor(null)} fmtUSD={value => fmtUSD(value)} fmtKHR={value => fmtKHR(value)} t={(key, fallback) => tr(key, fallback)} /></Suspense> : null}
         {historyPage !== null ? <Suspense fallback={null}><InventoryCheckHistoryFloat page={historyPage} history={history} error={historyError} onPage={setHistoryPage} onRetry={() => setHistoryReload(value => value + 1)} onClose={() => { setHistoryPage(null); setHistoryTarget('') }} t={t} /></Suspense> : null}

@@ -21,7 +21,7 @@ type Tagged = { product_id: number | string; branch_id?: number | string | null;
 export type OverlayEntry = {
   product_id: number
   last_change_at: string | null
-  check?: { state: 'ok' | 'issue'; counted_quantity?: number; seen_quantity?: number; approval?: 'waiting' | 'approved' | null; before_quantity?: number; note: string | null; by?: string; at: string | null; session_id: string; revision: number
+  check?: { /** With several chosen branches: the branch this latest count was made at. */ branch_id?: number; state: 'ok' | 'issue'; counted_quantity?: number; seen_quantity?: number; approval?: 'waiting' | 'approved' | null; before_quantity?: number; note: string | null; by?: string; at: string | null; session_id: string; revision: number
     lots?: Array<{ batch_id: number; scope: 'lot' | 'branch'; counted: number; seen?: number }> }
   pending?: true
   /** The session that holds the waiting request; it can differ from the latest count's session. */
@@ -37,7 +37,10 @@ type RowLots = Lot[] & { more?: boolean }
 const withMore = (lots: readonly Lot[] | undefined, more: unknown): RowLots => Object.assign([...(lots ?? [])], more ? { more: true } : {})
 
 /** Everything one wired screen is made of, kept raw so a by-id refresh or a write's patch can rebuild the rows without asking again. */
-export type WiredRaw = { list: WiredList; overlay: Map<number, OverlayEntry>; lots: Map<number, RowLots>; branches: Branch[]; branchId: number; extras: WiredExtras }
+export type WiredRaw = { list: WiredList; overlay: Map<number, OverlayEntry>; lots: Map<number, RowLots>; branches: Branch[]; branchId: number; /** Several branches chosen for looking (two or more); `branchId` is then 0. */ branchIds?: number[]; extras: WiredExtras }
+
+/** The branch ids of a `branchId` value: one id, or a comma list of the chosen ones. */
+export const chosenBranchIds = (value: unknown): number[] => String(value ?? '').split(',').map(Number).filter(id => Number.isSafeInteger(id) && id > 0)
 
 // ---- what is on the wire ----------------------------------------------------------------------------------------------------------------------------------
 
@@ -64,6 +67,8 @@ const PRODUCTS_STOCK_WORD: Record<string, string> = { in_stock: 'in_stock', low_
 /** What Products' own page sends, in its key order, so the string is the key of Products' answer in the shared store (api/productReadTransport.ts). Null when the scope is not one Products can hold. */
 export function canonicalProductsQuery(wire: QueryParams): string | null {
   if (present(wire.query) || present(wire.checkState) || present(wire.checkedOn) || present(wire.ids) || present(wire.taskId)) return null
+  // Several choices: Products' page asks its own way, so this answer is not stored as one of its answers.
+  if ([wire.branchId, wire.stockState, wire.brand, wire.category].some(value => String(value ?? '').includes(','))) return null
   return buildQueryString({
     page: wire.page, pageSize: wire.pageSize, searchMode: 'AND', category: wire.category, brand: wire.brand, branchId: wire.branchId,
     stockState: PRODUCTS_STOCK_WORD[String(wire.stockState ?? '')], sort: `${wire.sortBy}_${wire.sortDirection}`, include: 'branch_stock,images,batches,tagged_lots',
@@ -95,13 +100,20 @@ export function branchesOf(items: readonly Row[]): Branch[] {
   return [...found].sort((a, b) => a[0] - b[0]).map(([id, name]) => ({ id, name }))
 }
 
-function adaptRow(row: Row, raw: Pick<WiredRaw, 'branchId' | 'overlay' | 'lots'> & { damaged: Map<string, number> }): InventoryCheckProduct {
+function adaptRow(row: Row, raw: Pick<WiredRaw, 'branchId' | 'branchIds' | 'overlay' | 'lots'> & { damaged: Map<string, number> }): InventoryCheckProduct {
   const id = Number(row.id)
-  const { branchId } = raw
-  const entry = branchId && Array.isArray(row.branch_stock) ? row.branch_stock.find(candidate => Number(candidate.branch_id) === branchId) : undefined
-  const quantity = branchId ? (Array.isArray(row.branch_stock) ? (entry ? entry.quantity : 0) : undefined) : row.stock_quantity
+  const { branchId, branchIds } = raw
+  // A branch with no row holds none; a row without the figure (no stock permission) stays without one.
+  const stockAt = (at: number) => {
+    if (!Array.isArray(row.branch_stock)) return undefined
+    const entry = row.branch_stock.find(candidate => Number(candidate.branch_id) === at)
+    return entry ? entry.quantity : 0
+  }
+  // Several branches: their stock added up, and unknown as soon as one of them is.
+  const across = branchIds?.map(stockAt)
+  const quantity = across ? (across.includes(undefined) ? undefined : across.includes(null) ? null : across.reduce<number>((sum, value) => sum + Number(value), 0)) : branchId ? stockAt(branchId) : row.stock_quantity
   const lots: RowLots | undefined = raw.lots.get(id) ?? (row.lots ? withMore(row.lots, row.lots_more) : undefined)
-  const heldHere = (lot: Lot) => (lot.branches ?? []).some(candidate => (!branchId || Number(candidate.branch_id) === branchId) && Number(candidate.quantity ?? 1) > 0)
+  const heldHere = (lot: Lot) => (lot.branches ?? []).some(candidate => (branchIds ? branchIds.includes(Number(candidate.branch_id)) : !branchId || Number(candidate.branch_id) === branchId) && Number(candidate.quantity ?? 1) > 0)
   const received = lots?.map(lot => lot.received_at).filter((value): value is string => typeof value === 'string' && value !== '').sort().pop()
   const expiry = lots?.filter(heldHere).map(lot => lot.expiry_date).filter((value): value is string => typeof value === 'string' && value !== '').sort()[0]
   const overlay = raw.overlay.get(id)
@@ -112,7 +124,8 @@ function adaptRow(row: Row, raw: Pick<WiredRaw, 'branchId' | 'overlay' | 'lots'>
     parent_id: row.parent_id as number | string | null | undefined, checkable: true, matches_filters: true,
     group_key: row.group_key as string | undefined,
     ...(quantity === undefined ? {} : { quantity: quantity ?? null }),
-    ...(raw.damaged.has(`${id}:${branchId}`) || raw.damaged.has(`${id}:0`) ? { damaged_quantity: raw.damaged.get(`${id}:${branchId}`) ?? raw.damaged.get(`${id}:0`) } : {}),
+    ...(branchIds && branchIds.some(at => raw.damaged.has(`${id}:${at}`)) ? { damaged_quantity: branchIds.reduce((sum, at) => sum + (raw.damaged.get(`${id}:${at}`) ?? 0), 0) }
+      : raw.damaged.has(`${id}:${branchId}`) || raw.damaged.has(`${id}:0`) ? { damaged_quantity: raw.damaged.get(`${id}:${branchId}`) ?? raw.damaged.get(`${id}:0`) } : {}),
     ...(received ? { latest_received_at: received } : {}), ...(expiry ? { next_expiry_date: expiry } : {}),
   }
   // The prices the row already carries (the server cut them without the price grant); inventoryPriceFacts reads them.
@@ -123,14 +136,19 @@ function adaptRow(row: Row, raw: Pick<WiredRaw, 'branchId' | 'overlay' | 'lots'>
   if (Object.hasOwn(row, 'expiry_alert_days')) (product as Record<string, unknown>).expiry_alert_days = row.expiry_alert_days
   // The cost keys the same way: the Worker sends them only to a viewer who may see cost, so a row either carries them or has none. The page draws them only for a viewer canViewAcquisitionCosts allows.
   for (const key of COST_KEYS) if (Object.hasOwn(row, key)) (product as Record<string, unknown>)[key] = row[key]
-  if (branchId) {
+  // Several branches: a row shows the latest count among them (state, who, when) but none of its quantities. Those belong to one branch and the stock shown is their sum.
+  const checkedAt = branchId || (branchIds ? Number(check?.branch_id) || 0 : 0)
+  if (branchId || branchIds) {
     product.check_status = check ? (check.state === 'issue' ? 'issue' : 'ok') : 'not_checked'
-    product.check_branch_id = branchId
+    if (checkedAt) product.check_branch_id = checkedAt
     if (check) {
-      product.check_counted_quantity = check.counted_quantity ?? null; product.check_note = check.note; product.check_at = check.at; product.check_session_id = check.session_id
+      product.check_note = check.note; product.check_at = check.at; product.check_session_id = check.session_id
       if (check.by) product.check_by = check.by
-      product.check_seen_quantity = check.seen_quantity ?? null
       product.check_approval = check.approval ?? null
+    }
+    if (check && branchId) {
+      product.check_counted_quantity = check.counted_quantity ?? null
+      product.check_seen_quantity = check.seen_quantity ?? null
       product.check_before = check.before_quantity ?? null
       product.check_difference = countDifference(check.counted_quantity, quantity)
       product.check_set_to = setToAmount(check.counted_quantity, check.seen_quantity, quantity)
@@ -200,7 +218,7 @@ export function wiredResult(raw: WiredRaw, previous?: { summary?: Record<string,
 
 export type WiredDeps = {
   readList: (params: QueryParams, signal?: AbortSignal) => Promise<WiredList>
-  readOverlay: (params: { branchId: number; ids: number[]; lots?: boolean; summary?: boolean }, signal?: AbortSignal) => Promise<OverlayAnswer>
+  readOverlay: (params: { branchId: number | string; ids: number[]; lots?: boolean; summary?: boolean }, signal?: AbortSignal) => Promise<OverlayAnswer>
   /** The Products answer held in tab memory for this query string, or null. */
   peek: (query: string) => unknown
   prime: (query: string, payload: unknown, versions?: Record<string, number | string | null>) => void
@@ -236,7 +254,7 @@ export class NotWired extends Error { constructor() { super('ic_wired is off'); 
 const ids = (items: readonly Row[]): number[] => items.map(row => Number(row.id)).filter(id => Number.isSafeInteger(id) && id > 0)
 
 /** The by-id read of a few rows (a refresh of changed ones): their Products rows and their overlay, nothing else. */
-export async function readWiredRows(rowIds: number[], branchId: number, deps: WiredDeps, access: WiredAccess, signal?: AbortSignal): Promise<{ ids: number[]; items: Row[]; tagged: Tagged[]; overlay: OverlayEntry[]; lots: Array<{ product_id: number; lots?: Lot[] }> }> {
+export async function readWiredRows(rowIds: number[], branchId: number | string, deps: WiredDeps, access: WiredAccess, signal?: AbortSignal):Promise<{ ids: number[]; items: Row[]; tagged: Tagged[]; overlay: OverlayEntry[]; lots: Array<{ product_id: number; lots?: Lot[] }> }> {
   // summary=0 on both reads: the page keeps the figures it holds, and a list that names the branch would otherwise build them (a count, a seek and the sets) only to be thrown away.
   const list = await deps.readList({ ids: rowIds.join(','), ...(branchId ? { branchId } : {}), summary: 0 }, signal)
   const overlay = branchId ? await deps.readOverlay({ branchId, ids: rowIds, lots: access.received && list.items.some(row => !('lots' in row)), summary: false }, signal) : {}
@@ -293,16 +311,18 @@ export async function loadWired(args: WiredLoadArgs): Promise<WiredLoad> {
   const branches = branchesOf(list.items).length ? branchesOf(list.items) : args.known?.branches ?? []
   // Counts are per branch, so the overlay waits for a chosen branch. A shop with one branch gets it chosen by the page from `branches` (a remount that takes this answer along):
   // the overlay is then asked once, on that remount, and never twice.
-  const branchId = present(params.branchId) ? Number(params.branchId) : 0
+  const chosen = chosenBranchIds(params.branchId)
+  const branchId = chosen.length === 1 ? chosen[0] : 0, branchIds = chosen.length > 1 ? chosen : undefined
+  const overlayBranch = branchIds ? branchIds.join(',') : branchId
   const overlay = new Map<number, OverlayEntry>(), lots = new Map<number, RowLots>()
   let extras: WiredExtras = { summary: list.summary, capabilities: list.capabilities }
-  if (branchId) {
+  if (overlayBranch) {
     const wanted = ids(list.items)
     const needLots = access.received && list.items.some(row => !('lots' in row))
     const chunk = Number.isSafeInteger(list.overlay_ids) && (list.overlay_ids as number) > 0 ? (list.overlay_ids as number) : OVERLAY_CHUNK_UNTIL_TOLD
     for (let start = 0; start < wanted.length; start += chunk) {
       // A step inside a scope whose figures the page holds asks for none (the list skipped them too): the held whole summary stays, as one answer.
-      const answer = await deps.readOverlay({ branchId, ids: wanted.slice(start, start + chunk), lots: needLots, ...(args.skipSummary ? { summary: false } : {}) }, signal)
+      const answer = await deps.readOverlay({ branchId: overlayBranch, ids: wanted.slice(start, start + chunk), lots: needLots, ...(args.skipSummary ? { summary: false } : {}) }, signal)
       for (const entry of answer.items ?? []) overlay.set(Number(entry.product_id), entry)
       for (const entry of answer.lots ?? []) lots.set(Number(entry.product_id), withMore(entry.lots, entry.lots_more))
       // The overlay's summary replaces the list's as a whole (never key by key); one that is not a whole answer leaves the list's in place.
@@ -311,7 +331,7 @@ export async function loadWired(args: WiredLoadArgs): Promise<WiredLoad> {
   }
   // A Products-held answer carries neither the check counts nor the capabilities: what the screen already learned stands in until an answer brings them.
   if (fromStore) extras = { summary: extras.summary, capabilities: extras.capabilities ?? args.known?.extras?.capabilities }
-  return { raw: { list, overlay, lots, branches, branchId, extras }, fromStore, listRequests }
+  return { raw: { list, overlay, lots, branches, branchId, ...(branchIds ? { branchIds } : {}), extras }, fromStore, listRequests }
 }
 
 /** Put refreshed rows (by id) into the raw screen: the page keeps its order and everything else. */
