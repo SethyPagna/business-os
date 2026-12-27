@@ -63,7 +63,7 @@ async function scenario(refusal: Refusal, options: { receipt?: boolean; lookupFa
   let recorded: unknown = null
   const shared = {
     captureActorReadScope: () => ({}), isActorReadScopeCurrent: () => true, assertActorSessionDispatchAllowed: () => {},
-    cashShiftRefusalOutcome, saleRefusalReleaseKind, newSaleRequestId, takeOrdersFromOtherTab: () => false, SHIFT_STATE_CHANGED_EVENT: 'shift-state-changed', window: { dispatchEvent: (event: { type: string }) => { events.push(event.type) } },
+    cashShiftRefusalOutcome, saleRefusalReleaseKind, newSaleRequestId, takeOrdersFromOtherTab: () => false, rereadDiscountLimit: () => {}, SHIFT_STATE_CHANGED_EVENT: 'shift-state-changed', window: { dispatchEvent: (event: { type: string }) => { events.push(event.type) } },
     Event: class { type: string; constructor(type: string) { this.type = type } },
     CustomEvent: class { type: string; constructor(type: string) { this.type = type } },
     checkoutInFlightRef: { current: false }, checkoutRequestIdsRef: ref, resolvedActiveId: 'order-1',
@@ -257,6 +257,7 @@ console.log('--- every 4xx of POST /api/sales either frees the order or has its 
     'offlineSaleOwnerMismatch()': ['offline_owner_mismatch'],
     'stockGuard.code': quotedCodes('lib/productStockGuard.ts', /(?:CODE|code) = '([a-z0-9_]+)'/g),
     pointsDiscountRefusal: quotedCodes('lib/pointsRedemptionRule.ts', /code: '([a-z0-9_]+)'/g),
+    'discountCheck.refusal': quotedCodes('lib/discountConfirmation.ts', /code: '([a-z0-9_]+)'/g),
     cashShiftRefused: ['shift_required_for_cash'],
     'error.code': [
       ...quotedCodes('lib/nativeSaleChange.ts', /\| '([a-z0-9_]+)'/g), ...quotedCodes('lib/phoneWriteGuard.ts', /CODE = '([a-z0-9_]+)'/g),

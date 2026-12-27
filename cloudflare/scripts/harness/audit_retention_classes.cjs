@@ -23,6 +23,7 @@ const ROWS = [
   ['sale_creation', 'sale_refused', KEPT],
   ['sale', 'update', KEPT],
   ['sale', 'sale_settlement', KEPT],
+  ['sale', 'discount_confirmed', KEPT],
   ['sale', 'sale_payment_correction_opened', KEPT],
   ['sale', 'correct_awaiting_payment_stock_hold', KEPT],
   ['sale', 'repair_subtotal_usd', KEPT],

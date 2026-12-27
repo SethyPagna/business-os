@@ -114,14 +114,14 @@ console.log('PASS what cannot be read is not taken over')
   assert.match(first, /^sale_/)
   assert.equal(number({ cart: [1], saleRequestId: first }), first, 'more products keep it')
   assert.notEqual(number({ cart: [], saleRequestId: first }), first, 'a cleared order that starts again gets a new one')
-  assert.match(pos, /clientRequestId = String\(active\.saleRequestId \|\| ''\)\.trim\(\) \|\| newSaleRequestId\(\)/, 'and the sale is sent under it, so that the server answers a second tab with the first sale')
+  assert.match(pos, /const saleNumber = String\(active\.saleRequestId \|\| ''\)\.trim\(\) \|\| newSaleRequestId\(\)\n[\s\S]*clientRequestId = saleNumber\n/, 'and the sale is sent under it, so that the server answers a second tab with the first sale')
   assert.match(pos, /window\.addEventListener\('storage', look\)\n\s+window\.addEventListener\('focus', look\)\n\s+document\.addEventListener\('visibilitychange', look\)/)
   for (const lang of ['en', 'km']) for (const key of ['pos_order_changed_elsewhere', 'pos_order_finished_elsewhere']) assert.ok(packs[lang][key], `${key} ${lang}`)
 }
 console.log('PASS both tabs send one request number')
 {
   // A refused order is open again and may be changed: the next sale of it is another request, or the server would hold it against the first one.
-  const press = transformSync([cut("    let clientRequestId = String(active.checkoutRequestId || '')", '\n    }\n'), cut('      const durableOrders = ', '\n'), 'const sent = () => [clientRequestId, durableOrders]'].join('\n'), { loader: 'tsx' }).code
+  const press = transformSync([cut('    const saleNumber = ', '\n'), cut("    let clientRequestId = String(active.checkoutRequestId || '')", '\n    }\n'), cut('      const durableOrders = ', '\n'), 'const sent = () => [clientRequestId, durableOrders]'].join('\n'), { loader: 'tsx' }).code
   const free = transformSync(`const free = () => {${cut('    setOrders(previous => previous.map(order => order.id === orderId && order.checkoutRequestId === requestId', '\n')}}`, { loader: 'tsx' }).code
   const complete = (orders: Order[]) => new Function('env', `with(env) { ${press}\nreturn sent() }`)({ active: orders[0], ordersRef: { current: orders }, resolvedActiveId: 'one', orderKey: 'one', checkoutRequestIdsRef: { current: new Map() }, frozen: {}, newSaleRequestId }) as [string, Order[]]
   const [first, waiting] = complete([order('one', 3)])

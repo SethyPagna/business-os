@@ -65,6 +65,7 @@ const SALES_POLICY_KEYS = new Set<string>([
   'sale_amendment_window_minutes',
   'pos_wholesale_auto_enabled', 'pos_wholesale_auto_min_qty',
   'loyalty_points_enabled',
+  'pos_discount_admin_percent',
 ])
 const RECEIPT_SETTINGS_KEYS = new Set<string>(['receipt_template', 'receipt_footer', 'receipt_print_settings'])
 

@@ -132,7 +132,7 @@ async function checkoutProbe(options: { body?: Record<string, unknown>; proof?: 
     t: (key: string) => key, notify: (message: string) => notices.push(message),
     getErrorMessage: (error: Error) => error.message, localizeBranchRuleError: (error: unknown) => error,
     // POS.tsx imports it; the extracted callback runs with the real one.
-    saleSubmitRefusalText, saleRefusalReleaseKind, newSaleRequestId, takeOrdersFromOtherTab: () => false,
+    saleSubmitRefusalText, saleRefusalReleaseKind, newSaleRequestId, takeOrdersFromOtherTab: () => false, rereadDiscountLimit: () => {},
   }
   const callback = new Function('env', `with(env) { ${callbackCode}; return handleCheckout }`)(env)
   await callback()
