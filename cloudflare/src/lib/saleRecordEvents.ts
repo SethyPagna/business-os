@@ -67,10 +67,10 @@ const FIELDS_BY_KIND: Record<Exclude<SaleRecordKind, 'legacy_sale_change'>, read
   items_replaced: ['removed_items', 'added_items', 'total_usd'],
   customer_changed: ['customer', 'customer_details', 'membership'],
   membership_changed: ['membership'],
-  status_changed: ['sale_status'],
+  status_changed: ['sale_status', 'notes'],
   payment_changed: ['payment_method', 'payment_details', 'amount_paid_usd', 'amount_paid_khr', 'change_usd', 'change_khr', 'sale_status'],
   payment_settled: ['payment_method', 'payment_details', 'amount_paid_usd', 'amount_paid_khr', 'change_usd', 'change_khr', 'sale_status'],
-  cancelled: ['sale_status', 'cancel_reason', 'cancel_note'],
+  cancelled: ['sale_status', 'cancel_reason', 'cancel_note', 'notes'],
   sale_items_recovered: ['item_count', 'stock_effect'],
   sale_stock_corrected: ['held_units', 'stock_effect'],
 }
@@ -80,8 +80,9 @@ const NUMERIC_FIELDS = new Set<SaleRecordField>([
   'amount_paid_usd', 'amount_paid_khr', 'change_usd', 'change_khr',
 ])
 const TEXT_FIELDS = new Set<SaleRecordField>([
-  'receipt_number', 'sale_status', 'payment_method', 'cancel_reason', 'cancel_note',
+  'receipt_number', 'sale_status', 'payment_method', 'cancel_reason', 'cancel_note', 'notes',
 ])
+const TEXT_BYTES: Partial<Record<SaleRecordField, number>> = { cancel_note: 2000, notes: 8000 }
 const RESPONSE_KEYS = new Set(['success', 'id', 'saleId', 'returnId', 'sale_status', 'status', 'updated_at', 'duplicate', 'stock_skipped'])
 const SOURCE_RULES: Record<SaleRecordSourceKind, {
   kinds: ReadonlySet<Exclude<SaleRecordKind, 'legacy_sale_change'>>
@@ -205,7 +206,7 @@ function validateKnownValue(field: SaleRecordField, value: unknown): void {
     return
   }
   if (TEXT_FIELDS.has(field)) {
-    if (typeof value !== 'string' || bytes(value) > (field === 'cancel_note' ? 2000 : 500)) fail(`${field} must be bounded text.`)
+    if (typeof value !== 'string' || bytes(value) > (TEXT_BYTES[field] ?? 500)) fail(`${field} must be bounded text.`)
     return
   }
   if (field === 'is_delivery') {

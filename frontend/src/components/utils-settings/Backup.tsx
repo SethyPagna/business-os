@@ -1510,7 +1510,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
     if (actionLockRef.current) return
     if (!(await askDriveConfirm({
       title: copy('drive_sync_forget_credentials', 'Forget app credentials'),
-      message: copy('drive_sync_forget_credentials_confirm', 'Forget the saved Google Drive app credentials too? This clears the client ID, client secret, and redirect URI defaults until you enter them again.'),
+      message: copy('drive_sync_forget_credentials_confirm', 'Forget the saved Google Drive app credentials? This clears the client ID, client secret, and redirect URI defaults until you enter them again.'),
       confirmLabel: copy('drive_sync_forget_credentials', 'Forget app credentials'),
       cancelLabel: copy('cancel', 'Cancel'),
       danger: true,

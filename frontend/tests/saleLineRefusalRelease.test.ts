@@ -6,7 +6,9 @@ import {
   directMutationStorageKey,
   loadPendingDirectMutation,
   runSaleLineMutation,
+  savedSaleLineChange,
 } from '../src/utils/directMutationRequest.ts'
+import { directMutationRefusedBeforeWrite } from '../src/utils/directMutationRefusal.ts'
 
 class MemoryStorage {
   private rows = new Map<string, string>()
@@ -115,7 +117,7 @@ function actual(source: string, name: string, env: Record<string, unknown>) {
   const code = ts.transpileModule('const actual = ' + text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   return new Function('env', 'with(env) { ' + code + '; return actual }')(env)
 }
-const provesNoCommit = actual(sales, 'saleLineRefusalProvesNoCommit', {})
+const provesNoCommit = actual(sales, 'saleLineRefusalProvesNoCommit', { directMutationRefusedBeforeWrite })
 for (const [error, expected] of [
   [{ status: 409, code: 'write_conflict' }, true], [{ status: 403, code: null }, true], [{ status: 409, code: 'exchange_rate_changed' }, true],
   [{ status: 409, code: 'sale_header_quote_conflict' }, true], [{ status: 409, code: 'idempotency_conflict' }, false], [{ status: 429, code: null }, false],
@@ -152,6 +154,8 @@ const modal = fs.readFileSync(new URL('../src/components/sales/SaleDetailModal.t
     moneyCapability: { assertReady: () => {} }, onAmend: async (_id: unknown, body: Record<string, unknown>) => { sends.push(body); return reply }, onAddItems: undefined,
     t: (key: string) => key, compareSaleHeaderQuote: () => 'match', headerQuote: () => ({}), setLineHeaderConflict: () => {}, setLineReviewConfirm: () => {}, setAmendConfirm: () => {}, setAddConfirmOpen: () => {},
   }
+  Object.assign(env, { lineUnreadable: null, setLineUnreadable: () => {}, setLineDiscardConfirm: () => {}, savedSaleLineChange })
+  for (const name of ['showSavedLine', 'reviewableHeader']) env[name] = actual(modal, name, env)
   const execute = actual(modal, 'executeLineMutation', env)
   const result = await execute('sale-amendment', amendment('modal-stale', 3))
   assert.equal(result.proven_uncommitted, true)
