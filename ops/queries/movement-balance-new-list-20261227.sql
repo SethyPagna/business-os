@@ -1,0 +1,46 @@
+-- movement-balance-new-list-20261227: Stock balance figures with the two old outgoing kinds (counts only).
+-- ops:min-rows 1
+-- ops:max-rows 1
+-- ops:max-rows-read 400000
+WITH mv AS MATERIALIZED (
+  SELECT COALESCE(product_id, -1) AS pid, COALESCE(branch_id, -1) AS bid,
+    SUM(CASE WHEN movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out',
+        'row_move_out', 'move_out', 'write_off', 'damage_out', 'replacement_out', 'out', 'reconciliation_remove', 'delete')
+      THEN -ABS(COALESCE(quantity, 0)) ELSE ABS(COALESCE(quantity, 0)) END) AS net,
+    COUNT(*) AS n,
+    SUM(CASE WHEN movement_type IN ('damage_in', 'damage_out', 'damage_reversal') OR COALESCE(reference_id, '') LIKE 'damaged_lot:%' THEN 1 ELSE 0 END) AS held_rows,
+    SUM(CASE WHEN movement_type = 'adjustment' AND COALESCE(reason, '') LIKE 'Merged duplicate product %' THEN 1 ELSE 0 END) AS merge_rows
+  FROM inventory_movements
+  GROUP BY COALESCE(product_id, -1), COALESCE(branch_id, -1)
+),
+pair_imp AS MATERIALIZED (
+  SELECT pid, bid, SUM(v) AS implied FROM (
+    SELECT product_id AS pid, branch_id AS bid, quantity AS v FROM branch_stock
+    UNION ALL
+    SELECT pid, bid, -net FROM mv
+  ) GROUP BY pid, bid
+),
+prod_imp AS MATERIALIZED (
+  SELECT pid, SUM(implied) AS implied FROM pair_imp GROUP BY pid
+)
+SELECT
+  g0.products_seen,
+  g0.products_unbalanced,
+  (SELECT ROUND(COALESCE(SUM(ABS(implied)), 0), 4) FROM prod_imp) AS product_abs_implied,
+  (SELECT ROUND(COALESCE(SUM(implied * ((pid % 997) + 1)), 0), 4) FROM prod_imp) AS product_checksum,
+  g1.pairs_unbalanced,
+  (SELECT ROUND(COALESCE(SUM(ABS(implied)), 0), 4) FROM pair_imp) AS pair_abs_implied,
+  (SELECT ROUND(COALESCE(SUM(implied * ((pid % 997) + 1) * ((bid % 13) + 2)), 0), 4) FROM pair_imp) AS pair_checksum,
+  (SELECT COALESCE(SUM(n), 0) FROM mv) AS movement_rows,
+  (SELECT COALESCE(SUM(merge_rows), 0) FROM mv) AS merge_adjustment_rows,
+  (SELECT COALESCE(SUM(held_rows), 0) FROM mv) AS held_movement_rows,
+  (SELECT ROUND(COALESCE(SUM(quantity_remaining), 0), 4) FROM damaged_stock_lots) AS held_pool_units,
+  (SELECT MAX(id) FROM inventory_movements) AS max_movement_id,
+  datetime('now') AS checked_at_utc
+FROM (SELECT
+    COUNT(*) AS products_seen,
+    COALESCE(SUM(ABS(implied) > 0.000001), 0) AS products_unbalanced
+  FROM prod_imp) g0,
+  (SELECT
+    COALESCE(SUM(ABS(implied) > 0.000001), 0) AS pairs_unbalanced
+  FROM pair_imp) g1
