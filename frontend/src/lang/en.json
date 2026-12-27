@@ -7892,6 +7892,7 @@
   "movement_revert_stock_set_redo": "Redo the entire stock correction {action} ({count} lines)?",
   "movement_revert_stock_session_undo": "Undo the entire stock session {action} ({count} lines)?",
   "movement_revert_stock_session_redo": "Redo the entire stock session {action} ({count} lines)?",
+  "movement_reason_locked": "The app finds this change by its reason, so the reason cannot be edited. Nothing was changed.",
   "movement_revert_history_required": "This action has too many stock changes to preview here. Use History Undo/Redo. Nothing was changed.",
   "resolve_partial_refusal_permission": "You do not have permission to finish this merge.",
   "resolve_partial_refusal_retry": "Stock changed while merging. Review the remaining records again.",

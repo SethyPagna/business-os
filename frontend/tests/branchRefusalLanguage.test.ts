@@ -125,6 +125,10 @@ const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, 
 // transfers and stock carry it, so its pack text is a single operator-language sentence for the class (checked below).
 // return_export_range_invalid / return_export_ids_invalid: the Worker words each refusal differently (six range sentences, one ids sentence with the limit in it), so the pack carries one operator-language sentence per code.
 const SHARED_CODES = ['idempotency_conflict', 'money_precision_review_needed', 'return_export_range_invalid', 'return_export_ids_invalid']
+// The reason of a dated count or a merge cannot be edited. The Worker half joins with the import lane of release 46; from then on its sentence and status are held
+// to the pack like those above, and the line can move into the table.
+if (read(WORKER, 'routes', 'inventory.ts').includes('movement_reason_locked')) WORKER_SENTENCE_CODES.movement_reason_locked = ['routes/inventory.ts', 'movement_reason_locked']
+else CODES.push('movement_reason_locked')
 CODES.push(...Object.keys(WORKER_SENTENCE_CODES), ...SHARED_CODES)
 
 await runTest('return money and supplier refusals carry the Worker sentence as English and a real Khmer pair', async () => {
