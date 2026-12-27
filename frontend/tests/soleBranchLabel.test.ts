@@ -40,14 +40,15 @@ try {
       product: { id: 7, name: 'Synthetic serum', unit: 'pcs' }, branchSelectOptions: options, defaultBranchId: options[0].value,
       notify() {}, onClose() {}, onChanged() {}, t, tr: (_key: string, fallback = '') => fallback,
     })
-    const lotDoubles = { 'api/batchesTransport.ts': { getProductBatches: async () => ({ batches: [] }) } }
+    const lotDoubles = { 'api/batchesTransport.ts': { getProductBatches: async () => ({ batches: [] }), getProductBatchesForBranches: async () => ({ batches: [] }) } }
+    const chipCount = (surface: MountedSurface): number => surface.findAll((node) => node.getAttribute('data-branch-pick') === 'chip').length
     const manageOne = await harness.mount({ component: 'components/inventory/ManageBatchesModal.tsx', props: manageProps([{ value: '1', label: 'LC Store' }]), app, doubles: lotDoubles })
     assertSoleLabel(manageOne, lang, 'Manage Received Dates')
-    assert.equal(pickerCount(manageOne), 0, 'Manage Received Dates: no one-option picker')
+    assert.equal(pickerCount(manageOne) + chipCount(manageOne), 0, 'Manage Received Dates: no one-option picker')
     await manageOne.unmount()
     const manageTwo = await harness.mount({ component: 'components/inventory/ManageBatchesModal.tsx', props: manageProps([{ value: '1', label: 'Warehouse' }, { value: '2', label: 'Shop' }]), app, doubles: lotDoubles })
     assert.equal(labelsOf(manageTwo).length, 0, 'CONTROL: two branches keep the picker and show no label')
-    assert.ok(pickerCount(manageTwo) >= 1, 'CONTROL: the picker is there')
+    assert.equal(chipCount(manageTwo), 1, 'CONTROL: the branch choice is there')
     await manageTwo.unmount()
 
     // 2. Add Variant

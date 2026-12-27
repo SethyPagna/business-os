@@ -48,7 +48,11 @@ export type ProductBatch = {
   // a stale write (see updateBatch). Optional because older cached list
   // payloads predate the field.
   updated_at?: string | null
+  // Sent only for a read over several branches: what each of them holds; `quantity` is their sum.
+  branches?: ProductBatchBranch[]
 }
+
+export type ProductBatchBranch = { branch_id: number; branch_name: string; quantity: number }
 
 export type ProductBatchListResponse = {
   batches: ProductBatch[]
@@ -168,6 +172,20 @@ export function getProductBatches(productId: number | string, branchId: number |
     // definitive answer ("No lots available at this branch") when in truth
     // the request never succeeded. Callers must be able to distinguish the
     // two, so the error propagates.
+    undefined,
+    { raceLocalFallback: false },
+  )
+}
+
+// GET /api/batches?productId=&branchIds= -- each received date once, over the
+// chosen branches (none chosen: all of them), with what each branch holds. A
+// server from before this answers 400, and the caller reads branch by branch.
+export function getProductBatchesForBranches(productId: number | string, branchIds: number[] = []): Promise<ProductBatchListResponse> {
+  const params = new URLSearchParams({ productId: String(productId) })
+  if (branchIds.length) params.set('branchIds', branchIds.join(','))
+  return route(
+    `batches:list:${productId}:[${branchIds.join(',')}]`,
+    () => apiFetch('GET', `/api/batches?${params.toString()}`),
     undefined,
     { raceLocalFallback: false },
   )
