@@ -970,7 +970,7 @@ export default function PromotionsPage() {
               </div>
 
               <div>
-                <label className={labelCls}>{t('promo_scope') || 'Applies to'}</label>
+                <label className={labelCls}>{t('promo_scope') || 'Applies to'}<RequiredMark /></label>
                 <AppSelect
                   value={draft.scope_type}
                   onChange={(value: string) => setDraft({ ...draft, scope_type: value as RuleDraft['scope_type'] })}
@@ -1002,7 +1002,7 @@ export default function PromotionsPage() {
                   <div className="flex min-w-0 items-start gap-1.5">
                     <div className="relative min-w-0 flex-1">
                       <input ref={pickerSearchRef} id="promo-rule-products" {...needed('products')} value={pickerQuery}
-                        placeholder={`${t('promo_pick_products_placeholder') || 'Search products to add...'}${draft.products.length ? '' : ' *'}`}
+                        placeholder={t('promo_pick_products_placeholder') || 'Search products to add...'}
                         onChange={(event) => setPickerQuery(event.target.value)} />
                       {pickerResults.length > 0 && (
                         <ul className="absolute z-20 mt-1 max-h-48 w-full overflow-auto rounded-lg border border-gray-200 bg-white shadow-lg dark:border-gray-700 dark:bg-gray-900">
@@ -1034,7 +1034,7 @@ export default function PromotionsPage() {
                   value={draft.category}
                   onChange={(value: string) => setDraft({ ...draft, category: value })}
                   options={categories}
-                  placeholder={`${t('promo_pick_category') || 'Choose a category...'} *`}
+                  placeholder={t('promo_pick_category') || 'Choose a category...'}
                   ariaLabel={t('promo_pick_category') || 'Choose a category...'}
                 />
               )}
@@ -1045,7 +1045,7 @@ export default function PromotionsPage() {
                   value={draft.brand}
                   onChange={(value: string) => setDraft({ ...draft, brand: value })}
                   options={brands}
-                  placeholder={`${t('promo_pick_brand') || 'Choose a brand...'} *`}
+                  placeholder={t('promo_pick_brand') || 'Choose a brand...'}
                   ariaLabel={t('promo_pick_brand') || 'Choose a brand...'}
                 />
               )}

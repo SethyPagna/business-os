@@ -47,6 +47,7 @@ const stubs: Record<string, unknown> = {
   '../../app/AppContextCore.tsx': { useApp: () => ({ t: (key: string) => key }) },
   './ConfirmDialog': { __esModule: true, default: DialogStub },
   './Sentences.tsx': { __esModule: true, default: SentencesStub },
+  './fieldMarks.tsx': { RequiredMark: () => null },
 }
 new Function('exports', 'require', 'module', outputText)(loaded.exports, (id: string) => (id in stubs ? stubs[id] : require(id)), loaded)
 

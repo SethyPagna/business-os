@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp as useAppHook } from '../../app/AppContextCore.tsx'
 import ConfirmDialog, { type ConfirmDialogLayer, type ConfirmReviewItem } from './ConfirmDialog'
 import Sentences from './Sentences.tsx'
+import { RequiredMark } from './fieldMarks.tsx'
 
 // The awaitable form of the shared ConfirmDialog -- the drop-in replacement
 // for `if (!window.confirm(text)) return` (FX-ui, 27 Sep 2026). The owner
@@ -153,7 +154,7 @@ export function useConfirmDialog(t?: Translate) {
       {pending.attempt ? (
         <div>
           <label htmlFor="confirm-dialog-current-password" className="mb-1 block text-xs text-gray-500 dark:text-gray-400">
-            {translate?.('current_password') || 'Current password'}
+            {translate?.('current_password') || 'Current password'}<RequiredMark />
           </label>
           <input
             id="confirm-dialog-current-password"
@@ -161,6 +162,7 @@ export function useConfirmDialog(t?: Translate) {
             type="password"
             autoComplete="current-password"
             autoFocus
+            aria-required="true"
             ref={passwordInputRef}
             disabled={passwordWorking}
             aria-invalid={passwordError ? true : undefined}

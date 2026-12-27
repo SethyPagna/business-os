@@ -24,11 +24,27 @@ const FORMS = [
   'contacts/CustomerFormModal', 'contacts/CustomerGenderChoice', 'contacts/DeliveryTab', 'contacts/SuppliersTab', 'fees/FeeForm',
   'pos/POSQuickAddModals', 'products/forms/ProductForm', 'products/forms/VariantFormModal', 'promotions/PromotionsPage',
   'returns/EditReturnModal', 'users/UserProfileModal', 'users/Users',
+  'shared/useConfirmDialog', 'shifts/ShiftCountFields', 'utils-settings/AuditRetentionSetting', 'utils-settings/Backup', 'utils-settings/OtpModal', 'utils-settings/ResetData',
 ]
 for (const form of FORMS) {
   const code = fs.readFileSync(path.join(src, 'components', `${form}.tsx`), 'utf8')
   assert.match(code, /<RequiredMark[ /]/, `${form} marks its needed fields with RequiredMark`)
   assert.doesNotMatch(code, /(\}|' : ''\}) ?\*<\/(label|span)>|\? ' \*' : ''\}/, `${form} types no asterisk of its own after a label`)
+}
+
+const promotions = fs.readFileSync(path.join(src, 'components/promotions/PromotionsPage.tsx'), 'utf8')
+assert.doesNotMatch(promotions, /' \*'| \*`\}/, 'no asterisk typed into a placeholder')
+for (const form of ['utils-settings/AuditRetentionSetting', 'utils-settings/Backup']) {
+  assert.match(fs.readFileSync(path.join(src, 'components', `${form}.tsx`), 'utf8'), /INVALID_INPUT_CLASS : ''/, `${form}: a refused empty field turns red`)
+}
+// Selling, Wholesale, Cost, in that order.
+for (const [form, marks] of [
+  ['products/forms/ProductForm', ['valueUsd={form.selling_price_usd}', 'valueUsd={form.wholesale_price_usd}', 'valueUsd={canViewCosts ? form.cost_price_usd']],
+  ['products/forms/VariantFormModal', ['id="variant-form-selling-price"', 'id="variant-form-wholesale-price"', 'id="variant-form-cost-price"']],
+] as const) {
+  const code = fs.readFileSync(path.join(src, 'components', `${form}.tsx`), 'utf8')
+  const places = marks.map((mark) => code.indexOf(mark))
+  assert.ok(places.every((at) => at > 0) && places[0] < places[1] && places[1] < places[2], `${form}: Selling, Wholesale, Cost`)
 }
 
 for (const lang of ['en', 'km']) {

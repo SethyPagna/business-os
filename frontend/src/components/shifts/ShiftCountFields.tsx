@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { useApp } from '../../AppContext.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
 import Sentences from '../shared/Sentences.tsx'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
 import { shiftRielCountInvalid, type ShiftCountIssue } from './shiftCountRules.ts'
 
 /**
@@ -76,7 +77,7 @@ export default function ShiftCountPair({ label, usd, khr, onUsd, onKhr, usdLabel
   return (
     <div className={`min-w-0 ${className}`}>
       <span className="flex items-center gap-1 text-xs font-medium leading-relaxed text-zinc-700 dark:text-zinc-200">
-        {label}
+        <span>{label}<RequiredMark /></span>
         {hintDetail ? <InfoHint text={hintDetail} label={label} /> : null}
       </span>
       <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2">

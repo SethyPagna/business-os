@@ -2036,35 +2036,6 @@ function ProductFormContent({
         <div className="space-y-3">
           {activeTab === 'pricing' ? <>
           <div data-testid="product-pricing-grid" className="grid min-w-0 grid-cols-1 gap-3 xl:grid-cols-2">
-          {canViewCosts || canEditCosts ? <fieldset disabled={!canEditCosts} className="min-w-0 rounded-xl border border-red-100 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/10">
-            <div className="mb-2">
-              <p className="text-sm font-bold text-red-700 dark:text-red-400">{t('cost')}</p>
-              <p className="text-xs text-red-500 dark:text-red-500">{t('what_you_pay_supplier')}</p>
-            </div>
-            <DualPriceInput
-              labelUsd={t('cost_in_usd_label')}
-              labelKhr={t('cost_in_khr_label')}
-              valueUsd={canViewCosts ? form.cost_price_usd : blindCostInputs.usd}
-              valueKhr={canViewCosts ? form.cost_price_khr : blindCostInputs.khr}
-              placeholderUsd={tr('cost_input_unknown_placeholder', 'Unknown — enter cost', 'មិនស្គាល់ — បញ្ចូលថ្លៃដើម')}
-                onUsdChange={(value) => {
-                  if (!canViewCosts) { formDirtyRef.current = true; setBlindCostInputs(current => ({ ...current, usd: value, khr: rielTyped.current.cost ? current.khr : rielFor(value) })); return }
-                  setField('cost_price_usd', value)
-                  if (!rielTyped.current.cost) setField('cost_price_khr', rielFor(value))
-                }}
-              onKhrChange={(value) => {
-                rielTyped.current.cost = value.trim() !== ''
-                if (!canViewCosts) { formDirtyRef.current = true; setBlindCostInputs(current => ({ ...current, khr: value })); return }
-                setField('cost_price_khr', value)
-              }}
-              usdSymbol={usdSymbol}
-              khrSymbol={khrSymbol}
-              exchangeRate={exchangeRate}
-              t={t}
-            />
-            {canViewCosts ? rielApart(form.cost_price_usd, form.cost_price_khr) : rielApart(blindCostInputs.usd, blindCostInputs.khr)}
-          </fieldset> : null}
-
           <fieldset disabled={!canEditPrices} title={priceReadOnlyTip} className="min-w-0 rounded-xl border border-green-100 bg-green-50 p-3 dark:border-green-800 dark:bg-green-900/10">
             <div className="mb-2">
               <p className="text-sm font-bold text-green-700 dark:text-green-400">{tr('selling_price_to_customer', 'Selling price', 'តម្លៃលក់')}</p>
@@ -2116,6 +2087,34 @@ function ProductFormContent({
             />
             {rielApart(form.wholesale_price_usd, form.wholesale_price_khr)}
           </fieldset>
+          {canViewCosts || canEditCosts ? <fieldset disabled={!canEditCosts} className="min-w-0 rounded-xl border border-red-100 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/10">
+            <div className="mb-2">
+              <p className="text-sm font-bold text-red-700 dark:text-red-400">{t('cost')}</p>
+              <p className="text-xs text-red-500 dark:text-red-500">{t('what_you_pay_supplier')}</p>
+            </div>
+            <DualPriceInput
+              labelUsd={t('cost_in_usd_label')}
+              labelKhr={t('cost_in_khr_label')}
+              valueUsd={canViewCosts ? form.cost_price_usd : blindCostInputs.usd}
+              valueKhr={canViewCosts ? form.cost_price_khr : blindCostInputs.khr}
+              placeholderUsd={tr('cost_input_unknown_placeholder', 'Unknown — enter cost', 'មិនស្គាល់ — បញ្ចូលថ្លៃដើម')}
+                onUsdChange={(value) => {
+                  if (!canViewCosts) { formDirtyRef.current = true; setBlindCostInputs(current => ({ ...current, usd: value, khr: rielTyped.current.cost ? current.khr : rielFor(value) })); return }
+                  setField('cost_price_usd', value)
+                  if (!rielTyped.current.cost) setField('cost_price_khr', rielFor(value))
+                }}
+              onKhrChange={(value) => {
+                rielTyped.current.cost = value.trim() !== ''
+                if (!canViewCosts) { formDirtyRef.current = true; setBlindCostInputs(current => ({ ...current, khr: value })); return }
+                setField('cost_price_khr', value)
+              }}
+              usdSymbol={usdSymbol}
+              khrSymbol={khrSymbol}
+              exchangeRate={exchangeRate}
+              t={t}
+            />
+            {canViewCosts ? rielApart(form.cost_price_usd, form.cost_price_khr) : rielApart(blindCostInputs.usd, blindCostInputs.khr)}
+          </fieldset> : null}
           </div>
           </> : null}
 

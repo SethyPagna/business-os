@@ -12,6 +12,7 @@ import {
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
 import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import InfoHint from '../shared/InfoHint.tsx'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
 
 type OtpMode = 'setup' | 'disable' | 'recover'
 type OtpStep = 'reauth' | 'loading' | 'confirm_disable' | 'scan' | 'error'
@@ -335,7 +336,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
               <span>{tr('otp_setup_reauth_hint') || 'Enter your current password to set up two-factor authentication.'}</span>
             </div>
             <div>
-              <label htmlFor="otp-setup-password" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('current_password') || 'Current password'}</label>
+              <label htmlFor="otp-setup-password" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('current_password') || 'Current password'}<RequiredMark /></label>
               <input
                 type="text"
                 name="username"
@@ -359,7 +360,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
             </div>
             {otpCurrentlyEnabled ? (
               <div>
-                <label htmlFor="otp-setup-current-code" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('otp_current_code') || 'Code from your current authenticator app'}</label>
+                <label htmlFor="otp-setup-current-code" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('otp_current_code') || 'Code from your current authenticator app'}<RequiredMark /></label>
                 <input
                   id="otp-setup-current-code"
                   name="otp_setup_current_code"
@@ -427,7 +428,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
               </>
             ) : null}
             <div>
-              <label htmlFor="otp-setup-code" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('enter_otp_to_confirm') || 'Enter the 6-digit code to confirm'}</label>
+              <label htmlFor="otp-setup-code" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('enter_otp_to_confirm') || 'Enter the 6-digit code to confirm'}<RequiredMark /></label>
               <input
                 id="otp-setup-code"
                 name="otp_setup_code"
@@ -462,7 +463,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
                 : 'Your current password is required before two-factor authentication can be disabled.'} />
             </div>
             <div>
-              <label htmlFor="otp-disable-password" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{mode === 'recover' ? (tr('your_current_password', 'Your current password')) : (tr('current_password') || 'Current password')}</label>
+              <label htmlFor="otp-disable-password" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{mode === 'recover' ? (tr('your_current_password', 'Your current password')) : (tr('current_password') || 'Current password')}<RequiredMark /></label>
               <input
                 type="text"
                 name="username"
@@ -486,7 +487,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
             </div>
             {mode === 'recover' ? (
               <div>
-                <label htmlFor="otp-recovery-confirmation" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('otp_recovery_confirm_label', 'Type RESET 2FA to confirm')}</label>
+                <label htmlFor="otp-recovery-confirmation" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('otp_recovery_confirm_label', 'Type RESET 2FA to confirm')}<RequiredMark /></label>
                 <input
                   id="otp-recovery-confirmation"
                   name="otp_recovery_confirmation"
