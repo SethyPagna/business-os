@@ -18,50 +18,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const util = require('node:util')
-const sqlite = require('node:sqlite')
-
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'db-copy-operator-'))
-process.on('exit', () => { try { fs.rmSync(scratch, { recursive: true, force: true }) } catch { /* a file still open */ } })
-const Real = sqlite.DatabaseSync
-let rewinds = 0
-/** A database that can be set to a kept copy, under the hands of whoever holds it. */
-class Rewindable {
-  constructor(...args) { this.inner = new Real(...args) }
-  prepare(sql) {
-    let on = null
-    let statement = null
-    const settings = []
-    const current = () => {
-      if (on !== this.inner) {
-        on = this.inner
-        statement = on.prepare(sql)
-        for (const [method, args] of settings) statement[method](...args)
-      }
-      return statement
-    }
-    current()
-    return new Proxy({}, { get: (_, method) => (...args) => {
-      if (String(method).startsWith('set')) settings.push([method, args])
-      return current()[method](...args)
-    } })
-  }
-  exec(sql) { return this.inner.exec(sql) }
-  get isTransaction() { return this.inner.isTransaction }
-  close() { this.inner.close() }
-  keep(file) { return sqlite.backup(this.inner, file) }
-  rewind(file) {
-    const own = path.join(scratch, `rewound-${rewinds += 1}.sqlite`)
-    fs.copyFileSync(file, own)
-    this.inner.close()
-    if (this.own) fs.rmSync(this.own, { force: true })
-    this.own = own
-    this.inner = new Real(own)
-    this.inner.exec('PRAGMA synchronous = OFF')
-  }
-}
-// Set before the harness is loaded, which takes the class as it is then.
-sqlite.DatabaseSync = Rewindable
-const { DatabaseSync } = sqlite
+const { DatabaseSync } = require('./harness/db_copy_rewind.cjs')
 const { bootBackendWorld, d1Over, ORIGIN, TURSO, ROOT } = require('./harness/db_backend_world.cjs')
 
 const OPERATOR = 'operator-token-for-the-copy-0123456789abcdef'
@@ -470,10 +427,8 @@ async function verified() {
     const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
     await drain(world)
     await lateVerify(world, jobId)
-    kept = { world, jobId, env: world.env, now, close: world.close, data: path.join(scratch, 'data.sqlite'), turso: path.join(scratch, 'turso.sqlite') }
+    kept = { world, jobId, env: world.env, now, close: world.close, data: await world.data.keep(), turso: await world.server.db.keep() }
     world.close = () => {}
-    await world.data.keep(kept.data)
-    await world.server.db.keep(kept.turso)
   }
   const { world, jobId } = kept
   assert.equal((await world.operator('status', { jobId, direction: 'to-turso' })).json.state, 'verified')

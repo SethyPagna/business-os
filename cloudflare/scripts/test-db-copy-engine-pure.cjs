@@ -13,7 +13,7 @@
 // Run: node scripts/test-db-copy-engine-pure.cjs
 const assert = require('node:assert/strict')
 const util = require('node:util')
-const { DatabaseSync } = require('node:sqlite')
+const { DatabaseSync } = require('./harness/db_copy_rewind.cjs')
 const { world, migrated, lock, drive, dump, objects, TOKEN, TURSO_URL, SEARCH_TERMS } = require('./harness/db_copy_world.cjs')
 const { d1Over } = require('./harness/db_backend_world.cjs')
 const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
@@ -220,10 +220,24 @@ function orphan(db) {
   return db.prepare('PRAGMA foreign_key_check').all().length > 0
 }
 
+/** A copy that has reached the check: made once, and set back to that moment for each case that starts there. */
+let kept = null
+async function atVerify() {
+  if (kept) {
+    kept.w.data.rewind(kept.data)
+    kept.w.server.db.rewind(kept.turso)
+  } else {
+    const w = world()
+    await started(w)
+    await toVerify(w)
+    kept = { w, data: await w.data.keep(), turso: await w.server.db.keep() }
+  }
+  assert.equal((await jobOf(kept.w)).phase, 'verify')
+  return kept.w
+}
+
 async function skippedTables() {
-  const w = world()
-  await started(w)
-  await toVerify(w)
+  const w = await atVerify()
   const names = Object.entries((await jobOf(w)).tables).filter(([, progress]) => progress.cls === 'skip').map(([name]) => name)
   assert.equal(names.length, 8, names.join())
   const nextIds = () => w.data.prepare('SELECT name, seq FROM sqlite_sequence ORDER BY name').all().filter((row) => names.includes(row.name)).map((row) => `${row.name}=${row.seq}`).join()
@@ -232,44 +246,32 @@ async function skippedTables() {
   assert.notEqual(nextIds(), before, 'control: the writes moved the next ids of skipped tables')
   const { outcome, job } = await finished(w)
   assert.equal(outcome, 'verified', JSON.stringify(job.failure))
-  w.server.close()
   console.log(`PASS a write to each of the ${names.length} skipped tables during verify changes nothing`)
 
-  const copied = world()
-  await started(copied)
-  await toVerify(copied)
+  const copied = await atVerify()
   copied.data.exec("UPDATE customers SET name='written during verify' WHERE id=2")
   const late = await finished(copied)
   assert.deepEqual([late.outcome, late.job.failure.code, late.job.failure.table], ['failed', 'source_changed', 'customers'])
-  copied.server.close()
   console.log('PASS a write to a copied table during verify still fails the job')
 
   // The check is sized on the new database, which does not hold a row added to the old one after the copy.
-  const appended = world()
-  await started(appended)
-  await toVerify(appended)
+  const appended = await atVerify()
   assert.ok((await jobOf(appended)).tables.customers.rows > 0, 'control: the table has rows')
   appended.data.exec("INSERT INTO customers(name) VALUES ('added after the copy')")
   const added = await finished(appended)
   assert.deepEqual([added.outcome, added.job.failure?.code, added.job.failure?.table], ['failed', 'source_changed', 'customers'])
-  appended.server.close()
   console.log('PASS a row added to the old database after the copy fails the job')
 
   // A new isolate of the old database may record its start-up check during a move: that row is a per-build cache.
-  const cache = world()
-  await started(cache)
-  await toVerify(cache)
+  const cache = await atVerify()
   cache.data.exec(`INSERT OR REPLACE INTO system_flags(key, value) VALUES ('core_invariants_build', '{"status":"verified"}')`)
   const cached = await finished(cache)
   assert.equal(cached.outcome, 'verified', JSON.stringify(cached.job.failure))
   assert.equal(cache.target.prepare("SELECT count(*) AS n FROM system_flags WHERE key = 'core_invariants_build'").get().n, 0, 'the cache row is not copied')
-  cache.server.close()
   console.log('PASS the start-up check row written during verify changes nothing')
 
   // The lock lifted while one long run is under way (an abort that could not reach Turso): the run must not end "verified".
-  const lifted = world()
-  await started(lifted)
-  await toVerify(lifted)
+  const lifted = await atVerify()
   const answer = lifted.server.fetch.bind(lifted.server)
   lifted.server.fetch = (url, init) => {
     // Lifted only after every table has been compared, so no table comparison can be what stops the job.
@@ -279,13 +281,10 @@ async function skippedTables() {
   const after = await lifted.core.runCopyStep(lifted.ends(), lifted.jobId, 100000)
   lifted.server.fetch = answer
   assert.deepEqual([after, (await jobOf(lifted)).failure?.code], ['failed', 'lock_missing'])
-  lifted.server.close()
   console.log('PASS a lock lifted during a run stops the job before "verified"')
 
   // A broken reference that appears after every table was compared: only the foreign-key check can see it.
-  const broken = world()
-  await started(broken)
-  await toVerify(broken)
+  const broken = await atVerify()
   const reply = broken.server.fetch.bind(broken.server)
   let orphaned = null
   broken.server.fetch = (url, init) => {
@@ -295,7 +294,6 @@ async function skippedTables() {
   const ended = await broken.core.runCopyStep(broken.ends(), broken.jobId, 100000)
   broken.server.fetch = reply
   assert.deepEqual([Boolean(orphaned), ended, (await jobOf(broken)).failure?.code], [true, 'failed', 'foreign_key_differs'])
-  broken.server.close()
   console.log('PASS a broken reference in the new database (foreign_key_differs)')
 
   // A lock that belongs to another move is no lock for this job.
@@ -338,14 +336,12 @@ async function skippedTables() {
   }
   console.log('PASS 200 large rows: every share keeps the call budget and every answer the byte limit')
 
-  const counted = world()
-  await started(counted)
-  await toVerify(counted)
+  const counted = await atVerify()
   counted.data.exec("UPDATE sqlite_sequence SET seq=seq+5 WHERE name='categories'")
   const moved = await finished(counted)
   assert.deepEqual([moved.outcome, moved.job.failure.code], ['failed', 'sequence_differs'])
-  counted.server.close()
   console.log('PASS a moved next id of a copied table during verify still fails the job')
+  kept.w.server.close()
 }
 
 async function redaction() {
