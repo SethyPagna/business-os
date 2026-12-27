@@ -15,9 +15,9 @@ function cut(from: string, to: string, withEnd = true) {
   return pos.slice(start, withEnd ? end + to.length : end)
 }
 const code = transformSync([
-  cut('function normalizeOrder(', '\n}\n'), cut('  const posDraftTargets = ', '\n  }\n'), cut('  const takeOrdersFromOtherTab = ', '\n  }\n'),
+  cut('function normalizeOrder(', '\n}\n'), cut('function orderText(', '\n}\n'), cut('  const posDraftTargets = ', '\n  }\n'), cut('  const takeOrdersFromOtherTab = ', '\n  }\n'), cut('  const lookAtOtherTab = ', '\n  }\n'),
   `const persist = () => {${cut('    // Orders taken over are written back only', '  }, [orders, posOrdersStorageKey])', false)}}`,
-  `const beforeSending = () => {${cut('    // Another tab may have finished or changed this order', "    const checkoutScope = captureActorReadScope('pos-checkout')", false)}\nreturn 'send' }`,
+  `const beforeSending = (orderId) => {${cut('    // Another tab may have finished or changed this order', "    const checkoutScope = captureActorReadScope('pos-checkout')", false)}\nreturn active.id }`,
 ].join('\n'), { loader: 'tsx' }).code
 
 type Order = Record<string, unknown> & { id: string; cart: { quantity: number }[]; checkoutRequestId: string }
@@ -28,48 +28,103 @@ const order = (id: string, quantity: number, more: Partial<Order> = {}) => ({ ..
 /** One tab of the till on this device. `focus` tells whether a person is in it. */
 function tab(storage: Map<string, string>, start: Order[]) {
   const session = new Map<string, string>()
-  const state = { orders: start, open: start[0].id, focus: true, notices: [] as string[], writes: 0 }
+  const state = { orders: start, open: start[0].id, window: null as string | null, focus: true, notices: [] as string[], writes: 0 }
   const store = (kind: string) => kind === 'local' ? storage : session
+  // As the page works it out: an order that is gone leaves the first one open.
+  const open = () => state.orders.some((entry) => entry.id === state.open) ? state.open : state.orders[0].id
   const env: Record<string, unknown> = {
     createEmptyOrder, POS_ORDERS_SCHEMA, pickReadablePosOrders, posOrdersWriteTargets, ordersFromOtherTab, posOrdersStorageKey: KEY, posStorageScope: '11', loadedDraftScopeRef: { current: '11' }, draftScopeChanged: false,
     readPosStorage: (kind: string, key: string) => store(kind).get(key) ?? null, writePosStorage: (kind: string, key: string, value: string) => { if (kind === 'local') state.writes += 1; store(kind).set(key, value) },
     seenOrdersRef: { current: null }, ordersTakenRef: { current: false }, checkoutInFlightRef: { current: false }, ordersRef: { get current() { return state.orders }, set current(value) { state.orders = value } },
-    setOrders: (next: Order[]) => { state.orders = next }, get orders() { return state.orders }, get resolvedActiveId() { return state.open }, active: null,
+    setOrders: (next: Order[]) => { state.orders = next }, get orders() { return state.orders }, resolvedActiveId: null, active: null, openOrderIdRef: { get current() { return open() } }, checkoutRequestIdsRef: { current: new Map<string, string>() },
+    get showStatusPicker() { return state.window !== null && state.window === open() }, setStatusPickerFor: (id: string | null) => { state.window = id }, untoldNewsRef: { current: '' },
     notify: (text: string) => { state.notices.push(text) }, t: (key: string) => packs.en[key], document: { hasFocus: () => state.focus },
   }
   // The order on the screen when the handler was made, as in a render of the page: it does not follow what is taken over afterwards.
-  const run = (body: string) => { env.active = state.orders.find((entry) => entry.id === state.open) ?? state.orders[0]; return new Function('env', `with(env) { ${code}\nreturn ${body} }`)(env) }
+  const draw = () => { env.resolvedActiveId = open(); env.active = state.orders.find((entry) => entry.id === open()) }
+  const run = (body: string, redraw = true) => { if (redraw) draw(); return new Function('env', `with(env) { ${code}\nreturn ${body} }`)(env) }
   const change = (orders: Order[]) => { state.orders = orders; run('persist()') }
   run('persist()')
-  return { state, env, change, look: () => { const news = run('takeOrdersFromOtherTab()'); if (news) run('persist()'); return news }, complete: () => run('beforeSending()') }
+  return {
+    state, env, change, look: () => { const news = run('takeOrdersFromOtherTab()'); if (news) run('persist()'); return news },
+    /** What the page does at a storage event, or when a person comes back to the tab. `redraw` false: the screen is still the one from before. */
+    hear: () => run('lookAtOtherTab()'),
+    /** A press on Complete, or on a status in the window opened for `orderId`: the id of the order that is sent. */
+    complete: (orderId = open(), redraw = true) => run(`beforeSending(${JSON.stringify(orderId)})`, redraw),
+  }
 }
 const saved = (storage: Map<string, string>) => (JSON.parse(storage.get(KEY) || '[]') as Order[]).map((entry) => [entry.id, entry.cart.length, entry.checkoutRequestId])
 
 {
   const storage = device(), a = tab(storage, [order('one', 3)]), b = tab(storage, [order('one', 3)])
-  assert.equal(a.complete(), 'send', 'the first tab sends')
+  assert.equal(a.complete(), 'one', 'the first tab sends')
   a.change([order('new', 0)]) // sold: the till starts a fresh order
-  assert.notEqual(b.complete(), 'send', 'the second tab still showed the sold order and sends nothing')
+  assert.equal(b.complete(), undefined, 'the second tab still showed the sold order and sends nothing')
   assert.deepEqual([b.state.orders.map((entry) => [entry.id, entry.cart.length]), b.state.notices], [[['new', 0]], [packs.en.pos_order_finished_elsewhere]])
   assert.deepEqual(saved(storage), [['new', 0, '']], 'and does not bring the sold order back')
 }
 console.log('PASS an order sold in one tab is not sold again from another')
 {
+  // Two customers. The status window is open on the first one's order in tab a while that order is completed in tab b.
+  const both = () => [order('one', 3, { label: 'Order 1' }), order('two', 1, { label: 'Order 2' })]
+  const storage = device(), a = tab(storage, both()), b = tab(storage, both())
+  a.state.window = 'one'; a.state.focus = false
+  b.change([order('two', 1, { label: 'Order 1' })])
+  a.hear()
+  assert.deepEqual([a.state.window, a.state.notices], [null, []], 'the window closes; nobody is in this tab to be told')
+  a.state.focus = true
+  a.hear()
+  a.hear()
+  assert.deepEqual([a.state.notices, a.state.orders.map((entry) => entry.id)], [[packs.en.pos_order_finished_elsewhere], ['two']], 'who comes back is told once, and the next order is open')
+  assert.equal(a.complete('one'), undefined, 'a press made for the finished order sends nothing, least of all the next customer\'s order')
+  assert.equal(a.complete('two'), 'two', 'the next order goes out from its own window')
+}
+{
+  // The press lands before the page is drawn again: the handler still holds the finished order.
+  const storage = device(), a = tab(storage, [order('one', 3), order('two', 1)]), b = tab(storage, [order('one', 3), order('two', 1)])
+  a.complete('one')
+  b.change([order('two', 1)])
+  a.env.seenOrdersRef = { current: storage.get(KEY) }; a.state.orders = [order('two', 1)]
+  assert.equal(a.complete('one', false), undefined)
+  assert.deepEqual(a.state.notices, [packs.en.pos_order_finished_elsewhere])
+}
+{
+  const storage = device(), a = tab(storage, [order('one', 3), order('two', 1)]), b = tab(storage, [order('one', 3), order('two', 1)])
+  a.state.window = 'one'
+  b.change([order('one', 3), order('two', 2)])
+  a.hear()
+  assert.deepEqual([a.state.window, a.state.notices], ['one', []], 'a change in another order leaves the window alone')
+  b.change([order('one', 4), order('two', 2)])
+  a.hear()
+  assert.deepEqual([a.state.window, a.state.notices], [null, [packs.en.pos_order_changed_elsewhere]], 'the window was opened for 3 pieces: it closes when they are 4')
+  b.change([order('one', 5), order('two', 2)])
+  a.hear()
+  assert.equal(a.state.notices.length, 1, 'without a window the changed order is simply shown')
+  const c = tab(device(), [order('zero', 1, { label: 'Order 1' }), order('one', 3, { label: 'Order 2' })])
+  c.state.open = 'one'; c.state.window = 'one'
+  ;(c.env.readPosStorage as unknown) = (kind: string) => kind === 'local' ? JSON.stringify([order('one', 3, { label: 'Order 1' })]) : null
+  c.hear()
+  assert.deepEqual([c.state.window, c.state.notices], ['one', []], 'an order that only got another number is not a changed order')
+}
+assert.match(pos, /setStatusPickerFor\(resolvedActiveId\)/, 'the window is opened for the open order')
+assert.match(pos, /const showStatusPicker = statusPickerFor !== null && statusPickerFor === resolvedActiveId\n/, 'and shows only while that order is open')
+console.log('PASS the status window records only the order it was opened for')
+{
   const storage = device(), a = tab(storage, [order('one', 3)]), b = tab(storage, [order('one', 3)])
   a.change([order('one', 3, { checkoutRequestId: 'sale_one', checkoutPayload: { client_request_id: 'sale_one' } })])
-  assert.equal(b.look(), true)
+  assert.equal(b.look(), 'pos_order_changed_elsewhere')
   assert.deepEqual([b.state.orders[0].checkoutRequestId, saved(storage)], ['sale_one', [['one', 1, 'sale_one']]], 'an order waiting for its answer waits in both tabs and keeps its request number')
-  assert.equal(b.look(), false, 'nothing new is nothing to do')
+  assert.equal(b.look(), '', 'nothing new is nothing to do')
 }
 console.log('PASS a sale waiting for its answer keeps its request number')
 {
   const storage = device(), a = tab(storage, [order('one', 3)]), b = tab(storage, [order('one', 3)])
   b.change([order('one', 5)])
-  assert.notEqual(a.complete(), 'send')
+  assert.equal(a.complete(), undefined)
   assert.deepEqual([a.state.orders[0].cart, a.state.notices], [[{ quantity: 5 }], [packs.en.pos_order_changed_elsewhere]], 'the changed order is shown first')
-  assert.equal(a.complete(), 'send', 'and goes out on the next press')
+  assert.equal(a.complete(), 'one', 'and goes out on the next press')
   b.change([order('one', 5), order('two', 1)])
-  assert.equal(a.complete(), 'send', 'a change in another order does not stop this one')
+  assert.equal(a.complete(), 'one', 'a change in another order does not stop this one')
   assert.deepEqual(a.state.orders.map((entry) => entry.id), ['one', 'two'])
 }
 console.log('PASS a changed order is shown before it is sent')
@@ -94,14 +149,14 @@ console.log('PASS the order being sent stays as it was sent')
   assert.equal(b.state.writes, before, 'the tab in the background keeps its price to itself')
   b.state.focus = true
   b.change([order('one', 6)])
-  assert.deepEqual([b.state.writes, a.look(), a.state.orders[0].cart], [before + 1, true, [{ quantity: 6 }]], 'and writes again when a person works in it')
+  assert.deepEqual([b.state.writes, a.look(), a.state.orders[0].cart], [before + 1, 'pos_order_changed_elsewhere', [{ quantity: 6 }]], 'and writes again when a person works in it')
 }
 console.log('PASS two tabs do not rewrite each other')
 {
   const storage = device(), a = tab(storage, [order('one', 3)])
   for (const [name, raw] of [['from a newer version', JSON.stringify([{ ...order('x', 1), schema: POS_ORDERS_SCHEMA + 1 }])], ['damaged', '{"half'], ['empty', '[]']]) {
     storage.set(KEY, raw)
-    assert.equal(a.look(), false, name)
+    assert.equal(a.look(), '', name)
     assert.equal(a.state.orders[0].id, 'one', `${name}: the order on the screen stays`)
   }
 }

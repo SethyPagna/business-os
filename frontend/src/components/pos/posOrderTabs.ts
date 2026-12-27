@@ -2,6 +2,9 @@
 
 type TabOrder = { id?: unknown; checkoutRequestId?: unknown }
 
+/** What a look at the other tab's orders brought: the sentence about the order open here, 'other' when only the rest changed, '' when nothing did. */
+export type OtherTabNews = 'pos_order_finished_elsewhere' | 'pos_order_changed_elsewhere' | 'other' | ''
+
 /** The number of one sale. It is made with the first product of an order and stored with it, so that a second tab that still shows the order sends the same one
  *  and the server answers with the first sale. */
 export function newSaleRequestId(): string {

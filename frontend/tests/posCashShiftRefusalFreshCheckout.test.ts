@@ -61,7 +61,7 @@ async function scenario(options: { receipt?: boolean; ref?: Map<string, string> 
     assertPosCheckoutOwner: (payload: Record<string, unknown> | undefined) => { if (!payload || !payload.client_request_id) throw new Error(OFFLINE_OWNER_REVIEW_MESSAGE) },
     loading: false, savingBlocked: false, savingBlockedText: '', user: { id: 1 }, moneyVersion: 0,
     setReceiptQueue: (update: (previous: unknown[]) => unknown[]) => { recorded = update([]) }, closeOrder: () => {}, loadCatalogData: () => {}, POS_CHECKOUT_SYNC_SOURCE: 'pos',
-    active: activeOrder,
+    active: activeOrder, ordersRef: { current: [activeOrder] },
   }
   const source = `${extract(posSource, 'releaseCashShiftRefusal')}\n${extract(posSource, 'handleCheckout')}`
   const { handleCheckout } = evaluate(source, ['handleCheckout'], shared)

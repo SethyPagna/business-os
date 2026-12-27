@@ -45,7 +45,7 @@ function till(boxes: Box, options: { paid?: number; language?: string; frozen?: 
     paidUsdNum: paid, paidKhrNum: 0, totalUsd: 7.5, exchangeRate: 4100, changeExchangeRate: 4100, changeUsd: due.changeUsd, changeKhr: due.changeKhr, cashChangeKhr: cashierChangeKhr(due.changeKhr),
     t: (key: string) => packs[options.language ?? 'en'][key], fmtUSD: (value: number) => `$${value.toFixed(2)}`, fmtKHR: (value: number) => `${value.toLocaleString('en-US')}\u17DB`,
     patchActive: (patch: object) => Object.assign(active, patch), notify: (text: string) => notes.push(text),
-    setChangeCheckedText: (text: string) => { checked = text }, setShowStatusPicker: (open: boolean) => { picker = open }, handleCheckout: (...args: unknown[]) => { checkouts.push(args) },
+    setChangeCheckedText: (text: string) => { checked = text }, resolvedActiveId: 'order-1', setStatusPickerFor: (id: string | null) => { picker = id === 'order-1' }, handleCheckout: (...args: unknown[]) => { checkouts.push(args) },
     document: { getElementById: (id: string) => ({ focus: () => focused.push(id) }), querySelector: () => null },
   }
   const run = (body: string): any => { env.changeCheckedText = checked; return new Function('env', `with(env) { ${changeCode}\n${openCode}\n${body} }`)(env) }

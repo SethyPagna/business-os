@@ -119,7 +119,7 @@ import { saleSubmitRefusalText } from '../../api/saleSubmitErrors.ts'
 import { cashShiftRefusalOutcome, saleRefusalReleaseKind } from './cashShiftRefusalRelease.ts'
 import { changeWasTyped, typedChangeAmounts, typedChangeProblem } from './posActualChange.ts'
 import { customerIsGone, typedCustomerPatch, withoutGoneCustomer } from './posOrderCustomer.ts'
-import { newSaleRequestId, ordersFromOtherTab } from './posOrderTabs.ts'
+import { newSaleRequestId, ordersFromOtherTab, type OtherTabNews } from './posOrderTabs.ts'
 import { contactDisplayAddress, deliveryDisplayAddress } from '../contacts/contactOptionUtils.ts'
 import { filterSelectableCustomerRows, isAnonymousCustomerIdentity, isSelectableCustomerIdentity } from '../../utils/customerIdentity.ts'
 import type { BatchSelection } from '../../api/batchesTransport.ts'
@@ -711,6 +711,11 @@ function normalizeOrder(order: Partial<PosOrder> = {}, fallbackIndex = 1): PosOr
   }
 }
 
+/** All an order holds, to tell whether another tab changed it. Its name is left out: the orders are numbered again whenever one is closed. */
+function orderText(order: PosOrder): string {
+  return JSON.stringify({ ...normalizeOrder(JSON.parse(JSON.stringify(order)) as Partial<PosOrder>), label: '' })
+}
+
 function getErrorMessage(error: unknown, fallback = 'Failed'): string {
   return error instanceof Error ? error.message : fallback
 }
@@ -1010,25 +1015,42 @@ export default function POS() {
     setActiveId(readPosDraft(posActiveStorageKey, 'bos_pos_active'))
     setOrderCounter(parseInt(readPosDraft(posCounterStorageKey, 'bos_pos_counter') || '2', 10) || 2)
   }, [posStorageScope]) // eslint-disable-line react-hooks/exhaustive-deps
-  // The till open twice: takes over what another tab has saved since, and answers whether there was anything new.
-  const takeOrdersFromOtherTab = (): boolean => {
+  // The till open twice: takes over what another tab has saved since, and answers what that did to the order open here ('' when there was nothing new).
+  const takeOrdersFromOtherTab = (): OtherTabNews => {
     const raw = loadedDraftScopeRef.current === posStorageScope ? readPosStorage('local', posOrdersStorageKey) : null
-    if (!raw || raw === seenOrdersRef.current) return false
+    if (!raw || raw === seenOrdersRef.current) return ''
     seenOrdersRef.current = raw
+    const shown = ordersRef.current.find(order => order.id === openOrderIdRef.current)
     try {
       const parsed = JSON.parse(pickReadablePosOrders([raw]).raw || 'null') as unknown
-      if (!Array.isArray(parsed) || !parsed.length) return false
+      if (!Array.isArray(parsed) || !parsed.length) return ''
       ordersRef.current = ordersFromOtherTab(ordersRef.current, parsed.map((order, index) => normalizeOrder(order as Partial<PosOrder>, index + 1)), checkoutInFlightRef.current)
-    } catch { return false }
+    } catch { return '' }
     ordersTakenRef.current = true
     setOrders(ordersRef.current)
-    return true
+    if (!shown?.cart.length) return 'other'
+    const saved = ordersRef.current.find(order => order.id === shown.id)
+    if (!saved) return 'pos_order_finished_elsewhere'
+    return orderText(saved) === orderText(shown) ? 'other' : 'pos_order_changed_elsewhere'
   }
-  const takeOrdersRef = useRef(takeOrdersFromOtherTab)
-  takeOrdersRef.current = takeOrdersFromOtherTab
+  // What another tab did to the order open here, until the person in this tab has been told.
+  const untoldNewsRef = useRef<OtherTabNews>('')
+  const lookAtOtherTab = () => {
+    const news = takeOrdersFromOtherTab()
+    // The status window was opened for the order as it was: it must not record another order, nor this one as it is now.
+    if (news === 'pos_order_finished_elsewhere' || (news === 'pos_order_changed_elsewhere' && showStatusPicker)) {
+      setStatusPickerFor(null)
+      if (untoldNewsRef.current !== 'pos_order_finished_elsewhere') untoldNewsRef.current = news
+    }
+    if (!untoldNewsRef.current || !document.hasFocus()) return
+    notify(t(untoldNewsRef.current), 'info')
+    untoldNewsRef.current = ''
+  }
+  const lookRef = useRef(lookAtOtherTab)
+  lookRef.current = lookAtOtherTab
   useEffect(() => {
     // A sleeping tab hears no storage event, so it looks again when a person comes back to it.
-    const look = (event: Event) => { if (event.type !== 'storage' || (event as StorageEvent).key === posOrdersStorageKey) takeOrdersRef.current() }
+    const look = (event: Event) => { if (event.type !== 'storage' || (event as StorageEvent).key === posOrdersStorageKey) lookRef.current() }
     window.addEventListener('storage', look)
     window.addEventListener('focus', look)
     document.addEventListener('visibilitychange', look)
@@ -1383,7 +1405,9 @@ export default function POS() {
   const [contactOptionsReady, setContactOptionsReady] = useState(false)
   const [filterMetaReady, setFilterMetaReady] = useState(false)
   const [categoryOptionsReady, setCategoryOptionsReady] = useState(false)
-  const [showStatusPicker, setShowStatusPicker] = useState(false)
+  // The status window belongs to the order it was opened for; it closes when another order is the open one.
+  const [statusPickerFor, setStatusPickerFor] = useState<string | null>(null)
+  const showStatusPicker = statusPickerFor !== null && statusPickerFor === resolvedActiveId
   // The texts of the two change boxes when one was last left or Complete was pressed: only then is a wrong change marked.
   const [changeCheckedText, setChangeCheckedText] = useState('')
   const [membershipInfo,   setMembershipInfo]   = useState<MembershipInfo | null>(null)
@@ -3368,12 +3392,12 @@ export default function POS() {
     if (typing?.tagName === 'INPUT') typing.blur()
     // A sale already sent keeps the status it was sent with: Complete asks the server about it and has nothing to choose.
     if (active.checkoutRequestId) { void handleCheckout(); return }
-    setShowStatusPicker(true)
+    setStatusPickerFor(resolvedActiveId)
   }
 
   const closeStatusPicker = useCallback(() => {
     if (loading || checkoutInFlightRef.current) return
-    setShowStatusPicker(false)
+    setStatusPickerFor(null)
   }, [loading])
 
   const closeAddCustomerModal = useCallback(() => {
@@ -3391,15 +3415,14 @@ export default function POS() {
     setNewDeliveryForm({ name: '', phone: '', area: '' })
   }, [])
 
-  const handleCheckout = async (saleStatus = 'completed') => {
+  /** `orderId` is the order the press was made for: only that one is ever sent. */
+  const handleCheckout = async (saleStatus = 'completed', orderId: string | null | undefined = resolvedActiveId) => {
     if (loading || checkoutInFlightRef.current) return
     if (savingBlocked) return notify(savingBlockedText, 'error')
-    // Another tab may have finished or changed this order since it was drawn here: show that and send nothing.
-    if (takeOrdersFromOtherTab()) {
-      const saved = ordersRef.current.find(order => order.id === resolvedActiveId)
-      const shown = normalizeOrder(JSON.parse(JSON.stringify(active)) as Partial<PosOrder>)
-      if (JSON.stringify(saved) !== JSON.stringify(shown)) return notify(t(saved ? 'pos_order_changed_elsewhere' : 'pos_order_finished_elsewhere'), 'error')
-    }
+    // Another tab may have finished or changed this order since it was drawn here: say so and send nothing.
+    takeOrdersFromOtherTab()
+    const saved = ordersRef.current.find(order => order.id === orderId)
+    if (!saved || orderId !== resolvedActiveId || (saved !== active && orderText(saved) !== orderText(active))) return notify(t(saved ? 'pos_order_changed_elsewhere' : 'pos_order_finished_elsewhere'), 'error')
     const checkoutScope = captureActorReadScope('pos-checkout')
     const orderKey = String(resolvedActiveId || 'pos-order')
     const finishRecorded = (result: unknown) => {
@@ -4652,7 +4675,7 @@ export default function POS() {
                 const unavailable = paidInFull || shiftBlocked || (status !== 'awaiting_payment' && !posTenderCovers)
                 return (
                 <button key={status}
-                  onClick={() => { if (posCashGate.kind === 'block') return notify(cashShiftNoteText(posCashGate, 'in', t), 'error'); closeStatusPicker(); void handleCheckout(status) }}
+                  onClick={() => { if (posCashGate.kind === 'block') return notify(cashShiftNoteText(posCashGate, 'in', t), 'error'); closeStatusPicker(); void handleCheckout(status, statusPickerFor) }}
                   disabled={loading || unavailable || savingBlocked}
                   data-pos-status-option={status}
                   data-pos-status-records={resolved}

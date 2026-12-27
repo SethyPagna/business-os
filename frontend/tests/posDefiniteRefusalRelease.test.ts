@@ -81,7 +81,7 @@ async function scenario(refusal: Refusal, options: { receipt?: boolean; lookupFa
     assertPosCheckoutOwner: (payload: Record<string, unknown> | undefined) => { if (!payload || !payload.client_request_id) throw new Error(OFFLINE_OWNER_REVIEW_MESSAGE) },
     loading: false, savingBlocked: false, savingBlockedText: '', user: { id: 1 }, moneyVersion: 0,
     setReceiptQueue: (update: (previous: unknown[]) => unknown[]) => { recorded = update([]) }, closeOrder: (...args: unknown[]) => { closed.push(args) }, loadCatalogData: () => {}, POS_CHECKOUT_SYNC_SOURCE: 'pos',
-    active: activeOrder,
+    active: activeOrder, ordersRef: { current: [activeOrder] },
   }
   const { handleCheckout } = evaluate(RETRY_CODE, shared)
   const { firstPress } = evaluate(FIRST_PRESS_CODE, { ...shared, checkoutScope: {}, finishRecorded: (result: unknown) => { recorded = [result] }, posCopy: (en: string) => en })
