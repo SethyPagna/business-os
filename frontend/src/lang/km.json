@@ -5235,6 +5235,7 @@
   "insufficient_stock_for_item_generic": "ស្តុកមិនគ្រប់គ្រាន់សម្រាប់ទំនិញមួយ។",
   "invalid_actual_change_total": "ប្រាក់អាប់ដែលបានវាយ មិនត្រូវនឹងចំនួនដែលត្រូវអាប់ទេ។",
   "pos_change_should_be": "ប្រាក់អាប់ត្រូវជា {due} មិនមែន {typed} ទេ។",
+  "pos_customer_gone": "{name} លែងមានក្នុងបញ្ជីអតិថិជនហើយ។ បានដកចេញពីការបញ្ជាទិញនេះ។",
   "insufficient_payment_for_status": "មិនទាន់បង់គ្រប់ចំនួន។ ទទួលប្រាក់ដែលនៅសល់ ឬកត់ត្រាជា «ប្រាក់ជំពាក់»។",
   "sale_settlement_failed": "មិនបានកត់ការទូទាត់។ ពិនិត្យការលក់។",
   "sort_by_total": "សរុប",

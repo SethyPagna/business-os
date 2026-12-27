@@ -116,8 +116,9 @@ import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
 import { saleSubmitRefusalText } from '../../api/saleSubmitErrors.ts'
 import { cashShiftRefusalOutcome, saleRefusalReleaseKind } from './cashShiftRefusalRelease.ts'
 import { changeWasTyped, typedChangeAmounts, typedChangeProblem } from './posActualChange.ts'
+import { customerIsGone, typedCustomerPatch, withoutGoneCustomer } from './posOrderCustomer.ts'
 import { contactDisplayAddress, deliveryDisplayAddress } from '../contacts/contactOptionUtils.ts'
-import { filterSelectableCustomerRows, isAnonymousCustomerIdentity, isSelectableCustomerIdentity, resolveSelectableCustomerById } from '../../utils/customerIdentity.ts'
+import { filterSelectableCustomerRows, isAnonymousCustomerIdentity, isSelectableCustomerIdentity } from '../../utils/customerIdentity.ts'
 import type { BatchSelection } from '../../api/batchesTransport.ts'
 import { captureActorReadScope, isActorReadScopeCurrent, assertActorSessionDispatchAllowed } from '../../api/actorReadScope.ts'
 import { captureOfflineSaleOwner, frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, organizationAssignedSince, stampOfflineSaleOwner, OFFLINE_OWNER_REVIEW_MESSAGE } from '../../api/offlineQueueOwnership.ts'
@@ -599,6 +600,12 @@ async function searchPosCustomers(search: string): Promise<CustomerRecord[]> {
   return toPosCustomerRows(data)
 }
 
+/** The answer as it came. With requireFresh a list kept on the device never stands in for the server's own answer. */
+async function readPosCustomersByIds(ids: string[], options: { requireFresh?: boolean } = {}): Promise<unknown> {
+  const { getSalesCustomerPicker } = await getContactReadTransport()
+  return getSalesCustomerPicker({ ids: ids.join(',') }, options)
+}
+
 // One bounded read for contacts already known by id -- the customer just
 // created, or the existing owner of a phone number the till collided with.
 // Backed by routes/contacts.ts's `ids=` filter (lib/contactIds.ts).
@@ -614,8 +621,7 @@ async function searchPosCustomers(search: string): Promise<CustomerRecord[]> {
 async function loadPosCustomersByIds(ids: Array<string | number>): Promise<CustomerRecord[]> {
   const wanted = ids.map((id) => String(id ?? '').trim()).filter(Boolean)
   if (!wanted.length) return []
-  const { getSalesCustomerPicker } = await getContactReadTransport()
-  const rows = toPosCustomerRows(await getSalesCustomerPicker({ ids: wanted.join(',') }))
+  const rows = toPosCustomerRows(await readPosCustomersByIds(wanted))
   const wantedSet = new Set(wanted)
   return rows.filter((row) => wantedSet.has(String(row?.id ?? '').trim()))
 }
@@ -1907,25 +1913,16 @@ export default function POS() {
         await invalidatePosCustomerReads()
         const selected = ordersRef.current.find((order) => order.id === resolvedActiveId)?.customer
         if (selected?.id != null) {
-          const rows = await withLoaderTimeout(
-            () => loadPosCustomersByIds([selected.id as string | number]),
+          // A read that fails or takes too long answers null, which says nothing about the customer: the order keeps it.
+          const answer = await withLoaderTimeout(
+            () => readPosCustomersByIds([String(selected.id)], { requireFresh: true }),
             'POS selected customer refresh',
             POS_CONTACT_OPTIONS_TIMEOUT_MS,
-          ).catch(() => [])
-          const current = resolveSelectableCustomerById(rows, selected.id)
-          if (!current) {
-            setOrders((previous) => previous.map((order) => (
-              order.id === resolvedActiveId && String(order.customer?.id ?? '') === String(selected.id)
-                ? {
-                    ...order,
-                    customer: { ...EMPTY_CUSTOMER },
-                    customerSearch: '',
-                    membershipDiscountUsd: '',
-                    membershipDiscountKhr: '',
-                    membershipRedeemUnits: '',
-                  }
-                : order
-            )))
+          ).catch(() => null)
+          const order = ordersRef.current.find((entry) => entry.id === resolvedActiveId)
+          if (order && customerIsGone(answer, selected.id) && withoutGoneCustomer(order, selected.id)) {
+            setOrders((previous) => previous.map((entry) => (entry.id === order.id && withoutGoneCustomer(entry, selected.id)) || entry))
+            notify(t('pos_customer_gone').replace('{name}', String(order.customer.name || '')), 'error')
           }
         }
         const openSearch = posCustomerSearchRequest(customerSearchRef.current, customerPickerOpenRef.current)
@@ -1959,7 +1956,9 @@ export default function POS() {
     invalidateTrackedRequest(customerRequestRef)
     setCustomerResultsQuery('')
     setCustomerSuggestions([])
-    patchActive({ customerSearch: value, customer: { ...active.customer, name: value } })
+    const patch = typedCustomerPatch(active, value)
+    patchActive(patch as Partial<PosOrder>)
+    if (patch.customer && patch.customer.id == null) { setShowOptionPicker(false); setCustomerOptionsList([]) }
     setShowCustomerDrop(true)
   }
 
