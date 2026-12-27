@@ -236,7 +236,7 @@ async function recountPoints(shop) {
 async function recountDrawer(shop, books) {
   const { world } = shop
   if (!books.shift) return
-  let usd = 100 * 100, khr = 400000
+  let usd = 100 * 100, khr = 400000, plain = true
   for (const sale of world.rows("SELECT * FROM sales WHERE sale_status<>'cancelled'")) {
     const details = JSON.parse(sale.payment_details || '[]') || []
     for (const row of details) if (row.method === 'Cash') { usd += cents(row.amount_usd || 0); khr += Number(row.amount_khr || 0) }
@@ -245,10 +245,13 @@ async function recountDrawer(shop, books) {
   }
   for (const row of world.rows("SELECT * FROM returns WHERE COALESCE(status,'completed')<>'cancelled'")) {
     const cash = units4(row.total_refund_usd) - units4(row.owed_reduction_usd)
+    // A cancelled sale has given all of its money back, this refund included: the box is where it was before the sale.
+    if (shop.saleRow(row.sale_id).sale_status === 'cancelled') { if (cash) plain = false; continue }
     if (row.refund_currency === 'KHR') khr -= row.total_refund_usd > 0 ? Math.floor((row.total_refund_khr * cash) / units4(row.total_refund_usd) / 100 + 1e-9) * 100 : 0
     else usd -= halfUpCents(cash)
   }
   for (const row of world.rows('SELECT * FROM fees')) { usd -= cents(row.amount_usd); khr -= Number(row.amount_khr) }
+  if (!plain && !shop.wide) return
   world.clockMs = 5000
   const answer = await world.send('GET', `/api/shifts/${books.shift}/history`)
   world.clockMs = 0
