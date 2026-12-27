@@ -17,6 +17,7 @@
 
 import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { flushSync } from 'react-dom'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
 import SavingBlockedNote from '../shared/SavingBlockedNote.tsx'
 import { lazyRetry } from '../../utils/lazyImport.ts'
@@ -3262,6 +3263,14 @@ export default function POS() {
   const basketRounding = moneyVersion === 1 ? v1Basket.totals?.rounding ?? null : null
   const totalUsd     = basketRounding?.payableTotal2 ?? calculatedTotalUsd
   const totalKhr     = moneyVersion === 1 ? v1Basket.totals?.totalKhr ?? 0 : Math.round(afterDiscKhr + taxKhr + customerFeeKhr)
+  // On a tablet a touched button does not leave the box being typed in: its number is taken first, and Exact pays the total it makes.
+  const totalsRef = useRef({ usd: totalUsd, khr: totalKhr })
+  totalsRef.current = { usd: totalUsd, khr: totalKhr }
+  const payExact = (currency: 'usd' | 'khr') => {
+    const typing = document.activeElement as HTMLElement | null
+    if (typing?.tagName === 'INPUT') flushSync(() => typing.blur())
+    setExactPayment(currency, totalsRef.current[currency])
+  }
 
   // An order waiting for its answer shows the payment that was sent, which is the one that will be recorded.
   const sentPayment = active.checkoutRequestId ? sentPaymentRows(active.checkoutPayload) : null
@@ -4542,9 +4551,9 @@ export default function POS() {
                   ))}
                 </div>
                 <div className="flex gap-2 mt-1">
-                  <button className="text-xs text-blue-500 hover:underline" onClick={() => setExactPayment('usd', totalUsd)}>{t('pos_exact_amount')} {usdSymbol}</button>
+                  <button className="text-xs text-blue-500 hover:underline" onClick={() => payExact('usd')}>{t('pos_exact_amount')} {usdSymbol}</button>
                   <span className="text-gray-300">|</span>
-                  <button className="text-xs text-blue-500 hover:underline" onClick={() => setExactPayment('khr', totalKhr)}>{t('pos_exact_amount')} {khrSymbol}</button>
+                  <button className="text-xs text-blue-500 hover:underline" onClick={() => payExact('khr')}>{t('pos_exact_amount')} {khrSymbol}</button>
                 </div>
                 {(paidUsdNum > 0 || paidKhrNum > 0) && (
                   <div className={`mt-1.5 p-2 rounded-lg text-xs ${posTenderCovers ? 'bg-green-50 dark:bg-green-900/20' : 'bg-red-50 dark:bg-red-900/20'}`}>

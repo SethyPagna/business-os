@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { build } from 'esbuild'
-import { chromium, type Page } from '@playwright/test'
+import { chromium, type Locator, type Page } from '@playwright/test'
 
 const root = path.resolve(import.meta.dirname, '..')
 const pos = fs.readFileSync(path.join(root, 'src/components/pos/POS.tsx'), 'utf8').replace(/\r\n/g, '\n')
@@ -15,9 +15,12 @@ const openStatusPicker = /\n( {2}const openStatusPicker = [\s\S]*?\n {2}\}\n)/.e
 assert.ok(openStatusPicker, 'POS.tsx has openStatusPicker')
 // What the page puts on the line and on Complete for a number that is not taken.
 const lineProps = /onQtyRefused=\{[^\n]*?\}\}/.exec(pos)?.[0] ?? '', completeProps = /(?<=onClick=\{openStatusPicker\} )onMouseDown=\{[^\n]*?\}\}/.exec(pos)?.[0] ?? ''
+const exact = /onClick=\{([^\n]*?)\}>\{t\('pos_exact_amount'\)\} \{usdSymbol\}/.exec(pos)?.[1]
+assert.ok(exact, 'the page has the button for the exact amount in dollars')
+const payExact = /\n( {2}const totalsRef = [\s\S]*?\n {2}const payExact = [\s\S]*?\n {2}\}\n)/.exec(pos)?.[1] ?? ''
 
 const fixture = `
-import React, { useRef, useState } from 'react'; import { createRoot } from 'react-dom/client';
+import React, { useRef, useState } from 'react'; import { createRoot } from 'react-dom/client'; import { flushSync } from 'react-dom';
 import CartItem from './src/components/pos/CartItem.tsx';
 const getCartLineId = (item) => item.cart_line_id
 const productsById = new Map(), t = (key) => key
@@ -32,8 +35,11 @@ function Till() {
   const refuseTypedChange = () => {}, handleCheckout = () => {}
 ${updateQty}
 ${openStatusPicker}
+  const totalUsd = active.cart.reduce((sum, item) => sum + item.quantity * 7.5, 0), totalKhr = totalUsd * 4100
+  const setExactPayment = (currency, amount) => { window.paid = [currency, amount] }
+${payExact}
   window.cart = active.cart.map((item) => item.quantity); window.picker = statusPickerFor !== null
-  return <div><button id="complete" ${completeProps} onClick={openStatusPicker}>Complete</button>{active.cart.map((item) => <CartItem key={item.cart_line_id} item={item} branches={[]} t={t} moneyPrecisionVersion={1} onQtyChange={updateQty} ${lineProps}
+  return <div><button id="exact" onClick={${exact}}>Exact</button><button id="complete" ${completeProps} onClick={openStatusPicker}>Complete</button>{active.cart.map((item) => <CartItem key={item.cart_line_id} item={item} branches={[]} t={t} moneyPrecisionVersion={1} onQtyChange={updateQty} ${lineProps}
     onPriceChange={() => {}} onDiscountChange={() => {}} onBranchChange={() => {}} onToggleTierTag={() => {}} onRemove={(id) => patchActive({ cart: active.cart.filter((entry) => getCartLineId(entry) !== id) })}
     onShowDetails={() => { window.details += 1 }} fmtUSD={String} fmtKHR={String} usdSymbol="$" khrSymbol="៛" />)}<button id="other">other</button></div>
 }
@@ -123,7 +129,26 @@ try {
       })
     }
   }
-  await check('the minus at 1 and the x remove the line',async ({ page, state }) => {
+  // A touched button that does not leave the box takes the typed number first.
+  const touch = (page: Page, button: string) => page.evaluate((selector) => { document.querySelector<HTMLElement>(selector)!.click() }, button)
+  const retype = async (page: Page, box: Locator, text: string) => { await box.click(); await page.keyboard.press('Control+A'); await page.keyboard.press('Backspace'); await page.keyboard.type(text) }
+  await check('touch: "3" and Exact pays for 3', async ({ page, box, state }) => {
+    await retype(page, box, '3')
+    await touch(page, '#exact')
+    assert.deepEqual([(await state()).cart, await page.evaluate(() => (window as unknown as { paid: unknown }).paid)], [[3], ['usd', 22.5]])
+  })
+  await check('touch: "3" and the plus gives 4, the minus gives 3 again, and what is in the box does not count twice', async ({ page, box, state }) => {
+    await retype(page, box, '3')
+    await touch(page, '[aria-label="increase_quantity"]')
+    assert.deepEqual([(await state()).cart, await box.inputValue()], [[4], '4'])
+    await touch(page, '[aria-label="decrease_quantity"]')
+    await touch(page, '#complete')
+    assert.deepEqual([(await state()).cart, (await state()).said], [[3], []])
+    await retype(page, box, '')
+    await touch(page, '[aria-label="increase_quantity"]')
+    assert.deepEqual((await state()).cart, [4], 'an empty box counts as the number on the line')
+  })
+  await check('the minus at 1 and the x remove the line', async ({ page, state }) => {
     await page.getByRole('button', { name: 'decrease_quantity', exact: true }).click()
     assert.deepEqual((await state()).cart, [])
     const other = await till()
