@@ -6059,10 +6059,13 @@ function buildSalesSearchWhere(query: Record<string, string>, params: Record<str
     customerNameLookupSql('s.customer_name'), customerPhoneLookupSql('s.customer_phone'),
   ])
   let usesRestrictedHaystack = false
-  const itemHaystack = concatBalanced([
-    "COALESCE(sis.product_name, '')", "COALESCE(sis.sku, '')", "COALESCE(sip.barcode, '')",
-    "COALESCE(sip.brand, '')", "COALESCE(sip.name_normalized, '')", "COALESCE(sip.brand_compact, '')",
-  ])
+  // A line is found by its own texts or by its product's. The products that hold the word are read once for the statement, not one product for every line of every sale
+  // (half of what a search read). A word never holds a space, so a match never runs from one text into the next and the two halves find what the joined text found.
+  const lineText = concatBalanced(["COALESCE(sis.product_name, '')", "COALESCE(sis.sku, '')"])
+  const productText = concatBalanced(["COALESCE(sip.barcode, '')", "COALESCE(sip.brand, '')", "COALESCE(sip.name_normalized, '')", "COALESCE(sip.brand_compact, '')"])
+  const lineClause = (word: string, keyBase: string): string => boundSearchClause(word, ['ITEM_TEXT'], keyBase)
+    .replace(/lower\(COALESCE\(ITEM_TEXT, ''\)\) LIKE @\w+|instr\(lower\(COALESCE\(ITEM_TEXT, ''\)\), @\w+\) > 0/g, (test) =>
+      `(${test.replace('ITEM_TEXT', lineText)} OR sis.product_id IN (SELECT sip.id FROM products sip WHERE ${test.replace('ITEM_TEXT', productText)}))`)
 
   const searchBindings = new Map<string, string>()
   const boundSearchClause = (word: string, haystacks: readonly string[], keyBase: string): string => {
@@ -6089,10 +6092,9 @@ function buildSalesSearchWhere(query: Record<string, string>, params: Record<str
       const restricted = !access.fullPhone && hasDigit(word)
       if (restricted) usesRestrictedHaystack = true
       const flatClause = boundSearchClause(word, restricted ? restrictedWordHaystacks(word, RESTRICTED_HAYSTACK) : [flatHaystack], `${keyBase}_f`)
-      const itemClause = boundSearchClause(word, [itemHaystack], `${keyBase}_i`)
+      const itemClause = lineClause(word, `${keyBase}_i`)
       return `(${flatClause} OR EXISTS (
         SELECT 1 FROM sale_items sis
-        LEFT JOIN products sip ON sip.id = sis.product_id
         WHERE sis.sale_id = s.id AND ${itemClause}
       ))`
     })
