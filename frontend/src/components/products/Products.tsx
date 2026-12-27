@@ -4311,7 +4311,7 @@ function ProductsFullEditor() {
       fetchProductsByIds: (ids) => fetchProductsByIds(ids),
       buildPayload: (snapshot) => buildProductWritePayload(snapshot as ProductRecord) as Promise<Record<string, unknown>>,
       // Undo/redo writes the snapshot's fields over the version just read.
-      updateProduct: (productId, payload) => runProductWriteMutation(() => productApi.updateProduct(productId, payload), 'Restore product'),
+      updateProduct: (productId, payload) => runProductWriteMutation(() => productApi.updateProduct(productId, { ...payload, restore_prices: true }), 'Restore product'),
     })
     await load(true)
   }, [buildProductWritePayload, fetchProductsByIds, load, runProductWriteMutation])

@@ -182,8 +182,9 @@ export async function prepareProductMoneyWrite(env: Env, body: Record<string, un
   }
   const after: MoneyPlan['after'] = {}
   for (const field of fields) after[field] = nextMoney(field, body[field], before?.[field])
-  // The till adds dollars: a riel price with no dollar price would sell for $0. A price already stored that way stays editable.
-  for (const kind of ['selling', 'wholesale'] as const) {
+  // The till adds dollars: a riel price with no dollar price would sell for $0. A price already stored that way stays editable,
+  // and Undo may put it back.
+  for (const kind of body.restore_prices === true ? [] : ['selling', 'wholesale'] as const) {
     const pair = [`${kind}_price_usd`, `${kind}_price_khr`] as const
     const [usd, khr] = pair.map((field) => Number(field in after ? after[field] : before?.[field]) || 0)
     if (khr > 0 && usd <= 0 && pair.some((field) => field in after && (Number(after[field]) || 0) !== (Number(before?.[field]) || 0))) {
@@ -219,7 +220,7 @@ export function hasProductMoneyPolicy(body: unknown): boolean {
 export const PRODUCT_SKIP_KEYS = new Set([
   'cost_review_key',
   'id', 'expectedUpdatedAt', 'expected_updated_at', 'updatedAt', 'updated_at',
-  'client_request_id', 'device_name', 'device_tz', 'client_time',
+  'restore_prices', 'client_request_id', 'device_name', 'device_tz', 'client_time',
   PRODUCT_MONEY_VERSION, PRODUCT_MONEY_PLAN,
 ])
 

@@ -28,6 +28,8 @@ async function main() {
   await prepareProductMoneyWrite({}, { name: 'Old riel only', selling_price_usd: 0, selling_price_khr: 20000, description: 'edited' }, 2)
   await prepareProductMoneyWrite({}, { name: 'Old riel only', selling_price_usd: 4.9, selling_price_khr: 20000 }, 2)
   await assert.rejects(prepareProductMoneyWrite({}, { name: 'Old riel only', selling_price_khr: 24000 }, 2), /Enter a dollar price too/)
+  // Undo of that repair puts the old prices back.
+  await prepareProductMoneyWrite({}, { name: 'Priced', selling_price_usd: 0, selling_price_khr: 20000, restore_prices: true }, 1)
   console.log('PASS a riel price with no dollar price is refused when it is set, and an old one stays editable')
 }
 main().catch((error) => { console.error(error); process.exit(1) })
