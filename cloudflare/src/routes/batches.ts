@@ -195,7 +195,9 @@ app.get('/', async (c) => {
       AND bbs.quantity > 0
   `).get<{ quantity: number }>([productId, branchId])
   const knownPositiveQuantity = Math.max(0, Number(knownPositive?.quantity) || 0)
-  return c.json({ batches: withoutMoneyForImageOnly(user, batches), known_positive_quantity: knownPositiveQuantity })
+  // Whether the date names a supplier at all, for a till or stock page that is not sent the name (utils/stockSessionDraft.ts).
+  const listed = (batches as Array<Record<string, unknown>>).map((batch) => ({ ...batch, source_known: Boolean(String(batch.supplier_name ?? '').trim()) }))
+  return c.json({ batches: withoutMoneyForImageOnly(user, listed), known_positive_quantity: knownPositiveQuantity })
 })
 
 // POST /api/batches -- receive stock into a batch (creates a new batch, or

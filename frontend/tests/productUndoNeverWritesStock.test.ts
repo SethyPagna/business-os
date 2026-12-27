@@ -128,7 +128,7 @@ await runTest('a carried rename is undone for every product it renamed', async (
   const payload = buildProductRestorePayload(others.before[0], others.after[0], makeServer(start).deps.buildPayload, ['name'])
   assert.deepEqual([payload?.name, payload?.seen], ['OLD', { name: 'New' }], 'each gets its own name back, only while it holds the new one')
   const page = readFileSync(new URL('../src/components/products/Products.tsx', import.meta.url), 'utf8')
-  assert.match(page, /undoRefused: undoBlocked \|\| !others,/)
+  assert.match(page, /if \(others\) actionHistory\.pushAction\(/, 'no list from the server: no Undo entry at all')
   assert.match(page, /restoreProductSnapshots\(\[previousSnapshot, \.\.\.others\.before\], \[latestProductSnapshot, \.\.\.others\.after\], only\)/)
 })
 
@@ -250,7 +250,8 @@ await runTest('Products.tsx: no Undo path writes stock; stock-moving actions ref
   // is pushed (never a thrown error that marks the server row failed), for both
   // legacy delete Undos and the create Redo.
   assert.equal((src.match(/undoRefused: removedWithStock,\s*undo: removedWithStock \? \(\) => refuseStockUndo\('removed_with_stock'\)/g) || []).length, 2, 'bulk and single legacy delete Undo')
-  assert.match(src, /redoRefused: snapshotHoldsStock\(baseSnapshot\),\s*redo: snapshotHoldsStock\(baseSnapshot\) \? \(\) => refuseStockUndo\('removed_with_stock'\)/, 'create Redo')
+  // A product created with stock cannot be removed, so its Undo is refused and Redo (the one record, restored) is never re-creating stock.
+  assert.match(src, /const holdsStock = snapshotHoldsStock\(baseSnapshot\)[\s\S]{0,400}?undoRefused: holdsStock,[\s\S]{0,120}?if \(holdsStock\) throw new Error\(tr\('product_created_with_stock'/, 'create Undo')
   assert.doesNotMatch(deleted, /throw Object\.assign/, 'no thrown refusal')
   assert.match(refusal, /product_undo_refused_removed_with_stock[\s\S]*product_undo_where_remove_history/, 'why and where')
 })

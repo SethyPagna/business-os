@@ -872,6 +872,9 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
     if (line.batch_id != null) {
       const batch = explicitBatchMap.get(line.batch_id)
       if (!batch || Number(batch.variant_product_id) !== line.product_id) fail(`Received stock ${line.batch_id} does not belong to product ${line.product_id}.`, 409, 'batch_mismatch')
+      // The parser could only defer the supplier: here the date is loaded. A date that names none asks for one, as /adjust and /api/batches do.
+      const gate = stockReceiptGateCode({ isStockIn: line.quantity > 0, supplierName: line.supplier_name, lotSupplierName: batch.supplier_name as string | null, unitCostUsd: line.unit_cost_usd, freeGoods: line.free_goods })
+      if (gate) fail(stockReceiptGateMessage(gate) as string, 400, gate)
     }
   }
 

@@ -1,5 +1,5 @@
 import { rielCashFieldInvalid, type PaymentMethodKindMap } from '../../utils/paymentMethodKind.ts'
-import { roundRielDown, roundRielUp } from '../../utils/rielRounding.ts'
+import { rielCashDue } from '../../utils/rielCash.ts'
 
 /**
  * The till's riel-cash helpers. They live here, not in posCore.ts: posCore is pulled into the shared storefront chunk (app-shared) by
@@ -15,7 +15,7 @@ import { roundRielDown, roundRielUp } from '../../utils/rielRounding.ts'
  * note. A bank or QR row keeps the whole-riel total, rounded up so it is never short.
  */
 export function posExactRielTender(totalKhr: number, isCashMethod: boolean): number {
-  return isCashMethod ? roundRielDown(totalKhr) || roundRielUp(totalKhr) : Math.ceil(totalKhr)
+  return isCashMethod ? rielCashDue(totalKhr) : Math.ceil(totalKhr)
 }
 
 /**
