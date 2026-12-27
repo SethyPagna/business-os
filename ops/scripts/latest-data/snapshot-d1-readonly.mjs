@@ -295,6 +295,7 @@ export const PII_COLUMNS = Object.freeze({
   fee_types: ['created_by_name'],
   inventory_check_approvals: ['decided_by_name'],
   inventory_check_events: ['actor_name'],
+  inventory_check_sessions: ['approved_by_name'],
   password_reset_requests: ['device_name'],
   sale_payment_events: ['cashier_name'],
 })
