@@ -89,6 +89,7 @@ runTest('shift counts: the riel field is marked and the submit row blocked; a st
   const pair = load('../src/components/shifts/ShiftCountFields.tsx', {
     AppContext: { useApp: () => ({ t: (key: string) => key === 'riel_cash_not_hundreds' ? en.riel_cash_not_hundreds : key }) },
     shiftCountRules: { shiftRielCountInvalid },
+    fieldMarks: { RequiredMark: () => null },
   })
   const html = (extra: Record<string, unknown>) => render(React.createElement(pair.default, { label: 'Counted', usd: '', khr: '39950', onUsd: () => {}, onKhr: () => {}, usdLabel: 'USD', khrLabel: 'KHR', ...extra }))
   assert.ok(html({}).includes(en.riel_cash_not_hundreds))
