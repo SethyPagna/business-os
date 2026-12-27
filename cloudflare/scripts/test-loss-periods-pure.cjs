@@ -78,10 +78,14 @@ function fill() {
     }
     // One day has a cancelled sale and nothing else.
     db.prepare("INSERT INTO sales (id, receipt_number, created_at, sale_status, branch_id, branch_name, subtotal_usd, total_usd, payment_method) VALUES (15,'T-15',?,'cancelled',1,'B',5,5,'Cash')").run(['2026-09-16 05:00:00'])
-    for (let id = 1; id <= 40; id += 1) {
+    // Returns 101 and 102 belong to sales that count, 103 to the cancelled sale, 104 has no sale, 105 is cancelled itself.
+    for (const [id, sale, status] of [[101, 1, 'completed'], [102, 2, 'completed'], [103, 15, 'completed'], [104, null, 'completed'], [105, 3, 'cancelled']]) db.prepare("INSERT OR REPLACE INTO returns (id, sale_id, status, return_scope) VALUES (?, ?, ?, 'customer')").run([id, sale, status])
+    for (let id = 1; id <= 46; id += 1) {
       const row = { id, branch_id: pick([1, 1, 2]), movement_type: pick(['remove', 'remove', 'remove', 'write_off', 'sale', 'transfer_out']), quantity: pick([1, 2, 5, 0.5]), unit_cost_usd: pick([null, 0, 1.2345, 8]), batch_id: pick([null, null, 1]),
         removal_kind: pick(['broken', 'broken', 'lost', 'lost', 'count', null]), created_at: at(pick([0, 1, 2, 2, 5, 6, 9, 21, 40, 41])), reference_id: null }
-      if (id > 30 && rnd() < 0.6) Object.assign(row, { movement_type: 'add', reference_id: `revert:${id - 30}`, removal_kind: null })
+      // Goods a customer brought back broken and that were thrown away with the return.
+      if (id > 40) Object.assign(row, { movement_type: pick(['write_off', 'write_off', 'remove']), reference_id: String(pick([101, 101, 102, 102, 103, 104, 105])), removal_kind: 'broken' })
+      else if (id > 30 && rnd() < 0.6) Object.assign(row, { movement_type: 'add', reference_id: `revert:${id - 30}`, removal_kind: null })
       movements.push(row)
       db.prepare('INSERT INTO inventory_movements (id, product_id, branch_id, movement_type, quantity, unit_cost_usd, total_cost_usd, batch_id, removal_kind, created_at, reference_id) VALUES (?,1,?,?,?,?,NULL,?,?,?,?)')
         .run([row.id, row.branch_id, row.movement_type, row.quantity, row.unit_cost_usd, row.batch_id, row.removal_kind, row.created_at, row.reference_id])
@@ -102,9 +106,11 @@ function walk({ startDate, endDate, branchId, granularity }) {
     const day = dayOf(row.created_at)
     if (!['remove', 'write_off'].includes(row.movement_type) || row.removal_kind === 'count' || day < startDate || day > endDate || (branchId && row.branch_id !== Number(branchId))) continue
     if (movements.some((other) => other.reference_id === `revert:${row.id}`)) continue
-    const sum = periods.get(periodOf(day, granularity)) ?? { usd: 0, broken: 0, lost: 0, unsorted: 0, qty: 0, unvalued: 0 }
+    const sum = periods.get(periodOf(day, granularity)) ?? { usd: 0, broken: 0, lost: 0, unsorted: 0, qty: 0, unvalued: 0, returned: 0, returnedQty: 0 }
     periods.set(periodOf(day, granularity), sum)
     const unit = row.unit_cost_usd ?? (row.batch_id ? 3.3333 : null)
+    // Profit already carries the cost of what came back broken, as long as the sale and the return count.
+    if (row.movement_type === 'write_off' && ['101', '102'].includes(row.reference_id)) { sum.returned += (unit ?? 0) * row.quantity; sum.returnedQty += row.quantity; continue }
     sum.qty += row.quantity
     if (unit === null) { sum.unvalued += 1; continue }
     sum.usd += unit * row.quantity; sum[row.removal_kind ?? 'unsorted'] += unit * row.quantity
@@ -112,21 +118,24 @@ function walk({ startDate, endDate, branchId, granularity }) {
   return [...periods].sort(([a], [b]) => (a < b ? -1 : 1)).map(([period, sum]) => ({ period, ...sum }))
 }
 const near = (a, b, places = 4) => Math.abs((a ?? NaN) - b) <= 1.01 * 10 ** -places
-const agrees = (row, right, places) => row && near(row.removal_loss_usd, right.usd, places) && near(row.removal_loss_broken_usd, right.broken, places) && near(row.removal_loss_lost_usd, right.lost, places)
-  && near(row.removal_loss_unsorted_usd, right.unsorted, places) && near(row.removal_loss_qty, right.qty, 2) && row.removal_loss_unvalued_rows === right.unvalued
+// The rounded groups add up to the rounded sum, so one of them may carry a unit of the last place more.
+const part = (a, b, places = 4) => Math.abs((a ?? NaN) - b) <= 1.51 * 10 ** -places
+const agrees = (row, right, places) => row && near(row.removal_loss_usd, right.usd, places) && part(row.removal_loss_broken_usd, right.broken, places) && part(row.removal_loss_lost_usd, right.lost, places)
+  && part(row.removal_loss_unsorted_usd, right.unsorted, places) && near(row.removal_loss_qty, right.qty, 2) && near(row.removal_loss_returned_usd, right.returned, places) && near(row.removal_loss_returned_qty, right.returnedQty, 2) && row.removal_loss_unvalued_rows === right.unvalued
 
 async function rounds(app, count, seed) {
   state = seed
-  const found = { compared: 0, different: 0, leaked: 0, alone: 0, reads: new Set() }
+  const found = { compared: 0, different: 0, leaked: 0, alone: 0, returned: 0, reads: new Set() }
   for (let round = 0; round < count; round += 1) {
     fill()
     const query = { startDate: '2026-08-29', endDate: pick(['2026-08-31', '2026-09-20', '2026-10-31']), granularity: pick(['day', 'week', 'month']), ...(rnd() < 0.4 ? { branchId: pick(['1', '2']) } : {}) }
-    const right = walk(query), sum = right.reduce((all, row) => ({ usd: all.usd + row.usd, broken: all.broken + row.broken, lost: all.lost + row.lost, unsorted: all.unsorted + row.unsorted, qty: all.qty + row.qty, unvalued: all.unvalued + row.unvalued }), { usd: 0, broken: 0, lost: 0, unsorted: 0, qty: 0, unvalued: 0 })
+    const right = walk(query), sum = right.reduce((all, row) => ({ usd: all.usd + row.usd, broken: all.broken + row.broken, lost: all.lost + row.lost, unsorted: all.unsorted + row.unsorted, qty: all.qty + row.qty, unvalued: all.unvalued + row.unvalued, returned: all.returned + row.returned, returnedQty: all.returnedQty + row.returnedQty }), { usd: 0, broken: 0, lost: 0, unsorted: 0, qty: 0, unvalued: 0, returned: 0, returnedQty: 0 })
     for (const as of [ADMIN, COST]) {
       const board = await app.get('/analytics', query, as)
       found.reads.add(statements.filter((sql) => /FROM inventory_movements m\b/.test(sql)).length)
       const report = await app.get('/reports/periods', query, as)
       found.compared += 1
+      if (sum.returned > 0) found.returned += 1
       const sold = new Set(board.periodData.map((row) => row.period)), rows = board.lossPeriods ?? []
       found.alone += right.filter((row) => !sold.has(row.period)).length
       const same = rows.length === right.length && right.every((row, index) => rows[index].period === row.period && agrees(rows[index], row))
@@ -151,6 +160,7 @@ async function main() {
   const found = await rounds(app, 40, 11)
   assert.deepEqual([found.different, found.leaked], [0, 0], JSON.stringify(found))
   assert.ok(found.alone > 30, 'days with a loss and no sale were met')
+  assert.ok(found.returned > 30, 'broken goods from returns were met')
   assert.deepEqual([...found.reads], [1], 'the removal rows are read once for the cards and the graph')
   console.log(`ok  ${found.compared} answers of the Dashboard and Reports equal the plain walk; ${found.alone} periods had a loss and no sale; one read of the removals each`)
 
@@ -163,6 +173,7 @@ async function main() {
   const CONTROLS = {
     'the graph shows the day of the server clock': ['lib/salesAnalytics.ts', "(row) => periodKeyFor({ id: 0, created_at: row.created_at }, granularity), BUCKET_MONEY_PLACES)]", '(row) => String(row.created_at).slice(0, 10), BUCKET_MONEY_PLACES)]'],
     'every range is drawn by day': ['lib/salesAnalytics.ts', "(row) => periodKeyFor({ id: 0, created_at: row.created_at }, granularity), BUCKET_MONEY_PLACES)]", "(row) => periodKeyFor({ id: 0, created_at: row.created_at }, 'day'), BUCKET_MONEY_PLACES)]"],
+    'broken goods from returns are counted twice': ['lib/removalLosses.ts', 'if (Number(row.cost_in_profit) === 1) {', 'if (false) {'],
     'a count is a loss': ['lib/removalLosses.ts', "`${alias}.removal_kind IS NOT 'count'`", '`1 = 1`'],
     'only days with a sale show a loss': ['routes/compat.ts', '? { lossPeriods } : {})', '? { lossPeriods: lossPeriods.filter((row) => periodData.some((sold) => sold.period === row.period)) } : {})'],
     'Reports shows everyone the day of a loss': ['routes/reports.ts', 'filter((row) => costs || row.tx_count > 0', 'filter((row) => true || row.tx_count > 0'],
