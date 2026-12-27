@@ -94,7 +94,7 @@ const VERDICT = {
     '409 headerConflict': 'no', '409 write_conflict': 'no', '500 unexpectedFailureBody': 'ask', '200 committedMutationResponse': 'saved', '400 delivery_cost_unchanged': 'no', '400 delivery_fee_unchanged': 'no', '400 sale_line_required': 'no',
     '404 sale_line_not_found': 'no', '400 SALE_BRANCH_MISMATCH_BODY': 'no', '409 refusal': 'no', '409 historical_line_total_review_needed': 'no', '409 sale_pricing_quote_conflict': 'no', '409 sale_last_line_remove_refused': 'no',
     '400 sale_use_remove': 'no', '409 insufficient_stock_for_item': 'no', '400 sale_units_add_required': 'no', '400 sale_units_remove_required': 'no', '400 sale_replacement_required': 'no', '400 sale_replacement_qty_required': 'no',
-    '400 error.code': 'no', '409 error.code': 'no',
+    '400 error.code': 'no', '409 error.code': 'no', '409 DAMAGED_STOCK_NO_ROOM': 'no', '409 damagedRefusal': 'no',
   },
 }
 for (const [name, found] of [['items', items.list], ['amendments', amendments.list]]) {
@@ -168,9 +168,11 @@ let scene = null
 function world() {
   sql.exec('SAVEPOINT scene')
   // `fault` makes the n-th database call of a request fail: before it ran, or after it ran (its answer is lost). Twice in a row beats the one repeat of lib/db.ts.
-  const state = { calls: 0, fault: null }
+  const state = { calls: 0, receiptReads: 0, fault: null, twin: null }
   const reached = async (run) => {
     state.calls += 1
+    // `twin` runs in full just before the n-th call: the same request, sent a second time, whose first copy is saved at that moment.
+    if (state.twin && state.calls === state.twin.at) { const { run: first } = state.twin; state.twin = null; await first() }
     const hit = state.fault && state.calls >= state.fault.at && state.calls < state.fault.at + state.fault.times ? state.fault : null
     if (hit?.when === 'before') throw new Error(hit.message)
     const result = run()
@@ -181,7 +183,7 @@ function world() {
   const statement = (text, values = []) => ({
     text, values, bind: (...next) => statement(text, next.map((value) => value === undefined ? null : typeof value === 'boolean' ? Number(value) : value)),
     first: () => reached(() => sql.prepare(text).get(...values) ?? null),
-    all: () => reached(() => ({ results: sql.prepare(text).all(...values) })),
+    all: () => { if (/SELECT request_digest,response_json FROM sale_mutation_receipts/.test(text)) state.receiptReads += 1; return reached(() => ({ results: sql.prepare(text).all(...values) })) },
     run: () => reached(() => meta(sql.prepare(text).run(...values))),
   })
   const DB = {
@@ -198,11 +200,13 @@ function world() {
       } catch (error) { sql.exec('ROLLBACK TO batch'); sql.exec('RELEASE batch'); throw error }
     }),
   }
-  const ctx = { waitUntil: (promise) => { promise?.catch?.(() => {}) }, passThroughOnException() {} }
   const call = async (url, body) => {
     state.calls = 0
+    const later = [] // what runs after the answer is part of the request here: it must not reach into the next scene
+    const ctx = { waitUntil: (promise) => { later.push(Promise.resolve(promise).catch(() => {})) }, passThroughOnException() {} }
     const response = await salesApp.request(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, { DB }, ctx)
     const text = await response.text()
+    await Promise.all(later)
     let parsed = null
     try { parsed = JSON.parse(text) } catch { /* the framework's own 500 is plain text */ }
     return { status: response.status, body: parsed, calls: state.calls }
@@ -352,6 +356,40 @@ async function main() {
       console.log(`  ${runs} runs over ${saved.calls} calls: ${refused} refused with nothing saved, ${unclear} unclear, ${savedAnyway} saved`)
     })
   }
+  for (const [name, url, make] of [
+    ['one more product', 'items', (sale) => addition(sale)],
+    ['the last two units', 'items', (sale) => addition(sale, {}, { quantity: 2, pricing_quote: quote(20) })],
+    ['a new quantity', 'amendments', (sale, line) => change(sale, line)],
+  ]) await check(`the same request twice at once (${name}): whenever the first one is saved, the second is told so, and it is saved once`, async () => {
+    const prepare = async () => {
+      const w = world()
+      const { sale, line } = await saleIn(w)
+      return { w, sale, body: await reviewed(w, `/${sale.id}/${url}`, make(sale, line)) }
+    }
+    const plain = await prepare()
+    const readsOf = async (body) => { plain.w.state.receiptReads = 0; const { status } = await plain.w.call(`/${plain.sale.id}/${url}`, body); return [status, plain.w.state.receiptReads] }
+    assert.deepEqual(await readsOf({ ...plain.body, client_request_id: 'old-screen', expected_updated_at: '2020-01-01T00:00:00Z' }), [409, 2], 'a refusal looks at the receipt once more')
+    assert.deepEqual(await readsOf(plain.body), [200, 1], 'a change that is saved does not')
+    assert.deepEqual(await readsOf(plain.body), [200, 1], 'nor its repeat')
+    plain.w.close()
+    const wrong = []
+    let at = 1
+    for (; at < 40; at += 1) {
+      const { w, sale, body } = await prepare()
+      let first = null
+      w.state.twin = { at, run: async () => { first = await w.call(`/${sale.id}/${url}`, body) } }
+      const second = await w.call(`/${sale.id}/${url}`, body)
+      w.state.twin = null // what runs after the answer calls the database too
+      assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM sale_mutation_receipts').get().n, 1)
+      if (!first) { w.close(); break } // the request makes fewer calls than that
+      assert.equal(first.status, 200, `control: the first copy is saved before call ${at}: ${JSON.stringify(first.body)}`)
+      if (second.status !== 200) wrong.push(`before call ${at}: ${second.status} ${second.body?.code}`)
+      else assert.deepEqual(second.body, first.body, `before call ${at}: the answer of the first copy`)
+      w.close()
+    }
+    assert.ok(at > 8 && at < 40, `control: ${at - 1} places were tried`)
+    assert.deepEqual(wrong, [])
+  })
   if (failures) { console.log(`${failures} check(s) failed`); process.exit(1) }
 }
 main().catch((error) => { console.error(error); process.exit(1) })

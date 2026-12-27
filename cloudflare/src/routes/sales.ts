@@ -2,7 +2,7 @@ import { executeStockTransaction, stockTransactionStatementCount } from '../lib/
 import { loyaltyAccrualSql, loyaltyPointsEnabled as isLoyaltyEnabled } from '../lib/loyaltyEligibility'
 import { checkPointsDiscount } from '../lib/pointsRedemptionRule'
 import { productStockGuardError } from '../lib/productStockGuard'
-import { Hono, type Context } from 'hono'
+import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { acquisitionCostResponses, canViewAcquisitionCosts } from '../lib/acquisitionCostAccess'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { getDb } from '../lib/db'
@@ -2324,6 +2324,24 @@ app.post('/:id/line-receipt/:kind', async (c) => {
   if (receipt.request_digest !== digest) return c.json({ error: 'Request identity was used for different sale data.', code: 'idempotency_conflict' }, 409)
   return c.json({ committed: true, response: storedMutationResponse(receipt.response_json || '{}') })
 })
+
+// The same change, sent twice at once (a Retry while the first is still being saved). Once the first is saved the second looks refused: the sale is newer, the
+// line is gone, the stock it took itself is missing. So the receipt is read once more before a refusal leaves. One indexed row, on refusals only.
+const savedMeanwhile = (kind: 'add_items' | 'amendment'): MiddlewareHandler<{ Bindings: Env; Variables: { user: SessionUser } }> => async (c, next) => {
+  await next()
+  if (c.req.method !== 'POST' || ![400, 404, 409].includes(c.res.status)) return
+  const body = await c.req.json<Record<string, unknown>>().catch(() => null)
+  const requestId = normalizeClientRequestId(body?.client_request_id)
+  if (!body || !requestId) return
+  const saved = await getDb(c.env).prepare('SELECT request_digest,response_json FROM sale_mutation_receipts WHERE actor_id=@actor AND mutation_kind=@kind AND request_id=@request')
+    .get<{ request_digest: string; response_json: string }>({ actor: c.get('user').id, kind, request: requestId }).catch(() => null)
+  if (!saved || saved.request_digest !== await saleMutationDigest(saleLineReceiptCanonical(Number(c.req.param('id')), kind, body))) return
+  const answer = c.json(storedMutationResponse(saved.response_json))
+  c.res = undefined // or the refusal's headers would be merged in
+  c.res = answer
+}
+app.use('/:id/items', savedMeanwhile('add_items'))
+app.use('/:id/amendments', savedMeanwhile('amendment'))
 
 // The list's status filter, on the two-status model: Not Paid and Completed
 // read the payment state, and the retired values select their tag, so a
@@ -5488,8 +5506,6 @@ app.post('/:id/amendments', async (c) => {
   } catch (error) {
     const stockGuard = productStockGuardError(error)
     if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
-    const damagedRefusal = soldDamagedLotRefusal(error)
-    if (damagedRefusal) return c.json(damagedRefusal, 409)
     const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
       WHERE actor_id=@actor AND mutation_kind='amendment' AND request_id=@request`)
       .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: amendmentRequestId })
@@ -5498,6 +5514,8 @@ app.post('/:id/amendments', async (c) => {
       return c.json(storedMutationResponse(retry.response_json))
     }
     if (retry) return c.json({ error: 'client_request_id was already used with different amendment data.', code: 'idempotency_conflict' }, 409)
+    const damagedRefusal = soldDamagedLotRefusal(error)
+    if (damagedRefusal) return c.json(damagedRefusal, 409)
     const message = (error as Error).message || ''
     if (/CHECK constraint|constraint failed|malformed JSON/i.test(message)) {
       return c.json({ error: 'The sale, stock, or monetary settings changed. Refresh and review this amendment again.', code: 'write_conflict' }, 409)
