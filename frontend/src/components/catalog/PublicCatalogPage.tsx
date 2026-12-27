@@ -283,11 +283,6 @@ function toNumber(value: unknown, fallback: unknown = 0): number {
   return Number.isFinite(parsed) ? parsed : (Number.isFinite(fallbackNumber) ? fallbackNumber : 0)
 }
 
-function normalizePriceDisplay(value: unknown): string {
-  const raw = String(value || '').trim()
-  return ['USD', 'KHR', 'BOTH'].includes(raw) ? raw : 'USD'
-}
-
 function normalizeCatalogOptions(value: unknown): CatalogOption[] {
   if (!Array.isArray(value)) return []
   return value.map((item, index) => {

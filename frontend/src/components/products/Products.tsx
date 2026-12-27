@@ -4412,7 +4412,7 @@ function ProductsFullEditor() {
         await load(true)
       },
       redo: async () => {
-        if (removal.pending) throw new Error(tr('product_redo_waiting_review', 'The removal is still waiting for review.'))
+        if (removal.pending) throw new Error(tr('product_redo_waiting_review', 'This removal went to review. Once approved, undo "Remove product" in History.'))
         if (removal.historyId) {
           const result = await productApi.undoRemoval(removal.historyId, removal.generation)
           if (result?.success === false) throw new Error(result.error || 'Failed to restore the product')
