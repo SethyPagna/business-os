@@ -264,6 +264,7 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
         {reopened ? <p data-task-reopened className="cursor-pointer pb-2 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300" onClick={() => onDetails(task)}>{reopenedText(t, reopened)}</p> : null}
       </li>
     })}
+    {counts?.data?.activeMore ? <li data-counts-more className="py-1 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{label(t, 'inventory_check_counts_more', 'More counts are open than are listed. Choose one branch or a date.')}</li> : null}
   </ul>
 }
 

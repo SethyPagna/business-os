@@ -62,6 +62,7 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
     holdList: null as Promise<void> | null,
     /** True: that read fails, every time. */
     outsideDown: false,
+    outsideMore: false,
     /** Extra counts the list and overlay summaries carry (an approver's `waiting`). */
     summaryExtra: {} as Record<string, number>,
     /** What a details read answers beyond the board row, by task id: the units that differ, the history, how it closed. */
@@ -140,7 +141,7 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
         record('outside', params)
         if (world.holdOutside) await world.holdOutside
         if (world.outsideDown) throw new Error('offline')
-        return JSON.parse(JSON.stringify({ view: 'outside', active: world.outside.active, items: world.outside.done, total: world.outside.done.length, page: params.page, pageSize: params.pageSize }))
+        return JSON.parse(JSON.stringify({ view: 'outside', ...(world.outsideMore ? { activeMore: true } : {}), active: world.outside.active, items: world.outside.done, total: world.outside.done.length, page: params.page, pageSize: params.pageSize }))
       },
       readInventoryCheckSession: async (id: string) => {
         record('session', { id }); fail('session')

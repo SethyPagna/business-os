@@ -231,6 +231,15 @@ for (const language of ['en', 'km'] as const) {
   }
 }
 
+// ---- more open counts than are listed: it says so ----
+{
+  reset(); newViewer(18); world.outsideMore = true
+  const surface = await mount()
+  assert.ok(surface.text().includes(words.inventory_check_counts_more), 'the cut is said')
+  await surface.unmount()
+  world.outsideMore = false
+}
+
 forgetDeviceDrafts()
 await world.harness.close()
 console.log('inventoryCheckOneList passed: one list, one row design, counts added without rows moving, the old entry gone')
