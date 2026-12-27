@@ -496,8 +496,9 @@ export default function Sidebar({ notificationSlot = null, desktopNotificationSl
           most, that gap showed up as a solid dark strip of empty space
           below the sidebar's own last item once the two heights diverged.
           h-full inherits the parent's real, already-correct height instead
-          of re-deriving a competing one, so there's nothing left to drift. */}
-      <aside className={`sticky top-0 hidden h-full w-[220px] flex-shrink-0 flex-col border-r min-h-0 md:flex ${!sidebarBg ? 'border-gray-200 bg-white dark:border-slate-800 dark:bg-slate-900' : 'border-transparent'}`}>
+          of re-deriving a competing one, so there's nothing left to drift.
+          An iPhone held sideways gets this menu too: the room for its island (0 elsewhere) is inside the menu, in the menu's own colour. */}
+      <aside className={`sticky top-0 hidden h-full w-[calc(220px+env(safe-area-inset-left))] pl-[env(safe-area-inset-left)] flex-shrink-0 flex-col border-r min-h-0 md:flex ${!sidebarBg ? 'border-gray-200 bg-white dark:border-slate-800 dark:bg-slate-900' : 'border-transparent'}`}>
         {/* Desktop no longer gets its own top bar (App.tsx used to render a
             separate h-14 row above the whole layout with the logo, brand
             name, notification bell, and theme/language toggles) -- per the
