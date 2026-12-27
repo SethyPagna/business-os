@@ -54,13 +54,14 @@ async function refreshed(answer: () => Promise<unknown>, start = order(), meanwh
   return { orders, said }
 }
 const kept = { orders: [order(), order({ id: 'two' })], said: [] as string[] }
-for (const [name, answer] of Object.entries({
+const answers: Record<string, () => Promise<unknown>> = {
   'a read that fails': async () => { throw new TypeError('Failed to fetch') },
   'a read refused by the daily limit': async () => { throw Object.assign(new Error('Database limit reached.'), { status: 503 }) },
   'a read that takes too long': () => new Promise((done) => setTimeout(() => done({ items: [] }), 120)),
   'an answer that is no list': async () => '<html>sign in to the wifi</html>',
   'an answer that has the customer': async () => ({ items: [{ id: 5, name: 'Sokha' }] }),
-})) assert.deepEqual(await refreshed(answer as () => Promise<unknown>), kept, `${name} keeps the customer and says nothing`)
+}
+for (const [name, answer] of Object.entries(answers)) assert.deepEqual(await refreshed(answer), kept, `${name} keeps the customer and says nothing`)
 console.log('PASS a failed or slow read keeps the customer')
 {
   const gone = await refreshed(async () => ({ items: [] }))
