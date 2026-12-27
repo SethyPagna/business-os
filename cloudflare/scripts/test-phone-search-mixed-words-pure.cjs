@@ -38,7 +38,7 @@ function freshDb(normalize) {
   })
 }
 
-function run(world) {
+function run(world, options = {}) {
   const failures = []
   const check = (name, fn) => { try { fn() } catch (error) { failures.push(`${name}: ${String(error && error.message || error).split('\n')[0]}`) } }
   const { guard, match, buildSalesSearchWhere, returnsFilter } = world
@@ -138,8 +138,21 @@ function run(world) {
 
   // ---- 3. nothing else moved: the holder is byte-equal to the base commit; without the grant a word only gains rows when it is mixed, and
   //         only loses rows in a column the projection masks (test-phone-search-masked-columns-pure.cjs owns that half) --------------------
-  check('holder: SQL and parameters equal the base commit; no grant: this fixture finds the same rows, a mixed word only adds rows', () => {
+  check('the present name and phone of the linked customer find the sale and the return too, with and without the grant', () => {
+    const linked = freshDb(match.normalizeSearchText)
+    linked.exec("INSERT INTO customers (id, name, phone) VALUES (1, '010 444 555', '012 000 777'); UPDATE sales SET customer_id = 1 WHERE id = 2; UPDATE returns SET customer_id = 1 WHERE id = 2")
+    const found = finders(linked, world)
+    for (const access of [OPEN, CLOSED]) {
+      for (const q of ['444', '010 444 555']) assert.deepEqual([found.sales(q, access), found.returns(q, access)], [['P28-0102'], ['P28-RET-BB']], q)
+      for (const q of ['777', '012000777', '+85512000777']) assert.deepEqual([found.sales(q, access), found.returns(q, access)], [['P28-0102'], []], q)
+    }
+  })
+  check('holder: SQL and parameters equal the base commit, apart from the present name and phone; no grant: this fixture finds the same rows, a mixed word only adds rows', () => {
     const baseWorld = build({ base: true })
+    const without = (source, pieces) => pieces.reduce((text, [piece, instead = '']) => replaceOnce(piece, instead)(text), source)
+    const ownOnly = build({ ...options,
+      sales: (source) => without((options.sales || ((s) => s))(source), [[`    "COALESCE(c.name, '')", "COALESCE(c.phone, '')",\n`], [`    customerNameLookupSql('c.name'), customerPhoneLookupSql('c.phone'),\n`], [' OR ${present.sql})`', ')`']]),
+      returns: (source) => without((options.returns || ((s) => s))(source), [[` || ' ' || \${presentCustomerName}`], [', presentCustomerName']]) })
     const queries = ['', 'dara', 'No1', 'sokha2', 'room1', 'sovann2024', 'tel0994', '654', '0876', 'o8765', '087 654 321', '085 999 000', 'P28-0101', 'p28 0101', 'rcp-1234, jane',
       'no1 walk', 'a1', 'x12', 'lc-p28-1', '0001', '12.5', 'ក១', 'dara,sophea', 'mimo10', 'tel0102', 'O1988375', "o'brien", '%', '_', 'x'.repeat(70), '654́', 'ｎｏ１']
     const mixedWord = (q) => match.tokenizeSearchTermGroups(q).some((words) => words.some((word) => /\p{L}/u.test(word) && word.includes('0')))
@@ -152,8 +165,11 @@ function run(world) {
         const laneReturns = world.returnsFilter({ search: q }, { sql: '1=1', params: {} }, access)
         const baseReturns = baseWorld.returnsFilter({ search: q }, { sql: '1=1', params: {} }, access)
         if (name === 'holder') {
-          assert.deepEqual(lane, before, `sales ${name} ${JSON.stringify(q)}`)
-          assert.deepEqual({ where: laneReturns.where, params: laneReturns.params }, { where: baseReturns.where, params: baseReturns.params }, `returns ${name} ${JSON.stringify(q)}`)
+          const own = { params: {} }
+          own.sql = ownOnly.buildSalesSearchWhere({ search: q }, own.params, access)
+          const ownReturns = ownOnly.returnsFilter({ search: q }, { sql: '1=1', params: {} }, access)
+          assert.deepEqual(own, before, `sales ${name} ${JSON.stringify(q)}`)
+          assert.deepEqual({ where: ownReturns.where, params: ownReturns.params }, { where: baseReturns.where, params: baseReturns.params }, `returns ${name} ${JSON.stringify(q)}`)
         } else {
           const salesOf = (sql, params) => (sql ? db.prepare(`SELECT s.id FROM sales s LEFT JOIN customers c ON c.id = s.customer_id WHERE ${sql}`).all(params).map((row) => row.id) : [])
           const returnsOf = (filter) => db.prepare(`SELECT r.id FROM returns r WHERE ${filter.where.join(' AND ')}`).all(filter.params).map((row) => row.id)
@@ -188,7 +204,7 @@ if (failures.length) {
 let survivors = 0
 let killed = 0
 for (const [name, options] of MUTANTS) {
-  const outcome = run(build(options))
+  const outcome = run(build(options), options)
   if (outcome.length) { killed += 1; console.log(`killed   ${name} (${outcome.length} red)`) } else { survivors += 1; console.error(`SURVIVED ${name}`) }
 }
 if (survivors) { console.error(`FAIL ${survivors} mutant(s) survived`); process.exit(1) }

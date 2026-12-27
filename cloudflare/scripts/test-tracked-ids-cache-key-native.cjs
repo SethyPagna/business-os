@@ -171,8 +171,8 @@ async function main() {
   // 2. the complete literal stock-only writer set, pinned by a scan of every bump call site
   const stockOnly = staticCallSiteScan()
   assert.deepEqual(stockOnly, [
-    "lib/saleBulkStatus.ts: ['sales', 'stock']",
-    "routes/sales.ts: ['stock', 'sales']",
+    "lib/saleBulkStatus.ts: ['sales', 'stock', ...productListVersions(moved)]", // stock-only unless a removed product came back or went again
+    "routes/sales.ts: ['stock', 'sales', ...productListVersions(productNotes)]", // the cancel of one sale: the same
     "routes/sales.ts: ['stock', 'sales']",
     "routes/sales.ts: ['stock', 'sales']",
     "routes/sales.ts: ['stock', 'sales']",

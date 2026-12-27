@@ -51,6 +51,9 @@ function load(file) {
   new Function('require', 'module', 'exports', output)(resolve, mod, mod.exports)
   cache.set(file, mod.exports); return mod.exports
 }
+// The lot edit writes its history row in its own batch, so the statement builders are the real ones.
+const { buildAuditStatement, changedFields } = load(path.resolve(__dirname, '../src/lib/audit.ts'))
+Object.assign(overrides['../lib/audit'], { buildAuditStatement, changedFields })
 const app = load(path.resolve(__dirname, '../src/routes/batches.ts')).default
 const context = { waitUntil: () => {}, passThroughOnException: () => {} }
 async function request(method, cost, extra = {}) {
@@ -76,15 +79,9 @@ async function request(method, cost, extra = {}) {
   }
   console.log('PASS actual Hono batch POST/PATCH raw negative numeric/string refusal, prewrite invariance, rounded-zero gate and nullable four-decimal PATCH')
 
-  // Perf-2 deferred audit() (see test-worker-perf-2-round-trips-pure.cjs's
-  // source-level pin of the SAME change): the response is built and
-  // returned BEFORE the waitUntil-deferred Promise.all (which contains
-  // audit()) settles, so a route must still answer 200 even when audit()
-  // itself throws. Unlike the fixture above (whose context.waitUntil()
-  // discards its argument -- it would hide this exact bug), THIS context
-  // actually invokes the deferred promise and tracks whether it rejected,
-  // so a future regression that awaited audit() before responding (turning
-  // its rejection into a 500) would be caught here.
+  // The history row of a lot edit is part of its save (owner, 27 Dec 2026: a replaced note stays in past records), so it is there with the
+  // old and new values when the route answers. The broadcast is still deferred (Perf-2): unlike the fixture above, whose waitUntil()
+  // discards its argument, THIS context runs the deferred promise, so awaiting it before the answer (a 500) would be caught here.
   const raw2 = stockFixture()
   const db2 = { prepare(sql) {
     const statement = raw2.prepare(sql)
@@ -101,8 +98,8 @@ async function request(method, cost, extra = {}) {
     '../lib/db': { getDb: () => db2 },
     '../lib/auth': { requireAuth: async (c, next) => { c.set('user', { id: 1, username: 'test', role_code: 'admin', permissions: JSON.stringify({ inventory: true, product_cost_edit: true, product_cost_view: true }) }); await next() } },
     '../lib/permissions': { hasPermission: () => true, getActionTier: () => 'full', getPermissionTier: () => 'full', isActionBlocked: () => false },
-    '../lib/audit': { audit: async () => { throw new Error('audit sink is down') } },
-    '../durable-objects/broadcastHub': { broadcast: async () => {} },
+    '../lib/audit': { audit: async () => { throw new Error('the lot edit writes its history in its own batch') }, buildAuditStatement, changedFields },
+    '../durable-objects/broadcastHub': { broadcast: async () => { throw new Error('the broadcast is down') } },
     '../lib/cache': { bumpVersion: async () => {} },
     '../lib/productBatches': { receiveBatchStock: async () => { throw new Error('unexpected stock mutation') } },
     '../lib/returnsStock': { listOpenDamagedLots: async () => [] },
@@ -125,13 +122,13 @@ async function request(method, cost, extra = {}) {
   const patchResponse = await throwingApp.request('/1', {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unit_cost_usd: 2 }),
   }, {}, throwingContext)
-  assert.equal(patchResponse.status, 200, 'PATCH must still answer success when the deferred audit() rejects')
+  assert.equal(patchResponse.status, 200, 'PATCH must still answer success when the deferred broadcast rejects')
   assert.deepEqual(await patchResponse.json(), { success: true })
   assert.equal(raw2.prepare('SELECT unit_cost_usd FROM product_batches WHERE id=1').get().unit_cost_usd, 2, 'the write itself must still have committed')
-  // Give the deferred (fire-and-forget) promise a turn to settle before
-  // asserting it actually rejected -- otherwise this would pass even if
-  // audit() were silently never called at all.
+  const history = raw2.prepare("SELECT old_value,new_value FROM audit_logs WHERE action='batch_update' AND entity='product_batch' AND entity_id='1'").all()
+  assert.deepEqual(history.map((row) => [JSON.parse(row.old_value), JSON.parse(row.new_value)]), [[{ unit_cost_usd: 1.2345 }, { unit_cost_usd: 2 }]], 'one history row with the old and the new cost, in the same save')
+  // Give the deferred (fire-and-forget) promise a turn to settle before asserting that it really ran and rejected.
   await new Promise((resolve) => setImmediate(resolve))
-  assert.equal(deferredRejected, true, 'the deferred audit() promise must actually have run and rejected, not been swallowed before being scheduled')
-  console.log('PASS PATCH /api/batches/:id returns success even when the waitUntil-deferred audit() throws')
+  assert.equal(deferredRejected, true, 'the deferred broadcast must actually have run and rejected, not been swallowed before being scheduled')
+  console.log('PASS PATCH /api/batches/:id saves its history with the edit and answers even when the deferred broadcast throws')
 })().catch(error => { console.error(error); process.exitCode = 1 })

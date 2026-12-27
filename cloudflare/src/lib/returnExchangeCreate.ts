@@ -306,9 +306,12 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
   } : null
   const anonymous = isAnonymousCustomer(candidateCustomer)
   const saleCustomerId = candidateCustomer && !anonymous ? candidateCustomerId : null
-  const saleCustomerName = anonymous ? null : (body.customer_name as string | undefined) || (sale.customer_name as string | null) || null
-  const saleCustomerPhone = anonymous ? null : (sale.customer_phone as string | null) || null
-  const saleCustomerAddress = anonymous ? null : contactDisplayAddress(sale.customer_address as string | null) || null
+  // The replacement sale is made today: it takes the customer's present details, and the old sale's own only when that sale has no customer.
+  const { name, phone, address } = candidateCustomer
+    || { name: null, phone: sale.customer_phone as string | null, address: sale.customer_address as string | null }
+  const saleCustomerName = anonymous ? null : name || (body.customer_name as string | undefined) || (sale.customer_name as string | null) || null
+  const saleCustomerPhone = anonymous ? null : phone || null
+  const saleCustomerAddress = anonymous ? null : contactDisplayAddress(address) || null
   const membershipNumber = candidateCustomer && !anonymous ? candidateCustomer.membership_number || null : null
 
   // ---- identity of everything this request writes ------------------------------------------------------------------------------
