@@ -199,7 +199,7 @@ export default function ExportStepsDialog({
           rows,
         }, () => canExportRef.current())
         if (!opened) {
-          notify?.(tr('export_popup_blocked', 'The print view was blocked. Allow pop-ups for this site and try again.'), 'error')
+          notify?.(tr('export_popup_blocked', 'The print view was blocked — allow pop-ups for this site and try again.'), 'error')
           return
         }
       }
@@ -343,7 +343,7 @@ export default function ExportStepsDialog({
           : <span />}
         {step === 'check' ? (
           <button key="export" type="button" className="btn-primary min-h-10 px-5 text-sm" disabled={saving || current?.state !== 'ready' || !current.rows.length || tooManyToPrint} onClick={() => void save()}>
-            {saving ? tr('exporting', 'Exporting...') : tr('export', 'Export')}
+            {saving ? tr('exporting', '⏳ Exporting…') : tr('export', 'Export')}
           </button>
         ) : (
           <button key="next" type="button" className="btn-primary min-h-10 px-5 text-sm" disabled={!canGoOn && steps[at + 1] === 'check'} onClick={() => go(steps[at + 1])}>{tr('next', 'Next')}</button>

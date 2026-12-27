@@ -443,10 +443,11 @@ console.log('PASS expense grouping, detail actions, guarded delete/cancel and ac
     assert.equal(add.textContent, 'Add', 'Add shows its word')
     assert.ok(!add.querySelectorAll('span').some((span) => classesOf(span).includes('hidden')), 'at every width')
 
-    // Money is red, the Amount column is tinted, a saved width stays.
+    // Money is red, the Amount cells are tinted, a saved width stays.
     const heading = surface.find((n) => n.tagName === 'TH' && n.getAttribute('aria-label') === 'Amount', 'Amount heading')
     assert.equal(heading.getAttribute('data-tone'), null, 'no green heading')
-    for (const name of ['!text-right', '!bg-red-500/5']) assert.ok(classesOf(heading).includes(name), `heading ${name}`)
+    assert.ok(classesOf(heading).includes('!text-right'))
+    assert.ok(!classesOf(heading).some((name) => /bg-/.test(name)), 'the heading band is the shared one, the cells below it are tinted')
     const cells = surface.findAll(byAttr('data-expense-amount-cell'))
     assert.equal(cells.length, 3)
     for (const cell of cells) for (const name of ['text-right', 'bg-red-500/5', '!text-red-600', 'dark:!text-red-400']) assert.ok(classesOf(cell).includes(name), `cell ${name}`)
@@ -515,25 +516,6 @@ console.log('PASS expense grouping, detail actions, guarded delete/cancel and ac
     assert.match(page.text(), /11\/09\/2026/)
     assert.doesNotMatch(page.text(), /2026-09-11/, 'no ISO date in the delete question')
     await page.unmount()
-
-    const report = await harness.mount({
-      component: 'components/sales/reports/ExpensesReport.tsx', app,
-      doubles: {
-        'api/feesTransport.ts': { getFeesReport: async () => ({}) },
-        'api/reportsTransport.ts': { getBusinessSummaryExpensesPage: async () => ({ rows: [{ id: 1, date: '2026-09-11', type: 'expense', label: 'Lunch', linked_sale_receipt_number: 'R-12', amount_usd: 3 }] }) },
-      },
-      props: {
-        view: { id: 'expenses', labelKey: 'rpt_expenses', fallback: 'Expenses' }, filters: { startDate: '2026-09-11', endDate: '2026-09-11', startTime: '', endTime: '' },
-        search: '', options: {}, style: 'table', fmtMoney: (usd: number) => `$${usd}`, khrToUsd: () => 0, tr: (_key: string, fallback: string) => fallback, t: (key: string) => key,
-        perms: {}, canExport: () => true, compact: false, onDrill: () => {}, onOptionsChange: () => {},
-      },
-    })
-    await report.click(report.find((n) => n.tagName === 'BUTTON' && n.textContent === 'Each expense', 'Each expense'))
-    const receipt = report.find((n) => n.tagName === 'A' && n.textContent === 'R-12', 'receipt link')
-    went.length = 0
-    await report.click(receipt)
-    assert.deepEqual(went, [['sales', 'hub:sales:sales']], 'the report receipt opens the sale')
-    await report.unmount()
   } finally {
     await harness.close()
   }

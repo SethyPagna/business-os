@@ -223,6 +223,7 @@ check('no page-local Previous/Next or Page x of y paginator remains', () => {
   const allowed = new Map<string, string>([
     ['src/components/products/Products.tsx', 'image-lightbox navigation, not row pagination'],
     ['src/components/shared/PaginationControls.tsx', 'the shared pager itself'],
+    ['src/components/shared/ExportStepsDialog.tsx', 'Back and Next between the steps of the export window, not row pagination'],
     ['src/components/pos/ProductDetailSheet.tsx', 'PillPager: Back, dots, Next over the branch pills of one product (a picker of a handful of branches, not a list of rows)'],
   ])
   const offenders = componentFiles
