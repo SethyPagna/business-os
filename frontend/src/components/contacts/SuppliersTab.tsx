@@ -1475,7 +1475,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: S
             role="button"
             tabIndex={0}
             aria-label={`${tr('details', 'Details')}: ${supplier.name || ''}`}
-            className={`card flex min-h-11 cursor-pointer select-none items-center gap-3 p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${selectedIds.has(Number(supplier.id)) ? 'bg-blue-50 ring-2 ring-blue-400 dark:bg-blue-900/20' : ''}`}
+            className={`card flex min-h-11 cursor-pointer select-none items-center gap-2 px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${selectedIds.has(Number(supplier.id)) ? 'bg-blue-50 ring-2 ring-blue-400 dark:bg-blue-900/20' : ''}`}
             onClick={() => handleContactCellClick(supplier)}
             onKeyDown={(event) => {
               if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
@@ -1496,19 +1496,16 @@ function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: S
               <input id={`supplier-card-select-${supplier.id}`} name={`supplier_card_select_${supplier.id}`} type="checkbox" className="h-5 w-5 cursor-pointer rounded" checked={selectedIds.has(Number(supplier.id))} onChange={() => toggleOne(supplier.id)} />
             </div>
             ) : null}
-            <div className="h-9 w-9 flex-shrink-0 rounded-full bg-orange-100 text-center text-sm font-bold leading-9 text-orange-600 dark:bg-orange-900/40">
-              {supplier.name?.[0]?.toUpperCase()}
-            </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <span className="detail-scroll-text text-sm font-semibold text-gray-900 dark:text-white">{supplier.name}</span>
                 {contactCount > 0 ? (
-                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold text-orange-600 dark:bg-orange-900/40 dark:text-orange-300" title={`${contactCount} ${tr('contact_options', 'contact options')}`}>
+                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold text-orange-600 dark:bg-orange-900/40 dark:text-orange-300" title={`${contactCount} ${tr('contact_options', 'contact options')}`}>
                     <Phone className="h-2.5 w-2.5" />{contactCount}
                   </span>
                 ) : null}
               </div>
-              {cardMetaPrimary ? <div className="mt-0.5 detail-scroll-text text-[11px] text-gray-500">{cardMetaPrimary}</div> : null}
+              {cardMetaPrimary ? <div className="detail-scroll-text text-[11px] text-gray-500">{cardMetaPrimary}</div> : null}
             </div>
           </div>
           )

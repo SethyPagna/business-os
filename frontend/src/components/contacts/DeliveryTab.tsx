@@ -1364,7 +1364,7 @@ function DeliveryTab({ t, notify, active = true, initialSearch, actionHost }: De
           return (
           <div
             key={contact.id}
-            className={`card p-3 flex cursor-pointer select-none items-center gap-3 ${selectedIds.has(Number(contact.id)) ? 'ring-2 ring-blue-400 bg-blue-50 dark:bg-blue-900/20' : ''}`}
+            className={`card flex min-h-11 cursor-pointer select-none items-center gap-2 px-3 py-2 ${selectedIds.has(Number(contact.id)) ? 'ring-2 ring-blue-400 bg-blue-50 dark:bg-blue-900/20' : ''}`}
             onClick={() => handleContactCellClick(contact)}
             {...(canBulkContacts && !selectionModeActive ? cardLongPress : {})}
             onClickCapture={(event) => {
@@ -1380,19 +1380,16 @@ function DeliveryTab({ t, notify, active = true, initialSearch, actionHost }: De
               <input id={`delivery-card-select-${contact.id}`} name={`delivery_card_select_${contact.id}`} type="checkbox" className="w-5 h-5 cursor-pointer rounded" checked={selectedIds.has(Number(contact.id))} onChange={() => toggleOne(contact.id)} />
             </div>
             ) : null}
-            <div className="w-9 h-9 bg-green-100 dark:bg-green-900/40 rounded-full flex items-center justify-center text-green-600 font-bold text-sm flex-shrink-0">
-              {contact.name?.[0]?.toUpperCase()}
-            </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5">
                 <span className="detail-scroll-text text-sm font-semibold text-gray-900 dark:text-white">{contact.name}</span>
                 {contactCount > 0 ? (
-                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-green-100 px-1.5 py-0.5 text-[10px] font-semibold text-green-600 dark:bg-green-900/40 dark:text-green-300" title={`${contactCount} ${tr('contact_options', 'contact options')}`}>
+                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-green-100 px-1.5 py-0.5 text-[10px] font-semibold text-green-600 dark:bg-green-900/40 dark:text-green-300" title={`${contactCount} ${tr('contact_options', 'contact options')}`}>
                     <Phone className="h-2.5 w-2.5" />{contactCount}
                   </span>
                 ) : null}
               </div>
-              {cardMeta ? <div className="mt-0.5 detail-scroll-text text-[11px] text-gray-500">{cardMeta}</div> : null}
+              {cardMeta ? <div className="detail-scroll-text text-[11px] text-gray-500">{cardMeta}</div> : null}
             </div>
           </div>
           )

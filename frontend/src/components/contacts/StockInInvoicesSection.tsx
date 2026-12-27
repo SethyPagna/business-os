@@ -102,13 +102,13 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
   const paymentChip = (line: InvoiceLine) => {
     if (line.payment_status === 'credit') {
       return (
-        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+        <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
           {tr('on_credit', 'Not Yet Paid')}{line.credit_due_date ? ` · ${fmtDateOnly(line.credit_due_date)}` : ''}
         </span>
       )
     }
     if (line.payment_status === 'paid') {
-      return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{tr('paid', 'Paid')}</span>
+      return <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{tr('paid', 'Paid')}</span>
     }
     return <span className="text-[11px] text-gray-400">--</span>
   }
@@ -254,7 +254,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                         {canViewCosts ? <td className="px-3 py-2 text-right font-medium text-gray-800 dark:text-gray-100">{groupCost(group)}</td> : null}
                         <td className="px-3 py-2">
                           {group.credit_lines > 0 ? (
-                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">{group.credit_lines}</span>
+                            <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">{group.credit_lines}</span>
                           ) : <span className="text-[11px] text-gray-400">--</span>}
                         </td>
                       </tr>
@@ -285,7 +285,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                       <span className="min-w-0 flex-1 detail-scroll-text text-sm text-gray-700 dark:text-gray-200">{supplierLabel(group)}</span>
                       {branchNames ? <span className="text-[11px] text-gray-400">{branchNames}</span> : null}
                       {group.credit_lines > 0 ? (
-                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">{tr('on_credit', 'Not Yet Paid')}: {group.credit_lines}</span>
+                        <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">{tr('on_credit', 'Not Yet Paid')}: {group.credit_lines}</span>
                       ) : null}
                       <span className="text-xs text-gray-500">{group.line_count} {tr('invoice_lines', 'Lines').toLowerCase()}</span>
                       <span className="text-xs text-gray-500">{qty(group.units_received)} {tr('units', 'Units').toLowerCase()}</span>
@@ -320,7 +320,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
             idLabel={tr('received_date', 'Received date')}
             idValue={detailGroup.received_day ? fmtDateOnly(detailGroup.received_day) : tr('no_date_recorded', 'No date recorded')}
             badge={detailGroup.credit_lines > 0 ? (
-              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium leading-5 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+              <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium leading-5 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
                 {tr('on_credit', 'Not Yet Paid')}: {detailGroup.credit_lines}
               </span>
             ) : null}

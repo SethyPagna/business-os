@@ -183,12 +183,12 @@ export default function ArInvoicesSection({ t, leading }: ArInvoicesSectionProps
   const statusChip = (row: ArInvoice) => {
     const outstanding = Number(row.outstanding_balance_usd)
     if (outstanding > 0) {
-      return <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">{tr('ar_outstanding', 'Owed')}</span>
+      return <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">{tr('ar_outstanding', 'Owed')}</span>
     }
     if (outstanding < 0) {
-      return <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-medium text-sky-800 dark:bg-sky-900/40 dark:text-sky-200">{tr('ar_overpaid', 'Customer balance')}</span>
+      return <span className="rounded bg-sky-100 px-2 py-0.5 text-[11px] font-medium text-sky-800 dark:bg-sky-900/40 dark:text-sky-200">{tr('ar_overpaid', 'Customer balance')}</span>
     }
-    return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{tr('paid', 'Paid')}</span>
+    return <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{tr('paid', 'Paid')}</span>
   }
 
   const pager = (

@@ -480,7 +480,7 @@ export function ContactTable<T extends ContactRow>({
           </tbody>
         </table>
       </div>
-      <div className="space-y-2 md:hidden">
+      <div className="space-y-1.5 md:hidden">
         {pagedRows.map((row) => renderCard?.(row))}
       </div>
       <div className="mt-3 flex justify-center">

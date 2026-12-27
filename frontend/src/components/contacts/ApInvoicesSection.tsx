@@ -190,12 +190,12 @@ export default function ApInvoicesSection({ t, leading, note }: ApInvoicesSectio
     if (!canViewCosts) return <span className="text-xs text-gray-500">{row.status || tr('not_recorded', 'Not recorded')}</span>
     if (Number(row.outstanding_balance_usd) > 0) {
       return (
-        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+        <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
           {tr('ap_outstanding', 'Outstanding')}
         </span>
       )
     }
-    return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{tr('paid', 'Paid')}</span>
+    return <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{tr('paid', 'Paid')}</span>
   }
 
   const pager = (

@@ -112,13 +112,13 @@ export default function SupplierPurchasesModal({ supplierId, supplierName, fetch
   const paymentChip = (batch: PurchaseBatch) => {
     if (batch.payment_status === 'credit') {
       return (
-        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium leading-5 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+        <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium leading-5 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
           {tr('on_credit', 'Not Yet Paid')}{batch.credit_due_date ? ` · ${fmtDateOnly(batch.credit_due_date)}` : ''}
         </span>
       )
     }
     if (batch.payment_status === 'paid') {
-      return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium leading-5 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{tr('paid', 'Paid')}</span>
+      return <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium leading-5 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{tr('paid', 'Paid')}</span>
     }
     return <span className="text-[11px] leading-5 text-gray-400">--</span>
   }

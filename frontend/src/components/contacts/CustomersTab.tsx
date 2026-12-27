@@ -1280,7 +1280,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
                 <span className="inline-flex items-center gap-1.5">
                   {customerRow.name}
                   {customerRow.portal_account ? (
-                    <span className="inline-flex items-center rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300" title={tr(t, 'portal_account_flag_title', 'Has a storefront account')}>
+                    <span className="inline-flex items-center rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300" title={tr(t, 'portal_account_flag_title', 'Has a storefront account')}>
                       {tr(t, 'portal_account_flag', 'Account')}
                     </span>
                   ) : null}
@@ -1372,7 +1372,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
           return (
             <div
               key={customerRow.id}
-              className={`card flex cursor-pointer select-none items-center gap-3 p-3 ${selectedIds.has(Number(customerRow.id)) ? 'bg-blue-50 ring-2 ring-blue-400 dark:bg-blue-900/20' : ''}`}
+              className={`card flex min-h-11 cursor-pointer select-none items-center gap-2 px-3 py-2 ${selectedIds.has(Number(customerRow.id)) ? 'bg-blue-50 ring-2 ring-blue-400 dark:bg-blue-900/20' : ''}`}
               onClick={() => handleContactCellClick(customerRow)}
               {...(canBulkContacts && !selectionModeActive ? cardLongPress : {})}
               onClickCapture={(event) => {
@@ -1388,27 +1388,26 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
                 <input id={`customer-card-select-${customerRow.id}`} name={`customer_card_select_${customerRow.id}`} type="checkbox" className="h-5 w-5 cursor-pointer rounded" checked={selectedIds.has(Number(customerRow.id))} onChange={() => toggleOne(customerRow.id)} />
               </div>
               ) : null}
-              <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-600 dark:bg-blue-900/40">{customerRow.name?.[0]?.toUpperCase()}</div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
                   <span className="detail-scroll-text text-sm font-semibold text-gray-900 dark:text-white">{customerRow.name}</span>
                   {contactCount > 0 ? (
-                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 dark:bg-blue-900/40 dark:text-blue-300" title={`${contactCount} ${tr(t, 'contact_options', 'contact options')}`}>
+                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 dark:bg-blue-900/40 dark:text-blue-300" title={`${contactCount} ${tr(t, 'contact_options', 'contact options')}`}>
                       <Phone className="h-2.5 w-2.5" />{contactCount}
                     </span>
                   ) : null}
                   {customerRow.portal_account ? (
-                    <span className="inline-flex shrink-0 items-center rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300" title={tr(t, 'portal_account_flag_title', 'Has a storefront account')}>
+                    <span className="inline-flex shrink-0 items-center rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300" title={tr(t, 'portal_account_flag_title', 'Has a storefront account')}>
                       {tr(t, 'portal_account_flag', 'Account')}
                     </span>
                   ) : null}
                 </div>
-                <div className="mt-0.5 detail-scroll-text text-[11px] text-gray-500">
+                <div className="detail-scroll-text text-[11px] text-gray-500">
+                  {cardPhone ? <span className="mr-2">{cardPhone}</span> : null}
                   {customerRow.membership_number ? <span className="font-mono text-blue-500">{customerRow.membership_number}</span> : null}
                   {pointsOn && customerRow.membership_number ? <span className="mx-1 text-gray-300 dark:text-gray-600">·</span> : null}
                   {pointsOn ? <span className="font-semibold text-blue-600 dark:text-blue-300">{formatPoints(customerRow.points_balance)} {tr(t, 'points_short', 'pts')}</span> : null}
                 </div>
-                {cardPhone ? <div className="detail-scroll-text text-[11px] text-gray-500">{cardPhone}</div> : null}
               </div>
             </div>
           )
