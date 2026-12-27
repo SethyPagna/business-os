@@ -69,6 +69,9 @@ ret.run({ id: 8, n: 'RET-OF-CANCELLED-SALE', sale: 15, scope: 'customer', status
 assert.equal(balanceOf('completed'), 6.5 + 12.5 * 1.5, 'control: while the sale stands it earns 25 and its refund takes 12.50 back')
 assert.equal(balanceOf('cancelled'), 6.5, 'raw balance: the refund of a cancelled sale takes no points back')
 assert.equal(balanceOf('completed'), 6.5 + 12.5 * 1.5, 'the sale is brought back: earned and taken back as before')
+// A Not Paid sale has earned nothing yet, so a return on it takes nothing back until the sale is paid.
+assert.equal(balanceOf('awaiting_payment'), 6.5, 'raw balance: the return on a Not Paid sale takes no points back')
+assert.equal(balanceOf('completed'), 6.5 + 12.5 * 1.5, 'once it is paid, it earns 25 and the return takes 12.50 back')
 assert.equal((scope.customerPointsReturnSql.match(/FROM sales\b/g) || []).length, 1, 'one look at the sale by its id answers all of it: no extra read')
 sqlite.exec('DELETE FROM returns WHERE id = 8')
 
