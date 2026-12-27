@@ -6047,6 +6047,7 @@ function pushSaleIdFilter(where: string[], params: Record<string, unknown>, ids:
 const SEARCH_PRODUCTS_ONCE_WORDS = 3
 /** How far back the first try of a search over every sale looks, for each page of the list. */
 const SALES_SEARCH_NEAR_DAYS = 14
+const searchReadsProductsOnce = (groups: readonly (readonly string[])[]): boolean => groups.reduce((sum, words) => sum + words.length, 0) <= SEARCH_PRODUCTS_ONCE_WORDS
 function buildSalesSearchWhere(query: Record<string, string>, params: Record<string, unknown>, access: PhoneSearchAccess, productsOnce = false): string | undefined {
   const raw = query.search || query.q || ''
   const groups = tokenizeSearchTermGroups(raw)
@@ -6088,7 +6089,7 @@ function buildSalesSearchWhere(query: Record<string, string>, params: Record<str
   const productParts = ["COALESCE(sip.barcode, '')", "COALESCE(sip.brand, '')", "COALESCE(sip.name_normalized, '')", "COALESCE(sip.brand_compact, '')"]
   // A line is found by its own texts or by its product's. A word never holds a space, so a match never runs from one text into the next: the two halves find what the joined text finds.
   const lineText = concatBalanced(lineParts), productText = concatBalanced(productParts), joinedText = concatBalanced([...lineParts, ...productParts])
-  const byProductsOnce = productsOnce && groups.reduce((sum, words) => sum + words.length, 0) <= SEARCH_PRODUCTS_ONCE_WORDS
+  const byProductsOnce = productsOnce && searchReadsProductsOnce(groups)
   const lineClause = (word: string, keyBase: string): string => !byProductsOnce ? boundSearchClause(word, [joinedText], keyBase) : boundSearchClause(word, ['ITEM_TEXT'], keyBase)
     .replace(/lower\(COALESCE\(ITEM_TEXT, ''\)\) LIKE @\w+|instr\(lower\(COALESCE\(ITEM_TEXT, ''\)\), @\w+\) > 0/g, (test) =>
       `(${test.replace('ITEM_TEXT', lineText)} OR sis.product_id IN (SELECT sip.id FROM products sip WHERE ${test.replace('ITEM_TEXT', productText)}))`)
@@ -6260,7 +6261,7 @@ app.get('/', async (c) => {
     `).all<SaleRow>(values)
     // A search over every sale, newest first: a page that the last weeks fill is the page, for nothing newer is left out of it. Any day would do as the edge; it only decides the cost.
     const readSearchOfEverySale = async (): Promise<SaleRow[]> => {
-      if (sortExpression === sortExpressions.date && sortDirection === 'ASC') return readPage(where, params)
+      if ((sortExpression === sortExpressions.date && sortDirection === 'ASC') || !searchReadsProductsOnce(tokenizeSearchTermGroups(query.search || query.q || ''))) return readPage(where, params)
       if (sortExpression === sortExpressions.date) {
         const near = await readPage([...where, "s.created_at > datetime((SELECT MAX(created_at) FROM sales), @searchNear)"], { ...params, searchNear: `-${page * SALES_SEARCH_NEAR_DAYS} days` })
         if (near.length === limit) return near
