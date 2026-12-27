@@ -87,7 +87,7 @@ const sc = read('components/products/StockChangeSection.tsx').replace(/\r\n/g, '
 const reasonCell = sc.match(/\{model\.reference\.label \? \([\s\S]*?<\/td>/)
 assert.ok(reasonCell, 'the desktop Reason cell must render the receipt line before the reason line')
 assert.ok(
-  reasonCell[0].indexOf('referenceText(row)') < reasonCell[0].indexOf('{model.reason}'),
+  reasonCell[0].indexOf('referenceText(row)') < reasonCell[0].indexOf('{movementReasonWords(model.reason, t)}'),
   'the receipt must lead the Reason cell, with the free-text reason under it',
 )
 
