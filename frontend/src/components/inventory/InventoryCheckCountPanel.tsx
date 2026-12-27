@@ -5,15 +5,14 @@ import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
 import type { InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
 import { countCheck, datesMissBranch, lotTotals, type LotDraft } from './inventoryCheckLots.ts'
 import { rowSetReady } from './inventoryCheckRowSet.ts'
+import InventoryCheckStockMoved, { stockMovedSinceTyped } from './InventoryCheckStockMoved.tsx'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { loadLotEntries } from './inventoryCheckLotChunk.ts'
 // The per-received-date entries are code only a viewer with ic_lot_counts on needs: they load as their own chunk, started when the list draws (preloadLotEntries), so they are there before any tap.
 // lazyRetry: a failed or slow chunk is retried quietly and recovered by the project's own rules (never a reload while counts are unsubmitted: the page registers them as dirty work). Anything it still throws
-// is caught by LotEntriesBoundary below, so a chunk that will not load can never take the page down or lose the counts typed (they live in the page's drafts, not in this popover).
+// is caught by LotEntriesBoundary below, so a chunk that will not load can never take the page down or lose the counts typed (they live in the page's drafts, not here).
 const newLotEntries = () => lazyRetry(loadLotEntries, 'inventory-check-lot-entries')
 let InventoryCheckLotEntries = newLotEntries()
-// A warm-up only: its failure is swallowed (the popover's own load retries and reports).
-export const preloadLotEntries = (): void => { loadLotEntries().catch(() => {}) }
 class LotEntriesBoundary extends Component<{ failed: (retry: () => void) => ReactNode; onRetry: () => void; children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
   static getDerivedStateFromError() { return { failed: true } }
@@ -32,7 +31,7 @@ export type InventoryCheckCountPanelProps = {
   product: InventoryCheckProduct
   /** The stock line it stands on (nothing for a viewer who may not see stock). */
   stockLine: ReactNode
-  draft: { count: string; note?: string; lots?: LotDraft; selected: boolean; seen?: number | null } | undefined
+  draft: { count: string; note?: string; lots?: LotDraft; selected: boolean; seen?: number | null; stockMoved?: unknown } | undefined
   /** Count per received date: the batches are read when this opens. False: one total (the switch is off, or the viewer cannot see stock). */
   byBatch: boolean
   loadLots?: (product: InventoryCheckProduct, signal: AbortSignal) => Promise<InventoryCheckLotsAnswer>
@@ -48,6 +47,8 @@ export type InventoryCheckCountPanelProps = {
   onAdvance?: () => void
   onCount: (product: InventoryCheckProduct, value: string) => void
   onNote: (product: InventoryCheckProduct, value: string) => void
+  /** The stock changed after the count was typed, and the person says the count is still right. */
+  onConfirmMoved?: (product: InventoryCheckProduct) => void
   onLotCount: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => void
   onClear: (product: InventoryCheckProduct) => void
   onClearLots: (product: InventoryCheckProduct) => void
@@ -63,7 +64,7 @@ export type InventoryCheckCountPanelProps = {
 
 const tool = 'inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-0 bg-transparent text-gray-600 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-9 lg:w-9 dark:text-gray-300 dark:hover:bg-zinc-800'
 
-export default function InventoryCheckCountPanel({ product, stockLine, draft, byBatch, loadLots, canViewStock, canViewCounts = false, locked, t, focus, onClose, onAdvance, onCount, onNote, onLotCount, onClear, onClearLots, refused = false, needReason = false, error = '', onSet }: InventoryCheckCountPanelProps) {
+export default function InventoryCheckCountPanel({ product, stockLine, draft, byBatch, loadLots, canViewStock, canViewCounts = false, locked, t, focus, onClose, onAdvance, onCount, onNote, onConfirmMoved, onLotCount, onClear, onClearLots, refused = false, needReason = false, error = '', onSet }: InventoryCheckCountPanelProps) {
   const tr = (key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
   // The row already carries its stocked batches (the list read them): the entries are drawn from them at the first paint, with no request. Only a row that says lots_more, or a list that did not carry
   // batches, reads them (one request, this product). A row that was changed on another device after the list was read (lots_stale) reads them too: a stock-in there adds a date this row does not carry.
@@ -109,7 +110,14 @@ export default function InventoryCheckCountPanel({ product, stockLine, draft, by
     const at = inputs.indexOf(event.currentTarget)
     // Enter in the total is done with the product; in a date it moves to the next date.
     const next = event.currentTarget.getAttribute('data-popover-total') === null ? inputs[at + 1] : undefined
-    if (next) { next.focus(); next.select() } else { onClose(); onAdvance?.() }
+    if (next) { next.focus(); next.select(); return }
+    // A difference needs its reason: Enter goes there first.
+    if (reasonShown && !String(draft?.note ?? '').trim() && reasonRef.current) { reasonRef.current.focus(); return }
+    onClose(); onAdvance?.()
+  }
+  function onReasonEnter(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing || event.key !== 'Enter') return
+    event.preventDefault(); onClose(); onAdvance?.()
   }
   const input = 'h-10 w-14 lg:h-9 min-w-0 shrink-0 rounded-lg border px-2 text-right text-xs tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 read-only:opacity-60 dark:bg-gray-900'
 
@@ -127,8 +135,9 @@ export default function InventoryCheckCountPanel({ product, stockLine, draft, by
           aria-label={`${tr('inventory_check_set', 'Set')}: ${product.name}`} onClick={() => { void onSet!(product).then(written => { if (written) onClose() }) }}><Save className="h-4 w-4" aria-hidden="true" />{tr('inventory_check_set', 'Set')}</button> : null}
       </div>
     </div>
-    {reasonShown ? <input ref={reasonRef} data-check-reason type="text" maxLength={500} value={draft?.note ?? ''} readOnly={locked} placeholder={`${reasonWord} *`} aria-label={`${reasonWord}: ${product.name}`} aria-required="true" aria-invalid={reasonMissing ? true : undefined} onChange={event => onNote(product, event.target.value)}
+    {reasonShown ? <input ref={reasonRef} data-check-reason type="text" maxLength={500} value={draft?.note ?? ''} readOnly={locked} placeholder={`${reasonWord} *`} aria-label={`${reasonWord}: ${product.name}`} aria-required="true" aria-invalid={reasonMissing ? true : undefined} onChange={event => onNote(product, event.target.value)} onKeyDown={onReasonEnter}
       className={`mt-1.5 h-10 w-full min-w-0 rounded-lg border bg-white px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:h-9 dark:bg-gray-900 ${reasonMissing ? INVALID_INPUT_CLASS : 'border-gray-300 dark:border-gray-600'}`} /> : null}
+    {canViewStock && stock !== null && stockMovedSinceTyped(product, draft, check?.kind) ? <InventoryCheckStockMoved product={product} onConfirm={onConfirmMoved} t={t} className="mt-1.5" /> : null}
     {error ? <p role="alert" data-popover-error className="ui-error-field mt-1.5"><Sentences text={error} /></p> : null}
     <div data-popover-entries className="min-w-0">
       {perBatch ? <LotEntriesBoundary key={entriesTry} onRetry={() => { InventoryCheckLotEntries = newLotEntries(); setEntriesTry(value => value + 1) }}

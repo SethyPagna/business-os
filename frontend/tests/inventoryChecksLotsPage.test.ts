@@ -54,6 +54,7 @@ let ranked: { hits: Array<{ id: number; tier: number }>; total: number } | null 
 const listBody = (items: Row[], extra: Row = {}) => ({ items, total: items.length, page: 1, pageSize: 20, totalPages: 1, wired: true, projected: false, summary: { ok: 0, issue: 0, not_checked: items.length, total: items.length }, ...extra })
 
 const app = (permissions: Record<string, boolean>) => ({
+  getPermissionTier: () => 'full', can: () => true,
   user: { id: 7, role_code: 'employee', permissions: { inventory: true, inventory_checks: true, ...permissions } as Record<string, boolean> },
   page: 'inventory', authReady: true, canWriteToServer: true, t: (key: string) => key, notify: () => {},
   settings: { navigation_mode: 'sections' }, language: 'en', AccessDenied: () => 'Access denied',
@@ -120,11 +121,11 @@ const answerOf = (summary = { ok: 2, issue: 1, pending: 1, waiting: 1, not_check
 const exact = (surface: Awaited<ReturnType<typeof mount>>, text: string) => surface.findAll(node => node.tagName === 'BUTTON' && node.textContent === text)
 const inside = (surface: Awaited<ReturnType<typeof mount>>, attribute: string) => surface.find(node => node.getAttribute(attribute) !== null, attribute)
 const rowOf = (surface: Awaited<ReturnType<typeof mount>>, id: string) => surface.find(node => node.getAttribute('data-inventory-check-row') === id, 'row ' + id)
-// 14 Nov: the status icon of a row opens the count popover, which reads that product's batches (one request) and holds a count box per batch.
-const statusButton = (surface: Awaited<ReturnType<typeof mount>>, id: string) => surface.find(node => node.getAttribute('data-check-action') === 'status' && rowOf(surface, id).contains(node), 'status button ' + id)
+// The count box of a row opens the product's window, which reads that product's batches (one request) and holds a count box per batch.
+const statusButton = (surface: Awaited<ReturnType<typeof mount>>, id: string) => surface.find(node => node.getAttribute('data-count-box') !== null && rowOf(surface, id).contains(node), 'count box ' + id)
 const unfold = async (surface: Awaited<ReturnType<typeof mount>>) => { const fold = surface.findAll(node => node.getAttribute('data-popover-action') === 'toggle-dates' && node.getAttribute('aria-expanded') === 'false')[0]; if (fold) await surface.click(fold) }
 const openCount = async (surface: Awaited<ReturnType<typeof mount>>, id: string) => { await surface.click(statusButton(surface, id)); await new Promise(resolve => setTimeout(resolve, 20)); await unfold(surface) }
-const closeCount = async (surface: Awaited<ReturnType<typeof mount>>) => { await surface.click(surface.find(node => node.getAttribute('data-popover-action') === 'close', 'popover close')) }
+const closeCount = async (surface: Awaited<ReturnType<typeof mount>>) => { await surface.click(surface.find(node => node.className.split(/\s+/).includes('window-close'), 'close')) }
 const dateInput = (surface: Awaited<ReturnType<typeof mount>>, batch: number) => surface.find(node => node.getAttribute('data-popover-lot-count') === String(batch), `date ${batch}`)
 const rowCount = (surface: Awaited<ReturnType<typeof mount>>, id: string) => surface.find(node => node.getAttribute('data-check-count') !== null && rowOf(surface, id).contains(node), 'row count ' + id) as unknown as { value: string; getAttribute: (name: string) => string | null }
 const rowInput = (surface: Awaited<ReturnType<typeof mount>>, id: string) => surface.find(node => node.getAttribute('data-check-count') !== null && rowOf(surface, id).contains(node), 'row count ' + id)
@@ -210,7 +211,7 @@ try {
   // ---- review P1-1 and P2-1: a count is acted on only while the stock the person saw is still Now ----
   {
     const at = (quantity: number) => () => listBody([withLots(productRow(12, 'Dated product', quantity))], { capabilities, summary: { ok: 0, issue: 0, waiting: 0, not_checked: 1, total: 1 } })
-    const moved = (surface: Awaited<ReturnType<typeof mount>>) => surface.findAll(node => node.getAttribute('data-check-stock-moved') !== null).length
+    const moved = (surface: Awaited<ReturnType<typeof mount>>) => surface.findAll(node => node.getAttribute('data-check-stock-moved') !== null && rowOf(surface, '12').contains(node)).length
     const reason = (surface: Awaited<ReturnType<typeof mount>>) => surface.find(node => node.getAttribute('data-check-reason') !== null, 'reason')
     const submit = async (surface: Awaited<ReturnType<typeof mount>>) => { await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await new Promise(resolve => setTimeout(resolve, 20)) }
     const readAgain = async (surface: Awaited<ReturnType<typeof mount>>) => { await surface.click(surface.button('Attention!', inside(surface, 'data-inventory-check-status-rail'))); await new Promise(resolve => setTimeout(resolve, 20)) }
@@ -222,9 +223,10 @@ try {
     await surface.type(totalInput(surface), '6'); await surface.type(reason(surface), 'One broken')
     listAnswer = at(7)
     await surface.click(setButton(surface)); await new Promise(resolve => setTimeout(resolve, 60))
-    assert.equal(surface.findAll(node => node.tagName === 'DL').length, 0, 'a sale after the count: no question')
+    assert.equal(surface.findAll(node => node.tagName === 'DL' && node.getAttribute('data-inventory-check-detail') === null).length, 0, 'a sale after the count: no question')
     assert.equal(adjusts.length, 0, 'and nothing written')
     assert.equal(moved(surface), 1, 'the row says the stock changed')
+    assert.equal(inside(surface, 'data-inventory-check-popover').querySelectorAll('[data-check-confirm-moved]').length, 1, 'and so does the window over it, with the way to keep the count')
     await surface.unmount()
     // Now is not what was seen: no Set, also after the reason is typed
     listAnswer = at(8)
@@ -288,12 +290,12 @@ try {
     await surface.click(setButton(surface)); await new Promise(resolve => setTimeout(resolve, 80))
     const field = () => surface.find(node => node.getAttribute('data-check-reason') !== null, 'reason')
     assert.equal(field().getAttribute('aria-invalid'), 'true', 'Set without a reason: the field in the row turns red')
-    assert.equal(surface.findAll(node => node.tagName === 'DL').length, 0, 'and no question is asked'); assert.equal(adjusts.length, 0)
+    assert.equal(surface.findAll(node => node.tagName === 'DL' && node.getAttribute('data-inventory-check-detail') === null).length, 0, 'and no question is asked'); assert.equal(adjusts.length, 0)
     await surface.type(field(), 'Counted again')
     await openCount(surface, '12')
     await surface.click(setButton(surface))
     assert.equal(adjusts.length, 0, 'nothing is written without its question')
-    const review = surface.find(node => node.tagName === 'DL', 'review').textContent
+    const review = surface.find(node => node.tagName === 'DL' && node.getAttribute('data-inventory-check-detail') === null, 'review').textContent
     assert.ok(review.includes('Branch total8 → 7') && review.includes('5 → 4') && review.includes('3 → 3'), 'the branch and each date: ' + review)
     await surface.click(exact(surface, 'Cancel').at(-1)!)
     assert.equal(adjusts.length, 0, 'Cancel writes nothing')
@@ -321,7 +323,7 @@ try {
     adjustAnswer = () => ({ productId: 12, branchId: 1, after: { branchQuantity: 6 }, lines: [{ batchId: 7, after: { lotQuantity: 3, branchQuantity: 6 } }] })
     await surface.click(setButton(surface)); await new Promise(resolve => setTimeout(resolve, 20))
     assert.deepEqual(setReads, [[12, 1, 6]], 'asked on the press, with the total')
-    const review = surface.find(node => node.tagName === 'DL', 'review').textContent
+    const review = surface.find(node => node.tagName === 'DL' && node.getAttribute('data-inventory-check-detail') === null, 'review').textContent
     assert.ok(review.includes('8 → 6') && review.includes('5 → 3'), review)
     assert.equal(adjusts.length, 0)
     await surface.click(exact(surface, 'Set').at(-1)!); await new Promise(resolve => setTimeout(resolve, 40))
@@ -849,9 +851,9 @@ try {
     submitAnswer = () => { throw refusal }
     listAnswer = () => listBody([{ ...sixAndTen(), stock_quantity: 18, branch_stock: [{ branch_id: 1, branch_name: branch.name, quantity: 18 }], lots: [{ id: 7, received_at: '2026-10-01', branches: [{ branch_id: 1, quantity: 8 }] }, { id: 9, received_at: '2026-10-09', branches: [{ branch_id: 1, quantity: 10 }] }] }], { capabilities, summary: { ok: 0, issue: 0, not_checked: 1, total: 1 } })
     await submitNow()
-    assert.equal(surface.findAll(node => node.getAttribute('data-check-stock-moved') !== null).length, 1, 'typed against figures that moved: asked')
+    assert.equal(surface.findAll(node => node.getAttribute('data-check-stock-moved') !== null && rowOf(surface, '12').contains(node)).length, 1, 'typed against figures that moved: asked')
     await surface.click(surface.find(node => node.getAttribute('data-check-confirm-moved') !== null, 'Count is right'))
-    assert.equal(surface.findAll(node => node.getAttribute('data-check-stock-moved') !== null).length, 0, 'the row is measured against the dates of now')
+    assert.equal(surface.findAll(node => node.getAttribute('data-check-stock-moved') !== null && rowOf(surface, '12').contains(node)).length, 0, 'the row is measured against the dates of now')
     assert.equal(surface.find(node => node.getAttribute('data-check-difference') !== null, 'difference').textContent, '−3', '15 counted against Now 18')
     submitAnswer = () => ({ item: { id: 'session-new' }, receipt: {}, created: true })
     await submitNow()

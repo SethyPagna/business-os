@@ -111,7 +111,6 @@ world.failures.sessionItems = [{ id: 'c1', branch_id: 1, created_by: 7, title: '
 // ---- Issue mode: a tap on a row ticks it; the image still opens the product ----
 reset(); world.language = 'en'; open('products')
 {
-  const words = pack('en')
   const surface: Surface = await world.mount()
   await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.hasAttribute('data-issue-entry'), 'Issue entry'))
   const picked = () => surface.findAll(node => node.getAttribute('data-picked-pill') !== null).map(node => node.textContent).join('')

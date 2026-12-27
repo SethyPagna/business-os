@@ -205,7 +205,7 @@ assert.deepEqual(incompleteLotAnswers({ lots: [{ productId: 5, lots: [{ batchId:
   for (const extra of [{ checkState: 'issue' }, { checkState: 'ok', query: 'serum' }, { checkState: 'ok', brand: 'A' }, { checkState: '' }, { checkState: 'not_checked' }]) assert.equal(wiredListParams({ sortBy: 'checked', ...extra }).sortBy, 'created', JSON.stringify(extra))
 }
 
-// ---- the mounted row: the page never lists received dates by itself; they live in the status popover (read on demand, see inventoryCheckCountPopover.test.ts) -------------------------
+// ---- the mounted row: the page never lists received dates by itself; they live in the product's window (read on demand, see inventoryCheckCountPopover.test.ts) -------------------------
 const rowProduct: InventoryCheckProduct = { id: 5, name: 'Serum', quantity: 8, check_status: 'not_checked', lot_rows: product.lot_rows }
 const harness = await createHarness({})
 const live: MountedSurface[] = []
@@ -214,21 +214,21 @@ const base = {
   products: [rowProduct], drafts: { '5': { selected: true, count: '', checked: false, note: '', lots: {} } }, selecting: true, canViewStock: true, canViewCounts: true, t: (key: string) => key,
   onOpenProduct: () => {}, onCount: () => {}, onNote: () => {}, lotCounts: true, loadLots, onLotCount: () => {}, onClear: () => {},
 }
-const mount = async (props: Record<string, unknown> = {}) => { for (const old of live.splice(0)) await old.unmount(); const s = await harness.mount({ component: 'components/inventory/InventoryCheckListRows.tsx', props: { ...base, ...props }, app: {}, doubles: {} }); live.push(s); return s }
+const mount = async (props: Record<string, unknown> = {}) => { for (const old of live.splice(0)) await old.unmount(); const s = await harness.mount({ component: '../tests/CountWindowHost.tsx', props: { ...base, ...props }, app: { user: { id: 1, role_code: 'admin', permissions: {} }, getPermissionTier: () => 'full', can: () => true }, doubles: {} }); live.push(s); return s }
 const lots = (s: MountedSurface) => s.findAll(node => node.getAttribute('data-check-lot') !== null || node.getAttribute('data-popover-lot') !== null)
 const readOnly = (node: MemoryNode) => ['readOnly', 'readonly'].some(name => { const value = node.getAttribute(name); return value !== null && value !== 'false' })
 const openPopover = async (s: MountedSurface) => {
-  await s.click(s.find(node => node.getAttribute('data-check-action') === 'status', 'status button'))
+  await s.click(s.find(node => node.getAttribute('data-count-box') !== null, 'count box'))
   const fold = s.findAll(node => node.getAttribute('data-popover-action') === 'toggle-dates' && node.getAttribute('aria-expanded') === 'false')[0]
   if (fold) await s.click(fold)
 }
 const failures: string[] = []
 const cases: Array<[string, () => Promise<void>]> = [
-  ['a picked row is one line: the received dates it holds (even when the page already carries them) are not drawn until the popover opens', async () => {
+  ['a picked row is one line: the received dates it holds (even when the page already carries them) are not drawn until its window opens', async () => {
     const s = await mount()
     assert.equal(lots(s).length, 0, 'no date list on the row')
     await openPopover(s)
-    assert.deepEqual(lots(s).map(node => node.getAttribute('data-popover-lot')), ['7', '9'], 'the popover lists them, a count box on each')
+    assert.deepEqual(lots(s).map(node => node.getAttribute('data-popover-lot')), ['7', '9'], 'the window lists them, a count box on each')
   }],
   ['after a reload each batch still shows what the latest count typed on it (counted per date comes back from the overlay); a viewer who may not read counts sees none', async () => {
     const withLines = { ...rowProduct, check_status: 'issue', check_approval: 'waiting', check_lines: [{ batch_id: 7, scope: 'lot', counted: 4, seen: 5 }, { batch_id: 9, scope: 'lot', counted: 3, seen: 3 }] } as InventoryCheckProduct
@@ -245,7 +245,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(lots(blind).length, 2)
     assert.equal(blind.findAll(node => node.getAttribute('data-popover-lot-recorded') !== null).length, 0, 'no counted figure without the right to read counts')
   }],
-  ['with the dates typed the row count is still the typed total; with the switch off the row is exactly the older row (no popover batch list, a plain count box)', async () => {
+  ['with the dates typed the row count is still the typed total; with the switch off the row is exactly the older row (no batch list, a plain count box)', async () => {
     const typed = await mount({ drafts: { '5': { selected: true, count: '4', checked: false, note: '', lots: { '7': { count: '4', seen: 5 } } } } })
     assert.equal(readOnly(typed.find(node => node.getAttribute('data-check-count') !== null, 'row count')), false, 'the total is typed over, dates or not')
     const off = await mount({ lotCounts: false, loadLots: undefined, onLotCount: undefined, onSetCount: undefined })

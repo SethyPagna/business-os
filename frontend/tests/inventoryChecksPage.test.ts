@@ -523,11 +523,9 @@ try {
   ]
   const listed = await mount()
   const rowText = (id: number) => listed.find(node => node.getAttribute('data-inventory-check-row') === String(id), `row ${id}`).textContent
-  // The status is an ICON now (14 Nov): its words are its tooltip, and the date of the count sits beside it.
-  const statusWords = (id: number) => listed.find(node => node.getAttribute('data-check-status-kind') !== null && listed.find(row => row.getAttribute('data-inventory-check-row') === String(id), `row ${id}`).contains(node), `status ${id}`).getAttribute('title') ?? ''
   assert.ok(!rowText(12).includes('Checked OK') && !rowText(12).includes('Counted') && rowText(12).replace(/\u00a0/g, ' ').includes(`@amy · ${fmtDateTime24('2026-10-30 08:15:00')}`), 'a checked product shows who checked it when, and no status word or Counted: ' + rowText(12))
-  assert.ok(statusWords(13).startsWith('Attention!') && rowText(13).includes('Counted 3') && rowText(13).includes('Two boxes crushed') && rowText(13).includes('@ben') && !rowText(13).includes('Differs'), 'a waiting count shows Counted and its note: ' + rowText(13))
-  assert.ok(statusWords(14).startsWith('Check and count') && !rowText(14).includes('Counted') && !rowText(14).includes('@'), 'a product nobody checked has no count and no checker: ' + rowText(14))
+  assert.ok(rowText(13).includes('Attention!') && rowText(13).includes('Counted 3') && rowText(13).includes('Two boxes crushed') && rowText(13).includes('@ben') && !rowText(13).includes('Differs'), 'a waiting count shows Counted and its note: ' + rowText(13))
+  assert.ok(!rowText(14).includes('Counted') && !rowText(14).includes('@'), 'a product nobody checked has no count and no checker: ' + rowText(14))
   assert.ok(listed.text().includes('Last checked') && listed.text().includes('Counted') && !listed.text().includes('Status'), 'the pinned header names the columns, with no Status column')
   await listed.unmount()
   productOverride = null
@@ -548,7 +546,7 @@ try {
   assert.equal(buttonsLabelled('Count (').length, 0, 'no Count (n) button: the rows count themselves')
   assert.equal(buttonsLabelled('refresh').length, 0, 'and no refresh button')
   assert.equal(counting.findAll(node => node.getAttribute('data-check-select') !== null || node.getAttribute('type') === 'checkbox').length, 0, 'no check box: nothing is ticked by default')
-  assert.equal(counting.findAll(node => node.getAttribute('data-check-action') === 'status').length, 3, 'a status icon on each product')
+  assert.equal(counting.findAll(node => node.getAttribute('data-count-box') !== null).length, 3, 'a count box on each product')
   assert.equal(barAction('submit').getAttribute('aria-disabled'), 'true', 'Submit waits for an answer')
   await counting.type(inside(12, 'data-check-count'), '8')
   await typeThenErase(13); await typeThenErase(14)
@@ -675,9 +673,9 @@ try {
   window.history.replaceState(null, '', '/inventory#hub:inventory:products')
   const blindCounting = await mount()
   const blindRow = blindCounting.find(node => node.getAttribute('data-inventory-check-row') === '12', 'blind row 12')
-  await blindCounting.click(blindCounting.find(node => node.getAttribute('data-check-action') === 'status' && blindRow.contains(node), 'blind status icon'))
-  assert.equal(blindCounting.findAll(node => node.getAttribute('data-popover-now') !== null).length, 0, 'blind: no stock figure in the popover')
-  await blindCounting.click(blindCounting.find(node => node.getAttribute('data-popover-action') === 'close', 'close'))
+  await blindCounting.click(blindCounting.find(node => node.getAttribute('data-count-box') !== null && blindRow.contains(node), 'blind count box'))
+  assert.equal(blindCounting.find(node => node.getAttribute('data-popover-single') !== null, 'count line').textContent.replace(/[^0-9]/g, ''), '', 'blind: no stock figure in the window')
+  await blindCounting.click(blindCounting.find(node => node.className.split(/\s+/).includes('window-close'), 'close'))
   assert.equal(blindCounting.findAll(node => node.getAttribute('data-selection-action') === 'mark').length, 0)
   await blindCounting.type(blindCounting.find(node => node.getAttribute('data-check-count') !== null && blindRow.contains(node), 'blind count'), '5')
   await blindCounting.click(blindCounting.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit'))

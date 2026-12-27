@@ -74,7 +74,8 @@ type Point = { x: number; y: number }
 const q = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`
 const WINDOW = q('[data-inventory-check-popover]')
 const SHOWN = `(() => { const node = ${WINDOW}; return !!node && getComputedStyle(node).visibility !== 'hidden' })()`
-const QUESTION = `document.querySelector('[role="dialog"] dl')?.closest('[role="dialog"]')`
+// The window itself holds a list of facts: the question is the dialog that is not the window.
+const QUESTION = `[...document.querySelectorAll('[role="dialog"] dl')].map(node => node.closest('[role="dialog"]')).find(node => !node.querySelector('[data-inventory-check-popover]'))`
 const TYPED = `${q('[data-popover-lot-count="7"]')}?.value ?? null`
 const waitFor = async (label: string, expression: string) => { await browser.waitFor(label, async () => (await browser.evaluate<boolean>(`!!(${expression})`)) ? true : null, 8000) }
 const centre = async (expression: string): Promise<Point> => {
@@ -113,8 +114,8 @@ const typeCount = async () => {
     await browser.send('Input.insertText', { text })
     await browser.pause(100)
   }
-  // The reason stands in the row: a Set of a count that differs asks only with it.
-  await browser.evaluate(`(() => { const el = ${q('[data-inventory-check-row="12"] [data-check-reason]')}; el.focus(); el.select(); return true })()`)
+  // A Set of a count that differs asks only with its reason, which stands under the count.
+  await browser.evaluate(`(() => { const el = ${q('[data-inventory-check-popover] [data-check-reason]')}; el.focus(); el.select(); return true })()`)
   await browser.send('Input.insertText', { text: 'Counted again' })
   await browser.pause(200)
 }
@@ -123,7 +124,7 @@ const typeCount = async () => {
 const openAsked = async (width: number, height: number, query: string) => {
   await browser.open(width, query, q('[data-inventory-check-row="12"]'), height)
   await browser.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
-  await tap(q('[data-inventory-check-row="12"] [data-check-action="status"]'))
+  await tap(q('[data-inventory-check-row="12"] [data-count-box]'))
   await openDates('count window')
   await typeCount()
   await tap(q('[data-popover-action="set"]'))
@@ -139,7 +140,7 @@ await browser.run('PASS count window: the question asked from it is on top and t
     try {
       await browser.open(width, `lang=${lang}&pos=${pos}`, q('[data-inventory-check-row="12"]'), height)
       await browser.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
-      await tap(q('[data-inventory-check-row="12"] [data-check-action="status"]'))
+      await tap(q('[data-inventory-check-row="12"] [data-count-box]'))
       await openDates('count window')
       await typeCount()
       const ask = async () => { await tap(q('[data-popover-action="set"]')); await waitFor('the question', QUESTION); await browser.pause(300) }
@@ -165,7 +166,7 @@ await browser.run('PASS count window: the question asked from it is on top and t
       assert.equal(await browser.evaluate(TYPED), '15')
       await browser.press('Escape'); await browser.pause(300)
       assert.equal(await browser.evaluate(`!!${WINDOW}`), false, 'Escape 2 closes the count window')
-      await tap(q('[data-inventory-check-row="12"] [data-check-action="status"]'))
+      await tap(q('[data-inventory-check-row="12"] [data-count-box]'))
       await openDates('count window again')
       assert.equal(await browser.evaluate(TYPED), '15', 'reopened: the typed figure is still there')
 

@@ -99,7 +99,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     const tagged = await mount({ selecting: false, products: [{ ...listed[0], id: 530, brand: 'Brand A', category: 'Skin care' }] })
     assert.ok(!row(tagged, 530).textContent.includes('Brand A') && !row(tagged, 530).textContent.includes('Skin care'), 'owner, 24 Dec: brand and category are not on the row; a press opens the product, which shows both')
     assert.ok(allInRow(s, 501, 'data-expiry').length === 1 && inRow(s, 501, 'data-expiry').textContent.includes('01/2031'), 'next expiry as month and year')
-    assert.equal(s.findAll(node => node.tagName === 'BUTTON' && node.getAttribute('data-check-action') !== null).length, 0, 'a viewer who cannot count has no status button')
+    assert.equal(s.findAll(node => node.getAttribute('data-count-box') !== null).length, 0, 'a viewer who cannot count has no count box')
     assert.equal(s.findAll(node => node.getAttribute('data-check-count') !== null).length, 0, 'and no count input')
     assert.ok(row(s, 501).className.includes('border-l-transparent') && row(s, 502).className.includes('border-l-transparent') && row(s, 503).className.includes('border-l-sky-500') && row(s, 504).className.includes('border-l-transparent'), 'only an open count and a waiting count mark the edge: no green, no red')
     assert.ok(row(waitingRow, 520).className.includes('border-l-amber-500'), 'a waiting count has the amber edge')
@@ -171,7 +171,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     await key(s, inRow(s, 501, 'data-check-count'), 'Escape')
     assert.equal(calls.length, before, 'Escape does nothing while locked')
   }],
-  ['on a phone the image keeps its square, the count input and the status icon sit BESIDE the name (not on a row of their own), the facts wrap under the name', async () => {
+  ['on a phone the image keeps its square, the count box sits BESIDE the name (not on a row of their own), the facts wrap under the name', async () => {
     const s = await mount({})
     const main = inRow(s, 501, 'data-inventory-check-main')
     assert.ok(main.className.includes('flex') && main.className.includes('items-center') && !main.className.includes('items-stretch'), 'one line: everything is centred on it, nothing stretches')
@@ -180,8 +180,8 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.ok(!image.className.includes('self-stretch') && !image.className.includes('min-h-'), 'and is never stretched to the height of the facts')
     assert.ok(image.className.includes('lg:h-10') && image.className.includes('lg:w-10'), 'a smaller square on the sheet')
     const side = inRow(s, 501, 'data-inventory-check-side')
-    assert.ok(main.children.includes(side) && side.className.includes('shrink-0') && side.className.includes('lg:contents'), 'the status icon and the count input are a cluster beside the text, columns on the sheet')
-    assert.ok(side.contains(cell(s, 501, 'count-input')) && side.contains(inRow(s, 501, 'data-check-action')), 'the count button and the input live in that cluster (one Count cell)')
+    assert.ok(main.children.includes(side) && side.className.includes('shrink-0') && side.className.includes('lg:contents'), 'the count box stands beside the text, a column on the sheet')
+    assert.ok(side.contains(cell(s, 501, 'count-input')) && side.contains(inRow(s, 501, 'data-count-box')), 'one Count cell')
     assert.ok(!cell(s, 501, 'count-input').className.includes('w-full'), 'the count input does not span a row of its own')
     const meta = inRow(s, 501, 'data-inventory-check-meta')
     assert.ok(meta.className.includes('flex-wrap') && meta.className.includes('lg:contents'), 'facts wrap under the name on a phone and become columns on the sheet')
@@ -214,11 +214,10 @@ const cases: Array<[string, () => Promise<void>]> = [
     const has = (node: MemoryNode, ...words: string[]) => words.every(word => node.className.split(/\s+/).includes(word))
     const s = await mount({})
     const box = inRow(s, 501, 'data-check-count')
-    assert.ok(has(box, 'w-12', 'lg:w-14', 'h-full', 'border-0'), box.className)
+    assert.ok(has(box, 'w-16', 'h-full', 'border-0'), box.className)
     const frame = inRow(s, 501, 'data-count-box')
-    assert.ok(has(frame, 'h-9', 'border', 'before:-inset-1') && frame.contains(box), frame.className)
-    const button = inRow(s, 501, 'data-check-action')
-    assert.ok(has(button, 'h-full', 'w-8') && frame.contains(button), button.className)
+    assert.ok(has(frame, 'h-9', 'border', 'before:-inset-[5px]') && frame.contains(box), frame.className)
+    assert.equal(frame.querySelectorAll('button').length, 0, 'the box itself is the control')
     assert.ok(has(cell(s, 501, 'count-input')!, 'lg:w-[6.5rem]'), 'the sheet column shrinks with them')
     const header = await mountPart('InventoryCheckListHeader', { selecting: true, canViewStock: true, canViewCounts: true, t: base.t })
     assert.ok(header.findAll(node => node.textContent === 'Count' && node.className.includes('lg:w-[6.5rem]')).length === 1, 'and the header cell stays aligned')
@@ -371,7 +370,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     const opens = () => calls.filter(call => call[0] === 'open').length
     const start = opens()
     const dead: Array<[string, MemoryNode]> = [
-      ['the status button', inRow(s, 501, 'data-check-action')],
+      ['the count box', inRow(s, 501, 'data-count-box')],
       ['the count input', inRow(s, 501, 'data-check-count')],
       ['the cost value', inRow(s, 501, 'data-check-cost')],
     ]
@@ -463,7 +462,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(row(s, 502).getAttribute('data-scan-hit'), '', 'the row is ringed for a moment')
     assert.ok(!calls.some(call => call[0] === 'count' && call[1] === 502 && call.length > 2 && call[2] !== '4' && call[2] !== ''), 'a scan enters no value')
   }],
-  ['a count waiting for approval shows ONE pending mark on this surface, the status icon: no gutter tag repeats it', async () => {
+  ['a count waiting for approval shows ONE pending mark on this surface, in the count box: no gutter tag repeats it', async () => {
     const waiting = { ...listed[1], check_pending: true }
     const surface = await mount({ products: [waiting, listed[0], { ...listed[5], check_pending: false }] })
     const tag = (id: number) => allInRow(surface, id, 'data-check-pending')
@@ -472,8 +471,9 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(hourglasses(502).length, 1, 'exactly one pending hourglass in the waiting row')
     assert.equal(hourglasses(501).length + hourglasses(506).length, 0, 'and none elsewhere')
     assert.equal(inRow(surface, 502, 'data-check-status-kind').getAttribute('data-check-status-kind'), 'pending', 'the status icon itself is the pending (hourglass) icon')
-    assert.ok((inRow(surface, 502, 'data-check-status-kind').getAttribute('aria-label') || '').includes('Listed issue'), 'the count button’s name is the product (and what it opens)')
-    assert.ok((inRow(surface, 502, 'data-check-status-kind').getAttribute('title') || '').startsWith('Attention!'), 'and so does its tooltip')
+    assert.ok((inRow(surface, 502, 'data-check-count').getAttribute('aria-label') || '').includes('Listed issue'), 'the count box is named by its product')
+    const mark = inRow(surface, 502, 'data-check-status-kind')
+    assert.ok(mark.getAttribute('title') === 'Attention!' && mark.querySelectorAll('[role="img"]')[0]?.getAttribute('aria-label') === 'Attention!', 'the hourglass has its word, for a pointer and for a screen reader')
     assert.equal(flat(row(surface, 502)).replace('Attention!', ''), flat(row(surface, 502)), 'the row’s text never says it')
     await surface.render({ ...base, products: [{ ...waiting, check_pending: false }, listed[0]] })
     assert.equal(tag(502).length, 0, 'once nothing waits (the line was applied), the mark is gone')
@@ -526,7 +526,7 @@ const cases: Array<[string, () => Promise<void>]> = [
       return mount({ products: [{ ...product, ...extra }], lotCounts: true, loadLots, onConfirmMoved: () => {}, drafts: { 900: { selected: true, count, checked: false, note: '', lots } } })
     }
     const printed = (s: MountedSurface, attribute: string) => s.findAll(node => node.getAttribute(attribute) !== null && row(s, 900).contains(node)).map(node => node.textContent)
-    const status = (s: MountedSurface) => inRow(s, 900, 'data-check-action').getAttribute('data-check-status-kind')
+    const status = (s: MountedSurface) => inRow(s, 900, 'data-count-box').getAttribute('data-check-status-kind')
     let s = await typed('15', { 1: { count: '15', seen: 6 } })
     assert.deepEqual([printed(s, 'data-check-difference'), printed(s, 'data-check-dates-left'), status(s)], [['−1'], ['1 date left'], 'draft_empty'])
     s = await typed('15', { 1: { count: '1', seen: 6 }, 2: { count: '6', seen: 10 } })
@@ -534,7 +534,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     s = await typed('15', { 1: { count: '6', seen: 6 }, 2: { count: '10', seen: 10 } })
     assert.deepEqual(printed(s, 'data-check-dates-left'), ['1 too many'])
     s = await typed('', { 1: { count: '6', seen: 6 } })
-    assert.deepEqual([printed(s, 'data-check-need-total'), printed(s, 'data-check-difference'), inRow(s, 900, 'data-check-count').getAttribute('aria-invalid')], [['Total *'], [], 'true'])
+    assert.deepEqual([printed(s, 'data-check-need-total'), printed(s, 'data-check-difference'), inRow(s, 900, 'data-check-count').getAttribute('aria-invalid')], [['Count *'], [], 'true'])
     s = await typed('15', { 1: { count: '15', seen: 6 }, 2: { count: '0', seen: 10 } })
     assert.deepEqual([printed(s, 'data-check-difference'), printed(s, 'data-check-dates-left'), status(s)], [['−1'], [], 'draft_issue'])
     s = await typed('16', { 1: { count: '7', seen: 6 }, 2: { count: '9', seen: 10 } })

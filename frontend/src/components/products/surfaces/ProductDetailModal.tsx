@@ -8,7 +8,7 @@ import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import Boxes from 'lucide-react/dist/esm/icons/boxes.js'
 import Layers from 'lucide-react/dist/esm/icons/layers.js'
-import { useId, useRef, useState, Suspense, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, Suspense, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ProductImg, ProductImagePlaceholder } from '../shared/primitives'
 import { useCopyFloat } from '../../shared/CopyFloat.tsx'
@@ -20,6 +20,7 @@ import { ADMIN_MAX_PRODUCT_GALLERY_IMAGES } from '../helpers/productGalleryHelpe
 import { useLowStockConfig } from '../../../AppContext'
 import { effectiveLowStockThreshold } from '../../../utils/lowStockSettings.ts'
 import { useDialogKeyboard } from '../../shared/useDialogKeyboard.ts'
+import { useVisualViewportInset } from '../../../utils/useVisualViewportInset.ts'
 import EntityLink, { type EntityNavigate } from '../../shared/EntityLink.tsx'
 import { TOOLBAR_BUTTON_BASE } from '../../shared/toolbarButtonStyles.ts'
 import CostCalculationFloat from '../../shared/CostCalculationFloat.tsx'
@@ -115,6 +116,8 @@ type ProductDetailModalProps = {
   fold?: ReactNode
   /** Draws the Stock line itself: Inventory puts its count beside the stock it is given. */
   renderStock?: (stock: ReactNode) => ReactNode
+  /** A question asked from this window stands over it: the question alone takes the keyboard until it is answered. */
+  covered?: boolean
   /** false: skip the detail report and the stock ledger reads (ProductDetailReport). Inventory never re-reads stock when a product opens. Default true. */
   report?: boolean
   p: ProductDetailProduct
@@ -154,6 +157,7 @@ export default function ProductDetailModal({
   children,
   fold,
   renderStock,
+  covered = false,
   report = true,
   p,
   unitMap,
@@ -202,7 +206,16 @@ export default function ProductDetailModal({
   const productName = String(p.name || '')
   // The keyboard contract of a dialog (focus in, Tab inside, Escape out, focus back to the row) where the person types in this window. A float opened from it takes the first Escape.
   const panelRef = useRef<HTMLDivElement | null>(null)
+  // The window rises above a phone keyboard: Inventory counts in it.
+  useVisualViewportInset()
   useDialogKeyboard(panelRef, { enabled: folding, promptOpen: false, onPromptEscape: () => {}, onEscape: () => { if (costFloatOpen) setCostFloatOpen(false); else if (fieldHistoryOpen) setFieldHistoryOpen(false); else if (descriptionDetailOpen) setDescriptionDetailOpen(false); else onClose() } })
+  // Set on the element: React 18 drops inert={true} without a word.
+  useLayoutEffect(() => {
+    const panel = panelRef.current
+    if (!covered || !panel) return undefined
+    panel.setAttribute('inert', '')
+    return () => { panel.removeAttribute('inert'); if (panel.isConnected) panel.focus({ preventScroll: true }) }
+  }, [covered])
   // One active branch: its chip would only repeat the quantity above.
   const branchStockLines = showStock ? branchStockLinesWorthShowing(p.branch_stock || []) : []
   // The catalog cost column decides known vs unknown; the purchase column is a default-0 mirror and only stands in when the record carries no cost key.
@@ -427,7 +440,7 @@ export default function ProductDetailModal({
         The child floats (description, field history, cost calculation) are
         SIBLINGS of this overlay, never children -- see the note after it. */}
     <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4" onClick={onClose}>
-      <div ref={panelRef} {...(folding ? { role: 'dialog', 'aria-modal': true, 'aria-label': productName } : {})} className={`modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl ${folding ? 'sm:max-w-lg' : 'sm:max-w-3xl'} sm:rounded-2xl dark:bg-gray-800`} onClick={(event) => event.stopPropagation()}>
+      <div ref={panelRef} {...(folding ? { role: 'dialog', 'aria-modal': true, 'aria-label': productName, tabIndex: -1 } : {})} className={`modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl ${folding ? 'outline-none sm:max-w-lg' : 'sm:max-w-3xl'} sm:rounded-2xl dark:bg-gray-800`} onClick={(event) => event.stopPropagation()}>
         {/* items-start + gap-3: the thumbnail sits by the first title line
             and the gap is the guaranteed space before the X. */}
         <div className={`flex items-start gap-3 px-4 ${folding ? 'pb-2 pt-3' : 'border-b border-gray-200 py-3 dark:border-gray-700'}`}>

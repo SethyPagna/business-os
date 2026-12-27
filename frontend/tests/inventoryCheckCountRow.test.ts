@@ -36,7 +36,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(momentOf('ok'), 'checked')
     assert.equal(momentOf(undefined), null)
   }],
-  ['1: a product never counted shows Now and the count button with its box; no pill, no Before, no Counted, no edge', async () => {
+  ['1: a product never counted shows Now and its count box; no pill, no Before, no Counted, no edge', async () => {
     const s = await mount([NEVER])
     assert.equal(row(s, 1).getAttribute('data-check-list-status'), 'not_checked')
     assert.ok(words(s, 1, 'now').startsWith('Now 12'), words(s, 1, 'now'))
@@ -45,8 +45,8 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(s.findAll(node => node.getAttribute('data-check-waiting') !== null).length, 0)
     assert.ok(!(row(s, 1).getAttribute('class') ?? '').includes('border-l-amber-500'))
     const count = cell(s, 1, 'count-input')!
-    assert.ok(count.querySelectorAll('button').some(node => node.getAttribute('data-check-action') === 'status'), 'the count button is in the Count cell')
-    assert.ok(count.querySelectorAll('input').some(node => node.getAttribute('data-check-count') !== null), 'and the box beside it')
+    assert.ok(count.querySelectorAll('input').some(node => node.getAttribute('data-check-count') !== null), 'the box is in the Count cell')
+    assert.equal(count.querySelectorAll('button, svg').length, 0, 'and nothing beside it')
     assert.equal(cell(s, 1, 'status'), undefined, 'no Status cell')
   }],
   ['2: a waiting, matching count: Counted plain, the amber pill under the name, an amber edge, no Before, nothing green', async () => {
@@ -79,22 +79,20 @@ const cases: Array<[string, () => Promise<void>]> = [
       assert.equal(words(s, id, 'counted'), '')
       assert.equal(s.findAll(node => (node.getAttribute('data-check-waiting') !== null || node.getAttribute('data-check-note') !== null) && row(s, id).contains(node)).length, 0)
       assert.ok(!(row(s, id).getAttribute('class') ?? '').includes('border-l-amber-500') && !(row(s, id).getAttribute('class') ?? '').includes('border-l-red') && !(row(s, id).getAttribute('class') ?? '').includes('border-l-emerald'))
-      assert.ok(!/Differs|Checked OK|Waiting/.test(rowText(s, id) + (row(s, id).getAttribute('aria-label') ?? '') + (s.find(node => node.getAttribute('data-check-action') === 'status' && row(s, id).contains(node), 'button').getAttribute('aria-label') ?? '')), `row ${id}: no status word anywhere in the row or its labels`)
+      assert.ok(!/Differs|Checked OK|Waiting/.test(rowText(s, id) + (row(s, id).getAttribute('aria-label') ?? '') + (cell(s, id, 'count-input')!.querySelectorAll('input')[0].getAttribute('aria-label') ?? '')), `row ${id}: no status word anywhere in the row or its labels`)
     }
     assert.equal(words(s, 5, 'before'), 'Before 10')
     assert.ok(words(s, 5, 'last').includes('@dara'))
   }],
-  ['one count control: its left end opens the rest of the count, named by the product alone; no separate icon', async () => {
+  ['one count control: the box itself, named by the product; no button and no icon beside it', async () => {
     const s = await mount([WAIT_DIFF, CHECKED], { drafts: { 5: { selected: true, count: '3', checked: false, note: '' } } })
-    const button = (id: number) => s.find(node => node.getAttribute('data-check-action') === 'status' && row(s, id).contains(node), 'button')
-    assert.equal(button(3).getAttribute('aria-label'), 'inventory_check_open_count'.replace(/.*/, 'Check and count: Product 3'))
-    assert.equal(button(3).getAttribute('data-check-status-kind'), 'waiting')
-    assert.ok((button(3).querySelectorAll('svg')[0]?.getAttribute('class') ?? '').includes('lucide-chevron-down'))
-    assert.ok(s.find(node => node.getAttribute('data-count-box') !== null && row(s, 3).contains(node), 'box').contains(button(3)), 'inside the frame of the count box')
-    assert.equal(button(5).getAttribute('data-check-status-kind'), 'draft_issue', '14: typing a count shows the draft icon in every moment')
-    const countCell = cell(s, 3, 'count-input')!
-    const order = s.findAll(node => ['button', 'input'].includes(node.tagName.toLowerCase()) && countCell.contains(node)).map(node => node.tagName.toLowerCase())
-    assert.deepEqual(order, ['button', 'input'], 'the button sits left of the box')
+    const box = (id: number) => s.find(node => node.getAttribute('data-count-box') !== null && row(s, id).contains(node), 'box')
+    assert.equal(box(3).getAttribute('data-check-status-kind'), 'waiting')
+    assert.equal(box(5).getAttribute('data-check-status-kind'), 'draft_issue', '14: typing a count shows in every moment')
+    const inputs = box(3).querySelectorAll('input')
+    assert.equal(inputs.length, 1)
+    assert.ok((inputs[0].getAttribute('aria-label') ?? '').includes('Product 3'), inputs[0].getAttribute('aria-label') ?? 'no name')
+    assert.equal(cell(s, 3, 'count-input')!.querySelectorAll('button, svg').length, 0)
   }],
   ['12: a viewer without the stock field sees no Before, Now or Counted; the pill and Last checked still show', async () => {
     const s = await mount([{ ...WAIT_DIFF, quantity: undefined } as InventoryCheckProduct], { canViewStock: false, canViewCounts: false })
@@ -103,10 +101,10 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(s.findAll(node => node.getAttribute('data-check-waiting') !== null && row(s, 3).contains(node)).length, 1, 'the pill shows to every viewer')
     assert.ok(words(s, 3, 'last').includes('@dara'))
   }],
-  ['13: a viewer who may not count has no Count cell and no button; the header columns are Before | Now | Counted | Last checked', async () => {
+  ['13: a viewer who may not count has no Count cell and no count box; the header columns are Before | Now | Counted | Last checked', async () => {
     const s = await mount([WAIT_MATCH], { selecting: false })
     assert.ok(['before', 'now', 'counted', 'last'].every(field => cell(s, 2, field)), 'Before, Now, Counted and Last checked cells')
-    assert.equal(s.findAll(node => node.getAttribute('data-check-action') === 'status').length, 0)
+    assert.equal(s.findAll(node => node.getAttribute('data-count-box') !== null).length, 0)
     assert.equal(cell(s, 2, 'count-input'), undefined)
   }],
   ['8/10: the overlay maps approval and before to the row, and a newer waiting count over an approved one is a waiting row with the newer figure', async () => {

@@ -14,13 +14,13 @@ import { PriceValue, ProductDiscountBadge } from '../products/surfaces/ProductRo
 import CostValue from '../shared/CostValue.tsx'
 import { computeExpiryStatus } from '../pos/posCore.ts'
 import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
-import type { InventoryCheckId, InventoryCheckListMoment, InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
+import type { InventoryCheckId, InventoryCheckListMoment, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
 import type { PromotionRule } from '../../utils/promotionRules.ts'
 import { INVALID_INPUT_CLASS } from '../shared/fieldMarks.tsx'
-import { seenIsNotNow } from './inventoryCheckRowSet.ts'
+import InventoryCheckStockMoved, { stockMovedSinceTyped } from './InventoryCheckStockMoved.tsx'
 import { countCheck, countCheckText, draftAsCounted, lotTotals, type LotDraft, type StockedDate } from './inventoryCheckLots.ts'
-import { DEFAULT_COUNT_NOTE, DRAFT_ICON_TONE, isDraftKind, momentOf, rowStatusKind, ROW_STATUS_WORDS, type RowStatusKind } from './inventoryCheckStatus.ts'
-import { preloadLotEntries } from './InventoryCheckCountPanel.tsx'
+import { DEFAULT_COUNT_NOTE, isDraftKind, momentOf, rowStatusKind, ROW_STATUS_WORDS } from './inventoryCheckStatus.ts'
+import { preloadLotEntries } from './inventoryCheckLotChunk.ts'
 import { costFact, priceFacts, type PriceMoney } from './inventoryPriceFacts.ts'
 import { finiteQuantity, parseCount, signedDelta } from './InventoryCheckCountEditor.tsx'
 import type { InventoryCheckFocusRequest } from './InventoryCheckRows.tsx'
@@ -258,6 +258,8 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   // The one status icon: what was recorded, or what the unsubmitted draft will be. With a date beside it (the day of the count session the status came from; the full date and time in the tooltip).
   // A row that can be counted always has a state (no recorded status yet reads as not checked): it frames the count box. A heading or an uncheckable row has none.
   const kind = rowStatusKind({ recorded: product.check_status, approval: product.check_approval, pending: product.check_pending === true, draft: counting ? draft : undefined, stock: stockKnown ? product.quantity : undefined, check }) ?? (counting ? 'not_checked' : null)
+  // Two states nobody can change from this row have a picture in the box, with its word.
+  const statusWord = counting && (kind === 'in_check' || kind === 'pending') ? tr(ROW_STATUS_WORDS[kind].key, ROW_STATUS_WORDS[kind].fallback) : undefined
   const barcode = product.barcode || product.sku
   const expiry = expiryBadge(product.next_expiry_date, product.expiry_alert_days)
   const expiryName = expiry ? expiry.tone === 'expired' ? tr('expired', 'Expired') : expiry.tone === 'soon' ? tr('expiring_soon', 'Expiring soon') : tr('expiry', 'Expiry') : ''
@@ -290,14 +292,14 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   const edge = moment ? MOMENT_EDGE[moment] : 'border-l-transparent'
   // A note the counter typed shows while the count waits; the server's own default sentence is never shown on the list, and a checked row has no note line.
   const note = waiting && product.check_note && product.check_note !== DEFAULT_COUNT_NOTE ? product.check_note : null
-  const waitingTag = waiting ? <span data-check-waiting-tag className="whitespace-nowrap rounded bg-amber-50 px-0.5 text-[10px] font-semibold leading-4 text-amber-800 lg:hidden dark:bg-amber-950/40 dark:text-amber-200">{waitingWord}</span> : null
+  const waitingTag = waiting ? <span data-check-waiting-tag className="whitespace-nowrap rounded bg-amber-50 px-0.5 text-[10px] font-semibold leading-relaxed text-amber-800 lg:hidden dark:bg-amber-950/40 dark:text-amber-200">{waitingWord}</span> : null
   const waitingPill = waiting ? <span data-check-waiting className="hidden items-center gap-1 lg:inline-flex rounded bg-amber-50 px-1.5 font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"><Hourglass className="h-3 w-3" aria-hidden="true" />{waitingWord}</span> : null
 
   // A press anywhere in the count box opens the product's window with the cursor in its count (owner, 27 Dec). The row takes the focus first, so closing the window comes back to the row and not to a keyboard.
   // Typing straight into the box from the keyboard still works.
   function openCount(event: MouseEvent<HTMLElement>) {
     event.stopPropagation()
-    if (locked || !onOpenCount) return
+    if (!onOpenCount) return
     event.currentTarget.closest<HTMLElement>('li')?.focus({ preventScroll: true })
     onOpenCount(product)
   }
@@ -334,7 +336,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
       </label> : null}
       <span data-check-picture className="flex w-12 shrink-0 flex-col items-center gap-0.5 max-sm:row-span-2 max-sm:self-start lg:w-10">
       {waitingTag}
-      <button type="button" tabIndex={-1} onClick={openDetail} data-check-image data-row-open className="relative block aspect-square h-12 w-12 shrink-0 overflow-hidden rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:h-10 lg:w-10" aria-label={product.name} title={product.name}>
+      <button type="button" tabIndex={-1} onClick={openDetail} data-check-image className="relative block aspect-square h-12 w-12 shrink-0 overflow-hidden rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:h-10 lg:w-10" aria-label={product.name} title={product.name}>
         <ProductImage src={product.image_path || undefined} alt="" className="absolute inset-0 h-full w-full rounded-lg object-cover" />
       </button>
       </span>
@@ -363,8 +365,8 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
       <div className={`flex shrink-0 items-center gap-1 max-sm:col-start-[-2] max-sm:row-span-2 max-sm:row-start-2 lg:contents ${counting ? '' : 'max-sm:hidden'}`} data-inventory-check-side>
         {selecting && !countable ? <span aria-hidden="true" data-cell="count-input" className={`hidden lg:block ${CELL_BOX.count} lg:shrink-0`} /> : null}
         {counting ? <span data-cell="count-input" className={`inline-flex items-center ${CELL_BOX.count} lg:shrink-0 lg:justify-end`}>
-          <span data-count-box data-check-status-kind={kind ?? undefined} onClick={openCount} className={`relative inline-flex h-9 cursor-text items-center rounded-lg border bg-white before:absolute before:-inset-1 before:content-[''] focus-within:ring-2 focus-within:ring-blue-500 dark:bg-gray-900 ${entry.kind === 'invalid' || needTotal ? 'border-red-500' : differs ? 'border-amber-500' : kind && isDraftKind(kind) ? 'border-blue-400 dark:border-blue-600' : 'border-gray-300 dark:border-gray-600'}`}>
-          {kind === 'in_check' ? <Clock className="pointer-events-none absolute left-1.5 h-3.5 w-3.5 text-sky-600 dark:text-sky-300" aria-hidden="true" /> : kind === 'pending' ? <Hourglass className="pointer-events-none absolute left-1.5 h-3.5 w-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" /> : null}
+          <span data-count-box data-check-status-kind={kind ?? undefined} title={statusWord} onClick={openCount} className={`relative inline-flex h-9 cursor-text items-center rounded-lg border bg-white before:absolute before:-inset-[5px] before:content-[''] focus-within:ring-2 focus-within:ring-blue-500 dark:bg-gray-900 ${entry.kind === 'invalid' || needTotal ? 'border-red-500' : differs ? 'border-amber-500' : kind && isDraftKind(kind) ? 'border-blue-400 dark:border-blue-600' : 'border-gray-300 dark:border-gray-600'}`}>
+          {statusWord ? <span role="img" aria-label={statusWord} className="pointer-events-none absolute left-1.5">{kind === 'in_check' ? <Clock className="h-3.5 w-3.5 text-sky-600 dark:text-sky-300" aria-hidden="true" /> : <Hourglass className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />}</span> : null}
           <input data-check-count type="text" inputMode="decimal" autoComplete="off" value={draft?.count ?? ''} readOnly={locked} placeholder={nowText} aria-label={countLabel} aria-invalid={entry.kind === 'invalid' || needTotal ? true : undefined}
             className="relative h-full w-16 min-w-0 rounded-lg border-0 bg-transparent px-2 text-right text-xs tabular-nums focus-visible:outline-none read-only:opacity-60"
             onChange={event => onCount(product, event.target.value)} onFocus={event => event.currentTarget.select()} onKeyDown={onCountKeyDown} />
@@ -382,10 +384,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
     </label> : null}
     {counting && selected && needTotal ? <p data-check-need-total className="mt-1 text-xs font-semibold leading-relaxed text-red-700 lg:pl-12 dark:text-red-300">{tr('inventory_check_count', 'Count')} *</p> : null}
     {counting && selected && datesWords ? <p data-check-dates-left className="mt-1 text-xs font-semibold leading-relaxed text-red-700 lg:pl-12 dark:text-red-300">{datesWords}</p> : null}
-    {counting && (draft?.stockMoved || check?.kind === 'moved' || (selected && !!draft && seenIsNotNow(product, draft as { seen?: number | null }))) && stockKnown ? <p data-check-stock-moved className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-relaxed text-amber-800 lg:pl-12 dark:text-amber-200">
-      <span>{tr('inventory_check_stock_now', 'Stock now {n}').replace('{n}', String(product.quantity))}</span>
-      {onConfirmMoved ? <button type="button" data-check-confirm-moved className="min-h-11 rounded-lg border border-amber-500 bg-transparent px-3 text-xs font-semibold text-amber-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:min-h-9 dark:text-amber-200" onClick={() => onConfirmMoved(product)}>{tr('inventory_check_count_is_right', 'Count is right')}</button> : null}
-    </p> : null}
+    {counting && stockKnown && stockMovedSinceTyped(product, draft, check?.kind) ? <InventoryCheckStockMoved product={product} onConfirm={onConfirmMoved} t={t} className="mt-1 lg:pl-12" /> : null}
     {refusal ? <p role="alert" data-check-refusal className="ui-error-field mt-1 lg:ml-12"><Sentences text={refusal} /></p> : null}
     {entry.kind === 'invalid' ? <p role="alert" className="ui-error-field mt-1 lg:ml-12">{tr('inventory_check_invalid_count', 'Enter a valid non-negative quantity.')}</p> : null}
   </li>

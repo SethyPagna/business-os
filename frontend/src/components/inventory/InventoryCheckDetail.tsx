@@ -41,6 +41,8 @@ type Props = {
   onClose: () => void
   /** Counting this product here, in the same draft as its row in the list. Absent when this viewer cannot count it. */
   count?: InventoryCheckDetailCount
+  /** The page's own question stands over this window. */
+  covered?: boolean
   /** A barcode scanned while this window is open: the count box gets its figure back and the code goes to the page's search, as with the window shut. */
   onScan?: (code: string, origin: ScanOrigin) => void
   /** Fix stock (ic_fix_stock): opens the Set session with the counted quantity. Absent when the viewer may not, or the product has no counted issue. */
@@ -93,7 +95,7 @@ export function detailVisibility(product: InventoryCheckProduct, fields: Invento
  * The Inventory product detail: Products' own detail modal (name as the title, brand · category and barcode in the header, coloured prices, cost for a viewer who may see it) with
  * Inventory's facts in its children slot, and its report switched off: opening a product re-reads nothing (no detail report, no stock ledger).
  */
-export default function InventoryCheckDetail({ product, observation, unavailable, fields, promotionRules, exchangeRate = 4100, priceText, fmtUSD, fmtKHR, navigateTo, t, onClose, count, onScan, onFixStock, onSales, onOpenRequest }: Props) {
+export default function InventoryCheckDetail({ product, observation, unavailable, fields, promotionRules, exchangeRate = 4100, priceText, fmtUSD, fmtKHR, navigateTo, t, onClose, count, covered, onScan, onFixStock, onSales, onOpenRequest }: Props) {
   const tr = useCallback((key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }, [t])
   const now = fields.stock && finiteQuantity(product.quantity) ? product.quantity : null
   const start = fields.stock && observation && finiteQuantity(observation.baseline_quantity) ? observation.baseline_quantity : null
@@ -136,8 +138,9 @@ export default function InventoryCheckDetail({ product, observation, unavailable
   useEffect(() => {
     let frame = 0
     const show = () => {
-      const top = document.querySelector('.window-close')?.getBoundingClientRect?.().top
-      if (typeof top === 'number') keepRowInSight(String(product.id), top - 4)
+      const top = (selector: string) => document.querySelector(selector)?.getBoundingClientRect?.().top
+      const close = top('.window-close'), panel = top('.window-close-above')
+      if (typeof close === 'number' && typeof panel === 'number') keepRowInSight(String(product.id), close - 4, panel - 4)
     }
     const later = () => { window.cancelAnimationFrame(frame); frame = window.requestAnimationFrame(() => { frame = window.requestAnimationFrame(show) }) }
     show()
@@ -150,6 +153,7 @@ export default function InventoryCheckDetail({ product, observation, unavailable
   }, [product.id])
 
   return <ProductDetailModal p={detailRecord(product, fields)} visible={detailVisibility(product, fields)} report={false} fmtUSD={fmtUSD} fmtKHR={fmtKHR} navigateTo={navigateTo} t={key => t(key) ?? undefined} onClose={onClose}
+    covered={covered}
     renderStock={stock => <div ref={anchorRef} className="min-w-0">{count ? <InventoryCheckCountPanel key={String(product.id)} product={product} stockLine={stock} draft={draft} byBatch={lotCounts === true && fields.stock && !!loadLots && !oneTotal} loadLots={loadLots} canViewStock={fields.stock} t={t} onClose={onClose} {...counting as Omit<InventoryCheckDetailCount, 'draft' | 'lotCounts' | 'loadLots'>} /> : stock}</div>}
     fold={shown.length || unavailable ? <>
       {/* Each fact is its word and its value side by side; short ones share a line. */}

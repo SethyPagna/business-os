@@ -8398,8 +8398,6 @@
   "inventory_check_status_draft_issue": "ខុសពីស្តុក · មិនទាន់ដាក់ស្នើ",
   "inventory_check_status_draft_empty": "បញ្ចូលចំនួនរាប់ · មិនទាន់ដាក់ស្នើ",
   "inventory_check_status_draft_counted": "បានរាប់ · មិនទាន់ដាក់ស្នើ",
-  "inventory_check_open_count": "ពិនិត្យ និងរាប់៖ {name}",
-  "inventory_check_popover_total": "សរុប",
   "inventory_check_lots_uncounted": "មិនទាន់បានដាក់ស្នើអ្វីទេ។ សូមរាប់គ្រប់ថ្ងៃចូលនៃផលិតផលដែលបានសម្គាល់។",
   "inventory_check_lots_uncounted_row": "មិនទាន់បានរាប់៖ {dates}",
   "inventory_check_date_left": "នៅសល់ 1 ថ្ងៃចូល",

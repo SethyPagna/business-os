@@ -43,12 +43,14 @@ function headerMeta(source: string): string {
 function sheetMetaProblems(source: string): string[] {
   const meta = headerMeta(source)
   const problems: string[] = []
-  if (!meta.includes('data-detail-meta-row="brand-category"') || !meta.includes('scroll-x-clean')) problems.push('no single scroll-x-clean meta row')
+  if (!meta.includes('data-detail-meta-row="barcode-brand-category"') || !meta.includes('scroll-x-clean')) problems.push('no single scroll-x-clean meta row')
   if (/flex-wrap/.test(meta)) problems.push('the meta row wraps')
   if (meta.includes('max-w-[1')) problems.push('per-item width caps')
   const brand = meta.indexOf('focus={{ brand: p.brand }}')
   const category = meta.indexOf('focus={{ category: p.category }}')
   if (!(brand > 0 && category > brand)) problems.push('brand does not lead category')
+  const barcode = meta.indexOf('search={p.barcode}')
+  if (!(barcode > 0 && barcode < brand)) problems.push('the barcode does not come first')
   if (meta.includes('p.sku')) problems.push('SKU is still in the header')
   return problems
 }
@@ -56,7 +58,7 @@ function sheetMetaProblems(source: string): string[] {
 const hasStatusRow = (source: string): boolean => source.includes("Row label={T('status'")
 
 function stockRow(source: string): string {
-  const start = source.indexOf("<Row label={T('label_stock'")
+  const start = source.search(/<Row label=\{T\('(label_)?stock'/)
   assert.ok(start > 0, 'Stock row not found')
   return source.slice(start, source.indexOf('</Row>', start))
 }
@@ -220,7 +222,7 @@ const SHIPPED_PANE = `
 
 // ---- the sheet -----------------------------------------------------------
 
-runTest('header: one scrolling meta row, brand before category, no width caps, no SKU', () => {
+runTest('header: one scrolling meta row, barcode, brand, category, no width caps, no SKU', () => {
   assert.deepEqual(sheetMetaProblems(sheet), [])
   assert.ok(sheetMetaProblems(SHIPPED_SHEET).length >= 4, 'control: the shipped header fails the judge')
   assert.match(sheet, /<ProductNameRail name=\{productName\} \/>/, 'the name uses the whole row (owner, 27 Dec)')

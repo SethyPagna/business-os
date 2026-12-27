@@ -267,8 +267,8 @@ function measureInPage(): Measured {
     const r = el.getBoundingClientRect()
     return { left: round(r.left), top: round(r.top), right: round(r.right), bottom: round(r.bottom), width: round(r.width), height: round(r.height) }
   }
-  // The Inventory Check row's own status icon (an icon with a name, 14 Nov) is the row's status, not the mini tag; the list no longer draws a gutter tag at all.
-  const isTag = (el: Element) => el.matches('[role="img"][aria-label]:not([data-check-status-kind])')
+  // The hourglass in the Inventory row's count box is the row's own state, not the mini tag; the list no longer draws a gutter tag at all.
+  const isTag = (el: Element) => el.matches('[role="img"][aria-label]') && !el.closest('[data-check-status-kind]')
   const boxes: Array<[string, Box]> = []
   const tags: Measured['tags'] = []
   for (const fixture of Array.from(document.querySelectorAll('[data-fixture]'))) {
@@ -388,8 +388,8 @@ try {
       assert.equal(byFixture('fees-row').length, 1, `${label}: expense row tag`)
       assert.equal(byFixture('fees-card').length, 1, `${label}: expense card tag`)
       assert.equal(byFixture('branch-card').length, 1, `${label}: branch card tag`)
-      // The Inventory Check list shows a waiting count ONCE, in its status icon (the hourglass): the gutter mini tag would repeat it, so neither list fixture draws one.
-      assert.equal(byFixture('ic-list').length + byFixture('ic-list-readonly').length, 0, `${label}: the Inventory Check list draws no gutter tag (its status icon is the one pending mark)`)
+      // The Inventory Check list shows a waiting count ONCE, in its count box (the hourglass): the gutter mini tag would repeat it, so neither list fixture draws one.
+      assert.equal(byFixture('ic-list').length + byFixture('ic-list-readonly').length, 0, `${label}: the Inventory Check list draws no gutter tag (the hourglass in its count box is the one pending mark)`)
       // Inventory draws a desktop row AND a phone card for each product, and CSS shows one of the two sets. Two display
       // rows wait: the merged Tea row (ids 1 and 2, id 2 waiting) and Soap (id 7); Salt (id 8) does not.
       assert.equal(withTags.tags.filter((tag) => tag.fixture === 'inventory').length, 4, `${label}: Tea and Soap carry a tag on both the row and the card, Salt on neither`)

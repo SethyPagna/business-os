@@ -1,16 +1,18 @@
 const pageOf = () => document.querySelector<HTMLElement>('[data-inventory-check-page]')
 
 /**
- * The product a window was opened for stays in sight behind it (owner, 27 Dec 2026): its row is moved up until it stands above `windowTop`, never past the pinned controls.
+ * The product a window was opened for stays in sight behind it (owner, 27 Dec 2026): its row is moved up until it stands above the window, never past the pinned controls.
+ * Above the X too where there is room; with a phone keyboard up there is not, and the X (at the right) may lie over the end of the row.
  * A row that is already in sight is not moved. Called again whenever the window grows; `releaseRow` when it closes.
  */
-export function keepRowInSight(productId: string, windowTop: number): void {
+export function keepRowInSight(productId: string, closeTop: number, panelTop: number): void {
   const page = pageOf()
   const row = page?.querySelector<HTMLElement>(`[data-inventory-check-row="${productId}"]`)
   if (!row || !page || typeof row.getBoundingClientRect !== 'function') return
   const box = row.getBoundingClientRect()
   const pinned = page.querySelector<HTMLElement>('[data-inventory-check-pinned]')
   const top = Math.max(page.getBoundingClientRect().top, pinned?.getBoundingClientRect().bottom ?? 0)
+  const windowTop = closeTop - top >= box.height ? closeTop : panelTop
   // No room to show even the name between the pinned controls and the window: the list stays where it is.
   if (windowTop - top < 40) return
   const by = box.top < top ? box.top - top : Math.min(box.top - top, box.bottom - windowTop)

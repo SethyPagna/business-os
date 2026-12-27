@@ -36,13 +36,13 @@ const text = (surface: MountedSurface) => surface.text().replace(/\s+/g, ' ')
 const has = (surface: MountedSurface, attribute: string) => surface.findAll(node => node.getAttribute(attribute) !== null).length
 
 const cases: Array<[string, () => Promise<void>]> = [
-  ['the name is the title, brand · category sit in the header, the barcode is a row: no "Product" heading', async () => {
+  ['the name is the title; barcode, brand and category follow it on one line: no "Product" heading', async () => {
     const s = await mount()
     const body = text(s)
     assert.ok(body.startsWith('Synthetic serum'), `the modal opens with the name: ${body.slice(0, 60)}`)
     assert.equal(s.findAll(node => node.tagName === 'H2' && node.textContent.trim() === 'Product').length, 0, 'no heading that says Product')
-    assert.equal(s.find(node => node.getAttribute('data-detail-meta-row') !== null, 'brand and category').textContent, 'Brand Z·Skin')
-    assert.ok(body.includes('885000041'), 'the barcode')
+    assert.equal(s.find(node => node.getAttribute('data-detail-meta-row') !== null, 'barcode, brand and category').textContent.replace(/^barcode /i, ''), '885000041·Brand Z·Skin')
+    assert.equal(body.split('885000041').length - 1, 1, 'the barcode is said once')
   }],
   ['prices show in Products\' tones, and cost (red, opens the cost float) only to a viewer who may see it AND only when the row carries it', async () => {
     const admin = await mount()

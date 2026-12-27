@@ -8398,8 +8398,6 @@
   "inventory_check_status_draft_issue": "Differs from stock · not submitted yet",
   "inventory_check_status_draft_empty": "Enter the count · not submitted yet",
   "inventory_check_status_draft_counted": "Counted · not submitted yet",
-  "inventory_check_open_count": "Check and count: {name}",
-  "inventory_check_popover_total": "Total",
   "inventory_check_lots_uncounted": "Nothing was submitted. Count every received date of each marked product.",
   "inventory_check_lots_uncounted_row": "Not counted: {dates}",
   "inventory_check_date_left": "1 date left",
