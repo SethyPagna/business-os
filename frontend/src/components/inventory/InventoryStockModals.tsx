@@ -15,6 +15,7 @@ import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
 import MinimizeButton from '../shared/MinimizeButton.tsx'
 import { markRestoreHandled } from '../../utils/minimizedWork.ts'
 import { TOOLBAR_BUTTON_BASE, toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
+import KeyboardRoom from '../shared/KeyboardRoom.tsx'
 import { useSavedStockReasonCatalog } from '../../utils/useSavedStockReasons.ts'
 
 const StockReasonsManagerModal = lazy(() => import('../shared/StockReasonsManagerModal'))
@@ -141,6 +142,7 @@ export default function InventoryStockModals({
     <>
       {transferModal ? (
         <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4" onClick={requestCloseTransfer}>
+          <KeyboardRoom />
           <div className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-md sm:rounded-2xl" onClick={(event) => event.stopPropagation()}>
             <div className="flex items-center justify-between border-b border-gray-200 px-3 py-2 dark:border-gray-700 sm:px-4">
               <div className="min-w-0">

@@ -7,6 +7,7 @@ import MinimizeButton from '../shared/MinimizeButton.tsx'
 import { transferDraftKey, readTransferDraft, writeTransferDraft, discardTransferDraft, completeTransferDraft, parkTransferDraft, markRestoreHandled } from '../../utils/minimizedWork.ts'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { useCloseGuard } from '../../utils/useCloseGuard.ts'
+import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import { registerDirtyWork } from '../../utils/dirtyWork.ts'
 import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
@@ -476,6 +477,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
     parkTransferDraft('branch_transfer', user?.id, draftKey, t('stock_transfer'))
     onClose()
   }
+  useVisualViewportInset()
   const closeGuard = useCloseGuard({ workKey: draftKey }, () => {
     if (saving || savingBulk) return
     if (!savedRun) draftFinishedRef.current = discardTransferDraft('branch_transfer', user?.id, draftKey)

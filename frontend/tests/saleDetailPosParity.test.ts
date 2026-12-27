@@ -220,7 +220,8 @@ assert.match(posSheet, /trackedBatchProductIds\?\.has\(Number\(row\.id\)\)|track
 // 5. Both portalled sheets keep the sale modal underneath inert. Naming only
 //    one left the other dismissable by a backdrop click that also ran the
 //    sale's own close guard.
-assert.match(detail, /inert=\{addSheetGroup \|\| replacePicking \? true : undefined\}/)
+assert.match(detail, /useInert\(overlayRef, !!addSheetGroup \|\| !!replacePicking\)/)
+assert.match(detail, /ref=\{overlayRef\}/)
 assert.match(detail, /aria-hidden=\{addSheetGroup \|\| replacePicking \? true : undefined\}/)
 assert.match(detail, /onClick=\{addSheetGroup \|\| replacePicking \? undefined : closeGuard\.requestClose\}/)
 assert.match(detail, /<UnsavedChangesPrompt guard=\{closeGuard\}/)

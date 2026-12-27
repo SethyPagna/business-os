@@ -42,6 +42,7 @@ import { searchProducts, getProductFilters, updateProduct } from '../../api/meth
 import { productSearchRequest, useProductSearchIndex } from '../../api/productSearchIndex.ts'
 import { promotionAutoLabel, normalizePromotionRule } from '../../utils/promotionRules.ts'
 import { calculateProductDiscount, isProductDiscountActive, priceText } from '../../utils/pricing.ts'
+import KeyboardRoom from '../shared/KeyboardRoom.tsx'
 import { noteQueuedForReview } from '../../utils/pendingReviewTargets.ts'
 
 // Same minimal-context cast pattern as FeesPage/LoyaltyPointsPage --
@@ -830,6 +831,7 @@ export default function PromotionsPage() {
 
         {draft && canManagePromotions ? (
           <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1050] flex items-start justify-center overflow-y-auto bg-black/40" onClick={requestCloseRule}>
+            <KeyboardRoom />
             <div className="modal-panel-safe my-auto w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl bg-white p-4 shadow-xl dark:bg-gray-900" onClick={(event) => event.stopPropagation()}>
               <h2 className="text-base font-semibold">
                 {draft.id ? (t('promo_edit_rule') || 'Edit promotion') : (t('promo_new_rule') || 'New rule')}
@@ -1079,6 +1081,7 @@ export default function PromotionsPage() {
 
         {discountDraft && canManageDiscounts ? (
           <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1050] flex items-start justify-center overflow-y-auto bg-black/40" onClick={requestCloseDiscount}>
+            <KeyboardRoom />
             <div className="modal-panel-safe my-auto w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl bg-white p-4 shadow-xl dark:bg-gray-900" onClick={(event) => event.stopPropagation()}>
               <h2 className="detail-scroll-text text-base font-semibold">
                 {(t('promo_discount_for') || 'Discount for')} {String(discountDraft.product.name || `#${discountDraft.product.id}`)}

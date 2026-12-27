@@ -10,6 +10,7 @@ import {
   withLoaderTimeout,
 } from '../../utils/loaders.ts'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
+import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import InfoHint from '../shared/InfoHint.tsx'
 
 type OtpMode = 'setup' | 'disable' | 'recover'
@@ -69,6 +70,7 @@ function normalizeOtpQrDataUrl(value: unknown): string | null {
 }
 
 export default function OtpModal({ mode, userId, targetName, targetUsername, otpCurrentlyEnabled = false, onClose, onDone, t }: OtpModalProps) {
+  useVisualViewportInset()
   const app = useApp()
   const tr = t || app.t || ((key: string) => key)
   // Every password here is the signed-in person's own (in recovery, the

@@ -21,6 +21,7 @@ import { returnRefusalText } from './helpers/returnRefusalError.ts'
 import { returnEditLock } from './helpers/returnEditLock.ts'
 import { useFormDirty } from '../../utils/formDirty.ts'
 import { useCloseGuard } from '../../utils/useCloseGuard.ts'
+import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import {
   directMutationOutcomeIsUnknown,
   freezeDirectMutationBody,
@@ -346,6 +347,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
     { finalReason, returnType, notes, items: items.map((item) => ({ id: item.id, returnQty: item.returnQty, stock_action: item.stock_action })) },
     ret.id ?? null,
   )
+  useVisualViewportInset()
   const closeGuard = useCloseGuard({ dirty: editDirty.dirty }, onClose)
   // 6.0.992: an old-format return on a current-format sale is refused by the Worker's edit route; show why and, for full
   // Returns access, Update money details -- never the form. After every hook, before any other panel. Every

@@ -36,7 +36,7 @@ const react = {
 // Minimal document: addEventListener/removeEventListener for keydown, plus a dispatcher.
 const listeners = new Set<(e: any) => void>()
 ;(globalThis as any).document = { addEventListener: (_: string, fn: any) => listeners.add(fn), removeEventListener: (_: string, fn: any) => listeners.delete(fn) }
-function pressEscape() { const event = { key: 'Escape', defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }; for (const fn of [...listeners]) fn(event); return event }
+function pressEscape() { const event = { key: 'Escape', defaultPrevented: false, preventDefault() { this.defaultPrevented = true }, stopPropagation() {} }; for (const fn of [...listeners]) fn(event); return event }
 const DialogStub = (): null => null
 // The words as written, without the numbered rows (sentencesShown.test.ts covers those).
 const SentencesStub = (): null => null

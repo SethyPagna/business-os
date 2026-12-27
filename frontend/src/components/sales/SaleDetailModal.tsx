@@ -90,6 +90,8 @@ import {
   type SettlementRow,
 } from './saleSettlement.ts'
 import { useCloseGuard } from '../../utils/useCloseGuard.ts'
+import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
+import { useInert } from '../shared/useInert.ts'
 import { contactDisplayAddress, deliveryOptionHint } from '../contacts/contactOptionUtils.ts'
 import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
 import { saleRecordsCount } from '../../utils/saleRecords.ts'
@@ -1366,6 +1368,12 @@ export default function SaleDetailModal({
     && (newStatus === 'completed' || newStatus === 'awaiting_delivery')
     && !settlementRowsEqual(settlementRows, settlementBaselineRef.current)
   const saleWriteBusy = statusSaving || addSaving || amendSaving || lineRecoveryBusy || driverSaving
+  useVisualViewportInset()
+  // Under a product sheet the whole window waits; while a changed line has no answer yet, or the sale was changed elsewhere, everything but the way out of it does.
+  const overlayRef = useRef<HTMLDivElement | null>(null)
+  useInert(overlayRef, !!addSheetGroup || !!replacePicking)
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  useInert(bodyRef, pendingLineMutation?.actor === lineMutationActor || !!lineRecoveryError || lineRefreshRequired)
   const baseCloseGuard = useCloseGuard({ dirty: settlementDirty || addLines.length > 0 || amendLineId !== null || feeEditing || actualCostEditing || deliveryAdding || driverChanging || !!statusNotes.trim() }, () => { if (!saleWriteBusy) onClose() })
   const closeGuard = { ...baseCloseGuard, requestClose: () => { if (!saleWriteBusy) baseCloseGuard.requestClose() } }
 
@@ -1846,7 +1854,7 @@ export default function SaleDetailModal({
     <div
       className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4"
       onClick={addSheetGroup || replacePicking ? undefined : closeGuard.requestClose}
-      inert={addSheetGroup || replacePicking ? true : undefined}
+      ref={overlayRef}
       aria-hidden={addSheetGroup || replacePicking ? true : undefined}
     >
       <div
@@ -1931,7 +1939,7 @@ export default function SaleDetailModal({
           <span>{t('sale_amended')}</span>
           <button type="button" className="ml-2 underline" onClick={() => { void onRefreshLineReview?.() }}>{t('write_conflict_reload_latest')}</button>
         </div> : null}
-        <div inert={pendingLineMutation?.actor === lineMutationActor || !!lineRecoveryError || lineRefreshRequired} className="modal-scroll space-y-4 p-4">
+        <div ref={bodyRef} className="modal-scroll space-y-4 p-4">
           <div className="grid gap-4 md:grid-cols-2">
             <SectionCard title={t('sale') || 'Sale'}>
               <DetailRowGroup>

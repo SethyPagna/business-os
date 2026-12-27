@@ -8,7 +8,7 @@ import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import Boxes from 'lucide-react/dist/esm/icons/boxes.js'
 import Layers from 'lucide-react/dist/esm/icons/layers.js'
-import { useId, useLayoutEffect, useRef, useState, Suspense, type ReactNode } from 'react'
+import { useId, useRef, useState, Suspense, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ProductImg, ProductImagePlaceholder } from '../shared/primitives'
 import { useCopyFloat } from '../../shared/CopyFloat.tsx'
@@ -21,6 +21,7 @@ import { useLowStockConfig } from '../../../AppContext'
 import { effectiveLowStockThreshold } from '../../../utils/lowStockSettings.ts'
 import { useDialogKeyboard } from '../../shared/useDialogKeyboard.ts'
 import { useVisualViewportInset } from '../../../utils/useVisualViewportInset.ts'
+import { useInert } from '../../shared/useInert.ts'
 import EntityLink, { type EntityNavigate } from '../../shared/EntityLink.tsx'
 import { TOOLBAR_BUTTON_BASE } from '../../shared/toolbarButtonStyles.ts'
 import CostCalculationFloat from '../../shared/CostCalculationFloat.tsx'
@@ -209,13 +210,7 @@ export default function ProductDetailModal({
   // The window rises above a phone keyboard: Inventory counts in it.
   useVisualViewportInset()
   useDialogKeyboard(panelRef, { enabled: folding, promptOpen: false, onPromptEscape: () => {}, onEscape: () => { if (costFloatOpen) return; if (fieldHistoryOpen) setFieldHistoryOpen(false); else if (descriptionDetailOpen) setDescriptionDetailOpen(false); else onClose() } })
-  // Set on the element: React 18 drops inert={true} without a word.
-  useLayoutEffect(() => {
-    const panel = panelRef.current
-    if (!covered || !panel) return undefined
-    panel.setAttribute('inert', '')
-    return () => { panel.removeAttribute('inert'); if (panel.isConnected) panel.focus({ preventScroll: true }) }
-  }, [covered])
+  useInert(panelRef, covered, true)
   // One active branch: its chip would only repeat the quantity above.
   const branchStockLines = showStock ? branchStockLinesWorthShowing(p.branch_stock || []) : []
   // The catalog cost column decides known vs unknown; the purchase column is a default-0 mirror and only stands in when the record carries no cost key.

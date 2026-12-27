@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { fmtDateOnly } from '../../utils/formatters'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { useCloseGuard } from '../../utils/useCloseGuard.ts'
+import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
@@ -176,6 +177,7 @@ export default function ManageBatchesModal({
   // row currently open in edit mode with a draft in it. Nothing else in
   // this modal is authored -- the branch picker and the day drill-down are
   // navigation.
+  useVisualViewportInset()
   const closeGuard = useCloseGuard({ dirty: editingId !== null }, onClose)
 
   if (!product) return null

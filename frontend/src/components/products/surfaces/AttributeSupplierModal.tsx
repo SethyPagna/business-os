@@ -3,6 +3,7 @@ import { supplierDisplay } from '../../../utils/supplierDisplay.ts'
 import { createPortal } from 'react-dom'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { useCloseGuard } from '../../../utils/useCloseGuard.ts'
+import { useVisualViewportInset } from '../../../utils/useVisualViewportInset.ts'
 import UnsavedChangesPrompt from '../../shared/UnsavedChangesPrompt.tsx'
 import SupplierPickerField, { type SupplierChoice } from '../../shared/SupplierPickerField.tsx'
 import { backfillProductSupplier } from '../../../api/productWriteTransport.ts'
@@ -94,6 +95,7 @@ export default function AttributeSupplierModal({
 
   // S4-21: the picked supplier is the authored bit; the lot ticks default to
   // all and are not work someone typed.
+  useVisualViewportInset()
   const closeGuard = useCloseGuard(
     { dirty: choice.supplierId != null || choice.supplierName.trim().length > 0 },
     onClose,
