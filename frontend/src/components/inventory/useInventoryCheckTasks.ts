@@ -200,6 +200,5 @@ export function useInventoryCheckTasks(args: Args) {
     if (outcome.kind === 'done' || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
     return outcome
   }
-  const shown = drawnFor.current === `${boundary}:${listed}` ? board : held.get(key) ?? null
-  return { closedPage, setClosedPage, board: shown, loading, failed, answered, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, close, approve, approveCount }
+  return { closedPage, setClosedPage, board: drawnFor.current === `${boundary}:${listed}` ? board : held.get(key) ?? null, loading, failed, answered, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, close, approve, approveCount }
 }
