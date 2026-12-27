@@ -753,7 +753,7 @@ export function compareStored(a: string, b: string): number {
   return a.length - b.length
 }
 
-// ---- Typed text order in JS (read switch text_order) -------------------------------------------------------------------------------------------------------
+// ---- Typed text order in JS (read switch text_order_js) -------------------------------------------------------------------------------------------------------
 //
 // A typed text the till could not match itself starts from the list of ids the text matches (candidateSql). The seek-page statement then groups those rows into families, counts the
 // families with a window and sorts them, and D1 counts the rows of each of those passes: about 9 rows read per matching product. Here the matched rows are read once, as they come, the

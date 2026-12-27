@@ -1296,8 +1296,8 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
       console.error('[products] typed order read failed, using the default statement', { ids: rankedIdCount, error: error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'non-error throw' })
       return null
     }) : null
-  // text_order: text the server matches itself reads the matching rows once and orders their families in the Worker (paginateTextFamilies).
-  const textOrdered = candidateRead && !rankedIdCount && !options.ranked && await readSwitch(env, 'text_order')
+  // text_order_js: text the server matches itself reads the matching rows once and orders their families in the Worker (paginateTextFamilies).
+  const textOrdered = candidateRead && !rankedIdCount && !options.ranked && await readSwitch(env, 'text_order_js')
     ? await paginateTextFamilies<Record<string, unknown>>(familyOptions, TEXT_ORDER_MAX_ROWS).catch((error: unknown) => {
       console.error('[products] text order read failed, using the default statement', { error: error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'non-error throw' })
       return null
