@@ -4,7 +4,7 @@
 --
 -- SHIFT_FIGURES_FORMULA (lib/shiftReconciliation.ts) is what the Worker writes
 -- into shift_close_figures.figures_json at $.formula: 2 from release 2e, 3 from
--- 6.0.4040 (the refunds of a cancelled sale). A row with no $.formula was closed
+-- 6.0.4274 (the refunds of a cancelled sale). A row with no $.formula was closed
 -- under formula 1. No row is ever rewritten.
 -- Rows (kind column):
 --   recent    the 5 newest shift_close_figures rows (by shift_session_id):
@@ -15,7 +15,7 @@
 --             'YYYY-MM-DD HH:MM:SS' and the ISO forms are normalised),
 --             with the count of closes in closes_n
 -- After release 2e, every since_2e row must be formula 2 or higher; a close made
--- by a Worker from 6.0.4040 on must be 3.
+-- by a Worker from 6.0.4274 on must be 3.
 -- ops:min-rows 1
 -- ops:max-rows-read 11
 SELECT

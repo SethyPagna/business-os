@@ -322,6 +322,31 @@ const TABLE_TWO_RATES = [
     assert.equal(await drift({ shift: closed.shift, figures: { ...closed.figures, formula: 2, sales: [[1, 0, 0, 0, 0]], reconciliation: old } }), null)
   })
 
+  await check('the count of older closes this rule reaches (ops/queries) names exactly those whose expected cash it moves', async () => {
+    const query = fs.readFileSync(path.join(__dirname, '../../ops/queries/shift-closes-without-figures-cancelled-sales.sql'), 'utf8')
+    for (const version of BOTH) {
+      clear(TWO_RATES); sql.exec('DELETE FROM shift_sessions')
+      for (const day of [1, 2, 3, 4]) sql.prepare(`INSERT INTO shift_sessions(id,shift_code,user_id,user_name,branch_id,branch_name,business_date,opened_at,closed_at,opening_float_usd,opening_float_khr,scope_mode)
+        VALUES(?,?,7,'cashier',1,'Shop',?,?,?,100,0,'shop_wide')`).run(day, `S-${day}`, `2026-12-0${day}`, shiftOn(day).opened_at, shiftOn(day).closed_at)
+      const sellOn = (day, amount, change) => { // sale and shift carry the number of the day
+        sell(version, [pay([cash(amount)], { day, change })], { id: day })
+        sql.prepare('UPDATE sales SET created_at=? WHERE id=?').run(at(day, 1), day)
+      }
+      sellOn(1, 25); refund(2, H, { sale: 1 }); cancel(1)
+      sellOn(2, 30, [0, 20000]); cancel(2)
+      sellOn(3, 25); cancel(3)
+      sellOn(4, 30, [0, 20000]); refund(4, H, { sale: 4 })
+      const read = () => sql.prepare(query).get()
+      assert.deepEqual(read(), { closes_without_figures: 4, with_refunded_sale: 1, with_changed_sale: 1, shift_ids: '[2,1]' }, `payments version ${version}: a sale that stands, or cancelled whole, is not among them`)
+      assert.deepEqual([(await drawer(1)).cash_sales.usd, (await drawer(2)).cash_sales.usd, (await drawer(3)).cash_sales.usd], [12.5, 5, 0])
+      sql.exec("INSERT INTO shift_close_figures(shift_session_id,closed_at,figures_json,created_at) SELECT id,closed_at,'{}',closed_at FROM shift_sessions WHERE id=1")
+      assert.deepEqual([read().closes_without_figures, read().shift_ids], [3, '[2]'], 'a close with stored figures keeps them')
+      for (const { name } of sql.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='shift_close_figures'").all()) sql.exec(`DROP TRIGGER "${name}"`)
+      sql.exec('DELETE FROM shift_close_figures')
+    }
+    sql.exec('DELETE FROM shift_sessions')
+  })
+
   await check('the inputs check of a close moves with the cancel and with the cash refunded for a cancelled sale', async () => {
     for (const version of BOTH) {
       clear()
