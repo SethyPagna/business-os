@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { cashShiftRefusalOutcome, saleRefusalReleaseKind } from '../src/components/pos/cashShiftRefusalRelease.ts'
+import { newSaleRequestId } from '../src/components/pos/posOrderTabs.ts'
 import { OFFLINE_OWNER_REVIEW_MESSAGE } from '../src/api/offlineQueueOwnership.ts'
 
 const posSource = readFileSync(new URL('../src/components/pos/POS.tsx', import.meta.url), 'utf8').replace(/\r\n?/g, '\n')
@@ -45,7 +46,7 @@ async function scenario(options: { receipt?: boolean; ref?: Map<string, string> 
   let recorded: unknown = null
   const shared = {
     captureActorReadScope: () => ({}), isActorReadScopeCurrent: () => true, assertActorSessionDispatchAllowed: () => {},
-    cashShiftRefusalOutcome, saleRefusalReleaseKind, SHIFT_STATE_CHANGED_EVENT: 'shift-state-changed', window: { dispatchEvent: (event: { type: string }) => { events.push(event.type) } },
+    cashShiftRefusalOutcome, saleRefusalReleaseKind, newSaleRequestId, takeOrdersFromOtherTab: () => false, SHIFT_STATE_CHANGED_EVENT: 'shift-state-changed', window: { dispatchEvent: (event: { type: string }) => { events.push(event.type) } },
     Event: class { type: string; constructor(type: string) { this.type = type } },
     CustomEvent: class { type: string; constructor(type: string) { this.type = type } },
     checkoutInFlightRef: { current: false }, checkoutRequestIdsRef: ref, resolvedActiveId: 'order-1',

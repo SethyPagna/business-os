@@ -119,6 +119,7 @@ import { saleSubmitRefusalText } from '../../api/saleSubmitErrors.ts'
 import { cashShiftRefusalOutcome, saleRefusalReleaseKind } from './cashShiftRefusalRelease.ts'
 import { changeWasTyped, typedChangeAmounts, typedChangeProblem } from './posActualChange.ts'
 import { customerIsGone, typedCustomerPatch, withoutGoneCustomer } from './posOrderCustomer.ts'
+import { newSaleRequestId, ordersFromOtherTab } from './posOrderTabs.ts'
 import { contactDisplayAddress, deliveryDisplayAddress } from '../contacts/contactOptionUtils.ts'
 import { filterSelectableCustomerRows, isAnonymousCustomerIdentity, isSelectableCustomerIdentity } from '../../utils/customerIdentity.ts'
 import type { BatchSelection } from '../../api/batchesTransport.ts'
@@ -802,6 +803,9 @@ export default function POS() {
   const posOrdersStorageKey = `businessos_pos_orders_${posStorageScope}`
   const posActiveStorageKey = `businessos_pos_active_${posStorageScope}`
   const posCounterStorageKey = `businessos_pos_counter_${posStorageScope}`
+  // The saved orders as this tab last read or wrote them: anything else found there came from another tab.
+  const seenOrdersRef = useRef<string | null>(null)
+  const ordersTakenRef = useRef(false)
   const readPosDraft = (key: string, legacyKey: string): string | null => (
     readPosStorage('local', key) || readPosStorage('session', key) || readPosStorage('session', legacyKey)
   )
@@ -818,6 +822,7 @@ export default function POS() {
     const { local, session } = posDraftTargets(key)
     if (local) writePosStorage('local', key, value)
     if (session) writePosStorage('session', key, value)
+    if (key === posOrdersStorageKey) seenOrdersRef.current = readPosStorage('local', key)
   }
 
 // Remote data shared across all orders
@@ -1003,7 +1008,34 @@ export default function POS() {
     setActiveId(readPosDraft(posActiveStorageKey, 'bos_pos_active'))
     setOrderCounter(parseInt(readPosDraft(posCounterStorageKey, 'bos_pos_counter') || '2', 10) || 2)
   }, [posStorageScope]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The till open twice: takes over what another tab has saved since, and answers whether there was anything new.
+  const takeOrdersFromOtherTab = (): boolean => {
+    const raw = loadedDraftScopeRef.current === posStorageScope ? readPosStorage('local', posOrdersStorageKey) : null
+    if (!raw || raw === seenOrdersRef.current) return false
+    seenOrdersRef.current = raw
+    try {
+      const parsed = JSON.parse(pickReadablePosOrders([raw]).raw || 'null') as unknown
+      if (!Array.isArray(parsed) || !parsed.length) return false
+      ordersRef.current = ordersFromOtherTab(ordersRef.current, parsed.map((order, index) => normalizeOrder(order as Partial<PosOrder>, index + 1)), checkoutInFlightRef.current)
+    } catch { return false }
+    ordersTakenRef.current = true
+    setOrders(ordersRef.current)
+    return true
+  }
+  const takeOrdersRef = useRef(takeOrdersFromOtherTab)
+  takeOrdersRef.current = takeOrdersFromOtherTab
   useEffect(() => {
+    // A sleeping tab hears no storage event, so it looks again when a person comes back to it.
+    const look = (event: Event) => { if (event.type !== 'storage' || (event as StorageEvent).key === posOrdersStorageKey) takeOrdersRef.current() }
+    window.addEventListener('storage', look)
+    window.addEventListener('focus', look)
+    document.addEventListener('visibilitychange', look)
+    return () => { window.removeEventListener('storage', look); window.removeEventListener('focus', look); document.removeEventListener('visibilitychange', look) }
+  }, [posOrdersStorageKey])
+  useEffect(() => {
+    // Orders taken over are written back only from the tab a person is in: two tabs with different prices loaded would otherwise rewrite each other for ever.
+    if (ordersTakenRef.current && !document.hasFocus()) return
+    ordersTakenRef.current = false
     if (draftScopeChanged) return
     writePosDraft(posOrdersStorageKey, JSON.stringify(orders))
   }, [orders, posOrdersStorageKey]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -2816,7 +2848,7 @@ export default function POS() {
         } : {}),
       } as CartLineRecord]
     }
-    patchActive({ cart: newCart, money_precision_version: version })
+    patchActive({ cart: newCart, money_precision_version: version, saleRequestId: (active.cart.length > 0 && active.saleRequestId) || newSaleRequestId() })
     // Clear + refocus the search only on desktop -- both exist for the
     // barcode-scanner workflow (scan -> item added -> search cleared ->
     // ready for the next scan without touching the keyboard). On mobile
@@ -3350,6 +3382,12 @@ export default function POS() {
   const handleCheckout = async (saleStatus = 'completed') => {
     if (loading || checkoutInFlightRef.current) return
     if (savingBlocked) return notify(savingBlockedText, 'error')
+    // Another tab may have finished or changed this order since it was drawn here: show that and send nothing.
+    if (takeOrdersFromOtherTab()) {
+      const saved = ordersRef.current.find(order => order.id === resolvedActiveId)
+      const shown = normalizeOrder(JSON.parse(JSON.stringify(active)) as Partial<PosOrder>)
+      if (JSON.stringify(saved) !== JSON.stringify(shown)) return notify(t(saved ? 'pos_order_changed_elsewhere' : 'pos_order_finished_elsewhere'), 'error')
+    }
     const checkoutScope = captureActorReadScope('pos-checkout')
     const orderKey = String(resolvedActiveId || 'pos-order')
     const finishRecorded = (result: unknown) => {
@@ -3470,9 +3508,7 @@ export default function POS() {
     // potential duplicate sale.
     let clientRequestId = String(active.checkoutRequestId || '').trim() || checkoutRequestIdsRef.current.get(orderKey)
     if (!clientRequestId) {
-      clientRequestId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? `sale_${crypto.randomUUID()}`
-        : `sale_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+      clientRequestId = String(active.saleRequestId || '').trim() || newSaleRequestId()
       // Persist before the network request starts. If iOS kills the process
       // after the server commits but before the response arrives, relaunching
       // and retrying the restored order reuses this exact idempotency key.
