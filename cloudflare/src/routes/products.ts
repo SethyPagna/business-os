@@ -3295,6 +3295,10 @@ app.put('/:id', async (c) => {
           // update (not a locked-price plan write) applies fine without it.
           delete rest[PRODUCT_MONEY_PLAN]
           delete rest[PRODUCT_MONEY_VERSION]
+          // The merge is already written: a riel price with no dollar price is left behind, never refused from here.
+          for (const kind of ['selling', 'wholesale']) {
+            if (Number(rest[`${kind}_price_khr`]) > 0 && !(Number(rest[`${kind}_price_usd`]) > 0)) { delete rest[`${kind}_price_usd`]; delete rest[`${kind}_price_khr`] }
+          }
           if (Object.keys(rest).length) {
             // A fresh survivor preimage guards the override after the existing
             // identity fold. Entry, baseline and catalog money commit together.
