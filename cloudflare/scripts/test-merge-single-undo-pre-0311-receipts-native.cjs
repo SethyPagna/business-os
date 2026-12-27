@@ -3,8 +3,8 @@ const path = require('node:path')
 const Module = require('node:module')
 // H2, single merge (product.merge v3): a merge recorded by the build in production today stores a graph receipt built from the live column list of
 // product_batches (SELECT *), and a full-lot fingerprint when it wrote a kept lot. Migration 0311 adds product_batches.merge_deactivated_at, so after the
-// deploy such a merge could be neither undone nor redone (undo_record_changed). Rule: a receipt saved before the deploy equals live state when the only
-// difference is that column and it is NULL in every live row (explicit allow-list keyed by table); any other column, a non-NULL cell or a changed real
+// deploy such a merge could be neither undone nor redone (undo_record_changed). Rule: a column the receipt did not know is not compared, and
+// this one, a state a later merge sets, must be NULL in every live row (RECEIPT_STATE_COLUMNS); a set state or a changed real
 // value is still refused with the coded 409; 0313's cost rounding is accepted at the same time.
 // Built on the production schema (migrations through 0310): the pre-0311 writers never wrote the marker, so that one assignment is stripped from the
 // statements while the old build's merge runs; then migrations 0311, 0312, 0313, 0315 are applied in order and the real undo applier undoes and redoes.
@@ -119,7 +119,14 @@ async function main() {
     assert.equal(business(), before)
   })
   // Negative controls: coded 409, nothing written.
-  await refusedAfter('control: another new column is refused', { pre: [LOTS], between: 'ALTER TABLE product_batches ADD COLUMN probe_marker TEXT' })
+  await check('any other column added since, on a lot, a product or a movement, does not stop the undo', async () => {
+    const { history, before } = await mergedBeforeDeploy({ pre: [LOTS] })
+    deploy()
+    setSql(['product_batches', 'products', 'inventory_movements'].map((table) => 'ALTER TABLE ' + table + " ADD COLUMN probe_marker TEXT DEFAULT 'set'").join(';'))
+    await expectComplete(history, 'undo', 'with new columns')
+    assert.equal(business(), before)
+  })
+  await refusedAfter('control: a lot note changed beside another new column is refused', { pre: [LOTS], between: "ALTER TABLE product_batches ADD COLUMN probe_marker TEXT; UPDATE product_batches SET notes = 'edited later' WHERE id = 900" })
   await refusedAfter('control: a non-NULL merge_deactivated_at on an in-scope lot is refused', { pre: [LOTS], between: "UPDATE product_batches SET merge_deactivated_at = '2026-11-17 00:00:00' WHERE id = 900" })
   await refusedAfter('control: a changed real value (a lot note) is refused', { pre: [LOTS], between: "UPDATE product_batches SET notes = 'edited later' WHERE id = 900" })
   await refusedAfter('control: a lot cost moved by more than rounding is refused', { pre: [LOTS], between: 'UPDATE product_batches SET unit_cost_usd = 9 WHERE id = 900' })
