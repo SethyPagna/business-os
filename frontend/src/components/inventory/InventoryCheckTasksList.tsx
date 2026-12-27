@@ -118,7 +118,8 @@ function TaskRowActions({ task, t, busy, canWork, onApprove, onPickup, onMore }:
 }
 
 /** Whether this viewer may approve the waiting count now. */
-export const countApprovable = (count: InventoryCheckSession) => countWaiting(count) && (count.approval ? count.approval.can_approve : count.review?.can_approve === true)
+// A count with a stock approval is approved inside the count, where its lines are: the plain approve would leave that approval pending.
+export const countApprovable = (count: InventoryCheckSession) => countWaiting(count) && !count.approval && count.review?.can_approve === true
 
 type Entry = { kind: 'task'; task: InventoryCheckTask } | { kind: 'count'; count: InventoryCheckSession } | { kind: 'failed' }
 const closedAt = (entry: Entry) => entry.kind === 'task' ? entry.task.closed_at ?? entry.task.issued_at : entry.kind === 'count' ? entry.count.closed_at ?? entry.count.updated_at : ''
@@ -139,7 +140,8 @@ function mergedEntries(tasks: readonly InventoryCheckTask[], counts?: OutsideCou
   const task = (one: InventoryCheckTask): Entry => ({ kind: 'task', task: one })
   const count = (one: InventoryCheckSession): Entry => ({ kind: 'count', count: one })
   if (!counts) return tasks.map(task)
-  const open = tasks.filter(one => one.status !== 'closed').map(task)
+  // Newest first, also when the tasks of several branches arrive one branch after another.
+  const open = tasks.filter(one => one.status !== 'closed').sort((a, b) => b.issued_at.localeCompare(a.issued_at)).map(task)
   if (!counts.settled) return open
   const closed = [...tasks.filter(one => one.status === 'closed').map(task), ...(counts.data?.items ?? []).map(count)].sort((a, b) => closedAt(b).localeCompare(closedAt(a)))
   return [...open, ...(counts.data?.active ?? []).map(count), ...(counts.failed ? [{ kind: 'failed' } as Entry] : []), ...closed]

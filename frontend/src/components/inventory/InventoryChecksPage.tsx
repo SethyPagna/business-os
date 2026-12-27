@@ -1473,24 +1473,25 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     if (!current()) return
     setWriteError('')
     const withStock = access.fields.stock
-    let seenRevision: number | null = null
     let held: ShownUnits | null = null
     const branchName = branchNameOf(Number(target.branch_id))
+    // Nothing is approved unseen: the dialog lists what this read answers, and its revision lets the server refuse a count that changed since.
+    const shown = await readInventoryCheckSession(target.id).catch(() => null)
+    if (!current()) return
+    if (!shown) { setWriteError(tr('inventory_check_load_failed', 'Inventory not loaded. Try again.')); return }
     const outcome = await approveThenOfferSubject({
       id: target.id,
       held: () => held,
       review: async () => {
         held = null
         const head = { title: tr('inventory_check_count_approve_review_title', 'Approve this count?'), message: sessionDisplayName(target, branchName), note: tr('inventory_check_count_approve_note', 'Approving does not change stock.'), confirmLabel: tr('inventory_check_task_approve', 'Approve') }
-        const read = await readInventoryCheckSession(target.id).catch(() => null)
-        seenRevision = read ? read.item.revision : null
-        const lines = read?.items ?? items
+        const lines = shown.items
         const units = withStock ? (await readInventoryCheckSessionUnitsAll(target.id).catch(() => null))?.units ?? null : null
         if (units) held = { differences: units.filter(unit => unit.differs).map(({ differs: _differs, ...unit }) => unit), branchId: target.branch_id }
         const figures = units ? [...figuresFromUnits(t, units), ...figuresFromItems(lines, true)] : figuresFromItems(lines)
         return approveFiguresReview(t, head, figures, branchName, !!units)
       },
-      approve: review => tasks.approveCount(target.id, review, seenRevision),
+      approve: review => tasks.approveCount(target.id, review, shown.item.revision),
       read: async () => ({ differences: (await readInventoryCheckSessionUnits(target.id)).units, branchId: target.branch_id }),
       approvedText: tr('inventory_check_count_approved', 'Count approved'),
     }, { branchName, t, tr, askToConfirm, setStock: body => adjustStock(body), canSet: canWriteToServer && rights.can('inventory', 'adjust'), notify, current })

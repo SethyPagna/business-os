@@ -143,7 +143,7 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
         return JSON.parse(JSON.stringify({ view: 'outside', active: world.outside.active, items: world.outside.done, total: world.outside.done.length, page: params.page, pageSize: params.pageSize }))
       },
       readInventoryCheckSession: async (id: string) => {
-        record('session', { id })
+        record('session', { id }); fail('session')
         const item = [...world.outside.active, ...world.outside.done].find(count => count.id === id)
         if (!item) throw Object.assign(new Error('gone'), { status: 404, code: 'inventory_check_session_not_found' })
         return JSON.parse(JSON.stringify({ item, items: [] }))

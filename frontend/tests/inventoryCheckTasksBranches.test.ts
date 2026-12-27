@@ -40,10 +40,11 @@ await surface.unmount()
 // ---- acting on a task from the All list uses that task's branch, not the (empty) choice ----
 {
   forgetDeviceDrafts(); world.calls.length = 0; world.user = { ...viewerUser('admin'), id: 41 }
-  world.board = [task('a', { task_no: 2, total: 4, done: 1 }), task('b', { task_no: 1, branch_id: 2, total: 3, done: 0 })]
+  world.board = [task('a', { task_no: 2, total: 4, done: 1 }), task('b', { task_no: 1, branch_id: 2, total: 3, done: 0, issued_at: '2026-11-19T03:00:00.000Z' })]
   world.taskProducts.set('b', [1, 2, 3])
   open('tasks')
   const all = await world.mount()
+  assert.deepEqual(listed(all), ['b', 'a'], 'newest first across the branches, not branch by branch')
   await all.click(taskRowOf(all, 'b').querySelectorAll('[data-task-action]').find(node => node.getAttribute('data-task-action') === 'pickup')!)
   assert.ok(all.text().includes('Second'), 'the question names the task branch')
   await all.click(all.findAll(node => node.tagName === 'BUTTON' && node.textContent === words.inventory_check_task_pickup).at(-1)!)

@@ -141,6 +141,28 @@ const chooseState = async (surface: Surface, option: string) => {
   await none.unmount()
 }
 
+// ---- approving never goes ahead without showing the count: a failed read stops it (review, 27 Dec) ----
+{
+  reset(); newViewer(11)
+  const surface = await mount()
+  world.failures.session = Object.assign(new Error('boom'), { status: 500 })
+  await surface.click(action(countRow(surface, 'c-wait'), 'approve')!)
+  assert.ok(!surface.text().includes(words.inventory_check_count_approve_review_title), 'no review without the count')
+  assert.ok(surface.text().includes(words.inventory_check_load_failed), 'it says the count did not load')
+  await surface.unmount()
+}
+
+// ---- a count with a stock approval is approved inside the count, never by the row's plain Approve ----
+{
+  reset(); newViewer(12)
+  world.outside = { active: [count('c-stock', { approval: { status: 'pending', can_approve: true }, review: { state: 'waiting', waiting_at: '2026-11-20T03:00:00.000Z', approved_at: null, can_approve: true } })], done: [] }
+  const surface = await mount()
+  const row = countRow(surface, 'c-stock')
+  assert.equal(row.getAttribute('data-task-attention'), '', 'it still waits')
+  assert.equal(action(row, 'approve'), undefined, 'no plain Approve on the row')
+  await surface.unmount()
+}
+
 forgetDeviceDrafts()
 await world.harness.close()
 console.log('inventoryCheckOneList passed: one list, one row design, counts added without rows moving, the old entry gone')
