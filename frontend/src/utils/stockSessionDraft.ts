@@ -635,9 +635,11 @@ export function lineEntryRefusal(input: {
   if (!input.canEditCosts) return { key: 'product_cost_edit_required', fallback: 'Entering costs on received stock needs Edit product costs.', field: 'cost' }
   const lotSupplier = typeof input.lotChoice === 'number' ? String(input.lot?.supplier_name || '').trim() : ''
   // Qty 0: every unit of this item comes from its free row, which is the free declaration.
+  // Without "View supplier" a date arrives with no supplier at all: unknown, not missing. The Worker reads the date's own.
+  const lotAttributionDeferred = typeof input.lotChoice === 'number' && Boolean(input.lot) && input.lot?.supplier_name === undefined
   const gate = stockReceiptGateCode(qty === 0
-    ? { isStockIn: true, supplierName: input.supplierName, lotSupplierName: lotSupplier, unitCostUsd: 0, freeGoods: true }
-    : { isStockIn: true, supplierName: input.supplierName, lotSupplierName: lotSupplier, unitCostUsd: input.unitCost, quantity: qty })
+    ? { isStockIn: true, supplierName: input.supplierName, lotSupplierName: lotSupplier, lotAttributionDeferred, unitCostUsd: 0, freeGoods: true }
+    : { isStockIn: true, supplierName: input.supplierName, lotSupplierName: lotSupplier, lotAttributionDeferred, unitCostUsd: input.unitCost, quantity: qty })
   if (!gate) return null
   return { key: gate, fallback: gate, field: gate === 'supplier_required' ? 'supplier' : 'cost', gate }
 }
@@ -668,7 +670,7 @@ export type SessionLinesRefusal = { key: string; messageKey: string; fallback: s
  * and every Add item passes the receipt gate with the shared Supplier as it is
  * now -- it can be cleared after the items were added (spec 4.1).
  */
-export function sessionLinesRefusal(lines: readonly StockSessionLine[], shared: { supplierName: string }): SessionLinesRefusal | null {
+export function sessionLinesRefusal(lines: readonly StockSessionLine[], shared: { supplierName: string; supplierHidden?: boolean }): SessionLinesRefusal | null {
   const pending = lines.filter((line) => line.status !== 'saved' && line.mode === 'add')
   const empty = pending.find((line) => !line.createPayload && line.quantity + line.freeQuantity <= 0)
   if (empty) return { key: empty.key, messageKey: 'fast_stockin_qty', fallback: 'Quantity must be at least 1', field: 'qty' }
@@ -678,6 +680,7 @@ export function sessionLinesRefusal(lines: readonly StockSessionLine[], shared: 
       isStockIn: true,
       supplierName: shared.supplierName,
       lotSupplierName: typeof line.batchChoice === 'number' ? line.lotSupplierName : '',
+      lotAttributionDeferred: typeof line.batchChoice === 'number' && shared.supplierHidden === true,
       unitCostUsd: lineWireUnitCost(line) ?? '',
       freeGoods: line.freeGoods,
       quantity: line.quantity,

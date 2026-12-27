@@ -6114,6 +6114,8 @@
   "contact_undo_phone_hidden": "Can't undo: saved value is incomplete (***). Nothing changed. Edit it directly.",
   "product_undo_refused_title": "Can't undo",
   "product_undo_where_label": "Where",
+  "product_create_undo_reason": "Undo new product",
+  "product_redo_waiting_review": "The removal is still waiting for review.",
   "product_undo_refused_stock_removed": "This action removed stock. Undo here would put back an old stock figure over newer sales and receipts, so nothing was changed.",
   "product_undo_refused_stock_moved": "This action moved stock between branches. Undo here would put back an old stock figure over newer sales and receipts, so nothing was changed.",
   "product_undo_where_stock_changes": "Revert each removal from Stock Changes.",
