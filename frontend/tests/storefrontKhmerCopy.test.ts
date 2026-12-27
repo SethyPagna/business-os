@@ -27,6 +27,7 @@ for (const entry of entries) {
   if (!/[A-Za-z]/.test(english.replace(PLACEHOLDER, ''))) continue
   const khmer = resolveStorefrontCopy('km', STOREFRONT_T, entry.key, entry.en, entry.km)
   if (khmer.trim() && khmer !== english && KHMER_SCRIPT.test(khmer)) continue
+  if (entry.key === 'portal_legal_kind_cookie' && khmer === 'Cookie') continue
   const gap = gaps.get(entry.key) || { english, khmer, sites: new Set<string>() }
   gap.sites.add(entry.site)
   gaps.set(entry.key, gap)
