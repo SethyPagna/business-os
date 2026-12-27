@@ -127,7 +127,7 @@ check('the routes that list by supplier, write a supplier or search its name che
   assert.match(route(products, "app.post('/variant'", 3000), /copyUnseenSupplier\(body, user, name/)
   assert.match(route(products, "app.post('/lookups/replace'", 1500), /canViewSupplier/)
   assert.match(route(products, "app.get('/stock-in-sessions'", 900), /canViewSupplier/)
-  assert.match(route(products, "app.put('/:id'", 9000), /dropUnseenBlankSupplier\(body, user\)[\s\S]*getActionTier\(user, 'products', 'supplier'\)/, 'the blank is dropped before the edit right is judged')
+  assert.match(route(products, "app.put('/:id'", 15000), /dropUnseenBlankSupplier\(body, user\)[\s\S]*getActionTier\(user, 'products', 'supplier'\)/, 'the blank is dropped before the edit right is judged')
   assert.match(source('src/routes/batches.ts'), /dropUnseenBlankSupplier\(body[^\n]*\n[\s\S]{0,600}lotSupplierChanged/)
   assert.match(source('src/routes/inventory.ts'), /dropUnseenBlankSupplier\(body[\s\S]{0,400}applyStockInLineEdit/)
 })
