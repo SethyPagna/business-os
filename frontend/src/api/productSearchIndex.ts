@@ -19,6 +19,7 @@ import { captureActorReadScope, isActorReadScopeCurrent, subscribeCatalogueChang
 import {
   SEARCH_CORE_VERSION,
   SEARCH_TIER_EXACT_CODE,
+  SEARCH_TIER_FUZZY,
   createSearchIndexBuilder,
   searchTermIndex,
   type SearchOptions,
@@ -374,15 +375,19 @@ export function canSearchProductText(query: string): boolean {
  * What a picker sends for typed text: the ranked ids when the index is ready
  * and found something, otherwise the text itself for the server search (an
  * index that is still loading, or a product created elsewhere seconds ago
- * that no revalidation has brought in yet). A text that fits more products
- * than one request can name goes as text too: a part of the ids would lose
- * products as soon as the server adds a brand, a category or a branch.
+ * that no revalidation has brought in yet). When it fits more products than
+ * one request can name, whichever way loses fewer goes: the text finds every
+ * product by its name or code, but not by its brand or a near spelling.
  */
 export function productSearchRequest(query: string, options: SearchOptions = {}): { params: Record<string, string>; result: SearchResult | null } {
   const text = String(query || '').trim()
   if (!text) return { params: {}, result: null }
   const result = searchProductIndex(text, options)
-  if (!result || !result.total || result.broad) return { params: { query: text }, result }
+  if (!result || !result.total) return { params: { query: text }, result }
+  if (result.total > RANKED_ID_LIMIT && state.index) {
+    const byName = /\p{Nd}/u.test(text) ? result.total : searchTermIndex(state.index, text, { ...options, titleOnly: true }).hits.filter((hit) => hit.tier < SEARCH_TIER_FUZZY).length
+    if (byName >= RANKED_ID_LIMIT) return { params: { query: text }, result }
+  }
   return { params: rankedIdParams(result), result }
 }
 
