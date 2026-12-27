@@ -133,7 +133,7 @@ db.exec(`
     created_at TEXT,
     branch_id INTEGER
   );
-  CREATE TABLE customers (id INTEGER PRIMARY KEY, membership_number TEXT, phone TEXT, gender TEXT, is_anonymous INTEGER DEFAULT 0);
+  CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, membership_number TEXT, phone TEXT, gender TEXT, is_anonymous INTEGER DEFAULT 0);
   CREATE TABLE delivery_contacts (id INTEGER PRIMARY KEY, name TEXT);
   -- The catalog side of the product ranking (category / barcode / on-hand,
   -- Sep 6 2026). Empty here: the ranking must still report every sold

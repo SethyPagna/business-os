@@ -47,4 +47,12 @@ for (const kind of ['returns', 'expenses'] as const) {
 }
 assert.deepEqual(recordExportTotals('returns', [{ refund_usd: .00499 }] as any), { count: 1, refund_usd: 0 }, 'no premature4dp rounding')
 assert.deepEqual(recordExportTotals('expenses', [{ amount_usd: .005, amount_khr: .5 }, { amount_usd: .005, amount_khr: .5 }] as any), { count: 2, amount_usd: .01, amount_khr: 1 }, 'round only after exact full sum')
+// A return whose sale was cancelled stays in the file and is in no total, whatever part of the list is chosen.
+const returned = (id: number, refund_usd: number, sale_cancelled: unknown) => validateRecordExportRow('returns', { id, cursor_at: '2026-12-10 05:00:00', return_number: `R-${id}`, date: '2026-12-10 05:00:00',
+  business_date: '2026-12-10', sale_receipt_number: null, party: null, scope: 'customer', type: 'restock', reason: null, status: 'completed', refund_usd, sale_cancelled })
+const mixed = [returned(3, 12.5, 0), returned(2, 4.75, 1), returned(1, 1, undefined)]
+assert.deepEqual(mixed.map(row => (row as any).sale_cancelled), [false, true, false], 'a server that does not send the mark means not cancelled')
+assert.deepEqual(recordExportTotals('returns', mixed), { count: 2, refund_usd: 13.5 }, 'the refund of a cancelled sale is in no total')
+const part = selectRecordExport('returns', { rows: mixed, totals: { count: 2, refund_usd: 13.5 }, rowCount: 3, token: 'a'.repeat(64), snapshot: 3 }, row => row.id >= 2)
+assert.deepEqual([part.rows.length, part.totals], [2, { count: 1, refund_usd: 12.5 }], 'the chosen part keeps the row and leaves it out of its total')
 console.log('PASS returns/expenses603 cohort, strict primitive/date controls, exact filtered money, independent typed USD/KHR Excel and complete CSV/print')

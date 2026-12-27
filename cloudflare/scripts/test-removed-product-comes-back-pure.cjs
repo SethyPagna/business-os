@@ -273,6 +273,7 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
   const kept = async () => { const { caches } = world.live(), held = JSON.stringify([...caches.store.keys()]); await listed(); return JSON.stringify([...caches.store.keys()]) === held }
   for (const [road, step] of Object.entries({
     ...roads,
+    'single cancel': { there: (sale) => shop.cancel(sale), back: (_id, sale) => shop.bringBack(sale), again: (_id, sale) => shop.cancel(sale) },
     exchange: { ...roads['return to stock'], there: (sale) => shop.returnItems(sale, [{ item: lineOf(sale), quantity: 3 }], { replacements: [{ product: SERUM, quantity: 1 }] }), back: null },
   })) await world.run(async () => {
     shop.as = 'till'
@@ -293,6 +294,7 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
     shop.as = 'till'
     const sale = await sellAll(20)
     assert.equal(await listed(), true)
+    for (const step of ['cancel', 'bringBack']) { shop.ok(await shop[step](sale), step); assert.ok(await kept(), `one sale, ${step}: the lists stay`) }
     shop.ok(await shop.groupStatus(sale, 'cancelled'), 'an ordinary cancel')
     const { id } = shop.lastHistory()
     assert.ok(await kept(), 'a cancel that brings no product back leaves the lists')
@@ -301,7 +303,7 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
   pass('the product lists follow at once, on every road and its way back; an ordinary cancel of a sale leaves them alone')
 
   // Saved, but the database's answer never arrived: with it goes the word that a product came back. The lists go all the same.
-  for (const [road, there] of Object.entries({ 'group cancel': roads['group cancel'].there, 'return to stock': roads['return to stock'].there,
+  for (const [road, there] of Object.entries({ 'group cancel': roads['group cancel'].there, 'single cancel': (sale) => shop.cancel(sale), 'return to stock': roads['return to stock'].there,
     exchange: (sale) => shop.returnItems(sale, [{ item: lineOf(sale), quantity: 3 }], { replacements: [{ product: SERUM, quantity: 1 }] }) })) await world.run(async () => {
     shop.as = 'till'
     const sale = await sellAll()

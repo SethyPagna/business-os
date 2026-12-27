@@ -446,6 +446,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
   }
   if (request === './planTier') return planTierModule
   if (request === './actorSnapshot') return actorSnapshotModuleObj.exports
+  if (request === './audit') return loadPureSibling('audit') // real module -- the contact import writes its history row with it
   if (request === './db') return dbStub
   if (request === './queueDispatch') return queueDispatchModule
   // S-uploads: the temporary-import-file purge is R2 work, not engine logic.

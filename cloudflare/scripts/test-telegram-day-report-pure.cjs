@@ -159,7 +159,7 @@ const analytics = loadReal('lib/salesAnalytics.ts', { './saleStatusResolution': 
 // has no settings table. Same injection as test-telegram-messages-pure.cjs.
 const lowStockRule = loadReal('lib/lowStockSettings.ts', { './db': dbShim })
 const lowStockStub = { ...lowStockRule, loadLowStockConfig: async () => lowStockRule.DEFAULT_LOW_STOCK_CONFIG }
-const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', { './db': dbShim, './salesAnalytics': analytics, './nativeSaleChange': nativeSaleChange, './paymentMethodRegistry': loadReal('lib/paymentMethodRegistry.ts') })
+const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'), './db': dbShim, './salesAnalytics': analytics, './nativeSaleChange': nativeSaleChange, './paymentMethodRegistry': loadReal('lib/paymentMethodRegistry.ts') })
 const telegram = loadReal('lib/telegram.ts', { './schemaObjectProbe': require('./harness/schema_object_probe.cjs'),
   './db': dbShim,
   './lowStockSettings': lowStockStub,
