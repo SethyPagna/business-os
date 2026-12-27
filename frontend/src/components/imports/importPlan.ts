@@ -12,6 +12,8 @@ export interface ImportFieldChange { field: string; count?: number; examples?: A
 export interface RefusedRow { rowNumber: number; identifier?: string | null; code?: string | null; params?: Record<string, unknown> | null; message?: string | null }
 export interface ImportPlan extends StockChangeSummary {
   created?: number
+  /** The import that already applied this same file with the same action: applying it again moves the stock again. */
+  sameFile?: { id: string; at: string; by: string; counted?: boolean }
   /** A stock sheet only: products booked as a sale and for how much, and products whose stock is corrected downward. */
   sold?: { count: number; usd: number }
   lowered?: { count: number }
@@ -28,7 +30,12 @@ export const importUnusedCount = (unused: readonly ImportFieldChange[]): number 
 
 /** An import that only adds new products, or changes nothing, goes on by itself. */
 export function importPlanNeedsALook(plan: ImportPlan | null | undefined): boolean {
-  return Boolean(plan && (plan.lineCount || plan.zero?.count || plan.refused?.count || plan.fields?.length || plan.unused?.length))
+  return Boolean(plan && (plan.lineCount || plan.sameFile || plan.zero?.count || plan.refused?.count || plan.fields?.length || plan.unused?.length))
+}
+
+/** What the person has said yes to by confirming the plan as it is shown. */
+export function importApprovalAnswers(plan: ImportPlan | null | undefined, zeroConfirmed: string): { confirmZeroKey?: string; confirmSameFile?: string } {
+  return { ...(zeroConfirmed ? { confirmZeroKey: zeroConfirmed } : {}), ...(plan?.sameFile ? { confirmSameFile: plan.sameFile.id } : {}) }
 }
 
 /**
@@ -36,7 +43,7 @@ export function importPlanNeedsALook(plan: ImportPlan | null | undefined): boole
  * change as the file says are no such thing.
  */
 export function importPlanNeedsAYes(plan: ImportPlan | null | undefined): boolean {
-  return Boolean(plan && (plan.zero?.count || plan.refused?.count || plan.unused?.length || plan.fraction?.count))
+  return Boolean(plan && (plan.sameFile || plan.zero?.count || plan.refused?.count || plan.unused?.length || plan.fraction?.count))
 }
 
 /** The answer of GET /:id/stock-plan, or null when it is not one (an older server has no such page). */
@@ -47,7 +54,11 @@ export function readImportPlan(value: unknown): ImportPlan | null {
 
 /** Why the server did not apply an import, in the person's language where this page knows the reason. */
 export function importApprovalErrorText(error: unknown, translate: Translate): string {
-  const code = (error as { code?: string } | null)?.code
+  const { code, params } = (error ?? {}) as { code?: string; params?: { date?: unknown; person?: unknown } | null }
+  if (code === 'import_same_file') {
+    return translate('import_same_file', 'This file was already imported on {date} by {person}. Look at the import and confirm it again.')
+      .replace('{date}', String(params?.date ?? '')).replace('{person}', String(params?.person ?? ''))
+  }
   if (code === 'import_stock_to_zero') return translate('import_stock_to_zero', 'The products that go to 0 have changed. Look at the list again and confirm.')
   if (code === 'import_read_again') return translate('import_read_again', 'The app was updated after this file was read. It is being read again now. Look at it in a moment and confirm.')
   return error instanceof Error && error.message ? error.message : translate('import_apply_failed', 'Could not approve import')

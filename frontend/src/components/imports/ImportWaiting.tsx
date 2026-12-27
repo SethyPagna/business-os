@@ -4,7 +4,7 @@ import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards'
 import Modal from '../shared/Modal'
 import Sentences from '../shared/Sentences.tsx'
 import ImportStockPlan, { useImportPlan } from './ImportStockPlan.tsx'
-import { fillCount, importApprovalErrorText, importPlanNeedsALook, importPlanNeedsAYes, importQuantityText, importUnusedCount, readImportPlan } from './importPlan.ts'
+import { fillCount, importApprovalAnswers, importApprovalErrorText,importPlanNeedsALook, importPlanNeedsAYes, importQuantityText, importUnusedCount, readImportPlan } from './importPlan.ts'
 
 type TranslateFn = (key: string) => string | undefined
 
@@ -50,7 +50,7 @@ export default function ImportWaiting({ jobId, revision, stockActions, open, onO
     setApproving(true)
     setRefusal('')
     try {
-      await approveImportJob(jobId, { source: 'import_tracker', ...(stockActions ? { confirmStockActions: true } : {}), ...(zeroConfirmed ? { confirmZeroKey: zeroConfirmed } : {}) })
+      await approveImportJob(jobId, { source: 'import_tracker', ...(stockActions ? { confirmStockActions: true } : {}), ...importApprovalAnswers(plan, zeroConfirmed) })
       onApproved()
     } catch (failure) {
       setRefusal(importApprovalErrorText(failure, tr))
@@ -62,6 +62,7 @@ export default function ImportWaiting({ jobId, revision, stockActions, open, onO
   }
 
   const reasons = plan ? [
+    plan.sameFile ? tr('import_plan_same_file_short', 'This file was imported before') : '',
     plan.zero.count ? fillCount(tr('import_plan_zero', '{count} product(s) go to 0'), { count: importQuantityText(plan.zero.count) }) : '',
     plan.refused?.count ? fillCount(tr('import_plan_refused', '{count} row(s) will be left out'), { count: importQuantityText(plan.refused.count) }) : '',
     plan.unused?.length ? fillCount(tr('import_plan_unused', '{count} value(s) in the file are not used'), { count: importQuantityText(importUnusedCount(plan.unused)) }) : '',

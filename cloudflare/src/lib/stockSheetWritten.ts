@@ -1,4 +1,5 @@
 import type { D1Compat } from './db'
+import { earlierImportOfFile } from './importSameFile'
 import type { StockActionPlan } from './stockActionResolver'
 
 // What a stock sheet has already written, row by row and branch by branch. Retry and Resume read the file again, and the same
@@ -49,6 +50,18 @@ export async function noteWrittenSheetRows(db: D1Compat, jobId: string): Promise
   if (!written.length) return
   await db.prepare(`INSERT OR IGNORE INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value) SELECT @id, @action, value, 1 FROM json_each(@written)`)
     .run({ id: jobId, action: WRITTEN, written: JSON.stringify(written) })
+}
+
+/** The same counted file was applied by another import before: what that one wrote counts as written here too. */
+export async function takeOverWrittenSheetRows(db: D1Compat, jobId: string): Promise<void> {
+  const job = await db.prepare('SELECT type, policy_json FROM import_jobs WHERE id=@id').get<{ type: string; policy_json: string | null }>({ id: jobId })
+  let policy: Record<string, unknown> = {}
+  try { policy = JSON.parse(job?.policy_json || '{}') ?? {} } catch { /* no policy, no earlier import */ }
+  const earlier = policy.stock_action_mode === 'reconcile' ? await earlierImportOfFile(db, { id: jobId, type: String(job?.type) }, policy) : null
+  if (!earlier) return
+  await noteWrittenSheetRows(db, earlier.id)
+  await db.prepare(`INSERT OR IGNORE INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value)
+      SELECT @id, action_key, guard_key, 1 FROM import_stock_action_guards WHERE job_id=@earlier AND action_key=@action`).run({ id: jobId, earlier: earlier.id, action: WRITTEN })
 }
 
 /** `${row}:${branch}` of what is noted, for these rows of the file. */

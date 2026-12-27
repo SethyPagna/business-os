@@ -107,7 +107,7 @@ import { classifyUnifiedStockActions, type StockActionImportResult } from './sto
 import { countUnifiedStockConfirmationRows, sealUnifiedStockAnalyzeConflicts } from './stockActionSeal'
 import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, normalizedBatchLabel, readStockedLots, sheetRowAfterRefused, sheetRowDateUnknown, sheetRowShort, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
 import { parseStockAction, saleGroupKeyFor, stockActionPlanChangesStock } from './stockActionResolver'
-import { noteWrittenSheetRows, readWrittenSheetRows, STOCK_SHEET_LOWER_ACTION } from './stockSheetWritten'
+import { noteWrittenSheetRows, readWrittenSheetRows, STOCK_SHEET_LOWER_ACTION, takeOverWrittenSheetRows } from './stockSheetWritten'
 import { applyHistoricalSaleImport, MAX_HISTORICAL_SALE_LINES, planHistoricalSaleReceiptNumbers } from './salesImportCommit'
 import { getUnifiedStockMode, type UnifiedStockResolvedRow } from './stockActionImport'
 import { branchCanSell, branchRole } from './branchRoles'
@@ -5236,7 +5236,7 @@ async function saveChunkState(db: D1Compat, jobId: string, cursor: number, state
 // one. See runImportAnalyze/runImportApply's own "is this a fresh start"
 // check for how a fresh run is detected.
 async function resetChunkState(db: D1Compat, jobId: string, phase: 'analyze' | 'apply', type: ImportType): Promise<void> {
-  if (type === 'stock_actions') await noteWrittenSheetRows(db, jobId)
+  if (type === 'stock_actions') { await noteWrittenSheetRows(db, jobId); await takeOverWrittenSheetRows(db, jobId) }
   await db.staging.prepare(`DELETE FROM import_job_rows WHERE job_id = @id AND phase = @phase`).run({ id: jobId, phase })
   // The cross-chunk dedupe ledger is per-RUN, not per-file: a fresh analyze
   // must not inherit the previous run's "already seen" marks, or rows would
@@ -7088,6 +7088,8 @@ async function applyStockActionsContinuation(
   await dispatchImportWork(env, { jobId, kind: 'apply' })
   return { applied: 0, failed: 0 }
   }
+  // Noted while the rows are here: they are cleaned up a day later, and the same file may come again after that.
+  if (reconcile) await noteWrittenSheetRows(db, jobId)
   budget.reserve = 7 // failure status2, lease release2 and raw cache fallback up to3.
   // Raw cache helpers bypass this adapter: charge their traced maximum before invoking them.
   budget.used += 3

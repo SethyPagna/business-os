@@ -9,6 +9,7 @@ import { hasPermission, hasAnyPermission, isActionBlocked, getActionTier } from 
 import { audit } from '../lib/audit'
 import { sanitizeOriginalFileName, buildUniqueStoredName, getMediaType } from '../lib/fileAssets'
 import { classifyImportUpload, validateUploadedBuffer, EMBEDDED_MARKUP_MESSAGE, MISMATCHED_UPLOAD_MESSAGE, UNSUPPORTED_IMAGE_MESSAGE, UNSUPPORTED_UPLOAD_MESSAGE } from '../lib/uploadSecurity'
+import { IMPORT_SAME_FILE_POLICY_KEYS, earlierImportOfFile, importFileHash, noNewerImportOfFile, sameFileRefusal, type EarlierImport } from '../lib/importSameFile'
 import { runImportAnalyze, runImportApply, buildErrorsCsv, loadAndClassify, judgeChosenRows, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
 import { IMPORT_BRANCH_REDIRECT_POLICY_KEY } from '../lib/importBranchAuthority'
 import { IMPORT_READ_AGAIN, importAnalysisIsOld, planImport, planImportStock, stockToZeroRefusal } from '../lib/importStockPlan'
@@ -322,6 +323,14 @@ async function requireChangedProductImportStockAction(c: any, job: Record<string
   return c.json({ success: false, ...PRODUCT_IMPORT_STOCK_REFUSAL }, 403)
 }
 
+/** The import that already applied this file, when applying it again would move stock again; `harmless` when it would not. */
+async function sameFileBefore(c: any, job: Record<string, unknown>): Promise<{ earlier: EarlierImport | null; harmless: boolean }> {
+  if (!isStockAdjustImportType(String(job.type || ''))) return { earlier: null, harmless: true }
+  const earlier = await earlierImportOfFile(getDb(c.env), { id: String(job.id), type: String(job.type) }, safeJsonParse<Record<string, unknown>>(job.policy_json as string, {}))
+  if (!earlier || earlier.counted) return { earlier, harmless: false }
+  return await productImportChangesStock(c.env, job as any) ? { earlier, harmless: false } : { earlier: null, harmless: true }
+}
+
 function serializeJob(job: Record<string, unknown>) {
   return {
     ...job,
@@ -529,7 +538,7 @@ app.post('/', async (c) => {
   // The confirmed redirect landing is recorded only by /approve and /retry, from the operator's own confirmation.
   const requestedPolicy = body?.policy || {}
   if (requestedPolicy && typeof requestedPolicy === 'object') {
-    for (const key of [...BRANCH_REDIRECT_POLICY_KEYS, 'zero_stock_confirmed']) if (key in requestedPolicy) delete (requestedPolicy as Record<string, unknown>)[key]
+    for (const key of [...BRANCH_REDIRECT_POLICY_KEYS, ...IMPORT_SAME_FILE_POLICY_KEYS, 'zero_stock_confirmed']) if (key in requestedPolicy) delete (requestedPolicy as Record<string, unknown>)[key]
   }
   await db.prepare(`
     INSERT INTO import_jobs (id, type, status, phase, queue_driver, policy_json, created_by_id, created_by_name)
@@ -682,7 +691,8 @@ app.get('/:id/stock-plan', async (c) => {
   const policy = job.policy_json as string | null
   const chosen = job.type === 'products' ? await judgeChosenRows(getDb(c.env), id, policy) : []
   const plan = await planImport(getDb(c.env), { id, type: String(job.type || ''), policy_json: policy }, chosen)
-  return c.json({ success: true, plan })
+  const { earlier: sameFile } = await sameFileBefore(c, job)
+  return c.json({ success: true, plan: sameFile ? { ...plan, sameFile } : plan })
 })
 
 // GET /:id/report -- the full import report for a finished (or in-progress)
@@ -1185,6 +1195,8 @@ app.post('/:id/csv', async (c) => {
   if (file.size > MAX_CSV_BYTES) return c.json({ success: false, error: `CSV is too large (max ${Math.floor(MAX_CSV_BYTES / (1024 * 1024))}MB)` }, 400)
   try {
     const stored = await storeUpload(c, id, 'csv', file)
+    await (await getImportFencedDb(c.env)).prepare(`UPDATE import_jobs SET policy_json = json_set(COALESCE(policy_json, '{}'), '$.file_hash', @hash) WHERE id = @id`)
+      .run({ id, hash: await importFileHash(file) })
     // A new CSV invalidates any previously materialized import_job_source_rows
     // for this job -- fetchCsvText always reads the LATEST uploaded file, so
     // without this a re-upload would silently keep classifying/applying the
@@ -1599,6 +1611,11 @@ app.post('/:id/approve', async (c) => {
   if (zeroRefusal) return c.json({ success: false, ...zeroRefusal }, 409)
   if (body?.confirm_zero_key) policy.zero_stock_confirmed = { key: String(body.confirm_zero_key), by: c.get('user')?.id ?? null, at: new Date().toISOString() }
 
+  // The same file with the same action: a yes counts for the import the person was shown, not for one confirmed since.
+  const { earlier: sameFile, harmless } = await sameFileBefore(c, job)
+  if (sameFile && (sameFile.running || body?.confirm_same_file !== sameFile.id)) return c.json({ success: false, ...sameFileRefusal(sameFile) }, 409)
+  if (sameFile) policy.same_file_confirmed = { id: sameFile.id, by: c.get('user')?.id ?? null, at: new Date().toISOString() }
+
   const db = await getImportFencedDb(c.env)
   // CUTOVER-LR: rows addressed to a disabled branch go nowhere until this request names the active branch the
   // operator confirmed (X-Branch-Redirect). Refused before anything is written or queued.
@@ -1612,11 +1629,15 @@ app.post('/:id/approve', async (c) => {
     policy.stock_action_confirmed_by = c.get('user')?.id ?? null
     policy.stock_action_confirmed_at = new Date().toISOString()
   }
+  // Two people with the same file at one moment: the second UPDATE sees the first one's import.
+  const noNewer = harmless ? null : noNewerImportOfFile({ id, type: String(job.type) }, policy, sameFile)
   const approval = await db.prepare(`
     UPDATE import_jobs SET status = 'approved', phase = 'approved', policy_json = @policy, updated_at = CURRENT_TIMESTAMP
-    WHERE id = @id AND status = 'awaiting_review'
-  `).run({ id, policy: JSON.stringify(policy) })
+    WHERE id = @id AND status = 'awaiting_review'${noNewer ? ` AND ${noNewer.sql}` : ''}
+  `).run({ ...(noNewer?.params ?? {}), id, policy: JSON.stringify(policy) })
   if (!(Number(approval.changes ?? 0) > 0)) {
+    const { earlier: newer } = await sameFileBefore(c, job)
+    if (newer && newer.id !== sameFile?.id) return c.json({ success: false, ...sameFileRefusal(newer) }, 409)
     return c.json({ success: false, error: 'Import status changed before approval. Refresh and review it again.' }, 409)
   }
   await dispatchImportWork(c.env, { jobId: id, kind: 'apply' })

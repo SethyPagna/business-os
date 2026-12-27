@@ -12,7 +12,7 @@ import { importPollDelayMs } from '../../../utils/importPoll'
 import { importRowMessage } from '../../../utils/dateWindowOrder.ts'
 import { importRowMessageText } from '../../imports/importRowText.ts'
 import ImportStockPlan, { useImportPlan } from '../../imports/ImportStockPlan.tsx'
-import { importApprovalErrorText, importPlanNeedsALook } from '../../imports/importPlan.ts'
+import { importApprovalAnswers, importApprovalErrorText, importPlanNeedsALook } from '../../imports/importPlan.ts'
 import { visibleTimeout } from '../../../utils/visibilityPolling.ts'
 
 const PAGE_SIZE = 50
@@ -209,7 +209,7 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
     if (!beginSingleAction(approvalRef)) return
     setApproving(true)
     try {
-      await approveImportJob(jobId, { source: 'products_modal', ...(zeroConfirmed ? { confirmZeroKey: zeroConfirmed } : {}) })
+      await approveImportJob(jobId, { source: 'products_modal', ...importApprovalAnswers(plan, zeroConfirmed) })
       if (!auto) notify(tr('import_approved_now', 'Confirmed — the import is applying now.'), 'success')
       await onApproved()
     } catch (error) {

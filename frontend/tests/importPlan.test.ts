@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import {
-  fillCount, importApprovalErrorText, importFieldLabel, importFieldValue, importPlanNeedsALook, importQuantityText, readImportPlan, type ImportPlan,
+  fillCount, importApprovalAnswers, importApprovalErrorText, importFieldLabel, importFieldValue, importPlanNeedsALook, importPlanNeedsAYes, importQuantityText, readImportPlan, type ImportPlan,
 } from '../src/components/imports/importPlan.ts'
 
 // The step before an import is applied: when a person has to look, what is read from the server, and the words in both languages.
@@ -18,7 +18,12 @@ for (const [why, plan] of Object.entries({
   'a row is left out': { ...none, refused: { count: 1, rows: [{ rowNumber: 3 }] } },
   'a detail changes': { ...none, fields: [{ field: 'selling_price_usd', count: 1, examples: [] }] },
   'typed values stay unused': { ...none, unused: [{ field: 'category', count: 1, examples: [{ name: 'Night Cream', from: 'Skin', to: 'Hair' }] }] },
+  'the same file was imported before': { ...none, sameFile: { id: 'job-1', at: '2026-12-27T17:30:00.000Z', by: 'Dara' } },
 })) assert.equal(importPlanNeedsALook(plan), true, why)
+const again = { ...none, sameFile: { id: 'job-1', at: '2026-12-27T17:30:00.000Z', by: 'Dara' } }
+assert.equal(importPlanNeedsAYes(again), true, 'also a file that was sent to apply by itself')
+assert.deepEqual(importApprovalAnswers(again, 'k'), { confirmZeroKey: 'k', confirmSameFile: 'job-1' })
+assert.deepEqual([importApprovalAnswers(none, ''), importApprovalAnswers(null, '')], [{}, {}])
 
 assert.equal(readImportPlan({ plan: none }), none)
 for (const answer of [null, {}, { plan: null }, { plan: {} }, { plan: { lines: [] } }]) assert.equal(readImportPlan(answer), null, JSON.stringify(answer))
@@ -49,6 +54,8 @@ for (const [language, pack] of Object.entries(packs)) {
   for (const code of ['import_stock_to_zero', 'import_read_again']) {
     assert.equal(importApprovalErrorText(Object.assign(new Error('server words'), { code }), translate), pack[code])
   }
+  const sameFile = importApprovalErrorText(Object.assign(new Error('server words'), { code: 'import_same_file', params: { date: '2026-12-28 00:30', person: 'Dara' } }), translate)
+  assert.ok(sameFile.includes('2026-12-28 00:30') && sameFile.includes('Dara') && !sameFile.includes('{'), sameFile)
   assert.equal(importApprovalErrorText(new Error('server words'), translate), 'server words')
 }
 

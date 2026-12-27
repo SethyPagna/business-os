@@ -79,6 +79,42 @@ cases['Retry after a refused row: what was counted and written stays, also when 
   assert.deepEqual([held(s, 104), held(s, 105), written(w)], [[40, 60], [11, 12], before], 'a third time')
   s.assertLedgers('retry')
 }
+cases['the same counted file sent again: it says when and by whom, asks, and writes no line a second time'] = async (s, w) => {
+  const rows = [oat(10, 65), oat(20, 60, 'sale'), night(15, 14, 9), night(18, 12, 12), NOBODY]
+  for (const cleaned of [false, true]) {
+    w.exec('SAVEPOINT one')
+    const first = (await s.imports.run(sheet(rows), YES)).id
+    assert.deepEqual([refused(s, first), held(s, 104), held(s, 105), receipts(w)], [[6], [60, 60], [12, 12], 1])
+    if (cleaned) w.exec(`DELETE FROM import_job_rows WHERE job_id='${first}'; DELETE FROM import_job_source_rows WHERE job_id='${first}'`)
+    await s.sell({ items: [{ product: 104, quantity: 4 }], payment: [{ method: 'Cash', amount_usd: 1.4 }] })
+    const before = written(w)
+    const id = await s.imports.prepare(sheet(rows, 'the same.csv'))
+    const step = await stepOf(s, id)
+    assert.deepEqual([step.sameFile.id, step.sameFile.counted, step.lineCount, step.sold?.count ?? 0], [first, true, 0, 0], JSON.stringify(step))
+    const asked = await s.imports.approve(id, YES)
+    assert.deepEqual([asked.status, asked.json.code], [409, 'import_same_file'])
+    assert.equal((await s.imports.approve(id, { ...YES, ...asked.json.confirm })).status, 200)
+    assert.deepEqual([held(s, 104), held(s, 105), written(w), receipts(w)], [[56, 60], [12, 12], before, 2], `cleaned ${cleaned}`)
+    const third = await s.imports.prepare(sheet(rows))
+    assert.equal((await stepOf(s, third)).sameFile.id, id)
+    assert.equal((await s.imports.approve(third, { ...YES, confirm_same_file: id })).status, 200)
+    assert.deepEqual(written(w), before, 'nor a third time')
+    s.assertLedgers('again')
+    w.exec('ROLLBACK TO one'); w.exec('RELEASE one')
+  }
+}
+cases['the same counted file while the first import still runs: it has to wait'] = async (s, w) => {
+  const rows = [oat(10, 65), oat(20, 60)]
+  const [first, second] = [await s.imports.prepare(sheet(rows)), await s.imports.prepare(sheet(rows))]
+  assert.equal((await s.call('POST', `/api/import-jobs/${first}/approve`, YES)).status, 200)
+  await s.imports.drain(1)
+  const early = await s.call('POST', `/api/import-jobs/${second}/approve`, { ...YES, confirm_same_file: first })
+  assert.deepEqual([early.status, early.json.code], [409, 'import_same_file'])
+  await s.imports.drain()
+  const before = written(w)
+  assert.equal((await s.imports.approve(second, { ...YES, confirm_same_file: first })).status, 200)
+  assert.deepEqual([held(s, 104), written(w)], [[60, 60], before])
+}
 cases['Retry of a day of sales next to a refused row: one receipt, also when the shelf was filled again since'] = async (s, w) => {
   const id = (await s.imports.run(sheet([oat(19, 55, 'sale'), '12/19/2026,Night Cream,8850000105,sale,,10,21.99,9,Supplier One']), YES)).id
   assert.deepEqual([refused(s, id), held(s, 104), held(s, 105), receipts(w)], [[3], [55, 60], [12, 12], 1])

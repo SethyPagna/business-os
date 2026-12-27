@@ -1286,7 +1286,7 @@ export default function BackgroundImportTracker() {
       if ((error as { code?: string } | null)?.code === 'product_conflicts_unresolved') {
         setProductConflictsJobId(jobId)
         notify(t('import_resolve_product_conflicts') || 'Some rows need a decision — resolve them to continue.', 'info')
-      } else if ((error as { code?: string } | null)?.code === 'import_stock_to_zero') {
+      } else if (['import_stock_to_zero', 'import_same_file'].includes(String((error as { code?: string } | null)?.code))) {
         setExpanded(true)
         setWaitingJobId(jobId)
       } else if ((error as { code?: string } | null)?.code === 'import_read_again') {
