@@ -171,10 +171,10 @@ async function main() {
     clearAudit()
     const res = await call(backups, 'POST', '/', { type: 'import-folder', sourceDir: 'backups/cloudflare/x.json' }, USERS.admin)
     assert.equal(res.status, 403)
-    assert.equal(res.body.code, 'restore_builtin_admin_only', 'the built-in admin step-up answers exactly as before')
+    assert.equal(res.body.code, 'current_password_required', 'an administrator under any name is asked for the password only')
     const rows = auditRows()
     assert.equal(rows.length, 1)
-    assert.equal(reasonOf(rows[0]), 'restore_builtin_admin_only')
+    assert.equal(reasonOf(rows[0]), 'current_password_required')
     const noHold = await call(backups, 'POST', '/maintenance/clear', {}, USERS.restoreNotAdmin)
     assert.equal(noHold.status, 200)
     assert.deepEqual(noHold.body, { cleared: true, wasSet: false })
@@ -199,12 +199,38 @@ async function main() {
 
   await check('a permitted reset caller is not recorded as refused by the permission gate', async () => {
     clearAudit()
-    const res = await call(system, 'POST', '/reset-data', { mode: 'sales' }, USERS.restoreNotAdmin)
+    const res = await call(system, 'POST', '/reset-data', { mode: 'sales', confirm: 'RESET SALES', acknowledged: true }, USERS.restoreNotAdmin)
     assert.equal(res.status, 403)
-    assert.equal(res.body.code, 'reset_builtin_admin_only')
+    assert.equal(res.body.code, 'current_password_required')
     const rows = auditRows()
     assert.equal(rows.length, 1)
-    assert.equal(reasonOf(rows[0]), 'reset_builtin_admin_only')
+    assert.equal(reasonOf(rows[0]), 'current_password_required')
+  })
+
+  await check('after PUT /users/:id renames the account "admin", the same account passes the restore gates', async () => {
+    raw.prepare("INSERT OR IGNORE INTO roles (id, name, code, permissions, is_system) VALUES (990, 'Owners', 'admin', '{\"all\":true}', 1)").run()
+    raw.prepare("INSERT INTO users (id, username, name, password, permissions, role_id, is_active) VALUES (930, 'admin', 'Seeded', @hash, '{}', 990, 1)")
+      .run({ hash: require('bcryptjs').hashSync('own-password', 4) })
+    const seeded = { id: 930, username: 'admin', role_code: 'admin', permissions: {} }
+    const users = load('routes/users.ts').default
+    const renamed = await call(users, 'PUT', '/users/930', { username: 'chief', name: 'Chief', role_id: 990, __rename_cascade: 'record_only' }, seeded)
+    assert.equal(renamed.status, 200, renamed.text)
+    assert.equal(raw.prepare('SELECT username FROM users WHERE id = 930').get({}).username, 'chief')
+    clearAudit()
+    const res = await call(backups, 'POST', '/', { type: 'import-folder', sourceDir: 'backups/cloudflare/x.json', currentPassword: 'own-password' }, { ...seeded, username: 'chief' })
+    assert.notEqual(res.status, 403, res.text)
+    assert.equal(refusedRows().length, 0, 'no gate refused it')
+  })
+
+  await check('a factory reset by a holder of the permission who is not an administrator leaves one row naming the reason', async () => {
+    clearAudit()
+    const res = await call(system, 'POST', '/factory-reset', {}, USERS.restoreNotAdmin)
+    assert.equal(res.status, 403)
+    assert.equal(res.body.code, 'factory_reset_admin_only')
+    const rows = auditRows()
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].entity_id, '/factory-reset')
+    assert.equal(reasonOf(rows[0]), 'factory_reset_admin_only')
   })
 
   await check('disconnecting Drive writes exactly one backup / drive_disconnect row with the actor and no secret', async () => {

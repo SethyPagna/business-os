@@ -48,8 +48,8 @@ function loadReal(relPath, overrides = {}) {
 }
 
 const SCHEMA = `
-  CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, password TEXT, deleted_at TEXT, role_id INTEGER, is_active INTEGER DEFAULT 1);
-  CREATE TABLE roles(id INTEGER PRIMARY KEY,code TEXT,is_system INTEGER);
+  CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, password TEXT, deleted_at TEXT, role_id INTEGER, is_active INTEGER DEFAULT 1, permissions TEXT);
+  CREATE TABLE roles(id INTEGER PRIMARY KEY,code TEXT,is_system INTEGER,permissions TEXT);
   CREATE TABLE sales (id INTEGER PRIMARY KEY, total REAL);
   CREATE TABLE system_flags (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   INSERT INTO system_flags(key,value) VALUES('stock_schema_epoch','legacy-separate-pool-v1');
@@ -67,7 +67,7 @@ let actor
 let passwordLimited
 
 const SEED_SECRET = 'seed-secret-Zq81'
-const ADMIN = { id: 1, username: 'admin', role_code: 'admin', permissions: '{}', role_permissions: '{}' }
+const ADMIN = { id: 1, username: 'front-desk', role_code: 'admin', permissions: '{}', role_permissions: '{}' }
 // Holds backup_restore (the old gate) but is not an administrator.
 const RESTORER = { id: 2, username: 'restorer', role_code: 'manager', permissions: JSON.stringify({ backup: true, backup_restore: true }), role_permissions: '{}' }
 // Named "admin" with no admin role and no `all` grant (item 2's reserved name).
@@ -125,8 +125,11 @@ const ctx = { waitUntil(p) { p?.catch?.(() => {}) }, passThroughOnException() {}
 
 function reset() {
   db = openDb([SCHEMA])
-  db.prepare("INSERT INTO roles VALUES(1,'admin',1),(2,'manager',0)").run()
-  db.prepare(`INSERT INTO users(id, username, password,role_id) VALUES (1,'admin','hash:owner-pw',1), (2,'restorer','hash:restorer-pw',2), (3,'admin','hash:named-pw',2)`).run()
+  db.prepare("INSERT INTO roles VALUES(1,'admin',1,'{}'),(2,'manager',0,'{}')").run()
+  for (const [user, password] of [[ADMIN, 'owner-pw'], [RESTORER, 'restorer-pw'], [NAMED_ADMIN, 'named-pw']]) {
+    db.prepare('INSERT INTO users(id, username, password, role_id, permissions) VALUES (@id, @username, @password, @role, @permissions)')
+      .run({ id: user.id, username: user.username, password: `hash:${password}`, role: user === ADMIN ? 1 : 2, permissions: user.permissions })
+  }
   db.prepare(`INSERT INTO sales(id, total) VALUES (1, 10), (2, 20)`).run()
   log = []
   backupFails = false
@@ -167,6 +170,9 @@ async function check(name, fn) {
     actor = RESTORER
     const res = await post({ acknowledged:true, confirm: 'FACTORY RESET', currentPassword: 'restorer-pw' })
     assert.equal(res.status, 403, res.text)
+    assert.equal(res.json?.code, 'factory_reset_admin_only')
+    assert.equal(res.json?.error, 'Only an administrator can run a factory reset.')
+    assert.ok(log.includes('audit:step_up_refused'), 'the refusal is recorded')
     assert.equal(wiped(), false, 'no wipe')
     assert.equal(log.includes('backup'), false, 'no backup either')
   })
@@ -175,7 +181,21 @@ async function check(name, fn) {
     actor = NAMED_ADMIN
     const res = await post({ acknowledged:true, confirm: 'FACTORY RESET', currentPassword: 'named-pw' })
     assert.equal(res.status, 403, res.text)
+    assert.equal(res.json?.code, 'factory_reset_admin_only')
     assert.equal(wiped(), false)
+  })
+
+  await check('an account switched off or deleted after sign-in is refused at the password step', async () => {
+    for (const change of ["UPDATE users SET is_active=0 WHERE id=1", "UPDATE users SET deleted_at='2026-12-27' WHERE id=1"]) {
+      reset()
+      db.prepare(change).run()
+      const res = await post(GOOD)
+      assert.equal(res.status, 403, res.text)
+      assert.equal(res.json?.error, 'Please sign in again to continue.')
+      assert.equal(log.some((entry) => entry.startsWith('verify:')), false, 'its password is not even checked')
+      assert.equal(log.includes('backup'), false)
+      assert.equal(wiped(), false)
+    }
   })
 
   await check('an administrator with NO body is refused (the phrase is enforced server-side)', async () => {

@@ -82,7 +82,8 @@ function loadReal(relPath, requireOverrides = {}) {
 // backup_restore, not just backup (Part 513): destructive resets now demand
 // the restore/reset permission -- the export-grade 'backup' alone no longer
 // clears the gate this test drives.
-const FAKE_USER = { id: 1, username: 'admin', name: 'Test User', permissions: JSON.stringify({ backup: true, backup_restore: true }) }
+// A holder of the right who is not an administrator. The session carries what its account row and role hold, as the real lookup does.
+const FAKE_USER = { id: 1, username: 'stock-lead', name: 'Test User', role_code: 'reset_holder', role_permissions: '{}', permissions: JSON.stringify({ backup: true, backup_restore: true }) }
 // Factory reset demands more (FX-sec): administrator control (the admin role),
 // the typed phrase, the caller's REAL current password, a configured seed
 // admin password and a backup first. This owner satisfies every guard.
@@ -245,7 +246,7 @@ const presentProductsResetTables = () => PRODUCTS_RESET_TABLES.filter(tableExist
 
 function seed() {
   return seedStockFixture(rawDbHandle, () => {
-  exec(`INSERT OR IGNORE INTO roles(id,name,code,is_system,permissions) VALUES(901,'Default admin','admin',1,'{"all":true}'); DELETE FROM users WHERE id=900; INSERT OR REPLACE INTO users(id,username,name,password,role_id,is_active) VALUES(1,'admin','Admin','${OWNER_PASSWORD_HASH}',901,1)`)
+  exec(`INSERT OR IGNORE INTO roles(id,name,code,is_system,permissions) VALUES(901,'Default admin','admin',1,'{"all":true}'); INSERT OR IGNORE INTO roles(id,name,code,is_system,permissions) VALUES(902,'Reset holder','reset_holder',0,'{}'); DELETE FROM users WHERE id=900; INSERT OR REPLACE INTO users(id,username,name,password,role_id,is_active,permissions) VALUES(1,'stock-lead','Admin','${OWNER_PASSWORD_HASH}',902,1,'${FAKE_USER.permissions}')`)
   // Wipe every table this test touches so each check() starts clean,
   // regardless of run order.
   exec(`INSERT INTO system_flags(key,value) VALUES('sale_record_events_reset_guard','{"mode":"reset","token":"test-seed"}')

@@ -462,7 +462,7 @@ async function run() {
       '../lib/permissions': { hasPermission: () => true, isAdminControlUser: () => true },
       '../lib/planTier': { getPlanLimits: () => ({ scheduledBackupAfterHourLocal: 21, scheduledBackupKeep: 7 }) }, // only GET / reads it (the schedule block)
       '../lib/acquisitionCostAccess': { canViewAcquisitionCosts: () => true, canEditAcquisitionCosts: () => true },
-      '../lib/destructiveStepUp': { denyUnlessCurrentPassword: async () => null, denyUnlessDefaultAdmin: async () => null },
+      '../lib/destructiveStepUp': { denyUnlessCurrentPassword: async () => null },
       '../lib/backup': {
         CLOUDFLARE_BACKUP_KEEP: 2, restoreCloudflareBackup: async (_env, key) => ({ key }), storeSystemJob: async (_env, job) => job,
       },

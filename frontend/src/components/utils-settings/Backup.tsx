@@ -22,7 +22,7 @@ import Layers from 'lucide-react/dist/esm/icons/layers.js'
 import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook } from '../../AppContext.tsx'
 import { useActionHistory } from '../../utils/actionHistory.ts'
 import { isStandaloneDisplayMode } from '../../utils/standaloneDisplay.ts'
-import { isBuiltInAdmin } from '../../utils/builtInAdmin.ts'
+import { isAdminControlUser } from '../../utils/permissions.ts'
 import { useIsPageActive } from '../shared/pageActivity'
 import {
   beginTrackedRequest,
@@ -451,7 +451,7 @@ function getErrorMessage(error: unknown, fallback: string): string {
 // A refusal the Worker has coded has a key of the same name in both language packs (the pattern ResetData and
 // AuditRetentionSetting use). The thrown error keeps its code and gets the translated sentence instead of the
 // Worker's English.
-const STEP_UP_REFUSAL_CODES = ['restore_builtin_admin_only', 'current_password_required', 'incorrect_password', 'current_password_rate_limited']
+const STEP_UP_REFUSAL_CODES = ['current_password_required', 'incorrect_password', 'current_password_rate_limited']
 
 function translateStepUpRefusal(error: unknown, copy: CopyFn): unknown {
   const code = (error as { code?: unknown } | null)?.code
@@ -2055,7 +2055,7 @@ export default function Backup() {
     // granting someone "Backup export" also silently gave them full
     // database restore power; fixed both sides together this session.
     if (!hasPermission('backup_restore')) return notify(copy('no_permission', 'No permission'), 'error')
-    if (!isBuiltInAdmin(user)) return notify(copy('restore_builtin_admin_only', 'Only the built-in admin account can restore a backup.'), 'error')
+    if (!isAdminControlUser(user)) return notify(copy('restore_builtin_admin_only', 'Only an administrator can restore a backup. No data was changed.'), 'error')
     if (!folderImportPath) return notify(copy('choose_folder_first', 'Choose a folder first'), 'error')
     if (!restorePassword) return notify(copy('current_password_required', 'Enter your current password to confirm. No data was changed.'), 'error')
     if (!(await askToConfirm({
@@ -2275,9 +2275,9 @@ export default function Backup() {
             <Sentences text={copy('import_backup_desc', 'Restores a full backup from Cloudflare R2 storage. Current products, sales, returns, contacts, stock, settings, users, website files, uploads, and custom tables will be replaced.')} />
           </p>
 
-          {!isBuiltInAdmin(user) ? (
+          {!isAdminControlUser(user) ? (
             <p className="rounded-2xl border border-amber-100 bg-amber-50/70 p-4 text-sm text-amber-800 dark:border-amber-900/40 dark:bg-amber-900/10 dark:text-amber-200" data-testid="backup-restore-builtin-admin-only">
-              <Sentences text={copy('restore_builtin_admin_only', 'Only the built-in admin account can restore a backup.')} />
+              <Sentences text={copy('restore_builtin_admin_only', 'Only an administrator can restore a backup. No data was changed.')} />
             </p>
           ) : (
           <div className="grid gap-3 rounded-2xl border border-amber-100 bg-amber-50/70 p-4 dark:border-amber-900/40 dark:bg-amber-900/10">

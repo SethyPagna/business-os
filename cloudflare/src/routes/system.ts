@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import type { Env } from '../index'
 import { getSessionUser, requireAuth } from '../lib/auth'
 import { RESET_UNUSED_DELIVERY_CONTACTS_SQL } from '../lib/contactDeleteGuard'
-import { hasPermission } from '../lib/permissions'
+import { hasPermission, isAdminControlUser } from '../lib/permissions'
 import { getDb } from '../lib/db'
 import { audit, auditRefusalOnce } from '../lib/audit'
 import { parseIntegrityCursor, runDataIntegrityCheck, runIntegrityPart } from '../lib/dataIntegrity'
@@ -19,7 +19,7 @@ import { bumpVersion, bumpVersions, getVersionsWithFallback, isUnsafeVersion } f
 import { reportError } from '../lib/errorReporting'
 import { checkRateLimit, clientNetworkKey, getClientIp } from '../lib/rateLimit'
 import { actorSnapshot } from '../lib/actorSnapshot'
-import { denyUnlessCurrentPassword, denyUnlessDefaultAdmin, denyUnlessRepairPermission } from '../lib/destructiveStepUp'
+import { denyUnlessAdministrator, denyUnlessCurrentPassword, denyUnlessRepairPermission } from '../lib/destructiveStepUp'
 import { getPlanLimits, resolvePlanTier } from '../lib/planTier'
 
 // Each R2 delete is its own subrequest, and a Worker invocation has a
@@ -71,13 +71,15 @@ async function rotateEpochAfterReset(env: Env, source: string): Promise<void> {
 // sale_record_events is immutable outside restore/reset. Keep its short-lived
 // reset authority inside the same D1 transaction as every destructive delete:
 // no request can observe the flag and a failure rolls the flag and deletes back.
-function guardSaleRecordReset(statements: ResetStatement[], actorId: number): ResetStatement[] {
+function guardSaleRecordReset(statements: ResetStatement[], actor: any): ResetStatement[] {
   const token = crypto.randomUUID()
   return [
-    { sql: `SELECT CASE WHEN EXISTS(SELECT 1 FROM users u JOIN roles r ON r.id=u.role_id
-      WHERE u.id=@actorId AND lower(trim(u.username))='admin' AND u.is_active=1
-      AND u.deleted_at IS NULL AND r.code='admin' AND r.is_system=1) THEN 1
-      ELSE json_extract('[1]','$[reset_builtin_admin_only]') END`, params: { actorId } },
+    // The backup before this can take minutes: stop if the account or its rights changed since the request was let in.
+    { sql: `SELECT CASE WHEN EXISTS(SELECT 1 FROM users u LEFT JOIN roles r ON r.id=u.role_id
+      WHERE u.id=@actorId AND u.is_active=1 AND u.deleted_at IS NULL
+      AND u.permissions IS @own AND r.code IS @roleCode AND r.permissions IS @rolePermissions) THEN 1
+      ELSE json_extract('[1]','$[reset_actor_changed]') END`,
+      params: { actorId: Number(actor.id), own: actor.permissions ?? null, roleCode: actor.role_code ?? null, rolePermissions: actor.role_permissions ?? null } },
     {
       sql: `INSERT INTO system_flags(key,value,updated_at)
             VALUES(@key,json_object('mode','reset','token',@token),CURRENT_TIMESTAMP)
@@ -318,8 +320,6 @@ type ResetDataBody = {
 app.post('/reset-data', async (c) => {
   const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
-  const defaultAdminDenied = await denyUnlessDefaultAdmin(c)
-  if (defaultAdminDenied) return defaultAdminDenied
   if (await rateLimited(c, 'reset_data', 5, 600)) {
     return c.json({ error: 'Too many reset attempts. Wait a few minutes and try again.' }, 429)
   }
@@ -439,7 +439,7 @@ app.post('/reset-data', async (c) => {
       }
 
       const deletes = resetDeleteStatements(await presentResetTables(db, tablesToClear))
-      await executeStockTransaction(db, guardSaleRecordReset(deletes, Number(user.id)), 'retry')
+      await executeStockTransaction(db, guardSaleRecordReset(deletes, user), 'retry')
       // Deliberately NOT touched by either toggle: customers, suppliers,
       // delivery_contacts, custom_fields, import job history, and every
       // settings/user/branch/category/unit table.
@@ -622,7 +622,7 @@ app.post('/reset-data', async (c) => {
       )
     }
 
-    await executeStockTransaction(db, guardSaleRecordReset(statements, Number(user.id)), 'retry')
+    await executeStockTransaction(db, guardSaleRecordReset(statements, user), 'retry')
 
     // mode 'all' wipes the import tables in `statements` above; the two BULK
     // members (import_job_rows, import_job_source_rows) live on the separate
@@ -1343,8 +1343,8 @@ app.post('/factory-reset', async (c) => {
   const user = c.get('user')
   const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
-  const defaultAdminDenied = await denyUnlessDefaultAdmin(c)
-  if (defaultAdminDenied) return defaultAdminDenied
+  const adminDenied = await denyUnlessAdministrator(c, isAdminControlUser(user))
+  if (adminDenied) return adminDenied
   // Matches backend's factory-reset rate limit (2 attempts / 30 minutes) --
   // deliberately tighter than reset-data's 5/10min since this is the more
   // destructive of the two.
@@ -1376,7 +1376,7 @@ app.post('/factory-reset', async (c) => {
   try {
     const droppedCustomTables = await dropAllCustomTables(c.env)
 
-    await executeStockTransaction(db, guardSaleRecordReset(resetDeleteStatements(await presentResetTables(db, FACTORY_RESET_TABLES)), Number(user.id)), 'retry')
+    await executeStockTransaction(db, guardSaleRecordReset(resetDeleteStatements(await presentResetTables(db, FACTORY_RESET_TABLES)), user), 'retry')
     // The two bulk import-staging tables live on the separate import-staging DB
     // (see lib/db.ts); FACTORY_RESET_TABLES' DELETE of import_job_rows hits only
     // the main DB's empty shell, so clear the real staging on its own DB. No-op

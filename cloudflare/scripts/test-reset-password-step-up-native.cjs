@@ -8,7 +8,7 @@
 // server, in the same order and with the same error codes as reset-data (phrase, acknowledgement, password).
 //
 // Drives the REAL Worker (every middleware, route and lib) under Miniflare on a fully migrated D1 and asserts the
-// data itself: a refusal must leave every row in place. The built-in admin is seeded by the Worker from the
+// data itself: a refusal must leave every row in place. The first administrator is seeded by the Worker from the
 // BUSINESS_OS_ADMIN_PASSWORD binding, so the right password is a real PBKDF2 hash check.
 //
 // Run (from cloudflare/): node scripts/test-reset-password-step-up-native.cjs
@@ -75,15 +75,32 @@ async function main() {
       t.eq('nothing deleted', await counts(), before)
     })
 
-    await check('control: backup_restore without the built-in admin is still refused first', async (t) => {
+    await check('a manager with backup_restore and the own password resets sales', async (t) => {
+      await seed()
+      const response = await world.api('POST', '/api/system/reset-data', resetBody('sales', { currentPassword: adminPassword }), { as: 'restorer' })
+      t.eq('status', response.status, 200)
+      t.eq('sales deleted', (await world.first('SELECT COUNT(*) AS n FROM sales')).n, 0)
+    })
+
+    await check('the same manager cannot run a factory reset: nothing changes and the refusal is recorded', async (t) => {
       await seed()
       const before = await counts()
-      const response = await world.api('POST', '/api/system/reset-data', resetBody('sales', { currentPassword: adminPassword }), { as: 'restorer' })
+      const response = await world.api('POST', '/api/system/factory-reset', { confirm: 'FACTORY RESET', acknowledged: true, currentPassword: adminPassword }, { as: 'restorer' })
       t.eq('status', response.status, 403)
-      t.eq('code', response.json && response.json.code, 'reset_builtin_admin_only')
+      t.eq('code', response.json && response.json.code, 'factory_reset_admin_only')
       t.eq('nothing deleted', await counts(), before)
       const row = await world.first("SELECT user_name, entity_id, details FROM audit_logs WHERE action = 'step_up_refused' ORDER BY id DESC LIMIT 1")
-      t.eq('the refusal is on the audit trail with the route and the reason', row && [row.user_name, row.entity_id, JSON.parse(row.details).reason], ['restorer', '/api/system/reset-data', 'reset_builtin_admin_only'])
+      t.eq('the refusal is on the audit trail with the route and the reason', row && [row.user_name, row.entity_id, JSON.parse(row.details).reason], ['restorer', '/api/system/factory-reset', 'factory_reset_admin_only'])
+    })
+
+    await check('an administrator renamed through PUT /api/users/:id still resets', async (t) => {
+      const admin = await world.first("SELECT id, role_id FROM users WHERE username = 'admin'")
+      const renamed = await world.api('PUT', `/api/users/${admin.id}`, { username: 'chief', name: 'Chief', role_id: admin.role_id, __rename_cascade: 'record_only' })
+      t.eq('rename status', renamed.status, 200)
+      await seed()
+      const response = await world.api('POST', '/api/system/reset-data', resetBody('sales', { currentPassword: adminPassword }))
+      t.eq('status', response.status, 200)
+      t.eq('sales deleted', (await world.first('SELECT COUNT(*) AS n FROM sales')).n, 0)
     })
 
     await check('reset-data sales: the phrase alone is refused, with a distinct code, and nothing is deleted', async (t) => {

@@ -14,8 +14,7 @@ import { useApp as useAppFromContext } from '../../AppContext.tsx'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
 import { refreshAppData } from '../../utils/appRefresh'
 import { withLoaderTimeout } from '../../utils/loaders.ts'
-import type { PermissionUser } from '../../utils/permissions.ts'
-import { isBuiltInAdmin } from '../../utils/builtInAdmin.ts'
+import { isAdminControlUser, type PermissionUser } from '../../utils/permissions.ts'
 import LegacySubtotalRepair from './LegacySubtotalRepair.tsx'
 import GeneralCustomerRepair from './GeneralCustomerRepair.tsx'
 import GeneralCustomerMembershipRepair from './GeneralCustomerMembershipRepair.tsx'
@@ -199,7 +198,7 @@ function ConfirmReset({
       </div>
 
       {whatKept ? <p className="mb-4 text-xs text-gray-400 dark:text-gray-500">{T('reset_kept', 'Kept')}: {whatKept}</p> : null}
-      {!allowed ? <p className="mb-3 text-sm text-red-700 dark:text-red-400">{T('reset_builtin_admin_only', 'Only the built-in admin account can reset business data.')}</p> : null}
+      {!allowed ? <p className="mb-3 text-sm text-red-700 dark:text-red-400"><Sentences text={T('reset_builtin_admin_only', 'Resetting data needs the Backup restore and reset permission. No data was changed.')} /></p> : null}
 
       {step === 0 ? (
         <button onClick={() => setStep(1)} disabled={!allowed} className={`rounded-lg px-4 py-2 text-sm text-white ${btnCls} disabled:opacity-40`}>{buttonLabel}</button>
@@ -402,10 +401,9 @@ function ResetData({ actionHistory = null }: ResetPanelProps) {
   const selected = MODES.find((entry) => entry.id === mode) || MODES[0]
 
   const doReset = async (confirmation: ResetSubmission) => {
-    if (!isBuiltInAdmin(user)) return notify(T('reset_builtin_admin_only', 'Only the built-in admin account can reset business data.'), 'error')
+    if (!hasPermission('backup_restore')) return notify(T('reset_builtin_admin_only', 'Resetting data needs the Backup restore and reset permission. No data was changed.'), 'error')
     const { currentPassword } = confirmation
     if (confirmation?.acknowledged !== true || confirmation?.confirm !== selected.word || !currentPassword) return
-    if (!hasPermission('backup_restore')) return notify(T('access_denied', 'No permission'), 'error')
     if (!beginSingleAction(resetInFlightRef, { blocked: working })) return
     setWorking(true)
     try {
@@ -477,7 +475,7 @@ function ResetData({ actionHistory = null }: ResetPanelProps) {
 
       <ConfirmReset
         key={selected.id}
-        allowed={isBuiltInAdmin(user)}
+        allowed={hasPermission('backup_restore')}
         title={selected.label}
         description={selected.desc}
         whatDeleted={selected.deleted}
@@ -609,7 +607,7 @@ function SectionReset({ actionHistory = null }: ResetPanelProps) {
   const whatKept = isProducts ? keptParts.join(', ') : selected.kept
 
   const doReset = async (confirmation: ResetSubmission) => {
-    if (isProducts && !isBuiltInAdmin(user)) return notify(T('reset_builtin_admin_only', 'Only the built-in admin account can reset business data.'), 'error')
+    if (isProducts && !hasPermission('backup_restore')) return notify(T('reset_builtin_admin_only', 'Resetting data needs the Backup restore and reset permission. No data was changed.'), 'error')
     const { currentPassword } = confirmation
     if (!currentPassword) return
     if (confirmation?.acknowledged !== true || confirmation?.confirm !== selected.word) return
@@ -681,7 +679,7 @@ function SectionReset({ actionHistory = null }: ResetPanelProps) {
 
       <ConfirmReset
         key={`${selected.id}:${isProducts ? JSON.stringify(productToggles) : ''}`}
-        allowed={!isProducts || isBuiltInAdmin(user)}
+        allowed={!isProducts || hasPermission('backup_restore')}
         title={selected.label}
         description={selected.desc}
         whatDeleted={whatDeleted}
@@ -709,14 +707,14 @@ function FactoryReset({ actionHistory = null }: ResetPanelProps) {
   const [acknowledged, setAcknowledged] = useState(false)
   const [currentPassword, setCurrentPassword] = useState('')
   const [working, setWorking] = useState(false)
-  const canFactoryReset = isBuiltInAdmin(user) && hasPermission('backup_restore')
+  const canFactoryReset = isAdminControlUser(user) && hasPermission('backup_restore')
   const elapsedSeconds = useElapsedSeconds(working)
   const showSlowHint = working && elapsedSeconds * 1000 >= SLOW_ACTION_HINT_AFTER_MS
   const factoryResetInFlightRef = useRef(false)
   const CONFIRM_WORD = 'FACTORY RESET'
 
   async function doFactoryReset() {
-    if (!canFactoryReset) return notify(T('access_denied', 'No permission'), 'error')
+    if (!canFactoryReset) return notify(T('factory_reset_admin_only', 'Only an administrator can run a factory reset.'), 'error')
     if (!acknowledged || typed !== CONFIRM_WORD || !currentPassword) return
     if (!beginSingleAction(factoryResetInFlightRef, { blocked: working })) return
     setWorking(true)
@@ -768,7 +766,7 @@ function FactoryReset({ actionHistory = null }: ResetPanelProps) {
       </div>
 
       {step === 0 && !canFactoryReset ? (
-        <p className="text-sm text-red-700 dark:text-red-400">{T('reset_builtin_admin_only', 'Only the built-in admin account can reset business data.')}</p>
+        <p className="text-sm text-red-700 dark:text-red-400">{T('factory_reset_admin_only', 'Only an administrator can run a factory reset.')}</p>
       ) : null}
 
       {step === 0 && canFactoryReset ? (
