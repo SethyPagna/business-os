@@ -1478,7 +1478,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     })()
   }, [fresh, listMode])
   const issueEntry = section === 'products' && listMode && !issuing && !!branchId && data?.wired === true && access.canIssueTasks
-    ? <IconAction label={tr('inventory_check_task_issue', 'Issue')} disabled={controlsLocked} onClick={() => setIssuing(true)}><ClipboardPlus className="h-5 w-5" aria-hidden="true" /></IconAction> : null
+    ? <button type="button" data-issue-entry className="btn-secondary inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-3 text-xs lg:min-h-10" disabled={controlsLocked} onClick={() => setIssuing(true)}><ClipboardPlus className="h-4 w-4" aria-hidden="true" />{tr('inventory_check_task_issue', 'Issue')}</button> : null
   const countAction = section !== 'sessions' && access.canCheck && !data?.simple ? <>
     {countBlocked ? <InfoHint text={countBlocked} label={countBlocked} /> : null}
     <button type="button" className="btn-primary inline-flex min-h-10 shrink-0 items-center gap-1 px-3 text-xs aria-disabled:cursor-not-allowed aria-disabled:opacity-60" aria-disabled={countBlocked ? true : undefined}
@@ -1520,7 +1520,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     <InventoryCheckControls query={query} onQueryChange={typeQuery} onQuerySubmit={submitQuery} searchRef={searchRef} scanLabelled={compact && !!sessionId && canCheckRows}
       filters={filters} onFiltersChange={changeFilters} onClear={clearFilters} fields={access.fields}
       inSession={!!sessionId} showStateFilter={statusFilter} limited={facetsLimited} wired={wiredNow} groupings={!sessionId && fresh ? data?.capabilities?.groupings : undefined} touch={taskView}
-      branches={branches} brands={data?.facets?.brands ?? wiredFacets?.brands} categories={data?.facets?.categories ?? wiredFacets?.categories} t={t} />
+      days={dayChips} checkedOn={filters.checkedOn ?? ''} onCheckedOn={chooseDay} branches={branches} brands={data?.facets?.brands ?? wiredFacets?.brands} categories={data?.facets?.categories ?? wiredFacets?.categories} t={t} />
   </fieldset>
   // A button of the task's sheet closes it, so the second tap of a double tap would land on the row underneath.
   const leaveSheet = () => { setDetailsId(''); swallowSecondTap('[data-inventory-check-task]', '[data-inventory-check-row]') }
@@ -1550,8 +1550,10 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   </div>
   // The page controls, drawn above the list and below it from the SAME state: one request per page step, the true total, no second fetch. Count sessions page exactly like products.
   const pager = fresh && !taskBoard ? <fieldset disabled={controlsLocked} className="min-w-0" data-inventory-check-pager-lock><PaginationControls page={page} pageSize={pageSize} totalItems={(section === 'sessions' ? sessions?.total : data?.total) ?? 0} onPageChange={value => { if (!controlsLocked) { setPage(value); setScan(null) } }} onPageSizeChange={value => { if (!controlsLocked) { setPageSize(value); setPage(1); setScan(null) } }} t={t} compact /></fieldset> : null
-  const pagerNode = (position: 'top' | 'bottom') => pager ? <div data-inventory-check-pager={position} className="min-w-0">{position === 'top' ? <TopPager>{pager}</TopPager> : <>{pager}</>}</div> : null
+  const pagerNode = (position: 'top' | 'bottom') => pager ? <div data-inventory-check-pager={position} className="min-w-0">{position === 'top' ? <div className="flex min-w-0 items-center justify-center gap-1"><TopPager>{pager}</TopPager>{headerRow || taskView ? null : salesControls}</div> : <>{pager}</>}</div> : null
   // The context bar: where the person is (the one branch, or the open session) and what they can do from here.
+  const selectionBar = !issuingNow && barShown && !(taskView && !access.canWorkTasks) ? <InventoryCheckSelectionBar selectedCount={selectedIds.length} blocked={submitBlocked} busy={busy || !listMode}
+    counting={access.canCheck && !!branchId} submitLabel={submitAttempt.current ? t('retry') : undefined} onClear={clearSelection} onSubmit={() => { void submit() }} t={t} /> : null
   const contextBar = <div className="flex min-w-0 flex-1 items-center gap-1" data-inventory-check-context>
     {sessionId ? sessionBar : <>
       {soleBranch ? <SoleBranchLabel name={soleBranch.name} label={t('branch')} className="min-w-0 flex-1 text-xs" /> : <span className="flex-1" />}
@@ -1583,17 +1585,15 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
               </ChipRail> : null}
               {taskView ? taskBar : <div className="flex min-w-0 flex-col gap-1 lg:flex-row lg:items-center lg:gap-2">
                 {queryControls('lg:w-[26rem] lg:shrink-0')}
-                {salesControls}
-                {contextBar}
+                {headerRow ? salesControls : null}
+                <div className="flex min-w-0 items-center gap-1 lg:flex-1">{contextBar}{sessionId ? null : selectionBar}</div>
               </div>}
               {issuingNow ? <>
                 {/* The list in Issue mode is filtered by the chosen day, and Issue by filter sends it: so the day chips stay on screen (only the rail; no counting controls) and the admin can see and clear it. */}
                 {dayChips.length > 0 ? <InventoryCheckSelectionBar selectedCount={0} blocked="" busy={false} counting={false} days={dayChips} checkedOn={filters.checkedOn ?? ''} onCheckedOn={chooseDay} daysDisabled={controlsLocked || !fresh} onClear={() => {}} onSubmit={() => {}} t={t} /> : null}
                 <InventoryCheckIssueBar pickedCount={picks.size} blocked={issueBlocked} busy={tasks.busy || busy} issueLabel={tasks.retrying === 'issue' ? t('retry') : undefined}
                 onExit={() => { setIssuing(false); setPicks(new Set()) }} onClear={() => setPicks(new Set())} onIssue={() => { void issueTask() }} t={t} /></>
-              : barShown && !(taskView && !access.canWorkTasks) ? <InventoryCheckSelectionBar selectedCount={selectedIds.length} blocked={submitBlocked} busy={busy || !listMode}
-                counting={access.canCheck && !!branchId} days={dayChips} checkedOn={filters.checkedOn ?? ''} onCheckedOn={chooseDay} daysDisabled={controlsLocked || !fresh}
-                submitLabel={submitAttempt.current ? t('retry') : undefined} onClear={clearSelection} onSubmit={() => { void submit() }} t={t} /> : null}
+              : taskView || sessionId ? selectionBar : null}
               {headerRow ? pagerNode('top') : null}
               {sheetHeader}
             </>}
@@ -1654,7 +1654,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
             : section === 'sessions' && access.canCheck ? <button type="button" className="btn-primary inline-flex min-h-10 items-center gap-1 px-3 text-xs" title={tr('inventory_check_count_tooltip', 'Count the products listed on this page')} onClick={() => setSection('products')}><Play className="h-4 w-4" aria-hidden="true" />{tr('inventory_check_start_page', 'Count')}</button> : null}
         </div> : null}
         {pagerNode('bottom')}
-        {detail && fresh ? <Suspense fallback={null}><InventoryCheckDetail product={detail} observation={observations[String(detail.id)]} unavailable={unavailableIds.has(String(detail.id))} fields={access.fields} priceText={access.fields.price ? priceText : undefined} promotionRules={data?.promotionRules} exchangeRate={exchangeRate} fmtUSD={fmtUSD} fmtKHR={fmtKHR} navigateTo={navigateTo} t={t} onClose={() => setDetail(null)}
+        {detail && fresh ? <Suspense fallback={null}><InventoryCheckDetail product={detail} {...(selecting && !issuingNow && !detail.is_group && detail.checkable !== false ? { draft: drafts[String(detail.id)], locked: busy || !!submitAttempt.current, onCount: draftHandlers.onCount, onNote: draftHandlers.onNote } : {})} observation={observations[String(detail.id)]} unavailable={unavailableIds.has(String(detail.id))} fields={access.fields} priceText={access.fields.price ? priceText : undefined} promotionRules={data?.promotionRules} exchangeRate={exchangeRate} fmtUSD={fmtUSD} fmtKHR={fmtKHR} navigateTo={navigateTo} t={t} onClose={() => setDetail(null)}
           onFixStock={fixOpening ? () => openFixStock(fixOpening) : undefined}
           onOpenRequest={offered && detail.check_pending === true && pendingSessionOf(detail) && detail.check_branch_id != null ? () => openRequest(String(detail.check_branch_id), String(pendingSessionOf(detail))) : undefined}
           onSales={offered && rights.can('sales', 'view') ? () => { queueReportsFocus(productSalesFocus(detail.name)); navigateTo('sales', hubAnchor('sales', 'reports')) } : undefined} /></Suspense> : null}

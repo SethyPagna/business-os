@@ -32,6 +32,11 @@ type Props = {
   navigateTo?: EntityNavigate
   t: InventoryCheckTranslator
   onClose: () => void
+  /** The count typed for this product: the same draft as its row in the list. Absent when this viewer cannot count it. */
+  draft?: { count: string; note: string }
+  locked?: boolean
+  onCount?: (product: InventoryCheckProduct, value: string) => void
+  onNote?: (product: InventoryCheckProduct, value: string) => void
   /** Fix stock (ic_fix_stock): opens the Set session with the counted quantity. Absent when the viewer may not, or the product has no counted issue. */
   onFixStock?: () => void
   /** Opens this product's sales in Reports. Absent without Sales view. */
@@ -82,7 +87,7 @@ export function detailVisibility(product: InventoryCheckProduct, fields: Invento
  * The Inventory product detail: Products' own detail modal (name as the title, brand · category and barcode in the header, coloured prices, cost for a viewer who may see it) with
  * Inventory's facts in its children slot, and its report switched off: opening a product re-reads nothing (no detail report, no stock ledger).
  */
-export default function InventoryCheckDetail({ product, observation, unavailable, fields, promotionRules, exchangeRate = 4100, priceText, fmtUSD, fmtKHR, navigateTo, t, onClose, onFixStock, onSales, onOpenRequest }: Props) {
+export default function InventoryCheckDetail({ product, observation, unavailable, fields, promotionRules, exchangeRate = 4100, priceText, fmtUSD, fmtKHR, navigateTo, t, onClose, draft, locked = false, onCount, onNote, onFixStock, onSales, onOpenRequest }: Props) {
   const tr = useCallback((key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }, [t])
   const now = fields.stock && finiteQuantity(product.quantity) ? product.quantity : null
   const start = fields.stock && observation && finiteQuantity(observation.baseline_quantity) ? observation.baseline_quantity : null
@@ -110,17 +115,31 @@ export default function InventoryCheckDetail({ product, observation, unavailable
     listStatus === 'checked' && before !== null ? [tr('before_qty', 'Before'), before] : null,
     state ? [tr('inventory_check_state', 'Check status'), <span key="state">{tr(STATE_LABELS[state][0], STATE_LABELS[state][1])}{state === 'issue' && observation?.reason ? <> · <span className={amber}>{observation.reason}</span></> : null}</span>] : null,
     listStatus && listStatus !== 'checked' ? [tr('inventory_check_state', 'Check status'), <span key="status">{tr(LIST_LABELS[listStatus][0], LIST_LABELS[listStatus][1])}{listStatus === 'waiting' && product.check_note && product.check_note !== DEFAULT_COUNT_NOTE ? <> · {product.check_note}</> : null}</span>] : null,
-    listStatus && product.check_at ? [tr('inventory_check_last_checked', 'Last checked'), [lastBy, fmtDateTime24(product.check_at)].filter(Boolean).join(' · ')] : null,
+    listStatus && product.check_at ? [tr('inventory_check_last_checked', 'Last checked'), <span key="last" className="scroll-x-clean block whitespace-nowrap">{[lastBy, fmtDateTime24(product.check_at)].filter(Boolean).join(' · ')}</span>] : null,
     // The overlay already computes the last recorded stock movement; until now nothing showed it. Only for a viewer who sees stock.
     fields.stock && product.last_change_at ? [tr('inventory_check_last_change', 'Last stock change'), fmtDateTime24(product.last_change_at)] : null,
     ruleOnly && priceText ? [tr('product_discount', 'Discounts'), <span key="promotion" className="text-rose-600 dark:text-rose-300">{priceText(ruleOnly.usd, ruleOnly.khr ?? undefined)}</span>] : null,
     fields.received && received ? [tr('received_date', 'Received date'), fmtDateOnly(received)] : null,
   ]
   const shown = rows.flatMap(entry => entry ? [entry] : [])
+  const typed = String(draft?.count ?? '').trim()
+  const typedNumber = /^\d+(\.\d+)?$/.test(typed) ? Number(typed) : null
+  const badCount = typed !== '' && typedNumber === null
+  const differs = typedNumber !== null && now !== null && typedNumber !== now
+  const countWord = tr('inventory_check_count', 'Count'), reasonWord = tr('inventory_check_reason', 'Reason')
 
   return <ProductDetailModal p={detailRecord(product, fields)} visible={detailVisibility(product, fields)} report={false} fmtUSD={fmtUSD} fmtKHR={fmtKHR} navigateTo={navigateTo} t={key => t(key) ?? undefined} onClose={onClose}>
     {unavailable ? <p className={`mb-2 text-xs leading-relaxed ${amber}`}><Sentences text={tr('inventory_check_unavailable_member_hint', 'This original product is unavailable. Its saved check remains read-only.')} /></p> : null}
-    {shown.length ? <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-xs leading-relaxed" data-inventory-check-detail>
+    {/* The count goes into the same draft as the row: Submit on the list sends it. */}
+    {onCount ? <div className="mb-2 flex min-w-0 flex-wrap items-center gap-2 text-xs leading-relaxed" data-inventory-check-detail-count>
+      <label className="inline-flex shrink-0 items-center gap-2 font-medium text-gray-800 dark:text-gray-100">{countWord}
+        <input data-check-count type="text" inputMode="decimal" autoComplete="off" value={draft?.count ?? ''} readOnly={locked} placeholder={now === null ? '' : String(now)} aria-invalid={badCount || undefined} onFocus={event => event.currentTarget.select()} onChange={event => onCount(product, event.target.value)}
+          className={`h-11 w-20 rounded-lg border bg-white px-2 text-right text-sm tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 read-only:opacity-60 lg:h-9 dark:bg-gray-900 ${badCount ? 'border-red-500' : differs ? 'border-amber-500' : 'border-gray-300 dark:border-gray-600'}`} /></label>
+      {differs ? <span className={`shrink-0 font-semibold tabular-nums ${amber}`}>{signedDelta(Math.round((typedNumber! - now!) * 10000) / 10000)}</span> : null}
+      {differs && onNote ? <input data-check-reason type="text" maxLength={500} value={draft?.note ?? ''} readOnly={locked} placeholder={`${reasonWord} *`} aria-label={`${reasonWord}: ${product.name}`} aria-required="true" onChange={event => onNote(product, event.target.value)}
+        className="h-11 min-w-[8rem] flex-1 rounded-lg border border-gray-300 bg-white px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:h-9 dark:border-gray-600 dark:bg-gray-900" /> : null}
+    </div> : null}
+    {shown.length ? <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 text-xs leading-relaxed" data-inventory-check-detail>
       {shown.flatMap(([label, value]) => [<dt key={`${label}-label`} className="text-gray-500 leading-relaxed">{label}</dt>, <dd key={`${label}-value`} className="min-w-0 break-words text-right font-medium tabular-nums text-gray-800 dark:text-gray-100">{value}</dd>])}
     </dl> : null}
     {onFixStock || onSales || onOpenRequest ? <div className="mt-3 flex min-w-0 flex-wrap items-center justify-end gap-2" data-inventory-check-detail-actions>

@@ -4,6 +4,7 @@ import ScanSearchButton from '../shared/ScanSearchButton.tsx'
 import SearchInput from '../shared/SearchInput.tsx'
 import { isImeComposingKey } from '../../utils/imeComposition.ts'
 import { groupToAsk, type GroupChoice } from './inventoryCheckGroups.ts'
+import { dayLabel } from './inventoryCheckDays.ts'
 
 export type InventoryCheckFilters = {
   branchId: string
@@ -58,12 +59,16 @@ type Props = {
   wired?: boolean
   /** The groupings the server offers for this list (capabilities.groupings): the Group by choice exists only when it names some. */
   groupings?: readonly string[]
+  /** The dates products were last counted on, newest first, each with how many. They are a choice in Filters (owner, 27 Dec), not a row of their own. */
+  days?: ReadonlyArray<{ day: string; count?: number }>
+  checkedOn?: string
+  onCheckedOn?: (day: string) => void
   /** Inside a task's bar: on a phone Scan and Filters are as large as Back beside them. */
   touch?: boolean
   t: (key: string) => string
 }
 
-export default function InventoryCheckControls({ query, onQueryChange, onQuerySubmit, searchRef, scanLabelled = false, filters, onFiltersChange, onClear, fields, branches, brands = [], categories = [], inSession = false, showStateFilter = true, limited = {}, wired = false, groupings, touch = false, t }: Props) {
+export default function InventoryCheckControls({ query, onQueryChange, onQuerySubmit, searchRef, scanLabelled = false, filters, onFiltersChange, onClear, fields, branches, brands = [], categories = [], inSession = false, showStateFilter = true, limited = {}, wired = false, groupings, days = [], checkedOn = '', onCheckedOn, touch = false, t }: Props) {
   const soleBranch = branches.length === 1
   const choice = (key: typeof FILTER_KEYS[number], value: string, text: string): FilterOption => ({
     id: value === '' ? 'all' : value, label: text, active: filters[key] === value, onClick: () => onFiltersChange({ [key]: value }),
@@ -99,6 +104,10 @@ export default function InventoryCheckControls({ query, onQueryChange, onQuerySu
     id: 'branchId', label: t('branch'), searchable: true,
     options: [choice('branchId', '', t('all_branches')), ...branches.map(branch => choice('branchId', String(branch.id), branch.name))],
   })
+  if (days.length && onCheckedOn) sections.push({ id: 'checkedOn', label: t('inventory_check_last_checked'), options: [
+    { id: 'all', label: t('all'), active: checkedOn === '', onClick: () => onCheckedOn('') },
+    ...days.map(entry => ({ id: entry.day, label: entry.count === undefined ? dayLabel(entry.day) : `${dayLabel(entry.day)} · ${entry.count}`, active: checkedOn === entry.day, onClick: () => onCheckedOn(entry.day) })),
+  ] })
   // The wired page chooses a status in the chip rail above the list (one row, scrolling); the same choice is not repeated here.
   if (showStateFilter && !wired) sections.push(section('checkState', t('inventory_check_state'), inSession
     ? [['in_check', t('inventory_check_unstarted')], ['ok', t('done')], ['issue', t('inventory_check_status_differs')]]
@@ -106,7 +115,7 @@ export default function InventoryCheckControls({ query, onQueryChange, onQuerySu
   if (fields.stock) sections.push(section('stockState', t('stock_status'), [['in_stock', t('in_stock')], ['low_stock', t('low_stock')], ['out_of_stock', t('out_of_stock')]]))
   if (fields.brand && brands.length) sections.push(section('brand', t('brand'), brands.map(brand => [brand, brand]), true, limited.brands))
   if (fields.category && categories.length) sections.push(section('category', t('category'), categories.map(category => [category, category]), true, limited.categories))
-  const activeCount = countActiveFilters(filters, { branch: !soleBranch, state: showStateFilter && !wired, group: !!groupings?.length })
+  const activeCount = countActiveFilters(filters, { branch: !soleBranch, state: showStateFilter && !wired, group: !!groupings?.length }) + (checkedOn ? 1 : 0)
 
   return (
     <div className="flex min-w-0 items-center gap-1" data-inventory-check-controls data-inventory-check-search-row>

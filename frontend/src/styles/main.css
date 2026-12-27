@@ -868,6 +868,12 @@ body:has([data-page-bg])      { background-color: var(--ui-page-bg) !important; 
     max-height: calc(100 * var(--app-vh) - 1.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - var(--kb-inset, 0px));
     max-width: calc(100vw - 1.5rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
   }
+  /* The X of a window stands above its top right corner (owner, 27 Dec), so the title has the whole row. The panel leaves room for it. */
+  .window-close-above { position: relative; margin-top: 3rem; max-height: calc(100 * var(--app-vh) - 4.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - var(--kb-inset, 0px)); }
+  .window-close { position: absolute; right: 0; bottom: calc(100% + .25rem); z-index: 1; display: inline-flex; height: 2.75rem; width: 2.75rem; align-items: center; justify-content: center; border-radius: 9999px; border: 1px solid rgb(229 231 235); background: #fff; color: rgb(31 41 55); }
+  .window-close:hover { background: rgb(243 244 246); }
+  .window-close:focus-visible { outline: 2px solid rgb(59 130 246); outline-offset: 2px; }
+  .dark .window-close { border-color: rgb(75 85 99); background: rgb(31 41 55); color: #fff; }
   .scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 
   /* Barcode scanner sheet (BarcodeScannerModal.tsx): the camera view is the

@@ -227,18 +227,17 @@ export default function ProductDetailModal({
   // detail opened straight from a list row has the number but not the rows.
   const batchCount = visibleBatches.length || Number((p as { batch_count?: unknown }).batch_count || 0)
   const productId = Number(p.id)
-  // Label column: w-16 on phones, w-20 from sm; leading-snug lets a Khmer
-  // label take two lines. Every body row, the description included, uses it.
+  // The word stands right beside its value (owner, 27 Dec: no gap between Stock and 0).
   const Row = ({ label, children }: DetailRowProps) => (
-    <div className="flex min-w-0 gap-2">
-      <span className="w-16 shrink-0 pt-0.5 text-xs leading-snug text-gray-400 sm:w-20">{label}</span>
+    <div className="flex min-w-0 items-baseline gap-1.5">
+      <span className="shrink-0 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{label}</span>
       <span className="min-w-0 flex-1 text-sm text-gray-800 dark:text-gray-200">{children}</span>
     </div>
   )
   const PriceCell = ({ label, children }: PriceCellProps) => (
-    <div className="min-w-0 rounded-lg bg-gray-50 px-2.5 py-2 dark:bg-gray-700/40">
-      <div className="text-[11px] leading-tight text-gray-400">{label}</div>
-      <div className="mt-0.5 min-w-0 text-sm font-medium tabular-nums">{children}</div>
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+      <span className="shrink-0 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{label}</span>
+      <span className="min-w-0 text-sm font-medium tabular-nums">{children}</span>
     </div>
   )
 
@@ -282,7 +281,7 @@ export default function ProductDetailModal({
         The child floats (description, field history, cost calculation) are
         SIBLINGS of this overlay, never children -- see the note after it. */}
     <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4" onClick={onClose}>
-      <div className="modal-panel-safe flex w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-w-3xl sm:rounded-2xl dark:bg-gray-800" onClick={(event) => event.stopPropagation()}>
+      <div className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-w-3xl sm:rounded-2xl dark:bg-gray-800" onClick={(event) => event.stopPropagation()}>
         {/* items-start + gap-3: the thumbnail sits by the first title line
             and the gap is the guaranteed space before the X. */}
         <div className="flex items-start gap-3 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
@@ -303,9 +302,7 @@ export default function ProductDetailModal({
           </div>
           <div className="min-w-0 flex-1">
             <div className="min-w-0 font-bold text-gray-900 dark:text-white" {...copy(productName)}>
-              {/* Balanced wrap in this header only: two near-equal lines, no
-                  Khmer word orphaned on the second. */}
-              <EntityLink className="text-inherit no-underline hover:text-inherit hover:no-underline" page="products" anchor="hub:products:products" search={productName} navigate={navigateTo} title={T('open_product', 'Open product')}><ProductNameRail name={productName} className="[text-wrap:balance]" /></EntityLink>
+              <EntityLink className="text-inherit no-underline hover:text-inherit hover:no-underline" page="products" anchor="hub:products:products" search={productName} navigate={navigateTo} title={T('open_product', 'Open product')}><ProductNameRail name={productName} /></EntityLink>
             </div>
             {/* Brand first, then category, on ONE line that scrolls sideways
                 when long (scroll-x-clean has no touch-action, so a vertical
@@ -318,8 +315,8 @@ export default function ProductDetailModal({
               </div>
             ) : null}
           </div>
-          <button type="button" onClick={onClose} aria-label={T('close', 'Close')} className={toolbarIconButtonClassName}>
-            <X className="h-4 w-4" />
+          <button type="button" onClick={onClose} aria-label={T('close', 'Close')} className="window-close">
+            <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
 
@@ -395,13 +392,13 @@ export default function ProductDetailModal({
               </div>
 
               <div className="min-w-0 space-y-2.5 border-t border-gray-100 pt-2.5 dark:border-gray-700 sm:border-t-0 sm:pl-5 sm:pt-0">
-                {canViewCosts || showPrice ? <div className="grid grid-cols-2 gap-2" data-detail-price-row="cost-wholesale">
-                  {canViewCosts ? <PriceCell label={T('label_cost', 'Cost')}>
+                {canViewCosts || showPrice ? <div className="grid grid-cols-2 gap-x-3" data-detail-price-row="cost-wholesale">
+                  {canViewCosts ? <PriceCell label={T('cost', 'Cost')}>
                     <button type="button" onClick={() => setCostFloatOpen(true)} className={`text-left ${VALUE_TONE.cost} decoration-dotted underline-offset-2 hover:underline`} title={T('cost_breakdown_title', 'Calculated cost price')} aria-label={T('cost_breakdown_title', 'Calculated cost price')}><CostValue value={costUsdValue} fmt={fmtUSD} t={(key) => T(key, '')} /></button>
-                    {purchaseKhr !== null ? <span className="ml-2 text-xs font-normal text-gray-400">{fmtKHR(purchaseKhr)}</span> : null}
+                    {purchaseKhr !== null && (purchaseKhr > 0 || !costUsdValue) ? <span className="ml-2 text-xs font-normal text-gray-400">{fmtKHR(purchaseKhr)}</span> : null}
                     {p.cost_needs_review === true ? <span className="mt-1 block text-xs font-normal text-amber-700 dark:text-amber-400">{T('merge_cost_needs_review', 'Cost needs review')}</span> : null}
                   </PriceCell> : null}
-                  {showPrice ? <PriceCell label={T('wholesale_price', 'Wholesale price')}>
+                  {showPrice ? <PriceCell label={T('wholesale_short', 'Wholesale')}>
                     {(wholesaleUsd > 0 || wholesaleKhr > 0) ? (
                       <>
                         <span className={VALUE_TONE.wholesale}>{priceText(fmtUSD, wholesaleUsd)}</span>
@@ -410,8 +407,8 @@ export default function ProductDetailModal({
                     ) : <span className="text-gray-300 dark:text-gray-600">—</span>}
                   </PriceCell> : null}
                 </div> : null}
-                {showPrice ? <div className="grid grid-cols-2 gap-2" data-detail-price-row="selling-margin">
-                  <PriceCell label={T('label_selling_price', 'Selling price')}>
+                {showPrice ? <div className="grid grid-cols-2 gap-x-3 !mt-1" data-detail-price-row="selling-margin">
+                  <PriceCell label={T('selling', 'Selling')}>
                     <span className={VALUE_TONE.selling}>{priceText(fmtUSD, sellingUsd)}</span>
                     {sellingKhr > 0 ? <span className="ml-2 text-xs font-normal text-gray-400">{priceText(fmtKHR, sellingKhr)}</span> : null}
                   </PriceCell>
@@ -441,7 +438,7 @@ export default function ProductDetailModal({
                     )
                   ) : null}
                   {stockQuantity <= outOfStockThreshold ? (
-                    <span className="badge-red ml-2">{T('out_of_stock', 'Out of stock')}</span>
+                    <span className="badge-red ml-2">{T('out_of_stock', 'No stock')}</span>
                   ) : stockQuantity <= lowStockThreshold ? (
                     <span className="badge-yellow ml-2">{T('low_stock', 'Low stock')}</span>
                   ) : (
