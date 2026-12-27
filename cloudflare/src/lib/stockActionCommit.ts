@@ -611,10 +611,12 @@ export async function applyUnifiedStockSale(db: D1Compat, input: UnifiedStockSal
   const branchParams = Object.fromEntries(branchIds.map((branchId, index) => [`branchId${index}`, branchId]))
   // role: a sale line is allowed by the branch ROLE (LC Store sells); the name is only a label.
   const branchRows = await db.prepare(`
-    SELECT id, name, role, is_active FROM branches
+    SELECT id, name, role, is_active, (SELECT value FROM settings WHERE key = 'exchange_rate') AS shop_rate FROM branches
     WHERE id IN (${branchIds.map((_, index) => `@branchId${index}`).join(', ')})
-  `).all<{ id: number; name: string | null; role: string | null; is_active: number | null }>(branchParams)
+  `).all<{ id: number; name: string | null; role: string | null; is_active: number | null; shop_rate: string | null }>(branchParams)
   if (branchRows.length !== branchIds.length) throw new Error('Sale branch does not exist')
+  // The shop's own rate and the riel of every amount, as the till books them.
+  const exchangeRate = Number(branchRows[0].shop_rate) > 0 ? Number(branchRows[0].shop_rate) : 4100
   const unsellableBranch = firstUnsellableBranch(branchRows)
   if (unsellableBranch || branchRows.some((branch) => Number(branch.is_active ?? 1) !== 1)) throw new Error(WAREHOUSE_NOT_SELLABLE_ERROR)
   const branchNameById = new Map(branchRows.map((branch) => [Number(branch.id), String(branch.name || '').trim()]))
@@ -794,11 +796,11 @@ export async function applyUnifiedStockSale(db: D1Compat, input: UnifiedStockSal
   statements.push({
     sql: `INSERT INTO sales (
             receipt_number, client_request_id, cashier_name, branch_id, branch_name,
-            payment_method, payment_currency, subtotal_usd, total_usd, amount_paid_usd,
+            payment_method, payment_currency, exchange_rate, subtotal_usd, subtotal_khr, total_usd, total_khr, amount_paid_usd,
             loyalty_accrual, sale_status, notes, items, creation_snapshot_json, created_at, updated_at
           )
           SELECT @receiptNumber, @clientRequestId, 'Unified stock import', @branchId, @branchName,
-            'Cash', 'USD', @subtotalUsd, @subtotalUsd, @subtotalUsd,
+            'Cash', 'USD', @exchangeRate, @subtotalUsd, @subtotalKhr, @subtotalUsd, @subtotalKhr, @subtotalUsd,
             ${loyaltyAccrualSql()}, 'completed', @notes, @items, @creationSnapshotJson, @soldAt, CURRENT_TIMESTAMP
           WHERE ${guard}`,
     params: {
@@ -806,7 +808,9 @@ export async function applyUnifiedStockSale(db: D1Compat, input: UnifiedStockSal
       receiptNumber,
       branchId,
       branchName,
+      exchangeRate,
       subtotalUsd,
+      subtotalKhr: multiplyMoney4(subtotalUsd, exchangeRate),
       notes: `Unified stock import ${jobId}, group ${saleGroupKey}`,
       items: itemSnapshot,
       creationSnapshotJson,
@@ -822,17 +826,19 @@ export async function applyUnifiedStockSale(db: D1Compat, input: UnifiedStockSal
     const primaryAllocation = line.allocations[0]
     statements.push({
       sql: `INSERT INTO sale_items (
-              sale_id, product_id, product_name, quantity, unit, applied_price_usd,
-              cost_price_usd, total_usd, branch_id, price_mode, base_price_usd,
+              sale_id, product_id, product_name, quantity, unit, applied_price_usd, applied_price_khr,
+              cost_price_usd, total_usd, total_khr, branch_id, price_mode, base_price_usd, base_price_khr,
               batch_id, batch_label, batch_expiry_date
             )
             SELECT (SELECT id FROM sales WHERE client_request_id = @clientRequestId AND client_request_id <> ''),
-              @productId, @productName, @quantity, 'pcs', @sellingPriceUsd,
-              @costPriceUsd, @totalUsd, @branchId, 'selling', @sellingPriceUsd,
+              @productId, @productName, @quantity, 'pcs', @sellingPriceUsd, @sellingPriceKhr,
+              @costPriceUsd, @totalUsd, @totalKhr, @branchId, 'selling', @sellingPriceUsd, @sellingPriceKhr,
               @batchId, @batchLabel, @batchExpiryDate
             WHERE ${guard}`,
       params: {
         ...common, ...line, costPriceUsd, totalUsd,
+        sellingPriceKhr: multiplyMoney4(line.sellingPriceUsd, exchangeRate),
+        totalKhr: multiplyMoney4(totalUsd, exchangeRate),
         batchId: primaryAllocation?.batchId ?? null,
         batchLabel: primaryAllocation?.lotCode ?? null,
         batchExpiryDate: primaryAllocation?.expiryDate ?? null,
