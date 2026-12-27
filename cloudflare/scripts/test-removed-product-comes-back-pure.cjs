@@ -243,6 +243,28 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
   })
   pass('two people at once and the same request twice bring it back once')
 
+  // "Is the same product on sale already?" reads the few products of that name, not every product on sale once for each one brought back.
+  await world.run(async () => {
+    shop.as = 'till'
+    const texts = new Set(), { db } = world.live(), originals = { prepare: db.prepare, statement: db.statement }
+    for (const name of Object.keys(originals)) if (originals[name]) db[name] = function (sql, ...rest) { if (/t\.name_key=/.test(sql)) texts.add(sql); return originals[name].call(this, sql, ...rest) }
+    try {
+      const sale = await sellAll()
+      await removeIt('clean-up')
+      shop.ok(await shop.returnItems(sale, [{ item: lineOf(sale), quantity: 1 }]), 'brought back')
+      const again = await sellAll(1)
+      await removeIt('clean-up')
+      world.stockWrite(() => world.exec(`INSERT INTO products(name,barcode,selling_price_usd,is_active) SELECT name,barcode,selling_price_usd,1 FROM products WHERE id=${MASK}`))
+      shop.refused(await shop.returnItems(again, [{ item: lineOf(again), quantity: 1 }]), 'removed_product_twin', 'another product has replaced it')
+    } finally { for (const [name, original] of Object.entries(originals)) if (original) db[name] = original }
+    assert.ok(texts.size >= 2, `the write and the refusal ask it (${texts.size})`)
+    for (const sql of texts) {
+      const steps = world.rows(`EXPLAIN QUERY PLAN ${sql}`, ...Array(new Set(sql.match(/\?\d+|\?|@\w+/g) || []).size).fill('[]')).map((row) => row.detail).filter((step) => /\bt\b/.test(step))
+      assert.ok(steps.length && steps.every((step) => /idx_products_name_key_pg/.test(step)), steps.join(' | '))
+    }
+  })
+  pass('the question about a twin finds it by the name')
+
   world.dispose()
   console.log(`\n${passed} passed (branch ${SHOP})`)
 })().catch((error) => { console.error(error); process.exit(1) })

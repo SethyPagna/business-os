@@ -75,8 +75,11 @@ const ids = (values: readonly number[]) => JSON.stringify([...new Set(values.map
 const mergedAwaySql = (p: string) => `(EXISTS(SELECT 1 FROM product_batches WHERE variant_product_id=${p}.id AND merge_deactivated_at IS NOT NULL)
   OR COALESCE((SELECT a.action FROM audit_logs a WHERE a.entity='product' AND a.entity_id=CAST(${p}.id AS TEXT)
     AND a.action IN ('merge_duplicate','delete','zero_quantity_delete','${BACK}','${AGAIN}') ORDER BY a.id DESC LIMIT 1),'')='merge_duplicate')`
-/** The product rule for "the same product" (lib/productIdentity.ts): the same name, and barcodes that do not contradict each other. */
-const twinSql = (p: string) => `EXISTS(SELECT 1 FROM products t WHERE t.name_key=${p}.name_key AND t.is_active=1 AND t.id<>${p}.id
+/**
+ * The product rule for "the same product" (lib/productIdentity.ts): the same name, and barcodes that do not contradict each other. The + makes SQLite look
+ * among the products of that name; without it, it reads every product on sale.
+ */
+const twinSql = (p: string) => `EXISTS(SELECT 1 FROM products t WHERE t.name_key=${p}.name_key AND +t.is_active=1 AND t.id<>${p}.id
   AND (NOT ${identityBarcodeIsRealSql('t.barcode')} OR NOT ${identityBarcodeIsRealSql(`${p}.barcode`)} OR ${identityBarcodeKeySql('t.barcode')}=${identityBarcodeKeySql(`${p}.barcode`)}))`
 /** A received date that stayed behind on another, removed product: the line moved to the kept one. */
 const strandedDateSql = `pb.id IN (SELECT value FROM json_each(@dates)) AND dp.is_active IS NOT 1
