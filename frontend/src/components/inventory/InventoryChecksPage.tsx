@@ -448,11 +448,13 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const boardBranches = data?.branches?.length ? data.branches : taskBranches ?? []
   const boardWord = branchId || selection.look || (boardBranches.length > 1 && boardBranches.length <= TASK_BOARDS_MAX_BRANCHES ? boardBranches.map(branch => branch.id).sort((a, b) => a - b).join(',') : '')
   const severalBoards = boardWord.includes(',')
-  const tasks = useInventoryCheckTasks({ boundary, branchId: taskId ? branchId : boardWord, enabled: section === 'tasks',taskId, writeScope, current, t, tr, askToConfirm, unknownSaveKey, canWriteToServer })
+  const listScope = useMemo(() => ({ ...(sessionRange.startDate ? { startDate: sessionRange.startDate } : {}), ...(sessionRange.endDate ? { endDate: sessionRange.endDate } : {}), ...(sessionFilters.mine ? { mine: 1 as const } : {}) }),
+    [sessionRange.startDate, sessionRange.endDate, sessionFilters.mine])
+  const tasks = useInventoryCheckTasks({ boundary, branchId: taskId ? branchId : boardWord, scope: taskId ? undefined : listScope, enabled: section === 'tasks',taskId, writeScope, current, t, tr, askToConfirm, unknownSaveKey, canWriteToServer })
   useEffect(() => { if (hubSection === 'sessions' && oneList && tasks.answered && !tasks.off) setSection('tasks') }, [hubSection, oneList, tasks.answered, tasks.off])
   // The counts made outside a task, read once the board of this branch has answered and again when it changes or the page is refreshed. Their closed pages follow the board's.
   const answeredWord = tasks.board ? (tasks.board.branchIds ? [...tasks.board.branchIds].sort((a, b) => a - b).join(',') : String(tasks.board.branchId)) : ''
-  const outside = useInventoryCheckOutsideCounts(boundary, taskBoard && answeredWord === boardWord ? boardWord : '',tasks.closedPage, `${refresh}:${tasks.board?.version ?? ''}`, tasks.answered)
+  const outside = useInventoryCheckOutsideCounts(boundary, taskBoard && answeredWord === boardWord ? boardWord : '',tasks.closedPage, `${refresh}:${tasks.board?.version ?? ''}`, tasks.answered, listScope)
   const { group: groupChoice, ...listFilters } = filters
   // The date chips filter the product list only: inside a session and inside a task the date is not part of the question.
   const params: QueryParams = { ...listFilters, query: appliedQuery, page, pageSize, sessionId, checkState: filters.checkState, checkedOn: !sessionId && section === 'products' ? filters.checkedOn : '', ...(taskView ? { taskId } : {}) }
@@ -1635,9 +1637,10 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         {/* Pinned: dates (with the Stats chip), then search / scan / Filters beside the context bar, then the column header. Open stat cards scroll inside the cap. */}
         <div className={`sticky top-0 z-30 -mx-3 max-h-[calc(70*var(--app-vh))] min-w-0 space-y-1 overflow-y-auto bg-gray-50 px-3 pb-1 pt-2 dark:bg-gray-900 ${sheetHeader ? 'lg:!-mb-2 lg:pb-0' : ''}`} data-inventory-check-pinned>
           {taskBoard
-            ? <TasksHeader t={t} branches={branches} branchId={branchId || selection.look || ''} states={taskStates} onStates={setTaskStates} issue={access.canIssueTasks} issueBlocked={severalBoards ? tr('inventory_check_count_blocked_branch', 'Choose a branch first.') : headerIssueBlocked} busy={tasks.busy}
+            ? <><TasksHeader t={t} mine={sessionFilters.mine} onMine={mine => setSessionFilters(previous => ({ ...previous, mine }))} branches={branches} branchId={branchId || selection.look || ''} states={taskStates} onStates={setTaskStates} issue={access.canIssueTasks} issueBlocked={severalBoards ? tr('inventory_check_count_blocked_branch', 'Choose a branch first.') : headerIssueBlocked} busy={tasks.busy}
               onBranch={word => onSelect({ branchId: word.includes(',') ? '' : word, sessionId: '', ...(word.includes(',') ? { look: word } : {}), ...(branches.length ? { knownBranches: branches } : {}) })}
               onIssue={() => { issueIntent.current = true; setSection('products') }} />
+              <StatsRangeRow layout="scroll" compactRange range={sessionRange} t={t} onRangeChange={setSessionRange} /></>
             : section === 'sessions'
             ? <StatsRangeRow layout="scroll" compactRange range={sessionRange} disabled={controlsLocked} t={t} onRangeChange={value => { if (!controlsLocked) { setSessionRange(value); setPage(1) } }}
               leading={<fieldset disabled={controlsLocked} className="min-w-0 shrink-0" data-inventory-check-query-lock>

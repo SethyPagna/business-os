@@ -22,11 +22,14 @@ type Translator = (key: string) => string | null | undefined
 const label = (t: Translator, key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
 
 /** The board's header line: the branch (a label, or the Branch menu when there are several) and the labelled Issue button for someone who may issue. */
-export function TasksHeader({ t, branches, branchId, onBranch, issue, issueBlocked, onIssue, busy, states = '', onStates }: {
+export function TasksHeader({ t, branches, branchId, onBranch, issue, issueBlocked, onIssue, busy, states = '', onStates, mine = false, onMine }: {
   t: Translator
   /** The chosen list states, a comma list ('' is All). */
   states?: string
   onStates?: (states: string) => void
+  /** Only the viewer's own tasks and counts. */
+  mine?: boolean
+  onMine?: (mine: boolean) => void
   branches: ReadonlyArray<{ id: number; name: string }>
   branchId: string
   onBranch: (id: string) => void
@@ -45,11 +48,15 @@ export function TasksHeader({ t, branches, branchId, onBranch, issue, issueBlock
       id: value, label: text, active: isMultiActive(states, value), onClick: () => { const next = toggleMultiValue(states, value); onStates?.(next === 'all' ? '' : next) },
     })),
   ] }]
+  if (onMine) stateSections.push({ id: 'creator', label: label(t, 'inventory_check_created_by', 'Created by'), options: [
+    { id: 'all', label: label(t, 'all', 'All'), active: !mine, onClick: () => onMine(false) },
+    { id: 'mine', label: label(t, 'inventory_check_filter_creator_mine', 'Mine'), active: mine, onClick: () => onMine(true) },
+  ] })
   return <div className="flex min-w-0 items-center gap-1" data-inventory-check-tasks-header>
     {/* All, one or several branches for looking (A240); one branch is a label. */}
     <BranchPick branches={[...branches]} value={chosenBranchIds(branchId)} onChange={ids => onBranch([...ids].sort((a, b) => a - b).join(','))} t={t} className="max-w-[9rem] sm:max-w-none" />
     <span className="min-w-0 flex-1" />
-    {onStates ? <FilterMenu label={label(t, 'filters', 'Filters')} activeCount={states ? 1 : 0} sections={stateSections} onClear={() => onStates('')} iconOnly large /> : null}
+    {onStates ? <FilterMenu label={label(t, 'filters', 'Filters')} activeCount={(states ? 1 : 0) + (mine ? 1 : 0)} sections={stateSections} onClear={() => { onStates(''); onMine?.(false) }} iconOnly large /> : null}
     {issue ? <>
       {issueBlocked ?<InfoHint text={issueBlocked} label={issueBlocked} /> : null}
       <button type="button" data-task-issue className="btn-primary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs aria-disabled:cursor-not-allowed aria-disabled:opacity-60 lg:min-h-10" aria-disabled={issueBlocked || busy ? true : undefined} title={issueBlocked || issueText}

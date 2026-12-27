@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { readInventoryCheckOutsideCounts, type InventoryCheckOutsideCounts, type InventoryCheckSession } from '../../api/inventoryChecksTransport.ts'
+import { readInventoryCheckOutsideCounts, type InventoryCheckListScope, type InventoryCheckOutsideCounts, type InventoryCheckSession } from '../../api/inventoryChecksTransport.ts'
 
 export const OUTSIDE_PAGE_SIZE = 20
 
@@ -25,14 +25,15 @@ const held = new Map<string, InventoryCheckOutsideCounts>()
  * The counts made outside a task, for the Tasks page: shown while `branchId` is given (the board is on screen) and read once the board has answered (`ready`), again when
  * `stamp` changes (the board's version or a refresh). A re-read keeps what is shown until the new answer arrives, so no row moves.
  */
-export function useInventoryCheckOutsideCounts(boundary: string, branchId: string, page: number, stamp: string, ready: boolean): OutsideCounts {
-  const key = branchId ? `${boundary}:${branchId}` : ''
+export function useInventoryCheckOutsideCounts(boundary: string, branchId: string, page: number, stamp: string, ready: boolean, scope: InventoryCheckListScope = {}): OutsideCounts {
+  const scopeKey = `${scope.startDate ?? ''}|${scope.endDate ?? ''}|${scope.mine ?? ''}`
+  const key = branchId ? `${boundary}:${branchId}:${scopeKey}` : ''
   const [loaded, setLoaded] = useState<{ key: string; data: InventoryCheckOutsideCounts | null; failed: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (!key || !ready) return
     const controller = new AbortController()
-    readInventoryCheckOutsideCounts({ branchId, page, pageSize: OUTSIDE_PAGE_SIZE }, controller.signal).then(data => {
+    readInventoryCheckOutsideCounts({ branchId, page, pageSize: OUTSIDE_PAGE_SIZE, ...scope }, controller.signal).then(data => {
       if (controller.signal.aborted) return
       // An older Worker ignores `view` and answers the whole list: that is not this list.
       const usable = data?.view === 'outside' && Array.isArray(data.active) && Array.isArray(data.items)

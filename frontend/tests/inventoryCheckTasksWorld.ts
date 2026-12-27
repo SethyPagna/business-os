@@ -150,8 +150,8 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
       },
       readInventoryCheckSessionUnitsAll: async () => ({ units: [] }),
       readInventoryCheckHistory: async (id: string) => { record('history', { id }); return { items: [], total: 0, page: 1, pageSize: 20 } },
-      readInventoryCheckTasks: async (branchId: string | number, _signal?: AbortSignal, closedPage = 1) => {
-        record('tasks', { branchId, closedPage })
+      readInventoryCheckTasks: async (branchId: string | number, _signal?: AbortSignal, closedPage = 1, filters: Record<string, unknown> = {}) => {
+        record('tasks', { branchId, closedPage, ...filters })
         if (world.boardStatus === 404) throw Object.assign(new Error('Not found'), { status: 404, code: 'not_found' })
         fail('board')
         if (world.hold) await world.hold

@@ -151,7 +151,9 @@ export type InventoryCheckSessionsParams = QueryParams & {
 /** The counts no task row stands for (`view=outside`): the waiting and open ones whole, the rest a page at a time. */
 export type InventoryCheckOutsideCounts = { view: 'outside'; active: InventoryCheckSession[]; activeMore?: boolean; items: InventoryCheckSession[]; total: number; page: number; pageSize: number }
 
-export function readInventoryCheckOutsideCounts(params: { branchId: string; page: number; pageSize: number; mine?: 1 }, signal?: AbortSignal): Promise<InventoryCheckOutsideCounts> {
+/** What narrows the Tasks list at the server: business days (the day a task was issued or a count was started) and only the viewer's own. */
+export type InventoryCheckListScope = { startDate?: string; endDate?: string; mine?: 1 }
+export function readInventoryCheckOutsideCounts(params: { branchId: string; page: number; pageSize: number } & InventoryCheckListScope, signal?: AbortSignal): Promise<InventoryCheckOutsideCounts> {
   return apiFetch('GET', appendQuery(`${base}/sessions`, buildQueryString({ view: 'outside', ...params })), undefined, undefined, { signal })
 }
 export type InventoryCheckHistoryEvent = {
@@ -314,8 +316,8 @@ export function changeInventoryCheckSession(scope: InventoryCheckWriteScope, act
 }
 
 /** The branch's count tasks: every open one, then the latest closed ones. 404 while the list switch is off (the page then shows no Tasks). */
-export function readInventoryCheckTasks(branchId: string | number, signal?: AbortSignal, closedPage = 1): Promise<InventoryCheckTasksAnswer> {
-  return apiFetch('GET', appendQuery(`${base}/tasks`, buildQueryString({ branchId, ...(closedPage > 1 ? { closedPage } : {}) })), undefined, undefined, { signal })
+export function readInventoryCheckTasks(branchId: string | number, signal?: AbortSignal, closedPage = 1, scope: InventoryCheckListScope = {}): Promise<InventoryCheckTasksAnswer> {
+  return apiFetch('GET', appendQuery(`${base}/tasks`, buildQueryString({ branchId, ...(closedPage > 1 ? { closedPage } : {}), ...scope })), undefined, undefined, { signal })
 }
 
 /** One event of a task's history (details read). `reason` only on a reopen. */

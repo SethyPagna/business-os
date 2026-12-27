@@ -163,6 +163,26 @@ const chooseState = async (surface: Surface, option: string) => {
   await surface.unmount()
 }
 
+// ---- a date range and "Mine" narrow the tasks and the counts at the server, so old ones can be found (lead, 27 Dec) ----
+{
+  reset(); newViewer(13)
+  const surface = await mount()
+  const asked = (route: string) => world.calls.filter(call => call.route === route).at(-1)!.params
+  assert.equal(asked('outside').startDate, undefined, 'no date until one is chosen')
+  await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.textContent === words.today, words.today))
+  assert.ok(asked('outside').startDate && asked('outside').endDate, 'the counts are asked for those days')
+  assert.equal(asked('tasks').startDate, asked('outside').startDate, 'and so are the tasks')
+  assert.equal(asked('tasks').endDate, asked('outside').endDate)
+  await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === words.filters, 'Filters'))
+  const section = () => surface.find(node => node.getAttribute('data-filter-menu-section') === 'creator', 'created by')
+  if (!section().querySelectorAll('[role="option"]').length) await surface.click(surface.button(/./, section()))
+  await surface.click(surface.find(node => node.getAttribute('role') === 'option' && section().contains(node) && node.textContent === words.inventory_check_filter_creator_mine, 'Mine'))
+  assert.equal(asked('outside').mine, 1, 'only my counts')
+  assert.equal(asked('tasks').mine, 1, 'and only my tasks')
+  assert.equal(asked('tasks').startDate, asked('outside').startDate, 'the days stay')
+  await surface.unmount()
+}
+
 forgetDeviceDrafts()
 await world.harness.close()
 console.log('inventoryCheckOneList passed: one list, one row design, counts added without rows moving, the old entry gone')

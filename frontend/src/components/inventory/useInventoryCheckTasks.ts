@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { approveInventoryCheckCount, approveInventoryCheckTask, closeInventoryCheckTask, issueInventoryCheckTask, pickupInventoryCheckTask, readInventoryCheckTasks, releaseInventoryCheckTask, type InventoryCheckTask, type InventoryCheckTaskScope, type InventoryCheckTasksAnswer, type InventoryCheckWriteScope } from '../../api/inventoryChecksTransport.ts'
+import { approveInventoryCheckCount, approveInventoryCheckTask, closeInventoryCheckTask, issueInventoryCheckTask, pickupInventoryCheckTask, readInventoryCheckTasks, releaseInventoryCheckTask, type InventoryCheckListScope, type InventoryCheckTask, type InventoryCheckTaskScope, type InventoryCheckTasksAnswer, type InventoryCheckWriteScope } from '../../api/inventoryChecksTransport.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import { startVisibleInterval } from '../../utils/visibilityPolling.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
@@ -38,6 +38,8 @@ type Args = {
   branchId: string
   /** The board (or a task view) is on screen: it is read now, and again when the app returns to the foreground. Nothing else reads it, and nothing polls. */
   enabled: boolean
+  /** The date range and "Mine" chosen on the list. */
+  scope?: InventoryCheckListScope
   /** The task a task view shows: a hand back (mine true, then false) is noticed on the board read. */
   taskId: string
   writeScope: InventoryCheckWriteScope
@@ -53,10 +55,13 @@ type Attempt = { requestId: string; scope?: InventoryCheckTaskScope }
 
 export function useInventoryCheckTasks(args: Args) {
   const { boundary, branchId, enabled } = args
-  const [closedPageState, setClosedPageState] = useState({ branchId, page: 1 })
-  const closedPage = closedPageState.branchId === branchId ? closedPageState.page : 1
-  const setClosedPage = useCallback((page: number) => setClosedPageState({ branchId, page: Math.max(1, page) }), [branchId])
-  const key = `${boundary}:${branchId}:${closedPage}`
+  const scope = args.scope ?? {}, scopeKey = `${scope.startDate ?? ''}|${scope.endDate ?? ''}|${scope.mine ?? ''}`
+  // Another branch or another filter starts again at the first closed page.
+  const listed = `${branchId}|${scopeKey}`
+  const [closedPageState, setClosedPageState] = useState({ listed, page: 1 })
+  const closedPage = closedPageState.listed === listed ? closedPageState.page : 1
+  const setClosedPage = useCallback((page: number) => setClosedPageState({ listed, page: Math.max(1, page) }), [listed])
+  const key = `${boundary}:${listed}:${closedPage}`
   for (const existing of [...held.keys()]) if (!existing.startsWith(`${boundary}:`)) held.delete(existing)
   const [board, setBoard] = useState<InventoryCheckTasksAnswer | null>(() => held.get(key) ?? null)
   const [loading, setLoading] = useState(!held.has(key))
@@ -77,6 +82,7 @@ export function useInventoryCheckTasks(args: Args) {
   const live = useRef(true)
   const argsRef = useRef(args)
   argsRef.current = args
+  const drawnKey = useRef(key)
   useEffect(() => { live.current = true; return () => { live.current = false; abort.current?.abort() } }, [])
 
   const refresh = useCallback(async () => {
@@ -85,7 +91,7 @@ export function useInventoryCheckTasks(args: Args) {
     const controller = new AbortController()
     abort.current = controller
     try {
-      const answer = await readInventoryCheckTasks(branchId, controller.signal, closedPage)
+      const answer = await readInventoryCheckTasks(branchId, controller.signal, closedPage, argsRef.current.scope)
       if (controller.signal.aborted || !live.current || !argsRef.current.current()) return
       const watched = argsRef.current.taskId
       const before = watched ? latest.current?.items.find(item => item.id === watched) : undefined
@@ -93,8 +99,8 @@ export function useInventoryCheckTasks(args: Args) {
       if (before?.mine === true && after && after.mine === false && after.status === 'open') setHandedBack(true)
       else if (after?.mine === true) setHandedBack(false)
       // The same board version: nothing changed, so the rows already on screen are kept as they are (no redraw).
-      const unchanged = latest.current?.version === answer.version && latest.current.closed?.page === answer.closed?.page
-      if (!unchanged) { held.set(key, answer); latest.current = answer; setBoard(answer) }
+      const unchanged = drawnKey.current === key && latest.current?.version === answer.version && latest.current.closed?.page === answer.closed?.page
+      if (!unchanged) { held.set(key, answer); drawnKey.current = key; latest.current = answer; setBoard(answer) }
       setFailed(false); setRefusal(''); setLoading(false); setAnswered(true)
     } catch (cause) {
       if (controller.signal.aborted || !live.current || !argsRef.current.current()) return
