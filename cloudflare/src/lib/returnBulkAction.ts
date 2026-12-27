@@ -44,6 +44,8 @@ export const RETURN_BULK_LIMIT = 25
 // callCounting: statementsUsed is in D1 calls and the whole batch is one call (lib/callCounting.ts); absent or false is the statement count.
 export type ReturnBulkQueryBudget = { statementsUsed(): number; reserveStatements: number; callCounting?: boolean }
 const RETURN_BULK_MOVEMENT_LIMIT = 256
+// The column default of sales and returns (0001_init.sql), as in routes/returns.ts: only for a sale and a return that both carry no rate.
+const DEFAULT_EXCHANGE_RATE = 4100
 
 type Row = Record<string, unknown>
 type Statement = { sql: string; params: Record<string, unknown> }
@@ -672,7 +674,7 @@ async function planStatusMoney(db: D1Compat, members: Member[], rows: readonly R
       const lowered = { before: Number(stored.owed_reduction_usd) || 0, after: plan.owedReductionUsd.get(id)! }
       const due = refundCashUsd(stored.total_refund_usd, lowered.after), was = refundCashUsd(stored.total_refund_usd, lowered.before)
       const row = rows.find(candidate => Number(candidate.id) === id) ?? {}
-      const rate = Number(money.sale.exchange_rate) > 0 ? Number(money.sale.exchange_rate) : Number(row.exchange_rate)
+      const rate = [money.sale.exchange_rate, row.exchange_rate].map(Number).find(value => value > 0) ?? DEFAULT_EXCHANGE_RATE
       let refund: ReturnType<typeof requestedRefund> = null
       try {
         refund = requestedRefund(request.items.find(item => item.id === id) ?? {}, { dueUsd: due, rate, methods: settings?.methods, kinds: settings?.kinds })
