@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import X from 'lucide-react/dist/esm/icons/x.js'
+import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import { nextTrapIndex, PORTAL_FOCUSABLE_SELECTOR } from './portalFocusTrap.ts'
 
 type CopyFn = (key: string, fallback?: string, fallbackKm?: string) => string
@@ -25,6 +26,7 @@ export default function PortalSheet({ label, copy, onClose, corner, children }: 
   corner?: ReactNode
   children: ReactNode
 }) {
+  useVisualViewportInset()
   const panelRef = useRef<HTMLDivElement | null>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
@@ -61,7 +63,7 @@ export default function PortalSheet({ label, copy, onClose, corner, children }: 
   }, [])
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/50 sm:items-center" onClick={onClose}>
+    <div className="keyboard-room fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/50 sm:items-center" onClick={onClose}>
       <div
         ref={panelRef}
         tabIndex={-1}
@@ -84,7 +86,7 @@ export default function PortalSheet({ label, copy, onClose, corner, children }: 
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="max-h-[calc(85*var(--app-vh))] overflow-y-auto overscroll-contain px-5 pb-5 pt-3">{children}</div>
+        <div className="max-h-modal-85 overflow-y-auto overscroll-contain px-5 pb-5 pt-3">{children}</div>
       </div>
     </div>
   )

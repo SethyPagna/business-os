@@ -3,6 +3,7 @@ import X from 'lucide-react/dist/esm/icons/x.js'
 import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
 import { useFormDirty } from '../../utils/formDirty.ts'
 import { useCloseGuard } from '../../utils/useCloseGuard.ts'
+import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 
 type QuickAddModalProps = {
   title: ReactNode
@@ -19,6 +20,7 @@ type QuickAddModalProps = {
 }
 
 export default function QuickAddModal({ title, children, onSave, onClose, saving = false, saveDisabled = false, formValue, t }: QuickAddModalProps) {
+  useVisualViewportInset()
   const { dirty } = useFormDirty(formValue)
   const titleId = useId()
   // The X and Cancel share one guarded close; saving blocks both already.
@@ -26,7 +28,7 @@ export default function QuickAddModal({ title, children, onSave, onClose, saving
   const requestClose = guard.requestClose
   const T = (key: string, fallback: string) => (typeof t === 'function' ? t(key) : fallback)
   return (
-    <div className="window-close-room fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+    <div className="keyboard-room window-close-room fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <div className="window-close-above flex max-h-modal-90 w-full max-w-md flex-col rounded-2xl bg-white shadow-2xl dark:bg-gray-800 fade-in">
         <div className="flex items-center justify-between px-5 pt-5 pb-4 border-b border-gray-200 dark:border-gray-700">
           <h2 id={titleId} className="text-base font-bold text-gray-900 dark:text-white">{title}</h2>

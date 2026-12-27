@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 import { launchResolveFixture } from './resolveBrowserFixture.ts'
 
 // 27 Dec 2026, three faults of the same kind, each seen in a real browser:
@@ -14,13 +15,54 @@ const sources = files(root).map(path => ({ name: path.slice(root.length + 1).rep
 assert.ok(sources.length > 300, 'control: the sources were read')
 assert.deepEqual(sources.filter(({ text }) => /\sinert=\{/.test(text)).map(({ name }) => name), [], 'no inert={...} prop: use useInert (shared/useInert.ts)')
 
-// A window drawn by hand that holds a field keeps the keyboard's height current. The storefront's sheets have no field a keyboard could hide.
-const FIELD = /<input\b|<textarea\b|<NumberInput\b|<SearchField\b|<MoneyInput\b|<PasswordInput\b/
-// Its form is the shared Modal; what it draws by hand are two notices without a field.
-const NOTICES_ONLY = ['components/returns/NewReturnModal.tsx']
-const byHand = sources.filter(({ name, text }) => /className=[^\n]*modal-viewport-safe/.test(text) && FIELD.test(text) && !name.startsWith('components/catalog/') && !NOTICES_ONLY.includes(name))
-assert.ok(byHand.length >= 6, `control: the hand-drawn windows were found (${byHand.length})`)
-assert.deepEqual(byHand.filter(({ text }) => !/useVisualViewportInset\(\)|<KeyboardRoom \/>/.test(text)).map(({ name }) => name), [], 'every hand-drawn window with a field rises above a phone keyboard')
+// Every window drawn over the whole screen (fixed inset-0), also on the public site, that can hold a field rises above a phone keyboard. Its fields may sit in another
+// file: the window draws its children (Add customer, the shopper's account sheet), or a part it imports has the field. To rise, the window needs the class that leaves
+// the room and something mounted in its file that keeps the keyboard's height current.
+const FIELD = /<input\b|<textarea\b|<\w*(?:Input|Field|TextArea|Combobox)\b/
+const ROOM = /modal-viewport-safe|keyboard-room/, HEIGHT_KEPT = /useVisualViewportInset\(\)|<KeyboardRoom \/>/
+// Nothing to type in these; the number is how many such windows the file draws, so a new one in it is asked about again.
+const NOTHING_TO_TYPE: Record<string, [number, string]> = {
+  'App.tsx': [1, 'three answers about unsaved work'],
+  'components/pos/POS.tsx': [2, 'the status buttons; the finished receipt'],
+  'components/receipt-settings/ReceiptSettings.tsx': [1, 'the receipt preview'],
+  'components/returns/NewReturnModal.tsx': [2, 'two notices; the form itself is the shared Modal'],
+  'components/dashboard/Dashboard.tsx': [5, 'figures and lists'],
+  'components/products/surfaces/ProductDetailReport.tsx': [1, 'a list of records'],
+  'components/catalog/legal/ConsentRenewalPrompt.tsx': [1, 'a tick box and two buttons'],
+  'components/catalog/ProductDetailFlyout.tsx': [1, 'the product as the shopper reads it'],
+}
+const byName = new Map(sources.map(source => [source.name, source.text]))
+/** The files a page part draws from: './X.tsx', '../shared/X', import('./X.tsx'). */
+const partsOf = (name: string, text: string) => [...text.matchAll(/(?:from |import\()'(\.[^']+)'/g)]
+  .map(([, path]) => join(name, '..', path).replaceAll('\\', '/')).map(path => path.endsWith('.tsx') ? path : `${path}.tsx`).filter(path => byName.has(path))
+type DrawnWindow = { name: string; line: number; classes: string }
+function windowsOf(name: string, text: string): DrawnWindow[] {
+  const file = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX), found: DrawnWindow[] = []
+  let seen = 0
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const classes = node.attributes.properties.find(attribute => ts.isJsxAttribute(attribute) && attribute.name.getText(file) === 'className')?.getText(file) || ''
+      if (/\bfixed\b/.test(classes) && /\binset-0\b/.test(classes)) {
+        seen += 1
+        // An element with nothing in it is the dim behind a menu, not a window.
+        if (ts.isJsxOpeningElement(node)) found.push({ name, line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1, classes })
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  assert.equal(seen, (text.match(/\bfixed inset-0\b/g) || []).length, `${name}: write "fixed inset-0" in the className of the element itself, so that this test sees the window`)
+  return found
+}
+const drawn = sources.filter(({ text }) => /\bfixed inset-0\b/.test(text)).map(({ name, text }) => ({
+  name, text, windows: windowsOf(name, text),
+  mayHoldField: FIELD.test(text) || /\{children\}/.test(text) || partsOf(name, text).some(part => FIELD.test(byName.get(part)!)),
+}))
+assert.ok(drawn.flatMap(({ windows }) => windows).length >= 38 && drawn.filter(({ mayHoldField }) => mayHoldField).length >= 18, 'control: the windows were found')
+for (const name of ['components/pos/QuickAddModal.tsx', 'components/catalog/PortalSheet.tsx', 'components/shared/kit/Fold.tsx']) assert.ok(drawn.find(entry => entry.name === name)?.mayHoldField, `control: ${name} has its fields in other files`)
+for (const [name, [count]] of Object.entries(NOTHING_TO_TYPE)) assert.equal(drawn.find(entry => entry.name === name)?.windows.length, count, `${name}: another window than the ones without a field?`)
+assert.deepEqual(drawn.filter(({ name, mayHoldField }) => mayHoldField && !NOTHING_TO_TYPE[name]).flatMap(({ text, windows }) => windows.filter(({ classes }) => !ROOM.test(classes) || !HEIGHT_KEPT.test(text)).map(({ name, line }) => `${name}:${line}`)), [],
+  'every window that can hold a field rises above a phone keyboard')
 
 const fixture = String.raw`
   import React, { useRef, useState } from 'react'
@@ -30,6 +72,8 @@ const fixture = String.raw`
   import KeyboardRoom from '/src/components/shared/KeyboardRoom.tsx'
   import { useConfirmDialog } from '/src/components/shared/useConfirmDialog.tsx'
   import { useInert } from '/src/components/shared/useInert.ts'
+  import QuickAddModal from '/src/components/pos/QuickAddModal.tsx'
+  import PortalSheet from '/src/components/catalog/PortalSheet.tsx'
   import en from '/src/lang/en.json'
   import '/src/styles/main.css'
   const t = key => en[key] || key
@@ -41,12 +85,15 @@ const fixture = String.raw`
     const { askToConfirm, confirmDialog } = useConfirmDialog(t)
     const area = useRef(null)
     useInert(area, locked)
-    window.__lock = setLocked; window.__type = setTyping
+    const [form, setForm] = useState('')
+    window.__lock = setLocked; window.__type = setTyping; window.__form = setForm
     return <>
+      {form === 'customer' ? <QuickAddModal title="Add customer" formValue="" t={t} onSave={() => {}} onClose={() => setForm('')}><input data-typed /></QuickAddModal> : null}
+      {form === 'account' ? <PortalSheet label="Account" copy={(key, fallback) => fallback || key} onClose={() => setForm('')}><input data-typed /><div style={{ height: 900 }} /><button type="button">Save</button></PortalSheet> : null}
       <div ref={area}><button type="button" data-area onClick={() => { window.__presses += 1 }} style={{ position: 'fixed', top: 4, left: 4, zIndex: 9999 }}>Area</button></div>
       {open ? <Modal title="Window" keyboard unsavedChanges="read-only" onClose={() => setOpen(false)}><button type="button" data-ask onClick={async () => { window.__answer = await askToConfirm({ title: 'Question', message: 'Sure?' }) }}>Ask</button></Modal> : null}
       {confirmDialog}
-      {typing ? <div className="modal-viewport-safe fixed inset-0 z-[1090] flex items-end"><KeyboardRoom /><div className="modal-panel-safe w-full bg-white" data-sheet><input data-field /></div></div> : null}
+      {typing ? <div className="modal-viewport-safe fixed inset-0 z-[1090] flex items-end p-4"><KeyboardRoom /><div className="modal-panel-safe w-full bg-white" data-sheet><input data-field /></div></div> : null}
     </>
   }
   createRoot(document.getElementById('root')).render(<AppContext.Provider value={{ ...FALLBACK_APP_CONTEXT, t }}><Fixture /></AppContext.Provider>)
@@ -74,10 +121,29 @@ await browser.run('PASS windows and the keyboard: Escape answers the question fi
   await browser.mouseClick('[data-area]')
   assert.equal(await browser.evaluate('window.__presses'), 2, 'and it is open again afterwards')
 
+  // An iPhone keyboard: the page keeps its height, only the visual viewport shrinks.
+  const visible = async (height: number) => {
+    await browser.evaluate(`(() => { Object.defineProperty(window.visualViewport, 'height', { configurable: true, get: () => ${height} }); window.visualViewport.dispatchEvent(new Event('resize')); return true })()`)
+    await browser.pause(250)
+  }
+  // The sheet has a padding class of its own, as several windows have: it took the room away while the room was padding.
   await browser.evaluate('window.__type(true)'); await browser.pause(150)
   const bottom = () => browser.evaluate<number>("document.querySelector('[data-sheet]').getBoundingClientRect().bottom")
   assert.ok(await bottom() > 700, 'control: the sheet stands at the bottom of the screen')
-  await browser.evaluate("(() => { Object.defineProperty(window.visualViewport, 'height', { configurable: true, get: () => 460 }); window.visualViewport.dispatchEvent(new Event('resize')); return true })()")
-  await browser.pause(250)
+  await visible(460)
   assert.ok(await bottom() <= 460, `the sheet stands above the keyboard (${await bottom()})`)
+  await browser.evaluate('window.__type(false)')
+
+  // The real windows whose fields sit in another file: Add customer (and driver) at the till, the shopper's account sheet on the public site.
+  const save = () => browser.evaluate<number>("(() => { const button = Array.from(document.querySelectorAll('button')).find(node => node.textContent.trim() === 'Save'); button.scrollIntoView({ block: 'nearest' }); return button.getBoundingClientRect().bottom })()")
+  for (const form of ['customer', 'account']) {
+    await visible(844)
+    await browser.evaluate(`window.__form(${JSON.stringify(form)})`); await browser.pause(250)
+    assert.ok(await save() > 460, `control (${form}): without a keyboard the button stands where a keyboard would cover it (${await save()})`)
+    await visible(460)
+    const field = await browser.evaluate<{ top: number; bottom: number }>("(() => { const field = document.querySelector('[data-typed]'); field.scrollIntoView({ block: 'nearest' }); const box = field.getBoundingClientRect(); return { top: box.top, bottom: box.bottom } })()")
+    assert.ok(field.top >= 0 && field.bottom <= 460, `${form}: the field is in sight above the keyboard (${JSON.stringify(field)})`)
+    assert.ok(await save() <= 460, `${form}: and so is Save (${await save()})`)
+    await browser.evaluate("window.__form('')"); await browser.pause(100)
+  }
 })

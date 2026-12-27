@@ -1,6 +1,7 @@
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
+import KeyboardRoom from '../KeyboardRoom.tsx'
 import { listOwnsEscape } from '../useDialogKeyboard.ts'
 import { useApp as useAppHook } from '../../../AppContext.tsx'
 
@@ -306,7 +307,7 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
 
   const node = isMobile ? (
     <div
-      className="window-close-room fixed inset-0 z-[var(--z-fold)] flex items-end justify-center"
+      className="keyboard-room window-close-room fixed inset-0 z-[var(--z-fold)] flex items-end justify-center"
       style={{ backgroundColor: 'var(--ui-backdrop)' }}
       data-fold-backdrop
       onPointerDown={(event) => { pressedBackdropRef.current = event.target === event.currentTarget }}
@@ -316,13 +317,14 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
         if (pressedBackdropRef.current) onCloseRef.current()
       }}
     >
+      <KeyboardRoom />
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={typeof title === 'string' ? title : undefined}
         tabIndex={-1}
-        className={['window-close-above w-full rounded-t-[var(--ui-radius-lg)] bg-[var(--ui-surface)] shadow-[var(--ui-shadow-3)] flex flex-col', 'max-h-[85dvh]', className].join(' ').trim()}
+        className={['window-close-above w-full rounded-t-[var(--ui-radius-lg)] bg-[var(--ui-surface)] shadow-[var(--ui-shadow-3)] flex flex-col', 'max-h-modal-85', className].join(' ').trim()}
       >
         <div className="flex justify-center pt-2">
           <span className="h-1 w-9 rounded-full bg-[var(--ui-line-2)]" aria-hidden="true" />

@@ -869,7 +869,8 @@ function manualChunks(id: string): string | undefined {
     // cycle noted elsewhere in this file). Same fix as every other case here:
     // give the widely-shared module its own chunk so no single consumer's
     // chunk absorbs it.
-    if (normalized.endsWith('/src/utils/lazyImport.ts')) {
+    // The keyboard's height for a window: it already rode here, and the shopper's account sheet (catalog-public, which loads this chunk) asks for it too.
+    if (normalized.endsWith('/src/utils/lazyImport.ts') || normalized.endsWith('/src/utils/useVisualViewportInset.ts')) {
       return 'lazy-import-utils'
     }
     if (normalized.includes('/src/components/auth/Login.tsx')) return 'auth-login'

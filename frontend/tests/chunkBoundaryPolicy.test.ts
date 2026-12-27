@@ -116,6 +116,7 @@ assert.equal(neutralPrimitiveChunk('/fixture/node_modules/example/src/utils/work
 assert.equal(chunkFor('/fixture/src/components/catalog/CatalogProductsSection.tsx'), 'catalog-products')
 assert.equal(chunkFor('/fixture/src/components/auth/Login.tsx'), 'auth-login')
 assert.equal(chunkFor('/fixture/src/utils/lazyImport.ts'), 'lazy-import-utils')
+assert.equal(chunkFor('/fixture/src/utils/useVisualViewportInset.ts'), 'lazy-import-utils', 'the public account sheet asks for the keyboard height: a chunk the storefront already loads')
 assert.equal(chunkFor('\0vite/preload-helper.js'), 'app-routing')
 assert.equal(chunkFor('/fixture/node_modules/@fontsource/noto-sans-khmer/400.css'), undefined)
 assert.equal(chunkFor('/fixture/node_modules/qrcode/lib/browser.js'), 'vendor')
