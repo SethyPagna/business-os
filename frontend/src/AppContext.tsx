@@ -774,6 +774,12 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
   const [settingsOwed, setSettingsOwed] = useState(0)
   /** Counts what is newer than any read already under way: the shop's answer, a save here, a change elsewhere. Such a read is old when it ends and is dropped. */
   const settingsNews = useRef(0)
+  /** The settings may have changed elsewhere: every read under way is old now, and the server is asked. */
+  const askForSettings = useCallback(() => {
+    settingsNews.current += 1
+    setSettingsOwed((count) => count + 1)
+  }, [])
+  const connectionDropped = useRef(false)
   const [authReady, setAuthReady] = useState(() => {
     if (publicMode) return true
     const hasStoredSession = !!getStoredUserPayload()
@@ -868,11 +874,16 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
   const readAppBootstrap = useCallback((label = 'App bootstrap'): Promise<BootstrapPayload | null> => {
     const api = getAppApi()
     if (typeof api.getAppBootstrap !== 'function') return Promise.resolve(null)
+    const asked = settingsNews.current
     return withLoaderTimeout(
       () => api.getAppBootstrap?.(),
       label,
       APP_BOOTSTRAP_TIMEOUT_MS,
-    ).then((payload) => payload || null).catch(() => null)
+    ).then((payload) => {
+      // Its settings are older than what came in the meantime.
+      if (asked !== settingsNews.current) askForSettings()
+      return payload || null
+    }).catch(() => null)
   }, [])
 
   // Settings (defined before any useEffect that uses it).
@@ -896,7 +907,8 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
         'App settings',
         APP_SETTINGS_LOAD_TIMEOUT_MS,
       )
-      if (asked !== settingsNews.current) return settingsRef.current
+      // Whoever presses for the newest values gets them; the page itself waits for the asking.
+      if (asked !== settingsNews.current) return options?.force && serverSettings && Object.keys(serverSettings).length ? mergeSettingsWithDeviceOverrides(serverSettings) : settingsRef.current
       // A transient mirrored/offline read can legitimately resolve to an
       // empty object before its local cache is hydrated. Do not replace an
       // already-rendered settings form with that empty payload: it makes the
@@ -1338,15 +1350,15 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
       if (notePermissionRefreshIntent(permissionRefreshRef.current, detail, { userId: user?.id, roleId })) {
         schedulePermissionRefresh()
       }
+      // Settings changes from other devices apply immediately; no reload needed.
+      // A resume with the socket open throughout missed no settings push.
+      // A save made in this tab is not re-read: its answer already carried the
+      // saved values (see saveSettings). A timer of its own: the scheduler below
+      // keeps only the newest event of a channel, and a change must not be lost.
+      if (channel === 'settings' && detail.reason !== FOREGROUND_RESUME_REASON && !detail.ownSettingsWrite) {
+        window.setTimeout(() => { if (!isOwnSettingsWrite(detail.payload)) askForSettings() }, SYNC.EVENT_DEBOUNCE_MS)
+      }
       syncScheduler.schedule(channel, isRemoteSyncUpdate(detail), detail.source || null, (source) => {
-        // Settings changes from other devices apply immediately; no reload needed.
-        // A resume with the socket open throughout missed no settings push.
-        // A save made in this tab is not re-read: its answer already carried the
-        // saved values (see saveSettings).
-        if (channel === 'settings' && detail.reason !== FOREGROUND_RESUME_REASON && !detail.ownSettingsWrite && !isOwnSettingsWrite(detail.payload)) {
-          settingsNews.current += 1
-          setSettingsOwed((count) => count + 1)
-        }
         setSyncChannel({
           channel,
           ts: Date.now(),
@@ -1359,7 +1371,13 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     const onStatus = (e: Event) => {
       const detail = eventDetail<{ connected?: boolean }>(e)
       setSyncConnected(detail.connected === true)
-      if (detail.connected === true) setSyncServerUnreachable(false)
+      if (detail.connected !== true) connectionDropped.current = true
+      else {
+        setSyncServerUnreachable(false)
+        // A change made while the connection was down was never told.
+        if (connectionDropped.current) askForSettings()
+        connectionDropped.current = false
+      }
     }
     // websocket.ts announces every open and close as sync:status (onStatus
     // above). Until F2 this also polled isWSConnected() every 500 ms and then

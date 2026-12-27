@@ -53,30 +53,34 @@ function clock() {
   assert.equal(asked, before, 'stopped is stopped')
 }
 
-// --- AppContext: loadSettings, the asking and startWithoutSettings, cut out and run together ---
-const from = source.indexOf('  const loadSettings = useCallback('), to = source.indexOf('  type LocalBusinessStateResetOptions', from)
+// --- AppContext: the start-up read, loadSettings, the asking and what happens on a change or a new connection, cut out and run together ---
+const from = source.indexOf('  const readAppBootstrap = useCallback('), to = source.indexOf('  type LocalBusinessStateResetOptions', from)
 assert.ok(from > 0 && to > from, 'the three stand together in AppContext.tsx')
-const change = source.match(/!isOwnSettingsWrite\(detail\.payload\)\) \{\n([\s\S]*?)\n {8}\}/)?.[1]
-assert.ok(change, 'what a change on another device does')
-const block = ts.transpileModule(`${source.slice(from, to)}\nconst changedElsewhere = () => {${change}}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+const cut = (a: string, b: string) => { const at = source.indexOf(a), end = source.indexOf(b, at); assert.ok(at > 0 && end > at, a); return source.slice(at, end) }
+const ask = cut('  const askForSettings = useCallback(', '  const connectionDropped')
+const change = cut("      if (channel === 'settings' && detail.reason !== FOREGROUND_RESUME_REASON", '      syncScheduler.schedule(')
+const status = cut('    const onStatus = (e: Event) => {', '    // websocket.ts announces')
+const block = ts.transpileModule(`${ask}${source.slice(from, to)}${status}\nconst changedElsewhere = () => { const channel = 'settings', detail = { payload: {} }; ${change} }`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 
 type Answer = () => Promise<Record<string, string>>
 /** One page with its own state. `copy` answers an ordinary read (server first, then the device's copy), `server` only the server. */
-function page(answers: { copy: Answer; server: Answer }) {
+function page(answers: { copy: Answer; server: Answer; start?: () => Promise<unknown> }) {
   const now = { settings: {} as Record<string, string>, owed: 0, user: { id: 7 } as object | null, asked: 0 }
   let ask: null | (() => Promise<unknown>) = null
-  const news = { current: 0 }
+  const news = { current: 0 }, dropped = { current: false }
   const parts = {
     useCallback: (fn: unknown) => fn, useEffect: (run: () => (() => void) | undefined) => { run() },
     askAgain: (next: () => Promise<unknown>) => { ask = next; return () => { ask = null } },
-    user: now.user, settingsOwed: 0, setSettingsOwed: (value: number | ((count: number) => number)) => { now.owed = typeof value === 'function' ? value(now.owed) : value }, settingsNews: news,
+    user: now.user, settingsOwed: 0, setSettingsOwed: (value: number | ((count: number) => number)) => { now.owed = typeof value === 'function' ? value(now.owed) : value }, settingsNews: news, connectionDropped: dropped,
+    window: { setTimeout: (run: () => void) => run() }, SYNC: {}, isOwnSettingsWrite: () => false, FOREGROUND_RESUME_REASON: 'seen again',
+    eventDetail: (value: unknown) => value, setSyncConnected() {}, setSyncServerUnreachable() {}, APP_BOOTSTRAP_TIMEOUT_MS: 9000,
     getStoredUserPayload: () => now.user, mergeSettingsWithDeviceOverrides: (value: object) => ({ ...value }), setSettings: (value: Record<string, string>) => { now.settings = value; ref.current = value },
     writeStoredSessionDuration() {}, setLanguage() {}, setTheme() {}, APP_SETTINGS_LOAD_TIMEOUT_MS: 9000, withLoaderTimeout: (run: () => Promise<unknown>) => run(),
-    getAppApi: () => ({ getSettings: (options: { serverOnly?: boolean }) => { now.asked += 1; return options.serverOnly ? answers.server() : answers.copy() } }),
+    getAppApi: () => ({ getAppBootstrap: () => answers.start?.(), getSettings: (options: { serverOnly?: boolean }) => { now.asked += 1; return options.serverOnly ? answers.server() : answers.copy() } }),
     getErrorMessage: String, console: { warn() {} },
   }
   const ref = { current: now.settings }
-  const render = () => new Function(...Object.keys(parts), 'settingsRef', `${block}\nreturn { startWithoutSettings, loadSettings, changedElsewhere }`)(...Object.values({ ...parts, user: now.user, settingsOwed: now.owed }), ref) as { startWithoutSettings: () => Promise<void>; loadSettings: () => Promise<unknown>; changedElsewhere: () => void }
+  const render = () => new Function(...Object.keys(parts), 'settingsRef', `${block}\nreturn { startWithoutSettings, loadSettings, changedElsewhere, readAppBootstrap, onStatus }`)(...Object.values({ ...parts, user: now.user, settingsOwed: now.owed }), ref) as { startWithoutSettings: () => Promise<void>; loadSettings: (options?: { force?: boolean }) => Promise<unknown>; changedElsewhere: () => void; readAppBootstrap: () => Promise<unknown>; onStatus: (value: { connected: boolean }) => void }
   // What React does: the effect of the last render ends, the next one starts.
   const saveHere = (value: Record<string, string>) => { news.current += 1; now.settings = value; ref.current = value }
   return { now, saveHere, render: () => { ask = null; return render() }, tick: async () => { await ask?.(); await settle() }, asking: () => ask !== null }
@@ -146,6 +150,36 @@ const refused: Answer = () => Promise.reject(new Error('database_unreachable'))
   p.saveHere({ exchange_rate: '4200' })
   answers[0]({ exchange_rate: '4100' }); await third
   assert.deepEqual([p.now.settings.exchange_rate, p.now.owed > 0], ['4200', true])
+}
+
+// A connection that dropped and came back may have missed a change: asked once. The first connection of a start asks nothing.
+{
+  const p = page({ copy: async () => old, server: async () => shop })
+  const app = p.render()
+  app.onStatus({ connected: true }); assert.equal(p.now.owed, 0)
+  app.onStatus({ connected: false }); app.onStatus({ connected: false }); assert.equal(p.now.owed, 0, 'nothing is asked while it is down')
+  app.onStatus({ connected: true }); app.onStatus({ connected: true }); assert.equal(p.now.owed, 1)
+}
+
+// A slow start-up read ends after a change was told: its settings are old, so the server is asked.
+{
+  let started = (_value: unknown) => {}
+  const p = page({ copy: async () => old, server: async () => shop, start: () => new Promise((done) => { started = done }) })
+  const app = p.render(), quiet = app.readAppBootstrap()
+  started({}); await quiet; assert.equal(p.now.owed, 0, 'an undisturbed start asks nothing')
+  const slow = app.readAppBootstrap()
+  p.saveHere(shop)
+  started({ settings: old }); await slow; assert.equal(p.now.owed, 1)
+}
+
+// Review after a refused rate asks for the newest values and gets them, also when the page has heard of a change meanwhile.
+{
+  let answer = (_value: Record<string, string>) => {}
+  const p = page({ copy: () => new Promise((done) => { answer = done }), server: async () => shop })
+  p.saveHere(old)
+  const app = p.render(), pressed = app.loadSettings({ force: true })
+  app.changedElsewhere(); answer(shop)
+  assert.deepEqual([await pressed, p.now.settings], [shop, old])
 }
 
 // Nobody signed in: nothing is asked, whatever is owed.
