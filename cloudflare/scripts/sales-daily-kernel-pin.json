@@ -1,6 +1,6 @@
 {
  "version": 15,
- "aggregate": "d1b30946976e96f5a503",
+ "aggregate": "b6d8eca7dd6fa0d924b8",
  "history": [
   {
    "version": 1,
@@ -60,7 +60,7 @@
   },
   {
    "version": 15,
-   "aggregate": "d1b30946976e96f5a503"
+   "aggregate": "b6d8eca7dd6fa0d924b8"
   }
  ],
  "files": {
@@ -569,7 +569,7 @@
     "function reportDashboardProjectionContextEligible": "5171bbbce0efd1e46d8f",
     "function reportEmptyGroups": "ccc0fa88dadd127a44c1",
     "function reportSnapshotFromPlan": "4575748b5f43a8365632",
-    "function buildSalesReportReadPlan": "3b7436f3c1b03a3f1106",
+    "function buildSalesReportReadPlan": "db08fb9cd5afbc58fd40",
     "function readSalesReportPass": "4d4310c20a2dd2208886",
     "const REPORT_TOTALS_POLICY": "01598576a4b91ab95f11",
     "const REPORT_TOTALS_FRAME_BYTES": "8b3375fece952a0edd06",
@@ -600,7 +600,7 @@
     "function validateReportReadOptions": "52794176ee6db099802d",
     "function readSalesReportSnapshotForPurpose": "8f32b6521700eea4886f",
     "function readSalesReportCapturedSnapshot": "60f0506743683d3d1237",
-    "function readSalesReportPassLegacy": "25e4b0f65285fa5ba42e",
+    "function readSalesReportPassLegacy": "1e53800da78b380d4f42",
     "function readSalesReportSnapshotLegacy": "bb3eedb2b510d26ec31f",
     "function routeReportRead": "9137338e953ae2296fd4",
     "function reportPlainFilters": "affb5d2bcf22959995c8",
@@ -623,10 +623,12 @@
     "function reportRestocked": "670f5b79e3ef3118e274",
     "function reportV1RefundReversal": "719364a6cf17ca1ff270",
     "const reportQ4": "e273dca854e9ac979890",
+    "const reportMethodLabel": "1aa6f31e669d6c55dcfc",
+    "function reportRefundMoves": "40810f27f4c599a8d20c",
     "function reportStillOwed": "d0685893ec0ee26aa8ff",
     "const SALE_FACTS": "2a0606c7e15f85c6083b",
     "function reportSaleFacts": "1379749ca401b43b77cd",
-    "function deriveReportSaleFacts": "664b84855a38a2a3db7f",
+    "function deriveReportSaleFacts": "c1342a6e5e86ae08345f",
     "const REPORT_MONEY_DIAGNOSTIC": "46ab9b40d7351702fcb4",
     "function reportMoneyDiagnostic": "76734e2fa80cc1b5841e",
     "function attachReportDiagnostic": "558ba67289968f3d4684",
@@ -672,7 +674,7 @@
     "const byProductQty": "ca8f06c74a3a091999ee",
     "function liveProductNames": "f88a03c37ad4e8ba98b8",
     "function exportProductSplitFromSnapshot": "96d5a6845b5a1838eb11",
-    "function paymentMethodBreakdownFromSnapshot": "5e120d6b8f759d677f42",
+    "function paymentMethodBreakdownFromSnapshot": "eb343fc3b9f2feb91e3a",
     "function getPaymentMethodBreakdown": "6a04414fcae3e11e976e",
     "function deliveryContactTotalsFromSnapshot": "4aa1c34eef490ce4a0bf",
     "function getSalesOverviewBlocks": "103044151ca4b5ba95ce",
@@ -689,15 +691,15 @@
     "function branchActivityByGroup": "a4430d0b83c6782176fa",
     "function salesGroupExprs": "c6df800a7bd137359217",
     "function reportGroupIdentity": "babca988a70c0f289821",
-    "function groupedRowsFromSnapshot": "0e76cc1e28f373745824",
+    "function groupedRowsFromSnapshot": "e6d1a01484d257bed288",
     "function getSalesGroupedReport": "6bb8d7b503bfb9e805e2",
     "function getSalesGroupedTotals": "a22353525ac76bd22c04",
     "function getProductSalesReport": "ac100f665d79c3778563",
     "function getProductSalesRanking": "79c11db645263e7ee17f",
     "function getBusinessSummaryPeriodRows": "69b2996d2562a784817d",
     "function getBusinessSummaryDayRows": "5b8c3e6ab5eb3342a197",
-    "ExportDeclaration #285": "4d271846e8df55814b4d",
-    "ExportDeclaration #286": "19aef09b15b02b2ac6ec"
+    "ExportDeclaration #287": "4d271846e8df55814b4d",
+    "ExportDeclaration #288": "19aef09b15b02b2ac6ec"
    }
   },
   "src/lib/salesDailyKernel.ts": {

@@ -1647,12 +1647,14 @@ async function buildSalesReportReadPlan(
     idExpr: 'si.id', params: primary.params, columns: itemSelect.columns })
   // The debt half of a refund (0260); absent columns read as a pre-0260 row.
   const returnDebt = returnColumns.has('owed_reduction_usd') && returnColumns.has('refund_currency') ? ',r.owed_reduction_usd,r.refund_currency' : ''
-  groups.push({ kind: 'returns', sql: `SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope${returnDebt}${returnPrecision}
+  const returnMethods = returnColumns.has('refund_payments') ? ',r.refund_payments,r.refund_rate' : ''
+  groups.push({ kind: 'returns', sql: `SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope${returnDebt}${returnMethods}${returnPrecision}
     FROM returns r CROSS JOIN sales s ON s.id=r.sale_id WHERE r.sale_id IS NOT NULL
       AND COALESCE(r.status,'completed')<>'cancelled' AND COALESCE(r.return_scope,'customer')='customer'
       AND (${primary.sql})`, idExpr: 'r.id', params: primary.params,
     columns: ['id', 'sale_id', 'total_refund_usd', 'status', 'return_scope',
       ...(returnDebt ? ['owed_reduction_usd', 'refund_currency'] : []),
+      ...(returnMethods ? ['refund_payments', 'refund_rate'] : []),
       ...(preciseReturns ? ['money_precision_version', 'calculated_refund_usd', 'rounding_adjustment_usd'] : [])] })
   const returnItemPrecision = returnItemColumns.has('refund_snapshot_json')
     ? ',ri.sale_item_id,ri.total_usd,ri.refund_snapshot_json'
@@ -2159,7 +2161,8 @@ async function readSalesReportPassLegacy(
     FROM sale_items si NOT INDEXED CROSS JOIN sales s ON s.id=si.sale_id WHERE ${primary.sql}`)
   // The debt half of a refund (0260); absent columns read as a pre-0260 row.
   const returnDebt = returnColumns.has('owed_reduction_usd') && returnColumns.has('refund_currency') ? ',r.owed_reduction_usd,r.refund_currency' : ''
-  const returns = await reportKeysetRows(db, `SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope${returnDebt}${returnPrecision}
+  const returnMethods = returnColumns.has('refund_payments') ? ',r.refund_payments,r.refund_rate' : ''
+  const returns = await reportKeysetRows(db, `SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope${returnDebt}${returnMethods}${returnPrecision}
     FROM returns r CROSS JOIN sales s ON s.id=r.sale_id WHERE r.sale_id IS NOT NULL
       AND COALESCE(r.status,'completed')<>'cancelled' AND COALESCE(r.return_scope,'customer')='customer'
       AND (${primary.sql})`, 'r.id', primary.params, rowBudget)
@@ -2462,6 +2465,8 @@ type ReportSaleFacts = {
   itemDiscount: ReportExactDecimal; unvaluedCost: ReportExactDecimal; missingCostLines: number; knownCostLines: number
   /** What a recognized Not Paid sale still owes; 0 on every other sale. */
   owed: ReportExactDecimal
+  /** What each payment method gives or keeps because a refund named its own methods; adds up to 0. */
+  refundMoves: Array<{ method: string; usd: ReportExactDecimal }>
 }
 
 type V1RefundLine = { row: ReportScalarRow; snapshot: CustomerReturnRefundSnapshotV1 }
@@ -2534,6 +2539,23 @@ function reportV1RefundReversal(
 // Money that cannot be read refuses the report, like every other unreadable amount here.
 const reportQ4 = (value: unknown): ReportExactDecimal =>
   ReportExactDecimal.recorded(ReportExactDecimal.recorded(value == null || value === '' ? 0 : value as string | number).toText(4))
+const reportMethodLabel = (sale: ReportScalarRow): string => String(sale.payment_method || '').trim() || 'Unknown'
+/**
+ * A refund that names its methods (returns.refund_payments, 0345) leaves those methods and not the one the sale was paid with. Riel counts at the refund's own rate;
+ * the few riel that rounding leaves go to its largest part, so that the methods still add up to what was collected. No list: an older return, read as before.
+ */
+function reportRefundMoves(sale: ReportScalarRow, returned: ReportScalarRow[]): ReportSaleFacts['refundMoves'] {
+  return returned.flatMap((row) => {
+    if (row.refund_payments == null) return []
+    const parts = (JSON.parse(String(row.refund_payments)) as Array<{ method?: unknown; amount_usd?: unknown; amount_khr?: unknown }>)
+      .map((part) => ({ method: String(part.method || '').trim() || 'Unknown', usd: reportQ4(num(part.amount_usd) + num(part.amount_khr) / (num(row.refund_rate) || 1)) }))
+    if (!parts.length) return []
+    const paid = reportQ4(row.total_refund_usd).subtract(reportQ4(row.owed_reduction_usd))
+    const largest = parts.reduce((best, part) => (part.usd.compare(best.usd) > 0 ? part : best))
+    largest.usd = largest.usd.add(paid.subtract(parts.reduce((sum, part) => sum.add(part.usd), ReportExactDecimal.zero())))
+    return [{ method: reportMethodLabel(sale), usd: paid }, ...parts.map((part) => ({ method: part.method, usd: ReportExactDecimal.zero().subtract(part.usd) }))]
+  })
+}
 function reportStillOwed(sale: ReportScalarRow, returned: ReportScalarRow[]): ReportExactDecimal {
   // A pre-0260 return (no currency) lowered its whole refund on a sale that reads Not Paid.
   const lowered = returned.reduce((sum, row) => sum.add(reportQ4(row.refund_currency == null ? row.total_refund_usd : row.owed_reduction_usd)),
@@ -2655,7 +2677,8 @@ function deriveReportSaleFacts(snapshot: SalesReportSnapshot): ReportSaleFacts[]
     const owed = recognized && awaiting ? reportStillOwed(sale, returns.get(Number(sale.id)) || []) : ReportExactDecimal.zero()
     return { sale, version, recognized, awaiting, valued, subtotal, storeDiscount, membershipDiscount,
       net, adjustment, refund, refundPaid, refundExcess, delivery, deliveryActual,
-      cost, returnedCost, itemDiscount, unvaluedCost, missingCostLines, knownCostLines, owed }
+      cost, returnedCost, itemDiscount, unvaluedCost, missingCostLines, knownCostLines, owed,
+      refundMoves: recognized ? reportRefundMoves(sale, returns.get(Number(sale.id)) || []) : [] }
   })
 }
 
@@ -3537,14 +3560,22 @@ export interface SalesDayReport {
 
 export function paymentMethodBreakdownFromSnapshot(snapshot: SalesReportSnapshot): PaymentMethodBreakdownRow[] {
   const methods = new Map<string, { tx_count: number; collected: ReportExactDecimal; total: ReportExactDecimal }>()
+  const none = () => ({ tx_count: 0, collected: ReportExactDecimal.zero(), total: ReportExactDecimal.zero() })
   for (const fact of reportSaleFacts(snapshot)) {
     const sale = fact.sale
-    const method = String(sale.payment_method || '').trim() || 'Unknown'
-    const found = methods.get(method) || { tx_count: 0, collected: ReportExactDecimal.zero(), total: ReportExactDecimal.zero() }
+    const method = reportMethodLabel(sale)
+    const found = methods.get(method) || none()
     found.tx_count += 1
     found.total = found.total.add(reportMoney(sale, 'total_usd', fact.version))
     if (fact.recognized) found.collected = found.collected.add(reportCollected(fact))
     methods.set(method, found)
+  }
+  // A method that only paid refunds gets a row of its own: 0 sales, and less than nothing collected.
+  for (const move of reportSaleFacts(snapshot).flatMap((fact) => fact.refundMoves)) {
+    const label = methods.has(move.method) ? move.method : [...methods.keys()].find((known) => known.toLowerCase() === move.method.toLowerCase()) ?? move.method
+    const found = methods.get(label) || none()
+    found.collected = found.collected.add(move.usd)
+    methods.set(label, found)
   }
   return [...methods.entries()].map(([payment_method, value]) => ({
     payment_method, tx_count: value.tx_count, collected_usd: value.collected.toNumber(BUCKET_MONEY_PLACES), total_usd: value.total.toNumber(BUCKET_MONEY_PLACES),
@@ -4204,7 +4235,14 @@ export interface SalesGroupedReport {
 function groupedRowsFromSnapshot(snapshot: SalesReportSnapshot, groupBy: SalesGroupKey): SalesGroupedRow[] {
   const identity = (row: ReportScalarRow) => reportGroupIdentity(row, groupBy)
   const metadata = new Map([...snapshot.sales, ...snapshot.voidSales].map((row) => [identity(row).key, identity(row)]))
-  return [...aggregateReportSnapshot(snapshot, (sale) => identity(sale).key).entries()].map(([key, bucket]) => {
+  const buckets = aggregateReportSnapshot(snapshot, (sale) => identity(sale).key)
+  if (groupBy === 'payment_method') for (const { method, usd } of reportSaleFacts(snapshot).flatMap((fact) => fact.refundMoves)) {
+    const group = reportGroupIdentity({ id: 0, payment_method: method }, groupBy), bucket = buckets.get(group.key) || reportBucket()
+    if (!metadata.has(group.key)) metadata.set(group.key, group)
+    reportAdd(bucket, 'collected', usd)
+    buckets.set(group.key, bucket)
+  }
+  return [...buckets.entries()].map(([key, bucket]) => {
     const totals = exactReportTotals(bucket, snapshot, BUCKET_MONEY_PLACES)
     const meta = metadata.get(key) || { key, label: '', entity_id: null }
     const row = { key, label: meta.label, entity_id: meta.entity_id, ...totals } as SalesGroupedRow

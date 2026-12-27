@@ -2288,7 +2288,8 @@ export async function shiftOverviewFigures(
     deliveryFeeUsd: totals.delivery_usd, creditUsd: totals.not_paid_owed_usd, refundUsd: totals.refund_usd,
     invoices: totals.tx_count, cancelled: totals.cancelled_tx_count,
     paymentMethods: foldRows(
-      payments.map((row) => ({ method: row.label || row.key || 'Unknown', count: row.tx_count, usd: row.revenue_usd })),
+      // Revenue per method: one that only paid refunds has none.
+      payments.filter((row) => row.tx_count > 0).map((row) => ({ method: row.label || row.key || 'Unknown', count: row.tx_count, usd: row.revenue_usd })),
       8,
       (rest) => ({
         method: otherLabel,
