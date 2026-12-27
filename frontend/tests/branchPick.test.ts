@@ -89,6 +89,8 @@ try {
   await held.click(button())
   await held.render(props())
   assert.deepEqual(sent, [[1, 2]], 'two ticks, one load, when the chip closes it')
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(button().ownerDocument.activeElement, button(), 'the focus is back on the chip, not on a row that is gone')
 
   await held.click(button())
   await held.click(rows(held)[2])

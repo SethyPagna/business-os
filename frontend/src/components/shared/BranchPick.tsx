@@ -107,9 +107,21 @@ export default function BranchPick({ branches, value, onChange, t, className = '
   const drop = useCallback(() => hold(null), [hold])
   const sent = useRef({ ids: [] as number[], onChange })
   sent.current = { ids: branchPickIds(value, branches.map((entry) => entry.id)), onChange }
+  const wasOpen = useRef(false)
   const settle = useCallback((open: boolean) => {
+    if (open) { wasOpen.current = true; return }
+    if (!wasOpen.current) return
+    wasOpen.current = false
+    // Back to the chip when the focus would be lost with the menu; a tap on another control keeps it there.
+    const at = document.activeElement
+    if (!at || at === document.body || at.hasAttribute('data-branch-pick-row') || wrapRef.current?.contains(at)) {
+      const back = () => (wrapRef.current?.querySelector('button') as HTMLButtonElement | null)?.focus()
+      back()
+      // Again once the menu has gone: its first close draws the chip's button anew.
+      setTimeout(back, 0)
+    }
     const ids = pendingRef.current
-    if (open || ids === null) return
+    if (ids === null) return
     hold(null)
     if (ids.join() !== sent.current.ids.join()) sent.current.onChange(ids)
   }, [hold])
