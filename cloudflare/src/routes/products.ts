@@ -3583,11 +3583,6 @@ app.put('/:id', async (c) => {
   // existence (not `changes`) as the real 404 condition; `changes === 0`
   // on an existing row (nothing to update, or an image_gallery-only body)
   // is not an error.
-  if (brandRename) {
-    await replaceBrandRecorded(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, [brandRename.from, brandRename.to], brandRename.to)
-    await bumpVersion(c.env, 'settings')
-    c.executionCtx.waitUntil(broadcast(c.env, 'settings', BRAND_LIBRARY_CHANGED))
-  }
   const item = await getDb(c.env).prepare('SELECT * FROM products WHERE id = @id').get({ id })
   if (!item) return c.json({ error: 'Product not found or unchanged' }, 404)
   // `name` is held back only when a rename row was ACTUALLY written, tracked
@@ -3625,6 +3620,19 @@ app.put('/:id', async (c) => {
   }
   await bumpVersion(c.env, 'products')
   c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update', id }))
+  // The other products of the brand last: this product is saved and recorded whatever happens here, and the page is told
+  // when they kept the old brand (a fault, or more products than one change may rewrite).
+  if (brandRename) {
+    try {
+      if (await replaceBrandRecorded(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, [brandRename.from, brandRename.to], brandRename.to)) {
+        await bumpVersions(c.env, ['products', 'settings'])
+        c.executionCtx.waitUntil(broadcast(c.env, 'settings', BRAND_LIBRARY_CHANGED))
+      } else renamedAlone.push('brand')
+    } catch (error) {
+      console.error('[products] brand rename after a saved edit failed:', error instanceof Error ? error.message : String(error))
+      renamedAlone.push('brand')
+    }
+  }
   return c.json({ item: isImageOnlyEdit ? restrictToImageOnlyFields(item as Record<string, unknown>, getMergedPermissions(user)) : normalProductRow(item as Record<string, unknown>), success: true, ...(renamedRows ? { renamed_rows: renamedRows } : {}), ...(renamedAlone.length ? { renamed_alone: renamedAlone } : {}), ...(restoring ? { kept } : {}) })
 })
 
