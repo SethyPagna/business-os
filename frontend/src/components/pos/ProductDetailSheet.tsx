@@ -739,7 +739,7 @@ export default function ProductDetailSheet({
       onClick={() => confirmPick(row)}
     >
       {pickBlockedReason === 'out_of_stock'
-        ? (t('out_of_stock') || 'Out of stock')
+        ? (t('out_of_stock') || 'No stock')
         : pickBlockedReason === 'received_date'
           ? (t('pick_received_date_first') || 'Pick a received date first')
           : pickButtonLabel}

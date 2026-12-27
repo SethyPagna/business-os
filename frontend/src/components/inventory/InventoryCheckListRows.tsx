@@ -286,7 +286,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   const statusGlyph = kind ? (() => { const { Icon, tone } = statusIconOf(kind); return <Icon className={`h-4 w-4 ${tone}`} aria-hidden="true" /> })() : null
   const openLabel = tr('inventory_check_open_count', 'Check and count: {name}').replace('{name}', product.name)
   const statusButtonClass = 'inline-flex h-full w-8 shrink-0 items-center justify-center rounded-l-lg border-0 bg-transparent hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 disabled:opacity-50 dark:hover:bg-zinc-800'
-  const statusNode = kind === null || !counting ? null : <PortalMenu align="auto" menuClassName="!rounded-xl" closeOnContentClick={false} onOutsidePress={swallowDismissClick} hidden={questionOpen}
+  const statusNode = kind === null || !counting ? null : <PortalMenu align="auto" menuClassName="!rounded-xl" closeOnContentClick={false} triggerWrapperClassName="h-full" onOutsidePress={swallowDismissClick} hidden={questionOpen}
       trigger={<button ref={statusRef} type="button" data-check-action="status" data-check-status-kind={kind} aria-label={openLabel} title={popoverWord ?? openLabel} className={statusButtonClass}>{statusGlyph}</button>}
       content={({ closeMenu }) => <InventoryCheckCountPopover product={product} draft={draft} byBatch={byBatch} loadLots={loadLots} canViewStock={canViewStock} canViewCounts={canViewCounts} locked={locked} t={t} statusIcon={kind === 'in_check' || kind === 'pending' ? statusGlyph : null} statusText={popoverWord ?? product.name} statusWord={popoverWord}
         onClose={closeMenu} returnFocus={() => statusRef.current?.focus()} onAdvance={() => onAdvance(product.id)} onCount={onCount} onLotCount={(item, row, value) => onLotCount?.(item, row, value)} onClear={item => onClear?.(item)} onClearLots={item => onClearLots?.(item)} refused={!!refusal} onSet={onSetCount} />} />
@@ -323,7 +323,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   const edge = moment ? MOMENT_EDGE[moment] : 'border-l-transparent'
   // A note the counter typed shows while the count waits; the server's own default sentence is never shown on the list, and a checked row has no note line.
   const note = waiting && product.check_note && product.check_note !== DEFAULT_COUNT_NOTE ? product.check_note : null
-  const waitingTag = waiting ? <span data-check-waiting="tag" aria-hidden="true" className="whitespace-nowrap rounded bg-amber-50 px-0.5 text-[10px] font-semibold leading-4 text-amber-800 lg:hidden dark:bg-amber-950/40 dark:text-amber-200">{waitingWord}</span> : null
+  const waitingTag = waiting ? <span data-check-waiting-tag className="whitespace-nowrap rounded bg-amber-50 px-0.5 text-[10px] font-semibold leading-4 text-amber-800 lg:hidden dark:bg-amber-950/40 dark:text-amber-200">{waitingWord}</span> : null
   const waitingPill = waiting ? <span data-check-waiting className="hidden items-center gap-1 lg:inline-flex rounded bg-amber-50 px-1.5 font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"><Hourglass className="h-3 w-3" aria-hidden="true" />{waitingWord}</span> : null
 
   function onCountKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -384,8 +384,8 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
           </div>
         </div>
       </div>
-      {wants('last') ? <span data-cell="last" data-check-last className={`${cellClass('last', last === null)} ${last === null ? '' : 'order-last min-w-0 text-[11px] leading-relaxed text-gray-600 max-lg:basis-full max-lg:whitespace-nowrap max-sm:col-span-full lg:text-xs dark:text-gray-300'}`}>{last}</span> : null}
-      <div className={`flex shrink-0 items-center gap-1 max-sm:col-start-[-2] lg:contents ${counting ? '' : 'max-sm:hidden'}`} data-inventory-check-side>
+      {wants('last') ? <span data-cell="last" data-check-last className={`${cellClass('last', last === null)} ${last === null ? '' : 'order-last min-w-0 text-[11px] leading-relaxed text-gray-600 max-lg:basis-full max-lg:whitespace-nowrap max-sm:row-start-3 max-sm:self-start lg:text-xs dark:text-gray-300'} ${counting ? 'max-sm:col-[1/-2]' : 'max-sm:col-span-full'}`}>{last}</span> : null}
+      <div className={`flex shrink-0 items-center gap-1 max-sm:col-start-[-2] max-sm:row-span-2 max-sm:row-start-2 lg:contents ${counting ? '' : 'max-sm:hidden'}`} data-inventory-check-side>
         {selecting && !countable ? <span aria-hidden="true" data-cell="count-input" className={`hidden lg:block ${CELL_BOX.count} lg:shrink-0`} /> : null}
         {counting ? <span data-cell="count-input" className={`inline-flex items-center ${CELL_BOX.count} lg:shrink-0 lg:justify-end`}>
           <span data-count-box className={`inline-flex h-11 items-center rounded-lg border bg-white focus-within:ring-2 focus-within:ring-blue-500 lg:h-9 dark:bg-gray-900 ${entry.kind === 'invalid' || needTotal ? 'border-red-500' : differs ? 'border-amber-500' : kind && isDraftKind(kind) ? 'border-blue-400 dark:border-blue-600' : 'border-gray-300 dark:border-gray-600'}`}>

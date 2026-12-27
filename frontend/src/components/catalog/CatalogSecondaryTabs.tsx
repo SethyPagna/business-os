@@ -748,7 +748,7 @@ const CHIP_ACTIVE = 'border-[#23201b] bg-[#23201b] text-[#ffffff] dark:border-am
 function AssistantStockBadge({ status, copy }: { status?: string; copy: CopyFn }) {
   if (!status) return null
   const [label, tone] = status === 'out_of_stock'
-    ? [copy('outOfStock', 'Out of Stock', 'អស់ស្តុក'), 'text-rose-700 dark:text-rose-300']
+    ? [copy('outOfStock', 'No Stock', 'អស់ស្តុក'), 'text-rose-700 dark:text-rose-300']
     : status === 'low_stock'
       ? [copy('lowStock', 'Low Stock', 'ស្តុកតិច'), 'text-amber-800 dark:text-amber-300']
       : [copy('inStock', 'In Stock', 'មានស្តុក'), 'text-emerald-700 dark:text-emerald-300']

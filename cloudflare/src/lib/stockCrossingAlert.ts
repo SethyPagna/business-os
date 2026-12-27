@@ -50,7 +50,7 @@ export type StockCrossing = {
 }
 
 export const LOW_STOCK_ALERT_HEADING = '⚠️ Low stock'
-export const OUT_OF_STOCK_ALERT_HEADING = '🛑 Out of stock'
+export const OUT_OF_STOCK_ALERT_HEADING = '🛑 No stock'
 /** Products listed in one message; the rest are counted ("+ N more item(s)"). */
 export const CROSSING_MESSAGE_PRODUCT_CAP = 20
 

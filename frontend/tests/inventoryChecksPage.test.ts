@@ -245,7 +245,7 @@ try {
   assert.ok(modalText.includes('Stock') && modalText.includes('8') && modalText.includes('pcs') && /Expiry15\/03\/2027 \d+d/.test(modalText) && !modalText.includes('2027-03-15'), 'the product rows show the stock with its unit and the next expiry as dd/mm/yyyy with a days-left suffix: ' + modalText)
   assert.equal(surface.find(node => node.getAttribute('data-detail-meta-row') !== null, 'brand and category line').textContent, 'Test brand', 'the brand sits in the header, as on Products')
   assert.ok(!modalText.includes('Product Test variant') && surface.findAll(node => node.tagName === 'H2' && node.textContent.trim() === 'Product').length === 0, 'the name is the title: no Product heading')
-  assert.ok(!/Cost|Price|Sold|Customers/.test(detailText) && modalText.includes('Selling price$17.00') && !modalText.includes('913.27') && !/Cost|Margin/.test(modalText), 'an employee with the price grant sees the selling price but never the cost or the margin: ' + modalText)
+  assert.ok(!/Cost|Price|Sold|Customers/.test(detailText) && modalText.includes('Selling$17.00') && !modalText.includes('913.27') && !/Cost|Margin/.test(modalText), 'an employee with the price grant sees the selling price but never the cost or the margin: ' + modalText)
   await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === 'Close', 'detail close'))
   await surface.click(surface.button('Close session'))
   assert.ok(surface.text().includes('Close this count session?'), 'Close first shows the shared review')

@@ -84,12 +84,13 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(words(s, 5, 'before'), 'Before 10')
     assert.ok(words(s, 5, 'last').includes('@dara'))
   }],
-  ['the count button is named by the product alone, grey dotted circle, left of the box; a draft changes its icon', async () => {
+  ['one count control: its left end opens the rest of the count, named by the product alone; no separate icon', async () => {
     const s = await mount([WAIT_DIFF, CHECKED], { drafts: { 5: { selected: true, count: '3', checked: false, note: '' } } })
     const button = (id: number) => s.find(node => node.getAttribute('data-check-action') === 'status' && row(s, id).contains(node), 'button')
     assert.equal(button(3).getAttribute('aria-label'), 'inventory_check_open_count'.replace(/.*/, 'Check and count: Product 3'))
     assert.equal(button(3).getAttribute('data-check-status-kind'), 'waiting')
-    assert.ok((button(3).querySelectorAll('svg')[0]?.getAttribute('class') ?? '').includes('lucide-circle-dashed'))
+    assert.ok((button(3).querySelectorAll('svg')[0]?.getAttribute('class') ?? '').includes('lucide-chevron-down'))
+    assert.ok(s.find(node => node.getAttribute('data-count-box') !== null && row(s, 3).contains(node), 'box').contains(button(3)), 'inside the frame of the count box')
     assert.equal(button(5).getAttribute('data-check-status-kind'), 'draft_issue', '14: typing a count shows the draft icon in every moment')
     const countCell = cell(s, 3, 'count-input')!
     const order = s.findAll(node => ['button', 'input'].includes(node.tagName.toLowerCase()) && countCell.contains(node)).map(node => node.tagName.toLowerCase())

@@ -1410,7 +1410,7 @@ export default function POS() {
     if (stockFilter === 'all' && !hasProductDiscoveryQuery) return t('products') || 'products'
     if (stockFilter === 'positive' || stockFilter === 'in_stock') return t('products') || 'products'
     if (stockFilter === 'low') return t('low_stock') || 'low-stock products'
-    if (stockFilter === 'out' || stockFilter === 'out_of_stock') return t('out_of_stock') || 'out-of-stock products'
+    if (stockFilter === 'out' || stockFilter === 'out_of_stock') return t('out_of_stock') || 'no-stock products'
     return t('products') || 'products'
   }, [hasProductDiscoveryQuery, stockFilter, t])
 

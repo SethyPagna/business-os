@@ -1113,12 +1113,12 @@ function CatalogEditorSurfaceContent() {
                     <input id="portal-show-prices" name="customer_portal_show_prices" type="checkbox" checked={!!editorDraft.customer_portal_show_prices} onChange={(event) => setDraft('customer_portal_show_prices', event.target.checked)} />
                   </label>
                   <label className="flex min-h-11 min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
-                    <span className="text-sm font-medium text-slate-700">{copy('showOutOfStockProducts', 'Show out-of-stock products')}</span>
+                    <span className="text-sm font-medium text-slate-700">{copy('showOutOfStockProducts', 'Show products with no stock')}</span>
                     <input id="portal-show-out-of-stock-products" name="customer_portal_show_out_of_stock_products" type="checkbox" checked={editorDraft.customer_portal_show_out_of_stock_products !== false} onChange={(event) => setDraft('customer_portal_show_out_of_stock_products', event.target.checked)} />
                   </label>
                   <label className="flex min-h-11 min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
                     <div>
-                      <HintLabel title={copy('showStockStatus', 'Show stock status')} hint={copy('showStockStatusHint', 'The In Stock / Low Stock / Out of Stock badge on each product, and the matching filter above the catalog. Turning this off hides both.')} />
+                      <HintLabel title={copy('showStockStatus', 'Show stock status')} hint={copy('showStockStatusHint', 'The In Stock / Low Stock / No Stock badge on each product, and the matching filter above the catalog. Turning this off hides both.')} />
                     </div>
                     <input id="portal-show-stock-status" name="customer_portal_show_stock_status" type="checkbox" checked={editorDraft.customer_portal_show_stock_status !== false} onChange={(event) => setDraft('customer_portal_show_stock_status', event.target.checked)} />
                   </label>
@@ -1383,7 +1383,7 @@ function CatalogEditorSurfaceContent() {
                       <input id="portal-low-stock-threshold" name="customer_portal_low_stock_threshold" className="input" type="number" min="0" step="0.01" value={editorDraft.customer_portal_low_stock_threshold ?? ''} placeholder={copy('stockThresholdEmpty', 'Shop setting')} onChange={(event) => setDraft('customer_portal_low_stock_threshold', event.target.value)} />
                     </div>
                     <div>
-                      <label htmlFor="portal-out-stock-threshold" className="block text-sm font-medium text-slate-700">{copy('outOfStockThreshold', 'Out of stock threshold')}</label>
+                      <label htmlFor="portal-out-stock-threshold" className="block text-sm font-medium text-slate-700">{copy('outOfStockThreshold', 'No-stock threshold')}</label>
                       <input id="portal-out-stock-threshold" name="customer_portal_out_of_stock_threshold" className="input" type="number" min="0" step="0.01" value={editorDraft.customer_portal_out_of_stock_threshold ?? ''} placeholder={copy('stockThresholdEmpty', 'Shop setting')} onChange={(event) => setDraft('customer_portal_out_of_stock_threshold', event.target.value)} />
                     </div>
                   </>

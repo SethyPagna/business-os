@@ -1713,7 +1713,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
     inStock: tr('in_stock', 'In stock'),
     healthy: tr('healthy_stock', 'Healthy'),
     lowStock: tr('low_stock', 'Low stock'),
-    outOfStock: tr('out_of_stock', 'Out of stock'),
+    outOfStock: tr('out_of_stock', 'No stock'),
     stockValue: tr('stock_value', 'Stock value'),
     netSold: tr('net_sold', 'Net sold'),
     revenue: tr('revenue', 'Revenue'),

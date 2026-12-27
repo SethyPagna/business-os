@@ -2890,12 +2890,12 @@ function ProductsFullEditor() {
     // selection's total on hand.
     const stockBefore = selectedVisibleIds.reduce((sum, id) => sum + (Number(productsById.get(Number(id))?.stock_quantity) || 0), 0)
     if (!(await askToConfirm({
-      title: tr('bulk_out_of_stock', 'Set Out of Stock'),
+      title: tr('bulk_out_of_stock', 'Set No Stock'),
       items: [
         { label: tr('products', 'Products'), value: selectedVisibleCount },
         { label: tr('quantity', 'Quantity'), value: `${stockBefore.toLocaleString()} → 0` },
       ],
-      confirmLabel: tr('bulk_out_of_stock', 'Set Out of Stock'),
+      confirmLabel: tr('bulk_out_of_stock', 'Set No Stock'),
       danger: true,
     }))) return
     const snapshots = snapshotProductsByIds(selectedVisibleIds)
@@ -2918,7 +2918,7 @@ function ProductsFullEditor() {
         try {
           const result = await runProductStockMutation(
             () => productApi.clearStock({ client_request_id: id, reason: 'Bulk set out of stock', products: part }),
-            'Set products out of stock',
+            'Set products to no stock',
           )
           pendingClearRef.current.delete(key)
           done += part.length
@@ -2960,8 +2960,8 @@ function ProductsFullEditor() {
       }
       notify(
         changed || replayed
-          ? `${changed} product(s) set to out-of-stock`
-          : tr('product_already_out_of_stock', 'Already out of stock.', 'អស់ស្តុករួចហើយ។'),
+          ? `${changed} product(s) set to no stock`
+          : tr('product_already_out_of_stock', 'Stock is already 0.', 'អស់ស្តុករួចហើយ។'),
         'success',
       )
     } finally {
@@ -5016,8 +5016,8 @@ function ProductsFullEditor() {
       <span className="flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
         {`${hiddenRows} ${tr('hidden', 'hidden')}`}
         <InfoHint
-          label={tr('hide_out_of_stock_rows', 'Hide out-of-stock rows')}
-          text={`${tr('hidden_out_of_stock_rows_hint', 'Rows in this group that are out of stock at every branch are hidden. Turn off "Hide out-of-stock rows" in Filters to see them.')}`}
+          label={tr('hide_out_of_stock_rows', 'Hide rows with no stock')}
+          text={`${tr('hidden_out_of_stock_rows_hint', 'Rows in this group with no stock at every branch are hidden. Turn off "Hide rows with no stock" in Filters to see them.')}`}
         />
       </span>
     ) : null

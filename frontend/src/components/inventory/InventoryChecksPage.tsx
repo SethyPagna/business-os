@@ -1589,8 +1589,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
                 <div className="flex min-w-0 items-center gap-1 lg:flex-1">{contextBar}{sessionId ? null : selectionBar}</div>
               </div>}
               {issuingNow ? <>
-                {/* The list in Issue mode is filtered by the chosen day, and Issue by filter sends it: so the day chips stay on screen (only the rail; no counting controls) and the admin can see and clear it. */}
-                {dayChips.length > 0 ? <InventoryCheckSelectionBar selectedCount={0} blocked="" busy={false} counting={false} days={dayChips} checkedOn={filters.checkedOn ?? ''} onCheckedOn={chooseDay} daysDisabled={controlsLocked || !fresh} onClear={() => {}} onSubmit={() => {}} t={t} /> : null}
+                {/* Issue by filter sends the chosen day, so a chosen day is always on screen here, with All beside it to clear it. The dates themselves are a choice in Filters. */}
+                {filters.checkedOn && dayChips.length > 0 ? <InventoryCheckSelectionBar selectedCount={0} blocked="" busy={false} counting={false} days={dayChips} checkedOn={filters.checkedOn ?? ''} onCheckedOn={chooseDay} daysDisabled={controlsLocked || !fresh} onClear={() => {}} onSubmit={() => {}} t={t} /> : null}
                 <InventoryCheckIssueBar pickedCount={picks.size} blocked={issueBlocked} busy={tasks.busy || busy} issueLabel={tasks.retrying === 'issue' ? t('retry') : undefined}
                 onExit={() => { setIssuing(false); setPicks(new Set()) }} onClear={() => setPicks(new Set())} onIssue={() => { void issueTask() }} t={t} /></>
               : taskView || sessionId ? selectionBar : null}

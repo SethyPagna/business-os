@@ -51,7 +51,7 @@ for (const language of ['en', 'km'] as const) {
   // 4. In Issue mode the one Issue control is the labelled button: the entry icon is gone.
   forgetDeviceDrafts(); world.calls.length = 0; world.failures = {}; world.board = []
   open('products'); let surface = await world.mount()
-  const entryIcon = () => surface.findAll(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === words.inventory_check_task_issue && !node.hasAttribute('data-issue-action'))
+  const entryIcon = () => surface.findAll(node => node.tagName === 'BUTTON' && node.hasAttribute('data-issue-entry') && node.textContent === words.inventory_check_task_issue)
   assert.equal(entryIcon().length, 1, `${language}: the Issue entry icon is there before Issue mode`)
   await surface.click(entryIcon()[0])
   assert.equal(surface.findAll(node => node.getAttribute('data-issue-action') === 'issue').length, 1, `${language}: the labelled Issue button`)

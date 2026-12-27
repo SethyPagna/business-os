@@ -280,7 +280,7 @@ export default function ProductDetailModal({
 
         The child floats (description, field history, cost calculation) are
         SIBLINGS of this overlay, never children -- see the note after it. */}
-    <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4" onClick={onClose}>
+    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4" onClick={onClose}>
       <div className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-w-3xl sm:rounded-2xl dark:bg-gray-800" onClick={(event) => event.stopPropagation()}>
         {/* items-start + gap-3: the thumbnail sits by the first title line
             and the gap is the guaranteed space before the X. */}

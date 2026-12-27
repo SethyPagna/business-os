@@ -39,7 +39,7 @@ for (const language of ['en', 'km'] as const) {
   // Issue: the Issue button at the board opens the picking mode; tick a row and press Issue.
   reset(); world.user = viewerUser('admin'); world.online = false
   open('products'); surface = await world.mount()
-  await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === words.inventory_check_task_issue && !node.hasAttribute('data-issue-action'), 'Issue entry'))
+  await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.hasAttribute('data-issue-entry'), 'Issue entry'))
   await surface.call(surface.find(node => node.getAttribute('data-check-pick') !== null && rowOf(surface, 3).contains(node), 'tick 3'), 'onChange', [{ target: { checked: true } }])
   await surface.click(surface.find(node => node.getAttribute('data-issue-action') === 'issue', 'Issue'))
   assert.equal(dialogs(surface), 0, `${language}: Issue offline opens no review`)

@@ -297,7 +297,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     const blind = await mount({ products: [{ id: 951, name: 'Q', quantity: 5, check_status: 'not_checked' }], canViewStock: false, canViewCounts: false, lotCounts: false, drafts: { 951: { selected: true, count: '4', checked: false, note: '' } } })
     const svg = statusButton(blind, 951).querySelectorAll('svg')[0]
     assert.equal(statusButton(blind, 951).getAttribute('data-check-status-kind'), 'draft_counted')
-    assert.ok((svg.getAttribute('class') ?? '').includes('lucide-circle-dot') && !/lucide-(check|x|clipboard-check) /.test((svg.getAttribute('class') ?? '') + ' '), 'blind count: the neutral draft icon')
+    assert.ok((svg.getAttribute('class') ?? '').includes('lucide-chevron-down') && !/lucide-(check|x|clipboard-check) /.test((svg.getAttribute('class') ?? '') + ' '), 'blind count: the neutral draft icon')
     await blind.unmount(); live.pop()
     const s = await mount({ products: [{ id: 952, name: 'P', quantity: 5, check_status: 'issue', check_pending: true }], lotCounts: false })
     await open(s, 952)
@@ -330,12 +330,13 @@ const cases: Array<[string, () => Promise<void>]> = [
     ]
     const draft = (count: string) => ({ selected: true, count, checked: false, note: '' })
     const s = await mount({ products: items, lotCounts: false, drafts: { 806: draft('5'), 807: draft('3'), 808: draft('') } })
-    const glyph = (id: number) => { const button = statusButton(s, id); const svg = button.querySelectorAll('svg')[0]; return { kind: button.getAttribute('data-check-status-kind'), svg: ' ' + (svg?.getAttribute('class') ?? '') + ' ', ring: (button.getAttribute('class') ?? '').includes('ring-2 ring-blue-300') } }
+    const closestBox = (node: MemoryNode): MemoryNode => node.getAttribute('data-count-box') !== null ? node : closestBox(node.parentNode as MemoryNode)
+    const glyph = (id: number) => { const button = statusButton(s, id); const svg = button.querySelectorAll('svg')[0]; return { kind: button.getAttribute('data-check-status-kind'), svg: ' ' + (svg?.getAttribute('class') ?? '') + ' ', ring: (closestBox(button).getAttribute('class') ?? '').includes('border-blue-400') } }
     const expected: Array<[number, string, string, string, boolean]> = [
-      [801, 'not_checked', 'lucide-circle-dashed', 'text-gray-400', false], [802, 'in_check', 'lucide-clock', 'text-sky-600', false], [803, 'checked', 'lucide-circle-dashed', 'text-gray-400', false],
-      [804, 'checked', 'lucide-circle-dashed', 'text-gray-400', false], [805, 'pending', 'lucide-hourglass', 'text-amber-600', false],
-      // owner, 24 Dec: a typed count shows one neutral dot, never a check or an x; the words and the amber box carry any difference.
-      [806, 'draft_ok', 'lucide-circle-dot', 'text-blue-600', true], [807, 'draft_issue', 'lucide-circle-dot', 'text-blue-600', true], [808, 'draft_empty', 'lucide-circle-dot', 'text-amber-600', true],
+      [801, 'not_checked', 'lucide-chevron-down', 'text-gray-400', false], [802, 'in_check', 'lucide-clock', 'text-sky-600', false], [803, 'checked', 'lucide-chevron-down', 'text-gray-400', false],
+      [804, 'checked', 'lucide-chevron-down', 'text-gray-400', false], [805, 'pending', 'lucide-hourglass', 'text-amber-600', false],
+      // owner, 27 Dec: no icon beside the box. A typed count frames the box in blue, a differing one in amber.
+      [806, 'draft_ok', 'lucide-chevron-down', 'text-blue-600', true], [807, 'draft_issue', 'lucide-chevron-down', 'text-blue-600', false], [808, 'draft_empty', 'lucide-chevron-down', 'text-amber-600', true],
     ]
     for (const [id, kind, icon, tone, ring] of expected) {
       const got = glyph(id)

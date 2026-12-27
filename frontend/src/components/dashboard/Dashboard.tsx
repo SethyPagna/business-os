@@ -1082,7 +1082,7 @@ export default function Dashboard() {
     try {
       const data = await withLoaderTimeout(
         () => getDashboardApi().getDashboardStockAlerts({ state, page, pageSize: DASHBOARD_STOCK_ALERT_PAGE_SIZE }),
-        state === 'low' ? 'Low-stock alerts' : 'Out-of-stock alerts',
+        state === 'low' ? 'Low-stock alerts' : 'No-stock alerts',
         DASHBOARD_SUMMARY_TIMEOUT_MS,
       ) as { items?: unknown[]; page?: number; hasMore?: boolean } | null
       if (!isTrackedRequestCurrent(requestRef, requestId)) return null
@@ -1646,7 +1646,7 @@ export default function Dashboard() {
         { label: translateOr('products_total', 'Products'), value: summary?.product_count || 0 },
         { label: translateOr('in_stock', 'In stock'), value: summary?.in_stock_count || 0 },
         { label: translateOr('low_stock', 'Low stock'), value: lowStockCount },
-        { label: translateOr('out_of_stock', 'Out of stock'), value: outOfStockCount },
+        { label: translateOr('out_of_stock', 'No stock'), value: outOfStockCount },
         { label: translateOr('product_expiry_alerts', 'Expiry alerts'), value: summary?.expiring_count ?? summary?.expiring_products?.length ?? 0 },
       ],
     },
@@ -1664,7 +1664,7 @@ export default function Dashboard() {
         { label: translateOr('stock_value', 'Stock value'), value: fmtUSD(aStockValue) },
         { label: translateOr('avg_value_per_product', 'Avg value / product'), value: fmtUSD(aAvgStockValue) },
         { label: translateOr('low_stock', 'Low stock'), value: lowStockCount },
-        { label: translateOr('out_of_stock', 'Out of stock'), value: outOfStockCount },
+        { label: translateOr('out_of_stock', 'No stock'), value: outOfStockCount },
       ],
     }] : []),
     {
@@ -2426,7 +2426,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
         {/* Out Of Stock */}
         <div className="card flex flex-col">
           <div className="p-3 sm:p-4 border-b border-gray-100 dark:border-gray-700 flex items-center justify-between">
-            <h2 className="font-semibold text-gray-900 dark:text-white">{t('out_of_stock') || 'Out of stock'}</h2>
+            <h2 className="font-semibold text-gray-900 dark:text-white">{t('out_of_stock') || 'No stock'}</h2>
             {outOfStockCount > 0 && (
               <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-medium text-red-700 dark:bg-red-900/30 dark:text-red-300">{outOfStockCount}</span>
             )}
@@ -2803,7 +2803,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
                   productDetail.insightType === 'low_stock' || productDetail.insightType === 'out_of_stock'
                     ? [
                         { label: translateOr('current_stock', 'Current stock'), value: `${productDetail.stock_quantity || 0} ${productDetail.unit || ''}`.trim(), cls:'text-blue-600', bg:'bg-blue-50 dark:bg-blue-900/20' },
-                        { label: translateOr('stock_status', 'Stock status'), value: productDetail.insightType === 'low_stock' ? translateOr('low_stock', 'Low stock') : translateOr('out_of_stock', 'Out of stock'), cls: productDetail.insightType === 'low_stock' ? 'text-amber-600' : 'text-red-600', bg: productDetail.insightType === 'low_stock' ? 'bg-amber-50 dark:bg-amber-900/20' : 'bg-red-50 dark:bg-red-900/20' },
+                        { label: translateOr('stock_status', 'Stock status'), value: productDetail.insightType === 'low_stock' ? translateOr('low_stock', 'Low stock') : translateOr('out_of_stock', 'No stock'), cls: productDetail.insightType === 'low_stock' ? 'text-amber-600' : 'text-red-600', bg: productDetail.insightType === 'low_stock' ? 'bg-amber-50 dark:bg-amber-900/20' : 'bg-red-50 dark:bg-red-900/20' },
                         { label: translateOr('low_stock_threshold', 'Low threshold'), value: effectiveLowStockThreshold(lowStockConfig, productDetail.low_stock_threshold), cls:'text-slate-700 dark:text-slate-200', bg:'bg-slate-100 dark:bg-slate-800' },
                         { label: translateOr('out_of_stock_threshold', 'Out threshold'), value: productDetail.out_of_stock_threshold ?? 0, cls:'text-slate-700 dark:text-slate-200', bg:'bg-slate-100 dark:bg-slate-800' },
                       ]

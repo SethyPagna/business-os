@@ -113,7 +113,7 @@ reset(); world.language = 'en'; open('products')
 {
   const words = pack('en')
   const surface: Surface = await world.mount()
-  await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === words.inventory_check_task_issue && !node.hasAttribute('data-issue-action'), 'Issue entry'))
+  await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.hasAttribute('data-issue-entry'), 'Issue entry'))
   const picked = () => surface.findAll(node => node.getAttribute('data-picked-pill') !== null).map(node => node.textContent).join('')
   assert.equal(picked(), '', 'nothing ticked')
   await surface.click(rowOf(surface, 3))

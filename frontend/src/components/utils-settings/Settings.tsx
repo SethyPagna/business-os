@@ -2151,7 +2151,7 @@ export default function Settings() {
           >
             <div className="grid gap-3 sm:grid-cols-2">
               {[
-                ['notifications_inventory_enabled', 'notification_inventory_alerts', 'Inventory alerts', 'notification_inventory_alerts_desc', 'Low stock and out of stock warnings'],
+                ['notifications_inventory_enabled', 'notification_inventory_alerts', 'Inventory alerts', 'notification_inventory_alerts_desc', 'Low stock and no stock warnings'],
                 ['notifications_expiry_enabled', 'notification_expiry_alerts', 'Expiry alerts', 'notification_expiry_alerts_desc', 'Products expiring soon or already expired'],
                 ['notifications_supplier_credit_enabled', 'notification_supplier_credit_alerts', 'Not Yet Paid supplier purchase alerts', 'notification_supplier_credit_alerts_desc', 'Not Yet Paid supplier purchases coming due or overdue'],
                 ['notifications_sales_enabled', 'notification_sales_alerts', 'Sales alerts', 'notification_sales_alerts_desc', 'Not Paid and delivery follow-up'],
@@ -2320,7 +2320,7 @@ export default function Settings() {
                 ['telegram_products_enabled', t('telegram_cat_products') || 'Product edits and merges', t('telegram_cat_products_desc') || 'Product, what changed, and who did it, for edits and merges by staff who are not administrators'],
                 ['telegram_reviews_enabled', t('telegram_cat_reviews') || 'Review requests and decisions', t('telegram_cat_reviews_desc') || "Request sent, approved, rejected or resubmitted: what was asked, the record’s name, who asked, who decided, and any rejection reason (never amounts or costs)"],
                 // Owner, 6 Oct 2026: a low or out-of-stock alert when a sale crosses the threshold; unset means on (lib/telegram.ts).
-                ['telegram_stock_alert_enabled', t('telegram_cat_stock_alert') || 'Low and out-of-stock alerts', t('telegram_cat_stock_alert_desc') || 'When a sale takes a product to its low-stock or out-of-stock level: product, branch and quantity left. Sent once per crossing'],
+                ['telegram_stock_alert_enabled', t('telegram_cat_stock_alert') || 'Low stock and no stock alerts', t('telegram_cat_stock_alert_desc') || 'When a sale takes a product to its low-stock or no-stock level: product, branch and quantity left. Sent once per crossing'],
                 // T10: the Worker reads this key (lib/telegram.ts getTelegramConfig)
                 // with the same unset-means-on default as the switches above.
                 ['telegram_shift_overview_enabled', t('telegram_reports_overview') || 'Reports overview', t('telegram_reports_overview_desc') || "One minute after a shift closes: that day's overview for the shift's branch, with the shift's cash count (opening, added cash, closing)"],

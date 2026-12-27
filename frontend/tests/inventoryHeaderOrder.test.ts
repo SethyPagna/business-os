@@ -35,7 +35,7 @@ for (const sheet of [true, false]) {
     assert.ok(!header.contains(columns), 'and is not inside the screen-reader-hidden titles')
   } else {
     assert.equal(headerRow.length, 0, 'no header row on a phone')
-    assert.ok(at(surface, columns) < at(surface, pager), 'the Columns button stays in the search area')
+    assert.ok(pager.contains(columns) && at(surface, search) < at(surface, columns), 'phone: Columns stands beside Next, on the page row')
   }
   assert.equal(surface.findAll(node => node.getAttribute('data-selection-action') === 'mark').length, 0, 'no whole-page mark button')
   await surface.unmount()

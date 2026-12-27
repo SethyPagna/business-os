@@ -236,7 +236,7 @@ export function SectionOptionList({
       onClick={() => option.onClick?.()}
       role="option"
       aria-selected={!!option.active}
-      data-filter-choice=""
+      data-filter-choice={option.id}
       className={`${ROW_CLASS} ${
         option.active && !ticked
           ? 'bg-primary-50 text-primary-800 dark:bg-primary-900/30 dark:text-primary-300'

@@ -466,14 +466,14 @@ export function buildProductFilterSections({
         {
           id: 'rows-all',
           label: t('all_rows') || 'All rows',
-          title: t('all_rows_hint') || 'Every product row stays reachable, including rows that are out of stock at every branch.',
+          title: t('all_rows_hint') || 'Every product row stays reachable, including rows with no stock at every branch.',
           active: !hideZeroStockRows,
           onClick: () => setHideZeroStockRows(false),
         },
         {
           id: 'rows-hide-out-of-stock',
-          label: t('hide_out_of_stock_rows') || 'Hide out-of-stock rows',
-          title: t('hide_out_of_stock_rows_hint') || 'Inside a same-name group, hide the child rows that are out of stock at every branch. The group header shows how many are hidden.',
+          label: t('hide_out_of_stock_rows') || 'Hide rows with no stock',
+          title: t('hide_out_of_stock_rows_hint') || 'Inside a same-name group, hide the child rows with no stock at every branch. The group header shows how many are hidden.',
           active: hideZeroStockRows,
           onClick: () => setHideZeroStockRows(!hideZeroStockRows),
         },

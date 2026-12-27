@@ -20,7 +20,7 @@ import {
 // announced as a second name, and there is no duplicate figure to hide.
 
 const WORD_KEYS: Record<StockLevel, [string, string]> = {
-  out: ['out_of_stock', 'Out of Stock'],
+  out: ['out_of_stock', 'No Stock'],
   low: ['low_stock', 'Low Stock'],
   healthy: ['healthy_stock', 'Healthy'],
 }

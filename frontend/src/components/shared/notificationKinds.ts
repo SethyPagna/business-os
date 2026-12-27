@@ -16,7 +16,7 @@ export type NotificationKindChip = {
 export const NOTIFICATION_KIND_CHIPS: NotificationKindChip[] = [
   { id: 'device_pending', section: 'security', kinds: ['security_device_pending'], labelKey: 'device_replace_new', fallbackEn: 'New device', fallbackKm: 'ឧបករណ៍ថ្មី' },
   { id: 'device_country', section: 'security', kinds: ['security_device_new_country'], labelKey: 'notification_kind_new_country', fallbackEn: 'New country', fallbackKm: 'ប្រទេសថ្មី' },
-  { id: 'out_of_stock', section: 'inventory', kinds: ['inventory_out_of_stock'], labelKey: 'out_of_stock', fallbackEn: 'Out of Stock', fallbackKm: 'អស់ស្តុក' },
+  { id: 'out_of_stock', section: 'inventory', kinds: ['inventory_out_of_stock'], labelKey: 'out_of_stock', fallbackEn: 'No Stock', fallbackKm: 'អស់ស្តុក' },
   { id: 'low_stock', section: 'inventory', kinds: ['inventory_low_stock'], labelKey: 'low_stock', fallbackEn: 'Low Stock', fallbackKm: 'ស្តុកទាប' },
   { id: 'expired', section: 'expiry', kinds: ['product_expired'], labelKey: 'expired', fallbackEn: 'Expired', fallbackKm: 'ផុតកំណត់' },
   { id: 'expiring', section: 'expiry', kinds: ['product_expiring'], labelKey: 'expiring_soon', fallbackEn: 'Expiring soon', fallbackKm: 'ជិតផុតកំណត់' },

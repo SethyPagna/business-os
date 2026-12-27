@@ -468,7 +468,7 @@ export default function CatalogProductsSection(props: CatalogProductsSectionProp
   const stockLabels: Record<string, string> = {
     in_stock: copy('inStock', 'In Stock'),
     low_stock: copy('lowStock', 'Low Stock'),
-    out_of_stock: copy('outOfStock', 'Out of Stock'),
+    out_of_stock: copy('outOfStock', 'No Stock'),
   }
   const activeFilterChips = buildPortalActiveFilterChips({
     categoryFilter,
@@ -592,7 +592,7 @@ export default function CatalogProductsSection(props: CatalogProductsSectionProp
             {[
               ['in_stock', copy('inStock', 'In Stock')],
               ['low_stock', copy('lowStock', 'Low Stock')],
-              ['out_of_stock', copy('outOfStock', 'Out of Stock')],
+              ['out_of_stock', copy('outOfStock', 'No Stock')],
             ].map(([value, label]) => {
               const active = stockFilter.includes(value)
               return (

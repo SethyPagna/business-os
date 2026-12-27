@@ -428,7 +428,7 @@ export async function exportDashboardPackage(ctx: DashboardExportContext): Promi
           { label: 'Payment methods', value: paymentRows.length },
           { label: 'Branches', value: branchRows.length },
           { label: 'Low-stock items', value: ctx.lowStockCount },
-          { label: 'Out-of-stock items', value: ctx.outOfStockCount },
+          { label: 'No-stock items', value: ctx.outOfStockCount },
         ],
       },
     ],
@@ -490,7 +490,7 @@ export async function exportDashboardPackage(ctx: DashboardExportContext): Promi
       { title: 'Payment methods', subtitle: 'Count and revenue by payment type', rows: paymentRows },
       { title: 'Branch performance', subtitle: 'Transaction and revenue totals', rows: branchRows },
       { title: 'Low-stock summary', subtitle: 'Current low-stock items from all-time inventory state', rows: lowRows, limit: 12 },
-      { title: 'Out-of-stock summary', subtitle: 'Current out-of-stock items from all-time inventory state', rows: outRows, limit: 12 },
+      { title: 'No-stock summary', subtitle: 'Current no-stock items from all-time inventory state', rows: outRows, limit: 12 },
       { title: 'Recent sales', subtitle: 'Latest receipts included in the dashboard summary', rows: recentRows, limit: 12 },
     ],
     notes: [

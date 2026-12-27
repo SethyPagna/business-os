@@ -99,7 +99,7 @@ export function StatusPill({ status, copy }: StatusPillProps) {
   // any storefront without a configured copy override showed shoppers the
   // literal camelCase key ("lowStock") on every card badge.
   const [labelKey, fallback] = status === 'out_of_stock'
-    ? ['outOfStock', 'Out of Stock']
+    ? ['outOfStock', 'No Stock']
     : status === 'low_stock'
       ? ['lowStock', 'Low Stock']
       : ['inStock', 'In Stock']
