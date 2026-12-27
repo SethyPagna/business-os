@@ -34,7 +34,7 @@ const one = (sql, params) => db.prepare(sql).get(params)
 // so the behavioral fixture cannot silently drift from the atomic path.
 const CUSTOMER_REPOINTS = [
   `UPDATE sales SET customer_id = @keepId WHERE customer_id = @mergeId`,
-  `UPDATE returns SET customer_id = @keepId, customer_name = @keeperName WHERE customer_id = @mergeId`,
+  `UPDATE returns SET customer_id = @keepId WHERE customer_id = @mergeId`,
   `UPDATE customer_share_submissions SET customer_id = @keepId, customer_name = @keeperName WHERE customer_id = @mergeId`,
   `UPDATE loyalty_point_adjustments SET customer_id = @keepId WHERE customer_id = @mergeId`,
   `UPDATE portal_accounts SET contact_id = @keepId, updated_at = CURRENT_TIMESTAMP WHERE contact_id = @mergeId`,
@@ -120,7 +120,7 @@ check('customer merge moves sales/returns/shares/loyalty to the survivor', () =>
   assert.strictEqual(count(`SELECT COUNT(*) n FROM loyalty_point_adjustments WHERE customer_id = 1`), 1)
   const sale = one(`SELECT customer_name, customer_phone, customer_address FROM sales WHERE customer_id = 1`)
   assert.deepStrictEqual([sale.customer_name, sale.customer_phone, sale.customer_address], ['Loser Co', '012 222 222', 'Loser address'], 'the sale keeps the name, phone and address it was made with (owner, 27 Dec 2026)')
-  assert.strictEqual(one(`SELECT customer_name FROM returns WHERE customer_id = 1`).customer_name, 'Keeper Co', 'return customer snapshot stayed stale')
+  assert.strictEqual(one(`SELECT customer_name FROM returns WHERE customer_id = 1`).customer_name, 'Loser Co', 'the return keeps the name of its sale')
   assert.strictEqual(one(`SELECT customer_name FROM customer_share_submissions WHERE customer_id = 1`).customer_name, 'Keeper Co', 'share snapshot stayed stale')
 })
 

@@ -711,13 +711,15 @@ function returnsFilter(query: Record<string, string>, range: { sql: string; para
     // concatenation exactly as buildSalesSearchWhere does -- additive, so a
     // folded query matches folded storage while a row without a blob still
     // searches through the raw columns as before. See the migration comment.
+    // A return keeps the customer name it was made with and is found by the present one too.
+    const presentCustomerName = `COALESCE((SELECT pc.name FROM customers pc WHERE pc.id = r.customer_id), '')`
     const flatHaystack = `(
       COALESCE(r.search_normalized, '') || ' ' ||
       COALESCE(r.return_number, '') || ' ' || CAST(r.id AS TEXT) || ' ' ||
       COALESCE(r.receipt_number, '') || ' ' || COALESCE(r.cashier_name, '') || ' ' ||
       COALESCE(r.customer_name, '') || ' ' || COALESCE(r.supplier_name, '') || ' ' ||
       COALESCE(r.reason, '') || ' ' || COALESCE(r.notes, '') || ' ' ||
-      COALESCE(r.return_type, '') || ' ' || COALESCE(r.supplier_settlement, '')
+      COALESCE(r.return_type, '') || ' ' || COALESCE(r.supplier_settlement, '') || ' ' || ${presentCustomerName}
     )`
     const itemHaystack = `(
       COALESCE(rii.product_name, '') || ' ' || COALESCE(rip.sku, '') || ' ' ||
@@ -732,7 +734,7 @@ function returnsFilter(query: Record<string, string>, range: { sql: string; para
     const digitWordHaystack = `(${restrictedHaystackParts([
       'r.return_number', { sql: 'CAST(r.id AS TEXT)', key: 'id' }, 'r.receipt_number', 'r.cashier_name',
       'r.supplier_name', 'r.reason', 'r.notes', 'r.return_type', 'r.supplier_settlement',
-    ]).concat(customerNameLookupSql('r.customer_name')).join(" || ' ' || ")})`
+    ]).concat(customerNameLookupSql('r.customer_name'), presentCustomerName).join(" || ' ' || ")})`
     let usesRestrictedHaystack = false
     let groupIndex = 0
     const groupClauses = searchGroups.map((words) => {

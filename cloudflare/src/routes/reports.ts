@@ -706,7 +706,9 @@ for (const kind of ['sales', 'returns', 'expenses'] as const) {
       // searched as stored: a customer is found by part of their number.
       const unrestricted = phoneSearchAccessOf(user).fullPhone
       const fieldSql = (name: string) => (unrestricted || name === 'customer_name' ? customerLookupColumnSql(`${alias}.${name}`) : restrictedColumnSql(`${alias}.${name}`))
-      clauses.push(`instr(lower(${fields.map(fieldSql).join(" || ' ' || ")}), lower(@search)) > 0`)
+      // A return keeps the customer name it was made with and is found by the present one too.
+      const presentName = kind === 'returns' ? ["COALESCE((SELECT pc.name FROM customers pc WHERE pc.id = r.customer_id), '')"] : []
+      clauses.push(`instr(lower(${[...fields.map(fieldSql), ...presentName].join(" || ' ' || ")}), lower(@search)) > 0`)
       params.search = query.q.trim()
     }
     let select: string; let joins = ''

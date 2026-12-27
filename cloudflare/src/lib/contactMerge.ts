@@ -374,8 +374,8 @@ export function buildContactMergePlan(input: ContactMergeInput): ContactMergePla
 
   // The statements that move one record's links onto the keeper. For the
   // keeper itself (mergeId = keepId) only the display carries run, and only
-  // when the chosen name changed. A sale moves with its link and keeps the
-  // name, phone and address it was made with (owner, 27 Dec 2026).
+  // when the chosen name changed. A sale and its returns move with their link and
+  // keep the name, phone and address they were made with (owner, 27 Dec 2026).
   const repoint = (mergeId: number, mergedName: string, keeperOnly: boolean): ContactMergeStatement[] => {
     const statements: ContactMergeStatement[] = []
     const carryName = !keeperOnly || nameChanged
@@ -385,13 +385,13 @@ export function buildContactMergePlan(input: ContactMergeInput): ContactMergePla
     if (table === 'customers') {
       if (carryName) {
         statements.push(
-          { sql: 'UPDATE returns SET customer_id = @keepId, customer_name = @keeperName WHERE customer_id = @mergeId', params: { keepId, mergeId, keeperName } },
           { sql: 'UPDATE customer_share_submissions SET customer_id = @keepId, customer_name = @keeperName WHERE customer_id = @mergeId', params: { keepId, mergeId, keeperName } },
         )
       }
       if (!keeperOnly) {
         statements.push(
           { sql: 'UPDATE sales SET customer_id = @keepId WHERE customer_id = @mergeId', params: { keepId, mergeId } },
+          { sql: 'UPDATE returns SET customer_id = @keepId WHERE customer_id = @mergeId', params: { keepId, mergeId } },
           { sql: 'UPDATE loyalty_point_adjustments SET customer_id = @keepId WHERE customer_id = @mergeId', params: { keepId, mergeId } },
           { sql: 'UPDATE portal_accounts SET contact_id = @keepId, updated_at = CURRENT_TIMESTAMP WHERE contact_id = @mergeId', params: { keepId, mergeId } },
         )

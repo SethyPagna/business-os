@@ -43,6 +43,16 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
     assert.deepEqual(await conflicts(), [], 'a changed number is not a conflict')
     const now = await sell(dara, '012 999 888', 'Street 9')
     assert.deepEqual([saved(now)[1], await byCustomer()], ['Dara New', [['Dara New', '012 999 888', 2]]], 'a new sale has the new name, and the report keeps one row per customer')
+    const [line] = shop.saleItems(old)
+    ok(await shop.returnItems(old, [{ item: line.id, quantity: 1 }]), 'return')
+    assert.equal(world.row('SELECT customer_name FROM returns WHERE sale_id=?', old).customer_name, 'Dara Test', 'a return has the name of its sale')
+    await call('PUT', `/api/customers/${dara.id}`, { name: 'Dara Third', __rename_cascade: 'carry' })
+    assert.equal(world.row('SELECT customer_name FROM returns WHERE sale_id=?', old).customer_name, 'Dara Test', 'and keeps it after a rename')
+    for (const text of ['Dara Test', 'Dara Third']) {
+      assert.equal((await call('GET', `/api/returns?search=${encodeURIComponent(text)}`)).length, 1, `Returns finds it by ${text}`)
+      assert.equal((await call('GET', `/api/reports/business-summary/returns?q=${encodeURIComponent(text)}`)).rows.length, 1, `the returns report finds it by ${text}`)
+    }
+    assert.equal((await call('GET', '/api/returns?search=Nobody')).length, 0)
     const [[before, after]] = history(dara.id)
     assert.deepEqual([before.name, before.phone, after.name, after.phone], ['Dara Test', '012 555 777', 'Dara New', '012 999 888'], 'the history of the customer has both')
   })

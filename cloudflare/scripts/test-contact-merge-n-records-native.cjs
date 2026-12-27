@@ -296,7 +296,7 @@ async function main() {
       { id: 13, customer_id: 1, customer_name: 'Dara', customer_phone: '012 111 111', customer_address: null },
       { id: 14, customer_id: 4, customer_name: 'Bystander', customer_phone: '012 444 444', customer_address: null },
     ])
-    assert.deepEqual(rows(raw, 'SELECT id, customer_id, customer_name FROM returns ORDER BY id'), [{ id: 21, customer_id: 1, customer_name: 'Dara' }, { id: 22, customer_id: 1, customer_name: 'Dara' }])
+    assert.deepEqual(rows(raw, 'SELECT id, customer_id, customer_name FROM returns ORDER BY id'), [{ id: 21, customer_id: 1, customer_name: 'Dara Sok' }, { id: 22, customer_id: 1, customer_name: 'Sok Dara' }])
     assert.deepEqual(rows(raw, 'SELECT customer_id, customer_name FROM customer_share_submissions'), [{ customer_id: 1, customer_name: 'Dara' }])
     assert.deepEqual(rows(raw, 'SELECT customer_id FROM loyalty_point_adjustments ORDER BY id').map((row) => row.customer_id), [1, 1])
     assert.deepEqual(rows(raw, 'SELECT id, customer_id, customer_name FROM customer_receivables ORDER BY id'), [{ id: 61, customer_id: 1, customer_name: 'Dara' }, { id: 62, customer_id: null, customer_name: 'Dara' }])

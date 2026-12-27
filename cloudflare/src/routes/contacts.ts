@@ -2146,13 +2146,10 @@ function registerContactRoutes(config: ContactConfig) {
       statements.push(contactUpdate)
     }
 
-    // A sale keeps the name, phone and address it was made with (owner, 27 Dec 2026); it stays linked by customer_id.
+    // A sale and its returns keep the name, phone and address they were made with (owner, 27 Dec 2026); they stay linked by customer_id.
     if (nameChanged && snapshotCarry) {
       if (config.table === 'customers') {
-        statements.push(
-          { sql: `UPDATE returns SET customer_name = @name WHERE customer_id = @id`, params: { id, name } },
-          { sql: `UPDATE customer_share_submissions SET customer_name = @name WHERE customer_id = @id`, params: { id, name } },
-        )
+        statements.push({ sql: `UPDATE customer_share_submissions SET customer_name = @name WHERE customer_id = @id`, params: { id, name } })
         if (await hasTable(db, 'customer_receivables')) {
           statements.push({ sql: `UPDATE customer_receivables SET customer_name = @name WHERE customer_id = @id`, params: { id, name } })
         }
