@@ -108,6 +108,7 @@ const usersRoute = load('routes/users.ts', {
   '../lib/googleOauth': { isGoogleLinkReady: () => false },
 }).default
 const filesRoute = load('routes/files.ts', {
+  '../lib/filterPicks': load('lib/filterPicks.ts'),
   ...common,
   '../lib/imagePipeline': { optimizeImage: async () => null, IMAGE_MAX_BYTES: 8 * 1024 * 1024 },
   '../lib/libraryLogicalAssets': load('lib/libraryLogicalAssets.ts', { './fileAssets': fileAssets }),

@@ -123,7 +123,9 @@ check('the routes that list by supplier, write a supplier or search its name che
   assert.match(route(products, "app.get('/:id/supplier-purchases'"), /canViewSupplier/)
   assert.match(route(products, "app.post('/:id/suppliers/backfill'"), /canViewSupplier/)
   // The Suppliers part of Contacts has its own right, for the directory, the purchases and the invoices alike.
-  assert.doesNotMatch(contacts, /canViewSupplier/)
+  // The one exception writes the supplier of products' received dates, so it asks what the product backfill asks.
+  assert.match(route(contacts, "app.post('/suppliers/attribute-lots'"), /canViewSupplier/)
+  assert.equal(contacts.match(/canViewSupplier\(/g).length, 1, 'the directory, purchases and invoices keep the section right alone')
   assert.match(route(products, "app.post('/variant'", 3000), /copyUnseenSupplier\(body, user, name/)
   assert.match(route(products, "app.post('/lookups/replace'", 1500), /canViewSupplier/)
   assert.match(route(products, "app.get('/stock-in-sessions'", 900), /canViewSupplier/)
