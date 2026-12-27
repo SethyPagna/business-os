@@ -70,7 +70,7 @@ import { productStockGuardStatement } from './productStockGuard'
 // CHECK(quantity >= 0) constraints production has.
 
 import { RETURN_STATUSES, STOCK_DEDUCTED_STATUSES } from './salesStatus'
-import { heldQuantity } from './saleTransitions'
+import { heldQuantity, soldDamagedLotStatements } from './saleTransitions'
 import {
   allocateAcrossLots,
   decrementBatchStockStrictStatement,
@@ -355,6 +355,8 @@ export type ExistingSaleLine = {
   cost_price_usd: number | null
   cost_price_khr: number | null
   branch_id: number | null
+  /** The held (damaged) lot the units were sold from; null for a line sold from the shelf. */
+  damaged_lot_id?: number | null
   // Set only when the line was made at a branch that has since been retired and its stock effect was redirected
   // to the active successor (branch_id is then the successor): the movement rows name where the stock really
   // moved and the label the sale was made under.
@@ -413,6 +415,48 @@ export class AllocationShortfallError extends Error {
 }
 
 // ---------------------------------------------------------------------------
+// A line sold from damaged stock changes on the held lot it came from, in both
+// directions: fewer units go back into that lot, more units come out of it.
+// Shelf stock, received dates and allocation rows never move for it, and a lot
+// that cannot give or take the units refuses the whole amendment.
+// ---------------------------------------------------------------------------
+function planDamagedLineQuantityChange(input: {
+  moneyPrecisionVersion?: 0 | 1
+  saleId: number | string
+  sale: AmendableSaleRow
+  line: ExistingSaleLine
+  /** Units added to (above zero) or taken off (below zero) the line. */
+  change: number
+  exchangeRate: number
+  reason: string
+  userId: number | string | null
+  userName: string | null
+}): AmendmentPlan {
+  const { line, change } = input
+  const exact = input.moneyPrecisionVersion === 1
+  const quantityBefore = Number(line.quantity) || 0
+  const quantityAfter = exact ? Number(subtractDecimalSum(quantityBefore, [-change])) : round2(quantityBefore + change)
+  const unitPrice = Number(line.applied_price_usd) || 0
+  const unitsMoved = -Math.sign(change) * amendmentHeldUnits(input.sale, Math.abs(change)) || 0
+  return {
+    statements: [
+      ...(quantityAfter > 0
+        ? [lineQuantityUpdateStatement(line, quantityAfter, unitPrice, Number(input.exchangeRate) || 4100, input.moneyPrecisionVersion)]
+        : [{ sql: 'DELETE FROM sale_items WHERE id = @id AND sale_id = @sale_id', params: { id: line.id, sale_id: input.saleId } }]),
+      ...(unitsMoved === 0 ? [] : soldDamagedLotStatements({
+        lotId: Number(line.damaged_lot_id), productId: Number(line.product_id), productName: line.product_name, branchId: line.branch_id,
+        quantity: unitsMoved, reason: input.reason, reference: input.saleId, userId: input.userId, userName: input.userName, effect: line.effect,
+      })),
+    ],
+    unitsMoved,
+    quantityBefore,
+    quantityAfter,
+    subtotalDeltaUsd: exact ? subtractMoney4(multiplyMoney4(unitPrice, quantityAfter), Number(line.total_usd)) : round2(unitPrice * change),
+    takes: [],
+  }
+}
+
+// ---------------------------------------------------------------------------
 // INCREASE: "1 and now 2".
 //
 // Physically identical to adding a line, so it draws its units the same way
@@ -447,6 +491,7 @@ export function planLineQuantityIncrease(input: {
 }): AmendmentPlan {
   const added = Math.max(0, Number(input.addedQuantity) || 0)
   const line = input.line
+  if (line.damaged_lot_id) return planDamagedLineQuantityChange({ ...input, change: added, reason: `Quantity increased on sale #${input.saleId}` })
   const quantityBefore = Number(line.quantity) || 0
   const quantityAfter = input.moneyPrecisionVersion === 1 ? Number(subtractDecimalSum(quantityBefore, [-added])) : round2(quantityBefore + added)
   const unitPrice = Number(line.applied_price_usd) || 0
@@ -612,6 +657,7 @@ export function planLineQuantityDecrease(input: {
   const line = input.line
   const quantityBefore = Number(line.quantity) || 0
   const removed = Math.min(quantityBefore, Math.max(0, Number(input.removedQuantity) || 0))
+  if (line.damaged_lot_id) return planDamagedLineQuantityChange({ ...input, change: -removed })
   const quantityAfter = input.moneyPrecisionVersion === 1 ? Number(subtractDecimalSum(quantityBefore,[removed])) : round2(quantityBefore - removed)
   const isFullRemoval = quantityAfter <= 0
   const unitPrice = Number(line.applied_price_usd) || 0

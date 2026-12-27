@@ -7506,6 +7506,8 @@
   "sale_units_remove_required": "Enter how many to remove.",
   "sale_replacement_required": "Choose the replacement product.",
   "sale_replacement_qty_required": "Enter the replacement quantity.",
+  "damaged_stock_short": "Not enough units are left in this damaged stock. Nothing was changed.",
+  "damaged_stock_no_room": "These units can no longer go back into their damaged stock. Record a return and choose Damaged.",
   "selected_conflict_review_title": "Review selected product merges",
   "selected_conflict_review_intro": "Check each kept and discarded product, then choose what happens to stock before confirming the merge.",
   "selected_conflict_loading_preview": "Loading combined review…",

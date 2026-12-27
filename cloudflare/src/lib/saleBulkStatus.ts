@@ -6,7 +6,7 @@ import type { SessionUser } from './auth';
 import { getActionTier, isAdminControlUser } from './permissions';
 import { D1_MAX_BOUND_PARAMS } from './sqlBinding';
 import { RETURN_STATUSES, SALE_STATE_SET_SQL, VALID_SALE_STATUSES, requestedSaleState, sameSaleState, saleStateParams, saleStatusWord } from './salesStatus';
-import { addImportedReturnedQuantities, allocateReturnedQuantities, guardSaleStatusTransition, heldQuantity, normalizeCancelReason, planSaleStockTransition, SKIP_STOCK_RETIRED, skipStockRefused, type TransitionItem, type StockStatement } from './saleTransitions';
+import { addImportedReturnedQuantities, allocateReturnedQuantities, guardSaleStatusTransition, heldQuantity, normalizeCancelReason, planSaleStockTransition, SKIP_STOCK_RETIRED, skipStockRefused, soldDamagedLotGuard, soldDamagedLotRefusal, type TransitionItem, type StockStatement } from './saleTransitions';
 import { bumpVersions } from './cache';
 import { broadcast } from '../durable-objects/broadcastHub';
 import { actorSnapshot } from './actorSnapshot';
@@ -106,6 +106,13 @@ export class SaleBulkError extends Error {
     // `details` rides next to `error` in the route's JSON (a machine-readable
     // code and the sales it names), for refusals a client acts on.
     constructor(message: string, readonly statusCode: 400 | 403 | 409 = 409, readonly details: Record<string, unknown> = {}) { super(message); }
+}
+// A line sold from damaged stock whose held lot cannot give or take the units names that, not "sale changed".
+function refuseDamagedStock(error: unknown): void {
+    const refusal = soldDamagedLotRefusal(error);
+    if (refusal)
+        // `code` on the error itself is what an Undo or Redo answers with (replayRefusalCode).
+        throw Object.assign(new SaleBulkError(refusal.error, 409, { code: refusal.code }), { code: refusal.code });
 }
 // S4-41: a member moving from Not Paid to a paid status must already be paid
 // for (lib/saleStatusResolution.ts). The whole group is refused, like every
@@ -272,7 +279,7 @@ function stockStatements(member: Member, sign: number, user: SessionUser, stamp:
         const p = { product: move.product, branch: move.branch, q, lot: move.lot, stamp };
         if (q > 0) out.unshift(productStockGuardStatement([Number(move.product)], 'active'));
         if (move.lot) {
-            out.push(bulkAssertion('EXISTS(SELECT 1 FROM damaged_stock_lots WHERE id=@lot AND product_id=@product AND branch_id IS @branch AND quantity_remaining+@q BETWEEN 0 AND quantity)', p));
+            out.push(soldDamagedLotGuard({ lotId: move.lot, productId: move.product, branchId: move.branch, quantity: q }));
             out.push({ sql: 'UPDATE damaged_stock_lots SET quantity_remaining=quantity_remaining+@q, updated_at=@stamp WHERE id=@lot', params: p });
         }
         else {
@@ -635,7 +642,7 @@ export async function applySaleBulkStatus(env: Env, user: SessionUser, raw: Row,
         const activeGuard = productStockGuardError(error)
 
         if (activeGuard) throw activeGuard
-
+        refuseDamagedStock(error);
         if (/constraint/i.test(String(error)))
             fail('Sale or stock changed. The entire group was rejected; refresh before retrying.');
         throw error;
@@ -692,7 +699,7 @@ export async function replaySaleBulkStatus(env: Env, user: SessionUser, directio
         const activeGuard = productStockGuardError(error)
 
         if (activeGuard) throw activeGuard
-
+        refuseDamagedStock(error);
         if (/constraint/i.test(String(error)))
             fail('A sale, its stock, or this replay changed. Nothing in the group was applied.');
         throw error;

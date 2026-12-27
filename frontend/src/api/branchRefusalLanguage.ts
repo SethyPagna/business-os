@@ -107,6 +107,9 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   sale_units_remove_required: 'sale_units_remove_required',
   sale_replacement_required: 'sale_replacement_required',
   sale_replacement_qty_required: 'sale_replacement_qty_required',
+  // A sale line sold from damaged stock whose lot cannot give more, or can no longer take its units back (lib/saleTransitions.ts).
+  damaged_stock_short: 'damaged_stock_short',
+  damaged_stock_no_room: 'damaged_stock_no_room',
 }
 
 // The database's own refusals (cloudflare/src/lib/sql/databaseText.ts, selectBackend.ts, d1DailyLimit.ts, maintenance.ts).

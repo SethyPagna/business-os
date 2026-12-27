@@ -246,6 +246,77 @@ export type SaleStockTransitionPlan = {
   skippedUnits: number
 }
 
+// A line sold from damaged stock (sale_items.damaged_lot_id) took its units from that held lot, never from the
+// shelf, so whatever gives them back or takes more -- a status change, an edit, a return -- moves the SAME lot and
+// leaves branch stock and received dates alone. Every such writer uses these statements.
+export type SoldDamagedLotMove = {
+  lotId: number
+  productId: number
+  productName: string | null
+  branchId: number | null
+  /** Above zero: back into the lot. Below zero: out of it. */
+  quantity: number
+  reason: string
+  /** The sale's id, or the SQL that finds the return this batch is writing (its parameters in `referenceParams`). */
+  reference: number | string | { sql: string; params: Record<string, unknown> }
+  userId: number | string | null
+  userName: string | null
+  /** Out of the lot because a return is taken back, not because units were sold. */
+  reversesReturn?: boolean
+  effect?: { branchName: string | null; addressedName: string | null }
+}
+
+export const DAMAGED_STOCK_SHORT = { error: 'Not enough units are left in this damaged stock. Nothing was changed.', code: 'damaged_stock_short' } as const
+export const DAMAGED_STOCK_NO_ROOM = { error: 'These units can no longer go back into their damaged stock. Record a return and choose Damaged.', code: 'damaged_stock_no_room' } as const
+
+/** Refuses the whole batch when the lot cannot give, or can no longer take, the units. */
+export function soldDamagedLotGuard(move: Pick<SoldDamagedLotMove, 'lotId' | 'productId' | 'branchId' | 'quantity'>): StockStatement {
+  const refusal = move.quantity < 0 ? DAMAGED_STOCK_SHORT : DAMAGED_STOCK_NO_ROOM
+  return {
+    sql: `SELECT CASE WHEN EXISTS(SELECT 1 FROM damaged_stock_lots WHERE id=@lot AND product_id=@product AND branch_id IS @branch
+      AND quantity_remaining+@q BETWEEN 0 AND quantity) THEN 1 ELSE json_extract('[]','$[${refusal.code}]') END`,
+    params: { lot: move.lotId, product: move.productId, branch: move.branchId, q: move.quantity },
+  }
+}
+
+export function soldDamagedLotRefusal(error: unknown): typeof DAMAGED_STOCK_SHORT | typeof DAMAGED_STOCK_NO_ROOM | null {
+  const message = error instanceof Error ? `${error.message} ${error.cause instanceof Error ? error.cause.message : ''}` : String(error)
+  return [DAMAGED_STOCK_SHORT, DAMAGED_STOCK_NO_ROOM].find((refusal) => message.includes(refusal.code)) ?? null
+}
+
+export function soldDamagedLotStatements(move: SoldDamagedLotMove): StockStatement[] {
+  const back = move.quantity > 0
+  const reference = typeof move.reference === 'object' ? move.reference : { sql: '@reference_id', params: { reference_id: move.reference } }
+  return [
+    ...(back ? [productStockGuardStatement([Number(move.productId)], 'active')] : []),
+    soldDamagedLotGuard(move),
+    {
+      sql: `UPDATE damaged_stock_lots SET quantity_remaining=quantity_remaining+@q, updated_at=datetime('now') WHERE id=@lot`,
+      params: { lot: move.lotId, q: move.quantity },
+    },
+    {
+      // The units move at the held lot's own cost (NULL = unknown); a literal 0 would record "free".
+      sql: `INSERT INTO inventory_movements (product_id, product_name, branch_id${move.effect ? ', branch_name, addressed_branch_name' : ''}, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, reference_id, user_id, user_name)
+            VALUES (@product_id, @product_name, @branch_id${move.effect ? ', @branch_name, @addressed_branch_name' : ''}, '${back ? 'damage_in' : move.reversesReturn ? 'damage_reversal' : 'damage_out'}', @quantity,
+              (SELECT unit_cost_usd FROM damaged_stock_lots WHERE id = @lot), NULL,
+              (SELECT ROUND(unit_cost_usd * ABS(@quantity), 4) FROM damaged_stock_lots WHERE id = @lot), NULL,
+              @reason, ${reference.sql}, @user_id, @user_name)`,
+      params: {
+        ...reference.params,
+        product_id: move.productId,
+        product_name: move.productName,
+        branch_id: move.branchId,
+        ...(move.effect ? { branch_name: move.effect.branchName, addressed_branch_name: move.effect.addressedName } : {}),
+        quantity: move.quantity,
+        lot: move.lotId,
+        reason: move.reason,
+        user_id: move.userId,
+        user_name: move.userName,
+      },
+    },
+  ]
+}
+
 // The mark sales.stock_skipped: this sale's units were never taken by the app
 // (sales from the old system, whose stock was already counted). A marked sale
 // must never move stock in either direction.
