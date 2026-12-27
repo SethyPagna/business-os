@@ -73,6 +73,8 @@ const NAMED_COMPANIONS = {
   303: 'test-migration-0303-d1-queries-indexes-native.cjs',
   // 0305 gives the Telegram shift report its own send row (the close no longer sends it from its own invocation); its companion applies the real chain and pins the table, the unique key, the sets and the index.
   305: 'test-migration-0305-telegram-shift-report-sends-pure.cjs',
+  // 0345 adds how a refund was paid back to returns; its companion applies the real chain, drives the return routes and pins the rules of the four columns.
+  345: 'test-refund-parts-pure.cjs',
   // 0250 stores the multi-lot Revert watermark; its companion applies the real chain and pins the stored value.
   250: 'test-migration-0250-multilot-watermark-sqlite.cjs',
   251: 'test-loyalty-reset-watermark-native.cjs',
