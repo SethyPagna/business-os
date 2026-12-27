@@ -3304,7 +3304,15 @@ app.put('/:id', async (c) => {
     const { nextName, nextBarcode, changesIdentity } = resolveProductIdentityEdit(current, body)
     if (changesIdentity) {
       const duplicate = await findSameProductIdentityProduct(c.env, nextName, nextBarcode, Number(id))
-      if (duplicate) {
+      // An Undo / Redo never merges: another product holds the old name now, so the name and barcode stay as they are.
+      if (duplicate && restoring) {
+        for (const field of ['name', 'barcode'] as const) {
+          if (body[field] === undefined) continue
+          kept.push({ field, from: body[field], to: current?.[field] })
+          delete body[field]
+          if (stillHeld) delete stillHeld[field]
+        }
+      } else if (duplicate) {
         // Sep 16 2026 ruling: this row's edit now identifies it as the SAME
         // product as `duplicate` -- fold this row INTO it (foldDuplicateProductInto,
         // the one merge path, transfer-aware and undo-evidenced) rather than

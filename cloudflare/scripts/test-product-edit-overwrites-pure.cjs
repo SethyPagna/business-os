@@ -124,6 +124,18 @@ const cases = {
     assert.equal(res.status, 409, JSON.stringify(res.json))
     assert.equal(row(id).cost_price_usd, 9)
   },
+  async renameUndo() {
+    // The old name now belongs to another product: Undo keeps the new name and merges nothing.
+    const id = product(), other = product()
+    const before = open(id)
+    assert.equal((await put(id, form(before, { name: 'Balm X', barcode: '999999', description: 'Black' }))).status, 200)
+    const after = open(id)
+    seedStockFixture(raw, () => run(`UPDATE products SET name='${before.name}', name_key='${before.name.toLowerCase()}', barcode='${before.barcode}' WHERE id=${other}`))
+    const res = await put(id, restore(before, after, ['name', 'barcode', 'description']))
+    assert.equal(res.status, 200, JSON.stringify(res.json))
+    assert.deepEqual([row(id).name, row(id).barcode, row(id).description, row(id).is_active, row(other).is_active], ['Balm X', '999999', 'Green', 1, 1])
+    assert.deepEqual(res.json.kept.map((change) => change.field), ['name', 'barcode'])
+  },
   async olderEmptyUndo() {
     // An older page takes any 200 as done: an Undo that changes nothing says so with a refusal.
     const id = product()
