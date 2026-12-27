@@ -33,6 +33,10 @@ const SLASH = String.fromCharCode(47)
 // here needs a sentence saying why it survives, not just its name.
 const ALLOWLIST = new Map([
   // ['src/routes/example.ts', new Set(['bindingName'])],
+  // The app document step moved to lib/documentIdentity.ts while another change
+  // set held index.ts's import lines, so the old line stays as it was and
+  // lib/adminDocumentIdentity.ts still exports its names. Remove both together.
+  ['src/index.ts', new Set(['ADMIN_DOCUMENT_REWRITES', 'shouldRewriteAdminDocument'])],
 ])
 
 function sourceFiles(dir, out = []) {

@@ -128,11 +128,14 @@ function identityBlock(html) {
   return JSON.parse(tags[0].attributes.content)
 }
 const inlineScripts = (html) => tokenize(html).filter((token) => token.tag === 'script' && !token.attributes.src).map((token) => token.text)
+// The two names on the loading screen, which CSS shows one of by route.
 function shellNames(html) {
   const names = {}
-  for (const { attributes, text } of tokenize(html)) {
-    const key = attributes['data-business-os-identity']
-    if (key) names[key] = decode(text)
+  let inTitle = false
+  for (const { tag, attributes, text } of tokenize(html)) {
+    if (tag === 'h1') inTitle = attributes.class === 'business-os-initial-title'
+    if (tag === '/h1') inTitle = false
+    if (inTitle && tag === 'span') names['data-business-os-admin' in attributes ? 'adminTitle' : 'shopName'] = decode(text).trim()
   }
   return names
 }
@@ -159,6 +162,7 @@ const quiet = (vars) => Object.fromEntries(Object.entries(vars).filter(([name]) 
 async function boot(script, config, vars, assetOverrides = {}) {
   const { Miniflare, Log, LogLevel } = require('miniflare')
   const patterns = wranglerStringArray('run_worker_first', config)
+  assert.ok(wranglerStringArray('compatibility_flags', config).includes('nodejs_compat'), `${config} runs with nodejs_compat`)
   return new Miniflare({
     modules: true, script,
     compatibilityDate: wranglerString('compatibility_date', config),
@@ -303,13 +307,13 @@ async function assertSameScriptsAndOwnAddresses(script) {
 // If the document step fails, the asset layer's answer goes out as it was produced.
 async function assertFailureHandsBackTheAsset() {
   const raw = fs.readFileSync(path.join(dist, 'index.html'), 'utf8')
-  for (const [label, find, replace] of [
-    ['before the asset is asked', 'let hash = 2166136261', 'throw new Error("broken"); let hash = 2166136261'],
-    ['after the asset answered', 'return isStaffHostname(input.hostname)', 'throw new Error("broken"); return isStaffHostname(input.hostname)'],
+  for (const [label, line] of [
+    ['before the asset is asked', 'let hash = 0x811c9dc5'],
+    ['after the asset answered', "const etag = response.headers.get('etag')"],
   ]) {
     const script = await bundle((file, source) => {
       if (!file.endsWith('documentIdentity.ts')) return source
-      const broken = source.replace(find.replace('2166136261', '0x811c9dc5'), replace.replace('2166136261', '0x811c9dc5'))
+      const broken = source.replace(line, `throw new Error("broken"); ${line}`)
       assert.notEqual(broken, source, `${label}: the fault was planted`)
       return broken
     })
