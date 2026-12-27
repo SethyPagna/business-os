@@ -22,7 +22,7 @@ const app = w.load('routes/compat.ts').default
 // three routes between branches 901, 902, 903; ids follow time so the newest comes first
 const rows = [[1, 901, 902], [2, 902, 903], [3, 903, 901], [4, 901, 903], [5, 902, 901], [6, 903, 902], [7, 901, 902]]
 for (const [id, from, to] of rows) {
-  w.sql.db.prepare('INSERT INTO stock_transfers (id, from_branch_id, to_branch_id, product_name, quantity, created_at) VALUES (?, ?, ?, ?, 1, ?)')
+  prepare('INSERT INTO stock_transfers (id, from_branch_id, to_branch_id, product_name, quantity, created_at) VALUES (?, ?, ?, ?, 1, ?)')
     .run(900000 + id, from, to, `p${id}`, `2026-12-0${id} 05:00:00`)
 }
 
