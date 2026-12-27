@@ -49,7 +49,7 @@ function answersOf(route) {
       const branch = ancestors(write, body).filter((at) => ts.isIfStatement(at) && at.parent === outerTry.tryBlock).at(-1)?.thenStatement || outerTry.tryBlock
       const itsTry = ancestors(write, body).find(ts.isTryStatement)
       if (node.pos > write.pos && above.includes(branch) && !above.includes(itsTry.catchClause) && !inOuterCatch && number !== 200 && Number(number) !== 500) mistakes.push(`${route}:${line} ${number} ${label}`)
-      if (above.includes(itsTry.catchClause) && itsTry !== outerTry && Number(number) === 409 && label !== 'stockGuard.code') {
+      if (above.includes(itsTry.catchClause) && itsTry !== outerTry && Number(number) === 409) {
         assert.match(itsTry.catchClause.getText(ast).slice(0, node.pos - itsTry.catchClause.getStart(ast)), /SELECT request_digest,response_json FROM sale_mutation_receipts/, `${route}:${line}: a refusal after a failed write looks for the receipt first`)
       }
     }

@@ -1979,8 +1979,7 @@ app.post('/', async (c) => {
         createStatements = statements
         break
       } catch (batchError) {
-        const stockGuard = productStockGuardError(batchError)
-        if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+        if (productStockGuardError(batchError)) throw batchError
         const ownSale = await db.prepare(`SELECT 1 AS hit FROM sales
           WHERE client_request_id=@sale_write_key AND client_request_id<>'' LIMIT 1`)
           .get({ sale_write_key: saleWriteKey })
@@ -1998,12 +1997,11 @@ app.post('/', async (c) => {
     if (!createdSale?.id) throw new Error('sale_create_identity_missing')
     saleId = Number(createdSale.id)
   } catch (error) {
-    const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const message = (error as Error).message || ''
     // If D1 committed the batch but its response was lost, its retry can hit
     // the unique write key. Reconcile only a sale with durable lines; an old
-    // header-only row is never promoted to a successful replay.
+    // header-only row is never promoted to a successful replay. Every refusal
+    // below comes after this look: a sale that is saved is never refused.
     const committedSale = await db.prepare(`SELECT id,receipt_number,cashier_id,
       (SELECT COUNT(*) FROM sale_items WHERE sale_id=sales.id) AS item_count
       FROM sales WHERE client_request_id=@sale_write_key AND client_request_id<>'' LIMIT 1`)
@@ -2020,6 +2018,8 @@ app.post('/', async (c) => {
           code: 'sale_incomplete',
         }, 409)
       }
+      const stockGuard = productStockGuardError(error)
+      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       // Checked BEFORE the generic guesses below: the receipt guard fails
       // with the same "malformed JSON" text as the pricing/loyalty guards, and
       // a UNIQUE failure on the column (should an index ever exist) matches
@@ -3114,8 +3114,6 @@ app.patch('/:id/status', async (c) => {
       settlementResponse.actionHistoryId = Number(results[settlementHistoryIndex]?.meta?.last_row_id || 0)
     }
   } catch (error) {
-    const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const message = (error as Error).message || ''
     if (settlementRequestId && settlementDigest) {
       const retry = await db.prepare(`
@@ -3137,6 +3135,8 @@ app.patch('/:id/status', async (c) => {
         return c.json({ error: 'client_request_id was already used with different sale status data.', code: 'idempotency_conflict' }, 409)
       }
     }
+    const stockGuard = productStockGuardError(error)
+    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const damagedRefusal = soldDamagedLotRefusal(error)
     if (damagedRefusal) return c.json(damagedRefusal, 409)
     if (/guard_value/i.test(message)) {
@@ -4089,8 +4089,6 @@ app.post('/:id/items', async (c) => {
     )
     batchResults = await executeStockTransaction(db, atomicStatements, 'retry') as typeof batchResults
   } catch (error) {
-    const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
       WHERE actor_id=@actor AND mutation_kind='add_items' AND request_id=@request`)
       .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: addItemsRequestId })
@@ -4100,6 +4098,8 @@ app.post('/:id/items', async (c) => {
       return c.json(storedMutationResponse(retry.response_json))
     }
     if (retry) return c.json({ error: 'client_request_id was already used with different added items.', code: 'idempotency_conflict' }, 409)
+    const stockGuard = productStockGuardError(error)
+    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const message = (error as Error).message || ''
     if (/malformed JSON/i.test(message)) {
       const sourceConflict = await classifyPricingSourceConflict(db, products, addRuleRows)
@@ -4718,13 +4718,13 @@ app.post('/:id/amendments', async (c) => {
         ordinaryBusinessMaintenanceGuard,
       ])
     } catch (error) {
-      const stockGuard = productStockGuardError(error)
-      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
         WHERE actor_id=@actor AND mutation_kind='amendment' AND request_id=@request`)
         .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: amendmentRequestId })
       if (retry?.request_digest === amendmentDigest) return c.json(storedMutationResponse(retry.response_json))
       if (retry) return c.json({ error: 'client_request_id was already used with different amendment data.', code: 'idempotency_conflict' }, 409)
+      const stockGuard = productStockGuardError(error)
+      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       if (/constraint/i.test(String(error))) {
         return c.json({ error: 'The sale, driver, or monetary settings changed. Refresh and review this amendment again.', code: 'write_conflict' }, 409)
       }
@@ -4827,13 +4827,13 @@ app.post('/:id/amendments', async (c) => {
         ordinaryBusinessMaintenanceGuard,
       ])
     } catch (error) {
-      const stockGuard = productStockGuardError(error)
-      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
         WHERE actor_id=@actor AND mutation_kind='amendment' AND request_id=@request`)
         .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: amendmentRequestId })
       if (retry?.request_digest === amendmentDigest) return c.json(storedMutationResponse(retry.response_json))
       if (retry) return c.json({ error: 'client_request_id was already used with different amendment data.', code: 'idempotency_conflict' }, 409)
+      const stockGuard = productStockGuardError(error)
+      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       if (/constraint/i.test(String(error))) return c.json({ error: 'The sale or monetary settings changed. Refresh and review this amendment again.', code: 'write_conflict' }, 409)
       return c.json(unexpectedFailureBody('sales', error, 'Failed to amend the actual delivery cost.', 'sale_delivery_cost_failed'), 500)
     }
@@ -4964,13 +4964,13 @@ app.post('/:id/amendments', async (c) => {
         ordinaryBusinessMaintenanceGuard,
       ])
     } catch (error) {
-      const stockGuard = productStockGuardError(error)
-      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
         WHERE actor_id=@actor AND mutation_kind='amendment' AND request_id=@request`)
         .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: amendmentRequestId })
       if (retry?.request_digest === amendmentDigest) return c.json(storedMutationResponse(retry.response_json))
       if (retry) return c.json({ error: 'client_request_id was already used with different amendment data.', code: 'idempotency_conflict' }, 409)
+      const stockGuard = productStockGuardError(error)
+      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       if (/constraint/i.test(String(error))) return c.json({ error: 'The sale or monetary settings changed. Refresh and review this amendment again.', code: 'write_conflict' }, 409)
       return c.json(unexpectedFailureBody('sales', error, 'Failed to amend the delivery fee.', 'sale_delivery_fee_failed'), 500)
     }
@@ -5504,8 +5504,6 @@ app.post('/:id/amendments', async (c) => {
     if (!writesStock) amendmentStatements.push(ordinaryBusinessMaintenanceGuard)
     await (writesStock ? executeStockTransaction(db, amendmentStatements, 'retry') : db.batch(amendmentStatements))
   } catch (error) {
-    const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
       WHERE actor_id=@actor AND mutation_kind='amendment' AND request_id=@request`)
       .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: amendmentRequestId })
@@ -5514,6 +5512,8 @@ app.post('/:id/amendments', async (c) => {
       return c.json(storedMutationResponse(retry.response_json))
     }
     if (retry) return c.json({ error: 'client_request_id was already used with different amendment data.', code: 'idempotency_conflict' }, 409)
+    const stockGuard = productStockGuardError(error)
+    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const damagedRefusal = soldDamagedLotRefusal(error)
     if (damagedRefusal) return c.json(damagedRefusal, 409)
     const message = (error as Error).message || ''
