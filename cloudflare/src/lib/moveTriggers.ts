@@ -86,9 +86,10 @@ const takesNoSaves = `SELECT CASE WHEN EXISTS(SELECT 1 FROM ${MOVE_ROUTE_TABLE} 
  * exactly the text of before. `_move_state.gated` is 1 only once all are gated.
  */
 export async function setTriggerGates(driver: SqlDriver, mode: 'gated' | 'original', options: GroupOptions = {}): Promise<{ changed: number }> {
-  const hasTable = async (name: string) => (await rows(driver, `SELECT 1 FROM sqlite_master WHERE type='table' AND name='${name}'`)).length > 0
+  const found = await rows<{ name: string }>(driver, `SELECT name FROM sqlite_master WHERE type='table' AND name IN ('${MOVE_ROUTE_TABLE}','${MOVE_STATE_TABLE}')`)
+  const tables = new Set(found.map((row) => row.name))
   if (mode === 'gated') {
-    if (!(await hasTable(MOVE_ROUTE_TABLE))) throw new CopyRefusal('move_route_missing')
+    if (!tables.has(MOVE_ROUTE_TABLE)) throw new CopyRefusal('move_route_missing')
     const [route] = await rows<{ phase: string }>(driver, `SELECT phase FROM ${MOVE_ROUTE_TABLE} WHERE id=1`)
     if (!route || !['follower', 'left', 'returning'].includes(route.phase)) throw new CopyRefusal('move_side_takes_saves')
     await ensureMoveState(driver)
@@ -96,7 +97,7 @@ export async function setTriggerGates(driver: SqlDriver, mode: 'gated' | 'origin
   const all = await shopTriggers(driver)
   // The table name is written out: the daily-totals write scan reads an interpolated one as a write to any table.
   const state = (value: '0' | '1') => stmt(`INSERT INTO _move_state(key,value) VALUES('gated','${value}') ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
-  if (mode === 'gated' || (await hasTable(MOVE_STATE_TABLE))) await driver.atomic([state('0')])
+  if (mode === 'gated' || tables.has(MOVE_STATE_TABLE)) await driver.atomic([state('0')])
   const byTable = new Map<string, Array<{ name: string; sql: string }>>()
   for (const trigger of all) {
     const want = mode === 'gated' ? textOnFollower(trigger) : ungate(trigger.sql)
