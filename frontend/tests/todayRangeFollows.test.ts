@@ -20,8 +20,8 @@ const run = async (start: Range, chosen = false) => {
   return range
 }
 assert.deepEqual(await run(today()), day('2026-12-28'))
-assert.deepEqual(await run(day('2026-12-01')), day('2026-12-01'))
-// Today's date typed on purpose stays.
+// A picked range stays, today's date typed on purpose too.
+assert.deepEqual(await run(day('2026-12-01'), true), day('2026-12-01'))
 assert.deepEqual(await run(day('2026-12-27'), true), day('2026-12-27'))
 assert.match(readFileSync(new URL('../src/components/shared/useTodayRange.ts', import.meta.url), 'utf8'), /return \[range, choose\]/)
 // Every page that opens on today uses the hook.

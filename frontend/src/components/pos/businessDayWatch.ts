@@ -99,15 +99,11 @@ export function listenForBusinessDay(watch: { check(): Promise<boolean> | null }
 
 type DayRange = { startDate: string; endDate: string; startTime: string; endTime: string }
 
-/** A page left open over midnight: a range still on the old "today" moves to the new day; a range the person picked stays, today's date typed too. */
+/** A page left open over midnight: an untouched range moves to the new day; a range the person picked stays, today's date too. The dates are not compared. */
 export function followToday<R extends DayRange>(setRange: (update: (current: R) => R) => void, today: () => R, env: BusinessDayEnvironment, chosen: () => boolean = () => false): () => void {
-  const same = (a: R, b: R) => a.startDate === b.startDate && a.endDate === b.endDate && a.startTime === b.startTime && a.endTime === b.endTime
-  let shown = today()
   return listenForBusinessDay(createBusinessDayWatch(env.now, async () => {
-    const before = shown
     const after = today()
-    shown = after
-    setRange((current) => (!chosen() && same(current, before) ? after : current))
+    setRange((current) => (chosen() ? current : after))
     return true
   }), env)
 }
