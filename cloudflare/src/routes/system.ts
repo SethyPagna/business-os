@@ -1,7 +1,7 @@
 import { executeStockTransaction } from '../lib/stockTransaction'
 import { Hono } from 'hono'
 import type { Env } from '../index'
-import { requireAuth } from '../lib/auth'
+import { getSessionUser, requireAuth } from '../lib/auth'
 import { RESET_UNUSED_DELIVERY_CONTACTS_SQL } from '../lib/contactDeleteGuard'
 import { hasPermission } from '../lib/permissions'
 import { getDb } from '../lib/db'
@@ -17,7 +17,7 @@ import { createBackupForReset, createSectionBackup } from '../lib/backup'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions, getVersionsWithFallback, isUnsafeVersion } from '../lib/cache'
 import { reportError } from '../lib/errorReporting'
-import { checkRateLimit, getClientIp } from '../lib/rateLimit'
+import { checkRateLimit, clientNetworkKey, getClientIp } from '../lib/rateLimit'
 import { actorSnapshot } from '../lib/actorSnapshot'
 import { denyUnlessCurrentPassword, denyUnlessDefaultAdmin, denyUnlessRepairPermission } from '../lib/destructiveStepUp'
 import { getPlanLimits, resolvePlanTier } from '../lib/planTier'
@@ -120,21 +120,29 @@ function guardSaleRecordReset(statements: ResetStatement[], actorId: number): Re
 
 const app = new Hono<{ Bindings: Env; Variables: { user: any } }>()
 
-app.use('*', requireAuth)
+// The website and the sign-in page have nobody signed in: a few reports per
+// network, and one ceiling a day for all of them together, because anybody on
+// the internet can call this and the error service takes 5,000 a month.
+const SIGNED_OUT_REPORTS_A_DAY = 50
+async function admitSignedOutReport(env: Env, ip: string) {
+  const own = await checkRateLimit(env, 'client_error_signed_out', clientNetworkKey(ip), 5, 10 * 60_000)
+  return own.allowed ? checkRateLimit(env, 'client_error_signed_out_day', 'all', SIGNED_OUT_REPORTS_A_DAY, 24 * 60 * 60_000) : own
+}
 
 // Browser-side crash reporting. The frontend does NOT hold the Sentry DSN
 // and does not talk to Sentry directly: the DSN stays out of the browser
 // bundle, and PII scrubbing happens in exactly one place (lib/errorReporting)
 // rather than being implemented twice and drifting apart.
 //
-// Behind requireAuth like the rest of this router, which also means it is
-// not an open relay for anyone to push events into the project's quota.
-// Rate-limited per user on top of that, because a crash loop in one browser
-// tab could otherwise burn the whole Sentry allowance in a minute.
+// Ahead of requireAuth, the only route of this file that is: the public
+// website crashes on visitors' phones too. Rate-limited, because a crash loop
+// in one browser tab could otherwise burn the whole Sentry allowance.
 app.post('/client-error', async (c) => {
-  const user = c.get('user')
-  const clientKey = String(user?.id || getClientIp(c.req.raw))
-  const limit = await checkRateLimit(c.env, 'client_error', clientKey, 20, 60_000)
+  if (!c.env.SENTRY_DSN) return c.json({ success: true, reported: false, reason: 'off' })
+  const user = await getSessionUser(c).catch(() => null)
+  const limit = user
+    ? await checkRateLimit(c.env, 'client_error', String(user.id), 20, 60_000)
+    : await admitSignedOutReport(c.env, getClientIp(c.req.raw))
   // Deliberately 200, not 429: this endpoint reports a crash that ALREADY
   // happened. Handing the browser an error here would mean the error
   // handler itself now has an error to handle.
@@ -150,12 +158,14 @@ app.post('/client-error', async (c) => {
     source: 'browser',
     // A page id, never a URL -- a URL carries the query string, which is
     // where search terms and membership lookups live.
-    location: String(body?.page || '').slice(0, 120) || null,
-    release: null,
-    role: user?.role_code || null,
+    location: /^[A-Za-z][\w-]{0,59}$/.test(String(body?.page || '')) ? String(body.page) : null,
+    release: /^[0-9a-f]{7,40}$/.test(String(body?.release || '')) ? String(body.release) : null,
+    role: user ? user.role_code || null : 'visitor',
   })
   return c.json({ success: true, reported })
 })
+
+app.use('*', requireAuth)
 
 // Every route behind this helper DESTROYS data (reset-data, reset-section,
 // finalize-migration, factory-reset, forced orphan cleanup), so it demands

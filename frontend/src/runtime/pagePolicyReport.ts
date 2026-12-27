@@ -1,15 +1,13 @@
+import { oncePerTab } from './tabReports.ts'
+
 // Tells our own Worker what the page policy (build/pagePolicy.ts) blocked, or
 // would have blocked while it only reports. The header has no report address
 // of its own on purpose: a browser posts there once per violation, and one
 // noisy extension could use up the day's free requests.
 type Violation = { effectiveDirective?: string; violatedDirective?: string; blockedURI?: string; blockedURL?: string; sourceFile?: string | null; disposition?: string }
 type PolicyWindow = Pick<Window, 'addEventListener'> & {
-  sessionStorage?: Storage
   ReportingObserver?: new (tell: (reports: Array<{ body: unknown }>) => void, options: { types: string[]; buffered: boolean }) => { observe(): void }
 }
-
-const MAX_REPORTS_PER_TAB = 5
-const SENT_KEY = 'bos_page_policy_sent'
 
 // The rule and the address only: a path or a query can name a customer.
 // null for what a browser or its extensions do by themselves.
@@ -25,14 +23,10 @@ export function describePolicyViolation(event: Violation): string | null {
 }
 
 export function installPagePolicyReport(target: PolicyWindow, send: (message: string) => void): void {
-  const sent = new Set<string>()
-  try { for (const message of JSON.parse(target.sessionStorage?.getItem(SENT_KEY) || '[]')) sent.add(String(message)) } catch { /* private mode: once per page load */ }
+  const isNew = oncePerTab(target, 'bos_page_policy_sent', 5)
   const tell = (violation: Violation) => {
     const message = describePolicyViolation(violation)
-    if (!message || sent.has(message) || sent.size >= MAX_REPORTS_PER_TAB) return
-    sent.add(message)
-    try { target.sessionStorage?.setItem(SENT_KEY, JSON.stringify([...sent])) } catch { /* as above */ }
-    send(message)
+    if (message && isNew(message)) send(message)
   }
   target.addEventListener('securitypolicyviolation', tell)
   // What happened while the page was still being read, before this ran. A browser without it reports the rest.

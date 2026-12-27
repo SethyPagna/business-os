@@ -71,6 +71,7 @@ import { robotsTxt, sitemapXml } from './lib/publicSeo'
 import { broadcastHubStub } from './durable-objects/broadcastHub'
 import { originGuard } from './lib/originGuard'
 import { plainQueryNames } from './lib/plainQueryNames'
+import { getBuildStamp } from './lib/buildStamp'
 import { isBlockedOnStorefrontHost } from './lib/publicHostGate'
 import { requestMetricsMiddleware, runBackground } from './lib/requestMetrics'
 import './lib/readBudgetCount'
@@ -352,11 +353,9 @@ app.onError((error, c) => {
     source: 'worker',
     location: c.req.path,
     method: c.req.method,
-    // No release/role here on purpose: this handler's Hono context has no
-    // typed Variables, so `user` is genuinely unavailable at this point,
-    // and there is no build-revision var to read. Reporting a real null
-    // beats inventing a field that would silently always be empty.
-    release: null,
+    release: getBuildStamp().revision,
+    // This handler's Hono context has no typed Variables, so `user` is
+    // genuinely unavailable at this point.
     role: null,
   }))
   return c.json({

@@ -13,6 +13,7 @@ const PUBLIC_SMALL_POSTS = new Set([
   '/api/auth/otp/verify', '/api/auth/oauth/start', '/api/auth/oauth/complete', '/api/auth/device-status',
   '/api/portal/auth/signup', '/api/portal/auth/signin', '/api/portal/auth/signout',
   '/api/portal/account/consent/renew',
+  '/api/system/client-error',
 ])
 const STAFF_SMALL_POSTS = new Set([
   '/api/auth/session-duration', '/api/auth/otp/setup', '/api/auth/otp/confirm',
