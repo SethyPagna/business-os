@@ -23,7 +23,7 @@
     "deploy": "node scripts/deploy.cjs",
     "deploy:free": "node scripts/deploy.cjs --config wrangler.free.toml",
     "secrets:sync": "node scripts/sync-secrets.cjs",
-    "deploy:full": "npm run typecheck && npm run build:frontend && npm run migrate:remote && npm run migrate:import:remote && npm run secrets:sync && npm run deploy",
+    "deploy:full": "node scripts/first-setup-only.cjs && npm run typecheck &&npm run build:frontend && npm run migrate:remote && npm run migrate:import:remote && npm run secrets:sync && npm run deploy",
     "deploy:full:free": "npm run typecheck && npm run build:frontend && npm run migrate:remote && npm run migrate:import:remote && npm run secrets:sync && npm run deploy:free",
     "dry-run:paid": "node scripts/with-wrangler-auth.cjs wrangler deploy --dry-run --outdir dist-dry-run-paid --config wrangler.toml",
     "dry-run:free": "node scripts/with-wrangler-auth.cjs wrangler deploy --dry-run --outdir dist-dry-run-free --config wrangler.free.toml",

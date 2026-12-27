@@ -14,17 +14,18 @@ start or stop, and no Docker. This folder only holds:
   every command without running any. Setup, click by click:
   `..\docs\setup\release-setup-guide.md`. Details: `..\DEPLOY.md`,
   "Release without Claude".
-- `run\full-automation.bat` - full release pipeline: typecheck, build the
-  frontend, apply remote D1 migrations, sync secrets (`cloudflare\.dev.vars`
-  -> Cloudflare, allowlisted keys only), `wrangler deploy`, then a live
-  health check against the real Workers URL
-  (`https://admin.leangbeauty.com/health`). See
-  `ops\scripts\powershell\full-automation.ps1` and `..\DEPLOY.md`.
+- `run\full-automation.bat` - **first set-up of a new shop only.** It stops at
+  once unless `BUSINESS_OS_FIRST_SETUP=1` is set. A running shop is released
+  on GitHub (Actions, then **Deploy**) or with `run\release.bat`. The script
+  typechecks and tests, builds, applies the database updates without a restore
+  point, copies the integration keys from `cloudflare\.dev.vars` (never
+  `APP_ENCRYPTION_KEY` or `PASSWORD_PEPPER`), publishes and checks
+  `/health`. See `..\DEPLOY.md`.
 - `run\verify-local.bat` - local-only check, no Cloudflare/wrangler steps:
   remove known stray files, install frontend + Cloudflare Worker
   dependencies, typecheck both, run the pure-logic test suites, build the
   frontend. Never touches D1, secrets, or deploy. Use this to confirm a
-  change is good before cutting a release with `full-automation.bat`. See
+  change is good before a release. See
   `ops\scripts\powershell\verify-local.ps1`.
 - `run\open-app.bat` - opens the live admin URL in a browser. That's the
   entire "start the app" step now; the Worker is always deployed and always on.

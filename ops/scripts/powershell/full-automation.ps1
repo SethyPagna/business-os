@@ -18,8 +18,8 @@
 #    4. Build the frontend (output consumed by wrangler as [assets])
 #    5. Apply pending migrations to BOTH remote D1 databases: the primary
 #       business-os database and the business-os-import staging database
-#    6. Push secrets from cloudflare/.dev.vars to Cloudflare (wrangler secret put),
-#       so production always has whatever's in your local .dev.vars
+#    6. Push the integration secrets from cloudflare/.dev.vars to Cloudflare
+#       (the list in scripts/sync-secrets.cjs; never the keys data is locked with)
 #    7. `wrangler deploy`
 #    8. Poll the real public Workers URL's /health endpoint until it
 #       reports status=ok (or timeout). NOTE: /health's version string is a
@@ -55,6 +55,8 @@
 #    DEPLOY.md "Free vs paid deploy" and cloudflare/src/lib/planTier.ts.
 #
 #  Env overrides:
+#    BUSINESS_OS_FIRST_SETUP - must be 1: this script is only for the first
+#                              set-up of a new shop, see DEPLOY.md
 #    BUSINESS_OS_REPO_ROOT   - repo root (default: two levels up from this file)
 #    BUSINESS_OS_HEALTH_URL  - full health-check URL
 #                              (default: https://admin.leangbeauty.com/health,
@@ -73,6 +75,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# This publishes whatever is in the folder. A running shop is released on
+# GitHub, which tests first and takes a restore point.
+if ($env:BUSINESS_OS_FIRST_SETUP -ne '1') {
+  Write-Host "To release an update, use the release on GitHub (Actions, then Deploy); this old script is only for the first set-up of a new shop, with BUSINESS_OS_FIRST_SETUP=1." -ForegroundColor Red
+  exit 1
+}
 
 # See verify-local.ps1's matching comment for the full writeup: on
 # PowerShell 7.3+ this defaults to $true, which promotes a native

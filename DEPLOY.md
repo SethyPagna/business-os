@@ -64,36 +64,23 @@ curl https://admin.leangbeauty.com/health
 
 ## Redeploying after any code change
 
-Whenever you change anything in `frontend/` or `cloudflare/`, reinstall (only
-needed if `package.json` changed) and redeploy:
+Release on GitHub: **Actions → Deploy → Run workflow** (see
+[The GitHub button](#the-github-button-githubworkflowsdeployyml)). Without
+GitHub, use the menu `run\release.bat`. Both test the chosen commit, take a
+restore point, apply the database updates, publish and check the live site.
+Neither sends secrets.
 
-```sh
-# Only if dependencies changed:
-cd frontend && npm install && cd ../cloudflare && npm install && cd ..
+### The old one-command release: first set-up of a new shop only
 
-# Every time you deploy:
-cd cloudflare
-npm run deploy:full
-```
-
-`npm run deploy:full` (defined in `cloudflare/package.json`) runs, in order:
-typecheck the Worker → build the frontend → apply remote D1 migrations for the
-operational DB (`migrate:remote`) → apply them for the import-staging DB
-(`migrate:import:remote`) → sync secrets (`cloudflare/.dev.vars` → Cloudflare,
-allowlisted keys only) → `wrangler deploy`. This is the command to run for a
-normal "I changed some code, ship it" redeploy.
-
-### One-command release (Windows)
-
-Double-click `run\full-automation.bat`, or run:
+`npm run deploy:full` and `run\full-automation.bat` publish whatever is in the
+folder, apply the database updates without a restore point and copy the
+integration keys from `cloudflare/.dev.vars`. Never use them on a shop that
+has data. They stop at once unless `BUSINESS_OS_FIRST_SETUP=1` is set:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File ops\scripts\powershell\full-automation.ps1
+$env:BUSINESS_OS_FIRST_SETUP = '1'
+run\full-automation.bat
 ```
-
-This does the same steps as `deploy:full`, plus a live polling health check
-against the real `https://admin.leangbeauty.com/health` URL after
-deploying, so you get a clear pass/fail instead of just "wrangler said OK."
 
 ### Just checking a change locally, not releasing it
 
@@ -196,7 +183,7 @@ command with its confirmation gate). Checked offline by
    catalogue search, pageSize 100, saved to
    `<home>\Records\OfficialNames\<date>\products.json`); the R2-to-Asia steps
    (printed from the local plan; the kit runs no R2 command); `verify-local.bat`;
-   and the old `full-automation.bat`.
+   and the old `full-automation.bat` (first set-up only).
 
 Every run writes a full transcript (`release-<time>.log`) and `state.json`
 into the deploy record folder, and prints the path at the end.
@@ -220,10 +207,10 @@ environment token through. To undo, use `.github/workflows/deploy-rollback.yml`
 
 This repo ships **two** wrangler configs for the **same** Worker:
 
-| | config | deploy command | one-command release |
+| | config | deploy command | release |
 | --- | --- | --- | --- |
-| Workers **Paid** (current) | `cloudflare/wrangler.toml` | `npm run deploy` / `npm run deploy:full` | `run\full-automation.bat` |
-| Workers **Free** | `cloudflare/wrangler.free.toml` | `npm run deploy:free` / `npm run deploy:full:free` | `run\full-automation.bat -Plan free` |
+| Workers **Paid** (current) | `cloudflare/wrangler.toml` | `npm run deploy` | GitHub release, `plan` = `paid` |
+| Workers **Free** | `cloudflare/wrangler.free.toml` | `npm run deploy:free` | GitHub release, `plan` = `free` |
 
 They are not two environments and not two Workers: same Worker name, same D1
 database ids, same R2 bucket, same KV namespace, same queues, same Durable
@@ -305,13 +292,12 @@ a config that forgot the var does not silently halve every ceiling.
 
 1. Change the account plan in the Cloudflare dashboard first. The config is
    not what puts the account on a plan; it is what survives being on one.
-2. Deploy the matching config (`run\full-automation.bat -Plan free`, or
-   `npm run deploy:free`). `-Plan` changes **only** the deploy step: the
-   gate, the frontend build, both remote D1 migrations and the secret sync
-   are identical either way.
+2. Release with the matching config: the GitHub release with `plan` set to
+   `free`, or `run\release.bat deploy -Plan free`. The plan changes **only**
+   the publish step.
 3. Confirm with `/api/runtime/version`.
 
-Going back to paid is the same run without `-Plan` (or with `-Plan paid`).
+Going back to paid is the same release with `paid`.
 
 ### Known free-plan limits this does NOT solve
 
@@ -373,12 +359,10 @@ uncommitted work in the tree. Two hazards, and the chosen answer to both:
 - `wrangler deploy` ships the **working tree** — uncommitted peer code would
   go to production unreviewed.
 
-The chosen method when the tree isn't clean: **deploy from committed HEAD via
-an isolated git worktree** — `git worktree add --detach <path> HEAD`, copy the
-gitignored `cloudflare/.wrangler-auth.local` and `cloudflare/.dev.vars` into
-it, run the pipeline there, then `git worktree remove --force <path>` (which
-also clears the copied secret files). Peers' local environments are untouched;
-just make sure nobody else runs `migrate:remote` or `deploy` concurrently.
+The chosen method: release from GitHub or from `run\release.bat`. Both build a
+clean checkout of the chosen commit, so peers' local environments are
+untouched. Make sure nobody else runs `migrate:remote` or `deploy` at the same
+time.
 
 ## Rolling back
 
@@ -402,6 +386,12 @@ wrangler secret put SOME_SECRET_NAME
 or via the Cloudflare dashboard (Workers & Pages → business-os → Settings →
 Variables). If a secret was ever pasted into chat, a screenshot, or a commit,
 rotate it immediately.
+
+`APP_ENCRYPTION_KEY` and `PASSWORD_PEPPER` are set once for each shop, by hand,
+before its first use (64 random hex characters each). No release and no script
+copies them from a file. Keep a copy in a safe place: Cloudflare never shows a
+secret again, and a different value makes everything locked with the old one
+unreadable.
 
 ### Telegram automation
 

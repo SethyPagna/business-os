@@ -3,11 +3,11 @@ chcp 65001 >nul 2>&1
 setlocal
 
 REM ==========================================================================
-REM  Runs the full Cloudflare release pipeline in one step: install -> local
-REM  typechecks + regression tests -> build frontend -> migrate BOTH production
-REM  D1 databases -> sync secrets -> wrangler deploy -> live
-REM  health check against the real Workers URL. Intended for cutting a new
-REM  release and deploying it in one command. See
+REM  FIRST SET-UP OF A NEW SHOP ONLY. It stops at once unless
+REM  BUSINESS_OS_FIRST_SETUP=1; a running shop is released on GitHub.
+REM  In one step: install -> local typechecks + regression tests -> build
+REM  frontend -> migrate BOTH production D1 databases -> sync integration
+REM  secrets -> wrangler deploy -> live health check. See
 REM  ops\scripts\powershell\full-automation.ps1 for the implementation.
 REM
 REM  Arguments are forwarded verbatim (%* on the powershell line below), so
