@@ -18,6 +18,7 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { encryptEnvelope } from './ops-crypto.mjs'
+import libsql from './deploy-kit/libsql.cjs'
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 export const CLOUDFLARE_DIR = path.join(REPO_ROOT, 'cloudflare')
@@ -171,13 +172,16 @@ export function wranglerEnv(extra = {}) {
   }
 }
 
-export function runWrangler(args, { cwd, input, timeoutMs = 10 * 60 * 1000, env = {} } = {}) {
+// Once the config says the database is on Turso, a command for the main D1 database would read or change the old copy: a
+// `d1 execute` goes to Turso instead (deploy-kit/libsql.cjs) and every other such command is refused.
+export function runWrangler(args, { cwd, input, timeoutMs = 10 * 60 * 1000, env = {}, backendDir = CLOUDFLARE_DIR, wranglerJs = WRANGLER_JS, fetchImpl, databaseEnv = process.env } = {}) {
+  if (libsql.touchesMainDatabase(args) && libsql.readBackend(backendDir) === 'libsql') return libsql.executeAsWrangler(args, { env: databaseEnv, fetchImpl })
   return new Promise((resolve) => {
     const finish = (result) => {
       fs.rmSync(WRANGLER_LOG_DIR, { recursive: true, force: true })
       resolve(result)
     }
-    const child = spawn(process.execPath, [WRANGLER_JS, ...args], {
+    const child = spawn(process.execPath, [wranglerJs, ...args], {
       cwd,
       env: wranglerEnv(env),
       stdio: ['pipe', 'pipe', 'pipe'],
