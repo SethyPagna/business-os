@@ -16,7 +16,7 @@ import type { FamilyGroupTotals } from './familyPagination'
 // Promotion order is time-dependent without any write (a discount window opens at 09:00): the entry stores the next EDGE, the earliest future start or end among the active
 // promotion rules and the products' own discount windows, and is not served at or after it. Only results are cached: never a promise, so nothing is shared between requests.
 
-export type RankedWindow = { keys: string[]; total: number; /** The highest product id when the order was read from the index (lib/productListOrder.ts): another one now means the entry misses a product. */ newest?: number; /** A grouped scope only (Inventory Check groupBy): every group of the scope in rank order, with its whole-scope totals and first/last family rank. */ groups?: FamilyGroupTotals[]; /** UTC 'YYYY-MM-DD HH:MM:SS' of the next promotion boundary, or null when none lies ahead. */ edgeAt: string | null }
+export type RankedWindow = { keys: string[]; total: number; /** An unfiltered list: what its order is compared with on every use (lib/productListOrder.ts). */ proof?: string | number | null; /** A grouped scope only (Inventory Check groupBy): every group of the scope in rank order, with its whole-scope totals and first/last family rank. */ groups?: FamilyGroupTotals[]; /** UTC 'YYYY-MM-DD HH:MM:SS' of the next promotion boundary, or null when none lies ahead. */ edgeAt: string | null }
 
 export type RankedScope = {
   ctx: { waitUntil(promise: Promise<unknown>): void }

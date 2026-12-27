@@ -3,7 +3,7 @@
 //
 //   1. the manifest: every file in cloudflare/migrations is listed with its
 //      sha256 (append-only enforced), a class, and a one-line reason
-//   2. the lint, run on every file numbered 270 or later (44 files so far, six with a reasoned exemption)
+//   2. the lint, run on every file numbered 270 or later (45 files so far, six with a reasoned exemption)
 //   3. positive controls: a fixture that breaks each rule must be refused, and a
 //      fixture that is clean must pass, so a lint that refuses everything or
 //      nothing cannot pass
@@ -57,14 +57,14 @@ check('the legacy class split is pinned: 137 SCHEMA, 57 GENERIC-DATA, 21 CLIENT-
   assert.deepEqual(client, CLIENT_SPECIFIC, 'reclassifying a legacy migration is a decision: edit this list in the same commit and say why')
 })
 
-check('from 0270 on only 0310 is CLIENT-SPECIFIC-DATA (it forces a role policy), and the 44 files written before the lint existed are classified and linted', () => {
-  assert.equal(lateEntries.length, 44)
+check('from 0270 on only 0310 is CLIENT-SPECIFIC-DATA (it forces a role policy), and the 45 files written before the lint existed are classified and linted', () => {
+  assert.equal(lateEntries.length, 45)
   assert.deepEqual(lateEntries.filter((m) => m.class === 'CLIENT-SPECIFIC-DATA').map((m) => m.name.slice(0, 4)), ['0310'], 'a new forced client policy is a decision: edit this list in the same commit and say why')
   const policy = lateEntries.find((m) => m.name.startsWith('0310'))
   assert.ok(policy.clientPolicy && /FORCES/.test(policy.reason), 'the reason says the file forces the policy and clientPolicy names the ruling')
   const count = (cls) => lateEntries.filter((m) => m.class === cls).length
   assert.equal(count('SCHEMA'), 30)
-  assert.equal(count('GENERIC-DATA'), 13)
+  assert.equal(count('GENERIC-DATA'), 14)
 })
 
 // D1 and workerd refuse a compound SELECT of more than 5 terms; better-sqlite3 allows 500, so a longer one passes every
