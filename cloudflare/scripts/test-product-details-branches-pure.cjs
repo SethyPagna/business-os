@@ -65,7 +65,7 @@ const sold = (json) => json.sales.by_day.reduce((sum, row) => ({ qty: sum.qty + 
 
   const legacy = await lots('&branchId=1')
   assert.deepEqual(Object.keys(legacy.json), ['batches', 'known_positive_quantity'])
-  assert.deepEqual(Object.keys(legacy.json.batches[0]), ['id', 'lot_code', 'expiry_date', 'received_at', 'notes', 'is_active', 'batch_number', 'supplier_id', 'supplier_name', 'updated_at', 'quantity'])
+  assert.deepEqual(Object.keys(legacy.json.batches[0]), ['id', 'lot_code', 'expiry_date', 'received_at', 'notes', 'is_active', 'batch_number', 'supplier_id', 'supplier_name', 'updated_at', 'quantity', 'source_known'])
   assert.deepEqual(perLot(legacy.json), { 1: 5, 2: 0, 3: 0, 4: 0, 5: 0 }, 'one branch by branchId still lists every active date')
   assert.equal(legacy.json.known_positive_quantity, 5)
   assert.equal((await lots('&branchId=1&branchIds=')).text, legacy.text, 'an empty branchIds changes nothing')
