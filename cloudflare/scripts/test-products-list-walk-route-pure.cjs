@@ -4,6 +4,7 @@
 //   2. One kept order serves every screen, branch, page size and the till's opening; a kept answer ranks nothing.
 //   3. Nothing old: after a new product, a rename, a price, a stock move, a category, a removal, a discount, a promotion rule and a branch switched off, the very next
 //      answer is the one a fresh read gives. A discount that begins by the clock ends the kept order at that second.
+//      A change no version announced (an import still running, a version not seen yet) and a new low-stock line are in it too.
 //   4. A database without the index answers as before, and says so in the log.
 //   5. Controls: a kept order that forgets the products version, which products are promoted, or the clock is caught.
 //
@@ -48,16 +49,17 @@ async function main() {
   app.setSwitch('catalog_ranked_scope', 'on')
   const url = (list) => `/api/products/${list}`
   // What a fresh read gives: the switch off, nothing kept, then everything kept is put back.
-  async function fresh(list) {
-    const kept = new Map(app.cacheStore)
-    app.setSwitch('products_list_walk', 'off')
-    app.clearCaches()
-    const answer = await app.get(url(list))
-    app.clearCaches()
-    for (const [key, value] of kept) app.cacheStore.set(key, value)
-    app.setSwitch('products_list_walk', 'on')
+  const freshOf = (application) => async (list) => {
+    const kept = new Map(application.cacheStore)
+    application.setSwitch('products_list_walk', 'off')
+    application.clearCaches()
+    const answer = await application.get(url(list))
+    application.clearCaches()
+    for (const [key, value] of kept) application.cacheStore.set(key, value)
+    application.setSwitch('products_list_walk', 'on')
     return answer
   }
+  const fresh = freshOf(app)
 
   // 1. the same bytes
   app.setSwitch('products_list_walk', 'on')
@@ -111,7 +113,7 @@ async function main() {
   const stock = (write) => app.seedStockFixture(app.raw.db, write)
   const bump = app.load('lib/cache.ts').bumpVersion
   const must = async (label, promise) => { const r = await promise; assert.ok(r.status >= 200 && r.status < 300, `${label}: ${r.status} ${r.text.slice(0, 200)}`); return r }
-  // What a save writes and the version it raises (test-products-bumps-writers-pure.cjs proves every writer of the table raises it; test-products-list-walk-native.cjs saves through the routes).
+  // What a save writes and the version it raises; test-products-list-walk-native.cjs makes the same saves through the routes.
   const save = async (id, fields) => { stock(() => app.raw.db.prepare(`UPDATE products SET ${Object.keys(fields).map((key) => `${key} = ?`).join(', ')} WHERE id = ?`).run(...Object.values(fields), id)); await bump(app.env, 'products') }
   let created
   const WRITES = {
@@ -156,6 +158,41 @@ async function main() {
   assert.deepEqual(await begins(app, fresh), { moved: true, right: true }, 'a discount that begins by the clock moves its product to the front at that second')
   console.log('ok  a discount that begins by the clock ends the kept order')
 
+  // A kept order that the versions do not know to be old: a product written by an import that is still running, and a family that is gone. Every list and the till's opening show the truth at once.
+  const unannounced = async (application, freshly) => {
+    const right = []
+    const step = async (write) => {
+      for (const list of WATCHED) await application.get(url(list))
+      application.seedStockFixture(application.raw.db, write)
+      for (const list of WATCHED) right.push((await application.get(url(list))).text === (await freshly(list)).text)
+    }
+    await step(() => application.raw.db.exec("INSERT INTO products(name,brand,selling_price_usd,is_active,created_at,updated_at) VALUES(' Aa Import Row','Alpha',2,1,'2026-12-01 08:00:00','2026-12-01 08:00:00')"))
+    const [first] = application.raw.db.prepare("SELECT id FROM products WHERE is_active = 1 AND name_key > '' AND stock_quantity = 0 AND name_key IN (SELECT name_key FROM products GROUP BY name_key HAVING COUNT(*) = 1) ORDER BY name_key LIMIT 1").all()
+    await step(() => application.raw.db.prepare('UPDATE products SET is_active = 0 WHERE id = ?').run(first.id))
+    return right.every(Boolean)
+  }
+  assert.ok(await unannounced(app, fresh), 'a change no version announced is in the next list')
+  console.log('ok  a product added by a running import, and a family that is gone, are noticed without any version')
+
+  // The low-stock line is a setting: raising it is in the next Low list of the till's opening and of the grid.
+  const lowLine = async (application, freshly) => {
+    const LOW = ['bootstrap?page=1&pageSize=24&sort=name_asc&surface=pos&branchId=1&stockState=low&metadata=0', 'search?page=1&pageSize=24&sort=name_asc&surface=pos&branchId=1&stockState=low']
+    const line = async (value) => {
+      for (const [key, text] of [['low_stock_threshold_mode', 'global'], ['low_stock_threshold_default', value]]) application.raw.db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(text))
+      await application.load('lib/cache.ts').bumpVersion(application.env, 'settings')
+      application.load('lib/lowStockSettings.ts').invalidateLowStockConfigMemo() // as POST /api/settings does
+    }
+    await line(1)
+    const before = []
+    for (const list of LOW) before.push((await application.get(url(list))).json.total)
+    await line(4)
+    const right = []
+    for (const [index, list] of LOW.entries()) { const now = await application.get(url(list)), truth = await freshly(list); assert.ok(truth.json.total > before[index], `the line matters: ${before[index]} then ${truth.json.total}`); right.push(now.text === truth.text) }
+    return right.every(Boolean)
+  }
+  assert.ok(await lowLine(app, fresh), 'the new line is in the next Low list')
+  console.log('ok  a new low-stock line is in the next Low list of the grid and of the opening')
+
   // 4. no index
   app.raw.db.exec('DROP INDEX idx_products_list_order')
   app.clearCaches()
@@ -171,14 +208,18 @@ async function main() {
   const CONTROLS = {
     'the kept order forgets the products version': { 'lib/rankedScope.ts': [["cacheKeyRequest(url.toString(), scope.versions, scope.identity)", "cacheKeyRequest(url.toString(), 'v', scope.identity)"]] },
     'the kept order forgets which products are promoted': { 'lib/productListOrder.ts': [["url.searchParams.set('rk_promo', promotedKey(read))", 'void promotedKey']] },
+    'the kept order does not prove itself': { 'routes/products.ts': [["newest === ranked.newest && new Set(rows.map((row) => row.__family_root_id)).size === pageKeys().length", 'true']] },
+    'a Low list forgets the low-stock line': { 'routes/products.ts': [[':line:${line.enabled ? 1 : 0}:${line.mode}:${line.threshold}`', '`']] },
     'the kept order forgets the clock': { 'lib/rankedScope.ts': [["return entry.edgeAt === null || (typeof entry.edgeAt === 'string' && now < utcDate(entry.edgeAt))", 'return true']] },
   }
   for (const [label, edits] of Object.entries(CONTROLS)) {
     const wrong = world(edits)
     wrong.setSwitch('catalog_ranked_scope', 'on'); wrong.setSwitch('products_list_walk', 'on')
     let caught
-    if (/promoted/.test(label)) caught = !(await fine(wrong, async (list) => { wrong.clearCaches(); return wrong.get(url(list)) }))
-    else if (/clock/.test(label)) caught = !(await begins(wrong, async (list) => { wrong.clearCaches(); return wrong.get(url(list)) })).right
+    if (/promoted/.test(label)) caught = !(await fine(wrong, freshOf(wrong)))
+    else if (/prove itself/.test(label)) caught = !(await unannounced(wrong, freshOf(wrong)))
+    else if (/Low list/.test(label)) caught = !(await lowLine(wrong, freshOf(wrong)))
+    else if (/clock/.test(label)) caught = !(await begins(wrong, freshOf(wrong))).right
     else {
       await wrong.get(url(LISTS[0]))
       wrong.raw.db.prepare("UPDATE products SET name = 'Aaa moved' WHERE id = 1").run()

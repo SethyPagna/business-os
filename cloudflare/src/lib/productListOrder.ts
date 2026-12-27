@@ -93,6 +93,10 @@ export function mergeListOrder(walk: readonly ListFamily[], apart: readonly List
 const FAMILY_KEY = "COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent.id, p.id))"
 const WALK = `FROM products INDEXED BY ${LIST_ORDER_INDEX} WHERE is_active = 1 AND parent_id IS NULL`
 
+/** The newest product. A kept order remembers it, so a product added since (an import still running, a version not seen yet in another place) is noticed by the next list whatever the versions say. */
+export const NEWEST_PRODUCT_SQL = 'SELECT MAX(id) AS id FROM products'
+export const readNewestProduct = async (db: D1Compat): Promise<number> => Number((await db.prepare(NEWEST_PRODUCT_SQL).get<{ id: number | null }>())?.id ?? 0)
+
 /** The three reads of one ranking. `discountOnly`: no promotion rule is active, so only products with their own discount can lead. */
 export function listOrderStatements(order: ListOrder, promotedRankSql: string, discountOnly: boolean): string[] {
   return [
@@ -110,12 +114,15 @@ export function listOrderStatements(order: ListOrder, promotedRankSql: string, d
 const textOrNull = (value: unknown): value is string | null => value === null || typeof value === 'string'
 
 /** The ordered keys and total of an unfiltered list, or null when the walk does not answer this read (the caller runs the sorted statement). */
-export async function readStoredListOrder(read: ListOrderRead): Promise<{ keys: string[]; total: number } | null> {
+export async function readStoredListOrder(read: ListOrderRead): Promise<{ keys: string[]; total: number; newest: number } | null> {
   const order = storedListOrder(read)
   if (!order || !read.promotedRankSql) return null
   const [walk, apart, lead] = listOrderStatements(order, read.promotedRankSql, promotedRankReadsDiscountOnly(read.promotedRankSql))
-  const answers = await read.db.batch([{ sql: walk }, { sql: apart }, { sql: lead, params: read.params }])
-  const rowsOf = (index: number) => (answers[index]?.results ?? []) as Array<Record<string, unknown>>
+  const statements = [{ sql: walk }, { sql: apart }, { sql: lead, params: read.params }, { sql: NEWEST_PRODUCT_SQL }]
+  const answers = await read.db.batch(statements)
+  // Never a partial list: an answer that is not whole is no answer.
+  if (answers.length !== statements.length || answers.some((answer) => !Array.isArray(answer?.results))) return null
+  const rowsOf = (index: number) => answers[index].results as Array<Record<string, unknown>>
   const families: ListFamily[] = [], others: ListFamily[] = []
   for (const row of rowsOf(0)) {
     const c = order === 'newest' ? row.c : null
@@ -127,5 +134,5 @@ export async function readStoredListOrder(read: ListOrderRead): Promise<{ keys: 
     others.push({ k: row.k, fn: row.fn, c: row.c })
   }
   const keys = mergeListOrder(families, others, new Set(rowsOf(2).map((row) => String(row.k))), order)
-  return { keys, total: keys.length }
+  return { keys, total: keys.length, newest: Number(rowsOf(3)[0]?.id ?? 0) }
 }

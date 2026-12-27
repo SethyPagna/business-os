@@ -146,6 +146,12 @@ async function main() {
     assert.equal(lib.storedListOrder({ ...base, ...change }), null, `${label} is not answered by the walk`)
     assert.equal(await lib.readStoredListOrder({ ...base, ...change }), null)
   }
+  // An answer that is not whole is no answer: never a list with products missing.
+  for (const missing of [0, 1, 2, 3]) {
+    const batch = async (statements) => (await base.db.batch(statements)).map((answer, index) => (index === missing ? { ...answer, results: undefined } : answer))
+    assert.equal(await lib.readStoredListOrder({ ...base, db: { ...base.db, batch } }), null)
+    assert.equal(await lib.readStoredListOrder({ ...base, db: { ...base.db, batch: async (statements) => (await base.db.batch(statements)).slice(0, missing) } }), null)
+  }
   console.log('ok  a filter, a join, another order and a grouping keep the sorted statement')
 
   fill(300)

@@ -14,7 +14,7 @@ import { getImportFencedDb, isImportMaintenanceFenceError } from '../lib/importM
 import { INTRA_FAMILY_NAME_BARCODE_SQL, PRODUCT_LIST_MAX_PAGE_SIZE, pageFamiliesByKeys, paginateProductFamilies, paginateRankedIdFamilies, rankProductFamilies, typedOrderDrivenRead, typedOrderEligible, type FamilyGroupTotals, type FamilyPaginationOptions } from '../lib/familyPagination'
 import { groupingPlan, type InventoryCheckGrouping } from '../lib/inventoryCheckGrouping'
 import { nextPromotionEdge, readPromotionEdge, readRankedScope, type RankedScope } from '../lib/rankedScope'
-import { listOrderRequest, readStoredListOrder, storedListOrder, type ListOrderRead } from '../lib/productListOrder'
+import { listOrderRequest, readNewestProduct, readStoredListOrder, storedListOrder, type ListOrderRead } from '../lib/productListOrder'
 import { loadLowStockConfig, lowStockThresholdSql, type LowStockConfig } from '../lib/lowStockSettings'
 import { ImageOnlyQueryError, parseImageOnlyQuery, pushReceivedWindow, type ImageOnlyGrants, type ImageOnlyReceivedWindow } from '../lib/productImageOnlyQuery'
 import { cachedJsonResponse, getVersionWithFallback, getVersionsWithFallback, bumpVersion, bumpVersions } from '../lib/cache'
@@ -1021,8 +1021,9 @@ async function productSearchCacheVersions(env: Env, query: Record<string, string
   const readsStock = productSearchMembershipReadsStock(query)
   const names = ['products', ...(readsStock ? ['stock'] : []), ...extra]
   // One namespace is the plain read (a single-row statement); several share one statement.
-  const tokens = names.length === 1 ? [await getVersionWithFallback(env, 'products')] : await getVersionsWithFallback(env, names)
-  return { version: readsStock ? `${tokens[0]}:stock:${tokens[1]}` : tokens[0], extra: tokens.slice(readsStock ? 2 : 1) }
+  // A list filtered by stock is kept for the low-stock line it was filtered with (a setting, remembered for a few seconds per isolate): another line is another list.
+  const [tokens, line] = await Promise.all([names.length === 1 ? getVersionWithFallback(env, 'products').then((token) => [token]) : getVersionsWithFallback(env, names), readsStock ? loadLowStockConfig(env) : null])
+  return { version: line ? `${tokens[0]}:stock:${tokens[1]}:line:${line.enabled ? 1 : 0}:${line.mode}:${line.threshold}` : tokens[0], extra: tokens.slice(readsStock ? 2 : 1) }
 }
 
 async function productSearchCacheVersion(env: Env, query: Record<string, string>): Promise<string> {
@@ -1083,18 +1084,35 @@ async function paginateRankedFamilies(opts: FamilyPaginationOptions, scope: Rank
   const listRead: ListOrderRead = { db: opts.db, params: opts.params, whereSql: opts.whereSql, joinSql: opts.joinSql, familyOrderSql: opts.familyOrderSql, promotedRankSql: opts.promotedRankSql,
     other: Boolean(opts.candidateSql || opts.rankCteSql || opts.matchRankSql || opts.matchTierSql || opts.familySortValueSql || opts.familyNumericSortSql) }
   const listOrder = scope.listWalk ? storedListOrder(listRead) : null
+  if (scope.storedOnly && !listOrder) return paginateProductFamilies<Record<string, unknown>>(opts)
   const rank = async () => {
     const walked = listOrder ? await readStoredListOrder(listRead).catch((error: unknown) => {
       console.error('[products] list order by index failed, using the default statement', error instanceof Error ? error.message.slice(0, 200) : 'non-error throw')
       return null
     }) : null
-    return walked ?? rankProductFamilies(opts)
+    // The newest product is read before the ranking, so one added in between is noticed, not hidden.
+    return walked ?? { newest: listOrder ? await readNewestProduct(opts.db) : undefined, ...await rankProductFamilies(opts) }
   }
-  const ranked = await readRankedScope(listOrder ? { ...scope, request: listOrderRequest(listOrder, listRead) } : scope, async () => {
+  const kept = listOrder ? { ...scope, request: listOrderRequest(listOrder, listRead) } : scope
+  let produced = false
+  const produce = async () => {
+    produced = true
     const [ranking, edgeAt] = await Promise.all([rank(), readPromotionEdge(scope, () => nextPromotionEdge(opts.db, new Date()))])
-    return { keys: ranking.keys, total: ranking.total, edgeAt }
-  })
-  const items = await pageFamiliesByKeys<Record<string, unknown>>(opts, ranked.keys.slice(offset, offset + pageSize))
+    return { keys: ranking.keys, total: ranking.total, edgeAt, ...(ranking.newest === undefined ? {} : { newest: ranking.newest }) }
+  }
+  let ranked = await readRankedScope(kept, produce)
+  const pageKeys = () => ranked.keys.slice(offset, offset + pageSize)
+  let items: Array<Record<string, unknown>>
+  if (!listOrder || produced) items = await pageFamiliesByKeys<Record<string, unknown>>(opts, pageKeys())
+  else {
+    // A kept order proves itself on every use: a product added since, or a family of this page that is no longer there, and it is read again.
+    const [rows, newest] = await Promise.all([pageFamiliesByKeys<Record<string, unknown>>(opts, pageKeys(), true), readNewestProduct(opts.db)])
+    if (newest === ranked.newest && new Set(rows.map((row) => row.__family_root_id)).size === pageKeys().length) items = rows.map(({ __family_root_id, ...row }) => row)
+    else {
+      ranked = await readRankedScope({ ...kept, renew: true }, produce)
+      items = await pageFamiliesByKeys<Record<string, unknown>>(opts, pageKeys())
+    }
+  }
   return { items, total: ranked.total, totalPages: Math.max(1, Math.ceil(ranked.total / pageSize)) }
 }
 
@@ -1724,6 +1742,8 @@ export type ProductSearchListOptions = {
   leafOnly?: boolean
   /** The caller wants the ids of one page in no order (a filter being issued): never the shared ranking of the whole scope, whatever catalog_ranked_scope says. */
   idsOnly?: boolean
+  /** See RankedScope.storedOnly. */
+  storedOnly?: boolean
   setKey?: string
   setVersion?: string
   /** Inventory Check groupBy: rank by the grouping (see ProductSearchOptions.grouping). The key gains the grouping; the ranked scope is used whatever catalog_ranked_scope says. */
@@ -1775,7 +1795,7 @@ export async function readProductSearchList(c: Context<{ Bindings: Env; Variable
     } catch { versions = edgeVersions = unsafeVersionToken() }
     const limits = getPlanLimits(c.env)
     const rankedPayload = await searchRestrictedProductsWithIndexFallback(c.env, query, { restrictIdsJson: options.restrictIdsJson, excludeIdsJson: options.excludeIdsJson, leafOnly: options.leafOnly, grouping: options.grouping,
-      ranked: { ctx: c.executionCtx, request: keyRequest, versions, edgeVersions, identity: cacheIdentity(c), ttlSeconds: limits.productListCacheSeconds, listWalk: await readSwitch(c.env, 'products_list_walk') } })
+      ranked: { ctx: c.executionCtx, request: keyRequest, versions, edgeVersions, identity: cacheIdentity(c), ttlSeconds: limits.productListCacheSeconds, listWalk: await readSwitch(c.env, 'products_list_walk'), storedOnly: options.storedOnly } })
     const [taggedRanked, lotsRanked] = await Promise.all([attachFoldedTaggedLots(c.env, user, include, rankedPayload, options.taggedLotsAdmitted === true), attachLotRows(c.env, user, include, rankedPayload, options.lotsAdmitted === true)])
     return lotsRanked === rankedPayload ? taggedRanked : { ...taggedRanked, items: lotsRanked.items }
   }
@@ -1921,15 +1941,15 @@ app.get('/', async (c) => {
   return c.json(items)
 })
 
-// The till's first list. With products_list_walk (and the ranked scope it needs) it reads the shared list order as GET /search does; no attachment is added, so the body is the one this
-// endpoint always gave. Otherwise, and for a typed search, it ranks for itself as before.
+// The till's first list. With products_list_walk (and the ranked scope it needs) the unfiltered list uses the shared list order as GET /search does; no attachment is added, so the body is the one
+// this endpoint always gave. A filtered list, a typed search, and every list with the switch off are ranked for this request alone as before.
 async function readBootstrapList(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>, query: Record<string, string>) {
   const shared = !isTypedSearch(query) && await readSwitch(c.env, 'products_list_walk') && await readSwitch(c.env, 'catalog_ranked_scope')
   if (!shared) return searchProductsWithIndexFallback(c.env, query)
   const url = new URL(c.req.url)
   url.pathname = url.pathname.replace(/\/bootstrap\/?$/, '/search')
   url.searchParams.delete('metadata')
-  return readProductSearchList(c, query, { include: new Set(), keyRequest: new Request(url.toString(), { method: 'GET' }) })
+  return readProductSearchList(c, query, { include: new Set(), storedOnly: true, keyRequest: new Request(url.toString(), { method: 'GET' }) })
 }
 
 app.get('/bootstrap', async (c) => {
