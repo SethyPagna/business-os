@@ -119,7 +119,7 @@ function assertOpeningPresenceMigration() {
 // The REAL pure arithmetic out of lib/shiftReconciliation.ts. Its D1-reading
 // halves are never called here, so their imports are stubbed; the formula the
 // route's response carries is the shipped one, not a copy.
-const recon = loadReal('lib/shiftReconciliation.ts', {
+const recon = loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
   './db': { getDb: () => { throw new Error('no database reads in this fixture') } },
   './salesAnalytics': { deliveryActualCostExpr: () => '0', shiftWindowWhere: () => ({ clauses: ['1=1'], params: {} }) },
   './nativeSaleChange': { resolveStoredNativeSaleChange: () => ({ kind: 'none', usd: 0, khr: 0 }) },

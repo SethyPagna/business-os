@@ -51,6 +51,7 @@ import {
 import { type CheckedRefund, REFUND_COLUMNS, refundColumnList, refundHeldSql, RefundPartsError, refundValueList, requestedRefund, storedRefund } from '../lib/refundParts'
 import type { SaleReturnState } from '../lib/saleStatusResolution'
 import { refundDrawerKhrSql, refundDrawerUsdSql } from '../lib/shiftReconciliation'
+import { returnSaleCancelledSql } from '../lib/salesAnalytics'
 // A replacement line is an ordinary sale line, so the warehouse may not
 // carry one -- the same rule, and the same message, POST /sales enforces.
 import { WAREHOUSE_NOT_SELLABLE_ERROR } from '../lib/branchRoleGuards'
@@ -786,7 +787,7 @@ app.get('/', async (c) => {
   const returns = await db.prepare(`
     SELECT r.*, EXISTS (SELECT 1 FROM customers ic WHERE ic.id=r.customer_id AND ic.is_anonymous=1) AS customer_is_anonymous, replacement_sale.receipt_number AS replacement_receipt_number,
       replacement_sale.total_usd AS replacement_total_usd,
-      list_origin_sale.money_precision_version AS sale_money_precision_version,
+      list_origin_sale.money_precision_version AS sale_money_precision_version, COALESCE(list_origin_sale.sale_status = 'cancelled', 0) AS sale_cancelled,
       ${DAMAGED_ITEM_COUNT_SQL}
     FROM returns r
     LEFT JOIN sales replacement_sale ON replacement_sale.id = r.replacement_sale_id
@@ -920,7 +921,8 @@ app.get('/export', async (c) => {
       SELECT COUNT(*) AS total, COALESCE(SUM(r.id), 0) AS id_sum, COALESCE(SUM(COALESCE(v.revision, 0)), 0) AS revision_sum,
         COALESCE(MAX(r.updated_at), '') AS updated_max,
         COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM customers ic WHERE ic.id = r.customer_id AND ic.is_anonymous = 1) THEN 1 ELSE 0 END), 0) AS anonymous_count,
-        COALESCE(SUM(COALESCE(sv.revision, 0)), 0) AS replacement_revision_sum
+        COALESCE(SUM(COALESCE(sv.revision, 0)), 0) AS replacement_revision_sum,
+        COALESCE(SUM(CASE WHEN ${returnSaleCancelledSql('r')} THEN r.id ELSE 0 END), 0) AS sale_cancelled_id_sum
       FROM returns r
       LEFT JOIN return_write_revisions v ON v.return_id = r.id
       LEFT JOIN sale_write_revisions sv ON sv.sale_id = r.replacement_sale_id
@@ -931,7 +933,7 @@ app.get('/export', async (c) => {
       return c.json({ error: 'This period has too many returns to export at once. Choose a shorter period and export again.', code: 'return_export_too_large', total }, 400)
     }
     const sortedParams = Object.keys(filter.params).sort().map((key) => [key, filter.params[key]])
-    snapshotToken = await sha256Hex(JSON.stringify([whereSql, sortedParams, total, stamp?.id_sum, stamp?.revision_sum, stamp?.updated_max, stamp?.anonymous_count, stamp?.replacement_revision_sum]))
+    snapshotToken = await sha256Hex(JSON.stringify([whereSql, sortedParams, total, stamp?.id_sum, stamp?.revision_sum, stamp?.updated_max, stamp?.anonymous_count, stamp?.replacement_revision_sum, stamp?.sale_cancelled_id_sum]))
     if (presented && presented !== snapshotToken) {
       return c.json({ error: 'The returns changed while the statement was being read. Restart the download.', code: 'return_statement_changed' }, 409)
     }
@@ -949,7 +951,7 @@ app.get('/export', async (c) => {
   const fetched = await db.prepare(`
     SELECT r.*, r.created_at AS export_sort_at,
       EXISTS (SELECT 1 FROM customers ic WHERE ic.id=r.customer_id AND ic.is_anonymous=1) AS customer_is_anonymous, replacement_sale.receipt_number AS replacement_receipt_number,
-      replacement_sale.total_usd AS replacement_total_usd,
+      replacement_sale.total_usd AS replacement_total_usd, ${returnSaleCancelledSql('r')} AS sale_cancelled,
       ${DAMAGED_ITEM_COUNT_SQL}
     FROM returns r
     LEFT JOIN sales replacement_sale ON replacement_sale.id = r.replacement_sale_id
@@ -1099,6 +1101,7 @@ app.get('/report', async (c) => {
     range.sql,
     `COALESCE(return_scope, 'customer') = @scope`,
     `COALESCE(status, 'completed') <> 'cancelled'`,
+    `NOT ${returnSaleCancelledSql('returns')}`,
   ]
   const params: Record<string, unknown> = { scope, ...range.params }
   if (query.branchId) { clauses.push('branch_id = @branchId'); params.branchId = query.branchId }

@@ -694,7 +694,11 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
     try {
       const receipt = await args.readReceipt()
       if (receipt) {
-        if (receipt.request_digest === requestDigest && (receipt.sale_id ?? null) === saleId) return c.json(JSON.parse(receipt.response_json) as ReturnCreateResponse)
+        if (receipt.request_digest === requestDigest && (receipt.sale_id ?? null) === saleId) {
+          // Committed, only the answer was lost: the versions move before the stored answer goes out, as for every other return (routes/returns.ts).
+          await bumpVersions(c.env, RETURN_WRITE_CACHE_NAMESPACES)
+          return c.json(JSON.parse(receipt.response_json) as ReturnCreateResponse)
+        }
         return reply(409, { error: 'client_request_id was already used for different return data.', code: 'idempotency_conflict' })
       }
       const damagedRefusal = soldDamagedLotRefusal(error)
