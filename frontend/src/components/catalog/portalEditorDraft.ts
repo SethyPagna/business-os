@@ -1,31 +1,11 @@
 import type { PrivateAiState } from './portalPrivateAi.ts'
 import { safeLinkUrl } from '../../utils/safeLinkUrl.ts'
 import { SOCIAL_ACCOUNTS_KEY } from './portalSocialAccounts.ts'
-import { loadedAccountsText } from './portalSocialAccountsDraft.ts'
+import { isSocialAccountSetting, loadedAccountsText } from './portalSocialAccountsDraft.ts'
 
-// The storefront config lacks some editor keys, so a Save writes only keys it
-// loaded (public config or staff settings) or saw edited.
 export type EditorDraft = Record<string, unknown>
 export type StaffSettings = Record<string, unknown>
 export type EditedKeys = ReadonlySet<string>
-
-// Equal to KNOWN_UNPUBLISHED in cloudflare/scripts/test-portal-about-publish-pure.cjs (checked by portalEditorDraft.test.ts).
-export const DRAFT_KEYS_NOT_IN_PUBLIC_CONFIG: ReadonlySet<string> = new Set([
-  'customer_portal_title_size',
-  'customer_portal_stock_threshold_mode',
-  'customer_portal_low_stock_threshold',
-  'customer_portal_out_of_stock_threshold',
-  'customer_portal_show_point_value',
-  'customer_portal_show_membership',
-  // Loyalty rates, withheld from the public config while the points programme is off (buildPublicPortalConfig).
-  'customer_portal_points_basis',
-  'customer_portal_points_per_usd',
-  'customer_portal_points_per_khr',
-  'customer_portal_redeem_points',
-  'customer_portal_redeem_value_usd',
-  'customer_portal_redeem_value_khr',
-  'customer_portal_submission_reward_points',
-])
 
 const DRAFT_KEYS_WITH_FIXED_VALUES: ReadonlySet<string> = new Set(['customer_portal_show_membership'])
 const SWITCH_ON_VALUES = new Set(['1', 'true', 'yes', 'on'])
@@ -56,8 +36,14 @@ export function overlayStaffSettings(draft: EditorDraft, staff: StaffSettings | 
   return next
 }
 
-export function isLoadedOrEditedKey(key: string, staff: StaffSettings | null, edited: EditedKeys): boolean {
-  return !DRAFT_KEYS_NOT_IN_PUBLIC_CONFIG.has(key) || edited.has(key) || (staff !== null && hasOwn(staff, key))
+/**
+ * A Save sends the settings the person edited and those written along with them, nothing it only loaded: another device may have changed that
+ * one meanwhile, or it may be a default the storefront config stood in for.
+ */
+export function isEditedSetting(key: string, edited: EditedKeys): boolean {
+  return edited.has(key)
+    || (key === 'customer_portal_title' && edited.has('business_name'))
+    || (isSocialAccountSetting(key) && edited.has(SOCIAL_ACCOUNTS_KEY))
 }
 
 export function markEdited(edited: EditedKeys, key: string): EditedKeys {

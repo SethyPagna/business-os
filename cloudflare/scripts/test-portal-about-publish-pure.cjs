@@ -495,8 +495,8 @@ async function main() {
     assert.equal(JSON.stringify(config).includes('INTERNAL prompt'), false)
   })
 
-  // The editor builds its draft from the public config (CatalogPage.tsx buildDraft), so an
-  // unpublished editor key comes back as its default and is saved over the stored value.
+  // The editor builds its draft from the public config (CatalogPage.tsx buildDraft), so to someone
+  // who may not read the staff settings an unpublished editor key shows its default, not the stored value.
   const KNOWN_UNPUBLISHED = [
     'customer_portal_title_size',
     'customer_portal_stock_threshold_mode',

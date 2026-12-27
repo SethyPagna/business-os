@@ -82,12 +82,11 @@ await runTest('T-S2: Discard puts back the loaded values and drops the private a
   assert.deepEqual([...edited], ['customer_portal_business_tagline'], 'only the edit made after Discard counts')
   const payload = Object.fromEntries(
     Object.entries({ ...draft, ...privateAiSaveChanges(privateAi).updates })
-      .filter(([key]) => draftModule.isLoadedOrEditedKey(key, STAFF, edited)),
+      .filter(([key]) => draftModule.isEditedSetting(key, edited)),
   )
-  assert.equal(payload.customer_portal_business_tagline, 'New tagline')
-  assert.equal(payload.business_name, 'Leang Cosmetics', 'the discarded shop name is not saved')
-  assert.equal(Object.prototype.hasOwnProperty.call(payload, 'customer_portal_ai_prompt'), false, 'the discarded private prompt is not saved')
-  assert.equal(payload.customer_portal_low_stock_threshold, '4', 'the loaded value is the stored one, never the editor default')
+  assert.deepEqual(payload, { customer_portal_business_tagline: 'New tagline' }, 'neither the discarded shop name nor the discarded private prompt is saved')
+  assert.equal(draft.business_name, 'Leang Cosmetics')
+  assert.equal(draft.customer_portal_low_stock_threshold, '4', 'the loaded value is the stored one, never the editor default')
   assert.equal(privateAi.status, 'loaded', 'the stored private values stay loaded')
 })
 
@@ -137,8 +136,8 @@ await runTest('R-AB-F 2: a Save before the first load settled writes nothing and
   const editorBranch = load.slice(load.indexOf('\n      return\n    }\n'))
   const landedAt = editorBranch.indexOf('editorBaselineLoadedRef.current = true')
   assert.ok(landedAt > editorBranch.indexOf("throw new Error('Failed to load the website')"), 'only a bootstrap that carried a config sets it')
-  assert.match(editorBranch, /else if \(!editorBaselineLoadedRef\.current\) setEditorDraft\(\(current\) => keepEditedValues\(overlayStaffSettings\(buildDraft\(nextConfig\), staffSettingsRef\.current\), current, editedKeysRef\.current\)\)/,
-    'a first load that lands after an early edit fills every key the owner did not touch')
+  assert.match(editorBranch, /\n {4}setEditorDraft\(\(current\) => keepEditedValues\(overlayStaffSettings\(buildDraft\(nextConfig\), staffSettingsRef\.current\), current, editedKeysRef\.current\)\)/,
+    'a load that lands after an edit fills every key the owner did not touch')
 })
 
 await runTest('R-AB-F 2: the first load keeps what was typed and takes the stored value for everything else', () => {

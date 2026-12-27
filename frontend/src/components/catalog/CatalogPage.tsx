@@ -78,10 +78,10 @@ import {
   discardEditorDraft,
   findUnsafeLink,
   isAboutImageRefusal,
+  isEditedSetting,
   keepEditedValues,
   markEdited,
   overlayStaffSettings,
-  isLoadedOrEditedKey,
   readStaffSettings,
   replaceDraftValues,
   settleSavedEdits,
@@ -1801,8 +1801,8 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
     const bootstrapMatchesViewer = bootstrapPageSizeMatchesViewer(catalogPage?.pageSize, viewerPageSizeRef.current)
     setConfig(nextConfig)
     setPortalConfigReady(true)
-    if (editedKeysRef.current.size === 0) setEditorDraft(overlayStaffSettings(buildDraft(nextConfig), staffSettingsRef.current))
-    else if (!editorBaselineLoadedRef.current) setEditorDraft((current) => keepEditedValues(overlayStaffSettings(buildDraft(nextConfig), staffSettingsRef.current), current, editedKeysRef.current))
+    // Another device's save reaches the fields that are not edited here; the edited ones stay as typed.
+    setEditorDraft((current) => keepEditedValues(overlayStaffSettings(buildDraft(nextConfig), staffSettingsRef.current), current, editedKeysRef.current))
     editorBaselineLoadedRef.current = true
     setEditorBaselineLoaded(true)
     setCategories(nextMeta.categories)
@@ -2717,8 +2717,6 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
         customer_portal_show_email: editorDraft.customer_portal_show_email ? 'true' : 'false',
         customer_portal_show_address: editorDraft.customer_portal_show_address ? 'true' : 'false',
         customer_portal_public_url: sanitizedPublicUrl,
-        // The accounts travel together and only when the person changed one: an editor opened before another device's change would put the older
-        // ones back while saving something else.
         ...accountsChange?.values,
         customer_portal_title: String(editorDraft.business_name || editorDraft.customer_portal_title || '').trim(),
         customer_portal_title_size: String(Math.min(64, Math.max(28, Math.round(toNumber(editorDraft.customer_portal_title_size, 40))))),
@@ -2788,7 +2786,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
       const privateAiChanges = privateAiSaveChanges(privateAi)
       const savePayload = withoutAssistantSettings(Object.fromEntries(
         Object.entries({ ...fullSavePayload, ...privateAiChanges.updates }).filter(([key]) => canWriteSettingKey(key, hasPermission))
-          .filter(([key]) => isLoadedOrEditedKey(key, staffSettingsRef.current, editedKeysRef.current)),
+          .filter(([key]) => isEditedSetting(key, editedKeysRef.current)),
       ), assistantAllowed)
       const clearKeys = privateAiChanges.clearKeys.filter((key) => Object.prototype.hasOwnProperty.call(savePayload, key))
       const result = await saveSettings(savePayload, { baselineSettings, clearKeys }) as LegacyCatalogRecord
