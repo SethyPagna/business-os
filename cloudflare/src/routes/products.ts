@@ -3196,7 +3196,8 @@ app.put('/:id', async (c) => {
     const asked = body.__rename_from ?? seen?.name
     if (asked !== undefined) {
       const held = await getDb(c.env).prepare('SELECT name FROM products WHERE id = @id').get<{ name: string | null }>({ id })
-      if (!sameWords(asked, held?.name)) { delete body.__rename_scope; renamedAlone.push('name') }
+      // A retry finds the new name already stored: nothing was left behind, so nothing is said.
+      if (!sameWords(asked, held?.name)) { delete body.__rename_scope; if (!sameWords(body.name, held?.name)) renamedAlone.push('name') }
     }
   }
   delete body.__rename_from
@@ -4769,7 +4770,7 @@ export async function foldDuplicateProductInto(
     && reviewedPlan.keeper_id === canonicalId
     && reviewedPlan.member_ids.includes(dup.id)
     && reviewedPlan.fold_members.some((member) => member.member_id === dup.id && member.operation_id === atomicHistory?.operationId)
-  if (!canonicalBefore || !dupPricing || (!reviewedAuthorityValid && !keeperChoice?.follows && !economicsOverride?.editedFrom && !productsShareExactIdentity(canonicalBefore, dupPricing))) {
+  if (!canonicalBefore || !dupPricing || (!reviewedAuthorityValid && !keeperChoice?.follows && !economicsOverride?.redo && !productsShareExactIdentity(canonicalBefore, dupPricing))) {
     throw new Error('merge_identity_conflict')
   }
   // The grid's chosen Final values; the survivor's name and
@@ -4844,7 +4845,7 @@ export async function foldDuplicateProductInto(
     ? keeperFollowsBarcode(canonicalBefore, dupPricing)
     : reviewedAuthorityValid ? reviewedPlan.selected.barcode.value
       // A redone edit merge: the returned row has its own barcode again, and the kept one stays as it is.
-      : economicsOverride?.editedFrom && !productsShareExactIdentity(canonicalBefore, dupPricing) ? String(canonicalBefore.barcode ?? '')
+      : economicsOverride?.redo && !productsShareExactIdentity(canonicalBefore, dupPricing) ? String(canonicalBefore.barcode ?? '')
         : canonicalProductBarcode([canonicalBefore, dupPricing])
   // A barcode picked in the Resolve grid is written on the survivor at the step
   // that merges the record it came from, and the survivor's own barcode moves

@@ -457,7 +457,7 @@ async function applyApprovedIdentityMerge(
       { id: twin.id, name: twin.name },
       { id, name: dupRow.name, image_path: dupRow.image_path },
       new Map(branchRows.map(branch => [branch.id, branch.name])),
-      'review approval identity fold', 'merge', undefined,
+      'review approval identity fold', 'merge', { merged: {}, distinctCosts: {}, issues: [], editedFrom: { name: dupRow.name, barcode: dupRow.barcode } },
       {
         operationId: crypto.randomUUID(),
         costAuthorityVersion: 3,

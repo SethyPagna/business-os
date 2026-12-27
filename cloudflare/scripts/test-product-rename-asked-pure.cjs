@@ -43,6 +43,16 @@ const mine = (id, edits, extra) => form(row(id), edits, extra)
   assert.deepEqual(column([...rose, ...mint], 'name'), ['Silk', 'Rose', 'Mint', 'Mint'])
   assert.deepEqual(res.json.renamed_alone, ['name'])
 
+  // S-4: a retry after a lost answer is not told that the others kept the name, when they did not.
+  const oak = [product('Oak', 'x'), product('Oak', 'x')]
+  const sent = mine(oak[0], { name: 'Elm' }, { __rename_scope: 'group', __rename_from: 'Oak' })
+  res = await put(oak[0], sent)
+  assert.equal(res.status, 200, JSON.stringify(res.json))
+  res = await put(oak[0], sent)
+  assert.equal(res.status, 200, JSON.stringify(res.json))
+  assert.equal(res.json.renamed_alone, undefined, JSON.stringify(res.json.renamed_alone))
+  assert.deepEqual(column(oak, 'name'), ['Elm', 'Elm'])
+
   // A page that names no old brand, on a product somebody else rebranded: the save is refused and nothing is renamed.
   const nars = [product('E', 'Nars'), product('F', 'Nars')]
   const opened = row(nars[0])

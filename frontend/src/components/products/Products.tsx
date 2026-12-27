@@ -2632,6 +2632,7 @@ function ProductsFullEditor() {
       let pendingReview = false
       let renamedRows: unknown = null
       let renamedAlone = false
+      let brandKept = false
       if (!selected) {
         const res = await runProductWriteMutation(() => productApi.createProduct(payload, assertCurrent), 'Create product')
         assertCurrent()
@@ -2669,7 +2670,9 @@ function ProductsFullEditor() {
         if (res?.success === false) throw new Error(res.error || 'Failed to update product')
         pendingReview = (res as { pending?: unknown })?.pending === true
         renamedRows = (res as { renamed_rows?: unknown }).renamed_rows
-        renamedAlone = Boolean((res as { renamed_alone?: unknown }).renamed_alone)
+        const alone = (res as { renamed_alone?: string[] }).renamed_alone
+        renamedAlone = Boolean(alone)
+        brandKept = Boolean(alone?.includes('brand'))
         if ((res as { merged_into?: unknown })?.merged_into) {
           foldedIntoName = String((res as { item?: { name?: unknown } })?.item?.name || form.name || '')
         }
@@ -2731,7 +2734,7 @@ function ProductsFullEditor() {
             const others = carried ? carriedRenameSnapshots(renamedRows, targetProductId, latestProductSnapshot.name) : { before: [], after: [] }
             const only = (productId: number) => productId === targetProductId ? sent() : ['name']
             // "Rename the brand everywhere" has its own History record; undoing this product alone would leave it unable to.
-            const brandCarried = (payload as ProductRecord).__brand_scope === 'all' && !renamedAlone
+            const brandCarried = (payload as ProductRecord).__brand_scope === 'all' && !brandKept
             if (others && !brandCarried) actionHistory.pushAction({
               label: `Edit product ${previousSnapshot.name || latestProductSnapshot.name || ''}`.trim(),
               undoRefused: undoBlocked,
