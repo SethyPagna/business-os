@@ -161,9 +161,13 @@ export function peekProductSearch(query: string): unknown {
   return cacheGet(searchKey(query))
 }
 
+// searchFallback only labels the request for the server's metrics: two requests that differ in it are one read.
+const readKeyOf = (params: QueryParams): string => buildQueryString({ ...params, searchFallback: undefined })
+
 export function searchProducts(params: QueryParams = {}): Promise<unknown> {
-  const query = buildQueryString(canonicalizeSearchTerm(params))
-  const cacheKey = searchKey(query)
+  const canonical = canonicalizeSearchTerm(params)
+  const query = buildQueryString(canonical)
+  const cacheKey = searchKey(readKeyOf(canonical))
   // Fixed group name (not the per-query cacheKey above) -- every call to
   // searchProducts, regardless of which page called it or what the query
   // text is, shares this group, so typing a new character aborts whatever
@@ -190,8 +194,9 @@ export function getProductBootstrap(params: QueryParams = {}): Promise<unknown> 
   // Same canonicalization as searchProducts: /bootstrap runs the identical
   // buildSearchFilters term parsing, so a synonym key would silently return
   // the unfiltered catalog here too.
-  const query = buildQueryString(canonicalizeSearchTerm(params))
-  const cacheKey = `products:bootstrap:${query}`
+  const canonical = canonicalizeSearchTerm(params)
+  const query = buildQueryString(canonical)
+  const cacheKey = `products:bootstrap:${readKeyOf(canonical)}`
   return routeCachedProductQuery(cacheKey, appendQuery('/api/products/bootstrap', query), 'products:bootstrap')
 }
 

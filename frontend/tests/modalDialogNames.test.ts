@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { chromium, expect } from '@playwright/test'
-import { createServer, transformWithEsbuild } from 'vite'
+import { createServer, transformWithEsbuild } from './viteTestServer.ts'
 import { closeBrowserFixture } from './browserProfileTeardown.ts'
 
 const root = path.resolve(import.meta.dirname, '..')
