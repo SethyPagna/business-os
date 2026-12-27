@@ -20,7 +20,7 @@ export const NOTIFICATION_KIND_CHIPS: NotificationKindChip[] = [
   { id: 'low_stock', section: 'inventory', kinds: ['inventory_low_stock'], labelKey: 'low_stock', fallbackEn: 'Low Stock', fallbackKm: 'ស្តុកទាប' },
   { id: 'expired', section: 'expiry', kinds: ['product_expired'], labelKey: 'expired', fallbackEn: 'Expired', fallbackKm: 'ផុតកំណត់' },
   { id: 'expiring', section: 'expiry', kinds: ['product_expiring'], labelKey: 'expiring_soon', fallbackEn: 'Expiring soon', fallbackKm: 'ជិតផុតកំណត់' },
-  { id: 'expiry_check', section: 'expiry', kinds: ['product_expiry_check'], labelKey: 'check_this_date', fallbackEn: 'Check this date', fallbackKm: 'សូមពិនិត្យថ្ងៃនេះ' },
+  { id: 'expiry_check', section: 'expiry', kinds: ['product_expiry_check'], labelKey: 'check_this_date', fallbackEn: 'Check this date', fallbackKm: 'សូមពិនិត្យកាលបរិច្ឆេទនេះ' },
   { id: 'not_paid', section: 'sales', kinds: ['sales_awaiting_payment'], saleStatus: 'awaiting_payment', fallbackEn: 'Not Paid', fallbackKm: 'ប្រាក់ជំពាក់' },
   { id: 'awaiting_delivery', section: 'sales', kinds: ['sales_awaiting_delivery'], saleStatus: 'awaiting_delivery', fallbackEn: 'Awaiting Delivery', fallbackKm: 'រង់ចាំការដឹកជញ្ជូន' },
   { id: 'loyalty', section: 'loyalty', kinds: ['loyalty_points_balance'], labelKey: 'loyalty_points', fallbackEn: 'Loyalty Points', fallbackKm: 'ពិន្ទុសមាជិក' },

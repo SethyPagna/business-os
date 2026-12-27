@@ -385,7 +385,8 @@ export function productSearchRequest(query: string, options: SearchOptions = {})
   const result = searchProductIndex(text, options)
   if (!result || !result.total) return { params: { query: text }, result }
   if (result.total > RANKED_ID_LIMIT && state.index) {
-    const byName = /\p{Nd}/u.test(text) ? result.total : searchTermIndex(state.index, text, { ...options, titleOnly: true }).hits.filter((hit) => hit.tier < SEARCH_TIER_FUZZY).length
+    // A part of digits alone is a piece of a barcode, which the text finds and a count of names does not. "3CE" is a name.
+    const byName = /(^|[\s,])\p{Nd}+(?=$|[\s,])/u.test(text) ? result.total : searchTermIndex(state.index, text, { ...options, titleOnly: true }).hits.filter((hit) => hit.tier < SEARCH_TIER_FUZZY).length
     if (byName >= RANKED_ID_LIMIT) return { params: { query: text }, result }
   }
   return { params: rankedIdParams(result), result }

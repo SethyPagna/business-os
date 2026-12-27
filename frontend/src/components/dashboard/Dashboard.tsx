@@ -657,7 +657,7 @@ function BranchPerformanceCard({ analytics, analyticsPending, analyticsUnavailab
 
 function ExpiryBadge({ item, translateOr }: { item: DashboardProduct; translateOr: (key: string, fallback: string, khmerFallback?: string) => string }) {
   const days = item.days_until_expiry
-  return <span className={`shrink-0 ${Number(days || 0) < 0 ? 'badge-red' : 'badge-yellow'}`}>{days === null ? translateOr('check_this_date', 'Check this date', 'សូមពិនិត្យថ្ងៃនេះ') : item.expiry_date}</span>
+  return <span className={`shrink-0 ${Number(days || 0) < 0 ? 'badge-red' : 'badge-yellow'}`}>{days === null ? translateOr('check_this_date', 'Check this date', 'សូមពិនិត្យកាលបរិច្ឆេទនេះ') : item.expiry_date}</span>
 }
 
 function ExpiryAlertsCard({ summary, translateOr, onOpen, onViewMore }: {
@@ -1609,7 +1609,7 @@ export default function Dashboard() {
       details: [
         { label: t('category') || 'Category', value: item.category || '--' },
         { label: translateOr('expiry_date', 'Expiry date'), value: item.expiry_date || '--' },
-        item.days_until_expiry === null ? { label: translateOr('note', 'Note'), value: translateOr('check_this_date', 'Check this date', 'សូមពិនិត្យថ្ងៃនេះ') } : Number.isFinite(days) ? { label: translateOr('days_until_expiry', 'Days until expiry'), value: days < 0 ? `${Math.abs(days)} ${translateOr('days_overdue', 'overdue')}` : days } : null,
+        item.days_until_expiry === null ? { label: translateOr('note', 'Note'), value: translateOr('check_this_date', 'Check this date', 'សូមពិនិត្យកាលបរិច្ឆេទនេះ') } : Number.isFinite(days) ? { label: translateOr('days_until_expiry', 'Days until expiry'), value: days < 0 ? `${Math.abs(days)} ${translateOr('days_overdue', 'overdue')}` : days } : null,
       ].filter(Boolean) as Array<{ label: ReactNode; value: ReactNode }>,
     })
   }, [t, translateOr])
