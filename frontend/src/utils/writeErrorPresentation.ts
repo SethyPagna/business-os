@@ -24,6 +24,7 @@ const GENERIC_REJECTION_DETAIL: RejectionDetail = ['write_rejected_details', 'No
 
 // Keyed by the Worker's refusal code (cloudflare/src/routes/settings.ts).
 const REJECTION_DETAILS: ReadonlyMap<string, RejectionDetail> = new Map<string, RejectionDetail>([
+  ['date_in_future', ['date_entry_after_today', 'This date cannot be after today.']],
   ['invalid_portal_language', ['write_rejected_portal_language', 'The website language must be English or Khmer.']],
   ['portal_translation_private_key', ['write_rejected_portal_translation_key', 'A translation entry name cannot be published. Rename it, then save again.']],
 ])
