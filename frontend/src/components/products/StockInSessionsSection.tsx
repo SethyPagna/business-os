@@ -234,7 +234,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
   const canEditCosts = canViewCosts && canEditAcquisitionCosts(user)
   // N6: capture the complete attempt before dispatch. A retry after a lost
   // response sends that same body to reconcile the stored operation.
-  const [lineEdit, setLineEdit] = useState<{ row: Row; draft: StockInLineEditDraft; requestId: string; kindRefusals?: number } | null>(null)
+  const [lineEdit, setLineEdit] = useState<{ row: Row; draft: StockInLineEditDraft; requestId: string; noteRefusals?: number } | null>(null)
   const [pendingAttempt, setPendingAttempt] = useState<StockInLineEditAttempt | null>(null)
   const pendingAttemptRef = useRef<StockInLineEditAttempt | null>(null)
   const unknownAttemptRef = useRef<StockInLineEditAttempt | null>(null)
@@ -522,8 +522,8 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
     let attempt = pendingAttemptRef.current
     if (!attempt) {
       const built = buildStockInLineEditBody(lineEdit.row, lineEdit.draft, lineEdit.requestId, canEditCosts)
-      // What is missing beside Operation and Note is marked there.
-      if (!built.ok && built.field === 'kind') { setLineEdit({ ...lineEdit, kindRefusals: (lineEdit.kindRefusals ?? 0) + 1 }); return }
+      // A missing Note is marked in its own field.
+      if (!built.ok && built.field === 'note') { setLineEdit({ ...lineEdit, noteRefusals: (lineEdit.noteRefusals ?? 0) + 1 }); return }
       if (!built.ok) { notify(tr(built.errorKey, built.fallback), 'error'); return }
       if (!built.changed) { setLineEdit(null); return }
       attempt = freezeStockInLineEditAttempt(actorRef.current, lineEdit.row.id, built.body)
@@ -709,7 +709,8 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
             </IconField>
             {seesSupplier ? <CompactSupplierBox idPrefix="stock-in-line-edit" value={{ supplierId: lineEdit.draft.supplierId, supplierName: lineEdit.draft.supplierName }} onChange={(choice) => patchLineDraft({ supplierId: choice.supplierId ?? null, supplierName: choice.supplierName || '' })} tr={tr} /> : null}
             {stockInLineAsks(lineEdit.row, lineEdit.draft.quantity) && pendingAttempt?.body.revert !== true ? <div className="col-span-2 sm:col-span-4">
-              <StockKindNote asks="kind-note" tr={tr} value={{ kind: lineEdit.draft.kind, note: lineEdit.draft.reason }} refusals={lineEdit.kindRefusals} onChange={(next) => patchLineDraft({ kind: next.kind, reason: next.note })} onEnter={() => void saveLineEdit()} />
+              <StockKindNote asks="note" tr={tr} value={{ kind: '', note: lineEdit.draft.reason }} refusals={lineEdit.noteRefusals} onChange={(next) => patchLineDraft({ reason: next.note })} onEnter={() => void saveLineEdit()} />
+              <p className="mt-1 text-[11px] text-gray-600 dark:text-gray-300">{tr('stock_in_line_not_a_loss', 'For broken or lost goods, use Remove Stock.')}</p>
             </div> : <IconField icon={MessageSquare} title={tr('reason', 'Reason')} className="col-span-2 sm:col-span-4">
               <input className="input h-10 w-full pl-8 text-sm" maxLength={512} aria-label={tr('reason', 'Reason')} value={lineEdit.draft.reason} placeholder={tr('stock_in_line_edit_reason_placeholder', 'e.g. typo on the invoice')} onChange={(event) => patchLineDraft({ reason: event.target.value })} />
             </IconField>}

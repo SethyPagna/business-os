@@ -6519,6 +6519,7 @@
   "stock_in_line_pending": "This edit is not confirmed yet. Retry to check it before making another change.",
   "stock_in_line_edit_action": "Stock-in line edit",
   "stock_in_line_edit_hint": "Units already sold cannot be taken back.",
+  "stock_in_line_not_a_loss": "For broken or lost goods, use Remove Stock.",
   "stock_in_line_changed_since": "Edited after it was received",
   "stock_in_line_as_received": "As received",
   "stock_in_line_now": "Now",
