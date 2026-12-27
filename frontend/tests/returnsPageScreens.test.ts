@@ -155,7 +155,9 @@ test('export: selected rows, and a chosen type keeps its complete statement', as
   const rows = [row(1), row(2, { return_type: 'writeoff' }), row(3)]
   const { surface, statements, saved } = await openReturns({ rows })
   await surface.click(surface.button(en.filters))
-  await surface.click(surface.find((node) => node.tagName === 'BUTTON' && node.getAttribute('aria-expanded') !== null && node.textContent.startsWith(en.type), 'the Type row of Filters'))
+  // A filter's row shows its value; the name is beside it, so the row is found by its id.
+  const typeRow = surface.find((node) => node.getAttribute('data-filter-value') === 'type', 'the Type row of Filters')
+  if (typeRow.getAttribute('aria-expanded') !== 'true') await surface.click(typeRow)
   await surface.click(surface.find((node) => node.tagName === 'BUTTON' && node.textContent === 'writeoff', 'the type choice'))
   await openExport(surface)
   const labels = choices(surface)
