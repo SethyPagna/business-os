@@ -21,6 +21,7 @@ import { Button, Fold, Skeleton } from '../../shared/kit'
 import ReportExportMenu from './ReportExportMenu.tsx'
 import { getStatusLabel } from '../StatusBadge.tsx'
 import ReceiptSheet from './ReceiptSheet.tsx'
+import { CustomerLink, ReceiptLink } from './reportLinks.tsx'
 import ReportFrame from './ReportFrame.tsx'
 import ReportTable, { type ReportColumn } from './ReportTable.tsx'
 import { fmtInt, fmtPct, joinSummary, num, pct, profitLabel, reportFileName, reportQueryParams, round4, type SortState, countLabel, REPORT_NOUNS } from './reportModel.ts'
@@ -151,11 +152,11 @@ export default function SalesListReport(p: ReportViewProps) {
 
   const buildColumns = (profitVisible: boolean, goodsOnly = !!totals.profit_excludes_delivery): Array<ReportColumn<SaleRow>> => {
     const list: Array<ReportColumn<SaleRow> | null> = [
-      { key: 'receipt_number', label: tr('receipt', 'Receipt'), primary: true, value: (r) => r.receipt_number },
+      { key: 'receipt_number', label: tr('receipt', 'Receipt'), primary: true, value: (r) => r.receipt_number, linked: true, render: (r) => <ReceiptLink saleId={r.id} receipt={r.receipt_number} /> },
       { key: 'id', label: tr('record_id', 'Record ID'), value: (r) => r.id ? String(r.id) : '', defaultVisible: false },
       { key: 'date', label: tr('date', 'Date'), kind: 'datetime', value: (r) => r.date, sortDir: 'desc' },
       { key: 'business_date', label: tr('rpt_business_date', 'Business date'), kind: 'date', value: (r) => r.business_date, defaultVisible: false },
-      { key: 'customer', label: tr('customer', 'Customer'), value: (r) => r.customer || tr('walk_in', 'General') },
+      { key: 'customer', label: tr('customer', 'Customer'), value: (r) => r.customer || tr('walk_in', 'General'), linked: true, render: (r) => <CustomerLink name={r.customer} general={tr('walk_in', 'General')} /> },
       { key: 'customer_phone', label: tr('rpt_phone', 'Phone'), value: (r) => r.customer_phone, defaultVisible: false },
       { key: 'cashier', label: tr('cashier', 'Cashier'), value: (r) => r.cashier },
       { key: 'branch', label: tr('branch', 'Branch'), value: (r) => r.branch, defaultVisible: false },
@@ -225,7 +226,8 @@ export default function SalesListReport(p: ReportViewProps) {
 
   const detailLines = (r: SaleRow) => [
     { key: 'date', label: tr('date', 'Date'), value: fmtDateTime24(r.date), kind: 'info' as const },
-    { key: 'customer', label: tr('customer', 'Customer'), value: r.customer || tr('walk_in', 'General'), kind: 'info' as const },
+    { key: 'receipt', label: tr('receipt', 'Receipt'), value: <ReceiptLink saleId={r.id} receipt={r.receipt_number} />, kind: 'info' as const },
+    { key: 'customer', label: tr('customer', 'Customer'), value: <CustomerLink name={r.customer} general={tr('walk_in', 'General')} />, kind: 'info' as const },
     ...(r.customer_phone ? [{ key: 'phone', label: tr('rpt_phone', 'Phone'), value: r.customer_phone, kind: 'info' as const }] : []),
     { key: 'cashier', label: tr('cashier', 'Cashier'), value: r.cashier || '—', kind: 'info' as const },
     ...(r.branch ? [{ key: 'branch', label: tr('branch', 'Branch'), value: r.branch, kind: 'info' as const }] : []),
@@ -281,7 +283,7 @@ export default function SalesListReport(p: ReportViewProps) {
       >
         <div data-reports-fold className="min-w-0">
           <p className="mb-2 text-xs">{[completed.subtitle, ...completed.metadata].join(' · ')}</p>
-          <ReportSlotsContext.Provider value={{ columns: previewColumns }}>
+          <ReportSlotsContext.Provider value={{ columns: previewColumns, leave: exporter.close }}>
             <ReportTable surfaceKey={`reports-sales-export-${options.basis}`} columns={completed.columns} rows={completed.rows.slice(0, previewLimit)}
               rowKey={r => String(r.id)} style="excel" fmtMoney={completed.fmtMoney} labels={labels} totalsRow={completed.totals} maxHeight="calc(50 * var(--app-vh))"
               footer={completed.rowCount > previewLimit ? <Button size="sm" className="min-h-11 min-w-11" variant="secondary" onClick={() => setPreviewLimit(n => n + 250)}>{tr('load_more', 'Load more')} ({fmtInt(Math.min(previewLimit, completed.rowCount))}/{fmtInt(completed.rowCount)})</Button> : null} />

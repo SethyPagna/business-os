@@ -18,6 +18,7 @@ import { Button, Fold } from '../../shared/kit'
 import ReportExportMenu from './ReportExportMenu.tsx'
 import { RailChip } from '../../shared/kit/ChipRail.tsx'
 import ReceiptSheet from './ReceiptSheet.tsx'
+import { ReceiptLink } from './reportLinks.tsx'
 import ReportFrame, { useReportData } from './ReportFrame.tsx'
 import ReportTable, { csvColumnsFor, type ReportColumn } from './ReportTable.tsx'
 import { fmtInt, joinSummary, num, pct, reportQueryParams, round2, rowsToCsvObjects, type SortState, countLabel, REPORT_NOUNS } from './reportModel.ts'
@@ -146,7 +147,7 @@ export default function ExpensesReport(p: ReportViewProps) {
     { key: 'label', label: tr('rpt_label', 'Label'), value: (r) => r.label || '—' },
     { key: 'type', label: tr('type', 'Type'), value: (r) => feeTypeLabel(r.type, tr) },
     { key: 'branch', label: tr('branch', 'Branch'), value: (r) => r.branch, defaultVisible: false },
-    { key: 'linked_sale_receipt_number', label: tr('receipt', 'Receipt'), value: (r) => r.linked_sale_receipt_number, defaultVisible: false },
+    { key: 'linked_sale_receipt_number', label: tr('receipt', 'Receipt'), value: (r) => r.linked_sale_receipt_number, defaultVisible: false, linked: true, render: (r) => <ReceiptLink receipt={r.linked_sale_receipt_number} /> },
     { key: 'notes', label: tr('rpt_notes', 'Notes'), value: (r) => r.notes, defaultVisible: false },
     { key: 'amount', label: tr('amount', 'Amount'), kind: 'money', value: (r) => r.amount_usd, khr: (r) => r.amount_khr, emphasis: true },
   ]
@@ -236,7 +237,7 @@ export default function ExpensesReport(p: ReportViewProps) {
                   { label: tr('date', 'Date'), value: fmtDateOnly(openRow.date), kind: 'info' },
                   { label: tr('type', 'Type'), value: feeTypeLabel(openRow.type, tr), kind: 'info' },
                   ...(openRow.branch ? [{ label: tr('branch', 'Branch'), value: openRow.branch, kind: 'info' as const }] : []),
-                  ...(openRow.linked_sale_receipt_number ? [{ label: tr('receipt', 'Receipt'), value: openRow.linked_sale_receipt_number, kind: 'info' as const }] : []),
+                  ...(openRow.linked_sale_receipt_number ? [{ label: tr('receipt', 'Receipt'), value: <ReceiptLink receipt={openRow.linked_sale_receipt_number} />, kind: 'info' as const }] : []),
                   ...(openRow.notes ? [{ label: tr('rpt_notes', 'Notes'), value: openRow.notes, kind: 'muted' as const }] : []),
                   { label: tr('amount', 'Amount'), value: fmtMoney(openRow.amount_usd, openRow.amount_khr), kind: 'total' },
                 ],

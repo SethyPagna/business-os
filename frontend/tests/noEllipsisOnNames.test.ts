@@ -588,7 +588,6 @@ const SCROLLED_VALUES: Array<[string, string]> = [
   // product names
   ['components/contacts/SupplierPurchasesModal.tsx', 'productName(batch)'],
   ['components/catalog/CatalogEditorSurface.tsx', 'product.name'],
-  ['components/sales/ExportModal.tsx', 'row.product_name'],
   ['components/returns/EditReturnModal.tsx', 'item.product_name'],
   ['components/dashboard/Dashboard.tsx', 'p.product_name'],
   ['components/inventory/ManageBatchesModal.tsx', 'product.name'],
