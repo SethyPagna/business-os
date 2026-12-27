@@ -51,16 +51,18 @@ export default function ReturnReasonManagerModal({ onClose, onChanged, notify, t
 
   useEffect(() => { void load() }, [load])
 
-  const persist = async (next: ReturnReasonPresets, successMessage: string) => {
-    if (!wasRead.current) return load()
+  const persist = async (next: ReturnReasonPresets, successMessage: string): Promise<boolean> => {
+    if (!wasRead.current) { await load(); return false }
     setSaving(true)
     try {
       const response = await saveReturnReasonPresets(next) as ReturnReasonPresetResponse
       setPresets(resolveReturnReasonPresets(response, next))
       notify(successMessage, 'success')
       onChanged?.()
+      return true
     } catch (error) {
       notify(error instanceof Error ? error.message : tr('return_reason_save_failed', 'Reasons not saved'), 'error')
+      return false
     } finally {
       setSaving(false)
     }
@@ -73,8 +75,7 @@ export default function ReturnReasonManagerModal({ onClose, onChanged, notify, t
       notify(tr('return_reason_exists_notice', 'That reason already exists.'), 'info')
       return
     }
-    setDraft('')
-    await persist({ ...presets, [scope]: nextList }, tr('return_reason_added', 'Saved return reason added.'))
+    if (await persist({ ...presets, [scope]: nextList }, tr('return_reason_added', 'Saved return reason added.'))) setDraft('')
   }
 
   const rename = async (from: string, to: string): Promise<boolean> => {
