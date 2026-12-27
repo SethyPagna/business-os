@@ -2210,7 +2210,7 @@ app.post('/bulk-status', async (c) => {
     const result = await applySaleBulkStatus(c.env, c.get('user'), await c.req.json(), branchRedirectTarget(c),
       // Restoring sales in bulk takes their stock back out: one alert message per branch and tier for the whole batch.
       (lines) => c.executionCtx.waitUntil(recordStockCrossings(c.env, { saleId: null, lines })))
-    await bumpBulkStatus(c.env)
+    await bumpBulkStatus(c.env, result)
     c.executionCtx.waitUntil(announceBulkStatus(c.env))
     return c.json(result)
   } catch (error) {
