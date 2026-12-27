@@ -1171,37 +1171,51 @@ function salesIdsScope(ids: readonly number[], json = JSON.stringify(ids)): Sale
  * subquery with its own where text and params, reads the matching ids (sorted), and the passes test `id IN json_each(ids)` instead. The cohort is the same set (a sale is still
  * counted only if the reader's own window and status predicates also pass it).
  * A match of more than REPORT_SCOPE_IDS_MAX sales, or more JSON text than REPORT_SCOPE_IDS_MAX_BYTES, is never cut: the scope is returned unchanged and keeps the subquery.
- * Any scope that is not a list scope (none, or already an id list) is returned as it came. `ids` is the resolved set as JSON text (null when nothing was resolved):
- * readSalesReportTotalsPinned resolves it again after the read and refuses a cohort that moved while the money was being read.
+ * Any scope that is not a list scope (none, or already an id list) is returned as it came. `ids` is the resolved set as JSON text (null when nothing was resolved) and `mark`
+ * what readSalesReportTotalsPinned compares after the read: the write revisions of these sales, read in the statement that found them, and the restore state.
  */
 // Only a typed search is worth resolving. A status, cashier, branch or user filter is served by an index inside every statement, so the subquery costs about what one resolve does and
 // the two resolves (before and after the read) were a pure loss: `status=cancelled` over all time read 16,629 rows on the pre-lane route and 18,541 with them. The search text is the one
 // predicate that scans every sale and every line per statement; its clause is the only one that names search_normalized.
 const LIST_SCOPE_TEXT_SEARCH = /matched_sale\.search_normalized/
 const LIST_SCOPE_SUBQUERY = /^s\.id IN \((SELECT matched_sale\.id FROM sales matched_sale LEFT JOIN customers c ON c\.id=matched_sale\.customer_id WHERE [\s\S]+)\)$/
-async function resolveReportScopeIds(env: Env, scope: SalesReportScalarScope | undefined): Promise<{ scope: SalesReportScalarScope | undefined; ids: string | null }> {
-  const unresolved = { scope, ids: null }
+/** Restores run without triggers, so no revision moves in one: the epoch they change and the mode they set stand in for it. */
+const REPORT_SCOPE_STATE_SQL = "COALESCE((SELECT value FROM system_flags WHERE key='data_epoch'),'') || '|' || COALESCE((SELECT value FROM system_flags WHERE key='maintenance'),'')"
+type ResolvedReportScope = { scope: SalesReportScalarScope | undefined; ids: string | null; mark: string }
+async function resolveReportScopeIds(env: Env, scope: SalesReportScalarScope | undefined): Promise<ResolvedReportScope> {
+  const unresolved = { scope, ids: null, mark: '' }
   if (!scope) return unresolved
   const captured = captureSalesReportScalarScope(scope)
   const subquery = captured ? LIST_SCOPE_SUBQUERY.exec(captured.sql) : null
   if (!captured || !subquery) return unresolved
   if (!LIST_SCOPE_TEXT_SEARCH.test(subquery[1])) return unresolved
-  const rows = await getDb(env).prepare(`${subquery[1]} LIMIT @reportScopeLimit`)
-    .all<{ id: unknown }>({ ...captured.params, reportScopeLimit: REPORT_SCOPE_IDS_MAX + 1 })
+  const [found, state] = await getDb(env).batch([
+    { sql: `SELECT matched.id, COALESCE((SELECT v.revision FROM sale_write_revisions v WHERE v.sale_id = matched.id), 0) AS revision FROM (${subquery[1]} LIMIT @reportScopeLimit) matched`,
+      params: { ...captured.params, reportScopeLimit: REPORT_SCOPE_IDS_MAX + 1 } },
+    { sql: `SELECT ${REPORT_SCOPE_STATE_SQL} AS state`, params: {} },
+  ])
+  const rows = (found.results ?? []) as Array<{ id: unknown; revision: unknown }>
   if (rows.length > REPORT_SCOPE_IDS_MAX) return unresolved
   const ids = rows.map((row) => Number(row.id))
   if (ids.some((id) => !Number.isSafeInteger(id))) return unresolved
   ids.sort((a, b) => a - b)
   const json = JSON.stringify(ids)
   if (json.length > REPORT_SCOPE_IDS_MAX_BYTES) return unresolved
-  return { scope: salesIdsScope(ids, json), ids: json }
+  const revisions = rows.reduce((sum, row) => sum + Number(row.revision), 0)
+  return { scope: salesIdsScope(ids, json), ids: json, mark: `${revisions}|${(state.results as Array<{ state: string }>)[0].state}` }
+}
+async function reportScopeMark(env: Env, ids: string): Promise<string> {
+  const row = await getDb(env).prepare(`SELECT COALESCE(SUM(v.revision), 0) AS revisions, ${REPORT_SCOPE_STATE_SQL} AS state FROM sale_write_revisions v WHERE v.sale_id IN (SELECT value FROM json_each(@ids))`)
+    .get<{ revisions: number; state: string }>({ ids })
+  return `${row?.revisions}|${row?.state}`
 }
 
 /**
- * The header totals through a resolved id list, kept coherent. The ids are read at one moment and the money at a later one, so a sale edited in between (a rename that
- * moves it in or out of the search) could be counted by a cohort that no longer exists. The ids are therefore resolved again after the read: the same set means the cohort
- * held for the whole read; a different set means it moved, and the read is repeated once, then refused as snapshot_changed (the refusal the two-pass reader already
- * gives when its own passes disagree). A scope that resolved to nothing (none, or kept as a subquery) evaluates its filter inside every statement, as before, and needs no check.
+ * The header totals through a resolved id list, kept coherent. The ids are read at one moment and the money at a later one. Every write to a sale, its lines, its returns, their
+ * lines and its fees raises the sale's revision (migration 0120) and none ever lowers it: the same sum after the read means that no found sale changed in between, so the money
+ * is that of the moment the sales were found, and the answer is the exact one of that moment, whatever happened to other sales. Another sum: the read is repeated once, then
+ * refused as snapshot_changed (the refusal the two-pass reader already gives when its own passes disagree). This costs two rows a found sale, not the search a second time.
+ * A scope that resolved to nothing (none, or kept as a subquery) evaluates its filter inside every statement, as before, and needs no check.
  */
 async function readSalesReportTotalsPinned(
   env: Env,
@@ -1211,7 +1225,7 @@ async function readSalesReportTotalsPinned(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const pinned = await resolveReportScopeIds(env, scalarScope)
     const report = await readSalesReportTotalsRouted(env, f, false, pinned.scope, { headerOnly: true })
-    if (pinned.ids === null || (await resolveReportScopeIds(env, scalarScope)).ids === pinned.ids) return report
+    if (pinned.ids === null || await reportScopeMark(env, pinned.ids) === pinned.mark) return report
   }
   throw new ReportMoneyPrecisionError('snapshot_changed')
 }

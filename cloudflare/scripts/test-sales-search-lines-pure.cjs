@@ -1,6 +1,6 @@
-// The Sales page's search finds a sale by the texts of its lines and of their products. It used to read one product for every line of every sale; now it reads the products that hold the word once.
+// The Sales page's search finds a sale by the texts of its lines and of their products. Over every sale it reads the products that hold a word once (`productsOnce`), else one product for each line it meets.
 //
-//   1. the same sales as before, on random shops: Khmer names, renamed, removed and missing products, lines without a product, brands known by a short form, words over two texts, 1 to 3 words, commas,
+//   1. both forms find the same sales, on random shops: Khmer names, renamed, removed and missing products, lines without a product, brands known by a short form, words over two texts, 1 to 3 words, commas,
 //      AND and OR, with and without the right to see phone numbers
 //   2. the hidden check: a plain walk over all lines in JavaScript finds no sale that the search leaves out
 //   3. the plan: the products are read once for a word, the lines through their sale
@@ -8,7 +8,7 @@
 // Run (from cloudflare/): node scripts/test-sales-search-lines-pure.cjs
 'use strict'
 const assert = require('node:assert/strict')
-const { build, joinedLines, replaceOnce, OPEN, CLOSED, freshDb } = require('./harness/phone_route_slices.cjs')
+const { build, replaceOnce, OPEN, CLOSED, freshDb } = require('./harness/phone_route_slices.cjs')
 
 let state = 20261228
 const random = (n) => { state = (Math.imul(state, 1103515245) + 12345) >>> 0; return (state >>> 8) % n }
@@ -38,17 +38,17 @@ function shop(normalize) {
   }
   return db
 }
-const found = (db, world, search, access, searchMode, extra = '') => {
-  const params = {}, where = world.buildSalesSearchWhere({ search, searchMode }, params, access)
-  return where ? db.prepare(`SELECT s.id FROM sales s LEFT JOIN customers c ON c.id = s.customer_id WHERE ${where}${extra} ORDER BY s.id`).all(params).map((row) => row.id) : null
+const found = (db, world, search, access, searchMode, productsOnce = true) => {
+  const params = {}, where = world.buildSalesSearchWhere({ search, searchMode }, params, access, productsOnce)
+  return where ? db.prepare(`SELECT s.id FROM sales s LEFT JOIN customers c ON c.id = s.customer_id WHERE ${where} ORDER BY s.id`).all(params).map((row) => row.id) : null
 }
-function differences(world, before, shops) {
+function differences(world, shops) {
   let compared = 0, differing = 0, sales = 0
   for (let turn = 0; turn < shops; turn += 1) {
-    const db = shop(before.match.normalizeSearchText)
+    const db = shop(world.match.normalizeSearchText)
     for (let n = 0; n < 150; n += 1) {
       const text = Array.from({ length: 1 + random(3) }, () => pick(QUERIES)).join(pick([' ', ' ', ', '])), access = random(3) ? OPEN : CLOSED, mode = random(3) ? 'AND' : 'OR'
-      const [now, then] = [found(db, world, text, access, mode), found(db, before, text, access, mode)]
+      const [now, then] = [found(db, world, text, access, mode), found(db, world, text, access, mode, false)]
       compared += 1; sales += then?.length ?? 0
       if (JSON.stringify(now) !== JSON.stringify(then)) differing += 1
     }
@@ -57,11 +57,11 @@ function differences(world, before, shops) {
   return { compared, differing, sales }
 }
 
-const world = build(), before = build({ sales: joinedLines })
-const answer = differences(world, before, 12)
+const world = build()
+const answer = differences(world, 12)
 assert.equal(answer.differing, 0, `${answer.differing} of ${answer.compared} searches differ`)
 assert.ok(answer.sales > 20000, `the searches find sales (${answer.sales})`)
-console.log(`ok  ${answer.compared} searches find the same sales as before (${answer.sales} found)`)
+console.log(`ok  ${answer.compared} searches find the same sales in both forms (${answer.sales} found)`)
 
 // 2. one plain word, walked by hand
 {
@@ -76,23 +76,28 @@ console.log(`ok  ${answer.compared} searches find the same sales as before (${an
   console.log(`ok  ${walked} lines that hold the word: the sale of each is found`)
 
   // 3. the plan
-  const params = {}, where = world.buildSalesSearchWhere({ search: 'cream' }, params, OPEN)
+  const params = {}, where = world.buildSalesSearchWhere({ search: 'cream' }, params, OPEN, true)
   const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT s.id FROM sales s WHERE ${where.replaceAll('c.membership_number', 'NULL')}`).all(params).map((row) => row.detail)
   assert.equal(plan.filter((step) => /sip/.test(step)).join(), 'SCAN sip', plan.join(' | '))
   assert.ok(plan.some((step) => /^LIST SUBQUERY/.test(step)) && plan.some((step) => /SEARCH sis USING INDEX lines_of_sale/.test(step)), plan.join(' | '))
   console.log('ok  the products are read once for a word, the lines through their sale')
+
+  // More words than three: a pass over the products for each would cost more than it saves.
+  assert.ok(!/LEFT JOIN products/.test(world.buildSalesSearchWhere({ search: 'cream serum balm' }, {}, OPEN, true)))
+  assert.ok(/LEFT JOIN products/.test(world.buildSalesSearchWhere({ search: 'cream serum balm night' }, {}, OPEN, true)))
+  assert.equal(world.buildSalesSearchWhere({ search: 'cream' }, {}, OPEN), world.buildSalesSearchWhere({ search: 'cream' }, {}, OPEN, false))
 }
 
 const MUTANTS = {
   'the product is not asked': (source) => source.replace(/ OR sis\.product_id IN \(SELECT sip\.id FROM products sip WHERE \$\{test\.replace\('ITEM_TEXT', productText\)\}\)/, ''),
-  'the name the line was sold under is not asked': replaceOnce('concatBalanced(["COALESCE(sis.product_name, \'\')", "COALESCE(sis.sku, \'\')"])', '"COALESCE(sis.sku, \'\')"'),
-  'the barcode is not asked': replaceOnce('concatBalanced(["COALESCE(sip.barcode, \'\')", "COALESCE(sip.brand', 'concatBalanced(["COALESCE(sip.brand'),
-  'the brand in one word is not asked': replaceOnce(', "COALESCE(sip.brand_compact, \'\')"])', '])'),
+  'the name the line was sold under is not asked': replaceOnce('lineText = concatBalanced(lineParts)', 'lineText = lineParts[1]'),
+  'the barcode is not asked': replaceOnce('productText = concatBalanced(productParts)', 'productText = concatBalanced(productParts.slice(1))'),
+  'the brand in one word is not asked': replaceOnce('productText = concatBalanced(productParts)', 'productText = concatBalanced(productParts.slice(0, 3))'),
 }
 for (const [label, sales] of Object.entries(MUTANTS)) {
   const source = require('./harness/phone_route_slices.cjs').readSrc('routes/sales.ts')
   assert.notEqual(sales(source), source, label)
-  const caught = differences(build({ sales }), before, 3)
+  const caught = differences(build({ sales }), 3)
   assert.ok(caught.differing > 0, `control not caught: ${label}`)
   console.log(`ok  control caught: ${label} (${caught.differing} of ${caught.compared})`)
 }

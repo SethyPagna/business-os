@@ -20,13 +20,6 @@ const transpile = (source) => ts.transpileModule(source, { compilerOptions: { mo
 const must = (source, needle) => { assert.ok(source.includes(needle), `mutation anchor missing: ${needle}`); return needle }
 const replaceOnce = (needle, replacement) => (source) => source.replace(must(source, needle), () => replacement)
 
-/** The Sales search as it was before a line and its product were asked apart: one joined text per line. It finds the same sales (test-sales-search-lines-pure.cjs) and reads one product more for every line. */
-const joinedLines = (source) => {
-  const from = source.indexOf(must(source, '    .replace(/lower\\(COALESCE\\(ITEM_TEXT')), to = source.indexOf('\n\n', from)
-  const text = source.slice(0, from) + `    .replaceAll('ITEM_TEXT', concatBalanced(["COALESCE(sis.product_name, '')", "COALESCE(sis.sku, '')", "COALESCE(sip.barcode, '')", "COALESCE(sip.brand, '')", "COALESCE(sip.name_normalized, '')", "COALESCE(sip.brand_compact, '')"]))` + source.slice(to)
-  return replaceOnce('SELECT 1 FROM sale_items sis\n        WHERE', 'SELECT 1 FROM sale_items sis\n        LEFT JOIN products sip ON sip.id = sis.product_id\n        WHERE')(text)
-}
-
 /** The real lib modules (relative imports resolved among themselves). `mutate[name]` rewrites one module's source; `commit` reads them from that commit. */
 function libLoader(mutate = {}, commit = null) {
   const cache = new Map()
@@ -126,4 +119,4 @@ function finders(db, world) {
   return { sales, returns }
 }
 
-module.exports = { ROOT, BASE_COMMIT, readSrc, readBase, transpile, must, replaceOnce, joinedLines, libLoader, sliceOf, build, OPEN, CLOSED, SCHEMA, freshDb, finders }
+module.exports = { ROOT, BASE_COMMIT, readSrc, readBase, transpile, must, replaceOnce, libLoader, sliceOf, build, OPEN, CLOSED, SCHEMA, freshDb, finders }

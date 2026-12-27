@@ -6039,7 +6039,15 @@ function pushSaleIdFilter(where: string[], params: Record<string, unknown>, ids:
   }
 }
 
-function buildSalesSearchWhere(query: Record<string, string>, params: Record<string, unknown>, access: PhoneSearchAccess): string | undefined {
+/**
+ * `productsOnce`: which of two forms finds the lines; both find the same sales. The plain form reads the product of each line it looks at, so it costs what the sales it meets
+ * cost: right where a date, a status or a page that fills quickly bounds them. Over every sale that is one product for every line ever sold; there the other form reads the
+ * products that hold a word once (a pass over the product table a word) and the lines alone. More than three words: the passes would cost more than they save.
+ */
+const SEARCH_PRODUCTS_ONCE_WORDS = 3
+/** How far back the first try of a search over every sale looks, for each page of the list. */
+const SALES_SEARCH_NEAR_DAYS = 14
+function buildSalesSearchWhere(query: Record<string, string>, params: Record<string, unknown>, access: PhoneSearchAccess, productsOnce = false): string | undefined {
   const raw = query.search || query.q || ''
   const groups = tokenizeSearchTermGroups(raw)
   if (!groups.length) return undefined
@@ -6076,11 +6084,12 @@ function buildSalesSearchWhere(query: Record<string, string>, params: Record<str
     customerNameLookupSql('s.customer_name'), customerPhoneLookupSql('s.customer_phone'),
   ])
   let usesRestrictedHaystack = false
-  // A line is found by its own texts or by its product's. The products that hold the word are read once for the statement, not one product for every line of every sale
-  // (half of what a search read). A word never holds a space, so a match never runs from one text into the next and the two halves find what the joined text found.
-  const lineText = concatBalanced(["COALESCE(sis.product_name, '')", "COALESCE(sis.sku, '')"])
-  const productText = concatBalanced(["COALESCE(sip.barcode, '')", "COALESCE(sip.brand, '')", "COALESCE(sip.name_normalized, '')", "COALESCE(sip.brand_compact, '')"])
-  const lineClause = (word: string, keyBase: string): string => boundSearchClause(word, ['ITEM_TEXT'], keyBase)
+  const lineParts = ["COALESCE(sis.product_name, '')", "COALESCE(sis.sku, '')"]
+  const productParts = ["COALESCE(sip.barcode, '')", "COALESCE(sip.brand, '')", "COALESCE(sip.name_normalized, '')", "COALESCE(sip.brand_compact, '')"]
+  // A line is found by its own texts or by its product's. A word never holds a space, so a match never runs from one text into the next: the two halves find what the joined text finds.
+  const lineText = concatBalanced(lineParts), productText = concatBalanced(productParts), joinedText = concatBalanced([...lineParts, ...productParts])
+  const byProductsOnce = productsOnce && groups.reduce((sum, words) => sum + words.length, 0) <= SEARCH_PRODUCTS_ONCE_WORDS
+  const lineClause = (word: string, keyBase: string): string => !byProductsOnce ? boundSearchClause(word, [joinedText], keyBase) : boundSearchClause(word, ['ITEM_TEXT'], keyBase)
     .replace(/lower\(COALESCE\(ITEM_TEXT, ''\)\) LIKE @\w+|instr\(lower\(COALESCE\(ITEM_TEXT, ''\)\), @\w+\) > 0/g, (test) =>
       `(${test.replace('ITEM_TEXT', lineText)} OR sis.product_id IN (SELECT sip.id FROM products sip WHERE ${test.replace('ITEM_TEXT', productText)}))`)
 
@@ -6111,7 +6120,7 @@ function buildSalesSearchWhere(query: Record<string, string>, params: Record<str
       const flatClause = boundSearchClause(word, restricted ? restrictedWordHaystacks(word, RESTRICTED_HAYSTACK) : [flatHaystack], `${keyBase}_f`)
       const itemClause = lineClause(word, `${keyBase}_i`)
       return `(${flatClause} OR EXISTS (
-        SELECT 1 FROM sale_items sis
+        SELECT 1 FROM sale_items sis${byProductsOnce ? '' : '\n        LEFT JOIN products sip ON sip.id = sis.product_id'}
         WHERE sis.sale_id = s.id AND ${itemClause}
       ))`
     })
@@ -6193,6 +6202,8 @@ app.get('/', async (c) => {
     if (clause) where.push(clause)
   }
 
+  const everySale = where.length === 1
+  const baseParams = { ...params }
   const searchClause = buildSalesSearchWhere(query, params, phoneSearchAccessOf(user))
   if (searchClause) where.push(searchClause)
 
@@ -6217,7 +6228,7 @@ app.get('/', async (c) => {
   const cacheVersion = await getSalesReadCacheVersion(c.env)
   const payload = await cachedPhoneJson(c.req.raw, c.executionCtx, user, cacheVersion, SALES_READ_CACHE_TTL_SECONDS, async () => {
 
-    const sales = await db.prepare(`
+    const readPage = (conditions: readonly string[], values: Record<string, unknown>) => db.prepare(`
       SELECT s.*,
         CASE WHEN COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE c.membership_number END AS customer_membership_number,
         COALESCE(c.is_anonymous,0) AS customer_is_anonymous,
@@ -6243,10 +6254,21 @@ app.get('/', async (c) => {
       FROM sales s
       LEFT JOIN customers c ON c.id = s.customer_id
       LEFT JOIN delivery_contacts dc ON dc.id = s.delivery_contact_id AND COALESCE(s.is_delivery, 0) <> 0
-      WHERE ${where.join(' AND ')}
+      WHERE ${conditions.join(' AND ')}
       ORDER BY ${orderSql}
       LIMIT @limit OFFSET @offset
-    `).all<SaleRow>(params)
+    `).all<SaleRow>(values)
+    // A search over every sale, newest first: a page that the last weeks fill is the page, for nothing newer is left out of it. Any day would do as the edge; it only decides the cost.
+    const readSearchOfEverySale = async (): Promise<SaleRow[]> => {
+      if (sortExpression === sortExpressions.date && sortDirection === 'ASC') return readPage(where, params)
+      if (sortExpression === sortExpressions.date) {
+        const near = await readPage([...where, "s.created_at > datetime((SELECT MAX(created_at) FROM sales), @searchNear)"], { ...params, searchNear: `-${page * SALES_SEARCH_NEAR_DAYS} days` })
+        if (near.length === limit) return near
+      }
+      const values: Record<string, unknown> = { ...baseParams, limit, offset }
+      return readPage(['1=1', String(buildSalesSearchWhere(query, values, phoneSearchAccessOf(user), true))], values)
+    }
+    const sales = searchClause && everySale ? await readSearchOfEverySale() : await readPage(where, params)
 
     if (sales.length === 0) return []
 
@@ -6500,7 +6522,7 @@ app.get('/stats', async (c) => {
     where.push('(s.branch_id = @branchId OR EXISTS (SELECT 1 FROM sale_items sif WHERE sif.sale_id = s.id AND sif.branch_id = @branchId))')
     params.branchId = query.branchId
   }
-  const searchClause = buildSalesSearchWhere(query, params, phoneSearchAccessOf(user))
+  const searchClause = buildSalesSearchWhere(query, params, phoneSearchAccessOf(user), where.length === 1)
   if (searchClause) where.push(searchClause)
 
   // Preserve the list's complete cohort, but delegate financial policy and
