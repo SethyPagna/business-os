@@ -111,7 +111,7 @@ async function removalControl() {
 
 // ---- two databases, one following the other ----
 
-const TURSO = { url: 'libsql://fake-database-fake-org.turso.io', authToken: 'fake-hrana-token' }
+const TURSO = { url: 'libsql://fake-database-fake-org.turso.io', authToken: 'NOT-A-REAL-token' }
 
 /** A side: `db` for direct writes and checks, `driver` what the module gets, `loader` when it is a Turso. */
 function side(core, kind) {
