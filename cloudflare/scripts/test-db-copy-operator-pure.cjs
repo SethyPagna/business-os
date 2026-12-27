@@ -436,6 +436,23 @@ function dieAfter(world, survive) {
 }
 
 /** `unlock` cut off after each of Turso's answers: the shop can still go back, or the move completed. Never neither, never both. */
+/** A job verified by a version that compared no figures is not opened on its word. */
+async function unlockWithoutFigures() {
+  const { world, jobId, onD1 } = await verified()
+  await switched(world, onD1)
+  world.server.db.prepare("UPDATE _copy_job SET data = json_remove(data, '$.figures') WHERE id = ?").run(jobId)
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'verify_again')
+  assert.ok(world.lockOf(world.server.db).includes(jobId), 'still locked')
+  // The comparison reads the old database, so the release goes back to it for that.
+  world.env = onD1
+  await world.restart()
+  await lateVerify(world, jobId)
+  await switched(world, onD1)
+  assert.equal((await world.operator('unlock', { jobId, actorId: world.actorId })).status, 200, 'control: unlocks once the figures were compared')
+  world.close()
+  console.log('PASS a job without figures is not unlocked before they are compared')
+}
+
 async function unlockCutOff() {
   let cut = 0
   for (;; cut += 1) {
@@ -631,7 +648,7 @@ async function secrets() {
 }
 
 ;(async () => {
-  const all = [guard, move, inUse, inUseSinceTheFirstLook, aborted,abortedWhileUnreachable, abortAfterGoLive, forbiddenMoves, unlockCutOff, abortDuringUnlock, cronStepFromBeforeTheLock, outage, gates, secrets]
+  const all = [guard, move, inUse, inUseSinceTheFirstLook, aborted,abortedWhileUnreachable, abortAfterGoLive, forbiddenMoves, unlockWithoutFigures, unlockCutOff,abortDuringUnlock, cronStepFromBeforeTheLock, outage, gates, secrets]
   // Names as arguments run those alone, so that a busy laptop can take the file in parts.
   const named = process.argv.slice(2)
   for (const check of all) if (!named.length || named.includes(check.name)) await check()

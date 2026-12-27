@@ -110,8 +110,9 @@ async function unlock(env: Env, jobId: string, body: Record<string, unknown>): P
   if (job.state !== 'verified') return refused('not_verified')
   const held = await getMaintenance(env)
   if (held?.mode !== 'database-move' || held.jobId !== jobId) return refused('not_locked')
-  // Run `verify` again: a step that began before the lock may have written after this comparison looked.
-  if (!((job.verifyStartedAt ?? 0) - Date.parse(held.startedAt) >= COPY_SETTLE_MS)) return refused('verify_again')
+  // Run `verify` again: a step that began before the lock may have written after this comparison looked. A job verified
+  // by a version that compared no figures has none: `verify` on the release that still reads the old database adds them.
+  if (!job.figures?.length || !((job.verifyStartedAt ?? 0) - Date.parse(held.startedAt) >= COPY_SETTLE_MS)) return refused('verify_again')
   // The cache marker moves before anything can be written: nothing cached from before the move is served afterwards.
   // It is also done before the old database is marked, so that a failure up to here leaves `abort` free.
   await rotateDataEpoch(env, { settle: true })
