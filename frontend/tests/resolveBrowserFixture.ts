@@ -58,8 +58,8 @@ export async function launchResolveFixture(slug: string, fixtureSource: string):
   const appPort = await freePort()
   const moduleName = `virtual:${slug}`
   const fixtureId = `\0${slug}`
-  // Vite's prepared packages, kept in this checkout (ignored by git): in node_modules, which several checkouts may share, another one's server replaces them
-  // under this one and the page never finishes loading.
+  // Vite's prepared packages, kept in this checkout (ignored by git): in node_modules, which several checkouts may share, another one's server can replace them
+  // under this one. The first load is slow either way: see openCold.
   const cacheDir = path.join(root, '.vite-lane-cache/fixtures')
   const vite = await createServer({
     // node_modules may be a junction into another checkout; the Khmer font

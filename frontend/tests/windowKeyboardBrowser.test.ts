@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
-import { launchResolveFixture } from './resolveBrowserFixture.ts'
+import { launchResolveFixture, openCold } from './resolveBrowserFixture.ts'
 
 // 27 Dec 2026, three faults of the same kind, each seen in a real browser:
 //   - a question asked from a window that answers Escape itself: Escape closed the window under the question and left the question standing;
@@ -63,6 +63,11 @@ for (const name of ['components/pos/QuickAddModal.tsx', 'components/catalog/Port
 for (const [name, [count]] of Object.entries(NOTHING_TO_TYPE)) assert.equal(drawn.find(entry => entry.name === name)?.windows.length, count, `${name}: another window than the ones without a field?`)
 assert.deepEqual(drawn.filter(({ name, mayHoldField }) => mayHoldField && !NOTHING_TO_TYPE[name]).flatMap(({ text, windows }) => windows.filter(({ classes }) => !ROOM.test(classes) || !HEIGHT_KEPT.test(text)).map(({ name, line }) => `${name}:${line}`)), [],
   'every window that can hold a field rises above a phone keyboard')
+// Raised above the keyboard, a card must also be that much lower, or its head and its X leave the screen at the top. That holds for a window with nothing to type
+// too: on an iPhone a tap on a button leaves the keyboard of the window underneath open.
+const FORGETS_KEYBOARD = /\bwindow-close-above\b[^"'\x60]*\bmax-h-\[(?![^\]]*kb-inset)[^\]]*vh/
+assert.ok(FORGETS_KEYBOARD.test('window-close-above flex max-h-[calc(88*var(--app-vh))] w-full') && !FORGETS_KEYBOARD.test('window-close-above flex max-h-modal-88 w-full'), 'control')
+assert.deepEqual(sources.filter(({ text }) => ROOM.test(text) && FORGETS_KEYBOARD.test(text)).map(({ name }) => name), [], 'a height of its own takes the keyboard off: use max-h-modal-NN')
 
 const fixture = String.raw`
   import React, { useEffect, useRef, useState } from 'react'
@@ -74,10 +79,12 @@ const fixture = String.raw`
   import { useInert } from '/src/components/shared/useInert.ts'
   import QuickAddModal from '/src/components/pos/QuickAddModal.tsx'
   import PortalSheet from '/src/components/catalog/PortalSheet.tsx'
+  import ProductDescriptionDetailModal from '/src/components/products/surfaces/ProductDescriptionDetailModal.tsx'
   import en from '/src/lang/en.json'
   import '/src/styles/main.css'
   const t = key => en[key] || key
   window.__presses = 0
+  const words = 'Features:\n' + Array.from({ length: 30 }, (_, n) => '- Line ' + n).join('\n')
   function Fixture() {
     const [open, setOpen] = useState(true)
     const [locked, setLocked] = useState(false)
@@ -91,7 +98,8 @@ const fixture = String.raw`
     return <>
       {own ? <OwnWindow node={own === 'window' ? window : document} onClose={() => setOwn('')} onAsk={async () => { window.__answer = await askToConfirm({ title: 'Question', message: 'Sure?' }) }} /> : null}
       {form === 'customer' ? <QuickAddModal title="Add customer" formValue="" t={t} onSave={() => {}} onClose={() => setForm('')}><input data-typed /></QuickAddModal> : null}
-      {form === 'account' ? <PortalSheet label="Account" copy={(key, fallback) => fallback || key} onClose={() => setForm('')}><input data-typed /><div style={{ height: 900 }} /><button type="button">Save</button></PortalSheet> : null}
+      {form === 'words' ? <><KeyboardRoom /><ProductDescriptionDetailModal productName="Serum" description={words} onClose={() => setForm('')} t={t} /></> : null}
+      {form === 'account' ?<PortalSheet label="Account" copy={(key, fallback) => fallback || key} onClose={() => setForm('')}><input data-typed /><div style={{ height: 900 }} /><button type="button">Save</button></PortalSheet> : null}
       <div ref={area}><button type="button" data-area onClick={() => { window.__presses += 1 }} style={{ position: 'fixed', top: 4, left: 4, zIndex: 9999 }}>Area</button></div>
       {open ? <Modal title="Window" keyboard unsavedChanges="read-only" onClose={() => setOpen(false)}><button type="button" data-ask onClick={async () => { window.__answer = await askToConfirm({ title: 'Question', message: 'Sure?' }) }}>Ask</button></Modal> : null}
       {confirmDialog}
@@ -113,7 +121,7 @@ const browser = await launchResolveFixture('window-keyboard', fixture)
 const dialogs = () => browser.evaluate<string[]>("Array.from(document.querySelectorAll('[role=dialog]'), node => node.textContent.includes('Sure?') ? 'question' : 'window')")
 
 await browser.run('PASS windows and the keyboard: Escape answers the question first, a locked area is locked, a hand-drawn window rises above a phone keyboard', async () => {
-  await browser.open(390, 'lang=en', "document.querySelector('[data-ask]')", 844)
+  await openCold(browser, 390, 'lang=en', "document.querySelector('[data-ask]')", 844)
   await browser.mouseClick('[data-ask]')
   await browser.pause(200)
   assert.deepEqual((await dialogs()).sort(), ['question', 'window'], 'control: the question stands over the window')
@@ -144,6 +152,14 @@ await browser.run('PASS windows and the keyboard: Escape answers the question fi
   await browser.evaluate('window.__lock(false)'); await browser.pause(100)
   await browser.mouseClick('[data-area]')
   assert.equal(await browser.evaluate('window.__presses'), 2, 'and it is open again afterwards')
+  // The browser takes the focus from what became locked; when the lock ends it is back where it was (a product sheet over the sale window).
+  const focused = () => browser.evaluate<boolean>("document.activeElement === document.querySelector('[data-area]')")
+  await browser.evaluate("(document.querySelector('[data-area]').focus(), true)")
+  assert.equal(await focused(), true, 'control: the button in the area has the focus')
+  await browser.evaluate('window.__lock(true)'); await browser.pause(150)
+  assert.equal(await focused(), false, 'control: locked, it has lost it')
+  await browser.evaluate('window.__lock(false)'); await browser.pause(150)
+  assert.equal(await focused(), true, 'open again: the focus is back on it')
 
   // An iPhone keyboard: the page keeps its height, only the visual viewport shrinks.
   const visible = async (height: number) => {
@@ -170,4 +186,8 @@ await browser.run('PASS windows and the keyboard: Escape answers the question fi
     assert.ok(await save() <= 460, `${form}: and so is Save (${await save()})`)
     await browser.evaluate("window.__form('')"); await browser.pause(100)
   }
+  // Nothing to type, but the keyboard of the window underneath may still be open: the long text scrolls, and the X stays in sight.
+  await browser.evaluate("window.__form('words')"); await browser.pause(250)
+  const closeButton = await browser.evaluate<{ top: number; bottom: number }>("(() => { const box = document.querySelector('.window-close-room .window-close').getBoundingClientRect(); return { top: box.top, bottom: box.bottom } })()")
+  assert.ok(closeButton.top >= 0 && closeButton.bottom <= 460, `the X of the product description is in sight (${JSON.stringify(closeButton)})`)
 })
