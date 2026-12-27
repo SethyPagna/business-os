@@ -156,6 +156,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           RELEASE_CONFIRM: ${{ inputs.confirm }}
+          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+          TURSO_CHECK_TOKEN: ${{ secrets.TURSO_CHECK_TOKEN }}
         run: node kit/ops/scripts/deploy-kit/release.cjs snapshot -CI -ReleaseDir release -Records "$env:RELEASE_RECORDS_ROOT"
 
       - name: Database updates (migrations)
@@ -164,6 +166,9 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           RELEASE_CONFIRM: ${{ inputs.confirm }}
           RUN_MIGRATIONS: ${{ inputs.run_migrations }}
+          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+          TURSO_CHECK_TOKEN: ${{ secrets.TURSO_CHECK_TOKEN }}
+          TURSO_MIGRATE_TOKEN: ${{ secrets.TURSO_MIGRATE_TOKEN }}
         run: |
           $kitArgs = @('migrations', '-CI', '-ReleaseDir', 'release', '-Records', "$env:RELEASE_RECORDS_ROOT")
           if ($env:RUN_MIGRATIONS -ne 'true') { $kitArgs += '-NoApply' }
@@ -183,6 +188,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           RELEASE_CONFIRM: ${{ inputs.confirm }}
           PLAN: ${{ inputs.plan }}
+          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+          TURSO_CHECK_TOKEN: ${{ secrets.TURSO_CHECK_TOKEN }}
         run: node kit/ops/scripts/deploy-kit/release.cjs live -CI -ReleaseDir release -Records "$env:RELEASE_RECORDS_ROOT" -Plan $env:PLAN
 
       - name: Preserve release evidence and history
