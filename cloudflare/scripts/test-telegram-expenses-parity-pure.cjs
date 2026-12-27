@@ -79,9 +79,9 @@ CREATE TABLE sale_payment_events(id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id I
 CREATE TABLE sale_amendments(id INTEGER PRIMARY KEY, sale_id INTEGER);
 CREATE TABLE fees(id INTEGER PRIMARY KEY, created_at TEXT, fee_date TEXT, branch_id INTEGER, sale_id INTEGER, fee_type TEXT,
  label TEXT, amount_usd REAL DEFAULT 0, amount_khr REAL DEFAULT 0, created_by INTEGER);
-CREATE TABLE returns(id INTEGER PRIMARY KEY, created_at TEXT, branch_id INTEGER, cashier_id INTEGER,
+CREATE TABLE returns(id INTEGER PRIMARY KEY, created_at TEXT, branch_id INTEGER, cashier_id INTEGER, sale_id INTEGER,
  status TEXT DEFAULT 'completed', return_scope TEXT DEFAULT 'customer',
- total_refund_usd REAL DEFAULT 0, total_refund_khr REAL DEFAULT 0, owed_reduction_usd REAL NOT NULL DEFAULT 0, refund_currency TEXT);
+ total_refund_usd REAL DEFAULT 0, total_refund_khr REAL DEFAULT 0, owed_reduction_usd REAL NOT NULL DEFAULT 0, refund_currency TEXT, refund_payments TEXT, refund_rate REAL, refund_cash_usd REAL, refund_cash_khr REAL);
 CREATE TABLE inventory_movements(id INTEGER PRIMARY KEY, movement_type TEXT, quantity REAL, reference_id TEXT, created_at TEXT);
 
 INSERT INTO settings VALUES('pos_payment_methods','["Cash","ABA"]');
@@ -155,7 +155,7 @@ const analytics = {
   getPaymentMethodBreakdown: async () => [],
   getDeliveryContactTotals: async () => [],
 }
-const reconciliation = load('lib/shiftReconciliation.ts', {
+const reconciliation = load('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
   './db': dbModule, './salesAnalytics': analytics, './nativeSaleChange': nativeSaleChange,
   './paymentMethodRegistry': load('lib/paymentMethodRegistry.ts'),
 })

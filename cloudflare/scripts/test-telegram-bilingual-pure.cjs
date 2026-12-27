@@ -392,7 +392,7 @@ const lowStockStub = { ...lowStockRule, loadLowStockConfig: async () => lowStock
 // The drawer arithmetic and its labels are shared with the close routes and
 // the app, in lib/shiftReconciliation.ts. Bound to the SAME stub db as the
 // kernel so the report goes down its real path here too.
-const reconciliationFor = (getDb, analytics) => loadReal('lib/shiftReconciliation.ts', {
+const reconciliationFor = (getDb, analytics) => loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
   './db': { getDb },
   './nativeSaleChange': nativeSaleChange,
   './salesAnalytics': analytics,
