@@ -3105,8 +3105,9 @@ app.put('/:id', async (c) => {
   }
   // The values the person saw when they opened the product (see keepProductEditChanges). Absent from an older page.
   const seen = body.seen && typeof body.seen === 'object' && !Array.isArray(body.seen) ? body.seen as Record<string, unknown> : null
-  // Undo / Redo (keepRestorableProductFields). An older page's has no `seen`; only it sends is_group or parent_id.
-  const olderRestore = !seen && ('is_group' in body || 'parent_id' in body)
+  // Undo / Redo (keepRestorableProductFields). An older page's has no `seen`: it is told apart by is_group and parent_id
+  // without an id (the edit form strips both; a whole stored row sent back carries its id).
+  const olderRestore = !seen && 'is_group' in body && 'parent_id' in body && !('id' in body)
   const restoring = body.restore === true || olderRestore
   // After the gates above, which judge the body as sent.
   for (const key of Object.keys(body)) if (!PRODUCT_UPDATE_FIELDS.has(key)) delete body[key]

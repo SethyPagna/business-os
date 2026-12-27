@@ -216,10 +216,10 @@ export function withSeen(payload: ProductUpdates, opened: ProductRecord | null |
 }
 
 // The row as a bulk action left it: the fields it sent (the server keeps a cost and its purchase twin as one figure).
-export function withUpdates(snapshot: ProductRecord, updates: ProductUpdates): ProductRecord {
+export function withUpdates<T extends object>(snapshot: T, updates: ProductUpdates): T {
   const next: ProductUpdates = { ...(snapshot as ProductUpdates), ...updates }
   for (const currency of ['usd', 'khr']) if (`cost_price_${currency}` in updates) next[`purchase_price_${currency}`] = updates[`cost_price_${currency}`]
-  return next as ProductRecord
+  return next as T
 }
 
 // Restorable fields buildProductWritePayload does not carry: without them an Undo left a discount or expiry on.
