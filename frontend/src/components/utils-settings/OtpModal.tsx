@@ -375,12 +375,9 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
               </div>
             ) : null}
             {error && <div role="alert" className="ui-error"><Sentences text={error} /></div>}
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid gap-2">
               <button type="submit" className="btn-primary min-w-0 px-2 text-xs" disabled={loading || !password || (otpCurrentlyEnabled && currentCode.length !== 6)}>
                 {tr('continue') || 'Continue'}
-              </button>
-              <button type="button" className="btn-secondary min-w-0 px-2 text-xs disabled:cursor-not-allowed disabled:opacity-50" onClick={handleClose} disabled={loading}>
-                {tr('cancel')}
               </button>
             </div>
           </form>
@@ -446,12 +443,9 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
               />
             </div>
             {error && <div role="alert" className="ui-error"><Sentences text={error} /></div>}
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid gap-2">
               <button type="button" className="btn-primary min-w-0 px-2 text-xs" onClick={handleConfirm} disabled={loading || code.length !== 6}>
                 {loading ? (tr('verifying') || 'Verifying...') : (tr('confirm_enable') || 'Confirm & Enable')}
-              </button>
-              <button type="button" className="btn-secondary min-w-0 px-2 text-xs disabled:cursor-not-allowed disabled:opacity-50" onClick={handleClose} disabled={loading}>
-                {tr('cancel')}
               </button>
             </div>
           </div>
@@ -505,14 +499,11 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
               </div>
             ) : null}
             {error && <div role="alert" className="ui-error"><Sentences text={error} /></div>}
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid gap-2">
               <button type="button" className="btn-danger min-w-0 px-2 text-xs" onClick={mode === 'recover' ? handleRecoveryReset : handleDisable} disabled={loading || !password || (mode === 'recover' && recoveryConfirmation.trim().toUpperCase() !== 'RESET 2FA')}>
                 {loading
                   ? (mode === 'recover' ? (tr('resetting', 'Resetting...')) : (tr('disabling') || 'Disabling...'))
                   : (mode === 'recover' ? (tr('reset_2fa', 'Reset 2FA')) : (tr('disable_2fa') || 'Disable 2FA'))}
-              </button>
-              <button type="button" className="btn-secondary min-w-0 px-2 text-xs disabled:cursor-not-allowed disabled:opacity-50" onClick={handleClose} disabled={loading}>
-                {tr('cancel')}
               </button>
             </div>
           </div>

@@ -651,8 +651,8 @@ export default function ReceiptSettings() {
       </div>
 
       {previewOpen && (
-        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 lg:hidden sm:items-center" onClick={() => setPreviewOpen(false)}>
-          <div className="bg-gray-100 dark:bg-gray-900 rounded-t-2xl sm:rounded-2xl w-full sm:w-96 max-h-modal-85 flex flex-col pb-[env(safe-area-inset-bottom)] sm:pb-0" onClick={e => e.stopPropagation()}>
+        <div className="window-close-room fixed inset-0 z-40 flex items-end justify-center bg-black/50 lg:hidden sm:items-center" onClick={() => setPreviewOpen(false)}>
+          <div className="bg-gray-100 dark:bg-gray-900 window-close-above rounded-t-2xl sm:rounded-2xl w-full sm:w-96 max-h-modal-85 flex flex-col pb-[env(safe-area-inset-bottom)] sm:pb-0" onClick={e => e.stopPropagation()}>
             <div className="p-2 pl-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between gap-2">
               <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold leading-relaxed text-gray-800 dark:text-white">
                 <Eye className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
@@ -673,7 +673,7 @@ export default function ReceiptSettings() {
                 >
                   <MoreHorizontal className="h-5 w-5" />
                 </ActionListMenu>
-                <button type="button" onClick={() => setPreviewOpen(false)} className="flex h-11 w-11 items-center justify-center text-gray-400 hover:text-gray-700 dark:hover:text-white" aria-label={t('close_preview') || 'Close preview'}><X className="h-5 w-5" /></button>
+                <button type="button" onClick={() => setPreviewOpen(false)} className="window-close" aria-label={t('close_preview') || 'Close preview'}><X className="h-5 w-5" aria-hidden="true" /></button>
               </div>
             </div>
             <div ref={previewTargetRef} className="min-h-0 flex-1 overflow-auto overscroll-contain p-4">

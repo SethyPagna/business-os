@@ -318,9 +318,6 @@ export default function ImportHub({
               {queuedCount} {T('import_hub_done', 'import(s) applying in the background — conflicts pause in the import tracker')}
             </span>
           ) : null}
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} disabled={dispatching}>
-            {T('close', 'Close')}
-          </button>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => void dispatchAll()} disabled={!actionable || dispatching || reading}>
             {dispatching ? T('import_hub_dispatching', 'Queueing…') : T('import_hub_start', 'Queue the imports')}
           </button>

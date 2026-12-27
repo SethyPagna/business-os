@@ -74,9 +74,6 @@ export default function ExportRangeDialog({
           <button type="button" className="btn-primary flex-1" disabled={busy} onClick={() => void run()}>
             {busy ? (tr('exporting', 'Exporting…')) : tr('export', 'Export')}
           </button>
-          <button type="button" className="btn-secondary" disabled={busy} onClick={onClose}>
-            {tr('cancel', 'Cancel')}
-          </button>
         </div>
       </div>
     </Modal>

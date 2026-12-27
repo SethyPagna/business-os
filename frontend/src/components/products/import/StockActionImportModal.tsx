@@ -339,7 +339,6 @@ export default function StockActionImportModal({ onClose, onDone, t, notify, top
           {!canEditCosts ? <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{tr('product_cost_import_required', 'This import format needs View and Edit product costs.')}</p> : null}
 
           <div className="flex gap-2">
-            <button type="button" className="btn-secondary flex-1" onClick={onClose} disabled={busy}>{tr('cancel', 'Cancel', 'បោះបង់')}</button>
             <button type="button" className="btn-primary inline-flex flex-1 items-center justify-center gap-1.5" disabled={!canEditCosts || busy || !csvText.trim() || rowCount === 0} onClick={handleImport}>
               <UploadIcon className="h-4 w-4" />
               {busy ? tr('stock_import_starting', 'Starting…', 'កំពុងចាប់ផ្តើម…') : tr('stock_import_start', 'Import', 'នាំចូល')}

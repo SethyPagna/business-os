@@ -501,7 +501,6 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
           <button type="button" className="btn-primary min-h-11 flex-1" onClick={handleSave} disabled={saving}>
             {saving ? (t('saving') || 'Saving...') : (t('add_variant') || 'Add Variant')}
           </button>
-          <button type="button" className="btn-secondary min-h-11" onClick={onClose} disabled={saving}>{t('cancel') || 'Cancel'}</button>
         </div>
       </div>
     </Modal>

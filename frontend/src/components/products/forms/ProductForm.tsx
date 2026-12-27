@@ -16,7 +16,6 @@ import Store from 'lucide-react/dist/esm/icons/store.js'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
 import AlertTriangleIcon from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import Modal from '../../shared/Modal'
-import { ModalCloseContext } from '../../shared/modalCloseContext.ts'
 import MinimizeButton from '../../shared/MinimizeButton.tsx'
 import ChipRail, { RailChip } from '../../shared/kit/ChipRail.tsx'
 import AppSelect, { type AppSelectOption } from '../../shared/AppSelect.tsx'
@@ -2317,13 +2316,6 @@ function ProductFormContent({
           <button type="button" className="btn-primary min-h-11 flex-1" onClick={saveForm} disabled={saving || imageUploading}>
             {saving ? (t('saving') || 'Saving...') : imageUploading ? (tr('uploading', 'Uploading...', 'កំពុងបង្ហោះ...')) : t('save')}
           </button>
-          <ModalCloseContext.Consumer>
-            {(requestClose) => (
-              <button type="button" className="btn-secondary min-h-11" onClick={requestClose || onClose} disabled={saving || imageUploading}>
-                {t('cancel')}
-              </button>
-            )}
-          </ModalCloseContext.Consumer>
           {/* Delete is icon-only and not flex-1, so it stays off to the side; onDelete opens Products.tsx's own DeleteConfirmModal. */}
           {isEditMode && onDelete ? (
             <button

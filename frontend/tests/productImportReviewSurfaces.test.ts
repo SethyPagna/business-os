@@ -105,7 +105,6 @@ const REQUIRED_KEYS: Array<[key: string, english: string]> = [
   ['products_import_conflicts_apply', 'Use safe result'],
   ['products_import_conflicts_skip', 'Skip row'],
   ['products_import_conflicts_no_matches', 'No matching unresolved or reviewed product conflicts.'],
-  ['products_import_conflicts_done', 'Done reviewing'],
   ['products_import_conflicts_load_failed', 'Could not load product conflicts.'],
   ['products_import_conflicts_save_failed', 'Could not save this decision.'],
 ]

@@ -229,9 +229,6 @@ export default function WriteConflictModal({ conflict, onClose, onReload }: Writ
         )}
 
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <button type="button" onClick={onClose} className="btn-secondary">
-            {tr('dismiss', 'Dismiss')}
-          </button>
           <button type="button" onClick={onReload} className="btn-primary">
             {tr('write_conflict_reload_latest', 'Reload latest')}
           </button>

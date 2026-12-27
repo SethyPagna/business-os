@@ -3,6 +3,7 @@ import { getHubDestinations, useHubSection } from '../shared/hubNavigation.ts'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, SVGProps } from 'react'
 import Gift from 'lucide-react/dist/esm/icons/gift.js'
+import X from 'lucide-react/dist/esm/icons/x.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
@@ -830,9 +831,11 @@ export default function PromotionsPage() {
         </HubSectionNav>
 
         {draft && canManagePromotions ? (
-          <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1050] flex items-start justify-center overflow-y-auto bg-black/40" onClick={requestCloseRule}>
+          <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-start justify-center overflow-y-auto bg-black/40" onClick={requestCloseRule}>
             <KeyboardRoom />
-            <div className="modal-panel-safe my-auto w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl bg-white p-4 shadow-xl dark:bg-gray-900" onClick={(event) => event.stopPropagation()}>
+            <div className="modal-panel-safe window-close-above my-auto flex w-full max-w-lg flex-col rounded-2xl bg-white shadow-xl dark:bg-gray-900" onClick={(event) => event.stopPropagation()}>
+              <button type="button" className="window-close" disabled={savingRule} onClick={requestCloseRule} aria-label={t('close') || 'Close'} title={t('close') || 'Close'}><X className="h-5 w-5" aria-hidden="true" /></button>
+              <div className="modal-scroll space-y-3 p-4">
               <h2 className="text-base font-semibold">
                 {draft.id ? (t('promo_edit_rule') || 'Edit promotion') : (t('promo_new_rule') || 'New rule')}
               </h2>
@@ -1067,12 +1070,10 @@ export default function PromotionsPage() {
               </label>
 
               <div className="flex justify-end gap-2 pt-1">
-                <button type="button" className="btn btn-ghost btn-sm" disabled={savingRule} onClick={requestCloseRule}>
-                  {t('cancel') || 'Cancel'}
-                </button>
                 <button type="button" className="btn btn-primary btn-sm" disabled={savingRule} onClick={saveRule}>
                   {savingRule ? (t('saving') || 'Saving...') : (t('save') || 'Save')}
                 </button>
+              </div>
               </div>
             </div>
             <UnsavedChangesPrompt guard={ruleGuard} />
@@ -1080,9 +1081,11 @@ export default function PromotionsPage() {
         ) : null}
 
         {discountDraft && canManageDiscounts ? (
-          <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1050] flex items-start justify-center overflow-y-auto bg-black/40" onClick={requestCloseDiscount}>
+          <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-start justify-center overflow-y-auto bg-black/40" onClick={requestCloseDiscount}>
             <KeyboardRoom />
-            <div className="modal-panel-safe my-auto w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl bg-white p-4 shadow-xl dark:bg-gray-900" onClick={(event) => event.stopPropagation()}>
+            <div className="modal-panel-safe window-close-above my-auto flex w-full max-w-lg flex-col rounded-2xl bg-white shadow-xl dark:bg-gray-900" onClick={(event) => event.stopPropagation()}>
+              <button type="button" className="window-close" disabled={savingDiscount} onClick={requestCloseDiscount} aria-label={t('close') || 'Close'} title={t('close') || 'Close'}><X className="h-5 w-5" aria-hidden="true" /></button>
+              <div className="modal-scroll space-y-3 p-4">
               <h2 className="detail-scroll-text text-base font-semibold">
                 {(t('promo_discount_for') || 'Discount for')} {String(discountDraft.product.name || `#${discountDraft.product.id}`)}
               </h2>
@@ -1154,12 +1157,10 @@ export default function PromotionsPage() {
               </div>
 
               <div className="flex justify-end gap-2 pt-1">
-                <button type="button" className="btn btn-ghost btn-sm" disabled={savingDiscount} onClick={requestCloseDiscount}>
-                  {t('cancel') || 'Cancel'}
-                </button>
                 <button type="button" className="btn btn-primary btn-sm" disabled={savingDiscount} onClick={saveDiscount}>
                   {savingDiscount ? (t('saving') || 'Saving...') : (t('save') || 'Save')}
                 </button>
+              </div>
               </div>
             </div>
             <UnsavedChangesPrompt guard={discountGuard} />
