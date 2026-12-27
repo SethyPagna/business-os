@@ -58,6 +58,23 @@ for (const [label, policy] of [['add', { import_mode: 'merge' }], ['no mode', {}
     s.assertLedgers(label)
   }
 }
+cases['the export without its column of branches replaces the catalog with the same figures'] = async (s, w) => {
+  furnish(w)
+  const before = picture(w)
+  for (const options of [{}, { branchId: SHOP }, { branchId: STORE }]) {
+    const rows = (await exportOf(w, options)).map(({ Branch_Stock_JSON: _list, ...row }) => row)
+    // The total of two branches never stands beside the name of one, and a cost is the stored one.
+    if (!options.branchId) assert.deepEqual(rows.map((row) => [row.Stock_Quantity, row.Branch]), [[75, ''], [70, ''], [40, 'Shop'], [120, ''], [24, ''], [80, 'Shop']])
+    assert.equal(rows.find((row) => row.Name === 'Night Cream').Cost_Price_USD, '4.1667')
+    const id = await s.imports.prepare({ type: 'products', policy: { import_mode: 'replace_all' }, csv: await uploadOf(rows, 'replace_all') })
+    const step = await plan(s, id)
+    assert.deepEqual([step.lineCount, step.zero.count, step.refused.count, step.fields], [0, 0, 0, []], JSON.stringify(step).slice(0, 900))
+    assert.equal((await s.imports.approve(id)).status, 200)
+    assert.equal(s.imports.jobRow(id).status, 'completed', String(s.imports.jobRow(id).last_error))
+    assert.deepEqual(differences(before, picture(w)).filter((entry) => !entry.includes(' updated_at: ')), [], JSON.stringify(options))
+  }
+  s.assertLedgers('without the column of branches')
+}
 cases['the export keeps what was sold after it was made; a changed figure is refused by its line'] = async (s, w) => {
   const rows = await exportOf(w)
   assert.equal((await s.setLot(105, SHOP, 1051, 7)).status, 200)

@@ -1,5 +1,4 @@
 import { formatPriceNumber } from '../../../utils/pricing.ts'
-import { formatMoneyNumber } from '../../../utils/displayMoney.ts'
 import { knownCost } from '../../../utils/costDisplay.ts'
 
 interface BranchStockRecord {
@@ -114,8 +113,8 @@ export function buildProductExportRows(products: ProductRecord[] = [], options: 
   const priceCsv = (value: unknown) => formatPriceNumber(value || 0)
   const costCsv = (value: unknown) => {
     const cost = knownCost(value)
-    // A cost is not a selling price: displayed money, to the nearest cent (owner, 24 Sep 2026).
-    return cost === null ? '' : formatMoneyNumber(cost)
+    // The cost as it is stored, to 4 decimals: rounded to the cent it comes back as another cost, which is another delivery.
+    return cost === null ? '' : cost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
   }
   const branchId = options.branchId != null && String(options.branchId) !== 'all' ? options.branchId : null
   const allowedColumns = options.groups
@@ -177,16 +176,16 @@ export function buildProductExportRows(products: ProductRecord[] = [], options: 
         // export is scoped to one branch, name THAT branch, even if it
         // currently carries 0 (still tracked -- see Part 215's
         // allActiveBranchIds seeding -- so a 0 row here is real, not a
-        // sign the row is missing/skippable). Falls back to the previous
-        // "first branch with any stock" heuristic only for an
-        // unscoped/full-catalog export, where there's no single branch to
-        // prefer.
+        // sign the row is missing/skippable). A full export writes the total
+        // of all branches, so it names a branch only when that one branch
+        // holds all of it; the total beside one of several names would come
+        // back as that branch's count. Branch_Stock_JSON has each branch.
         if (branchId != null) {
           const scoped = (product.branch_stock || []).find((stock) => String(stock.branch_id) === String(branchId))
           return String(scoped?.branch_name || '')
         }
-        const primary = (product.branch_stock || []).find((stock) => toNumber(stock.quantity) > 0)
-        return String(primary?.branch_name || '')
+        const holders = (product.branch_stock || []).filter((stock) => toNumber(stock.quantity) !== 0)
+        return holders.length === 1 ? String(holders[0].branch_name || '') : ''
       })(),
       Branch_Stock_JSON: JSON.stringify((product.branch_stock || []).map((stock) => ({
         branch_id: stock.branch_id,

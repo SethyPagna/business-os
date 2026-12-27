@@ -124,12 +124,21 @@ async function importStockEffects(db: D1Compat, job: ImportPlanJob): Promise<Sto
       FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action='update' AND json_extract(result_json,'$.existingId') IS NOT NULL
         AND json_extract(result_json,'$.data.branch_id') IS NOT NULL AND json_extract(result_json,'$.data.branch_id_explicit') AND json_extract(result_json,'$.data.__stockGiven') IS NOT 0
       ORDER BY row_number`).all<{ row_number: number; product_id: number; planned: string | null; name: string | null; branch_id: number; quantity: number | null }>({ id: job.id })
+    // Two rows that state a figure for one product and branch end as their sum, with whatever other rows add to it
+    // (importEngine.ts reconcileDuplicateProductSnapshotRows); one such row is written where it stands.
+    const pairs = new Map<string, StockEffect[]>()
     for (const row of rows) {
       const decision = decisions[String(row.row_number)]
       const planned = decision?.field_overrides?._action || row.planned
       if (decision?.action === 'skip' || planned === 'skip_row' || planned === 'override_replace') continue
       const adds = planned === 'merge_stock' || planned === 'override_add'
-      effects.push({ productId: Number(row.product_id), name: String(row.name ?? ''), branchId: Number(row.branch_id), kind: adds ? 'add' : 'set', quantity: Number(row.quantity) || 0, counted: !adds })
+      const effect: StockEffect = { productId: Number(row.product_id), name: String(row.name ?? ''), branchId: Number(row.branch_id), kind: adds ? 'add' : 'set', quantity: Number(row.quantity) || 0, counted: !adds }
+      const key = pairKey(effect.productId, effect.branchId)
+      pairs.set(key, [...(pairs.get(key) ?? []), effect])
+    }
+    for (const pair of pairs.values()) {
+      if (pair.filter((effect) => effect.kind === 'set').length > 1) effects.push({ ...pair[0], kind: 'set', counted: true, quantity: pair.reduce((sum, effect) => sum + effect.quantity, 0) })
+      else effects.push(...pair)
     }
   } else if (job.type === 'inventory') {
     // A Set row keeps the count it states in stockTarget, also when it was already there at analysis: stock may have come since.

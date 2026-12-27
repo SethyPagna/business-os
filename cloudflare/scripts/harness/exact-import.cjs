@@ -9,20 +9,6 @@ async function createImportShop(options = {}) {
   const queue = { send: async (message) => { messages.push(message) } }
   const shop = await createExactShop({ ...options, bindings: { IMPORT_QUEUE: queue, ...(options.bindings || {}) } })
   const world = shop.world
-  // A long file is read in parts: the world's file store answers a byte range with that range, as R2 does.
-  const answerRanges = () => {
-    const bucket = world.live().env.ASSETS
-    const whole = bucket.get
-    bucket.get = async (key, options) => {
-      const object = await whole(key)
-      const range = options?.range
-      if (!object || range?.offset === undefined) return object
-      const bytes = bucket.store.get(key).slice(range.offset, range.length === undefined ? undefined : range.offset + range.length)
-      return { ...object, range, body: new Blob([bytes]).stream(), arrayBuffer: async () => bytes.buffer, text: async () => Buffer.from(bytes).toString('utf8') }
-    }
-  }
-  const run = world.run
-  world.run = (fn) => run((w) => { answerRanges(); return fn(w) })
   let delivered = 0
   /** Hands every waiting queue message to the Worker, in order. `limit` stops half-way, like a Worker that died. */
   const drain = async (limit = 200) => {

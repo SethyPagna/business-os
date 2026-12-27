@@ -5923,11 +5923,17 @@ type DuplicateProductSnapshotGroup = {
 // branch-stock REPLACE, so the last row used to erase the earlier row's units.
 //
 // Reconcile once, after every chunk is persisted, from the job's own normalized
-// apply results. This is deliberately job-scoped (never adds a prior import),
-// excludes explicit restock/override planned modes, and runs only for product
-// modes whose stock semantics are a full snapshot. New products also have their
-// opening import lot brought to the same grouped quantity, preserving the
-// branch_stock = active branch_batch_stock invariant from the first import.
+// apply results. This is deliberately job-scoped (never adds a prior import)
+// and runs only for product modes whose stock semantics are a full snapshot.
+// New products also have their opening import lot brought to the same grouped
+// quantity, preserving the branch_stock = active branch_batch_stock invariant
+// from the first import.
+//
+// Only rows that state a quantity count: a price list with a product on two
+// rows says nothing about stock. A product that was there before the file
+// counts the rows that name a branch, as the row writer does; one that this
+// file created counts every row, for all its stock comes from here. A row that
+// adds (merge_stock) belongs to the sum, or the grouped figure would erase it.
 export async function reconcileDuplicateProductSnapshotRows(db: D1Compat, jobId: string): Promise<number> {
   const groups = await db.staging.prepare(`
     WITH normalized AS MATERIALIZED (
@@ -5942,12 +5948,15 @@ export async function reconcileDuplicateProductSnapshotRows(db: D1Compat, jobId:
         action,
         row_number,
         json_extract(result_json, '$.data.branch_redirect_addressed_id') AS addressed_id,
-        json_extract(result_json, '$.data.branch_addressed_name') AS addressed_name
+        json_extract(result_json, '$.data.branch_addressed_name') AS addressed_name,
+        json_extract(result_json, '$.plannedMode') IS NULL AS states,
+        CASE WHEN COALESCE(json_extract(result_json, '$.data.branch_id_explicit'), 1) THEN 1 ELSE 0 END AS named
       FROM import_job_rows
       WHERE job_id = @id
         AND phase = 'apply'
         AND action IN ('create', 'update')
-        AND json_extract(result_json, '$.plannedMode') IS NULL
+        AND COALESCE(json_extract(result_json, '$.plannedMode'), 'merge_stock') IN ('merge_stock', 'override_add')
+        AND (action = 'create' OR COALESCE(json_extract(result_json, '$.data.__stockGiven'), 1) <> 0)
     )
     SELECT
       product_id,
@@ -5960,8 +5969,9 @@ export async function reconcileDuplicateProductSnapshotRows(db: D1Compat, jobId:
       SUM(CASE WHEN action = 'create' THEN 1 ELSE 0 END) AS created_in_job
     FROM normalized
     WHERE product_id IS NOT NULL AND branch_id IS NOT NULL
+      AND (named OR product_id IN (SELECT product_id FROM normalized WHERE action = 'create' AND product_id IS NOT NULL))
     GROUP BY product_id, branch_id
-    HAVING COUNT(*) > 1
+    HAVING SUM(states) > 1 OR SUM(action <> 'create' AND NOT named AND quantity > 0) > 0
   `).all<DuplicateProductSnapshotGroup>({ id: jobId })
 
   if (!groups.length) return 0
