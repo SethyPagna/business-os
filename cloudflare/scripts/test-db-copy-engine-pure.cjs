@@ -13,7 +13,7 @@
 // Run: node scripts/test-db-copy-engine-pure.cjs
 const assert = require('node:assert/strict')
 const util = require('node:util')
-const { DatabaseSync } = require('node:sqlite')
+const { DatabaseSync } = require('./harness/db_copy_rewind.cjs')
 const { world, migrated, lock, drive, dump, objects, TOKEN, TURSO_URL, SEARCH_TERMS } = require('./harness/db_copy_world.cjs')
 const { d1Over } = require('./harness/db_backend_world.cjs')
 const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
@@ -94,6 +94,37 @@ async function fullCopy() {
   assert.equal(w.data.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name LIKE '%copy_job'").get().n, 0, 'the old database holds no job table')
   w.server.close()
   console.log(`PASS a full copy: ${rows} rows equal, ${job.order.length} tables, searches equal, each source row read twice`)
+}
+
+/** Khmer texts take three bytes a letter; a page is limited in bytes, so the next look must be reckoned in bytes too. */
+async function longKhmerRows() {
+  const w = world()
+  const add = w.data.prepare("INSERT INTO fees(fee_type, label, amount_usd, amount_khr, fee_date, notes) VALUES ('expense', 'Made-up long note', 1, 0, '2026-01-15', ?)")
+  const ROWS = 600
+  for (let i = 0; i < ROWS; i += 1) add.run('ក'.repeat(1500))
+  const PAGE = 200
+  await started(w, { pageRows: PAGE })
+  const { outcome, job } = await finished(w)
+  assert.equal(outcome, 'verified', JSON.stringify(job.failure))
+  const { rows, rowsRead } = job.tables.fees
+  assert.equal(rows, ROWS)
+  assert.ok(rowsRead <= 3 * rows + PAGE, `${rowsRead} rows read for ${rows} rows`)
+  w.server.close()
+  console.log(`PASS long Khmer rows: ${rowsRead} rows read for ${rows}, within three each and one page`)
+}
+
+/** A search word that finds nothing in an index compares nothing there: the job says which index. */
+async function searchFindsNothing() {
+  const w = world()
+  await started(w, { searchTerms: ['qqqqq', 'Cream'] })
+  const { outcome, job } = await finished(w)
+  assert.equal(outcome, 'verified', JSON.stringify(job.failure))
+  const indexes = [...new Set(job.search.map((check) => check.table))].sort()
+  const empty = indexes.filter((table) => job.search.every((check) => check.table !== table || check.source === 0))
+  assert.ok(empty.length >= 1 && !empty.includes('products_fts'), `control: ${empty.length} of ${indexes.length} indexes find nothing`)
+  assert.deepEqual(job.warnings.filter((code) => code.startsWith('search_found_nothing')), empty.map((table) => `search_found_nothing:${table}`))
+  w.server.close()
+  console.log(`PASS warned: ${empty.length} of ${indexes.length} search indexes in which no word found anything`)
 }
 
 async function interrupted() {
@@ -203,10 +234,24 @@ function orphan(db) {
   return db.prepare('PRAGMA foreign_key_check').all().length > 0
 }
 
+/** A copy that has reached the check: made once, and set back to that moment for each case that starts there. */
+let kept = null
+async function atVerify() {
+  if (kept) {
+    kept.w.data.rewind(kept.data)
+    kept.w.server.db.rewind(kept.turso)
+  } else {
+    const w = world()
+    await started(w)
+    await toVerify(w)
+    kept = { w, data: await w.data.keep(), turso: await w.server.db.keep() }
+  }
+  assert.equal((await jobOf(kept.w)).phase, 'verify')
+  return kept.w
+}
+
 async function skippedTables() {
-  const w = world()
-  await started(w)
-  await toVerify(w)
+  const w = await atVerify()
   const names = Object.entries((await jobOf(w)).tables).filter(([, progress]) => progress.cls === 'skip').map(([name]) => name)
   assert.equal(names.length, 8, names.join())
   const nextIds = () => w.data.prepare('SELECT name, seq FROM sqlite_sequence ORDER BY name').all().filter((row) => names.includes(row.name)).map((row) => `${row.name}=${row.seq}`).join()
@@ -215,44 +260,32 @@ async function skippedTables() {
   assert.notEqual(nextIds(), before, 'control: the writes moved the next ids of skipped tables')
   const { outcome, job } = await finished(w)
   assert.equal(outcome, 'verified', JSON.stringify(job.failure))
-  w.server.close()
   console.log(`PASS a write to each of the ${names.length} skipped tables during verify changes nothing`)
 
-  const copied = world()
-  await started(copied)
-  await toVerify(copied)
+  const copied = await atVerify()
   copied.data.exec("UPDATE customers SET name='written during verify' WHERE id=2")
   const late = await finished(copied)
   assert.deepEqual([late.outcome, late.job.failure.code, late.job.failure.table], ['failed', 'source_changed', 'customers'])
-  copied.server.close()
   console.log('PASS a write to a copied table during verify still fails the job')
 
   // The check is sized on the new database, which does not hold a row added to the old one after the copy.
-  const appended = world()
-  await started(appended)
-  await toVerify(appended)
+  const appended = await atVerify()
   assert.ok((await jobOf(appended)).tables.customers.rows > 0, 'control: the table has rows')
   appended.data.exec("INSERT INTO customers(name) VALUES ('added after the copy')")
   const added = await finished(appended)
   assert.deepEqual([added.outcome, added.job.failure?.code, added.job.failure?.table], ['failed', 'source_changed', 'customers'])
-  appended.server.close()
   console.log('PASS a row added to the old database after the copy fails the job')
 
   // A new isolate of the old database may record its start-up check during a move: that row is a per-build cache.
-  const cache = world()
-  await started(cache)
-  await toVerify(cache)
+  const cache = await atVerify()
   cache.data.exec(`INSERT OR REPLACE INTO system_flags(key, value) VALUES ('core_invariants_build', '{"status":"verified"}')`)
   const cached = await finished(cache)
   assert.equal(cached.outcome, 'verified', JSON.stringify(cached.job.failure))
   assert.equal(cache.target.prepare("SELECT count(*) AS n FROM system_flags WHERE key = 'core_invariants_build'").get().n, 0, 'the cache row is not copied')
-  cache.server.close()
   console.log('PASS the start-up check row written during verify changes nothing')
 
   // The lock lifted while one long run is under way (an abort that could not reach Turso): the run must not end "verified".
-  const lifted = world()
-  await started(lifted)
-  await toVerify(lifted)
+  const lifted = await atVerify()
   const answer = lifted.server.fetch.bind(lifted.server)
   lifted.server.fetch = (url, init) => {
     // Lifted only after every table has been compared, so no table comparison can be what stops the job.
@@ -262,13 +295,10 @@ async function skippedTables() {
   const after = await lifted.core.runCopyStep(lifted.ends(), lifted.jobId, 100000)
   lifted.server.fetch = answer
   assert.deepEqual([after, (await jobOf(lifted)).failure?.code], ['failed', 'lock_missing'])
-  lifted.server.close()
   console.log('PASS a lock lifted during a run stops the job before "verified"')
 
   // A broken reference that appears after every table was compared: only the foreign-key check can see it.
-  const broken = world()
-  await started(broken)
-  await toVerify(broken)
+  const broken = await atVerify()
   const reply = broken.server.fetch.bind(broken.server)
   let orphaned = null
   broken.server.fetch = (url, init) => {
@@ -278,7 +308,6 @@ async function skippedTables() {
   const ended = await broken.core.runCopyStep(broken.ends(), broken.jobId, 100000)
   broken.server.fetch = reply
   assert.deepEqual([Boolean(orphaned), ended, (await jobOf(broken)).failure?.code], [true, 'failed', 'foreign_key_differs'])
-  broken.server.close()
   console.log('PASS a broken reference in the new database (foreign_key_differs)')
 
   // A lock that belongs to another move is no lock for this job.
@@ -321,14 +350,12 @@ async function skippedTables() {
   }
   console.log('PASS 200 large rows: every share keeps the call budget and every answer the byte limit')
 
-  const counted = world()
-  await started(counted)
-  await toVerify(counted)
+  const counted = await atVerify()
   counted.data.exec("UPDATE sqlite_sequence SET seq=seq+5 WHERE name='categories'")
   const moved = await finished(counted)
   assert.deepEqual([moved.outcome, moved.job.failure.code], ['failed', 'sequence_differs'])
-  counted.server.close()
   console.log('PASS a moved next id of a copied table during verify still fails the job')
+  kept.w.server.close()
 }
 
 async function redaction() {
@@ -361,6 +388,20 @@ async function redaction() {
   assert.ok(JSON.stringify(job).includes(planted), 'control: the term is in the job row, which never leaves the server')
   w.server.close()
   console.log('PASS a failing row leaves only the phase, table, page and code')
+
+  // An unusual amount, followed through every figure the job works out: in one expense, so it is also the table's sum.
+  const amount = 7731559.0913
+  const money = world()
+  money.data.prepare("INSERT INTO fees(fee_type, amount_usd, amount_khr, fee_date) VALUES ('expense', ?, 0, '2026-01-15')").run(amount)
+  await started(money)
+  const from = logged.length
+  const ended = await finished(money, { budget: 3 })
+  assert.equal(ended.outcome, 'verified', JSON.stringify(ended.job.failure))
+  assert.ok(ended.job.figures.some((one) => one.name === 'expenses_by_type' && one.same), 'control: the figure was worked out')
+  const out = JSON.stringify([money.core.copySummary(ended.job), ended.job, logged.slice(from)])
+  for (const figure of [String(amount), '7731559', String(Math.round(amount * 10000))]) assert.ok(!out.includes(figure), `${figure} leaked`)
+  money.server.close()
+  console.log('PASS no amount and no sum is in an answer, the job row or a log line')
 }
 
 async function refusals() {
@@ -428,12 +469,9 @@ async function wayBack() {
 }
 
 ;(async () => {
-  await fullCopy()
-  await interrupted()
-  await verifierControls()
-  await skippedTables()
-  await redaction()
-  await refusals()
-  await wayBack()
+  const all = [fullCopy, longKhmerRows, searchFindsNothing, interrupted, verifierControls, skippedTables, redaction, refusals, wayBack]
+  // Names as arguments run those alone, so that a busy laptop can take the file in parts.
+  const named = process.argv.slice(2)
+  for (const check of all) if (!named.length || named.includes(check.name)) await check()
   console.log('\nOK')
 })().catch((error) => { process.stderr.write(`${util.inspect(error)}\n`); process.exitCode = 1 })
