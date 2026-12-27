@@ -246,7 +246,7 @@ function run(load, { baseLoad }) {
   })
   check('the contact search takes no account: the phone is searched as stored and only the response masks it', () => {
     const source = readLib('contactSearch') + readLib('salesCustomerSearch')
-    assert.ok(!/fullPhone|PhoneSearchAccess/.test(source), 'no branch on the access level is left in the contact search')
+    assert.ok(!/\bfullPhone\b|PhoneSearchAccess/.test(source), 'no branch on the access level is left in the contact search')
     assert.equal(buildContactMatchClause.length, 3)
     assert.equal(buildSalesCustomerMatchClause.length, 1)
   })

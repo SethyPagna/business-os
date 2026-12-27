@@ -183,6 +183,8 @@ interface SaleRecord extends Record<string, unknown> {
   customer_name?: string
   customer_membership_number?: string
   customer_phone?: string
+  customer_present_phone?: string | null
+  customer_present_address?: string | null
   customer_address?: string
   delivery_contact_id?: number | null
   delivery_contact_name?: string | null
@@ -2109,7 +2111,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         value: String(returnCount),
         sub: returnCount > 0 ? fmtUSD(refundUsd) : undefined,
         tone: returnCount > 0 ? ('warn' as const) : undefined,
-        hint: translateOr('stats_returns_hint', 'Customer returns created in the range (cancelled returns excluded). Refunds here are not subtracted from the Revenue card — Revenue matches the Dashboard for the same range.'),
+        hint: translateOr('stats_returns_hint', 'Customer returns created in the range (cancelled returns and cancelled sales excluded). Refunds here are not subtracted from the Revenue card — Revenue matches the Dashboard for the same range.'),
         details: [
           { label: t('returns') || 'Returns', value: String(returnCount) },
           { label: translateOr('stats_refunded_by_return_date', 'Refunded (by return date)'), value: fmtUSD(refundUsd), tone: returnCount > 0 ? ('crit' as const) : undefined },
@@ -2681,7 +2683,9 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       savePendingBulkFieldRequest(payload)
       const result = await updateSalesBulkField(payload)
       if (!current()) return false
-      if (result.changedCount === 0) {
+      // Choosing the same customer again brings today's phone and address; unchanged then means the sale already has them.
+      const sameCustomer = payload.action.kind === 'customer' && payload.action.source_id != null && payload.action.source_id === payload.action.target_id
+      if (result.changedCount === 0 && !sameCustomer) {
         savePendingBulkFieldRequest(null)
         setSaleCustomerPrompt(null)
         setSaleCustomerNameForm(null)

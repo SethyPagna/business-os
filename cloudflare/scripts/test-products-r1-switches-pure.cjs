@@ -43,11 +43,12 @@ const ORDER_COLUMNS = /\b(?:name|name_key|is_active|parent_id|created_at|discoun
 const WRITE = /(?:UPDATE(?:\s+OR\s+\w+)?|INSERT(?:\s+OR\s+\w+)?\s+INTO|DELETE\s+FROM)\s+products\b[^`]{0,400}/g
 const BUMPS = /bumpVersions?\([^)]*['"]products['"]|bumpChange\(ctx, \['products'|['"]products['"][^\n]*Versions|Versions\.push\([^)]*['"]products['"]/
 
-// Every return raises one named list of versions; a call that hands the name over is read with what the list holds.
+// Every return raises one named list of versions, and a group cancel asks productListVersions (lib/removedProducts.ts): a call that hands either over is read
+// with what it holds.
 const NAMED_LIST = 'lib/returnCacheVersions.ts'
 const announces = (read, file) => {
   const list = /RETURN_WRITE_CACHE_NAMESPACES = (\[[^\]]*\])/.exec(read(NAMED_LIST))[1]
-  return BUMPS.test(read(file).replace(/(bumpVersions?\([^)]*?)RETURN_WRITE_CACHE_NAMESPACES/g, `$1${list}`))
+  return BUMPS.test(read(file).replace(/(bumpVersions?\([^)]*?)RETURN_WRITE_CACHE_NAMESPACES/g, `$1${list}`).replace(/(bumpVersions?\([^)]*?)productListVersions\([^)]*\)/g, "$1'products'"))
 }
 
 /** A write that can move a product in the ranking or in or out of a filtered list; a stock or cost figure alone cannot (stock has its own version). */
@@ -68,7 +69,7 @@ const BY_CALLER = {
   'lib/datedStockCountDecisions.ts': ['routes/inventory.ts'],
   'lib/stockActionCommit.ts': ['lib/importEngine.ts'],
   // A removed product comes back with its goods, or goes again. That the kept lists follow at once is run in test-removed-product-comes-back-pure.cjs.
-  'lib/removedProducts.ts': ['lib/returnBulkAction.ts', 'lib/returnExchangeCreate.ts', 'lib/saleBulkStatus.ts', 'routes/returns.ts'],
+  'lib/removedProducts.ts': ['lib/returnBulkAction.ts', 'lib/returnExchangeCreate.ts', 'lib/saleBulkStatus.ts', 'routes/returns.ts', 'routes/sales.ts'],
 }
 
 // Its write is assembled from CATALOG_COST_WRITES: cost columns only.
