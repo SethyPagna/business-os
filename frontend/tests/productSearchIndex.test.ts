@@ -199,4 +199,16 @@ for (const [file, term] of [['pos/POS.tsx', 'debouncedProductSearch'], ['product
   assert.match(source, /\.\.\.\(JSON\.parse\(productSearchParamsKey\) as Record<string, string>\),\s+\.\.\.searchLabelRef\.current,/, `${file}: the request`)
 }
 
+// Stock In, Promotions and the import picker send at once: each puts the label in the request, or the server counts that search as unlabelled.
+for (const [file, sent] of [
+  ['inventory/FastStockInModal.tsx', '...productSearchSendParams(text),'],
+  ['promotions/PromotionsPage.tsx', 'searchProducts({ ...productSearchSendParams(query.trim()), pageSize: 12 })'],
+  ['products/import/BulkImportModal.tsx', 'searchProducts?.({ ...productSearchSendParams(needle), pageSize: 8 })'],
+]) {
+  const source = readFileSync(path.join(here, '..', 'src', 'components', file), 'utf8')
+  const sendsLabel = (text: string) => text.includes(sent)
+  assert.ok(sendsLabel(source), `${file}: the search carries the label`)
+  assert.ok(!sendsLabel(source.replace(/productSearchSendParams\(([^()]*(?:\(\))?)\)/, 'productSearchRequest($1).params')), `${file}: control, the label taken away is seen`)
+}
+
 console.log('PASS productSearchIndex')
