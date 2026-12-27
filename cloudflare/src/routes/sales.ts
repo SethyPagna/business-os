@@ -2,7 +2,7 @@ import { executeStockTransaction, stockTransactionStatementCount } from '../lib/
 import { loyaltyAccrualSql, loyaltyPointsEnabled as isLoyaltyEnabled } from '../lib/loyaltyEligibility'
 import { checkPointsDiscount } from '../lib/pointsRedemptionRule'
 import { productStockGuardAnswer, productStockGuardError } from '../lib/productStockGuard'
-import { executeGoodsMove, goodsOrigins, movementsIn, strandedDateRefusal, type ProductNotes } from '../lib/removedProducts'
+import { executeGoodsMove, goodsOrigins, movementsIn, productListVersions, strandedDateRefusal, type ProductNotes } from '../lib/removedProducts'
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { acquisitionCostResponses, canViewAcquisitionCosts } from '../lib/acquisitionCostAccess'
 import { broadcast } from '../durable-objects/broadcastHub'
@@ -3119,13 +3119,18 @@ app.patch('/:id/status', async (c) => {
     }
   } catch (error) {
     const message = (error as Error).message || ''
+    // Saved, and only the database's answer was lost: the kept lists move all the same, the product lists too, because what came back is not known here.
+    const savedAnswer = async (json: string) => {
+      await bumpVersions(c.env, ['stock', 'sales', 'products'])
+      return c.json(JSON.parse(json) as Record<string, unknown>)
+    }
     if (settlementRequestId && settlementDigest) {
       const retry = await db.prepare(`
         SELECT request_digest,response_json FROM sale_mutation_receipts
         WHERE actor_id=@actor AND mutation_kind='settlement' AND request_id=@request
       `).get<{ request_digest: string; response_json: string }>({ actor: user.id, request: settlementRequestId })
       if (retry) {
-        if (retry.request_digest === settlementDigest) return c.json(JSON.parse(retry.response_json) as Record<string, unknown>)
+        if (retry.request_digest === settlementDigest) return savedAnswer(retry.response_json)
         return c.json({ error: 'client_request_id was already used with different settlement data.', code: 'idempotency_conflict' }, 409)
       }
     }
@@ -3135,7 +3140,7 @@ app.patch('/:id/status', async (c) => {
         WHERE source_kind='sale_status' AND source_id=@source AND generation=0
       `).get<{ request_digest: string | null; response_json: string | null }>({ source: statusSourceId })
       if (retry) {
-        if (retry.request_digest === statusDigest) return c.json(JSON.parse(retry.response_json || '{}') as Record<string, unknown>)
+        if (retry.request_digest === statusDigest) return savedAnswer(retry.response_json || '{}')
         return c.json({ error: 'client_request_id was already used with different sale status data.', code: 'idempotency_conflict' }, 409)
       }
     }
@@ -3163,8 +3168,8 @@ app.patch('/:id/status', async (c) => {
   // P4-4a: the response below (built from settlementResponse/directStatusResponse/
   // the re-read `updated` row) does not read anything audit() writes, so the
   // audit insert can run after the response is sent. The cache bump does not: it is awaited first (W3 Slice A).
-  // I2-1: a sale moves stock only -- 'stock', not the catalog version.
-  await bumpVersions(c.env, ['stock', 'sales'])
+  // I2-1: a sale moves stock only -- 'stock', not the catalog version, unless a removed product came back with it or went again.
+  await bumpVersions(c.env, ['stock', 'sales', ...productListVersions(productNotes)])
   c.executionCtx.waitUntil(Promise.all([
     audit(c.env, user?.id ?? null, actorSnapshot(user), 'update', 'sale', id, {
       operationId: settlementOperationId || statusOperationId,
