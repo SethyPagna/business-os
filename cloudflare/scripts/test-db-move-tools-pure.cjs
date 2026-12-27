@@ -342,6 +342,27 @@ async function updateStepSaysUnknown(run) {
     assert.doesNotMatch(stepped.text, /are not\.|Database update FAILED/)
     assert.equal(ctx.state.migrations.unknown, true)
     assert.equal(JSON.parse(fs.readFileSync(path.join(recordDir, 'state.json'), 'utf8')).migrations.unknown, true)
+
+    // Opening the update list again is not the same as having checked it: only a yes to that question ends the stop.
+    ctx.databaseFetch = db.fetchImpl
+    const confirm = ex.confirm
+    const asked = []
+    let checked = false
+    ex.confirm = async (_ctx, gate, message) => { asked.push(message); return { ok: /stop on Publish/.test(message) ? checked : true, gate } }
+    try {
+      const unread = await run('migrations', ctx)
+      assert.equal(unread.ok, false, unread.text)
+      assert.equal(ctx.state.migrations.unknown, true, 'the mark stays until the operator has checked the list')
+      assert.equal(asked.filter((message) => /stop on Publish/.test(message)).length, 1)
+      assert.match((await run('deploy', ctx)).text, /STOP: whether the last database update was saved is unknown/)
+      checked = true
+      const read = await run('migrations', ctx)
+      assert.equal(read.ok, true, read.text)
+      assert.equal(ctx.state.migrations.unknown, undefined)
+      assert.equal(JSON.parse(fs.readFileSync(path.join(recordDir, 'state.json'), 'utf8')).migrations.unknown, undefined)
+    } finally {
+      ex.confirm = confirm
+    }
   } finally {
     lib.DATABASES.push(...others)
     lib.validateGuardState = validate

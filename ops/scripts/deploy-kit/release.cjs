@@ -578,8 +578,17 @@ async function stepMigrations(ctx) {
       log.say(`   - ${name}${sql ? `  -- ${lib.firstCommentLine(sql) || '(no comment)'}` : '  (FILE NOT IN THIS COMMIT)'}`)
     }
   }
-  ctx.state.migrations = { pending, touchedTables: [...touched] }
+  const before = ctx.state.migrations
+  ctx.state.migrations = { pending, touchedTables: [...touched], ...(before?.unknown ? { failed: before.failed, unknown: true } : {}) }
   saveState(ctx)
+  // An update with no sure answer: reading the list is not yet checking it, so the stop on Publish ends only on a yes.
+  if (before?.unknown && pending['business-os']) {
+    const checked = await ex.confirm(ctx, 'confirm', `The last database update was not confirmed. The list above shows ${pending['business-os'].length} update(s) waiting on business-os. Have you checked it? Yes ends the stop on Publish.`)
+    if (!checked.ok) { log.say('Stopped. Publish stays stopped until the list is checked.'); return false }
+    delete ctx.state.migrations.unknown
+    delete ctx.state.migrations.failed
+    saveState(ctx)
+  }
   let guardFiles, guardExpected, config
   try {
     config = fs.readFileSync(path.join(ctx.releaseDir, 'cloudflare', 'wrangler.toml'), 'utf8')
