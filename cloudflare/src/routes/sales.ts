@@ -1,7 +1,7 @@
 import { executeStockTransaction, stockTransactionStatementCount } from '../lib/stockTransaction'
 import { loyaltyAccrualSql, loyaltyPointsEnabled as isLoyaltyEnabled } from '../lib/loyaltyEligibility'
 import { checkPointsDiscount } from '../lib/pointsRedemptionRule'
-import { productStockGuardError } from '../lib/productStockGuard'
+import { productStockGuardAnswer, productStockGuardError } from '../lib/productStockGuard'
 import { Hono, type Context } from 'hono'
 import { acquisitionCostResponses, canViewAcquisitionCosts } from '../lib/acquisitionCostAccess'
 import { broadcast } from '../durable-objects/broadcastHub'
@@ -2214,7 +2214,7 @@ app.post('/bulk-status', async (c) => {
     return c.json(result)
   } catch (error) {
     const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+    if (stockGuard) return c.json(productStockGuardAnswer(stockGuard), 409)
     return saleBulkFailure(c, error, 'Failed to change the sale status.', 'sale_bulk_status_failed')
   }
 })
@@ -6320,10 +6320,11 @@ app.get('/', async (c) => {
           ? 'money_precision_version' : '0 AS money_precision_version'
         // Read recorded operands, never SQLite binary-money SUM. A bounded page
         // must refuse excessive linked history rather than silently omit refunds.
+        // The + keeps the scope out of the index choice: its index is every customer return of the shop.
         const refundRows = await selectInChunks(saleIds, 0, (chunk) => db.prepare(`
       SELECT id,sale_id,total_refund_usd,total_refund_khr,${returnDebtLoweredSql('returns')} AS debt_lowered_usd,${returnVersion}
       FROM returns
-      WHERE sale_id IN (${chunk.map(() => '?').join(',')}) AND COALESCE(status, 'completed') != 'cancelled' AND COALESCE(return_scope, 'customer') = 'customer'
+      WHERE sale_id IN (${chunk.map(() => '?').join(',')}) AND COALESCE(status, 'completed') != 'cancelled' AND +COALESCE(return_scope, 'customer') = 'customer'
       ORDER BY id LIMIT ${REPORT_MONEY_MAX_ROWS+1}
     `).all<Record<string,unknown>>(chunk))
         if(refundRows.length>REPORT_MONEY_MAX_ROWS)throw new ReportMoneyPrecisionError('too_many_rows')
