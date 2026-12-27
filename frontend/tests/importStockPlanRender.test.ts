@@ -63,6 +63,10 @@ for (const language of ['en', 'km'] as const) {
     const drawn = draw({ ...plan, sameFile: { id: 'job-1', at: '2026-12-27T17:30:00.000Z', by: 'Dara', [kind]: true } }, language)
     assert.ok(drawn.includes(packs[language][key]) && !drawn.includes(packs[language].import_plan_same_file_again), key)
   }
+  const known = draw({ ...plan, known: { count: 3, imports: [{ id: 'a', at: '2026-12-27T03:00:00.000Z', by: 'Dara', count: 2 }, { id: 'b', at: '2026-12-26T03:00:00.000Z', by: 'Sok', count: 1 }], rows: [{ rowNumber: 2, name: 'Night Cream', id: 'a' }, { rowNumber: 3, name: 'Oat Soap', id: 'a' }, { rowNumber: 4, name: 'Clay Mask', id: 'b' }] } }, language).replace(/<!-- -->/g, '')
+  assert.ok(known.includes(packs[language].import_plan_known.replace('{count}', '3')), known.slice(0, 800))
+  assert.ok(known.indexOf('Dara') < known.indexOf('3 · Oat Soap') && known.indexOf('3 · Oat Soap') < known.indexOf('Sok') && known.indexOf('Sok') < known.indexOf('4 · Clay Mask'), 'each row under the import that wrote it')
+  assert.ok(!known.includes(packs[language].import_plan_known_again), 'no button where nobody handles it')
   const attached = draw({ ...plan, attached: { count: 1, rows: [{ rowNumber: 6, name: 'Night Cream', receipt: '20261105-100000' }] } }, language)
   assert.ok(attached.includes(packs[language].import_plan_attached.replace('{count}', '1')) && /6 · Night Cream → 20261105-100000/.test(attached.replace(/<!-- -->/g, '')), attached.slice(0, 800))
   const present = draw({ ...plan, present: { count: 60, rows: [{ rowNumber: 2, receipt: '20261105-100000' }] } }, language)

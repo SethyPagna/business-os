@@ -72,7 +72,7 @@ assert.equal(importRowMessageText(`Name or barcode is required. Barcode {count} 
   `${km.stock_import_name_or_barcode_required} ${fill(km.stock_import_barcode_matches_several, { barcode: '{count}', count: 2 })}`)
 assert.equal(importRowMessageText('Date must be mm/dd/yyyy (month first, as this column has always been) or yyyy-mm-dd.', translate), km.stock_import_date_invalid)
 // What the writers of a day of sales and of a sales file refuse; the same sentences are in their source.
-const writer = ['stockActionCommit', 'salesImportPresent'].map((name) => fs.readFileSync(new URL(`../../cloudflare/src/lib/${name}.ts`, import.meta.url), 'utf8')).join('\n')
+const writer = ['stockActionCommit', 'salesImportPresent', 'importRowsWritten'].map((name) => fs.readFileSync(new URL(`../../cloudflare/src/lib/${name}.ts`, import.meta.url), 'utf8')).join('\n')
 for (const [code, inSource] of [['sales_import_receipt_present', ' is already in the shop.'], ['sales_import_receipt_differs', ' is already in the shop with other content. Nothing was written. If it is another sale, change its number in the file, for example add the month.']] as const) {
   const [params, sentence] = [{ receipt: '20261105-100000' }, fill(en[code], { receipt: '20261105-100000' })]
   assert.ok(writer.includes(`'${code}'`) && writer.includes(`\${receipt}${inSource}\``) && sentence.endsWith(inSource), code)
@@ -92,6 +92,7 @@ for (const [key, values, inSource] of [
 }
 for (const [code, params] of [
   ['sales_import_sale_present', { receipt: '20261105-100000' }], ['sales_import_number_on_two_dates', { receipt: '1', row: 3 }], ['sales_import_line_without_receipt', { row: 2 }],
+  ['sales_import_line_with_own_date', { row: 3, receipt: 'B1' }], ['import_row_written_before', { date: '2026-12-27 21:00', person: 'Dara' }],
 ] as const) {
   assert.ok(writer.includes(`'${code}'`) && writer.includes(en[code].replace(/\{(\w+)\}/g, (_token: string, name: string) => `\${${name}}`)), code)
   assert.equal(importRowMessageText(fill(en[code], params), translate, code, params), fill(km[code], params))

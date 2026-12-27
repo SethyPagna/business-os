@@ -79,7 +79,22 @@ cases['Retry after a refused row: what was counted and written stays, also when 
   assert.deepEqual([held(s, 104), held(s, 105), written(w)], [[40, 60], [11, 12], before], 'a third time')
   s.assertLedgers('retry')
 }
-cases['the same counted file sent again: it says when and by whom, asks, and writes no line a second time'] = async (s, w) => {
+cases['the reviewer\'s sheet: two days, a typed sale, one row without its supplier; corrected and sent again']  = async (s, w) => {
+  const rows = (supplier) => [oat(10, 65), oat(20, 60, 'sale'), `12/20/2026,Mint Balm,8850000102,,45,,3.5,2.05,${supplier}`]
+  const first = (await s.imports.run(sheet(rows('')), YES)).id
+  assert.deepEqual([refused(s, first), held(s, 104), receipts(w)], [[4], [60, 60], 1])
+  const [before, balm] = [written(w).length, held(s, 102)[0]]
+  const id = await s.imports.prepare(sheet(rows('Supplier One')))
+  const step = await stepOf(s, id)
+  assert.deepEqual([step.known.count, step.sold.count, step.lines.map((line) => [line.name, line.from, line.to])], [2, 0, [['Mint Balm', balm, 45]]])
+  assert.equal((await s.imports.approve(id, YES)).status, 200)
+  assert.deepEqual([held(s, 104), held(s, 102)[0], receipts(w), written(w).length], [[60, 60], 45, 1, before + 1], 'no second delivery and no second receipt')
+  // An older count that is corrected later says nothing about the stock of now: the count of the 20th stands.
+  const older = await s.imports.prepare(sheet([oat(10, 50), ...rows('Supplier One').slice(1)]))
+  assert.deepEqual([(await stepOf(s, older)).lineCount, (await s.imports.approve(older, YES)).status, held(s, 104), written(w).length], [0, 200, [60, 60], before + 1])
+  s.assertLedgers('corrected')
+}
+cases['the same counted file sent again: it says when and by whom, and writes no line a second time'] = async (s, w) => {
   const rows = [oat(10, 65), oat(20, 60, 'sale'), night(15, 14, 9), night(18, 12, 12), NOBODY]
   for (const cleaned of [false, true]) {
     w.exec('SAVEPOINT one')
@@ -90,15 +105,19 @@ cases['the same counted file sent again: it says when and by whom, asks, and wri
     const before = written(w)
     const id = await s.imports.prepare(sheet(rows, 'the same.csv'))
     const step = await stepOf(s, id)
-    assert.deepEqual([step.sameFile.id, step.sameFile.counted, step.lineCount, step.sold?.count ?? 0], [first, true, 0, 0], JSON.stringify(step))
-    const asked = await s.imports.approve(id, YES)
-    assert.deepEqual([asked.status, asked.json.code], [409, 'import_same_file'])
-    assert.equal((await s.imports.approve(id, { ...YES, ...asked.json.confirm })).status, 200)
+    assert.deepEqual([step.sameFile, step.known.count, step.known.imports.map((entry) => entry.id), step.lineCount, step.sold?.count ?? 0], [undefined, 4, [first], 0, 0], JSON.stringify(step))
+    assert.equal((await s.imports.approve(id, YES)).status, 200)
     assert.deepEqual([held(s, 104), held(s, 105), written(w), receipts(w)], [[56, 60], [12, 12], before, 2], `cleaned ${cleaned}`)
     const third = await s.imports.prepare(sheet(rows))
-    assert.equal((await stepOf(s, third)).sameFile.id, id)
-    assert.equal((await s.imports.approve(third, { ...YES, confirm_same_file: id })).status, 200)
+    assert.deepEqual((await stepOf(s, third)).known.imports.map((entry) => entry.id), [first], 'the second one wrote nothing')
+    assert.equal((await s.imports.approve(third, YES)).status, 200)
     assert.deepEqual(written(w), before, 'nor a third time')
+    // A second real count of that day, after the sale of 4: written again, measured against the stock of now.
+    const recount = await s.imports.prepare(sheet(rows))
+    assert.equal((await s.imports.approve(recount, { ...YES, write_again: true })).json.code, 'import_rows_again')
+    assert.deepEqual((await stepOf(s, recount)).lines.map((line) => [line.name, line.from, line.to]), [['Oat Soap', 56, 60]])
+    assert.equal((await s.imports.approve(recount, YES)).status, 200)
+    assert.equal(held(s, 104)[0], 60)
     s.assertLedgers('again')
     w.exec('ROLLBACK TO one'); w.exec('RELEASE one')
   }

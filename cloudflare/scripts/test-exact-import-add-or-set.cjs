@@ -24,6 +24,11 @@ cases['Add adds for every matched row: the same cost, another cost, no cost'] = 
   let stock = 12
   for (const [road, cost] of [['the stored cost', w.row('SELECT cost_price_usd AS c FROM products WHERE id=105').c], ['another cost', 8.25], ['no cost', ''], ['the same row again', '']]) {
     const id = await s.imports.prepare(file(`name,barcode,cost_price_usd,stock_quantity,branch\n${NIGHT},${cost},10,Shop\n`, ADD))
+    // The same product, branch and quantity was written a moment ago: the person says that it came once more.
+    if (stock > 12) {
+      assert.deepEqual((await stepOf(s, id)).stock, {}, road)
+      assert.equal((await s.imports.approve(id, { write_again: true })).json.code, 'import_rows_again', road)
+    }
     const step = await stepOf(s, id)
     assert.deepEqual([step.stock, step.totals], [{ [`Night Cream, ${branch}`]: [stock, stock + 10] }, { from: stock, to: stock + 10 }], road)
     assert.equal((await s.imports.approve(id)).status, 200, `${road}: adding asks for no yes`)
@@ -35,7 +40,7 @@ cases['Add adds for every matched row: the same cost, another cost, no cost'] = 
 cases['Add: two rows are two deliveries, a typed 0 and an empty cell add nothing, each branch gets its own'] = async (s) => {
   for (const [road, rows, shop, store] of [
     ['5 and 4 at one cost', ['8,5,Shop', '8,4,Shop'], 21, 12],
-    ['5 and 4 at two costs', ['8,5,Shop', '9,4,Shop'], 30, 12],
+    ['6 and 3 at two costs', ['8,6,Shop', '9,3,Shop'], 30, 12],
     ['0', ['8,0,Shop'], 30, 12],
     ['empty', ['8,,Shop'], 30, 12],
     ['a row for each branch', ['8,1,Shop', '8,2,Warehouse'], 31, 14],

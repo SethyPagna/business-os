@@ -1,9 +1,11 @@
 import type { D1Compat } from './db'
-import { keepFileInHistory, lastUseOfFile } from './importSameFile'
-import type { StockActionPlan } from './stockActionResolver'
+import { markRowsWritten, type WrittenRow } from './importRowsWritten'
+import { keepFileInHistory } from './importSameFile'
+import type { UnifiedStockResolvedRow } from './stockActionImport'
+import { parseStockAction, type StockActionPlan } from './stockActionResolver'
 
-// What a stock sheet has already written, row by row and branch by branch. Retry and Resume read the file again, and the same
-// file can be sent a second time: a row that is written is then done, whatever was sold since, and is not measured again.
+// What a stock sheet has already written, row by row and branch by branch. Retry and Resume read the file again: a row that is
+// written is then done, whatever was sold since, and is not measured again. The same rows in another file: importRowsWritten.ts.
 
 const WRITTEN = 'stock_sheet_written'
 /** The guards of the rows a stock sheet lowers (importEngine.ts planStockSheetLowering). */
@@ -13,17 +15,29 @@ const sha256Hex = async (text: string) => [...new Uint8Array(await crypto.subtle
 /** Rows sort as text, so a window of rows is one range of the key. */
 const rowKey = (rowNumber: number) => String(rowNumber).padStart(9, '0')
 
+/** What a row of a sheet says about each branch: the count it states, or what came in or was sold. */
+export function sheetRowContents(row: Pick<UnifiedStockResolvedRow, 'branchRefs' | 'action' | 'date'>, productId: number | null, counted: boolean): WrittenRow[] {
+  if (!productId) return []
+  const kind = counted ? 'count' : parseStockAction(row.action).kind === 'sale' ? 'sale' : 'add'
+  const byBranch = new Map<number, number>()
+  for (const ref of row.branchRefs) if (ref.branchId > 0) byBranch.set(ref.branchId, (byBranch.get(ref.branchId) ?? 0) + ref.value)
+  return [...byBranch].filter(([, quantity]) => counted || quantity > 0).map(([branchId, quantity]) => ({ productId, branchId, kind, quantity, date: row.date }))
+}
+
 /**
  * Notes what the last run of an import wrote, before its rows are cleared for a new one. The proof is the seal each write
  * left; a row that had nothing to change is done as well, once the rows it was measured against are.
  */
 export async function noteWrittenSheetRows(db: D1Compat, jobId: string): Promise<void> {
-  const rows = await db.staging.prepare(`SELECT row_number, action, json_extract(result_json,'$.data.plan') AS plan FROM import_job_rows
-      WHERE job_id=@id AND phase='apply' AND json_type(result_json,'$.data.plan')='object'`).all<{ row_number: number; action: string; plan: string }>({ id: jobId })
+  const rows = await db.staging.prepare(`SELECT row_number, action, json_extract(result_json,'$.existingId') AS product_id, json_extract(result_json,'$.data.plan') AS plan,
+      json_extract(result_json,'$.data.branchRefs') AS branch_refs, json_extract(result_json,'$.data.action') AS said, json_extract(result_json,'$.data.date') AS day, json_extract(result_json,'$.data.knownBranches') AS known
+    FROM import_job_rows WHERE job_id=@id AND phase='apply' AND json_type(result_json,'$.data.plan')='object'`)
+    .all<{ row_number: number; action: string; product_id: number | null; plan: string; branch_refs: string | null; said: string | null; day: string | null; known: string | null }>({ id: jobId })
   if (!rows.length) return
   const seals = new Set((await db.prepare(`SELECT action_key AS seal FROM import_stock_action_commits WHERE job_id=@id AND status='applied'
-      UNION ALL SELECT guard_key FROM import_stock_action_guards WHERE job_id=@id AND action_key=@lower`).all<{ seal: string }>({ id: jobId, lower: STOCK_SHEET_LOWER_ACTION })).map((row) => row.seal))
-  const byNumber = new Map(rows.map((row) => [Number(row.row_number), { action: row.action, plan: JSON.parse(row.plan) as StockActionPlan }]))
+      UNION ALL SELECT guard_key FROM import_stock_action_guards WHERE job_id=@id AND action_key=@lower
+      UNION ALL SELECT 'mode:' || COALESCE(json_extract(policy_json,'$.stock_action_mode'),'') FROM import_jobs WHERE id=@id`).all<{ seal: string }>({ id: jobId, lower: STOCK_SHEET_LOWER_ACTION })).map((row) => row.seal))
+  const byNumber = new Map(rows.map((row) => [Number(row.row_number), { row, action: row.action, plan: JSON.parse(row.plan) as StockActionPlan }]))
   const soldSeals = new Map<string, string>()
   for (const { plan } of byNumber.values()) {
     if (plan.saleGroupKey && !soldSeals.has(plan.saleGroupKey)) soldSeals.set(plan.saleGroupKey, `sale:${(await sha256Hex(plan.saleGroupKey)).slice(0, 32)}`)
@@ -42,61 +56,35 @@ export async function noteWrittenSheetRows(db: D1Compat, jobId: string): Promise
     return whole
   }
   const written: string[] = []
-  for (const [rowNumber, { plan }] of byNumber) {
-    for (const branchId of new Set([...plan.branchActions.map((step) => step.branchId), ...(plan.settled ?? [])])) {
-      if (plan.settled?.includes(branchId) || isWhole(rowNumber) || isAdded(rowNumber, branchId)) written.push(`${rowKey(rowNumber)}:${branchId}`)
-    }
+  const marks: Array<{ rowNumber: number; row: WrittenRow }> = []
+  for (const [rowNumber, { row, plan }] of byNumber) {
+    // What was left out because another import wrote it belongs to that one.
+    const known: number[] = JSON.parse(row.known ?? '[]')
+    const done = new Set([...plan.branchActions.map((step) => step.branchId), ...(plan.settled ?? [])]
+      .filter((branchId) => !known.includes(branchId) && (plan.settled?.includes(branchId) || isWhole(rowNumber) || isAdded(rowNumber, branchId))))
+    for (const branchId of done) written.push(`${rowKey(rowNumber)}:${branchId}`)
+    const contents = sheetRowContents({ branchRefs: JSON.parse(row.branch_refs ?? '[]'), action: row.said ?? '', date: row.day ?? '' }, row.product_id, seals.has('mode:reconcile'))
+    for (const content of contents) if (done.has(content.branchId)) marks.push({ rowNumber, row: content })
   }
-  await markWritten(db, jobId, written)
+  if (written.length) {
+    await db.prepare(`INSERT OR IGNORE INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value) SELECT @id, @action, value, 1 FROM json_each(@written)`)
+      .run({ id: jobId, action: WRITTEN, written: JSON.stringify(written) })
+  }
+  await markRowsWritten(db, jobId, marks)
 }
 
-async function markWritten(db: D1Compat, jobId: string, written: readonly string[]): Promise<void> {
-  if (!written.length) return
-  await db.prepare(`INSERT OR IGNORE INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value) SELECT @id, @action, value, 1 FROM json_each(@written)`)
-    .run({ id: jobId, action: WRITTEN, written: JSON.stringify(written) })
+/** A finished sheet has noted its rows. One that was stopped or cancelled, or waits after Retry, may not have: that is done before another file is read. */
+export async function noteUnfinishedSheets(db: D1Compat, jobId: string): Promise<void> {
+  const sheets = await db.prepare(`SELECT id FROM import_jobs WHERE type='stock_actions' AND id<>@id AND status NOT IN ('pending','completed','completed_with_errors')
+      AND json_extract(policy_json,'$.apply_authorized_at') IS NOT NULL`).all<{ id: string }>({ id: jobId })
+  for (const sheet of sheets) await noteWrittenSheetRows(db, sheet.id)
 }
 
-/** The same counted file was applied by another import before: what that one wrote counts as written here too. */
-export async function takeOverWrittenSheetRows(db: D1Compat, jobId: string): Promise<void> {
-  const job = await db.prepare('SELECT type, policy_json FROM import_jobs WHERE id=@id').get<{ type: string; policy_json: string | null }>({ id: jobId })
-  let policy: Record<string, unknown> = {}
-  try { policy = JSON.parse(job?.policy_json || '{}') ?? {} } catch { /* no policy, no earlier import */ }
-  const last = policy.stock_action_mode === 'reconcile' ? await lastUseOfFile(db, { id: jobId, type: String(job?.type) }, policy) : null
-  if (!last) return
-  if (last.written) return markWritten(db, jobId, rowsOfRanges(last.written))
-  await noteWrittenSheetRows(db, last.earlier.id)
-  await db.prepare(`INSERT OR IGNORE INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value)
-      SELECT @id, action_key, guard_key, 1 FROM import_stock_action_guards WHERE job_id=@earlier AND action_key=@action`).run({ id: jobId, earlier: last.earlier.id, action: WRITTEN })
-}
-
-/** Before an import and its ledgers are deleted: the same file must still be known, with the rows a counted sheet wrote. */
+/** Before an import and its ledgers are deleted: its file and its rows must still be known. */
 export async function keepImportInHistory(db: D1Compat, jobId: string, type: string): Promise<void> {
-  if (type !== 'stock_actions') return keepFileInHistory(db, jobId, '')
-  await noteWrittenSheetRows(db, jobId)
-  const noted = await db.prepare('SELECT guard_key FROM import_stock_action_guards WHERE job_id=@id AND action_key=@action ORDER BY guard_key').all<{ guard_key: string }>({ id: jobId, action: WRITTEN })
-  await keepFileInHistory(db, jobId, rangesOfRows(noted.map((row) => row.guard_key)))
+  if (type === 'stock_actions') await noteWrittenSheetRows(db, jobId)
+  await keepFileInHistory(db, jobId)
 }
-
-/** The noted rows as one short text, `branch:2-20,22;branch:...`, and back. */
-function rangesOfRows(keys: readonly string[]): string {
-  const byBranch = new Map<string, Array<[number, number]>>()
-  for (const key of keys) {
-    const [row, branch] = [Number(key.split(':')[0]), key.split(':')[1]]
-    const ranges = byBranch.get(branch) ?? []
-    byBranch.set(branch, ranges)
-    const last = ranges[ranges.length - 1]
-    if (last && last[1] + 1 === row) last[1] = row
-    else ranges.push([row, row])
-  }
-  return [...byBranch].map(([branch, ranges]) => `${branch}:${ranges.map(([from, to]) => from === to ? from : `${from}-${to}`).join(',')}`).join(';')
-}
-const rowsOfRanges = (text: string) => text.split(';').flatMap((part) => {
-  const [branch, ranges] = part.split(':')
-  return ranges.split(',').flatMap((range) => {
-    const [from, to] = range.split('-').map(Number)
-    return Array.from({ length: (to ?? from) - from + 1 }, (_, at) => `${rowKey(from + at)}:${branch}`)
-  })
-})
 
 /** `${row}:${branch}` of what is noted, for these rows of the file. */
 export async function readWrittenSheetRows(db: D1Compat, jobId: string, rowNumbers: readonly number[]): Promise<ReadonlySet<string>> {

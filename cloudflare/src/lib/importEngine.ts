@@ -107,8 +107,9 @@ import { classifyUnifiedStockActions, type StockActionImportResult } from './sto
 import { countUnifiedStockConfirmationRows, sealUnifiedStockAnalyzeConflicts } from './stockActionSeal'
 import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, normalizedBatchLabel, readStockedLots, sheetRowAfterRefused, sheetRowDateUnknown, sheetSaleTooLong, sheetRowShort, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
 import { parseStockAction, saleGroupKeyFor, stockActionPlanChangesStock } from './stockActionResolver'
-import { noteWrittenSheetRows, readWrittenSheetRows, STOCK_SHEET_LOWER_ACTION, takeOverWrittenSheetRows } from './stockSheetWritten'
-import { clockOfSaleDate, fromUtcClock, hasSameLines, isSameReceipt, readPresentReceipts, readSalesAtMinutes, salesLineWithoutReceipt, salesNumberOnTwoDates, salesReceiptDiffers, salesReceiptPresent, salesSalePresent } from './salesImportPresent'
+import { findWrittenRows, leaveOutWrittenRows, withWrittenMark, writtenRowOf, type WrittenBy } from './importRowsWritten'
+import { noteUnfinishedSheets, noteWrittenSheetRows, readWrittenSheetRows, STOCK_SHEET_LOWER_ACTION } from './stockSheetWritten'
+import { clockOfSaleDate, fromUtcClock, hasSameLines, isSameReceipt, readPresentReceipts, readSalesAtMinutes, salesLineWithOwnDate, salesLineWithoutReceipt, salesNumberOnTwoDates, salesReceiptDiffers, salesReceiptPresent, salesSalePresent } from './salesImportPresent'
 import { applyHistoricalSaleImport, MAX_HISTORICAL_SALE_LINES, planHistoricalSaleReceiptNumbers } from './salesImportCommit'
 import { getUnifiedStockMode, type UnifiedStockResolvedRow } from './stockActionImport'
 import { branchCanSell, branchRole } from './branchRoles'
@@ -273,6 +274,8 @@ export type ImportRowResult = {
   unused?: Array<{ field: string; kept: unknown; given: unknown }>
   // Inventory "Set exact count" only: the count this row states and where (lib/importStockPlan.ts).
   stockTarget?: { branchId: number; quantity: number }
+  // The import that already wrote what this row adds or takes away (importRowsWritten.ts); that part is left out.
+  known?: WrittenBy
   // Contacts-only write snapshot. Apply reclassifies each chunk immediately
   // before writing, then verifies this exact value in the same D1 batch as
   // the UPDATE so a concurrent manual edit cannot be overwritten.
@@ -2235,6 +2238,7 @@ export async function classifyProducts(
     // disagree with itself.
     const parsedReceivedDate = normalizeToIsoDate(rawReceivedDate, receivedDateOrder)
     data.received_date = parsedReceivedDate || todayIso()
+    data.__receivedDateGiven = parsedReceivedDate ? 1 : 0
     // The stored/displayed batch code is always derived from
     // received_date directly above, never from a separately-typed label
     // -- "lot code can be removed... batch column is just a translated
@@ -4476,6 +4480,8 @@ export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOp
     const refuse = (why: { code: string; params: Record<string, string | number>; message: string }, action: RowAction = 'error') =>
       results.push({ rowNumber: first._rowNumber, action, identifier, existingId: null, ...why, changes: {}, data: first })
     if (!receipt && !str(first.sale_date) && fileHasNumbers) { refuse(salesLineWithoutReceipt(first._rowNumber)); continue }
+    const own = groupRows.find((row) => !receiptOf(row) && str(row.sale_date) && receipt)
+    if (own) { refuse(salesLineWithOwnDate(own._rowNumber, receipt)); continue }
     const other = groupRows.find((row) => str(row.sale_date) && str(row.sale_date) !== str(first.sale_date) && readSaleDate(row) !== readSaleDate(first))
     if (other) { refuse(salesNumberOnTwoDates(receipt, other._rowNumber)); continue }
     const stored = present.get(receipt)
@@ -5100,7 +5106,10 @@ async function classifyRows(db: D1Compat, type: ImportType, rows: ParsedCsvRow[]
   if (type === 'suppliers') return classifyContacts(db, 'suppliers', rows, policyJson)
   if (type === 'delivery_contacts') return classifyContacts(db, 'delivery_contacts', rows, policyJson)
   if (type === 'inventory') return classifyInventory(db, rows, getInventoryImportAction(policyJson), { redirectTarget: importBranchRedirectTarget(policyJson) })
-  if (type === 'stock_actions') return classifyUnifiedStockActions(db, rows, policyJson, await readWrittenSheetRows(db, jobId, rows.map((row) => row._rowNumber)))
+  if (type === 'stock_actions') {
+    return classifyUnifiedStockActions(db, rows, policyJson, await readWrittenSheetRows(db, jobId, rows.map((row) => row._rowNumber)),
+      (said) => findWrittenRows(db, { id: jobId, policy: parsePolicyObject(policyJson) }, said))
+  }
   return classifySales(db, rows, { redirectTarget: importBranchRedirectTarget(policyJson) }, jobId)
 }
 
@@ -5333,7 +5342,8 @@ async function saveChunkState(db: D1Compat, jobId: string, cursor: number, state
 // one. See runImportAnalyze/runImportApply's own "is this a fresh start"
 // check for how a fresh run is detected.
 async function resetChunkState(db: D1Compat, jobId: string, phase: 'analyze' | 'apply', type: ImportType): Promise<void> {
-  if (type === 'stock_actions') { await noteWrittenSheetRows(db, jobId); await takeOverWrittenSheetRows(db, jobId) }
+  if (type === 'stock_actions') await noteWrittenSheetRows(db, jobId)
+  if (isStockAdjustImportType(type)) await noteUnfinishedSheets(db, jobId)
   await db.staging.prepare(`DELETE FROM import_job_rows WHERE job_id = @id AND phase = @phase`).run({ id: jobId, phase })
   // The cross-chunk dedupe ledger is per-RUN, not per-file: a fresh analyze
   // must not inherit the previous run's "already seen" marks, or rows would
@@ -5783,6 +5793,7 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
     if (meta.type === 'products') {
       await applyCrossChunkProductDedupe(db, jobId, results)
     }
+    if (meta.type === 'products' || meta.type === 'inventory') await leaveOutWrittenRows(db, { id: jobId, type: meta.type, policy: parsePolicyObject(meta.policyJson) }, results)
 
     for (const result of results) {
       const decision = decisions[String(result.rowNumber)]
@@ -7186,8 +7197,8 @@ async function applyStockActionsContinuation(
   await dispatchImportWork(env, { jobId, kind: 'apply' })
   return { applied: 0, failed: 0 }
   }
-  // Noted while the rows are here: they are cleaned up a day later, and the same file may come again after that.
-  if (reconcile) await noteWrittenSheetRows(db, jobId)
+  // Noted while the rows are here: they are cleaned up a day later, and the same rows may come again after that.
+  await noteWrittenSheetRows(db, jobId)
   budget.reserve = 7 // failure status2, lease release2 and raw cache fallback up to3.
   // Raw cache helpers bypass this adapter: charge their traced maximum before invoking them.
   budget.used += 3
@@ -7615,10 +7626,11 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
       (await db.prepare(`SELECT guard_key FROM import_stock_action_guards WHERE job_id = @id AND action_key = @ak`)
         .all<{ guard_key: string }>({ id: jobId, ak: GENERIC_APPLY_GUARD_ACTION })).map((g) => g.guard_key),
     )
-    const rowGuardStatement = (rowNumber: number) => ({
+    const rowResults = new Map<number, ImportRowResult>()
+    const rowGuardStatement = (rowNumber: number) => withWrittenMark({
       sql: `INSERT INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value) VALUES (@jobId, @actionKey, @guardKey, 1)`,
       params: { jobId, actionKey: GENERIC_APPLY_GUARD_ACTION, guardKey: `row:${rowNumber}` },
-    })
+    }, rowNumber, rowResults.has(rowNumber) ? writtenRowOf(job.type, rowResults.get(rowNumber)!) : null)
     // For a file without a choice, on a shop with sales: this import put the stock there, so its later rows may add to it.
     const marksOwnStock = job.type === 'products' && statedProductImportMode(job.policy_json) === null
     const ownStockStatements = (productId: number, branchId: unknown) => (marksOwnStock && branchId != null ? [{
@@ -7626,6 +7638,10 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
       params: { jobId, actionKey: GENERIC_APPLY_GUARD_ACTION, guardKey: `own:${productId}:${Number(branchId)}` },
     }] : [])
     const nowIso = new Date().toISOString()
+    if (job.type === 'products' || job.type === 'inventory') {
+      // Asked again: another file may have written the same rows since this one was looked at.
+      await leaveOutWrittenRows(db, { id: jobId, type: job.type, policy: parsePolicyObject(job.policy_json) }, results, (rowNumber) => appliedRowGuards.has(`row:${rowNumber}`) || appliedRowGuards.has(`made:${rowNumber}`))
+    }
     if (job.type === 'inventory') {
       // Identity/availability is still revalidated against live state, but
       // historical valuation is the snapshot the operator reviewed. Do not
@@ -7643,8 +7659,9 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
         Object.assign(result, { action: 'create', existingId: null, plannedMode: undefined, unused: undefined, code: undefined, message: null, changes: {} })
       }
     }
+    for (const result of results) rowResults.set(result.rowNumber, result)
     if (['customers', 'suppliers', 'delivery_contacts'].includes(job.type)) {
-      const unresolvedTarget = results.find((result) => result.action === 'error' && result.contactMatchTargetInvalid)
+      const unresolvedTarget =results.find((result) => result.action === 'error' && result.contactMatchTargetInvalid)
       if (unresolvedTarget) {
         throw new Error(`Contact import row ${unresolvedTarget.rowNumber} has an ambiguous or changed merge target. Review the row again before applying.`)
       }

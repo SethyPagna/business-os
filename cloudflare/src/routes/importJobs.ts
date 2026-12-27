@@ -13,7 +13,8 @@ import { keepImportInHistory } from '../lib/stockSheetWritten'
 import { IMPORT_SAME_FILE_POLICY_KEYS, lastUseOfFile, importFileHash, noNewerImportOfFile, sameFileRefusal, type EarlierImport } from '../lib/importSameFile'
 import { runImportAnalyze, runImportApply, buildErrorsCsv, loadAndClassify, judgeChosenRows, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
 import { IMPORT_BRANCH_REDIRECT_POLICY_KEY } from '../lib/importBranchAuthority'
-import { IMPORT_READ_AGAIN, importAnalysisIsOld, planImport, planImportStock, stockToZeroRefusal } from '../lib/importStockPlan'
+import { writeAgainOf } from '../lib/importRowsWritten'
+import { IMPORT_READ_AGAIN, IMPORT_ROWS_AGAIN, importAnalysisIsOld, importsOfKnownRows, knownRows, planImport, planImportStock, stockToZeroRefusal } from '../lib/importStockPlan'
 import { branchRedirectTarget } from '../lib/branchEffect'
 import { readCentralDirectory, extractZipEntry, ZipFormatError, type ZipEntry } from '../lib/zipReader'
 import { MAX_IMAGES_PER_PRODUCT, buildImageDisplayName } from '../lib/importImageMatch'
@@ -324,19 +325,27 @@ async function requireChangedProductImportStockAction(c: any, job: Record<string
   return c.json({ success: false, ...PRODUCT_IMPORT_STOCK_REFUSAL }, 403)
 }
 
-/** The import that already applied this file, when applying it again would move stock or book sales again; `harmless` when it would not. */
-async function sameFileBefore(c: any, job: Record<string, unknown>): Promise<{ earlier: EarlierImport | null; harmless: boolean }> {
+/**
+ * The import that already applied this same file (`seen`), and whether the person has to answer for it (`earlier`): applying the
+ * file again would move stock or book sales again, and its rows are not known one by one. `harmless`: nothing would be written twice.
+ */
+async function sameFileBefore(c: any, job: Record<string, unknown>): Promise<{ earlier: EarlierImport | null; seen: EarlierImport | null; harmless: boolean }> {
   const sales = job.type === 'sales'
-  if (!sales && !isStockAdjustImportType(String(job.type || ''))) return { earlier: null, harmless: true }
+  if (!sales && !isStockAdjustImportType(String(job.type || ''))) return { earlier: null, seen: null, harmless: true }
   const db = getDb(c.env)
-  const earlier = (await lastUseOfFile(db, { id: String(job.id), type: String(job.type) }, safeJsonParse<Record<string, unknown>>(job.policy_json as string, {})))?.earlier
-  if (!earlier || earlier.counted) return { earlier: earlier ?? null, harmless: false }
+  const policy = safeJsonParse<Record<string, unknown>>(job.policy_json as string, {})
+  const seen = await lastUseOfFile(db, { id: String(job.id), type: String(job.type) }, policy)
+  if (!seen) return { earlier: null, seen, harmless: false }
+  if (seen.counted) return { earlier: seen.running ? seen : null, seen, harmless: false }
   if (sales) {
     // Receipts with a number are known by it (salesImportPresent.ts); the question is for the sales that have none.
     const books = await db.staging.prepare("SELECT 1 AS hit FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action='create' LIMIT 1").get({ id: job.id })
-    return books ? { earlier: { ...earlier, sales: true }, harmless: false } : { earlier: null, harmless: true }
+    return books ? { earlier: { ...seen, sales: true }, seen, harmless: false } : { earlier: null, seen, harmless: true }
   }
-  return await productImportChangesStock(c.env, job as any) ? { earlier, harmless: false } : { earlier: null, harmless: true }
+  if (!(await productImportChangesStock(c.env, job as any))) return { earlier: null, seen, harmless: true }
+  // Once its rows are known one by one, or the person has them written again, the question about the whole file says nothing more.
+  const answered = writeAgainOf(policy).length > 0 || (await knownRows(db, String(job.id))).count > 0
+  return { earlier: answered ? null : seen, seen, harmless: false }
 }
 
 function serializeJob(job: Record<string, unknown>) {
@@ -1554,13 +1563,15 @@ app.post('/:id/approve', async (c) => {
   const body = await c.req.json().catch(() => ({}))
   const summary = safeJsonParse<Record<string, unknown>>(job.summary_json as string, {})
   const policy = safeJsonParse<Record<string, any>>(job.policy_json as string, {})
-  if (isStockAdjustImportType(String(job.type || '')) && importAnalysisIsOld(summary)) {
+  const again = body?.write_again === true ? await importsOfKnownRows(getDb(c.env), id) : []
+  if (again.length || (isStockAdjustImportType(String(job.type || '')) && importAnalysisIsOld(summary))) {
+    if (again.length) policy.write_again = [...new Set([...writeAgainOf(policy), ...again])]
     const requeued = await (await getImportFencedDb(c.env)).prepare(`
-      UPDATE import_jobs SET status = 'queued', phase = 'queued', processed_rows = 0, failed_rows = 0, last_error = NULL, updated_at = CURRENT_TIMESTAMP
+      UPDATE import_jobs SET status = 'queued', phase = 'queued', policy_json = @policy, processed_rows = 0, failed_rows = 0, last_error = NULL, updated_at = CURRENT_TIMESTAMP
       WHERE id = @id AND status = 'awaiting_review'
-    `).run({ id })
+    `).run({ id, policy: JSON.stringify(policy) })
     if (Number(requeued.changes ?? 0) > 0) await dispatchImportWork(c.env, { jobId: id, kind: 'analyze' })
-    return c.json({ success: false, ...IMPORT_READ_AGAIN }, 409)
+    return c.json({ success: false, ...(again.length ? IMPORT_ROWS_AGAIN : IMPORT_READ_AGAIN) }, 409)
   }
   if (['customers', 'suppliers', 'delivery_contacts'].includes(String(job.type || ''))) {
     const decisions = policy.decisionsByRowNumber && typeof policy.decisionsByRowNumber === 'object'
@@ -1620,9 +1631,13 @@ app.post('/:id/approve', async (c) => {
   if (body?.confirm_zero_key) policy.zero_stock_confirmed = { key: String(body.confirm_zero_key), by: c.get('user')?.id ?? null, at: new Date().toISOString() }
 
   // The same file with the same action: a yes counts for the import the person was shown, not for one confirmed since.
-  const { earlier: sameFile, harmless } = await sameFileBefore(c, job)
+  const { earlier: sameFile, seen, harmless } = await sameFileBefore(c, job)
   if (sameFile && (sameFile.running || body?.confirm_same_file !== sameFile.id)) return c.json({ success: false, ...sameFileRefusal(sameFile) }, 409)
-  if (sameFile) policy.same_file_confirmed = { id: sameFile.id, by: c.get('user')?.id ?? null, at: new Date().toISOString() }
+  if (sameFile) {
+    policy.same_file_confirmed = { id: sameFile.id, by: c.get('user')?.id ?? null, at: new Date().toISOString() }
+    // The step showed these rows as written; a mark that came since must not take them out again.
+    policy.write_again = [...new Set([...writeAgainOf(policy), sameFile.id])]
+  }
 
   const db = await getImportFencedDb(c.env)
   // CUTOVER-LR: rows addressed to a disabled branch go nowhere until this request names the active branch the
@@ -1638,14 +1653,14 @@ app.post('/:id/approve', async (c) => {
     policy.stock_action_confirmed_at = new Date().toISOString()
   }
   // Two people with the same file at one moment: the second UPDATE sees the first one's import.
-  const noNewer = harmless ? null : noNewerImportOfFile({ id, type: String(job.type) }, policy, sameFile)
+  const noNewer = harmless ? null : noNewerImportOfFile({ id, type: String(job.type) }, policy, seen)
   const approval = await db.prepare(`
     UPDATE import_jobs SET status = 'approved', phase = 'approved', policy_json = @policy, updated_at = CURRENT_TIMESTAMP
     WHERE id = @id AND status = 'awaiting_review'${noNewer ? ` AND ${noNewer.sql}` : ''}
   `).run({ ...(noNewer?.params ?? {}), id, policy: JSON.stringify(policy) })
   if (!(Number(approval.changes ?? 0) > 0)) {
-    const { earlier: newer } = await sameFileBefore(c, job)
-    if (newer && newer.id !== sameFile?.id) return c.json({ success: false, ...sameFileRefusal(newer) }, 409)
+    const { seen: newer } = await sameFileBefore(c, job)
+    if (newer && newer.id !== seen?.id) return c.json({ success: false, ...sameFileRefusal(newer) }, 409)
     return c.json({ success: false, error: 'Import status changed before approval. Refresh and review it again.' }, 409)
   }
   await dispatchImportWork(c.env, { jobId: id, kind: 'apply' })

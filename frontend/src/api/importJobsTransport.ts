@@ -279,8 +279,9 @@ export function startImportJob(id: string | number, options: ImportJobOptions = 
 // requires_stock_action_confirmation check). Harmless for every other import
 // type and for a stock-action import with no conflicts.
 // `confirmZeroKey` is the person's yes to exactly the products the plan listed as going to 0, `confirmSameFile` to applying
-// once more the file of the earlier import the plan named.
-export function approveImportJob(id: string | number, options: ImportJobOptions & { confirmStockActions?: boolean; confirmZeroKey?: string; confirmSameFile?: string } = {}): Promise<unknown> {
+// once more the file of the earlier import the plan named. `writeAgain` applies nothing yet: the server reads the file again with
+// the rows the plan listed as already written.
+export function approveImportJob(id: string | number, options: ImportJobOptions & { confirmStockActions?: boolean; confirmZeroKey?: string; confirmSameFile?: string; writeAgain?: boolean } = {}): Promise<unknown> {
   // See IMPORT_JOB_SYNC_ACTION_TIMEOUT_MS's comment above -- approve
   // immediately flips status and enqueues the apply phase, which is fast on
   // its own, but this route is what Part-254-class false "server offline"
@@ -292,6 +293,7 @@ export function approveImportJob(id: string | number, options: ImportJobOptions 
     ...(options.confirmStockActions ? { confirm_stock_actions: true } : {}),
     ...(options.confirmZeroKey ? { confirm_zero_key: options.confirmZeroKey } : {}),
     ...(options.confirmSameFile ? { confirm_same_file: options.confirmSameFile } : {}),
+    ...(options.writeAgain ? { write_again: true } : {}),
   }
   return runImportJobAction(id, 'approve', options, IMPORT_JOB_SYNC_ACTION_TIMEOUT_MS, extraBody)
 }

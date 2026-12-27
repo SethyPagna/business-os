@@ -25,7 +25,12 @@ export const salesNumberOnTwoDates = (receipt: string, row: number) => ({
   code: 'sales_import_number_on_two_dates', params: { receipt, row },
   message: `Receipt ${receipt} has two dates in the file, see row ${row}. Give each sale its own number, for example add the day.`,
 })
-export const salesLineWithoutReceipt = (row: number) => ({
+/** One number given to the first of several sales must not join them: a line that has its own date may be a sale of its own. */
+export const salesLineWithOwnDate = (row: number, receipt: string) => ({
+  code: 'sales_import_line_with_own_date', params: { row, receipt },
+  message: `Row ${row} has its own date but no receipt number. Write the number on it: ${receipt}, or another one if it is a sale of its own. Leave the row out if the shop has that sale already.`,
+})
+export const salesLineWithoutReceipt =(row: number) => ({
   code: 'sales_import_line_without_receipt', params: { row },
   message: `Row ${row} has no receipt number and no date, so its receipt is not known. Put it below the row with its receipt number.`,
 })

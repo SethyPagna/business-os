@@ -250,6 +250,8 @@ const catalog = loadCompiled('stockActionCatalog.ts', {
   './searchMatch': searchMatch,
   './productIdentity': productIdentity,
   './stockActionImport': subject,
+  './importRowsWritten': {},
+  './stockSheetWritten': { sheetRowContents: () => [] }, // no row of this test was written before
 })
 
 const seenSql = []

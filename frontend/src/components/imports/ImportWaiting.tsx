@@ -45,12 +45,12 @@ export default function ImportWaiting({ jobId, revision, stockActions, open, onO
   const approvingRef = useRef(false)
   const zeroOpen = Boolean(plan?.zero.count && zeroConfirmed !== plan.zero.key)
 
-  const approve = async () => {
+  const approve = async (writeAgain = false) => {
     if (!beginSingleAction(approvingRef)) return
     setApproving(true)
     setRefusal('')
     try {
-      await approveImportJob(jobId, { source: 'import_tracker', ...(stockActions ? { confirmStockActions: true } : {}), ...importApprovalAnswers(plan, zeroConfirmed) })
+      await approveImportJob(jobId, { source: 'import_tracker', ...(stockActions ? { confirmStockActions: true } : {}), ...importApprovalAnswers(plan, zeroConfirmed), writeAgain })
       onApproved()
     } catch (failure) {
       setRefusal(importApprovalErrorText(failure, tr))
@@ -63,6 +63,7 @@ export default function ImportWaiting({ jobId, revision, stockActions, open, onO
 
   const reasons = plan ? [
     plan.sameFile ? tr('import_plan_same_file_short', 'This file was imported before') : '',
+    plan.known?.count ? fillCount(tr('import_plan_known', '{count} row(s) are already written and are left out'), { count: importQuantityText(plan.known.count) }) : '',
     plan.zero.count ? fillCount(tr('import_plan_zero', '{count} product(s) go to 0'), { count: importQuantityText(plan.zero.count) }) : '',
     plan.refused?.count ? fillCount(tr('import_plan_refused', '{count} row(s) will be left out'), { count: importQuantityText(plan.refused.count) }) : '',
     plan.unused?.length ? fillCount(tr('import_plan_unused', '{count} value(s) in the file are not used'), { count: importQuantityText(importUnusedCount(plan.unused)) }) : '',
@@ -78,7 +79,7 @@ export default function ImportWaiting({ jobId, revision, stockActions, open, onO
     {open ? (
       <Modal title={tr('import_review_title', 'Review before importing')} onClose={onClose} size="lg" unsavedChanges="read-only">
         <div className="space-y-4">
-          {plan ? <ImportStockPlan plan={plan} t={t} disabled={approving} zeroConfirmed={!zeroOpen} onZeroConfirmed={(yes) => setZeroConfirmed(yes ? plan.zero.key : '')} /> : null}
+          {plan ? <ImportStockPlan plan={plan} t={t} disabled={approving} onWriteAgain={() => void approve(true)} zeroConfirmed={!zeroOpen} onZeroConfirmed={(yes) => setZeroConfirmed(yes ? plan.zero.key : '')} /> : null}
           {refusal || error ? <p role="alert" className="ui-error-field"><Sentences text={refusal || error} /></p> : null}
           <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
             <button type="button" className="btn-secondary" disabled={approving} onClick={onClose}>{tr('close', 'Close')}</button>

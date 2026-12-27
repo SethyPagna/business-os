@@ -51,10 +51,10 @@ const planTier = loadModule('lib/planTier.ts', (id) => {
 })
 
 // What an import did with its file is kept when it is cleaned up: the real modules, on the real schema.
-const written = loadModule('lib/stockSheetWritten.ts', (id) => {
-  assert.strictEqual(id, './importSameFile')
-  return loadModule('lib/importSameFile.ts', () => ({ BUSINESS_UTC_OFFSET_MINUTES: 420 }))
-})
+const sameFile = loadModule('lib/importSameFile.ts', () => ({ BUSINESS_UTC_OFFSET_MINUTES: 420 }))
+const rowsWritten = loadModule('lib/importRowsWritten.ts', () => sameFile)
+const resolver = loadModule('lib/stockActionResolver.ts', (id) => { throw new Error(`unexpected import in stockActionResolver.ts: ${id}`) })
+const written = loadModule('lib/stockSheetWritten.ts', (id) => ({ './importSameFile': sameFile, './importRowsWritten': rowsWritten, './stockActionResolver': resolver })[id])
 
 const auditEvents = []
 let currentDb = null
@@ -214,10 +214,10 @@ async function main() {
     assert.ok(!bucket.deletedKeys.some((k) => k.startsWith('uploads/library-copy-')), 'Library-linked files must never be deleted')
   })
 
-  await check('a cleaned-up import leaves what it did with its file in the history, once; one that wrote nothing leaves no line', async () => {
+  await check('a cleaned-up import leaves its file in the history, once, and the rows it wrote stay known; one that wrote nothing leaves no line', async () => {
     const db = openDb(migrationSqls)
     currentDb = db
-    const plan = (kind, direction) => JSON.stringify({ data: { plan: { rowNumber: 0, kind, saleGroupKey: null, branchActions: [{ branchId: 1, direction, quantity: direction === 'none' ? 0 : 2 }], conflicts: [] } } })
+    const plan = (kind, direction) => JSON.stringify({ existingId: 7, data: { date: '2026-12-20', action: '', branchRefs: [{ branchId: 1, value: 12 }], plan: { rowNumber: 0, kind, saleGroupKey: null, branchActions: [{ branchId: 1, direction, quantity: direction === 'none' ? 0 : 2 }], conflicts: [] } } })
     for (const [id, ago] of [['sheet', 2 * DAY], ['empty', 10 * DAY]]) {
       seedJob(db, id, 'completed_with_errors', ago)
       db.prepare(`UPDATE import_jobs SET type='stock_actions', processed_rows=@n, policy_json='{"stock_action_mode":"reconcile","file_hash":"abc","apply_authorized_at":"2026-12-01T02:00:00.000Z"}' WHERE id=@id`).run({ id, n: id === 'sheet' ? 3 : 0 })
@@ -235,8 +235,10 @@ async function main() {
     db.prepare(`UPDATE import_jobs SET finished_at=@t WHERE id='sheet'`).run({ t: agoTs(9 * DAY) })
     await sweep(); await sweep()
     assert.deepStrictEqual(lines().map((line) => [line.entity, line.entity_id, JSON.parse(line.details)]), [
-      ['import_job', 'file:stock_actions::reconcile::abc', { jobId: 'sheet', at: '2026-12-01T02:00:00.000Z', by: '', written: '1:2-3,5' }],
+      ['import_job', 'file:stock_actions::reconcile::abc', { jobId: 'sheet', at: '2026-12-01T02:00:00.000Z', by: '' }],
     ])
+    assert.deepStrictEqual(db.prepare(`SELECT job_id, action_key, guard_key FROM import_stock_action_guards ORDER BY guard_key`).all({}).map((mark) => [mark.job_id, mark.action_key, mark.guard_key.split('|').slice(2).join('|')]),
+      [2, 3, 5].map((row) => ['written_rows', '7:1:count:12:2026-12-20', `sheet|${row}`]), 'the rows that were written, and not the refused one')
     assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM import_jobs`).get({}).n, 0)
   })
 

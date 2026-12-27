@@ -33,7 +33,36 @@ const YES = { confirm_stock_actions: true }
 const books = (w) => JSON.stringify([w.rows('SELECT product_id, branch_id, quantity FROM branch_stock ORDER BY 1,2'), w.rows('SELECT id FROM inventory_movements'), w.rows('SELECT id FROM sales')])
 const again = {}
 for (const [what, { file, ends }] of Object.entries(FILES)) {
-  again[`${what}, partly written, sent again whatever became of the first import: it asks, and only a yes writes`] = async (s, w) => {
+  again[`${what}: the refused row is corrected and the whole file sent again, only that row is written`] = async (s, w) => {
+    for (const [since, change] of Object.entries(SINCE)) {
+      const label = `${what}, corrected: ${since}`
+      w.exec('SAVEPOINT one')
+      const clay = s.stock(103, SHOP)
+      const fixed = { ...file, fileName: 'corrected.csv', csv: file.csv.replace('SKU-999,Shop,5,1,', 'SKU-103,Shop,5,1.4,').replace('many', what === 'a counted sheet' ? clay + 5 : 5) }
+      const first = (await s.imports.run({ ...file, as: 'helper' }, YES)).id
+      await s.sell({ items: [{ product: 104, quantity: 2 }], payment: [{ method: 'Cash', amount_usd: 0.7 }] })
+      await change(s, first, w)
+      const before = w.rows('SELECT id FROM inventory_movements').length
+      const id = await s.imports.prepare(fixed)
+      const plan = await planOf(s, id)
+      assert.deepEqual([plan.sameFile, plan.known.count, plan.known.imports.map(({ id: from, by }) => [from, by]), plan.lines.map((line) => [line.name, line.from, line.to]), plan.sold?.count ?? 0],
+        [undefined, what === 'a counted sheet' ? 3 : 2, [[first, 'helper']], [['Clay Mask', clay, clay + 5]], 0], `${label}: ${JSON.stringify(plan.known)}`)
+      const answer = await s.imports.approve(id, YES)
+      assert.equal(answer.status, 200, `${label}: ${JSON.stringify(answer.json)}`)
+      const now = () => [cream(s), s.stock(104, SHOP), s.stock(103, SHOP), w.rows('SELECT id FROM inventory_movements').length]
+      const whole = [ends[0][0], ends[0][1] - 2, clay + 5, before + 1]
+      assert.deepEqual(now(), whole, label)
+      s.assertLedgers(label)
+      // The whole corrected file once more: every row is known now, each by the import that wrote it.
+      const third = await s.imports.prepare({ ...fixed, fileName: 'third.csv' })
+      const seen = await planOf(s, third)
+      assert.deepEqual([seen.sameFile, seen.lineCount, Object.fromEntries(seen.known.imports.map((entry) => [entry.id, entry.count]))], [undefined, 0, { [id]: 1, [first]: what === 'a counted sheet' ? 3 : 2 }], `${label}, third time`)
+      assert.equal((await s.imports.approve(third, YES)).status, 200)
+      assert.deepEqual(now(), whole, `${label}, third time`)
+      w.exec('ROLLBACK TO one'); w.exec('RELEASE one')
+    }
+  }
+  again[`${what}, partly written, sent again whatever became of the first import: its rows are left out, and written only when the person says so`] = async (s, w) => {
     for (const [since, change] of Object.entries(SINCE)) {
       const label = `${what}: ${since}`
       w.exec('SAVEPOINT one')
@@ -44,18 +73,22 @@ for (const [what, { file, ends }] of Object.entries(FILES)) {
       const before = books(w)
       const id = await s.imports.prepare({ ...file, fileName: 'again.csv' })
       const plan = await planOf(s, id)
-      assert.deepEqual([plan.sameFile?.id, plan.sameFile?.by, Object.keys(plan.sameFile ?? {}).includes('written')], [first, 'helper', false], label)
-      const asked = await s.imports.approve(id, YES)
-      assert.deepEqual([asked.status, asked.json.code, books(w)], [409, 'import_same_file', before], label)
-      const yes = await s.imports.approve(id, { ...YES, ...asked.json.confirm })
+      assert.deepEqual([plan.sameFile, plan.lineCount, plan.known.imports.map((entry) => [entry.id, entry.by])], [undefined, 0, [[first, 'helper']]], label)
+      assert.equal((await s.imports.approve(id, YES)).status, 200, label)
+      assert.equal(books(w), before, label)
+      const third = await s.imports.prepare({ ...file, fileName: 'third.csv' })
+      const told = await s.imports.approve(third, { ...YES, write_again: true })
+      assert.deepEqual([told.status, told.json.code, s.imports.jobRow(third).status, books(w)], [409, 'import_rows_again', 'awaiting_review', before], label)
+      const step = await planOf(s, third)
+      assert.deepEqual([step.sameFile, step.known.count, step.lineCount], [undefined, 0, what === 'a counted sheet' ? 0 : 2], label)
+      const yes = await s.imports.approve(third, YES)
       assert.equal(yes.status, 200, `${label}: ${JSON.stringify(yes.json)}`)
       assert.deepEqual(now(), ends[1], label)
-      if (what === 'a counted sheet') assert.equal(books(w), before, label)
       s.assertLedgers(label)
       w.exec('ROLLBACK TO one'); w.exec('RELEASE one')
     }
   }
-  again[`${what}, stopped half-way and cancelled or deleted, sent again: it asks`] = async (s, w) => {
+  again[`${what}, stopped half-way and cancelled or deleted, sent again: the rows it wrote are left out, the others are written`] = async (s, w) => {
     for (const end of ['cancel', 'delete']) {
       const label = `${what}: stopped, ${end}`
       w.exec('SAVEPOINT one')
@@ -69,12 +102,10 @@ for (const [what, { file, ends }] of Object.entries(FILES)) {
       if (end === 'cancel') w.exec(`UPDATE import_jobs SET status='cancelled' WHERE id='${first}'`)
       else await post(s, first, 'delete')
       const id = await s.imports.prepare({ ...file, fileName: 'again.csv' })
-      assert.equal((await planOf(s, id)).sameFile?.id, first, label)
-      assert.equal((await s.imports.approve(id, YES)).json.code, 'import_same_file', label)
-      if (what === 'a counted sheet') {
-        assert.equal((await s.imports.approve(id, { ...YES, confirm_same_file: first })).status, 200)
-        assert.deepEqual([cream(s), s.stock(104, SHOP), w.rows("SELECT id FROM inventory_movements WHERE movement_type='add' AND product_id=105").length], [15, 63, 1], label)
-      }
+      assert.deepEqual((await planOf(s, id)).known.imports.map((entry) => entry.id), [first], label)
+      assert.equal((await s.imports.approve(id, YES)).status, 200, label)
+      assert.deepEqual([cream(s), s.stock(104, SHOP), w.rows('SELECT id FROM inventory_movements').length], [...ends[0], before + (what === 'a counted sheet' ? 3 : 2)], label)
+      s.assertLedgers(label)
       w.exec('ROLLBACK TO one'); w.exec('RELEASE one')
     }
   }
@@ -87,11 +118,12 @@ again['after the shop was reset the file is new again, a reset of contacts chang
     if (gone) await post(s, first, 'delete')
     const reset = (mode) => w.exec(`INSERT INTO audit_logs(action, entity, details, created_at) VALUES('reset_data', 'system', '{"mode":"${mode}"}', datetime('now', '+2 seconds'))`)
     reset('section:customers')
-    assert.equal((await planOf(s, await s.imports.prepare(file))).sameFile?.id, first)
+    w.exec(`INSERT INTO audit_logs(action, entity, details, created_at) VALUES('reset_data', 'system', '{"section":"loyalty"}', datetime('now', '+2 seconds'))`)
+    assert.deepEqual((await planOf(s, await s.imports.prepare(file))).known.imports.map((entry) => entry.id), [first])
     reset('sales')
     await s.sell({ items: [{ product: 105, quantity: 4 }], payment: [{ method: 'Cash', amount_usd: 87.96 }] })
     const plan = await planOf(s, await s.imports.prepare(file))
-    assert.deepEqual([plan.sameFile, plan.lines.map((line) => [line.from, line.to])], [undefined, [[11, 15]]])
+    assert.deepEqual([plan.sameFile, plan.known.count, plan.lines.map((line) => [line.from, line.to])], [undefined, 0, [[11, 15]]])
     w.exec('ROLLBACK TO one'); w.exec('RELEASE one')
   }
 }
@@ -105,9 +137,19 @@ again['an import that was approved and wrote nothing is no question, in any stat
 const RIGHTS = { inventory: true, 'inventory:adjust': true, products: true, sales: true, branches: true, product_cost_view: true, product_cost_edit: true }
 
 runImportCases({
-  async 'the same Add file again: refused with the date and the person, added only after a yes'(s) {
+  async 'an Add file without dates, days later: asked with the date and the person, added only after a yes'(s, w) {
     const first = await s.imports.run({ ...ADD, as: 'helper' })
     assert.equal(cream(s), 17)
+    const mark = w.row("SELECT guard_key FROM import_stock_action_guards WHERE job_id='written_rows'").guard_key
+    const day = (ago) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 19)
+    for (const [ago, known] of [[6, 1], [8, 0]]) {
+      w.exec(`UPDATE import_stock_action_guards SET guard_key='${day(ago)}${mark.slice(19)}' WHERE job_id='written_rows'`)
+      const plan = await planOf(s, await s.imports.prepare(ADD))
+      assert.deepEqual([plan.known.count, plan.lineCount, Boolean(plan.sameFile)], [known, 1 - known, !known], `${ago} days`)
+      // Another file with that row is a new delivery by then; a row with its own date never is.
+      const other = await planOf(s, await s.imports.prepare(inventory('add', ['SKU-105,Shop,5,9.8755,Supplier One', 'SKU-102,Shop,1,2.05,Supplier One'])))
+      assert.deepEqual([other.known.count, other.lineCount, other.sameFile], [known, 2 - known, undefined], `${ago} days, another file`)
+    }
     const id = await s.imports.prepare({ ...ADD, fileName: 'again.csv' })
     const plan = await planOf(s, id)
     assert.deepEqual([plan.sameFile?.id, plan.sameFile?.by], [first.id, 'helper'], JSON.stringify(plan.sameFile))
@@ -127,20 +169,67 @@ runImportCases({
     assert.deepEqual(answers.map((answer) => answer.status).sort(), [200, 409], JSON.stringify(answers.map((answer) => answer.json)))
     assert.equal(cream(s), 17)
   },
-  async 'a yes for one earlier import is no yes for a later one'(s) {
-    const first = await s.imports.run(ADD)
-    const waiting = await s.imports.prepare(ADD)
-    await s.imports.run(ADD)
-    assert.equal(cream(s), 22)
-    const answer = await s.imports.approve(waiting, { confirm_same_file: first.id })
-    assert.deepEqual([answer.status, answer.json.code, cream(s)], [409, 'import_same_file', 22])
+  async 'two files with one row in common at the same moment: that row is written once, the others too'(s) {
+    const ids = [await s.imports.prepare(inventory('add', ['SKU-105,Shop,5,9.8755,Supplier One', 'SKU-104,Shop,3,0.12,Supplier One'])), await s.imports.prepare(inventory('add', ['SKU-105,Shop,5,9.8755,Supplier One', 'SKU-102,Shop,1,2.05,Supplier One']))]
+    const balm = s.stock(102, SHOP)
+    const answers = await Promise.all(ids.map((id) => approve(s, id)))
+    await s.imports.drain()
+    assert.deepEqual([answers.map((answer) => answer.status), cream(s), s.stock(104, SHOP), s.stock(102, SHOP)], [[200, 200], 17, 63, balm + 1])
+    const left = s.imports.rowsOf(ids[1], 'apply')[0]
+    assert.deepEqual([left.action, left.code, left.params.person], ['skip', 'import_row_written_before', 'Admin'])
+    s.assertLedgers('one row in common')
   },
-  async 'the stock sheet asks too; the same request again stays harmless'(s) {
+  async '"write them again" counts for the imports the person was shown, not for one that came since'(s) {
+    await s.imports.run(ADD)
+    const waiting = await s.imports.prepare(ADD)
+    assert.equal((await s.imports.approve(waiting, { write_again: true })).json.code, 'import_rows_again')
+    const other = await s.imports.prepare(ADD)
+    await s.imports.approve(other, { write_again: true })
+    assert.equal((await s.imports.approve(other)).status, 200)
+    assert.equal(cream(s), 22)
+    assert.deepEqual([(await s.imports.approve(waiting)).status, cream(s)], [200, 22])
+    assert.equal(s.imports.rowsOf(waiting, 'apply')[0].code, 'import_row_written_before')
+    // Written twice by now: one answer is about both.
+    const third = await s.imports.prepare(ADD)
+    await s.imports.approve(third, { write_again: true })
+    assert.deepEqual([(await planOf(s, third)).known.count, (await s.imports.approve(third)).status, cream(s)], [0, 200, 27])
+  },
+  async 'a second equal row is a second delivery; the first one stays known'(s) {
+    const one = 'SKU-105,Shop,5,9.8755,Supplier One'
+    await s.imports.run(inventory('add', [one]))
+    const id = await s.imports.prepare(inventory('add', [one, one]))
+    const plan = await planOf(s, id)
+    assert.deepEqual([plan.known.count, plan.lines.map((line) => [line.from, line.to])], [1, [[17, 22]]])
+    assert.equal((await s.imports.approve(id)).status, 200)
+    assert.deepEqual([cream(s), (await planOf(s, await s.imports.prepare(inventory('add', [one, one])))).lineCount], [22, 0])
+  },
+  async 'products made by the first file, on two rows, in two branches: the corrected file adds nothing to them'(s, w) {
+    const file = (last) => ({ type: 'products', policy: { import_mode: 'merge' }, csv: `name,barcode,cost_price_usd,selling_price_usd,stock_quantity,branch\nRice Mask,8850000901,2,4,5,Shop\nRice Mask,8850000901,2,4,7,Warehouse\nRice Mask,8850000901,2,4,5,Shop\nNight Cream,8850000105,9.8755,${last ? 23 : 21.99},5,Shop\nClay Mask,8850000103,1.4,2,${last || 'many'},Shop\n` })
+    await s.imports.run(file(''))
+    const made = w.row("SELECT id FROM products WHERE barcode='8850000901'").id
+    const clay = s.stock(103, SHOP)
+    assert.deepEqual([s.stock(made, SHOP), s.stock(made, 2), cream(s)], [10, 7, 17])
+    const id = await s.imports.prepare(file('4'))
+    const plan = await planOf(s, id)
+    assert.deepEqual([plan.known.count, plan.lines.map((line) => [line.name, line.from, line.to])], [4, [['Clay Mask', clay, clay + 4]]])
+    assert.equal((await s.imports.approve(id)).status, 200)
+    assert.deepEqual([s.stock(made, SHOP), s.stock(made, 2), cream(s), s.stock(103, SHOP), w.row('SELECT selling_price_usd AS price FROM products WHERE id=105').price], [10, 7, 17, clay + 4, 23], 'the details of a known row are still written')
+    s.assertLedgers('made by the first file')
+  },
+  async 'a file that sets the stock is asked about as a whole: its rows say what is there now'(s) {
+    const set = inventory('set', ['SKU-105,Shop,17,9.8755,Supplier One'])
+    const first = (await s.imports.run(set)).id
+    await s.sell({ items: [{ product: 105, quantity: 2 }], payment: [{ method: 'Cash', amount_usd: 43.98 }] })
+    const id = await s.imports.prepare(set)
+    const plan = await planOf(s, id)
+    assert.deepEqual([plan.sameFile?.id, plan.known.count, plan.lines.map((line) => [line.from, line.to])], [first, 0, [[15, 17]]])
+    assert.equal((await s.imports.approve(id)).json.code, 'import_same_file')
+    assert.deepEqual([(await s.imports.approve(id, { confirm_same_file: first })).status, cream(s)], [200, 17])
+  },
+  async 'the same request again stays harmless'(s) {
     const first = await s.imports.run(sheet, { confirm_stock_actions: true })
     assert.equal(s.stock(104, SHOP), 64)
     assert.equal((await approve(s, first.id, { confirm_stock_actions: true })).status, 409)
-    const id = await s.imports.prepare(sheet)
-    assert.equal((await s.imports.approve(id, { confirm_stock_actions: true })).json.code, 'import_same_file')
     assert.equal(s.stock(104, SHOP), 64)
   },
   async 'no question: another action, another file, nothing to change, an import that was cancelled or failed before it wrote'(s) {

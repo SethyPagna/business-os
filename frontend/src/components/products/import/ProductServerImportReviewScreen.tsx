@@ -12,7 +12,7 @@ import { importPollDelayMs } from '../../../utils/importPoll'
 import { importRowMessage } from '../../../utils/dateWindowOrder.ts'
 import { importRowMessageText } from '../../imports/importRowText.ts'
 import ImportStockPlan, { useImportPlan } from '../../imports/ImportStockPlan.tsx'
-import { importApprovalAnswers, importApprovalErrorText, importPlanNeedsALook } from '../../imports/importPlan.ts'
+import { importApprovalAnswers, importApprovalErrorText, importPlanNeedsALook, isImportReadAgain } from '../../imports/importPlan.ts'
 import { visibleTimeout } from '../../../utils/visibilityPolling.ts'
 
 const PAGE_SIZE = 50
@@ -197,26 +197,26 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
     }
   }
 
-  const confirm = async ({ auto = false }: { auto?: boolean } = {}) => {
+  const confirm = async ({ auto = false, writeAgain = false }: { auto?: boolean; writeAgain?: boolean } = {}) => {
     if (!canEditCosts) return
     // Manual confirm keeps its client guard; auto-approve lets the server be the
     // authority (it 409s on unresolved conflicts), so it need not wait for the
     // review rows to have loaded first.
-    if (!auto && unresolved > 0) {
+    if (!auto && !writeAgain && unresolved > 0) {
       notify(tr('product_import_resolve_first', 'Resolve {n} flagged row(s) before importing.').replace('{n}', String(unresolved)), 'error')
       return
     }
     if (!beginSingleAction(approvalRef)) return
     setApproving(true)
     try {
-      await approveImportJob(jobId, { source: 'products_modal', ...importApprovalAnswers(plan, zeroConfirmed) })
+      await approveImportJob(jobId, { source: 'products_modal', ...importApprovalAnswers(plan, zeroConfirmed), writeAgain })
       if (!auto) notify(tr('import_approved_now', 'Confirmed — the import is applying now.'), 'success')
       await onApproved()
     } catch (error) {
       setPlanRevision((current) => current + 1)
       const code = (error as { code?: string } | null)?.code
       const httpStatus = (error as { status?: number } | null)?.status
-      if (code === 'import_read_again') {
+      if (isImportReadAgain(error)) {
         autoAttemptedRef.current = false
         setStatus('queued')
         setReadAgain((current) => current + 1)
@@ -253,7 +253,7 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, autoApprove, autoFellBack, planReady, needsALook])
 
-  const step = plan && needsALook ? <ImportStockPlan plan={plan} t={t} disabled={approving || !canEditCosts} zeroConfirmed={!zeroOpen} onZeroConfirmed={(yes) => setZeroConfirmed(yes ? plan.zero.key : '')} /> : null
+  const step = plan && needsALook ? <ImportStockPlan plan={plan} t={t} disabled={approving || !canEditCosts} onWriteAgain={() => void confirm({ writeAgain: true })} zeroConfirmed={!zeroOpen} onZeroConfirmed={(yes) => setZeroConfirmed(yes ? plan.zero.key : '')} /> : null
   if (step && autoApprove && !autoFellBack) {
     return <div className="space-y-4">
       <h3 className="text-sm font-semibold">{tr('import_review_title', 'Review before importing')} — {tr('products', 'Products')}</h3>

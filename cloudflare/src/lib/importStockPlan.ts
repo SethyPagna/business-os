@@ -36,6 +36,8 @@ export interface ImportPlan extends StockChangeSummary {
   sold?: { count: number; usd: number }
   lowered?: { count: number }
   refused: { count: number; rows: Array<{ rowNumber: number; identifier: string | null; code: string | null; params: unknown; message: string | null }> }
+  /** A file that moves stock: rows an earlier import wrote already. They are left out unless the person has them written again. */
+  known?: { count: number; imports: Array<{ id: string; at: string; by: string; count: number }>; rows: Array<{ rowNumber: number; name: string; id: string }> }
   /** A sales file only: the receipts the shop has already. They are left out. */
   present?: { count: number; rows: Array<{ rowNumber: number; receipt: string }> }
   /** Lines of a sales file without a receipt number, with the new receipt they count to. */
@@ -61,6 +63,11 @@ export const IMPORT_TO_ZERO_CODE = 'import_stock_to_zero'
 export function importAnalysisIsOld(summary: Record<string, unknown>): boolean {
   return Number(summary.analyzed_rows) > 0 && !(Number(summary.analysis_rules) >= 2)
 }
+/** The person has the rows that earlier imports wrote written once more: the file is read again with them, and the step shows what it does then. */
+export const IMPORT_ROWS_AGAIN = {
+  code: 'import_rows_again',
+  error: 'The file is being read again with these rows. Look at it in a moment and confirm.',
+} as const
 export const IMPORT_READ_AGAIN = {
   code: 'import_read_again',
   error: 'The app was updated after this file was read. It is being read again now. Look at it in a moment and confirm.',
@@ -268,10 +275,27 @@ export async function planImport(db: D1Compat, job: ImportPlanJob, judged: Reado
       count: count('error'),
       rows: refusedRows.map((row) => ({ rowNumber: row.row_number, identifier: row.identifier, code: row.code, params: row.params ? parse(row.params) : null, message: row.message })),
     },
-    ...(job.type === 'sales' ? { present: await presentReceipts(db, job.id), attached: await attachedLines(db, job.id) } : {}),
+    ...(['products', 'inventory', 'stock_actions'].includes(job.type) ? { known: await knownRows(db, job.id) } : {}),
+    ...(job.type === 'sales' ? { present:await presentReceipts(db, job.id), attached: await attachedLines(db, job.id) } : {}),
     fields: job.type === 'products' ? await planProductFields(db, job, judged) : [],
     unused: job.type === 'products' ? withJudgedRows(await planUnusedValues(db, job, judged), judged, (row) => (row.unused ?? []).map((entry) => ({ field: entry.field, from: entry.kept, to: entry.given }))) : [],
   }
+}
+
+/** Rows whose stock another import wrote already (importRowsWritten.ts): they are left out, and which imports those were. */
+export async function knownRows(db: D1Compat, id: string): Promise<NonNullable<ImportPlan['known']>> {
+  const marked = "FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action<>'error' AND json_extract(result_json,'$.known') IS NOT NULL"
+  const imports = await db.staging.prepare(`SELECT json_extract(result_json,'$.known.id') AS id, json_extract(result_json,'$.known.at') AS at, json_extract(result_json,'$.known.by') AS by, COUNT(*) AS n ${marked} GROUP BY 1, 2, 3 ORDER BY 2 DESC`)
+    .all<{ id: string; at: string; by: string; n: number }>({ id })
+  const rows = imports.length ? await db.staging.prepare(`SELECT row_number, COALESCE(json_extract(result_json,'$.data.productName'), json_extract(result_json,'$.data.product_name'), json_extract(result_json,'$.data.name'), identifier) AS name,
+      json_extract(result_json,'$.known.id') AS id ${marked} ORDER BY row_number LIMIT ${SHOWN_LINES}`).all<{ row_number: number; name: string | null; id: string }>({ id }) : []
+  return { count: imports.reduce((sum, row) => sum + Number(row.n), 0), imports: imports.map(({ n, ...earlier }) => ({ ...earlier, count: Number(n) })), rows: rows.map((row) => ({ rowNumber: row.row_number, name: String(row.name ?? ''), id: row.id })) }
+}
+
+/** Every import that wrote a row like the ones that are left out: the answer "write these rows again" is about all of them. */
+export async function importsOfKnownRows(db: D1Compat, id: string): Promise<string[]> {
+  return (await db.staging.prepare(`SELECT DISTINCT earlier.value AS id FROM import_job_rows job_row, json_each(job_row.result_json,'$.known.ids') earlier WHERE job_row.job_id=@id AND job_row.phase='analyze'`)
+    .all<{ id: string }>({ id })).map((row) => row.id)
 }
 
 /** Receipts of a sales file that the shop has already: they are left out. */

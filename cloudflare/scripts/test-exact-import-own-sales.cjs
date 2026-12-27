@@ -128,6 +128,15 @@ runImportCases({
     }
     assert.equal(w.row('SELECT COUNT(*) n FROM sales').n, 0)
   },
+  async 'one of several sales gets a number: it does not take the others with it'(s, w) {
+    const file = (number, others = ['', '']) => sales(`receipt_number,sale_date,name,quantity,unit_price_usd,amount_paid_usd\n${number},2026-11-05,Oat Soap,2,0.35,0.70\n${others[0]},2026-11-05,Oat Soap,2,0.35,0.70\n${others[1]},2026-11-05,Night Cream,1,21.99,21.99\n`)
+    await s.imports.run(file(''))
+    assert.equal(w.row('SELECT COUNT(*) n FROM sales').n, 3)
+    const id = (await s.imports.run(file('B1'))).id
+    assert.deepEqual(s.imports.rowsOf(id, 'apply').map((row) => [row.action, row.code, row.params]), [['error', 'sales_import_line_with_own_date', { row: 3, receipt: 'B1' }]])
+    assert.equal(w.row('SELECT COUNT(*) n FROM sales').n, 3)
+    assert.deepEqual(actions(s, await s.imports.prepare(file('B1', ['B1', 'B2']))), ['create', 'create'], 'with a number on every line there is nothing to ask')
+  },
   async 'sales without numbers, saved again by a spreadsheet: known by their time and lines, not by the text of the file'(s, w) {
     const head = 'sale_date,name,quantity,unit_price_usd,amount_paid_usd'
     await s.imports.run(sales(`${head}\n2026-11-05 10:00,Oat Soap,2,0.35,0.70\n2026-11-05 10:00,Oat Soap,2,0.35,0.70\n2026-11-05,Night Cream,1,21.99,21.99\n`))

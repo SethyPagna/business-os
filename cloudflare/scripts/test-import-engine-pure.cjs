@@ -370,7 +370,7 @@ new Function('exports', 'require', 'module', ts.transpileModule(
   request => request === './moneyPrecision' ? moneyPrecisionModule.exports : require(request), catalogCostRecomputeModule)
 const movementCostSnapshotModule = loadPureSibling('movementCostSnapshot', request => request === './moneyPrecision' ? moneyPrecisionModule.exports : require(request))
 const originalResolve = Module._resolveFilename
-const stubbable = new Set(['../index', './db', './audit','./importCsv', './cache', './stockActionCatalog', './stockActionSeal', './stockActionCommit', './stockActionResolver', './stockActionImport', './stockSheetWritten', '../durable-objects/broadcastHub'])
+const stubbable = new Set(['../index', './db', './audit','./importCsv', './cache', './stockActionCatalog', './stockActionSeal', './stockActionCommit', './stockActionResolver', './stockActionImport', './stockSheetWritten', './importRowsWritten', '../durable-objects/broadcastHub'])
 const originalLoad = Module._load
 // The './db' stub below is one object so the errors.csv block can give it a getDb.
 const dbStub = { isImportMaintenanceFenceError: () => false }

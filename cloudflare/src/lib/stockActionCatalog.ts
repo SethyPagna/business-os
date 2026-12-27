@@ -6,6 +6,8 @@
 import type { D1Compat } from './db'
 import { buildInClause, chunkForBinding } from './sqlBinding'
 import { IMPORT_BRANCH_COLUMNS_SQL, importBranchRedirectTarget, indexCanonicalImportBranches, type CanonicalImportBranchRow } from './importBranchAuthority'
+import { rowWrittenBefore, type WrittenBy, type WrittenRow } from './importRowsWritten'
+import { sheetRowContents } from './stockSheetWritten'
 import { normalizeSearchText } from './searchMatch'
 import { identityBarcodeClassKey, identityBarcodeKeySql } from './productIdentity'
 import {
@@ -22,6 +24,9 @@ export type StockActionImportResult = {
   existingId: number | null
   message: string | null
   code?: string
+  params?: Record<string, string | number>
+  /** The import that wrote this row already; what it wrote is left out. */
+  known?: WrittenBy
   warnings?: Array<{ kind: 'stock_action_conflict' | 'other'; message: string }>
   changes: Record<string, { from: unknown; to: unknown }>
   data: Record<string, unknown>
@@ -120,7 +125,9 @@ export async function classifyUnifiedStockActions(
   db: D1Compat,
   rows: Array<Record<string, unknown> & { _rowNumber?: number }>,
   policyJson?: string | null,
-  written?: ReadonlySet<string>,
+  // What an earlier run of this import wrote, `${row}:${branch}`, and who else wrote rows that say the same.
+  written: ReadonlySet<string> = new Set(),
+  findWritten: (rows: ReadonlyArray<WrittenRow | null>) => Promise<Map<number, WrittenBy>> = async () => new Map(),
 ): Promise<StockActionImportResult[]> {
   const products = await readCatalogProducts(db, rows)
   // Every branch row (retired ones too): a sheet column names an identity
@@ -152,7 +159,21 @@ export async function classifyUnifiedStockActions(
 
   // A column addressed to a retired branch lands only on the branch the operator confirmed when the job was
   // approved (CUTOVER-LR); until then the successor is a preview and apply refuses the row.
-  return resolveUnifiedStockImportRows(rows, getUnifiedStockMode(policyJson), products, branches, currentStock,
-    { redirectTarget: importBranchRedirectTarget(policyJson) }, written)
-    .map(resultFromResolved)
+  const mode = getUnifiedStockMode(policyJson)
+  const resolve = (done: ReadonlySet<string>) => resolveUnifiedStockImportRows(rows, mode, products, branches, currentStock, { redirectTarget: importBranchRedirectTarget(policyJson) }, done)
+  const resolved = resolve(written)
+  const said = resolved.flatMap((row) => sheetRowContents(row, row.productId, mode === 'reconcile')
+    .map((content) => ({ content, place: `${row.rowNumber}:${content.branchId}` })).filter(({ place }) => !written.has(place)))
+  const known = await findWritten(said.map(({ content }) => content))
+  if (!known.size) return resolved.map(resultFromResolved)
+  const by = new Map([...known].map(([index, earlier]) => [said[index].place, earlier]))
+  const [anyOf] = known.values()
+  return resolve(new Set([...written, ...by.keys()])).map((row) => {
+    // A count before one that is written says nothing about the stock of now, so it is left out with it.
+    const knownBranches = (row.plan?.settled ?? []).filter((branchId) => !written.has(`${row.rowNumber}:${branchId}`))
+    if (!knownBranches.length) return resultFromResolved(row)
+    const earlier = knownBranches.map((branchId) => by.get(`${row.rowNumber}:${branchId}`)).find(Boolean) ?? anyOf
+    const result = resultFromResolved({ ...row, knownBranches })
+    return { ...result, known: earlier, ...(result.message ? {} : rowWrittenBefore(earlier)) }
+  })
 }

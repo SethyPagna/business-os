@@ -97,6 +97,8 @@ export interface UnifiedStockResolvedRow {
   errors: string[]
   /** Refused for what the row itself asks: the day's other sales go on without it. */
   refusedAlone?: true
+  /** Branches of this row that are left out because another import wrote what it says (importRowsWritten.ts). */
+  knownBranches?: number[]
 }
 
 function text(value: unknown): string {

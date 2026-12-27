@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import {
-  fillCount, importApprovalAnswers, importApprovalErrorText, importFieldLabel, importFieldValue, importPlanNeedsALook, importPlanNeedsAYes, importQuantityText, readImportPlan, type ImportPlan,
+  fillCount, importApprovalAnswers, importApprovalErrorText, importFieldLabel, importFieldValue, importPlanNeedsALook, importPlanNeedsAYes, importQuantityText, isImportReadAgain, readImportPlan, type ImportPlan,
 } from '../src/components/imports/importPlan.ts'
 
 // The step before an import is applied: when a person has to look, what is read from the server, and the words in both languages.
@@ -51,7 +51,7 @@ for (const [language, pack] of Object.entries(packs)) {
   assert.equal(importFieldValue('category', '', translate), pack.import_plan_empty)
   assert.equal(importFieldValue('discount_enabled', 0, translate), pack.no)
   assert.equal(importFieldValue('categories', 'Skin||Gift', translate), 'Skin, Gift')
-  for (const code of ['import_stock_to_zero', 'import_read_again']) {
+  for (const code of ['import_stock_to_zero', 'import_read_again', 'import_rows_again']) {
     assert.equal(importApprovalErrorText(Object.assign(new Error('server words'), { code }), translate), pack[code])
   }
   const sameFile = importApprovalErrorText(Object.assign(new Error('server words'), { code: 'import_same_file', params: { date: '2026-12-28 00:30', person: 'Dara' } }), translate)
@@ -69,6 +69,16 @@ for (const [file, button] of Object.entries({
   const source = read(file)
   assert.match(source, /<ImportStockPlan /, `${file} shows the step`)
   assert.ok((source.match(button) || []).length >= 1, `${file}: the button that applies waits for the yes`)
+}
+// Rows an earlier import wrote: the person sees them first, and each window can have them written again. The server then reads the
+// file once more, and the window follows it instead of closing.
+const known = { ...none, known: { count: 1, imports: [{ id: 'job-1', at: '2026-12-27T17:30:00', by: 'Dara', count: 1 }], rows: [{ rowNumber: 2, name: 'Night Cream', id: 'job-1' }] } }
+assert.deepEqual([importPlanNeedsALook(known), importPlanNeedsAYes(known), importApprovalAnswers(known, '')], [true, true, {}])
+assert.deepEqual(['import_read_again', 'import_rows_again', 'import_same_file'].map((code) => isImportReadAgain({ code })), [true, true, false])
+for (const file of ['../src/components/imports/ServerImportReviewScreen.tsx', '../src/components/products/import/ProductServerImportReviewScreen.tsx', '../src/components/imports/ImportWaiting.tsx']) {
+  assert.match(read(file), /onWriteAgain=\{\(\) => void (?:confirm\(\{ writeAgain: true \}\)|approve\(true\))\}/, file)
+  assert.match(read(file), /importApprovalAnswers\(plan, zeroConfirmed\), writeAgain \}\)/, file)
+  if (!file.endsWith('ImportWaiting.tsx')) assert.match(read(file), /if \(isImportReadAgain\(error\)\) \{\s*autoAttemptedRef\.current = false\s*setStatus\('queued'\)/, file)
 }
 for (const file of ['../src/components/imports/ServerImportReviewScreen.tsx', '../src/components/products/import/ProductServerImportReviewScreen.tsx']) {
   assert.match(read(file), /if \(status !== 'awaiting_review' \|\| !planReady \|\| needsALook\) return/, `${file}: nothing is applied by itself before the plan was read`)

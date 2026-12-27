@@ -22,7 +22,7 @@ const libDir = path.join(__dirname, '..', 'src', 'lib')
 
 const REAL = new Set([
   'batchCode', 'importNumbers', 'importQuantities', 'stockActionResolver', 'stockActionImport',
-  'stockActionCatalog', 'stockActionCommit', 'sqlBinding', 'productDetailRule', 'stockSheetWritten', 'importSameFile', 'businessDateWindow', 'salesImportPresent', 'saleStatusResolution', 'financialPrecision',
+  'stockActionCatalog', 'stockActionCommit', 'sqlBinding', 'productDetailRule', 'stockSheetWritten', 'importRowsWritten', 'importSameFile', 'businessDateWindow', 'salesImportPresent', 'saleStatusResolution', 'financialPrecision',
   'branchRoles', 'importBranchAuthority', 'stockReceiptGate',
   'phone',
   // productIdentity carries identityBarcodeKeySql -- the ONE SQL spelling of the

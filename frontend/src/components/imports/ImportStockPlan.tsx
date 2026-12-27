@@ -31,11 +31,13 @@ export function useImportPlan(jobId: string | number, waiting: boolean, revision
 }
 
 /** The step before an import is applied: rows left out, products that go to 0, stock from and to, fields from and to. */
-export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirmed, disabled = false }: {
+export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirmed, onWriteAgain, disabled = false }: {
   plan: ImportPlan
   t: TranslateFn
   zeroConfirmed: boolean
   onZeroConfirmed: (confirmed: boolean) => void
+  /** The person has the rows an earlier import wrote written once more. */
+  onWriteAgain?: () => void
   disabled?: boolean
 }) {
   const tr = (key: string, fallback: string): string => {
@@ -70,6 +72,26 @@ export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirme
         <section className="rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-900/60 dark:bg-amber-950/30" role="alert">
           <h4 className="font-semibold">{fillCount(tr('import_plan_same_file', 'This file was already imported on {date} by {person}.'), { date: fmtDateTime24(plan.sameFile.at), person: plan.sameFile.by })}</h4>
           <p className="mt-0.5">{plan.sameFile.counted ? tr('import_plan_same_file_counted', 'What it wrote then is not written again.') : plan.sameFile.sales ? tr('import_plan_same_file_sales', 'If you confirm, sales without a receipt number are booked a second time.') : tr('import_plan_same_file_again', 'If you confirm, its stock is written a second time.')}</p>
+        </section>
+      ) : null}
+      {plan.known?.count ? (
+        <section className="rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-900/60 dark:bg-amber-950/30">
+          <h4 className="font-semibold">{fillCount(tr('import_plan_known', '{count} row(s) are already written and are left out'), { count: importQuantityText(plan.known.count) })}</h4>
+          {plan.known.imports.map((earlier) => (
+            <details key={earlier.id} className="mt-1" open={plan.known!.count <= 10}>
+              <summary className="cursor-pointer">{fillCount(tr('import_plan_known_by', 'Import of {date} by {person}'), { date: fmtDateTime24(earlier.at), person: earlier.by })} · {importQuantityText(earlier.count)}</summary>
+              <ul className="ml-4 mt-0.5 max-h-40 overflow-y-auto">
+                {plan.known!.rows.filter((row) => row.id === earlier.id).map((row) => <li key={row.rowNumber} className="break-words">{tr('row', 'Row')} {row.rowNumber} · {row.name}</li>)}
+              </ul>
+              <div className="ml-4">{more(plan.known!.rows.filter((row) => row.id === earlier.id).length, earlier.count)}</div>
+            </details>
+          ))}
+          {onWriteAgain ? (
+            <p className="mt-2">
+              {tr('import_plan_known_why', 'Did the same really happen a second time?')}{' '}
+              <button type="button" className="font-semibold underline" disabled={disabled} onClick={onWriteAgain}>{tr('import_plan_known_again', 'Write these rows again')}</button>
+            </p>
+          ) : null}
         </section>
       ) : null}
       {refused?.count ? (
