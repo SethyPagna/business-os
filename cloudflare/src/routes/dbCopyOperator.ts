@@ -7,7 +7,7 @@
 //           anybody was seen lately (people_active), the acting user too, with the number and no name; no way to force it.
 //           Refused without a word to search for (search_terms_missing), and while the database holds a table the copy
 //           would leave behind (table_not_planned, with the names)
-//   status  where the job is
+//   status  where the job is; with no job to show while a move holds the lock, `unknown_job` names the one that does
 //   resume  queue an interrupted job again
 //   verify  compare everything again
 //   abort   on the OLD database: stop the job and lift the lock
@@ -37,7 +37,7 @@ const ACTIONS = ['begin', 'status', 'resume', 'verify', 'abort', 'unlock'] as co
 
 type Outcome = { status: number; body: Record<string, unknown> }
 const done = (job: CopyJob): Outcome => ({ status: 200, body: { ok: true, ...copySummary(job) } })
-const refused = (refusal: string, more: { count?: number; tables?: string[] } = {}): Outcome => ({ status: 409, body: { ok: false, code: 'refused', refusal, ...more } })
+const refused = (refusal: string, more: { count?: number; tables?: string[]; jobId?: string } = {}): Outcome => ({ status: 409, body: { ok: false, code: 'refused', refusal, ...more } })
 
 async function actorOf(env: Env, id: unknown): Promise<SessionUser | null> {
   if (!Number.isSafeInteger(id) || (id as number) < 1) return null
@@ -73,6 +73,22 @@ async function shopInUse(env: Env): Promise<Outcome | null> {
   return seen?.n ? refused('people_active', { count: seen.n }) : null
 }
 
+/** The job that holds writing on the database in use, if a move does: what `abort` takes. */
+async function holder(env: Env): Promise<{ jobId?: string }> {
+  const held = await getMaintenance(env)
+  return held?.mode === 'database-move' ? { jobId: held.jobId } : {}
+}
+
+/** Gives the lock of a move that did not start back. When that fails the shop stays locked, and the answer says by which job. */
+async function giveBack(env: Env, jobId: string): Promise<Outcome | null> {
+  try {
+    await endDatabaseMove(env, jobId)
+    return null
+  } catch {
+    return refused('lock_left', { jobId })
+  }
+}
+
 async function begin(env: Env, body: Record<string, unknown>): Promise<Outcome> {
   const direction = directionOf(body.direction)
   const actor = await actorOf(env, body.actorId)
@@ -93,16 +109,14 @@ async function begin(env: Env, body: Record<string, unknown>): Promise<Outcome> 
   try {
     // Looked at again under the lock: a shift can be opened, or a till come back, between the first look and the lock.
     const since = await shopInUse(env)
-    if (since) {
-      await endDatabaseMove(env, jobId)
-      return since
-    }
+    if (since) return await giveBack(env, jobId) ?? since
     // Before the job exists, so the copy includes the row.
     await audit(env, actor.id, actor.username, 'database_move_begin', 'system', jobId, { direction })
     job = await createCopyJob(ends, { jobId, pageRows: body.pageRows, searchTerms: body.searchTerms })
     await queueJob(env, job)
   } catch (error) {
-    await endDatabaseMove(env, jobId)
+    const left = await giveBack(env, jobId)
+    if (left) return left
     throw error
   }
   return done(job)
@@ -170,19 +184,25 @@ async function abort(env: Env, jobId: string, body: Record<string, unknown>): Pr
 async function act(env: Env, action: (typeof ACTIONS)[number], body: Record<string, unknown>): Promise<Outcome> {
   if (action === 'begin') return begin(env, body)
   const jobId = body.jobId
-  if (typeof jobId !== 'string' || !DATABASE_MOVE_JOB_ID.test(jobId)) return refused('bad_job_id')
+  if (typeof jobId !== 'string' || !DATABASE_MOVE_JOB_ID.test(jobId)) {
+    const lock = action === 'status' ? await holder(env) : {}
+    return lock.jobId ? refused('unknown_job', lock) : refused('bad_job_id')
+  }
   if (action === 'unlock') return unlock(env, jobId, body)
   if (action === 'abort') return abort(env, jobId, body)
   if (action === 'status') {
     const here = await jobHere(env, jobId)
     if (here) return done(here)
+    // A lock can be left with no job behind it (lock_left): asked about any other job, the answer names that one.
+    const lock = await holder(env)
+    if (lock.jobId && lock.jobId !== jobId) return refused('unknown_job', lock)
   }
   // The lock names the direction, so the caller need not repeat it while the job holds it.
   const held = body.direction === undefined ? await getMaintenance(env) : null
   const ends = copyEnds(env, directionOf(held?.mode === 'database-move' && held.jobId === jobId ? held.direction : body.direction))
   if (action === 'status') {
     const there = await readCopyJob(ends.target, jobId)
-    return there ? done(there.job) : refused('unknown_job')
+    return there ? done(there.job) : refused('unknown_job', await holder(env))
   }
   const job = action === 'resume' ? await resumeCopyJob(ends, jobId) : await reverifyCopyJob(ends, jobId)
   await queueJob(env, job)

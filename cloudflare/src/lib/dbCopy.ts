@@ -537,6 +537,10 @@ class Run {
       if (at >= searched.length * this.job.searchTerms.length) {
         const differs = this.job.search.find((check) => !check.same)
         if (differs) throw new CopyRefusal('search_differs', differs.table)
+        for (const table of searched) {
+          const code = `search_found_nothing:${table}`
+          if (!this.job.search.some((check) => check.table === table && check.source > 0) && !this.job.warnings.includes(code)) this.job.warnings.push(code)
+        }
         return this.compareFigures()
       }
       await this.compareSearch(searched[at % searched.length], Math.floor(at / searched.length))

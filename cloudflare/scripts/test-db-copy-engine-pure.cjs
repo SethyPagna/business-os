@@ -113,6 +113,20 @@ async function longKhmerRows() {
   console.log(`PASS long Khmer rows: ${rowsRead} rows read for ${rows}, within three each and one page`)
 }
 
+/** A search word that finds nothing in an index compares nothing there: the job says which index. */
+async function searchFindsNothing() {
+  const w = world()
+  await started(w, { searchTerms: ['qqqqq', 'Cream'] })
+  const { outcome, job } = await finished(w)
+  assert.equal(outcome, 'verified', JSON.stringify(job.failure))
+  const indexes = [...new Set(job.search.map((check) => check.table))].sort()
+  const empty = indexes.filter((table) => job.search.every((check) => check.table !== table || check.source === 0))
+  assert.ok(empty.length >= 1 && !empty.includes('products_fts'), `control: ${empty.length} of ${indexes.length} indexes find nothing`)
+  assert.deepEqual(job.warnings.filter((code) => code.startsWith('search_found_nothing')), empty.map((table) => `search_found_nothing:${table}`))
+  w.server.close()
+  console.log(`PASS warned: ${empty.length} of ${indexes.length} search indexes in which no word found anything`)
+}
+
 async function interrupted() {
   const w = withFees(world())
   await started(w, { pageRows: 25 })
@@ -455,7 +469,7 @@ async function wayBack() {
 }
 
 ;(async () => {
-  const all = [fullCopy, longKhmerRows, interrupted, verifierControls, skippedTables, redaction, refusals, wayBack]
+  const all = [fullCopy, longKhmerRows, searchFindsNothing, interrupted, verifierControls, skippedTables, redaction, refusals, wayBack]
   // Names as arguments run those alone, so that a busy laptop can take the file in parts.
   const named = process.argv.slice(2)
   for (const check of all) if (!named.length || named.includes(check.name)) await check()

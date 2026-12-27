@@ -35,7 +35,8 @@ const lengthOn = (value: string, scale: number): string => `(length(CAST(${value
  */
 const columnFigure = (value: string): string => {
   const number = `CASE typeof(${value}) WHEN 'integer' THEN ${value} % ${MOD} WHEN 'real' THEN CAST(round(${value} * 10000) AS INTEGER) % ${MOD} WHEN 'text' THEN ${lengthOn(value, 1000003)} ELSE ${lengthOn(value, 1000033)} END`
-  return `count(${value}) || ':' || coalesce(sum((${number}) * (abs(k % 999983) + 1) % ${MOD}), 0)`
+  // The weight is never a multiple of MOD, which would hide the row's value.
+  return `count(${value}) || ':' || coalesce(sum((${number}) * (abs(k % ${MOD - 1}) + 1) % ${MOD}), 0)`
 }
 
 function tableFigureSql(table: string, rid: string, columns: readonly string[], after: string | null, upTo: string | null): string {

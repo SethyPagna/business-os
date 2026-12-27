@@ -187,6 +187,20 @@ async function places() {
   ]) assert.equal(await same(sql), false, label)
   source.close()
   console.log('PASS kinds differ, and trades are seen at the ends of the row numbers')
+
+  // Rows 999,983 apart trade, and the largest remainder meets the largest weight twice, to show it stays inside 64 bits.
+  const wide = (change) => {
+    const db = new DatabaseSync(':memory:')
+    db.exec(`CREATE TABLE made_up(id INTEGER PRIMARY KEY, n); INSERT INTO made_up VALUES (1, 5), (999984, 7), (1000000005, 1000000006), (2000000011, -1000000006), (1000000006, 3)`)
+    if (change) db.exec(change)
+    return db
+  }
+  const alike = async (change) => (await parts(driver(wide()), driver(wide(change)), 'made_up'))[0].same
+  assert.equal(await alike(), true, 'equal, without overflow')
+  assert.equal(await alike('UPDATE made_up SET n = CASE id WHEN 1 THEN 7 ELSE 5 END WHERE id IN (1, 999984)'), false, 'rows 999,983 apart trade')
+  assert.equal(await alike('UPDATE made_up SET n = 1000000005 WHERE id = 1000000005'), false, 'the largest product counts')
+  assert.equal(await alike('UPDATE made_up SET n = 4 WHERE id = 1000000006'), false, 'no row number has a weight that hides its value')
+  console.log('PASS the weight does not repeat within a thousand million rows')
 }
 
 /** A mistyped amount or quantity near the 64-bit limit of ten-thousandths is compared like any other. */
@@ -217,6 +231,15 @@ async function hiddenTable() {
   const wrong = await loadDbCopyWith([['dbCopyCore.ts', 'hidden(row.name) || hidden(row.tbl_name) || !row.sql', "hidden(row.name) || hidden(row.tbl_name) || !row.sql || row.name === 'stock_transfers'"]])
   assert.deepEqual(wrong.tablesNotPlanned(rows), ['stock_transfers'])
   console.log('PASS a table a wrong rule hides is named')
+
+  // The engines' own tables are known by their exact names: any other that starts like one is a table the copy would lose.
+  const db = migrated()
+  const listed = () => core.tablesNotPlanned(db.prepare('SELECT type, name, tbl_name, sql FROM sqlite_master').all())
+  for (const name of ['_cf_KV', '_cf_METADATA', '_cf_ALARM', '_cf_EXTERNALS', '_litestream_seq', '_litestream_lock', 'libsql_wasm_func_table', 'libsql_vector_meta_shadow']) db.exec(`CREATE TABLE ${name}(id)`)
+  assert.deepEqual(listed(), [], 'the engines\' own')
+  for (const name of ['_cf_notes', '_litestream', 'libsql_orders']) db.exec(`CREATE TABLE ${name}(id)`)
+  assert.deepEqual(listed(), ['_cf_notes', '_litestream', 'libsql_orders'])
+  console.log('PASS only the exact names of the engines are left without a word')
 }
 
 async function large() {

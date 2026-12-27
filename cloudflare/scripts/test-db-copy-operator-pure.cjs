@@ -337,6 +337,31 @@ async function inUseSinceTheFirstLook() {
   await nothingLeft(world, 'unreadable')
   world.close()
   console.log('PASS a shift or a till between the first look and the lock is refused and the lock given back, also when the second look fails')
+
+  // The lock cannot be given back either. The answer names the job that holds it, and so does `status`, whatever it is asked.
+  for (const [label, happens] of [['refused', cases[0][1]], ['unreadable', null]]) {
+    const stuck = await boot()
+    const till = tillOf(stuck)
+    const db = stuck.env.DB
+    let held = false
+    const failing = watched(db, () => { held = true; happens?.(stuck, till) }, () => { if (held && !happens) throw new Error('D1 is gone') })
+    stuck.env = { ...stuck.env, DB: { ...failing, prepare: (sql) => {
+      if (held && /^DELETE FROM system_flags WHERE key = \? AND value = \?/.test(sql)) throw new Error('D1 is gone')
+      return failing.prepare(sql)
+    } } }
+    const left = await stuck.operator('begin', { direction: 'to-turso', actorId: stuck.actorId })
+    const { jobId } = left.json ?? {}
+    assert.deepEqual([left.status, left.json], [409, { ok: false, code: 'refused', refusal: 'lock_left', jobId }], label)
+    stuck.env = { ...stuck.env, DB: db }
+    assert.ok(stuck.lockOf(stuck.data).includes(jobId), `${label}: the lock is there`)
+    for (const asked of [{ jobId }, { jobId: 'another-job-0001' }, {}]) {
+      assert.deepEqual((await stuck.operator('status', asked)).json, { ok: false, code: 'refused', refusal: 'unknown_job', jobId }, `${label}: status ${JSON.stringify(asked)}`)
+    }
+    assert.equal((await stuck.operator('abort', { jobId, actorId: stuck.actorId })).status, 200, `${label}: abort lifts it`)
+    assert.ok((await write(stuck, `after-${label}`)).status < 300, `${label}: the shop writes`)
+    stuck.close()
+  }
+  console.log('PASS a lock that cannot be given back is answered lock_left, and status and abort find it')
 }
 
 /** What a start needs so that everything is compared, and what the answer says was not. */
@@ -501,7 +526,6 @@ function dieAfter(world, survive) {
   return { died: () => seen > survive, restore: () => { world.server.fetch = real } }
 }
 
-/** `unlock` cut off after each of Turso's answers: the shop can still go back, or the move completed. Never neither, never both. */
 /** A job verified by a version that compared no figures is not opened on its word. */
 async function unlockWithoutFigures() {
   const { world, jobId, onD1 } = await verified()
@@ -519,6 +543,7 @@ async function unlockWithoutFigures() {
   console.log('PASS a job without figures is not unlocked before they are compared')
 }
 
+/** `unlock` cut off after each of Turso's answers: the shop can still go back, or the move completed. Never neither, never both. */
 async function unlockCutOff() {
   let cut = 0
   for (;; cut += 1) {
