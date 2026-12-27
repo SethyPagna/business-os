@@ -1825,7 +1825,6 @@ async function routeOnce<T = any>(
   const retryTimedOutRead = typeof options === 'boolean' ? true : options?.retryTimedOutRead !== false
   const callerSignal = typeof options === 'boolean' ? undefined : options?.signal
   throwIfRequestAborted(callerSignal)
-  const browserExplicitlyOffline = typeof navigator !== 'undefined' && navigator.onLine === false
 
   // ?€?€ Reads ?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€
   if (!isWrite) {
@@ -1872,81 +1871,80 @@ async function routeOnce<T = any>(
           return cached
         }
 
-        // No cache ??try server (skip if known offline)
-        if ((_serverOnline || readServerBaseUrl) && !browserExplicitlyOffline || !localFn) {
-          // Request deduplication: if same request already in flight, wait for it instead of re-requesting
-          if (hasReusableInflight(channel)) {
-            if (localFn) {
-              if (raceLocalFallback) {
-                return raceServerReadWithLocalFallback(channel, _inflight[channel], localFn, token, t0, 'cache-dedup', HEALTHY_SERVER_LOCAL_FALLBACK_MS, callerSignal)
-              }
-              logCall(channel, 'cache-dedup', Date.now() - t0)
-              return _inflight[channel]
+        // No cache: ask the server, whatever navigator.onLine says (a VPN or an iPhone home-screen app can leave it false with a
+        // working server). A real loss of signal fails in the fetch, and an empty local copy is then never shown as "nothing here".
+        // Request deduplication: if same request already in flight, wait for it instead of re-requesting
+        if (hasReusableInflight(channel)) {
+          if (localFn) {
+            if (raceLocalFallback) {
+              return raceServerReadWithLocalFallback(channel, _inflight[channel], localFn, token, t0, 'cache-dedup', HEALTHY_SERVER_LOCAL_FALLBACK_MS, callerSignal)
             }
             logCall(channel, 'cache-dedup', Date.now() - t0)
             return _inflight[channel]
           }
+          logCall(channel, 'cache-dedup', Date.now() - t0)
+          return _inflight[channel]
+        }
 
-          const searchGroup = typeof options === 'object' ? options.searchGroup : undefined
-          const groupCtrl = searchGroup ? beginSearchGroup(searchGroup) : null
-          const promise = trackCacheRead(token, () => tryServerReadWithRetry(serverFn, groupCtrl?.signal || callerSignal, retryTimedOutRead).then(result => {
-            throwIfRequestAborted(callerSignal)
-            _successfulServerReads.add(promise)
-            cacheReadResult(token, result)
-            setServerHealth(true)
-            logCall(channel, 'server', Date.now() - t0)
-            clearInflight(channel, promise)
-            if (searchGroup && groupCtrl) endSearchGroup(searchGroup, groupCtrl)
-            return result
-          }).catch(e => {
-            clearInflight(channel, promise)
-            if (searchGroup && groupCtrl) endSearchGroup(searchGroup, groupCtrl)
-            throw e
-          }))
+        const searchGroup = typeof options === 'object' ? options.searchGroup : undefined
+        const groupCtrl = searchGroup ? beginSearchGroup(searchGroup) : null
+        const promise = trackCacheRead(token, () => tryServerReadWithRetry(serverFn, groupCtrl?.signal || callerSignal, retryTimedOutRead).then(result => {
+          throwIfRequestAborted(callerSignal)
+          _successfulServerReads.add(promise)
+          cacheReadResult(token, result)
+          setServerHealth(true)
+          logCall(channel, 'server', Date.now() - t0)
+          clearInflight(channel, promise)
+          if (searchGroup && groupCtrl) endSearchGroup(searchGroup, groupCtrl)
+          return result
+        }).catch(e => {
+          clearInflight(channel, promise)
+          if (searchGroup && groupCtrl) endSearchGroup(searchGroup, groupCtrl)
+          throw e
+        }))
 
-          _inflight[channel] = promise
-          _inflightScopes.set(promise, scope)
-          _inflightStartedAt[channel] = Date.now()
+        _inflight[channel] = promise
+        _inflightScopes.set(promise, scope)
+        _inflightStartedAt[channel] = Date.now()
 
-          if (localFn && raceLocalFallback) {
-            return raceServerReadWithLocalFallback(channel, promise, localFn, token, t0, '', HEALTHY_SERVER_LOCAL_FALLBACK_MS, callerSignal)
-          } else {
-            try {
-              return await promise
-            } catch (e) {
-              if (isAbortError(e)) {
-                // Superseded by a newer search in the same group -- not a
-                // real failure, so skip noteReadFailure (which would
-                // otherwise wrongly mark the server unhealthy) and skip the
-                // local-fallback read (the caller's own tracked-request-id
-                // check already discards whatever this resolves to, so
-                // reading local data for it would be pure waste).
-                logCall(channel, 'search-superseded', Date.now() - t0, false)
-                throw e
-              }
-              if (isApiVersionMismatchError(e)) {
-                logCall(channel, 'api-version-mismatch', Date.now() - t0, false)
-                throw e
-              }
-              if (isReadAuthorizationError(e)) {
-                logCall(channel, 'auth-required', Date.now() - t0, false)
-                throw e
-              }
-              noteReadFailure(channel, e, 'local-fallback', t0)
-              if (localFn) {
-                throwIfRequestAborted(callerSignal)
-                const localResult = await localFn(callerSignal)
-                throwIfRequestAborted(callerSignal)
-                if (hasUsableLocalData(localResult)) {
-                  cacheReadResult(token, localResult)
-                  logCall(channel, 'local-fallback', Date.now() - t0)
-                  return localResult
-                }
-              }
-              // Nothing usable to fall back to -- surface the real failure
-              // instead of silently resolving as an empty-but-successful read.
+        if (localFn && raceLocalFallback) {
+          return raceServerReadWithLocalFallback(channel, promise, localFn, token, t0, '', HEALTHY_SERVER_LOCAL_FALLBACK_MS, callerSignal)
+        } else {
+          try {
+            return await promise
+          } catch (e) {
+            if (isAbortError(e)) {
+              // Superseded by a newer search in the same group -- not a
+              // real failure, so skip noteReadFailure (which would
+              // otherwise wrongly mark the server unhealthy) and skip the
+              // local-fallback read (the caller's own tracked-request-id
+              // check already discards whatever this resolves to, so
+              // reading local data for it would be pure waste).
+              logCall(channel, 'search-superseded', Date.now() - t0, false)
               throw e
             }
+            if (isApiVersionMismatchError(e)) {
+              logCall(channel, 'api-version-mismatch', Date.now() - t0, false)
+              throw e
+            }
+            if (isReadAuthorizationError(e)) {
+              logCall(channel, 'auth-required', Date.now() - t0, false)
+              throw e
+            }
+            noteReadFailure(channel, e, 'local-fallback', t0)
+            if (localFn) {
+              throwIfRequestAborted(callerSignal)
+              const localResult = await localFn(callerSignal)
+              throwIfRequestAborted(callerSignal)
+              if (hasUsableLocalData(localResult)) {
+                cacheReadResult(token, localResult)
+                logCall(channel, 'local-fallback', Date.now() - t0)
+                return localResult
+              }
+            }
+            // Nothing usable to fall back to -- surface the real failure
+            // instead of silently resolving as an empty-but-successful read.
+            throw e
           }
         }
       }
