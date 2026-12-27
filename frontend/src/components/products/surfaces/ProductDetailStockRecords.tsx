@@ -9,6 +9,7 @@ import EntityLink from '../../shared/EntityLink.tsx'
 import RecordDetailFloat from '../../shared/RecordDetailFloat.tsx'
 import { RecordChangeTable } from '../../shared/RecordsFloat.tsx'
 import { queueEntitySearch } from '../../shared/entityLinkFocus.ts'
+import { hubAnchor } from '../../shared/hubNavigation.ts'
 import { saleLinkTarget } from '../../sales/salesFocus.ts'
 import { getStockLedger } from '../../../api/productReadTransport.ts'
 import { getEntityAuditRecords } from '../../../api/auditLogTransport.ts'
@@ -200,9 +201,9 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts }: {
       const found = await getReturn(returnId) as { sale_id?: number | null; receipt_number?: string | null }
       if (Number(found?.sale_id) > 0) {
         const target = saleLinkTarget(found.sale_id, found.receipt_number)
-        queueEntitySearch('sales', target.search, 'hub:sales:sales', target.focus)
-        navigateTo?.('sales', 'hub:sales:sales')
-      } else navigateTo?.('sales', 'hub:sales:returns')
+        queueEntitySearch('sales', target.search, hubAnchor('sales', 'sales'), target.focus)
+        navigateTo?.('sales', hubAnchor('sales', 'sales'))
+      } else navigateTo?.('sales', hubAnchor('sales', 'returns'))
     } catch (error) {
       notify(errorText(error), 'error')
     }
@@ -325,7 +326,7 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts }: {
     <div className="space-y-1">
       {data.error ? <div role="alert" className="ui-error"><Sentences text={data.error} /></div> : null}
       {data.loading ? (
-        <p className="py-2 text-center text-xs text-gray-400">{tr('loading', 'Loading')}...</p>
+        <p className="py-2 text-center text-xs text-gray-400">{tr('loading', 'Loading...')}</p>
       ) : (
         <>
           {data.entries.map((entry) => entry.kind === 'movement' ? movementRow(entry.row) : editRow(entry.record))}
@@ -337,7 +338,7 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts }: {
               disabled={data.loadingMore}
               className="w-full rounded-lg border border-dashed border-gray-200 py-1.5 text-center text-xs text-gray-500 transition hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-400 dark:hover:bg-gray-800"
             >
-              {data.loadingMore ? `${tr('loading', 'Loading')}...` : `${tr('load_more', 'Load more')} (${data.movements.length}/${data.total})`}
+              {data.loadingMore ? tr('loading', 'Loading...') :`${tr('load_more', 'Load more')} (${data.movements.length}/${data.total})`}
             </button>
           ) : null}
           {data.moreEdits && (data.complete || !data.history) ? <p className="py-1 text-center text-[11px] leading-relaxed text-gray-400">{tr('stock_records_older_edits', 'Older changes are in the Audit Log')}</p> : null}

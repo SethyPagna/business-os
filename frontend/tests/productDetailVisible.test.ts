@@ -29,7 +29,8 @@ const mount = async (props: Record<string, unknown>) => {
   return surface
 }
 const priceRows = (surface: MountedSurface) => surface.findAll(node => node.getAttribute('data-detail-price-row') !== null).map(node => node.getAttribute('data-detail-price-row'))
-const text = (surface: MountedSurface) => surface.text().replace(/\s+/g, ' ')
+// The Stock records chip (the audit right) is not a stock figure; its label is left out of the "no stock row" reading.
+const text = (surface: MountedSurface) => surface.text().replace(/\s+/g, ' ').replace(/Stock records|stock_records/g, '')
 const settleReads = async (surface: MountedSurface) => { await surface.settle({}) }
 
 const cases: Array<[string, () => Promise<void>]> = [

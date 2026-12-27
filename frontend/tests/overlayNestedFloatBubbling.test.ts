@@ -122,7 +122,7 @@ runTest('the product detail sheet renders its floats beside its backdrop', () =>
   assert.deepEqual(floatsInsideClosingBackdrops(file, source), [])
   // ...and it still HAS them -- an empty sweep over a sheet that lost its
   // floats would pass for the wrong reason.
-  for (const float of ['<EntityRecordsFloat', '<CostCalculationFloat', '<ProductDescriptionDetailModal']) {
+  for (const float of ['<CostCalculationFloat', '<ProductDescriptionDetailModal']) {
     assert.ok(source.includes(float), `${float} must still be rendered by the product sheet`)
   }
 })

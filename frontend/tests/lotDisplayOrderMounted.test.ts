@@ -38,6 +38,7 @@ try {
     app,
     doubles: { 'api/batchesTransport.ts': { getProductBatches: async () => ({ batches: fifoLots }) } },
   })
+  await manage.click(manage.find((node) => node.getAttribute('data-received-empty') !== null, 'the row holding dates with no stock'))
   assert.deepEqual(
     order(manage.text(), ['05/10/2026', '20/09/2026', '15/08/2026', '01/07/2026']),
     ['05/10/2026', '20/09/2026', '01/07/2026', '15/08/2026'],

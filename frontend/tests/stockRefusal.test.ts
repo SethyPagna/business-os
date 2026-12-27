@@ -88,7 +88,7 @@ runTest('a stock-in line correction reads "Stock-in correction", never "Remove S
 
 runTest('every surface that labels ONE recorded row uses the row label, so a correction never reads "Remove Stock"', () => {
   for (const file of [
-    'src/components/products/StockChangeSection.tsx', 'src/components/products/surfaces/ProductDetailReport.tsx',
+    'src/components/products/StockChangeSection.tsx', 'src/components/products/surfaces/ProductDetailStockRecords.tsx',
     'src/components/inventory/MovementDetailFloat.tsx', 'src/components/inventory/ProductHistoryPreviewModal.tsx',
     'src/components/inventory/InventoryMovementsSurface.tsx',
   ]) {

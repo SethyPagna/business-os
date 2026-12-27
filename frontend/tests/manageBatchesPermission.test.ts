@@ -58,6 +58,9 @@ try {
   await test('a role that can adjust stock gets Edit on every lot and Deactivate on the active one; Edit opens the quantity correction', async () => {
     const surface = await mount({ canEditBatches: true })
     try {
+      // A date with no stock sits behind its own row.
+      const emptyRow = surface.findAll((node) => node.getAttribute('data-received-empty') !== null)[0]
+      if (emptyRow) await surface.click(emptyRow)
       assert.equal(buttons(surface, 'edit').length, lots.length, 'Edit on both lots')
       assert.equal(buttons(surface, 'Deactivate').length, 1, 'Deactivate only on the active lot')
       await surface.click(buttons(surface, 'edit')[0])
