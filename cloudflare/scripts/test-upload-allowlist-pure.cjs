@@ -250,6 +250,7 @@ const imageVariantStore = loadTs('lib/imageVariantStore.ts', {
 
 const filesRoute = loadTs('routes/files.ts', {
   hono: { Hono },
+  '../lib/filterPicks': loadTs('lib/filterPicks.ts'),
   '../lib/auth': { requireAuth: async (c, next) => {
     if (!c.env.TEST_USER) return c.json({ error: 'Unauthorized' }, 401)
     c.set('user', c.env.TEST_USER)

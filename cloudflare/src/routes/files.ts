@@ -18,6 +18,7 @@ import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion } from '../lib/cache'
 import type { Env } from '../index'
 import { actorSnapshot } from '../lib/actorSnapshot'
+import { anyOfSql, filterWords } from '../lib/filterPicks'
 
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
 app.use('*', requireAuth)
@@ -261,8 +262,15 @@ app.get('/', async (c) => {
   if (search.length > MAX_FILE_SEARCH_LENGTH) {
     return c.json({ error: `Search must be ${MAX_FILE_SEARCH_LENGTH} characters or fewer` }, 400)
   }
-  const mediaType = (c.req.query('mediaType') || 'all').toLowerCase()
-  if (!ALLOWED_MEDIA_TYPES.has(mediaType)) {
+  const rawMediaType = (c.req.query('mediaType') || 'all').toLowerCase()
+  let mediaTypes: string[]
+  try {
+    mediaTypes = filterWords(rawMediaType)
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    return c.json({ error: error.message }, 400)
+  }
+  if (mediaTypes.some((type) => !ALLOWED_MEDIA_TYPES.has(type)) || (!mediaTypes.length && !rawMediaType.includes('all'))) {
     return c.json({ error: 'Invalid media type filter' }, 400)
   }
   const pageSize = Math.min(MAX_FILE_PAGE_SIZE, Math.max(1, Number.parseInt(c.req.query('pageSize') || String(DEFAULT_FILE_PAGE_SIZE), 10) || DEFAULT_FILE_PAGE_SIZE))
@@ -281,9 +289,9 @@ app.get('/', async (c) => {
     where.push(`(lower(original_name) LIKE @search OR lower(COALESCE(reference_product_name, '')) LIKE @search)`)
     params.search = `%${search.toLowerCase()}%`
   }
-  if (mediaType !== 'all') {
-    where.push('media_type = @mediaType')
-    params.mediaType = mediaType
+  // Every type picked is no filter, so a row without a type is listed as before.
+  if (mediaTypes.length && ![...ALLOWED_MEDIA_TYPES].every((type) => type === 'all' || mediaTypes.includes(type))) {
+    where.push(anyOfSql('media_type', 'mediaType', mediaTypes, params))
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
 
