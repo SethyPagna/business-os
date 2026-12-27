@@ -1417,7 +1417,7 @@ export default function Users() {
   }
 
   const handleDeleteRole = async (role: RoleRecord): Promise<void> => {
-    if (!canManage) return notify(t('no_permission') || 'No permission', 'error')
+    if (!canManage) return notify(t('no_permission') || 'No Permission', 'error')
     if (role?.is_system) return notify(tr('system_role_edit_locked', 'System roles cannot be edited here.'), 'error')
     const assignedCount = assignedCounts.get(Number(role.id)) ?? 0
     if (assignedCount > 0) {
