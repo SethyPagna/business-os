@@ -19,7 +19,7 @@ raw.exec(`CREATE TABLE returns(id INTEGER PRIMARY KEY,created_at TEXT,return_sco
   total_refund_usd REAL DEFAULT 0,total_refund_khr REAL DEFAULT 0, owed_reduction_usd REAL NOT NULL DEFAULT 0, refund_currency TEXT,supplier_compensation_usd REAL DEFAULT 0,
   supplier_compensation_khr REAL DEFAULT 0,supplier_loss_usd REAL DEFAULT 0,supplier_loss_khr REAL DEFAULT 0,
   reason TEXT,return_type TEXT,customer_id INTEGER,replacement_sale_id INTEGER,sale_id INTEGER);
-  CREATE TABLE sales(id INTEGER PRIMARY KEY,receipt_number TEXT,total_usd REAL,money_precision_version INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE sales(id INTEGER PRIMARY KEY,receipt_number TEXT,total_usd REAL,money_precision_version INTEGER NOT NULL DEFAULT 0,sale_status TEXT);
   CREATE TABLE customers(id INTEGER PRIMARY KEY,is_anonymous INTEGER);
   CREATE TABLE return_items(id INTEGER PRIMARY KEY,return_id INTEGER,stock_action TEXT);
   INSERT INTO returns(id,created_at,return_scope,status,branch_id,total_refund_usd,reason,return_type) VALUES
@@ -54,6 +54,12 @@ new Function('exports', 'require', 'module', compile(fs.readFileSync(path.join(r
     new Function('exports', compile(['refundCashUsdSql', 'refundDrawerUsdSql', 'refundDrawerKhrSql']
       .map(fn => extract('lib/shiftReconciliation.ts', fn)).join('\n')))(drawer.exports)
     return drawer.exports
+  }
+  // The totals leave out a return whose sale was cancelled, by the shared rule.
+  if (name === '../lib/salesAnalytics') {
+    const analytics = { exports: {} }
+    new Function('exports', compile(extract('lib/salesAnalytics.ts', 'returnSaleCancelledSql')))(analytics.exports)
+    return analytics.exports
   }
   // P2.8 (6.0.1046): the real phone modules (the Returns list search takes a PhoneSearchAccess).
   if (Object.prototype.hasOwnProperty.call(phoneDeps, name)) return phoneDeps[name]

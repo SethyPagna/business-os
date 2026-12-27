@@ -73,7 +73,9 @@ export async function readRecordExport(
   })
 }
 
-export function recordExportTotals(kind: 'returns' | 'expenses', rows: readonly Record<string, unknown>[]) {
+/** Totals of the exported rows. A return whose sale was cancelled is listed but in no total (lib/salesAnalytics.ts returnSaleCancelledSql). */
+export function recordExportTotals(kind: 'returns' | 'expenses', listed: readonly Record<string, unknown>[]) {
+  const rows = kind === 'returns' ? listed.filter((row) => !Number(row.sale_cancelled)) : listed
   const total = (key: string, places: number) => rows.reduce((sum, row) => sum.add(ReportExactDecimal.recorded((row[key] ?? 0) as string | number)),
     ReportExactDecimal.zero()).toNumber(places)
   return kind === 'returns' ? { count: rows.length, refund_usd: total('refund_usd', 2) }

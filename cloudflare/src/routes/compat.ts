@@ -20,7 +20,7 @@ import { searchableColumnSql } from '../lib/phoneSearchGuard'
 import { readAuditLogPage } from '../lib/auditLogPage'
 import { COURIER_COST_TEXT_PATTERN, canViewCourierCost, redactAuditRows } from '../lib/courierCostAccess'
 import { getGoogleLoginPublicConfig } from '../lib/googleOauth'
-import { BUCKET_MONEY_PLACES, DASHBOARD_TOP_ROWS, applyLiveProductNames, dashboardRankingRows, getSalesTotalsAndPeriodSeries, getSalesTotalsWithoutLosses, reportCustomerNameExpr, previousPeriodFilters, shiftWindowBound, shiftWindowWhere, type DashboardProductRow } from '../lib/salesAnalytics'
+import { BUCKET_MONEY_PLACES, DASHBOARD_TOP_ROWS, applyLiveProductNames, dashboardRankingRows, getSalesTotalsAndPeriodSeries, getSalesTotalsWithoutLosses, reportCustomerNameExpr, returnSaleCancelledSql, previousPeriodFilters, shiftWindowBound, shiftWindowWhere, type DashboardProductRow } from '../lib/salesAnalytics'
 import { DASHBOARD_RANKING_ROWS, openDashboardRankingsCache, type DashboardRankingsCacheContext } from '../lib/dashboardRankingsCache'
 import { getFamilyStockAlertPage, type FamilyStockAlertState } from '../lib/familyStockStats'
 import { dashboardExpiringProductsSql, loadDashboardStockOverview, type DashboardStockOverviewContext } from '../lib/dashboardStockOverview'
@@ -267,6 +267,7 @@ async function dashboardSummary(env: Env, query: Record<string, string>, overvie
       WHERE ${dashboardRangeClause('returns', range)}
         AND COALESCE(return_scope, 'customer') = 'customer'
         AND COALESCE(status, 'completed') <> 'cancelled'${saleBranchClause('returns')}
+        AND NOT ${returnSaleCancelledSql('returns')}
     `).get(params),
     loadDashboardStockOverview(env, overviewCtx),
     db.prepare(`
@@ -358,6 +359,7 @@ async function dashboardAnalytics(env: Env, query: Record<string, string>, user:
         WHERE ${dashboardRangeClause('r', range)}
           AND COALESCE(r.return_scope, 'customer') = 'customer'
           AND COALESCE(r.status, 'completed') <> 'cancelled'${branchClause('r')}
+          AND NOT ${returnSaleCancelledSql('r')}
       )
       SELECT COUNT(*) AS return_count,
              COALESCE(SUM(total_refund_usd), 0) AS refund_usd,

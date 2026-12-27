@@ -64,7 +64,7 @@ import {
   type SaleSettlementSnapshot,
 } from '../lib/saleSettlementAction'
 import { assertSaleRecordBatchBounds, buildSaleRecordEventsInsert, SALE_STATUS_BATCH_MAX_STATEMENTS } from '../lib/saleRecordEvents'
-import { getCustomerSalesTotals, getDeliveryContactTotals, getSalesDayReport, getSalesPeriodSeries, saleStatusExpr, whereActiveSales } from '../lib/salesAnalytics'
+import { getCustomerSalesTotals, getDeliveryContactTotals, getSalesDayReport, getSalesPeriodSeries, returnSaleCancelledSql, saleStatusExpr, whereActiveSales } from '../lib/salesAnalytics'
 import { exportProductSplitFromSnapshot, exportStatusSplitFromSnapshot, readSalesReportSnapshot, readSalesHeaderTotals, salesListFilterReportScope, salesTotalsFromSnapshot, paymentMethodBreakdownFromSnapshot, removalLossesFor, withRemovalLosses, type SalesHeaderTotals } from '../lib/salesAnalytics'
 import { readStoredSalesHeaderTotals } from '../lib/salesDailyHeaderReader'
 import { ReportExactDecimal, ReportMoneyPrecisionError, REPORT_MONEY_MAX_ROWS, REPORT_MONEY_PAGE_SIZE } from '../lib/reportMoneyPrecision'
@@ -6663,6 +6663,7 @@ app.get('/stats-strip', async (c) => {
           ${hasTimeRange ? `AND ${localTimeRangeClause('created_at')}` : ''}
           AND COALESCE(return_scope, 'customer') = 'customer'
           AND COALESCE(status, 'completed') <> 'cancelled'
+          AND NOT ${returnSaleCancelledSql('returns')}
           ${query.branchId ? 'AND branch_id = @branchId' : ''}`
     // a continuous (hours) window or a long dated one pages on the rowid; a short dated one seeks its date index (STRIP_PLUS_ID_MAX_DAYS)
     const rowidWalk=Boolean(continuousWindow)||!(stripWindowDays(startDate,endDate)<=STRIP_PLUS_ID_MAX_DAYS)

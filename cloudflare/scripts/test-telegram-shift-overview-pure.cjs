@@ -104,6 +104,9 @@ sqlite.exec(`
   INSERT INTO returns VALUES (2, 1, '2026-09-23T09:00:00Z', 'completed', NULL, '', 2.5, 10250);
   INSERT INTO returns VALUES (3, 1, '2026-09-23T09:10:00Z', 'cancelled', 'customer', '', 40, 164000);
   INSERT INTO returns VALUES (4, 2, '2026-09-23T09:20:00Z', 'completed', 'customer', '', 60, 246000);
+  -- A return whose sale (5) was cancelled: in no total of returns.
+  ALTER TABLE returns ADD COLUMN sale_id INTEGER;
+  INSERT INTO returns VALUES (5, 1, '2026-09-23T09:30:00Z', 'completed', 'customer', '', 30, 123000, 5);
 `)
 const preparedSql = []
 function d1() {

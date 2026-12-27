@@ -11,7 +11,7 @@ import {
 import type { TelegramLabelKey, TelegramLanguage, TelegramTopicFamily } from './telegramLang'
 import {
   getDeliveryContactTotals, getPaymentMethodBreakdown, getProductSalesRanking, getSalesGroupedTotals, getSalesTotals,
-  recognizedExpr, shiftWindowWhere, whereActiveSales, type SalesFilters, type SalesTotals,
+  recognizedExpr, returnSaleCancelledSql, shiftWindowWhere, whereActiveSales, type SalesFilters, type SalesTotals,
 } from './salesAnalytics'
 // The drawer arithmetic is NOT defined here any more. lib/shiftReconciliation.ts
 // owns it, and the close routes, the current/history reads and this message all
@@ -2220,7 +2220,7 @@ function summaryScope(day: { business_date: string; branch_id: number | null }, 
     filters, params,
     feeWhere: `fees.fee_date >= @startDate AND fees.fee_date <= @endDate${branch('fees')}`,
     returnsWhere: `COALESCE(return_scope, 'customer') = 'customer' AND COALESCE(status, 'completed') <> 'cancelled'
-        AND ${localDateRangeClause('returns.created_at')}${branch('returns')}`,
+        AND ${localDateRangeClause('returns.created_at')}${branch('returns')} AND NOT ${returnSaleCancelledSql('returns')}`,
     runningAtMs: day.business_date === businessToday(nowMs) ? nowMs : null,
   }
 }
