@@ -74,6 +74,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
   useVisualViewportInset()
   const app = useApp()
   const tr = t || app.t || ((key: string) => key)
+  const say = (key: string, english: string): string => { const value = tr(key); return value && value !== key ? value : english }
   // Every password here is the signed-in person's own (in recovery, the
   // administrator's), never the account being recovered.
   const signedInUsername = String(app.user?.username || '')
@@ -154,11 +155,11 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
         return
       }
       // Stay on the identity step so a mistyped password can be retried.
-      setError(result?.error || 'Setup failed')
+      setError(result?.error || say('otp_setup_failed', 'Setup did not work. Try again.'))
       setStep('reauth')
     } catch (setupError: unknown) {
       if (!aliveRef.current || !isTrackedRequestCurrent(setupRequestRef, requestId)) return
-      setError(getErrorMessage(setupError, 'Setup failed'))
+      setError(getErrorMessage(setupError, say('otp_setup_failed', 'Setup did not work. Try again.')))
       setStep('reauth')
     } finally {
       if (aliveRef.current && isTrackedRequestCurrent(setupRequestRef, requestId)) {
@@ -190,7 +191,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
 
   const handleConfirm = useCallback(async () => {
     if (!code || code.length !== 6) {
-      setError('Enter the 6-digit code')
+      setError(say('enter_6_digit_code', 'Enter the 6-digit code'))
       return
     }
     if (!beginSingleAction(actionInFlightRef)) return
@@ -209,10 +210,10 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
         onDone(true)
         return
       }
-      setError(result?.error || 'Invalid code - check your app is synced')
+      setError(result?.error || say('otp_invalid_code', 'Wrong code. Check the time on your phone.'))
     } catch (confirmError: unknown) {
       if (!aliveRef.current || !isTrackedRequestCurrent(actionRequestRef, requestId)) return
-      setError(getErrorMessage(confirmError, 'Failed to confirm code'))
+      setError(getErrorMessage(confirmError, say('otp_confirm_failed', 'The code was not confirmed.')))
     } finally {
       if (aliveRef.current && isTrackedRequestCurrent(actionRequestRef, requestId)) {
         finishSingleAction(actionInFlightRef)
@@ -242,10 +243,10 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
         onDone(false)
         return
       }
-      setError(result?.error || 'Failed to disable')
+      setError(result?.error || say('otp_disable_failed', '2FA was not turned off.'))
     } catch (disableError: unknown) {
       if (!aliveRef.current || !isTrackedRequestCurrent(actionRequestRef, requestId)) return
-      setError(getErrorMessage(disableError, 'Failed to disable'))
+      setError(getErrorMessage(disableError, say('otp_disable_failed', '2FA was not turned off.')))
     } finally {
       if (aliveRef.current && isTrackedRequestCurrent(actionRequestRef, requestId)) {
         finishSingleAction(actionInFlightRef)
@@ -279,10 +280,10 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
         onDone(false)
         return
       }
-      setError(result?.error || 'Failed to reset 2FA')
+      setError(result?.error || say('otp_2fa_reset_failed', '2FA was not reset.'))
     } catch (recoveryError: unknown) {
       if (!aliveRef.current || !isTrackedRequestCurrent(actionRequestRef, requestId)) return
-      setError(getErrorMessage(recoveryError, 'Failed to reset 2FA'))
+      setError(getErrorMessage(recoveryError, say('otp_2fa_reset_failed', '2FA was not reset.')))
     } finally {
       if (aliveRef.current && isTrackedRequestCurrent(actionRequestRef, requestId)) {
         finishSingleAction(actionInFlightRef)
@@ -459,8 +460,8 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
                 ? (tr('otp_recovery_warning') || 'This removes 2FA for {name}, signs it out everywhere, and requires it to enroll again after login.').replace('{name}', targetName || targetUsername || 'this account')
                 : (tr('disable_2fa_warning') || 'Disabling 2FA reduces account security.')}</span>
               <InfoHint label={mode === 'recover' ? (tr('otp_recovery_reset', 'Reset another user’s 2FA') || 'Reset another user’s 2FA') : (tr('disable_2fa') || 'Disable 2FA')} text={mode === 'recover'
-                ? 'Break-glass recovery requires a different signed-in administrator, that administrator’s current password, and an explicit confirmation phrase. The affected account is signed out of every session.'
-                : 'Your current password is required before two-factor authentication can be disabled.'} />
+                ? say('otp_recovery_hint', 'Needs another signed-in admin, that admin\'s password and the confirmation words. The account is signed out everywhere.')
+                : say('otp_disable_password_hint', 'Enter your current password to turn off 2FA.')} />
             </div>
             <div>
               <label htmlFor="otp-disable-password" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{mode === 'recover' ? (tr('your_current_password', 'Your current password')) : (tr('current_password') || 'Current password')}<RequiredMark /></label>

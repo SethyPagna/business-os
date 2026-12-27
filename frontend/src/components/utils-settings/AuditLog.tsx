@@ -201,12 +201,12 @@ function formatLogTime(log: AuditLogRow): string {
   return formatDateTime(log.client_time || log.created_at)
 }
 
-function auditDeviceLabel(log: AuditLogRow | null | undefined): string {
+function auditDeviceLabel(log: AuditLogRow | null | undefined, copy: (key: string, fallbackEn: string) => string): string {
   const captured = String(log?.device_name || '').trim()
   if (captured) return captured
   const action = String(log?.action || '').toLowerCase()
-  if (action.includes('login')) return 'Web login'
-  return 'Web session'
+  if (action.includes('login')) return copy('web_login', 'Web login')
+  return copy('web_session', 'Web session')
 }
 
 // The zone label printed beside each audit time names the zone that time is
@@ -443,7 +443,7 @@ export default function AuditLog() {
       if (loadWatchdogRef.current) window.clearTimeout(loadWatchdogRef.current)
       loadWatchdogRef.current = window.setTimeout(() => {
         if (!aliveRef.current || !isTrackedRequestCurrent(loadRequestRef, requestId) || loadedOnceRef.current) return
-        setError('Audit log is taking longer than expected. Tap Refresh to try again.')
+        setError(copy('audit_load_slow', 'The audit log is taking too long. Press Refresh.'))
       }, 20000)
     }
     try {
@@ -460,9 +460,9 @@ export default function AuditLog() {
         && rows.length === 0
       if (emptyLocalFallback) {
         if (!loadedOnceRef.current) {
-          setError('Audit log is still waiting for the server. No cached entries are available yet.')
+          setError(copy('audit_waiting_server', 'Still waiting for the server. Nothing is saved on this device yet.'))
         } else if (!silent) {
-          setError('Audit log could not refresh right now. Showing the latest loaded data.')
+          setError(copy('audit_refresh_failed', 'Could not refresh. Showing what was loaded last.'))
         }
         return
       }
@@ -481,9 +481,9 @@ export default function AuditLog() {
       if (!aliveRef.current || !isTrackedRequestCurrent(loadRequestRef, requestId)) return
       console.error('Failed to load audit logs:', err)
       if (!silent && !loadedOnceRef.current) {
-        setError(getErrorMessage(err, 'Failed to load audit logs.'))
+        setError(getErrorMessage(err, copy('audit_load_failed', 'The audit log did not load.')))
       } else if (!silent) {
-        setError('Audit log could not refresh right now. Showing the latest loaded data.')
+        setError(copy('audit_refresh_failed', 'Could not refresh. Showing what was loaded last.'))
       }
     } finally {
       if (!aliveRef.current || !isTrackedRequestCurrent(loadRequestRef, requestId)) return
@@ -519,7 +519,7 @@ export default function AuditLog() {
     } catch (err) {
       if (!aliveRef.current || !isTrackedRequestCurrent(loadRequestRef, requestId)) return
       console.error('Failed to load more audit logs:', err)
-      setError(getErrorMessage(err, 'Failed to load audit logs.'))
+      setError(getErrorMessage(err, copy('audit_load_failed', 'The audit log did not load.')))
     } finally {
       if (aliveRef.current && isTrackedRequestCurrent(loadRequestRef, requestId)) setLoadingMore(false)
     }
@@ -607,12 +607,12 @@ export default function AuditLog() {
         entity: formatEntityName(log, vocab),
         user: historyExportField(log.user_name),
         action: actionLabel(log.action),
-        device: auditDeviceLabel(log),
+        device: auditDeviceLabel(log, copy),
         timezone: auditTimezoneLabel(log),
         summary: readableSummary(log) || '',
       })),
     })
-  }, [actionLabel, vocab])
+  }, [actionLabel, copy, vocab])
 
   const handleRefresh = useCallback(() => {
     void load(false)
@@ -688,7 +688,7 @@ export default function AuditLog() {
           <div className="flex items-start gap-2">
             <MonitorSmartphone className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
             <div className="min-w-0 space-y-2">
-              <DetailRow label={t('device') || 'Device'} value={auditDeviceLabel(detailLog)} />
+              <DetailRow label={t('device') || 'Device'} value={auditDeviceLabel(detailLog, copy)} />
               <DetailRow label={t('timezone') || 'Timezone'} value={auditTimezoneLabel(detailLog)} mono />
             </div>
           </div>
