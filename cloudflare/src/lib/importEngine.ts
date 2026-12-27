@@ -108,7 +108,7 @@ import { countUnifiedStockConfirmationRows, sealUnifiedStockAnalyzeConflicts } f
 import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, normalizedBatchLabel, readStockedLots, sheetRowDateUnknown, sheetRowShort, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
 import { parseStockAction, saleGroupKeyFor, stockActionPlanChangesStock } from './stockActionResolver'
 import { applyHistoricalSaleImport, MAX_HISTORICAL_SALE_LINES, planHistoricalSaleReceiptNumbers } from './salesImportCommit'
-import { getUnifiedStockMode, type UnifiedStockResolvedRow } from './stockActionImport'
+import { getUnifiedStockMode, stockSheetRaisesPrice, type UnifiedStockResolvedRow } from './stockActionImport'
 import { branchCanSell, branchRole } from './branchRoles'
 import { businessToday, localDateOf } from './businessDateWindow'
 import { WAREHOUSE_NOT_SELLABLE_ERROR } from './branchRoleGuards'
@@ -584,6 +584,12 @@ export async function productImportChangesPrice(env: Env, job: ImportApplyJob): 
   return productImportResultsChangePrice(getDb(env), await analyzedProductImportRows(env, job, ['update', 'create']), job.policy_json)
 }
 
+/** Approval-time form: the lines of an analyzed stock sheet that would raise the price of a known product. */
+export async function stockSheetLinesRaisingPrice(env: Env, job: ImportApplyJob): Promise<number[]> {
+  const rows = await analyzedProductImportRows(env, job, ['update', 'create'])
+  return rows.filter((row) => stockSheetRaisesPrice(row.data as unknown as UnifiedStockResolvedRow | undefined)).map((row) => row.rowNumber).sort((a, b) => a - b)
+}
+
 export const CONTACT_IMPORT_ADD_DENIED_CODE = 'contact_import_add_not_allowed'
 export const CONTACT_IMPORT_EDIT_DENIED_CODE = 'contact_import_edit_not_allowed'
 
@@ -644,7 +650,7 @@ export async function assertCurrentImportApplyAuthority(
 
   const allowProductImageWrites = job.type !== 'products' || getActionTier(actor, 'products', 'image') === 'full'
   const allowProductSupplierWrites = job.type !== 'products' || getActionTier(actor, 'products', 'supplier') !== 'none'
-  const allowProductPriceWrites = job.type !== 'products' || getActionTier(actor, 'products', 'price') !== 'none'
+  const allowProductPriceWrites = (job.type !== 'products' && job.type !== 'stock_actions') || getActionTier(actor, 'products', 'price') !== 'none'
   // Stock is an inventory adjust, which only a full grant holds (like a fold's starting quantity and a stock session).
   // The same grant gates an inventory or stock-actions file: inventory:import alone never allowed it to move stock.
   const allowProductStockWrites = !isStockAdjustImportType(job.type) || getActionTier(actor, 'inventory', 'adjust') === 'full'
@@ -6495,8 +6501,8 @@ async function dispatchStockActionSingle(
         quantity: add.quantity,
         date: resolved.date,
         batchLabel: resolved.batchLabel,
-        sellingPriceUsd: resolved.sellingPriceUsd,
-        wholesalePriceUsd: resolved.wholesalePriceUsd,
+        sellingPriceUsd: plan.kind === 'create' ? resolved.sellingPriceUsd : resolved.raisesPrice?.selling ?? null,
+        wholesalePriceUsd: plan.kind === 'create' ? resolved.wholesalePriceUsd : resolved.raisesPrice?.wholesale ?? null,
         costPriceUsd: resolved.costPriceUsd,
         sheetCostPriceUsd: resolved.sheetCostPriceUsd,
         supplierName,
@@ -6769,6 +6775,7 @@ export async function applyStockActionsJob(
   actor: SessionUser,
   // The authorizing user no longer holds inventory:adjust (Full): any plan that moves stock is refused, not applied.
   stockWritesDenied: boolean,
+  priceWritesDenied: boolean,
 ): Promise<{ applied: number; failed: number }> {
   const startedAtMs = Date.now()
   const callCounting = await callCountingForImports(env)
@@ -6806,12 +6813,12 @@ export async function applyStockActionsJob(
         { code: 'stock_import_over_tier_cap' },
       )
     }
-    return await applyStockActionsContinuation(env, db, jobId, policyJson, sw, queueLatencyMs, startedAtMs, totalRows, actor, stockWritesDenied)
+    return await applyStockActionsContinuation(env, db, jobId, policyJson, sw, queueLatencyMs, startedAtMs, totalRows, actor, stockWritesDenied, priceWritesDenied)
   }
   if (totalRows > STOCK_ACTION_DIRECT_MAX_ROWS) {
     throw new Error(`This stock import has ${totalRows} rows; the ceiling is ${STOCK_ACTION_DIRECT_MAX_ROWS} rows per file — split it before importing.`)
   }
-  return await applyStockActionsContinuation(env, db, jobId, policyJson, sw, queueLatencyMs, startedAtMs, totalRows, actor, stockWritesDenied)
+  return await applyStockActionsContinuation(env, db, jobId, policyJson, sw, queueLatencyMs, startedAtMs, totalRows, actor, stockWritesDenied, priceWritesDenied)
 }
 
 // DIRECT-mode continuation engine (M4). Two windowed phases, resumed across
@@ -6844,6 +6851,7 @@ async function applyStockActionsContinuation(
   totalRows: number,
   actor: SessionUser,
   stockWritesDenied: boolean,
+  priceWritesDenied: boolean,
 ): Promise<{ applied: number; failed: number }> {
   // Per-invocation dispatch budget, tier-aware -- see lib/planTier.ts. The
   // module-level STOCK_ACTION_* exports keep their Paid values.
@@ -7009,6 +7017,9 @@ async function applyStockActionsContinuation(
       // Checked on the plans this invocation actually dispatches, before any of this unit's writes (zero reads).
       if (stockWritesDenied && stockActionPlanChangesStock(plan)) {
         throw new ImportApplyAuthorizationError('inventory:adjust', 'The user who authorized this import does not have permission to adjust stock.')
+      }
+      if (priceWritesDenied && stockSheetRaisesPrice(resolved)) {
+        throw new ImportApplyAuthorizationError('products:price', 'The user who authorized this import does not have permission to change product prices.')
       }
       let unitRows = [r]
       const beforePhysical = budget.physicalBatches
@@ -7387,7 +7398,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
     // would mutate sales tables with the wrong row shape. Returns here with
     // its own {applied, failed}; the lease is released in the shared finally.
     if (job.type === 'stock_actions') {
-      return await applyStockActionsJob(env, db, jobId, job.policy_json, sw, queueLatencyMs, authority.actor, !authority.allowProductStockWrites)
+      return await applyStockActionsJob(env, db, jobId, job.policy_json, sw, queueLatencyMs, authority.actor, !authority.allowProductStockWrites, !authority.allowProductPriceWrites)
     }
 
     const stillMaterializing = await ensureSourceRowsMaterialized(env, db, jobId, 'apply')

@@ -67,6 +67,8 @@ export interface UnifiedStockResolvedRow {
   action: string
   sellingPriceUsd: number | null
   wholesalePriceUsd: number | null
+  /** The file's prices that are above the known product's: an add writes them, and only with the price right. */
+  raisesPrice?: { selling?: number; wholesale?: number }
   costPriceUsd: number | null
   /**
    * The sheet's OWN cost_price cell. costPriceUsd above is the same value: a blank cell is an unknown cost (null),
@@ -125,6 +127,11 @@ function optionalMoney(value: unknown, field: string, selling = false): { value:
   const money = parseImportCost(value)
   if (money === 'invalid') return { value: null, error: `Invalid ${field}` }
   return { value: money !== null && selling ? normalizeImportSellingPrice(value) : money, error: null }
+}
+
+/** Whether writing this row raises the price of a known product: only what is added carries its price along. */
+export function stockSheetRaisesPrice(row: UnifiedStockResolvedRow | undefined): boolean {
+  return Boolean(row?.raisesPrice && row.plan?.branchActions.some((step) => step.direction === 'add' && step.quantity > 0))
 }
 
 export function getUnifiedStockMode(policyJson: string | null | undefined): StockActionMode {
@@ -315,8 +322,12 @@ export function resolveUnifiedStockImportRows(
       params: { columns: entry.refs.map((ref) => `${ref.slot} ${ref.value}`).join(' + '), branch: entry.refs[0].branchName, total: entry.value },
     }))
 
+    const above = (given: number | null, stored: number | null | undefined) => (given != null && given > (Number(stored) || 0) ? given : undefined)
+    const raises = matched.product ? { selling: above(selling.value, matched.product.selling_price_usd), wholesale: above(wholesale.value, matched.product.wholesale_price_usd) } : {}
+
     const resolved: UnifiedStockResolvedRow = {
       rowNumber,
+      ...(raises.selling != null || raises.wholesale != null ? { raisesPrice: raises } : {}),
       identifier: barcode || name,
       productId: matched.product?.id ?? null,
       productName,

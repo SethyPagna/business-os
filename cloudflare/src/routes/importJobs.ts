@@ -9,7 +9,7 @@ import { hasPermission, hasAnyPermission, isActionBlocked, getActionTier } from 
 import { audit } from '../lib/audit'
 import { sanitizeOriginalFileName, buildUniqueStoredName, getMediaType } from '../lib/fileAssets'
 import { classifyImportUpload, validateUploadedBuffer, EMBEDDED_MARKUP_MESSAGE, MISMATCHED_UPLOAD_MESSAGE, UNSUPPORTED_IMAGE_MESSAGE, UNSUPPORTED_UPLOAD_MESSAGE } from '../lib/uploadSecurity'
-import { runImportAnalyze, runImportApply, buildErrorsCsv, loadAndClassify, judgeChosenRows, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
+import { stockSheetLinesRaisingPrice, runImportAnalyze,runImportApply, buildErrorsCsv, loadAndClassify, judgeChosenRows, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
 import { IMPORT_BRANCH_REDIRECT_POLICY_KEY } from '../lib/importBranchAuthority'
 import { IMPORT_READ_AGAIN, importAnalysisIsOld, planImport, planImportStock, stockToZeroRefusal } from '../lib/importStockPlan'
 import { branchRedirectTarget } from '../lib/branchEffect'
@@ -308,8 +308,15 @@ async function requireChangedProductImportSupplierAction(c: any, job: Record<str
 
 // Owner, 19 Oct 2026: a file that changes a matched product's price or discount (or creates a discounted product)
 // needs products:price, refused whole with the PUT route's code. Cost is covered by the cost-entry gate on every products import.
+// A stock sheet raises the price of what it adds to: the same right, and the refusal names the lines.
 async function requireChangedProductImportPriceAction(c: any, job: Record<string, unknown>) {
-  if (String(job.type || '') !== 'products' || getActionTier(c.get('user'), 'products', 'price') !== 'none') return null
+  const type = String(job.type || '')
+  if (!['products', 'stock_actions'].includes(type) || getActionTier(c.get('user'), 'products', 'price') !== 'none') return null
+  if (type === 'stock_actions') {
+    const lines = await stockSheetLinesRaisingPrice(c.env, job as any)
+    if (!lines.length) return null
+    return c.json({ success: false, ...PRODUCT_DISCOUNT_PRICE_REFUSAL, params: { rows: lines.slice(0, 20).join(', ') + (lines.length > 20 ? ', ...' : '') } }, 403)
+  }
   if (!(await productImportChangesPrice(c.env, job as any))) return null
   return c.json({ success: false, ...PRODUCT_DISCOUNT_PRICE_REFUSAL }, 403)
 }
