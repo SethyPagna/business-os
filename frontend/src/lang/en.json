@@ -8639,5 +8639,7 @@
   "rate_jump_question": "{from} to {to}?",
   "license_number": "Licence number",
   "rfd_license_number": "Business licence",
-  "bulk_price_would_zero": "{count} products would get a price of 0. Use a smaller amount."
+  "bulk_price_would_zero": "{count} products would get a price of 0. Use a smaller amount.",
+  "price_needs_usd": "Enter a dollar price too. A riel price alone sells for $0.",
+  "pos_no_usd_price": "This product has no dollar price. It adds $0."
 }

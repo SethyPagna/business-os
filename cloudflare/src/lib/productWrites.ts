@@ -182,6 +182,14 @@ export async function prepareProductMoneyWrite(env: Env, body: Record<string, un
   }
   const after: MoneyPlan['after'] = {}
   for (const field of fields) after[field] = nextMoney(field, body[field], before?.[field])
+  // The till adds dollars: a riel price with no dollar price would sell for $0. A price already stored that way stays editable.
+  for (const kind of ['selling', 'wholesale'] as const) {
+    const pair = [`${kind}_price_usd`, `${kind}_price_khr`] as const
+    const [usd, khr] = pair.map((field) => Number(field in after ? after[field] : before?.[field]) || 0)
+    if (khr > 0 && usd <= 0 && pair.some((field) => field in after && (Number(after[field]) || 0) !== (Number(before?.[field]) || 0))) {
+      throw new ProductMoneyWriteError('product_price_needs_usd', 'Enter a dollar price too. A riel price alone sells for $0. សូមបញ្ចូលតម្លៃដុល្លារផងដែរ។ បើមានតែតម្លៃរៀល នឹងលក់បាន $0។', 400)
+    }
+  }
   if (groupRename) {
     if (fields.some(field => after[field] !== before![field])) {
       throw new ProductMoneyWriteError('product_money_group_rename_requires_separate_save', 'Save changed prices separately from a product-group rename.', 400)
