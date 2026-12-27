@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createTasksWorld, open, pack, task, taskRowOf, viewerUser, type BoardTask, type Surface } from './inventoryCheckTasksWorld.ts'
 import { forgetDeviceDrafts } from './inventoryCheckDeviceDrafts.ts'
+import { splitSentences } from '../src/utils/sentences.ts'
 
 // One list for tasks and counts (lead's six conditions, 25 Dec 2026): the Tasks page also lists the counts made outside a task, and "Count sessions" is gone.
 const world = await createTasksWorld()
@@ -235,7 +236,7 @@ for (const language of ['en', 'km'] as const) {
 {
   reset(); newViewer(18); world.outsideMore = true
   const surface = await mount()
-  assert.ok(surface.text().includes(words.inventory_check_counts_more), 'the cut is said')
+  for (const sentence of splitSentences(words.inventory_check_counts_more)) assert.ok(surface.text().includes(sentence), 'the cut is said')
   await surface.unmount()
   world.outsideMore = false
 }

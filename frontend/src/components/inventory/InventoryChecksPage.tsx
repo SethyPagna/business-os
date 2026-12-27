@@ -1642,6 +1642,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   const pager = (fresh || stepping) && !taskBoard ? <fieldset disabled={controlsLocked} className="min-w-0" data-inventory-check-pager-lock><PaginationControls page={page} pageSize={pageSize} totalItems={heldPager.current.total}onPageChange={value => { if (!controlsLocked) { setPage(value); setScan(null) } }} onPageSizeChange={value => { if (!controlsLocked) { setPageSize(value); setPage(1); setScan(null) } }} t={t} compact /></fieldset> : null
   const pagerNode = (position: 'top' | 'bottom') => pager ? position === 'top' && !pagerInHeader && !taskView ?<div className="flex min-w-0 items-center justify-center gap-1"><div data-inventory-check-pager="top" className="min-w-0"><TopPager>{pager}</TopPager></div>{salesControls}</div>
     : <div data-inventory-check-pager={position} className="min-w-0">{position === 'top' ? <TopPager>{pager}</TopPager> : <>{pager}</>}</div> : null
+  // A wide list draws its column header right on the rows, so there this line goes above the header, never between them.
+  const branchHint = listMode && access.canCheck && !branchId && branches.length !== 1 && !issuingNow ? <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300" data-count-needs-branch>{selection.look ? tr('inventory_check_count_one_branch', 'Choose one branch to count.') : tr('inventory_check_count_blocked_branch', 'Choose a branch first.')}</p> : null
   // The context bar: where the person is (the one branch, or the open session) and what they can do from here.
   const selectionBar = !issuingNow && barShown && !(taskView && !access.canWorkTasks) ? <InventoryCheckSelectionBar selectedCount={selectedIds.length} blocked={submitBlocked} busy={busy || !listMode}
     counting={access.canCheck && !!branchId} submitLabel={submitAttempt.current ? t('retry') : undefined} onClear={clearSelection} onSubmit={() => { void submit() }} t={t} /> : null
@@ -1688,12 +1690,13 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
                 onExit={() => { setIssuing(false); setPicks(new Set()) }} onClear={() => setPicks(new Set())} onIssue={() => { void issueTask() }} t={t} /></>
               : taskView || sessionId ? selectionBar : null}
               {pagerInHeader ? pagerNode('top') : null}
+              {headerRow ? branchHint : null}
               {sheetHeader}
             </>}
         </div>
         {pagerInHeader ? null : pagerNode('top')}
         {writeError ? <p role="alert" className="ui-error"><Sentences text={writeError} /></p> : null}
-        {listMode && access.canCheck && !branchId && branches.length !== 1 && !issuingNow ? <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300" data-count-needs-branch>{selection.look ? tr('inventory_check_count_one_branch', 'Choose one branch to count.') : tr('inventory_check_count_blocked_branch', 'Choose a branch first.')}</p> : null}
+        {headerRow ? null : branchHint}
         {taskView && taskRow?.status === 'closed' && !taskClosedBySelf.current ? <p role="status" className="text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-task-status-line="closed">{tr('inventory_check_error_task_closed', 'This task is already closed.')}</p> : null}
         {taskView && tasks.handedBack && taskRow?.status === 'open' ? <p role="status" className="text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-task-status-line="handed-back"><Sentences text={tr('inventory_check_task_handed_back', 'This task was handed back. Your counts are kept.')} /></p> : null}
         {section === 'tasks' && tasks.refusal ? <p role="alert" className="ui-error" data-tasks-refusal><Sentences text={tasks.refusal} /></p> : null}
