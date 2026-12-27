@@ -10,7 +10,7 @@
 //   - lowStockThresholdSql and isLowStock (lib/lowStockSettings.ts), classifyCrossing (lib/stockCrossingAlert.ts);
 //   - getFamilyStockStats, getFamilyStockAlertPage and familyStockOverviewSql (the Dashboard / alert pages), called for
 //     real, including which member of a family stands for it (the representative row);
-//   - the bell's inventory SELECT (routes/notifications.ts), the Inventory / Products / Branches stock-state filters
+//   - the bell's inventory list (lib/lowStockList.ts, asked by routes/notifications.ts), the Inventory / Products / Branches stock-state filters
 //     (routes/inventory.ts, products.ts, branches.ts), the Inventory Check filters and family flags
 //     (lib/inventoryCheckProducts.ts), the Telegram stock counts and filter (lib/telegram.ts) and the issue-state out
 //     clause (lib/searchMatch.ts).
@@ -131,7 +131,8 @@ function makeDb(products: Spec[]): DatabaseSync {
     CREATE TABLE product_batches (id INTEGER, variant_product_id INTEGER);
     CREATE TABLE branch_batch_stock (batch_id INTEGER, quantity REAL);
     CREATE TABLE damaged_stock_lots (product_id INTEGER, quantity_remaining REAL);
-    CREATE INDEX idx_products_parent_pg ON products (parent_id, is_group);`)
+    CREATE INDEX idx_products_parent_pg ON products (parent_id, is_group);
+    CREATE INDEX idx_products_active_stock_name_pg ON products (is_active, stock_quantity, name);`)
   const insert = db.prepare('INSERT INTO products (id, name, name_key, is_active, is_group, parent_id, stock_quantity, low_stock_threshold, out_of_stock_threshold) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)')
   for (const p of products) insert.run(p.id, p.key, p.key, p.group ?? 0, p.parent ?? 0, p.qty, p.low, p.out)
   return db
@@ -252,6 +253,7 @@ const KNOWN_COMPARISONS: Array<[file: string, count: number, by: string, text: s
   ["lib/salesAnalytics.ts", 1, NOT_A_THRESHOLD, "while (low < high) {"], // NOT_A_THRESHOLD_REASON
   ["lib/searchMatch.ts", 1, "searchMatch issue 'out_of_stock'", "return `${stockExpr} <= COALESCE(p.out_of_stock_threshold, 0)`"],
   ["lib/stockCrossingAlert.ts", 1, "classifyCrossing", "if (before > low && after <= low && after > out) return 'low'"],
+  ["lib/lowStockList.ts", 1, "bell inventory list", "const isOut = `${qty} <= ${out}`, isLow = `(${qty} > ${out} AND ${qty} <= ${lowThresholdSql})`"],
   ["lib/stockCrossingAlert.ts", 1, "classifyCrossing", "if (before > out && after <= out) return 'out'"],
   ["lib/telegram.ts", 1, "telegram counts", "COALESCE(SUM(CASE WHEN COALESCE(stock_quantity, 0) <= COALESCE(out_of_stock_threshold, 0) THEN 1 ELSE 0 END), 0) AS out_of_stock,"],
   ["lib/telegram.ts", 1, "telegram counts", "COALESCE(SUM(CASE WHEN COALESCE(stock_quantity, 0) > COALESCE(out_of_stock_threshold, 0) AND COALESCE(stock_quantity, 0) <= ${lowThresholdSql} THEN 1 ELSE 0 END), 0) AS low_stock"],
@@ -264,10 +266,6 @@ const KNOWN_COMPARISONS: Array<[file: string, count: number, by: string, text: s
   ["routes/inventory.ts", 1, "inventory.ts", "if (stockState === 'in_stock' || stockState === 'positive') where.push(`${stockExpr} > COALESCE(p.out_of_stock_threshold, 0)`)"],
   ["routes/inventory.ts", 1, "inventory.ts", "if (stockState === 'low') where.push(`${stockExpr} > COALESCE(p.out_of_stock_threshold, 0) AND ${stockExpr} <= ${lowStockThresholdSql(lowStock, 'p.low_stock_threshold')}`)"],
   ["routes/inventory.ts", 1, "inventory.ts", "if (stockState === 'out') where.push(`${stockExpr} <= COALESCE(p.out_of_stock_threshold, 0)`)"],
-  ["routes/notifications.ts", 1, "bell inventory SELECT", "AND (COALESCE(stock_quantity, 0) <= ${lowThresholdSql}"],
-  ["routes/notifications.ts", 1, "bell inventory SELECT", "CASE WHEN COALESCE(stock_quantity, 0) <= COALESCE(out_of_stock_threshold, 0) THEN 1 ELSE 0 END AS is_out,"],
-  ["routes/notifications.ts", 1, "bell inventory SELECT", "OR COALESCE(stock_quantity, 0) <= COALESCE(out_of_stock_threshold, 0))"],
-  ["routes/notifications.ts", 1, "bell inventory SELECT", "SUM(CASE WHEN COALESCE(stock_quantity, 0) <= COALESCE(out_of_stock_threshold, 0) THEN 1 ELSE 0 END) OVER () AS out_total,"],
   ["routes/portal.ts", 1, STOREFRONT, ": `p.is_active = 1 AND COALESCE(p.stock_quantity, 0) > ${portalStockLevelSql(rule).out}`"],
   ["routes/portal.ts", 1, STOREFRONT_RUN, "if (quantity <= low) return 'low_stock'"],
   ["routes/portal.ts", 1, STOREFRONT_RUN, "if (quantity <= out) return 'out_of_stock'"],
@@ -304,8 +302,9 @@ async function failuresOf(read: Read, fe: any, firstOnly = false): Promise<strin
   }
   const lowSettings = loadWorker(read, 'src/lib/lowStockSettings.ts')
   const family = loadWorker(read, 'src/lib/familyStockStats.ts')
-  const guard = loadWorker(read, 'src/lib/productStockGuard.ts')
+  const bellList = loadWorker(read, 'src/lib/lowStockList.ts')
   const read2 = (rel: string) => read(`src/${rel}`)
+  const BELL_CALL = /readLowStockList\(getDb\(env\), lowStockThresholdSql\(config, '([\w.]+)'\), itemLimit\)/
   const bellSource = read2('routes/notifications.ts')
   const sameSet = (got: number[], want: number[], label = 'ids') => assert.deepEqual([...got].sort((a, b) => a - b), want, label)
 
@@ -353,20 +352,17 @@ async function failuresOf(read: Read, fe: any, firstOnly = false): Promise<strin
       assert.deepEqual([stats.total_products, stats.out_of_stock, stats.low_stock, stats.healthy], [rows.length, want('out').length, want('low').length, want('healthy').length])
     })
 
-    // The bell: the literal SELECT out of buildInventorySection.
-    await check(`bell inventory SELECT ${tag}`, async () => {
-      // The threshold column is the one the bell itself passes, read from its source.
-      const bellLow: string = lowSettings.lowStockThresholdSql(config, extract(bellSource, /const lowThresholdSql = lowStockThresholdSql\(config, '([\w.]+)'\)/, 'the bell threshold column'))
-      const sql = substitute(extract(bellSource, /async function buildInventorySection[\s\S]*?db\.prepare\(`([\s\S]*?)`\)\.all</, 'the bell inventory SELECT'),
-        { '${lowThresholdSql}': bellLow, '${stockVisibleProductSql()}': guard.stockVisibleProductSql() }, 'bell')
-      const listed = new Map((matrixDb.prepare(sql).all({ itemLimit: 100000 }) as Array<Record<string, number>>).map((r) => [r.id, r]))
+    // The bell: its own list, asked with the threshold column the bell itself passes (read from its source).
+    await check(`bell inventory list ${tag}`, async () => {
+      const bellLow: string = lowSettings.lowStockThresholdSql(config, extract(bellSource, BELL_CALL, 'the bell threshold column'))
+      const list = await bellList.readLowStockList(d1(matrixDb), bellLow, 100000) as { rows: Array<{ id: number; is_out: number }>; outCount: number; lowCount: number }
+      const listed = new Map(list.rows.map((r) => [r.id, r]))
+      assert.equal(listed.size, list.rows.length, 'each product once')
       const got = ids.map((id) => { const hit = listed.get(id); return !hit ? 'healthy' : hit.is_out === 1 ? 'out' : 'low' })
       assert.deepEqual(got, refs)
-      const first = [...listed.values()][0]
-      if (first) {
-        assert.equal(first.out_total, want('out').length, 'out_total')
-        assert.equal(first.flagged_total, want('out').length + want('low').length, 'flagged_total')
-      }
+      assert.deepEqual([list.outCount, list.lowCount], [want('out').length, want('low').length], 'the counts')
+      const first = await bellList.readLowStockList(d1(matrixDb), bellLow, 3) as typeof list
+      assert.deepEqual([first.outCount, first.lowCount, first.rows], [list.outCount, list.lowCount, list.rows.slice(0, 3)], 'a shorter list has the same counts and the same first rows')
     })
 
     // Stock-state filters, run as written.
@@ -503,9 +499,9 @@ async function failuresOf(read: Read, fe: any, firstOnly = false): Promise<strin
   await check('pin telegram lowStockRowLines out test', () => {
     assert.equal(occurrences(read2('lib/telegram.ts'), 'const out = Number(row.stock_quantity || 0) <= Number(row.out_of_stock_threshold || 0)'), 1)
   })
-  // The bell's JS: which row is "out" (is_out), and the low count (flagged minus out). The SELECT feeding them is run above.
+  // The bell's JS: which row is "out" (is_out), and the count it shows. The list feeding them is run above.
   await check('pin bell JS mapping and counts', () => {
-    for (const line of ['const outCount = Number(rows[0].out_total || 0)', 'const lowCount = Math.max(0, Number(rows[0].flagged_total || 0) - outCount)', 'rows.map((product) => (Number(product.is_out) === 1']) {
+    for (const line of ['const count = outCount + lowCount', 'rows.map((product) => (Number(product.is_out) === 1']) {
       assert.equal(occurrences(bellSource, line), 1, line)
     }
   })
@@ -571,10 +567,8 @@ async function failuresOf(read: Read, fe: any, firstOnly = false): Promise<strin
   await check('unmerged 101 + 102: bell lists 101 only, Dashboard family healthy, rows 101 low and 102 healthy', async () => {
     const config: Cfg = { enabled: true, mode: 'product', threshold: 10 }
     const lowSql: string = lowSettings.lowStockThresholdSql(config, 'low_stock_threshold')
-    const bellSql = substitute(extract(bellSource, /async function buildInventorySection[\s\S]*?db\.prepare\(`([\s\S]*?)`\)\.all</, 'the bell inventory SELECT'),
-      { '${lowThresholdSql}': lowSql, '${stockVisibleProductSql()}': guard.stockVisibleProductSql() }, 'bell')
     const pair = makeDb(familySpecs.filter((spec) => spec.key === 'dup'))
-    const listed = pair.prepare(bellSql).all({ itemLimit: 50 }) as Array<{ id: number; is_out: number }>
+    const listed = (await bellList.readLowStockList(d1(pair), lowSql, 50)).rows as Array<{ id: number; is_out: number }>
     assert.deepEqual(listed.map((r) => [r.id, r.is_out]), [[101, 0]], 'the bell lists product 101 alone, as low')
     const flags = pair.prepare(`${family.familyStockOverviewSql(lowSettings.lowStockThresholdSql(config, 'p.low_stock_threshold')).split('eligible AS (')[0].replace(/,\s*$/, '')} SELECT has_healthy, has_low FROM family_agg`).all() as Array<Record<string, number>>
     assert.deepEqual(flags.map((flag) => ({ ...flag })), [{ has_healthy: 1, has_low: 1 }], 'the Dashboard flags the family healthy (and low)')
@@ -652,13 +646,14 @@ for (const mutant of clientMutants) {
 // ---- Worker mutants (applied in memory to scratch text; the Worker is never edited) ----
 type WorkerMutant = { name: string; file: string; from: string; to: string }
 const BELL = 'src/routes/notifications.ts'
+const BELL_LIST = 'src/lib/lowStockList.ts'
 const STATS = 'src/lib/familyStockStats.ts'
 const workerMutants: WorkerMutant[] = [
   { name: 'uses 0 instead of the global number when a product has no threshold', file: 'src/lib/lowStockSettings.ts', from: 'return `COALESCE(${column}, ${global})`', to: 'return `COALESCE(${column}, 0)`' },
   { name: 'global mode honours the product threshold', file: 'src/lib/lowStockSettings.ts', from: "if (config.mode === 'global') return String(global)", to: "if (config.mode === 'global' && !column) return String(global)" },
   { name: 'Dashboard overview has_low uses <', file: STATS, from: '${qty} <= ${lowThresholdSql} THEN 1 ELSE 0 END', to: '${qty} < ${lowThresholdSql} THEN 1 ELSE 0 END' },
-  { name: 'bell low filter uses <', file: BELL, from: 'AND (COALESCE(stock_quantity, 0) <= ${lowThresholdSql}', to: 'AND (COALESCE(stock_quantity, 0) < ${lowThresholdSql}' },
-  { name: 'S3: bell is_out column only uses <', file: BELL, from: 'CASE WHEN COALESCE(stock_quantity, 0) <= COALESCE(out_of_stock_threshold, 0) THEN 1 ELSE 0 END AS is_out', to: 'CASE WHEN COALESCE(stock_quantity, 0) < COALESCE(out_of_stock_threshold, 0) THEN 1 ELSE 0 END AS is_out' },
+  { name: 'bell low rule uses <', file: BELL_LIST, from: 'AND ${qty} <= ${lowThresholdSql})`', to: 'AND ${qty} < ${lowThresholdSql})`' },
+  { name: 'S3: bell out rule uses <', file: BELL_LIST, from: 'const isOut = `${qty} <= ${out}`', to: 'const isOut = `${qty} < ${out}`' },
   { name: 'S4: alert-page has_low uses <', file: STATS, from: 'qty <= low_threshold THEN 1 ELSE 0 END) AS has_low\n', to: 'qty < low_threshold THEN 1 ELSE 0 END) AS has_low\n' },
   { name: 'alert-page has_healthy uses >=', file: STATS, from: 'qty > low_threshold THEN 1 ELSE 0 END) AS has_healthy,\n        MAX(CASE WHEN qty > out_threshold AND qty <= low_threshold THEN 1 ELSE 0 END) AS has_low\n', to: 'qty >= low_threshold THEN 1 ELSE 0 END) AS has_healthy,\n        MAX(CASE WHEN qty > out_threshold AND qty <= low_threshold THEN 1 ELSE 0 END) AS has_low\n' },
   { name: 'stats-tile has_low uses < (first of two identical-looking lines)', file: STATS, from: 'qty <= low_threshold THEN 1 ELSE 0 END) AS has_low,', to: 'qty < low_threshold THEN 1 ELSE 0 END) AS has_low,' },
@@ -666,8 +661,8 @@ const workerMutants: WorkerMutant[] = [
   { name: 'Dashboard overview has_healthy ignores the out threshold', file: STATS, from: '${both(\'MAX\', `CASE WHEN ${qty} > COALESCE(p.out_of_stock_threshold, 0) AND ${qty} > ${lowThresholdSql}', to: '${both(\'MAX\', `CASE WHEN ${qty} > 0 AND ${qty} > ${lowThresholdSql}' },
   { name: 'header expression treats a negative parent as a header', file: STATS, from: "const header = '(COALESCE(p.is_group, 0) = 1 AND COALESCE(p.parent_id, 0) = 0)'", to: "const header = '(COALESCE(p.is_group, 0) = 1 AND COALESCE(p.parent_id, 0) <= 0)'" },
   { name: 'members CTE keeps header rows (alert pages)', file: STATS, from: 'WHERE NOT (m.is_group = 1 AND m.parent_id = 0)\n         OR m.family_root_id NOT IN (SELECT family_root_id FROM non_header_families)\n    ),\n    family_agg AS (\n      SELECT\n        family_root_id,\n        MIN(', to: 'WHERE 1 = 1\n    ),\n    family_agg AS (\n      SELECT\n        family_root_id,\n        MIN(' },
-  { name: 'bell out_total column only uses < (second of two identical-looking lines)', file: BELL, from: 'SUM(CASE WHEN COALESCE(stock_quantity, 0) <= COALESCE(out_of_stock_threshold, 0)', to: 'SUM(CASE WHEN COALESCE(stock_quantity, 0) < COALESCE(out_of_stock_threshold, 0)' },
-  { name: 'bell WHERE out clause uses <', file: BELL, from: 'OR COALESCE(stock_quantity, 0) <= COALESCE(out_of_stock_threshold, 0))', to: 'OR COALESCE(stock_quantity, 0) < COALESCE(out_of_stock_threshold, 0))' },
+  { name: 'bell low rule forgets the out threshold', file: BELL_LIST, from: 'isLow = `(${qty} > ${out} AND', to: 'isLow = `(1 = 1 AND' },
+  { name: 'bell out count reads the low rule', file: BELL_LIST, from: 'SUM(CASE WHEN ${isOut} THEN 1 ELSE 0 END)', to: 'SUM(CASE WHEN ${isLow} THEN 1 ELSE 0 END)' },
   { name: 'Inventory low filter uses <', file: 'src/routes/inventory.ts', from: "AND ${stockExpr} <= ${lowStockThresholdSql(lowStock, 'p.low_stock_threshold')}`)", to: "AND ${stockExpr} < ${lowStockThresholdSql(lowStock, 'p.low_stock_threshold')}`)" },
   { name: 'Inventory out filter uses <', file: 'src/routes/inventory.ts', from: "if (stockState === 'out') where.push(`${stockExpr} <= COALESCE", to: "if (stockState === 'out') where.push(`${stockExpr} < COALESCE" },
   { name: 'Inventory in_stock filter uses >=', file: 'src/routes/inventory.ts', from: "'positive') where.push(`${stockExpr} > COALESCE", to: "'positive') where.push(`${stockExpr} >= COALESCE" },
@@ -686,12 +681,12 @@ const workerMutants: WorkerMutant[] = [
   { name: 'Inventory Check family low flag uses <', file: 'src/lib/inventoryCheckProducts.ts', from: 'c.__quantity>c.__out AND c.__quantity<=c.__low THEN 1 ELSE 0 END) AS low,', to: 'c.__quantity>c.__out AND c.__quantity<c.__low THEN 1 ELSE 0 END) AS low,' },
   { name: 'Telegram "now low" crossing uses <', file: 'src/lib/stockCrossingAlert.ts', from: 'if (before > low && after <= low && after > out) return', to: 'if (before > low && after < low && after > out) return' },
   { name: 'Worker isLowStock uses <', file: 'src/lib/lowStockSettings.ts', from: 'return qty <= effectiveLowStockThreshold(config, productLowThreshold)', to: 'return qty < effectiveLowStockThreshold(config, productLowThreshold)' },
-  { name: 'bell passes the OUT threshold column to lowStockThresholdSql', file: BELL, from: "const lowThresholdSql = lowStockThresholdSql(config, 'low_stock_threshold')", to: "const lowThresholdSql = lowStockThresholdSql(config, 'out_of_stock_threshold')" },
+  { name: 'bell passes the OUT threshold column to lowStockThresholdSql', file: BELL, from: "lowStockThresholdSql(config, 'low_stock_threshold'), itemLimit)", to: "lowStockThresholdSql(config, 'out_of_stock_threshold'), itemLimit)" },
   { name: 'Telegram counts pass the OUT threshold column', file: 'src/lib/telegram.ts', from: "Promise<string> {\n  const lowThresholdSql = lowStockThresholdSql(await loadLowStockConfig(env), 'low_stock_threshold')\n  const row = ", to: "Promise<string> {\n  const lowThresholdSql = lowStockThresholdSql(await loadLowStockConfig(env), 'out_of_stock_threshold')\n  const row = " },
   { name: 'Telegram /stock list passes the OUT threshold column', file: 'src/lib/telegram.ts', from: "Promise<string> {\n  const db = getDb(env)\n  const lowThresholdSql = lowStockThresholdSql(await loadLowStockConfig(env), 'low_stock_threshold')", to: "Promise<string> {\n  const db = getDb(env)\n  const lowThresholdSql = lowStockThresholdSql(await loadLowStockConfig(env), 'out_of_stock_threshold')" },
   { name: 'Telegram day-movers list passes the OUT threshold column', file: 'src/lib/telegram.ts', from: "more: number }> {\n  const lowThresholdSql = lowStockThresholdSql(await loadLowStockConfig(env), 'low_stock_threshold')", to: "more: number }> {\n  const lowThresholdSql = lowStockThresholdSql(await loadLowStockConfig(env), 'out_of_stock_threshold')" },
   { name: 'bell is_out mapping judges by quantity alone', file: BELL, from: 'rows.map((product) => (Number(product.is_out) === 1', to: 'rows.map((product) => (Number(product.stock_quantity || 0) <= 0' },
-  { name: 'bell low count forgets to subtract the out rows', file: BELL, from: 'const lowCount = Math.max(0, Number(rows[0].flagged_total || 0) - outCount)', to: 'const lowCount = Math.max(0, Number(rows[0].flagged_total || 0))' },
+  { name: 'bell count forgets the low rows', file: BELL, from: 'const count = outCount + lowCount', to: 'const count = outCount' },
   { name: 'Products catalog stockExpr without COALESCE', file: 'src/routes/products.ts', from: ": '(SELECT COALESCE(SUM(catalog_bs.quantity), 0) FROM branch_stock catalog_bs WHERE catalog_bs.product_id = p.id)'", to: ": '(SELECT SUM(catalog_bs.quantity) FROM branch_stock catalog_bs WHERE catalog_bs.product_id = p.id)'" },
   { name: 'alert-page representative: low member needs < (a low member at its threshold loses to an out one)', file: STATS, from: "WHEN @__alertState = 'low' AND m.qty > m.out_threshold AND m.qty <= m.low_threshold THEN 0", to: "WHEN @__alertState = 'low' AND m.qty > m.out_threshold AND m.qty < m.low_threshold THEN 0" },
   { name: 'alert-page representative: out member needs <', file: STATS, from: "WHEN @__alertState = 'out' AND m.qty <= m.out_threshold THEN 0", to: "WHEN @__alertState = 'out' AND m.qty < m.out_threshold THEN 0" },

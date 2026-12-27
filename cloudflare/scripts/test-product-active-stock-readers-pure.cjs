@@ -50,20 +50,21 @@ async function main() {
   assert.deepEqual(alerts, [900001,900002,900003,900004,900005])
   db.exec("UPDATE products SET expiry_date=date('now'),expiry_alert_days=30")
   const dashboard = await load('./dashboardStockOverview').computeDashboardStockOverview({}, lowStock)
-  assert.equal(dashboard.expiringCount, 5)
-  assert.deepEqual(dashboard.expiring.map(row => row.id).sort(), [900001,900002,900003,900004,900005])
+  // An expiry warns about goods: the active product with nothing in stock (900005) is not one of them (lib/expiryAlerts.ts).
+  assert.equal(dashboard.expiringCount, 4)
+  assert.deepEqual(dashboard.expiring.map(row => row.id).sort(), [900001,900002,900003,900004])
   const settings = load('./lowStockSettings')
   const guard = load('./productStockGuard')
-  const deps = { getDb: () => adapter, ...settings, ...guard }
+  const deps = { getDb: () => adapter, ...settings, ...guard, ...load('./expiryAlerts'), ...load('./lowStockList'), removedProductsWithStock: async () => null }
   const insights = functionsFrom('routes/compat.ts', ['dashboardInsightList'], {
     ...deps, ...load('./dashboardStockOverview'), dateRange: () => ({}), DASHBOARD_INSIGHT_LIST_LIMIT: 300,
   })
-  assert.equal((await insights.dashboardInsightList({}, {}, 'expiring_products')).items.length, 5)
+  assert.equal((await insights.dashboardInsightList({}, {}, 'expiring_products')).items.length, 4)
   const notifications = functionsFrom('routes/notifications.ts', ['buildInventorySection', 'buildExpirySection', 'formatDateDmy'], {
-    ...deps, joinSummary: items => items.filter(Boolean).join(', '),
+    ...deps, EXPIRY_ITEMS: 50, joinSummary: items => items.filter(Boolean).join(', '),
   })
   assert.equal((await notifications.buildInventorySection({}, lowStock, 20)).count, 5)
-  assert.equal((await notifications.buildExpirySection({}, 30)).count, 5)
+  assert.equal((await notifications.buildExpirySection({}, 30)).count, 4)
   const search = load('./productSearchQuery')
   const rankedParams = {}
   const ranked = search.buildProductSearchQuery('', rankedParams, { rankedIds: { ids: [900001,900002,900003,900004,900005,900006], tiers: [] } })

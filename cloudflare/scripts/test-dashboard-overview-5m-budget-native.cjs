@@ -19,8 +19,8 @@ const { writeShapes } = require('./read-budget/writes.cjs')
 const WINDOW_MS = 300 * 1000
 const BUSINESS_OFFSET_MS = 7 * 3600 * 1000
 const urlOf = (ctx) => `/api/dashboard?startDate=${ctx.today}&endDate=${ctx.today}`
-// the statements only the stock overview runs: the catalogue pass and the expiry list / count
-const OVERVIEW = /family_agg AS|COALESCE\(expiry_alert_days, 30\)/
+// the statements only the stock overview runs: the catalogue pass and the expiry list
+const OVERVIEW = /family_agg AS|COALESCE\(p\.expiry_alert_days, 30\)/
 const shape = (id) => writeShapes().find((s) => s.id === id)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 

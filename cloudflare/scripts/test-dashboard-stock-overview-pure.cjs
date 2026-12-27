@@ -14,7 +14,7 @@
 //  4. CACHE: a repeat load reads no family/expiry rows; a new isolate reads
 //     the shared cache; a STOCK bump (and a PRODUCTS bump) invalidates --
 //     control: the same stock change WITHOUT a bump is still served cached,
-//     proving the version is what invalidates; low-stock config, the UTC day
+//     proving the version is what invalidates; low-stock config, the shop day
 //     and the plan-tiered TTL change the answer; a version-read fault is
 //     computed fresh and never cached; a failed compute is not memoised.
 //     HANG-2: a computation still running is shared inside one request only (workerd ties a promise to the
@@ -80,14 +80,14 @@ async function main() {
     console.log('   coverage', JSON.stringify(coverage))
   })
 
-  await check('COST: old Dashboard stock block = 5 family passes + 2 expiry statements; new = 1 + 2', async () => {
+  await check('COST: old Dashboard stock block = 5 family passes + 2 expiry statements; new = 1 + 1', async () => {
     const db = openDb(migrations)
     seedCatalog(db, 3)
     const cdb = counting(db)
     const { familyStockStats, overview } = modules(cdb)
     const lowStock = LOW_CONFIGS[0]
     const families = () => cdb.log.filter((sql) => /family_agg AS/.test(sql)).length
-    const expiry = () => cdb.log.filter((sql) => /COALESCE\(expiry_alert_days, 30\)/.test(sql)).length
+    const expiry = () => cdb.log.filter((sql) => /COALESCE\(p\.expiry_alert_days, 30\)/.test(sql)).length
     // The old composition, verbatim from the pre-change compat.ts.
     await familyStockStats.getFamilyStockStats({ db: cdb, lowStock, joinSql: '', whereSql: 'WHERE p.is_active = 1', params: {}, qtyExpr: 'COALESCE(p.stock_quantity, 0)' })
     await familyStockStats.getFamilyStockAlertPage({ db: cdb, lowStock, state: 'low', page: 1, pageSize: 10 })
@@ -96,8 +96,8 @@ async function main() {
     cdb.log.length = 0
     await overview.computeDashboardStockOverview({}, lowStock)
     assert.equal(families(), 1, 'one family pass')
-    assert.equal(expiry(), 2, 'expiry list + count')
-    assert.equal(cdb.log.length, 3, 'three statements in total')
+    assert.equal(expiry(), 1, 'the expiry list carries its count')
+    assert.equal(cdb.log.length, 2, 'two statements in total')
   })
 
   await check('INDEX 0228: expiry list/count walked the active catalog; now seek the partial index, same rows', async () => {
@@ -111,7 +111,8 @@ async function main() {
         (13,'text window',1,date('now','+1 day'),'abc'),(14,'tie a',1,date('now','+7 day'),30),(15,'tie b',1,date('now','+7 day'),30);
       INSERT INTO products (name, is_active, stock_quantity) SELECT 'bulk ' || value, 1, 5 FROM json_each('[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]');`))
     seedExpiry(before)
-    const { DASHBOARD_EXPIRY_WHERE_SQL } = modules(counting(before)).overview
+    // The products' own dates as the Dashboard read them until lib/expiryAlerts.ts, which seeks the same index (test-expiry-alerts-pure.cjs).
+    const DASHBOARD_EXPIRY_WHERE_SQL = "p.is_active = 1 AND expiry_date IS NOT NULL AND date(expiry_date) <= date('now', '+' || COALESCE(expiry_alert_days, 30) || ' day')"
     const LIST = `SELECT id, name, category, unit, expiry_date, CAST(julianday(expiry_date) - julianday('now') AS INTEGER) AS days_until_expiry
       FROM products p WHERE ${DASHBOARD_EXPIRY_WHERE_SQL} ORDER BY date(expiry_date) ASC LIMIT 10`
     const COUNT = `SELECT COUNT(*) AS count FROM products p WHERE ${DASHBOARD_EXPIRY_WHERE_SQL}`
@@ -155,7 +156,7 @@ async function main() {
     const a = w.isolate()
     const first = await a.overview.loadDashboardStockOverview(w.env, w.ctx)
     await Promise.all(w.waits)
-    assert.equal(heavy(w.cdb), 3, 'miss: 1 family pass + 2 expiry')
+    assert.equal(heavy(w.cdb), 2, 'miss: 1 family pass + 1 expiry')
     w.cdb.log.length = 0
     const second = await a.overview.loadDashboardStockOverview(w.env, w.ctx)
     assert.equal(heavy(w.cdb), 0, 'isolate memo hit')
@@ -180,7 +181,7 @@ async function main() {
     await mod.cache.bumpVersion(w.env, 'stock')
     w.cdb.log.length = 0
     const after = await mod.overview.loadDashboardStockOverview(w.env, w.ctx)
-    assert.equal(heavy(w.cdb), 3, 'recomputed after the stock bump')
+    assert.equal(heavy(w.cdb), 2, 'recomputed after the stock bump')
     assert.notDeepEqual(after.inventory, before.inventory)
     assert.equal(after.inventory.in_stock, 0, 'reflects the sale-out immediately')
     // the same fake clock, so `asOf` is the same instant
@@ -190,25 +191,25 @@ async function main() {
     assert.equal(other.inventory.in_stock, 0)
   })
 
-  await check('CACHE: a products bump, a low-stock config change and the UTC day each invalidate', async () => {
+  await check('CACHE: a products bump, a low-stock config change and the shop day each invalidate', async () => {
     const w = cacheWorld()
-    w.setClock(Date.UTC(2026, 9, 5, 23, 59, 45))
+    w.setClock(Date.UTC(2026, 9, 5, 16, 59, 45))
     const mod = w.isolate()
     await mod.overview.loadDashboardStockOverview(w.env, w.ctx)
     w.cdb.log.length = 0
     await mod.cache.bumpVersion(w.env, 'products')
     await mod.overview.loadDashboardStockOverview(w.env, w.ctx)
-    assert.equal(heavy(w.cdb), 3, 'products bump')
+    assert.equal(heavy(w.cdb), 2, 'products bump')
     w.cdb.log.length = 0
     w.db.exec("INSERT INTO settings (key, value) VALUES ('low_stock_threshold_mode', 'global') ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     await mod.overview.loadDashboardStockOverview(w.env, w.ctx)
-    assert.equal(heavy(w.cdb), 3, 'config change is part of the key, no bump needed')
+    assert.equal(heavy(w.cdb), 2, 'config change is part of the key, no bump needed')
     w.cdb.log.length = 0
     await mod.overview.loadDashboardStockOverview(w.env, w.ctx)
     assert.equal(heavy(w.cdb), 0, 'CONTROL: same key, same day, inside the TTL = hit')
-    w.tick(20 * 1000) // crosses 00:00 UTC, still inside the 30 s TTL
+    w.tick(20 * 1000) // crosses 00:00 in the shop, still inside the 30 s TTL
     await mod.overview.loadDashboardStockOverview(w.env, w.ctx)
-    assert.equal(heavy(w.cdb), 3, 'new UTC day (the expiry window moves) even inside the TTL')
+    assert.equal(heavy(w.cdb), 2, 'a new shop day (the expiry window moves) even inside the TTL')
   })
 
   await check('CACHE: TTL is plan-tiered -- Paid 30 s, Free 300 s (Free = fewer rows)', async () => {
@@ -222,7 +223,7 @@ async function main() {
       assert.equal(heavy(w.cdb), 0, `${tier}: still fresh at ${ttl - 1} s`)
       w.tick(2000)
       await mod.overview.loadDashboardStockOverview(w.env, { ...w.ctx, cache: null })
-      assert.equal(heavy(w.cdb), 3, `${tier}: recomputed after ${ttl} s`)
+      assert.equal(heavy(w.cdb), 2, `${tier}: recomputed after ${ttl} s`)
     }
   })
 
@@ -232,7 +233,7 @@ async function main() {
     const mod = w.isolate()
     await mod.overview.loadDashboardStockOverview(w.env, w.ctx)
     await mod.overview.loadDashboardStockOverview(w.env, w.ctx)
-    assert.equal(heavy(w.cdb), 6, 'no memo, no cache without a trustworthy key')
+    assert.equal(heavy(w.cdb), 4, 'no memo, no cache without a trustworthy key')
     assert.equal(w.store.size, 0)
   })
 
@@ -312,7 +313,7 @@ async function main() {
       const [first, second] = await Promise.all([a, b])
       assert.equal(computes, 1, 'two requests, one computation')
       assert.deepEqual(second, first)
-      assert.equal(heavy(w.cdb), 3, 'one family pass and two expiry statements for both')
+      assert.equal(heavy(w.cdb), 2, 'one family pass and one expiry statement for both')
     })
   })
   await check('HANG-2b: behind a computation that never finishes, a request answers after the wait plus its own computation, never hangs', async () => {

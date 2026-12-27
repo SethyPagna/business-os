@@ -606,10 +606,10 @@ async function main() {
     }
   })
 
-  // ---- the expiry statement uses migration 0228's index and must list exactly what the removed full scan listed ------
-  await check('expiry: the index-assisted statement lists exactly what the removed full scan listed, boundaries and a legacy inactive-with-stock row included', async () => {
+  // ---- the expiry statement uses migration 0228's index and must list exactly what a full scan lists ------
+  await check('expiry: the index-assisted statement lists exactly what a full scan over the shop days lists, boundaries and a legacy inactive-with-stock row included', async () => {
     const visible = load('lib/productStockGuard.ts').stockVisibleProductSql()
-    const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10)
+    const day = (offset) => new Date(Date.now() + 7 * 3600000 + offset * 86400000).toISOString().slice(0, 10)
     // A product that is inactive but still holds stock cannot be written any more (migration 0242), but production
     // holds such legacy rows and the old rule listed them. Seed one by lifting the guard for this one statement.
     seedStockFixture(raw.db, () => {
@@ -639,14 +639,14 @@ async function main() {
       }
       for (const trigger of triggers) raw.db.exec(trigger.sql)
     })
-    const removedFullScan = (days) => raw.db.prepare(`SELECT id FROM products p
-      WHERE ${visible} AND expiry_date IS NOT NULL AND trim(expiry_date) != '' AND julianday(expiry_date) - julianday('now') <= @days
-      ORDER BY expiry_date ASC LIMIT 50`).all({ days }).map((row) => row.id)
+    const fullScan = (days) => raw.db.prepare(`SELECT id FROM products p
+      WHERE ${visible} AND date(expiry_date) <= date('now', '+7 hours', '+' || @days || ' day')
+      ORDER BY date(expiry_date) ASC, name ASC, id ASC LIMIT 50`).all({ days }).map((row) => row.id)
     for (const days of [0, 7, 30, 90]) {
       seedStockFixture(raw.db, () => raw.db.prepare("INSERT INTO settings (key, value) VALUES ('notifications_expiry_days', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(days)))
       await cacheModule.bumpVersion(env, 'settings')
       const listed = (section(await ownWriteFresh(), 'expiry')?.items || []).map((item) => Number(item.id.replace('expiry-', '')))
-      assert.deepEqual(listed, removedFullScan(days), `days=${days}: same rows in the same order`)
+      assert.deepEqual(listed, fullScan(days), `days=${days}: same rows in the same order`)
     }
     const names = (section(await ownWriteFresh(), 'expiry')?.items || []).map((item) => item.label)
     assert.ok(names.includes('Exp past') && names.includes('Exp legacy stocked') && names.includes('Exp legacy null stocked'), 'the legacy inactive rows with stock are listed: ' + names.join(','))

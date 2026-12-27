@@ -2,6 +2,7 @@
 //
 //   1. Oracle: on random catalogues, for every low-stock setting and list length, the same products in the same order with the same two totals.
 //   2. Nothing is hidden: both totals are counted again in JavaScript, and with a long enough list every such product is on it.
+//      Both again with the list of removed products that hold stock (lib/removedStock.ts), which names them or none.
 //   3. Plan: only the count reads the whole catalogue, and nothing sorts it.
 //   4. Controls: seven plausible wrong versions, each caught by 1.
 //
@@ -46,7 +47,7 @@ const windowTotals = (visible, low) => `
   LIMIT @itemLimit`
 
 async function load(edit) {
-  const out = await build({ stdin: { contents: "export { lowStockListSql, readLowStockList } from './src/lib/lowStockList'; export { stockVisibleProductSql } from './src/lib/productStockGuard'", resolveDir: ROOT, loader: 'ts' }, bundle: true, write: false, format: 'cjs', platform: 'node', external: ['cloudflare:*'], logLevel: 'error' })
+  const out = await build({ stdin: { contents: "export { lowStockListSql, readLowStockList } from './src/lib/lowStockList'; export { stockVisibleProductSql } from './src/lib/productStockGuard'; export { REMOVED_WITH_STOCK_SQL } from './src/lib/removedStock'", resolveDir: ROOT, loader: 'ts' }, bundle: true, write: false, format: 'cjs', platform: 'node', external: ['cloudflare:*'], logLevel: 'error' })
   let text = out.outputFiles[0].text
   if (edit) { assert.equal(text.split(edit[0]).length, 2, `the edit must match once: ${edit[0]}`); text = text.replace(edit[0], () => edit[1]) }
   const mod = { exports: {} }
@@ -65,8 +66,10 @@ async function differences(lib, { independent = false } = {}) {
       const old = world.prepare(windowTotals(lib.stockVisibleProductSql(), low)).all({ itemLimit })
       const list = await lib.readLowStockList(db, low, itemLimit)
       const expected = { rows: old.map((row) => ({ id: row.id, name: row.name, stock_quantity: row.stock_quantity, is_out: row.is_out })), outCount: old[0]?.out_total ?? 0, lowCount: old.length ? old[0].flagged_total - old[0].out_total : 0 }
-      compared += 1
-      if (JSON.stringify(list) !== JSON.stringify(expected)) differing += 1
+      const removed = JSON.stringify(world.prepare(lib.REMOVED_WITH_STOCK_SQL).all().map((row) => row.id))
+      const named = await lib.readLowStockList(db, low, itemLimit, removed)
+      compared += 2
+      for (const one of [list, named]) if (JSON.stringify(one) !== JSON.stringify(expected)) differing += 1
       if (!independent || itemLimit !== 5000) continue
       const limitOf = (row) => (low === LOW[0] ? row.low_stock_threshold ?? 10 : Number(low))
       const flagged = world.db.prepare('SELECT * FROM products').all().filter((row) => row.is_active === 1 || (row.stock_quantity ?? 0) !== 0)

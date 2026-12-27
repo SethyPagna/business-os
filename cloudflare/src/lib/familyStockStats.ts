@@ -35,7 +35,7 @@
 import type { D1Compat } from './db'
 import { FAMILY_ROOT_KEY_SQL, LIST_ORDER_INDEX, pageCandidatesSql } from './familyPagination'
 import { lowStockThresholdSql, type LowStockConfig } from './lowStockSettings'
-import { productHasStockSql, stockVisibleProductSql } from './productStockGuard'
+import { removedWithStockSql, stockVisibleProductSql } from './productStockGuard'
 
 export interface FamilyStockStatsOptions {
   db: D1Compat
@@ -484,11 +484,11 @@ const exactSql = (column: string) => `format('%!.17g', ${column})`
 
 /**
  * The same rows as familyStockOverviewSql, for a catalogue with idx_products_list_order (migration 0339). An active product without a parent and with a name is its name_key's family, and that index
- * holds those products by name_key, so their families are totalled as they are read: nothing is sorted and nothing is stored. The few other rows (products with a parent, products without a name, inactive
- * products that still have stock) are read apart; a family that has one of them is taken out of the walk and totalled from all its rows. The walk returns one row: the totals, and the families that are low
+ * holds those products by name_key, so their families are totalled as they are read: nothing is sorted and nothing is stored. The few other rows (products with a parent, products without a name, removed
+ * products that still have stock: those of the list @removed, or every removed product without it) are read apart; a family that has one of them is taken out of the walk and totalled from all its rows. The walk returns one row: the totals, and the families that are low
  * or out as two JSON lists, from which the previews are picked. Requires idx_products_list_order: without it the statement fails and getFamilyStockOverview runs the one above.
  */
-export function familyStockOverviewWalkSql(lowThresholdSql: string): string {
+export function familyStockOverviewWalkSql(lowThresholdSql: string, removedListed = false): string {
   const walk = `products p INDEXED BY ${LIST_ORDER_INDEX}`
   const flagged = "json_array(family_root_id, family_name, " + exactSql('minimum_qty') + ", " + exactSql('total_qty') + ", family_size, nh_count)"
   const preview = (state: FamilyStockAlertState, column: string) => `SELECT * FROM (
@@ -503,7 +503,7 @@ export function familyStockOverviewWalkSql(lowThresholdSql: string): string {
         WHERE p.parent_id IS NOT NULL AND ${stockVisibleProductSql('p', false)}
       UNION ALL SELECT 'id:' || p.id, ${OVERVIEW_ROW_COLUMNS_SQL} FROM ${walk} WHERE p.is_active = 1 AND p.parent_id IS NULL AND p.name_key = ''
       UNION ALL SELECT 'id:' || p.id, ${OVERVIEW_ROW_COLUMNS_SQL} FROM ${walk} WHERE p.is_active = 1 AND p.parent_id IS NULL AND p.name_key IS NULL
-      UNION ALL SELECT COALESCE(NULLIF(p.name_key, ''), 'id:' || p.id), ${OVERVIEW_ROW_COLUMNS_SQL} FROM products p WHERE (p.is_active < 1 OR p.is_active > 1 OR p.is_active IS NULL) AND +p.parent_id IS NULL AND ${productHasStockSql()}
+      UNION ALL SELECT COALESCE(NULLIF(p.name_key, ''), 'id:' || p.id), ${OVERVIEW_ROW_COLUMNS_SQL} FROM products p WHERE +p.parent_id IS NULL AND ${removedWithStockSql(removedListed)}
     ),
     agg AS NOT MATERIALIZED (
       SELECT p.name_key AS family_root_id, ${overviewAggregateSql(lowThresholdSql)}
@@ -559,12 +559,14 @@ export async function getFamilyStockOverview(opts: {
   previewSize: number
   /** Read switch products_list_walk: total the families in index order (familyStockOverviewWalkSql). */
   listWalk?: boolean
+  /** The removed products that may hold stock (lib/removedStock.ts), used by the walk only. */
+  removed?: string | null
 }): Promise<FamilyStockOverview> {
-  const { db, lowStock } = opts
+  const { db, lowStock, removed = null } = opts
   const pageSize = Math.max(1, Math.trunc(opts.previewSize) || 1)
   const lowThresholdSql = lowStockThresholdSql(lowStock, 'p.low_stock_threshold')
-  const read = async (sql: string) => db.prepare(sql).all<Record<string, unknown>>({ previewSize: pageSize })
-  const walked = opts.listWalk ? await read(familyStockOverviewWalkSql(lowThresholdSql)).catch((error: unknown) => {
+  const read = async (sql: string, extra: Record<string, unknown> = {}) => db.prepare(sql).all<Record<string, unknown>>({ previewSize: pageSize, ...extra })
+  const walked = opts.listWalk ? await read(familyStockOverviewWalkSql(lowThresholdSql, removed !== null), removed === null ? {} : { removed }).catch((error: unknown) => {
     // The figures must not wait for an index: without it the statement below answers, as with the switch off.
     console.error('[dashboard] stock figures by index failed, using the default statement', error instanceof Error ? error.message.slice(0, 200) : 'non-error throw')
     return null

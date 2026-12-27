@@ -4,7 +4,9 @@ import type { Env } from '../index'
 import { getDb } from '../lib/db'
 import { deliveryPendingSaleSql, notPaidSaleSql } from '../lib/salesStatus'
 import { customerPointsReturnSql, loyaltySaleAccrualSql, loyaltySaleSinceSql, loyaltySubmissionSinceSql, loyaltyAdjustmentSinceSql } from '../lib/customerPointsReturn'
-import { productHasStockSql, stockVisibleProductSql } from '../lib/productStockGuard'
+import { readExpiringProducts } from '../lib/expiryAlerts'
+import { readLowStockList } from '../lib/lowStockList'
+import { removedProductsWithStock } from '../lib/removedStock'
 import { buildPortalConfig, createPointsAccumulator, accumulatePoints, summarizePointTotals, type PointsAccumulator, type PointsLedger } from './portal'
 import { getPlanLimits } from '../lib/planTier'
 import { planHasFeature } from '../lib/productPlan'
@@ -327,36 +329,11 @@ function lowStockCacheInput(config: LowStockConfig): string {
   return `${config.enabled ? 1 : 0}:${config.mode}:${config.threshold}`
 }
 
-// `itemLimit` is how many rows come back (the section's `count` is always the
-// exact size). The totals ride on the same single pass as window aggregates, so
-// asking for 50 rows reads the catalog once, exactly as asking for 5,000 did --
-// it just stops shipping 4,950 rows nobody scrolled to.
+// `itemLimit` is how many rows come back; the section's `count` is always the exact size. An out-of-stock product stays on the list when the owner switches the low-quantity
+// alert off (its threshold is then -1). Out of stock first, then fewest in stock.
 async function buildInventorySection(env: Env, config: LowStockConfig, itemLimit: number): Promise<NotificationSection | null> {
-  const db = getDb(env)
-  const lowThresholdSql = lowStockThresholdSql(config, 'low_stock_threshold')
-  // The OR is what keeps OUT-OF-STOCK alive when the owner switches the
-  // low-quantity alert off. With the alert off the low fragment is -1, and
-  // this one query fetches BOTH tiers -- so a single `qty <= low` filter
-  // would have silently taken the out-of-stock rows down with the low ones,
-  // which is not what a low-QUANTITY switch means.
-  // Out-of-stock rows list first (then fewest-in-stock first), the same order
-  // the two-array split of the old ORDER BY stock_quantity produced.
-  const rows = await db.prepare(`
-    SELECT id, name, stock_quantity,
-      CASE WHEN COALESCE(stock_quantity, 0) <= COALESCE(out_of_stock_threshold, 0) THEN 1 ELSE 0 END AS is_out,
-      SUM(CASE WHEN COALESCE(stock_quantity, 0) <= COALESCE(out_of_stock_threshold, 0) THEN 1 ELSE 0 END) OVER () AS out_total,
-      COUNT(*) OVER () AS flagged_total
-    FROM products p
-    WHERE ${stockVisibleProductSql()}
-      AND (COALESCE(stock_quantity, 0) <= ${lowThresholdSql}
-           OR COALESCE(stock_quantity, 0) <= COALESCE(out_of_stock_threshold, 0))
-    ORDER BY is_out DESC, stock_quantity ASC, name ASC, id ASC
-    LIMIT @itemLimit
-  `).all<{ id: number; name: string; stock_quantity: number; is_out: number; out_total: number; flagged_total: number }>({ itemLimit })
+  const { rows, outCount, lowCount } = await readLowStockList(getDb(env), lowStockThresholdSql(config, 'low_stock_threshold'), itemLimit, await removedProductsWithStock(env))
   if (!rows.length) return null
-
-  const outCount = Number(rows[0].out_total || 0)
-  const lowCount = Math.max(0, Number(rows[0].flagged_total || 0) - outCount)
   const count = outCount + lowCount
 
   // anchor: 'product-<id>' -- lets Inventory.tsx scroll to and briefly
@@ -405,49 +382,17 @@ async function buildInventorySection(env: Env, config: LowStockConfig, itemLimit
   }
 }
 
+const EXPIRY_ITEMS = 50
+
 async function buildExpirySection(env: Env, days: number): Promise<NotificationSection | null> {
-  const db = getDb(env)
-  // The two inner selects narrow the catalog to the window with migration 0228's partial index
-  // (is_active, date(expiry_date)) -- the Dashboard's own expiry statements do the same -- instead of
-  // walking every visible product on every refresh. date() can only round a time of day up to its day,
-  // so the inner range is a superset and the exact julianday test below keeps the old boundary.
-  // The old rule was "is_active = 1 OR the product holds stock", so "not active" is every value but 1: below 1 (0, negatives,
-  // fractions), above 1 (2, text) and NULL. No writer stores anything but 0 or 1 (and the schema has no CHECK), but each of the
-  // three is an index seek, so the statement matches the old rule for EVERY storable value at no scan.
-  const rows = await db.prepare(`
-    SELECT id, name, expiry_date,
-      CAST(julianday(expiry_date) - julianday('now') AS INTEGER) AS days_until_expiry
-    FROM (
-      SELECT id, name, expiry_date FROM products p
-      WHERE p.is_active = 1 AND expiry_date IS NOT NULL
-        AND date(expiry_date) <= date('now', '+' || @days || ' day')
-      UNION ALL
-      SELECT id, name, expiry_date FROM products p
-      WHERE p.is_active < 1 AND ${productHasStockSql()} AND expiry_date IS NOT NULL
-        AND date(expiry_date) <= date('now', '+' || @days || ' day')
-      UNION ALL
-      SELECT id, name, expiry_date FROM products p
-      WHERE p.is_active > 1 AND ${productHasStockSql()} AND expiry_date IS NOT NULL
-        AND date(expiry_date) <= date('now', '+' || @days || ' day')
-      UNION ALL
-      SELECT id, name, expiry_date FROM products p
-      WHERE p.is_active IS NULL AND ${productHasStockSql()} AND expiry_date IS NOT NULL
-        AND date(expiry_date) <= date('now', '+' || @days || ' day')
-    )
-    WHERE trim(expiry_date) != ''
-      AND julianday(expiry_date) - julianday('now') <= @days
-    ORDER BY expiry_date ASC
-    LIMIT 50
-  `).all<{ id: number; name: string; expiry_date: string; days_until_expiry: number }>({ days })
+  const { rows, total, expired: expiredCount } = await readExpiringProducts(getDb(env), { days }, EXPIRY_ITEMS)
   if (!rows.length) return null
 
-  let expiredCount = 0
   const items: NotificationItem[] = rows.map((product) => {
     const daysLeft = Number(product.days_until_expiry || 0)
-    if (daysLeft < 0) expiredCount += 1
     return {
       id: `expiry-${product.id}`,
-      label: product.name,
+      label: product.name ?? '',
       meta: daysLeft < 0
         ? `Expired ${Math.abs(daysLeft)} day${Math.abs(daysLeft) === 1 ? '' : 's'} ago`
         : `Expires in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`,
@@ -458,13 +403,13 @@ async function buildExpirySection(env: Env, days: number): Promise<NotificationS
       pageId: 'products',
     }
   })
-  const expiringCount = rows.length - expiredCount
+  const expiringCount = total - expiredCount
 
   return {
     id: 'expiry',
     label: 'Product expiry',
     pageId: 'products',
-    count: rows.length,
+    count: total,
     summary: joinSummary([
       expiredCount ? `${expiredCount} expired` : null,
       expiringCount ? `${expiringCount} expiring within ${days} days` : null,
@@ -472,6 +417,7 @@ async function buildExpirySection(env: Env, days: number): Promise<NotificationS
     summaryKey: 'notification_expiry_summary',
     summaryParams: { expiredCount, expiringCount, days },
     items,
+    ...(items.length < total ? { itemsTotal: total, truncated: true } : {}),
     enabledKey: 'notifications_expiry_enabled',
   }
 }
@@ -967,7 +913,7 @@ app.get('/summary', async (c) => {
       () => buildInventorySection(c.env, lowStockConfig, INVENTORY_PREVIEW_ITEMS), { ttlOnly: true }))
   }
   if (preferences.expiryEnabled && hasPermission(user, 'products')) {
-    tasks.push(cachedSection('expiry', ['products'], String(preferences.expiryDays),
+    tasks.push(cachedSection('expiry', ['products', 'stock'], String(preferences.expiryDays),
       () => buildExpirySection(c.env, preferences.expiryDays), { ttlOnly: true }))
   }
   // The section lists receipt numbers and totals, so it follows the sales READ rule (reports.ts, sales.ts canReadSales):
