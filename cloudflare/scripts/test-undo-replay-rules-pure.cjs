@@ -93,5 +93,43 @@ async function check(name, fn) {
     assert.deepEqual(state(), before)
   })
 
+  const session = (key, item) => ({ client_request_id: `replay-${key}`, mode: 'stock_in', defaults: { supplier_id: 5, supplier_name: 'Sample Trading', branch_id: 1, received_date: '2026-09-05' }, items: [{ line_id: 'line-1', ...item }] })
+  const receive = (user, key, item) => post('inventory', '/sessions', user, session(key, item))
+
+  const noCost = role({ product_cost_view: false, product_cost_edit: false }), noPrice = role({ 'products:price': false })
+  const cream = (name, extra = {}) => ({ kind: 'create_receive', quantity: 3, unit_cost_usd: 2, product: { name, barcode: `NEW-${name}`, selling_price_usd: 9, branch_id: 1, ...extra } })
+  for (const [what, without, code, item] of [
+    ['a cost', noCost, 'product_cost_edit_required', { kind: 'receive', product_id: 3, quantity: 4, unit_cost_usd: 3 }],
+    ['the cost of a new product', noCost, 'product_cost_edit_required', { kind: 'create_receive', quantity: 0, product: { name: 'Listed', barcode: 'NEW-LISTED', cost_price_usd: 2, selling_price_usd: 9, branch_id: 1 } }],
+    ['a discount', noPrice, 'product_price_edit_required', cream('Promo', { discount_enabled: true, discount_type: 'percent', discount_percent: 10 })],
+  ]) {
+    await check(`a stock-in session with ${what}: Redo receives again, so it needs the right that entering it needed`, async () => {
+      const keeper = role()
+      const key = what.replace(/ /g, '-')
+      const state = () => ({ ...(item.product_id
+        ? db.prepare('SELECT stock_quantity, is_active FROM products WHERE id = ?').get(item.product_id)
+        : db.prepare('SELECT stock_quantity, is_active, discount_enabled, discount_percent FROM products WHERE barcode = ?').get(item.product.barcode)) })
+      const byHand = await receive(without, `hand-${key}`, item)
+      assert.deepEqual([byHand.status, byHand.json.code], [403, code], `by hand, ${what}: ${JSON.stringify(byHand.json).slice(0, 300)}`)
+      const id = ok(await receive(keeper, `made-${key}`, item), `receive with ${what}`).actionHistoryId
+      const received = state()
+      ok(await press(id, 'undo', without), `taking it back needs no right to enter ${what}`)
+      const undone = state()
+      assert.notDeepEqual(undone, received)
+      const refused = await press(id, 'redo', without)
+      assert.deepEqual([refused.status, refused.json.code], [403, code], `redo with ${what}: ${JSON.stringify(refused.json).slice(0, 300)}`)
+      assert.deepEqual(state(), undone)
+      ok(await press(id, 'redo', keeper), 'redo with the right')
+      assert.deepEqual(state(), received)
+    })
+  }
+  await check('a stock-in session without a cost or a discount: the same people redo their own work', async () => {
+    for (const [user, item] of [[noCost, { kind: 'create_receive', quantity: 0, product: { name: 'Catalog only', barcode: 'NEW-CATALOG', selling_price_usd: 9, branch_id: 1 } }], [noPrice, cream('Plain')]]) {
+      const id = ok(await receive(user, `own-${user.id}`, item), 'their own session').actionHistoryId
+      ok(await press(id, 'undo', user), 'undo of their own')
+      ok(await press(id, 'redo', user), 'redo of their own')
+    }
+  })
+
   process.exit(failed ? 1 : 0)
 })()

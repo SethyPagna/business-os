@@ -167,6 +167,14 @@ function stockSessionChangesProductImages(request: StockSessionRequest): boolean
   ))
 }
 
+/** Owner, 6 Oct 2026: a discount on a new product is a price, so it needs the price action (lib/productDiscountGate.ts). */
+function refuseDiscountWithoutPrice(user: SessionUser, request: StockSessionRequest): void {
+  if (getActionTier(user, 'products', 'price') === 'none'
+    && request.items.some((line) => line.kind === 'create_receive' && line.product && productDiscountChanged(null, line.product as unknown as Row))) {
+    fail('A product discount needs the product price permission.', 403, 'product_price_edit_required')
+  }
+}
+
 function fail(message: string, status: 400 | 403 | 404 | 409 = 409, code = 'stock_session_rejected', details?: Row): never {
   throw new StockSessionError(message, status, code, details)
 }
@@ -736,11 +744,7 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
   if (request.items.some((line) => line.kind === 'create_receive') && getActionTier(user, 'products', 'add') !== 'full') {
     fail('create_receive requires full product-add permission.', 403, 'permission_denied')
   }
-  // Owner, 6 Oct 2026: a discount on a new product is a price, so it needs the price action (lib/productDiscountGate.ts).
-  if (getActionTier(user, 'products', 'price') === 'none'
-    && request.items.some((line) => line.kind === 'create_receive' && line.product && productDiscountChanged(null, line.product as unknown as Row))) {
-    fail('A product discount needs the product price permission.', 403, 'product_price_edit_required')
-  }
+  refuseDiscountWithoutPrice(user, request)
   if (requiresProductImage && getActionTier(user, 'products', 'image') !== 'full') {
     fail('create_receive with images requires full product-image permission.', 403, 'permission_denied')
   }
@@ -1503,6 +1507,12 @@ export async function replayStockSession(env: Env, user: SessionUser, direction:
   if (request.items.some(line => line.quantity > 0) && getActionTier(user, 'inventory', 'adjust') !== 'full') fail('Inventory adjust permission is required.', 403)
   if (request.items.some(line => line.kind === 'create_receive') && getActionTier(user, 'products', 'add') !== 'full') fail('Product add permission is required to reverse this session.', 403)
   if (stockSessionChangesProductImages(request) && getActionTier(user, 'products', 'image') !== 'full') fail('Product image permission is required to reverse this session.', 403)
+  // A redo receives again: a cost or a discount in the session needs the right that entering it needed. An unset cost is not an entered one.
+  if (direction === 'redo') {
+    const entered = request.items.map(({ unit_cost_usd: cost, ...line }) => (cost == null ? line : { ...line, unit_cost_usd: cost }))
+    if (hasAcquisitionCostInput({ items: entered }, user)) fail('Entering costs on received stock needs Edit product costs.', 403, 'product_cost_edit_required')
+    refuseDiscountWithoutPrice(user, request)
+  }
   const targetStatus = direction === 'undo' ? 'redoable' : 'undoable'
   const expectedStatus = direction === 'undo' ? 'undoable' : 'redoable'
   if (Number(op.generation) === generation + 1 && op.status === targetStatus) return

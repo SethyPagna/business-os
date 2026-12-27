@@ -228,6 +228,17 @@ for (const language of ['en', 'km'] as const) {
   })
 }
 
+for (const language of ['en', 'km'] as const) {
+  await runCase(`${language}: a redo that needs Edit product costs says so in the page's language`, async () => {
+    assert.match(fs.readFileSync(path.join(WORKER, 'src', 'lib', 'stockSession.ts'), 'utf8'), /403, 'product_cost_edit_required'\)/, 'the Worker refuses with this code')
+    uiLanguage = language
+    nextRefusal = { status: 403, error: 'Entering costs on received stock needs Edit product costs.', code: 'product_cost_edit_required' }
+    const error = await rejection(transport.redoActionHistory(9))
+    assert.equal(error.message, (language === 'km' ? KM : EN).product_cost_edit_required)
+    assert.deepEqual([error.status, error.code], [403, 'product_cost_edit_required'])
+  })
+}
+
 await runCase('a refusal without a refusal code, or with another code, keeps the server message untouched', async () => {
   for (const refusal of [
     { status: 409, error: 'Action is not undoable right now' },
