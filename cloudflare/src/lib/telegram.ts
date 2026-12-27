@@ -3538,10 +3538,9 @@ export function formatTransferTelegramLines(transfer: TelegramTransferSummary): 
 }
 
 // `Refund: $10.00 (ABA) + 20,500៛ (Cash)`: every method with its own amount, in the form of the sale's Paid line.
-// A return from before the methods were asked has only its amount.
+// A return from before the methods were asked has only its amount; one whose whole value paid for new goods gave nothing back.
 function refundText(ret: { refundUsd?: number | null; refundKhr?: number | null; refundParts?: readonly TelegramRefundPart[] | null }): string {
-  const parts = (ret.refundParts ?? []).filter((part) => !part.credit && (part.amount_usd || part.amount_khr))
-  if (parts.length) return parts.map((part) => `${money(part.amount_usd, part.amount_khr)} (${cleanLine(part.method, 40)})`).join(' + ')
+  if (ret.refundParts) return ret.refundParts.filter((part) => !part.credit && (part.amount_usd || part.amount_khr)).map((part) => `${money(part.amount_usd, part.amount_khr)} (${cleanLine(part.method, 40)})`).join(' + ')
   return Number(ret.refundUsd) || Number(ret.refundKhr) ? money(ret.refundUsd, ret.refundKhr) : ''
 }
 
