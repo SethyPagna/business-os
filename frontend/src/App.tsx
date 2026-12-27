@@ -20,6 +20,7 @@ import { NotesProvider } from './components/notes/NotesContext.tsx'
 import { limitForDialog, releaseHeldToasts, useDialogOpen, useNarrowViewport, useToastStack } from './app/useToastStack.ts'
 import type { Toast as ToastEntry } from './app/useToastStack.ts'
 import { toastStackTop } from './utils/mobileNavChrome.ts'
+import { keepDocumentAtTop } from './utils/keepDocumentAtTop.ts'
 import { APP_NAVIGATION_EVENT, APP_PAGE_INTENT_EVENT, getAdminPageFromPath, getMountedPageLimit, getNotificationColor, getNotificationKind, isPublicCatalogPath, MAX_MOUNTED_PAGES, resolveAdminLandingPage, updateMountedPages } from './app/appShellUtils.ts'
 import type { NotificationVariant } from './app/appShellUtils.ts'
 import { isPublicDomMutationError, shouldAttemptPublicDomRecovery } from './app/publicErrorRecovery.ts'
@@ -1858,6 +1859,7 @@ export default function App() {
   const page = (atRoot && user && rootLanding.pending ? rootLanding.shown : statePage) as AdminPageId
   const mountedPages = useMountedPages(page)
   const mobileHeaderVisible = useMobileHeaderAutoHide(page)
+  useEffect(() => keepDocumentAtTop(window), [])
   const inlineMobileNavigation = useMobileSectionNavMode(settings?.ui_mobile_section_nav) === 'pages'
   const mainRef = useRef<HTMLElement | null>(null)
   // Swipe-down-to-refresh: listens on the shell's <main> (an ancestor of
