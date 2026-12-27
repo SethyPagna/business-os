@@ -4,7 +4,7 @@ import { helpPopoverGeometry } from '../src/utils/helpPopoverGeometry.ts'
 import { existsSync } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
-import { createServer, transformWithEsbuild } from 'vite'
+import { createServer, transformWithEsbuild } from './viteTestServer.ts'
 import { chromium, expect } from '@playwright/test'
 import { closeBrowserFixture } from './browserProfileTeardown.ts'
 
