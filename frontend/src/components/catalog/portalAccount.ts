@@ -73,8 +73,13 @@ function isDefiniteRefusal(error: unknown): boolean {
 
 function readItems(result: unknown): unknown[] {
   const items = (result as { items?: unknown })?.items
-  return Array.isArray(items) ? items : []
+  if (!Array.isArray(items)) throw new Error('The stored list is missing from the answer.')
+  return items
 }
+
+type ListName = 'cart' | 'wishlist'
+// 'reading' until the account's stored list has arrived, 'failed' when it did not.
+type ListState = 'reading' | 'read' | 'failed'
 
 type BucketLike = { items: PortalBucketItem[]; setAll: (items: PortalBucketItem[]) => void }
 type WishlistLike = { items: PortalWishlistItem[]; setAll: (items: PortalWishlistItem[]) => void }
@@ -107,35 +112,41 @@ export function usePortalAccount(bucket: BucketLike, wishlist: WishlistLike, cop
   const wishlistItemsRef = useRef(wishlist.items)
   bucketItemsRef.current = bucket.items
   wishlistItemsRef.current = wishlist.items
-  const hydratedRef = useRef(false)
+  // A save replaces the whole stored list, so a list is saved only after it was read.
+  const listStateRef = useRef<Record<ListName, ListState>>({ cart: 'reading', wishlist: 'reading' })
+  // Every sign-in and sign-out starts a new visit; a read that ends in an older one is dropped.
+  const visitRef = useRef(0)
   const cartTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const wishTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Pull the account's server-stored lists and union them with the guest's
-  // local lists, then mark hydrated so the save effect starts mirroring.
-  const hydrate = useCallback(async () => {
-    hydratedRef.current = false
+  // Read one stored list, union it with the list in this browser, and push the union straight back so a second device
+  // sees a guest's just-merged items at once. A failed read changes and saves nothing; the next change reads again.
+  const pullList = useCallback(async (name: ListName): Promise<void> => {
     const a = api()
+    const visit = visitRef.current
+    listStateRef.current[name] = 'reading'
+    let serverItems: unknown[] | null = null
     try {
-      const [serverCart, serverWishlist] = await Promise.all([
-        a.getPortalCart ? a.getPortalCart().then(readItems).catch(() => []) : Promise.resolve([]),
-        a.getPortalWishlist ? a.getPortalWishlist().then(readItems).catch(() => []) : Promise.resolve([]),
-      ])
-      const mergedCart = mergeBucketItems(bucketItemsRef.current, serverCart as PortalBucketItem[])
-      const mergedWishlist = mergeWishlistItems(wishlistItemsRef.current, serverWishlist as PortalWishlistItem[])
-      bucket.setAll(mergedCart)
-      wishlist.setAll(mergedWishlist)
-      // Push the merged union straight back so a second device sees a guest's
-      // just-merged items immediately, not only after the next local edit.
-      await Promise.all([
-        a.savePortalCart ? a.savePortalCart(mergedCart).catch(() => {}) : Promise.resolve(),
-        a.savePortalWishlist ? a.savePortalWishlist(mergedWishlist).catch(() => {}) : Promise.resolve(),
-      ])
-    } finally {
-      // Even if the server reads failed, start mirroring so local edits persist.
-      hydratedRef.current = true
+      serverItems = readItems(await (name === 'cart' ? a.getPortalCart?.() : a.getPortalWishlist?.()))
+    } catch { /* not read */ }
+    if (visit !== visitRef.current) return
+    listStateRef.current[name] = serverItems ? 'read' : 'failed'
+    if (!serverItems) return
+    if (name === 'cart') {
+      const merged = mergeBucketItems(bucketItemsRef.current, serverItems as PortalBucketItem[])
+      bucket.setAll(merged)
+      await a.savePortalCart?.(merged).catch(() => {})
+    } else {
+      const merged = mergeWishlistItems(wishlistItemsRef.current, serverItems as PortalWishlistItem[])
+      wishlist.setAll(merged)
+      await a.savePortalWishlist?.(merged).catch(() => {})
     }
   }, [bucket, wishlist])
+
+  const hydrate = useCallback(async () => {
+    visitRef.current += 1
+    await Promise.all([pullList('cart'), pullList('wishlist')])
+  }, [pullList])
 
   // The sign-in marker (portalSignedInMarker.ts) is what other tabs can see. This tab gets no `storage` event for its own writes, so every
   // write and clear here also refreshes `marker`. The value this tab last wrote is kept so a failure only undoes its own write.
@@ -211,23 +222,32 @@ export function usePortalAccount(bucket: BucketLike, wishlist: WishlistLike, cop
     }
   }, [observeMarker])
 
-  // Mirror local list changes to the server while signed in and hydrated.
+  // Mirror local list changes to the server while signed in. A list whose read failed is read again instead of saved;
+  // one that is still being read is saved by pullList itself. The latest pullList is used, never a dependency.
+  const pullListRef = useRef(pullList)
+  pullListRef.current = pullList
   useEffect(() => {
-    if (!account || !hydratedRef.current) return
+    if (!account || listStateRef.current.cart === 'reading') return
     const a = api()
     if (a.savePortalCart) {
       if (cartTimer.current) clearTimeout(cartTimer.current)
-      cartTimer.current = setTimeout(() => { a.savePortalCart?.(bucket.items).catch(() => {}) }, 600)
+      cartTimer.current = setTimeout(() => {
+        if (listStateRef.current.cart === 'failed') void pullListRef.current('cart')
+        else a.savePortalCart?.(bucket.items).catch(() => {})
+      }, 600)
     }
     return () => { if (cartTimer.current) clearTimeout(cartTimer.current) }
   }, [bucket.items, account])
 
   useEffect(() => {
-    if (!account || !hydratedRef.current) return
+    if (!account || listStateRef.current.wishlist === 'reading') return
     const a = api()
     if (a.savePortalWishlist) {
       if (wishTimer.current) clearTimeout(wishTimer.current)
-      wishTimer.current = setTimeout(() => { a.savePortalWishlist?.(wishlist.items).catch(() => {}) }, 600)
+      wishTimer.current = setTimeout(() => {
+        if (listStateRef.current.wishlist === 'failed') void pullListRef.current('wishlist')
+        else a.savePortalWishlist?.(wishlist.items).catch(() => {})
+      }, 600)
     }
     return () => { if (wishTimer.current) clearTimeout(wishTimer.current) }
   }, [wishlist.items, account])
@@ -302,7 +322,8 @@ export function usePortalAccount(bucket: BucketLike, wishlist: WishlistLike, cop
 
   const signOut = useCallback(async () => {
     const a = api()
-    hydratedRef.current = false
+    visitRef.current += 1
+    listStateRef.current = { cart: 'reading', wishlist: 'reading' }
     // The marker goes only when the Worker confirms: a failed sign-out may have left the session alive.
     try { await a.signoutPortalAccount?.(); clearSignedIn() } catch { /* ignore */ }
     setAccount(null)
