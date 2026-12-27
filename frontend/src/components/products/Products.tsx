@@ -5153,7 +5153,7 @@ function ProductsFullEditor() {
     <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
       <div className="text-4xl">!</div>
       <p role="alert" className={loadErrorClass(loadError)}>{loadError}</p>
-      <button type="button" onClick={() => load(false)} className="btn-primary">Retry</button>
+      <button type="button" onClick={() => load(false)} className="btn-primary">{tr('retry', 'Retry', 'ព្យាយាមម្ដងទៀត')}</button>
     </div>
   )
 
@@ -6083,7 +6083,7 @@ function ProductsFullEditor() {
             selectedScopeId={exportScopeId}
             onScopeChange={setExportScopeId}
             onClose={() => setExportFieldsOpen(false)}
-            onConfirm={(groups, _format) => {
+            onConfirm={(groups, format) => {
               setExportFieldsOpen(false)
               const scope = productExportScopes.find((s) => s.id === exportScopeId) || productExportScopes[0]
               // 'full' scope explicitly means "ignore filters" (see
@@ -6097,7 +6097,7 @@ function ProductsFullEditor() {
               // matters (an unscoped export while branch-filtered used to
               // write every OTHER branch's stock into Stock_Quantity too).
               const branchId = scope?.id !== 'full' && branchFilter !== 'all' ? branchFilter : undefined
-              void exportProductsCsv(scope?.rows ?? filtered, scope?.filePrefix ?? 'products', groups, branchId)
+              void exportProductsCsv(scope?.rows ?? filtered, scope?.filePrefix ?? 'products', groups, branchId, format)
             }}
             t={t}
           />
