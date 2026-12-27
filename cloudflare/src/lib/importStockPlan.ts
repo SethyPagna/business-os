@@ -205,8 +205,29 @@ export async function planDatedCountStock(db: D1Compat, plan: Pick<StockCountPla
   }))
 }
 
+/** A row judged again under the person's choices (importEngine.ts judgeChosenRows); it stands in for the stored reading. */
+export interface JudgedRow {
+  rowNumber: number
+  action: string
+  plannedMode?: string
+  data: unknown
+  changes: Record<string, { from: unknown; to: unknown }>
+  unused?: ReadonlyArray<{ field: string; kept: unknown; given: unknown }>
+}
+
+function withJudgedRows(fields: ImportFieldChange[], judged: ReadonlyArray<JudgedRow>, entriesOf: (row: JudgedRow) => Array<{ field: string; from: unknown; to: unknown }>): ImportFieldChange[] {
+  const byField = new Map(fields.map((change) => [change.field, change]))
+  for (const row of judged) for (const { field, from, to } of row.action === 'update' ? entriesOf(row) : []) {
+    const change = byField.get(field) ?? { field, count: 0, examples: [] }
+    change.count += 1
+    if (change.examples.length < SHOWN_EXAMPLES) change.examples.push({ name: String((row.data as { name?: unknown } | null)?.name ?? ''), from, to })
+    byField.set(field, change)
+  }
+  return [...byField.values()].sort((a, b) => b.count - a.count || a.field.localeCompare(b.field))
+}
+
 /** Everything the step before applying shows. */
-export async function planImport(db: D1Compat, job: ImportPlanJob): Promise<ImportPlan> {
+export async function planImport(db: D1Compat, job: ImportPlanJob, judged: ReadonlyArray<JudgedRow> = []): Promise<ImportPlan> {
   const stock = await planImportStock(db, job)
   const counts = await db.staging.prepare("SELECT action, COUNT(*) AS n FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action IN ('create','error') GROUP BY action")
     .all<{ action: string; n: number }>({ id: job.id })
@@ -221,15 +242,16 @@ export async function planImport(db: D1Compat, job: ImportPlanJob): Promise<Impo
       count: count('error'),
       rows: refusedRows.map((row) => ({ rowNumber: row.row_number, identifier: row.identifier, code: row.code, params: row.params ? parse(row.params) : null, message: row.message })),
     },
-    fields: job.type === 'products' ? await planProductFields(db, job) : [],
-    unused: job.type === 'products' ? await planUnusedValues(db, job) : [],
+    fields: job.type === 'products' ? await planProductFields(db, job, judged) : [],
+    unused: job.type === 'products' ? withJudgedRows(await planUnusedValues(db, job, judged), judged, (row) => (row.unused ?? []).map((entry) => ({ field: entry.field, from: entry.kept, to: entry.given }))) : [],
   }
 }
 
-/** Rows whose own choice writes no product field. */
-function rowsLeftOut(policy: Record<string, unknown>): string {
+/** Rows whose own choice writes no product field, and rows that were judged again. */
+function rowsLeftOut(policy: Record<string, unknown>, judged: ReadonlyArray<JudgedRow>): string {
   const decisions = (policy.decisionsByRowNumber && typeof policy.decisionsByRowNumber === 'object' ? policy.decisionsByRowNumber : {}) as Record<string, RowDecision>
-  return JSON.stringify(Object.entries(decisions).filter(([, decision]) => decision?.action === 'skip' || ['merge_stock', 'skip_row'].includes(String(decision?.field_overrides?._action || ''))).map(([row]) => Number(row)))
+  return JSON.stringify([...Object.entries(decisions).filter(([, decision]) => decision?.action === 'skip' || ['merge_stock', 'skip_row'].includes(String(decision?.field_overrides?._action || ''))).map(([row]) => Number(row)),
+    ...judged.map((row) => row.rowNumber)])
 }
 
 function groupByField(rows: ReadonlyArray<{ field: string; n: number; name: string | null; old_value: unknown; new_value: unknown }>): ImportFieldChange[] {
@@ -243,7 +265,7 @@ function groupByField(rows: ReadonlyArray<{ field: string; n: number; name: stri
 }
 
 /** Values the file states for known products that stay unwritten: `from` is what the product keeps, `to` what the file says. */
-async function planUnusedValues(db: D1Compat, job: ImportPlanJob): Promise<ImportFieldChange[]> {
+async function planUnusedValues(db: D1Compat, job: ImportPlanJob, judged: ReadonlyArray<JudgedRow>): Promise<ImportFieldChange[]> {
   return groupByField(await db.staging.prepare(`SELECT field, n, name, old_value, new_value FROM (
       SELECT json_extract(entry.value,'$.field') AS field, COUNT(*) OVER (PARTITION BY json_extract(entry.value,'$.field')) AS n,
         ROW_NUMBER() OVER (PARTITION BY json_extract(entry.value,'$.field') ORDER BY job_row.row_number) AS place,
@@ -251,10 +273,10 @@ async function planUnusedValues(db: D1Compat, job: ImportPlanJob): Promise<Impor
       FROM import_job_rows job_row, json_each(job_row.result_json,'$.unused') entry
       WHERE job_row.job_id=@id AND job_row.phase='analyze' AND job_row.action='update' AND job_row.row_number NOT IN (SELECT value FROM json_each(@left_out)))
     WHERE place<=${SHOWN_EXAMPLES} ORDER BY n DESC, field, place`)
-    .all<{ field: string; n: number; name: string | null; old_value: unknown; new_value: unknown }>({ id: job.id, left_out: rowsLeftOut(parse(job.policy_json)) }))
+    .all<{ field: string; n: number; name: string | null; old_value: unknown; new_value: unknown }>({ id: job.id, left_out: rowsLeftOut(parse(job.policy_json), judged) }))
 }
 
-async function planProductFields(db: D1Compat, job: ImportPlanJob): Promise<ImportFieldChange[]> {
+async function planProductFields(db: D1Compat, job: ImportPlanJob, judged: ReadonlyArray<JudgedRow>): Promise<ImportFieldChange[]> {
   const policy = parse(job.policy_json)
   const chosen = policy.import_mode === 'replace_columns' && Array.isArray(policy.replace_columns) ? policy.replace_columns.map(String) : null
   const fields = SHOWN_FIELDS.filter((field) => !chosen || chosen.includes(field))
@@ -265,6 +287,6 @@ async function planProductFields(db: D1Compat, job: ImportPlanJob): Promise<Impo
       WHERE job_row.job_id=@id AND job_row.phase='analyze' AND job_row.action='update' AND json_extract(job_row.result_json,'$.plannedMode') IS NOT 'merge_stock'
         AND change.key IN (SELECT value FROM json_each(@fields)) AND job_row.row_number NOT IN (SELECT value FROM json_each(@left_out)))
     WHERE place<=${SHOWN_EXAMPLES} ORDER BY n DESC, field, place`)
-    .all<{ field: string; n: number; name: string | null; old_value: unknown; new_value: unknown }>({ id: job.id, fields: JSON.stringify(fields), left_out: rowsLeftOut(policy) })
-  return groupByField(rows)
+    .all<{ field: string; n: number; name: string | null; old_value: unknown; new_value: unknown }>({ id: job.id, fields: JSON.stringify(fields), left_out: rowsLeftOut(policy, judged) })
+  return withJudgedRows(groupByField(rows), judged, (row) => (row.plannedMode === 'merge_stock' ? [] : fields.filter((field) => row.changes[field]).map((field) => ({ field, ...row.changes[field] }))))
 }

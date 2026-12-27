@@ -4,7 +4,7 @@ import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards'
 import Modal from '../shared/Modal'
 import Sentences from '../shared/Sentences.tsx'
 import ImportStockPlan, { useImportPlan } from './ImportStockPlan.tsx'
-import { fillCount, importApprovalErrorText, importPlanNeedsALook, importPlanNeedsAYes, importQuantityText, readImportPlan } from './importPlan.ts'
+import { fillCount, importApprovalErrorText, importPlanNeedsALook, importPlanNeedsAYes, importQuantityText, importUnusedCount, readImportPlan } from './importPlan.ts'
 
 type TranslateFn = (key: string) => string | undefined
 
@@ -61,7 +61,7 @@ export default function ImportWaiting({ jobId, revision, stockActions, open, onO
   const reasons = plan ? [
     plan.zero.count ? fillCount(tr('import_plan_zero', '{count} product(s) go to 0'), { count: importQuantityText(plan.zero.count) }) : '',
     plan.refused?.count ? fillCount(tr('import_plan_refused', '{count} row(s) will be left out'), { count: importQuantityText(plan.refused.count) }) : '',
-    plan.unused?.length ? fillCount(tr('import_plan_unused', '{count} value(s) in the file are not used'), { count: importQuantityText(plan.unused.reduce((sum, entry) => sum + entry.count, 0)) }) : '',
+    plan.unused?.length ? fillCount(tr('import_plan_unused', '{count} value(s) in the file are not used'), { count: importQuantityText(importUnusedCount(plan.unused)) }) : '',
     plan.fraction?.count ? fillCount(tr('import_plan_fraction', '{count} count(s) are not whole. Is it right?'), { count: importQuantityText(plan.fraction.count) }) : '',
   ].filter(Boolean) : []
   return <>

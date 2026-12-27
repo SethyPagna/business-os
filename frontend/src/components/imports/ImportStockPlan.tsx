@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { getImportJobStockPlan } from '../../api/importJobsTransport'
 import { importRowMessageText } from './importRowText.ts'
 import {
-  fillCount, importFieldLabel, importFieldValue, importQuantityText, readImportPlan,
-  type ImportPlan, type StockChange,
+  fillCount, importFieldLabel, importFieldValue, importQuantityText, importUnusedCount, readImportPlan,
+  type ImportFieldChange, type ImportPlan, type StockChange,
 } from './importPlan.ts'
 
 type TranslateFn = (key: string) => string | undefined
@@ -48,6 +48,18 @@ export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirme
       <span className="shrink-0 tabular-nums">{importQuantityText(line.from)} → <strong>{importQuantityText(line.to)}</strong></span>
     </li>
   )
+  /** One field with its examples; a field this person may not see is only named. */
+  const detail = (entry: ImportFieldChange, open: boolean, say: (example: { name: string; from: unknown; to: unknown }) => ReactNode) => {
+    const examples = entry.examples ?? []
+    if (!examples.length) return <div key={entry.field} className="mt-1">{importFieldLabel(entry.field, tr)}{entry.count ? ` · ${importQuantityText(entry.count)}` : ''}</div>
+    return (
+      <details key={entry.field} className="mt-1" open={open}>
+        <summary className="cursor-pointer">{importFieldLabel(entry.field, tr)} · {importQuantityText(entry.count ?? examples.length)}</summary>
+        <ul className="ml-4 mt-0.5">{examples.map((example, index) => <li key={index} className="break-words py-0.5">{say(example)}</li>)}</ul>
+        <div className="ml-4">{more(examples.length, entry.count ?? examples.length)}</div>
+      </details>
+    )
+  }
   const refused = plan.refused
   const fields = plan.fields || []
   const unused = plan.unused || []
@@ -93,34 +105,18 @@ export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirme
       {fields.length ? (
         <section className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
           <h4 className="font-semibold">{tr('import_plan_fields', 'Product details that change')}</h4>
-          {fields.map((entry) => (
-            <details key={entry.field} className="mt-1" open={fields.length <= 3}>
-              <summary className="cursor-pointer">{importFieldLabel(entry.field, tr)} · {importQuantityText(entry.count)}</summary>
-              <ul className="ml-4 mt-0.5">
-                {entry.examples.map((example, index) => (
-                  <li key={index} className="break-words py-0.5">{example.name}: {importFieldValue(entry.field, example.from, tr)} → <strong>{importFieldValue(entry.field, example.to, tr)}</strong></li>
-                ))}
-              </ul>
-              <div className="ml-4">{more(entry.examples.length, entry.count)}</div>
-            </details>
-          ))}
+          {fields.map((entry) => detail(entry, fields.length <= 3, (example) => (
+            <>{example.name}: {importFieldValue(entry.field, example.from, tr)} → <strong>{importFieldValue(entry.field, example.to, tr)}</strong></>
+          )))}
         </section>
       ) : null}
       {unused.length ? (
         <section className="rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-900/60 dark:bg-amber-950/30">
-          <h4 className="font-semibold">{fillCount(tr('import_plan_unused', '{count} value(s) in the file are not used'), { count: importQuantityText(unused.reduce((sum, entry) => sum + entry.count, 0)) })}</h4>
+          <h4 className="font-semibold">{fillCount(tr('import_plan_unused', '{count} value(s) in the file are not used'), { count: importQuantityText(importUnusedCount(unused)) })}</h4>
           <p className="mt-0.5">{tr('import_plan_unused_why', 'The product keeps its own. To take the file\'s values, choose "Use imported" for the product details, or "Replace selected columns".')}</p>
-          {unused.map((entry) => (
-            <details key={entry.field} className="mt-1">
-              <summary className="cursor-pointer">{importFieldLabel(entry.field, tr)} · {importQuantityText(entry.count)}</summary>
-              <ul className="ml-4 mt-0.5">
-                {entry.examples.map((example, index) => (
-                  <li key={index} className="break-words py-0.5">{example.name}: {entry.field === 'stock_quantity' ? '' : <strong>{importFieldValue(entry.field, example.from, tr)}</strong>} ({fillCount(tr('import_plan_unused_file', 'file: {value}'), { value: importFieldValue(entry.field, example.to, tr) })})</li>
-                ))}
-              </ul>
-              <div className="ml-4">{more(entry.examples.length, entry.count)}</div>
-            </details>
-          ))}
+          {unused.map((entry) => detail(entry, false, (example) => (
+            <>{example.name}: {entry.field === 'stock_quantity' ? '' : <strong>{importFieldValue(entry.field, example.from, tr)}</strong>} ({fillCount(tr('import_plan_unused_file', 'file: {value}'), { value: importFieldValue(entry.field, example.to, tr) })})</>
+          )))}
         </section>
       ) : null}
     </div>

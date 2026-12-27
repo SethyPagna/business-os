@@ -9,7 +9,7 @@ import { hasPermission, hasAnyPermission, isActionBlocked, getActionTier } from 
 import { audit } from '../lib/audit'
 import { sanitizeOriginalFileName, buildUniqueStoredName, getMediaType } from '../lib/fileAssets'
 import { classifyImportUpload, validateUploadedBuffer, EMBEDDED_MARKUP_MESSAGE, MISMATCHED_UPLOAD_MESSAGE, UNSUPPORTED_IMAGE_MESSAGE, UNSUPPORTED_UPLOAD_MESSAGE } from '../lib/uploadSecurity'
-import { runImportAnalyze, runImportApply, buildErrorsCsv, loadAndClassify, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
+import { runImportAnalyze, runImportApply, buildErrorsCsv, loadAndClassify, judgeChosenRows, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
 import { IMPORT_BRANCH_REDIRECT_POLICY_KEY } from '../lib/importBranchAuthority'
 import { IMPORT_READ_AGAIN, importAnalysisIsOld, planImport, planImportStock, stockToZeroRefusal } from '../lib/importStockPlan'
 import { branchRedirectTarget } from '../lib/branchEffect'
@@ -679,7 +679,9 @@ app.get('/:id/stock-plan', async (c) => {
   if (String(job.status || '').toLowerCase() !== 'awaiting_review') return c.json({ success: false, error: 'This import is not waiting for review.', code: 'import_not_in_review' }, 409)
   // Read by an older version: /approve reads the file again, so there is nothing to show from the old rows.
   if (importAnalysisIsOld(safeJsonParse<Record<string, unknown>>(job.summary_json as string, {}))) return c.json({ success: true, plan: null })
-  const plan = await planImport(getDb(c.env), { id, type: String(job.type || ''), policy_json: job.policy_json as string | null })
+  const policy = job.policy_json as string | null
+  const chosen = job.type === 'products' ? await judgeChosenRows(getDb(c.env), id, policy) : []
+  const plan = await planImport(getDb(c.env), { id, type: String(job.type || ''), policy_json: policy }, chosen)
   return c.json({ success: true, plan })
 })
 

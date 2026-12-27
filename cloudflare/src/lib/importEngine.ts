@@ -1617,6 +1617,38 @@ async function readMaterializedWindow(db: D1Compat, jobId: string, cursor: numbe
   }))
 }
 
+/** How the matched rows of a window were judged when the file was read: row number -> plannedMode. */
+async function readJudgedModes(db: D1Compat, jobId: string, rows: ParsedCsvRow[]): Promise<Map<number, string | null>> {
+  if (!rows.length) return new Map()
+  const judged = await db.staging.prepare(`SELECT row_number, json_extract(result_json,'$.plannedMode') AS mode FROM import_job_rows
+      WHERE job_id=@id AND phase='analyze' AND action='update' AND row_number BETWEEN @first AND @last`)
+    .all<{ row_number: number; mode: string | null }>({ id: jobId, first: Math.min(...rows.map((row) => row._rowNumber)), last: Math.max(...rows.map((row) => row._rowNumber)) })
+  return new Map(judged.map((row) => [Number(row.row_number), row.mode]))
+}
+
+/** At most this many rows are judged again for the step before applying; beyond it the step shows them as they were read. */
+const JUDGED_AGAIN_LIMIT = 600
+
+/**
+ * What a person's choices on a products file change in other words than the stored reading has: the rows with a way of their
+ * own, and the other rows of a product one of whose rows is left out.
+ */
+export async function judgeChosenRows(db: D1Compat, jobId: string, policyJson: string | null | undefined): Promise<ImportRowResult[]> {
+  const decisions = getDecisionMap(policyJson)
+  const numbered = (wanted: (decision: RowDecision) => boolean) => JSON.stringify(Object.entries(decisions).filter(([, decision]) => decision && wanted(decision)).map(([row]) => Number(row)))
+  const skipped = numbered((decision) => decision.action === 'skip')
+  const own = numbered((decision) => decision.action !== 'skip' && Boolean(decision.field_overrides && Object.keys(decision.field_overrides).length))
+  if (skipped === '[]' && own === '[]') return []
+  const sources = await db.staging.prepare(`SELECT data_json FROM import_job_source_rows WHERE job_id=@id AND row_number IN (
+      SELECT row_number FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action='update' AND row_number NOT IN (SELECT value FROM json_each(@skipped))
+        AND (row_number IN (SELECT value FROM json_each(@own)) OR json_extract(result_json,'$.existingId') IN (
+          SELECT json_extract(result_json,'$.existingId') FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND row_number IN (SELECT value FROM json_each(@skipped)))))
+      ORDER BY sequence LIMIT ${JUDGED_AGAIN_LIMIT}`).all<{ data_json: string }>({ id: jobId, skipped, own })
+  if (!sources.length) return []
+  const rows = await settleMaterializedQuantities(db, jobId, sources.map((source) => JSON.parse(source.data_json) as ParsedCsvRow))
+  return classifyProducts(db, rows.map((row) => applyDecision(row, decisions[String(row._rowNumber)])), jobId, policyJson, new Map(), await readJudgedModes(db, jobId, rows))
+}
+
 // Full-file read -- still needed for the handful of genuinely cross-row
 // computations (sales' order_reference grouping, products' image-match
 // candidate list) that can't be windowed without changing their results
@@ -1868,7 +1900,10 @@ export async function classifyProducts(
   // POST /:id/preflight -- leave this undefined and let this function
   // compute it the old way, over whatever `rows` they passed in.
   precomputedRowImagePaths?: Map<number, string>,
+  // The way each matched row was judged when the file was read (its plannedMode, null for "states the figure").
+  judgedAtReading?: ReadonlyMap<number, string | null>,
 ): Promise<ImportRowResult[]> {
+  const leftOut = getDecisionMap(policyJson)
   const imagesByKey = await loadImportJobImageMap(db, jobId)
   const rowImagePaths = precomputedRowImagePaths ?? (await computeImportImageMatch(db, jobId, rows, policyJson)).rowImagePaths
   const productImportMode = getProductImportMode(policyJson)
@@ -2580,10 +2615,13 @@ export async function classifyProducts(
       ? (requestedRowMode as 'merge_stock' | 'override_add' | 'override_replace')
       : fileAdds
         ? 'override_add' as const
-        // A file that says neither Add nor Replace (the old-system take-over of a shop without sales): the rule above.
-        : !importChoice && (matchedByLotEvidence || statesADifferentCost)
-          ? 'merge_stock' as const
-          : undefined
+        // A file that says neither Add nor Replace (the old-system take-over of a shop without sales): the rule above, as
+        // it was when the file was read. The stored cost moves with every receipt, this file's own included.
+        : judgedAtReading?.has(row._rowNumber)
+          ? (judgedAtReading.get(row._rowNumber) ?? undefined) as ImportRowResult['plannedMode']
+          : !importChoice && (matchedByLotEvidence || statesADifferentCost)
+            ? 'merge_stock' as const
+            : undefined
     // On a shop with sales such a file may neither replace nor add to the stock that is there: nobody said which.
     if (match && standing && !bringsTheFirst) {
       if (plannedMode === 'merge_stock' || standing.quantity !== Number(data.stock_quantity)) {
@@ -2611,7 +2649,8 @@ export async function classifyProducts(
       plannedMode,
       ...(unused.length ? { unused } : {}),
     })
-    // The next row about this product meets what this one leaves behind.
+    // The next row about this product meets what this one leaves behind; a row the person leaves out leaves nothing.
+    if (leftOut[String(row._rowNumber)]?.action === 'skip') continue
     if (!match) describedAbove.set(signature, onlyWhatWasTyped(data, row, describedAbove.get(signature)))
     else if (plannedMode !== 'merge_stock') {
       const stored = match as unknown as Record<string, unknown>
@@ -7269,7 +7308,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
       ? await readRowImagePaths(db, jobId, windowRows)
       : deniedImagePaths
     let results = job.type === 'products'
-      ? await classifyProducts(db, windowRows, jobId, job.policy_json, rowImagePaths)
+      ? await classifyProducts(db, windowRows, jobId, job.policy_json, rowImagePaths, await readJudgedModes(db, jobId, windowRows))
       : await classifyRows(db, job.type, windowRows, jobId, job.policy_json)
     for (const result of results) {
       const decision = decisions[String(result.rowNumber)]

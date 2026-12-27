@@ -7,7 +7,8 @@ export interface StockChangeSummary {
   zero: { count: number; key: string; lines: StockChange[] }
   fraction?: { count: number; lines: StockChange[] }
 }
-export interface ImportFieldChange { field: string; count: number; examples: Array<{ name: string; from: unknown; to: unknown }> }
+/** `redacted`: a field this person may not see (supplier, costs). Only its name arrives, no count and no values. */
+export interface ImportFieldChange { field: string; count?: number; examples?: Array<{ name: string; from: unknown; to: unknown }>; redacted?: boolean }
 export interface RefusedRow { rowNumber: number; identifier?: string | null; code?: string | null; params?: Record<string, unknown> | null; message?: string | null }
 export interface ImportPlan extends StockChangeSummary {
   created?: number
@@ -18,6 +19,9 @@ export interface ImportPlan extends StockChangeSummary {
 }
 
 type Translate = (key: string, fallback: string) => string
+
+/** How many values stay unwritten; a field without a count stands for one. */
+export const importUnusedCount = (unused: readonly ImportFieldChange[]): number => unused.reduce((sum, entry) => sum + (entry.count ?? 1), 0)
 
 /** An import that only adds new products, or changes nothing, goes on by itself. */
 export function importPlanNeedsALook(plan: ImportPlan | null | undefined): boolean {
