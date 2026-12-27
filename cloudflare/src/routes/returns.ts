@@ -3300,9 +3300,14 @@ app.patch('/:id', async (c) => {
     batch_id: number | null; applied_price_usd: number | null; applied_price_khr: number | null
   }>([id])
   let newItems: ReturnItemInput[] = Array.isArray(body.items) ? body.items : existingItems
+  // Every line of the sale, read once: its costs, its prices, and how many units were sold and came back with an import.
+  const editSaleLines = existing.sale_id
+    ? await db.prepare('SELECT id,product_id,branch_id,quantity,returned_quantity,cost_price_usd,cost_price_khr,applied_price_usd,applied_price_khr FROM sale_items WHERE sale_id=? ORDER BY id')
+      .all<{ id: number; product_id: number | null; branch_id: number | null; quantity: number; returned_quantity: number | null; cost_price_usd: number | null; cost_price_khr: number | null; applied_price_usd: number | null; applied_price_khr: number | null }>([existing.sale_id])
+    : []
   if (Array.isArray(body.items)) {
-    const sourceRows = existing.sale_id
-      ? await db.prepare('SELECT id,product_id,branch_id,cost_price_usd,cost_price_khr FROM sale_items WHERE sale_id=?').all<Record<string, unknown>>([existing.sale_id])
+    const sourceRows: Record<string, unknown>[] = existing.sale_id
+      ? editSaleLines
       : await selectInChunks([...new Set(newItems.map(item => Number(item.product_id)).filter(id => id > 0))], 0, chunk => db.prepare(`SELECT id,cost_price_usd,cost_price_khr FROM products WHERE id IN (${chunk.map(() => '?').join(',')})`).all<Record<string, unknown>>(chunk))
     try {
       newItems = newItems.map(item => {
@@ -3415,10 +3420,7 @@ app.patch('/:id', async (c) => {
   // line) has only the posted price to go on. A return against a sale is
   // priced from that sale's lines, matched exactly as POST / matches them:
   // by sale_item_id, else by product_id (capped at the recorded price).
-  const editSalePriceLines = existing.sale_id
-    ? await db.prepare('SELECT id,product_id,applied_price_usd,applied_price_khr FROM sale_items WHERE sale_id=? ORDER BY id')
-      .all<{ id: number; product_id: number | null; applied_price_usd: number | null; applied_price_khr: number | null }>([existing.sale_id])
-    : []
+  const editSalePriceLines = editSaleLines
   // A return recorded without a sale has only its own lines to go by: an edit may lower it, never raise it.
   if (!existing.sale_id && raisesReturnWithoutSale(existingItems, newItems)) return c.json(RETURN_WITHOUT_SALE_LOWER_ONLY, 400)
   let editRefundPrices: Array<{ unitUsd: number; unitKhr: number; fromSaleLine: boolean }>
@@ -3509,8 +3511,7 @@ app.patch('/:id', async (c) => {
 
   let projectedTag: SaleReturnState | null = null
   if (linkedSale) {
-    const soldLines = await db.prepare('SELECT id,product_id,quantity,returned_quantity FROM sale_items WHERE sale_id=? ORDER BY id')
-      .all<{ id: number; product_id: number | null; quantity: number; returned_quantity: number | null }>([existing.sale_id])
+    const soldLines = editSaleLines
     // The sibling returns plus the units the import recorded as already
     // returned (RET-B F4), exactly as POST / counts them.
     const siblingLines = [...await db.prepare(`SELECT ri.sale_item_id,ri.product_id,ri.quantity
