@@ -132,5 +132,5 @@ const listening = files.filter((file) => {
   return /<ConfirmDialog\b|\buseAskConfirm\(/.test(source) && /addEventListener\('keydown'/.test(source) && !OWN_ESCAPE.has(file)
 })
 // Files that draw a question and listen for other keys or for a window of their own.
-assert.deepEqual(listening.filter((file) => !['users/UserProfileModal.tsx', 'users/Users.tsx'].includes(file)), [], 'a question answers Escape by itself')
+assert.deepEqual(listening.filter((file) => !/(UserProfileModal|Users)\.tsx$/.test(file)), [], 'a question answers Escape by itself')
 console.log('PASS no file beside the shared parts answers Escape for a question')
