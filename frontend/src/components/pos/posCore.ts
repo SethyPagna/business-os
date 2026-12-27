@@ -26,6 +26,14 @@ export function posV1Tender(rows: readonly { method: string; usd: string; khr: s
   return { details, paidUsd: sumMoney4(details.map(row => row.amount_usd)), paidKhr: sumMoney4(details.map(row => row.amount_khr)) }
 }
 
+/** The payment rows of a sale already sent, as the till shows them; null when the stored request carries none to read. */
+export function sentPaymentRows(body: Record<string, unknown> | undefined) {
+  if (!Array.isArray(body?.payment_details)) return null
+  const text = (value: unknown) => Number(value) > 0 ? String(value) : ''
+  const rows = (body.payment_details as Record<string, unknown>[]).map((row, index) => ({ id: `sent-${index}`, method: String(row?.method ?? ''), usd: text(row?.amount_usd), khr: text(row?.amount_khr) }))
+  return rows.length ? rows : [{ id: 'sent-0', method: '', usd: '', khr: '' }]
+}
+
 /** New-cart preview only. A saved/frozen checkout never enters this helper. */
 export function posV1BasketTotals(input: {
   lines: readonly { total_usd: number }[]; exchangeRate: number;
@@ -500,7 +508,7 @@ export function resolveCartPriceValues(
         product_discount_khr: Math.max(0, subtractMoney4(sellingKhr, evaluated.unit_price_khr)),
       }
     }
-    const wholesale = priceMode === 'wholesale' && (Number(product?.wholesale_price_usd) > 0 || Number(product?.wholesale_price_khr) > 0)
+    const wholesale = priceMode === 'wholesale' && Number(product?.wholesale_price_usd) > 0
     const usd = wholesale ? sellingPriceCeilCent(Number(product?.wholesale_price_usd ?? sellingUsd)) : sellingUsd
     const khr = wholesale ? roundMoney4(Number(product?.wholesale_price_khr ?? multiplyMoney4(usd, exchangeRate))) : sellingKhr
     return { applied_price_usd: usd, applied_price_khr: khr, base_price_usd: usd, base_price_khr: khr, price_mode: wholesale ? 'wholesale' : 'selling' }
@@ -544,7 +552,7 @@ export function resolveCartPriceValues(
   // (a till tab cached from before the deploy) falls through to selling
   // rather than pricing off a column that is now zero everywhere -- which
   // is the honest outcome: it charges full price instead of charging $0.
-  const useWholesale = priceMode === 'wholesale' && (normalizeNumber(product?.wholesale_price_usd) > 0 || normalizeNumber(product?.wholesale_price_khr) > 0)
+  const useWholesale = priceMode === 'wholesale' && normalizeNumber(product?.wholesale_price_usd) > 0
   if (useWholesale) {
     const appliedUsd = normalizePriceValue(product?.wholesale_price_usd ?? product?.selling_price_usd ?? 0, 0)
     const appliedKhr = normalizePriceValue(product?.wholesale_price_khr ?? product?.selling_price_khr ?? usdToKhr(appliedUsd, exchangeRate), 0)
@@ -739,7 +747,8 @@ export function resolveWholesaleAutoRule(settings: Record<string, unknown> | nul
 
 /** True when this product actually has a wholesale price to fall back on. */
 function hasWholesalePrice(item: ProductRecord | null | undefined): boolean {
-  return normalizeNumber(item?.wholesale_price_usd) > 0 || normalizeNumber(item?.wholesale_price_khr) > 0
+  // A riel figure alone would ring the line up at $0: it is no wholesale price.
+  return normalizeNumber(item?.wholesale_price_usd) > 0
 }
 
 /**
@@ -998,4 +1007,9 @@ export function findCheckoutBlocker(
 export function resolveChangeExchangeRate(rawSetting: unknown, mainRate: number): number {
   const parsed = parseFloat(String(rawSetting ?? '').trim())
   return Number.isFinite(parsed) && parsed > 0 ? parsed : mainRate
+}
+
+/** A line that went in at $0 because the product has a riel price and no dollar price. */
+export function addsNothingForWantOfDollars(product: ProductRecord | null | undefined, appliedUsd: unknown): boolean {
+  return !(Number(appliedUsd) > 0) && !(Number(product?.selling_price_usd) > 0) && Number(product?.selling_price_khr) > 0
 }

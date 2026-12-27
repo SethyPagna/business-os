@@ -20,4 +20,7 @@ assert.doesNotMatch(block, /display: none|min-width|max-width|orientation/, 'the
 const surface = [...chrome.matchAll(/--nav-surface: ([^;]+);/g)].map((match) => /#[0-9a-f]{6}/i.exec(match[1])?.[0])
 assert.equal(/background-color: (#[0-9a-f]{6})/i.exec(light)?.[1], surface[0], 'the light colour of the top bar')
 assert.equal(/\.dark\[data-business-os-initial-route="admin"\] \.top-edge \{ background-color: (#[0-9a-f]{6})/i.exec(block)?.[1], surface[1], 'the dark colour of the top bar')
+// A shop with its own menu colour (Settings, Appearance): the strip takes it together with the bar, in light and dark.
+const own = /const sidebarSels = \[([\s\S]*?)\n\s*\]\n/.exec(read('src/AppContext.tsx'))?.[1] || ''
+assert.ok(own.includes("'header.fixed'") && own.includes("'.top-edge'"), 'the shop\'s own menu colour reaches the strip')
 console.log('topEdgeStrip: all checks passed')

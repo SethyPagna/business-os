@@ -12,6 +12,7 @@ import {
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
 import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import InfoHint from '../shared/InfoHint.tsx'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
 
 type OtpMode = 'setup' | 'disable' | 'recover'
 type OtpStep = 'reauth' | 'loading' | 'confirm_disable' | 'scan' | 'error'
@@ -73,6 +74,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
   useVisualViewportInset()
   const app = useApp()
   const tr = t || app.t || ((key: string) => key)
+  const say = (key: string, english: string): string => { const value = tr(key); return value && value !== key ? value : english }
   // Every password here is the signed-in person's own (in recovery, the
   // administrator's), never the account being recovered.
   const signedInUsername = String(app.user?.username || '')
@@ -153,11 +155,11 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
         return
       }
       // Stay on the identity step so a mistyped password can be retried.
-      setError(result?.error || 'Setup failed')
+      setError(result?.error || say('otp_setup_failed', 'Setup did not work. Try again.'))
       setStep('reauth')
     } catch (setupError: unknown) {
       if (!aliveRef.current || !isTrackedRequestCurrent(setupRequestRef, requestId)) return
-      setError(getErrorMessage(setupError, 'Setup failed'))
+      setError(getErrorMessage(setupError, say('otp_setup_failed', 'Setup did not work. Try again.')))
       setStep('reauth')
     } finally {
       if (aliveRef.current && isTrackedRequestCurrent(setupRequestRef, requestId)) {
@@ -189,7 +191,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
 
   const handleConfirm = useCallback(async () => {
     if (!code || code.length !== 6) {
-      setError('Enter the 6-digit code')
+      setError(say('enter_6_digit_code', 'Enter the 6-digit code'))
       return
     }
     if (!beginSingleAction(actionInFlightRef)) return
@@ -208,10 +210,10 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
         onDone(true)
         return
       }
-      setError(result?.error || 'Invalid code - check your app is synced')
+      setError(result?.error || say('otp_invalid_code', 'Wrong code. Check the time on your phone.'))
     } catch (confirmError: unknown) {
       if (!aliveRef.current || !isTrackedRequestCurrent(actionRequestRef, requestId)) return
-      setError(getErrorMessage(confirmError, 'Failed to confirm code'))
+      setError(getErrorMessage(confirmError, say('otp_confirm_failed', 'The code was not confirmed.')))
     } finally {
       if (aliveRef.current && isTrackedRequestCurrent(actionRequestRef, requestId)) {
         finishSingleAction(actionInFlightRef)
@@ -241,10 +243,10 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
         onDone(false)
         return
       }
-      setError(result?.error || 'Failed to disable')
+      setError(result?.error || say('otp_disable_failed', '2FA was not turned off.'))
     } catch (disableError: unknown) {
       if (!aliveRef.current || !isTrackedRequestCurrent(actionRequestRef, requestId)) return
-      setError(getErrorMessage(disableError, 'Failed to disable'))
+      setError(getErrorMessage(disableError, say('otp_disable_failed', '2FA was not turned off.')))
     } finally {
       if (aliveRef.current && isTrackedRequestCurrent(actionRequestRef, requestId)) {
         finishSingleAction(actionInFlightRef)
@@ -278,10 +280,10 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
         onDone(false)
         return
       }
-      setError(result?.error || 'Failed to reset 2FA')
+      setError(result?.error || say('otp_2fa_reset_failed', '2FA was not reset.'))
     } catch (recoveryError: unknown) {
       if (!aliveRef.current || !isTrackedRequestCurrent(actionRequestRef, requestId)) return
-      setError(getErrorMessage(recoveryError, 'Failed to reset 2FA'))
+      setError(getErrorMessage(recoveryError, say('otp_2fa_reset_failed', '2FA was not reset.')))
     } finally {
       if (aliveRef.current && isTrackedRequestCurrent(actionRequestRef, requestId)) {
         finishSingleAction(actionInFlightRef)
@@ -335,7 +337,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
               <span>{tr('otp_setup_reauth_hint') || 'Enter your current password to set up two-factor authentication.'}</span>
             </div>
             <div>
-              <label htmlFor="otp-setup-password" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('current_password') || 'Current password'}</label>
+              <label htmlFor="otp-setup-password" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('current_password') || 'Current password'}<RequiredMark /></label>
               <input
                 type="text"
                 name="username"
@@ -359,7 +361,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
             </div>
             {otpCurrentlyEnabled ? (
               <div>
-                <label htmlFor="otp-setup-current-code" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('otp_current_code') || 'Code from your current authenticator app'}</label>
+                <label htmlFor="otp-setup-current-code" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('otp_current_code') || 'Code from your current authenticator app'}<RequiredMark /></label>
                 <input
                   id="otp-setup-current-code"
                   name="otp_setup_current_code"
@@ -375,12 +377,9 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
               </div>
             ) : null}
             {error && <div role="alert" className="ui-error"><Sentences text={error} /></div>}
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid gap-2">
               <button type="submit" className="btn-primary min-w-0 px-2 text-xs" disabled={loading || !password || (otpCurrentlyEnabled && currentCode.length !== 6)}>
                 {tr('continue') || 'Continue'}
-              </button>
-              <button type="button" className="btn-secondary min-w-0 px-2 text-xs disabled:cursor-not-allowed disabled:opacity-50" onClick={handleClose} disabled={loading}>
-                {tr('cancel')}
               </button>
             </div>
           </form>
@@ -430,7 +429,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
               </>
             ) : null}
             <div>
-              <label htmlFor="otp-setup-code" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('enter_otp_to_confirm') || 'Enter the 6-digit code to confirm'}</label>
+              <label htmlFor="otp-setup-code" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('enter_otp_to_confirm') || 'Enter the 6-digit code to confirm'}<RequiredMark /></label>
               <input
                 id="otp-setup-code"
                 name="otp_setup_code"
@@ -446,12 +445,9 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
               />
             </div>
             {error && <div role="alert" className="ui-error"><Sentences text={error} /></div>}
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid gap-2">
               <button type="button" className="btn-primary min-w-0 px-2 text-xs" onClick={handleConfirm} disabled={loading || code.length !== 6}>
                 {loading ? (tr('verifying') || 'Verifying...') : (tr('confirm_enable') || 'Confirm & Enable')}
-              </button>
-              <button type="button" className="btn-secondary min-w-0 px-2 text-xs disabled:cursor-not-allowed disabled:opacity-50" onClick={handleClose} disabled={loading}>
-                {tr('cancel')}
               </button>
             </div>
           </div>
@@ -464,11 +460,11 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
                 ? (tr('otp_recovery_warning') || 'This removes 2FA for {name}, signs it out everywhere, and requires it to enroll again after login.').replace('{name}', targetName || targetUsername || 'this account')
                 : (tr('disable_2fa_warning') || 'Disabling 2FA reduces account security.')}</span>
               <InfoHint label={mode === 'recover' ? (tr('otp_recovery_reset', 'Reset another user’s 2FA') || 'Reset another user’s 2FA') : (tr('disable_2fa') || 'Disable 2FA')} text={mode === 'recover'
-                ? 'Break-glass recovery requires a different signed-in administrator, that administrator’s current password, and an explicit confirmation phrase. The affected account is signed out of every session.'
-                : 'Your current password is required before two-factor authentication can be disabled.'} />
+                ? say('otp_recovery_hint', 'Needs another signed-in admin, that admin\'s password and the confirmation words. The account is signed out everywhere.')
+                : say('otp_disable_password_hint', 'Enter your current password to turn off 2FA.')} />
             </div>
             <div>
-              <label htmlFor="otp-disable-password" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{mode === 'recover' ? (tr('your_current_password', 'Your current password')) : (tr('current_password') || 'Current password')}</label>
+              <label htmlFor="otp-disable-password" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{mode === 'recover' ? (tr('your_current_password', 'Your current password')) : (tr('current_password') || 'Current password')}<RequiredMark /></label>
               <input
                 type="text"
                 name="username"
@@ -492,7 +488,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
             </div>
             {mode === 'recover' ? (
               <div>
-                <label htmlFor="otp-recovery-confirmation" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('otp_recovery_confirm_label', 'Type RESET 2FA to confirm')}</label>
+                <label htmlFor="otp-recovery-confirmation" className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{tr('otp_recovery_confirm_label', 'Type RESET 2FA to confirm')}<RequiredMark /></label>
                 <input
                   id="otp-recovery-confirmation"
                   name="otp_recovery_confirmation"
@@ -505,14 +501,11 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
               </div>
             ) : null}
             {error && <div role="alert" className="ui-error"><Sentences text={error} /></div>}
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid gap-2">
               <button type="button" className="btn-danger min-w-0 px-2 text-xs" onClick={mode === 'recover' ? handleRecoveryReset : handleDisable} disabled={loading || !password || (mode === 'recover' && recoveryConfirmation.trim().toUpperCase() !== 'RESET 2FA')}>
                 {loading
                   ? (mode === 'recover' ? (tr('resetting', 'Resetting...')) : (tr('disabling') || 'Disabling...'))
                   : (mode === 'recover' ? (tr('reset_2fa', 'Reset 2FA')) : (tr('disable_2fa') || 'Disable 2FA'))}
-              </button>
-              <button type="button" className="btn-secondary min-w-0 px-2 text-xs disabled:cursor-not-allowed disabled:opacity-50" onClick={handleClose} disabled={loading}>
-                {tr('cancel')}
               </button>
             </div>
           </div>

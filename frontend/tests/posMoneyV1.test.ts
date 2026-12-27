@@ -17,9 +17,10 @@ import { directMutationRefusedBeforeWrite } from '../src/utils/directMutationRef
 import { stagedLineFromSheetPick, stagedLinePricingIntent, mergeStagedAddLine } from '../src/components/sales/saleAddLines.ts'
 import { nativeChangeAmounts, sumMoney4, multiplyMoney4, sellingPriceCeilCent, sellingPriceDivideCeilCent } from '../src/utils/moneyPrecision.ts'
 import { applyManualDiscount } from '../src/components/pos/posCore.ts'
-import { frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, organizationAssignedSince, OFFLINE_OWNER_REVIEW_MESSAGE } from '../src/api/offlineQueueOwnership.ts'
+import { authenticatedOrganizationId, frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, organizationAssignedSince, OFFLINE_OWNER_REVIEW_MESSAGE } from '../src/api/offlineQueueOwnership.ts'
 import { saleSubmitRefusalText } from '../src/api/saleSubmitErrors.ts'
 import { saleRefusalReleaseKind } from '../src/components/pos/cashShiftRefusalRelease.ts'
+import { newSaleRequestId } from '../src/components/pos/posOrderTabs.ts'
 
 const saved = { id: 17, subtotal_usd: 1.2345, discount_usd: 0, membership_discount_usd: 0, tax_usd: 0, exchange_rate: 4000, amount_paid_usd: 1.23, amount_paid_khr: 0, items: [{ quantity: 1, applied_price_usd: 1.2345, total_usd: 1.2345 }], money_precision_version: 1, calculated_total_usd: 1.2345, rounding_adjustment_usd: -0.0045, total_usd: 1.23, subtotal_khr: 4938, discount_khr: 0, membership_discount_khr: 0, tax_khr: 0, total_khr: 4920, delivery_fee_usd: 0, delivery_fee_khr: 0, change_usd: 0, change_khr: 0 }
 const pricingJson = serializeSaleItemPricing({ version: 1, pool_key: 'callback-pool', evaluation_time: '2026-09-13T00:00:00.000Z', exchange_rate: 4000, rules: [], lines: [{ line_key: 'callback-line', source: 'manual', product: { id: 7, selling_price_usd: 1.24 }, selling_price_input_usd: 1.24, manual: { type: 'fixed', value: 0.0055 } }] }, { 'callback-line': 1 }, 'callback-line', { version: 1, lines: [{ line_key: 'callback-line', amount: 1.2345 }], discount_usd: 0, membership_discount_usd: 0, tax_usd: 0 })
@@ -57,7 +58,7 @@ const ownerGuardStart = posSource.indexOf('function assertPosCheckoutOwner(')
 const ownerGuardEnd = posSource.indexOf('\n}\n', ownerGuardStart) + 2
 assert.ok(ownerGuardStart > 0 && ownerGuardEnd > ownerGuardStart)
 const ownerGuardCode = transformSync(posSource.slice(ownerGuardStart, ownerGuardEnd), { loader: 'tsx' }).code
-const assertPosCheckoutOwner = new Function('env', `with(env) { ${ownerGuardCode}; return assertPosCheckoutOwner }`)({ normalizeOfflineSaleOwner, frozenSaleOwnerStillCurrent, organizationAssignedSince, captureOfflineSaleOwner: () => checkoutOwner, OFFLINE_OWNER_REVIEW_MESSAGE })
+const assertPosCheckoutOwner = new Function('env', `with(env) { ${ownerGuardCode}; return assertPosCheckoutOwner }`)({ authenticatedOrganizationId, normalizeOfflineSaleOwner, frozenSaleOwnerStillCurrent, organizationAssignedSince, captureOfflineSaleOwner: () => checkoutOwner, OFFLINE_OWNER_REVIEW_MESSAGE })
 const tagStart = posSource.indexOf('  const toggleTierTag = '), tagEnd = posSource.indexOf('\n  }\n', tagStart) + 4
 let tagged: any
 new Function('env', `with(env) { ${transformSync(posSource.slice(tagStart, tagEnd), { loader: 'tsx' }).code}; toggleTierTag('original-line') }`)({
@@ -117,7 +118,8 @@ async function checkoutProbe(options: { body?: Record<string, unknown>; proof?: 
     user: { id: 71, organization_id: null }, assertPosCheckoutOwner,
     savingBlocked: options.savingBlocked === true, savingBlockedText: 'no-connection',
     loading: false, checkoutInFlightRef: { current: false }, resolvedActiveId: 'order1',
-    active: { checkoutRequestId: 'request-1', checkoutPayload: options.body, cart: [{ intentionallyChanged: true }] },
+    active: { id: 'order1', checkoutRequestId: 'request-1', checkoutPayload: options.body, cart: [{ intentionallyChanged: true }] },
+    ordersRef: { get current() { return [env.active] } },
     checkoutRequestIdsRef: { current: new Map() },
     captureActorReadScope: () => generation, isActorReadScopeCurrent: (scope: number) => scope === generation,
     assertActorSessionDispatchAllowed: (scope: number) => { if (scope !== generation) throw new Error('stale actor') },
@@ -131,7 +133,7 @@ async function checkoutProbe(options: { body?: Record<string, unknown>; proof?: 
     t: (key: string) => key, notify: (message: string) => notices.push(message),
     getErrorMessage: (error: Error) => error.message, localizeBranchRuleError: (error: unknown) => error,
     // POS.tsx imports it; the extracted callback runs with the real one.
-    saleSubmitRefusalText, saleRefusalReleaseKind,
+    saleSubmitRefusalText, saleRefusalReleaseKind, newSaleRequestId, takeOrdersFromOtherTab: () => false,
   }
   const callback = new Function('env', `with(env) { ${callbackCode}; return handleCheckout }`)(env)
   await callback()

@@ -1,6 +1,6 @@
 // R40 proof (375x812): the My Notes launcher (components/shared/NotesWidget.tsx) docks to the left edge just above the bottom action bar, which
 // is where the POS cash-shift note sits, so it covered the last words of the note. The note keeps its own room on phones; the launcher is not
-// moved on any page (its offset is documented in NotesWidget.tsx: left-0, bottom clearance above the action bar).
+// moved on any page (its offset is documented in NotesWidget.tsx: the left edge, bottom clearance above the action bar).
 // Mutants killed (each turns one assertion red):
 //   the room class dropped from the note above Complete    -> "the POS note keeps room for the launcher on phones"
 //   the room applies on desktop too                        -> "the room is phones only"
@@ -29,7 +29,8 @@ runTest('the room is phones only', () => {
 })
 runTest('the launcher stays where it is on every page', () => {
   const widget = read('src/components/shared/NotesWidget.tsx')
-  assert.match(widget, /pointer-events-none fixed left-0 z-\[1001\]/)
+  // At the left edge; on an iPhone held sideways beside the island, as the page itself (sideInsets.test.ts).
+  assert.match(widget, /pointer-events-none fixed left-\[env\(safe-area-inset-left\)\] z-\[1001\]/)
   assert.match(widget, /max-md:bottom-\[calc\(var\(--bottom-action-bar-clearance\)\+0\.125rem\)\]/)
 })
 

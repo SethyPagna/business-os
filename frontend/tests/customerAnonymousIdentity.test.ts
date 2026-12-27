@@ -122,7 +122,7 @@ assert.match(saleDetail, /onClick=\{\(\) => onCustomerAction\(sale\)\}/, 'the si
 
 const pos = fs.readFileSync(new URL('../src/components/pos/POS.tsx', import.meta.url), 'utf8')
 assert.match(pos, /invalidatePosCustomerReads\(\)/)
-assert.match(pos, /resolveSelectableCustomerById\(rows, selected\.id\)/)
+assert.match(pos, /customerIsGone\(answer, selected\.id\)/, 'a chosen customer that became General leaves the order (posOrderCustomer.test.ts)')
 assert.match(pos, /const checkoutCustomer: CustomerRecord = isSelectableCustomerIdentity\(active\.customer\)/)
 
 console.log('customer anonymous identity: 16 checks passed')

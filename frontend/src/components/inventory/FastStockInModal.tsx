@@ -773,6 +773,7 @@ export default function FastStockInModal({
       batchChoice,
       batchLabel: lotLabelFor(batchChoice),
       ...(mode === 'add' && String(chosenLot?.supplier_name || '').trim() ? { lotSupplierName: String(chosenLot?.supplier_name).trim() } : {}),
+      ...(mode === 'add' && chosenLot?.source_known === false ? { lotSourceKnown: false } : {}),
       ...(mode === 'set' && chosenLot ? { setScope: 'lot' as const } : {}),
       ...(mode !== 'add' && chosenLot ? { expectedLotQuantity: Number(chosenLot.quantity) || 0 } : {}),
       reason: reason.trim(),
@@ -1171,13 +1172,13 @@ export default function FastStockInModal({
     if (currentStep === 'items') {
       if (!pendingLines.length) { if (received.length) finishSession(); return }
       if (!(Number(branchId) > 0)) { notify(tr('fast_stockin_pick_branch', 'Pick a branch'), 'error'); return }
-      const linesRefusal = sessionLinesRefusal(received, { supplierName: supplier.supplierName })
+      const linesRefusal = sessionLinesRefusal(received, { supplierName: supplier.supplierName, supplierHidden: !canViewSupplier(user) })
       if (linesRefusal) { refuseLines(linesRefusal); return }
       setStep(steps[1])
       return
     }
     if (currentStep === 'payment') {
-      const linesRefusal = sessionLinesRefusal(received, { supplierName: supplier.supplierName })
+      const linesRefusal = sessionLinesRefusal(received, { supplierName: supplier.supplierName, supplierHidden: !canViewSupplier(user) })
       if (linesRefusal) { refuseLines(linesRefusal); return }
       if (paymentRefusal) {
         notify(paymentRefusal === 'fast_stockin_credit_due'

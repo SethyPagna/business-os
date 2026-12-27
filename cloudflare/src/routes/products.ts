@@ -1,6 +1,6 @@
 import { UndoConflictError, UNDO_RECORD_CHANGED_CODE, costRoundedGraphState, mergeCostContinuationGuard, mergeFingerprintDiffersOnlyByCostRounding, mergeStateFingerprintMatches, readMergeReviewGroups, mergeReviewGroupGuards } from '../lib/undoAppliers'
 import { previewMergeCosts, MergeCostPreviewUnavailableError, type MergeCostStep, type MergeCostPreviewGraph, type MergeCostAuthority } from '../lib/productMergeCostPreview'
-import { assertProductStatusInput, assertProductsActive, catalogProductSql, productStockGuardStatement, productHasStockSql, productStockGuardError } from '../lib/productStockGuard'
+import { assertProductStatusInput, assertProductsActive, catalogProductSql, productStockGuardStatement, productHasStockSql, productStockGuardError, openSaleProductIds, PRODUCT_IN_OPEN_SALE_CODE } from '../lib/productStockGuard'
 import { Hono, type Context } from 'hono'
 import { executeStockTransaction, stockTransactionRefusal, stockTransactionStatementCount } from '../lib/stockTransaction'
 import { acquisitionCostResponses, canEditAcquisitionCosts, canViewAcquisitionCosts, hasCatalogCostWrite, SUPPLIER_VIEW_REFUSAL, canViewSupplier, copyUnseenSupplier, dropUnseenBlankSupplier } from '../lib/acquisitionCostAccess'
@@ -41,7 +41,7 @@ import { admitRequestBody } from '../lib/requestBodyGuard'
 import { audit, buildAuditStatement, changedFields, isSecretShapedAuditKey } from '../lib/audit'
 import { getPlanLimits } from '../lib/planTier'
 import { countProductDataGaps, findOpenConflictMarkRequest, listProductDataGaps, parseProductConflictMarkInput, parseProductDataGapKind, preflightProductConflictMark, ProductConflictMarkError, readConfirmedValue, setProductConflictMark } from '../lib/productDataGaps'
-import { fillProductDetails, listMissingDetails, BRAND_LIBRARY_CHANGED, mergeBrandSpellings, parseBrandMergeBody, parseProductFillBody, ProductFillError } from '../lib/productFillDetails'
+import { fillProductDetails, listMissingDetails, BRAND_LIBRARY_CHANGED, mergeBrandSpellings, parseBrandMergeBody, parseProductFillBody, ProductFillError, replaceBrandRecorded } from '../lib/productFillDetails'
 import type { PossiblySameProductCluster, PossiblySameProductEntry } from '../lib/productIdentity'
 import { absorbedBarcodes, keeperFollowsBarcode, listTwinDismissals, productIdsInOneCluster } from '../lib/productIdentity'
 import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGroups, findPossiblySameProductClusters, findSameIdentityProduct, identityBarcodeKey, identityBarcodeLeadingZeroFoldSql, isRealBarcode, normalizeProductClusterKey, sqliteNameKey, productsShareExactIdentity, resolveProductIdentityEdit } from '../lib/productIdentity'
@@ -99,7 +99,7 @@ import {
   type ProductConflictActionProductRow,
   type ProductConflictActionStockRow,
 } from '../lib/productConflictActionGroups'
-import { attachBatchCounts } from '../lib/productBatches'
+import { attachBatchCounts, BRANCH_ID_LIST_SQL, BRANCH_IDS_REFUSAL, parseBranchIds } from '../lib/productBatches'
 import { readTaggedLotGroups } from '../lib/damagedLotActions'
 import { maybeQueueForReview } from '../lib/reviewGate'
 import { ProductRemoveError, parseProductRemovePlan, prepareProductRemovePlan, prepareProductRemoveReviewPlans,
@@ -125,7 +125,7 @@ import {
   normalizeSearchText,
 } from '../lib/searchMatch'
 import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, parseRankedIds, searchCandidateRead } from '../lib/productSearchQuery'
-import { omitUnchangedProductImageFields, productImageFieldsChanged, productImageFieldsChangedResolved, resolveProductImageFields, ProductImageAssetError } from '../lib/productImagePermission'
+import { omitUnchangedProductImageFields, productImageFieldsChanged, productImageFieldsChangedResolved, resolveProductImageFields, ProductImageAssetError, productPicturesSinceSeen } from '../lib/productImagePermission'
 import type { Env } from '../index'
 import type { ReviewAlertHook } from '../lib/reviewAlert'
 
@@ -272,11 +272,11 @@ import {
   PRODUCT_SKIP_KEYS, nowIso, tableColumns, clampNegativeStockQuantity,
   cleanPayload, insertRow, updateRow, syncProductImageGallery, defaultBranchId,
   seedBranchStockForNewProduct, seedInitialBatchForNewProduct, isImageOnlyWritePayload, restrictToImageOnlyFields,
-  normalizeMultiValue, validateProductImageGallery, validatePreservedProductImageGallery, ProductImageLimitError, foldBarcodeInput,
+  normalizeMultiValue, replaceFirstMultiValue, validateProductImageGallery, validatePreservedProductImageGallery, ProductImageLimitError, foldBarcodeInput,
 } from '../lib/productWrites'
 import { actorSnapshot, actorId } from '../lib/actorSnapshot'
 import { branchRedirectTarget } from '../lib/branchRedirectWrite'
-import { createProductWithInitialStock, productCreateDestination, productCreateErrorResponse, prepareProductMoneyWrite, readProductMoneyPlan, ProductMoneyWriteError, PRODUCT_MONEY_PLAN, PRODUCT_MONEY_VERSION } from '../lib/productWrites'
+import { createProductWithInitialStock, productCreateDestination, productCreateErrorResponse, prepareProductMoneyWrite, readProductMoneyPlan, ProductMoneyWriteError, PRODUCT_MONEY_PLAN, PRODUCT_MONEY_VERSION, keepProductEditChanges, productFieldClashes, productClashSentence, keepRestorableProductFields, seenFromOwnLastEdit, productEditIsCovered, sameProductValue, PRODUCT_EDIT_PAIRS,type ProductFieldChange } from '../lib/productWrites'
 export {
   PRODUCT_SKIP_KEYS, nowIso, tableColumns, clampNegativeStockQuantity,
   cleanPayload, insertRow, updateRow, syncProductImageGallery, defaultBranchId,
@@ -2108,6 +2108,20 @@ const RESOLVED_SUPPLIER_ID_SQL =
 const SUPPLIER_KEY_SQL =
   `COALESCE('id:' || (${RESOLVED_SUPPLIER_ID_SQL}), NULLIF('name:' || lower(trim(COALESCE(pb.supplier_name, ''))), 'name:'), 'none')`
 
+// The details window's branch choice (branchIds) over one product's received dates: a date is at a chosen branch when it
+// has a stock row there or was received there, and only the chosen branches' quantities are summed. null = all branches.
+function productLotScope(productId: number, branchIds: number[] | null) {
+  const chosen = (column: string) => branchIds ? ` AND +${column} IN ${BRANCH_ID_LIST_SQL}` : ''
+  return {
+    lotSums: `LEFT JOIN (
+      SELECT batch_id, SUM(quantity) AS qty FROM branch_batch_stock WHERE batch_id IN (SELECT id FROM product_batches WHERE variant_product_id = @productId)${chosen('branch_id')} GROUP BY batch_id
+    ) bbs ON bbs.batch_id = pb.id`,
+    shownLots: `(pb.is_active = 1 OR EXISTS(SELECT 1 FROM branch_batch_stock held WHERE held.batch_id=pb.id AND held.quantity<>0${chosen('held.branch_id')}))
+      ${branchIds ? `AND (bbs.batch_id IS NOT NULL OR pb.received_branch_id IN ${BRANCH_ID_LIST_SQL})` : ''}`,
+    params: branchIds ? { productId, branchIds: JSON.stringify(branchIds) } : { productId },
+  }
+}
+
 // D3 (Part 422): the product detail page's report read -- per-supplier
 // totals from batch attribution plus the sales breakdown (kernel). One
 // round trip for the detail modal's Suppliers and Sales sections; the
@@ -2125,6 +2139,9 @@ app.get('/:id/detail-report', async (c) => {
   const today = businessToday()
   const startDate = /^\d{4}-\d{2}-\d{2}$/.test(String(query.startDate || '')) ? String(query.startDate) : '2000-01-01'
   const endDate = /^\d{4}-\d{2}-\d{2}$/.test(String(query.endDate || '')) ? String(query.endDate) : today
+  const branchIds = parseBranchIds(query.branchIds)
+  if (branchIds === false) return c.json(BRANCH_IDS_REFUSAL, 400)
+  const scope = productLotScope(productId, branchIds)
 
   const db = getDb(c.env)
   // Distinct suppliers this product was bought from, with per-supplier lot
@@ -2149,40 +2166,38 @@ app.get('/:id/detail-report', async (c) => {
       MIN(pb.received_at) AS first_received_at,
       MAX(pb.received_at) AS last_received_at
     FROM product_batches pb
-    LEFT JOIN (
-      SELECT batch_id, SUM(quantity) AS qty FROM branch_batch_stock WHERE batch_id IN (SELECT id FROM product_batches WHERE variant_product_id = @productId) GROUP BY batch_id
-    ) bbs ON bbs.batch_id = pb.id
+    ${scope.lotSums}
     WHERE pb.variant_product_id = @productId
-      AND (pb.is_active = 1 OR EXISTS(SELECT 1 FROM branch_batch_stock held WHERE held.batch_id=pb.id AND held.quantity<>0))
+      AND ${scope.shownLots}
       AND (pb.received_quantity IS NULL OR pb.received_quantity > 0 OR COALESCE(pb.received_cost_usd, 0) > 0)
     GROUP BY supplier_key
     ORDER BY last_received_at DESC
-  `).all<Record<string, unknown>>({ productId })
+  `).all<Record<string, unknown>>(scope.params)
 
-  // Per-lot summary with the TOTAL quantity across branches -- the
-  // detail page's batch card wants "this product's lots", not one
-  // branch's slice (the §14 ManageBatchesModal stays the per-branch
+  // Per-lot summary with the quantity summed over the chosen branches (or all
+  // of them; the §14 ManageBatchesModal stays the per-branch
   // editor). Synthetic day-added lots are included: they carry the
   // received date history for products that predate real lots.
+  // batch_total counts them all, past the LIMIT, with or without stock.
   const batches = await db.prepare(`
     SELECT pb.id, pb.lot_code, pb.batch_number, pb.received_at, pb.expiry_date,
            pb.supplier_id, pb.supplier_name, pb.unit_cost_usd,
-           ${lotRemainingSql('pb', 'bbs.qty')} AS total_qty
+           ${lotRemainingSql('pb', 'bbs.qty')} AS total_qty,
+           COUNT(*) OVER () AS batch_total
     FROM product_batches pb
-    LEFT JOIN (
-      SELECT batch_id, SUM(quantity) AS qty FROM branch_batch_stock WHERE batch_id IN (SELECT id FROM product_batches WHERE variant_product_id = @productId) GROUP BY batch_id
-    ) bbs ON bbs.batch_id = pb.id
-    WHERE pb.variant_product_id = @productId AND (pb.is_active = 1 OR EXISTS(SELECT 1 FROM branch_batch_stock held WHERE held.batch_id=pb.id AND held.quantity<>0))
+    ${scope.lotSums}
+    WHERE pb.variant_product_id = @productId AND ${scope.shownLots}
     ORDER BY pb.received_at DESC, pb.id DESC
     LIMIT 100
-  `).all<Record<string, unknown>>({ productId })
+  `).all<Record<string, unknown>>(scope.params)
 
   const sales = await getProductSalesBreakdown(getDb(c.env), productId, { startDate, endDate },
-    { day: localDateExpr('s.created_at'), month: localMonthExpr('s.created_at') })
+    { day: localDateExpr('s.created_at'), month: localMonthExpr('s.created_at') }, branchIds)
 
   return c.json({
     product_id: productId,
-    batches: batches || [],
+    batches: (batches || []).map(({ batch_total: _total, ...lot }) => lot),
+    batch_total: Number(batches?.[0]?.batch_total) || 0,
     suppliers: suppliers || [],
     sales,
     range: { startDate, endDate },
@@ -2221,8 +2236,10 @@ app.get('/:id/sales-detail', async (c) => {
   // the drill-down's @period key (a breakdown row's local day/month) resolves to
   // the same rows -- a UTC period here would mismatch on the local-day edges.
   const periodExpr = mode === 'month' ? localMonthExpr('s.created_at') : localDateExpr('s.created_at')
+  const branchIds = parseBranchIds(c.req.query('branchIds'))
+  if (branchIds === false) return c.json(BRANCH_IDS_REFUSAL, 400)
   // The breakdown's own ledger, one group per sale, so the drilled rows add up to the row that opened them.
-  const ledger = await productLedgerGroups(getDb(c.env), productId, [`${periodExpr} = @period`], { period }, 's.id')
+  const ledger = await productLedgerGroups(getDb(c.env), productId, [`${periodExpr} = @period`], { period }, 's.id', branchIds)
   const money = new Map(ledger.map((row) => [Number(row.grp), row]))
   const heads = money.size ? await getDb(c.env).prepare(`
     SELECT id, receipt_number, created_at, customer_name FROM sales
@@ -2249,20 +2266,21 @@ app.get('/:id/supplier-purchases', async (c) => {
   if (!productId) return c.json({ error: 'Product not found' }, 404)
   const supplierKey = String(c.req.query('supplierKey') || '').trim()
   if (!supplierKey) return c.json({ error: 'A supplier is required' }, 400)
+  const branchIds = parseBranchIds(c.req.query('branchIds'))
+  if (branchIds === false) return c.json(BRANCH_IDS_REFUSAL, 400)
+  const scope = productLotScope(productId, branchIds)
   const rows = await getDb(c.env).prepare(`
     SELECT pb.id, pb.lot_code, pb.batch_number, pb.received_at, pb.expiry_date,
            pb.unit_cost_usd, pb.supplier_name,
            ${lotRemainingSql('pb', 'bbs.qty')} AS total_qty
     FROM product_batches pb
-    LEFT JOIN (
-      SELECT batch_id, SUM(quantity) AS qty FROM branch_batch_stock WHERE batch_id IN (SELECT id FROM product_batches WHERE variant_product_id = @productId) GROUP BY batch_id
-    ) bbs ON bbs.batch_id = pb.id
+    ${scope.lotSums}
     WHERE pb.variant_product_id = @productId
-      AND (pb.is_active = 1 OR EXISTS(SELECT 1 FROM branch_batch_stock held WHERE held.batch_id=pb.id AND held.quantity<>0))
+      AND ${scope.shownLots}
       AND ${SUPPLIER_KEY_SQL} = @supplierKey
     ORDER BY pb.received_at DESC, pb.id DESC
     LIMIT 100
-  `).all<Record<string, unknown>>({ productId, supplierKey })
+  `).all<Record<string, unknown>>({ ...scope.params, supplierKey })
   return c.json({ supplierKey, purchases: rows || [] })
 })
 
@@ -2487,6 +2505,8 @@ app.get('/stock-ledger', async (c) => {
   const query = c.req.query()
   const clockError = localRangeClockError(query.startTime, query.endTime)
   if (clockError) return c.json({ code: 'invalid_time_range', error: clockError }, 400)
+  const branchIds = parseBranchIds(query.branchIds)
+  if (branchIds === false) return c.json(BRANCH_IDS_REFUSAL, 400)
   const page = Math.max(1, Number(query.page) || 1)
   // Read switch ledger_keyset: the list pages by cursor (lib/stockLedgerKeyset.ts) and its page cap is the plan's stockLedgerExportPageRows.
   const keyset = await readSwitch(c.env, 'ledger_keyset')
@@ -2499,6 +2519,7 @@ app.get('/stock-ledger', async (c) => {
     view: String(query.view || 'all') as StockLedgerView,
     productId: Number(query.productId) || 0,
     branchId: Number(query.branchId) || 0,
+    branchIds,
     startDate: String(query.startDate || ''),
     endDate: String(query.endDate || ''),
     startTime: String(query.startTime || ''),
@@ -2509,10 +2530,21 @@ app.get('/stock-ledger', async (c) => {
   }, { filterSets })
 
   const db = getDb(c.env)
+  // before_qty -> after_qty is the product's total across every branch, whatever the branch choice. For one product under
+  // branchIds each row also says what happened at its OWN branch (null when that cannot be walked back).
+  const withOwnBranch = async (items: Array<Record<string, unknown>>) => {
+    if (!branchIds || !(Number(query.productId) > 0)) return items
+    const { balances } = await loadMovementStockBalances(db, items.map((item) => Number(item.id)))
+    return items.map((item) => {
+      const own = balances.get(Number(item.id))
+      return { ...item, branch_before_qty: own?.branch_before_qty ?? null, branch_after_qty: own?.branch_after_qty ?? null }
+    })
+  }
   if (keyset) {
     const cursor = query.cursor ? decodeStockLedgerCursor(query.cursor) : null
     if (query.cursor && !cursor) return c.json({ code: 'invalid_cursor', error: 'The cursor is not valid. Start again from the first page.' }, 400)
-    return c.json(await readStockLedgerKeyset(db, ledger, { page, pageSize, cursor, totals: query.totals === '1', view:['all', 'in', 'out'].includes(String(query.view || '')) ? String(query.view) : 'all' }))
+    const body = await readStockLedgerKeyset(db, ledger, { page, pageSize, cursor, totals: query.totals === '1', view:['all', 'in', 'out'].includes(String(query.view || '')) ? String(query.view) : 'all' })
+    return c.json({ ...body, items: await withOwnBranch(body.items as Array<Record<string, unknown>>) })
   }
   const viewName = ['all', 'in', 'out'].includes(String(query.view || '')) ? String(query.view) : 'all'
   // Part 553: the In vs Out counts and totals come over the base filters (the view chip ignored); one scan of the movements alone answers them and the view's count.
@@ -2523,7 +2555,7 @@ app.get('/stock-ledger', async (c) => {
   const fromEnd = early !== null && ledgerPageFromEnd(early.total, offset, pageSize)
   const rows = await db.prepare(fromEnd ? ledger.rowsSqlFromEnd! : ledger.rowsSql).all<Record<string, unknown>>({ ...ledger.params, limit: pageSize, offset, ...(fromEnd ? { total: early!.total } : {}) })
   const totals = early ?? await readTotals()
-  return c.json({ items: attachBeforeQty(rows || []), total: totals.total, page, pageSize, totalPages: Math.max(1, Math.ceil(totals.total / pageSize)), view: viewName, summary: totals.summary })
+  return c.json({ items: await withOwnBranch(attachBeforeQty(rows || [])), total: totals.total, page, pageSize, totalPages: Math.max(1, Math.ceil(totals.total / pageSize)), view: viewName, summary: totals.summary })
 })
 
 // U-records: ONE Stock Changes row's before -> after, branch pair and total
@@ -2586,11 +2618,11 @@ async function findBulkPriceReceipt(db: ReturnType<typeof getDb>, actorId: numbe
     AND CASE WHEN json_valid(details) THEN json_extract(details, '$.client_request_id') END = @requestId ORDER BY id LIMIT 1`)
     .get<{ details: string | null }>({ actorId, requestId })
   if (!row) return null
-  const receipt = JSON.parse(String(row.details || '{}')) as { request?: unknown; rowsTouched?: unknown; claim_nonce?: unknown }
+  const receipt = JSON.parse(String(row.details || '{}')) as { request?: unknown; rowsTouched?: unknown; claim_nonce?: unknown; skippedNoUsd?: unknown }
   if (typeof receipt.request !== 'string' || !Number.isSafeInteger(receipt.rowsTouched) || Number(receipt.rowsTouched) < 0) {
     throw new Error('Catalog price receipt has no confirmed result')
   }
-  return { request: receipt.request, changed: Number(receipt.rowsTouched), nonce: receipt.claim_nonce }
+  return { request: receipt.request, changed: Number(receipt.rowsTouched), skipped: Number(receipt.skippedNoUsd) || 0, nonce: receipt.claim_nonce }
 }
 app.post('/bulk-price-adjust', async (c) => {
   const user = c.get('user')
@@ -2630,9 +2662,9 @@ app.post('/bulk-price-adjust', async (c) => {
   }
   const canonicalRequest = JSON.stringify({ direction, amount, fields, skip_zero: skipZero })
   const actorIdForReceipt = Number(user?.id ?? 0)
-  const receiptResponse = (receipt: { request: string; changed: number }, replayed: boolean) => receipt.request !== canonicalRequest
+  const receiptResponse = (receipt: { request: string; changed: number; skipped: number }, replayed: boolean) => receipt.request !== canonicalRequest
     ? c.json({ error: 'client_request_id was already used with a different price adjustment.', code: 'idempotency_conflict' }, 409)
-    : c.json({ success: true, replayed, changed: receipt.changed })
+    : c.json({ success: true, replayed, changed: receipt.changed, ...(receipt.skipped ? { skipped: receipt.skipped, skipped_reason: 'no_usd_price' } : {}) })
   const outcomeUnknown = () => c.json({ error: 'The price adjustment outcome is not confirmed. Retry the original request without changing it.', code: 'bulk_price_outcome_unknown' }, 503)
   if (!body.preview) {
     try {
@@ -2651,14 +2683,40 @@ app.post('/bulk-price-adjust', async (c) => {
   // A cost is different: an unknown (NULL) cost has nothing to adjust and stays
   // unknown, and a recorded $0 is a real cost that skip_zero (about unset
   // prices) does not hide.
-  const fieldCondition = (field: string) => field.startsWith('cost_price_')
+  const baseCondition = (field: string) => field.startsWith('cost_price_')
     ? (direction === 'decrease' ? `${field} > 0` : `${field} IS NOT NULL`)
     : (direction === 'decrease' || skipZero) ? `COALESCE(${field}, 0) > 0` : '1=1'
+  // A riel price with no dollar price would sell for $0: a riel change leaves such a product out, and says how many.
+  // (An increase that gives the dollar price in the same request leaves it priced, so nothing is left out.)
+  const dollarTwin = (field: string) => {
+    if (field.startsWith('cost_price_') || !field.endsWith('_khr')) return ''
+    const twin = field.replace('_khr', '_usd')
+    return fields.includes(twin) && direction === 'increase' && !skipZero ? '' : twin
+  }
+  const fieldCondition = (field: string) => {
+    const twin = dollarTwin(field)
+    return twin ? `(${baseCondition(field)}) AND COALESCE(${twin}, 0) > 0` : baseCondition(field)
+  }
+  const noDollar = fields.filter((field) => dollarTwin(field)).map((field) => `((${baseCondition(field)}) AND COALESCE(${dollarTwin(field)}, 0) <= 0)`).join(' OR ')
+  const skippedNoUsd = noDollar
+    ? Number((await db.prepare(`SELECT COUNT(*) AS n FROM products WHERE is_active = 1 AND (${noDollar}) AND NOT (${fields.map((field) => `(${fieldCondition(field)})`).join(' OR ')})`).get<{ n: number }>())?.n || 0)
+    : 0
+  const skipNote = (skipped: number) => (skipped ? { skipped, skipped_reason: 'no_usd_price' } : {})
+
+  // A cut never takes a price down to 0: the whole catalogue keeps no list of old prices and there is no Undo.
+  const toZero = direction === 'decrease'
+    ? fields.filter((field) => !field.startsWith('cost_price_'))
+      .map((field) => `((${fieldCondition(field)}) AND COALESCE(${field}, 0) > 0 AND ROUND(${field} + @delta, ${field.endsWith('_khr') ? 0 : 2}) <= 0)`).join(' OR ')
+    : ''
+  if (toZero) {
+    const zero = await db.prepare(`SELECT COUNT(*) AS n FROM products WHERE is_active = 1 AND (${toZero})`).get<{ n: number }>({ delta })
+    if (zero?.n) return c.json({ error: `${zero.n} products would get a price of 0. Use a smaller amount. ផលិតផល ${zero.n} នឹងមានតម្លៃ 0។ សូមប្រើចំនួនតូចជាងនេះ។`, code: 'bulk_price_would_zero', count: zero.n }, 400)
+  }
 
   if (body.preview) {
     const where = fields.map((field) => `(${fieldCondition(field)})`).join(' OR ')
     const row = await db.prepare(`SELECT COUNT(*) AS n FROM products WHERE is_active = 1 AND (${where})`).get<{ n: number }>()
-    return c.json({ count: row?.n || 0 })
+    return c.json({ count: row?.n || 0, ...skipNote(skippedNoUsd) })
   }
 
   // A cost is stored to 4 places, nearest, half away from zero (owner rule; the adjust cut it to 2 and a riel cost to 0): the nudge form of the
@@ -2707,13 +2765,15 @@ app.post('/bulk-price-adjust', async (c) => {
   // Capture the original result and audit preimage inside the same transaction as the claim and every price/cost write.
   const claim = buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'update', 'product', 'bulk-price-adjust', {
     scope: 'all', direction, amount, fields, skipZero, kind: 'product.bulk-price-adjust', version: 1,
-    client_request_id: requestId, request: canonicalRequest, claim_nonce: claimNonce,
+    client_request_id: requestId, request: canonicalRequest, claim_nonce: claimNonce, skippedNoUsd,
   })
   claim.sql = claim.sql.replace('@details, @table_name', `json_set(@details, '$.rowsTouched', ${touchedSql}), @table_name`)
     .replace('@old_value, @new_value', `json_set(${totalsSql}, '$.rows_touched', 0), NULL`)
   claim.sql += ` WHERE NOT EXISTS (SELECT 1 FROM audit_logs prior WHERE prior.entity = 'product' AND prior.entity_id = 'bulk-price-adjust'
     AND prior.user_id = @user_id AND CASE WHEN json_valid(prior.details) THEN json_extract(prior.details, '$.client_request_id') END = @priorRequestId)`
   claim.params.priorRequestId = requestId
+  // A price lowered between the question above and this batch would still reach 0: then nothing is claimed or written.
+  if (toZero) { claim.sql += ` AND NOT EXISTS (SELECT 1 FROM products WHERE is_active = 1 AND (${toZero}))`; claim.params.delta = delta }
   statements.unshift(claim, ...(costConfirmation?.before ?? []))
   statements.push(...(costConfirmation?.after ?? []))
   statements.push({
@@ -3100,6 +3160,23 @@ async function identityFoldRefusal(
   return null
 }
 
+// Everything a product edit may carry: what the editor, the bulk editor, Undo/Redo, the image-only view and Promotions
+// send and edit, then the request's own control keys (never written to the row). Anything else in the body -- the rest of
+// the row a form re-sends, a figure, a stamp, a search or status column -- is ignored.
+const PRODUCT_EDIT_CONTROL_KEYS = new Set([
+  'expectedUpdatedAt', 'expected_updated_at', 'updated_at', 'updatedAt', 'client_request_id', 'device_name', 'device_tz', 'client_time', 'userId', 'userName', '__rename_scope', '__brand_scope', '__rename_from', '__brand_from',
+])
+const PRODUCT_UPDATE_FIELDS = new Set([
+  'name', 'sku', 'barcode', 'category', 'categories', 'brand', 'brands', 'unit', 'description', 'tag_label', 'supplier', 'custom_fields',
+  'selling_price_usd', 'selling_price_khr', 'wholesale_price_usd', 'wholesale_price_khr',
+  'cost_price_usd', 'cost_price_khr', 'purchase_price_usd', 'purchase_price_khr',
+  'discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_label', 'discount_badge_color', 'discount_starts_at', 'discount_ends_at',
+  'low_stock_threshold', 'out_of_stock_threshold', 'expiry_date', 'expiry_alert_days', 'image_path', 'image_gallery', 'is_group', 'parent_id',
+  ...PRODUCT_EDIT_CONTROL_KEYS,
+  // Server-owned: a client that sends either is refused by prepareProductMoneyWrite.
+  PRODUCT_MONEY_VERSION, PRODUCT_MONEY_PLAN,
+])
+
 app.put('/:id', async (c) => {
   const user = c.get('user')
   const body = (await c.req.json<Record<string, unknown>>().catch(() => ({}))) as Record<string, unknown>
@@ -3122,6 +3199,18 @@ app.put('/:id', async (c) => {
   if (getActionTier(user, 'products', 'edit') === 'none' && !isImageOnlyEdit) {
     return c.json({ error: 'You do not have permission to perform this action' }, 403)
   }
+  // The values the person saw when they opened the product (see keepProductEditChanges). Absent from an older page.
+  const seen = body.seen && typeof body.seen === 'object' && !Array.isArray(body.seen) ? body.seen as Record<string, unknown> : null
+  // Undo / Redo (keepRestorableProductFields). An older page's has no `seen`: it is told apart by is_group and parent_id
+  // without an id (the edit form strips both; a whole stored row sent back carries its id).
+  const olderRestore = !seen && 'is_group' in body && 'parent_id' in body && !('id' in body)
+  const restoring = body.restore === true || olderRestore
+  // Only an Undo or Redo may put back a riel price that has no dollar price. A person who may not change prices keeps
+  // the flag, so that the price gate below answers them (403) and nothing is written.
+  const restorePrices = body.restore_prices === true && (restoring || getActionTier(user, 'products', 'price') === 'none')
+  // After the gates above, which judge the body as sent.
+  for (const key of Object.keys(body)) if (!PRODUCT_UPDATE_FIELDS.has(key)) delete body[key]
+  if (restorePrices) body.restore_prices = true
   // RET-B F2: an edit never writes stock (lib/productWrites.ts
   // omitProductUpdateStock, which updateRow also applies). Dropped here, after
   // the permission check, so neither the audit diff, the edit-fold nor the
@@ -3153,7 +3242,54 @@ app.put('/:id', async (c) => {
     if (refusal) return c.json({ success: false, code: refusal.code, error: refusal.message }, 409)
     throw error
   }
-  const expectedProductUpdatedAt = getExpectedUpdatedAt(body)
+  // With `seen` the edit is judged field by field and the row's time stamp is not asked: every sale moves it.
+  // Hidden figures are named, never sent back.
+  const unseenValues = (changes: ProductFieldChange[]) => changes.map((change) => (
+    (!canViewAcquisitionCosts(user) && /cost|purchase/.test(change.field)) || (!canViewSupplier(user) && change.field === 'supplier') ? { field: change.field } as ProductFieldChange : change))
+  let kept: ProductFieldChange[] = []
+  let stillHeld: Record<string, unknown> | null = null
+  let picturesSeen = seen
+  if (restoring) {
+    const wrote = seen ?? await seenFromOwnLastEdit(c.env, Number(id), user.id, body)
+    picturesSeen = wrote
+    const restored = await keepRestorableProductFields(c.env, Number(id), body, wrote)
+    kept = unseenValues(restored.kept)
+    stillHeld = restored.stored
+    body.seen = Object.fromEntries(Object.keys(restored.stored).map((field) => [field, wrote[field]]))
+    // Nothing left to put back: answered here, so no right is asked and nothing is written.
+    if (![...PRODUCT_UPDATE_FIELDS].some((field) => !PRODUCT_EDIT_CONTROL_KEYS.has(field) && Object.prototype.hasOwnProperty.call(body, field))) {
+      const item = await getDb(c.env).prepare('SELECT * FROM products WHERE id = @id').get<Record<string, unknown>>({ id })
+      if (!item) return c.json({ error: 'Product not found or unchanged' }, 404)
+      // An older page takes any 200 as done.
+      if (olderRestore) return c.json({ success: false, code: 'undo_nothing', error: 'Nothing was undone: the product has changed since, or this page is out of date. Reload the page.' }, 409)
+      return c.json({ item: normalProductRow(item), success: true, unchanged: true, kept })
+    }
+  } else if (seen) {
+    keepProductEditChanges(body, seen)
+    const judged = await productFieldClashes(c.env, Number(id), body, body.seen as Record<string, unknown>)
+    const clashes = unseenValues(judged.clashes)
+    if (clashes.length) {
+      const current = await getDb(c.env).prepare('SELECT id, name, barcode, updated_at FROM products WHERE id = @id').get<Record<string, unknown>>({ id })
+      return c.json({ success: false, code: 'write_conflict', conflict: true, entity: 'product', error: `Somebody else changed: ${productClashSentence(clashes)}. Nothing was saved.`,
+        changed: clashes, current, actualUpdatedAt: current?.updated_at ?? null }, 409)
+    }
+    // A field written without a before-value leaves the time stamp as the only guard.
+    if (await productEditIsCovered(c.env, body, body.seen as Record<string, unknown>)) stillHeld = judged.stored
+    else delete body.seen
+  }
+  // "Rename the whole name" the same way: a product that no longer has that name is renamed alone, and the page is told.
+  const renamedAlone: Array<'name' | 'brand'> = []
+  const sameWords = (a: unknown, b: unknown) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase()
+  if (body.__rename_scope === 'group') {
+    const asked = body.__rename_from ?? seen?.name
+    if (asked !== undefined) {
+      const held = await getDb(c.env).prepare('SELECT name FROM products WHERE id = @id').get<{ name: string | null }>({ id })
+      // A retry finds the new name already stored: nothing was left behind, so nothing is said.
+      if (!sameWords(asked, held?.name)) { delete body.__rename_scope; if (!sameWords(body.name, held?.name)) renamedAlone.push('name') }
+    }
+  }
+  delete body.__rename_from
+  const expectedProductUpdatedAt = stillHeld ? null : getExpectedUpdatedAt(body)
   if (expectedProductUpdatedAt) {
     const currentForConflict = await getDb(c.env)
       .prepare('SELECT id, name, barcode, updated_at FROM products WHERE id = @id')
@@ -3219,7 +3355,13 @@ app.put('/:id', async (c) => {
   if (submittedImageFields) {
     const currentImageState = await loadProductImageState(c.env, id)
     if (!currentImageState) return c.json({ error: 'Product not found' }, 404)
-    const changesImages = await productImageFieldsChangedResolved(getDb(c.env), body, currentImageState)
+    let changesImages = await productImageFieldsChangedResolved(getDb(c.env), body, currentImageState)
+    if (changesImages) {
+      const since = await productPicturesSinceSeen(getDb(c.env), body, picturesSeen, currentImageState)
+      if (since === 'clash' && !restoring) return c.json({ success: false, code: 'write_conflict', conflict: true, entity: 'product', error: 'Somebody else changed the pictures. Nothing was saved.', changed: [{ field: 'image_gallery' }] }, 409)
+      if (since === 'clash') kept.push({ field: 'image_gallery' } as ProductFieldChange)
+      changesImages = since === 'own'
+    }
     productImagesChanged = changesImages
     if (imagePermissionDenied(user, changesImages, isImageOnlyEdit)) {
       return c.json({ error: 'You do not have permission to perform this action' }, 403)
@@ -3244,6 +3386,23 @@ app.put('/:id', async (c) => {
   // price-only, cost-only or stock-only edit never reaches the query, and
   // neither does a full-form save that re-sends the name and barcode the row
   // already has.
+  // "Rename the brand everywhere" travels with the save: nothing is written until it is confirmed, and the right is checked first.
+  let brandRename: { from: string; to: string } | null = null
+  if (body.__brand_scope === 'all' && body.brand !== undefined) {
+    // The brand the person was asked about, never one read from a row somebody else may have changed since. A page that
+    // names none gets the row's brand only while it is still the one the page opened with.
+    const held = await getDb(c.env).prepare('SELECT brand FROM products WHERE id = @id').get<{ brand: string | null }>({ id })
+    const current = String(held?.brand || '').trim()
+    const from = String(body.__brand_from ?? '').trim() || (!seen || sameWords(seen.brand, current) ? current : '')
+    const to = String(body.brand || '').trim()
+    if (!from) renamedAlone.push('brand')
+    else if (to && !sameWords(from, to)) {
+      if (getActionTier(user, 'products', 'manage_lookups') !== 'full') return c.json({ error: 'You do not have permission to perform this action' }, 403)
+      brandRename = { from, to }
+    }
+  }
+  delete body.__brand_scope
+  delete body.__brand_from
   if (body.barcode !== undefined) {
     const nextBarcodeText = String(body.barcode ?? '').trim()
     if (SCIENTIFIC_NOTATION_BARCODE.test(nextBarcodeText)) {
@@ -3251,6 +3410,7 @@ app.put('/:id', async (c) => {
     }
   }
   let renamedProductIds: number[] = []
+  let renamedRows: Array<{ id: number; name: string }> | null = null
   let renamedProductName: string | null = null
   // Set by the two places that actually INSERT a 'rename'/'product_group' audit
   // row, so the field diff below can drop `name` exactly when it would be a
@@ -3274,7 +3434,15 @@ app.put('/:id', async (c) => {
     const { nextName, nextBarcode, changesIdentity } = resolveProductIdentityEdit(current, body)
     if (changesIdentity) {
       const duplicate = await findSameProductIdentityProduct(c.env, nextName, nextBarcode, Number(id))
-      if (duplicate) {
+      // An Undo / Redo never merges: another product holds the old name now, so the name and barcode stay as they are.
+      if (duplicate && restoring) {
+        for (const field of ['name', 'barcode'] as const) {
+          if (body[field] === undefined) continue
+          kept.push({ field, from: body[field], to: current?.[field] })
+          delete body[field]
+          if (stillHeld) delete stillHeld[field]
+        }
+      } else if (duplicate) {
         // Sep 16 2026 ruling: this row's edit now identifies it as the SAME
         // product as `duplicate` -- fold this row INTO it (foldDuplicateProductInto,
         // the one merge path, transfer-aware and undo-evidenced) rather than
@@ -3297,7 +3465,19 @@ app.put('/:id', async (c) => {
         // refusal (finding H), then this identity write.
         const identityRefusal = await identityFoldRefusal(c, user, db, duplicate, dupRow, body, isImageOnlyEdit)
         if (identityRefusal) return identityRefusal
-        if (await foldSurvivorPriceChangeDenied(c.env, user, duplicate.id, body)) return c.json(PRODUCT_DISCOUNT_PRICE_REFUSAL, 403)
+        // Only what was typed in this edit goes onto the kept product: a field still holding this row's stored value is the
+        // form repeating it, and written over the kept one it would undo the merge's highest price (owner, 5 Oct).
+        const editedBefore = await db.prepare('SELECT * FROM products WHERE id = @id').get<Record<string, unknown>>({ id: Number(id) })
+        const productColumns = await tableColumns(c.env, 'products')
+        const typed: Record<string, unknown> = Object.fromEntries(Object.entries(body)
+          .filter(([field, value]) => !productColumns.has(field) || !editedBefore || !sameProductValue(value, editedBefore[field], field)))
+        // A price goes with its riel twin, and a discount is one thing: one field typed brings all of it.
+        for (const group of PRODUCT_EDIT_PAIRS.filter(([first]) => /^(selling|wholesale|discount)_/.test(first))) {
+          if (group.some((field) => field in typed)) for (const field of group) if (field in body) typed[field] = body[field]
+        }
+        if (await foldSurvivorPriceChangeDenied(c.env, user, duplicate.id, typed)) return c.json(PRODUCT_DISCOUNT_PRICE_REFUSAL, 403)
+        const typedMergePrices = Object.fromEntries(PRODUCT_DEFAULT_PRICE_FIELDS.filter((field) => field in typed && Number.isFinite(Number(typed[field] ?? NaN)))
+          .map((field) => [field, Number(typed[field])]))
         try { await db.batch([productStockGuardStatement([Number(id), duplicate.id], 'active'), {
           sql: 'UPDATE products SET name = @name, barcode = @barcode, updated_at = CURRENT_TIMESTAMP WHERE id = @id AND is_active=1',
           params: { name: nextName, barcode: nextBarcode, id: Number(id) },
@@ -3319,7 +3499,9 @@ app.put('/:id', async (c) => {
               { id: duplicate.id, name: duplicate.name },
               { id: dupRow.id, name: dupRow.name, image_path: dupRow.image_path },
               branchNameById,
-              'edit identity fold', 'merge', undefined, { operationId: crypto.randomUUID(), costAuthorityVersion: 3 },
+              'edit identity fold', 'merge', { merged: {}, distinctCosts: {}, issues: [], editedFrom: { name: dupRow.name, barcode: dupRow.barcode },
+                ...(Object.keys(typedMergePrices).length ? { typed: typedMergePrices } : {}) },
+              { operationId: crypto.randomUUID(), costAuthorityVersion: 3 },
             )
           } catch (error) {
             const stockError = productStockGuardError(error)
@@ -3339,19 +3521,26 @@ app.put('/:id', async (c) => {
             if (refusal) return c.json({ success: false, ...refusal }, 409)
             throw error
           }
-          const rest: Record<string, unknown> = { ...body }
+          const rest: Record<string, unknown> = { ...typed }
           delete rest.name
           delete rest.barcode
           delete rest.__rename_scope
           delete rest.expected_updated_at
           for (const field of ['cost_price_usd', 'cost_price_khr', 'purchase_price_usd', 'purchase_price_khr']) delete rest[field]
+          // Typed prices are already part of the merge itself.
+          for (const field of PRODUCT_DEFAULT_PRICE_FIELDS) delete rest[field]
           // The money-write plan (if any) was computed by prepareProductMoneyWrite
           // above against THIS row's id and its before-image -- it is invalid
           // once the write is redirected onto the survivor's row. A plain field
           // update (not a locked-price plan write) applies fine without it.
           delete rest[PRODUCT_MONEY_PLAN]
           delete rest[PRODUCT_MONEY_VERSION]
-          if (Object.keys(rest).length) {
+          // The merge is already written: a riel price with no dollar price is left behind, never refused from here.
+          for (const kind of ['selling', 'wholesale']) {
+            if (Number(rest[`${kind}_price_khr`]) > 0 && !(Number(rest[`${kind}_price_usd`]) > 0)) { delete rest[`${kind}_price_usd`]; delete rest[`${kind}_price_khr`] }
+          }
+          // Nothing typed: no write after the merge, so its Undo stays open.
+          if (Object.keys(rest).some((field) => productColumns.has(field))) {
             // A fresh survivor preimage guards the override after the existing
             // identity fold. Entry, baseline and catalog money commit together.
             try {
@@ -3387,8 +3576,10 @@ app.put('/:id', async (c) => {
       renamedProductName = nextName
       if (body.__rename_scope === 'group') {
         const groupRows = await getDb(c.env)
-          .prepare('SELECT id FROM products WHERE name_key = @nameKey AND is_active = 1')
-          .all<{ id: number }>({ nameKey: String(current?.name || '').trim().toLowerCase() })
+          .prepare('SELECT id, name FROM products WHERE name_key = @nameKey AND is_active = 1')
+          .all<{ id: number; name: string }>({ nameKey: String(current?.name || '').trim().toLowerCase() })
+        // The names as they were: the page's Undo gives each product its own back.
+        renamedRows = groupRows.map((row) => ({ id: Number(row.id), name: row.name }))
         renamedProductIds = groupRows.map((row) => Number(row.id)).filter(Number.isFinite)
       } else {
         renamedProductIds = [Number(id)].filter(Number.isFinite)
@@ -3421,7 +3612,7 @@ app.put('/:id', async (c) => {
     if (pendingId != null) {
       // A group rename carried above is already written: queueing the rest of the edit must not hide it.
       if (renamedProductIds.length) await bumpVersion(c.env, 'products')
-      return c.json({ success: true, pending: true, pendingActionId: pendingId }, 202)
+      return c.json({ success: true, pending: true, pendingActionId: pendingId, ...(restoring ? { kept } : {}) }, 202)
     }
   }
 
@@ -3430,13 +3621,14 @@ app.put('/:id', async (c) => {
   // category/brand/categories/brands, so an edit to an unrelated field
   // (e.g. just price) never rewrites a product's existing multi-value
   // list back down to a stale single value.
-  if ('category' in body || 'categories' in body) {
-    const normalizedCategories = normalizeMultiValue(body.category, body.categories)
-    if (normalizedCategories !== undefined) body.categories = normalizedCategories
-  }
-  if ('brand' in body || 'brands' in body) {
-    const normalizedBrands = normalizeMultiValue(body.brand, body.brands)
-    if (normalizedBrands !== undefined) body.brands = normalizedBrands
+  const stored = ('category' in body && !('categories' in body)) || ('brand' in body && !('brands' in body))
+    ? await getDb(c.env).prepare('SELECT category, categories, brand, brands FROM products WHERE id = @id')
+      .get<Record<'category' | 'categories' | 'brand' | 'brands', string | null>>({ id })
+    : null
+  for (const [one, many] of [['category', 'categories'], ['brand', 'brands']] as const) {
+    if (!(one in body) && !(many in body)) continue
+    const list = many in body || !stored ? normalizeMultiValue(body[one], body[many]) : replaceFirstMultiValue(body[one], stored[one], stored[many])
+    if (list !== undefined) body[many] = list
   }
 
   // The money plan's own `before` image (fetched by prepareProductMoneyWrite
@@ -3455,6 +3647,7 @@ app.put('/:id', async (c) => {
       .prepare(`SELECT ${productAuditColumns.map((column) => `"${column}"`).join(', ')} FROM products WHERE id = @id`)
       .get<Record<string, unknown>>({ id })
     : null
+  if (stillHeld) body.guard = stillHeld
   try { await updateRow(c.env, 'products', id, body, { id: actorId(user), name: actorSnapshot(user) }) } catch (error) {
     const stockError = productStockGuardError(error)
     if (stockError) return c.json({ success: false, code: stockError.code, error: stockError.message }, 409)
@@ -3520,7 +3713,20 @@ app.put('/:id', async (c) => {
   }
   await bumpVersion(c.env, 'products')
   c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update', id }))
-  return c.json({ item: isImageOnlyEdit ? restrictToImageOnlyFields(item as Record<string, unknown>, getMergedPermissions(user)) : normalProductRow(item as Record<string, unknown>), success: true })
+  // The other products of the brand last: this product is saved and recorded whatever happens here, and the page is told
+  // when they kept the old brand (a fault, or more products than one change may rewrite).
+  if (brandRename) {
+    try {
+      if (await replaceBrandRecorded(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, [brandRename.from, brandRename.to], brandRename.to)) {
+        await bumpVersions(c.env, ['products', 'settings'])
+        c.executionCtx.waitUntil(broadcast(c.env, 'settings', BRAND_LIBRARY_CHANGED))
+      } else renamedAlone.push('brand')
+    } catch (error) {
+      console.error('[products] brand rename after a saved edit failed:', error instanceof Error ? error.message : String(error))
+      renamedAlone.push('brand')
+    }
+  }
+  return c.json({ item: isImageOnlyEdit ? restrictToImageOnlyFields(item as Record<string, unknown>, getMergedPermissions(user)) : normalProductRow(item as Record<string, unknown>), success: true, ...(renamedRows ? { renamed_rows: renamedRows } : {}), ...(renamedAlone.length ? { renamed_alone: renamedAlone } : {}), ...(restoring ? { kept } : {}) })
 })
 
 app.delete('/:id', async (c) => {
@@ -4656,7 +4862,7 @@ export async function foldDuplicateProductInto(
     && reviewedPlan.keeper_id === canonicalId
     && reviewedPlan.member_ids.includes(dup.id)
     && reviewedPlan.fold_members.some((member) => member.member_id === dup.id && member.operation_id === atomicHistory?.operationId)
-  if (!canonicalBefore || !dupPricing || (!reviewedAuthorityValid && !keeperChoice?.follows && !productsShareExactIdentity(canonicalBefore, dupPricing))) {
+  if (!canonicalBefore || !dupPricing || (!reviewedAuthorityValid && !keeperChoice?.follows && !economicsOverride?.redo && !productsShareExactIdentity(canonicalBefore, dupPricing))) {
     throw new Error('merge_identity_conflict')
   }
   // The grid's chosen Final values; the survivor's name and
@@ -4698,9 +4904,11 @@ export async function foldDuplicateProductInto(
   // merge resolved max(0, 0) and a folded-away duplicate's wholesale price was
   // deactivated with its row. Nothing threw; the number simply left the
   // catalogue. The dead pair is written by nothing here on purpose.
-  const foldEconomics = atomicHistory?.bulkClusterPlan
+  const typedPrices = economicsOverride?.typed
+  const computedEconomics = atomicHistory?.bulkClusterPlan
     ? resolveProductMergeClusterPlanEconomics(atomicHistory.bulkClusterPlan)
-    : keeperChoice?.economics ?? economicsOverride ?? resolveProductMergeEconomics([canonicalBefore, dupPricing])
+    : keeperChoice?.economics ?? (typedPrices || economicsOverride?.editedFrom ? undefined : economicsOverride) ?? resolveProductMergeEconomics([canonicalBefore, dupPricing])
+  const foldEconomics = typedPrices ? { ...computedEconomics, merged: { ...computedEconomics.merged, ...typedPrices } } : computedEconomics
   // N4: the cost the reviewer chose in the grid (the route checked the cost
   // edit permission) replaces the averaged cost; KHR follows the chosen record,
   // else the average's own KHR.
@@ -4727,7 +4935,10 @@ export async function foldDuplicateProductInto(
   const costOutliers: MergedCostOutlier[] = []
   const canonicalBarcode = keeperChoice?.follows
     ? keeperFollowsBarcode(canonicalBefore, dupPricing)
-    : reviewedAuthorityValid ? reviewedPlan.selected.barcode.value : canonicalProductBarcode([canonicalBefore, dupPricing])
+    : reviewedAuthorityValid ? reviewedPlan.selected.barcode.value
+      // A redone edit merge: the returned row has its own barcode again, and the kept one stays as it is.
+      : economicsOverride?.redo && !productsShareExactIdentity(canonicalBefore, dupPricing) ? String(canonicalBefore.barcode ?? '')
+        : canonicalProductBarcode([canonicalBefore, dupPricing])
   // A barcode picked in the Resolve grid is written on the survivor at the step
   // that merges the record it came from, and the survivor's own barcode moves
   // onto that record: a barcode is one column, so that record is the only row
@@ -5296,7 +5507,9 @@ BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
     ...(keeperChoice ? { keeperChoice } : {}),
     ...choiceBefore,
     // Replay (undo or redo) of a merge whose price was chosen by hand needs the same grant.
-    ...(priceOverrides.length ? { priceOverridden: true } : {}),
+    ...(priceOverrides.length || typedPrices ? { priceOverridden: true } : {}),
+    ...(typedPrices ? { typedPrices } : {}),
+    ...(economicsOverride?.editedFrom ? { editedFrom: economicsOverride.editedFrom } : {}),
     // The fold now rewrites a kept lot's cost and expiry: undo's safety fingerprint must cover them, or a later edit of
     // that lot would be silently overwritten by the before-image. (The plain fingerprint projects only lot identity.)
     ...(keeperChoice?.economics || keeperLotMetadataWritten ? { fullBatchMetadataFingerprint: true } : {}),
@@ -10837,6 +11050,12 @@ app.post('/possible-duplicates/merge', async (c) => {
 // row to check -- falls back to `products.created_at` and is flagged
 // `neverStocked: true` so the review UI can show "never had stock" rather
 // than implying a false "went out of stock" history.
+/** Whole days since a product's stock last moved, or since it was made; null when neither stamp can be read. */
+function zeroStockAgeDays(since: string | null | undefined, now: number): number | null {
+  const at = since ? new Date(since).getTime() : NaN
+  return Number.isFinite(at) ? Math.max(0, Math.floor((now - at) / 86400000)) : null
+}
+
 app.get('/zero-quantity-candidates', async (c) => {
   const user = c.get('user')
   if (getActionTier(user, 'products', 'zero_qty_cleanup') !== 'full') {
@@ -10888,8 +11107,7 @@ app.get('/zero-quantity-candidates', async (c) => {
     .map((row) => {
       const neverStocked = Number(row.branchStockRowCount) === 0
       const zeroSince = row.lastMovementAt || row.created_at
-      const zeroSinceMs = zeroSince ? new Date(zeroSince).getTime() : NaN
-      const ageDays = Number.isFinite(zeroSinceMs) ? Math.max(0, Math.floor((now - zeroSinceMs) / 86400000)) : null
+      const ageDays = zeroStockAgeDays(zeroSince, now)
       return {
         id: row.id,
         name: row.name,
@@ -10956,15 +11174,19 @@ app.post('/zero-quantity-delete', async (c) => {
     return db
       .prepare(`
         SELECT p.id, p.name, p.stock_quantity AS cachedQuantity, COALESCE(SUM(bs.quantity), 0) AS liveQuantity,
-          ${productHasStockSql()} AS hasStock
+          ${productHasStockSql()} AS hasStock, p.created_at,
+          (SELECT MAX(created_at) FROM inventory_movements im WHERE im.product_id = p.id) AS lastMovementAt
         FROM products p
         LEFT JOIN branch_stock bs ON bs.product_id = p.id
         WHERE p.id IN (${sql}) AND p.is_active = 1
         GROUP BY p.id
       `)
-      .all<{ id: number; name: string | null; cachedQuantity: number; liveQuantity: number; hasStock: number }>(params)
+      .all<{ id: number; name: string | null; cachedQuantity: number; liveQuantity: number; hasStock: number; created_at: string | null; lastMovementAt: string | null }>(params)
   })
   const rowById = new Map(rows.map((row) => [row.id, row]))
+  const onOpenSale = new Set(await openSaleProductIds(db, rows.map((row) => Number(row.id))))
+  // The days the person listed with: a product that moved since is left for a new list.
+  const listedDays = Number.isSafeInteger(body.thresholdDays) && Number(body.thresholdDays) >= 0 ? Number(body.thresholdDays) : null
 
   const deletedIds: number[] = []
   const skipped: Array<{ id: number; reason: string }> = []
@@ -10979,6 +11201,17 @@ app.post('/zero-quantity-delete', async (c) => {
     if (Number(row.hasStock) !== 0) {
       skipped.push({ id, reason: 'product_has_stock' })
       continue
+    }
+    if (onOpenSale.has(id)) {
+      skipped.push({ id, reason: PRODUCT_IN_OPEN_SALE_CODE })
+      continue
+    }
+    if (listedDays !== null) {
+      const age = zeroStockAgeDays(row.lastMovementAt || row.created_at, Date.now())
+      if (age === null || age < listedDays) {
+        skipped.push({ id, reason: 'too_recent' })
+        continue
+      }
     }
     statements.push({
       sql: 'UPDATE products SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = @id',
@@ -11055,7 +11288,14 @@ app.post('/lookups/replace', async (c) => {
   // memberships move or clear together with the primary field. The old bulk
   // UPDATE touched only products.brand/category and left stale secondary
   // values behind. Values are still exact normalized equality, never LIKE.
-  if (type === 'brand' || type === 'category' || type === 'unit') {
+  let actionHistoryId = 0
+  const recorded = type === 'brand'
+    ? await replaceBrandRecorded(db, { id: actorId(user), name: actorSnapshot(user) }, sourceEntries, normalizedTarget || null)
+    : null
+  if (recorded) {
+    updatedCount = recorded.products
+    actionHistoryId = recorded.action_history_id
+  } else if (type === 'brand' || type === 'category' || type === 'unit') {
     const changed = await buildLiveLookupMutationPlan(db, type, sourceEntries, normalizedTarget || null, new Date().toISOString())
     const statements = [...changed.statements]
     if (type === 'brand') {
@@ -11087,7 +11327,7 @@ app.post('/lookups/replace', async (c) => {
     updated_count: updatedCount,
   })
   await bumpVersions(c.env, type === 'brand' ? ['products', 'settings'] : ['products'])
-  return c.json({ success: true, updatedCount })
+  return c.json({ success: true, updatedCount, ...(actionHistoryId ? { action_history_id: actionHistoryId } : {}) })
 })
 
 // GET /api/products/stats -- REMOVED (was here, confirmed dead and broken;

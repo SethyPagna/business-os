@@ -367,7 +367,7 @@ runTest('the component wires the collapsed-tap and touch-action rules to the tes
 runTest('the shared rail offers a screen-edge variant without moving the admin one', () => {
   assert.match(rail, /edge\?: 'sidebar' \| 'screen' \| 'inline'/, 'the storefront and preview edge positions must be an explicit opt-in union')
   assert.match(rail, /edge = 'sidebar'/, "the default must stay 'sidebar' so Products and POS keep sitting beside the admin sidebar")
-  assert.match(rail, /md:left-\[228px\] md:right-auto/, 'the sidebar variant must keep its 220px offset')
+  assert.match(rail, /md:left-\[calc\(228px\+env\(safe-area-inset-left\)\)\] md:right-auto/, 'the sidebar variant must keep its 220px offset')
   assert.match(rail, /env\(safe-area-inset-right\)/, 'the screen-edge variant must clear a notched right edge')
   assert.match(rail, /z-30/, 'the rail sits above the grid (z-20 sticky search) and below the pinned nav (z-40) and the list FAB (z-50)')
 })

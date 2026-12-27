@@ -6,7 +6,6 @@ import { ConflictIcon, CONFLICT_ICON_CLASS } from '../shared/ConflictIcon.ts'
 import ConfirmDialog from '../shared/ConfirmDialog.tsx'
 import AppSelect, { type AppSelectOption } from '../shared/AppSelect.tsx'
 import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
-import { ModalCloseContext } from '../shared/modalCloseContext.ts'
 import { ProductImg } from './shared/primitives.tsx'
 import { batchDisplayLabel } from '../../utils/batchLabel.ts'
 import { useApp as useAppHook } from '../../AppContext.tsx'
@@ -77,9 +76,11 @@ function GroupMoneyRows({ group, authority, frozen, t }: { group: SelectedConfli
   const merged = group.economics.merged
   return (
     <div className="space-y-1 text-xs">
+      <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
+        <span>{tr('selling_price', 'Selling price')}: {optionalMoney(merged.selling_price_usd, fmtUSD, tr('unknown', 'Unknown'))} · {optionalMoney(merged.selling_price_khr, fmtKHR, tr('unknown', 'Unknown'))}</span>
+        <span>{tr('wholesale_price', 'Wholesale price')}: {optionalMoney(merged.wholesale_price_usd, fmtUSD, tr('unknown', 'Unknown'))} · {optionalMoney(merged.wholesale_price_khr, fmtKHR, tr('unknown', 'Unknown'))}</span>
+      </div>
       {canViewCosts ? <GroupCostRow authority={authority} frozen={frozen} t={t} /> : null}
-      <div className="flex justify-between gap-2"><span>{tr('selling_price', 'Selling price')}</span><span>{optionalMoney(merged.selling_price_usd, fmtUSD, tr('unknown', 'Unknown'))} · {optionalMoney(merged.selling_price_khr, fmtKHR, tr('unknown', 'Unknown'))}</span></div>
-      <div className="flex justify-between gap-2"><span>{tr('wholesale_price', 'Wholesale price')}</span><span>{optionalMoney(merged.wholesale_price_usd, fmtUSD, tr('unknown', 'Unknown'))} · {optionalMoney(merged.wholesale_price_khr, fmtKHR, tr('unknown', 'Unknown'))}</span></div>
       <p className="text-[11px] text-gray-500 dark:text-gray-400">
         {tr('selected_conflict_group_cost_rule', 'Selling and wholesale prices use the original group maximum.')}
       </p>
@@ -228,9 +229,11 @@ function GroupReviewCard({ group, choice, choicesFrozen, authority, onChoice, t 
                     <p className="font-semibold text-gray-900 dark:text-white">#{member.id} · {member.name || tr('unknown', 'Unknown')}</p>
                     <p className="break-all text-[11px] text-gray-500 dark:text-gray-400">{tr('barcode', 'Barcode')}: {member.barcode == null || member.barcode === '' ? tr('selected_conflict_blank', 'Blank') : member.barcode}</p>
                     <p className="text-[11px] text-gray-500 dark:text-gray-400">{member.category || tr('selected_conflict_blank', 'Blank')} · {member.brand || tr('selected_conflict_blank', 'Blank')} · {member.unit || tr('selected_conflict_blank', 'Blank')}</p>
-                    {canViewCosts ? <p className="text-[11px] text-gray-500 dark:text-gray-400">{tr('cost_price', 'Cost')}: {optionalMoney(member.cost_price_usd, fmtUSD, tr('unknown', 'Unknown'))} · {optionalMoney(member.cost_price_khr, fmtKHR, tr('unknown', 'Unknown'))}</p> : null}
-                    <p className="text-[11px] text-gray-500 dark:text-gray-400">{tr('selling_price', 'Selling price')}: {optionalMoney(member.selling_price_usd, fmtUSD, tr('unknown', 'Unknown'))} · {optionalMoney(member.selling_price_khr, fmtKHR, tr('unknown', 'Unknown'))}</p>
-                    <p className="text-[11px] text-gray-500 dark:text-gray-400">{tr('wholesale_price', 'Wholesale price')}: {optionalMoney(member.wholesale_price_usd, fmtUSD, tr('unknown', 'Unknown'))} · {optionalMoney(member.wholesale_price_khr, fmtKHR, tr('unknown', 'Unknown'))}</p>
+                    <p className="flex flex-wrap gap-x-3 text-[11px] text-gray-500 dark:text-gray-400">
+                      <span>{tr('selling_price', 'Selling price')}: {optionalMoney(member.selling_price_usd, fmtUSD, tr('unknown', 'Unknown'))} · {optionalMoney(member.selling_price_khr, fmtKHR, tr('unknown', 'Unknown'))}</span>
+                      <span>{tr('wholesale_price', 'Wholesale price')}: {optionalMoney(member.wholesale_price_usd, fmtUSD, tr('unknown', 'Unknown'))} · {optionalMoney(member.wholesale_price_khr, fmtKHR, tr('unknown', 'Unknown'))}</span>
+                      {canViewCosts ? <span>{tr('cost_price', 'Cost')}: {optionalMoney(member.cost_price_usd, fmtUSD, tr('unknown', 'Unknown'))} · {optionalMoney(member.cost_price_khr, fmtKHR, tr('unknown', 'Unknown'))}</span> : null}
+                    </p>
                   </div>
                 </div>
                 <div className="mt-2 space-y-0.5 text-[11px] text-gray-600 dark:text-gray-300">
@@ -457,9 +460,6 @@ export function SelectedConflictGroupReviewModal({
           <div className="sticky bottom-0 -mx-3 -mb-3 flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 bg-white px-3 py-3 dark:border-zinc-700 dark:bg-gray-800 sm:-mx-4 sm:-mb-4 sm:px-4">
             {pager}
             <div className="flex flex-wrap gap-2">
-              <ModalCloseContext.Consumer>
-                {(requestClose) => <button type="button" className="btn-secondary px-3 py-2 text-sm" onClick={requestClose || onClose}>{tr('close', 'Close')}</button>}
-              </ModalCloseContext.Consumer>
               {canResume ? <button type="button" className="btn-secondary px-3 py-2 text-sm" onClick={onResume}>{tr('selected_conflict_resume_same_review', 'Resume same review')}</button> : null}
               {!applyResult || applyResult.continuation_required ? (
                 <button type="button" className="btn-primary px-3 py-2 text-sm disabled:opacity-40" disabled={working || (finalized ? !costReady : !canFinalize)} onClick={() => { void prepareConfirmation() }}>
