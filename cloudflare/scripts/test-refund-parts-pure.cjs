@@ -351,6 +351,21 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
   })
   pass('methods for a return without a sale, or to a supplier, are refused instead of dropped')
 
+  // The columns themselves (migrations/0345_return_refund_payments.sql): all four or none, a list, a rate above 0, no cash below 0.
+  await world.run(async () => {
+    const id = shop.ok(await giveBack(await sell(SERUM, 2), 1), 'return').id
+    const start = same(id)
+    const set = (payments, rate, usd, khr) => world.exec(`UPDATE returns SET refund_payments=${payments},refund_rate=${rate},refund_cash_usd=${usd},refund_cash_khr=${khr} WHERE id=${id}`)
+    for (const wrong of [["'[]'", 'NULL', 'NULL', 'NULL'], ['NULL', RATE, 0, 0], ["'[]'", RATE, 0, 'NULL'], ["'{}'", RATE, 0, 0], ["'x'", RATE, 0, 0], ["'[]'", 0, 0, 0], ["'[]'", RATE, -1, 0], ["'[]'", RATE, 0, -100]]) {
+      assert.throws(() => set(...wrong), /CHECK constraint failed|malformed JSON/, wrong.join())
+    }
+    assert.equal(same(id), start, 'a refused row is unchanged')
+    set("'[]'", RATE, 0, 0)
+    set('NULL', 'NULL', 'NULL', 'NULL')
+    assert.equal(same(id), start, 'a return from before names none')
+  })
+  pass('the table keeps all four columns or none')
+
   world.dispose()
   console.log(`\n${passed} passed (branch ${SHOP})`)
 })().catch((error) => { console.error(error); process.exit(1) })
