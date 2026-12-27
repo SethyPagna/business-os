@@ -17,25 +17,34 @@ assert.ok(openStatusPicker, 'POS.tsx has openStatusPicker')
 const lineProps = /onQtyRefused=\{[^\n]*?\}\}/.exec(pos)?.[0] ?? '', completeProps = /(?<=onClick=\{openStatusPicker\} )onMouseDown=\{[^\n]*?\}\}/.exec(pos)?.[0] ?? ''
 const exact = /onClick=\{([^\n]*?)\}>\{t\('pos_exact_amount'\)\} \{usdSymbol\}/.exec(pos)?.[1]
 assert.ok(exact, 'the page has the button for the exact amount in dollars')
-const payExact = /\n( {2}const totalsRef = [\s\S]*?\n {2}const payExact = [\s\S]*?\n {2}\}\n)/.exec(pos)?.[1] ?? ''
+const payExact = /\n( {2}const \[exactDue, setExactDue\] = [\s\S]*?\n {2}const payExact = [\s\S]*?\n {2}\}\)\n)/.exec(pos)?.[1]
+assert.ok(payExact, 'POS.tsx has payExact and the effect that pays')
+// The automatic wholesale price follows the number on the line one drawing later.
+const wholesaleEffect = /\n( {2}const repriceWholesale = [\s\S]*?\n {2}\}, \[[^\n]*\]\)\n)/.exec(pos)?.[1]
+assert.ok(wholesaleEffect, 'POS.tsx has the effect of the automatic wholesale price')
 
 const fixture = `
-import React, { useRef, useState } from 'react'; import { createRoot } from 'react-dom/client'; import { flushSync } from 'react-dom';
+import React, { useEffect, useRef, useState } from 'react'; import { createRoot } from 'react-dom/client';
 import CartItem from './src/components/pos/CartItem.tsx';
+import { applyWholesaleAutoPricing } from './src/components/pos/posCore.ts';
 const getCartLineId = (item) => item.cart_line_id
 const productsById = new Map(), t = (key) => key
+// One rule for the whole visit, as on the page: a new one at every drawing would run the price effect again and hide a price that comes too late.
+const wholesaleAutoRule = { enabled: true, minQuantity: 2 }
 const getDisplayStock = () => 0
 window.said = []; window.details = 0
 const notify = (text) => { window.said.push(text) }
 function Till() {
-  const [active, setActive] = useState({ cart: [{ id: 7, cart_line_id: 'a', name: 'Serum', quantity: 1, applied_price_usd: 7.5, applied_price_khr: 30750, batch_id: 12, batch_label: '05/12/2026', batch_available_quantity: 59 }] })
+  const [active, setActive] = useState({ cart: [{ id: 7, cart_line_id: 'a', name: 'Serum', quantity: 1, applied_price_usd: 7.5, applied_price_khr: 30750, batch_id: 12, batch_label: '05/12/2026', batch_available_quantity: 59, ...window.product }] })
   const patchActive = (patch) => setActive((current) => ({ ...current, ...patch }))
+  const exchangeRate = 4100, moneyVersion = 1, repricePromotions = () => false
+${wholesaleEffect}
   const [statusPickerFor, setStatusPickerFor] = useState(null)
   const resolvedActiveId = 'one', loading = false, savingBlocked = false, changeProblem = null, checkoutInFlightRef = useRef(false), quantityRefusedRef = useRef('')
   const refuseTypedChange = () => {}, handleCheckout = () => {}
 ${updateQty}
 ${openStatusPicker}
-  const totalUsd = active.cart.reduce((sum, item) => sum + item.quantity * 7.5, 0), totalKhr = totalUsd * 4100
+  const totalUsd = active.cart.reduce((sum, item) => sum + item.quantity * item.applied_price_usd, 0), totalKhr = totalUsd * 4100
   const setExactPayment = (currency, amount) => { window.paid = [currency, amount] }
 ${payExact}
   window.cart = active.cart.map((item) => item.quantity); window.picker = statusPickerFor !== null
@@ -49,9 +58,10 @@ const built = await build({ stdin: { contents: fixture, loader: 'tsx', resolveDi
 
 const browser = await chromium.launch()
 try {
-  const till = async () => {
+  const till = async (product = {}) => {
     const page = await browser.newPage()
     await page.setContent('<div id="root"></div>')
+    await page.evaluate((fields) => { (window as unknown as { product: object }).product = fields }, product)
     await page.addScriptTag({ content: built.outputFiles[0].text })
     const box = page.locator('input[type="number"]').first()
     await box.waitFor()
@@ -137,6 +147,28 @@ try {
     await touch(page, '#exact')
     assert.deepEqual([(await state()).cart, await page.evaluate(() => (window as unknown as { paid: unknown }).paid)], [[3], ['usd', 22.5]])
   })
+  // Wholesale from more than 2: at 3 a piece costs 8 instead of 10.
+  const wholesale = { price_mode: 'selling', selling_price_usd: 10, selling_price_khr: 41000, wholesale_price_usd: 8, wholesale_price_khr: 32800, applied_price_usd: 10, applied_price_khr: 41000, base_price_usd: 10, base_price_khr: 41000 }
+  // A mouse leaves the box first and presses then. On a slow page the press comes in after the number is drawn and before the price that follows it is.
+  const slowMouse = (page: Page) => page.evaluate(async () => {
+    (document.activeElement as HTMLElement).blur()
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+    document.getElementById('exact')!.click()
+  })
+  for (const [how, press] of [['touch', (page: Page) => touch(page, '#exact')], ['mouse', (page: Page) => page.locator('#exact').click()], ['mouse on a slow page', slowMouse]] as const) {
+    const { page, box, state } = await till(wholesale)
+    const paid = () => page.evaluate(() => (window as unknown as { paid: unknown }).paid)
+    await retype(page, box, '3')
+    await press(page)
+    await page.waitForTimeout(200)
+    assert.deepEqual([(await state()).cart, await paid()], [[3], ['usd', 24]], `${how}: Exact pays the wholesale price that the typed number brings`)
+    await retype(page, box, '2')
+    await press(page)
+    await page.waitForTimeout(200)
+    assert.deepEqual([(await state()).cart, await paid()], [[2], ['usd', 20]], `${how}: and the shelf price when the number falls back`)
+    await page.close()
+    console.log(`PASS ${how}: "3" and Exact pays 24 with the automatic wholesale price, not 30`)
+  }
   await check('touch: "3" and the plus gives 4, the minus gives 3 again, and what is in the box does not count twice', async ({ page, box, state }) => {
     await retype(page, box, '3')
     await touch(page, '[aria-label="increase_quantity"]')

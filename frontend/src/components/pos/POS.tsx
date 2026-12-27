@@ -17,7 +17,6 @@
 
 import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import { flushSync } from 'react-dom'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
 import SavingBlockedNote from '../shared/SavingBlockedNote.tsx'
 import KeyboardRoom from '../shared/KeyboardRoom.tsx'
@@ -2926,11 +2925,15 @@ export default function POS() {
   // cart change re-evaluates 'promotion'-mode lines through the shared
   // kernel (repricePromotionCartLines is pure and returns changed=false
   // when prices already agree, so this settles immediately).
-  useEffect(() => {
-    if (active.checkoutRequestId) return
-    if (moneyVersion === 1 && promotionReadVersion !== 1) return
+  const repricePromotions = (): boolean => {
+    if (active.checkoutRequestId) return false
+    if (moneyVersion === 1 && promotionReadVersion !== 1) return false
     const { cart, changed } = repricePromotionCartLines(active.cart, promotionRules, exchangeRate, moneyVersion)
     if (changed) patchActive({ cart: cart as CartLineRecord[] })
+    return changed
+  }
+  useEffect(() => {
+    repricePromotions()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active.cart, promotionRules, exchangeRate, moneyVersion, promotionReadVersion])
 
@@ -2943,10 +2946,14 @@ export default function POS() {
   // this settles in one pass and cannot loop. It only moves lines it is
   // allowed to move (plain 'selling', no manual price edit) and only reverses
   // its own work, so it never fights the promotion pass or the cashier.
-  useEffect(() => {
-    if (active.checkoutRequestId) return
+  const repriceWholesale = (): boolean => {
+    if (active.checkoutRequestId) return false
     const { cart, changed } = applyWholesaleAutoPricing(active.cart, wholesaleAutoRule, exchangeRate, {}, moneyVersion)
     if (changed) patchActive({ cart: cart as CartLineRecord[] })
+    return changed
+  }
+  useEffect(() => {
+    repriceWholesale()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active.cart, wholesaleAutoRule, exchangeRate])
 
@@ -3268,14 +3275,19 @@ export default function POS() {
   const basketRounding = moneyVersion === 1 ? v1Basket.totals?.rounding ?? null : null
   const totalUsd     = basketRounding?.payableTotal2 ?? calculatedTotalUsd
   const totalKhr     = moneyVersion === 1 ? v1Basket.totals?.totalKhr ?? 0 : Math.round(afterDiscKhr + taxKhr + customerFeeKhr)
-  // On a tablet a touched button does not leave the box being typed in: its number is taken first, and Exact pays the total it makes.
-  const totalsRef = useRef({ usd: totalUsd, khr: totalKhr })
-  totalsRef.current = { usd: totalUsd, khr: totalKhr }
+  // On a tablet a touched button does not leave the box being typed in: its number is taken first. The promotion and wholesale prices follow that number one
+  // drawing later, so Exact waits until neither changes a price any more, and pays the total of that drawing.
+  const [exactDue, setExactDue] = useState<'usd' | 'khr' | null>(null)
   const payExact = (currency: 'usd' | 'khr') => {
     const typing = document.activeElement as HTMLElement | null
-    if (typing?.tagName === 'INPUT') flushSync(() => typing.blur())
-    setExactPayment(currency, totalsRef.current[currency])
+    if (typing?.tagName === 'INPUT') typing.blur()
+    setExactDue(currency)
   }
+  useEffect(() => {
+    if (!exactDue || repricePromotions() || repriceWholesale()) return
+    setExactDue(null)
+    setExactPayment(exactDue, exactDue === 'usd' ? totalUsd : totalKhr)
+  })
 
   // An order waiting for its answer shows the payment that was sent, which is the one that will be recorded.
   const sentPayment = active.checkoutRequestId ? sentPaymentRows(active.checkoutPayload) : null
