@@ -2696,7 +2696,6 @@ export default function POS() {
 // Cart mutations
   function addToCart(product: ProductRecord, priceMode = 'selling', batchSelection?: BatchSelection, branchIdOverride?: string | number | null, damagedSelection?: { damagedLotId: number; quantity: number; label: string }) {
     if (active.checkoutRequestId) return notify(t('money_checkout_recovery_required'), 'error')
-    if (!(Number(product.selling_price_usd) > 0) && Number(product.selling_price_khr) > 0) notify(t('pos_no_usd_price'), 'warning')
     // An empty basket with no request is a new purchase. Existing persisted
     // legacy baskets are never silently repriced or stamped during hydration.
     const version = active.money_precision_version === 1 || active.cart.length === 0 ? 1 : 0
@@ -2793,6 +2792,8 @@ export default function POS() {
         } : {}),
       } as CartLineRecord]
     }
+    // Said only when the line went in and it really adds nothing.
+    if (!(Number(priceValues.applied_price_usd) > 0) && Number(product.selling_price_khr) > 0) notify(t('pos_no_usd_price'), 'warning')
     patchActive({ cart: newCart, money_precision_version: version })
     // Clear + refocus the search only on desktop -- both exist for the
     // barcode-scanner workflow (scan -> item added -> search cleared ->
