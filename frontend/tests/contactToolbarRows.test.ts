@@ -154,7 +154,7 @@ try {
     assert.equal(classes.includes('overflow-x-auto'), false)
   })
 
-  await check('Supplier bills are called by the tab\'s name, never "AP"', () => {
+  await check('Supplier bills are called by the tab\'s name, never "AP"', async () => {
     const khmer = JSON.parse(readFileSync(new URL('../src/lang/km.json', import.meta.url), 'utf8')) as Record<string, string>
     for (const words of [pack, khmer]) {
       for (const key of ['supplier_invoices_hint', 'ap_invoices', 'ap_invoice_no_lines_note']) assert.equal(/\bAP\b/.test(words[key]), false, `${key}: ${words[key]}`)
