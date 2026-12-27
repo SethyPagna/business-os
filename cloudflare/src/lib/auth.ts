@@ -185,8 +185,10 @@ type SessionExpiryMetadata = {
 // bounds routine touch writes to 4/hour per actively used session. The UPDATE
 // below binds the same interval so concurrent requests cannot all write after
 // making the same stale-read decision, and the code check and the SQL guard
-// cannot drift. Nothing reads last_seen_at to decide anything (expiry slides on
-// expires_at); records name the request's own device, not the freshest session.
+// cannot drift. Only the idle limit (lib/sessionIdle.ts, a week at the least)
+// reads last_seen_at to decide anything. The expiry slides on its own column,
+// and records name the request's own device, not the freshest session.
+const SHORTEST_SESSION_IDLE_MS = 7 * 24 * 60 * 60 * 1000
 
 function asUtc(value: string): number {
   const text = String(value).trim()
@@ -502,6 +504,18 @@ async function lookupSessionUser<E extends { Bindings: Env } = { Bindings: Env }
     move_hold: moveHold,
     ...user
   } = row
+
+  // Not used for the shop's idle limit (lib/sessionIdle.ts): the sign-in has
+  // ended. Only a gap of a week or more, the shortest choice, can reach any
+  // limit, so a sign-in in use never pays for reading the setting. A time that
+  // cannot be read is NaN and never counts as unused.
+  const nowMs = Date.parse(nowIso)
+  const lastUsedMs = asUtc(lastSeenAt || createdAt || '')
+  if (nowMs - lastUsedMs >= SHORTEST_SESSION_IDLE_MS) {
+    const { sessionReachedIdleLimit } = await import('./sessionIdle')
+    if (await sessionReachedIdleLimit(db, { tokenHash, lastUsedMs }, nowMs, (work) => c.executionCtx.waitUntil(work))) return null
+  }
+
   if (Number(moveHold) === 1) heldByMove.add(user)
   if (probeAdoption) (c as unknown as { set(key: string, value: unknown): void }).set(ADOPTABLE_CONTEXT_KEY, Number(sessionDeviceAdoptable) === 1)
   sessionDevices.set(user, { deviceName: sessionDeviceName ?? null, deviceTz: sessionDeviceTz ?? null })

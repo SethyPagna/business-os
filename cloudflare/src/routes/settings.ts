@@ -168,7 +168,7 @@ app.get('/meta', async (c) => {
 // the body except expectedUpdatedAt/expected_updated_at/updatedAt is
 // treated as a setting to write.
 const METADATA_KEYS = new Set(['expectedUpdatedAt', 'expected_updated_at', 'updatedAt', 'updated_at', 'clearKeys'])
-const DEDICATED_ENDPOINT_SETTING_KEYS = new Set([POS_ADDRESS_PRESETS_KEY.toLowerCase()])
+const DEDICATED_ENDPOINT_SETTING_KEYS = new Set([POS_ADDRESS_PRESETS_KEY.toLowerCase(), 'session_idle_days'])
 const AUDIT_LOG_RETENTION_KEY = 'audit_log_retention_days'
 
 // The website assistant's prompt and provider (FX-sec2, refuter R-sec F2).

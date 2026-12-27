@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import { getDb } from '../lib/db'
 import { requireAuth, revokeSessionsForDevice, revokeUserSessions, type SessionUser } from '../lib/auth'
-import { audit } from '../lib/audit'
+import { audit, changedFields } from '../lib/audit'
+import { parseSessionIdleDays, readSessionIdleDays, SESSION_IDLE_CHOICES, SESSION_IDLE_SETTING_KEY, sessionEndsAt, sessionIdleCutoff } from '../lib/sessionIdle'
 import { isAdminControlUser } from '../lib/permissions'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { buildInClause, chunkForBinding } from '../lib/sqlBinding'
@@ -56,20 +57,47 @@ const LIVE_SESSION_SELECT = `
          u.username, u.name AS user_name
   FROM user_sessions s
   JOIN users u ON u.id = s.user_id
-  WHERE s.revoked_at IS NULL AND s.expires_at > @now`
+  WHERE s.revoked_at IS NULL AND s.expires_at > @now
+    AND COALESCE(datetime(COALESCE(s.last_seen_at, s.created_at)) > @idle_cutoff, 1)`
 
 // GET /api/auth/devices/sessions -- live sessions across all accounts,
 // optionally scoped to one user via ?userId=. Most recently active first.
+// A session past the idle limit is not live: its next request is refused.
 app.get('/sessions', async (c) => {
   const userId = c.req.query('userId')
   const db = getDb(c.env)
   const now = new Date().toISOString()
+  const idleDays = await readSessionIdleDays(db)
+  const idle_cutoff = sessionIdleCutoff(idleDays)
   const rows = userId
     ? await db.prepare(`${LIVE_SESSION_SELECT} AND s.user_id = @user_id ORDER BY s.last_seen_at DESC LIMIT 200`)
-        .all<LiveSessionRow>({ now, user_id: userId })
+        .all<LiveSessionRow>({ now, idle_cutoff, user_id: userId })
     : await db.prepare(`${LIVE_SESSION_SELECT} ORDER BY s.last_seen_at DESC LIMIT 200`)
-        .all<LiveSessionRow>({ now })
-  return c.json({ sessions: rows || [] })
+        .all<LiveSessionRow>({ now, idle_cutoff })
+  const sessions = (rows || []).map((row) => ({ ...row, expires_at: sessionEndsAt(row, idleDays) }))
+  return c.json({ sessions, idleDays, idleChoices: SESSION_IDLE_CHOICES })
+})
+
+// PUT /api/auth/devices/session-idle -- { days }: how long a sign-in may go
+// unused before it ends (lib/sessionIdle.ts). The generic settings route
+// refuses this key, so the administrator gate above is the only way in.
+app.put('/session-idle', async (c) => {
+  const admin = c.get('user')
+  const body = await c.req.json<{ days?: unknown }>().catch(() => ({} as { days?: unknown }))
+  const days = parseSessionIdleDays(body?.days)
+  if (days === null) {
+    return c.json({ error: `Choose ${SESSION_IDLE_CHOICES.join(', ')} days.`, code: 'invalid_session_idle_days' }, 400)
+  }
+  const db = getDb(c.env)
+  const before = await readSessionIdleDays(db)
+  if (before === days) return c.json({ idleDays: days })
+  await db.prepare(`
+    INSERT INTO settings (key, value, updated_at) VALUES (@key, @value, CURRENT_TIMESTAMP)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+  `).run({ key: SESSION_IDLE_SETTING_KEY, value: String(days) })
+  await audit(c.env, admin.id, admin.username, 'update', 'settings', null, { keys: [SESSION_IDLE_SETTING_KEY] },
+    changedFields({ [SESSION_IDLE_SETTING_KEY]: before }, { [SESSION_IDLE_SETTING_KEY]: days }))
+  return c.json({ idleDays: days })
 })
 
 // POST /api/auth/devices/sessions/:id/revoke -- end ONE live session.

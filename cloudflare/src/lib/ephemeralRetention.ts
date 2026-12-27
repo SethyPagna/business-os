@@ -347,7 +347,12 @@ export async function maybeRunScheduledEphemeralRetention(env: Env, group?: Ephe
     await step('rate_limit_events', (b) => batchDeleteById(env, db, 'rate_limit_events', 'created_at < @cutoff', { cutoff: daysAgo(RATE_LIMIT_TTL_DAYS) }, b))
   }
   if (want('auth')) {
-    await step('user_sessions', (b) => batchDeleteById(env, db, 'user_sessions', "revoked_at IS NOT NULL OR (expires_at IS NOT NULL AND expires_at < CURRENT_TIMESTAMP)", {}, b), shared)
+    // Also the sign-ins nobody used for the shop's idle limit: a browser that never comes back would otherwise leave its row until the ten-year expiry.
+    await step('user_sessions', async (b) => {
+      const { readSessionIdleDays, sessionIdleCutoff } = await import('./sessionIdle')
+      const idleCutoff = sessionIdleCutoff(await readSessionIdleDays(db))
+      return batchDeleteById(env, db, 'user_sessions', "revoked_at IS NOT NULL OR (expires_at IS NOT NULL AND expires_at < CURRENT_TIMESTAMP) OR datetime(COALESCE(last_seen_at, created_at)) <= @idleCutoff", { idleCutoff }, b)
+    }, shared)
     await step('portal_sessions', (b) => batchDeleteById(env, db, 'portal_sessions', "revoked_at IS NOT NULL OR (expires_at IS NOT NULL AND expires_at < CURRENT_TIMESTAMP)", {}, b), shared)
     const verificationNow = Date.now()
     await step('verification_codes', (b) => batchDeleteById(env, db, 'verification_codes', `

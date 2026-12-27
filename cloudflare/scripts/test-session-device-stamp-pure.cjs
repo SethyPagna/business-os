@@ -124,8 +124,12 @@ check('the touch interval is the plan\'s, in code and in the SQL guard; no liter
   assert.equal([...plan.matchAll(/sessionTouchIntervalSeconds: 15 \* 60,/g)].length, 2, 'Paid and Free both 15 minutes')
 })
 
-check('nothing decides on last_seen_at: it is written by the touch, listed on the Devices page and used only as the freshest-session fallback', () => {
-  const allowed = new Set(['lib/auth.ts', 'routes/devices.ts', 'lib/audit.ts', 'lib/auditWriteReceipt.ts', 'routes/contacts.ts', 'routes/pos.ts', 'routes/settings.ts', 'routes/users.ts', 'routes/feesCatalog.ts', 'lib/deviceTrust.ts', 'lib/portalSession.ts', 'lib/planTier.ts'])
+check('only the idle limit decides on last_seen_at: elsewhere it is written by the touch, listed on the Devices page and the freshest-session fallback', () => {
+  // The limit counts in weeks, the touch in minutes: a sign-in in use can never look unused.
+  const shortestDays = Math.min(...JSON.parse(read('lib/sessionIdle.ts').match(/SESSION_IDLE_CHOICES: readonly number\[\] = (\[[\d, ]+\])/)[1]))
+  assert.ok(shortestDays >= 7, `the shortest idle limit is ${shortestDays} days`)
+  assert.match(read('lib/auth.ts'), new RegExp(`SHORTEST_SESSION_IDLE_MS = ${shortestDays} \\* 24 \\* 60 \\* 60 \\* 1000`), 'the check in auth.ts starts at the shortest choice')
+  const allowed = new Set(['lib/auth.ts', 'routes/devices.ts', 'lib/audit.ts', 'lib/auditWriteReceipt.ts', 'routes/contacts.ts', 'routes/pos.ts', 'routes/settings.ts', 'routes/users.ts', 'routes/feesCatalog.ts', 'lib/deviceTrust.ts', 'lib/portalSession.ts', 'lib/planTier.ts', 'lib/sessionIdle.ts', 'lib/ephemeralRetention.ts'])
   const hits = []
   const walk = (dir) => { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, entry.name); if (entry.isDirectory()) { if (entry.name !== 'migrations') walk(p) } else if (p.endsWith('.ts')) { const rel = path.relative(SRC, p).replace(/\\/g, '/'); if (/last_seen_at/.test(fs.readFileSync(p, 'utf8'))) hits.push(rel) } } }
   walk(SRC)

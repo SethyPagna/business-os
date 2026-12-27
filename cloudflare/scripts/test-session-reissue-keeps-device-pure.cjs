@@ -129,6 +129,7 @@ const devicesRoute = load('routes/devices.ts', {
   '../durable-objects/broadcastHub': { broadcast: noop },
   '../lib/deviceTrust': { maxApprovedDevicesPerUser: () => 5, countApprovedDevices: async () => 0 },
   '../lib/sqlBinding': load('lib/sqlBinding.ts'),
+  '../lib/sessionIdle': load('lib/sessionIdle.ts'),
   '../index': {},
 }).default
 

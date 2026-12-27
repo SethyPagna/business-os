@@ -11,6 +11,7 @@ import ShieldAlert from 'lucide-react/dist/esm/icons/shield-alert.js'
 import Store from 'lucide-react/dist/esm/icons/store.js'
 import MonitorSmartphone from 'lucide-react/dist/esm/icons/monitor-smartphone.js'
 import { fmtDate } from '../../utils/formatters'
+import SessionIdleSetting from './SessionIdleSetting.tsx'
 import {
   approveDevice,
   approveDeviceReplacing,
@@ -24,6 +25,7 @@ import {
   revokeAllUserSessions,
   revokeDevice,
   revokeLiveSession,
+  saveSessionIdleDays,
   unmarkShopDevice,
   type LiveSessionRecord,
   type ShopDeviceRecord,
@@ -44,6 +46,7 @@ type DeviceSnapshot = {
   sessions: LiveSessionRecord[]
   shopDevices: ShopDeviceRecord[]
   limit: number | null
+  idle: { days: number; choices: number[] } | null
 }
 
 interface DeviceApprovalsProps {
@@ -52,6 +55,8 @@ interface DeviceApprovalsProps {
 }
 
 const SHOP_LABEL_MAX = 60
+// The idle setting shares the account actions' busy state; no account has id 0.
+const IDLE_SETTING_ACTION_ID = 0
 // What a write answers when the administrator closed the "several accounts" dialog: nothing was sent, so there is nothing to report.
 const SHARED_DECLINED = Symbol('shared-declined')
 const errorCode = (err: unknown) => (err as { code?: unknown } | null)?.code
@@ -170,7 +175,7 @@ export default function DeviceApprovals({ t, notify }: DeviceApprovalsProps) {
       ])
       if (!current()) return
       const nonPending = (allRes?.devices || []).filter((device) => device.status !== 'pending')
-      setSnapshot({ ownerKey, pending: pendingRes?.devices || [], approvedDevices: nonPending.filter((device) => device.status === 'approved'), rejectedHistory: nonPending.filter((device) => device.status !== 'approved'), sessions: sessionsRes?.sessions || [], shopDevices: shopRes?.shopDevices || [], limit: readLimit(allRes, pendingRes) })
+      setSnapshot({ ownerKey, pending: pendingRes?.devices || [], approvedDevices: nonPending.filter((device) => device.status === 'approved'), rejectedHistory: nonPending.filter((device) => device.status !== 'approved'), sessions: sessionsRes?.sessions || [], shopDevices: shopRes?.shopDevices || [], limit: readLimit(allRes, pendingRes), idle: sessionsRes?.idleDays ? { days: sessionsRes.idleDays, choices: sessionsRes.idleChoices || [] } : null })
     } catch (err) {
       if (current()) setReadState({ ownerKey, loading: false, error: err instanceof Error ? err.message : tr(t, 'device_load_failed', 'Could not load device requests.') })
     } finally {
@@ -518,6 +523,16 @@ export default function DeviceApprovals({ t, notify }: DeviceApprovalsProps) {
           <MonitorSmartphone className="h-4 w-4 text-blue-500" />
           {tr(t, 'accounts_devices_sessions', 'Accounts: devices & live sessions')}
         </h3>
+        {currentSnapshot?.idle ? (
+          <SessionIdleSetting
+            tr={(key, fallback) => tr(t, key, fallback)}
+            days={currentSnapshot.idle.days}
+            choices={currentSnapshot.idle.choices}
+            disabled={busyUserId === IDLE_SETTING_ACTION_ID}
+            askToConfirm={askToConfirm}
+            onSave={(days) => { void runOnlineAction('user', IDLE_SETTING_ACTION_ID, () => saveSessionIdleDays(days), () => tr(t, 'saved', 'Saved')) }}
+          />
+        ) : null}
         {loading ? (
           <div className="text-sm text-gray-500 dark:text-gray-400">{tr(t, 'loading', 'Loading...')}</div>
         ) : !accountGroups.length ? (
