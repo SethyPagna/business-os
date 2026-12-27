@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import react from '@vitejs/plugin-react'
-import { createServer } from 'vite'
+import { createServer } from './viteTestServer.ts'
 
 const testDir = dirname(fileURLToPath(import.meta.url))
 const frontendRoot = resolve(testDir, '..')
