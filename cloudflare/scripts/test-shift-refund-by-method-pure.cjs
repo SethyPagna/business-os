@@ -28,10 +28,18 @@ const ROWS = [
   [[cash(10), aba(15)], 2, [aba(20), cash(5)], [5, 0], [5, 0]],
   [[cash(0, 41000), aba(15)], 1, [aba(12.5)], [0, 41000], [0, 0]], // the bank paid less than it had received
 ]
+// The same at the shop's own two rates, 4,080 and 4,000 for change, with the change given in riel as a sixth field: 20,000 riel are 5.00.
+const ROWS_WITH_CHANGE = [
+  [[cash(30)], 1, undefined, [17.5, -20000], [5, -20000], [0, 20000]],
+  [[cash(30)], 2, undefined, [5, -20000], [5, -20000], [0, 20000]],
+  [[cash(30)], 1, [aba(12.5)], [30, -20000], [17.5, -20000], [0, 20000]],
+  [[cash(100)], 1, [cash(12.5)], [87.5, -300000], [75, -300000], [0, 300000]],
+  [[cash(0, 120000)], 1, [cash(0, 51000)], [0, 51400], [0, 400], [0, 17600]], // 29.41 less 4.40 is 25.01: the cancel hands back 51,000 riel
+  [[cash(25)], 1, [aba(10), cash(0, 10200)], [25, -10200], [12.5, -10200]], // 2.50 = 10,200 riel
+]
 
-;(async () => {
-  // The change rate differs from the rate of the sale: refunds count at the rate of the sale.
-  const shop = await createExactShop({ rate: 4100, changeRate: 4000, loyalty: false })
+async function drawerFollows(rates, rows) {
+  const shop = await createExactShop({ ...rates, loyalty: false })
   const { world } = shop
   const ok = (answer, what) => { assert.ok(answer.status < 300, `${what}: ${answer.status} ${answer.text.slice(0, 300)}`); return answer.json }
   const drawer = async (id) => {
@@ -39,18 +47,19 @@ const ROWS = [
     const { reconciliation } = ok(await shop.call('GET', `/api/shifts/${id}/history`), 'the shift').shift
     return [Math.round((reconciliation.expected.usd - 100) * 100) / 100, reconciliation.expected.khr]
   }
-  const name = ([paid, units, refund], at) => {
+  const name = ([paid, units, refund, , , change], at) => {
     const say = (parts) => parts.map((part) => `${part.method} ${part.amount_khr ? `${part.amount_khr} riel` : part.amount_usd}`).join(' + ')
-    return `paid ${say(paid)}, ${units} back ${refund ? `by ${say(refund)}` : 'without a method'}, ${at}`
+    return `paid ${say(paid)}${change ? `, change ${change[0]} and ${change[1]} riel` : ''}, ${units} back ${refund ? `by ${say(refund)}` : 'without a method'}, ${at}`
   }
 
   const wrong = []
-  for (const row of ROWS) await world.run(async () => {
-    const [paid, units, refund, standing, cancelled] = row
+  for (const row of rows) await world.run(async () => {
+    const [paid, units, refund, standing, cancelled, change] = row
     world.raw.prepare(`INSERT INTO shift_sessions(shift_code,user_id,user_name,branch_id,branch_name,business_date,opened_at,closed_at,opening_float_usd,opening_float_khr,opening_float_usd_registered,opening_float_khr_registered,scope_mode)
       VALUES('S-1',?,'clerk',?,'Shop',?,?,?,100,0,1,1,'shop_wide')`).run(world.users.clerk, SHOP, DAY, `${DAY}T01:00:00.000Z`, `${DAY}T10:00:00.000Z`)
     const shift = world.row("SELECT id FROM shift_sessions WHERE shift_code='S-1'").id
-    ok(await shop.sell({ items: [{ product: SERUM, quantity: 2 }], payment: paid }), 'sell')
+    const extra = change ? { change_usd: change[0], change_khr: change[1], change_is_actual: true } : {}
+    ok(await shop.sell({ items: [{ product: SERUM, quantity: 2 }], payment: paid, extra }), 'sell')
     ok(await shop.returnItems(1, [{ item: shop.saleItems(1)[0].id, quantity: units }], refund ? { refund_payments: refund } : {}), 'return')
     world.exec(`UPDATE sales SET created_at='${DAY} 02:00:00'; UPDATE returns SET created_at='${DAY} 03:00:00'`)
     const before = await drawer(shift)
@@ -67,6 +76,11 @@ const ROWS = [
   })
   world.dispose()
   assert.deepEqual(wrong, [], 'the expected drawer, dollars and riel')
-  pass(`${ROWS.length} ways to pay and to pay back: the drawer follows the cash while the sale stands, after its cancel, and once it is brought back`)
-  console.log(`${passed} check passed`)
+  pass(`${rows.length} ways to pay and to pay back at ${rates.rate} and ${rates.changeRate}: the drawer follows the cash while the sale stands, after its cancel, and once it is brought back`)
+}
+
+;(async () => {
+  await drawerFollows({ rate: 4100, changeRate: 4000 }, ROWS)
+  await drawerFollows({ rate: 4080, changeRate: 4000 }, ROWS_WITH_CHANGE)
+  console.log(`${passed} checks passed`)
 })().catch((error) => { console.error(error); process.exit(1) })

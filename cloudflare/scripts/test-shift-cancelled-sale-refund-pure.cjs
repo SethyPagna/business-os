@@ -50,25 +50,27 @@ const CASH = [pay([cash(25)])]
 const RIEL = [pay([cash(0, 102500)])]
 const MIXED = [pay([cash(10), ['ABA', 15, 0]])]
 
-function clear() { sql.exec('DELETE FROM sale_payment_events; DELETE FROM returns; DELETE FROM sales; DELETE FROM fees') }
+const ONE_RATE = { rate: 4100, changeRate: 4100 }
+let RATES = ONE_RATE // the rate of the sale, and the rate its change was given at
+function clear(rates = ONE_RATE) { RATES = rates; sql.exec('DELETE FROM sale_payment_events; DELETE FROM returns; DELETE FROM sales; DELETE FROM fees') }
 const money = (payment) => ({
   method: [...new Set(payment.lines.map(([method]) => method))].join(' + '), usd: payment.lines.reduce((n, line) => n + line[1], 0), khr: payment.lines.reduce((n, line) => n + line[2], 0),
   details: payment.details ?? JSON.stringify(payment.lines.map(([method, amount_usd, amount_khr]) => ({ method, amount_usd, amount_khr }))),
-  change: payment.change ?? [0, 0], actual: payment.change ? 1 : 0, rate: payment.change ? 4100 : null,
+  change: payment.change ?? [0, 0], actual: payment.change ? 1 : 0, rate: payment.change ? RATES.changeRate : null,
 })
 /** The sale is rung on day 1. Version 0 holds one tender on the sale, version 1 one event per payment. */
 function sell(version, payments, { cashier = 7, id = 1, total = 25 } = {}) {
   const whole = payments.length === 1 ? payments[0] : pay(payments.flatMap((payment) => payment.lines))
   const m = whole.lines.length ? money(whole) : { method: null, usd: 0, khr: 0, details: null, change: [0, 0], actual: 0, rate: null }
   sql.prepare(`INSERT INTO sales(id,receipt_number,branch_id,cashier_id,sale_status,created_at,payment_method,payment_details,amount_paid_usd,amount_paid_khr,change_usd,change_khr,change_is_actual,
-      change_exchange_rate,exchange_rate,total_usd,payments_version) VALUES(?,?,1,?,?,?,?,?,?,?,?,?,?,?,4100,?,?)`)
-    .run(id, `R-${id}`, cashier, m.usd || m.khr ? 'completed' : 'awaiting_payment', at(1, 1), m.method, m.details, m.usd, m.khr, m.change[0], m.change[1], m.actual, m.rate, total, version)
+      change_exchange_rate,exchange_rate,total_usd,payments_version) VALUES(?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(id, `R-${id}`, cashier, m.usd || m.khr ? 'completed' : 'awaiting_payment', at(1, 1), m.method, m.details, m.usd, m.khr, m.change[0], m.change[1], m.actual, m.rate, RATES.rate, total, version)
   if (version === 1) payments.filter((payment) => payment.lines.length).forEach((payment, index) => {
     const e = money(payment)
     // An unreadable tender moved to version 1 as an opening event outside the drawer.
     sql.prepare(`INSERT INTO sale_payment_events(event_id,sale_id,direction,origin,payment_method,payment_details,amount_paid_usd,amount_paid_khr,change_usd,change_khr,change_is_actual,
-        change_exchange_rate,exchange_rate,drawer_effect,received_at,branch_id,cashier_id) VALUES(?,?,'in',?,?,?,?,?,?,?,?,?,4100,?,?,1,?)`)
-      .run(`e-${id}-${index}`, id, index ? 'collect' : 'opening', e.method, payment.details ? '[]' : e.details, e.usd, e.khr, e.change[0], e.change[1], e.actual, e.rate, payment.details ? 0 : 1, at(payment.day, 1), cashier)
+        change_exchange_rate,exchange_rate,drawer_effect,received_at,branch_id,cashier_id) VALUES(?,?,'in',?,?,?,?,?,?,?,?,?,?,?,?,1,?)`)
+      .run(`e-${id}-${index}`, id, index ? 'collect' : 'opening', e.method, payment.details ? '[]' : e.details, e.usd, e.khr, e.change[0], e.change[1], e.actual, e.rate, RATES.rate, payment.details ? 0 : 1, at(payment.day, 1), cashier)
   })
 }
 let returned = 0
@@ -76,10 +78,10 @@ let returned = 0
 function refund(day, usd, { riel = false, owed = 0, cashier = 7, branch = 1, status = 'completed', sale = 1, parts } = {}) {
   returned += 1
   const cashOf = (column) => parts.reduce((sum, part) => sum + (part[0] === 'Cash' ? part[column] : 0), 0)
-  const named = parts ? [JSON.stringify(parts.map(([method, amount_usd, amount_khr]) => ({ method, amount_usd, amount_khr, cash: method === 'Cash' ? 1 : 0 }))), 4100, cashOf(1), cashOf(2)] : [null, null, null, null]
+  const named = parts ? [JSON.stringify(parts.map(([method, amount_usd, amount_khr]) => ({ method, amount_usd, amount_khr, cash: method === 'Cash' ? 1 : 0 }))), RATES.rate, cashOf(1), cashOf(2)] : [null, null, null, null]
   sql.prepare(`INSERT INTO returns(id,sale_id,return_number,branch_id,cashier_id,status,return_scope,created_at,total_refund_usd,total_refund_khr,owed_reduction_usd,refund_currency,exchange_rate,
       refund_payments,refund_rate,refund_cash_usd,refund_cash_khr)
-    VALUES(?,?,?,?,?,?,'customer',?,?,?,?,?,4100,?,?,?,?)`).run(returned, sale, `RET-${returned}`, branch, cashier, status, at(day, 10), usd, usd * 4100, owed, riel ? 'KHR' : 'USD', ...named)
+    VALUES(?,?,?,?,?,?,'customer',?,?,?,?,?,?,?,?,?,?)`).run(returned, sale, `RET-${returned}`, branch, cashier, status, at(day, 10), usd, usd * RATES.rate, owed, riel ? 'KHR' : 'USD', RATES.rate, ...named)
 }
 const cancel = (id = 1) => sql.prepare("UPDATE sales SET status_before_cancel=sale_status, sale_status='cancelled', cancelled_at=datetime('now') WHERE id=?").run(id)
 const bringBack = (id = 1) => sql.prepare('UPDATE sales SET sale_status=status_before_cancel, status_before_cancel=NULL, cancelled_at=NULL WHERE id=?').run(id)
@@ -146,11 +148,29 @@ const TABLE = [
   ['1 back, cancel with a lost fee of 2.00', CASH, [[1, H]], [[-2, 0], [0, 0]], BOTH, () => sql.prepare("INSERT INTO fees(id,fee_type,label,amount_usd,amount_khr,fee_date,created_at,branch_id) VALUES(1,'other','Lost fee',2,0,'2026-12-01',?,1)").run(at(1, 20))],
 ]
 
+// The same at the shop's two rates: a sale at 4,080, change given at 4,000. Riel change counts back at the rate it was given at: 20,000 riel are 5.00.
+const TWO_RATES = { rate: 4080, changeRate: 4000 }
+const TABLE_TWO_RATES = [
+  ['25 cash, 1 back, cancel', CASH, [[1, H]], [[0, 0], [0, 0]]],
+  ['30 cash, change 20,000 riel, 1 back, cancel', [pay([cash(30)], { change: [0, 20000] })], [[1, H]], [[5, -20000], [0, 0]]],
+  ['30 cash, change 20,000 riel, both back, cancel', [pay([cash(30)], { change: [0, 20000] })], [[1, 25]], [[5, -20000], [0, 0]]],
+  ['30 cash, change 20,000 riel | 1 back, cancel', [pay([cash(30)], { change: [0, 20000] })], [[2, H]], [[17.5, -20000], [-12.5, 0]]],
+  ['30 cash, change 20,000 riel, 1 back by ABA, cancel', [pay([cash(30)], { change: [0, 20000] })], [[1, H, { parts: [['ABA', 12.5, 0]] }]], [[17.5, -20000], [0, 0]]],
+  ['100 cash for 2.10, change 391,600 riel, 1 back, cancel', [pay([cash(100)], { change: [0, 391600] })], [[1, 1.05]], [[97.9, -391600], [0, 0]]],
+  ['50 cash for 37.50, change 50,000 riel | all back, cancel', [pay([cash(50)], { change: [0, 50000] })], [[2, 37.5]], [[50, -50000], [-37.5, 0]]],
+  ['20 cash + 15 ABA, change 40,000 riel, 1 back, cancel', [pay([cash(20), ['ABA', 15, 0]], { change: [0, 40000] })], [[1, H]], [[7.5, -40000], [0, 0]]],
+  ['102,000 riel, 1 back in riel, cancel', [pay([cash(0, 102000)])], [[1, H, { riel: true }]], [[0, 0], [0, 0]]],
+  ['102,000 riel, 1 back in dollars, cancel', [pay([cash(0, 102000)])], [[1, H]], [[-12.5, 51000], [0, 0]]],
+  // 120,000 riel are 29.41; the change of 4.41 is 17,600 riel, or 4.00 and 1,600 riel. The cancel hands back 25.00 as 102,000 riel, or its other half as 51,000.
+  ['120,000 riel, change 17,600 riel, 1 back in riel, cancel', [pay([cash(0, 120000)], { change: [0, 17600] })], [[1, H, { riel: true }]], [[0, 400], [0, 0]]],
+  ['120,000 riel, change 4.00 and 1,600 riel, 1 back in dollars, cancel', [pay([cash(0, 120000)], { change: [4, 1600] })], [[1, H]], [[-16.5, 67400], [0, 0]]],
+]
+
 ;(async () => {
-  for (const [name, payments, refunds, want, versions = BOTH, more] of TABLE) {
+  for (const [name, payments, refunds, want, versions = BOTH, more, rates] of [...TABLE, ...TABLE_TWO_RATES.map((row) => [`4,080 and 4,000: ${row[0]}`, ...row.slice(1, 4), row[4] ?? BOTH, undefined, TWO_RATES])]) {
     await check(name, async () => {
       for (const version of versions) {
-        clear()
+        clear(rates)
         sell(version, payments)
         for (const [day, usd, options] of refunds) refund(day, usd, options)
         if (more) more(version)

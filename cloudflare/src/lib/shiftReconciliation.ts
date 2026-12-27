@@ -513,12 +513,22 @@ function cashRefundedFor(row: RefundedMoney, bank: ShiftMoney, exchangeRate: unk
   return finite(row.refunded_usd) - byBank + (beyond >= 100 / rate ? beyond : 0)
 }
 
-/** One movement of a sale's cash, net of change. `rielFirst`: the first cash line of that payment was riel. */
-export type SaleCashMovement = ShiftMoney & { rielFirst?: boolean }
+/** One movement of a sale's cash, net of change. `rielFirst`: the first cash line of that payment was riel. `paidUsd`: what it paid of the sale (cashPaidOfSale). */
+export type SaleCashMovement = ShiftMoney & { rielFirst?: boolean; paidUsd?: number }
+
+/** What the cash of one payment paid of the sale, in dollars: riel taken counts at the rate of the sale, riel given as change at the rate it was given at. */
+function cashPaidOfSale(row: ShiftTenderRow, cash: ShiftMoney, exchangeRate: unknown): number {
+  if (!cash.usd && !cash.khr) return 0
+  const rate = rateOfSale(exchangeRate)
+  const change = resolveStoredNativeSaleChange({
+    changeIsActual: row.change_is_actual, changeUsd: row.change_usd, changeKhr: row.change_khr, changeExchangeRate: row.change_exchange_rate,
+  })
+  return cash.usd + cash.khr / rate + (change.kind === 'actual' ? change.khr / rate - change.khr / change.changeExchangeRate : 0)
+}
 
 /**
  * What stays in the drawers of a cancelled sale's cash, movement by movement (in time order): K, the smaller of the cash it took and the cash its standing refunds
- * paid back, in dollars, riel at the sale's own rate. Every refund still counts in full in the shift and currency that paid it, so the two together take off only
+ * paid back, in dollars, riel at the sale's own rate (riel change: cashPaidOfSale). Every refund still counts in full in the shift and currency that paid it, so the two together take off only
  * money that left a box. Nothing refunded: nothing stays.
  *   (a) K is what is left once the cancel handed back the rest, the last money first and riel in whole 100-riel notes; change given in the other currency stays
  *       given: 30.00 paid, 20,500 riel change, 12.50 refunded leaves 17.50 and -20,500 riel.
@@ -526,7 +536,7 @@ export type SaleCashMovement = ShiftMoney & { rielFirst?: boolean }
  */
 export function cashKeptByCancelledSale(movements: readonly SaleCashMovement[], refundedUsd: number, exchangeRate: unknown): ShiftMoney[] {
   const rate = rateOfSale(exchangeRate)
-  const taken = movements.reduce((sum, move) => sum + move.usd + move.khr / rate, 0)
+  const taken = movements.reduce((sum, move) => sum + (move.paidUsd ?? move.usd + move.khr / rate), 0)
   if (!(taken > 0 && refundedUsd > 0)) return movements.map(() => ({ usd: 0, khr: 0 }))
   const kept = movements.map(({ usd, khr }) => ({ usd, khr }))
   let handBack = Math.max(0, taken - refundedUsd)
@@ -577,7 +587,7 @@ const keptCash = (kept: ShiftMoney, reviewCodes: string[]): ShiftCashResult => (
 function cancelledSaleCash(row: ShiftTenderRow & RefundedMoney, options: ShiftCashOptions): ShiftCashResult {
   if (!(finite(row.refunded_usd) > 0)) return NO_CASH
   const cash = summarizeShiftCashDetail([row], options)
-  const [kept] = cashKeptByCancelledSale([{ usd: cash.usd, khr: cash.khr, rielFirst: firstCashLineIsRiel(row, options) }],
+  const [kept] = cashKeptByCancelledSale([{ usd: cash.usd, khr: cash.khr, rielFirst: firstCashLineIsRiel(row, options), paidUsd: cashPaidOfSale(row, cash, row.exchange_rate) }],
     cashRefundedFor(row, cash.digital, row.exchange_rate), row.exchange_rate)
   return keptCash(kept, cash.reviewCodes)
 }
@@ -595,8 +605,9 @@ function cancelledEventCash(rows: readonly ShiftPaymentEventRow[], options: Shif
     .sort((a, b) => String(a.received_at).localeCompare(String(b.received_at)) || Number(a.id) - Number(b.id))
     .map((event) => asDrawerEvent({ ...event, sale_status: first.sale_status, total_usd: rows.find((row) => row.total_usd != null)?.total_usd }))
   const cash = events.map((event) => summarizeShiftCashEvents([event], options))
-  const kept = cashKeptByCancelledSale(cash.map((move, index) => ({ usd: move.usd, khr: move.khr, rielFirst: firstCashLineIsRiel(events[index], options) })),
-    cashRefundedFor(first, addCash(cash).digital, first.sale_rate), first.sale_rate)
+  const kept = cashKeptByCancelledSale(cash.map((move, index) => ({
+    usd: move.usd, khr: move.khr, rielFirst: firstCashLineIsRiel(events[index], options), paidUsd: cashPaidOfSale(events[index], move, first.sale_rate),
+  })), cashRefundedFor(first, addCash(cash).digital, first.sale_rate), first.sale_rate)
   return addCash(events.flatMap((event, index) => (here.has(Number(event.id)) ? [keptCash(kept[index], cash[index].reviewCodes)] : [])))
 }
 
