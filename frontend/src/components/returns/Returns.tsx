@@ -89,6 +89,7 @@ import { RETURN_BULK_LIMIT, type ReturnBulkPayload, type ReturnBulkResult } from
 import { parseOutstanding, takeBackReplacement, takeBackRequestId, validateTakeBack, type ReplacementLine, type ReplacementOutstanding, type TakeBackDeps } from './helpers/returnReplacementCancel.ts'
 import { businessDateTimeId } from '../../utils/timestampId.ts'
 import { returnRefusalText } from './helpers/returnRefusalError.ts'
+import { RETURN_STATE_NAMES, SETTLEMENT_NAMES, codeName, returnTypeName } from './returnNames.ts'
 import type { PreparedReturnUpdateRequest } from '../../api/returnsTransport.ts'
 import { RETURN_RECORDS_ADAPTER } from '../../utils/entityRecords.ts'
 const ReturnDetailModal = lazyRetry(() => import('./ReturnDetailModal'), 'returns-detail-modal')
@@ -285,37 +286,6 @@ function getReturnTypeKey(ret?: ReturnRow | null): string {
   return String(ret?.return_type || 'manual').trim().toLowerCase() || 'manual'
 }
 
-// The stored codes, named from the packs. A code that is not listed stays as stored.
-const RETURN_TYPE_NAMES: Record<string, [string, string]> = {
-  restock: ['return_type_restock', 'Restock'],
-  writeoff: ['return_type_writeoff', 'Write-off'],
-  refund: ['return_type_refund', 'Refund Only'],
-  manual: ['manual_return', 'Manual'],
-}
-const SETTLEMENT_NAMES: Record<string, [string, string]> = {
-  refund: ['settlement_refund', 'Refund'],
-  credit: ['settlement_credit', 'Store balance'],
-  replacement: ['settlement_replacement', 'Replacement'],
-  writeoff: ['settlement_writeoff', 'No Compensation'],
-}
-const RETURN_STATE_NAMES: Record<string, [string, string]> = {
-  completed: ['completed', 'Completed'],
-  cancelled: ['cancelled', 'Cancelled'],
-}
-
-function codeName(names: Record<string, [string, string]>, code: string, tr: TranslateFn): string {
-  const found = names[code.trim().toLowerCase()]
-  return found ? tr(found[0], found[1]) : code
-}
-
-function getReturnTypeLabel(ret: ReturnRow | null | undefined, tr: TranslateFn): string {
-  const scope = normalizeScope(ret?.return_scope)
-  if (scope === SUPPLIER_SCOPE) {
-    return codeName(SETTLEMENT_NAMES, String(ret?.supplier_settlement || 'refund'), tr)
-  }
-  return codeName(RETURN_TYPE_NAMES, String(ret?.return_type || 'manual'), tr)
-}
-
 function normalizeFiniteIdsFrom<T>(items: T[] = [], getValue: (value: T) => unknown = (value: T) => value): number[] {
   return items.reduce<number[]>((normalized, item) => {
     const id = Number(getValue(item))
@@ -386,7 +356,7 @@ function exportReturnRows(rows: ReturnRow[] = [], tr: TranslateFn, canViewCosts 
     Customer: normalizeScope(ret.return_scope) === SUPPLIER_SCOPE ? '' : customerDisplayName(ret, tr('walk_in', 'General')),
     Supplier: ret.supplier_name || '',
     Reason: ret.reason || '',
-    Type: getReturnTypeLabel(ret, tr),
+    Type: returnTypeName(ret, tr),
     Settlement: codeName(SETTLEMENT_NAMES, ret.supplier_settlement || '', tr),
     Refund_USD: ret.total_refund_usd || 0,
     Replacement_Receipt: ret.replacement_receipt_number || '',
@@ -1190,7 +1160,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
     rows.forEach((ret) => {
       const key = getReturnTypeKey(ret)
       if (!key) return
-      options.set(key, getReturnTypeLabel(ret, tr))
+      options.set(key, returnTypeName(ret, tr))
     })
     return [...options.entries()].sort((left, right) => left[1].localeCompare(right[1]))
   }, [rows, tr])
@@ -1295,7 +1265,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         return {
           id: `${sectionId}:${actionKey}`,
           actionKey,
-          label: getReturnTypeLabel(actionItems[0], tr),
+          label: returnTypeName(actionItems[0], tr),
           ids: groupItems.map((ret) => Number(ret.id)).filter(Number.isFinite),
           items: groupItems,
           sortTime: Math.max(...actionItems.map((ret) => {
@@ -1738,7 +1708,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
       ) : null}
       {canBulkReturns && selectedReturns.length > 0 ? (
         <div className="bulk-toolbar mb-3 flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-sm">
-          <span className="rounded-full bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-900/40 dark:text-blue-200">{selectedReturns.length} {tr('selected', 'Selected')}</span>
+          <span className="rounded-md bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-900/40 dark:text-blue-200">{selectedReturns.length} {tr('selected', 'Selected')}</span>
           <button type="button" className="btn-secondary px-3 py-1 text-xs" disabled={!!pendingBulkRequest || selectedReturns.length > RETURN_BULK_LIMIT} onClick={() => setBulkActionSnapshot({ rows: selectedReturns.map((row) => ({ ...row })), scope })}>{tr('change_selected', 'Change selected', 'កែប្រែការជ្រើសរើស')}</button>
           {canConvertLegacy && selectedReturns.some(isLegacyReturnOnExactSale) ? (
             <button type="button" className={toolbarIconButtonClassName} disabled={legacyConvert.busy || selectedReturns.length > RETURN_BULK_LIMIT}

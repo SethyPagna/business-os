@@ -10,6 +10,7 @@ import { useColumnPreferences } from '../shared/useColumnPreferences.ts'
 import type { TableColumnDef } from '../shared/columnPreferences.ts'
 import { ReturnLegacyLockTag } from './ReturnLegacyConvert.tsx'
 import { ReturnPartyLink, ReturnReceiptLink } from './ReturnLinks.tsx'
+import { returnTypeName } from './returnNames.ts'
 import Repeat from 'lucide-react/dist/esm/icons/repeat.js'
 
 // Optional (toggleable) large-screen columns for the returns list. Stable
@@ -303,9 +304,7 @@ export default function ReturnsListSurface({
                           const desktopRowIndex = desktopRenderedRowCount
                           desktopRenderedRowCount += 1
                           const retScope = normalizeScope(ret.return_scope)
-                          const typeLabel = retScope === SUPPLIER_SCOPE
-                            ? (ret.supplier_settlement || tr('settlement_refund', 'refund'))
-                            : (ret.return_type || tr('manual_return', 'manual'))
+                          const typeLabel = returnTypeName(ret, tr)
                           const rowSelected = selectedIds.has(Number(ret.id))
                           // Same long-press-to-select-mode pattern as Products/
                           // Inventory/Sales rows.
@@ -359,7 +358,7 @@ export default function ReturnsListSurface({
                                   <span
                                     data-tag="damaged"
                                     title={tr('stock_action_damaged_hint', 'Tracked as damaged stock tied to this return — kept out of sellable stock.')}
-                                    className="ml-1 inline-flex items-center rounded-full border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
+                                    className="ml-1 inline-flex items-center rounded-md border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
                                   >
                                     {ret.damaged_item_count} {tr('damaged_items_tag', 'damaged')}
                                   </span>
@@ -383,11 +382,11 @@ export default function ReturnsListSurface({
                               <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text"><ReturnPartyLink ret={ret} supplier={retScope === SUPPLIER_SCOPE} tr={tr} plain={selectionModeActive} /></span></td>
                               <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text">{ret.reason || '-'}</span></td>
                               <td>
-                                <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700 dark:bg-zinc-700 dark:text-gray-200">{typeLabel}</span>
+                                <span className="rounded-md bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700 dark:bg-zinc-700 dark:text-gray-200">{typeLabel}</span>
                               </td>
                               {cols.isVisible('status') ? (
                                 <td>
-                                  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${(ret.status || 'completed') === 'cancelled' ? 'bg-gray-100 text-gray-500 dark:bg-zinc-700 dark:text-gray-400' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'}`}>{tr(`status_${ret.status || 'completed'}`, ret.status || 'completed')}</span>
+                                  <span className={`rounded-md px-2 py-0.5 text-xs font-medium ${(ret.status || 'completed') === 'cancelled' ? 'bg-gray-100 text-gray-500 dark:bg-zinc-700 dark:text-gray-400' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'}`}>{tr(`status_${ret.status || 'completed'}`, ret.status || 'completed')}</span>
                                 </td>
                               ) : null}
                               {cols.isVisible('branch') ? (
@@ -512,7 +511,7 @@ export default function ReturnsListSurface({
                                 <span
                                   data-tag="damaged"
                                     title={tr('stock_action_damaged_hint', 'Tracked as damaged stock tied to this return — kept out of sellable stock.')}
-                                  className="inline-flex items-center rounded-full border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
+                                  className="inline-flex items-center rounded-md border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
                                 >
                                   {ret.damaged_item_count} {tr('damaged_items_tag', 'damaged')}
                                 </span>

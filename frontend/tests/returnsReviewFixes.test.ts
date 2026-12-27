@@ -223,3 +223,15 @@ test('the name on a phone card is padded to 40px and the margins take the height
     assert.equal(shift.querySelectorAll('svg').length, 1)
   })
 })
+
+test('the list and the detail window name the type in the language of the page', async () => {
+  const { surface } = await openReturns({ language: 'km', rows: [row(1), row(2, { return_scope: 'supplier', supplier_settlement: 'credit' })] })
+  const codes = () => surface.findAll((node) => ['TD', 'SPAN', 'DD', 'DIV'].includes(node.tagName) && ['restock', 'credit', 'refund'].includes(node.textContent.trim())).length
+  assert.equal(surface.text().includes(km.return_type_restock), true)
+  assert.equal(codes(), 0, 'no stored code in the list')
+  const line = surface.find((node) => node.tagName === 'TR' && node.getAttribute('data-clickable') === 'true', 'the row')
+  await surface.call(line, 'onKeyDown', [{ key: 'Enter', target: line, currentTarget: line, preventDefault() {} }])
+  await surface.waitFor(() => surface.findAll((node) => node.hasAttribute('data-return-detail-header')).length === 1, 'the detail window')
+  await surface.settle()
+  assert.equal(codes(), 0, 'no stored code in the window')
+})

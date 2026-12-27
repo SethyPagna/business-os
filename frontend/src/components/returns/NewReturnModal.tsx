@@ -1357,7 +1357,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                                   <span
                                     data-tag="damaged"
                                     title={T('stock_action_damaged_hint', 'Tracked as damaged stock tied to this return — kept out of sellable stock.')}
-                                    className="inline-flex flex-shrink-0 items-center gap-1 rounded-full border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
+                                    className="inline-flex flex-shrink-0 items-center gap-1 rounded-md border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
                                   >
                                     <StockActionIcon action="damaged" /> {T('stock_action_damaged', 'Damaged')}
                                   </span>
@@ -1584,7 +1584,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                         type="button"
                         disabled={sameItemBusy}
                         onClick={() => void addReplacementSameItem(item)}
-                        className="rounded-full border border-emerald-300 px-2 py-0.5 text-xs leading-relaxed text-emerald-700 transition-colors hover:bg-emerald-50 disabled:opacity-50 dark:border-emerald-700 dark:text-emerald-300 dark:hover:bg-emerald-900/20"
+                        className="rounded-md border border-emerald-300 px-2 py-0.5 text-xs leading-relaxed text-emerald-700 transition-colors hover:bg-emerald-50 disabled:opacity-50 dark:border-emerald-700 dark:text-emerald-300 dark:hover:bg-emerald-900/20"
                       >
                         + {item.product_name || item.name}
                       </button>
@@ -1725,7 +1725,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                       {it.stock_action === 'damaged' ? (
                         <span
                           data-tag="damaged"
-                          className="inline-flex flex-shrink-0 items-center gap-1 rounded-full border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
+                          className="inline-flex flex-shrink-0 items-center gap-1 rounded-md border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
                         >
                           <StockActionIcon action="damaged" /> {T('stock_action_damaged', 'Damaged')}
                         </span>

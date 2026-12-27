@@ -6,6 +6,7 @@ import { returnRangeParams } from '../src/api/returnsReadTransport.ts'
 import { reportQueryParams, REPORT_VIEWS } from '../src/components/sales/reports/reportModel.ts'
 import { projectExportRows } from '../src/utils/exportOptions.ts'
 import { fmtTime } from '../src/utils/formatters.ts'
+import { RETURN_STATE_NAMES, SETTLEMENT_NAMES, codeName } from '../src/components/returns/returnNames.ts'
 import { returnsStatementRangeOrDefault } from '../src/utils/returnsExportWindow.ts'
 
 const range = { startDate: '2026-09-20', endDate: '2026-09-21', startTime: '22:00', endTime: '02:00' }
@@ -103,10 +104,9 @@ assert.deepEqual(firstRange, range)
 assert.match(page, /range=\{stripRange\}[\s\S]{0,100}showTime\s+continuous/)
 const declared = (name: string) => nodes(node => ts.isFunctionDeclaration(node) && node.name?.text === name)[0].getText(ast)
 const named = (_key: string, fallback: string) => fallback
-const codeName = evaluate(declared('codeName'), {})
 const exporter = evaluate(declared('exportReturnRows'), {
-  normalizeScope: (value: unknown) => value, SUPPLIER_SCOPE: 'supplier', customerDisplayName: () => 'General', getReturnTypeLabel: () => 'refund',
-  codeName, SETTLEMENT_NAMES: evaluate(variable('SETTLEMENT_NAMES'), {}), RETURN_STATE_NAMES: evaluate(variable('RETURN_STATE_NAMES'), {}), fmtTime,
+  normalizeScope: (value: unknown) => value, SUPPLIER_SCOPE: 'supplier', customerDisplayName: () => 'General', returnTypeName: () => 'refund',
+  codeName, SETTLEMENT_NAMES, RETURN_STATE_NAMES, fmtTime,
 })
 const exportSamples = [{ return_scope: 'supplier', supplier_compensation_usd: null, supplier_compensation_khr: 0, supplier_loss_usd: -1.1234 }, { return_scope: 'supplier', supplier_compensation_usd: 0 }]
 const permitted = exporter(exportSamples, (key: string) => key, true)

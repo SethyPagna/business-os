@@ -1,6 +1,7 @@
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import { useEffect, useState } from 'react'
 import { ReturnPartyLink, ReturnReceiptLink } from './ReturnLinks.tsx'
+import { returnTypeName } from './returnNames.ts'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import Repeat from 'lucide-react/dist/esm/icons/repeat.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
@@ -174,9 +175,7 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
   const scope = normalizeScope(ret.return_scope)
   const isSupplier = scope === SUPPLIER_SCOPE
 
-  const typeLabel = isSupplier
-    ? (ret.supplier_settlement || tr('settlement_refund', 'refund'))
-    : (ret.return_type || tr('manual_return', 'manual'))
+  const typeLabel = returnTypeName(ret, tr)
 
   return (
     <Modal
@@ -284,7 +283,7 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
                           <span
                             data-tag="damaged"
                             title={tr('stock_action_damaged_hint', 'Tracked as damaged stock tied to this return — kept out of sellable stock.')}
-                            className="inline-flex flex-shrink-0 items-center gap-1 rounded-full border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
+                            className="inline-flex flex-shrink-0 items-center gap-1 rounded-md border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
                           >
                             <StockActionIcon action="damaged" /> {tr('stock_action_damaged', 'Damaged')}
                           </span>
