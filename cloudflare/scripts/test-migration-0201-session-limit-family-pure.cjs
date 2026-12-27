@@ -179,6 +179,7 @@ const authRoute = load('routes/auth.ts', {
   '../lib/passwordPolicy': { newPasswordProblem: () => null, newPasswordProblemError: () => '', passwordTooShort: () => false, passwordMinLengthError: () => '', passwordKnownLeaked: () => false, setPasswordMustChange: async () => {} },
   '../lib/settingsVisibility': { settingsVisibleTo: (_user, v) => v },
   '../lib/otpChallenge': { issueOtpChallenge: async () => 'ch', isLiveOtpChallenge: async () => false, consumeOtpChallenge: noop },
+  '../lib/signInFailureLog': { recordFailedSignIn: noop },
   '../lib/loginLockout': { recordFailedLogin: noop, getLoginLockoutState: async () => ({ locked: false }), clearLoginLockout: noop },
   '../lib/deviceTrust': { requiresDeviceApproval: () => false, checkDeviceTrust: async () => ({ status: 'approved' }) },
   '../lib/deviceCookie': { resolveDeviceId: async (_c, _userId, bodyId) => bodyId },

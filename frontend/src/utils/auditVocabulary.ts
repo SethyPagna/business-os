@@ -42,6 +42,8 @@ export const AUDIT_ACTION_LABELS: Record<string, [string, string]> = {
   sale: ['sale', 'Sale'],
   login: ['login', 'Login'],
   logout: ['logout', 'Logout'],
+  // Wrong passwords and codes, one line per account and hour (cloudflare/src/lib/signInFailureLog.ts).
+  login_failed: ['login_failed', 'Failed sign-in'],
   stock_add: ['stock_in', 'Stock Add'],
   stock_remove: ['stock_out', 'Stock Remove'],
   stock_adjust: ['adjust_stock', 'Adjust'],

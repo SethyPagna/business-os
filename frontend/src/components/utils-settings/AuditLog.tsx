@@ -48,6 +48,8 @@ import {
   type AuditViewState,
 } from '../../utils/auditLogView.ts'
 import AuditFieldDiffLine from './AuditFieldDiffLine.tsx'
+import FailedSignInLines from './FailedSignInLines.tsx'
+import { failedSignInSummary, parseFailedSignIn } from '../../utils/failedSignIn.ts'
 import { fmtDayFirst, fmtTimezoneLabel } from '../../utils/formatters.ts'
 import { BUSINESS_TIME_ZONE } from '../../constants.ts'
 import { todayStr } from '../../utils/dateHelpers.ts'
@@ -145,6 +147,7 @@ const ACTION_COLOR_CLASS: Record<string, string> = {
   delete: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
   sale: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400',
   login: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400',
+  login_failed: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
   logout: DEFAULT_ACTION_CLASS,
   stock_add: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-400',
   stock_remove: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400',
@@ -274,7 +277,9 @@ function auditReason(log: AuditLogRow): string | null {
   return null
 }
 
-function readableSummary(log: AuditLogRow): string | null {
+function readableSummary(log: AuditLogRow, label: LabelFn): string | null {
+  const failedSignIn = parseFailedSignIn(log.action, log.details)
+  if (failedSignIn) return failedSignInSummary(failedSignIn, label)
   const parsed = parseLogJson(log.new_value)
   if (isRecord(parsed)) {
     const keys = ['name', 'receiptNumber', 'returnNumber', 'username', 'reason', 'status', 'branch', 'destinationDir', 'sourceDir', 'notes', 'platform', 'membershipNumber']
@@ -609,7 +614,7 @@ export default function AuditLog() {
         action: actionLabel(log.action),
         device: auditDeviceLabel(log),
         timezone: auditTimezoneLabel(log),
-        summary: readableSummary(log) || '',
+        summary: readableSummary(log, vocab) || '',
       })),
     })
   }, [actionLabel, vocab])
@@ -673,6 +678,7 @@ export default function AuditLog() {
     // rename's linked-sale counts, a profile save's mode, the operator's
     // reason). Same builder as the pair -- a details payload has no old side,
     // so its rows come back as context rows.
+    const failedSignIn = parseFailedSignIn(detailLog.action, detailLog.details)
     const contextRows = buildAuditFieldDiff(null, detailLog.details, fieldLabelFor)
     const hasRawData = Boolean(detailLog.old_value || detailLog.new_value)
     return (
@@ -701,10 +707,12 @@ export default function AuditLog() {
               <DetailRow label={copy('audit_scope_section', 'Section')} value={detailLog.section ? sectionLabel(detailLog.section) : null} />
               <DetailRow label={copy('entry', 'Entry', 'លំដាប់')} value={`#${Number(detailLog.id || 0)}`} />
               <DetailRow label={t('reason') || 'Reason'} value={historyField(auditReason(detailLog))} />
-              <DetailRow label={t('summary') || 'Summary'} value={historyField(readableSummary(detailLog))} />
+              <DetailRow label={t('summary') || 'Summary'} value={historyField(readableSummary(detailLog, vocab))} />
             </div>
           </div>
         </div>
+
+        {failedSignIn ? <FailedSignInLines record={failedSignIn} label={vocab} formatTime={formatDateTime} /> : null}
 
         {hasRawData && !fieldDiffRows.length ? (
           <div className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs leading-relaxed text-gray-500 dark:border-gray-700 dark:bg-gray-900/40 dark:text-gray-400">
@@ -733,7 +741,7 @@ export default function AuditLog() {
           </div>
         ) : null}
 
-        {contextRows.length ? (
+        {contextRows.length && !failedSignIn ? (
           <div>
             <div className="mb-1 text-xs font-semibold text-gray-500 dark:text-gray-400">
               {copy('recorded_context', 'Recorded context', 'ព័ត៌មានកត់ត្រាបន្ថែម')}
@@ -918,7 +926,7 @@ export default function AuditLog() {
                   {group.rows.map((log) => {
                     const rowId = String(log.id)
                     const open = expandedId === rowId
-                    const summary = readableSummary(log)
+                    const summary = readableSummary(log, vocab)
                     return (
                       <li key={rowId}>
                         <button

@@ -125,6 +125,7 @@ const ROWS = [
 
   // ---- everything else follows the retention setting
   ['user', 'login', PURGED],
+  ['user', 'login_failed', PURGED],
   ['user', 'login_device_pending', PURGED],
   ['user', 'login_device_rejected', PURGED],
   ['user', 'login_known_leaked_password', PURGED],

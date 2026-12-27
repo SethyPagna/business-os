@@ -1,4 +1,4 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { getDb } from '../lib/db'
 import { hashPassword, spendFailedSignInFloor, upgradePasswordHash, verifyPassword, verifySignInPassword } from '../lib/passwordHash'
 import { failedSignInFloor, noteLegacyBcryptSeen, noteLegacyBcryptUpgraded } from '../lib/failedSignInCost'
@@ -22,6 +22,7 @@ import { requireJsonSameOriginCredentialPost } from '../lib/requestBodyGuard'
 // the Part-77 finding it closes.
 import { issueOtpChallenge, isLiveOtpChallenge, consumeOtpChallenge } from '../lib/otpChallenge'
 import { recordFailedLogin, getLoginLockoutState, clearLoginLockout, otpLockoutKey, userIdLockoutKey, worstLockoutState, perNetworkLockoutKey } from '../lib/loginLockout'
+import { recordFailedSignIn, type FailedSignIn } from '../lib/signInFailureLog'
 import { requiresDeviceApproval, checkDeviceTrust, type DeviceTrustWaitUntil } from '../lib/deviceTrust'
 import { adoptSessionDeviceCookie, isCookieVerifiedDevice, issueDeviceTicket, pinDeviceAfterGate, readDeviceTicket, resolveDeviceId } from '../lib/deviceCookie'
 import {
@@ -43,6 +44,19 @@ import type { Env } from '../index'
 // The request's waitUntil for work the response must not wait on; undefined where no ExecutionContext exists (tests).
 function requestWaitUntil(c: { executionCtx: { waitUntil(work: Promise<unknown>): void } }): DeviceTrustWaitUntil | undefined {
   try { const ctx = c.executionCtx; return (work) => ctx.waitUntil(work) } catch { return undefined }
+}
+
+// One failed sign-in into the history (lib/signInFailureLog.ts), after the answer: its time never shows whether an account exists.
+async function noteFailedSignIn(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>, failure: Pick<FailedSignIn, 'step' | 'account' | 'deviceName' | 'deviceTz'>): Promise<void> {
+  const work = recordFailedSignIn(c.env, {
+    ...failure,
+    ip: c.req.header('cf-connecting-ip'),
+    country: c.req.header('cf-ipcountry'),
+    userAgent: c.req.header('user-agent'),
+  })
+  const later = requestWaitUntil(c)
+  if (later) later(work)
+  else await work
 }
 
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
@@ -353,6 +367,7 @@ app.post('/login', async (c) => {
     const failure = resolvedLockoutKey
       ? worstLockoutState(typedFailure, await recordFailedLogin(c.env, resolvedLockoutKey))
       : typedFailure
+    await noteFailedSignIn(c, { step: 'password', account: user ?? null, deviceName: body.deviceName, deviceTz: body.deviceTz })
     if (failure.locked) {
       return c.json({
         error: `Too many failed login attempts. Please wait ${failure.retryAfterSeconds} seconds and try again.`,
@@ -909,6 +924,7 @@ app.post('/otp/verify', async (c) => {
       await recordFailedLogin(c.env, accountLockoutKey),
       await recordFailedLogin(c.env, codeLockoutKey),
     )
+    await noteFailedSignIn(c, { step: 'code', account: user, deviceName: body.deviceName, deviceTz: body.deviceTz })
     if (failure.locked) {
       return c.json({
         error: `Too many failed login attempts. Please wait ${failure.retryAfterSeconds} seconds and try again.`,
@@ -1612,6 +1628,7 @@ app.get('/oauth/callback', async (c) => {
       }
 
       if (!localUser) {
+        await noteFailedSignIn(c, { step: 'google', account: null, deviceName: statePayload.deviceName })
         callbackPayload = { success: false, error: 'No active local account is linked to this Google account yet. Sign in with your password first, then link Google from My Profile.' }
       } else if (deviceGate.blocked) {
         callbackPayload = deviceGate.payload
