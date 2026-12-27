@@ -10,6 +10,7 @@
 //  5. The release kit's production commands reach Turso or are refused, never `wrangler d1 ... business-os`; restores are refused.
 // Run: node scripts/test-db-move-tools-pure.cjs
 const assert = require('node:assert/strict')
+const { execFileSync } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -279,6 +280,92 @@ async function unknownUpdate() {
   assert.equal(stopped.ok, false)
   assert.match(stopped.text, /STOP: whether the last database update was saved is unknown; read the ledger first/)
   assert.equal(process.exitCode, exitCode)
+
+  await updateStepSaysUnknown(run)
+  await publishStopsInANewProcess(run)
+}
+
+/** A git folder with one commit, as the release folder is; the tracked tree stays clean. */
+function releaseRepo(name) {
+  const dir = path.join(temp, name)
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n')
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=', ...args], { cwd: dir, encoding: 'utf8' }).trim()
+  git('init', '-q')
+  git('add', 'a.txt')
+  git('commit', '-q', '-m', 'x', '--', 'a.txt')
+  return { dir, sha: git('rev-parse', 'HEAD') }
+}
+
+/** The release's update step, not only the call under it, says "unknown" when the answer to an update is lost. */
+async function updateStepSaysUnknown(run) {
+  const { dir: releaseDir, sha } = releaseRepo('unknown-step')
+  const cf = path.join(releaseDir, 'cloudflare')
+  fs.mkdirSync(path.join(cf, 'migrations'), { recursive: true })
+  fs.mkdirSync(path.join(cf, 'node_modules', 'wrangler'), { recursive: true })
+  const config = fs.readFileSync(path.join(REPO, 'cloudflare', 'wrangler.toml'), 'utf8').replace(/^\[vars\][^\S\n]*\r?$/m, '[vars]\nDB_BACKEND = "libsql"')
+  for (const name of ['wrangler.toml', 'wrangler.free.toml']) fs.writeFileSync(path.join(cf, name), config)
+  fs.writeFileSync(path.join(cf, 'package-lock.json'), JSON.stringify({ packages: { 'node_modules/wrangler': { version: '4.116.0' } } }))
+  fs.writeFileSync(path.join(cf, 'node_modules', 'wrangler', 'package.json'), JSON.stringify({ version: '4.116.0' }))
+  for (const file of lib.GUARD_MIGRATIONS) fs.copyFileSync(path.join(REPO, 'cloudflare', 'migrations', file.name), path.join(cf, 'migrations', file.name))
+  fs.writeFileSync(path.join(cf, 'migrations', '0300_next.sql'), 'CREATE TABLE next (id);')
+
+  const db = turso()
+  db.server.db.exec('CREATE TABLE system_flags (key TEXT PRIMARY KEY, value TEXT)')
+  for (const file of lib.GUARD_MIGRATIONS) db.server.db.prepare('INSERT INTO d1_migrations(name) VALUES (?)').run(file.name)
+  const lost = () => faulty(db, 'sequence', async (send) => { await send(); throw new TypeError('fetch failed') })
+
+  const bad = lost()
+  const direct = await ex.runSpec(lib.commandCatalog.migrationsApply('business-os'), { releaseDir, repoRoot: REPO, authWrapper: '', ci: true, dryRun: false, databaseEnv: ENV, databaseFetch: bad.fetchImpl }, { ok: true, gate: 'double' }, { capture: true })
+  assert.equal(bad.sent.length, 1)
+  assert.equal(direct.code, 1)
+  assert.equal(direct.unknown, true, 'the unknown mark travels through runSpec')
+  db.server.db.exec("DROP TABLE next; DELETE FROM d1_migrations WHERE name = '0300_next.sql'")
+
+  // Only the main database, and no real guard triggers: what is under test is what the step says after the update.
+  const others = lib.DATABASES.splice(1)
+  const validate = lib.validateGuardState
+  lib.validateGuardState = () => ({ first: true, second: true })
+  const confirmWord = process.env.RELEASE_CONFIRM
+  process.env.RELEASE_CONFIRM = 'DEPLOY'
+  const records = path.join(temp, 'unknown-step-records')
+  const recordDir = path.join(records, 'one')
+  fs.mkdirSync(recordDir, { recursive: true })
+  const ctx = { args: {}, dryRun: false, ci: true, sha, subject: 'x', releaseDir, repoRoot: REPO, worktrees: [], records, recordDir, state: {}, databaseEnv: ENV, databaseFetch: lost().fetchImpl }
+  try {
+    const stepped = await run('migrations', ctx)
+    assert.equal(stepped.ok, false, stepped.text)
+    assert.match(stepped.text, /Database update on business-os at \S+: whether it was saved is UNKNOWN\./, stepped.text)
+    assert.doesNotMatch(stepped.text, /are not\.|Database update FAILED/)
+    assert.equal(ctx.state.migrations.unknown, true)
+    assert.equal(JSON.parse(fs.readFileSync(path.join(recordDir, 'state.json'), 'utf8')).migrations.unknown, true)
+  } finally {
+    lib.DATABASES.push(...others)
+    lib.validateGuardState = validate
+    if (confirmWord === undefined) delete process.env.RELEASE_CONFIRM
+    else process.env.RELEASE_CONFIRM = confirmWord
+    db.server.close()
+  }
+}
+
+/** The kit opened again: nothing is loaded, and the stop must come from the saved state. No confirmation word is given. */
+async function publishStopsInANewProcess(run) {
+  const { dir: releaseDir, sha } = releaseRepo('unknown-reopened')
+  fs.mkdirSync(path.join(releaseDir, 'frontend', 'dist'), { recursive: true })
+  const records = path.join(temp, 'unknown-reopened-records')
+  const recordDir = path.join(records, 'Deploys', `2026-01-01-${sha.slice(0, 12)}`)
+  fs.mkdirSync(recordDir, { recursive: true })
+  fs.writeFileSync(path.join(recordDir, 'state.json'), JSON.stringify({ sha, frontendBuiltFor: sha, migrations: { failed: 'business-os', unknown: true } }))
+  const confirmWord = process.env.RELEASE_CONFIRM
+  delete process.env.RELEASE_CONFIRM
+  try {
+    const stopped = await run('deploy', { args: {}, dryRun: false, ci: true, plan: 'paid', releaseDir, repoRoot: REPO, worktrees: [], records, recordDir: '', state: {} })
+    assert.equal(stopped.ok, false)
+    assert.match(stopped.text, /STOP: whether the last database update was saved is unknown; read the ledger first/, stopped.text)
+    assert.doesNotMatch(stopped.text, /to PRODUCTION/)
+  } finally {
+    if (confirmWord !== undefined) process.env.RELEASE_CONFIRM = confirmWord
+  }
 }
 
 async function releaseKit() {

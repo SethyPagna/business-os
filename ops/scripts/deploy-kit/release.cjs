@@ -706,8 +706,8 @@ async function applyGuardStage(ctx, write, read, config, files, expected) {
 
 async function stepDeploy(ctx) {
   heading('Publish the new version (deploy)')
-  if (ctx.state.migrations?.unknown) { log.say('STOP: whether the last database update was saved is unknown; read the ledger first (menu: Database updates).'); return false }
   if (!needSha(ctx)) return false
+  if (ctx.state.migrations?.unknown) { log.say('STOP: whether the last database update was saved is unknown; read the ledger first (menu: Database updates).'); return false }
   if (!(await checkClean(ctx))) return false
   const fe = path.join(ctx.releaseDir, 'frontend')
   if (ctx.state.frontendBuiltFor !== ctx.sha || !fs.existsSync(path.join(fe, 'dist'))) {
