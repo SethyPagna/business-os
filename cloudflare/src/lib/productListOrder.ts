@@ -1,0 +1,122 @@
+// The order of the unfiltered product list (the till's grid, the Products page) read from an index instead of sorted.
+//
+// lib/familyPagination.ts rankProductFamilies groups every active product into name families and sorts the families: with no filter that
+// reads each product, sorts it once to group and sorts every family again, and D1 counts the rows of both sorts. The order is already
+// stored: products.name_key is lower(trim(name)) on every row (the triggers of migration 0010), so for a product without a parent the
+// family key and the family name are the same text, and an index on name_key holds the families in list order. One walk of
+// idx_products_list_order (migration 0339) answers them. The few rows that index does not decide are read by their own seeks and merged
+// here: products with a parent (their family is the parent's), products with a blank name (each its own family) and the families that lead
+// the list because of a discount or a promotion rule.
+//
+// Same families, same order, same total as the sorted statement. Anything this module does not recognise answers null and the caller runs
+// the sorted statement.
+import type { D1Compat } from './db'
+import { compareStored } from './familyPagination'
+import { promotedRankReadsDiscountOnly } from './promotionRulesSql'
+
+export const LIST_ORDER_INDEX = 'idx_products_list_order'
+export const LIST_ORDER_SWITCH = 'products_list_walk'
+
+type ListOrder = 'name' | 'newest'
+const ORDERS: Record<string, ListOrder> = {
+  'family_promoted DESC, family_name ASC': 'name',
+  'family_promoted DESC, latest_created_at DESC, family_name ASC': 'newest',
+}
+
+export interface ListOrderRead {
+  db: D1Compat
+  params: Record<string, unknown>
+  whereSql: string
+  joinSql: string
+  familyOrderSql: string
+  promotedRankSql?: string
+  /** Any other option that changes which rows are ranked or how: the walk answers none of them. */
+  other: boolean
+}
+
+/** Which stored order answers this read, or null when only the sorted statement does: no filter, no join, a known order. */
+export function storedListOrder(read: ListOrderRead): ListOrder | null {
+  if (read.other || read.joinSql.trim() !== '' || !read.promotedRankSql) return null
+  if (read.whereSql.replace(/\s+/g, ' ').trim() !== 'WHERE p.is_active = 1') return null
+  return ORDERS[read.familyOrderSql] ?? null
+}
+
+/** One family: its key, its name as the list sorts it, and its newest created_at (null when no row has one). */
+export type ListFamily = { k: string; fn: string; c: string | null }
+const byName = (a: ListFamily, b: ListFamily): number => compareStored(a.fn, b.fn) || compareStored(a.k, b.k)
+const newer = (a: string | null, b: string | null): string | null => (a === null ? b : b === null ? a : compareStored(a, b) >= 0 ? a : b)
+
+/**
+ * The ordered family keys. `walk` is the index walk (each family once, in name order), `apart` the rows the index does not decide (a family
+ * may appear several times, and may also be in the walk), `promoted` the keys of the families that lead.
+ */
+export function mergeListOrder(walk: readonly ListFamily[], apart: readonly ListFamily[], promoted: ReadonlySet<string>, order: ListOrder): string[] {
+  let families: ListFamily[] = [...walk]
+  if (apart.length) {
+    const extra = new Map<string, ListFamily>()
+    for (const row of apart) {
+      const had = extra.get(row.k)
+      extra.set(row.k, had ? { k: row.k, fn: compareStored(row.fn, had.fn) < 0 ? row.fn : had.fn, c: newer(row.c, had.c) } : row)
+    }
+    const kept: ListFamily[] = []
+    for (const family of walk) {
+      const more = extra.get(family.k)
+      if (!more) kept.push(family)
+      else extra.set(family.k, { k: family.k, fn: compareStored(more.fn, family.fn) < 0 ? more.fn : family.fn, c: newer(more.c, family.c) })
+    }
+    const added = [...extra.values()].sort(byName)
+    families = []
+    let next = 0
+    for (const family of kept) {
+      while (next < added.length && byName(added[next], family) < 0) families.push(added[next++])
+      families.push(family)
+    }
+    families.push(...added.slice(next))
+  }
+  // The sort is stable, so families created at the same moment stay in name order.
+  if (order === 'newest') families.sort((a, b) => (a.c === b.c ? 0 : a.c === null ? 1 : b.c === null ? -1 : compareStored(b.c, a.c)))
+  if (!promoted.size) return families.map((family) => family.k)
+  const lead: string[] = [], rest: string[] = []
+  for (const family of families) (promoted.has(family.k) ? lead : rest).push(family.k)
+  return [...lead, ...rest]
+}
+
+const FAMILY_KEY = "COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent.id, p.id))"
+const WALK = `FROM products INDEXED BY ${LIST_ORDER_INDEX} WHERE is_active = 1 AND parent_id IS NULL`
+
+/** The three reads of one ranking. `discountOnly`: no promotion rule is active, so only products with their own discount can lead. */
+export function listOrderStatements(order: ListOrder, promotedRankSql: string, discountOnly: boolean): string[] {
+  return [
+    `SELECT name_key AS k${order === 'newest' ? ', MAX(created_at) AS c' : ''} ${WALK} AND name_key > '' GROUP BY name_key ORDER BY name_key`,
+    `SELECT ${FAMILY_KEY} AS k, lower(trim(COALESCE(parent.name, p.name))) AS fn, p.created_at AS c
+      FROM products p INDEXED BY idx_products_parent_pg LEFT JOIN products parent ON parent.id = p.parent_id
+      WHERE p.parent_id IS NOT NULL AND +p.is_active = 1
+    UNION ALL SELECT 'id:' || id, lower(trim(name)), created_at ${WALK} AND name_key = ''
+    UNION ALL SELECT 'id:' || id, lower(trim(name)), created_at ${WALK} AND name_key IS NULL`,
+    `SELECT DISTINCT ${FAMILY_KEY} AS k FROM products p LEFT JOIN products parent ON parent.id = p.parent_id
+      WHERE ${discountOnly ? 'p.discount_enabled = 1 AND +p.is_active = 1' : 'p.is_active = 1'} AND (${promotedRankSql}) = 1`,
+  ]
+}
+
+const textOrNull = (value: unknown): value is string | null => value === null || typeof value === 'string'
+
+/** The ordered keys and total of an unfiltered list, or null when the walk does not answer this read (the caller runs the sorted statement). */
+export async function readStoredListOrder(read: ListOrderRead): Promise<{ keys: string[]; total: number } | null> {
+  const order = storedListOrder(read)
+  if (!order || !read.promotedRankSql) return null
+  const [walk, apart, lead] = listOrderStatements(order, read.promotedRankSql, promotedRankReadsDiscountOnly(read.promotedRankSql))
+  const answers = await read.db.batch([{ sql: walk }, { sql: apart }, { sql: lead, params: read.params }])
+  const rowsOf = (index: number) => (answers[index]?.results ?? []) as Array<Record<string, unknown>>
+  const families: ListFamily[] = [], others: ListFamily[] = []
+  for (const row of rowsOf(0)) {
+    const c = order === 'newest' ? row.c : null
+    if (typeof row.k !== 'string' || !textOrNull(c)) return null
+    families.push({ k: row.k, fn: row.k, c })
+  }
+  for (const row of rowsOf(1)) {
+    if (typeof row.k !== 'string' || typeof row.fn !== 'string' || !textOrNull(row.c)) return null
+    others.push({ k: row.k, fn: row.fn, c: row.c })
+  }
+  const keys = mergeListOrder(families, others, new Set(rowsOf(2).map((row) => String(row.k))), order)
+  return { keys, total: keys.length }
+}

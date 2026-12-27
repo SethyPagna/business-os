@@ -65,6 +65,9 @@ function ruleScopeSql(rule: PromotionRule, index: number, params: Record<string,
   return `(lower(trim(COALESCE(p.${field}, ''))) = @${key} OR ('||' || lower(COALESCE(p.${multiCol}, p.${field}, '')) || '||') LIKE '%||' || @${key}esc || '||%' ESCAPE '\\')`
 }
 
+// What anyRuleAppliesSql answers when no active rule has a scope: nothing is reached by a rule.
+const NO_RULE_SQL = '0'
+
 export function anyRuleAppliesSql(rules: readonly PromotionRule[], params: Record<string, unknown>): string {
   const clauses = rules
     .map((rule, index) => ruleScopeSql(rule, index, params))
@@ -86,4 +89,9 @@ export function productPromotedSql(rules: readonly PromotionRule[], params: Reco
   const discount = productDiscountActiveSql(params, now)
   const ruleSql = anyRuleAppliesSql(rules, params)
   return `(${discount} OR ${ruleSql})`
+}
+
+/** Whether the ranking column `CASE WHEN <productPromotedSql> THEN 1 ELSE 0 END` can only be 1 on a product with its own discount: no active promotion rule is part of it. */
+export function promotedRankReadsDiscountOnly(promotedRankSql: string): boolean {
+  return promotedRankSql.endsWith(` OR ${NO_RULE_SQL}) THEN 1 ELSE 0 END`)
 }

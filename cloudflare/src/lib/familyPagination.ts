@@ -738,3 +738,15 @@ export async function paginateRankedIdFamilies<T = Record<string, unknown>>(opts
   const items = await pageFamiliesByKeys<T>({ ...opts, familyMemberBaseWhereSql: driven.csvMemberWhereSql }, keys.slice((page - 1) * pageSize, page * pageSize))
   return { items, total: keys.length, page, pageSize, totalPages: Math.max(1, Math.ceil(keys.length / pageSize)) }
 }
+
+// SQLite compares text byte by byte (UTF-8), JavaScript by UTF-16 unit: they differ only where a surrogate pair (an emoji) meets a
+// character above U+E000, so the units are moved to where their bytes would sort.
+const byteOrder = (unit: number): number => (unit >= 0xe000 ? unit - 0x800 : unit >= 0xd800 ? unit + 0x2000 : unit)
+export function compareStored(a: string, b: string): number {
+  const length = Math.min(a.length, b.length)
+  for (let i = 0; i < length; i += 1) {
+    const left = a.charCodeAt(i), right = b.charCodeAt(i)
+    if (left !== right) return byteOrder(left) - byteOrder(right)
+  }
+  return a.length - b.length
+}
