@@ -35,6 +35,7 @@ interface ImportModeWizardProps {
 export default function ImportModeWizard({ onClose, onDone, t, products }: ImportModeWizardProps) {
   const [mode, setMode] = useState<ProductImportTopMode>('general')
   const [screen, setScreen] = useState<'hub' | 'classic'>('hub')
+  const [queueing, setQueueing] = useState(false)
 
   if (screen === 'hub') {
     // Shared Modal (portalled, z-[1050]) instead of a hand-rolled z-50
@@ -52,11 +53,12 @@ export default function ImportModeWizard({ onClose, onDone, t, products }: Impor
           />
         )}
         onClose={() => { onDone(); onClose() }}
-      
+        closeDisabled={queueing}
         unsavedChanges="read-only">
         <Suspense fallback={null}>
           <ImportHub
             t={t}
+            onBusy={setQueueing}
             onUseClassic={() => setScreen('classic')}
             onClose={() => { onDone(); onClose() }}
           />

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useApp } from '../../../AppContext'
 import UploadCloud from 'lucide-react/dist/esm/icons/upload-cloud.js'
 import FileSpreadsheet from 'lucide-react/dist/esm/icons/file-spreadsheet.js'
@@ -60,10 +60,13 @@ export default function ImportHub({
   t,
   onUseClassic,
   onClose,
+  onBusy,
 }: {
   t: TranslateFn
   onUseClassic: () => void
   onClose: () => void
+  /** True while the imports are being queued: the window does not close then. */
+  onBusy?: (busy: boolean) => void
 }) {
   const [plan, setPlan] = useState<PlanEntry[]>([])
   const canEditCosts = (useApp() as { hasPermission: (key: string) => boolean }).hasPermission('product_cost_edit')
@@ -71,6 +74,7 @@ export default function ImportHub({
   const [reading, setReading] = useState(false)
   const [dispatching, setDispatching] = useState(false)
   const [done, setDone] = useState(false)
+  useEffect(() => { onBusy?.(dispatching) }, [dispatching, onBusy])
   const [accrueLoyalty, setAccrueLoyalty] = useState(false)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const T = (key: string, fallback: string) => {

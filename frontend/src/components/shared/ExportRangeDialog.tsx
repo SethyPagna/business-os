@@ -51,7 +51,7 @@ export default function ExportRangeDialog({
   }
 
   return (
-    <Modal title={title || tr('export', 'Export')} onClose={onClose} size="sm" unsavedChanges="read-only">
+    <Modal title={title || tr('export', 'Export')} onClose={onClose} size="sm" closeDisabled={busy} unsavedChanges="read-only">
       <div className="space-y-3">
         <div>
           <label className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">

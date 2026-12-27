@@ -213,7 +213,7 @@ export default function StockActionImportModal({ onClose, onDone, t, notify, top
   if (reviewJob && !canViewCosts) return <Modal title={tr('stock_import_title', 'Import Stock Actions')} onClose={onClose} unsavedChanges="read-only"><p role="status">{tr('product_cost_import_view_required', 'Reviewing financial import data needs View product costs.')}</p></Modal>
 
   return (
-    <Modal title={tr('stock_import_title', 'Import Stock Actions', 'នាំចូលសកម្មភាពស្តុក')} onClose={onClose} draggable unsavedChanges={{ dirty: Boolean(csvText) }}>
+    <Modal title={tr('stock_import_title', 'Import Stock Actions', 'នាំចូលសកម្មភាពស្តុក')} onClose={onClose} draggable closeDisabled={busy} unsavedChanges={{ dirty: Boolean(csvText) }}>
       {reviewJob ? (
         <ServerImportReviewScreen
           jobId={reviewJob.id}

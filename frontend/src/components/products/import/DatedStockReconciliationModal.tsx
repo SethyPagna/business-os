@@ -400,7 +400,7 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
   }
 
   return (
-    <Modal title={T('dated_stock_reconciliation_title', 'Dated Stock Reconciliation')} onClose={onClose} size="lg" draggable unsavedChanges={{ dirty: Boolean(csvText) }}>
+    <Modal title={T('dated_stock_reconciliation_title', 'Dated Stock Reconciliation')} onClose={onClose} size="lg" draggable closeDisabled={working} unsavedChanges={{ dirty: Boolean(csvText) }}>
       {error ? (
         <div className="ui-error mb-4 flex items-start gap-2">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />

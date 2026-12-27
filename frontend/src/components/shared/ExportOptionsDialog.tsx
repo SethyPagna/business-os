@@ -149,7 +149,7 @@ export default function ExportOptionsDialog({
   )
 
   return (
-    <Modal title={title} onClose={onClose} unsavedChanges="read-only">
+    <Modal title={title} onClose={onClose} closeDisabled={busy} unsavedChanges="read-only">
       <div className="space-y-3">
         {note ? <p className="text-xs text-slate-600 dark:text-slate-300" role="status">{note}</p> : null}
         <div className="flex gap-2">

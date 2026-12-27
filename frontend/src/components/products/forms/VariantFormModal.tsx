@@ -313,6 +313,7 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
       title={`${t('add_variant_to') || 'Add Variant to:'} ${parent.name}`}
       onClose={onClose}
       size="lg"
+      closeDisabled={saving}
       unsavedChanges={{ dirty: formDirty }}>
       <div className="space-y-4">
         <div className="rounded-lg bg-blue-50 p-3 text-xs text-blue-700 dark:bg-blue-900/20 dark:text-blue-300">
