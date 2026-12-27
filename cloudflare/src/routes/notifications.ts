@@ -901,11 +901,12 @@ async function buildDeviceApprovalSection(env: Env): Promise<NotificationSection
   const countryItems = countryAlerts.map((entry) => {
     let parsed: { deviceName?: string | null; previousCountry?: string; newCountry?: string } = {}
     try { parsed = entry.details ? JSON.parse(entry.details) : {} } catch (_) { /* malformed details -- fall back to generic copy below */ }
+    const who = [entry.user_name, parsed.deviceName].filter(Boolean).join(' · ')
     return {
       id: `device-country-${entry.id}`,
       tone: 'warning' as const,
-      label: parsed.deviceName || `User #${entry.user_id ?? '?'} device`,
-      ...(parsed.deviceName ? {} : { labelKey: 'notification_label_device', labelParams: { id: entry.user_id ?? '?' } }),
+      label: who || `User #${entry.user_id ?? '?'} device`,
+      ...(who ? {} : { labelKey: 'notification_label_device', labelParams: { id: entry.user_id ?? '?' } }),
       meta: `New country: ${parsed.newCountry || 'unknown'}, was ${parsed.previousCountry || 'unknown'}`,
       metaKey: 'notification_device_new_country',
       metaParams: { previousCountry: parsed.previousCountry || '', newCountry: parsed.newCountry || '' },

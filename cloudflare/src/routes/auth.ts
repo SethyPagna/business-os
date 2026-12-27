@@ -447,6 +447,7 @@ app.post('/login', async (c) => {
     deviceId = (await resolveDeviceId(c, user.id, body.deviceId)) || body.deviceId
     echoedDeviceId = deviceId
     const trustCheck = await checkDeviceTrust(c.env, user.id, deviceId, {
+      userName: user.username,
       deviceName: body.deviceName,
       userAgent: c.req.header('user-agent'),
       ip,
@@ -967,6 +968,7 @@ app.post('/otp/verify', async (c) => {
     deviceId = (await resolveDeviceId(c, user.id, body.deviceId)) || body.deviceId
     echoedDeviceId = deviceId
     const trustCheck = await checkDeviceTrust(c.env, user.id, deviceId, {
+      userName: user.username,
       deviceName: body.deviceName,
       userAgent: c.req.header('user-agent'),
       ip,
@@ -1612,6 +1614,7 @@ app.get('/oauth/callback', async (c) => {
       if (localUser && requiresDeviceApproval(localUser)) {
         oauthDeviceId = (await resolveDeviceId(c, localUser.id, statePayload.deviceId)) || statePayload.deviceId
         const trustCheck = await checkDeviceTrust(c.env, localUser.id, oauthDeviceId, {
+          userName: localUser.username,
           deviceName: statePayload.deviceName || 'Google OAuth',
           userAgent: c.req.header('user-agent'),
           ip: c.req.header('cf-connecting-ip') || undefined,

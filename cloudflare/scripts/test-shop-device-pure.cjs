@@ -70,7 +70,7 @@ function setup(mutate = (text) => text) {
     },
   })
   const trustAudits = []
-  const stubs = { './db': { getDb: () => h.db }, './audit': { audit: async (...args) => { trustAudits.push({ action: args[3], details: args[6] }) } }, '../durable-objects/broadcastHub': { broadcast: async () => {} } }
+  const stubs = { './db': { getDb: () => h.db }, './audit': { audit: async (...args) => { trustAudits.push({ userName: args[2], action: args[3], details: args[6] }) } }, '../durable-objects/broadcastHub': { broadcast: async () => {} } }
   authLib = loadTs('lib/auth.ts', { './planTier': loadTs('lib/planTier.ts', {}), './db': { getDb: () => h.db }, '../index': {} }, mutate)
   deviceTrust = loadTs('lib/deviceTrust.ts', stubs, mutate)
   const cookieLib = loadTs('lib/deviceCookie.ts', stubs)
@@ -485,7 +485,7 @@ async function suite(mutate, label) {
     assert.equal(alerts[0].details.newCountry, 'US')
     assert.equal(alerts[0].details.shopDevice, true)
     assert.equal(alerts[0].details.deviceName, 'Till 1', "the bell (routes/notifications.ts reads details.deviceName) shows the till's label, not 'Device for user #12' (L-3)")
-    assert.match(fs.readFileSync(path.join(SRC, 'routes/notifications.ts'), 'utf8'), /label: parsed.deviceName ||/, 'and the bell still reads that field')
+    assert.equal(alerts[0].userName, 'dara', 'and it says who signed in')
     assert.equal(shop().last_country, 'US', 'the till is now seen from the new country')
     const listed = (await w.call('/shop', 'GET')).body.shopDevices[0]
     assert.equal(listed.last_country, 'US')
