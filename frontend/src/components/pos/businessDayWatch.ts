@@ -96,3 +96,18 @@ export function listenForBusinessDay(watch: { check(): Promise<boolean> | null }
     if (retryHandle !== undefined) env.clearTimer(retryHandle)
   }
 }
+
+type DayRange = { startDate: string; endDate: string; startTime: string; endTime: string }
+
+/** A page left open over midnight: a range still on the old "today" moves to the new day; a range the person picked stays. */
+export function followToday<R extends DayRange>(setRange: (update: (current: R) => R) => void, today: () => R, env: BusinessDayEnvironment): () => void {
+  const same = (a: R, b: R) => a.startDate === b.startDate && a.endDate === b.endDate && a.startTime === b.startTime && a.endTime === b.endTime
+  let shown = today()
+  return listenForBusinessDay(createBusinessDayWatch(env.now, async () => {
+    const before = shown
+    const after = today()
+    shown = after
+    setRange((current) => (same(current, before) ? after : current))
+    return true
+  }), env)
+}

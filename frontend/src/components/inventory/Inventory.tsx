@@ -64,6 +64,7 @@ import { useColumnPreferences } from '../shared/useColumnPreferences.ts'
 import StatsStrip, { statsPresetRange, type StatCardDef } from '../shared/StatsStrip.tsx'
 import StatsRangeRow from '../shared/StatsRangeRow.tsx'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
+import { useTodayRange } from '../shared/useTodayRange.ts'
 import { type DateTimeRange } from '../shared/DateTimeRangePicker'
 import { continuousRangeParams } from '../../utils/continuousRangeParams.ts'
 import type { ExportRange } from '../shared/ExportRangeDialog.tsx'
@@ -380,7 +381,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
   // Dashboard and Reports for the same dates.
   type InventoryStripKernel = { totals?: Record<string, number> }
   type InventoryStripReturns = { totals?: { count?: number; refund_usd?: number; compensation_usd?: number | null; loss_usd?: number | null; loss_khr?: number | null; loss_usd_unknown_count?: number; loss_khr_unknown_count?: number }; by_type?: Array<{ return_type?: string; count?: number }> }
-  const [localStripRange, setLocalStripRange] = useState<DateTimeRange>(() => statsPresetRange('today'))
+  const [localStripRange, setLocalStripRange] = useTodayRange()
   const stripRange = dateRange ?? localStripRange
   const handleStripRangeChange = onDateRangeChange ?? setLocalStripRange
   const [stripKernel, setStripKernel] = useState<InventoryStripKernel | null>(null)

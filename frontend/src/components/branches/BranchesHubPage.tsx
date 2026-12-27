@@ -6,7 +6,8 @@ import Radio from 'lucide-react/dist/esm/icons/radio.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { useIsPageActive } from '../shared/pageActivity'
 import HubSectionNav, { type HubSectionDef } from '../shared/HubSectionNav.tsx'
-import { todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
+import { useTodayRange } from '../shared/useTodayRange.ts'
+import { type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
 
 const BranchesSection = lazy(() => import('./Branches'))
 const InventorySection = lazy(() => import('../inventory/Inventory.tsx'))
@@ -67,7 +68,7 @@ export default function BranchesHubPage() {
     if (canInventory && isActive && legacyProductsEntry) navigateTo('inventory', hubAnchor('inventory', 'products'))
   }, [canInventory, isActive, legacyProductsEntry, navigateTo])
   const [section, setSection] = useHubSection<BranchesHubSection>('branches', () => initialSection(canBranchList, canInventory), getHubDestinations('branches', { getPermissionTier, hasPermission, can }).map((item) => item.id), navigateTo)
-  const [sharedDateRange, setSharedDateRange] = useState<DateTimeRange>(() => todayDateTimeRange())
+  const [sharedDateRange, setSharedDateRange] = useTodayRange()
 
   useEffect(() => {
     if (!isActive || typeof window === 'undefined') return

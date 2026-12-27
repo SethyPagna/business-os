@@ -76,7 +76,8 @@ import {
 } from '../../api/returnsReadTransport.ts'
 import StatsStrip, { type StatCardDef } from '../shared/StatsStrip.tsx'
 import ShiftHistoryModal from '../shifts/ShiftHistoryModal.tsx'
-import { todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker'
+import { useTodayRange } from '../shared/useTodayRange.ts'
+import { type DateTimeRange } from '../shared/DateTimeRangePicker'
 import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 import SectionExportAction from '../shared/SectionExportAction.tsx'
 import PagerActionRow from '../shared/PagerActionRow.tsx'
@@ -433,7 +434,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
   // stats strip AND the returns list — no separate year/month period control.
   // Starts all-time. Quick choices (Today / 7 days / week / month / year)
   // live inside the shared date/time picker so there is one range control.
-  const [stripRange, setStripRange] = useState<DateTimeRange>(() => todayDateTimeRange())
+  const [stripRange, setStripRange] = useTodayRange()
   const [typeFilter, setTypeFilter] = useState('all')
   // The search the loaded rows were fetched with. The server's search also matches SKU, barcode and brand, which the loaded rows do not carry, so once rows for the current search
   // have arrived the page must not re-filter them locally -- it would drop rows the server (and the statement export) return. The local filter is only the interim preview.
