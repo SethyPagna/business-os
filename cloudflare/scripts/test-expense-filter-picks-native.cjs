@@ -177,10 +177,30 @@ function record(w) {
     await list('source=all&fee_type=Rent&branch_id=1')
     const fees = log.filter((sql) => /FROM fees f\b/.test(sql))
     assert.ok(fees.length >= 2)
-    for (const sql of fees) assert.match(sql, /f\.fee_type = @feeType AND \+f\.branch_id = @branchId/)
+    for (const sql of fees) assert.match(sql, /\+f\.fee_type = @feeType AND \+f\.branch_id = @branchId/)
     log.length = 0
     await list('source=all&fee_type=delivery&branch_id=1')
     for (const sql of log.filter((s) => /FROM sales\b/.test(s))) assert.match(sql, /\+sales\.branch_id = @saleBranchId/)
+  })
+
+  await check('a type never takes the walk away from the dates; without dates the type leads', async () => {
+    const plan = (sql) => w.sql.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(Object.fromEntries([...sql.matchAll(/@(\w+)/g)].map(([, name]) => [name, name === 'feeType' ? '["x","y"]' : 1]))).map((row) => row.detail).join(' | ')
+    const plans = async (url) => {
+      log.length = 0
+      assert.equal((await get(url)).status, 200, url)
+      const own = log.filter((sql) => /FROM fees f\b/.test(sql) && /feeType/.test(sql))
+      assert.ok(own.length, url)
+      return own.map(plan)
+    }
+    for (const type of ['Rent', enc(['Rent', 'tax'])]) {
+      for (const text of await plans(`/api/fees?page=1&pageSize=20&from=2026-10-10&to=2026-10-10&fee_type=${type}`)) assert.match(text, /idx_fees_fee_date/, `${type}: ${text}`)
+      for (const text of await plans(`/api/fees?page=1&pageSize=20&fee_type=${type}`)) assert.match(text, /idx_fees_fee_type/, `${type}: ${text}`)
+    }
+  })
+
+  await check('an empty list is a choice that finds nothing, never everything; blanks around delivery do not drop the courier rows', async () => {
+    for (const qs of ['fee_type=[]', 'branch_id=[]']) assert.deepEqual((await list(`source=all&${qs}`)).items, [], qs)
+    assert.deepEqual(keys((await list(`source=all&fee_type=${enc(['delivery '])}`)).items), keys((await list('source=all&fee_type=delivery')).items))
   })
 
   await check('a courier row names the cashier of its sale (trimmed, empty = null); who typed it stays null; no courier permission, no row', async () => {

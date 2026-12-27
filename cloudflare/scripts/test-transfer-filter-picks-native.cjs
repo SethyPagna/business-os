@@ -56,7 +56,7 @@ const page = async (query) => {
     assert.deepEqual(json.map((row) => Number(row.id) - 900000), [6, 5, 3, 2])
   })
   await check('an unknown or blank choice never widens to all', async () => {
-    for (const query of ['fromBranchId=foo', 'toBranchId=foo,bar', 'fromBranchId=%2C', 'fromBranchId=999', 'fromBranchId=901&toBranchId=foo']) {
+    for (const query of ['fromBranchId=foo', 'toBranchId=foo,bar', 'fromBranchId=%2C', 'fromBranchId=[]', 'fromBranchId=999', 'fromBranchId=901&toBranchId=foo']) {
       assert.deepEqual(await page(query), [], query)
     }
     assert.deepEqual(await page('fromBranchId=901,foo'), [7, 4, 1], 'the readable choice still counts')
@@ -71,7 +71,11 @@ const page = async (query) => {
     await page('fromBranchId=901&toBranchId=902')
     assert.ok(statements.some((text) => text.includes('st.from_branch_id = @fromBranchId') && text.includes('st.to_branch_id = @toBranchId')), statements.join('\n'))
     statements.length = 0
-    await page('fromBranchId=901,902')
+    await page('fromBranchId=901,902&toBranchId=902,903')
+    const plan = (sql) => prepare(`EXPLAIN QUERY PLAN ${sql}`).all({ fromBranchId: '[901,902]', toBranchId: '[902,903]', pageSize: 20, offset: 0 }).map((row) => row.detail).join(' | ')
+    const walk = plan(statements.find((text) => text.includes('LIMIT @pageSize')))
+    assert.match(walk, /idx_stock_transfers_created/, walk)
+    assert.doesNotMatch(walk, /TEMP B-TREE FOR ORDER BY/, walk)
     assert.ok(statements.some((text) => /st\.from_branch_id IN \(SELECT value FROM json_each\(@fromBranchId\)\)/.test(text)), statements.join('\n'))
   })
   console.log(`\n${passed} passed, ${failed} failed.`)

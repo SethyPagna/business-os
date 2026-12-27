@@ -30,7 +30,7 @@ async function check(name, run) {
   const ids = async (qs) => {
     const r = await get(qs)
     assert.equal(r.status, 200, `${qs}: ${JSON.stringify(r.json)}`)
-    assert.equal(r.json.total ?? r.json.items.length, r.json.items.length, qs)
+    assert.equal(r.json.total, r.json.items.length, qs)
     return r.json.items.map((item) => item.id).sort()
   }
 

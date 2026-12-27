@@ -642,7 +642,7 @@ export async function saleScope(_db: Db, query: Record<string, string>, narrow: 
   if (narrow) {
     // A courier row is type 'delivery', a built-in name no custom type can take, so no catalog read is needed to know it.
     const types = filterNames(query.fee_type)
-    if (types.length && !types.some((type) => type.toLowerCase() === 'delivery')) return null
+    if (types.length && !types.some((type) => type.trim().toLowerCase() === 'delivery')) return null
     const search = String(query.search || '').trim()
     if (search) {
       clauses.push("(sales.receipt_number LIKE @saleSearch OR sales.delivery_contact_name LIKE @saleSearch OR 'delivery' LIKE @saleSearch)")

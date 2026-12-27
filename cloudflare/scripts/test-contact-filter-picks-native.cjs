@@ -97,7 +97,7 @@ function seed({ w }) {
       assert.deepEqual(await ids('gender=unspecified'), [4, 5])
       assert.deepEqual(await ids('gender=foo'), [], 'an unknown choice never widens to all')
       assert.deepEqual(await ids('gender=foo,bar'), [])
-      assert.deepEqual(await ids('gender=%2C'), [], 'a blank choice finds nothing')
+      for (const none of ['gender=%2C', 'gender=[]', 'gender=[%22%22]']) assert.deepEqual(await ids(none), [], `a blank choice finds nothing: ${none}`)
       assert.deepEqual(await ids('gender=male,female,other,unspecified'), [1, 2, 3, 4, 5, 6])
       assert.deepEqual(await ids('gender=all'), [1, 2, 3, 4, 5, 6])
       const unpaged = await ok(`/api/${path}?gender=male,other`)

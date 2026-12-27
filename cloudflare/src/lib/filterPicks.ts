@@ -14,11 +14,11 @@ function jsonArray(text: string): unknown[] | null {
   }
 }
 
-// Something was sent but every value of it is blank: one blank choice is kept, so the answer is "nothing found" and not "everything".
+// Something was sent but it holds no value (`,`, `[]`, `[""]`): one blank choice is kept, so the answer is "nothing found" and not "everything".
 function tidy(values: string[]): string[] {
   const picks = [...new Set(values.filter((value) => value.trim()))]
   if (picks.length > FILTER_PICKS_MAX) throw new RangeError(`Choose at most ${FILTER_PICKS_MAX} filter values.`)
-  return picks.length || !values.length ? picks : ['']
+  return picks.length ? picks : ['']
 }
 
 /** Ids and fixed words: `3`, `1,3` or `["1","3"]`. Empty = no filter. Throws RangeError above the limit. */
@@ -26,7 +26,9 @@ export function filterWords(raw: unknown): string[] {
   const text = String(raw ?? '').trim()
   if (!text) return []
   const words = (jsonArray(text) ?? text.split(',')).map((value) => String(value ?? '').trim())
-  return words.includes('all') ? tidy(words.filter((word) => word !== 'all' && word)) : tidy(words)
+  if (!words.includes('all')) return tidy(words)
+  const others = words.filter((word) => word !== 'all' && word)
+  return others.length ? tidy(others) : []
 }
 
 /**

@@ -55,6 +55,7 @@ async function main() {
         .bind(i, i === 7 ? KHMER : `Cust ${i}`, i % 10 === 0 ? null : `097${pad(i, 6)}`, `LC-${pad(i, 5)}`, `c${i}@example.test`, genders[i % 4], i % 3 === 0 ? `Street ${i}` : null, `note ${i}`, `${2025 + (i % 2)}-0${1 + (i % 9)}-15 03:00:00`))
     }
     for (let i = 0; i < inserts.length; i += 100) await db.batch(inserts.slice(i, i + 100))
+    await db.prepare("INSERT INTO customers (id,name,is_anonymous) VALUES (9000,'Walk-in',1)").run() // never a customer of the list, so never in the file
     await db.batch([
       db.prepare("INSERT INTO suppliers (id,name,phone,email,company,contact_person,address,gender,notes) VALUES (1,'Acme','012000001','a@example.test','Acme Ltd','Dara','Road 1','male','n'), (2,'Beta',NULL,NULL,NULL,NULL,NULL,NULL,NULL)"),
       db.prepare("INSERT INTO delivery_contacts (id,name,phone,area,address,gender,notes) VALUES (1,'Rider','012000002','North','[]','female','n')"),
@@ -147,7 +148,7 @@ async function main() {
     })
 
     await check('a bad after or limit is a 400, never a silent first page', async () => {
-      for (const qs of ['after=abc', 'after=-1', 'after=1.5', 'after=', 'limit=0', 'limit=501', 'limit=abc', 'limit=', `gender=${Array.from({ length: 51 }, (_, i) => `g${i}`).join(',')}`]) {
+      for (const qs of ['after=abc', 'after=-1', 'after=1.5', 'after=', 'limit=0', 'limit=501', 'limit=abc', 'limit=', 'ids=5', 'ids=', `gender=${Array.from({ length: 51 }, (_, i) => `g${i}`).join(',')}`]) {
         assert.equal((await call(`/customers/export?${qs}`)).status, 400, qs)
       }
     })

@@ -507,7 +507,9 @@ export async function queryFeeList(db: ReturnType<typeof getDb>, query: Record<s
   }
   const types = filterNames(feeType)
   if (types.length) {
-    conditions.push(anyOfSql('f.fee_type', 'feeType', await resolveFeeTypeFilters(db, types), params))
+    // With dates the walk stays on idx_fees_fee_date: a type such as delivery holds years of expenses, and several types hold more.
+    const column = params.startDate || params.endDate ? '+f.fee_type' : 'f.fee_type'
+    conditions.push(anyOfSql(column, 'feeType', await resolveFeeTypeFilters(db, types), params))
   }
   if (saleId && saleId.trim()) {
     conditions.push('f.sale_id = @saleId')

@@ -1204,10 +1204,12 @@ app.get('/transfers', async (c) => {
     bindings.startTime = startTime
     bindings.endTime = endTime
   }
-  if (fromBranchIds) clauses.push(anyOfSql('st.from_branch_id', 'fromBranchId', fromBranchIds, bindings))
-  if (toBranchIds) clauses.push(anyOfSql('st.to_branch_id', 'toBranchId', toBranchIds, bindings))
-
-  const where = `WHERE ${clauses.join(' AND ')}`
+  const sides = [['st.from_branch_id', 'fromBranchId', fromBranchIds], ['st.to_branch_id', 'toBranchId', toBranchIds]] as const
+  // `inOrder`: several branches cannot be read in date order from a branch index, so the plus leaves the page on idx_stock_transfers_created,
+  // where it stops after its rows. The count reads every match either way and keeps the branch index.
+  const whereSql = (inOrder: boolean) => `WHERE ${[...clauses, ...sides.flatMap(([column, key, picks]) =>
+    picks ? [anyOfSql(inOrder && picks.length > 1 ? `+${column}` : column, key, picks, bindings)] : [])].join(' AND ')}`
+  const where = whereSql(true)
   const db = getDb(c.env)
   const hasPaging = Object.prototype.hasOwnProperty.call(query, 'page') || Object.prototype.hasOwnProperty.call(query, 'pageSize')
 
@@ -1230,7 +1232,7 @@ app.get('/transfers', async (c) => {
   const page = clampInt(query.page, 1, 1, 100000)
   const pageSize = clampInt(query.pageSize, 20, 1, 200)
   const offset = (page - 1) * pageSize
-  const countRow = await db.prepare(`SELECT COUNT(*) AS count FROM stock_transfers st ${where}`).get<{ count: number }>(bindings)
+  const countRow = await db.prepare(`SELECT COUNT(*) AS count FROM stock_transfers st ${whereSql(false)}`).get<{ count: number }>(bindings)
   const total = Number(countRow?.count || 0)
   const items = await db.prepare(`
     SELECT st.*, st.notes AS note, ${branchHistoryNameSql('st.from_branch_name', 'b1.name')} AS from_name, ${branchHistoryNameSql('st.to_branch_name', 'b2.name')} AS to_name

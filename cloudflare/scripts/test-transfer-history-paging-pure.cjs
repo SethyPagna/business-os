@@ -34,8 +34,8 @@ check('transfer date filters use Cambodia UTC+7 business-day helpers', () => {
 })
 
 check('transfer branch filters are applied before pagination', () => {
-  assert.match(compat, /anyOfSql\('st\.from_branch_id', 'fromBranchId', fromBranchIds, bindings\)/)
-  assert.match(compat, /anyOfSql\('st\.to_branch_id', 'toBranchId', toBranchIds, bindings\)/)
+  assert.match(compat, /\['st\.from_branch_id', 'fromBranchId', fromBranchIds\]/)
+  assert.match(compat, /\['st\.to_branch_id', 'toBranchId', toBranchIds\]/)
   assert.match(branches, /fromBranchId: picksParam\(transferFromFilter\)/)
   assert.match(branches, /toBranchId: picksParam\(transferToFilter\)/)
 })

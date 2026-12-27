@@ -1391,6 +1391,8 @@ function registerContactRoutes(config: ContactConfig) {
     if (Number.isNaN(after) || !(limit >= 1 && limit <= CONTACT_EXPORT_PAGE_MAX)) {
       return c.json({ error: `after must be a whole number and limit 1 to ${CONTACT_EXPORT_PAGE_MAX}.` }, 400)
     }
+    // The list knows `ids`, this walk does not: say so instead of answering with everybody.
+    if (c.req.query('ids') !== undefined) return c.json({ error: 'The export takes filters, not ids.' }, 400)
     let filter: ReturnType<typeof contactListFilter>
     try {
       filter = contactListFilter(config.table, query, null)
@@ -2577,12 +2579,17 @@ registerContactRoutes(DELIVERY_CONTACTS)
 // Matches by supplier_id, plus name-only batches (supplier typed free-text
 // before the id existed, or the import's resolver found no contact row).
 // Set a missing supplier on received dates of any number of products in one place (owner's list G19). Stock-in invoices and supplier
-// totals are read from the received dates, so this mends all three. Only an active date with no supplier record is touched (no id, or
-// an id no supplier row has); if any of the ids is not in that state nothing is written. Same rights, same Undo snapshot and same
-// cache and live-update effects as the one-product backfill in routes/products.ts, whose applier replays it.
+// totals are read from the received dates, so this mends all three. Only an active date that counts for no supplier is touched: an id no
+// supplier row has, or no id and a name that is not another supplier's (the reports count such a date for that supplier). If any of the ids
+// is not in that state nothing is written; the same save again after a lost answer is a success. Same rights, same Undo snapshot and
+// same cache and live-update effects as the one-product backfill in routes/products.ts, whose applier replays it.
 const ATTRIBUTE_LOTS_MAX = 200
 const SUPPLIER_ALREADY_SET = { error: 'Some received dates already have a supplier. Reload the list.', code: 'supplier_already_set' } as const
-const NO_SUPPLIER_RECORD_SQL = '(b.supplier_id IS NULL OR NOT EXISTS (SELECT 1 FROM suppliers s WHERE s.id = b.supplier_id))'
+const RECEIVED_DATE_GONE = { error: 'Some received dates are no longer in use. Nothing was saved.', code: 'received_date_gone' } as const
+// Several suppliers of one name count as the first of them, as in STOCK_IN_REPORT_SOURCE. The names are read once, not once per date.
+const COUNTS_FOR_NO_OTHER_SQL = `CASE WHEN b.supplier_id IS NOT NULL THEN NOT EXISTS (SELECT 1 FROM suppliers s WHERE s.id = b.supplier_id)
+  ELSE lower(trim(COALESCE(b.supplier_name, ''))) NOT IN (SELECT lower(trim(s.name)) FROM suppliers s WHERE trim(COALESCE(s.name, '')) <> ''
+    GROUP BY 1 HAVING MIN(s.id) <> @supplierId) END`
 const positiveWhole = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 
 app.post('/suppliers/attribute-lots', async (c) => {
@@ -2601,16 +2608,18 @@ app.post('/suppliers/attribute-lots', async (c) => {
   const supplier = await db.prepare('SELECT id, name FROM suppliers WHERE id = @id').get<{ id: number; name: string }>({ id: supplierId })
   if (!supplier) return c.json({ error: 'Supplier not found' }, 404)
   const targets = await db.prepare(`
-    SELECT b.id, b.variant_product_id, b.supplier_id, b.supplier_name FROM product_batches b
-    WHERE b.id IN (SELECT value FROM json_each(@ids)) AND b.is_active = 1 AND ${NO_SUPPLIER_RECORD_SQL}
-  `).all<{ id: number; variant_product_id: number; supplier_id: number | null; supplier_name: string | null }>({ ids: JSON.stringify(batchIds) })
-  if (targets.length !== batchIds.length) return c.json(SUPPLIER_ALREADY_SET, 409)
+    SELECT b.id, b.variant_product_id, b.supplier_id, b.supplier_name, b.is_active, ${COUNTS_FOR_NO_OTHER_SQL} AS free FROM product_batches b
+    WHERE b.id IN (SELECT value FROM json_each(@ids))
+  `).all<{ id: number; variant_product_id: number; supplier_id: number | null; supplier_name: string | null; is_active: number; free: number }>({ ids: JSON.stringify(batchIds), supplierId })
+  if (targets.length !== batchIds.length || targets.some((row) => Number(row.is_active) !== 1)) return c.json(RECEIVED_DATE_GONE, 409)
+  if (targets.every((row) => Number(row.supplier_id) === supplierId)) return c.json({ success: true, updated: 0, already: true, action_history_id: null, supplier_name: supplier.name })
+  if (targets.some((row) => !row.free)) return c.json(SUPPLIER_ALREADY_SET, 409)
 
   const lots = targets.map((row) => ({ id: Number(row.id), prevSupplierId: row.supplier_id == null ? null : Number(row.supplier_id), prevSupplierName: row.supplier_name ?? null }))
   const productIds = [...new Set(targets.map((row) => Number(row.variant_product_id)))]
-  // The reversal names one product for the applier's shape; it restores by received date, so several products need no more.
-  const reversal = JSON.stringify({ productId: productIds[0], supplierId, supplierName: supplier.name, lots })
   const oneProduct = productIds.length === 1 ? productIds[0] : null
+  // The applier restores by received date and only writes productId into its audit row, so it is null when there are several.
+  const reversal = JSON.stringify({ productId: oneProduct, productIds, supplierId, supplierName: supplier.name, lots })
   const noun = lots.length === 1 ? 'lot' : 'lots'
   const actorName = actorSnapshot(user)
   let results: Array<{ meta?: { last_row_id?: number }; lastInsertRowid?: number }>
@@ -2620,7 +2629,7 @@ app.post('/suppliers/attribute-lots', async (c) => {
       {
         sql: `SELECT CASE WHEN (SELECT COUNT(*) FROM json_each(@lots) l JOIN product_batches b ON b.id = json_extract(l.value, '$.id')
             WHERE b.is_active = 1 AND b.supplier_id IS json_extract(l.value, '$.prevSupplierId')
-              AND b.supplier_name IS json_extract(l.value, '$.prevSupplierName') AND ${NO_SUPPLIER_RECORD_SQL}) = json_array_length(@lots)
+              AND b.supplier_name IS json_extract(l.value, '$.prevSupplierName') AND ${COUNTS_FOR_NO_OTHER_SQL}) = json_array_length(@lots)
           AND EXISTS (SELECT 1 FROM suppliers WHERE id = @supplierId)
           THEN 1 ELSE json_extract('[1]', '$[supplier_attribute_lot_changed]') END AS supplier_attribute_guard`,
         params: { lots: JSON.stringify(lots), supplierId },

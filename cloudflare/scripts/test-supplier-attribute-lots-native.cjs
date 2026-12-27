@@ -117,7 +117,8 @@ const report = async (t) => (await t.call('GET', '/api/suppliers/reports/stock-i
     const item = listed.items.find((row) => row.id === r.json.action_history_id)
     assert.equal(item?.server_replayable, true, 'the person sees it with a working Undo')
     const snapshot = JSON.parse(t.sql.prepare("SELECT payload_json FROM undo_snapshots WHERE kind = 'supplier.backfill'").get().payload_json)
-    assert.deepEqual(Object.keys(snapshot).sort(), ['lots', 'productId', 'supplierId', 'supplierName'])
+    assert.deepEqual(Object.keys(snapshot).sort(), ['lots', 'productId', 'productIds', 'supplierId', 'supplierName'])
+    assert.deepEqual([snapshot.productId, snapshot.productIds], [null, [1, 2, 3]], 'no single product stands for several')
     assert.deepEqual(snapshot.lots.find((lot) => lot.id === 13), { id: 13, prevSupplierId: 99, prevSupplierName: 'Gone Co' })
   })
 
@@ -156,12 +157,47 @@ const report = async (t) => (await t.call('GET', '/api/suppliers/reports/stock-i
   await check('any id that is already set, inactive or unknown refuses everything', async () => {
     const t = world()
     const original = lots(t.sql)
-    for (const ids of [[11, 14], [11, 15], [11, 999], [14]]) {
+    for (const [ids, code] of [[[11, 14], 'supplier_already_set'], [[14], 'supplier_already_set'], [[11, 15], 'received_date_gone'], [[11, 999], 'received_date_gone'], [[14, 15], 'received_date_gone']]) {
       const r = await attribute(t, ids)
       assert.equal(r.status, 409, `${ids}: ${JSON.stringify(r.json)}`)
-      assert.equal(r.json.code, 'supplier_already_set')
+      assert.equal(r.json.code, code, String(ids))
       assert.ok(r.json.error.length > 0)
     }
+    assert.deepEqual(lots(t.sql), original)
+    assert.deepEqual(records(t.sql), [0, 0, 0])
+  })
+
+  await check('a date with only a name counts for the supplier of that name, so nobody else can take it', async () => {
+    const t = world()
+    t.sql.exec("UPDATE product_batches SET supplier_name = '  bETA ' WHERE id = 12")
+    const start = await report(t)
+    assert.deepEqual(start.invoices.map((row) => row.supplier_key).sort(), ['id:2', 'name:gone co', 'none'], 'control: the report counts it for Beta')
+    const original = lots(t.sql)
+    const refused = await attribute(t, [11, 12])
+    assert.deepEqual([refused.status, refused.json.code], [409, 'supplier_already_set'])
+    assert.deepEqual(lots(t.sql), original)
+    assert.deepEqual(records(t.sql), [0, 0, 0])
+    assert.equal((await attribute(t, [12], t.users.full, 2)).status, 200, 'Beta itself may be linked')
+    assert.deepEqual((await report(t)).totals, start.totals)
+  })
+
+  await check('the same save again after a lost answer is a success that writes nothing', async () => {
+    const t = world()
+    assert.equal((await attribute(t, [11, 12])).json.updated, 2)
+    const after = [lots(t.sql), records(t.sql)]
+    const again = await attribute(t, [12, 11])
+    assert.deepEqual([again.status, again.json.success, again.json.updated, again.json.already], [200, true, 0, true], JSON.stringify(again.json))
+    assert.deepEqual([lots(t.sql), records(t.sql)], after)
+    assert.equal((await attribute(t, [11, 12], t.users.full, 2)).json.code, 'supplier_already_set', 'another supplier is no repeat')
+    assert.equal((await attribute(t, [11, 12], t.users.noSwitch)).status, 403, 'a repeat asks the same rights')
+  })
+
+  await check('the supplier is removed between the read and the write: nothing is written', async () => {
+    const t = world()
+    const original = lots(t.sql)
+    const batch = t.w.raw.batch.bind(t.w.raw)
+    t.w.raw.batch = async (items) => { t.sql.exec('DELETE FROM suppliers WHERE id = 1'); return batch(items) }
+    assert.equal((await attribute(t, [11])).status, 409)
     assert.deepEqual(lots(t.sql), original)
     assert.deepEqual(records(t.sql), [0, 0, 0])
   })
