@@ -244,7 +244,7 @@ async function readActiveBranches(): Promise<Branch[] | null> {
 }
 
 /** The Tasks board as it was last looked at, so leaving a task or a count puts the person back where they were. */
-type BoardView = { branchId: string; look?: string; states: string; mine: boolean; range: DateTimeRange; closedPage: number }
+type BoardView = { branchId: string; look?: string; branches: Branch[]; states: string; mine: boolean; range: DateTimeRange; closedPage: number }
 
 function InventorySelection({ boundary, access, isCurrent }: { boundary: string; access: InventoryCheckAccess; isCurrent: () => boolean }) {
   const [selection, setSelection] = useState<Selection>({ branchId: '', sessionId: '' })
@@ -253,13 +253,17 @@ function InventorySelection({ boundary, access, isCurrent }: { boundary: string;
   // The device-draft keys a screen of this page has held: moving inside the page (a task, Back, a branch) remounts the screen, and a draft it reads again is the person's own work, not a restore.
   const heldDrafts = useRef(new Set<string>())
   const boardView = useRef<BoardView | null>(null)
+  // A new branch choice draws the page again: the chip that had the focus gets it back.
+  const chipFocus = useRef(false)
   const changeSelection = (next: Selection) => {
+    const chip = document.querySelector('[data-branch-pick="chip"]')
+    if (chip && chip.contains(document.activeElement)) chipFocus.current = true
     // The branch list the Tasks board found travels with the selection: Back, a task and a branch choice never read it again.
     const value = next.knownBranches || !selected.current.knownBranches ? next : { ...next, knownBranches: selected.current.knownBranches }
     if (selected.current.branchId === value.branchId && selected.current.sessionId === value.sessionId && (selected.current.taskId ?? '') === (value.taskId ?? '') && (selected.current.look ?? '') === (value.look ?? '')) return
     selected.current = value; setSelection(value)
   }
-  return <InventoryWorkspace key={`${selection.branchId}:${selection.sessionId}:${selection.taskId ?? ''}:${selection.look ?? ''}`}boundary={boundary} access={access} selection={selection} onSelect={changeSelection} boardView={boardView} heldDrafts={heldDrafts.current} isCurrent={() => isCurrent() && selected.current === selection} />
+  return <InventoryWorkspace key={`${selection.branchId}:${selection.sessionId}:${selection.taskId ?? ''}:${selection.look ?? ''}`}boundary={boundary} access={access} selection={selection} onSelect={changeSelection} boardView={boardView} chipFocus={chipFocus} heldDrafts={heldDrafts.current} isCurrent={() => isCurrent() && selected.current === selection} />
 }
 
 /** One icon-only action: the translated name is both its tooltip and its accessible name. */
@@ -282,7 +286,7 @@ function ListSkeleton({ loadingText }: { loadingText: string }) {
   </ul>
 }
 
-function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, heldDrafts, isCurrent }: { boundary: string; access: InventoryCheckAccess; selection: Selection; onSelect: (selection: Selection) => void; boardView: MutableRefObject<BoardView | null>; heldDrafts: Set<string>; isCurrent: () => boolean }) {
+function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, chipFocus, heldDrafts, isCurrent }: { boundary: string; access: InventoryCheckAccess; selection: Selection; onSelect: (selection: Selection) => void; boardView: MutableRefObject<BoardView | null>; chipFocus: MutableRefObject<boolean>; heldDrafts: Set<string>; isCurrent: () => boolean }) {
   const { t, user, canWriteToServer, navigateTo, notify } = useApp() as AppContextCoreValue
   const { formatPrice, exchangeRate, fmtUSD, fmtKHR } = useApp() as AppContextCoreValue
   const { branchId, sessionId } = selection
@@ -450,22 +454,27 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   const { askToConfirm, confirmDialog } = useConfirmDialog(t)
   // The Tasks board looks at All branches until one is chosen (A240); several are for looking only. The server reads at most this many boards at once.
   const boardBranches = data?.branches?.length ? data.branches : taskBranches ?? []
-  const boardWord = branchId || selection.look || (boardBranches.length > 1 && boardBranches.length <= TASK_BOARDS_MAX_BRANCHES ? boardBranches.map(branch => branch.id).sort((a, b) => a - b).join(',') : '')
+  const boardWord = branchId || (selection.look && selection.look.split(',').length <= TASK_BOARDS_MAX_BRANCHES ? selection.look : '') || (boardBranches.length > 1 && boardBranches.length <= TASK_BOARDS_MAX_BRANCHES ? boardBranches.map(branch => branch.id).sort((a, b) => a - b).join(',') : '')
   const severalBoards = boardWord.includes(',')
   const listScope = useMemo(() => ({ ...(sessionRange.startDate ? { startDate: sessionRange.startDate } : {}), ...(sessionRange.endDate ? { endDate: sessionRange.endDate } : {}), ...(sessionFilters.mine ? { mine: 1 as const } : {}) }),
     [sessionRange.startDate, sessionRange.endDate, sessionFilters.mine])
-  const tasks = useInventoryCheckTasks({ boundary, branchId: taskId ? branchId : boardWord, scope: taskId ? undefined : listScope, firstClosedPage: taskId ? undefined : boardView.current?.closedPage, enabled: section === 'tasks',taskId, writeScope, current, t, tr, askToConfirm, unknownSaveKey, canWriteToServer })
+  const tasks = useInventoryCheckTasks({ boundary, branchId: taskId ? branchId : boardWord, scope: taskId ? undefined : listScope, firstClosedPage: !taskId && boardView.current?.branchId === branchId && (boardView.current.look ?? '') === (selection.look ?? '') ? boardView.current.closedPage : undefined, enabled: section === 'tasks',taskId, writeScope, current, t, tr, askToConfirm, unknownSaveKey, canWriteToServer })
   useEffect(() => { if (hubSection === 'sessions' && oneList && tasks.answered && !tasks.off) setSection('tasks') }, [hubSection, oneList, tasks.answered, tasks.off])
   // The counts made outside a task, read once the board of this branch has answered and again when it changes or the page is refreshed. Their closed pages follow the board's.
   const answeredWord = tasks.board ? (tasks.board.branchIds ? [...tasks.board.branchIds].sort((a, b) => a - b).join(',') : String(tasks.board.branchId)) : ''
   const outside = useInventoryCheckOutsideCounts(boundary, taskBoard && answeredWord === boardWord ? boardWord : '',tasks.closedPage, `${refresh}:${tasks.board?.version ?? ''}`, tasks.answered, listScope)
   useEffect(() => {
-    if (taskBoard) boardView.current = { branchId, look: selection.look, states: taskStates, mine: sessionFilters.mine, range: sessionRange, closedPage: tasks.closedPage }
-  }, [taskBoard, branchId, selection.look, taskStates, sessionFilters.mine, sessionRange, tasks.closedPage])
+    if (taskBoard) boardView.current = { branchId, look: selection.look, branches: boardBranches, states: taskStates, mine: sessionFilters.mine, range: sessionRange, closedPage: tasks.closedPage }
+  }, [taskBoard, branchId, selection.look, boardBranches, taskStates, sessionFilters.mine, sessionRange, tasks.closedPage])
+  useEffect(() => {
+    if (!chipFocus.current) return
+    const button = document.querySelector('[data-branch-pick="chip"]')?.querySelector('button')
+    if (button) { button.focus(); chipFocus.current = false }
+  })
   // Back to the board from a task or a count.
   const toBoard = () => {
     const kept = boardView.current
-    onSelect({ branchId: kept ? kept.branchId : branchId, sessionId: '', taskId: '', ...(kept?.look ? { look: kept.look } : {}) })
+    onSelect({ branchId: kept ? kept.branchId : branchId, sessionId: '', taskId: '', ...(kept?.look ? { look: kept.look } : {}), ...(kept?.branches.length ? { knownBranches: kept.branches } : {}) })
   }
   const { group: groupChoice, ...listFilters } = filters
   // The date chips filter the product list only: inside a session and inside a task the date is not part of the question.
@@ -773,9 +782,10 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
     if (controlsLocked) return
     if (patch.branchId !== undefined && patch.branchId !== (selection.look || branchId)) {
       const several = patch.branchId.includes(',')
-      // The search, the filters and the chip stay as they were.
+      // The search, the filters and the chip stay as they were; All takes no counted day and no list of check states.
+      const kept = patch.branchId ? { ...filters, ...patch } : { ...filters, ...patch, checkedOn: '', checkState: filters.checkState.includes(',') ? '' : filters.checkState }
       onSelect({ branchId: several ? '' : patch.branchId, sessionId: '', ...(several ? { look: patch.branchId } : {}), ...(branches.length ? { knownBranches: branches } : {}),
-        bootstrapIntent: { query, filters: { ...filters, ...patch }, pagination: { ...pagination, page: 1 }, pageSize } }); return
+        bootstrapIntent: { query, filters: kept, pagination: { ...pagination, page: 1 }, pageSize } }); return
     }
     setFilters(previous => ({ ...previous, ...patch, ...(patch.group && patch.group !== 'none' ? NAME_ORDER : {}) })); setPage(1); setScan(null)
   }
@@ -1594,7 +1604,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
       filters={filters} onFiltersChange={changeFilters} onClear={clearFilters} fields={access.fields}
       inSession={!!sessionId} showStateFilter={statusFilter} limited={facetsLimited} wired={wiredNow} groupings={!sessionId && fresh ? data?.capabilities?.groupings : undefined} touch={taskView}
       days={dayChips} checkedOn={filters.checkedOn ?? ''} onCheckedOn={chooseDay} branches={branches} brands={data?.facets?.brands ?? wiredFacets?.brands} categories={data?.facets?.categories ?? wiredFacets?.categories} t={t}
-      branchPick={sessionId || taskView || !wiredNow || branches.length < 2 ? undefined :<BranchPick branches={branches} value={chosenBranchIds(filters.branchId)} onChange={ids => changeFilters({ branchId: [...ids].sort((a, b) => a - b).join(',') })} t={t} className="max-w-[7.5rem] sm:max-w-none" />} />
+      branchPick={sessionId || taskView || !wiredNow || branches.length < 2 ? undefined :<BranchPick applyOnClose branches={branches} value={chosenBranchIds(filters.branchId)} onChange={ids => changeFilters({ branchId: [...ids].sort((a, b) => a - b).join(',') })} t={t} className="max-w-[7.5rem] sm:max-w-none" />} />
   </fieldset>
   // A button of the task's sheet closes it, so the second tap of a double tap would land on the row underneath.
   const leaveSheet = () => { setDetailsId(''); setCountId(''); swallowSecondTap('[data-inventory-check-task]', '[data-inventory-check-count]', '[data-inventory-check-row]') }

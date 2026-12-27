@@ -12,6 +12,8 @@ const asked = () => String(world.ofRoute('tasks').at(-1)!.params.branchId)
 const pick = async (surface: Surface, key: string) => {
   if (!surface.findAll(node => node.getAttribute('data-branch-pick-row') !== null).length) await surface.click(surface.find(node => node.getAttribute('data-branch-pick') === 'chip', 'branch chip').querySelectorAll('button')[0])
   await surface.click(surface.find(node => node.getAttribute('data-branch-pick-row') === key, `branch row ${key}`))
+  // A tick is sent when the menu closes; All closes it by itself.
+  if (surface.findAll(node => node.getAttribute('data-branch-pick-row') !== null).length) await surface.click(surface.find(node => node.getAttribute('data-branch-pick') === 'chip', 'branch chip').querySelectorAll('button')[0])
 }
 const issue = (surface: Surface) => surface.find(node => node.getAttribute('data-task-issue') !== null, 'Issue')
 
@@ -27,6 +29,11 @@ assert.ok(taskRowOf(surface, 'b').textContent.includes('Second'), 'a row says it
 assert.equal(issue(surface).getAttribute('aria-disabled'), 'true', 'nothing is issued across branches')
 assert.equal(String(world.ofRoute('outside').at(-1)?.params.branchId), '1,2', 'the counts of the same branches')
 
+const reads = world.ofRoute('tasks').length
+await surface.click(surface.find(node => node.getAttribute('data-branch-pick') === 'chip', 'branch chip').querySelectorAll('button')[0])
+await surface.click(surface.find(node => node.getAttribute('data-branch-pick-row') === '2', 'branch row 2'))
+assert.equal(world.ofRoute('tasks').length, reads, 'a tick reads nothing while the menu is open')
+await pick(surface, '2')
 await pick(surface, '2')
 assert.equal(asked(), '2', 'one branch')
 assert.deepEqual(listed(surface), ['a', 'b'].filter(id => id === 'b' || listed(surface).includes('a')), 'the list follows the server')
@@ -77,6 +84,30 @@ await surface.unmount()
   if (!section().querySelectorAll('[role="option"]').length) await surface.click(surface.button(/./, section()))
   assert.equal(surface.find(node => node.getAttribute('role') === 'option' && section().contains(node) && node.textContent === words.open, 'Open').getAttribute('aria-selected'), 'true', 'the chosen state is kept')
   await surface.unmount()
+}
+
+// ---- the closed page belongs to its branch choice, and a cold All view comes back whole (review, 27 Dec) ----
+{
+  forgetDeviceDrafts(); world.calls.length = 0; world.user = { ...viewerUser('admin'), id: 61 }; world.closedPages = 3
+  world.board = [task('a', { task_no: 2, total: 4, done: 1 }), task('b', { task_no: 1, branch_id: 2, total: 3, done: 0 })]
+  world.taskProducts.set('b', [1, 2, 3])
+  open('tasks')
+  const surface = await world.mount()
+  const next = () => surface.find(node => node.getAttribute('data-tasks-next') !== null, 'next page')
+  const closedPage = () => world.ofRoute('tasks').at(-1)!.params.closedPage
+  await surface.click(next())
+  assert.equal(closedPage(), 2)
+  await surface.click(taskRowOf(surface, 'b').querySelectorAll('[data-task-action]').find(node => node.getAttribute('data-task-action') === 'pickup')!)
+  await surface.click(surface.findAll(node => node.tagName === 'BUTTON' && node.textContent === words.inventory_check_task_pickup).at(-1)!)
+  await new Promise(resolve => setTimeout(resolve, 40))
+  await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === words.back, words.back))
+  await new Promise(resolve => setTimeout(resolve, 60))
+  assert.equal(closedPage(), 2, 'back on the closed page that was left')
+  assert.equal(asked(), '1,2')
+  await pick(surface, '2')
+  assert.equal(closedPage(), 1, 'another branch starts at its first closed page')
+  await surface.unmount()
+  world.closedPages = 1
 }
 
 forgetDeviceDrafts()

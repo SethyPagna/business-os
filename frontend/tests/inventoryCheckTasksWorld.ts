@@ -192,6 +192,10 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
         mark(id, { status: 'closed', approval_state: 'approved', can_approve: false, can_pickup: false, can_release: false, can_close: false, closed_at: '2026-11-19T05:00:00.000Z' })
         return { item: { id }, approved: true }
       },
+      approveInventoryCheckCount: async (_scope: unknown, sessionId: string, requestId: string, expectedRevision?: number | null) => {
+        record('approve-count', { sessionId, requestId, expectedRevision }); fail('approve-count')
+        return { item: { id: sessionId }, approved: true }
+      },
       closeInventoryCheckTask: async (_scope: unknown, id: string, revision: number, requestId: string) => {
         record('close', { id, revision, requestId }); fail('close')
         mark(id, { status: 'closed', can_pickup: false, can_release: false, can_close: false, closed_at: '2026-11-19T05:00:00.000Z' })

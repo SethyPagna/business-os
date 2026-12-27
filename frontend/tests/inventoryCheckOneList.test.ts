@@ -240,6 +240,39 @@ for (const language of ['en', 'km'] as const) {
   world.outsideMore = false
 }
 
+// ---- an approval sent again after a lost answer still names the figures that were seen (review, 27 Dec) ----
+{
+  reset(); newViewer(19)
+  world.outside = { active: [count('c-again', { revision: 3, review: { state: 'waiting', waiting_at: '2026-11-20T03:00:00.000Z', approved_at: null, can_approve: true } })], done: [] }
+  const surface = await mount()
+  const press = async () => {
+    await surface.click(action(countRow(surface, 'c-again'), 'approve')!)
+    const confirm = surface.findAll(node => node.tagName === 'BUTTON' && node.textContent === words.inventory_check_task_approve)
+    if (surface.text().includes(words.inventory_check_count_approve_review_title)) await surface.click(confirm.at(-1)!)
+  }
+  world.failures['approve-count'] = Object.assign(new TypeError('network'), { outcome: 'unknown' })
+  await press()
+  assert.equal(world.ofRoute('approve-count').length, 1, 'sent once, answer lost')
+  world.outside = { active: [count('c-again', { revision: 9, review: { state: 'waiting', waiting_at: '2026-11-20T03:00:00.000Z', approved_at: null, can_approve: true } })], done: [] }
+  await press()
+  const sent = world.ofRoute('approve-count').map(call => call.params)
+  assert.equal(sent.length, 2)
+  assert.equal(sent[1].requestId, sent[0].requestId, 'the same request')
+  assert.equal(sent[1].expectedRevision, 3, 'for the figures that were seen, so the server can refuse a changed count')
+  await surface.unmount()
+}
+
+// ---- a new filter never shows the old filter's rows under it ----
+{
+  reset(); newViewer(20)
+  const surface = await mount()
+  world.hold = new Promise(() => {})
+  await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.textContent === words.today, words.today))
+  assert.ok(!listed(surface).includes('held') && !listed(surface).includes('old'), `unfiltered tasks are not drawn as today's (${listed(surface)})`)
+  await surface.unmount()
+  world.hold = null
+}
+
 forgetDeviceDrafts()
 await world.harness.close()
 console.log('inventoryCheckOneList passed: one list, one row design, counts added without rows moving, the old entry gone')

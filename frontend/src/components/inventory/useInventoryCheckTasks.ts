@@ -53,7 +53,7 @@ type Args = {
   /** False while the device is offline: every write is refused with the page's offline sentence, as every other save on the page is. */
   canWriteToServer: boolean
 }
-type Attempt = { requestId: string; scope?: InventoryCheckTaskScope }
+type Attempt = { requestId: string; scope?: InventoryCheckTaskScope; revision?: number | null }
 
 export function useInventoryCheckTasks(args: Args) {
   const { boundary, branchId, enabled } = args
@@ -85,6 +85,8 @@ export function useInventoryCheckTasks(args: Args) {
   const argsRef = useRef(args)
   argsRef.current = args
   const drawnKey = useRef(key)
+  // The branch choice and filters the rows on screen were read for.
+  const drawnFor = useRef(`${boundary}:${listed}`)
   useEffect(() => { live.current = true; return () => { live.current = false; abort.current?.abort() } }, [])
 
   const refresh = useCallback(async () => {
@@ -102,7 +104,7 @@ export function useInventoryCheckTasks(args: Args) {
       else if (after?.mine === true) setHandedBack(false)
       // The same board version: nothing changed, so the rows already on screen are kept as they are (no redraw).
       const unchanged = drawnKey.current === key && latest.current?.version === answer.version && latest.current.closed?.page === answer.closed?.page
-      if (!unchanged) { held.set(key, answer); drawnKey.current = key; latest.current = answer; setBoard(answer) }
+      if (!unchanged) { held.set(key, answer); drawnKey.current = key; drawnFor.current = `${boundary}:${listed}`; latest.current = answer; setBoard(answer) }
       setFailed(false); setRefusal(''); setLoading(false); setAnswered(true)
     } catch (cause) {
       if (controller.signal.aborted || !live.current || !argsRef.current.current()) return
@@ -190,12 +192,14 @@ export function useInventoryCheckTasks(args: Args) {
   }
   /** Approve a submitted count that waits: the same one-write review, no board read (a count is not on the board). */
   function approveCount(sessionId: string, review: TaskReview, expectedRevision?: number | null): Promise<TaskOutcome> {
-    return perform(`approve-count:${sessionId}`, review, undefined, attempt => approveInventoryCheckCount(args.writeScope, sessionId, attempt.requestId, expectedRevision))
+    // The revision the person saw travels with the request: sent again after a lost answer, a count changed meanwhile is refused.
+    return perform(`approve-count:${sessionId}`, review, undefined, attempt => approveInventoryCheckCount(args.writeScope, sessionId, attempt.requestId, attempt.revision), () => ({ revision: expectedRevision }))
   }
   async function approve(task: InventoryCheckTask, review: TaskReview, seenAt?: string | null): Promise<TaskOutcome> {
     const outcome = await perform(`approve:${task.id}`, review, undefined, attempt => approveInventoryCheckTask(args.writeScope, task.id, attempt.requestId, seenAt))
     if (outcome.kind === 'done' || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
     return outcome
   }
-  return { closedPage, setClosedPage, board, loading, failed, answered, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, close, approve, approveCount }
+  const shown = drawnFor.current === `${boundary}:${listed}` ? board : held.get(key) ?? null
+  return { closedPage, setClosedPage, board: shown, loading, failed, answered, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, close, approve, approveCount }
 }

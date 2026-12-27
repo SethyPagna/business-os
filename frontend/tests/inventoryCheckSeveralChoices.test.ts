@@ -14,6 +14,8 @@ const branchRow = (surface: Surface, key: string) => surface.find(node => node.g
 const pickBranch = async (surface: Surface, key: string) => {
   if (!surface.findAll(node => node.getAttribute('data-branch-pick-row') !== null).length) await surface.click(chip(surface))
   await surface.click(branchRow(surface, key))
+  // A tick is sent when the menu closes; All closes it by itself.
+  if (surface.findAll(node => node.getAttribute('data-branch-pick-row') !== null).length) await surface.click(chip(surface))
 }
 const railChip = (surface: Surface, label: string) => surface.find(node => node.tagName === 'BUTTON' && (node.getAttribute('class') ?? '').includes('chip-rail-item') && node.textContent.startsWith(label), `rail chip ${label}`)
 const openSection = async (surface: Surface, section: string) => {
@@ -72,6 +74,41 @@ const choose = async (surface: Surface, section: string, option: string) => {
   await pickBranch(surface, 'all')
   assert.ok(!lastList().branchId, 'All alone')
   await surface.unmount()
+}
+
+// ---- two ticks, one load, and the focus stays on the chip (the page draws itself again for a new choice) ----
+{
+  reset(); open('products')
+  const surface = await world.mount()
+  const before = world.ofRoute('list').length
+  await surface.click(chip(surface))
+  await surface.click(branchRow(surface, '1'))
+  await surface.click(branchRow(surface, '2'))
+  assert.equal(world.ofRoute('list').length, before, 'two ticks of two branches are All again: nothing to load')
+  await surface.click(branchRow(surface, '1'))
+  assert.equal(world.ofRoute('list').length, before, 'ticks load nothing')
+  await surface.click(chip(surface))
+  assert.equal(world.ofRoute('list').length, before + 1, 'one load when the menu closes')
+  assert.equal(String(lastList().branchId), '2')
+  assert.equal(chip(surface).ownerDocument.activeElement, chip(surface), 'the focus is back on the chip')
+  await surface.unmount()
+}
+
+// ---- choosing All drops what the all-branches list cannot take: two check states (review, 27 Dec) ----
+{
+  reset(); open('products')
+  world.summaryExtra = { waiting: 2 }
+  const surface = await world.mount()
+  await pickBranch(surface, '1')
+  const states =() => surface.find(node => node.getAttribute('data-inventory-check-status-rail') !== null, 'status rail')
+  const chips = () => states().querySelectorAll('button')
+  await surface.click(chips()[1])
+  await surface.click(chips()[2])
+  assert.ok(String(lastList().checkState).includes(','), 'two states on one branch')
+  await pickBranch(surface, 'all')
+  assert.ok(!String(lastList().checkState ?? '').includes(','), `All branches asks for no state list (${lastList().checkState})`)
+  await surface.unmount()
+  world.summaryExtra = {}
 }
 
 // ---- a count belongs to one branch: beside the summed stock of several, no counted number is shown ----
