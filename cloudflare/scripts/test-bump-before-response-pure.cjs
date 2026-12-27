@@ -27,7 +27,7 @@ const files = []
   }
 })(srcDir)
 
-const PROTECTED = /'(products|stock|returns)'|RETURN_WRITE_CACHE_NAMESPACES|MAINTENANCE_CACHE_NAMESPACES/
+const PROTECTED = /'(products|stock|returns)'|RETURN_WRITE_CACHE_NAMESPACES|MAINTENANCE_CACHE_NAMESPACES|productListVersions\(/
 const isBump = (name) => /^(bumpVersions?)$/.test(name)
 
 // Deferred bumps that are NOT products / stock / returns, each with the reason it may stay off the response path. A.C3 (14 Nov): every other writer now awaits its bump before the response and the broadcast; only the sales-owned site below is left.
