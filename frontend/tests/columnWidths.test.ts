@@ -50,6 +50,6 @@ test('Products and Expenses use the one piece; before a drag Expenses keeps the 
   }
   const fees = read('fees/FeesPage.tsx')
   for (const width of ["time: 'w-[5.5rem]'", "type: 'w-[8rem]'", "category: 'w-[11rem] xl:w-[12rem]'", "amount: 'w-[9rem]'"]) assert.ok(fees.includes(width), width)
-  assert.match(fees, /<th[^>]*className="relative text-right"[^>]*>\{tr\('amount', 'Amount'\)\}/, 'Amount heading stands over its right-aligned figures')
+  assert.match(fees, /<th[^>]*className="relative !text-right[^"]*"[^>]*>\{tr\('amount', 'Amount'\)\}/, 'Amount heading stands over its right-aligned figures')
   assert.match(fees, /dense-data-table[^"]*\btable-fixed\b|\btable-fixed\b[^"]*dense-data-table/, 'declared widths hold')
 })

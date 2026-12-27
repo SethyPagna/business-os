@@ -37,6 +37,8 @@ export type FeeRecord = {
   notes: string | null
   created_by: number | null
   created_by_name: string | null
+  /** Sale courier rows only: who made the sale. Not who paid the courier. */
+  cashier_name?: string | null
   created_at: string
   updated_at: string
 }

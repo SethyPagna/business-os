@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { stripTypeScriptTypes } from 'node:module'
 import { nativeChangeAmounts, roundMoney2 } from '../src/utils/moneyPrecision.ts'
 import { rielCashAmountValid } from '../src/utils/saleStatusResolution.ts'
+import { createHarness, type MemoryNode } from './mountedComponentHarness.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const read = (relative: string) => fs.readFileSync(path.resolve(here, relative), 'utf8')
@@ -65,10 +66,10 @@ assert.equal(carries(postCutover, null), false)
 assert.equal(branchRules.branchCanSellNow(postCutover[0]), true)
 assert.equal(branchRules.branchCanSellNow(postCutover[1]), false, 'Old Shop is never offered as the branch of a new expense')
 assert.match(formSource, /return \[\{ value: '', label: t\('select_branch'\) \|\| 'Select Shop' \}, \.\.\.options\]/, 'manual expenses cannot save an unassigned branch from the picker')
-assert.match(formSource, /if \(!pendingCreate && \(amountsInvalid \|\| dateInvalid \|\| !form\.branch_id\.trim\(\)\)\) \{\s*document\.getElementById\([^\n]*\)\?\.focus\(\)\s*return\s*\}/, 'new edits validate amounts/date/Shop; frozen retries are not rebuilt by new input policy')
+assert.match(formSource, /if \(!pendingCreate && amountsInvalid\) return showWrongField\('fee-amount-usd'\)[\s\S]*if \(!pendingCreate && \(dateInvalid \|\| dateUnreadableRef\.current \|\| !form\.branch_id\.trim\(\)\)\) \{/, 'new edits validate amounts/date/Shop; frozen retries are not rebuilt by new input policy')
 
 const detailSource = pageSource.slice(pageSource.indexOf('data-expense-detail=""'), pageSource.indexOf("{modal === 'form'"))
-assert.match(detailSource, /expenseSaleLabel\(selected\.sale_receipt_number, selected\.sale_id, tr\('sale', 'Sale'\)\)/, 'detail uses the localized receipt/id formatter')
+assert.match(detailSource, /expenseReceiptId\(selected\.sale_receipt_number, selected\.sale_id, tr\('sale', 'Sale'\)\)/, 'detail shows the Receipt ID, or the localized sale number when there is none')
 assert.match(pageSource, /expenseSaleLabel\(fee\.sale_receipt_number, fee\.sale_id, tr\('sale', 'Sale'\)\)/, 'desktop uses the same localized receipt/id formatter')
 const saleLabel = new Function(`${extractFunction(pageSource, 'expenseSaleLabel')}; return expenseSaleLabel`)()
 assert.equal(saleLabel('R-1', 7, 'លក់'), 'R-1 · លក់ #7')
@@ -92,7 +93,7 @@ for (const id of ['fee-amount-usd', 'fee-amount-khr']) {
   assert.match(input, /step="any"/, 'native input must permit the raw decimal and historical value before submit normalization')
 }
 const saveSource = stripTypeScriptTypes(formSource.slice(formSource.indexOf('  const handleSave = async () => {'), formSource.indexOf('  const discardPending = () => {')))
-const runSave = new Function('scope', `const document = { getElementById: () => null }; const { savingRef, setTouched, amountsInvalid, rielCashInvalid, dateInvalid, form, pendingCreate, fee, money, amountUsd, amountKhr, setSaving, onSave, savedRef, dirtyRef, restoredDraftRef, clearWorkDraft, draftKey, onClose, actorId, getPendingFeeCreate, setPendingCreate, setForm, feeCreateBodyToFormState, authority, isDraftAuthorityCurrent, setAuthorityRefused } = scope; ${saveSource}; return handleSave()`)
+const runSave = new Function('scope', `const showWrongField = () => {}, dateUnreadableRef = { current: false }, setRefused = () => {}; const { savingRef, setTouched, amountsInvalid, rielCashInvalid, dateInvalid, form, pendingCreate, fee, money, amountUsd, amountKhr, setSaving, onSave, savedRef, dirtyRef, restoredDraftRef, clearWorkDraft, draftKey, onClose, actorId, getPendingFeeCreate, setPendingCreate, setForm, feeCreateBodyToFormState, authority, isDraftAuthorityCurrent, setAuthorityRefused } = scope; ${saveSource}; return handleSave()`)
 // The riel cash rule (owner, 27 Oct 2026: an expense is drawer cash, so riel is whole 100 notes) is the form's own derived flag; the
 // rounding and payload cases below isolate handleSave from it (their odd riel figures are about rounding), and the rule has its own
 // cases further down, run through the form's real expression.
@@ -159,3 +160,59 @@ assert.equal((await submitAmounts('1', '300', legacyRiel, null, true))[0].amount
 assert.match(formSource, /if \(!pendingCreate && rielCashInvalid\) return/, 'a frozen retry is never re-judged by the new rule')
 
 console.log('PASS fee picker, exact recovery and busy modal lifecycle contract')
+
+// ---- The form, mounted: a Save never does nothing without showing which field (owner, 26 Dec 2026). ----
+{
+  const harness = await createHarness()
+  const saved: unknown[] = []
+  let refuse: string | null = null
+  const app = { t: (key: string) => key, language: 'en', notify: () => {} }
+  const doubles = {
+    'api/feesTransport.ts': {
+      getFeeLabels: async () => ({ labels: [] }),
+      getFeeTypes: async () => ({ types: [] }),
+      getPendingFeeCreate: () => null,
+    },
+    'api/branchTransport.ts': { getBranches: async () => [{ id: 1, name: 'Main', is_active: true }, { id: 2, name: 'Second', is_active: true }] },
+  }
+  const fee = { id: 4, fee_type: 'expense', label: 'Lunch', amount_usd: 2, amount_khr: 0, fee_date: '2026-09-11', sale_id: null, branch_id: 1, delivery_contact_id: null, notes: null, created_by: 1, created_by_name: 'Sok', created_at: '2026-09-11T01:00:00Z', updated_at: '2026-09-11T01:00:00Z' }
+  const surface = await harness.mount({
+    component: 'components/fees/FeeForm.tsx', app, doubles,
+    props: { fee, actorId: 7, onClose: () => {}, onSave: async (payload: unknown) => { saved.push(payload); if (refuse) throw Object.assign(new Error('refused'), { code: refuse }) } },
+  })
+  try {
+    const byId = (id: string) => surface.find((n: MemoryNode) => n.getAttribute('id') === id, id)
+    const shows = (attribute: string) => surface.findAll((n: MemoryNode) => n.getAttribute(attribute) !== null).length === 1
+    const save = () => surface.call(surface.find((n: MemoryNode) => n.tagName === 'FORM', 'form'), 'onSubmit', [{ preventDefault() {} }])
+    const dateBox = byId('fee-date')
+    await surface.type(dateBox, '99/99/9999')
+    await surface.call(dateBox, 'onBlur', [{ target: { value: '99/99/9999' } }])
+    await save()
+    assert.equal(saved.length, 0, 'an unreadable date is not replaced by the one before it')
+    assert.ok(shows('data-fee-date-error'), 'and the field says so')
+    assert.equal(document.activeElement as unknown, dateBox, 'the first wrong field takes the cursor')
+    assert.match(dateBox.className, /!border-red-600/)
+    await surface.type(dateBox, '11/09/2026')
+    await surface.call(dateBox, 'onBlur', [{ target: { value: '11/09/2026' } }])
+
+    const riel = byId('fee-amount-khr')
+    await surface.type(riel, '150')
+    await save()
+    assert.equal(saved.length, 0)
+    assert.match(riel.className, /!border-red-600/, 'riel that is not whole notes has the red frame')
+    assert.equal(document.activeElement as unknown, riel)
+    await surface.type(riel, '100')
+
+    refuse = 'fee_type_archived'
+    await save()
+    assert.equal(saved.length, 1)
+    assert.ok(shows('data-fee-type-error'), 'a refusal about the type is shown at the type')
+    refuse = 'label_too_long'
+    await save()
+    assert.ok(shows('data-fee-label-error'))
+  } finally {
+    await surface.unmount()
+    await harness.close()
+  }
+  console.log('PASS expense form mounted: wrong date and riel block the save at the field, field refusals show there')
+}

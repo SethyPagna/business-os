@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { fmtClock24 } from '../src/utils/formatters.ts'
+import { createHarness, type MemoryNode } from './mountedComponentHarness.ts'
 import {
   createFee,
   discardPendingFeeCreate,
@@ -26,7 +27,7 @@ import {
 const read = (path: string) => fs.readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8')
 const page = read('components/fees/FeesPage.tsx')
 const transport = read('api/feesTransport.ts')
-const primaryAddAction = page.slice(page.indexOf('actions={canAddFee'), page.indexOf('range={stripRange}'))
+const primaryAddAction = page.slice(page.indexOf('trailing={canAddFee'), page.indexOf('</ToolbarPagerRow>'))
 assert.match(primaryAddAction, /bg-blue-600 text-white/, 'expense Add uses the requested blue primary appearance')
 assert.doesNotMatch(primaryAddAction, /toolbarIconButtonClassName|bg-transparent/, 'primary Add must not inherit conflicting transparent icon-button styles')
 
@@ -62,17 +63,17 @@ assert.equal(fmtClock24('2026-09-10T17:00:00.000Z'), '00:00', 'row time uses the
 assert.doesNotMatch(page, /import StatsRangeRow/, 'Expenses does not render a second standalone date row')
 assert.match(page, /<StatsStrip[\s\S]*?range=\{stripRange\}[\s\S]*?onRangeChange=\{setStripRange\}/, 'Stats owns the shared date/actions row and preset rail')
 assert.match(page, /<StatsStrip[\s\S]*?iconOnly[\s\S]*?compactRange/, 'Stats/date controls use the compact icon treatment without squeezing range endpoints')
-assert.match(page, /toolbarIconButtonClassName/, 'Add and Export use the shared icon-only toolbar height contract')
+assert.match(page, /toolbarIconButtonClassName/, 'Export, Shift history and labels use the shared icon-only toolbar height contract')
 assert.match(page, /aria-label=\{tr\('add_fee', 'Add Expense'\)\}/)
-assert.match(page, /border-blue-600 bg-blue-600 text-white/, 'Add Expense is the solid blue plus action on the date row')
+assert.match(page, /border-blue-600 bg-blue-600 text-white/, 'Add Expense is the solid blue plus action beside the pager')
 assert.match(page, /<ExportMenu[\s\S]*?iconOnly/, 'Export is icon-only with its accessible label retained')
 assert.equal((page.match(/<PaginationControls/g) || []).length, 1, 'ONE pager element is built from the one result')
 assert.match(page, /<TopPager>\{pager\}<\/TopPager>/, 'it is mounted above the results (passive top instance)')
 assert.match(page, /\r?\n\s+\{pager\}\r?\n/, 'and again below them, from the same element')
 assert.equal((page.match(/compactCentered/g) || []).length, 1, 'the one pager element (top and bottom) uses the centered compact geometry')
-const pagerRow = page.slice(page.indexOf('<PagerActionRow'), page.indexOf('</PagerActionRow>'))
-assert.match(pagerRow, /<ShiftHistoryModal[\s\S]*<History[\s\S]*sr-only[\s\S]*tr\('shift_code', 'Shift'\)/, 'Shift moves to the leading track as a compact icon with an accessible name')
-assert.match(pagerRow, /trailing=\{canEditFee[\s\S]*aria-label=\{tr\('manage_expense_labels'[\s\S]*<Tags/, 'Labels is an accessible icon action on the trailing track')
+const pagerRow = page.slice(page.indexOf('<ToolbarPagerRow'), page.indexOf('</ToolbarPagerRow>'))
+assert.match(page.slice(page.indexOf('rangeActions={'), page.indexOf('range={stripRange}')), /<ExportMenu[\s\S]*<ShiftHistoryModal[\s\S]*<History[\s\S]*sr-only[\s\S]*tr\('shift_history', 'Shift history'\)/, 'the clock ends the date row and is named for the shift list it opens')
+assert.match(pagerRow, /leading=\{canEditFee[\s\S]*aria-label=\{tr\('manage_expense_labels'[\s\S]*<Tags/, 'Labels is an accessible icon action at the left')
 assert.match(pagerRow, /<TopPager>\{pager\}<\/TopPager>/, 'the shared row centers the (top instance of the) compact pager between the action tracks')
 assert.match(page, /group\.rows\.map\(\(fee\)/, 'desktop and mobile render day-group rows')
 assert.match(page, /\{fmtClock24\(fee\.created_at\)\}/, 'rows show time rather than repeating their group date')
@@ -80,7 +81,7 @@ assert.equal((page.match(/data-expense-line=/g) || []).length, 2, 'a narrow expe
 const primaryLine = page.slice(page.indexOf('data-expense-line="primary"'), page.indexOf('data-expense-line="secondary"'))
 assert.ok(primaryLine.indexOf('fmtClock24(fee.created_at)') < primaryLine.indexOf('feeTypeLabel(fee.fee_type)') && primaryLine.indexOf('feeTypeLabel(fee.fee_type)') < primaryLine.indexOf("fee.label || ''") && primaryLine.indexOf("fee.label || ''") < primaryLine.indexOf('fmtMoney('), 'compact primary row is time, category, label, then amount')
 const secondaryLine = page.slice(page.indexOf('data-expense-line="secondary"'), page.indexOf('</button>', page.indexOf('data-expense-line="secondary"')))
-assert.ok(secondaryLine.indexOf('fee.created_by_name') < secondaryLine.indexOf('fee.branch_name'), 'compact secondary row is cashier then branch')
+assert.ok(secondaryLine.indexOf('feePerson(fee)') >= 0 && secondaryLine.indexOf('feePerson(fee)') < secondaryLine.indexOf('fee.branch_name'), 'compact secondary row is cashier then branch')
 assert.doesNotMatch(secondaryLine, /fee\.delivery_contact_name|feeTypeLabel|fee\.label/, 'secondary row stays focused on normal cashier and branch text')
 assert.match(page, /onClick=\{\(\) => openDetail\(fee\)\}/, 'compact and desktop rows open the detail surface')
 const listSource = page.slice(page.indexOf('<div className="dense-data-shell'), page.indexOf("{modal === 'detail'"))
@@ -350,3 +351,133 @@ try {
 }
 
 console.log('PASS expense grouping, detail actions, guarded delete/cancel and actor-scoped exact create recovery')
+
+// ---- The page itself, mounted (owner, 24 and 27 Dec 2026). ----
+{
+  const harness = await createHarness({ localStorage: { 'bos_table_widths_expenses.v1.u7': JSON.stringify({ amount: 11 }) } })
+  const listCalls: Array<Record<string, unknown>> = []
+  const reportCalls: Array<Record<string, unknown>> = []
+  const exportCalls: Array<Record<string, unknown>> = []
+  const base = { sale_id: null, delivery_contact_id: null, delivery_contact_name: null, notes: null, fee_date: '2026-09-11', created_at: '2026-09-11T01:02:03.000Z', updated_at: '2026-09-11T01:02:03.000Z' }
+  const rows = [
+    { ...base, id: 1, fee_type: 'expense', label: 'Lunch', amount_usd: 3, amount_khr: 0, branch_id: 1, branch_name: 'Main', created_by: 7, created_by_name: 'Sok' },
+    { ...base, id: 55, kind: 'sale_delivery', fee_type: 'delivery', label: 'Grab', amount_usd: 2, amount_khr: 0, branch_id: 1, branch_name: 'Main', created_by: null, created_by_name: null, cashier_name: 'Dara', sale_id: 12, sale_receipt_number: 'R-20260911-0001' },
+    { ...base, id: 56, kind: 'sale_delivery', fee_type: 'delivery', label: 'Moto', amount_usd: 1, amount_khr: 0, branch_id: 1, branch_name: 'Main', created_by: null, created_by_name: null, cashier_name: null, sale_id: 13, sale_receipt_number: null },
+  ]
+  const words: Record<string, string> = { add: 'Add', receipt_id: 'Receipt ID', cashier: 'Cashier', sale: 'Sale', shift_history: 'Shift history', shift_code: 'Shift' }
+  const app = {
+    page: 'sales',
+    t: (key: string) => words[key] ?? key, language: 'en', notify: () => {}, user: { id: 7 }, displayCurrency: 'usd',
+    fmtUSD: (value: unknown) => `$${Number(value).toFixed(2)}`, fmtKHR: (value: unknown) => `${Number(value)}R`,
+    khrToUsd: (value: unknown) => Number(value) / 4000, usdToKhr: (value: unknown) => Number(value) * 4000,
+    can: () => true, getPermissionTier: () => 'full',
+  }
+  const surface = await harness.mount({
+    component: 'components/fees/FeesPage.tsx', app,
+    doubles: {
+      'api/feesTransport.ts': {
+        getFees: async (params: Record<string, unknown>) => { listCalls.push(params); return { fees: rows, total: rows.length, limit: 20, offset: 0, summary: [] } },
+        getFeesReport: async (params: Record<string, unknown>) => { reportCalls.push(params); return {} },
+        getAllFeesForExport: async (params: Record<string, unknown>) => { exportCalls.push(params); return rows },
+        getFeeTypes: async () => ({ types: [{ id: 1, name: 'Rent', value: 'Rent', builtin: false, registered: true, archived: false }] }),
+      },
+      'api/branchTransport.ts': { getBranches: async () => [{ id: 1, name: 'Main', is_active: true }, { id: 2, name: 'Second', is_active: true }] },
+    },
+  })
+  try {
+    const list = () => listCalls.at(-1) as Record<string, unknown>
+    const report = () => reportCalls.at(-1) as Record<string, unknown>
+    const byAttr = (name: string, value?: string) => (node: MemoryNode) => node.getAttribute(name) !== null && (value === undefined || node.getAttribute(name) === value)
+    const classesOf = (node: MemoryNode) => node.className.split(' ')
+
+    const filters = () => surface.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'Filters', 'Filters')
+    await surface.click(filters())
+    const choices = async (id: string) => {
+      const section = surface.find(byAttr('data-filter-menu-section', id), `${id} section`)
+      if (!section.querySelectorAll('[role="option"]').length) await surface.click(surface.find(byAttr('data-filter-value', id), `${id} value`))
+      return surface.find(byAttr('data-filter-menu-section', id), `${id} section`).querySelectorAll('[role="option"]')
+    }
+    const pick = async (id: string, label: string) => {
+      const row = (await choices(id)).find((node) => node.textContent === label)
+      assert.ok(row, `${id} offers ${label}`)
+      await surface.click(row)
+    }
+    assert.equal(list().fee_type, undefined, 'All sends nothing')
+    await pick('type', 'fee_type_delivery')
+    assert.equal(list().fee_type, 'delivery', 'one type travels as a plain value')
+    await pick('type', 'Rent')
+    assert.equal(list().fee_type, '["delivery","Rent"]', 'two types travel together')
+    await pick('branch', 'Main')
+    assert.equal(list().branch_id, '1')
+    assert.equal(report().branchId, '1')
+    await pick('branch', 'Second')
+    assert.equal(list().branch_id, '["1","2"]')
+    assert.equal(report().branchId, '["1","2"]', 'the stats follow the same branches')
+    assert.equal(list().fee_type, '["delivery","Rent"]', 'picking a branch keeps the types')
+
+    const trigger = () => surface.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'Export', 'Export')
+    await surface.click(trigger())
+    await surface.click(surface.find((n) => n.tagName === 'BUTTON' && n.textContent === 'Export all matching filters', 'filtered export'))
+    assert.equal(exportCalls.at(-1)?.fee_type, '["delivery","Rent"]')
+    assert.equal(exportCalls.at(-1)?.branch_id, '["1","2"]', 'the export asks exactly what the list asks')
+
+    if (!surface.findAll(byAttr('data-filter-menu-section', 'type')).length) await surface.click(filters())
+    await pick('type', 'fee_type_delivery')
+    assert.equal(list().fee_type, 'Rent', 'unticking leaves the other')
+    await pick('branch', 'All Branches')
+    assert.equal(list().branch_id, undefined, 'All clears')
+    assert.equal(report().branchId, undefined)
+    await pick('type', 'All Types')
+    assert.equal(list().fee_type, undefined)
+
+    // Order: date row = stats ... export, clock. Row under the search = labels, pager, Add.
+    const buttons = surface.findAll((n) => n.tagName === 'BUTTON')
+    const named = (name: string) => buttons.findIndex((n) => (n.getAttribute('aria-label') ?? n.textContent) === name)
+    assert.ok(named('Stats') >= 0 && named('Stats') < named('Export'), 'stats before export')
+    assert.ok(named('Export') < named('Shift history'), 'the clock (Shift history) ends the date row')
+    assert.ok(named('Shift history') < named('Manage expense labels'))
+    assert.ok(named('Manage expense labels') < named('Add Expense'))
+    const row = surface.find(byAttr('data-toolbar-pager-row'), 'pager row')
+    assert.equal(row.querySelector('[data-row-leading]')!.querySelectorAll('button')[0].getAttribute('aria-label'), 'Manage expense labels')
+    const add = row.querySelector('[data-row-trailing]')!.querySelectorAll('button')[0]
+    assert.equal(add.textContent, 'Add', 'Add shows its word')
+    assert.ok(!add.querySelectorAll('span').some((span) => classesOf(span).includes('hidden')), 'at every width')
+
+    // Money is red, the Amount column is tinted, a saved width stays.
+    const heading = surface.find((n) => n.tagName === 'TH' && n.getAttribute('aria-label') === 'Amount', 'Amount heading')
+    assert.equal(heading.getAttribute('data-tone'), null, 'no green heading')
+    for (const name of ['!text-right', '!bg-red-500/5']) assert.ok(classesOf(heading).includes(name), `heading ${name}`)
+    const cells = surface.findAll(byAttr('data-expense-amount-cell'))
+    assert.equal(cells.length, 3)
+    for (const cell of cells) for (const name of ['text-right', 'bg-red-500/5', '!text-red-600', 'dark:!text-red-400']) assert.ok(classesOf(cell).includes(name), `cell ${name}`)
+    const cards = surface.findAll(byAttr('data-expense-card'))
+    for (const card of cards) assert.match(card.querySelector('[data-expense-amount]')!.className, /text-red-600 dark:text-red-400/)
+    const cols = surface.findAll((n) => n.tagName === 'COL')
+    assert.equal(cols[3].style.width, '11rem', 'the dragged Amount width holds')
+    assert.ok(!cols[4].style.width, 'Details keeps the spare width')
+    assert.deepEqual(surface.findAll((n) => n.tagName === 'SPAN' && /rounded-full/.test(n.className)).map((n) => n.textContent), [], 'chips are rectangles')
+
+    // The person of a courier row is its cashier; no name, no line.
+    const tableRows = surface.findAll((n) => n.tagName === 'TR' && n.getAttribute('data-clickable') === 'true')
+    assert.match(tableRows[1].textContent, /Dara/)
+    assert.match(cards[1].querySelector('[data-expense-line="secondary"]')!.textContent, /Dara/)
+
+    const detailText = () => surface.find(byAttr('data-expense-sale-detail'), 'sale detail').textContent
+    const close = () => surface.click(surface.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'Close', 'close'))
+    await surface.click(tableRows[1])
+    assert.match(detailText(), /Receipt IDR-20260911-0001/)
+    assert.doesNotMatch(detailText(), /Sale #12/, 'the number alone when there is one')
+    assert.match(detailText(), /CashierDara/)
+    const receiptValue = surface.find((n) => n.tagName === 'DIV' && n.textContent === 'R-20260911-0001', 'receipt value')
+    for (const name of ['detail-scroll-text', '!text-[11px]']) assert.ok(classesOf(receiptValue).includes(name), `receipt id ${name}`)
+    assert.match(surface.find(byAttr('data-expense-detail-amount'), 'detail amount').className, /text-red-600 dark:text-red-400/)
+    await close()
+    await surface.click(tableRows[2])
+    assert.match(detailText(), /Receipt IDSale #13/)
+    assert.doesNotMatch(detailText(), /Cashier/)
+  } finally {
+    await surface.unmount()
+    await harness.close()
+  }
+  console.log('PASS expenses page mounted: several types and branches, order of buttons, red amounts, Receipt ID, cashier')
+}

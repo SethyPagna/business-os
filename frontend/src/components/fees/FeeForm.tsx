@@ -38,6 +38,7 @@ import {
 import { todayStr } from '../../utils/dateHelpers.ts'
 import { branchCanSell, branchCanSellNow, branchIsActive, resolveSellingSuccessor } from '../../utils/branchRoles.ts'
 import { rielCashAmountValid } from '../../utils/saleStatusResolution.ts'
+import { catalogRefusalText, feeRefusalField } from './expenseCatalogErrors.ts'
 
 // Add/edit form for a single fee record.
 //
@@ -453,6 +454,19 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
   // Worker stores (fees.ts feeMoney, then the same rule). A stored amount left unchanged is kept.
   const rielCashInvalid = money.valid && !money.unchangedKhr && !rielCashAmountValid(amountKhr)
   const dateInvalid = !form.fee_date.trim()
+  // Unreadable text in the date box leaves the last good date in the form, so it has its own flag; the ref is read by a Save
+  // that the same key press or tap started.
+  const [dateUnreadable, setDateUnreadable] = useState(false)
+  const dateUnreadableRef = useRef(false)
+  const dateWrong = touched && (dateInvalid || dateUnreadable)
+  const showWrongField = (id: string) => {
+    const field = document.getElementById(id)
+    field?.focus()
+    field?.scrollIntoView({ block: 'center' })
+  }
+  // A refusal of the server about one field stays at that field until its value changes.
+  const [refused, setRefused] = useState<{ field: 'fee_type' | 'label'; value: string; text: string } | null>(null)
+  const refusalAt = (field: 'fee_type' | 'label') => (refused?.field === field && refused.value === form[field] ? refused.text : '')
 
   const branchOptions = (() => {
     const options: Array<{ value: string; label: string; disabled?: boolean }> = branches.map((b) => ({ value: String(b.id), label: b.name || String(b.id) }))
@@ -471,11 +485,12 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
     if (savingRef.current) return
     if (!isDraftAuthorityCurrent(authority)) { setAuthorityRefused(true); return }
     setTouched(true)
-    if (!pendingCreate && (amountsInvalid || dateInvalid || !form.branch_id.trim())) {
-      document.getElementById(amountsInvalid ? 'fee-amount-usd' : dateInvalid ? 'fee-date' : 'fee-branch')?.focus()
-      return
+    // The first wrong field in the form's own order.
+    if (!pendingCreate && amountsInvalid) return showWrongField('fee-amount-usd')
+    if (!pendingCreate && rielCashInvalid) return showWrongField('fee-amount-khr')
+    if (!pendingCreate && (dateInvalid || dateUnreadableRef.current || !form.branch_id.trim())) {
+      return showWrongField(dateInvalid || dateUnreadableRef.current ? 'fee-date' : 'fee-branch')
     }
-    if (!pendingCreate && rielCashInvalid) return
     const saleId = form.sale_id.trim() ? Number(form.sale_id.trim()) : null
     const branchId = form.branch_id.trim() ? Number(form.branch_id.trim()) : null
     try {
@@ -503,7 +518,9 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
       // belongs to whoever is signed in, so it is not closed from here.
       if (isDraftAuthorityCurrent(authority)) onClose()
       else setAuthorityRefused(true)
-    } catch {
+    } catch (error) {
+      const at = feeRefusalField(error)
+      if (at) setRefused({ field: at, value: form[at], text: catalogRefusalText(error, (key, fallback) => t(key) || fallback) || '' })
       if (!fee && isDraftAuthorityCurrent(authority)) {
         const pending = getPendingFeeCreate(actorId)
         setPendingCreate(pending)
@@ -566,11 +583,12 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
           <AppSelect
             id="fee-type"
             value={form.fee_type}
-            buttonClassName="w-full"
+            buttonClassName={`w-full ${refusalAt('fee_type') ? INVALID_INPUT_CLASS : ''}`}
             ariaLabel={t('fee_type') || 'Type'}
             options={feeTypeChoices(feeTypes, form.fee_type).map((opt) => ({ value: opt.value, label: feeTypeDisplayName(opt.value, t) }))}
             onChange={(value) => set('fee_type', value as FeeType)}
           />
+          {refusalAt('fee_type') ? <p className="ui-error-field mt-1" role="alert" data-fee-type-error><Sentences text={refusalAt('fee_type')} /></p> : null}
           {/* A type renamed or archived since the form opened (or since a draft was saved): it stays visible, and the Worker refuses to book it. */}
           {feeTypes && form.fee_type && form.fee_type !== fee?.fee_type && !feeTypeIsChoosable(feeTypes, form.fee_type) ? (
             <p data-fee-type-gone="" role="alert" className="mt-0.5 text-[11px] leading-snug text-amber-700 dark:text-amber-400">
@@ -584,7 +602,8 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
           </label>
           <input
             id="fee-label"
-            className="input"
+            className={`input ${refusalAt('label') ? INVALID_INPUT_CLASS : ''}`}
+            aria-invalid={refusalAt('label') ? true : undefined}
             list="fee-label-suggestions"
             value={form.label}
             onChange={(event) => {
@@ -607,6 +626,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
               {feeLabelWordCount(form.label)}/{FEE_LABEL_MAX_WORDS}
             </p>
           ) : null}
+          {refusalAt('label') ? <p className="ui-error-field mt-1" role="alert" data-fee-label-error><Sentences text={refusalAt('label')} /></p> : null}
           <datalist id="fee-label-suggestions">
             {(savedLabels?.length
               ? savedLabels.map((s) => s.label)
@@ -642,7 +662,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
           </label>
           <input
             id="fee-amount-khr"
-            className={`input ${touched && amountsInvalid ? INVALID_INPUT_CLASS : ''}`}
+            className={`input ${rielCashInvalid || (touched && amountsInvalid) ? INVALID_INPUT_CLASS : ''}`}
             aria-required={!form.amount_usd.trim() || undefined}
             type="number"
             min="0"
@@ -725,13 +745,18 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
         </label>
         <DateEntryInput
           id="fee-date"
-          className={touched && dateInvalid ? INVALID_INPUT_CLASS : ''}
+          className={dateWrong ? INVALID_INPUT_CLASS : ''}
           t={t}
           ariaLabel={t('fee_date') || 'Date'}
           value={form.fee_date}
           onChange={(iso) => { set('fee_date', iso); setTouched(true) }}
-          onInvalidChange={(invalid) => { if (invalid) setTouched(true) }}
+          onInvalidChange={(invalid) => {
+            dateUnreadableRef.current = invalid
+            setDateUnreadable(invalid)
+            if (invalid) setTouched(true)
+          }}
         />
+        {dateWrong ? <p className="ui-error-field mt-1" role="alert" data-fee-date-error>{t('date_entry_invalid') || 'Enter the date as dd/mm/yyyy (day first).'}</p> : null}
       </div>
 
       <div>

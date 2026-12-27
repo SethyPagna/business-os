@@ -219,7 +219,7 @@ try {
       ['Sales', [{ id: 'status', label: 'Status', options: [option('all', 'All', true), option('completed', 'Completed'), option('awaiting_payment', 'Not Paid')] }, { id: 'user', label: 'User', options: two() }, { id: 'sort', label: 'Sort', options: two() }], { status: true, user: true, sort: false }],
       ['Users', [{ id: 'role', label: 'Role', multiple: true, options: two() }, { id: 'status', label: 'Status', options: two() }], { role: true, status: false }],
       ['Returns', [{ id: 'scope', label: 'Scope', options: two() }, { id: 'type', label: 'Type', options: two() }, { id: 'grouping', label: 'Group by', options: two() }], { scope: false, type: true, grouping: false }],
-      ['Expenses', [{ id: 'type', label: 'Type', options: two() }, { id: 'branch', label: 'Branch', options: two() }], { type: false, branch: false }],
+      ['Expenses', [{ id: 'type', label: 'Type', multiple: true, options: two() }, { id: 'branch', label: 'Branch', multiple: true, options: two() }], { type: true, branch: true }],
       ['Inventory movements', [{ id: 'movement-type', label: 'Activity', options: two() }, { id: 'movement-user', label: 'User', options: two() }, { id: 'movement-sort', label: 'Sort', options: two() }], { 'movement-type': true, 'movement-user': true, 'movement-sort': false }],
       ['Audit log', [{ id: 'action', label: 'Action', options: two() }, { id: 'sort', label: 'Sort', options: two() }], { action: true, sort: false }],
       ['Records', [{ id: 'record_kind', label: 'Change type', options: [option('a', 'A'), option('b', 'B')] }], { record_kind: true }],
@@ -264,7 +264,8 @@ try {
     ]
     for (const [file, pattern] of several) assert.match(source(file), pattern, `${file} no longer toggles: revisit allowsSeveral in FilterMenu.tsx`)
     assert.match(source('products/Products.tsx'), /\[stockFilter,\s+setStockFilter\]\s*=\s*useState/, 'Products replaces the stock choice')
-    assert.match(source('fees/FeesPage.tsx'), /onClick: \(\) => setTypeFilter\(value\)/, 'Expenses replaces the type choice')
+    assert.match(source('fees/FeesPage.tsx'), /setTypeFilter\(\(current\) => togglePick\(current, value\)\)/, 'Expenses toggles the type choice')
+    assert.match(source('fees/FeesPage.tsx'), /setBranchFilter\(\(current\) => togglePick\(current, String\(branch\.id\)\)\)/, 'and the branch choice')
   })
 } finally {
   await harness.close()
