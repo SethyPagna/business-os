@@ -504,7 +504,8 @@ export function buildAuditStatement(
       user_name: userName,
       action,
       entity,
-      ...(options.entityIdFromLastInsert || options.entityIdSubquery ? {} : { entity_id: entityId }),
+      // A whole number goes in as its digits: bound as a number this TEXT column can store it as "703.0", and the record's own history does not find it.
+      ...(options.entityIdFromLastInsert || options.entityIdSubquery ? {} : { entity_id: Number.isSafeInteger(entityId) ? String(entityId) : entityId }),
       ...(options.entityIdSubquery ? options.entityIdSubquery.params : {}),
       details: detailsStr,
       table_name: entity,
