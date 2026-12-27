@@ -1,4 +1,4 @@
-// At most 100 promotions can be switched on and not ended (lib/liveRules.ts). A sale prices against all of them at once, and one more used to stop every sale at every till; promotions of past years
+// At most 100 promotions can be switched on and not ended (lib/saleItemPricing.ts). A sale prices against all of them at once, and one more used to stop every sale at every till; promotions of past years
 // counted too, because nothing switches a rule off when it ends.
 //
 //   1. a rule the sale leaves out can never be open: random ends, typed dates and texts that are no date
@@ -44,7 +44,7 @@ function load(rel) {
   }, mod, mod.exports)
   return mod.exports
 }
-const live = load('lib/liveRules.ts'), pricing = load('lib/saleItemPricing.ts'), { windowOpen } = load('lib/businessDateWindow.ts')
+const pricing = load('lib/saleItemPricing.ts'), { windowOpen } = load('lib/businessDateWindow.ts')
 const app = load('routes/promotions.ts').default
 let seq = 0
 const rid = () => `limit_${String(++seq).padStart(6, '0')}_abcdefgh`
@@ -58,11 +58,9 @@ const insert = (title, endsAt, active = 1) => base.prepare(`INSERT INTO promotio
   VALUES (@title, 'percent_off', 10, 'products', '[1]', '2020-01-01', @endsAt, @active, '2026-12-01 00:00:00')`).run({ title, endsAt, active }).meta.last_row_id
 const clear = () => base.exec('DELETE FROM promotion_rules; DELETE FROM audit_logs;')
 const total = () => base.prepare('SELECT COUNT(*) AS n FROM promotion_rules').get().n
-const liveRows = (since = live.rulesSince()) => base.prepare(live.LIVE_RULES_SQL).all({ rules_since: since })
+const liveRows = (since = pricing.liveRulesSince()) => base.prepare(pricing.LIVE_RULES_SQL).all({ rules_since: since })
 
 async function main() {
-  assert.equal(live.MAX_LIVE_RULES, pricing.MAX_PRICING_RULES, 'one limit')
-
   // 1. ends of every kind, against the function that decides whether a rule is open
   let state = 20261227
   const random = (n) => { state = (Math.imul(state, 1103515245) + 12345) >>> 0; return (state >>> 8) % n }
@@ -75,13 +73,13 @@ async function main() {
     let hidden = 0, left = 0
     for (let turn = 0; turn < 40; turn += 1) {
       const now = Date.parse('2025-01-01T00:00:00Z') + random(3 * 365 * 24) * 3_600_000
-      const kept = new Set(base.prepare(sql).all({ ends: JSON.stringify(ends), rules_since: live.rulesSince(now) }).map((row) => row.key))
+      const kept = new Set(base.prepare(sql).all({ ends: JSON.stringify(ends), rules_since: pricing.liveRulesSince(now) }).map((row) => row.key))
       ends.forEach((end, index) => { if (kept.has(index)) return; left += 1; if (windowOpen(null, end, now)) hidden += 1 })
     }
     return { hidden, left }
   }
   const listed = (condition) => `SELECT key FROM (SELECT key, value AS ends_at, 1 AS is_active FROM json_each(@ends)) WHERE ${condition}`
-  const real = judge(listed(live.LIVE_RULE_SQL))
+  const real = judge(listed(pricing.LIVE_RULE_SQL))
   assert.equal(real.hidden, 0, 'a rule that is left out is closed')
   assert.ok(real.left > 3000, `${real.left} left out`)
   for (const [label, condition] of Object.entries({
@@ -96,7 +94,7 @@ async function main() {
   for (let index = 0; index < 150; index += 1) insert(`Past ${index}`, day(-30 - index))
   const current = insert('Current', day(5)), always = insert('No end', null)
   const guard = async (change, undo) => {
-    const since = live.rulesSince(), rules = liveRows(since), statement = pricing.pricingSourceGuard([{ id: 1, name: null }], rules, since)
+    const since = pricing.liveRulesSince(), rules = liveRows(since), statement = pricing.pricingSourceGuard([{ id: 1, name: null }], rules, since)
     const sql = statement.sql.replace(/^SELECT CASE WHEN .*? OR EXISTS/s, 'SELECT CASE WHEN 0 OR EXISTS') // the rules' half: this database holds no product
     change()
     try { base.prepare(sql).get(statement.params); return 'saved' } catch (error) { assert.match(String(error), /malformed JSON/) /* how the guard stops a batch */; return 'refused' } finally { undo?.() }
@@ -125,7 +123,7 @@ async function main() {
   const pair = await Promise.all([create({ title: 'A' }), create({ title: 'B' })])
   assert.deepEqual(pair.map((answer) => answer.status).sort(), [200, 409], 'two saves for the last place: one is saved')
   const refused = pair.find((answer) => answer.status === 409)
-  assert.deepEqual(refused.body, { error: `There are already ${live.MAX_LIVE_RULES} promotions switched on. Switch off or delete one first.`, code: 'promotion_rule_limit' })
+  assert.deepEqual(refused.body, { error: `There are already ${pricing.MAX_PRICING_RULES} promotions switched on. Switch off or delete one first.`, code: 'promotion_rule_limit' })
   assert.equal(liveRows().length, 100)
   const [rows, audits, raised] = [total(), base.prepare('SELECT COUNT(*) AS n FROM audit_logs').get().n, bumps]
   for (const [label, answer] of [['a new rule', await create()], ['an ended rule extended', await update(row(past), { ends_at: day(4) })], ['an ended rule without an end', await update(row(past), { ends_at: null })]]) {

@@ -1,10 +1,9 @@
 import type { D1Compat } from './db'
-import { LIVE_RULES_SQL, MAX_LIVE_RULES, rulesSince } from './liveRules'
 import { MoneyPrecisionError, sellingPriceCeilCent } from './moneyPrecision'
 import { hasAnyPermission, type PermissionUser } from './permissions'
 import { normalizePromotionRule } from './promotionRules'
 import type { ReturnedSoldLine } from './returnsStock'
-import { capturePricingProduct, capturePricingRule,evaluateCapturedPricingPool, SaleItemPricingError, type CapturedPricingPool } from './saleItemPricing'
+import { capturePricingProduct, capturePricingRule,evaluateCapturedPricingPool, LIVE_RULES_SQL, liveRulesSince, MAX_PRICING_RULES, SaleItemPricingError, type CapturedPricingPool } from './saleItemPricing'
 import { selectInChunks } from './sqlBinding'
 
 // What a return's replacement line may be priced at. A replacement is an ordinary sale line, so the price follows
@@ -121,9 +120,9 @@ async function promotionUnitPrices(db: D1Compat, lines: readonly ReplacementPric
   const productIds = [...new Set(lines.map((line) => line.productId))]
   const products = await selectInChunks(productIds, 0, (chunk) => db.prepare(`SELECT * FROM products WHERE id IN (${chunk.map(() => '?').join(',')})`)
     .all<Record<string, unknown>>(chunk))
-  const ruleRows = await db.prepare(LIVE_RULES_SQL).all<Record<string, unknown>>({ rules_since: rulesSince() })
+  const ruleRows = await db.prepare(LIVE_RULES_SQL).all<Record<string, unknown>>({ rules_since: liveRulesSince() })
   const rules = ruleRows.map((row) => normalizePromotionRule(row, 1))
-  if (ruleRows.length > MAX_LIVE_RULES || rules.some((rule) => !rule)) return null
+  if (ruleRows.length > MAX_PRICING_RULES || rules.some((rule) => !rule)) return null
   const byId = new Map(products.map((row) => [Number(row.id), row]))
   try {
     const pool: CapturedPricingPool = {

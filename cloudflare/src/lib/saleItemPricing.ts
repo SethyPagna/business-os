@@ -1,7 +1,6 @@
 import { divideMoney4, multiplyMoney4, percentageMoney4, roundMoney4, sellingPriceCeilCent, subtractMoney4, sumMoney4 } from './moneyPrecision'
 import { explicitWindowBound, legacyWindowBound } from './businessDateWindow'
 import { evaluateCartPromotionAdjustments, type PromotionRule } from './promotionRules'
-import { LIVE_RULE_SQL } from './liveRules'
 
 /** Pure server-owned capture evaluator. Routes must supply authorized captured
  * rows and guard those rows/rule membership in their mutation transaction.
@@ -11,6 +10,17 @@ export const MAX_PRICING_LINES = 200
 export const MAX_PRICING_RULES = 100
 export const MAX_PRICING_UNITS = 10_000
 export const MAX_PRICING_SNAPSHOT_BYTES = 128_000
+
+// Which promotion rules can still price a sale. A rule that has ended stays switched on (the page shows it as Ended), so counting every switched-on rule let the promotions of past years fill the limit,
+// and the rule past the limit stopped every sale.
+//
+// Ended is judged here by the day alone, two days late, so no clock on earth can still have the rule open; lib/promotionRules.ts decides the exact minute. Only a plain date, as the form stores it, can
+// count as ended: any other text may never close the rule there.
+export const LIVE_RULE_SQL = 'is_active=1 AND (ends_at IS NULL OR date(ends_at) IS NOT ends_at OR ends_at>=@rules_since)'
+/** One row past the limit, so a reader can tell a full list from one that was cut. */
+export const LIVE_RULES_SQL = `SELECT * FROM promotion_rules WHERE ${LIVE_RULE_SQL} ORDER BY id LIMIT ${MAX_PRICING_RULES + 1}`
+/** The value of @rules_since. A sale takes it once and gives the same one to its read and to its guard. */
+export const liveRulesSince = (now: number = Date.now()): string => new Date(now - 2 * 86_400_000).toISOString().slice(0, 10)
 
 export type PricingSource = 'selling' | 'wholesale' | 'promotion' | 'manual'
 export type ManualPricing = { type: 'none' | 'fixed' | 'percent'; value: number }

@@ -1,6 +1,6 @@
 {
  "version": 15,
- "aggregate": "0d869d2ebf44a2c77d0c",
+ "aggregate": "9c958275c3ea5f2d1479",
  "history": [
   {
    "version": 1,
@@ -60,7 +60,7 @@
   },
   {
    "version": 15,
-   "aggregate": "0d869d2ebf44a2c77d0c"
+   "aggregate": "9c958275c3ea5f2d1479"
   }
  ],
  "files": {
@@ -153,15 +153,6 @@
     "function actualKhrMinorUnits": "bedfe65b7bce078fedb9",
     "function actualKhrValue": "6bd026f16a9a72a6978e",
     "function exactDecimalRatio": "23c4e3e44197a1b5d4a4"
-   }
-  },
-  "src/lib/liveRules.ts": {
-   "imports": "e3b0c44298fc1c149afb",
-   "decls": {
-    "const MAX_LIVE_RULES": "51b0416d7437f6fffe60",
-    "const LIVE_RULE_SQL": "4d612bd4f7f319fc8243",
-    "const LIVE_RULES_SQL": "364e9e159e99d82637d2",
-    "const rulesSince": "f9f0f84ba9211bbaea0a"
    }
   },
   "src/lib/moneyPrecision.ts": {
@@ -373,13 +364,16 @@
    }
   },
   "src/lib/saleItemPricing.ts": {
-   "imports": "a5bc657848c962cd6f2e",
+   "imports": "3e3fdd21c462a5b38554",
    "decls": {
     "const SALE_ITEM_PRICING_VERSION": "ac42c10e5d28a59b89e4",
     "const MAX_PRICING_LINES": "589ea63ea5ab15acbcdd",
     "const MAX_PRICING_RULES": "28a54be96e3b9167467a",
     "const MAX_PRICING_UNITS": "a03ae07f5aedb5f9d86f",
     "const MAX_PRICING_SNAPSHOT_BYTES": "7a978596785bf0942e36",
+    "const LIVE_RULE_SQL": "4d612bd4f7f319fc8243",
+    "const LIVE_RULES_SQL": "8cd7c4f3e2e7fcaedb82",
+    "const liveRulesSince": "8396ab8b604845b73c67",
     "function capturePricingProduct": "bd274ead61a0e331b1dc",
     "function capturePricingRule": "800523068ac26682c055",
     "function legacyBounds": "d9dffff5566c5813f101",

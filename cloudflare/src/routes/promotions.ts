@@ -6,7 +6,7 @@ import { changedFields } from '../lib/audit'
 import { hasPermission, getPermissionTier, getActionTier } from '../lib/permissions'
 import { bumpVersion } from '../lib/cache'
 import { normalizePromotionRule, isRuleActive } from '../lib/promotionRules'
-import { LIVE_RULE_SQL, MAX_LIVE_RULES, rulesSince } from '../lib/liveRules'
+import { LIVE_RULE_SQL, liveRulesSince, MAX_PRICING_RULES } from '../lib/saleItemPricing'
 import { normalizeTypedDate } from '../lib/batchCode'
 import { broadcast } from '../durable-objects/broadcastHub'
 import type { Env } from '../index'
@@ -228,11 +228,11 @@ app.get('/rules', requireReadKey('promotions'), async (c) => {
   })))
 })
 
-// A sale prices against every live rule at once (lib/liveRules.ts), so a rule past the limit would stop every sale: it is refused here. An ended or switched-off rule takes no place, and a rule that
+// A sale prices against every live rule at once (lib/saleItemPricing.ts), so a rule past the limit would stop every sale: it is refused here. An ended or switched-off rule takes no place, and a rule that
 // already had its place keeps it. The condition is part of the write, so two saves at the same moment cannot pass it together.
 const RULE_HAS_ROOM = `(NOT (@is_active=1 AND (@ends_at IS NULL OR @ends_at>=@rules_since))
         OR EXISTS (SELECT 1 FROM promotion_rules WHERE id=@rule_id AND ${LIVE_RULE_SQL})
-        OR (SELECT COUNT(*) FROM promotion_rules WHERE ${LIVE_RULE_SQL})<${MAX_LIVE_RULES})`
+        OR (SELECT COUNT(*) FROM promotion_rules WHERE ${LIVE_RULE_SQL})<${MAX_PRICING_RULES})`
 const RULE_LIMIT_REFUSAL = { error: 'There are already 100 promotions switched on. Switch off or delete one first.', code: 'promotion_rule_limit' }
 
 async function ruleHasRoom(db: PromotionDb, params: Record<string, unknown>): Promise<boolean> {
@@ -256,7 +256,7 @@ app.post('/rules', requireAction('promotions', 'manage'), async (c) => {
   const respond: Responder = (row, entityId) => c.json(row ?? { id: entityId, replayed: true })
   const prior = await replayFromReceipt(c, db, receipt, 'promotion_rules', respond)
   if (prior) return prior
-  const room = { is_active: input.is_active, ends_at: input.ends_at, rules_since: rulesSince(), rule_id: null }
+  const room = { is_active: input.is_active, ends_at: input.ends_at, rules_since: liveRulesSince(), rule_id: null }
   const results = await db.batch([
     {
       sql: `INSERT INTO promotion_rules (
@@ -321,7 +321,7 @@ app.put('/rules/:id', requireAction('promotions', 'manage'), async (c) => {
   // search (the promoted-first ordering lives inside them).
   const change = changedFields(current, input as Record<string, unknown>, { keys: Object.keys(input) })
   if (!change) return c.json(current)
-  const room = { is_active: input.is_active, ends_at: input.ends_at, rules_since: rulesSince(), rule_id: id }
+  const room = { is_active: input.is_active, ends_at: input.ends_at, rules_since: liveRulesSince(), rule_id: id }
   const results = await db.batch([
     {
       sql: `UPDATE promotion_rules SET
