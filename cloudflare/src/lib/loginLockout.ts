@@ -45,7 +45,7 @@ export function userIdLockoutKey(userId: number | string): OwnLockoutKey {
 
 // The server's own rows ('#uid:5', '#otp:5') stand in the same column as typed names. An account named "#otp:5" that signed in cleared the wrong codes
 // of account 5, and six wrong tries under that name made account 5 wait. So an own key is a class (nothing that arrives in a request is one), and a
-// typed name of that shape gets one more '#'. Every other name keeps its key: who waits, waits on.
+// typed name of that shape gets one more '#' (sign-in and code pass a fingerprint, typedNameKey, which never has it).
 const OWN_KINDS = ['uid', 'otp'] as const
 class OwnLockoutKey {
   readonly text: string
