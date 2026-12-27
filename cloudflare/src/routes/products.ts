@@ -49,7 +49,7 @@ import { compareCosts, normalizeProductGroupName } from '../lib/productDetailRul
 import type { CostVerdict, MergedCostOutlier } from '../lib/productDetailRule'
 import { captureProductMergeGroupGraph, productMergeGroupGraphGuard, type AtomicMergeGraphReceipt, prepareAtomicMergeGraphReceipt, buildAtomicMergeHistoryStatements, closeStockSessionsStatements, readOpenStockSessions, finalizeAtomicMergeHistory, mergeStateFingerprint, PRODUCT_MERGE_GROUP_ACTION_KIND, PRODUCT_MERGE_GROUP_CHILD_KIND, productMergeGroupPrefixFingerprint, registerMergeFold, registerProductMergeGroupRedo, recordSupplierBackfillSnapshot, MERGE_REPARENT_TABLES, type AtomicMergeKnownIds, type AtomicMergeStatement, type MergeReversal, type MergeStockDisposition, type ProductMergeKeeperChoice } from '../lib/undoAppliers'
 import { INVALID_RESOLVE_CHOICES_CODE, KEEPER_CHOICE_BEFORE_SQL, MERGE_APPLIED_PROBE_SQL, ProductResolveChoiceError, RESOLVE_EDIT_PERMISSION_CODE, keeperChoiceBefore, keeperChoiceStatements, mergeFailedBody, parseProductResolveChoices, resolveChoicesTypeValues, resolveChoiceValues, type ProductResolveChoices, type ResolveChoiceValues } from '../lib/productResolveChoices'
-import { createProductMergeClusterPlan, isMergePriceEditError, MERGE_COST_FIELDS, MERGE_PRICE_EDIT_CODE, MERGE_PRICE_EDIT_MESSAGE, MERGE_PRICE_FIELDS, mergePriceEditError, mergePriceOverrides, parseProductMergeClusterPlan, productMergeCaseKey, productMergeCasAssertion, productMergeNumericError, productMergeSourceUnmovedAssertion, MERGE_CONFLICT_RETRY, productMergePlanKeeperMatches, productMergePlanSourceMemberMatches, resolveProductMergeClusterPlanEconomics, resolveProductMergeEconomics, type ProductMergeClusterPlan, type ProductMergeEconomics, type ProductMergeNumericIssue } from '../lib/productMerge'
+import { createProductMergeClusterPlan, isMergePriceEditError, MERGE_COST_FIELDS, MERGE_PRICE_EDIT_CODE, MERGE_PRICE_EDIT_MESSAGE, MERGE_PRICE_FIELDS, mergePriceEditError, mergePriceOverrides, parseProductMergeClusterPlan, productMergeCaseKey, productMergeCasAssertion, productMergeNumericError, productMergeSourceUnmovedAssertion, MERGE_CONFLICT_RETRY, MERGE_REMOVE_STOCK_CODE, MERGE_REMOVE_STOCK_MESSAGE, productMergePlanKeeperMatches, productMergePlanSourceMemberMatches, resolveProductMergeClusterPlanEconomics, resolveProductMergeEconomics, type ProductMergeClusterPlan, type ProductMergeEconomics, type ProductMergeNumericIssue } from '../lib/productMerge'
 import { sendTelegramEvent } from '../lib/telegram'
 import { PRODUCT_EDIT_ALERT_HEADING, PRODUCT_MERGE_ALERT_HEADING, formatProductEditAlertLines, formatProductMergeAlertLines, productEditAlertFields } from '../lib/productEditAlert'
 import { CATALOG_COST_DERIVE_SQL, COST_MIRROR_COLUMNS, HALF_UP_4DP, isCostRoundingOf, catalogCostRecomputeIfChangedSql, costEntryActorParams, costMirrorSql, typedCostEntriesBeforeWriteSql } from '../lib/catalogCostRecompute'
@@ -8926,6 +8926,7 @@ app.post('/possible-duplicates/merge-batch/preview', async (c) => {
         keep_id: item.keeper.id,
         merge_id: item.discarded.id,
         needs_stock_choice: item.needsStockChoice,
+        may_remove_stock: getActionTier(user, 'inventory', 'adjust') === 'full',
         before: item.before,
         after_by_stock_choice: item.afterByStockChoice,
         state_digest: item.stateDigest,
@@ -10167,6 +10168,9 @@ app.post('/possible-duplicates/merge-batch', async (c) => {
     return c.json({ success: false, code: 'idempotency_conflict', error: 'client_request_id was already used with a different selected merge manifest or stock choice.' }, 409)
   }
 
+  if (request.cases.some((item) => item.stock === 'write_off') && getActionTier(user, 'inventory', 'adjust') !== 'full') {
+    return c.json({ success: false, code: MERGE_REMOVE_STOCK_CODE, error: MERGE_REMOVE_STOCK_MESSAGE }, 403)
+  }
   const canChangeImages = getActionTier(user, 'products', 'image') === 'full'
   if (!run) {
     const previewCases = request.cases.map((item): ProductConflictPreviewCase => {
@@ -10617,6 +10621,7 @@ app.get('/possible-duplicates/merge-preview', async (c) => {
     mergeId,
     stockImpact,
     needsStockChoice: mergeStockImpactNeedsChoice(stockImpact),
+    mayRemoveStock: getActionTier(user, 'inventory', 'adjust') === 'full',
     pricing,
     // Merging closes these stock-in sessions' Undo; said before the reviewer confirms.
     closesStockSessions: closingSessions.map((session) => session.operationId),
@@ -10650,6 +10655,10 @@ app.post('/possible-duplicates/merge', async (c) => {
   // the two words is treated as "no answer given", never as a default.
   const stockChoice: MergeStockDisposition | null =
     body.stock === 'merge' ? 'merge' : body.stock === 'write_off' ? 'write_off' : null
+  const removesStock = stockChoice === 'write_off' || (Array.isArray(body.resolve?.steps) && body.resolve.steps.some((step) => step?.stock === 'write_off'))
+  if (removesStock && getActionTier(user, 'inventory', 'adjust') !== 'full') {
+    return c.json({ success: false, code: MERGE_REMOVE_STOCK_CODE, error: MERGE_REMOVE_STOCK_MESSAGE }, 403)
+  }
   if (!Number.isSafeInteger(keepId) || keepId <= 0 || !Number.isSafeInteger(mergeId) || mergeId <= 0 || keepId === mergeId) {
     return c.json({ error: 'keepId and mergeId (two different ids) are required' }, 400)
   }

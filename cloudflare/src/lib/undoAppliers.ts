@@ -51,6 +51,8 @@ import {
   parseProductMergeClusterPlan,
   resolveProductMergeClusterPlanEconomics,
   type ProductMergeEconomics,
+  MERGE_REMOVE_STOCK_CODE,
+  MERGE_REMOVE_STOCK_MESSAGE,
 } from './productMerge'
 import { PRODUCT_REMOVE_ACTION_KIND, parseProductRemoveSnapshot, productRemovePlanDigest, productRemoveReplayStatements,
   type ProductRemoveOperationRow } from './productDelete'
@@ -393,6 +395,16 @@ async function mergeChoicePermissionError(reversal: MergeReversal, user: Session
   return null
 }
 
+// Redo of a "Remove the stock" merge takes the units off again, so it asks the removal right again.
+function lacksStockRemovalRight(direction: 'undo' | 'redo', reversals: MergeReversal[], user: SessionUser | null | undefined): boolean {
+  return direction === 'redo' && reversals.some((reversal) => reversal.stockDisposition === 'write_off')
+    && (!user || getActionTier(user, 'inventory', 'adjust') !== 'full')
+}
+
+function assertStockRemovalRight(direction: 'undo' | 'redo', reversals: MergeReversal[], user: SessionUser | null | undefined): void {
+  if (lacksStockRemovalRight(direction, reversals, user)) throw new UndoConflictError(MERGE_REMOVE_STOCK_MESSAGE, MERGE_REMOVE_STOCK_CODE)
+}
+
 async function assertMergeChoicePermissions(reversals: MergeReversal[], user: SessionUser | null | undefined): Promise<void> {
   for (const reversal of reversals) {
     const code = await mergeChoicePermissionError(reversal, user)
@@ -411,11 +423,11 @@ export async function mergeReplayPermissionEffects(env: Env, payload: Record<str
   const snap = await readMergeReplayPermissionSnapshot(env, payload)
   return {
     changesProductImages: await mergeReplayImagesFromSnapshot(env, payload, direction, snap),
-    choicePermissionError: await mergeReplayChoicePermissionFromSnapshot(payload, user, snap),
+    choicePermissionError: await mergeReplayChoicePermissionFromSnapshot(payload, user, snap, direction),
   }
 }
 
-async function mergeReplayChoicePermissionFromSnapshot(payload: Record<string, unknown>, user: SessionUser, snap: { payload_json: string } | undefined): Promise<string | null> {
+async function mergeReplayChoicePermissionFromSnapshot(payload: Record<string, unknown>, user: SessionUser, snap: { payload_json: string } | undefined, direction: 'undo' | 'redo'): Promise<string | null> {
   const kind = String(payload.applier || '')
   if (kind !== 'product.merge' && kind !== 'product.merge.bulk') return null
   const snapshotId = Number(payload.snapshot_id || 0)
@@ -425,6 +437,7 @@ async function mergeReplayChoicePermissionFromSnapshot(payload: Record<string, u
     const parsed = JSON.parse(snap.payload_json) as MergeReversal & { reversals?: MergeReversal[] }
     const reversals = kind === 'product.merge.bulk' ? parsed.reversals : [parsed]
     if (!Array.isArray(reversals) || !reversals.length) return 'product_edit_permission_required'
+    if (lacksStockRemovalRight(direction, reversals, user)) return MERGE_REMOVE_STOCK_CODE
     for (const reversal of reversals) {
       const code = await mergeChoicePermissionError(reversal, user)
       if (code) return code
@@ -3468,6 +3481,7 @@ async function replayProductMergeGroup(payload: Record<string, unknown>, ctx: Un
     && (Number(association.history_reversible)!==0 || pendingReceipt.length!==1)) {
     throw new UndoConflictError('The recorded group redo has no pending authoritative receipt.',UNDO_HISTORY_STALE_CODE)
   }
+  assertStockRemovalRight(ctx.direction, children.slice(appliedCount).map((child) => child.reversal), ctx.user)
   if(pointer.mergeVersion===3 && ctx.direction==='redo' && pendingReceipt.length) {
     if(pendingReceipt.length!==1 || pendingReceipt[0].id!==children[appliedCount-1]?.id
       || (terminal ? generation!==expectedGeneration+1 : generation!==expectedGeneration)) {
@@ -4397,6 +4411,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
       }
 
       await assertMergeChoicePermissions([reversal], ctx.user)
+      assertStockRemovalRight(ctx.direction, [reversal], ctx.user)
 
       if (Object.hasOwn(reversal, 'costReviewOutcome') || payload.merge_version === 3 || (reversal.bulkClusterPlan as { version?: unknown } | undefined)?.version === 3) {
         return replayMergeCostReview(payload, ctx, snap, reversal)
@@ -4480,6 +4495,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
       }
       if (!reversals.length) throw new Error('This merge has no saved folds to replay.')
       await assertMergeChoicePermissions(reversals, ctx.user)
+      assertStockRemovalRight(ctx.direction, reversals, ctx.user)
 
       if (ctx.direction === 'undo') {
         if (String(snap.status) !== 'applied') throw new UndoConflictError('This merge has already been undone.', UNDO_ALREADY_DONE_CODE)
