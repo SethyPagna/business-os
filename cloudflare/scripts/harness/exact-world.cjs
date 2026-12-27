@@ -16,29 +16,22 @@ const root = path.resolve(__dirname, '..', '..')
 const sha256 = (text) => createHash('sha256').update(text).digest('hex')
 const D1_MAX_BOUND = 100
 
+let bundleText = null
 let compiled = null
-function workerScript(sourceEdits) {
-  if (compiled && !sourceEdits) return compiled
-  const { buildSync, build } = require('esbuild')
-  void build
-  assert.equal(sourceEdits === undefined || typeof sourceEdits === 'object', true)
-  const fs = require('node:fs')
-  const options = {
+const compile = (text, filename) => new vm.Script(`(function(exports,require,module,setTimeout,caches,fetch,console,Date){${text}\n})`, { filename })
+/** The Worker as one script. `edits`: planted faults for a control, [[from, to], ...] on the bundled text, each `from` exactly once. */
+function workerScript(edits) {
+  bundleText ||= require('esbuild').buildSync({
     entryPoints: [path.join(root, 'src', 'index.ts')], bundle: true, write: false, platform: 'node', format: 'cjs', target: 'es2022',
     conditions: ['workerd', 'worker', 'browser'], external: ['node:*'], logLevel: 'error',
-  }
-  if (!sourceEdits) {
-    compiled = new vm.Script(`(function(exports,require,module,setTimeout,caches,fetch,console){${buildSync(options).outputFiles[0].text}\n})`, { filename: 'worker-bundle.cjs' })
-    return compiled
-  }
-  // Planted faults: { 'lib/x.ts': [[from, to], ...] }, each `from` exactly once. esbuild plugins are async, so a mutant is transpiled from an edited bundle text instead.
-  let text = buildSync(options).outputFiles[0].text
-  for (const [from, to] of sourceEdits.bundle || []) {
-    assert.equal(text.split(from).length, 2, `planted fault must match the bundle once: ${from.slice(0, 80)}`)
+  }).outputFiles[0].text
+  if (!edits?.length) return (compiled ||= compile(bundleText, 'worker-bundle.cjs'))
+  let text = bundleText
+  for (const [from, to] of edits) {
+    assert.equal(text.split(from).length, 2, `a planted fault must match the bundle once: ${from.slice(0, 80)}`)
     text = text.replace(from, () => to)
   }
-  void fs
-  return new vm.Script(`(function(exports,require,module,setTimeout,caches,fetch,console){${text}\n})`, { filename: 'worker-bundle-mutant.cjs' })
+  return compile(text, 'worker-bundle-planted.cjs')
 }
 
 // ---------------------------------------------------------------- D1 over node:sqlite
@@ -60,7 +53,6 @@ class D1Statement {
   execute() {
     if (this.values.length > D1_MAX_BOUND) throw new Error(`D1_ERROR: too many SQL variables at offset 0: SQLITE_ERROR (${this.values.length} bound)`)
     const values = this.values.map(bindable)
-    const { raw } = this.d1
     try {
       const statement = this.d1.statement(this.sql)
       const before = this.d1.totalChanges.get().n
@@ -68,7 +60,6 @@ class D1Statement {
       if (statement.columns().length > 0) results = statement.all(...values)
       else statement.run(...values)
       const after = this.d1.lastInsert.get()
-      void raw
       return { success: true, results, meta: { changes: after.n - before, last_row_id: Number(after.id), changed_db: after.n !== before, rows_read: 0, rows_written: after.n - before, duration: 0 } }
     } catch (error) { throw d1Error(error) }
   }
@@ -151,7 +142,7 @@ const ADMIN_PASSWORD = 'exact-world-first-password-1'
  * @param sourceEdits planted faults for a control: { bundle: [[from, to]] }
  */
 async function createExactWorld({ seed, accounts = {}, sourceEdits, bindings = {}, quiet = true } = {}) {
-  const script = workerScript(sourceEdits)
+  const script = workerScript(sourceEdits?.bundle)
   const raw = new DatabaseSync(':memory:')
   raw.exec('PRAGMA foreign_keys = OFF')
   for (const sql of loadAll()) raw.exec(sql)
@@ -161,20 +152,26 @@ async function createExactWorld({ seed, accounts = {}, sourceEdits, bindings = {
   const sink = quiet ? { log() {}, info() {}, warn: (...a) => logs.push(['warn', a.map(String).join(' ')]), error: (...a) => logs.push(['error', a.map((x) => (x && x.stack) || String(x)).join(' ')]), debug() {} } : console
   const outside = []
 
-  const world = { raw, logs, outside, tokens: {}, users: {} }
+  // `clockMs` moves the Worker's own clock (Date) forward or back; SQLite's datetime('now') keeps the real time.
+  const world = { raw, logs, outside, tokens: {}, users: {}, clockMs: 0 }
+  class WorldDate extends Date {
+    constructor(...args) { if (args.length) super(...args); else super(Date.now() + world.clockMs) }
+    static now() { return Date.now() + world.clockMs }
+  }
 
+  let runBindings = {}
   function instance() {
     const caches = memoryCaches()
     const mod = { exports: {} }
     const refuseFetch = async (input) => { outside.push(String(input?.url ?? input)); throw new TypeError('fetch failed: the exact world has no network') }
     // Back-off sleeps only slow a test down; the order of events stays the same.
     const quickTimeout = (fn, ms, ...args) => setTimeout(fn, ms > 1000 ? ms : 0, ...args)
-    script.runInThisContext()(mod.exports, require, mod, quickTimeout, caches, refuseFetch, sink)
+    script.runInThisContext()(mod.exports, require, mod, quickTimeout, caches, refuseFetch, sink, WorldDate)
     const db = new D1Database(raw, statementCache)
     const env = {
       DB: db, CACHE: memoryKv(), ASSETS: memoryR2(), BROADCAST_HUB: durableObject(), SYNC_UPLOADS: durableObject(),
       PLAN_TIER: 'paid', BUSINESS_OS_PUBLIC_URL: 'https://shop.example.test', BUSINESS_OS_ADMIN_URL: 'https://admin.example.test',
-      BUSINESS_OS_ADMIN_PASSWORD: ADMIN_PASSWORD, EPOCH_SETTLE_MS: '0', ...bindings,
+      BUSINESS_OS_ADMIN_PASSWORD: ADMIN_PASSWORD, EPOCH_SETTLE_MS: '0', ...bindings, ...runBindings,
     }
     return { worker: mod.exports.default, env, db, caches }
   }
@@ -206,6 +203,8 @@ async function createExactWorld({ seed, accounts = {}, sourceEdits, bindings = {
   }
   world.fresh = () => { live = instance() }
   world.live = () => live
+  /** `fn` against a second Worker that remembers nothing (empty caches), on the same rows. */
+  world.withoutMemory = async (fn) => { const remembered = live; live = instance(); try { return await fn() } finally { live = remembered } }
   world.signIn = (name, userId) => {
     const token = `tok-${name}-${sha256(name).slice(0, 12)}`
     world.tokens[name] = token
@@ -228,13 +227,20 @@ async function createExactWorld({ seed, accounts = {}, sourceEdits, bindings = {
     world.signIn(name, world.row('SELECT id FROM users WHERE username=?', name).id)
   }
   if (seed) seedStockFixture(raw, () => seed(world))
+  raw.exec('PRAGMA foreign_keys = ON') // as on D1
   world.fresh()
 
+  /** The read switches as an administrator leaves them: the named ones on, every other one off. */
+  world.setSwitches = (names) => raw.prepare("INSERT OR REPLACE INTO system_flags(key,value) VALUES('read_switches',?)")
+    .run(JSON.stringify({ epoch: 1, set_at: '2026-11-04T00:00:00.000Z', set_by: 1, switches: Object.fromEntries(names.map((name) => [name, 'on'])) }))
+
   /** Everything `fn` does, on a fresh Worker, is taken back afterwards. */
-  world.run = async (fn) => {
+  world.run = async (fn, { bindings: more = {} } = {}) => {
+    runBindings = more
     raw.exec('BEGIN')
     world.fresh()
     logs.length = 0
+    world.clockMs = 0
     try { return await fn(world) } finally { raw.exec('ROLLBACK') }
   }
   world.dispose = () => { statementCache.clear(); raw.close() }

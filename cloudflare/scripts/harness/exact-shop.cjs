@@ -59,6 +59,15 @@ async function createExactShop(options = {}) {
   let sequence = 0
   shop.key = (tag = 'k') => `${tag}-${String(++sequence).padStart(6, '0')}`
   shop.resetKeys = () => { sequence = 0 }
+  /** Shop settings for one run (call it inside world.run, before the first request). */
+  shop.configure = ({ rate: runRate = rate, changeRate = runRate, tax = false, switches = [], torn = false, wide = false, plant } = {}) => {
+    Object.assign(shop, { rate: runRate, tax, switches, torn, wide })
+    if (torn) world.stockWrite(() => { for (const [id, product, units] of [[501, 105, 5], [502, 101, 3]]) world.exec(`INSERT INTO damaged_stock_lots(id,product_id,branch_id,quantity,quantity_remaining,reason) VALUES(${id},${product},${SHOP},${units},${units},'torn')`) })
+    for (const [key, value] of [['exchange_rate', runRate], ['change_exchange_rate', changeRate], ['tax_enabled', tax ? 'true' : 'false']]) world.raw.prepare('UPDATE settings SET value=? WHERE key=?').run(String(value), key)
+    if (plant) world.exec(plant)
+    world.setSwitches(switches)
+    world.fresh()
+  }
 
   // ---------------------------------------------------------------- one request, remembered for a failure report
   shop.call = async (method, url, body, options2 = {}) => {
@@ -96,33 +105,19 @@ async function createExactShop(options = {}) {
   // ---------------------------------------------------------------- the actions
   const owner = (as) => ({ version: 1, actor_id: world.users[as], organization_id: organization?.id ?? null, authority: 'http://localhost', runtime: 'cloudflare-workers' })
   const line = (item, index, key) => ({
-    product_id: item.product, quantity: item.quantity, branch_id: item.branch ?? SHOP, ...(item.batch ? { batch_id: item.batch } : {}), client_line_key: `${key}-l${index + 1}`,
+    product_id: item.product, quantity: item.quantity, branch_id: item.branch ?? SHOP, ...(item.batch ? { batch_id: item.batch } : {}), ...(item.damaged ? { damaged_lot_id: item.damaged } : {}), client_line_key: `${key}-l${index + 1}`,
     pricing_source: item.price != null ? 'manual' : item.wholesale ? 'wholesale' : 'selling', ...(item.price != null ? { selling_price_input_usd: item.price } : {}),
     ...(item.discount ? { manual_discount_type: item.discount.type, manual_discount_value: item.discount.value } : {}), pricing_quote: { ...NO_QUOTE },
   })
-  /** What the sale will cost, as the till shows it before payment (the server prices it; nothing is saved). */
-  shop.saleTotal = (items, extra = {}) => {
-    let cents = 0n
-    void extra
-    for (const item of items) {
-      const product = PRODUCTS.find((p) => p.id === item.product)
-      const unit = BigInt(Math.round((item.price ?? (item.wholesale ? product.wholesale : product.usd)) * 1e4))
-      let total = unit * BigInt(item.quantity)
-      if (item.discount?.type === 'fixed') total -= BigInt(Math.round(item.discount.value * 1e4))
-      if (item.discount?.type === 'percent') total -= total * BigInt(Math.round(item.discount.value * 100)) / 10000n
-      cents += total
-    }
-    return Number(cents) / 1e4
-  }
-  shop.sell = async ({ items, status = 'completed', payment = [], customer, key = shop.key('sale'), extra = {}, as = shop.as }) => {
+  shop.saleRequest = ({ items, status = 'completed', payment = [], customer, key = shop.key('sale'), extra = {}, as = shop.as }) => {
     const usd = payment.reduce((sum, row) => sum + (row.amount_usd || 0), 0), khr = payment.reduce((sum, row) => sum + (row.amount_khr || 0), 0)
-    const request = {
-      branch_id: SHOP, money_precision_version: 1, sale_status: status, exchange_rate: rate, payment_currency: 'USD', client_request_id: key, offline_owner: owner(as),
+    return {
+      branch_id: SHOP, money_precision_version: 1, sale_status: status, exchange_rate: shop.rate, payment_currency: 'USD', client_request_id: key, offline_owner: owner(as),
       ...(customer ? { customer_id: customer } : {}), items: items.map((item, index) => line(item, index, key)),
       ...(payment.length ? { payment_method: payment.map((row) => row.method).join(' + '), payment_details: payment } : {}), amount_paid_usd: Math.round(usd * 100) / 100, amount_paid_khr: khr, ...extra,
     }
-    return shop.reviewed('POST', '/api/sales', request, { as })
   }
+  shop.sell = (sale) => shop.reviewed('POST', '/api/sales', shop.saleRequest(sale), { as: sale.as ?? shop.as })
   shop.saleRow = (id) => world.row('SELECT * FROM sales WHERE id=?', id)
   shop.saleItems = (id) => world.rows('SELECT * FROM sale_items WHERE sale_id=? ORDER BY id', id)
   shop.settle = (id, payment, { status = 'completed', key = shop.key('pay'), ...extra } = {}) => shop.call('PATCH', `/api/sales/${id}/status`,
@@ -158,6 +153,15 @@ async function createExactShop(options = {}) {
   shop.adjust = (body, key = shop.key('adjust')) => shop.call('POST', '/api/inventory/adjust', { reason: 'Exact walk', client_request_id: key, ...body })
   shop.setLot = (product, branch, batch, quantity, key) => shop.adjust({ productId: product, branchId: branch, type: 'set', setScope: 'lot', batchId: batch, quantity, expectedLotQuantity: shop.lot(batch, branch), expectedBranchQuantity: shop.stock(product, branch) }, key)
   shop.setBranch = (product, branch, quantity, key) => shop.adjust({ productId: product, branchId: branch, type: 'set', setScope: 'branch', quantity, expectedBranchQuantity: shop.stock(product, branch) }, key)
+  shop.clear = (products, key = shop.key('clear')) => shop.call('POST', '/api/inventory/clear', { client_request_id: key, reason: 'Exact walk', products: products.map((id) => ({ productId: id, shown: shop.stock(id, SHOP) + shop.stock(id, STORE) })) })
+  shop.stockIn = (lines, key = shop.key('session')) => shop.call('POST', '/api/inventory/sessions', { client_request_id: key, mode: 'stock_in', items: lines.map((l, i) => ({
+    line_id: `line-${String(i + 1).padStart(4, '0')}`, kind: 'receive', product_id: l.product, branch_id: l.branch, quantity: l.quantity, received_date: l.date, unit_cost_usd: l.cost, supplier_name: 'Supplier One', payment_status: 'paid' })) })
+  shop.transferBulk = ({ from, to, items, key = shop.key('trb') }) => shop.call('POST', '/api/branches/transfer-bulk', { transfer_provenance_version: 1, fromBranchId: from, toBranchId: to, reason: 'Exact walk', client_request_id: key, items: items.map((i) => ({ productId: i.product, quantity: i.quantity, ...(i.batch ? { batchId: i.batch } : {}) })) })
+  shop.bulkStatus = (ids, target, extra = {}, key = shop.key('bulkst')) => shop.call('POST', '/api/sales/bulk-status', { client_request_id: key, target_status: target, ...(target === 'cancelled' ? { cancel_reason: 'mistake' } : {}), ...extra,
+    items: ids.map((id) => { const row = shop.saleRow(id); return { id, expected_status: row.sale_status, expected_updated_at: row.updated_at } }) })
+  shop.count = (branch, lines, key = shop.key('count')) => shop.call('POST', '/api/inventory-checks/submissions', { branchId: branch, requestId: key, lines })
+  shop.approveCount = (id, productIds, key = shop.key('approve')) => shop.call('POST', `/api/inventory-checks/sessions/${id}/approval`, { decision: 'approve', productIds, requestId: key })
+  shop.expense = (body, key = shop.key('fee')) => shop.call('POST', '/api/fees', { client_request_id: key, fee_money_version: 1, fee_type: 'other', label: 'Walk', branch_id: SHOP, fee_date: new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10), amount_usd: 0, amount_khr: 0, ...body })
   shop.revertMovement = (id) => shop.call('POST', `/api/inventory/movements/${id}/revert`, { client_request_id: shop.key('rev'), reason: 'Exact walk' })
   shop.history = (id) => world.row('SELECT * FROM action_history WHERE id=?', id)
   shop.lastHistory = () => world.row('SELECT * FROM action_history ORDER BY id DESC LIMIT 1')

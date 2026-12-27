@@ -1,0 +1,614 @@
+'use strict'
+// Random walks over the shop of harness/exact-shop.cjs. A walk is a list of steps { kind, seed }; each step picks what it does from its own seed and the shop as it finds
+// it, so any step can be left out and the rest still make sense. That is what lets a failing walk be shortened to the fewest steps that still fail.
+//
+// After every step the whole shop is recounted from the raw rows (`recount`) and compared with a second set of books kept here by the meaning of each action (`books`):
+// a sale of three takes three from the branch, a cancel brings back what is still out, an undo gives the exact start.
+const { SHOP, STORE, PRODUCTS, CUSTOMERS, COURIER } = require('./exact-shop.cjs')
+
+function random(seed) {
+  let a = seed >>> 0
+  const next = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32 }
+  next.int = (low, high) => low + Math.floor(next() * (high - low + 1))
+  next.pick = (list) => list[Math.floor(next() * list.length)]
+  next.chance = (p) => next() < p
+  return next
+}
+class WalkFailure extends Error { constructor(rule, message) { super(`${rule}: ${message}`); this.rule = rule } }
+const fail = (rule, message) => { throw new WalkFailure(rule, message) }
+
+const units4 = (value) => Math.round(Number(value) * 1e4)
+const cents = (value) => Math.round(Number(value) * 100)
+const halfUpCents = (u4) => Math.floor((u4 + 50) / 100)
+const near = (a, b) => Math.abs(Number(a) - Number(b)) < 1e-6
+
+// What nets stock down, written here on purpose instead of read from the app. A damaged return goes to the damaged shelf (damaged_stock_lots), never to sellable stock.
+const OUT = new Set(['remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out', 'row_move_out', 'move_out', 'write_off', 'damage_out', 'replacement_out', 'out'])
+/** What one movement does: [good units, damaged units]. A tagged removal lays good units on the damaged shelf; the same word with a sale behind it is a damaged unit sold. */
+function effect({ type, quantity, reference }) {
+  const n = Math.abs(quantity)
+  if (type === 'damage_out') return reference == null ? [-n, n] : [0, -n]
+  if (type === 'damage_in') return [0, n]
+  if (type === 'damage_reversal') return [0, -n]
+  return [OUT.has(type) ? -n : n, 0]
+}
+
+// ---------------------------------------------------------------- photographs
+const PLACE = '(SELECT COUNT(*) FROM sale_items x WHERE x.sale_id=i.sale_id AND x.id<=i.id)'
+const PHOTO = {
+  products: 'SELECT id,stock_quantity,cost_price_usd,selling_price_usd,is_active FROM products ORDER BY id',
+  branch_stock: 'SELECT product_id,branch_id,quantity FROM branch_stock WHERE quantity<>0 ORDER BY 1,2',
+  lots: 'SELECT batch_id,branch_id,quantity FROM branch_batch_stock WHERE quantity<>0 ORDER BY 1,2',
+  batches: `SELECT id,variant_product_id,received_at,is_active,unit_cost_usd,supplier_name,payment_status,received_quantity,received_cost_usd FROM product_batches
+    WHERE is_active=1 OR EXISTS(SELECT 1 FROM branch_batch_stock b WHERE b.batch_id=product_batches.id AND b.quantity<>0) ORDER BY id`,
+  damaged: 'SELECT product_id,branch_id,batch_id,quantity_remaining FROM damaged_stock_lots WHERE quantity_remaining<>0 ORDER BY id',
+  sales: `SELECT id,sale_status,return_state,delivery_pending,subtotal_usd,discount_usd,tax_usd,total_usd,total_khr,calculated_total_usd,rounding_adjustment_usd,amount_paid_usd,amount_paid_khr,change_usd,change_khr,change_is_actual,
+    payment_method,payment_details,is_delivery,delivery_fee_usd,delivery_fee_paid_by,delivery_actual_cost_usd,customer_id,membership_points_redeemed,membership_discount_usd FROM sales ORDER BY id`,
+  // A line is named by its sale and its place in it: a redo writes the line again and gives it a new row number.
+  sale_items: `SELECT sale_id,${PLACE} AS place,product_id,quantity,applied_price_usd,total_usd,total_khr,manual_discount_usd,returned_quantity,batch_id,damaged_lot_id FROM sale_items i ORDER BY 1,2`,
+  taken: `SELECT i.sale_id,${PLACE} AS place,a.batch_id,a.branch_id,SUM(a.quantity-a.released_quantity) AS held FROM sale_item_batch_allocations a JOIN sale_items i ON i.id=a.sale_item_id GROUP BY 1,2,3,4 HAVING held<>0 ORDER BY 1,2,3,4`,
+  returns: 'SELECT id,sale_id,status,total_refund_usd,total_refund_khr,owed_reduction_usd,refund_currency,replacement_sale_id FROM returns ORDER BY id',
+  return_items: 'SELECT id,return_id,product_id,quantity,total_usd,stock_action FROM return_items ORDER BY id',
+  points: 'SELECT id,customer_id,points,voided_at IS NOT NULL AS voided FROM loyalty_point_adjustments ORDER BY id',
+  fees: 'SELECT id,fee_type,amount_usd,amount_khr,sale_id FROM fees ORDER BY id',
+}
+const APPENDED = { movements: 'SELECT COUNT(*) AS n FROM inventory_movements', history: "SELECT COUNT(*) AS n FROM action_history", sales: 'SELECT COUNT(*) AS n FROM sales', returns: 'SELECT COUNT(*) AS n FROM returns', amendments: 'SELECT COUNT(*) AS n FROM sale_amendments' }
+function photograph(world, withCounts = false) {
+  const photo = {}
+  for (const [name, sql] of Object.entries(PHOTO)) photo[name] = JSON.stringify(world.rows(sql))
+  if (withCounts) for (const [name, sql] of Object.entries(APPENDED)) photo[`count of ${name}`] = String(world.row(sql).n)
+  return photo
+}
+function difference(before, after) {
+  const out = []
+  for (const name of Object.keys(before)) {
+    if (before[name] === after[name]) continue
+    if (name.startsWith('count')) { out.push(`${name}: ${before[name]} -> ${after[name]}`); continue }
+    const a = JSON.parse(before[name]).map((r) => JSON.stringify(r)), b = JSON.parse(after[name]).map((r) => JSON.stringify(r))
+    out.push(`${name}: was ${a.filter((r) => !b.includes(r)).slice(0, 3).join(' ') || '(nothing)'} now ${b.filter((r) => !a.includes(r)).slice(0, 3).join(' ') || '(nothing)'}`)
+  }
+  return out.join(' | ')
+}
+
+// ---------------------------------------------------------------- the books kept by meaning
+// Damaged goods are a second shelf of the shop: a unit sold from it goes back to it, and never among the good ones.
+const TORN = 'torn'
+const torn = (shop, product) => Number(shop.world.row('SELECT COALESCE(SUM(quantity_remaining),0) AS n FROM damaged_stock_lots WHERE product_id=?', product).n)
+const shelf = (line) => (line.damaged_lot_id ? TORN : SHOP)
+function newBooks(shop) {
+  const stock = new Map()
+  for (const p of PRODUCTS) { for (const b of [SHOP, STORE]) stock.set(`${p.id}:${b}`, shop.stock(p.id, b)); stock.set(`${p.id}:${TORN}`, torn(shop, p.id)) }
+  return { stock, seedStock: new Map(stock), drawer: { usd: 0, khr: 0 }, cash: new Map(), undo: [], redo: [] }
+}
+const move = (books, product, branch, units) => { const key = `${product}:${branch}`; books.stock.set(key, (books.stock.get(key) ?? 0) + units) }
+
+/** Units of each line still out with the customer: sold, less what active returns brought back. */
+function stillOut(shop, saleId) {
+  return shop.world.rows(`SELECT si.id,si.product_id,si.quantity,si.damaged_lot_id,COALESCE((SELECT SUM(ri.quantity) FROM return_items ri JOIN returns r ON r.id=ri.return_id
+    WHERE ri.sale_item_id=si.id AND COALESCE(r.status,'completed')<>'cancelled'),0) AS back FROM sale_items si WHERE si.sale_id=?`, saleId)
+}
+
+// ---------------------------------------------------------------- recount from the raw rows
+async function recount(shop, books, { drawer = false, revenue = false } = {}) {
+  const { world } = shop
+  for (const [table, column] of [['branch_stock', 'quantity'], ['branch_batch_stock', 'quantity'], ['products', 'stock_quantity'], ['damaged_stock_lots', 'quantity_remaining']]) {
+    const bad = world.rows(`SELECT * FROM ${table} WHERE ${column}<0 LIMIT 1`)[0]
+    if (bad) fail('nothing negative', `${table} ${JSON.stringify(bad)}`)
+  }
+  const permit = world.row("SELECT COUNT(*) AS n FROM system_flags WHERE key='stock_transaction_permit'").n
+  if (permit) fail('stock permit released', 'a stock permit was left behind')
+  for (const row of world.rows('SELECT p.id,p.stock_quantity AS total,COALESCE((SELECT SUM(quantity) FROM branch_stock WHERE product_id=p.id),0) AS branches FROM products p')) {
+    if (!near(row.total, row.branches)) fail('product equals its branches', `product ${row.id}: ${row.total} against ${row.branches}`)
+  }
+  const dated = new Map(world.rows(`SELECT pb.variant_product_id||':'||bbs.branch_id AS k,SUM(bbs.quantity) AS n FROM branch_batch_stock bbs JOIN product_batches pb ON pb.id=bbs.batch_id GROUP BY k`).map((r) => [r.k, r.n]))
+  const signed = new Map()
+  for (const row of world.rows('SELECT product_id,branch_id,movement_type AS type,quantity,reference_id AS reference FROM inventory_movements')) {
+    const [good, damaged] = effect(row)
+    for (const [key, units] of [[`${row.product_id}:${row.branch_id}`, good], [`${row.product_id}:${TORN}`, damaged]]) if (units) signed.set(key, (signed.get(key) ?? 0) + units)
+  }
+  for (const [key, expected] of books.stock) {
+    const [product, branch] = key.split(':').map(Number)
+    if (key.endsWith(TORN)) { if (!near(torn(shop, product), expected)) fail('damaged shelf is what the actions mean', `product ${product}: ${torn(shop, product)}, the actions add up to ${expected}`); if (!near(expected, books.seedStock.get(key) + (signed.get(key) ?? 0))) fail('every change has a movement', `damaged shelf, product ${product}: ${expected}, start and movements give ${books.seedStock.get(key) + (signed.get(key) ?? 0)}`); continue }
+    const live = shop.stock(product, branch)
+    if (!near(live, expected)) fail('stock is what the actions mean', `product ${product} branch ${branch}: ${live}, the actions add up to ${expected}`)
+    if (!near(live, dated.get(key) ?? 0)) fail('branch equals its received dates', `product ${product} branch ${branch}: ${live} against ${dated.get(key) ?? 0} on received dates`)
+    const explained = books.seedStock.get(key) + (signed.get(key) ?? 0)
+    if (!near(live, explained)) fail('every change has a movement', `product ${product} branch ${branch}: ${live}, start and movements give ${explained}`)
+  }
+  recountMoney(shop, books)
+  if (drawer) await recountDrawer(shop, books)
+  if (revenue) await recountRevenue(shop)
+}
+
+function recountMoney(shop) {
+  const { world } = shop
+  const lines = new Map()
+  for (const item of world.rows('SELECT * FROM sale_items ORDER BY id')) { if (!lines.has(item.sale_id)) lines.set(item.sale_id, []); lines.get(item.sale_id).push(item) }
+  const held = new Map(world.rows('SELECT sale_item_id AS i,SUM(quantity-released_quantity) AS n FROM sale_item_batch_allocations GROUP BY i').map((r) => [r.i, r.n]))
+  const back = new Map(world.rows("SELECT ri.sale_item_id AS i,SUM(ri.quantity) AS n FROM return_items ri JOIN returns r ON r.id=ri.return_id WHERE COALESCE(r.status,'completed')<>'cancelled' GROUP BY i").map((r) => [r.i, r.n]))
+  const refunds = new Map(world.rows("SELECT sale_id AS s,SUM(ROUND(total_refund_usd*10000)) AS n,SUM(ROUND(owed_reduction_usd*10000)) AS lowered FROM returns WHERE COALESCE(status,'completed')<>'cancelled' GROUP BY s").map((r) => [r.s, r]))
+  for (const sale of world.rows('SELECT * FROM sales ORDER BY id')) {
+    const items = lines.get(sale.id) ?? []
+    const at = `sale ${sale.id} (${sale.sale_status})`
+    if (!items.length) fail('a sale has its lines', `${at} has none`)
+    const subtotal = items.reduce((sum, item) => sum + units4(item.total_usd), 0)
+    if (subtotal !== units4(sale.subtotal_usd)) fail('subtotal is the sum of its lines', `${at}: ${sale.subtotal_usd} against ${subtotal / 1e4}`)
+    const fee = sale.is_delivery && sale.delivery_fee_paid_by !== 'store' ? units4(sale.delivery_fee_usd) : 0
+    const exact = subtotal - units4(sale.discount_usd) - units4(sale.membership_discount_usd) + units4(sale.tax_usd) + fee
+    if (cents(sale.total_usd) !== halfUpCents(exact)) fail('total is lines, discount, tax and delivery', `${at}: ${sale.total_usd} against ${exact / 1e4}`)
+    if (units4(sale.calculated_total_usd) !== exact) fail('calculated total', `${at}: ${sale.calculated_total_usd} against ${exact / 1e4}`)
+    if (units4(sale.total_usd) - units4(sale.calculated_total_usd) !== units4(sale.rounding_adjustment_usd)) fail('rounding is the difference', `${at}: ${sale.total_usd} ${sale.calculated_total_usd} ${sale.rounding_adjustment_usd}`)
+    if (!near(sale.total_khr, Number(sale.total_usd) * Number(sale.exchange_rate))) fail('riel total follows the rate', `${at}: ${sale.total_khr} for ${sale.total_usd} at ${sale.exchange_rate}`)
+    for (const item of items) {
+      const gone = back.get(item.id) ?? 0
+      if (gone > item.quantity + 1e-9) fail('no more back than sold', `${at} line ${item.id}: ${gone} of ${item.quantity}`)
+      if (!(units4(item.total_usd) >= 0)) fail('no negative line', `${at} line ${item.id}: ${item.total_usd}`)
+      if (item.damaged_lot_id) continue
+      const holds = held.get(item.id) ?? 0
+      const expected = sale.sale_status === 'cancelled' ? 0 : item.quantity
+      if (sale.sale_status !== 'cancelled' && holds > expected + 1e-9) fail('a line holds what it sold', `${at} line ${item.id}: received dates give ${holds}, sold ${expected}`)
+      if (sale.sale_status === 'cancelled' && holds > gone + 1e-9 && holds > 1e-9) fail('a cancelled line holds nothing', `${at} line ${item.id}: still ${holds}`)
+      if (sale.sale_status !== 'cancelled' && holds + gone < expected - 1e-9) fail('a line holds what it sold', `${at} line ${item.id}: received dates give ${holds}, ${gone} came back, sold ${expected}`)
+    }
+    let details = []
+    try { details = JSON.parse(sale.payment_details || '[]') || [] } catch { fail('payment rows are readable', at) }
+    if (details.length) {
+      const usd = details.reduce((sum, row) => sum + cents(row.amount_usd || 0), 0), khr = details.reduce((sum, row) => sum + Number(row.amount_khr || 0), 0)
+      if (usd !== cents(sale.amount_paid_usd) || !near(khr, sale.amount_paid_khr)) fail('paid is the sum of its payments', `${at}: ${sale.amount_paid_usd}/${sale.amount_paid_khr} against ${usd / 100}/${khr}`)
+    }
+    if (Number(sale.change_usd) < 0 || Number(sale.change_khr) < 0) fail('no negative change', `${at}: ${sale.change_usd}/${sale.change_khr}`)
+    const refund = refunds.get(sale.id)
+    if (refund && refund.n > units4(sale.total_usd) + 50) fail('refunds stay within the sale', `${at}: ${refund.n / 1e4} of ${sale.total_usd}`)
+    const all = items.every((item) => near(back.get(item.id) ?? 0, item.quantity))
+    if (refund && all && Math.abs(refund.n - (units4(sale.total_usd) - fee)) > 50) fail('everything back is everything refunded', `${at}: refunded ${refund.n / 1e4}, the goods cost ${(units4(sale.total_usd) - fee) / 1e4}`)
+    const state = sale.return_state ?? null
+    const some = items.some((item) => (back.get(item.id) ?? 0) > 0)
+    const expectedState = !some ? null : all ? 'full' : 'partial'
+    if (sale.sale_status !== 'cancelled' && state !== expectedState) fail('the return tag tells the truth', `${at}: ${state}, the returns say ${expectedState}`)
+  }
+}
+
+/** Revenue as the shop defines it: goods sold less discounts and refunds; tax and delivery apart; a cancelled sale counts for nothing. Not Paid sales count. */
+async function recountRevenue(shop) {
+  const { world } = shop
+  let exact = 0, count = 0
+  for (const sale of world.rows("SELECT * FROM sales WHERE sale_status<>'cancelled'")) { count += 1; exact += units4(sale.total_usd) - units4(sale.tax_usd) - (sale.is_delivery && sale.delivery_fee_paid_by !== 'store' ? units4(sale.delivery_fee_usd) : 0) }
+  for (const row of world.rows("SELECT * FROM returns WHERE COALESCE(status,'completed')<>'cancelled'")) {
+    const sale = shop.saleRow(row.sale_id)
+    if (sale.sale_status === 'cancelled') continue
+    // A refund gives the tax of its goods back too; tax was never revenue, so only the goods part comes off.
+    const goods = units4(sale.subtotal_usd) - units4(sale.discount_usd) - units4(sale.membership_discount_usd), tax = units4(sale.tax_usd)
+    exact -= tax ? (units4(row.total_refund_usd) * goods) / (goods + tax) : units4(row.total_refund_usd)
+  }
+  const today = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10)
+  const range = `startDate=${today}&endDate=${today}`
+  const answers = new Map()
+  const get = async (url) => { if (!answers.has(url)) { const answer = await world.send('GET', url); if (answer.status !== 200) fail('the server answers', `${url} ${answer.status} ${answer.text.slice(0, 200)}`); answers.set(url, answer.json) } return answers.get(url) }
+  const total = (rows, field = 'revenue_usd') => rows.reduce((sum, row) => sum + Number(row[field] || 0), 0)
+  const grouped = (by) => async () => { const answer = await get(`/api/reports/grouped?by=${by}&${range}`); return total(answer.rows ?? answer.items ?? answer.groups) }
+  const roads = {
+    'Sales list': async () => (await get('/api/sales/stats')).revenue_usd,
+    'Sales strip': async () => (await get(`/api/sales/stats-strip?${range}`)).totals.revenue_usd,
+    'Sales by day': async () => total((await get(`/api/sales/daily-report?${range}`)).days),
+    'One day': async () => (await get(`/api/sales/day-report?date=${today}`)).totals.revenue_usd,
+    'One day, its sales': async () => total((await get(`/api/sales/day-report?date=${today}`)).sales),
+    Dashboard: async () => (await get(`/api/analytics?${range}`)).totals.revenue_usd,
+    'Dashboard first screen': async () => (await get(`/api/dashboard/startup?${range}`)).analytics.totals.revenue_usd,
+    'Dashboard by period': async () => total((await get(`/api/analytics?${range}`)).periodData),
+    'Dashboard by payment': async () => total((await get(`/api/analytics?${range}`)).byPayment),
+    'Dashboard by branch': async () => total((await get(`/api/analytics?${range}`)).byBranch),
+    'Dashboard by hour': async () => total((await get(`/api/analytics?${range}`)).hourlyDist),
+    Reports: async () => (await get(`/api/reports/overview?${range}`)).sales.totals.revenue_usd,
+    'Reports by period': async () => total((await get(`/api/reports/periods?${range}`)).rows),
+    'Sales export': async () => (await get(`/api/sales/export?${range}`)).summary.net_revenue_usd,
+    ...Object.fromEntries(['customer', 'cashier', 'payment_method', 'hour', 'weekday', 'branch'].map((by) => [`Reports by ${by}`, grouped(by)])),
+  }
+  for (const [name, read] of Object.entries(roads)) {
+    const shown = await read()
+    // Each sale and refund is stored to four decimals and each row of a page rounds its own sum once.
+    if (!(Math.abs(units4(shown) - exact) <= 100 + 2 * count)) fail('revenue is one figure everywhere', `${name} shows ${shown}, the records give ${exact / 1e4}`)
+  }
+}
+
+/** The box as a person would count it: opening money, cash taken less change on every sale that stands, cash refunds that stand. */
+async function recountDrawer(shop, books) {
+  const { world } = shop
+  if (!books.shift) return
+  let usd = 100 * 100, khr = 400000
+  for (const sale of world.rows("SELECT * FROM sales WHERE sale_status<>'cancelled'")) {
+    const details = JSON.parse(sale.payment_details || '[]') || []
+    for (const row of details) if (row.method === 'Cash') { usd += cents(row.amount_usd || 0); khr += Number(row.amount_khr || 0) }
+    if (Number(sale.change_is_actual) === 1) { usd -= cents(sale.change_usd); khr -= Number(sale.change_khr) }
+    if (sale.delivery_actual_cost_usd > 0) usd -= cents(sale.delivery_actual_cost_usd)
+  }
+  for (const row of world.rows("SELECT * FROM returns WHERE COALESCE(status,'completed')<>'cancelled'")) {
+    const cash = units4(row.total_refund_usd) - units4(row.owed_reduction_usd)
+    if (row.refund_currency === 'KHR') khr -= row.total_refund_usd > 0 ? Math.floor((row.total_refund_khr * cash) / units4(row.total_refund_usd) / 100 + 1e-9) * 100 : 0
+    else usd -= halfUpCents(cash)
+  }
+  for (const row of world.rows('SELECT * FROM fees')) { usd -= cents(row.amount_usd); khr -= Number(row.amount_khr) }
+  world.clockMs = 5000
+  const answer = await world.send('GET', `/api/shifts/${books.shift}/history`)
+  world.clockMs = 0
+  const drawer = answer.json?.shift?.reconciliation
+  if (!drawer) fail('the shift shows its drawer', `${answer.status} ${answer.text.slice(0, 200)}`)
+  if (Math.abs(cents(drawer.expected.usd) - usd) > 1 || Math.abs(drawer.expected.khr - khr) > 1) {
+    fail('the drawer equals the shift', `the shift expects ${drawer.expected.usd} and ${drawer.expected.khr} riel, the records give ${usd / 100} and ${khr} ${JSON.stringify(drawer)}`)
+  }
+}
+
+// ---------------------------------------------------------------- the steps
+const someSale = (shop, r, where = '1=1') => { const rows = shop.world.rows(`SELECT * FROM sales WHERE ${where} ORDER BY id DESC LIMIT 12`); return rows.length ? r.pick(rows) : null }
+const basket = (shop, r, max = 3, damaged = false) => Array.from({ length: r.int(1, max) }, () => {
+  const product = r.pick(PRODUCTS)
+  if (damaged && r.chance(0.2)) { const held = shop.world.rows('SELECT * FROM damaged_stock_lots WHERE quantity_remaining>0 AND branch_id=1'); if (held.length) { const lot = r.pick(held); return { product: lot.product_id, quantity: r.int(1, lot.quantity_remaining), damaged: lot.id } } }
+  const have = shop.stock(product.id, SHOP)
+  const item = { product: product.id, quantity: r.chance(0.04) ? have + r.int(1, 3) : r.int(1, Math.max(1, Math.min(9, have))) }
+  if (r.chance(0.35)) { const lots = shop.lots(product.id, SHOP); if (lots.length) { const lot = r.pick(lots); item.batch = lot.batch; item.quantity = Math.min(item.quantity, lot.quantity) } }
+  if (product.wholesale && r.chance(0.5)) item.wholesale = true
+  else if (r.chance(0.12)) item.price = r.pick([0.99, 2.25, 3.333, 7, 11.11])
+  if (r.chance(0.15)) item.discount = r.chance(0.5) ? { type: 'percent', value: r.pick([5, 10, 12.5, 33]) } : { type: 'fixed', value: r.pick([0.1, 0.25, 0.33]) }
+  return item
+})
+/** Money for `totalUsd`, the way it reaches a till: exact, too much with change, riel, both, by bank. */
+function tender(shop, r, totalUsd) {
+  const total = cents(totalUsd)
+  const way = r.pick(['exact', 'over', 'over', 'riel', 'both', 'bank', 'split'])
+  if (total <= 0) return { payment: [], change: {} }
+  if (way === 'exact') return { payment: [{ method: 'Cash', amount_usd: total / 100 }], change: {} }
+  if (way === 'bank') return { payment: [{ method: 'ABA', amount_usd: total / 100 }], change: {} }
+  if (way === 'split' && total > 1) { const part = r.int(1, total - 1); return { payment: [{ method: 'ABA', amount_usd: part / 100 }, { method: 'Cash', amount_usd: (total - part) / 100 }], change: {} } }
+  if (way === 'riel') return { payment: [{ method: 'Cash', amount_khr: Math.ceil((total * shop.rate) / 100 / 100) * 100 }], change: {} }
+  if (way === 'both' && total > 100) { const dollars = Math.floor(total / 100); return { payment: [{ method: 'Cash', amount_usd: dollars, amount_khr: Math.ceil(((total - dollars * 100) * shop.rate) / 100 / 100) * 100 }], change: {} } }
+  const note = [500, 1000, 2000, 5000, 10000, 20000].find((n) => n >= total) ?? Math.ceil(total / 10000) * 10000
+  const surplus = note - total
+  if (!surplus) return { payment: [{ method: 'Cash', amount_usd: note / 100 }], change: {} }
+  const rielChange = r.chance(0.4)
+  return { payment: [{ method: 'Cash', amount_usd: note / 100 }], change: { change_is_actual: true, ...(rielChange ? { change_usd: Math.floor(surplus / 100), change_khr: Math.round(((surplus % 100) * shop.rate) / 100 / 100) * 100 } : { change_usd: surplus / 100, change_khr: 0 }) } }
+}
+/** What this basket costs, from the server's own refusal of an unquoted sale (nothing is saved by asking). */
+async function priced(shop, items, extra) {
+  const probe = await shop.world.send('POST', '/api/sales', shop.saleRequest({ items, extra, key: 'price-check' }), { as: shop.as })
+  const quotes = probe.json?.pricing_quotes
+  if (!quotes) return null
+  const exact = quotes.reduce((sum, quote) => sum + units4(quote.total_usd), 0) - units4(extra.discount_usd || 0) + units4(extra.tax_usd || 0) + (extra.is_delivery && extra.delivery_fee_paid_by !== 'store' ? units4(extra.delivery_fee_usd || 0) : 0)
+  return halfUpCents(exact) / 100
+}
+const done = (answer) => answer.status >= 200 && answer.status < 300
+const takeBack = (books, shop, saleId, sign) => { for (const line of stillOut(shop, saleId)) move(books, line.product_id, shelf(line), sign * (line.quantity - line.back)) }
+
+const STEPS = {
+  async sell(shop, books, r) {
+    const items = basket(shop, r, 3, shop.torn)
+    const extra = {}
+    if (r.chance(0.15)) extra.discount_usd = r.pick([0.05, 0.1, 0.5])
+    if (r.chance(0.2)) Object.assign(extra, { is_delivery: true, delivery_contact_id: COURIER.id, delivery_fee_usd: r.pick([1, 1.5, 2.25]), delivery_fee_paid_by: r.chance(0.3) ? 'store' : 'customer', ...(r.chance(0.5) ? { delivery_actual_cost_usd: r.pick([1, 1.25]) } : {}) })
+    if (shop.tax) { const goods = await priced(shop, items, {}); if (goods !== null) extra.tax_usd = Math.round((goods - (extra.discount_usd ?? 0)) * 10) / 100 }
+    const total = await priced(shop, items, extra)
+    if (total === null) return shop.sell({ items, extra })
+    const later = r.chance(0.25)
+    const money = later ? { payment: [], change: {} } : tender(shop, r, total)
+    const answer = await shop.sell({ items, status: later ? 'awaiting_payment' : 'completed', payment: money.payment, customer: r.chance(0.4) ? r.pick(CUSTOMERS).id : undefined, extra: { ...extra, ...money.change }, as: r.chance(0.5) ? 'clerk' : 'admin' })
+    if (done(answer)) for (const item of items) move(books, item.product, item.damaged ? TORN : SHOP, -item.quantity)
+    return answer
+  },
+  async pay(shop, books, r) {
+    const sale = someSale(shop, r, "sale_status='awaiting_payment'"); if (!sale) return null
+    const lowered = shop.world.row("SELECT COALESCE(SUM(owed_reduction_usd),0) AS n FROM returns WHERE sale_id=? AND COALESCE(status,'completed')<>'cancelled'", sale.id).n
+    const owes = Math.max(0, (cents(sale.total_usd) - cents(lowered)) / 100)
+    const money = tender(shop, r, owes)
+    return shop.settle(sale.id, money.payment, money.change)
+  },
+  async cancel(shop, books, r) {
+    const sale = someSale(shop, r, "sale_status<>'cancelled'"); if (!sale) return null
+    const plan = books.stock; const copy = new Map(plan)
+    takeBack({ stock: copy }, shop, sale.id, 1)
+    const answer = await shop.cancel(sale.id, { ...(r.chance(0.3) ? { cancel_reason: 'other', cancel_note: 'walk' } : {}), ...(r.chance(0.2) ? { cancel_fee_usd: 1.5, cancel_fee_note: 'walk' } : {}) })
+    if (done(answer) && shop.saleRow(sale.id).sale_status === 'cancelled') books.stock = copy
+    return answer
+  },
+  async bringBack(shop, books, r) {
+    const sale = someSale(shop, r, "sale_status='cancelled'"); if (!sale) return null
+    const copy = new Map(books.stock)
+    takeBack({ stock: copy }, shop, sale.id, -1)
+    const answer = await shop.bringBack(sale.id)
+    if (done(answer) && shop.saleRow(sale.id).sale_status !== 'cancelled') books.stock = copy
+    return answer
+  },
+  async addItems(shop, books, r) {
+    const sale = someSale(shop, r, "sale_status<>'cancelled'"); if (!sale) return null
+    const items = basket(shop, r, 2)
+    const answer = await shop.addItems(sale.id, items)
+    if (done(answer)) for (const item of items) move(books, item.product, SHOP, -item.quantity)
+    return answer
+  },
+  async edit(shop, books, r) {
+    const sale = someSale(shop, r, "sale_status<>'cancelled'"); if (!sale) return null
+    const items = shop.saleItems(sale.id).filter((row) => shop.wide || !row.damaged_lot_id); if (!items.length) return null
+    const item = r.pick(items); const place = shelf(item)
+    const kind = r.pick(['up', 'down', 'price', 'both', 'discount', 'remove', 'replace', 'delivery', 'fee'])
+    if (kind === 'up') { const n = r.int(1, 4); const a = await shop.amend(sale.id, { kind: 'line_quantity_increased', sale_item_id: item.id, quantity: n }); if (done(a)) move(books, item.product_id, place, -n); return a }
+    if (kind === 'down') { const n = r.int(1, Math.max(1, item.quantity)); const a = await shop.amend(sale.id, { kind: 'line_quantity_decreased', sale_item_id: item.id, quantity: n }); if (done(a)) move(books, item.product_id, place, n); return a }
+    if (kind === 'price') return shop.amend(sale.id, { kind: 'line_updated', sale_item_id: item.id, selling_price_input_usd: r.pick([0.99, 1.5, 2.755, 4.2, 13]) })
+    if (kind === 'both') { const n = r.int(1, 9); const a = await shop.amend(sale.id, { kind: 'line_updated', sale_item_id: item.id, quantity: n, selling_price_input_usd: r.pick([1.11, 2.5, 6.66]) }); if (done(a)) move(books, item.product_id, place, item.quantity - n); return a }
+    if (kind === 'discount') return shop.amend(sale.id, { kind: 'line_updated', sale_item_id: item.id, manual_discount_type: r.pick(['percent', 'fixed']), manual_discount_value: r.pick([0.1, 5, 10]) })
+    if (kind === 'remove') { const a = await shop.amend(sale.id, { kind: 'line_removed', sale_item_id: item.id }); if (done(a)) move(books, item.product_id, place, item.quantity); return a }
+    if (kind === 'replace') { const next = basket(shop, r, 1)[0]; delete next.batch; const a = await shop.replaceLine(sale.id, item.id, next); if (done(a)) { move(books, item.product_id, place, item.quantity); move(books, next.product, SHOP, -next.quantity) } return a }
+    if (kind === 'delivery') return shop.amend(sale.id, { kind: 'delivery_added', delivery_contact_id: COURIER.id, delivery_fee_usd: r.pick([1, 1.5]), delivery_actual_cost_usd: r.pick([null, 1]) })
+    return shop.amend(sale.id, { kind: 'delivery_fee_changed', delivery_fee_usd: r.pick([0.75, 2, 3]), ...(r.chance(0.4) ? { delivery_fee_paid_by: r.pick(['customer', 'store']) } : {}) })
+  },
+  async returnPart(shop, books, r) {
+    const sale = someSale(shop, r, "sale_status<>'cancelled'"); if (!sale) return null
+    const open = stillOut(shop, sale.id).filter((line) => line.quantity - line.back > 0); if (!open.length) return null
+    const lines = open.filter(() => r.chance(0.7)).concat([]).slice(0, 4); if (!lines.length) lines.push(open[0])
+    const chosen = lines.map((line) => ({ item: line.id, product: line.product_id, quantity: r.chance(0.4) ? line.quantity - line.back : r.int(1, line.quantity - line.back), place: shelf(line), action: line.damaged_lot_id && !shop.wide ? r.pick(['damaged', 'none']) : r.pick(['restock', 'restock', 'restock', 'damaged', 'none']) }))
+    const answer = await shop.returnItems(sale.id, chosen, r.chance(0.3) ? { refund_currency: 'KHR' } : {})
+    if (done(answer)) for (const line of chosen) if (line.action !== 'none') move(books, line.product, line.action === 'damaged' ? TORN : line.place, line.quantity)
+    return answer
+  },
+  async exchange(shop, books, r) {
+    const sale = someSale(shop, r, "sale_status<>'cancelled'"); if (!sale) return null
+    const open = stillOut(shop, sale.id).filter((line) => line.quantity - line.back > 0 && (shop.wide || !line.damaged_lot_id)); if (!open.length) return null
+    const line = r.pick(open); const quantity = r.int(1, line.quantity - line.back)
+    const next = r.pick(PRODUCTS); const units = r.int(1, 4)
+    const answer = await shop.returnItems(sale.id, [{ item: line.id, quantity, action: 'restock' }], { replacements: [{ product: next.id, quantity: units, ...(r.chance(0.2) ? { price: r.pick([1, 5.5]) } : {}) }] })
+    if (done(answer)) { move(books, line.product_id, shelf(line), quantity); move(books, next.id, SHOP, -units) }
+    return answer
+  },
+  async returnStatus(shop, books, r) {
+    const rows = shop.world.rows('SELECT * FROM returns ORDER BY id DESC LIMIT 8'); if (!rows.length) return null
+    const row = r.pick(rows); const cancelled = row.status === 'cancelled'
+    const lines = shop.world.rows("SELECT ri.product_id,ri.quantity,ri.stock_action,si.damaged_lot_id FROM return_items ri LEFT JOIN sale_items si ON si.id=ri.sale_item_id WHERE ri.return_id=? AND ri.stock_action IN ('restock','damaged')", row.id)
+    const replacement = row.replacement_sale_id ? { sale: row.replacement_sale_id, status: shop.saleRow(row.replacement_sale_id).sale_status, out: stillOut(shop, row.replacement_sale_id) } : null
+    const answer = await shop.returnStatus(row.id, cancelled ? 'cancelled' : 'completed', cancelled ? 'completed' : 'cancelled')
+    if (done(answer) && Number(answer.json?.changedCount)) {
+      for (const line of lines) move(books, line.product_id, line.stock_action === 'damaged' ? TORN : shelf(line), cancelled ? line.quantity : -line.quantity)
+      if (replacement) {
+        const now = shop.saleRow(replacement.sale).sale_status
+        if (replacement.status !== 'cancelled' && now === 'cancelled') for (const line of replacement.out) move(books, line.product_id, SHOP, line.quantity - line.back)
+        if (replacement.status === 'cancelled' && now !== 'cancelled') for (const line of replacement.out) move(books, line.product_id, SHOP, -(line.quantity - line.back))
+      }
+    }
+    return answer
+  },
+  async transfer(shop, books, r) {
+    const product = r.pick(PRODUCTS); const from = r.pick([SHOP, SHOP, STORE]); const to = from === SHOP ? STORE : SHOP
+    const lots = shop.lots(product.id, from); if (!lots.length) return null
+    const lot = r.chance(0.5) ? r.pick(lots) : null
+    const quantity = r.int(1, Math.min(12, lot ? lot.quantity : shop.stock(product.id, from)))
+    const answer = await shop.transfer({ product: product.id, from, to, quantity, batch: lot?.batch, road: r.pick(['inventory', 'branches']) })
+    if (done(answer)) { move(books, product.id, from, -quantity); move(books, product.id, to, quantity) }
+    return answer
+  },
+  async addStock(shop, books, r) {
+    const product = r.pick(PRODUCTS); const branch = r.pick([SHOP, STORE]); const quantity = r.int(1, 12)
+    const answer = await shop.adjust({ productId: product.id, branchId: branch, type: 'add', quantity, receivedDate: r.pick(['2026-10-01', '2026-11-15', '2026-12-01']), unitCostUsd: r.pick([product.cost, 1.2345]), supplierName: 'Supplier One', paymentStatus: 'paid', ...(r.chance(0.2) ? { freeQuantity: 2 } : {}) })
+    if (done(answer)) move(books, product.id, branch, quantity + (shop.last.body.freeQuantity || 0))
+    return answer
+  },
+  async removeStock(shop, books, r) {
+    const product = r.pick(PRODUCTS); const branch = r.pick([SHOP, STORE]); const lots = shop.lots(product.id, branch); if (!lots.length) return null
+    const lot = r.chance(0.6) ? r.pick(lots) : null; const quantity = r.int(1, Math.min(8, lot ? lot.quantity : shop.stock(product.id, branch)))
+    const answer = await shop.adjust({ productId: product.id, branchId: branch, type: 'remove', quantity, ...(lot ? { batchId: lot.batch } : {}), ...(r.chance(0.2) ? { conditionTag: 'broken' } : {}) })
+    if (done(answer)) { move(books, product.id, branch, -quantity); if (shop.last.body.conditionTag) move(books, product.id, TORN, quantity) }
+    return answer
+  },
+  async setStock(shop, books, r) {
+    const product = r.pick(PRODUCTS); const branch = r.pick([SHOP, STORE]); const lots = shop.lots(product.id, branch); if (!lots.length) return null
+    const lot = r.pick(lots); const target = r.chance(0.15) ? 0 : r.int(0, 30); const before = lot.quantity
+    const answer = await shop.setLot(product.id, branch, lot.batch, target)
+    if (done(answer)) move(books, product.id, branch, target - before)
+    return answer
+  },
+  async clearStock(shop, books, r) {
+    const ids = [...new Set([r.pick(PRODUCTS).id, r.pick(PRODUCTS).id])]
+    const before = ids.flatMap((id) => [SHOP, STORE].map((branch) => [id, branch, shop.stock(id, branch)]))
+    const answer = await shop.clear(ids)
+    if (done(answer)) for (const [id, branch, units] of before) move(books, id, branch, -units)
+    return answer
+  },
+  async stockIn(shop, books, r) {
+    const products = [...new Set([r.pick(PRODUCTS), r.pick(PRODUCTS), r.pick(PRODUCTS)])]
+    const lines = products.map((p) => ({ product: p.id, branch: r.pick([SHOP, STORE]), quantity: r.int(1, 9), date: r.pick(['2026-09-01', '2026-10-01', '2026-12-05']), cost: r.pick([p.cost, 2.3456]) }))
+    const answer = await shop.stockIn(lines)
+    if (done(answer)) for (const l of lines) move(books, l.product, l.branch, l.quantity)
+    return answer
+  },
+  async transferBulk(shop, books, r) {
+    const from = r.pick([SHOP, STORE]); const to = from === SHOP ? STORE : SHOP
+    const items = [...new Set([r.pick(PRODUCTS), r.pick(PRODUCTS), r.pick(PRODUCTS)])].filter((p) => shop.stock(p.id, from) > 0).map((p) => ({ product: p.id, quantity: r.int(1, Math.min(9, shop.stock(p.id, from))) }))
+    if (!items.length) return null
+    const answer = await shop.transferBulk({ from, to, items })
+    if (done(answer)) for (const i of items) { move(books, i.product, from, -i.quantity); move(books, i.product, to, i.quantity) }
+    return answer
+  },
+  async bulkStatus(shop, books, r) {
+    const target = r.pick(['cancelled', 'cancelled', 'completed', 'awaiting_payment'])
+    const ids = shop.world.rows('SELECT id FROM sales ORDER BY id DESC LIMIT 5').map((row) => row.id).filter(() => r.chance(0.6)); if (!ids.length) return null
+    const was = new Map(ids.map((id) => [id, { status: shop.saleRow(id).sale_status, out: stillOut(shop, id) }]))
+    const answer = await shop.bulkStatus(ids, target)
+    if (done(answer)) for (const [id, sale] of was) {
+      const now = shop.saleRow(id).sale_status
+      const sign = sale.status !== 'cancelled' && now === 'cancelled' ? 1 : sale.status === 'cancelled' && now !== 'cancelled' ? -1 : 0
+      for (const line of sale.out) if (sign) move(books, line.product_id, shelf(line), sign * (line.quantity - line.back))
+    }
+    return answer
+  },
+  async count(shop, books, r) {
+    const branch = r.pick([SHOP, STORE]); const product = r.pick(PRODUCTS); const lots = shop.lots(product.id, branch); if (!lots.length) return null
+    const counted = lots.map((lot) => ({ batchId: lot.batch, scope: 'lot', counted: r.chance(0.5) ? lot.quantity : r.int(0, lot.quantity + 5), seen: lot.quantity }))
+    const sum = (field) => counted.reduce((n, lot) => n + lot[field], 0)
+    const differs = counted.some((lot) => lot.counted !== lot.seen)
+    const sent = await shop.count(branch, [{ productId: product.id, countedQuantity: sum('counted'), seenQuantity: sum('seen'), ...(shop.switches.includes('ic_lot_counts') ? { lots: counted } : {}), ...(differs ? { note: 'Exact walk' } : {}) }])
+    if (!done(sent) || !differs) return sent
+    // Something may be sold between the count and its approval: the approval moves the difference, never the old figure.
+    if (branch === SHOP && r.chance(0.5) && shop.stock(product.id, SHOP) > 0) { const extra = await shop.sell({ items: [{ product: product.id, quantity: 1 }], status: 'awaiting_payment' }); if (done(extra)) move(books, product.id, SHOP, -1) }
+    const now = new Map(shop.lots(product.id, branch).map((lot) => [lot.batch, lot.quantity]))
+    const answer = await shop.approveCount(sent.json.item.id, [product.id])
+    if (done(answer) && !shop.switches.includes('ic_lot_counts')) move(books, product.id, branch, Math.max(0, [...now.values()].reduce((a, b) => a + b, 0) + sum('counted') - sum('seen')) - [...now.values()].reduce((a, b) => a + b, 0))
+    else if (done(answer)) for (const lot of counted) { const have = now.get(lot.batchId) ?? 0; move(books, product.id, branch, Math.max(0, have + lot.counted - lot.seen) - have) }
+    return answer
+  },
+  async expense(shop, books, r) { return shop.expense(r.chance(0.5) ? { amount_usd: r.pick([1, 2.5, 0.35]) } : { amount_khr: r.pick([1000, 4000, 12500]) }) },
+  async revertMovement(shop, books, r) {
+    const rows = shop.world.rows("SELECT * FROM inventory_movements WHERE movement_type IN ('add','remove') ORDER BY id DESC LIMIT 10"); if (!rows.length) return null
+    const row = r.pick(rows)
+    const answer = await shop.revertMovement(row.id)
+    if (done(answer) && !answer.json?.replayed) move(books, row.product_id, row.branch_id, row.movement_type === 'add' ? -Math.abs(row.quantity) : Math.abs(row.quantity))
+    return answer
+  },
+}
+const VIEWS = ['/api/sales?limit=20', '/api/sales/stats', '/api/dashboard', '/api/dashboard/startup', '/api/reports/overview', '/api/products/search?page=1&pageSize=20', '/api/inventory/products/search?page=1&pageSize=20', '/api/inventory/stats',
+  '/api/returns', '/api/branches/summary', '/api/branches/1/stock', '/api/products/stock-ledger?page=1&pageSize=20', '/api/shifts/1/history', '/api/batches?productId=103', '/api/customers?limit=20', '/api/sales/export']
+/** A page that was opened before must show the same as one that has never been opened: a kept answer may not outlive a change. */
+async function lookAgain(shop) {
+  const { world } = shop
+  const read = async () => { const seen = {}; for (const url of VIEWS) { const answer = await world.send('GET', url); if (answer.status >= 500) fail('the server answers', `${url} ${answer.status} ${answer.text.slice(0, 200)}`); seen[url] = answer.text.replace(/"(generated_at|generatedAt|cached_at|as_of|asOf|stock_as_of|server_time|now|evaluated_at)":("[^"]*"|\d+)/g, '"$1":0') } return seen }
+  world.clockMs = 5000 // an open shift counts up to the last whole second
+  const kept = await read(), fresh = await world.withoutMemory(read)
+  world.clockMs = 0
+  for (const url of VIEWS) if (kept[url] !== fresh[url]) { let i = 0; while (kept[url][i] === fresh[url][i]) i += 1; fail('a kept answer equals a fresh one', `${url}: ...${kept[url].slice(Math.max(0, i - 80), i + 80)} against ...${fresh[url].slice(Math.max(0, i - 80), i + 80)}`) }
+}
+const WEIGHTS = { sell: 9, pay: 3, cancel: 4, bringBack: 3, addItems: 3, edit: 7, returnPart: 5, exchange: 2, returnStatus: 4, transfer: 4, addStock: 3, removeStock: 2, setStock: 3, clearStock: 1, stockIn: 2, transferBulk: 2, bulkStatus: 3, count: 2, expense: 1, revertMovement: 2, undo: 6, redo: 3, twice: 3, together: 3, look: 3 }
+const WHEEL = Object.entries(WEIGHTS).flatMap(([kind, weight]) => Array(weight).fill(kind))
+// The first steps sell, so the rest of the walk has something to work on.
+const makeWalk = (seed, length) => { const r = random(seed); return Array.from({ length }, (_, i) => ({ kind: i < 3 ? 'sell' : r.pick(WHEEL), seed: r.int(1, 2 ** 31 - 1) })) }
+// Every speed-up that is only a faster way to the same answer; each walk has some of them on.
+const SWITCHES = ['report_atomic', 'report_atomic_long', 'call_counting', 'expense_reads', 'ic_simple', 'ic_fix_stock', 'ic_wired', 'ic_lot_counts', 'catalog_ranked_scope', 'products_parent_seek', 'ledger_keyset', 'stock_bump_narrow', 'products_typed_order_js', 'inventory_seek', 'ledger_filter_sets']
+const COUNTING = ['ic_simple', 'ic_fix_stock', 'ic_wired', 'ic_lot_counts']
+/** The shop a walk runs in: rates, tax, plan and switches. */
+function makeConditions(seed) {
+  const r = random(seed ^ 0x5bd1e995)
+  const rate = r.pick([4100, 4100, 4000, 4075])
+  const some = r.pick(['all', 'none', 'some'])
+  return { rate, changeRate: r.chance(0.3) ? r.pick([4000, 4050]) : rate, tax: r.chance(0.25), torn: r.chance(0.5), plan: r.chance(0.25) ? 'free' : 'paid', switches: SWITCHES.filter((name) => COUNTING.includes(name) || some === 'all' || (some === 'some' && r.chance(0.5))) }
+}
+
+async function takeStep(shop, books, step, tally) {
+  const r = random(step.seed)
+  const { world } = shop
+  const count = (what) => tally.set(what, (tally.get(what) ?? 0) + 1)
+  const historyBefore = shop.lastHistory()?.id ?? 0
+
+  if (step.kind === 'undo' || step.kind === 'redo') {
+    // Straight after the action (nothing in between) an undo must give the exact start and a redo the exact end.
+    const stack = books[step.kind]
+    const entry = stack.at(-1)
+    if (!entry) return
+    const answer = await shop.step(entry.history, step.kind)
+    if (answer.status >= 500) fail('the server answers', `${step.kind} ${answer.status} ${answer.text.slice(0, 300)}`)
+    count(`${step.kind} ${done(answer) ? 'ok' : answer.json?.code ?? answer.status}`)
+    if (!done(answer)) { const now = photograph(world, true); if (difference(entry.standing, now)) fail('a refusal changes nothing', `${step.kind} ${JSON.stringify(answer.json).slice(0, 200)} ${difference(entry.standing, now)}`); stack.length = 0; return }
+    const target = step.kind === 'undo' ? entry.before : entry.after
+    const now = photograph(world)
+    const lost = difference(target.photo, now)
+    if (lost) fail(step.kind === 'undo' ? 'undo gives the exact start' : 'redo gives the exact end', `${entry.kind} (${entry.label}): ${lost}`)
+    books.stock = new Map(target.stock)
+    stack.pop()
+    const standing = photograph(world, true)
+    books[step.kind === 'undo' ? 'redo' : 'undo'].push({ ...entry, standing })
+    for (const list of [books.undo, books.redo]) for (const other of list) other.standing = standing
+    await recount(shop, books, { drawer: true })
+    return
+  }
+
+  const before = { photo: photograph(world), stock: new Map(books.stock) }
+  const standing = photograph(world, true)
+  if (step.kind === 'twice') {
+    // The same request sent again (a lost answer, a double tap): it may answer or refuse, it may not act a second time.
+    const last = books.lastDone; if (!last) return
+    const answer = await world.send(last.method, last.url, last.body, { as: last.as })
+    count(`twice ${done(answer) ? 'answered' : 'refused'}`)
+    if (answer.status >= 500) fail('the server answers', `the same request again: ${last.method} ${last.url} ${answer.status} ${answer.text.slice(0, 300)}`)
+    const changed = difference(standing, photograph(world, true))
+    if (changed) fail('the same request acts once', `${last.method} ${last.url}: ${changed}`)
+    return
+  }
+  if (step.kind === 'look') { await lookAgain(shop); count('look'); return }
+  if (step.kind === 'together') {
+    // Two people at once. Whatever each is told, the books of the accepted ones must hold.
+    const kinds = ['sell', 'cancel', 'returnPart', 'addItems', 'transfer', 'removeStock', 'setStock', 'pay', 'returnStatus', 'edit']
+    const pair = [r.pick(kinds), r.pick(kinds)]
+    await together(shop, books, pair, [r.int(1, 1e9), r.int(1, 1e9)], count)
+    books.undo.length = 0; books.redo.length = 0; books.lastDone = null
+    return
+  }
+
+  shop.last = null
+  const answer = await STEPS[step.kind](shop, books, r)
+  if (!answer) { count(`${step.kind} nothing to do`); return }
+  if (answer.status >= 500) fail('the server answers', `${step.kind}: ${answer.status} ${answer.text.slice(0, 400)} for ${JSON.stringify(shop.last?.body).slice(0, 400)}`)
+  if (!done(answer)) {
+    count(`${step.kind} refused ${answer.json?.code ?? String(answer.json?.error ?? '').slice(0, 60)}`)
+    books.stock = before.stock
+    const changed = difference(standing, photograph(world, true))
+    if (changed) fail('a refusal changes nothing', `${step.kind} ${JSON.stringify(answer.json).slice(0, 200)}: ${changed}`)
+    return
+  }
+  count(`${step.kind} ok`)
+  books.lastDone = { ...shop.last, as: shop.as }
+  const history = shop.world.rows('SELECT id,label,reversible,status FROM action_history WHERE id>? ORDER BY id', historyBefore).at(-1)
+  const nowCounted = photograph(world, true)
+  books.redo.length = 0
+  const byHand = !shop.wide && (step.kind === 'stockIn' || (step.kind === 'addItems' && shop.tax))
+  if (!byHand && history && history.reversible && history.status === 'undoable') books.undo = [{ kind: step.kind, label: history.label, history: history.id, before, after: { photo: photograph(world), stock: new Map(books.stock) }, standing: nowCounted }]
+  else books.undo.length = 0
+}
+
+/** Two steps started in the same moment on one database: their reads and writes interleave at every await. */
+async function together(shop, books, pair, seeds, count) {
+  const { world } = shop
+  const startStock = new Map(books.stock)
+  const results = []
+  // Each side keeps its own books from the same start; the accepted changes are then added up.
+  await Promise.all(pair.map(async (kind, i) => {
+    const mine = { ...books, stock: new Map(startStock) }
+    const answer = await STEPS[kind](shop, mine, random(seeds[i]))
+    results[i] = { kind, answer, stock: mine.stock }
+  }))
+  for (const { kind, answer } of results) if (answer && answer.status >= 500 && answer.status !== 503) fail('the server answers', `${pair.join(' and ')} together: ${kind} ${answer.status} ${answer.text.slice(0, 300)}`)
+  for (const [key, start] of startStock) books.stock.set(key, start + results.reduce((sum, result) => sum + (result.answer && done(result.answer) ? (result.stock.get(key) ?? start) - start : 0), 0))
+  count(`together ${results.map((x) => (!x.answer ? 'idle' : done(x.answer) ? 'ok' : 'refused')).sort().join('+')}`)
+  void world
+}
+
+/** Runs one walk. Returns null, or the failure with the step it stopped at. */
+async function runWalk(shop, steps, tally = new Map(), conditions = {}) {
+  return shop.world.run(async () => {
+    shop.configure(conditions)
+    shop.resetKeys()
+    shop.as = 'admin'
+    const books = newBooks(shop)
+    const opened = await shop.call('POST', '/api/shifts/open', { branch_id: SHOP, opening_float_usd: 100, opening_float_khr: 400000 }, { as: 'clerk' })
+    books.shift = opened.json?.shift?.id
+    let index = -1
+    try {
+      if (!books.shift) fail('the shift opens', opened.text.slice(0, 200))
+      for (const [i, step] of steps.entries()) {
+        index = i
+        await takeStep(shop, books, step, tally)
+        await recount(shop, books, { drawer: i % 4 === 3 || i === steps.length - 1, revenue: i === steps.length - 1 })
+        if (shop.world.outside.length) fail('nothing leaves the shop', shop.world.outside.join(' '))
+      }
+      return null
+    } catch (error) {
+      return { rule: error instanceof WalkFailure ? error.rule : 'the test itself', message: error instanceof WalkFailure ? error.message : error.stack, at: index, step: steps[index], last: shop.last, logs: shop.world.logs.slice(-3) }
+    }
+  }, { bindings: { PLAN_TIER: conditions.plan ?? 'paid' } })
+}
+
+/** Leaves out steps while the same rule still breaks, until no single step can go. */
+async function shorten(shop, steps, failure, { ms = 120000, conditions } = {}) {
+  const until = Date.now() + ms
+  let best = steps.slice(0, failure.at + 1), last = failure
+  for (let size = Math.ceil(best.length / 2); size >= 1 && Date.now() < until; size = size === 1 ? 0 : Math.ceil(size / 2)) {
+    for (let from = 0; from < best.length && Date.now() < until;) {
+      const candidate = [...best.slice(0, from), ...best.slice(from + size)]
+      const result = candidate.length ? await runWalk(shop, candidate, new Map(), conditions) : null
+      if (result && result.rule === last.rule) { best = candidate.slice(0, result.at + 1); last = result } else from += size
+    }
+  }
+  return { steps: best, failure: last }
+}
+
+module.exports = { random, makeWalk, makeConditions, SWITCHES, runWalk, shorten, recount, newBooks, photograph, difference, STEPS, WEIGHTS, units4, cents, halfUpCents }
