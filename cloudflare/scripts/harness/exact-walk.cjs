@@ -117,6 +117,7 @@ async function recount(shop, books, { drawer = false, revenue = false } = {}) {
   }
   recountMoney(shop, books)
   if (drawer) await recountDrawer(shop, books)
+  if (drawer && shop.points) await recountPoints(shop)
   if (revenue) await recountRevenue(shop)
 }
 
@@ -210,6 +211,27 @@ async function recountRevenue(shop) {
   }
 }
 
+/** Points as a member would count them: one for each dollar paid, less those of goods brought back, less those spent, for sales that stand. */
+function memberPoints(shop, customer) {
+  let points = 0, plain = true
+  for (const sale of shop.world.rows('SELECT * FROM sales WHERE customer_id=?', customer)) {
+    const back = shop.world.row("SELECT COALESCE(SUM(total_refund_usd),0) AS n FROM returns WHERE sale_id=? AND COALESCE(status,'completed')<>'cancelled'", sale.id).n
+    if (sale.sale_status !== 'completed' && back) plain = false
+    if (sale.sale_status === 'cancelled') continue
+    points -= Number(sale.membership_points_redeemed || 0)
+    if (sale.sale_status === 'completed') points += Number(sale.total_usd) - Number(back)
+  }
+  return { points, plain }
+}
+async function recountPoints(shop) {
+  const answer = await shop.world.send('GET', '/api/customers/points-summary?limit=50')
+  if (answer.status !== 200) fail('the server answers', `points ${answer.status} ${answer.text.slice(0, 200)}`)
+  for (const row of answer.json) {
+    const { points, plain } = memberPoints(shop, row.id)
+    if ((plain || shop.wide) && Math.abs(row.points_balance - Math.max(0, points)) > 0.011) fail('points are what the sales earned', `customer ${row.id}: ${row.points_balance}, the sales give ${points.toFixed(2)}`)
+  }
+}
+
 /** The box as a person would count it: opening money, cash taken less change on every sale that stands, cash refunds that stand. */
 async function recountDrawer(shop, books) {
   const { world } = shop
@@ -271,7 +293,7 @@ async function priced(shop, items, extra) {
   const probe = await shop.world.send('POST', '/api/sales', shop.saleRequest({ items, extra, key: 'price-check' }), { as: shop.as })
   const quotes = probe.json?.pricing_quotes
   if (!quotes) return null
-  const exact = quotes.reduce((sum, quote) => sum + units4(quote.total_usd), 0) - units4(extra.discount_usd || 0) + units4(extra.tax_usd || 0) + (extra.is_delivery && extra.delivery_fee_paid_by !== 'store' ? units4(extra.delivery_fee_usd || 0) : 0)
+  const exact = quotes.reduce((sum, quote) => sum + units4(quote.total_usd), 0) - units4(extra.discount_usd || 0) - units4(extra.membership_discount_usd || 0) + units4(extra.tax_usd || 0) + (extra.is_delivery && extra.delivery_fee_paid_by !== 'store' ? units4(extra.delivery_fee_usd || 0) : 0)
   return halfUpCents(exact) / 100
 }
 const done = (answer) => answer.status >= 200 && answer.status < 300
@@ -283,12 +305,17 @@ const STEPS = {
     const extra = {}
     if (r.chance(0.15)) extra.discount_usd = r.pick([0.05, 0.1, 0.5])
     if (r.chance(0.2)) Object.assign(extra, { is_delivery: true, delivery_contact_id: COURIER.id, delivery_fee_usd: r.pick([1, 1.5, 2.25]), delivery_fee_paid_by: r.chance(0.3) ? 'store' : 'customer', ...(r.chance(0.5) ? { delivery_actual_cost_usd: r.pick([1, 1.25]) } : {}) })
-    if (shop.tax) { const goods = await priced(shop, items, {}); if (goods !== null) extra.tax_usd = Math.round((goods - (extra.discount_usd ?? 0)) * 10) / 100 }
+    const customer = r.chance(0.4) ? r.pick(CUSTOMERS).id : undefined
+    if (shop.points && customer && r.chance(0.5)) {
+      const units = Math.min(r.int(1, 4), Math.floor(memberPoints(shop, customer).points / 10)), goods = units > 0 ? await priced(shop, items, {}) : 0
+      if (units > 0 && goods > units + 1) Object.assign(extra, { membership_points_redeemed: units * 10, membership_discount_usd: units })
+    }
+    if (shop.tax) { const goods = await priced(shop, items, {}); if (goods !== null) extra.tax_usd = Math.round((goods - (extra.discount_usd ?? 0) - (extra.membership_discount_usd ?? 0)) * 10) / 100 }
     const total = await priced(shop, items, extra)
     if (total === null) return shop.sell({ items, extra })
     const later = r.chance(0.25)
     const money = later ? { payment: [], change: {} } : tender(shop, r, total)
-    const answer = await shop.sell({ items, status: later ? 'awaiting_payment' : 'completed', payment: money.payment, customer: r.chance(0.4) ? r.pick(CUSTOMERS).id : undefined, extra: { ...extra, ...money.change }, as: r.chance(0.5) ? 'clerk' : 'admin' })
+    const answer = await shop.sell({ items, status: later ? 'awaiting_payment' : 'completed', payment: money.payment, customer, extra: { ...extra, ...money.change }, as: r.chance(0.5) ? 'clerk' : 'admin' })
     if (done(answer)) for (const item of items) move(books, item.product, item.damaged ? TORN : SHOP, -item.quantity)
     return answer
   },
@@ -481,7 +508,7 @@ function makeConditions(seed) {
   const r = random(seed ^ 0x5bd1e995)
   const rate = r.pick([4100, 4100, 4000, 4075])
   const some = r.pick(['all', 'none', 'some'])
-  return { rate, changeRate: r.chance(0.3) ? r.pick([4000, 4050]) : rate, tax: r.chance(0.25), torn: r.chance(0.5), plan: r.chance(0.25) ? 'free' : 'paid', switches: SWITCHES.filter((name) => COUNTING.includes(name) || some === 'all' || (some === 'some' && r.chance(0.5))) }
+  return { rate, changeRate: r.chance(0.3) ? r.pick([4000, 4050]) : rate, tax: r.chance(0.25), torn: r.chance(0.5), points: r.chance(0.4), plan: r.chance(0.25) ? 'free' : 'paid', switches: SWITCHES.filter((name) => COUNTING.includes(name) || some === 'all' || (some === 'some' && r.chance(0.5))) }
 }
 
 async function takeStep(shop, books, step, tally) {

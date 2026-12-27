@@ -28,6 +28,7 @@ const CONTROLS = [
   ['total is lines, discount, tax and delivery', ['sell', 'addStock'], AFTER('add', 'UPDATE sales SET tax_usd=COALESCE(tax_usd,0)+1')],
   ['paid is the sum of its payments', ['sell', 'addStock'], AFTER('add', 'UPDATE sales SET amount_paid_usd=amount_paid_usd+1')],
   ['the drawer equals the shift', ['sell'], AFTER_SALE('UPDATE shift_sessions SET opening_float_usd=opening_float_usd+1')],
+  ['points are what the sales earned', ['sell'], AFTER_SALE("INSERT INTO loyalty_point_adjustments(customer_id,points,note) VALUES(701,5,'control')"), { points: true }],
   ['undo gives the exact start', ['setStock', 'undo'], "CREATE TRIGGER exact_control AFTER UPDATE OF status ON action_history WHEN NEW.status='redoable' BEGIN UPDATE products SET cost_price_usd=cost_price_usd+1 WHERE id=101; END"],
 ]
 
@@ -48,12 +49,12 @@ async function walks(shop) {
 }
 
 async function controls(shop) {
-  for (const [rule, kinds, plant] of CONTROLS) {
+  for (const [rule, kinds, plant, conditions] of CONTROLS) {
     let found = null
     for (let seed = 1; seed <= 12 && !found; seed += 1) {
       const steps = kinds.map((kind, i) => ({ kind, seed: seed * 100 + i }))
-      assert.equal(await runWalk(shop, steps), null, `${rule}: the same steps without the planted fault are clean`)
-      found = await runWalk(shop, steps, new Map(), { plant })
+      assert.equal(await runWalk(shop, steps, new Map(), conditions), null, `${rule}: the same steps without the planted fault are clean`)
+      found = await runWalk(shop, steps, new Map(), { ...conditions, plant })
     }
     assert.equal(found?.rule, rule, `a planted fault must be found by its rule: ${found?.message ?? 'nothing found'}`)
   }
@@ -79,7 +80,7 @@ async function main() {
     for (const kind of ['sell', 'pay', 'cancel', 'bringBack', 'addItems', 'edit', 'returnPart', 'returnStatus', 'transfer', 'addStock', 'removeStock', 'setStock', 'undo', 'together']) assert.ok(kinds.get(kind)?.ok, `no walk did: ${kind}`)
   }
   assert.deepEqual(failures, [], 'every walk keeps every rule')
-  console.log(`PASS ${ran} random walks: stock, received dates, movements, money, drawer, revenue, undo and redo agree after every step`)
+  console.log(`PASS ${ran} random walks: stock, received dates, movements, money, points, drawer, revenue, undo and redo agree after every step`)
   if (!byHand) await controls(shop)
   shop.world.dispose()
 }

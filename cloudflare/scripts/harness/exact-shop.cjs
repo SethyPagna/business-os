@@ -60,10 +60,11 @@ async function createExactShop(options = {}) {
   shop.key = (tag = 'k') => `${tag}-${String(++sequence).padStart(6, '0')}`
   shop.resetKeys = () => { sequence = 0 }
   /** Shop settings for one run (call it inside world.run, before the first request). */
-  shop.configure = ({ rate: runRate = rate, changeRate = runRate, tax = false, switches = [], torn = false, wide = false, plant } = {}) => {
-    Object.assign(shop, { rate: runRate, tax, switches, torn, wide })
+  shop.configure = ({ rate: runRate = rate, changeRate = runRate, tax = false, switches = [], torn = false, points = false, wide = false, plant } = {}) => {
+    Object.assign(shop, { rate: runRate, tax, switches, torn, points, wide })
     if (torn) world.stockWrite(() => { for (const [id, product, units] of [[501, 105, 5], [502, 101, 3]]) world.exec(`INSERT INTO damaged_stock_lots(id,product_id,branch_id,quantity,quantity_remaining,reason) VALUES(${id},${product},${SHOP},${units},${units},'torn')`) })
     for (const [key, value] of [['exchange_rate', runRate], ['change_exchange_rate', changeRate], ['tax_enabled', tax ? 'true' : 'false']]) world.raw.prepare('UPDATE settings SET value=? WHERE key=?').run(String(value), key)
+    if (points) for (const [key, value] of [['loyalty_points_enabled', 'true'], ['customer_portal_points_per_usd', '1'], ['customer_portal_redeem_points', '10'], ['customer_portal_redeem_value_usd', '1']]) world.raw.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value)
     if (plant) world.exec(plant)
     world.setSwitches(switches)
     world.fresh()
