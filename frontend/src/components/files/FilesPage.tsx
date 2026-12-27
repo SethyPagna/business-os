@@ -257,6 +257,7 @@ type FilesResponsesTabProps = {
   tr: TranslateWithFallback
   loadResponses: () => void
   loadingResponses: boolean
+  limit: number
   responses: AiResponseEntry[]
   expandedResponseId: AiResponseEntry['id'] | null
   setExpandedResponseId: (updater: (current: AiResponseEntry['id'] | null) => AiResponseEntry['id'] | null) => void

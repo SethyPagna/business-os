@@ -199,8 +199,9 @@ function record(w) {
   })
 
   await check('an empty list is a choice that finds nothing, never everything; blanks around delivery do not drop the courier rows', async () => {
-    for (const qs of ['fee_type=[]', 'branch_id=[]']) assert.deepEqual((await list(`source=all&${qs}`)).items, [], qs)
-    assert.deepEqual(keys((await list(`source=all&fee_type=${enc(['delivery '])}`)).items), keys((await list('source=all&fee_type=delivery')).items))
+    for (const qs of ['fee_type=[]', 'branch_id=[]']) assert.deepEqual((await list(`source=all&${qs}`)).fees, [], qs)
+    assert.deepEqual(keys((await list(`source=all&fee_type=${enc(['delivery '])}`)).fees), keys((await list('source=all&fee_type=delivery')).fees))
+    assert.ok(keys((await list('source=all&fee_type=delivery')).fees).some((row) => row.startsWith('sale_delivery:')), 'control: courier rows are there')
   })
 
   await check('a courier row names the cashier of its sale (trimmed, empty = null); who typed it stays null; no courier permission, no row', async () => {
