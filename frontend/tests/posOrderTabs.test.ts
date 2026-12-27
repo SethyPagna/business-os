@@ -119,3 +119,18 @@ console.log('PASS what cannot be read is not taken over')
   for (const lang of ['en', 'km']) for (const key of ['pos_order_changed_elsewhere', 'pos_order_finished_elsewhere']) assert.ok(packs[lang][key], `${key} ${lang}`)
 }
 console.log('PASS both tabs send one request number')
+{
+  // A refused order is open again and may be changed: the next sale of it is another request, or the server would hold it against the first one.
+  const press = transformSync([cut("    let clientRequestId = String(active.checkoutRequestId || '')", '\n    }\n'), cut('      const durableOrders = ', '\n'), 'const sent = () => [clientRequestId, durableOrders]'].join('\n'), { loader: 'tsx' }).code
+  const free = transformSync(`const free = () => {${cut('    setOrders(previous => previous.map(order => order.id === orderId && order.checkoutRequestId === requestId', '\n')}}`, { loader: 'tsx' }).code
+  const complete = (orders: Order[]) => new Function('env', `with(env) { ${press}\nreturn sent() }`)({ active: orders[0], ordersRef: { current: orders }, resolvedActiveId: 'one', orderKey: 'one', checkoutRequestIdsRef: { current: new Map() }, frozen: {}, newSaleRequestId }) as [string, Order[]]
+  const [first, waiting] = complete([order('one', 3)])
+  assert.deepEqual([first, waiting[0].checkoutRequestId], ['sale_one', 'sale_one'], 'the first press sends the number the order got with its first product')
+  let orders = waiting
+  new Function('env', `with(env) { ${free}\nfree() }`)({ setOrders: (update: (previous: Order[]) => Order[]) => { orders = update(orders) }, orderId: 'one', requestId: 'sale_one' })
+  assert.equal(orders[0].checkoutRequestId, '', 'refused and open again')
+  const [second] = complete(orders)
+  assert.match(second, /^sale_/)
+  assert.notEqual(second, first, 'the next press is a new request')
+}
+console.log('PASS a refused order goes out under a new number')
