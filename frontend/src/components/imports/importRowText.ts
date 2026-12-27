@@ -59,6 +59,8 @@ export const IMPORT_ROW_CODES: Readonly<Record<string, readonly RowCodeSpec[]>> 
   inventory_import_quantity_invalid: [{ key: 'inventory_import_quantity_invalid', params: [] }],
   inventory_import_quantity_negative: [{ key: 'inventory_import_quantity_negative', params: [] }],
   // The shared quantity reader (utils/importQuantities.ts on both sides).
+  import_date_unreadable: [{ key: 'import_date_unreadable', params: ['value'] }],
+  import_date_unclear: [{ key: 'import_date_unclear', params: ['value', 'first', 'second'] }],
   import_quantity_unreadable: [{ key: 'import_quantity_unreadable', params: ['value'] }],
   import_quantity_negative: [{ key: 'import_quantity_negative', params: ['value'] }],
   import_quantity_blank: [{ key: 'import_quantity_blank', params: [] }],
@@ -99,6 +101,7 @@ export const IMPORT_ROW_PATTERNS: ReadonlyArray<{ pattern: RegExp; key: string; 
   { pattern: /Branch "([^"]*)" must uniquely match an existing active Shop or Warehouse\./g, key: 'inventory_import_branch_unmatched', names: ['branch'] },
   { pattern: /(.+?) does not sell, so a drop there cannot be written as a sale\. To lower its stock use Inventory, Import, Set exact count\./g, key: 'stock_import_drop_not_selling', names: ['branch'] },
   { pattern: /Row (\d+) already counts this product at (.+?)\. Keep one count per product and branch\./g, key: 'import_duplicate_count_row', names: ['row', 'branch'] },
+  { pattern: /(.+?) at (.+?): ([\d.]+) were counted on ([\d-]+), but ([\d.]+) more went out than came in since\. Count it again and use the date of today\./g, key: 'dated_count_sold_since', names: ['product', 'branch', 'count', 'date', 'out'] },
   { pattern: /This file has more than ([\d,]+) rows\. Split it into files of at most [\d,]+ rows\. Nothing was imported\./g, key: 'import_file_too_long', names: ['limit'] },
   { pattern: /Row (\d+) takes out more than is in stock\. This action was not written\./g, key: 'stock_import_row_short', names: ['row'] },
   { pattern: /Row (\d+): this received date was not found\./g, key: 'stock_import_row_date_unknown', names: ['row'] },

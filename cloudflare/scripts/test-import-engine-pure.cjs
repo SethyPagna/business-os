@@ -428,6 +428,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
     return importNumbersModuleObj.exports // real module -- classifySales actually calls into it
   }
   if (request === './importQuantities') return loadPureSibling('importQuantities') // real module -- the quantity reader
+  if (request === './importDates') return loadPureSibling('importDates', (name) => loadPureSibling(name.slice(2))) // real module -- the date reader
   if (request === './searchMatch') {
     return searchMatchModuleObj.exports // real module -- product write paths call normalizeSearchText/compactSearchText
   }

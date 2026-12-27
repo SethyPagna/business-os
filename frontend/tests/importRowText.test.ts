@@ -88,6 +88,15 @@ const engine = fs.readFileSync(new URL('../../cloudflare/src/lib/importEngine.ts
 const tooLong = engine.match(/const IMPORT_FILE_TOO_LONG = '([^']+)'/)?.[1] ?? ''
 assert.deepEqual([importRowMessageText(tooLong, english), importRowMessageText(tooLong, translate)], [tooLong, km.import_file_too_long.replaceAll('{limit}', '25,000')])
 assert.match(fs.readFileSync(new URL('../src/components/shared/BackgroundImportTracker.tsx', import.meta.url), 'utf8'), /const lastError = importRowMessageText\(String\(job\.last_error \|\| ''\)\.trim\(\), /)
+// A count of a past day that is smaller than what went out since (the sentence itself: test-stock-import-row-sentences-pure.cjs).
+const since = { product: 'Night Cream', branch: 'LC Store', count: '3', date: '2026-12-27', out: '5' }
+assert.equal(importRowMessageText(fill(en.dated_count_sold_since, since), translate), fill(km.dated_count_sold_since, since))
+// The date reader's two refusals say in the pack's English what the Worker says (cloudflare/src/lib/importDates.ts).
+const dates = fs.readFileSync(new URL('../../cloudflare/src/lib/importDates.ts', import.meta.url), 'utf8')
+for (const part of ['Write it as year-month-day, for example 2027-01-31.', ' is not a date. ']) assert.ok(dates.includes(part) && en.import_date_unreadable.includes(part), part)
+assert.ok(dates.includes('Write it as year-month-day.') && en.import_date_unclear.endsWith('Write it as year-month-day.'))
+assert.equal(importRowDetailText({ code: 'import_date_unclear', params: { value: '03/04/2026', first: '2026-04-03', second: '2026-03-04' }, message: 'x' }, translate),
+  fill(km.import_date_unclear, { value: '03/04/2026', first: '2026-04-03', second: '2026-03-04' }))
 // The numeric-parse sentences carry a per-field name from the shared parser and stay as the Worker wrote them.
 assert.equal(importRowMessageText('Invalid shop quantity', translate), 'Invalid shop quantity')
 console.log('PASS unified stock import row sentences restated in Khmer in place; the English UI and unknown sentences are unchanged')

@@ -87,6 +87,7 @@ import {
   type ParsedCsvRow,
 } from './importCsv'
 import { exportedStockCell, isStoredAmountAsShown, parseImportCost, importCostSource, parseImportNumericValue, normalizeImportMoney, normalizeImportSellingPrice } from './importNumbers'
+import { addRowDateEvidence, dateCellAsTyped, importDateColumns, readImportDate, rowHasShortDate, settleDateRow, type DateOrderEvidence, type ImportDate } from './importDates'
 import { addRowQuantityEvidence, importQuantityRefusal, quantityCellText, readImportQuantity, rowHasGroupedQuantity, settleQuantityRow, type QuantityEvidenceByColumn } from './importQuantities'
 import { createMembershipNumberAllocator, membershipGlob } from './membershipNumber'
 import { buildImportedContactState, contactDisplayAddress, deliveryDisplayAddress } from './contactOptions'
@@ -1373,6 +1374,7 @@ type MaterializeState = {
   salesLastGroupKey?: string
   // What each quantity column's cells prove about the comma, gathered over the whole file (importQuantities.ts).
   quantityEvidence?: QuantityEvidenceByColumn
+  dateEvidence?: DateOrderEvidence
 }
 
 // Kept separate from ROWS_PER_IMPORT_CHUNK: a materialize window only
@@ -1444,6 +1446,7 @@ async function ensureSourceRowsMaterialized(env: Env, db: D1Compat, jobId: strin
     state.rowsWritten = 0
     state.salesLastGroupKey = undefined
     state.quantityEvidence = undefined
+    state.dateEvidence = undefined
   }
 
   // A sales job caught mid-materialization across this deployment may
@@ -1568,6 +1571,7 @@ async function ensureSourceRowsMaterialized(env: Env, db: D1Compat, jobId: strin
       }
     }
     state.quantityEvidence = addRowQuantityEvidence(state.quantityEvidence ?? {}, parsedRow)
+    state.dateEvidence = addRowDateEvidence(state.dateEvidence ?? {}, parsedRow, importDateColumns(type))
     statements.push({
       sql: `INSERT OR REPLACE INTO import_job_source_rows (job_id, sequence, row_number, data_json) VALUES (@job_id, @sequence, @row_number, @data_json)`,
       params: { job_id: jobId, sequence, row_number: rawIndex, data_json: JSON.stringify(parsedRow) },
@@ -1605,24 +1609,26 @@ async function fetchMaterializedMeta(db: D1Compat, jobId: string): Promise<{ typ
   return { type: job.type, policyJson: job.policy_json, fileName: fileRow?.original_name || 'import.csv', totalRows: countRow?.n || 0 }
 }
 
-// "1,200" becomes 1200 only when the whole file proves the comma; the proof is read only when a row needs it.
-async function settleMaterializedQuantities(db: D1Compat, jobId: string, rows: ParsedCsvRow[]): Promise<ParsedCsvRow[]> {
-  if (!rows.some(rowHasGroupedQuantity)) return rows
-  const evidence = (await getMaterializeState(db, jobId)).state.quantityEvidence ?? {}
-  return rows.map((row) => settleQuantityRow(row, evidence))
+// "1,200" becomes 1200 only when the whole file proves the comma, and "03/04/2026" a day only when it proves the order; the
+// proof is read only when a row needs it.
+async function settleMaterializedCells(db: D1Compat, jobId: string, rows: ParsedCsvRow[], type?: ImportType): Promise<ParsedCsvRow[]> {
+  const dates = importDateColumns(type)
+  if (!rows.some((row) => rowHasGroupedQuantity(row) || rowHasShortDate(row, dates))) return rows
+  const { quantityEvidence, dateEvidence } = (await getMaterializeState(db, jobId)).state
+  return rows.map((row) => settleDateRow(settleQuantityRow(row, quantityEvidence ?? {}), dateEvidence ?? {}, dates))
 }
 
 // Bounded window read -- what analyze/apply's per-chunk classify pass runs
 // against. A plain indexed SELECT (I/O-bound) over already-normalized rows,
 // replacing the old decided.rows.slice(cursor, cursor+N) over a freshly
 // reparsed full file.
-async function readMaterializedWindow(db: D1Compat, jobId: string, cursor: number, limit: number, decisions: Record<string, RowDecision>): Promise<ParsedCsvRow[]> {
+async function readMaterializedWindow(db: D1Compat, jobId: string, cursor: number, limit: number, decisions: Record<string, RowDecision>, type: ImportType): Promise<ParsedCsvRow[]> {
   const rows = await db.staging.prepare(`SELECT data_json FROM import_job_source_rows WHERE job_id = @id AND sequence >= @cursor AND sequence < @end ORDER BY sequence ASC`)
     .all<{ data_json: string }>({ id: jobId, cursor, end: cursor + limit })
-  return settleMaterializedQuantities(db, jobId, rows.map((r) => {
+  return settleMaterializedCells(db, jobId, rows.map((r) => {
     const row = JSON.parse(r.data_json) as ParsedCsvRow
     return applyDecision(row, decisions[String(row._rowNumber)])
-  }))
+  }), type)
 }
 
 /** How the matched rows of a window were judged when the file was read: row number -> plannedMode. */
@@ -1653,7 +1659,7 @@ export async function judgeChosenRows(db: D1Compat, jobId: string, policyJson: s
           SELECT json_extract(result_json,'$.existingId') FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND row_number IN (SELECT value FROM json_each(@skipped)))))
       ORDER BY sequence LIMIT ${JUDGED_AGAIN_LIMIT}`).all<{ data_json: string }>({ id: jobId, skipped, own })
   if (!sources.length) return []
-  const rows = await settleMaterializedQuantities(db, jobId, sources.map((source) => JSON.parse(source.data_json) as ParsedCsvRow))
+  const rows = await settleMaterializedCells(db, jobId, sources.map((source) => JSON.parse(source.data_json) as ParsedCsvRow))
   return classifyProducts(db, rows.map((row) => applyDecision(row, decisions[String(row._rowNumber)])), jobId, policyJson, new Map(), await readJudgedModes(db, jobId, rows))
 }
 
@@ -2036,6 +2042,7 @@ export async function classifyProducts(
     // An empty number cell says nothing (null); one that is not a number refuses the row instead of becoming 0.
     // `field` is the product field the column states (its first name), for the mode that writes chosen fields only.
     const unreadableCells: Array<{ field: string; column: string; value: string; flag?: true }> = []
+    const unreadableDates: Array<{ column: string; refusal: Extract<ImportDate, { kind: 'refused' }> }> = []
     const filledCell = (columns: readonly string[]) => columns.find((column) => !isBlankCell(row[column]))
     const refuseCell = (field: string, column: string, flag?: true): null => {
       unreadableCells.push({ field, column, value: quantityCellText(row[column]).slice(0, 40), ...(flag ? { flag } : {}) })
@@ -2188,9 +2195,11 @@ export async function classifyProducts(
     data.discount_amount_khr = importDiscountAmountKhr
     data.discount_label = str(row.discount_label) || null
     data.discount_badge_color = str(row.discount_badge_color) || '#e11d48'
-    data.discount_starts_at = str(row.discount_starts_at) || null
-    data.discount_ends_at = str(row.discount_ends_at) || null
-    data.expiry_date = str(row.expiry_date) || null
+    for (const column of PRODUCT_DATE_COLUMNS) {
+      const cell = readImportDate(row[column])
+      if (cell.kind === 'refused') unreadableDates.push({ column, refusal: cell })
+      data[column] = cell.kind === 'date' ? `${cell.date}${column === 'expiry_date' ? '' : cell.time}` : str(row[column]) || null
+    }
     // The batch/"Created" date a newly-imported product's initial stock
     // arrived -- separate from expiry_date (when it goes bad). Always
     // resolves to a real date: an explicit value from the CSV, or today's
@@ -2467,6 +2476,9 @@ export async function classifyProducts(
       data[field] = null
       if (MULTI_VALUE_COMPANION[field]) data[MULTI_VALUE_COMPANION[field]] = null
     }
+    // The very text the product holds, come back from an export, changes nothing and is no question.
+    const repeatedDates = PRODUCT_DATE_COLUMNS.filter((column) => known && str(known[column]) && str(known[column]) === dateCellAsTyped(row, column))
+    for (const column of repeatedDates) data[column] = known![column]
     if (known) keepStoredValuesTheRowRepeats(data, known, row, Boolean(match))
     const typed: Record<string, unknown> = { ...data }
 
@@ -2556,11 +2568,12 @@ export async function classifyProducts(
       continue
     }
     const unreadable = unreadableCells.find((cell) => columnCounts(cell.field))
-    const numberRefusal = stockCell.kind === 'refused' && rowWritesStock
+    const wrongDate = unreadableDates.find(({ column }) => columnCounts(column) && !repeatedDates.includes(column))?.refusal
+    const cellRefusal = stockCell.kind === 'refused' && rowWritesStock
       ? importQuantityRefusal(stockCell)
-      : unreadable ? importCellRefusal(unreadable) : null
-    if (numberRefusal && requestedRowMode !== 'skip_row') {
-      results.push({ rowNumber: row._rowNumber, action: 'error', ...numberRefusal, identifier: sku || barcode || name || null,
+      : unreadable ? importCellRefusal(unreadable) : wrongDate ? { code: wrongDate.code, message: wrongDate.message, params: wrongDate.params } : null
+    if (cellRefusal && requestedRowMode !== 'skip_row') {
+      results.push({ rowNumber: row._rowNumber, action: 'error', ...cellRefusal, identifier: sku || barcode || name || null,
         existingId: match?.id ?? null, changes: {}, data: row })
       continue
     }
@@ -3897,12 +3910,19 @@ export async function classifyInventory(db: D1Compat, rows: ParsedCsvRow[], inve
     // backdate movements (e.g. "this was actually received last
     // Tuesday") instead of every imported movement silently landing at
     // today/now regardless of what the file says.
-    const movementDate = (() => {
-      const raw = str(row.date || row.received_date)
-      if (!raw) return null
-      const parsed = new Date(raw)
-      return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString()
-    })()
+    // A date that cannot be read is refused, never replaced by today; a time in it is the shop's clock.
+    const typedDate = row.date || row.received_date
+    const dateCell = readImportDate(typedDate)
+    let movementDate: string | null = null
+    try {
+      if (dateCell.kind === 'date') movementDate = dateCell.time ? parseSalesImportDateTime(`${dateCell.date}${dateCell.time}`) : `${dateCell.date}T00:00:00.000Z`
+    } catch { /* refused below: a day with an impossible time */ }
+    if (dateCell.kind !== 'blank' && !movementDate) {
+      const shown = str(typedDate).slice(0, 40)
+      const refusal = dateCell.kind === 'refused' ? dateCell : { code: 'import_date_unreadable', params: { value: shown }, message: `"${shown}" is not a date. Write it as year-month-day, for example 2027-01-31.` }
+      results.push({ rowNumber: row._rowNumber, action: 'error', code: refusal.code, params: refusal.params, identifier: str(row.sku) || str(row.barcode) || str(row.name) || null, existingId: Number(product.id) || null, message: refusal.message, changes: {}, data: row })
+      continue
+    }
     const data: Record<string, unknown> = {
       product_id: product.id,
       product_name: product.name,
@@ -4388,9 +4408,14 @@ export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOp
     const status = saleStatus || 'completed'
     const isReturnGroup = RETURN_STATUSES.has(status)
 
+    const saleDate = readImportDate(first.sale_date)
+    if (saleDate.kind === 'refused') {
+      results.push({ rowNumber: first._rowNumber, action: 'error', code: saleDate.code, params: saleDate.params, identifier, existingId: null, message: saleDate.message, changes: {}, data: first })
+      continue
+    }
     let createdAt: string | null = null
     try {
-      createdAt = parseSalesImportDateTime(first.sale_date)
+      createdAt = parseSalesImportDateTime(saleDate.kind === 'date' ? `${saleDate.date}${saleDate.time}` : null)
     } catch (err) {
       results.push({ rowNumber: first._rowNumber, action: 'error', identifier, existingId: null, message: (err as Error).message, changes: {}, data: first })
       continue
@@ -4952,6 +4977,7 @@ const PRODUCT_FIELD_SOURCES: ReadonlyArray<readonly [string, readonly string[]]>
   ['discount_amount_khr', ['discount_amount_khr']],
   ['discount_badge_color', ['discount_badge_color']],
 ]
+const PRODUCT_DATE_COLUMNS = ['discount_starts_at', 'discount_ends_at', 'expiry_date'] as const
 const PRODUCT_TEXT_FIELDS = ['sku', 'barcode', 'category', 'brand', 'supplier', 'description', 'discount_label', 'discount_starts_at', 'discount_ends_at', 'expiry_date'] as const
 /**
  * A cell that repeats what the product has, as the export writes it, changes nothing: money rounded to the cent, only the first
@@ -5038,7 +5064,9 @@ async function fetchDecidedRows(env: Env, jobId: string): Promise<{ rows: Parsed
   if (!job) return null
   const decisions = getDecisionMap(job.policy_json)
   const quantityEvidence = rows.reduce<QuantityEvidenceByColumn>((evidence, row) => addRowQuantityEvidence(evidence, row), {})
-  const decidedRows = rows.map((row) => settleQuantityRow(applyDecision(row, decisions[String(row._rowNumber)]), quantityEvidence))
+  const dates = importDateColumns(job.type)
+  const dateEvidence = rows.reduce<DateOrderEvidence>((evidence, row) => addRowDateEvidence(evidence, row, dates), {})
+  const decidedRows = rows.map((row) => settleDateRow(settleQuantityRow(applyDecision(row, decisions[String(row._rowNumber)]), quantityEvidence), dateEvidence, dates))
   return { rows: decidedRows, fileName: csv.fileName, type: job.type, policyJson: job.policy_json }
 }
 
@@ -5479,7 +5507,7 @@ async function readSalesGroupWindow(
   // their original order within each receipt.
   const grouped = new Map<string, ParsedCsvRow[]>()
   for (const key of keyRows) grouped.set(String(key.group_key), [])
-  const parsedRows = await settleMaterializedQuantities(db, jobId, dataRows.map((row) => {
+  const parsedRows = await settleMaterializedCells(db, jobId, dataRows.map((row) => {
     const parsed = JSON.parse(row.data_json) as ParsedCsvRow
     return applyDecision(parsed, decisions[String(parsed._rowNumber)])
   }))
@@ -5671,7 +5699,7 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
     const windowRows = windowEntries
       ? windowEntries.flatMap(([, rows]) => rows)
       // A counted sheet is read in one piece, as it is applied: its rows about one product follow each other.
-      : await readMaterializedWindow(db, jobId, cursor, meta.type === 'stock_actions' && getUnifiedStockMode(meta.policyJson) === 'reconcile' ? meta.totalRows : chunkRows, decisions)
+      : await readMaterializedWindow(db, jobId, cursor, meta.type === 'stock_actions' && getUnifiedStockMode(meta.policyJson) === 'reconcile' ? meta.totalRows : chunkRows, decisions, meta.type)
     const groupIndexByRowNumber = windowEntries
       ? new Map(windowEntries.flatMap(([, rows], i) => rows.map((r) => [r._rowNumber, cursor + i] as const)))
       : undefined
@@ -6875,7 +6903,7 @@ async function applyStockActionsContinuation(
   if (stock.phase === 'classify') {
     const windowSize = reconcile ? totalRows : stock.classifyWindow ?? STOCK_ACTION_CLASSIFY_WINDOW
     try {
-    const windowRows = await readMaterializedWindow(db, jobId, cursor, windowSize, decisions)
+    const windowRows = await readMaterializedWindow(db, jobId, cursor, windowSize, decisions, 'stock_actions')
     const results = (await classifyRows(db, 'stock_actions', windowRows, jobId, policyJson)) as StockActionImportResult[]
     sw.lap('classifyChunkMs')
     // Classification runs to the end before any dispatch, so a refusal here leaves every business table untouched.
@@ -7468,7 +7496,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
     // Already windowed by readSalesGroupWindow's LIMIT/OFFSET -- slicing by
     // `cursor` again here would window it twice and skip whole receipts.
     const windowEntries = groupEntries
-    const windowRows = windowEntries ? windowEntries.flatMap(([, rows]) => rows) : await readMaterializedWindow(db, jobId, cursor, chunkRows, decisions)
+    const windowRows = windowEntries ? windowEntries.flatMap(([, rows]) => rows) : await readMaterializedWindow(db, jobId, cursor, chunkRows, decisions, job.type)
     const windowUnitCount = windowEntries ? windowEntries.length : windowRows.length
     const groupIndexByRowNumber = windowEntries
       ? new Map(windowEntries.flatMap(([, rows], i) => rows.map((r) => [r._rowNumber, cursor + i] as const)))

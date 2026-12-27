@@ -854,6 +854,8 @@
   "inventory_import_name_matches_several": "Name \"{name}\" matches several products -- add the barcode so the right one is chosen.",
   "inventory_import_quantity_invalid": "Invalid quantity",
   "inventory_import_quantity_negative": "quantity cannot be negative",
+  "import_date_unreadable": "\"{value}\" is not a date. Write it as year-month-day, for example 2027-01-31.",
+  "import_date_unclear": "The date \"{value}\" can be {first} or {second}. Write it as year-month-day.",
   "import_quantity_unreadable": "Quantity \"{value}\" is not a clear number. Type digits only, for example 1200.",
   "import_quantity_negative": "Quantity \"{value}\" is below zero. Type 0 or more.",
   "import_quantity_blank": "No quantity in this row: the stock stays as it is.",
