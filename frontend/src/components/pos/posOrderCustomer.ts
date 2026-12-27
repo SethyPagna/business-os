@@ -8,8 +8,8 @@ const NO_MEMBER_DISCOUNT = { membershipDiscountUsd: '', membershipDiscountKhr: '
 
 /** What typing in the customer box does to the order. Text that is no longer the chosen customer's name is another buyer: the first customer's id, phone,
  *  address and membership stay behind. A buyer without an id keeps the phone and address typed for them. */
-export function typedCustomerPatch(order: OrderWithCustomer, value: string) {
-  const customer = order.customer ?? { ...EMPTY_CUSTOMER }
+export function typedCustomerPatch(order: OrderWithCustomer, value: string): { customerSearch: string; customer?: OrderCustomer } & Partial<typeof NO_MEMBER_DISCOUNT> {
+  const customer: OrderCustomer = order.customer ?? { ...EMPTY_CUSTOMER }
   if (customer.id == null) return { customerSearch: value, customer: { ...customer, name: value } }
   if (value.trim() === String(order.customerSearch ?? '').trim()) return { customerSearch: value }
   return { customerSearch: value, customer: { ...EMPTY_CUSTOMER, name: value }, ...NO_MEMBER_DISCOUNT }
