@@ -741,6 +741,70 @@ async function limitsAndMarks(core) {
   console.log('PASS 256 KB counted in bytes, the mover\'s mark, a holding source, the whole check after 10,000 rows')
 }
 
+// ---- the size of a part follows its time ----
+
+/** One part a call, under a clock of the test's own: each writing transaction takes what it is told. */
+async function partSizes(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  for (let i = 0; i < 100; i += 1) from.db.exec(`INSERT INTO categories(name) VALUES ('sized ${i}')`)
+  to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run('{"rows":32,"ceiling":500}')
+  const real = Date.now
+  let clock = real()
+  let takes = 0
+  Date.now = () => clock
+  const timed = (driver) => ({ ...driver, kind: driver.kind, atomic: (stmts, options) => { if (stmts.some((one) => one.sql.includes('apply_pass=1'))) clock += takes; return driver.atomic(stmts, options) } })
+  const slowly = { ...to, driver: timed(to.driver), loader: timed(to.loader) }
+  const rows = []
+  try {
+    for (const ms of [1501, 1501, 1501, 1501, 1501, 1501, 1501, 10, 10, 10, 1500, 1500]) {
+      takes = ms
+      const result = await apply(core, from, slowly, { untilMs: 0 })
+      assert.equal(result.stopped, undefined, JSON.stringify(result.stopped))
+      rows.push(result.rows)
+    }
+  } finally { Date.now = real }
+  assert.deepEqual(rows, [32, 16, 8, 4, 2, 1, 1, 1, 2, 4, 8, 16], 'over 1.5 s the next part is half, down to one row; a quick one lets it grow')
+  console.log(`PASS a slow part halves the next, down to one row; a quick one grows it: ${rows.join(' ')}`)
+}
+
+// ---- a side opened while a part is prepared; what is never taken along ----
+
+/** The follower is opened, or its gates come off, after it was read and before its transaction. */
+async function openedBetween(core) {
+  for (const [fromKind, toKind] of [['d1', 'turso'], ['turso', 'd1']]) {
+    for (const [name, make, unmake] of [
+      ['opened', "UPDATE _move_route SET phase = 'live'", "UPDATE _move_route SET phase = 'follower'"],
+      ['gates off', "UPDATE _move_state SET value = '0' WHERE key = 'gated'", "UPDATE _move_state SET value = '1' WHERE key = 'gated'"],
+    ]) {
+      const { from, to } = await pair(core, fromKind, toKind)
+      from.db.exec("INSERT INTO categories(name) VALUES ('between')")
+      const state = () => [contents(core, to.db), positionOf(to.db)]
+      const before = state()
+      let done = false
+      const late = (driver) => driver && { ...driver, kind: driver.kind, atomic: (stmts, options) => { if (!done && stmts.some((one) => one.sql.includes('apply_pass=1'))) { done = true; to.db.exec(make) } return driver.atomic(stmts, options) } }
+      const result = await apply(core, from, { ...to, driver: late(to.driver), loader: late(to.loader) })
+      assert.ok(done)
+      assert.equal(result.stopped?.code, 'follower_changed', `${toKind} ${name}: ${JSON.stringify(result)}`)
+      to.db.exec(unmake)
+      assert.deepEqual(state(), before, `${toKind} ${name}: nothing written`)
+    }
+  }
+  console.log('PASS a follower opened or ungated between the read and the write is not written')
+}
+
+/** The daily quota counts and a side's own flags stay its own, also when the log names them. */
+async function leftOut(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  const own = (db, name) => db.exec(`UPDATE _move_route SET apply_pass = 1; INSERT OR REPLACE INTO system_flags(rowid, key, value) VALUES (777001, 'core_invariants_build', '${name}'); INSERT OR REPLACE INTO quota_usage(rowid, resource, window_key, used) VALUES (777002, 'r', '${name}', 1); UPDATE _move_route SET apply_pass = 0`)
+  own(from.db, 'source')
+  own(to.db, 'follower')
+  from.db.exec("INSERT INTO _move_log(tbl, rid) VALUES ('system_flags', 777001), ('quota_usage', 777002)")
+  const mine = () => [to.db.prepare('SELECT value FROM system_flags WHERE rowid = 777001').get().value, to.db.prepare('SELECT window_key FROM quota_usage WHERE rowid = 777002').get().window_key]
+  await applied(core, from, to, 'left out')
+  assert.deepEqual(mine(), ['follower', 'follower'], 'what is each side\'s own was not taken along')
+  console.log('PASS quota counts and a side\'s own flags are left as they are')
+}
+
 // ---- opening, slow follower, private values ----
 
 async function opening(core) {
@@ -753,6 +817,7 @@ async function opening(core) {
   const one = (await core.shopTriggers(to.driver)).find((trigger) => trigger.cls === 'gated')
   const faults = [
     ['a shop trigger missing', `DROP TRIGGER "${one.name}"`, one.sql, /trigger_count/],
+    ['a shop trigger too many', 'CREATE TRIGGER zz_extra AFTER INSERT ON categories BEGIN SELECT 1; END', 'DROP TRIGGER zz_extra', /trigger_count/],
     ['the wrong text', `DROP TRIGGER "${one.name}"; ${core.ungate(one.sql)}`, `DROP TRIGGER "${one.name}"; ${one.sql}`, /trigger_text/],
     ['apply_pass left at 1', 'UPDATE _move_route SET apply_pass = 1', 'UPDATE _move_route SET apply_pass = 0', /apply_pass/],
     ['half a tail', "INSERT INTO _move_tail VALUES('sales', 1)", 'DELETE FROM _move_tail', /not_whole/],
@@ -763,6 +828,11 @@ async function opening(core) {
     await assert.rejects(to.driver.atomic([guard]), undefined, `${name}: the opening transaction fails`)
     to.db.exec(unmake)
   }
+  // A capture trigger is the list's business alone: the transaction that opens does not look for it.
+  const capture = to.db.prepare("SELECT sql FROM sqlite_master WHERE name = '_move_u_sales'").get().sql
+  to.db.exec('DROP TRIGGER _move_u_sales')
+  assert.match((await core.openingProblems(to.driver, count)).join(), /capture:/)
+  to.db.exec(capture)
   assert.deepEqual(await core.openingProblems(to.driver, count), [])
   await guarded()
   equalSides(core, from.db, to.db, 'opening')
@@ -956,10 +1026,26 @@ async function controls() {
   await mustFail('the holders are looked up with IN', [['moveApply.ts', "ours.map((own, i) => `(\${own}) = (SELECT \${theirs[i]} FROM n\${condition})`).join(' AND ')", "`(\${ours}) IN (SELECT \${theirs} FROM n\${condition})`"]], lookupsUseIndexes)
   await mustFail('the condition of a partial key is forgotten', [['moveApply.ts', 'const also = key.where ? ` AND (${key.where})` : \'\'', "const also = ''"]], partialAndComputedKeys)
   await mustFail('an empty beat reads the schema', [['moveApply.ts', 'if (result.newest === follower.position && !follower.listed', 'if (result.newest < 0 && !follower.listed']], emptyBeat)
+  await mustFail('a slow part does not halve the next', [['moveApply.ts', 'Date.now() - started > SLOW_MS', 'Date.now() - started > LIMIT_MS']], partSizes)
+  await mustFail('a quick part does not grow the next', [['moveApply.ts', 'Math.min(PART_ROWS, ceiling, size * 2)', 'Math.min(PART_ROWS, ceiling, size)']], partSizes)
+  await mustFail('the transaction does not check the phase', [['moveApply.ts', " AND phase IN ('follower','left')", '']], openedBetween)
+  await mustFail('the transaction does not check the gates', [['moveApply.ts', " AND EXISTS(SELECT 1 FROM ${MOVE_STATE_TABLE} WHERE key='gated' AND value='1')", '']], openedBetween)
+  await mustFail('opening does not count the triggers', [['moveApply.ts', 'found.length === triggers ? [] :', 'true ? [] :']], opening)
+  await mustFail('opening does not compare the trigger texts', [['moveApply.ts', 'trigger.sql !== textOnFollower(trigger)', 'false']], opening)
+  await mustFail('opening does not look at apply_pass', [['moveApply.ts', "Number(route.apply_pass) !== 0) problems.push", "Number(route.apply_pass) < 0) problems.push"]], opening)
+  await mustFail('opening does not ask whether it is whole', [['moveApply.ts', "problems.push('not_whole')", 'void 0']], opening)
+  await mustFail('opening does not check the capture', [['moveApply.ts', '(await captureComplete(side)).problems.map', '[].map']], opening)
+  await mustFail('the guard does not count the triggers', [['moveApply.ts', "substr(name,1,6)<>'_move_')=${int(triggers)}", "substr(name,1,6)<>'_move_')>=0"]], opening)
+  await mustFail('the guard does not compare the trigger texts', [['moveApply.ts', " AND m.sql=json_extract(j.value,'$[1]')", '']], opening)
+  await mustFail('the guard does not look at apply_pass', [['moveApply.ts', '(SELECT apply_pass FROM ${MOVE_ROUTE_TABLE} WHERE id=1)=0 AND NOT EXISTS', 'NOT EXISTS']], opening)
+  await mustFail('the guard does not look at the tail', [['moveApply.ts', ' AND NOT EXISTS(SELECT 1 FROM ${MOVE_TAIL_TABLE})', '']], opening)
+  await mustFail('a side\'s own flags are taken along', [['moveApply.ts', 'NOT_COPIED_ROWS[table.name] ? ` AND', 'false ? ` AND']], leftOut)
+  await mustFail('the quota counts are taken along', [['moveApply.ts', '!NOT_CAPTURED.includes(table) && ', '']], leftOut)
+  await mustFail('what a database says is passed on', [['moveApply.ts', "return 'apply_failed'", 'return error.message']], privateValues)
   await mustFail('the permit triggers are gated too', [['moveTriggers.ts', "return PERMIT_BODY.test(body) ? 'permit' : 'gated'", "return 'gated'"]], triggerClasses)
 }
 
-const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, emptyBeat, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndMarks, lookupsUseIndexes, partialAndComputedKeys, randomChanges]
+const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, emptyBeat, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndMarks, lookupsUseIndexes, partialAndComputedKeys, partSizes, openedBetween, leftOut, randomChanges]
 
 async function main() {
   const core = await loadMove()
