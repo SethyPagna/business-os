@@ -1054,6 +1054,8 @@ app.post('/', async (c) => {
   const changeExchangeRateSetting = rateSettings.change_exchange_rate
   let customer: { id: number; name: string | null; membership_number: string | null; is_anonymous: number; phone?: string | null; address?: string | null } | null = null
   if (customerRead) customer = await customerRead || null
+  // A picked customer who was deleted or merged away is told, as when it happens during the save; never saved without them.
+  if (customerRead && !customer) return c.json({ error: 'The selected customer changed before the sale was saved. Review the customer and try again.', code: 'customer_state_conflict' }, 409)
   const customerStateGuard = customer ? {
     id: customer.id,
     isAnonymous: isAnonymousCustomer(customer) ? 1 : 0,
