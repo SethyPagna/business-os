@@ -39,7 +39,47 @@ const SEED_ROWS = [
   { table: 'system_flags', key: 'multilot_revert_watermark', value: '0', from: '0250', why: 'MAX(inventory_movements.id) on an empty database' },
 ]
 
+/**
+ * The read switches a NEW shop starts with: every name in KNOWN_READ_SWITCHES (lib/readSwitches.ts), in that order,
+ * as [name, stored token, why]. A name the stored row does not hold is OFF, so without this row a new shop would run
+ * every older read path at once. A switch added to the Worker needs its line here (test-new-shop-switches-pure.cjs).
+ * These are states for a database with no data: none may depend on a finished build or on planner statistics.
+ */
+const NEW_SHOP_SWITCHES = Object.freeze([
+  ['probe', 'off', 'test switch only'],
+  ['report_atomic', 'on', 'sales totals in one batch'],
+  ['report_atomic_long', 'on', 'sales reports in one batch'],
+  ['call_counting', 'off', 'the running shop has it off'],
+  ['expense_reads', 'off', 'the running shop has it off'],
+  ['ic_simple', 'on', 'current Inventory Check list'],
+  ['ic_fix_stock', 'off', 'count approval is not turned on'],
+  ['dash_overview_5m', 'off', 'the running shop has it off'],
+  ['ic_wired', 'on', 'Inventory Check on the Products reader'],
+  ['catalog_ranked_scope', 'on', 'one ranking serves several pages'],
+  ['products_parent_seek', 'off', 'only needed once statistics exist'],
+  ['ledger_keyset', 'off', 'the running shop has it off'],
+  ['ic_lot_counts', 'on', 'counts per received date'],
+  ['stock_bump_narrow', 'off', 'the running shop has it off'],
+  ['products_typed_order_js', 'on', 'typed search reads less'],
+  ['sales_daily', 'off', 'the running shop has it off'],
+  ['inventory_seek', 'off', 'the running shop has it off'],
+  ['catalog_cards', 'off', 'no reader uses the store yet'],
+  ['ledger_filter_sets', 'off', 'the running shop has it off'],
+  ['governor', 'shadow:0.1', 'counts the daily allowance, refuses nothing'],
+].map((row) => Object.freeze(row)))
+
+/**
+ * The system_flags row holding those states, in the form lib/readSwitches.ts serializeReadSwitches writes: the Worker's
+ * flip route and ops/scripts/ops-read-switch.mjs swap on this exact text. set_by 0 is "no account".
+ */
+function newShopSwitchRow(setAt = new Date().toISOString()) {
+  const switches = Object.fromEntries(NEW_SHOP_SWITCHES.map(([name, token]) => [name, token]))
+  return { key: 'read_switches', value: JSON.stringify({ epoch: 1, set_at: setAt, set_by: 0, switches }) }
+}
+
 const q = (v) => `'${String(v).replace(/'/g, "''")}'`
+
+const flagInsertSql = (row) => `INSERT INTO system_flags (key, value, updated_at) VALUES (${q(row.key)}, ${q(row.value)}, CURRENT_TIMESTAMP);`
 
 function chainFiles({ through = Infinity, dir = MIGRATIONS_DIR } = {}) {
   return migrationFiles(dir).filter((f) => migrationNumber(f) <= through)
@@ -132,8 +172,9 @@ function isEmptyDatabase(db) {
 /**
  * Baseline + seed + stamp, in one transaction. Throws (and rolls back) on a
  * non-empty database or any mismatch; the database is then left empty.
+ * A new shop passes switchRow (newShopSwitchRow); without it the result is the schema, its seeds and the stamp alone.
  */
-function provision(db, { baselineSql, stampNames, expectedFingerprint }) {
+function provision(db, { baselineSql, stampNames, expectedFingerprint, switchRow = null }) {
   const state = isEmptyDatabase(db)
   if (!state.empty) {
     const what = state.objects.length ? `${state.objects.length} schema object(s), first: ${state.objects[0].type} ${state.objects[0].name}` : `d1_migrations holds ${state.ledgerRows} row(s)`
@@ -145,14 +186,19 @@ function provision(db, { baselineSql, stampNames, expectedFingerprint }) {
     db.exec(D1_MIGRATIONS_DDL)
     const stamp = db.prepare('INSERT INTO d1_migrations (name) VALUES (?)')
     for (const name of stampNames) stamp.run(name)
+    if (switchRow) db.exec(flagInsertSql(switchRow))
     const actual = fingerprint(readSchema(db))
     if (actual !== expectedFingerprint) throw new Error(`schema fingerprint mismatch: provisioned ${actual}, expected ${expectedFingerprint}`)
     const census = rowCensus(db)
     const expectedCensus = { d1_migrations: stampNames.length }
     for (const row of SEED_ROWS) expectedCensus[row.table] = (expectedCensus[row.table] || 0) + 1
+    if (switchRow) expectedCensus.system_flags = (expectedCensus.system_flags || 0) + 1
     const want = JSON.stringify(Object.entries(expectedCensus).sort())
     const got = JSON.stringify(Object.entries(census).sort())
     if (want !== got) throw new Error(`provisioned rows differ from the seed allowlist: expected ${want}, found ${got}`)
+    const flags = db.prepare('SELECT key, value FROM system_flags').all().map((r) => [r.key, r.value])
+    const wantFlags = [...SEED_ROWS, ...(switchRow ? [switchRow] : [])].map((r) => [r.key, r.value])
+    if (JSON.stringify(flags.sort()) !== JSON.stringify(wantFlags.sort())) throw new Error(`provisioned rows differ from the seed allowlist: system_flags holds ${flags.map((f) => f[0]).join(', ')} with an unexpected value`)
     db.exec('COMMIT')
   } catch (error) {
     db.exec('ROLLBACK')
@@ -194,4 +240,5 @@ module.exports = {
   BASELINE_DIR, MANIFEST_PATH, DEFAULT_THROUGH, SEED_ROWS, D1_MIGRATIONS_DDL, SCHEMA_SELECT_SQL,
   chainFiles, replayChain, readSchema, fingerprint, schemaCounts, manifestDigest, renderBaseline,
   rowCensus, isEmptyDatabase, provision, applyPending, baselinePath, buildBaseline, statementCount,
+  NEW_SHOP_SWITCHES, newShopSwitchRow, flagInsertSql,
 }

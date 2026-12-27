@@ -104,7 +104,7 @@ const chainDb = base.replayChain({ through: base.DEFAULT_THROUGH })
 const chainFingerprint = base.fingerprint(base.readSchema(chainDb))
 chainDb.close()
 
-check('provision-database.mjs --local provisions an empty file: fingerprint equals a schema-only replay, stamp is complete, rows are the seeds', () => {
+check('provision-database.mjs --local provisions an empty file: fingerprint equals a schema-only replay, stamp is complete, rows are the seeds and the read switches', () => {
   assert.equal(chainFingerprint, built.fingerprint)
   const file = path.join(tmp, 'client-a.sqlite')
   const result = run(PROVISION, ['--local', file])
@@ -115,7 +115,7 @@ check('provision-database.mjs --local provisions an empty file: fingerprint equa
     assert.equal(base.fingerprint(base.readSchema(db)), chainFingerprint)
     assert.deepEqual(db.prepare('SELECT name FROM d1_migrations ORDER BY id').all().map((r) => r.name), base.chainFiles({ through: 269 }))
     assert.equal(db.prepare('SELECT COUNT(*) n FROM d1_migrations').get().n, 215)
-    assert.deepEqual(base.rowCensus(db), { d1_migrations: 215, system_flags: 3 })
+    assert.deepEqual(base.rowCensus(db), { d1_migrations: 215, system_flags: 4 })
     assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok')
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
   } finally { db.close() }
@@ -502,13 +502,15 @@ check('the whole plan is pinned: steps in order, each marked, the mark fits the 
   })
 })
 
-check('--emit-stamp-sql prints the ledger DDL and one INSERT per migration', () => {
+check('--emit-stamp-sql prints the ledger DDL, one INSERT per migration and the read switches row', () => {
   const result = run(PROVISION, ['--emit-stamp-sql'])
   assert.equal(result.status, 0, result.stderr)
   const lines = result.stdout.trim().split('\n')
   assert.equal(lines[0], `${base.D1_MIGRATIONS_DDL};`)
-  assert.equal(lines.length, 216)
+  assert.equal(lines.length, 217)
+  assert.match(lines[216], /^INSERT INTO system_flags \(key, value, updated_at\) VALUES \('read_switches', /)
   const db = new Database(':memory:')
+  db.exec(built.text)
   db.exec(result.stdout)
   assert.deepEqual(db.prepare('SELECT name FROM d1_migrations ORDER BY id').all().map((r) => r.name), base.chainFiles({ through: 269 }))
   db.close()

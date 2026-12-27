@@ -3,9 +3,10 @@
 //
 //   node ops/scripts/client/provision-database.mjs --local <file.sqlite>
 //       Applies cloudflare/baseline/schema-0269.sql to an EMPTY local SQLite file,
-//       writes the d1_migrations stamp (every migration file through 0269), and
+//       writes the d1_migrations stamp (every migration file through 0269) and the
+//       new shop's read switches (NEW_SHOP_SWITCHES in client_baseline.cjs), and
 //       asserts the sqlite_master fingerprint equals a schema-only replay of the
-//       chain and that no row exists beyond the seed allowlist. All or nothing.
+//       chain and that no row exists beyond the seeds and that one. All or nothing.
 //       Refuses any database that is not empty.
 //
 //   node ops/scripts/client/provision-database.mjs --remote --database <name> --config <wrangler.toml>
@@ -14,7 +15,7 @@
 //       change the named database and need the owner's explicit approval; steps
 //       marked READ are SELECT-only.
 //
-//   --emit-stamp-sql                   print the d1_migrations stamp as SQL (for the remote plan)
+//   --emit-stamp-sql                   print the d1_migrations stamp and the read switches row as SQL (for the remote plan)
 //   --verify-schema-json <file>        compare a saved `d1 execute --json` run of the schema query with the baseline fingerprint
 //
 // Why baseline + stamp: docs/setup/migrations-multi-client.md.
@@ -53,7 +54,8 @@ function loadBuilt() {
 }
 
 function stampSql(names) {
-  return [base.D1_MIGRATIONS_DDL + ';', ...names.map((n) => `INSERT INTO d1_migrations (name) VALUES ('${n}');`), ''].join('\n')
+  // The switches row goes in the same file as the stamp, so one upload writes both and neither can be skipped.
+  return [base.D1_MIGRATIONS_DDL + ';', ...names.map((n) => `INSERT INTO d1_migrations (name) VALUES ('${n}');`), base.flagInsertSql(base.newShopSwitchRow()), ''].join('\n')
 }
 
 function localMode(file) {
@@ -61,7 +63,7 @@ function localMode(file) {
   const existed = fs.existsSync(file)
   const db = new Database(file)
   try {
-    base.provision(db, { baselineSql, stampNames: built.stampNames, expectedFingerprint: built.fingerprint })
+    base.provision(db, { baselineSql, stampNames: built.stampNames, expectedFingerprint: built.fingerprint, switchRow: base.newShopSwitchRow() })
   } catch (error) {
     db.close()
     if (!existed) fs.rmSync(file, { force: true })
@@ -267,7 +269,7 @@ Target database: ${database}   config: ${config}${notices.map((n) => `\n${n}`).j
 1. WRITE  apply the schema baseline and the ${base.SEED_ROWS.length} seed rows (${rel}):
    ${w} --file ${rel}
 
-2. WRITE  stamp the ledger with ${names.length} migration names (${names[0]} .. ${names[names.length - 1]}):
+2. WRITE  stamp the ledger with ${names.length} migration names (${names[0]} .. ${names[names.length - 1]}) and store the new shop's read switches:
    node ops/scripts/client/provision-database.mjs --emit-stamp-sql > <tmp>/stamp-${String(through).padStart(4, '0')}.sql
    ${w} --file <tmp>/stamp-${String(through).padStart(4, '0')}.sql
 
@@ -275,7 +277,7 @@ Target database: ${database}   config: ${config}${notices.map((n) => `\n${n}`).j
    ${w} --json --command "${base.SCHEMA_SELECT_SQL.replace(/"/g, '\\"')}" > <tmp>/schema.json
    node ops/scripts/client/provision-database.mjs --verify-schema-json <tmp>/schema.json
 
-4. READ   rows (expect ${names.length}, then exactly the seed keys, then all zero):
+4. READ   rows (expect ${names.length}, then exactly the seed keys and read_switches, then all zero):
    ${w} --json --command "SELECT COUNT(*) AS stamped FROM d1_migrations"
    ${w} --json --command "SELECT key, value FROM system_flags ORDER BY key"
    ${w} --json --command "SELECT (SELECT COUNT(*) FROM fees) fees, (SELECT COUNT(*) FROM organizations) organizations, (SELECT COUNT(*) FROM user_aliases) user_aliases, (SELECT COUNT(*) FROM customers) customers, (SELECT COUNT(*) FROM products) products, (SELECT COUNT(*) FROM sales) sales, (SELECT COUNT(*) FROM settings) settings"

@@ -107,7 +107,8 @@ a ledger stamp, and then only the migrations numbered 0270 and later run on it.
    baseline is proven on local SQLite and against the installed wrangler's local runner, not yet on D1.
 3. Apply `cloudflare/baseline/schema-0269.sql`: 159 tables (the nine FTS5 virtual tables create their own
    shadow tables), 208 indexes and 220 triggers, then the three seed rows below. It contains no business row.
-4. Stamp `d1_migrations` with the 215 file names 0001 to 0269, in file order.
+4. Stamp `d1_migrations` with the 215 file names 0001 to 0269, in file order, and store the read switches row
+   (both are in the one stamp file, see below).
 5. Verify the `sqlite_master` fingerprint equals the baseline's, the ledger count is 215, and every
    business table is empty.
 6. `wrangler d1 migrations apply` now sees 0270 and later as the only pending files: the 43 files 0270 to 0337 (29 SCHEMA, 13 GENERIC-DATA, and 0310 which forces a role policy but changes nothing on an empty `roles` table; all pass the lint) and anything newer. They write the generic rows listed in `test-migration-fresh-chain-rows-pure.cjs` (six `system_flags` keys and the count-population stamp).
@@ -172,7 +173,13 @@ splitter in wrangler 4.116.0 turns the 590 statements into 353 pieces and strips
 so the stored schema text no longer equals the chain's (the fingerprint check then fails). Locally use the
 script above.
 
-**The only seeded rows** are three `system_flags` constants. They are what 0243 and 0250 install on any empty
+**The read switches.** The set-up also stores the `system_flags` row `read_switches`, with a state for every
+switch the Worker knows (`NEW_SHOP_SWITCHES` in `cloudflare/scripts/harness/client_baseline.cjs`). A switch that
+is absent is off, so without the row a new shop would start on every older read path. It is written in the same
+file as the stamp (`--emit-stamp-sql`), and by the `--local` run in the same transaction as the baseline. Flip it
+afterwards like on any shop.
+
+**The only seeded rows** besides that one are three `system_flags` constants. They are what 0243 and 0250 install on any empty
 database, and the stock triggers refuse every stock write without the first:
 
 | Key | Value | Why |
