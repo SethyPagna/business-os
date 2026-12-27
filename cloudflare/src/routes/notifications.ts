@@ -386,10 +386,15 @@ const EXPIRY_ITEMS = 50
 const EXPIRY_FULL_ITEMS = 5000
 
 async function buildExpirySection(env: Env, days: number, itemLimit: number): Promise<NotificationSection | null> {
-  const { rows, total, expired: expiredCount } = await readExpiringProducts(getDb(env), { days }, itemLimit)
+  const { rows, total, expired: expiredCount, unreadable: unreadableCount } = await readExpiringProducts(getDb(env), { days }, itemLimit)
   if (!rows.length) return null
 
   const items: NotificationItem[] = rows.map((product) => {
+    // Neither expired nor good: somebody has to look at the date.
+    if (product.days_until_expiry === null) {
+      const text = String(product.expiry_date).trim().slice(0, 40)
+      return { id: `expiry-${product.id}`, label: product.name ?? '', meta: `Check this date: ${text}`, metaKey: 'notification_product_expiry_check', metaParams: { text }, kind: 'product_expiry_check', tone: 'warning' as const, pageId: 'products' }
+    }
     const daysLeft = Number(product.days_until_expiry || 0)
     return {
       id: `expiry-${product.id}`,
@@ -404,7 +409,7 @@ async function buildExpirySection(env: Env, days: number, itemLimit: number): Pr
       pageId: 'products',
     }
   })
-  const expiringCount = total - expiredCount
+  const expiringCount = total - expiredCount - unreadableCount
 
   return {
     id: 'expiry',
@@ -414,9 +419,10 @@ async function buildExpirySection(env: Env, days: number, itemLimit: number): Pr
     summary: joinSummary([
       expiredCount ? `${expiredCount} expired` : null,
       expiringCount ? `${expiringCount} expiring within ${days} days` : null,
+      unreadableCount ? `${unreadableCount} ${unreadableCount === 1 ? 'date' : 'dates'} to check` : null,
     ]),
     summaryKey: 'notification_expiry_summary',
-    summaryParams: { expiredCount, expiringCount, days },
+    summaryParams: { expiredCount, expiringCount, unreadableCount, days },
     items,
     ...(items.length < total ? { itemsTotal: total, truncated: true } : {}),
     enabledKey: 'notifications_expiry_enabled',

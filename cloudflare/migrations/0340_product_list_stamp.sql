@@ -47,6 +47,6 @@ BEGIN
   UPDATE system_flags SET value = lower(hex(randomblob(8))) WHERE key = 'product_list_stamp';
 END;
 
-CREATE INDEX IF NOT EXISTS idx_product_batches_expiry_unreadable ON product_batches (variant_product_id) WHERE trim(expiry_date) <> '' AND (expiry_date NOT GLOB '[12][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]*' OR substr(expiry_date, 6, 2) NOT BETWEEN '01' AND '12' OR substr(expiry_date, 9, 2) NOT BETWEEN '01' AND '31');
+CREATE INDEX IF NOT EXISTS idx_product_batches_expiry_unreadable ON product_batches (variant_product_id, expiry_date) WHERE trim(expiry_date) <> '' AND (expiry_date NOT GLOB '[12][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]*' OR substr(expiry_date, 6, 2) NOT BETWEEN '01' AND '12' OR substr(expiry_date, 9, 2) NOT BETWEEN '01' AND '31');
 
 CREATE INDEX IF NOT EXISTS idx_products_expiry_unreadable ON products (is_active) WHERE trim(expiry_date) <> '' AND (expiry_date NOT GLOB '[12][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]*' OR substr(expiry_date, 6, 2) NOT BETWEEN '01' AND '12' OR substr(expiry_date, 9, 2) NOT BETWEEN '01' AND '31');

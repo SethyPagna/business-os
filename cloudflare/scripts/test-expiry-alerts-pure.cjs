@@ -4,6 +4,7 @@
 //   2. Oracle: on random stock the same products, dates, days left, order and totals as a plain walk over every received date in JavaScript, for the bell's window and for each product's own window.
 //   3. Nothing is hidden: with a short list the totals still count every product; a product is listed once.
 //   4. Days left are whole days of the shop's date: today 0, tomorrow 1, yesterday -1, at any hour.
+//      A date that cannot be read is listed with its text and no number of days, among the products that expire today.
 //   5. Plan: received dates outside the window are not read.
 //   6. Controls: eleven plausible wrong versions, each caught by 2.
 //
@@ -37,7 +38,7 @@ function fill(products) {
   let batch = 0
   for (let id = 1; id <= products; id += 1) {
     const active = rnd() < 0.8 ? 1 : pick([0, null, 2, -1]), ownStock = pick([0, 0, 3, -2, 'lots', 'lots', 'lots', 'more'])
-    const own = rnd() < 0.5 ? null : pick(['', 'not a date', `${day(pick(OFFSETS))} 13:45:00`, day(pick(OFFSETS)), day(pick(OFFSETS)), day(pick(OFFSETS))])
+    const own = rnd() < 0.5 ? null : pick(['', 'not a date', '46387', '31/12/2026', `${day(pick(OFFSETS))} 13:45:00`, day(pick(OFFSETS)), day(pick(OFFSETS)), day(pick(OFFSETS))])
     product.run(id, pick(['Rose', 'rose', 'ក្រែម', 'សាប៊ូ', 'Zinc', null].filter((name) => name !== null)) + (id % 3 ? '' : ` ${id}`), pick(['Face', null]), 'pcs', active, typeof ownStock === 'number' ? ownStock : 0, own, pick([null, null, 30, 30, 7, 0, 1.5, 60, 90, -5, 'abc']))
     // A date typed or corrected on the product form, beside pieces that all carry another date.
     if (own && rnd() < 0.25) { batch += 1; lot.run(batch, id, `k${batch}`, day(pick([-2, 6, 400]))); stock.run(batch, 1, 3); world.db.prepare('UPDATE products SET stock_quantity = 3 WHERE id = ?').run(id); continue }
@@ -47,7 +48,7 @@ function fill(products) {
     if (own && rnd() < 0.3) { batch += 1; lot.run(batch, id, `k${batch}`, own); stock.run(batch, 1, 0) }
     for (let lots = pick([0, 0, 1, 1, 2, 3, 5]); lots > 0; lots -= 1) {
       batch += 1
-      lot.run(batch, id, `k${batch}`, rnd() < 0.3 ? null : pick(['', '2029', 'soon', 'now', '15/01/2027', '2026-19-39', own, own, `${day(pick(OFFSETS))}T09:00:00`, day(pick(OFFSETS)), day(pick(OFFSETS)), day(pick(OFFSETS)), day(pick(OFFSETS))]))
+      lot.run(batch, id, `k${batch}`, rnd() < 0.3 ? null : pick(['', '2029', 'soon', 'now', '15/01/2027', '2026-19-39', '2026-19-05', '2026-05-39', own, own, `${day(pick(OFFSETS))}T09:00:00`, day(pick(OFFSETS)), day(pick(OFFSETS)), day(pick(OFFSETS)), day(pick(OFFSETS))]))
       for (const branch of [1, 2]) if (rnd() < 0.6) { const quantity = pick([0, 0, 1, 4.5]); pieces += quantity; stock.run(batch, branch, quantity) }
     }
     // The usual product: its stock is the pieces of its received dates, or a few more without one.
@@ -56,6 +57,7 @@ function fill(products) {
 }
 
 // The rule in plain steps, from every row.
+const unread = (text) => typeof text === 'string' && text.trim() !== '' && !readable(text)
 const readable = (text) => (typeof text === 'string' && /^\d{4}-\d{2}-\d{2}/.test(text) && !Number.isNaN(Date.parse(text.slice(0, 10))) ? text.slice(0, 10) : null)
 function truth(window) {
   const products = world.db.prepare('SELECT * FROM products').all(), lots = world.db.prepare('SELECT * FROM product_batches').all(), held = world.db.prepare('SELECT * FROM branch_batch_stock').all(), branches = world.db.prepare('SELECT * FROM branch_stock').all()
@@ -68,16 +70,18 @@ function truth(window) {
     const atBranches = branches.filter((b) => b.product_id === p.id && b.quantity > 0).reduce((sum, b) => sum + b.quantity, 0)
     const undated = Math.max(p.stock_quantity, atBranches) - dated.reduce((sum, l) => sum + piecesOf(l), 0)
     if (own && (undated > 0 || lots.some((l) => l.variant_product_id === p.id && !readable(l.expiry_date) && piecesOf(l) > 0))) dates.push(own)
+    const speaks = undated > 0 || lots.some((l) => l.variant_product_id === p.id && !readable(l.expiry_date) && piecesOf(l) > 0)
+    const texts = [...lots.filter((l) => l.variant_product_id === p.id && unread(l.expiry_date) && piecesOf(l) > 0).map((l) => l.expiry_date), ...(speaks && unread(p.expiry_date) ? [p.expiry_date] : [])]
     const first = dates.filter(Boolean).sort()[0]
-    if (!first) continue
     const ahead = window === 'product' ? (p.expiry_alert_days === null ? 30 : p.expiry_alert_days) : window.days
-    if (typeof ahead !== 'number' || ahead < 0) continue
-    const left = Math.round((Date.parse(`${first}T00:00:00Z`) - Date.parse(`${now}T00:00:00Z`)) / 86400e3)
-    if (left <= Math.floor(ahead)) flagged.push({ id: p.id, name: p.name, category: p.category, unit: p.unit, day: first, days_until_expiry: left })
+    const left = first ? Math.round((Date.parse(`${first}T00:00:00Z`) - Date.parse(`${now}T00:00:00Z`)) / 86400e3) : NaN
+    const base = { id: p.id, name: p.name, category: p.category, unit: p.unit }
+    if (typeof ahead === 'number' && ahead >= 0 && left <= Math.floor(ahead)) flagged.push({ ...base, day: first, days_until_expiry: left })
+    else if (texts.length) flagged.push({ ...base, day: null, texts, days_until_expiry: null })
   }
   const bytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))
-  flagged.sort((a, b) => bytes(a.day, b.day) || bytes(a.name, b.name) || a.id - b.id)
-  return { rows: flagged, total: flagged.length, expired: flagged.filter((row) => row.days_until_expiry < 0).length }
+  flagged.sort((a, b) => bytes(a.day ?? now, b.day ?? now) || bytes(a.name, b.name) || a.id - b.id)
+  return { rows: flagged, total: flagged.length, expired: flagged.filter((row) => row.day && row.days_until_expiry < 0).length, unreadable: flagged.filter((row) => !row.day).length }
 }
 
 async function load(edit) {
@@ -91,8 +95,9 @@ async function load(edit) {
 const db = { prepare: (sql) => { const statement = world.prepare(sql); return { all: async (params) => statement.all(params) } } }
 const WINDOWS = ['product', { days: 30 }, { days: 0 }, { days: 7 }, { days: 120 }]
 const same = (answer, right, limit) => {
-  const shape = (rows) => JSON.stringify(rows.map((row) => [row.id, row.name, row.category, row.unit, row.day ?? String(row.expiry_date).slice(0, 10), row.days_until_expiry]))
-  return shape(answer.rows) === shape(right.rows.slice(0, limit)) && (!right.total || (answer.total === right.total && answer.expired === right.expired))
+  const shape = (rows) => JSON.stringify(rows.map((row) => [row.id, row.name, row.category, row.unit, row.days_until_expiry === null ? null : row.day ?? String(row.expiry_date).slice(0, 10), row.days_until_expiry]))
+  return shape(answer.rows) === shape(right.rows.slice(0, limit)) && (!right.total || (answer.total === right.total && answer.expired === right.expired && answer.unreadable === right.unreadable))
+    && answer.rows.every((row, index) => row.days_until_expiry !== null || right.rows[index].texts.includes(row.expiry_date))
 }
 
 async function differences(lib, rounds, seed) {
@@ -103,7 +108,7 @@ async function differences(lib, rounds, seed) {
     for (const window of WINDOWS) for (const limit of [10, 500]) {
       const right = truth(window)
       let answer
-      try { answer = await lib.readExpiringProducts(db, window, limit) } catch { answer = { rows: [], total: -1, expired: -1 } }
+      try { answer = await lib.readExpiringProducts(db, window, limit) } catch { answer = { rows: [], total: -1, expired: -1, unreadable: -1 } }
       compared += 1; listed += right.total
       if (!same(answer, right, limit)) differing += 1
     }
@@ -165,13 +170,19 @@ async function main() {
   for (const window of ['product', { days: 30 }]) {
     const plan = world.db.prepare(`EXPLAIN QUERY PLAN ${lib.expiringProductsSql(window)}`).all().map((row) => row.detail)
     assert.ok(plan.some((line) => /SEARCH pb USING INDEX idx_product_batches_expiry_day/.test(line)), plan.join('\n'))
-    assert.ok(!plan.some((line) => /^SCAN (pb|p|s)\b/.test(line)), plan.join('\n'))
+    assert.ok(!plan.some((line) => /^SCAN (pb|p|s)\b(?!.*expiry_unreadable)/.test(line)), plan.join('\n'))
+    assert.equal(plan.filter((line) => /^SCAN (pb|p) USING .*expiry_unreadable/.test(line)).length, 2, plan.join('\n'))
     if (window === 'product') assert.ok(plan.some((line) => /idx_products_long_expiry_alert/.test(line)), plan.join('\n'))
   }
   console.log('ok  the plan seeks the window and scans no table')
 
   // 6. controls
   const CONTROLS = {
+    'a received date that cannot be read is passed over': ['SELECT pb.variant_product_id, NULL, pb.expiry_date FROM product_batches pb WHERE', 'SELECT pb.variant_product_id, NULL, pb.expiry_date FROM product_batches pb WHERE 0 AND'],
+    'a date of the product that cannot be read is passed over': ['SELECT p.id, NULL, p.expiry_date FROM products p WHERE', 'SELECT p.id, NULL, p.expiry_date FROM products p WHERE 0 AND'],
+    'a far date hides one to be checked': ['WHERE d.day IS NULL OR d.day <=', 'WHERE 1 OR d.day <='],
+    'a month 19 is a date': ["OR substr(${date}, 6, 2) NOT BETWEEN '01' AND '12'", ''],
+    'dates to be checked come first': ['ORDER BY COALESCE(first.day, ${TODAY}) ASC', 'ORDER BY first.day ASC'],
     'received dates without stock count': ['s.batch_id = pb.id AND s.quantity > 0)', 's.batch_id = pb.id AND s.quantity >= 0)'],
     'pieces without a received date are forgotten': ['${PIECES} > ${DATED_PIECES} + 0.0001', '1 = 0'],
     'a received date without an expiry is forgotten': ['OR EXISTS (SELECT 1 FROM product_batches pb WHERE', 'OR 0 AND EXISTS (SELECT 1 FROM product_batches pb WHERE'],
@@ -180,7 +191,7 @@ async function main() {
     'a total that is behind hides the product': ['FROM branch_stock s WHERE s.product_id = p.id AND s.quantity > 0', 'FROM branch_stock s WHERE s.product_id = p.id AND s.quantity > 99'],
     'an impossible date is a date': ['${LOT_HAS_DAY} AND date(${LOT_DAY}) IS NOT NULL', '${LOT_HAS_DAY}'],
     'a long window is forgotten': ['p.expiry_alert_days > ${USUAL_DAYS}', 'p.expiry_alert_days > 100000'],
-    'a short window is forgotten': ['WHERE first.day <= ${until}', 'WHERE first.day <= ${usual}'],
+    'a short window is forgotten': ['WHERE d.day IS NULL OR d.day <= ${until}', 'WHERE d.day IS NULL OR d.day <= ${usual}'],
     'the latest date is shown': ['MIN(day) AS day', 'MAX(day) AS day'],
     'the last day is not in the window': ['`${LOT_DAY} <= ${usual}`', '`${LOT_DAY} < ${usual}`'],
     'an unreadable date is a date': ['var LOT_HAS_DAY = `pb.expiry_date ${DAY_PATTERN}`', 'var LOT_HAS_DAY = `pb.expiry_date IS NOT NULL`'],
