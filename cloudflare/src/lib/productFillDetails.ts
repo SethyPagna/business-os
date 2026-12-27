@@ -385,12 +385,22 @@ export function parseBrandMergeBody(body: unknown): { from: string[]; to: string
 type Library = Record<string, string | null>
 type LibraryChange = { before: Library; after: Library }
 
-/** Writes a saved brand list back only while it still holds what the other side of the action wrote. */
-const librarySwap = (from: Library, to: Library) => Object.keys(to).map((key) => {
-  if (to[key] === null) return { sql: 'DELETE FROM settings WHERE key = @key AND value IS @from', params: { key, from: from[key] } }
-  if (from[key] === null) return { sql: 'INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (@key, @to, CURRENT_TIMESTAMP)', params: { key, to: to[key] } }
-  return { sql: 'UPDATE settings SET value = @to, updated_at = CURRENT_TIMESTAMP WHERE key = @key AND value IS @from', params: { key, to: to[key], from: from[key] } }
-})
+const unreadable = (): ProductConflictReplayError =>
+  new ProductConflictReplayError('The saved details for this action are unreadable, so it cannot be replayed.', 'undo_history_unusable')
+
+/** Writes the saved brand list and its colours back, only while they still hold what the other side of the action wrote. */
+const librarySwap = (from: Library | undefined, to: Library | undefined) => {
+  const sides = [{ ...from }, { ...to }]
+  const keys = Object.keys({ ...from, ...to })
+  if (!keys.length || keys.some((key) => !BRAND_LIBRARY_CHANGED.keys.includes(key)
+    || sides.some((side) => side[key] !== null && typeof side[key] !== 'string'))) throw unreadable()
+  const [old, next] = sides
+  return keys.map((key) => {
+    if (next[key] === null) return { sql: 'DELETE FROM settings WHERE key = @key AND value IS @from', params: { key, from: old[key] } }
+    if (old[key] === null) return { sql: 'INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (@key, @to, CURRENT_TIMESTAMP)', params: { key, to: next[key] } }
+    return { sql: 'UPDATE settings SET value = @to, updated_at = CURRENT_TIMESTAMP WHERE key = @key AND value IS @from', params: { key, to: next[key], from: old[key] } }
+  })
+}
 
 export async function mergeBrandSpellings(db: Db, actor: ConflictActor, from: string[], to: string, retried = false): Promise<{ products: number; action_history_id: number }> {
   // Exact members, matched here: SQLite's lower() leaves accented capitals alone.
@@ -446,9 +456,7 @@ export async function mergeBrandSpellings(db: Db, actor: ConflictActor, from: st
 export async function replayProductFill(db: Db, actor: ConflictActor, direction: 'undo' | 'redo', payload: Record<string, unknown>): Promise<number[]> {
   const field = payload.field === 'brand' || payload.field === 'category' ? payload.field : null
   const rows = Array.isArray(payload.rows) ? payload.rows as Change[] : []
-  if (!field || !rows.length || rows.some((row) => !Number.isInteger(row?.id) || !row.before || !row.after)) {
-    throw new ProductConflictReplayError('The saved details for this action are unreadable, so it cannot be replayed.', 'undo_history_unusable')
-  }
+  if (!field || !rows.length || rows.some((row) => !Number.isInteger(row?.id) || !row.before || !row.after)) throw unreadable()
   const back = direction === 'undo'
   const library = payload.library as LibraryChange | undefined
   try {
