@@ -161,7 +161,12 @@ command with its confirmation gate). Checked offline by
    (`business-os` via `migrate:remote`, `business-os-import` via
    `migrate:import:remote`) with each file's first comment line, asks for
    **YES**, and applies them in that order. On the first error it stops,
-   saves `migration-error.txt` and prints the recovery note.
+   saves `migration-error.txt` and prints the recovery note. Before anything
+   is written it compares this version with production: a database update or a
+   change that is live and not in this version stops the release. Get the
+   newest version first; only to go back on purpose, tick "Go back to an
+   older version" (at a keyboard: `-AllowOlder`). The publish step asks again.
+   When the live version cannot be read, the run warns and goes on.
 7. **Publish** (asks **YES**). `npm run deploy` (paid, the production plan)
    or `npm run deploy:free`; both stamp the commit into the bundle. Secrets
    are not synced: they already live on Cloudflare.

@@ -172,8 +172,7 @@ jobs:
         run: |
           $kitArgs = @('migrations', '-CI', '-ReleaseDir', 'release', '-Records', "$env:RELEASE_RECORDS_ROOT")
           if ($env:RUN_MIGRATIONS -ne 'true') { $kitArgs += '-NoApply' }
-          if ($env:OLDER_VERSION -eq 'true') { $kitArgs += '-AllowOlder' }
-          node kit/ops/scripts/deploy-kit/release.cjs @kitArgs
+          node kit/ops/scripts/deploy-kit/release.cjs @kitArgs "--allow-older=$env:OLDER_VERSION"
 
       - name: Publish (deploy)
         env:
@@ -181,7 +180,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           RELEASE_CONFIRM: ${{ inputs.confirm }}
           PLAN: ${{ inputs.plan }}
-        run: node kit/ops/scripts/deploy-kit/release.cjs deploy -CI -ReleaseDir release -Records "$env:RELEASE_RECORDS_ROOT" -Plan $env:PLAN
+          OLDER_VERSION: ${{ inputs.older_version }}
+        run: node kit/ops/scripts/deploy-kit/release.cjs deploy -CI -ReleaseDir release -Records "$env:RELEASE_RECORDS_ROOT" -Plan $env:PLAN "--allow-older=$env:OLDER_VERSION"
 
       - name: Live checks and row counts after
         env:

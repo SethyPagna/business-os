@@ -179,6 +179,11 @@ export async function runTask({ apply, rawInputs, d1, context, now = Date.now })
     return finish()
   }
   lines.push(['apply: {apply}', { apply: apply === true }])
+  // "Re-run" sends the old fingerprint again: a link that was used and cleaned away since would open the account once more.
+  if (context.attempt > 1) {
+    problems.push('rerun-refused-start-a-new-run')
+    return finish()
+  }
 
   let inputs
   try {
@@ -285,7 +290,7 @@ async function main() {
   requireEnv('CLOUDFLARE_API_TOKEN')
   requireEnv('CLOUDFLARE_ACCOUNT_ID')
   const apply = parseApplyFlag(requireEnv('OPS_APPLY'))
-  const context = { runId: runId(), commit: commitId() }
+  const context = { runId: runId(), commit: commitId(), attempt: Number(process.env.GITHUB_RUN_ATTEMPT || 1) }
   const startedAt = new Date().toISOString()
   let rawInputs
   try {

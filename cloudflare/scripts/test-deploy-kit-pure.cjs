@@ -565,23 +565,27 @@ async function runGuardMigrationProbe(options = {}) {
   const calls = []
   let installed = false
   const before = options.allApplied ? guardState([...guardFiles.map(file => file.name), ...later]) : options.before || guardState([])
-  // siteLive: the commit the site reports ('' = it answers with a challenge); tag: the one on the live version; lost: its commits this version lacks.
-  const { siteLive = SHA.slice(0, 12), tag = '', lost = '0', known = true } = options
+  // siteLive: the commit the site reports ('' = it answers with a challenge); tag: the one on the live version; lost: its commits this version lacks;
+  // changed: those of them whose change this version lacks too; serving and versions: what Cloudflare lists.
+  const { siteLive = SHA.slice(0, 12), tag = '', lost = '0', changed = lost, known = true, serving = [{ version_id: V_BEFORE, percentage: 100 }], versions = [] } = options
   const ctx = { sha: SHA, args: { noApply: !!options.noApply, allowOlder: !!options.allowOlder }, ci: true, dryRun: false, site: 'https://site.invalid',
     releaseDir: tmp, recordDir: tmp, state: {} }
   try {
     const result = await withStubs({
-      gitRead: args => args[0] === 'rev-parse' ? (args.at(-1).includes('^{commit}') && !known ? '' : SHA) : args[0] === 'rev-list' ? lost : args[0] === 'log' ? '      1234567 6.0.1 a newer fix' : '',
+      gitRead: args => args[0] === 'rev-parse' ? (args.at(-1).includes('^{commit}') && !known ? '' : SHA) : args[0] === 'rev-list' ? (args.includes('--cherry-pick') ? changed : lost) : args[0] === 'log' ? '      1234567 6.0.1 a newer fix' : '',
       httpGet: async () => siteLive ? { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ revision: siteLive }) } : CHALLENGE,
       confirm: async (_ctx, gate) => ({ ok: true, gate }),
       runSpec: async (spec, _ctx, approval) => {
         lib.assertApproved(spec, approval)
         calls.push(spec.id)
-        if (spec.id === 'deployments-status') return { code: 0, out: JSON.stringify({ id: V_OTHER, versions: [{ version_id: V_BEFORE, percentage: 100 }] }) }
+        if (spec.id === 'deployments-status') return { code: 0, out: JSON.stringify({ id: V_OTHER, versions: serving }) }
         if (spec.id === 'version-view') {
-          assert.deepEqual(spec.args.slice(0, 3), ['versions', 'view', V_BEFORE])
-          return { code: 0, out: JSON.stringify({ id: V_BEFORE, ...(tag ? { annotations: { 'workers/tag': tag } } : {}) }) }
+          assert.deepEqual(spec.args.slice(0, 2), ['versions', 'view'])
+          assert.ok(serving.some(version => version.version_id === spec.args[2]))
+          const own = spec.args[2] === V_BEFORE ? tag : options.otherTag
+          return { code: 0, out: JSON.stringify({ id: spec.args[2], ...(own ? { annotations: { 'workers/tag': own } } : {}) }) }
         }
+        if (spec.id === 'versions-list') return { code: 0, out: JSON.stringify(versions) }
         if (spec.id === 'migrations-list:business-os') {
           const remaining = [...guardFiles.map(file => file.name), ...later].filter(name => !before.applied.includes(name))
           return { code: 0, out: remaining.length ? 'Migrations to be applied:\n' + remaining.map(name => `│ ${name} │`).join('\n') : '✅ No migrations to apply!' }
@@ -715,6 +719,10 @@ function assertImportRefused(result) {
       [{ known: false }, /is not in this repository/],
       [{ siteLive: '', tag: 'aaaaaaaaaaaa', lost: '3' }, /aaaaaaaaaaaa has 3 commit/],
       [{ siteLive: 'aaaaaaaaaaaa-dirty', lost: '3' }, /aaaaaaaaaaaa has 3 commit/],
+      [{ siteLive: 'aaaaaaaaaaaa-dirty' }, /aaaaaaaaaaaa-dirty was made from files that were changed by hand/],
+      [{ siteLive: '', tag: 'aaaaaaaaaaaa-dirty' }, /changed by hand/],
+      [{ lost: '3', changed: '' }, /an unknown number of commit/],
+      [{ serving: [{ version_id: V_BEFORE, percentage: 90 }, { version_id: V_OTHER, percentage: 10 }], tag: SHA.slice(0, 12), otherTag: 'bbbbbbbbbbbb-dirty' }, /bbbbbbbbbbbb-dirty was made/],
     ]) {
       for (const noApply of [false, true]) {
         const result = await runGuardMigrationProbe({ ...options, noApply })
@@ -740,12 +748,50 @@ function assertImportRefused(result) {
     const unknown = await runGuardMigrationProbe({ allApplied: true, siteLive: '' })
     assert.equal(unknown.result, true)
     assert.match(unknown.text, /WARNING: could not read which version is live/)
+    assert.match(unknown.summary, /WARNING: the live version could not be read/, 'the page the owner approves from says it too')
+    const brought = await runGuardMigrationProbe({ allApplied: true, lost: '2', changed: '0' })
+    assert.equal(brought.result, true, 'a fix that was brought over by cherry-pick is not lost')
+    assert.match(brought.text, /contains every change of the live one/)
+    // A secret saved at Cloudflare publishes the same code as a new version without a tag.
+    const secret = { 'workers/triggered_by': 'secret' }, list = notes => notes.map((annotations, index) => ({ id: index ? `v${index}` : V_BEFORE, number: 90 - index, annotations }))
+    const afterSecret = await runGuardMigrationProbe({ allApplied: true, siteLive: '', versions: list([secret, secret, { 'workers/tag': 'aaaaaaaaaaaa' }]) })
+    assert.match(afterSecret.text, /contains the live one \(aaaaaaaaaaaa\)/)
+    const byHand = await runGuardMigrationProbe({ allApplied: true, siteLive: '', versions: list([secret, { 'workers/triggered_by': 'upload' }, { 'workers/tag': 'aaaaaaaaaaaa' }]) })
+    assert.match(byHand.text, /WARNING: could not read which version is live/, 'an upload without a tag is other code')
+  })
+  await checkAsync('the publish step on its own refuses an older version too', async () => {
+    const releaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-kit-publish-'))
+    fs.mkdirSync(path.join(releaseDir, '.git'))
+    fs.mkdirSync(path.join(releaseDir, 'frontend', 'dist'), { recursive: true })
+    try {
+      for (const [lost, allowOlder, published] of [['24', false, false], ['24', true, true], ['0', false, true]]) {
+        const calls = []
+        const ctx = { sha: SHA, subject: '6.0.1 a version', args: { allowOlder }, plan: 'paid', ci: true, dryRun: false, site: 'https://site.invalid', releaseDir, recordDir: releaseDir, state: { frontendBuiltFor: SHA } }
+        const run = await withStubs({
+          gitRead: args => args[0] === 'rev-parse' ? SHA : args[0] === 'rev-list' ? lost : args[0] === 'log' ? '      1234567 6.0.1 a newer fix' : '',
+          httpGet: async () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ revision: 'aaaaaaaaaaaa' }) }),
+          confirm: async (_ctx, gate) => ({ ok: true, gate }),
+          runSpec: async (spec, _ctx, approval) => {
+            lib.assertApproved(spec, approval)
+            calls.push(spec.id)
+            return { code: 0, out: spec.id === 'deployments-status' ? JSON.stringify({ versions: [{ version_id: V_BEFORE, percentage: 100 }] }) : `Current Version ID: ${V_PUBLISHED}` }
+          },
+        }, () => COMMANDS.deploy(ctx))
+        assert.equal(run.result, published, run.text)
+        assert.equal(calls.some(id => id.startsWith('deploy')  && id !== 'deployments-status'), published, calls.join())
+      }
+    } finally { fs.rmSync(releaseDir, { recursive: true, force: true }) }
   })
   check('deploy.yml: no version is filled in, and going back needs its own tick', () => {
     const y = read('.github', 'workflows', 'deploy.yml')
     assert.doesNotMatch(/\n {6}ref:\n([\s\S]*?)\n {6}plan:/.exec(y)[1], /default:/)
     assert.match(y, /\n {6}older_version:\n(?: {8}.*\n)*? {8}default: false\n/)
-    assert.match(y, /if \(\$env:OLDER_VERSION -eq 'true'\) \{ \$kitArgs \+= '-AllowOlder' \}/)
+    // The two steps that can put another version live; an answer is passed, never left out.
+    assert.equal(y.split(' "--allow-older=$env:OLDER_VERSION"\n').length, 3)
+    assert.equal(y.split('OLDER_VERSION: ${{ inputs.older_version }}').length, 3)
+    assert.equal(lib.parseArgs(['deploy', '--allow-older=false']).allowOlder, false)
+    assert.equal(lib.parseArgs(['deploy', '--allow-older=true']).allowOlder, true)
+    assert.equal(lib.parseArgs(['deploy', '--allow-older=']).allowOlder, false, 'an empty answer is no')
     assert.equal(lib.parseArgs(['migrations', '-CI', '-AllowOlder']).allowOlder, true)
     assert.equal(lib.parseArgs(['migrations', '-CI']).allowOlder, undefined)
   })

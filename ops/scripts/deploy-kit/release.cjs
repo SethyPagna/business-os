@@ -590,7 +590,9 @@ async function stepMigrations(ctx) {
       const candidate = fs.readdirSync(path.join(ctx.releaseDir, 'cloudflare', 'migrations')).filter(name => name.endsWith('.sql')).sort()
       const actualPending = candidate.filter(name => !state.applied.includes(name))
       if (JSON.stringify(actualPending) !== JSON.stringify([...pending['business-os']].sort())) throw Error('Pending migration list does not match exact candidate/ledger')
-      if (!(await containsWhatIsLive(ctx, approval, state.applied, candidate))) return false
+      const gone = state.applied.filter(name => !candidate.includes(name))
+      const lost = gone.length ? [`production already has ${gone.length} database update(s) that this version does not contain: ${gone.slice(0, 10).join(', ')}`] : []
+      if (!goesOnWith(ctx, [...lost, ...await lostWithThisVersion(ctx, approval)])) return false
     }
   } catch (error) { log.say(`STOP: ${error.message}`); return false }
   const total = Object.values(pending).reduce((n, list) => n + (list ? list.length : 0), 0)
@@ -636,45 +638,71 @@ async function stepMigrations(ctx) {
   return true
 }
 
-// The commit of the live Worker, or ''. The site says it; when the site challenges this computer (it does so to GitHub's), the tag
-// the last release left on its version.
-async function liveCommit(ctx, approval) {
-  const res = await ex.httpGet(`${ctx.site}/api/runtime/version`, ctx)
-  if (lib.classifyResponse(res) === 'ok') {
-    try {
-      const commit = lib.commitOf(JSON.parse(res.body).revision)
-      if (commit) return commit
-    } catch { /* another page */ }
-  }
+// The build stamps of the live Worker ("<commit>" or "<commit>-dirty"), one for each version that serves people. The site says its own;
+// when it challenges this computer (it does so to GitHub's), the tag the last release left on the version says it.
+async function liveStamps(ctx, approval) {
   const status = await readProduction(ctx, lib.commandCatalog.deploymentStatus(), approval)
-  const id = status.ok ? lib.liveVersionId(status.json) : ''
-  if (!id) return ''
-  const version = await readProduction(ctx, lib.commandCatalog.versionView(id), approval)
-  const annotations = version.ok ? lib.findKey(version.json, 'annotations') : null
-  return lib.commitOf(annotations && annotations['workers/tag'])
+  const serving = status.ok ? lib.servingVersionIds(status.json) : []
+  const stamps = new Set()
+  if (serving.length < 2) {
+    const res = await ex.httpGet(`${ctx.site}/api/runtime/version`, ctx)
+    if (lib.classifyResponse(res) === 'ok') {
+      try { stamps.add(JSON.parse(res.body).revision) } catch { /* another page */ }
+    }
+    if ([...stamps].some((stamp) => lib.commitOf(stamp))) return { stamps: [...stamps], unread: 0 }
+    stamps.clear()
+  }
+  let unread = serving.length ? 0 : 1
+  for (const id of serving) {
+    const version = await readProduction(ctx, lib.commandCatalog.versionView(id), approval)
+    const notes = version.ok ? lib.findKey(version.json, 'annotations') : null
+    let tag = notes && notes['workers/tag']
+    if (!lib.commitOf(tag)) {
+      const list = await readProduction(ctx, lib.commandCatalog.versionsList(), approval)
+      tag = list.ok ? lib.tagInList(list.json, id) : ''
+    }
+    if (lib.commitOf(tag)) stamps.add(tag)
+    else unread += 1
+  }
+  return { stamps: [...stamps], unread }
 }
 
-// On 3 Sep 2026 a clean, tested version replaced a newer live one and took 24 commits off the shop: its own tests cannot see that.
-async function containsWhatIsLive(ctx, approval, applied, candidate) {
+// What the shop would lose. On 3 Sep 2026 a clean, tested version replaced a newer live one and took 24 commits off the shop: its
+// own tests cannot see that. Asked before the database updates and again right before publishing, for hours can lie between.
+async function lostWithThisVersion(ctx, approval) {
   const lost = []
-  const unknown = applied.filter((name) => !candidate.includes(name))
-  if (unknown.length) lost.push(`production already has ${unknown.length} database update(s) that this version does not contain: ${unknown.slice(0, 10).join(', ')}`)
-  const live = await liveCommit(ctx, approval)
   const git = (...args) => ex.gitRead(args, ctx.releaseDir)
-  if (!live) {
-    log.say('  WARNING: could not read which version is live, so only the database updates were compared.')
-  } else if (!git('rev-parse', '--verify', '--quiet', `${live}^{commit}`)) {
-    lost.push(`the live version ${live} is not in this repository, so the two cannot be compared`)
-  } else {
-    const count = git('rev-list', '--count', live, `^${ctx.sha}`)
-    if (count !== '0') lost.push(`the live version ${live} has ${count || 'an unknown number of'} commit(s) that this version does not contain:\n${git('log', '-10', '--format=      %h %s', live, `^${ctx.sha}`)}`)
-    else log.say(`  this version contains the live one (${live})`)
+  const { stamps, unread } = await liveStamps(ctx, approval)
+  if (unread) {
+    log.say('  WARNING: could not read which version is live, so this version was not compared with it.')
+    summary(ctx, '### WARNING: the live version could not be read\n\nThis version was not compared with it. Before you go on, make sure that this version contains everything that is live.')
   }
+  for (const stamp of stamps) {
+    const live = lib.commitOf(stamp)
+    if (stamp !== live) lost.push(`the live version ${stamp} was made from files that were changed by hand; those changes are in no commit`)
+    if (!git('rev-parse', '--verify', '--quiet', `${live}^{commit}`)) {
+      lost.push(`the live version ${live} is not in this repository, so the two cannot be compared`)
+      continue
+    }
+    if (git('rev-list', '--count', live, `^${ctx.sha}`) === '0') {
+      if (stamp === live) log.say(`  this version contains the live one (${live})`)
+      continue
+    }
+    // A fix that was brought over by cherry-pick has another number and the same change: it is not lost.
+    const missing = ['--cherry-pick', '--right-only', `${ctx.sha}...${live}`]
+    const count = git('rev-list', '--count', ...missing)
+    if (count !== '0') lost.push(`the live version ${live} has ${count || 'an unknown number of'} commit(s) that this version does not contain:\n${git('log', '-10', '--format=      %h %s', ...missing)}`)
+    else log.say(`  this version contains every change of the live one (${live})`)
+  }
+  return lost
+}
+
+function goesOnWith(ctx, lost) {
   if (!lost.length) return true
   const back = !!ctx.args.allowOlder
   log.say(back ? 'Going back on purpose. What is lost:' : 'STOP: this would put an older version live. Nothing was changed.')
   for (const line of lost) log.say(`  - ${line}`)
-  if (!back) log.say('To go back on purpose, start again with "Go back to an older version" ticked (on a PC: -AllowOlder).')
+  if (!back) log.say('Get the newest version first (git fetch) and release that. To go back on purpose, start again with "Go back to an older version" ticked (on a PC: -AllowOlder).')
   summary(ctx, `### ${back ? 'Going back to an older version, on purpose' : 'STOPPED: this version is older than the live one'}\n\n${lost.map((line) => `- ${line}`).join('\n')}`)
   return back
 }
@@ -741,6 +769,7 @@ async function stepDeploy(ctx) {
   if (!['paid', 'free'].includes(plan)) { log.say('STOP: type paid or free.'); return false }
   const approval = await ex.confirm(ctx, 'typeYES', `Publish ${ctx.sha.slice(0, 12)} "${ctx.subject}" to PRODUCTION on the ${plan} plan?`)
   if (!approval.ok) { log.say('Stopped. Nothing was published.'); return false }
+  if (!ctx.dryRun && !goesOnWith(ctx, await lostWithThisVersion(ctx, approval))) return false
   // tee, not plain: the version id below is parsed from this output, and an
   // uncaptured run returns none, so no release ever recorded what it published.
   const r = await ex.runSpec(lib.commandCatalog.deploy(plan), ctx, approval, { tee: true })

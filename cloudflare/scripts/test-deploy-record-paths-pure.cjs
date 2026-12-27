@@ -25,7 +25,12 @@ check('confirmation precedes initialization and encryption protects every produc
   assert.ok(workflow.indexOf('Check the confirm word') < workflow.indexOf('Initialize release record paths'))
   assert.ok(workflow.indexOf('Initialize release record paths') < workflow.indexOf('Check out the release kit'))
   assert.ok(workflow.indexOf('Verify encrypted record protection') < workflow.indexOf('Record the release'))
+  // Since then the two steps that put a version live also pass on whether going back to an older one was ticked.
+  const tick = '          OLDER_VERSION: ${{ inputs.older_version }}\n', answer = ' "--allow-older=$env:OLDER_VERSION"\n'
   const originalSteps = original.slice(original.indexOf('      - name: Check out the release kit'))
+    .replace('          RUN_MIGRATIONS: ${{ inputs.run_migrations }}\n', (line) => line + tick)
+    .replace('release.cjs @kitArgs\n', (line) => line.trimEnd() + answer)
+    .replace(/(          PLAN: .*\n)(        run: node .*release\.cjs deploy .*)\n/, (_all, plan, run) => plan + tick + run + answer)
   assert.equal(workflow.slice(workflow.indexOf('      - name: Check out the release kit')), originalSteps)
 })
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'business-os-record paths-'))

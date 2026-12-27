@@ -565,6 +565,27 @@ async function main() {
     assert.ok(results.some((r) => /cloudflare error code: 7500/.test(publicText(r))))
   })
 
+  await check('"Re-run" of an old run is refused before anything is read', async () => {
+    const h = world()
+    const before = snapshot(h), way = make()
+    const again = await mod.runTask({ apply: true, rawInputs: inputsFor(way), d1: async () => { throw new Error('nothing is asked') }, context: { ...CONTEXT, attempt: 2 } })
+    assert.deepEqual([again.ok, again.report.problems], [false, ['rerun-refused-start-a-new-run']])
+    assert.equal(snapshot(h), before)
+    ok(await mod.runTask({ apply: true, rawInputs: inputsFor(way), d1: fakeD1(guard, h).d1, context: { ...CONTEXT, attempt: 1 } }))
+  })
+
+  await check('the link maker also runs from a linked folder', () => {
+    const { spawnSync } = require('node:child_process')
+    const parent = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'way-back-link-'))
+    const linked = path.join(parent, 'shop')
+    fs.symlinkSync(path.resolve(__dirname, '..', '..', 'ops', 'scripts'), linked, 'junction')
+    try {
+      const run = spawnSync(process.execPath, [path.join(linked, 'admin-way-back.mjs'), 'https://admin.shop.example'], { encoding: 'utf8', windowsHide: true })
+      assert.equal(run.status, 0, run.stderr)
+      assert.match(run.stdout, /access_token/)
+    } finally { fs.unlinkSync(linked); fs.rmdirSync(parent) }
+  })
+
   await check('the run is bound to the production database, as settings-upsert is', () => {
     assert.equal(mod.DATABASE, 'business-os')
     assert.ok(/database_name = "business-os"/.test(read('cloudflare', 'wrangler.toml')))
