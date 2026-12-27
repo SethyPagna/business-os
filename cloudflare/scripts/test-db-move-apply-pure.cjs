@@ -321,6 +321,16 @@ async function partsLinksAndHeldValues(core) {
     q("INSERT INTO categories(id, name) VALUES (605, 'Cream')")
     await inPartsOfOne(core, from, to, `${label}: values that moved`)
 
+    // A holder of a two-column key that changes the other column: the parked one must be written back.
+    permitted(from.db, () => q("INSERT INTO product_batches(id, variant_product_id, batch_key) VALUES (9100, 1, 'K1')"))
+    await applied(core, from, to, `${label}: a batch`)
+    permitted(from.db, () => {
+      q("UPDATE product_batches SET batch_key = 'K2' WHERE id = 9100")
+      q("INSERT INTO product_batches(id, variant_product_id, batch_key) VALUES (9101, 1, 'K1')")
+    })
+    await applied(core, from, to, `${label}: a batch key that moved`)
+    equalSides(core, from.db, to.db, `${label}: a batch key that moved`)
+
     // The source takes a write between the first read of the log and the one atomic read.
     q("UPDATE categories SET name = 'Balm 2' WHERE id = 601")
     let reads = 0
@@ -338,7 +348,7 @@ async function partsLinksAndHeldValues(core) {
     q('UPDATE user_notes SET user_id = 806 WHERE id = 9001')
     let gone = false
     const vanishing = { ...from, driver: { ...from.driver, atomic: async (stmts, options) => {
-      if (!gone && stmts.some((one) => one.sql.includes('FROM "users" WHERE ("id") IN'))) { gone = true; q('DELETE FROM users WHERE id = 806') }
+      if (!gone && stmts.some((one) => one.sql.includes('FROM "users" WHERE ("id") ='))) { gone = true; q('DELETE FROM users WHERE id = 806') }
       return from.driver.atomic(stmts, options)
     } } }
     await onePart(core, vanishing, to, 1)
@@ -773,6 +783,47 @@ async function parkedValues(core) {
   if (process.env.MOVE_APPLY_REPORT) console.log(`parked in a table that has a CHECK: ${checked.join(' ')}`)
 }
 
+/**
+ * A unique key on a computed value with a condition: the holder is found by the computed value and freed, and a row with
+ * the same values outside the condition is left alone.
+ */
+async function partialAndComputedKeys(core) {
+  for (const [fromKind, toKind] of [['d1', 'turso'], ['turso', 'd1']]) {
+    const { from, to } = await pair(core, fromKind, toKind)
+    const label = `${fromKind} to ${toKind}`
+    const session = (id, scope) => from.db.exec(`INSERT INTO shift_sessions(id, shift_code, user_id, business_date, opened_at, closed_at, scope_mode) VALUES (${id}, 'MOVE-${id}', 880001, '2031-01-01', '2031-01-01T01:00:00Z', '2031-01-01T02:00:00Z', '${scope}')`)
+    session(9201, 'per_account')
+    session(9202, 'shop_wide')
+    await applied(core, from, to, `${label}: two sessions`)
+    from.db.exec("UPDATE shift_sessions SET business_date = '2031-01-02' WHERE id = 9201")
+    session(9203, 'per_account')
+    await applied(core, from, to, `${label}: the day passes to another session`)
+    equalSides(core, from.db, to.db, `${label}: partial key on a computed value`)
+    console.log(`PASS ${label}: a partial unique key on a computed value passes between rows; a row outside its condition stays`)
+  }
+}
+
+/** What a follower looks up for every written row is answered from an index, not by reading the table. */
+async function lookupsUseIndexes(core) {
+  const db = migrated()
+  const rows = master(db)
+  const names = core.planSchema(rows).tables.filter((table) => !table.virtual).map((table) => table.name)
+  const tables = await core.loadTables(core.createD1Driver(d1Over(db)), rows, names)
+  const read = []
+  for (const table of tables) {
+    const columns = [table.rid, ...table.columns.map((column) => `"${column}"`)]
+    for (const key of table.keys) {
+      const condition = key.where ? ` WHERE ${key.where}` : ''
+      const sql = `WITH n(${columns}) AS (VALUES(${columns.map(() => 'NULL')})) SELECT 1 FROM "${table.name}" WHERE ${core.matching(key.exprs, key.exprs, condition)}${key.where ? ` AND (${key.where})` : ''}`
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map((row) => row.detail)
+      if (plan.some((detail) => detail.startsWith(`SCAN ${table.name}`))) read.push(`${table.name}(${key.exprs.join(',')})`)
+    }
+  }
+  // The one is the key on a constant, over a table of a few rows.
+  assert.deepEqual(read, ['branch_cutovers((1))'])
+  console.log('PASS the holder of every unique value but one is found through an index')
+}
+
 /** Each statement of the follower takes `perStatement` ms of a false clock; past 5 s the transaction is refused whole. */
 async function slowFollower(core) {
   const { from, to } = await pair(core, 'd1', 'turso')
@@ -875,10 +926,13 @@ async function controls() {
   await mustFail('letters are counted instead of bytes', [['moveApply.ts', 'encoder.encode(value).length', '(encoder && value.length)']], limitsAndMarks)
   await mustFail('the mark of the mover is not stored', [['moveApply.ts', "[setState('seen', options.seen)]", '[]']], limitsAndMarks)
   await mustFail('no whole check after many rows', [['moveApply.ts', 'unchecked > CHECK_ROWS', 'unchecked < 0']], limitsAndMarks)
+  await mustFail('the parked column is not written back', [['moveApply.ts', 'parked.has(column) || ', '']], partsLinksAndHeldValues)
+  await mustFail('the holders are looked up with IN', [['moveApply.ts', "ours.map((own, i) => `(\${own}) = (SELECT \${theirs[i]} FROM n\${condition})`).join(' AND ')", "`(\${ours}) IN (SELECT \${theirs} FROM n\${condition})`"]], lookupsUseIndexes)
+  await mustFail('the condition of a partial key is forgotten', [['moveApply.ts', 'const also = key.where ? ` AND (${key.where})` : \'\'', "const also = ''"]], partialAndComputedKeys)
   await mustFail('the permit triggers are gated too', [['moveTriggers.ts', "return PERMIT_BODY.test(body) ? 'permit' : 'gated'", "return 'gated'"]], triggerClasses)
 }
 
-const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndMarks, randomChanges]
+const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndMarks, lookupsUseIndexes, partialAndComputedKeys, randomChanges]
 
 async function main() {
   const core = await loadMove()

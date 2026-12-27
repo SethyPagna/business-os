@@ -206,7 +206,13 @@ function withRow(table: Table, row: PageRow, sql: string, args: Stmt['args'] = [
   return { sql: `WITH n(${names}) AS (${insert.sql.slice(insert.sql.indexOf(' VALUES(') + 1)}) ${sql}`, args: [...insert.args, ...args] }
 }
 
-const list = (columns: string[]) => columns.map((column) => (column === 'rowid' ? column : quoteIdent(column))).join(',')
+const quoted = (columns: string[]) => columns.map((column) => (column === 'rowid' ? column : quoteIdent(column)))
+
+/**
+ * Each of `ours` equals what `theirs` gives for the row in `n`. One equality each: D1 answers that from an index, and
+ * `(a,b) IN (SELECT …)` reads the whole table for most of the unique keys.
+ */
+export const matching = (ours: string[], theirs: string[], condition = ''): string => ours.map((own, i) => `(${own}) = (SELECT ${theirs[i]} FROM n${condition})`).join(' AND ')
 
 interface Change { row: PageRow; old: PageRow }
 interface Writes { table: Table; inserts: PageRow[]; updates: Change[]; deletes: PageRow[] }
@@ -231,7 +237,7 @@ function writesOf(table: Table, rids: Iterable<string>, theirs: Map<string, Page
 
 // ---- what a part needs beside its own rows ----
 
-interface Park { table: string; statement: Stmt }
+interface Park { table: string; rid: string; column: string; statement: Stmt }
 
 /**
  * The old holder of a unique value that a written row takes is parked: it gets a value nobody holds, until its own write
@@ -247,7 +253,7 @@ async function parkHolders(target: SqlDriver, writes: Writes[], wanted: Wanted):
   const holders = await read(target, takers.map(({ table, key, row }) => {
     const condition = key.where ? ` WHERE ${key.where}` : ''
     const also = key.where ? ` AND (${key.where})` : ''
-    return withRow(table, row, `SELECT CAST(${table.rid} AS TEXT) AS r FROM ${quoteIdent(table.name)} WHERE (${key.exprs.join(',')}) IN (SELECT ${key.exprs.join(',')} FROM n${condition})${also} AND ${table.rid} <> ${row.rid}`)
+    return withRow(table, row, `SELECT CAST(${table.rid} AS TEXT) AS r FROM ${quoteIdent(table.name)} WHERE ${matching(key.exprs, key.exprs, condition)}${also} AND ${table.rid} <> ${row.rid}`)
   }))
   const parks: Park[] = []
   let added = false
@@ -255,7 +261,7 @@ async function parkHolders(target: SqlDriver, writes: Writes[], wanted: Wanted):
     for (const holder of holders[i]) {
       const rid = String(holder.r)
       if (want(wanted, table.name, rid)) added = true
-      else if (key.park) parks.push({ table: table.name, statement: stmt(`UPDATE ${quoteIdent(table.name)} SET ${quoteIdent(key.park.column)} = ${key.park.value} WHERE ${table.rid} = ${rid}`) })
+      else if (key.park) parks.push({ table: table.name, rid, column: key.park.column, statement: stmt(`UPDATE ${quoteIdent(table.name)} SET ${quoteIdent(key.park.column)} = ${key.park.value} WHERE ${table.rid} = ${rid}`) })
     }
   })
   return { parks, added }
@@ -275,7 +281,7 @@ async function linkedRows(source: SqlDriver, target: SqlDriver, schema: Schema, 
       const [parent] = await schema.load([link.parent])
       const goingAway = writes.find((one) => one.table.name === parent.name)
       const going = JSON.stringify(goingAway ? [...goingAway.deletes, ...goingAway.updates.map(({ row }) => row)].map((row) => row.rid) : [])
-      const match = `(${list(link.to)}) IN (SELECT ${list(link.from)} FROM n)`
+      const match = matching(quoted(link.to), quoted(link.from))
       const set = link.from.map((column) => `${quoteIdent(column)} IS NOT NULL`).join(' AND ')
       const there = await read(target, written.map((row) => withRow(table, row,
         `SELECT (SELECT count(*) FROM n WHERE ${set}) AS asked, EXISTS(SELECT 1 FROM ${quoteIdent(parent.name)} WHERE ${match} AND ${parent.rid} NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))) AS found`, [going])))
@@ -295,7 +301,7 @@ async function linkedRows(source: SqlDriver, target: SqlDriver, schema: Schema, 
     if (!deletes.length && !updates.length) continue
     for (const { child, link } of await schema.linksTo(table.name)) {
       const leaving = [...deletes, ...updates.filter((change) => differs(table, link.to, change)).map(({ old }) => old)]
-      const rows = await read(target, leaving.map((row) => withRow(table, row, `SELECT CAST(${child.rid} AS TEXT) AS r FROM ${quoteIdent(child.name)} WHERE (${list(link.from)}) IN (SELECT ${list(link.to)} FROM n)`)))
+      const rows = await read(target, leaving.map((row) => withRow(table, row, `SELECT CAST(${child.rid} AS TEXT) AS r FROM ${quoteIdent(child.name)} WHERE ${matching(quoted(link.from), quoted(link.to))}`)))
       take(child.name, rows.flat())
     }
   }
@@ -304,8 +310,13 @@ async function linkedRows(source: SqlDriver, target: SqlDriver, schema: Schema, 
 
 // ---- the statements of one part ----
 
-function updateStmt(table: Table, row: PageRow): Stmt {
-  const columns = table.columns.map(quoteIdent).join(',')
+/**
+ * Only the columns that change, and the parked ones. Naming a column that another table's link points at makes SQLite
+ * read that whole table, changed or not.
+ */
+function updateStmt(table: Table, { row, old }: Change, parks: Park[]): Stmt {
+  const parked = new Set(parks.filter((park) => park.table === table.name && park.rid === row.rid).map((park) => park.column))
+  const columns = table.columns.filter((column, i) => parked.has(column) || row.values[i] !== old.values[i]).map(quoteIdent).join(',')
   return withRow(table, row, `UPDATE ${quoteIdent(table.name)} SET (${columns}) = (SELECT ${columns} FROM n) WHERE ${table.rid} = ${row.rid}`)
 }
 
@@ -323,7 +334,7 @@ function dataStmts(writes: Writes[], parks: Park[], order: string[]): Stmt[] {
     const own = parentsFirst.filter(({ table }) => (table.name === 'system_flags') === flags)
     return [
       ...parks.filter((park) => (park.table === 'system_flags') === flags).map((park) => park.statement),
-      ...own.flatMap(({ table, updates }) => updates.map(({ row }) => updateStmt(table, row))),
+      ...own.flatMap(({ table, updates }) => updates.map((change) => updateStmt(table, change, parks))),
       ...[...own].reverse().flatMap(({ table, deletes }) => deletes.map((row) => stmt(`DELETE FROM ${quoteIdent(table.name)} WHERE ${table.rid} = ${row.rid}`))),
       ...own.flatMap(({ table, inserts }) => inserts.flatMap((row) => [
         // One of the follower's own rows that are not copied may sit on the number.
