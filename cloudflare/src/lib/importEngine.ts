@@ -105,7 +105,7 @@ import { sanitizeMediaPath } from './media'
 import { resolveProductImagePathIdentities } from './productImagePermission'
 import { classifyUnifiedStockActions, type StockActionImportResult } from './stockActionCatalog'
 import { countUnifiedStockConfirmationRows, sealUnifiedStockAnalyzeConflicts } from './stockActionSeal'
-import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, normalizedBatchLabel, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
+import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, normalizedBatchLabel, readStockedLots, sheetRowDateUnknown, sheetRowShort, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
 import { parseStockAction, saleGroupKeyFor, stockActionPlanChangesStock } from './stockActionResolver'
 import { applyHistoricalSaleImport, MAX_HISTORICAL_SALE_LINES, planHistoricalSaleReceiptNumbers } from './salesImportCommit'
 import { getUnifiedStockMode, type UnifiedStockResolvedRow } from './stockActionImport'
@@ -6362,11 +6362,7 @@ async function planStockSheetLowering(db: D1Compat, jobId: string, resolved: Uni
     .get<{ n: number }>({ jobId, actionKey: STOCK_SHEET_LOWER_ACTION, guardKey: `${guardKey}:0` })
   if (written) return { statements: [], branches: [] }
   const onHand = await readBranchOnHand(db, falls.map((fall) => [productId, fall.branchId] as const))
-  const lots = await db.prepare(`SELECT bbs.branch_id, pb.id AS batch_id, bbs.quantity, pb.unit_cost_usd, COALESCE(NULLIF(pb.batch_key,''), pb.lot_code) AS label
-    FROM product_batches pb JOIN branch_batch_stock bbs ON bbs.batch_id=pb.id AND bbs.quantity>0
-    WHERE pb.variant_product_id=@productId AND pb.is_active=1 AND bbs.branch_id IN (SELECT value FROM json_each(@branches))
-    ORDER BY (pb.expiry_date IS NULL), pb.expiry_date, pb.received_at, pb.id`)
-    .all<{ branch_id: number; batch_id: number; quantity: number; unit_cost_usd: number | null; label: string | null }>({ productId, branches: JSON.stringify(falls.map((fall) => fall.branchId)) })
+  const lots = await readStockedLots(db, [productId], falls.map((fall) => fall.branchId))
   const wanted = normalizedBatchLabel(resolved.batchLabel)
   const entries: StockGroupEntry[] = []
   for (const fall of falls) {
@@ -6378,19 +6374,19 @@ async function planStockSheetLowering(db: D1Compat, jobId: string, resolved: Uni
       const branch = refs[0]?.branchName ?? ''
       throw Object.assign(new Error(`Only ${now} on hand at ${branch} -- cannot remove ${need}.`), { code: INVENTORY_IMPORT_INSUFFICIENT_STOCK_CODE, params: { onHand: now, branch, quantity: need } })
     }
-    const here = lots.filter((lot) => Number(lot.branch_id) === fall.branchId && (!wanted || normalizedBatchLabel(lot.label) === wanted))
-    if (wanted && !here.length) throw new Error(`Row ${resolved.rowNumber} received date was not found`)
+    const here = lots.filter((lot) => Number(lot.branch_id) === fall.branchId && (!wanted || normalizedBatchLabel(lot.batch_key || lot.lot_code) === wanted))
+    if (wanted && !here.length) throw new Error(sheetRowDateUnknown(resolved.rowNumber))
     const takes: StockGroupEntry['takes'] = []
     const components: MovementCostComponent[] = []
     let remaining = need
     for (const lot of here) {
       if (!(remaining > 0)) break
       const quantity = Math.min(remaining, Number(lot.quantity) || 0)
-      takes.push({ batchId: Number(lot.batch_id), quantity })
+      takes.push({ batchId: Number(lot.id), quantity })
       components.push({ quantity, unitCostUsd: lot.unit_cost_usd })
       remaining -= quantity
     }
-    if (wanted && remaining > 1e-7) throw new Error(`Row ${resolved.rowNumber} has insufficient stock`)
+    if (wanted && remaining > 1e-7) throw new Error(sheetRowShort(resolved.rowNumber))
     const addressed = refs.find((ref) => ref.addressedBranchId != null && !ref.redirectPending)
     entries.push({
       productId, branchId: fall.branchId, delta: -need, takes, increase: null, cost: resolveMovementCostSnapshot({ quantity: need, components }),
@@ -6514,15 +6510,16 @@ async function dispatchStockActionSingle(
   })
 }
 
-// Dispatches one whole sale group (= one receipt) atomically. Returns
-// 'skipped' when the group resolves to no sale lines; throws on failure and
-// the caller fails every row of the group together.
+// Dispatches one whole sale group (a day of sales, or one numbered receipt)
+// atomically. Returns 'skipped' when the group resolves to no sale lines;
+// throws on failure and the caller fails every row of the group together.
 async function dispatchStockActionSaleGroup(
   db: D1Compat,
   jobId: string,
   saleGroupKey: string,
   groupRows: StockActionImportResult[],
   actor: SessionUser,
+  maxLines: number,
 ): Promise<'applied' | 'skipped'> {
   const first = groupRows[0].data as unknown as UnifiedStockResolvedRow
   const lines: UnifiedStockSaleLine[] = []
@@ -6551,7 +6548,7 @@ async function dispatchStockActionSaleGroup(
     }
   }
   if (!lines.length) return 'skipped'
-  await applyUnifiedStockSale(db, { jobId, saleGroupKey, date: first.date, lines, actor, recordedAt: new Date().toISOString() })
+  await applyUnifiedStockSale(db, { jobId, saleGroupKey, date: first.date, lines, oneReceipt: saleGroupKey !== saleGroupKeyFor(first.date, null), maxLines, actor, recordedAt: new Date().toISOString() })
   return 'applied'
 }
 
@@ -7016,7 +7013,7 @@ async function applyStockActionsContinuation(
           if (poisoned.has(plan.saleGroupKey)) {
             for (const member of unitRows) { member.action = 'error'; member.message = STOCK_POISON_MESSAGE }
           } else {
-            const outcome = await dispatchStockActionSaleGroup(db, jobId, plan.saleGroupKey, unitRows, actor)
+            const outcome = await dispatchStockActionSaleGroup(db, jobId, plan.saleGroupKey, unitRows, actor, limits.rowsPerImportChunk)
             if (outcome === 'skipped') for (const member of unitRows) member.action = 'skip'
           }
         } else await dispatchStockActionSingle(db, jobId, r, resolveSupplierId, sheetReason)

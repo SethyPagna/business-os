@@ -35,7 +35,8 @@
 //
 // Sale grouping, the user's own rule:
 //   action = 'sale'    -> ONE aggregated daily sale: every 'sale' row on
-//                         the same date is one receipt for all its products.
+//                         the same date is written together or not at all, on
+//                         receipts of at most 8 lines (applyUnifiedStockSale).
 //   action = 'sale1'/'sale2'/... -> a SPECIFIC POS sale that day: all rows
 //                         sharing 'saleN' + date are one receipt, so several
 //                         real sales in a day stay separate.

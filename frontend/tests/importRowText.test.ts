@@ -71,6 +71,18 @@ assert.equal(importRowMessageText(barcodeEnglish, english), barcodeEnglish)
 assert.equal(importRowMessageText(`Name or barcode is required. Barcode {count} matches 2 products; add the product name so the right row is chosen.`, translate),
   `${km.stock_import_name_or_barcode_required} ${fill(km.stock_import_barcode_matches_several, { barcode: '{count}', count: 2 })}`)
 assert.equal(importRowMessageText('Date must be mm/dd/yyyy (month first, as this column has always been) or yyyy-mm-dd.', translate), km.stock_import_date_invalid)
+// What the writer of a day of sales refuses (cloudflare/src/lib/stockActionCommit.ts); the same sentences are in its source.
+const writer = fs.readFileSync(new URL('../../cloudflare/src/lib/stockActionCommit.ts', import.meta.url), 'utf8')
+for (const [key, values, inSource] of [
+  ['stock_import_row_short', { row: 5 }, 'takes out more than is in stock. This action was not written.'],
+  ['stock_import_row_date_unknown', { row: 5 }, ': this received date was not found.'],
+  ['stock_import_numbered_sale_full', { count: 8 }, 'products. Use one more number for the rest.'],
+  ['stock_import_day_full', { count: 700, limit: 600 }, 'for one day. Put the rest in another file.'],
+] as const) {
+  const sentence = fill(en[key], values)
+  assert.ok(writer.includes(inSource) && sentence.endsWith(inSource), key)
+  assert.deepEqual([importRowMessageText(sentence, english), importRowMessageText(sentence, translate)], [sentence, fill(km[key], values)], key)
+}
 // The numeric-parse sentences carry a per-field name from the shared parser and stay as the Worker wrote them.
 assert.equal(importRowMessageText('Invalid shop quantity', translate), 'Invalid shop quantity')
 console.log('PASS unified stock import row sentences restated in Khmer in place; the English UI and unknown sentences are unchanged')
