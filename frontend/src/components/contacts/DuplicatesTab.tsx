@@ -566,7 +566,7 @@ export default function DuplicatesTab({ t, notify, active = true, includeSupplie
         </button>
       </SectionTitleAction>
       <div data-conflict-toolbar className="flex min-w-0 max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain scrollbar-none">
-        {!saleLinksActive ? <div className="relative min-w-[9rem] flex-1 shrink-0">
+        {!saleLinksActive ? <div className="relative min-w-[9rem] max-w-sm flex-1 shrink-0">
           <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
           <input type="text" value={search} onChange={event => setSearch(event.target.value)} placeholder={t('search_duplicates_placeholder') || 'Filter by name or phone...'} aria-label={t('search_duplicates_placeholder') || 'Filter by name or phone...'} className="h-10 w-full rounded-xl border border-gray-200 bg-white pl-8 pr-3 text-xs text-gray-700 outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-gray-100" />
         </div> : null}
@@ -592,6 +592,19 @@ export default function DuplicatesTab({ t, notify, active = true, includeSupplie
             { id: 'kept', label: t('show_kept') || 'Show kept', active: controls.showKept, onClick: () => controls.setShowKept(true) },
           ] },
         ]} />
+        {!saleLinksActive && loaded && visibleClusters.length ? (
+          <>
+            {canBulkContacts && canResolveConflicts ? <button
+              type="button"
+              onClick={() => setSelectedKeys(new Set(pagedClusters.map((cluster) => clusterKey(table, cluster))))}
+              disabled={bulkBusy || !pagedClusters.length}
+              className="min-h-10 shrink-0 px-1 text-xs font-medium text-blue-600 hover:underline disabled:opacity-50 disabled:no-underline dark:text-blue-400"
+            >
+              {t('select_all') || 'Select all'}
+            </button> : null}
+            <div className="ml-auto shrink-0"><TopPager>{pager}</TopPager></div>
+          </>
+        ) : null}
       </div>
     </>
   )
@@ -628,40 +641,6 @@ export default function DuplicatesTab({ t, notify, active = true, includeSupplie
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
-            {counts.phone_conflict > 0 ? (
-              <span className="text-red-600 dark:text-red-400">
-                {t(SEVERITY_LABEL_KEY.phone_conflict[0])} · {counts.phone_conflict}
-              </span>
-            ) : null}
-            {counts.exact_match > 0 ? (
-              <span className="text-amber-700 dark:text-amber-400">
-                {t(SEVERITY_LABEL_KEY.exact_match[0])} · {counts.exact_match}
-              </span>
-            ) : null}
-            {counts.name_only > 0 ? (
-              <span>{t(SEVERITY_LABEL_KEY.name_only[0])} · {counts.name_only}</span>
-            ) : null}
-            {canBulkContacts && canResolveConflicts ? <button
-              type="button"
-              onClick={() => setSelectedKeys(new Set(pagedClusters.map((cluster) => clusterKey(table, cluster))))}
-              disabled={bulkBusy || !pagedClusters.length}
-              className="ml-auto text-blue-600 hover:underline disabled:opacity-50 disabled:no-underline dark:text-blue-400"
-            >
-              {t('select_all') || 'Select all'}
-            </button> : null}
-            {canBulkContacts && selectedKeys.size > 0 ? (
-              <button
-                type="button"
-                onClick={() => setSelectedKeys(new Set())}
-                disabled={bulkBusy}
-                className="text-gray-500 hover:underline disabled:opacity-50 dark:text-gray-400"
-              >
-                {t('clear_selection') || 'Clear selection'}
-              </button>
-            ) : null}
-          </div>
-
           {canBulkContacts && canResolveConflicts && selectedKeys.size > 0 ? (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs dark:border-blue-900/40 dark:bg-blue-950/30">
               <span className="font-medium text-blue-700 dark:text-blue-300">
@@ -687,10 +666,17 @@ export default function DuplicatesTab({ t, notify, active = true, includeSupplie
                 <EyeOff className="mr-1 inline h-3.5 w-3.5" />
                 {bulkBusy ? (t('saving') || 'Saving...') : (t('duplicates_bulk_dismiss_action') || 'Dismiss selected')}
               </button>
+              <button
+                type="button"
+                onClick={() => setSelectedKeys(new Set())}
+                disabled={bulkBusy}
+                className="ml-auto min-h-10 px-1 text-gray-600 hover:underline disabled:opacity-50 dark:text-gray-300"
+              >
+                {t('clear_selection') || 'Clear selection'}
+              </button>
             </div>
           ) : null}
 
-          <TopPager>{pager}</TopPager>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {pagedClusters.map((cluster) => {
               const id = clusterKey(table, cluster)

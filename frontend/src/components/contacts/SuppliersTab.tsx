@@ -12,7 +12,7 @@ import type { ComponentProps } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
 import Upload from 'lucide-react/dist/esm/icons/upload.js'
-import Plus from 'lucide-react/dist/esm/icons/plus.js'
+import PackageOpen from 'lucide-react/dist/esm/icons/package-open.js'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js'
 import Phone from 'lucide-react/dist/esm/icons/phone.js'
@@ -33,7 +33,7 @@ import FilterMenu from '../shared/FilterMenu'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import SearchInput from '../shared/SearchInput'
 import ActionHistoryBar from '../shared/ActionHistoryBar'
-import LazyPortalMenu from '../shared/LazyPortalMenu'
+import ContactToolbar, { contactPageActions } from './ContactToolbar.tsx'
 import type { PortalMenuItem } from '../shared/PortalMenu'
 import { ThreeDotMenu, DetailModal, ContactTable, buildSelectedSnapshots, countActiveFlags, useContactSelection } from './shared'
 import { DEFAULT_PAGE_SIZE } from '../shared/PaginationControls'
@@ -82,7 +82,7 @@ type SupplierGroupMode = 'time' | 'alphabet'
 // Top-level section of the Suppliers tab: the supplier directory (rows) OR
 // the merged invoice ledgers -- one shown at a time, never stacked in the
 // same scroll (per the app's section-chip layout convention).
-type SupplierSection = 'directory' | 'invoices'
+type SupplierSection = 'directory' | 'stock_in' | 'ap'
 
 interface AppUser {
   id?: string | number | null
@@ -118,6 +118,8 @@ interface SuppliersTabProps {
   active?: boolean
   // See CustomersTab.tsx's identical prop for why this exists.
   initialSearch?: string
+  /** The place in the page's tab row for Manage and Add, when it has one. */
+  actionHost?: HTMLElement | null
 }
 
 interface SupplierRow extends Record<string, unknown> {
@@ -512,7 +514,8 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
   )
 }
 
-function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabProps) {
+function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: SuppliersTabProps) {
+  const [pagerHost, setPagerHost] = useState<HTMLDivElement | null>(null)
   const { can, user, getPermissionTier, fmtUSD, fmtKHR, language } = useApp()
   // routes/contacts.ts 403s DELETE and POST /bulk-delete-jobs outright for
   // the Review Required tier rather than queueing them, so those controls
@@ -1173,60 +1176,28 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
     }
   }
 
+  // Three sections on one level: the directory and the two supplier ledgers.
   const sectionChips: Array<{ key: SupplierSection; label: string; icon: typeof List }> = [
     { key: 'directory', label: tr('supplier_directory', 'Directory', 'បញ្ជីអ្នកផ្គត់ផ្គង់'), icon: List },
-    { key: 'invoices', label: tr('invoices', 'Invoices', 'វិក្កយបត្រ'), icon: Receipt },
+    { key: 'stock_in', label: tr('stock_in_invoices', 'Stock-In Invoices', 'វិក្កយបត្រស្តុកចូល'), icon: PackageOpen },
+    { key: 'ap', label: tr('supplier_bills', 'Supplier bills', 'វិក្កយបត្រជំពាក់'), icon: Receipt },
   ]
-
-  return (
-    <div className="flex flex-col gap-3">
-      {/* Top-level section chips: the supplier Directory (rows) OR the merged
-          invoice ledgers, one shown at a time. The invoice reports used to be
-          two folded cards stacked below the supplier rows in this same scroll;
-          the user asked for them pulled out into their own section, so this
-          chip row swaps the whole view instead of stacking. */}
-      {/* Compact one-row "mini section" chips (user, Part 567: "for sections
-          make them one row, mini sections") -- tighter padding + text than the
-          old px-3/py-1.5/text-sm pills, kept on a single scrollable line. */}
-      <ChipRail label={tr('sections', 'Sections')}>
-        {sectionChips.map((chip) => {
-          const Icon = chip.icon
-          return (
-            <RailChip key={chip.key} selected={section === chip.key} onClick={() => setSection(chip.key)} icon={<Icon className="h-3.5 w-3.5" />}>
-              {chip.label}
-            </RailChip>
-          )
-        })}
-      </ChipRail>
-
-      {section === 'invoices' ? (
-        <Suspense fallback={<div className="py-6 text-center text-sm text-gray-400">{tr('loading', 'Loading...', 'កំពុងផ្ទុក...')}</div>}>
-          <SupplierInvoicesSection t={t} />
-        </Suspense>
-      ) : (
-      <>
-      {/* Manage (Import + Export folded into one dropdown, same pattern
-          Products/Delivery/Customers use) / History / Add Supplier --
-          History before Manage per the ordering used on those tabs. */}
-      <div className="flex min-w-0 items-stretch gap-1.5 overflow-x-auto pb-1">
-        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} t={t} className="shrink-0 sm:min-w-0 sm:flex-1" showLabel dense />
-        {(canImportContacts || canExportContacts) ? (
-        <LazyPortalMenu
-          align="auto"
-          triggerWrapperClassName="min-w-0 flex-1"
-          trigger={(
-            <button
-              type="button"
-              className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:border-blue-400 hover:bg-blue-50/60 hover:text-blue-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500 dark:hover:bg-slate-700/80 dark:hover:text-blue-300 sm:text-sm"
-              aria-haspopup="true"
-              aria-label={tr('manage', 'Manage', 'គ្រប់គ្រង')}
-              title={tr('manage', 'Manage', 'គ្រប់គ្រង')}
-            >
-              <Settings2 className="h-4 w-4 shrink-0" />
-              <span className="truncate">{tr('manage', 'Manage', 'គ្រប់គ្រង')}</span>
-            </button>
-          )}
-          items={([
+  const sectionTabs = (
+    <ChipRail label={tr('sections', 'Sections')}>
+      {sectionChips.map((chip) => {
+        const Icon = chip.icon
+        return (
+          <RailChip key={chip.key} selected={section === chip.key} onClick={() => setSection(chip.key)} icon={<Icon className="h-3.5 w-3.5" />}>
+            {chip.label}
+          </RailChip>
+        )
+      })}
+    </ChipRail>
+  )
+  const pageActions = contactPageActions({
+    manageLabel: tr('manage', 'Manage', 'គ្រប់គ្រង'),
+    add: canAddContact ? { label: tr('add_supplier', 'Add Supplier', 'បន្ថែមអ្នកផ្គត់ផ្គង់'), short: tr('add', 'Add', 'បន្ថែម'), onClick: () => { setSelected(null); setModal('form') } } : null,
+    manageItems: ([
             ...(canImportContacts ? [{ label: tr('import_contacts', 'Import', 'នាំចូល'), onClick: () => { if (!canImportContactsRef.current) return; setModal('import') }, color: 'blue' as const, icon: <Download className="h-4 w-4 shrink-0" /> }] : []),
             ...(canExportContacts ? [{
               label: tr('export', 'Export', 'នាំចេញ'),
@@ -1263,44 +1234,34 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
                 setExportDialog({ rows, baseName: 'suppliers' })
               },
             }] : []),
-          ] as PortalMenuItem[])}
-        />
-        ) : null}
-        {canAddContact ? (
-        <button
-          className="inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl border border-blue-700 bg-blue-600 px-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 hover:border-blue-800 sm:text-sm"
-          onClick={() => { setSelected(null); setModal('form') }}
-          title={tr('add_supplier', 'Add Supplier', 'បន្ថែមអ្នកផ្គត់ផ្គង់')}
-          aria-label={tr('add_supplier', 'Add Supplier', 'បន្ថែមអ្នកផ្គត់ផ្គង់')}
-        >
-          <Plus className="h-4 w-4 shrink-0" />
-          <span className="sm:hidden">{tr('add', 'Add', 'បន្ថែម')}</span>
-          <span className="hidden truncate sm:inline">{tr('add_supplier', 'Add Supplier', 'បន្ថែមអ្នកផ្គត់ផ្គង់')}</span>
-        </button>
-        ) : null}
-      </div>
+          ] as PortalMenuItem[]),
+  })
 
-      {/* Search + filter pin to the top of the page's scroll container while
-          scrolling -- same `sticky top-2` treatment as Products/Inventory/
-          Sales/Returns/Branches/CustomersTab (Aug 11 2026 UI-polish
-          request). This tab renders under Contacts.tsx's own Customers/
-          Suppliers/Delivery tab bar, which is NOT sticky and scrolls away
-          like the rest of that page's chrome -- only this row pins. No
-          separate select-all row here: ContactTable renders its own
-          selectAll control inside the table header via the `selectAll`
-          prop below. */}
-      <div className="sticky top-2 z-30 -mx-1 flex min-w-0 items-center gap-2 bg-gray-50 pb-2 pt-1 dark:bg-gray-900 sm:mx-0">
-        <div className="flex flex-1 min-w-0 items-center gap-2">
+  return (
+    <div className="flex flex-col gap-3">
+      {section !== 'directory' ? (
+        <Suspense fallback={<>{sectionTabs}<div className="py-6 text-center text-sm text-gray-400">{tr('loading', 'Loading...', 'កំពុងផ្ទុក...')}</div></>}>
+          <SupplierInvoicesSection t={t} view={section} leading={sectionTabs} />
+        </Suspense>
+      ) : (
+      <>
+      <ContactToolbar
+        tabs={sectionTabs}
+        history={<ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} t={t} className="shrink-0" showLabel />}
+        actions={pageActions}
+        actionHost={actionHost}
+        pagerRef={setPagerHost}
+        search={(
           <SearchInput
             id="supplier-search"
             name="supplier_search"
             value={search}
             onChange={setSearch}
             placeholder={t('search_suppliers_placeholder') || `${t('search') || 'Search'} suppliers`}
-            className="min-w-0 max-w-xs flex-1"
+            className="block w-full"
           />
-        </div>
-        <div className="flex flex-shrink-0 flex-nowrap items-center gap-1.5 overflow-x-auto">
+        )}
+      >
           {loadError ? (
             <button
               type="button"
@@ -1333,8 +1294,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
             compact
             mobileIconOnly
           />
-        </div>
-      </div>
+      </ContactToolbar>
 
       {loadError ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-900/20 dark:text-amber-200">
@@ -1551,6 +1511,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
           </div>
           )
         }}
+        pagerHost={pagerHost}
       />
       </>
       )}

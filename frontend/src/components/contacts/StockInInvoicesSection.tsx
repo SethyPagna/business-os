@@ -1,7 +1,8 @@
 import CostValue from '../shared/CostValue.tsx'
 import { useApp } from '../../AppContext'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
+import InfoHint from '../shared/InfoHint'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
 import FilterMenu from '../shared/FilterMenu'
 import { nameFilterSection } from './NamePickList.tsx'
@@ -35,9 +36,12 @@ type TranslateFn = (key: string) => string | undefined
 
 type StockInInvoicesSectionProps = {
   t: TranslateFn
+  leading?: ReactNode
+  /** What this ledger is, shown behind the (i) mark. */
+  note?: string
 }
 
-export default function StockInInvoicesSection({ t }: StockInInvoicesSectionProps) {
+export default function StockInInvoicesSection({ t, leading, note }: StockInInvoicesSectionProps) {
   const { user } = useApp() as { user: any }
   const canViewCosts = canViewAcquisitionCosts(user)
   const tr = (key: string, fallback: string): string => t(key) || fallback
@@ -131,11 +135,9 @@ export default function StockInInvoicesSection({ t }: StockInInvoicesSectionProp
           setToDate(range.endDate || '')
         })}
         t={t}
-      />
-      {/* The report's standard filter row: branch · supplier.
-          Part 567: kept to a single scrollable line (user: "the filters
-          options one row") rather than wrapping to two. */}
-      <div className="flex flex-nowrap items-center gap-2 overflow-x-auto">
+        leading={leading}
+        actions={(
+        <>
         <FilterMenu
           label={tr('filters', 'Filters')}
           activeCount={Number(branchPicks.length > 0) + Number(supplierPicks.length > 0)}
@@ -162,7 +164,10 @@ export default function StockInInvoicesSection({ t }: StockInInvoicesSectionProp
           onClear={() => changeFilter(() => { setBranchPicks([]); setSupplierPicks([]); setFromDate(''); setToDate('') })}
           compact
         />
-      </div>
+        {note ? <InfoHint label={tr('supplier_invoices', 'Supplier invoices')} text={note} /> : null}
+        </>
+        )}
+      />
       </div>
 
       {error ? (

@@ -69,7 +69,7 @@ for (const file of tabs) {
   const source = read(`../src/components/contacts/${file}`)
   assert.match(source, /^ {2}const contactWrite = contactWriteAccess\(can\)$/m, `${file} derives access from can() only`)
   assert.match(source, /^ {2}const \{ canAdd: canAddContact, canEdit: canEditContact \} = contactWrite$/m, `${file} takes add and edit unmodified`)
-  assert.match(source, /\{canAddContact \? \(\s*<button[^]*?<Plus className="h-4 w-4 shrink-0" \/>[^]*?<\/button>\s*\) : null\}/, `${file} renders the Add button only with contacts.add`)
+  assert.match(source, /^ {4}add: canAddContact \? \{ label: [^\n]*\} : null,$/m, `${file} hands the page buttons an Add only with contacts.add`)
   assert.equal((source.match(/setSelected\(null\); setModal\('form'\)/g) || []).length, 1, `${file} has exactly one Add entry point, and it is the gated button`)
   assert.match(source, /<ThreeDotMenu[^\n]*onEdit=\{canEditContact \? \(\) => \{[^\n]*\} : undefined\}/, `${file} row menu omits Edit without contacts.edit`)
   assert.match(source, /onEdit=\{canEditContact \? \(\) => setModal\('form'\) : undefined\}/, `${file} detail float omits Edit without contacts.edit`)

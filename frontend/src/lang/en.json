@@ -132,6 +132,7 @@
   "ap_invoices_failed": "Supplier ledger not loaded",
   "ap_invoices_empty": "No supplier invoices match these filters.",
   "ap_invoices": "Supplier AP Invoices",
+  "supplier_bills": "Supplier bills",
   "sales_relinked_toast": "Relinked {count} sale(s)",
   "sales_linked_toast": "Linked {count} sale(s)",
   "relink_sales_action": "Relink {count} sale(s)",

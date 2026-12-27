@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
+import { createPortal } from 'react-dom'
 import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import Modal from '../shared/Modal'
@@ -96,6 +97,8 @@ interface ContactTableProps<T extends ContactRow> {
   loadingLabel?: string
   loadingDetails?: string
   t?: TranslateFn
+  /** Where the pager above the list stands when the page's toolbar holds it; null until that place exists. */
+  pagerHost?: HTMLElement | null
 }
 
 const useApp = useAppHook as () => AppContextValue
@@ -304,6 +307,7 @@ export function ContactTable<T extends ContactRow>({
   loadingLabel = 'Loading contacts...',
   loadingDetails = 'Fetching contact records and grouped filters.',
   t,
+  pagerHost,
 }: ContactTableProps<T>) {
   const selectAllRef = useRef<HTMLInputElement | null>(null)
   const [page, setPage] = useState(1)
@@ -429,10 +433,11 @@ export function ContactTable<T extends ContactRow>({
     <>
       {loading ? (
         <div className="mb-2 rounded-xl border border-blue-100 bg-blue-50/80 px-3 py-2 text-xs text-blue-600 dark:border-blue-900/40 dark:bg-blue-900/20 dark:text-blue-300">
-          Refreshing...
+          {t?.('refreshing') || 'Refreshing...'}
         </div>
       ) : null}
-      <div className="mb-2 flex justify-center"><TopPager>{pager}</TopPager></div>
+      {pagerHost === undefined ? <div className="mb-2 flex justify-center"><TopPager>{pager}</TopPager></div> : null}
+      {pagerHost ? createPortal(<TopPager>{pager}</TopPager>, pagerHost) : null}
       <div className="list-frame hidden overflow-x-auto md:block">
         <table className="list-table w-full text-xs">
           <thead className="text-left">
@@ -440,12 +445,12 @@ export function ContactTable<T extends ContactRow>({
               <th className={selectionModeActive ? 'w-10 px-3 py-2' : 'w-0 px-0 py-2'}>
                 {selectionModeActive ? (
                   <>
-                    <label htmlFor="contacts-select-all" className="sr-only">Select all contacts</label>
+                    <label htmlFor="contacts-select-all" className="sr-only">{t?.('select_all') || 'Select all'}</label>
                     <input
                       ref={selectAllRef}
                       id="contacts-select-all"
                       name="contacts_select_all"
-                      aria-label={t?.('select_all') || 'Select all contacts'}
+                      aria-label={t?.('select_all') || 'Select all'}
                       type="checkbox"
                       className="h-4 w-4 rounded"
                       checked={!!selectAll?.checked}

@@ -26,7 +26,7 @@ assert.match(suppliers, /event\.target !== event\.currentTarget[\s\S]*?event\.ke
 assert.match(suppliers, /onClick=\{\(\) => handleContactCellClick\(supplier\)\}/, 'card click retains the existing detail-or-selection handler')
 assert.doesNotMatch(suppliers, /cardMetaSecondary/, 'company and contact-person details stay in the detail modal instead of expanding every card')
 assert.match(suppliers, /supplierId=\{selected\.id as number\}/, 'purchase drill remains keyed to the exact persisted supplier id')
-assert.match(suppliers, /<SupplierInvoicesSection t=\{t\} \/>/, 'the separate supplier invoice ledger remains available')
+assert.match(suppliers, /<SupplierInvoicesSection t=\{t\} view=\{section\} leading=\{sectionTabs\} \/>/, 'the separate supplier invoice ledgers remain available, one section each')
 assert.match(suppliers, /\[tr\('contact_options', 'Contact options'\), buildLocalizedSupplierContactOptionSummary\(options, tr\)\]/, 'supplier detail localizes its contact-options label and summary')
 assert.match(suppliers, /rawLabel\.toLowerCase\(\) === 'default' \? tr\('default', 'Default'\) : rawLabel/, 'canonical Default is localized without translating user-defined option labels')
 assert.match(suppliers, /<DetailModal[\s\S]*?wrapValuesAnywhere[\s\S]*?supplier_purchases/, 'only the supplier detail opts into unbroken-value wrapping')

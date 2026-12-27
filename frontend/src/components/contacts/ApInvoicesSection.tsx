@@ -1,7 +1,8 @@
 import { useApp } from '../../AppContext'
 import type { AppContextCoreValue } from '../../app/AppContextCore.tsx'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import InfoHint from '../shared/InfoHint'
 import { supplierDisplay } from '../../utils/supplierDisplay.ts'
 import FilterMenu from '../shared/FilterMenu'
 import { nameFilterSection } from './NamePickList.tsx'
@@ -67,9 +68,12 @@ type ApPayload = {
 
 type ApInvoicesSectionProps = {
   t: TranslateFn
+  leading?: ReactNode
+  /** What this ledger is, shown behind the (i) mark. */
+  note?: string
 }
 
-export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
+export default function ApInvoicesSection({ t, leading, note }: ApInvoicesSectionProps) {
   const { user, notify } = useApp() as Pick<AppContextCoreValue, 'user' | 'notify'>
   const canViewCosts = canViewAcquisitionCosts(user)
   const tr = (key: string, fallback: string): string => t(key) || fallback
@@ -213,9 +217,9 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
         onRangeChange={changeRange}
         showTime continuous
         t={t}
-      />
-      <p className="text-xs text-gray-500 dark:text-gray-400">{tr('invoice_unknown_time_included', 'Invoices without a recorded time remain included for the selected dates.')}</p>
-      <div className="flex flex-nowrap items-center gap-2 overflow-x-auto">
+        leading={leading}
+        actions={(
+        <>
         <FilterMenu
           label={tr('filters', 'Filters')}
           activeCount={Number(branchPicks.length > 0) + Number(supplierPicks.length > 0) + Number(statusPicks.length > 0)}
@@ -247,7 +251,10 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
           onClear={() => changeFilter(() => { setBranchPicks([]); setSupplierPicks([]); setStatusPicks([]); setFromDate(''); setToDate(''); setStartTime(''); setEndTime('') })}
           compact
         />
-      </div>
+        <InfoHint label={tr('supplier_invoices', 'Supplier invoices')} text={[note, tr('invoice_unknown_time_included', 'Invoices without a recorded time remain included for the selected dates.')].filter(Boolean).join(' ')} />
+        </>
+        )}
+      />
       </div>
 
       {error ? (

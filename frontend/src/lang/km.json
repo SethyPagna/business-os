@@ -132,6 +132,7 @@
   "ap_invoices_failed": "មិនបានផ្ទុកបញ្ជីអ្នកផ្គត់ផ្គង់",
   "ap_invoices_empty": "គ្មានវិក្កយបត្រអ្នកផ្គត់ផ្គង់ត្រូវនឹងតម្រងទាំងនេះទេ។",
   "ap_invoices": "វិក្កយបត្រជំពាក់អ្នកផ្គត់ផ្គង់",
+  "supplier_bills": "វិក្កយបត្រជំពាក់",
   "sales_relinked_toast": "បានភ្ជាប់ឡើងវិញ {count} ការលក់",
   "sales_linked_toast": "បានភ្ជាប់ {count} ការលក់",
   "relink_sales_action": "ភ្ជាប់ឡើងវិញ {count} ការលក់",

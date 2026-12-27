@@ -35,6 +35,7 @@ interface ContactTabProps {
   notify: NotifyFn
   active?: boolean
   initialSearch?: string
+  actionHost?: HTMLElement | null
 }
 
 interface ContactTabFallbackProps {
@@ -43,6 +44,23 @@ interface ContactTabFallbackProps {
 }
 
 const useApp = useAppHook as () => AppContextValue
+
+// From this width Manage and Add of the open tab stand at the right end of the row of tabs.
+const TABS_ROW_QUERY = '(min-width: 1024px)'
+
+function useTabsRowRoom(): boolean {
+  const read = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(TABS_ROW_QUERY).matches
+  const [matches, setMatches] = useState(read)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined
+    const media = window.matchMedia(TABS_ROW_QUERY)
+    const onChange = () => setMatches(media.matches)
+    onChange()
+    media.addEventListener('change', onChange)
+    return () => media.removeEventListener('change', onChange)
+  }, [])
+  return matches
+}
 
 const TABS = (t: TranslateFn): ContactTabDefinition[] => [
   { id: 'customers', label: t('customers') || 'Customers', icon: Users },
@@ -182,6 +200,10 @@ export default function Contacts() {
     return () => window.removeEventListener('bos:entity-focus', consumeFocus)
   }, [canSeeSuppliers, isActive, setTab])
 
+  // The tab row is not drawn on a phone's page menu: the host then never appears and each tab keeps its buttons.
+  const tabsRowHasRoom = useTabsRowRoom()
+  const [actionHost, setActionHost] = useState<HTMLDivElement | null>(null)
+
   const sections: HubSectionDef[] = TABS(t).map(({ id, label, icon }) => ({
     id,
     label,
@@ -202,21 +224,22 @@ export default function Contacts() {
         onChange={(id) => setTab(id as ContactTabId)}
         storageKey={CONTACTS_HUB_STORAGE_KEY}
         pageId="contacts"
+        actions={tabsRowHasRoom ? <div ref={setActionHost} className="flex items-center gap-1.5 empty:hidden" data-contacts-page-actions="" /> : undefined}
       >
       <div className="page-scroll min-h-0 flex-1 p-3 sm:p-6">
         {tab === 'customers' ? (
           <Suspense fallback={<ContactTabFallback t={t} label={t('customers') || 'customers'} />}>
-            <CustomersTab t={t} notify={notify} active={isActive} initialSearch={resolveSearch.customers} />
+            <CustomersTab t={t} notify={notify} active={isActive} initialSearch={resolveSearch.customers} actionHost={actionHost} />
           </Suspense>
         ) : null}
         {tab === 'suppliers' && canSeeSuppliers ? (
           <Suspense fallback={<ContactTabFallback t={t} label={t('suppliers') || 'suppliers'} />}>
-            <SuppliersTab t={t} notify={notify} active={isActive} initialSearch={resolveSearch.suppliers} />
+            <SuppliersTab t={t} notify={notify} active={isActive} initialSearch={resolveSearch.suppliers} actionHost={actionHost} />
           </Suspense>
         ) : null}
         {tab === 'delivery' ? (
           <Suspense fallback={<ContactTabFallback t={t} label={t('pos_delivery') || 'delivery'} />}>
-            <DeliveryTab t={t} notify={notify} active={isActive} initialSearch={resolveSearch.delivery} />
+            <DeliveryTab t={t} notify={notify} active={isActive} initialSearch={resolveSearch.delivery} actionHost={actionHost} />
           </Suspense>
         ) : null}
         {tab === 'duplicates' ? (

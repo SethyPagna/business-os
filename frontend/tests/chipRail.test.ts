@@ -351,7 +351,6 @@ const MIGRATED: Array<{ file: string; rails: number; stale: RegExp[] }> = [
   { file: 'components/products/Products.tsx', rails: 1, stale: [/hub-section-pill\b/, /bos-nav-chrome hub-section-pills/, /useActivePillScroll/, /sectionPillsRef/] },
   { file: 'components/contacts/CustomersTab.tsx', rails: 1, stale: [/inline-flex flex-nowrap rounded-xl bg-gray-100 p-0\.5/] },
   { file: 'components/contacts/SuppliersTab.tsx', rails: 1, stale: [/inline-flex flex-nowrap rounded-xl bg-gray-100 p-0\.5/] },
-  { file: 'components/contacts/SupplierInvoicesSection.tsx', rails: 1, stale: [/inline-flex flex-nowrap rounded-xl bg-gray-100 p-0\.5/, /activeColor/] },
   { file: 'components/branches/Branches.tsx', rails: 1, stale: [/-mb-px border-b-2 px-4 py-2 text-sm font-medium/] },
   { file: 'components/inventory/Inventory.tsx', rails: 1, stale: [/border-b-2 transition-colors -mb-px/] },
   { file: 'components/inventory/StockConditionTagRow.tsx', rails: 1, stale: [/SEGMENT_BASE/, /SEGMENT_ON/, /overflow-x-auto/] },

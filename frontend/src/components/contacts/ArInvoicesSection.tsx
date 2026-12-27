@@ -1,6 +1,7 @@
 import { useApp } from '../../AppContext'
 import type { AppContextCoreValue } from '../../app/AppContextCore.tsx'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import InfoHint from '../shared/InfoHint'
 import FilterMenu from '../shared/FilterMenu'
 import { nameFilterSection } from './NamePickList.tsx'
 import { picksParam, togglePick } from '../../utils/filterPicks.ts'
@@ -71,6 +72,7 @@ type ArPayload = {
 
 type ArInvoicesSectionProps = {
   t: TranslateFn
+  leading?: ReactNode
 }
 
 const AR_OPTIONAL_COLUMNS: TableColumnDef[] = [
@@ -79,7 +81,7 @@ const AR_OPTIONAL_COLUMNS: TableColumnDef[] = [
   { key: 'vat', label: 'VAT', defaultVisible: false },
 ]
 
-export default function ArInvoicesSection({ t }: ArInvoicesSectionProps) {
+export default function ArInvoicesSection({ t, leading }: ArInvoicesSectionProps) {
   const { notify } = useApp() as Pick<AppContextCoreValue, 'notify'>
   const tr = (key: string, fallback: string): string => t(key) || fallback
   // Several of each; an empty list is All.
@@ -205,9 +207,9 @@ export default function ArInvoicesSection({ t }: ArInvoicesSectionProps) {
         onRangeChange={changeRange}
         showTime continuous
         t={t}
-      />
-      <p className="text-xs text-gray-500 dark:text-gray-400">{tr('invoice_unknown_time_included', 'Invoices without a recorded time remain included for the selected dates.')}</p>
-      <div className="flex flex-nowrap items-center gap-2 overflow-x-auto">
+        leading={leading}
+        actions={(
+        <>
         <FilterMenu
           label={tr('filters', 'Filters')}
           activeCount={Number(customerPicks.length > 0) + Number(statusPicks.length > 0)}
@@ -237,9 +239,12 @@ export default function ArInvoicesSection({ t }: ArInvoicesSectionProps) {
           reset={cols.reset}
           label={tr('columns', 'Columns')}
           resetLabel={tr('reset', 'Reset')}
-          className="ml-auto hidden lg:inline-block"
+          className="hidden lg:inline-block"
         />
-      </div>
+        <InfoHint label={tr('invoices', 'Invoices')} text={tr('invoice_unknown_time_included', 'Invoices without a recorded time remain included for the selected dates.')} />
+        </>
+        )}
+      />
       </div>
 
       {error ? (

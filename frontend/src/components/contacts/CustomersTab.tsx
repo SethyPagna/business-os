@@ -6,13 +6,12 @@ import type { ComponentProps } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
 import Upload from 'lucide-react/dist/esm/icons/upload.js'
-import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js'
 import Phone from 'lucide-react/dist/esm/icons/phone.js'
 import List from 'lucide-react/dist/esm/icons/list.js'
 import Receipt from 'lucide-react/dist/esm/icons/receipt.js'
-import LazyPortalMenu from '../shared/LazyPortalMenu'
+import ContactToolbar, { contactPageActions } from './ContactToolbar.tsx'
 import { DEFAULT_PAGE_SIZE } from '../shared/PaginationControls'
 import type { PortalMenuItem } from '../shared/PortalMenu'
 import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
@@ -119,6 +118,8 @@ interface CustomersTabProps {
   t: TranslateFn
   notify: NotifyFn
   active?: boolean
+  /** The place in the page's tab row for Manage and Add, when it has one. */
+  actionHost?: HTMLElement | null
   // Set by Contacts.tsx when the operator clicks "Resolve" on a cluster in
   // the Possible Duplicates tab -- seeds this tab's own search box with
   // the contact's name so the two/more records land side by side in the
@@ -310,7 +311,8 @@ const CUSTOMER_MUTATION_TIMEOUT_MS = 12000
 // matching the Suppliers tab's Directory / Invoices chips.
 type CustomerSection = 'directory' | 'invoices'
 
-function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabProps) {
+function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: CustomersTabProps) {
+  const [pagerHost, setPagerHost] = useState<HTMLDivElement | null>(null)
   const { can, user, getPermissionTier, fmtUSD, fmtKHR, language, settings } = useApp()
   // Off: the membership id stays, balances are not shown (the Worker answers zeros without reading the ledgers).
   const pointsOn = isLoyaltyPointsOn(settings?.loyalty_points_enabled)
@@ -1059,54 +1061,24 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
     ...(canViewFinancialHistory ? [{ key: 'invoices' as const, label: tr(t, 'invoices', 'Invoices'), icon: Receipt }] : []),
   ]
 
-  return (
-    <div className="flex flex-col gap-3">
-      {/* Top-level section chips: the customer Directory (rows) OR the
-          receivables ledger, one shown at a time -- the same compact one-row
-          chip shape the Suppliers tab uses for Directory / Invoices, so the
-          two contact tabs read the same way. */}
-      <ChipRail label={tr(t, 'sections', 'Sections')}>
-        {sectionChips.map((chip) => {
-          const Icon = chip.icon
-          return (
-            <RailChip key={chip.key} selected={section === chip.key} onClick={() => setSection(chip.key)} icon={<Icon className="h-3.5 w-3.5" />}>
-              {chip.label}
-            </RailChip>
-          )
-        })}
-      </ChipRail>
+  const sectionTabs = (
+    <ChipRail label={tr(t, 'sections', 'Sections')}>
+      {sectionChips.map((chip) => {
+        const Icon = chip.icon
+        return (
+          <RailChip key={chip.key} selected={section === chip.key} onClick={() => setSection(chip.key)} icon={<Icon className="h-3.5 w-3.5" />}>
+            {chip.label}
+          </RailChip>
+        )
+      })}
+    </ChipRail>
+  )
 
-      {canViewFinancialHistory && section === 'invoices' ? (
-        <Suspense fallback={<div className="py-6 text-center text-sm text-gray-400">{tr(t, 'loading', 'Loading...')}</div>}>
-          <ArInvoicesSection t={t} />
-        </Suspense>
-      ) : (
-      <>
-      {/* Manage (Import + Export folded into one dropdown, same pattern
-          Products.tsx uses) / History / Add Customer -- History before
-          Manage per the ordering used on Products. Used to be four equal-
-          width buttons (Import, Export, Add, History); folding Import/
-          Export into one Manage menu leaves more room for each remaining
-          button's label at narrow widths. */}
-      <div className="flex min-w-0 items-stretch gap-1.5 overflow-x-auto pb-1">
-        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} summaryMode="compact" t={t} className="shrink-0 sm:min-w-0 sm:flex-1" showLabel dense />
-        {(canImportContacts || canExportContacts || canRestoreCustomerGender) ? (
-        <LazyPortalMenu
-          align="auto"
-          triggerWrapperClassName="min-w-0 flex-1"
-          trigger={(
-            <button
-              type="button"
-              className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:border-blue-400 hover:bg-blue-50/60 hover:text-blue-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500 dark:hover:bg-slate-700/80 dark:hover:text-blue-300 sm:text-sm"
-              aria-haspopup="true"
-              aria-label={tr(t, 'manage', 'Manage')}
-              title={tr(t, 'manage', 'Manage')}
-            >
-              <Settings2 className="h-4 w-4 shrink-0" />
-              <span className="truncate">{tr(t, 'manage', 'Manage')}</span>
-            </button>
-          )}
-          items={([
+  const showInvoices = canViewFinancialHistory && section === 'invoices'
+  const pageActions = contactPageActions({
+    manageLabel: tr(t, 'manage', 'Manage'),
+    add: canAddContact ? { label: tr(t, 'add_customer', 'Add Customer'), short: tr(t, 'add', 'Add'), onClick: () => { setSelected(null); setModal('form') } } : null,
+    manageItems: ([
             ...(canImportContacts ? [{ label: tr(t, 'import_contacts', 'Import'), onClick: () => { if (!canImportContactsRef.current) return; setModal('import') }, color: 'blue' as const, icon: <Download className="h-4 w-4 shrink-0" /> }] : []),
             ...(canRestoreCustomerGender ? [{
               label: tr(t, 'customer_gender_restore', 'Restore customer gender'),
@@ -1138,45 +1110,34 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
                 setExportDialog({ rows, baseName: 'customers' })
               },
             }] : []),
-          ] as PortalMenuItem[])}
-        />
-        ) : null}
-        {canAddContact ? (
-        <button
-          className="inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl border border-blue-700 bg-blue-600 px-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 hover:border-blue-800 sm:text-sm"
-          onClick={() => { setSelected(null); setModal('form') }}
-          title={tr(t, 'add_customer', 'Add Customer')}
-          aria-label={tr(t, 'add_customer', 'Add Customer')}
-        >
-          <Plus className="h-4 w-4 shrink-0" />
-          <span className="sm:hidden">{tr(t, 'add', 'Add')}</span>
-          <span className="hidden truncate sm:inline">{tr(t, 'add_customer', 'Add Customer')}</span>
-        </button>
-        ) : null}
-      </div>
+          ] as PortalMenuItem[]),
+  })
 
-      {/* Search + filter pin to the top of the page's scroll container while
-          scrolling -- same `sticky top-2` treatment as Products/Inventory/
-          Sales/Returns/Branches (Aug 11 2026 UI-polish request). This tab
-          renders under Contacts.tsx's own Customers/Suppliers/Delivery tab
-          bar, which is NOT sticky and scrolls away like the rest of that
-          page's chrome -- only this row (the thing actually reached for
-          while scrolling a long list) pins. No separate select-all row to
-          include here: ContactTable renders its own selectAll control
-          inside the table header via the `selectAll` prop below. */}
-      <div className="sticky top-2 z-30 -mx-1 flex min-w-0 items-center gap-2 bg-gray-50 pb-2 pt-1 dark:bg-gray-900 sm:mx-0">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+  return (
+    <div className="flex flex-col gap-3">
+      {showInvoices ? (
+        <Suspense fallback={<>{sectionTabs}<div className="py-6 text-center text-sm text-gray-400">{tr(t, 'loading', 'Loading...')}</div></>}>
+          <ArInvoicesSection t={t} leading={sectionTabs} />
+        </Suspense>
+      ) : (
+      <>
+      <ContactToolbar
+        tabs={sectionTabs}
+        history={<ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} summaryMode="compact" t={t} className="shrink-0" showLabel />}
+        actions={pageActions}
+        actionHost={actionHost}
+        pagerRef={setPagerHost}
+        search={(
           <SearchInput
             id="customer-search"
             name="customer_search"
             value={search}
             onChange={setSearch}
             placeholder={tr(t, 'search_customers_placeholder', `${tr(t, 'search', 'Search')} customers`)}
-            className="min-w-0 max-w-xs flex-1"
+            className="block w-full"
           />
-        </div>
-
-        <div className="flex flex-shrink-0 flex-nowrap items-center gap-1.5 overflow-x-auto">
+        )}
+      >
           {loadError ? (
             <button
               type="button"
@@ -1208,8 +1169,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
             compact
             mobileIconOnly
           />
-        </div>
-      </div>
+      </ContactToolbar>
 
       {loadError ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-900/20 dark:text-amber-200">
@@ -1451,6 +1411,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
             </div>
           )
         }}
+        pagerHost={pagerHost}
       />
       </>
       )}

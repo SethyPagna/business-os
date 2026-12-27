@@ -1125,7 +1125,7 @@ for (const [name, source] of [
   // Order/extra flags differ per tab (Customers moved sort onto SortChip;
   // Suppliers/Delivery still carry in-menu sort+group), so match year+month+
   // gender in the countActiveFlags call without pinning the exact tail.
-  assert.match(source, /countActiveFlags\(\[yearFilter !== 'all', monthFilter !== 'all'[^\]]*genderFilter !== 'all'[^\]]*\]\)/, `${name} contacts should count active filters without temporary filtered arrays`)
+  assert.match(source, /countActiveFlags\(\[yearFilter !== 'all', monthFilter !== 'all'[^\]]*genderPicks\.length > 0[^\]]*\]\)/, `${name} contacts should count active filters without temporary filtered arrays`)
   assert.match(source, /const failedIdSet = new Set\(failedIds\)/, `${name} contacts should reuse a failed-id Set when filtering deleted snapshots`)
   assert.doesNotMatch(source, /_HISTORY_READY_DELAY_MS|window\.setTimeout\(\(\) => \{\s*setHistoryReady\(true\)/, `${name} contacts should not add a fixed post-load history delay`)
   assert.match(source, /const \[historyReady, setHistoryReady\] = useState\(false\)/, `${name} contacts should have an explicit post-ready action-history gate`)
