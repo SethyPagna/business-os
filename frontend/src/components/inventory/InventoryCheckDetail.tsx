@@ -1,5 +1,6 @@
+import { keepRowInSight } from './rowBesideWindow.ts'
 import Sentences from '../shared/Sentences.tsx'
-import { useCallback, type ReactNode } from 'react'
+import { useCallback, useEffect, type ReactNode } from 'react'
 import BarChart3 from 'lucide-react/dist/esm/icons/bar-chart-3.js'
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js'
 import Wrench from 'lucide-react/dist/esm/icons/wrench.js'
@@ -128,19 +129,26 @@ export default function InventoryCheckDetail({ product, observation, unavailable
   const differs = typedNumber !== null && now !== null && typedNumber !== now
   const countWord = tr('inventory_check_count', 'Count'), reasonWord = tr('inventory_check_reason', 'Reason')
 
-  return <ProductDetailModal p={detailRecord(product, fields)} visible={detailVisibility(product, fields)} report={false} fmtUSD={fmtUSD} fmtKHR={fmtKHR} navigateTo={navigateTo} t={key => t(key) ?? undefined} onClose={onClose}>
+  // The count goes into the same draft as the row: Submit on the list sends it.
+  const countField = onCount ? <div className="flex shrink-0 items-center gap-1.5 text-xs leading-relaxed" data-inventory-check-detail-count>
+    <label className="inline-flex shrink-0 items-center gap-1.5 font-medium text-gray-800 dark:text-gray-100">{countWord}
+      <input data-check-count type="text" inputMode="decimal" autoComplete="off" value={draft?.count ?? ''} readOnly={locked} placeholder={now === null ? '' : String(now)} aria-invalid={badCount || undefined} onFocus={event => event.currentTarget.select()} onChange={event => onCount(product, event.target.value)}
+        className={`h-10 w-16 rounded-lg border bg-white px-2 text-right text-sm tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 read-only:opacity-60 lg:h-9 dark:bg-gray-900 ${badCount ? 'border-red-500' : differs ? 'border-amber-500' : 'border-gray-300 dark:border-gray-600'}`} /></label>
+    {differs ? <span className={`shrink-0 font-semibold tabular-nums ${amber}`}>{signedDelta(Math.round((typedNumber! - now!) * 10000) / 10000)}</span> : null}
+  </div> : null
+  // The product's row stays in sight above the window.
+  useEffect(() => {
+    const top = document.querySelector('.window-close')?.getBoundingClientRect?.().top
+    return typeof top === 'number' ? keepRowInSight(String(product.id), top - 4) : undefined
+  }, [product.id])
+
+  return <ProductDetailModal p={detailRecord(product, fields)} visible={detailVisibility(product, fields)} report={false} fmtUSD={fmtUSD} fmtKHR={fmtKHR} navigateTo={navigateTo} t={key => t(key) ?? undefined} onClose={onClose} stockAside={countField}>
     {unavailable ? <p className={`mb-2 text-xs leading-relaxed ${amber}`}><Sentences text={tr('inventory_check_unavailable_member_hint', 'This original product is unavailable. Its saved check remains read-only.')} /></p> : null}
-    {/* The count goes into the same draft as the row: Submit on the list sends it. */}
-    {onCount ? <div className="mb-2 flex min-w-0 flex-wrap items-center gap-2 text-xs leading-relaxed" data-inventory-check-detail-count>
-      <label className="inline-flex shrink-0 items-center gap-2 font-medium text-gray-800 dark:text-gray-100">{countWord}
-        <input data-check-count type="text" inputMode="decimal" autoComplete="off" value={draft?.count ?? ''} readOnly={locked} placeholder={now === null ? '' : String(now)} aria-invalid={badCount || undefined} onFocus={event => event.currentTarget.select()} onChange={event => onCount(product, event.target.value)}
-          className={`h-11 w-20 rounded-lg border bg-white px-2 text-right text-sm tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 read-only:opacity-60 lg:h-9 dark:bg-gray-900 ${badCount ? 'border-red-500' : differs ? 'border-amber-500' : 'border-gray-300 dark:border-gray-600'}`} /></label>
-      {differs ? <span className={`shrink-0 font-semibold tabular-nums ${amber}`}>{signedDelta(Math.round((typedNumber! - now!) * 10000) / 10000)}</span> : null}
-      {differs && onNote ? <input data-check-reason type="text" maxLength={500} value={draft?.note ?? ''} readOnly={locked} placeholder={`${reasonWord} *`} aria-label={`${reasonWord}: ${product.name}`} aria-required="true" onChange={event => onNote(product, event.target.value)}
-        className="h-11 min-w-[8rem] flex-1 rounded-lg border border-gray-300 bg-white px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:h-9 dark:border-gray-600 dark:bg-gray-900" /> : null}
-    </div> : null}
-    {shown.length ? <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 text-xs leading-relaxed" data-inventory-check-detail>
-      {shown.flatMap(([label, value]) => [<dt key={`${label}-label`} className="text-gray-500 leading-relaxed">{label}</dt>, <dd key={`${label}-value`} className="min-w-0 break-words text-right font-medium tabular-nums text-gray-800 dark:text-gray-100">{value}</dd>])}
+    {onCount && differs && onNote ? <input data-check-reason type="text" maxLength={500} value={draft?.note ?? ''} readOnly={locked} placeholder={`${reasonWord} *`} aria-label={`${reasonWord}: ${product.name}`} aria-required="true" onChange={event => onNote(product, event.target.value)}
+      className="mb-1.5 h-10 w-full min-w-0 rounded-lg border border-gray-300 bg-white px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:h-9 dark:border-gray-600 dark:bg-gray-900" /> : null}
+    {/* Each fact is its word and its value side by side; short ones share a line. */}
+    {shown.length ? <dl className="flex min-w-0 flex-wrap gap-x-4 gap-y-0.5 text-xs leading-relaxed" data-inventory-check-detail>
+      {shown.map(([label, value]) => <div key={label} className="flex min-w-0 max-w-full items-baseline gap-1.5"><dt className="shrink-0 leading-relaxed text-gray-500 dark:text-gray-400">{label}</dt><dd className="min-w-0 break-words font-medium tabular-nums text-gray-800 dark:text-gray-100">{value}</dd></div>)}
     </dl> : null}
     {onFixStock || onSales || onOpenRequest ? <div className="mt-3 flex min-w-0 flex-wrap items-center justify-end gap-2" data-inventory-check-detail-actions>
       {onOpenRequest ? <button type="button" data-check-open-request onClick={onOpenRequest} className="mr-auto inline-flex min-h-8 max-w-full items-center gap-1 rounded-full bg-slate-100 px-3 text-[11px] font-semibold leading-relaxed text-slate-700 dark:bg-zinc-800 dark:text-slate-200"

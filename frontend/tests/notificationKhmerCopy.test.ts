@@ -60,7 +60,7 @@ for (const id of ['security', 'inventory', 'expiry', 'supplier_credit', 'sales',
   assert.ok(SECTION_LABEL_KEYS[id], `section ${id} has a title key`)
 }
 
-assert.equal(copy.notification_inventory_summary({ outCount: 1, lowCount: 0 }, translator(en)), '1 out of stock')
+assert.equal(copy.notification_inventory_summary({ outCount: 1, lowCount: 0 }, translator(en)), '1 with no stock')
 assert.equal(copy.notification_security_summary({ deviceCount: 1, countryCount: 2 }, translator(en)), '1 device to approve, 2 new-country sign-ins')
 // Carried over from the bell's old tables; no Worker route sends these two.
 const UNSENT = ['notification_system_drive_sync_reconnect', 'notification_system_drive_sync_summary']

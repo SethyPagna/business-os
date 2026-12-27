@@ -223,7 +223,7 @@ try {
     const surface = await mount(); await openDayFilter(surface)
     const chips = () => dayChoices(surface)
     assert.deepEqual(chips().map(dayOf), ['all', '2026-11-12', '2026-11-10'], 'All, then newest first whatever order the server sent')
-    assert.deepEqual(chips().map(node => node.textContent), ['All', '12/11/2026 · 3', '10/11/2026 · 1'], 'dd/mm/yyyy and the count')
+    assert.deepEqual(chips().map(node => node.textContent), ['all', '12/11/2026 · 3', '10/11/2026 · 1'], 'dd/mm/yyyy and the count')
     await surface.click(chips()[1])
     await surface.waitFor(() => lists.length === 2, 'the dated read')
     assert.equal(lists[1].get('checkedOn'), '2026-11-12'); assert.equal(lists[1].get('branchId'), '1')

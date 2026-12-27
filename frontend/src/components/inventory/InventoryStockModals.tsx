@@ -140,8 +140,8 @@ export default function InventoryStockModals({
   const modals = (
     <>
       {transferModal ? (
-        <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4" onClick={requestCloseTransfer}>
-          <div className="modal-panel-safe flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-md sm:rounded-2xl" onClick={(event) => event.stopPropagation()}>
+        <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4" onClick={requestCloseTransfer}>
+          <div className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-md sm:rounded-2xl" onClick={(event) => event.stopPropagation()}>
             <div className="flex items-center justify-between border-b border-gray-200 px-3 py-2 dark:border-gray-700 sm:px-4">
               <div className="min-w-0">
                 <h2 className="font-bold text-gray-900 dark:text-white">{tr('transfer', 'Transfer')}</h2>
@@ -149,7 +149,7 @@ export default function InventoryStockModals({
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 {onMinimizeTransfer ? <MinimizeButton onMinimize={onMinimizeTransfer} tr={tr} disabled={transferSaving} /> : null}
-                <button type="button" onClick={requestCloseTransfer} disabled={transferSaving} className={toolbarIconButtonClassName} aria-label={t('close') || 'Close'}>
+                <button type="button" onClick={requestCloseTransfer} disabled={transferSaving} className="window-close" aria-label={t('close') || 'Close'}>
                   <X className="h-4 w-4" />
                 </button>
               </div>

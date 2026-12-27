@@ -223,7 +223,8 @@ const SHIPPED_PANE = `
 runTest('header: one scrolling meta row, brand before category, no width caps, no SKU', () => {
   assert.deepEqual(sheetMetaProblems(sheet), [])
   assert.ok(sheetMetaProblems(SHIPPED_SHEET).length >= 4, 'control: the shipped header fails the judge')
-  assert.match(sheet, /<ProductNameRail name=\{productName\} className="\[text-wrap:balance\]" \/>/, 'balanced wrap on the title in this header')
+  assert.match(sheet, /<ProductNameRail name=\{productName\} \/>/, 'the name uses the whole row (owner, 27 Dec)')
+  assert.match(sheet, /className="window-close"/, 'and the close button stands above the window, not beside the name')
   assert.doesNotMatch(rail, /text-wrap/, 'the shared rail itself is unchanged')
   assert.match(sheet, /sm:max-w-3xl/, 'two columns of about 360px on desktop, no empty band')
 })

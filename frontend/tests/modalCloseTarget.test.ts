@@ -19,12 +19,23 @@ const packs = Object.fromEntries(['en', 'km'].map((lang) => [lang, JSON.parse(re
 const neighbour = createElement('button', { type: 'button', 'aria-label': 'Neighbour', className: 'flex h-11 w-11 shrink-0 items-center justify-center' })
 
 const harness = await createHarness()
+// Owner, 27 Dec 2026: the X stands above the window's top right corner, so the title has the whole row. Only a window that can be dragged keeps it in its header (dragged to the top it would leave the screen).
+{
+  const surface = await harness.mount({ component: 'components/shared/Modal.tsx', props: { title: 'Probe', onClose() {}, unsavedChanges: 'read-only', children: null }, app: { t: (key: string) => packs.en[key] || key }, doubles: {} })
+  const close = surface.find((node) => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === packs.en.close, 'Close')
+  assert.equal(close.className.trim(), 'window-close'); assert.equal(close.getAttribute('title'), packs.en.close)
+  assert.ok(surface.findAll((node) => node.className.includes?.('window-close-above')).length === 1 && surface.findAll((node) => node.className.includes?.('window-close-room')).length === 1, 'the panel and the screen leave room for it')
+  await surface.unmount()
+  const css = readFileSync(new URL('../src/styles/main.css', import.meta.url), 'utf8')
+  const rule = /\.window-close \{([^}]*)\}/.exec(css)?.[1] ?? ''
+  assert.match(rule, /height: 2\.75rem; width: 2\.75rem/, 'a 44px target'); assert.match(rule, /bottom: calc\(100% \+ \.25rem\)/, 'above the window')
+}
 try {
   for (const lang of ['en', 'km']) {
     const words = packs[lang]
     const surface = await harness.mount({
       component: 'components/shared/Modal.tsx',
-      props: { title: 'Probe', onClose() {}, unsavedChanges: 'read-only', children: null, headerExtra: neighbour },
+      props: { title: 'Probe', onClose() {}, unsavedChanges: 'read-only', children: null, headerExtra: neighbour, draggable: true },
       app: { t: (key: string) => words[key] || key },
       doubles: {},
     })

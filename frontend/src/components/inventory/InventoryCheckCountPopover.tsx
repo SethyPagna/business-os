@@ -1,8 +1,8 @@
+import { keepRowInSight } from './rowBesideWindow.ts'
 import Sentences from '../shared/Sentences.tsx'
 import { Component, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import Save from 'lucide-react/dist/esm/icons/save.js'
 import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
-import X from 'lucide-react/dist/esm/icons/x.js'
 import type { InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
 import { countCheck, datesMissBranch, lotTotals, type LotDraft } from './inventoryCheckLots.ts'
 import { rowSetReady } from './inventoryCheckRowSet.ts'
@@ -59,6 +59,8 @@ export type InventoryCheckCountPopoverProps = {
   onSet?: (product: InventoryCheckProduct) => Promise<boolean>
 }
 
+// Under the row: the close button above the window and the gaps around it.
+const CLOSE_ROOM = 64
 const tool = 'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-0 bg-transparent text-gray-600 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-9 lg:w-9 dark:text-gray-300 dark:hover:bg-zinc-800'
 
 export default function InventoryCheckCountPopover({ product, draft, byBatch, loadLots, canViewStock, canViewCounts = false, locked, t, statusIcon, statusText, statusWord, onClose, returnFocus, onAdvance, onCount, onLotCount, onClear, onClearLots, refused = false, onSet }: InventoryCheckCountPopoverProps) {
@@ -97,8 +99,21 @@ export default function InventoryCheckCountPopover({ product, draft, byBatch, lo
   const rows = dates ?? []
   // Dates read here that cannot tell the whole story (more than one count carries, or units on no date) give way to the one Total box.
   const batches = byBatch && rows.length > 0 && (!readHere || carried || !(more || datesMissBranch(product.quantity, rows)))
-  // Focus the total.
-  useEffect(() => { bodyRef.current?.querySelector<HTMLInputElement>('input[data-popover-count]')?.focus() }, [])
+  // Focus the total, and keep the product's own row in sight above this window: again when the phone keyboard takes its part of the screen.
+  useEffect(() => {
+    bodyRef.current?.querySelector<HTMLInputElement>('input[data-popover-count]')?.focus()
+    let release = () => {}
+    const show = () => {
+      const height = bodyRef.current?.parentElement?.parentElement?.offsetHeight ?? 0
+      const screen = window.visualViewport
+      release()
+      release = keepRowInSight(String(product.id), (screen ? screen.offsetTop + screen.height : window.innerHeight) - height - CLOSE_ROOM)
+    }
+    show()
+    const screen = window.visualViewport
+    screen?.addEventListener('resize', show)
+    return () => { screen?.removeEventListener('resize', show); release() }
+  }, [product.id])
 
   const stock = finiteQuantity(product.quantity) ? product.quantity : null
   const dated = lotTotals(draft?.lots)
@@ -121,11 +136,12 @@ export default function InventoryCheckCountPopover({ product, draft, byBatch, lo
 
   const now = canViewStock && stock !== null ? stock : null
 
-  // The entries come first in the document so the keyboard walks them, then Reset, then Close; the header is drawn above them by `order-first`.
+  // The entries come first in the document so the keyboard walks them, then Close (above the corner, drawn by the menu); the header is drawn above them by `order-first`.
   return <div data-inventory-check-popover={String(product.id)} role="dialog" aria-label={tr('inventory_check_open_count', 'Check and count: {name}').replace('{name}', product.name)} className="flex w-[min(21rem,calc(100vw-1rem))] max-w-full flex-col p-2 text-xs text-gray-800 dark:text-gray-100">
-    <div ref={bodyRef} data-popover-entries className="mt-1 min-w-0">
+    <div ref={bodyRef} data-popover-entries className="min-w-0">
       <div data-popover-single className="flex min-w-0 items-center gap-x-1.5 px-0.5">
-        <span className={`min-w-0 flex-1 font-semibold ${needTotal ? 'text-red-700 dark:text-red-300' : ''}`}>{tr('inventory_check_popover_total', 'Total')} *</span>
+        <span className={`min-w-0 flex-1 font-semibold ${needTotal ? 'text-red-700 dark:text-red-300' : ''}`}>{tr('inventory_check_popover_total', 'Total')} *
+          <button type="button" data-popover-action="clear" disabled={locked || !draft} className={`${tool} align-middle`} aria-label={tr('inventory_check_popover_clear', 'Clear this count')} title={tr('inventory_check_popover_clear', 'Clear this count')} onClick={() => onClear(product)}><RotateCcw className="h-4 w-4" aria-hidden="true" /></button></span>
         {delta !== null && delta !== 0 ? <span data-popover-delta className="shrink-0 font-semibold tabular-nums text-amber-800 dark:text-amber-200">{signedDelta(Math.round(delta * 10000) / 10000)}</span> : null}
         <input data-popover-count data-popover-total type="text" inputMode="decimal" autoComplete="off" value={draft?.count ?? ''} readOnly={locked} placeholder={canViewStock && stock !== null ? String(stock) : ''} aria-label={`${tr('inventory_check_count', 'Count')}: ${product.name}`} aria-required="true" aria-invalid={total.kind === 'invalid' || needTotal ? true : undefined}
           className={`${input} ${total.kind === 'invalid' || needTotal ? 'border-red-500' : delta !== null && delta !== 0 ? 'border-amber-500' : 'border-gray-300 dark:border-gray-600'}`}
@@ -142,15 +158,11 @@ export default function InventoryCheckCountPopover({ product, draft, byBatch, lo
 
     <div data-popover-header className="order-first min-w-0">
       <div className="flex min-w-0 items-start gap-1">
-        <span data-popover-status title={statusText} aria-label={statusText} role="img" className="mt-1 inline-flex h-6 w-6 shrink-0 items-center justify-center">{statusIcon}</span>
-        <span className="min-w-0 flex-1 break-words pt-1 text-xs font-semibold leading-5">{product.name}</span>
-        <button type="button" data-popover-action="clear" disabled={locked || !draft} className={tool} aria-label={tr('inventory_check_popover_clear', 'Clear this count')} title={tr('inventory_check_popover_clear', 'Clear this count')} onClick={() => onClear(product)}><RotateCcw className="h-4 w-4" aria-hidden="true" /></button>
-        <button type="button" data-popover-action="close" className={tool} aria-label={tr('close', 'Close')} title={tr('close', 'Close')} onClick={onClose}><X className="h-4 w-4" aria-hidden="true" /></button>
+        {statusIcon ? <span data-popover-status title={statusText} aria-label={statusText} role="img" className="inline-flex h-5 w-5 shrink-0 items-center justify-center">{statusIcon}</span> : null}
+        <span className="min-w-0 flex-1 break-words text-xs font-semibold leading-5">{product.name}</span>
+        {now !== null ? <span data-popover-now className="shrink-0 leading-5 tabular-nums"><span className="text-gray-500 dark:text-gray-400">{tr('inventory_check_now', 'Now')}</span> <strong>{now}</strong></span> : null}
       </div>
-      {statusWord || now !== null ? <div className="flex min-w-0 items-baseline gap-2 pl-7">
-        {statusWord ? <span data-popover-status-word className="min-w-0 break-words text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{statusWord}</span> : null}
-        {now !== null ? <span data-popover-now className="ml-auto shrink-0 tabular-nums"><span className="text-gray-500 dark:text-gray-400">{tr('inventory_check_now', 'Now')}</span> <strong>{now}</strong></span> : null}
-      </div> : null}
+      {statusWord ? <span data-popover-status-word className="block min-w-0 break-words text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{statusWord}</span> : null}
     </div>
   </div>
 }

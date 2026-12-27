@@ -210,13 +210,13 @@ const cases: Array<[string, () => Promise<void>]> = [
     await s.render({ ...base, selecting: false, picks: new Set<number>(), onPick: () => {} })
     assert.ok(has(inRow(s, 501, 'data-inventory-check-main'), 'max-sm:grid-cols-[auto_auto_minmax(0,1fr)_auto]'), 'Issue mode adds the tick column')
   }],
-  ['the count is one box: 44px high on a phone, 36px on the sheet', async () => {
+  ['the count is one box, 36px high, with a 44px place to press', async () => {
     const has = (node: MemoryNode, ...words: string[]) => words.every(word => node.className.split(/\s+/).includes(word))
     const s = await mount({})
     const box = inRow(s, 501, 'data-check-count')
     assert.ok(has(box, 'w-12', 'lg:w-14', 'h-full', 'border-0'), box.className)
     const frame = inRow(s, 501, 'data-count-box')
-    assert.ok(has(frame, 'h-11', 'lg:h-9', 'border') && frame.contains(box), frame.className)
+    assert.ok(has(frame, 'h-9', 'border', 'before:-inset-1') && frame.contains(box), frame.className)
     const button = inRow(s, 501, 'data-check-action')
     assert.ok(has(button, 'h-full', 'w-8') && frame.contains(button), button.className)
     assert.ok(has(cell(s, 501, 'count-input')!, 'lg:w-[6.5rem]'), 'the sheet column shrinks with them')

@@ -115,17 +115,17 @@ assert.doesNotMatch(batches, /sticky bottom-0[^"]*backdrop-blur/, 'an opaque sti
 assert.equal((detail.match(/className=\{`btn-secondary \$\{TOOLBAR_BUTTON_BASE\} w-10 shrink-0 px-0`\}/g) || []).length, 2, 'the secondary detail actions are 40px icon buttons on the shared height')
 assert.match(detail, /flex items-center gap-2 border-t border-gray-200 px-3 py-2\.5 dark:border-gray-700 sm:justify-end/, 'detail footer is one row at every width')
 assert.match(detail, /className=\{`btn-primary \$\{TOOLBAR_BUTTON_BASE\} min-w-0 flex-1 sm:flex-none`\}/, 'the primary detail action must share the canonical height and shrink on narrow screens')
-assert.match(detail, /className=\{toolbarIconButtonClassName\}/, 'the product detail close action must use the shared 40px icon contract')
+assert.match(detail, /className="window-close"/, 'the product detail close action stands above the window (44px, the shared window-close rule)')
 assert.match(detail, /import \{ createPortal \} from 'react-dom'/, 'the product detail sheet must render outside the Products page stacking context')
 assert.match(detail, /modal-viewport-safe[\s\S]*z-\[1050\][\s\S]*overflow-y-auto/, 'the product detail overlay must sit above fixed app bars and remain scrollable')
-assert.match(detail, /modal-panel-safe flex w-full flex-col/, 'the product detail panel must remain within the usable viewport and safe areas')
+assert.match(detail, /modal-panel-safe window-close-above flex w-full flex-col/, 'the product detail panel must remain within the usable viewport and safe areas')
 assert.match(detail, /return createPortal\(modal, document\.body\)/, 'the product detail sheet must portal to the document body')
 // `[^>]*` between the class list and the `>`: name, brand, supplier and
 // barcode now also carry the copy-float gesture attributes (see
 // tests/copyFloat.test.ts). The layout property each line pins -- the title
 // wraps in full, the barcode stays on one line -- is unchanged, and is
 // still the class list itself.
-assert.match(detail, /min-w-0 font-bold text-gray-900 dark:text-white" \{\.\.\.copy\(productName\)\}>[\s\S]{0,200}?<EntityLink[^>]*><ProductNameRail name=\{productName\} className="\[text-wrap:balance\]" \/>/, 'product detail titles retain bold typography, copy and navigation around the full-name rail')
+assert.match(detail, /min-w-0 font-bold text-gray-900 dark:text-white" \{\.\.\.copy\(productName\)\}>[\s\S]{0,200}?<EntityLink[^>]*><ProductNameRail name=\{productName\} \/>/, 'product detail titles retain bold typography, copy and navigation around the full-name rail')
 assert.match(detail, /whitespace-nowrap font-mono"[^>]*>\{p\.barcode\}/, 'product detail barcodes must remain on one line without truncation')
 assert.match(inventoryDetail, /min-w-0 font-bold text-gray-900 dark:text-white" \{\.\.\.copy\(p\.name\)\}><ProductNameRail name=\{String\(p\.name \?\? ''\)\} \/>/, 'inventory product-detail titles retain bold typography and copy around the full-name rail')
 assert.match(inventoryDetail, /shrink-0 whitespace-nowrap font-mono"[^>]*>\{p\.barcode\}/, 'inventory product-detail barcodes must remain on one line')
@@ -137,8 +137,7 @@ assert.match(detail, /<Row label=\{T\('branch', 'Branch'\)\}>[\s\S]*scroll-x-cle
 // each complete name:value chip stays nowrap and shrink-proof.
 assert.match(inventoryDetail, /className="flex min-w-0 gap-2" data-detail-branch-row="true">[\s\S]*w-16 flex-shrink-0 whitespace-nowrap[\s\S]*T\('branch', 'Branch'\)/, 'inventory detail must keep the Branch label inline and fixed at 320px in English and Khmer')
 assert.match(inventoryDetail, /scroll-x-clean flex min-w-0 flex-1 flex-nowrap gap-1\.5[\s\S]*shrink-0 whitespace-nowrap rounded-full[\s\S]*\{branchStock\.branch_name\}: [\s\S]*\{branchStock\?\.quantity \?\? 0\} \{p\.unit\}/, 'inventory detail must horizontally scroll complete English/Khmer branch name, quantity, and unit chips at 320px')
-assert.match(detail, /data-detail-price-row="cost-wholesale"[\s\S]*PriceCell label=\{T\('label_cost'[\s\S]*PriceCell label=\{T\('wholesale_price'/, 'Cost and Wholesale must share one detail row')
-assert.match(detail, /data-detail-price-row="selling-margin"[\s\S]*PriceCell label=\{T\('label_selling_price'[\s\S]*PriceCell label=\{T\('label_margin'/, 'Selling and Margin must share one detail row')
+assert.match(detail, /data-detail-price-row="prices"[\s\S]*PriceCell label=\{T\('selling'[\s\S]*PriceCell label=\{T\('wholesale_short'[\s\S]*PriceCell label=\{T\('cost'[\s\S]*PriceCell label=\{T\('label_margin'/, 'Selling, Wholesale, Cost and Margin share one line, in that order (owner, 27 Dec)')
 assert.match(detail, /text-sm font-medium tabular-nums/, 'peer product-detail numeric values must share typography')
 assert.match(inventoryDetail, /data-detail-price-row="cost-wholesale"[\s\S]*data-detail-price-row="selling-margin"/, 'inventory detail must mirror the paired pricing rows')
 // S4-20: the primary action belongs at the END of the panel, never beside the

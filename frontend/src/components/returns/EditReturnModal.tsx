@@ -370,8 +370,8 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
   )
 
   return createPortal(
-    <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4" onClick={closeIfIdle}>
-      <div className="modal-panel-safe flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-lg sm:rounded-2xl" onClick={(event: MouseEvent<HTMLDivElement>) => event.stopPropagation()}>
+    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4" onClick={closeIfIdle}>
+      <div className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-lg sm:rounded-2xl" onClick={(event: MouseEvent<HTMLDivElement>) => event.stopPropagation()}>
 
         {/* Header */}
         <div className="flex items-center justify-between gap-2 p-4 border-b border-gray-200 dark:border-gray-700 flex-shrink-0">
@@ -380,7 +380,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
             <div className="text-xs text-gray-400 font-mono mt-0.5">{ret.return_number}</div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <button type="button" onClick={closeIfIdle} disabled={submitting} aria-label={T('close', 'Close')} className="text-gray-400 hover:text-gray-600 w-8 h-8 flex items-center justify-center disabled:opacity-50"><X className="h-4 w-4" /></button>
+            <button type="button" onClick={closeIfIdle} disabled={submitting} aria-label={T('close', 'Close')} className="window-close"><X className="h-4 w-4" /></button>
           </div>
         </div>
 

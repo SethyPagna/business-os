@@ -83,7 +83,7 @@ const statusButton = (s: MountedSurface, id: number) => s.find(node => node.getA
 const popover = (s: MountedSurface) => s.find(node => node.getAttribute('data-inventory-check-popover') !== null, 'popover')
 const popoverOpen = (s: MountedSurface) => s.findAll(node => node.getAttribute('data-inventory-check-popover') !== null).length > 0
 const inPopover = (s: MountedSurface, attribute: string) => s.findAll(node => node.getAttribute(attribute) !== null && popover(s).contains(node))
-const action = (s: MountedSurface, name: string) => s.find(node => node.getAttribute('data-popover-action') === name && popover(s).contains(node), `popover action ${name}`)
+const action = (s: MountedSurface, name: string) => s.find(node => node.getAttribute('data-popover-action') === name && (name === 'close' || popover(s).contains(node)), `popover action ${name}`)
 const flat = (node: MemoryNode) => node.textContent.replace(/\s+/g, ' ').trim()
 const isDisabled = (node: MemoryNode) => node.getAttribute('disabled') !== null || (node as unknown as { disabled?: boolean }).disabled === true
 const open = async (s: MountedSurface, id = 701) => {
@@ -190,7 +190,7 @@ const cases: Array<[string, () => Promise<void>]> = [
   ['the only actions are Reset and Close, both icons with a name; no check or x button; Reset needs something to clear', async () => {
     const s = await mount()
     await open(s)
-    const names = s.findAll(node => node.tagName === 'BUTTON' && node.getAttribute('data-popover-action') !== null && popover(s).contains(node)).map(node => node.getAttribute('data-popover-action')).filter(name => name !== 'toggle-dates')
+    const names = s.findAll(node => node.tagName === 'BUTTON' && node.getAttribute('data-popover-action') !== null).map(node => node.getAttribute('data-popover-action')).filter(name => name !== 'toggle-dates')
     assert.deepEqual(names, ['clear', 'close'])
     assert.equal(isDisabled(action(s, 'clear')), true, 'nothing to clear yet')
     for (const name of names) {
@@ -203,17 +203,20 @@ const cases: Array<[string, () => Promise<void>]> = [
     await s.click(action(s, 'clear'))
     assert.deepEqual(calls.at(-1), ['clear', 701])
   }],
-  ['the header is two lines: icon, name, Reset, Close; then the status words with Now at the right; entries come first in the focus order, then Reset, then Close', async () => {
+  ['the header is the name with Now at its right, then the status words; Reset stands beside Total; Close stands above the window and comes last', async () => {
     const s = await mount({ products: [{ id: 701, name: 'Rose serum', quantity: 9, check_status: 'issue', check_approval: 'waiting' }], lotCounts: false })
     await open(s)
     assert.equal(inPopover(s, 'data-popover-options').length, 0, 'no separate button row')
     const header = inPopover(s, 'data-popover-header')[0]
     const [top, second] = header.children
-    assert.ok(top.contains(action(s, 'clear')) && top.contains(action(s, 'close')) && top.textContent.includes('Rose serum'), 'line 1: name, Reset, Close')
-    assert.ok(second.contains(inPopover(s, 'data-popover-status-word')[0]) && second.contains(inPopover(s, 'data-popover-now')[0]), 'line 2: the status words and Now')
+    assert.ok(top.textContent.includes('Rose serum') && top.contains(inPopover(s, 'data-popover-now')[0]), 'line 1: name and Now')
+    assert.equal(second, inPopover(s, 'data-popover-status-word')[0], 'line 2: the status words')
+    const total = inPopover(s, 'data-popover-single')[0]
+    assert.ok(total.contains(action(s, 'clear')) && total.contains(inPopover(s, 'data-popover-total')[0]), 'Total, Reset and its number share one line (owner, 27 Dec)')
+    assert.ok(!popover(s).contains(action(s, 'close')) && action(s, 'close').className.includes('window-close'), 'the X stands above the corner')
     assert.ok(header.className.includes('order-first'), 'drawn above the entries')
-    const stops = s.findAll(node => ['BUTTON', 'INPUT'].includes(node.tagName) && popover(s).contains(node)).map(node => node.getAttribute('data-popover-action') ?? 'entry')
-    assert.deepEqual(stops, ['entry', 'clear', 'close'], 'focus order follows the document: the entries, Reset, Close')
+    const stops = s.findAll(node => ['BUTTON', 'INPUT'].includes(node.tagName) && (popover(s).contains(node) || node === action(s, 'close'))).map(node => node.getAttribute('data-popover-action') ?? 'entry')
+    assert.deepEqual(stops, ['clear', 'entry', 'close'], 'focus order follows the line, and Close is last')
   }],
   ['a failed batch read is said in words and nothing can be counted until it is opened again; a locked list changes nothing', async () => {
     failLoads = true

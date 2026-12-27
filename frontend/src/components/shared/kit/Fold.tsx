@@ -306,7 +306,7 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
 
   const node = isMobile ? (
     <div
-      className="fixed inset-0 z-[var(--z-fold)] flex items-end justify-center"
+      className="window-close-room fixed inset-0 z-[var(--z-fold)] flex items-end justify-center"
       style={{ backgroundColor: 'var(--ui-backdrop)' }}
       data-fold-backdrop
       onPointerDown={(event) => { pressedBackdropRef.current = event.target === event.currentTarget }}
@@ -322,7 +322,7 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
         aria-modal="true"
         aria-label={typeof title === 'string' ? title : undefined}
         tabIndex={-1}
-        className={['w-full rounded-t-[var(--ui-radius-lg)] bg-[var(--ui-surface)] shadow-[var(--ui-shadow-3)] flex flex-col', 'max-h-[85dvh]', className].join(' ').trim()}
+        className={['window-close-above w-full rounded-t-[var(--ui-radius-lg)] bg-[var(--ui-surface)] shadow-[var(--ui-shadow-3)] flex flex-col', 'max-h-[85dvh]', className].join(' ').trim()}
       >
         <div className="flex justify-center pt-2">
           <span className="h-1 w-9 rounded-full bg-[var(--ui-line-2)]" aria-hidden="true" />
@@ -330,7 +330,7 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
         <div className="flex min-w-0 items-center gap-2 border-b border-[var(--ui-line)] px-4 py-2.5">
           <h3 className={FOLD_TITLE_CLASS}>{title}</h3>
           {actions}
-          <button type="button" onClick={onClose} aria-label={tr('close', 'Close')} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--ui-radius)] text-[var(--ui-ink-2)] hover:bg-[var(--ui-surface-2)]">
+          <button type="button" onClick={onClose} aria-label={tr('close', 'Close')} className="window-close">
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>

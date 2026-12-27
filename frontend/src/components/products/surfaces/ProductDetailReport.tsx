@@ -552,11 +552,11 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
 
       {active && typeof document !== 'undefined' ? createPortal((
         <div
-          className="modal-viewport-safe fixed inset-0 z-[1070] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+          className="modal-viewport-safe window-close-room fixed inset-0 z-[1070] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
           onClick={() => setOpenSection(null)}
         >
           <div
-            className="modal-panel-safe flex w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:max-w-lg sm:rounded-2xl dark:bg-gray-800 pb-[env(safe-area-inset-bottom)] sm:pb-0"
+            className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-w-lg sm:rounded-2xl dark:bg-gray-800 pb-[env(safe-area-inset-bottom)] sm:pb-0"
             onClick={(event) => event.stopPropagation()}
           >
             {/* Compact title bar (user ask): smaller title on its own line with
@@ -574,7 +574,7 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
                 type="button"
                 onClick={() => setOpenSection(null)}
                 aria-label={tr('close', 'Close')}
-                className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+                className="window-close"
               >
                 <X className="h-4 w-4" />
               </button>

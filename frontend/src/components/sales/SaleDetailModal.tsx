@@ -1844,7 +1844,7 @@ export default function SaleDetailModal({
 
   return createPortal(
     <div
-      className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4"
+      className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4"
       onClick={addSheetGroup || replacePicking ? undefined : closeGuard.requestClose}
       inert={addSheetGroup || replacePicking ? true : undefined}
       aria-hidden={addSheetGroup || replacePicking ? true : undefined}
@@ -1854,7 +1854,7 @@ export default function SaleDetailModal({
         role="dialog"
         aria-modal="true"
         aria-label={translateOr('sale_details', 'Sale details', 'ព័ត៌មានលម្អិតការលក់')}
-        className="modal-panel-safe flex w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-w-3xl sm:rounded-2xl dark:bg-gray-800"
+        className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-w-3xl sm:rounded-2xl dark:bg-gray-800"
         onClick={(event: MouseEvent<HTMLDivElement>) => event.stopPropagation()}
       >
         {/* Compact record identity: on phones the receipt, time, branch and
@@ -1887,7 +1887,7 @@ export default function SaleDetailModal({
             type="button"
             disabled={saleWriteBusy}
             onClick={closeGuard.requestClose}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700"
+            className="window-close"
             aria-label={t('close') || 'Close'}
           >
             <X className="h-4 w-4" />

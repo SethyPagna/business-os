@@ -19,7 +19,7 @@ import { ADMIN_MAX_PRODUCT_GALLERY_IMAGES } from '../helpers/productGalleryHelpe
 import { useLowStockConfig } from '../../../AppContext'
 import { effectiveLowStockThreshold } from '../../../utils/lowStockSettings.ts'
 import EntityLink, { type EntityNavigate } from '../../shared/EntityLink.tsx'
-import { TOOLBAR_BUTTON_BASE, toolbarIconButtonClassName } from '../../shared/toolbarButtonStyles.ts'
+import { TOOLBAR_BUTTON_BASE } from '../../shared/toolbarButtonStyles.ts'
 import CostCalculationFloat from '../../shared/CostCalculationFloat.tsx'
 import CostValue from '../../shared/CostValue.tsx'
 import { knownCost } from '../../../utils/costDisplay.ts'
@@ -109,6 +109,8 @@ type ProductDetailModalProps = {
   visible?: ProductDetailVisible
   /** Extra facts the caller owns (Inventory: check status, counted, last checked, last stock change, Fix stock, Sales), drawn under the product's own rows, above the links row. */
   children?: ReactNode
+  /** Drawn on the Stock line, after the stock (Inventory's count box). */
+  stockAside?: ReactNode
   /** false: skip the detail report and the stock ledger reads (ProductDetailReport). Inventory never re-reads stock when a product opens. Default true. */
   report?: boolean
   p: ProductDetailProduct
@@ -146,6 +148,7 @@ type PriceCellProps = {
 export default function ProductDetailModal({
   visible,
   children,
+  stockAside,
   report = true,
   p,
   unitMap,
@@ -235,7 +238,7 @@ export default function ProductDetailModal({
     </div>
   )
   const PriceCell = ({ label, children }: PriceCellProps) => (
-    <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-1">
       <span className="shrink-0 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{label}</span>
       <span className="min-w-0 text-sm font-medium tabular-nums">{children}</span>
     </div>
@@ -392,11 +395,11 @@ export default function ProductDetailModal({
               </div>
 
               <div className="min-w-0 space-y-2.5 border-t border-gray-100 pt-2.5 dark:border-gray-700 sm:border-t-0 sm:pl-5 sm:pt-0">
-                {canViewCosts || showPrice ? <div className="grid grid-cols-2 gap-x-3" data-detail-price-row="cost-wholesale">
-                  {canViewCosts ? <PriceCell label={T('cost', 'Cost')}>
-                    <button type="button" onClick={() => setCostFloatOpen(true)} className={`text-left ${VALUE_TONE.cost} decoration-dotted underline-offset-2 hover:underline`} title={T('cost_breakdown_title', 'Calculated cost price')} aria-label={T('cost_breakdown_title', 'Calculated cost price')}><CostValue value={costUsdValue} fmt={fmtUSD} t={(key) => T(key, '')} /></button>
-                    {purchaseKhr !== null && (purchaseKhr > 0 || !costUsdValue) ? <span className="ml-2 text-xs font-normal text-gray-400">{fmtKHR(purchaseKhr)}</span> : null}
-                    {p.cost_needs_review === true ? <span className="mt-1 block text-xs font-normal text-amber-700 dark:text-amber-400">{T('merge_cost_needs_review', 'Cost needs review')}</span> : null}
+                {/* Selling, wholesale, cost, in that order on one line (owner, 27 Dec). Without the cost right there is no cost and no margin. */}
+                {canViewCosts || showPrice ? <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5" data-detail-price-row="prices">
+                  {showPrice ? <PriceCell label={T('selling', 'Selling')}>
+                    <span className={VALUE_TONE.selling}>{priceText(fmtUSD, sellingUsd)}</span>
+                    {sellingKhr > 0 ? <span className="ml-2 text-xs font-normal text-gray-400">{priceText(fmtKHR, sellingKhr)}</span> : null}
                   </PriceCell> : null}
                   {showPrice ? <PriceCell label={T('wholesale_short', 'Wholesale')}>
                     {(wholesaleUsd > 0 || wholesaleKhr > 0) ? (
@@ -406,13 +409,12 @@ export default function ProductDetailModal({
                       </>
                     ) : <span className="text-gray-300 dark:text-gray-600">—</span>}
                   </PriceCell> : null}
-                </div> : null}
-                {showPrice ? <div className="grid grid-cols-2 gap-x-3 !mt-1" data-detail-price-row="selling-margin">
-                  <PriceCell label={T('selling', 'Selling')}>
-                    <span className={VALUE_TONE.selling}>{priceText(fmtUSD, sellingUsd)}</span>
-                    {sellingKhr > 0 ? <span className="ml-2 text-xs font-normal text-gray-400">{priceText(fmtKHR, sellingKhr)}</span> : null}
-                  </PriceCell>
-                  {canViewCosts ? <PriceCell label={T('label_margin', 'Margin')}>
+                  {canViewCosts ? <PriceCell label={T('cost', 'Cost')}>
+                    <button type="button" onClick={() => setCostFloatOpen(true)} className={`text-left ${VALUE_TONE.cost} decoration-dotted underline-offset-2 hover:underline`} title={T('cost_breakdown_title', 'Calculated cost price')} aria-label={T('cost_breakdown_title', 'Calculated cost price')}><CostValue value={costUsdValue} fmt={fmtUSD} t={(key) => T(key, '')} /></button>
+                    {purchaseKhr !== null && (purchaseKhr > 0 || !costUsdValue) ? <span className="ml-2 text-xs font-normal text-gray-400">{fmtKHR(purchaseKhr)}</span> : null}
+                    {p.cost_needs_review === true ? <span className="mt-1 block text-xs font-normal text-amber-700 dark:text-amber-400">{T('merge_cost_needs_review', 'Cost needs review')}</span> : null}
+                  </PriceCell> : null}
+                  {showPrice && canViewCosts ? <PriceCell label={T('label_margin', 'Margin')}>
                     {costUsdValue !== null && sellingUsd > 0 ? (
                       <>
                         {/* A negative margin keeps its warning colour; every other money colour is the shared tone. */}
@@ -424,7 +426,7 @@ export default function ProductDetailModal({
                 </div> : null}
                 {/* Stock, unit and status on ONE row (owner, 30 Sep): the
                     badge needs no "Status" label of its own. A viewer whose grants cut stock sees no stock row at all, never a false 0. */}
-                {showStock ? <Row label={T('label_stock', 'Stock')}>
+                {showStock || stockAside ? <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-detail-stock-row="">{showStock ? <Row label={T('label_stock', 'Stock')}>
                   <strong className="text-gray-900 dark:text-white">{stockQuantity}</strong>
                   {p.unit ? (
                     unitColor ? (
@@ -444,7 +446,7 @@ export default function ProductDetailModal({
                   ) : (
                     <span className="badge-green ml-2">{T('in_stock', 'In stock')}</span>
                   )}
-                </Row> : null}
+                </Row> : null}{stockAside}</div> : null}
                 {showPrice && promotion.active ? (
                   <Row label={T('product_discount', 'Discounts')}>
                     <span className="text-rose-600 dark:text-rose-300">{priceText(fmtUSD, promotion.applied_price_usd)}</span>

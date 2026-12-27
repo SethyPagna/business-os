@@ -1,5 +1,5 @@
 import Sentences from '../shared/Sentences.tsx'
-import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ClipboardPlus from 'lucide-react/dist/esm/icons/clipboard-plus.js'
 import Clock from 'lucide-react/dist/esm/icons/clock.js'
@@ -253,7 +253,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   }
   if (wants('now')) {
     const unit = finiteQuantity(product.quantity) ? String(product.unit ?? '').trim() : ''
-    facts.push(['now', <span>{named('now')} {finiteQuantity(product.quantity) ? <StockQty qty={product.quantity} product={product} className="font-semibold tabular-nums" /> : unknownStock}{unit ? <>{' '}<span className="text-gray-500 dark:text-gray-400">{unit}</span></> : null}{finiteQuantity(product.damaged_quantity) && product.damaged_quantity > 0 ? <>{' '}<span data-damaged className="inline-flex items-center rounded bg-amber-50 px-1.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200" title={`${tr('inventory_check_held', 'Held')}: ${product.damaged_quantity}`}>{tr('inventory_check_held', 'Held')} {product.damaged_quantity}</span></> : null}</span>])
+    facts.push(['now', <span>{named('now')} {finiteQuantity(product.quantity) ? <StockQty qty={product.quantity} product={product} className="font-semibold tabular-nums" /> : unknownStock}{unit ? <span data-check-unit className="text-gray-500 max-sm:hidden dark:text-gray-400">{' '}{unit}</span> : null}{finiteQuantity(product.damaged_quantity) && product.damaged_quantity > 0 ? <>{' '}<span data-damaged className="inline-flex items-center rounded bg-amber-50 px-1.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200" title={`${tr('inventory_check_held', 'Held')}: ${product.damaged_quantity}`}>{tr('inventory_check_held', 'Held')} {product.damaged_quantity}</span></> : null}</span>])
   }
   if (wants('counted')) {
     // Counted shows only while the count waits; it is amber when the count differed from the stock it was made against.
@@ -285,8 +285,8 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   const popoverWord = worded ? statusWords : undefined
   const statusGlyph = kind ? (() => { const { Icon, tone } = statusIconOf(kind); return <Icon className={`h-4 w-4 ${tone}`} aria-hidden="true" /> })() : null
   const openLabel = tr('inventory_check_open_count', 'Check and count: {name}').replace('{name}', product.name)
-  const statusButtonClass = 'inline-flex h-full w-8 shrink-0 items-center justify-center rounded-l-lg border-0 bg-transparent hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 disabled:opacity-50 dark:hover:bg-zinc-800'
-  const statusNode = kind === null || !counting ? null : <PortalMenu align="auto" menuClassName="!rounded-xl" closeOnContentClick={false} triggerWrapperClassName="h-full" onOutsidePress={swallowDismissClick} hidden={questionOpen}
+  const statusButtonClass = 'relative inline-flex h-full w-8 shrink-0 items-center justify-center rounded-l-lg border-0 bg-transparent hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 disabled:opacity-50 dark:hover:bg-zinc-800'
+  const statusNode = kind === null || !counting ? null : <PortalMenu align="auto" menuClassName="!rounded-xl" closeOnContentClick={false} triggerWrapperClassName="h-full" closeAbove={tr('close', 'Close')} onOutsidePress={swallowDismissClick} hidden={questionOpen}
       trigger={<button ref={statusRef} type="button" data-check-action="status" data-check-status-kind={kind} aria-label={openLabel} title={popoverWord ?? openLabel} className={statusButtonClass}>{statusGlyph}</button>}
       content={({ closeMenu }) => <InventoryCheckCountPopover product={product} draft={draft} byBatch={byBatch} loadLots={loadLots} canViewStock={canViewStock} canViewCounts={canViewCounts} locked={locked} t={t} statusIcon={kind === 'in_check' || kind === 'pending' ? statusGlyph : null} statusText={popoverWord ?? product.name} statusWord={popoverWord}
         onClose={closeMenu} returnFocus={() => statusRef.current?.focus()} onAdvance={() => onAdvance(product.id)} onCount={onCount} onLotCount={(item, row, value) => onLotCount?.(item, row, value)} onClear={item => onClear?.(item)} onClearLots={item => onClearLots?.(item)} refused={!!refusal} onSet={onSetCount} />} />
@@ -326,6 +326,13 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   const waitingTag = waiting ? <span data-check-waiting-tag className="whitespace-nowrap rounded bg-amber-50 px-0.5 text-[10px] font-semibold leading-4 text-amber-800 lg:hidden dark:bg-amber-950/40 dark:text-amber-200">{waitingWord}</span> : null
   const waitingPill = waiting ? <span data-check-waiting className="hidden items-center gap-1 lg:inline-flex rounded bg-amber-50 px-1.5 font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"><Hourglass className="h-3 w-3" aria-hidden="true" />{waitingWord}</span> : null
 
+  // A press anywhere in the count box opens the count window at once (owner, 27 Dec): total, Reset and the dates. The keyboard still types straight into the box.
+  function openCount(event: MouseEvent<HTMLElement>) {
+    event.stopPropagation()
+    const button = statusRef.current
+    if (locked || !button || button.contains(event.target as Node) || button.getAttribute('aria-expanded') === 'true') return
+    button.click()
+  }
   function onCountKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing || locked) return
     if (event.key === 'Enter') {
@@ -349,11 +356,11 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
 
   return <li data-inventory-check-row={id} data-check-list-status={moment ?? undefined} data-selected={selected ? '' : undefined} data-unsaved={counting && draft ? '' : undefined} data-refused={refusal ? '' : undefined} data-scan-hit={scanHit ? '' : undefined}
     tabIndex={0} onClick={event => rowClickOpens(event, rowAction)} onKeyDown={onRowKeyDown} aria-label={rowOpenLabel}
-    className={`list-row relative min-w-0 max-w-full cursor-pointer border-l-2 py-2 pl-2 pr-1 ${columnsSlot ? COLUMNS_SLOT : ''} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${edge} ${held ? UNSAVED_ROW_CLASS : ''} ${scanHit ? 'rounded-sm ring-2 ring-primary-400 dark:ring-primary-300' : ''}`}>
+    className={`list-row relative min-w-0 max-w-full cursor-pointer border-l-2 py-2 pl-2 pr-1 max-sm:py-1.5 ${columnsSlot ? COLUMNS_SLOT : ''} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${edge} ${held ? UNSAVED_ROW_CLASS : ''} ${scanHit ? 'rounded-sm ring-2 ring-primary-400 dark:ring-primary-300' : ''}`}>
     {/* A count waiting for an approver (ic_fix_stock) is shown ONCE on this surface: the status icon (the hourglass). The gutter mini tag of the review queue would repeat it. */}
     {/* One compact line where the width allows: the image keeps its square, the name takes the room, the status icon and the count input sit beside it. Below 640px it is a grid: the name and code line reach the
         right edge, and the icon and input sit beside the facts lines only. */}
-    <div className={`flex min-w-0 items-center gap-2 max-lg:flex-wrap max-lg:gap-y-0.5 max-sm:grid ${picks && onPick && countable ? 'max-sm:grid-cols-[auto_auto_minmax(0,1fr)_auto]' : 'max-sm:grid-cols-[auto_minmax(0,1fr)_auto]'}`} data-inventory-check-main>
+    <div className={`flex min-w-0 items-center gap-2 max-lg:flex-wrap max-lg:gap-y-0.5 max-sm:grid max-sm:gap-y-0 ${picks && onPick && countable ? 'max-sm:grid-cols-[auto_auto_minmax(0,1fr)_auto]' : 'max-sm:grid-cols-[auto_minmax(0,1fr)_auto]'}`} data-inventory-check-main>
       {picks && onPick && countable ? <label className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center max-sm:row-span-2 lg:h-10 lg:w-10">
         <input type="checkbox" data-check-pick className="h-5 w-5 cursor-pointer accent-slate-800" checked={picks.has(Number(product.id))} aria-label={product.name} onChange={() => onPick(product)} />
       </label> : null}
@@ -388,10 +395,10 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
       <div className={`flex shrink-0 items-center gap-1 max-sm:col-start-[-2] max-sm:row-span-2 max-sm:row-start-2 lg:contents ${counting ? '' : 'max-sm:hidden'}`} data-inventory-check-side>
         {selecting && !countable ? <span aria-hidden="true" data-cell="count-input" className={`hidden lg:block ${CELL_BOX.count} lg:shrink-0`} /> : null}
         {counting ? <span data-cell="count-input" className={`inline-flex items-center ${CELL_BOX.count} lg:shrink-0 lg:justify-end`}>
-          <span data-count-box className={`inline-flex h-11 items-center rounded-lg border bg-white focus-within:ring-2 focus-within:ring-blue-500 lg:h-9 dark:bg-gray-900 ${entry.kind === 'invalid' || needTotal ? 'border-red-500' : differs ? 'border-amber-500' : kind && isDraftKind(kind) ? 'border-blue-400 dark:border-blue-600' : 'border-gray-300 dark:border-gray-600'}`}>
+          <span data-count-box onClick={openCount} className={`relative inline-flex h-9 cursor-text items-center rounded-lg border bg-white before:absolute before:-inset-1 before:content-[''] focus-within:ring-2 focus-within:ring-blue-500 dark:bg-gray-900 ${entry.kind === 'invalid' || needTotal ? 'border-red-500' : differs ? 'border-amber-500' : kind && isDraftKind(kind) ? 'border-blue-400 dark:border-blue-600' : 'border-gray-300 dark:border-gray-600'}`}>
           {statusNode}
           <input data-check-count type="text" inputMode="decimal" autoComplete="off" value={draft?.count ?? ''} readOnly={locked} placeholder={nowText} aria-label={countLabel} aria-invalid={entry.kind === 'invalid' || needTotal ? true : undefined}
-            className="h-full w-12 min-w-0 rounded-r-lg border-0 bg-transparent pl-0 pr-2 text-right text-xs tabular-nums focus-visible:outline-none read-only:opacity-60 lg:w-14"
+            className="relative h-full w-12 min-w-0 rounded-r-lg border-0 bg-transparent pl-0 pr-2 text-right text-xs tabular-nums focus-visible:outline-none read-only:opacity-60 lg:w-14"
             onChange={event => onCount(product, event.target.value)} onFocus={event => event.currentTarget.select()} onKeyDown={onCountKeyDown} />
           </span>
         </span> : null}

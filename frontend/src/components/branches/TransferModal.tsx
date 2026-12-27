@@ -1402,8 +1402,8 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
         component tree: inside this <div onClick={requestClose}> every press
         in the confirm also asked to close the transfer (see
         tests/overlayNestedFloatBubbling.test.ts). */}
-    <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={() => { if (!saving && !savingBulk) closeGuard.requestClose() }}>
-      <div className="modal-panel-safe fade-in flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-2xl sm:rounded-2xl" onClick={(event) => event.stopPropagation()}>
+    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={() => { if (!saving && !savingBulk) closeGuard.requestClose() }}>
+      <div className="modal-panel-safe window-close-above fade-in flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-2xl sm:rounded-2xl" onClick={(event) => event.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700 sm:p-5">
           <h2 className="min-w-0 truncate text-lg font-bold text-gray-900 dark:text-white">{t('stock_transfer') || 'Stock Transfer'}</h2>
           <div className="flex shrink-0 items-center gap-1">
@@ -1412,7 +1412,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
               type="button"
               onClick={requestClose}
               disabled={saving || savingBulk}
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-600 disabled:opacity-50 dark:hover:bg-gray-700"
+              className="window-close"
               aria-label={t('close') || 'Close'}
             >
               <X className="h-4 w-4" />
