@@ -2864,10 +2864,13 @@ app.post('/supplier', async (c) => {
   })))
   let totalCostUsd: number | null = 0
   let totalCostKhr: number | null = 0
+  let sentCostUsd: number | null = 0
   for (const [itemIndex, item] of body.items.entries()) {
     const qty = toNumber(item.quantity, 0)
     const costUsd = linePlans[itemIndex].unitCostUsd
     const costKhr = firstRecordedCost(item.cost_price_khr, item.unit_cost_khr)
+    const sentUsd = firstRecordedCost(item.cost_price_usd, item.unit_cost_usd)
+    sentCostUsd = sentCostUsd === null || sentUsd === null ? null : sentCostUsd + qty * sentUsd
     totalCostUsd = totalCostUsd === null || costUsd === null ? null : totalCostUsd + qty * costUsd
     totalCostKhr = totalCostKhr === null || costKhr === null ? null : totalCostKhr + qty * costKhr
   }
@@ -2880,7 +2883,10 @@ app.post('/supplier', async (c) => {
     const amount = Number(value)
     return Number.isFinite(amount) ? amount : 'invalid'
   }
-  const supplierCompensationUsd = compensation(body.supplier_compensation_usd, defaultCompensationUsd)
+  const sentCompensationUsd = compensation(body.supplier_compensation_usd, defaultCompensationUsd)
+  // The window knows the product's own cost, not what these dates cost. A refund of the whole cost it showed (loss 0.00) is the whole cost of the dates.
+  const refundsWholeCost = ['refund', 'credit'].includes(settlement) && typeof sentCompensationUsd === 'number' && sentCostUsd !== null && Math.abs(sentCompensationUsd - sentCostUsd) < 0.005
+  const supplierCompensationUsd = refundsWholeCost ? defaultCompensationUsd : sentCompensationUsd
   const supplierCompensationKhr = compensation(body.supplier_compensation_khr, defaultCompensationKhr)
   if (supplierCompensationUsd === 'invalid' || supplierCompensationKhr === 'invalid') return c.json({ error: 'Invalid supplier compensation', code: 'invalid_supplier_compensation' }, 400)
   const supplierLossUsd = totalCostUsd === null || supplierCompensationUsd === null ? null : Math.max(0, Number((totalCostUsd - supplierCompensationUsd).toFixed(2)))

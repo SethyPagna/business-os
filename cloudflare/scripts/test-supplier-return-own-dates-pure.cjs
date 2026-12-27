@@ -32,7 +32,7 @@ const OCTOBER = 1012
   await world.run(async () => {
     const mark = shop.movementMark()
     const id = shop.ok(await send(802, [[SERUM, 3]], { supplier_compensation_usd: 15.57 }), 'send 3 back').id
-    assert.deepEqual([held(), dates(id), lines(id), head(id)], [[30, 22, 52], [[OCTOBER, 3]], [[3, 5.25, 15.75]], { status: 'completed', paid: 15.57, loss: 0.18 }], 'the October delivery is short 3, at its own cost')
+    assert.deepEqual([held(), dates(id), lines(id), head(id)], [[30, 22, 52], [[OCTOBER, 3]], [[3, 5.25, 15.75]], { status: 'completed', paid: 15.75, loss: 0 }], 'the October delivery is short 3, at its own cost')
     assert.deepEqual(shop.movementsSince(mark).map((row) => [row.movement_type, row.batch_id, row.quantity, row.unit_cost_usd, row.total_cost_usd]), [['supplier_return', OCTOBER, -3, 5.25, 15.75]])
     shop.checkFigures('sent back')
     const after = shop.shelf()
@@ -53,6 +53,30 @@ const OCTOBER = 1012
     shop.checkFigures('sent 28 back')
   })
   pass('more than the supplier delivered: the rest comes from the other dates, each at its cost')
+
+  // The window works out cost and refund from the product's own cost (5.19) and shows the loss: what it showed as 0.00 is saved as 0.00.
+  const money = (id) => Object.values(world.row('SELECT supplier_compensation_usd,supplier_loss_usd,supplier_compensation_khr,supplier_loss_khr FROM returns WHERE id=?', id))
+  for (const [name, extra, expected] of [
+    ['the whole cost as a refund', { supplier_compensation_usd: 15.57, supplier_compensation_khr: 62730 }, [15.75, 0, 62730, 0]],
+    ['the whole cost as credit', { settlement: 'credit', supplier_compensation_usd: 15.57, supplier_compensation_khr: 62730 }, [15.75, 0, 62730, 0]],
+    ['no refund sent', {}, [15.75, 0, 62730, 0]],
+    ['a part of the cost', { supplier_compensation_usd: 10, supplier_compensation_khr: 40000 }, [10, 5.75, 40000, 22730]],
+    ['a cent less than the cost', { supplier_compensation_usd: 15.56, supplier_compensation_khr: 62730 }, [15.56, 0.19, 62730, 0]],
+    ['more than the cost', { supplier_compensation_usd: 20, supplier_compensation_khr: 62730 }, [20, 0, 62730, 0]],
+    ['no compensation', { settlement: 'writeoff', supplier_compensation_usd: 0, supplier_compensation_khr: 0 }, [0, 15.75, 0, 62730]],
+  ]) await world.run(async () => {
+    assert.deepEqual(money(shop.ok(await send(802, [[SERUM, 3]], extra), name).id), expected, name)
+  })
+  await world.run(async () => {
+    const cheaper = shop.ok(await send(801, [[SERUM, 20, 5.6]], { supplier_compensation_usd: 112 }), 'the date cost less than the product says').id
+    assert.deepEqual(money(cheaper).slice(0, 2), [102, 0], '20 of August at 5.10')
+    const free = shop.ok(await send(802, [[SERUM, 1, 0]], { settlement: 'writeoff', supplier_compensation_usd: 0 }), 'a cost of 0 sent, nothing paid').id
+    assert.deepEqual(money(free).slice(0, 2), [0, 5.25], 'without compensation nothing is written as paid')
+    const key = shop.key('full'), body = { key, supplier_compensation_usd: 5.19 }
+    const first = shop.ok(await send(802, [[SERUM, 1]], body), 'once'), again = shop.ok(await send(802, [[SERUM, 1]], body), 'twice')
+    assert.deepEqual([again.id, money(first.id).slice(0, 2)], [first.id, [5.25, 0]], 'the same request twice')
+  })
+  pass('a refund of the whole cost is saved at the cost of the dates, so the loss is the one the window showed; any other refund is saved as sent')
 
   await world.run(async () => {
     world.exec(`UPDATE product_batches SET supplier_id=NULL,supplier_name=' supplier TWO ' WHERE id=${OCTOBER}`)
