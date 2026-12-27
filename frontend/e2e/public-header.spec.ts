@@ -78,6 +78,8 @@ async function expectHeaderAndLinksVisible(page: Page, label: string): Promise<v
  * moved too early.
  */
 async function scrollDownSixty(page: Page): Promise<void> {
+  // A section link scrolls to the section's start on the next frame. Scrolling before that frame has run is undone by it (seen in WebKit).
+  await page.evaluate(() => new Promise<void>((done) => { window.requestAnimationFrame(() => window.requestAnimationFrame(() => done())) }))
   const scroll = () => page.evaluate(() => { window.scrollTo(0, 60); return Math.round(window.scrollY) })
   try {
     await expect.poll(scroll).toBeGreaterThanOrEqual(40)
@@ -500,6 +502,21 @@ test('Back from My List waits for the page to regain its height, then restores t
   await page.goBack()
   await expect(item(page, 'products')).toHaveAttribute('aria-current', 'page')
   await expect.poll(() => page.evaluate(() => Math.round(window.scrollY)), { message: 'the page was 60 px down before My List and gets its height back after Back' }).toBeGreaterThan(40)
+})
+
+/** Every animation frame arrives this late, as on a busy phone. */
+const slowFrames = (page: Page) => page.addInitScript(() => {
+  const frame = window.requestAnimationFrame.bind(window)
+  window.requestAnimationFrame = (callback) => window.setTimeout(() => frame(callback), 200)
+})
+
+test('on slow frames the section start is reached before the visitor scrolls, and Back returns there', async ({ page }) => {
+  // CATCHES: a 60 px scroll made before the section link's own scroll ran, so My List saved the top.
+  await slowFrames(page)
+  await openMyListFromSixtyDown(page)
+  await page.goBack()
+  await expect(item(page, 'products')).toHaveAttribute('aria-current', 'page')
+  await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBeGreaterThan(40)
 })
 
 test('a scroll attempt by the visitor while Back is still waiting for the page height ends the restore', async ({ page }) => {
