@@ -33,9 +33,9 @@
 // if a family somehow has no other members, so a family is never dropped
 // from the count entirely.
 import type { D1Compat } from './db'
-import { FAMILY_ROOT_KEY_SQL, pageCandidatesSql } from './familyPagination'
+import { FAMILY_ROOT_KEY_SQL, LIST_ORDER_INDEX, pageCandidatesSql } from './familyPagination'
 import { lowStockThresholdSql, type LowStockConfig } from './lowStockSettings'
-import { stockVisibleProductSql } from './productStockGuard'
+import { productHasStockSql, stockVisibleProductSql } from './productStockGuard'
 
 export interface FamilyStockStatsOptions {
   db: D1Compat
@@ -331,26 +331,14 @@ export interface FamilyStockOverview {
   out: FamilyStockAlertPage
 }
 
-/**
- * The overview statement (see getFamilyStockOverview), ONE scan of the stock-visible catalogue.
- *
- * Every family aggregate is computed twice in the one grouped scan, over the NON-header rows (CASE WHEN NOT header THEN x END) and over ALL rows, plus the count of non-header rows
- * (nh_count); a family takes the non-header figures when nh_count > 0, else the all-rows figures. That is exactly the "members" rule of the earlier statement (a header row counts only in a
- * family that has no other row) without a second pass over the catalogue for NOT IN (non_header_families), and SUM / MIN / MAX skip the non-member NULLs, so a value SUM with no costed
- * member stays NULL in both forms. The previewed families' rows (the representatives) are then found by key, through the same four index seeks the Products page reads a page's rows by
- * (familyPagination.pageCandidatesSql), filtered by the same stock-visible predicate, joined on the exact family key, with the header rule applied per family; the candidate set is only a
- * superset, so a stray candidate (a product literally named 'id:5') never reaches a family it does not belong to. Requires idx_products_parent_pg (a database without it fails loudly,
- * it does not miscount). The float sums add the same values in the same scan order as before; the test compares exact rows and money sums to 1e-9.
- */
-export function familyStockOverviewSql(lowThresholdSql: string): string {
+const OVERVIEW_QTY_SQL = 'COALESCE(p.stock_quantity, 0)'
+
+/** Every family figure of the overview, over the rows of one family (alias p), twice: without header rows (nh_) and over all rows (all_). */
+function overviewAggregateSql(lowThresholdSql: string): string {
   const header = '(COALESCE(p.is_group, 0) = 1 AND COALESCE(p.parent_id, 0) = 0)'
   const both = (agg: string, expr: string, name: string) => `${agg}(CASE WHEN NOT ${header} THEN ${expr} END) AS nh_${name}, ${agg}(${expr}) AS all_${name}`
-  const qty = 'COALESCE(p.stock_quantity, 0)'
-  return `
-    WITH agg AS MATERIALIZED (
-      SELECT
-        ${FAMILY_ROOT_KEY_SQL} AS family_root_id,
-        SUM(CASE WHEN NOT ${header} THEN 1 ELSE 0 END) AS nh_count,
+  const qty = OVERVIEW_QTY_SQL
+  return `SUM(CASE WHEN NOT ${header} THEN 1 ELSE 0 END) AS nh_count,
         COUNT(*) AS all_count,
         ${both('MIN', "lower(trim(COALESCE(p.name, '')))", 'family_name')},
         ${both('MIN', qty, 'minimum_qty')},
@@ -360,14 +348,11 @@ export function familyStockOverviewSql(lowThresholdSql: string): string {
         ${both('SUM', `CASE WHEN p.cost_price_usd IS NOT NULL THEN MAX(${qty}, 0) * p.cost_price_usd END`, 'value_usd')},
         ${both('SUM', `CASE WHEN p.cost_price_khr IS NOT NULL THEN MAX(${qty}, 0) * p.cost_price_khr END`, 'value_khr')},
         ${both('SUM', `CASE WHEN p.cost_price_usd IS NULL AND ${qty} > 0 THEN 1 ELSE 0 END`, 'unknown_products')},
-        ${both('SUM', `CASE WHEN p.cost_price_usd IS NULL AND ${qty} > 0 THEN ${qty} ELSE 0 END`, 'unknown_quantity')}
-      FROM products p
-      LEFT JOIN products parent ON parent.id = p.parent_id
-      WHERE ${stockVisibleProductSql()}
-      GROUP BY 1
-    ),
-    family_agg AS (
-      SELECT family_root_id, nh_count,
+        ${both('SUM', `CASE WHEN p.cost_price_usd IS NULL AND ${qty} > 0 THEN ${qty} ELSE 0 END`, 'unknown_quantity')}`
+}
+
+// The "members" rule applied to those pairs: a header row counts only in a family that has no other row.
+const OVERVIEW_FAMILY_COLUMNS_SQL = `family_root_id, nh_count,
         CASE WHEN nh_count > 0 THEN nh_family_name ELSE all_family_name END AS family_name,
         CASE WHEN nh_count > 0 THEN nh_minimum_qty ELSE all_minimum_qty END AS minimum_qty,
         CASE WHEN nh_count > 0 THEN nh_total_qty ELSE all_total_qty END AS total_qty,
@@ -377,30 +362,18 @@ export function familyStockOverviewSql(lowThresholdSql: string): string {
         CASE WHEN nh_count > 0 THEN nh_value_usd ELSE all_value_usd END AS value_usd,
         CASE WHEN nh_count > 0 THEN nh_value_khr ELSE all_value_khr END AS value_khr,
         CASE WHEN nh_count > 0 THEN nh_unknown_products ELSE all_unknown_products END AS unknown_products,
-        CASE WHEN nh_count > 0 THEN nh_unknown_quantity ELSE all_unknown_quantity END AS unknown_quantity
-      FROM agg
-    ),
-    eligible AS (
-      SELECT family_agg.*, CASE WHEN has_low = 1 THEN 'low' ELSE 'out' END AS alert_state
-      FROM family_agg
-      WHERE has_healthy = 0
-    ),
-    ranked AS (
-      SELECT family_root_id, alert_state, nh_count, total_qty AS e_total_qty, family_size AS e_family_size,
-             ROW_NUMBER() OVER (PARTITION BY alert_state ORDER BY minimum_qty ASC, family_name ASC, family_root_id ASC) AS family_rank
-      FROM eligible
-    ),
-    previewed AS MATERIALIZED (
-      SELECT * FROM ranked WHERE family_rank <= @previewSize
-    ),
-    candidates AS MATERIALIZED (
+        CASE WHEN nh_count > 0 THEN nh_unknown_quantity ELSE all_unknown_quantity END AS unknown_quantity`
+
+// The statement after its families: `previewed` holds the alert families to show (family_root_id, alert_state, family_rank, nh_count, e_total_qty, e_family_size); their rows are found by key.
+function overviewAlertCtesSql(lowThresholdSql: string): string {
+  return `candidates AS MATERIALIZED (
       ${pageCandidatesSql(true, 'previewed')}
     ),
     members AS (
       SELECT
         ${FAMILY_ROOT_KEY_SQL} AS family_root_id,
         p.id, p.name, p.category, p.unit,
-        ${qty} AS qty,
+        ${OVERVIEW_QTY_SQL} AS qty,
         p.low_stock_threshold,
         p.out_of_stock_threshold,
         COALESCE(p.out_of_stock_threshold, 0) AS out_threshold,
@@ -427,13 +400,10 @@ export function familyStockOverviewSql(lowThresholdSql: string): string {
       FROM members m
       JOIN previewed v ON v.family_root_id = m.family_root_id
       WHERE NOT (m.is_group = 1 AND m.parent_id = 0) OR v.nh_count = 0
-    )
-    SELECT
-      'stats' AS row_kind, NULL AS alert_state, NULL AS family_rank,
-      NULL AS id, NULL AS name, NULL AS category, NULL AS unit,
-      NULL AS stock_quantity, NULL AS low_stock_threshold, NULL AS out_of_stock_threshold,
-      NULL AS family_stock_quantity, NULL AS family_size,
-      COUNT(*) AS total_products,
+    )`
+}
+
+const OVERVIEW_TOTALS_SQL = `COUNT(*) AS total_products,
       COALESCE(SUM(CASE WHEN has_healthy = 1 OR has_low = 1 THEN 1 ELSE 0 END), 0) AS in_stock,
       COALESCE(SUM(CASE WHEN has_healthy = 1 THEN 1 ELSE 0 END), 0) AS healthy,
       COALESCE(SUM(CASE WHEN has_healthy = 0 AND has_low = 1 THEN 1 ELSE 0 END), 0) AS low_stock,
@@ -442,8 +412,16 @@ export function familyStockOverviewSql(lowThresholdSql: string): string {
       COALESCE(SUM(value_usd), 0) AS stock_value_usd,
       COALESCE(SUM(value_khr), 0) AS stock_value_khr,
       COALESCE(SUM(unknown_products), 0) AS stock_value_unknown_products,
-      COALESCE(SUM(unknown_quantity), 0) AS stock_value_unknown_quantity
-    FROM family_agg
+      COALESCE(SUM(unknown_quantity), 0) AS stock_value_unknown_quantity`
+
+// The result rows: one 'stats' row (totalsSql reads it) and one 'alert' row per previewed family.
+function overviewResultSql(totalsSql: string): string {
+  return `SELECT
+      'stats' AS row_kind, NULL AS alert_state, NULL AS family_rank,
+      NULL AS id, NULL AS name, NULL AS category, NULL AS unit,
+      NULL AS stock_quantity, NULL AS low_stock_threshold, NULL AS out_of_stock_threshold,
+      NULL AS family_stock_quantity, NULL AS family_size,
+      ${totalsSql}
     UNION ALL
     SELECT
       'alert', r.alert_state, r.family_rank,
@@ -452,7 +430,105 @@ export function familyStockOverviewSql(lowThresholdSql: string): string {
       r.e_total_qty, r.e_family_size,
       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
     FROM representatives r
-    WHERE r.representative_rank = 1
+    WHERE r.representative_rank = 1`
+}
+
+/**
+ * The overview statement (see getFamilyStockOverview), ONE scan of the stock-visible catalogue.
+ *
+ * Every family aggregate is computed twice in the one grouped scan, over the NON-header rows (CASE WHEN NOT header THEN x END) and over ALL rows, plus the count of non-header rows
+ * (nh_count); a family takes the non-header figures when nh_count > 0, else the all-rows figures. That is exactly the "members" rule of the earlier statement (a header row counts only in a
+ * family that has no other row) without a second pass over the catalogue for NOT IN (non_header_families), and SUM / MIN / MAX skip the non-member NULLs, so a value SUM with no costed
+ * member stays NULL in both forms. The previewed families' rows (the representatives) are then found by key, through the same four index seeks the Products page reads a page's rows by
+ * (familyPagination.pageCandidatesSql), filtered by the same stock-visible predicate, joined on the exact family key, with the header rule applied per family; the candidate set is only a
+ * superset, so a stray candidate (a product literally named 'id:5') never reaches a family it does not belong to. Requires idx_products_parent_pg (a database without it fails loudly,
+ * it does not miscount). The float sums add the same values in the same scan order as before; the test compares exact rows and money sums to 1e-9.
+ */
+export function familyStockOverviewSql(lowThresholdSql: string): string {
+  return `
+    WITH agg AS MATERIALIZED (
+      SELECT
+        ${FAMILY_ROOT_KEY_SQL} AS family_root_id,
+        ${overviewAggregateSql(lowThresholdSql)}
+      FROM products p
+      LEFT JOIN products parent ON parent.id = p.parent_id
+      WHERE ${stockVisibleProductSql()}
+      GROUP BY 1
+    ),
+    family_agg AS (
+      SELECT ${OVERVIEW_FAMILY_COLUMNS_SQL}
+      FROM agg
+    ),
+    eligible AS (
+      SELECT family_agg.*, CASE WHEN has_low = 1 THEN 'low' ELSE 'out' END AS alert_state
+      FROM family_agg
+      WHERE has_healthy = 0
+    ),
+    ranked AS (
+      SELECT family_root_id, alert_state, nh_count, total_qty AS e_total_qty, family_size AS e_family_size,
+             ROW_NUMBER() OVER (PARTITION BY alert_state ORDER BY minimum_qty ASC, family_name ASC, family_root_id ASC) AS family_rank
+      FROM eligible
+    ),
+    previewed AS MATERIALIZED (
+      SELECT * FROM ranked WHERE family_rank <= @previewSize
+    ),
+    ${overviewAlertCtesSql(lowThresholdSql)}
+    ${overviewResultSql(`${OVERVIEW_TOTALS_SQL}
+    FROM family_agg`)}
+  `
+}
+
+const OVERVIEW_ROW_COLUMNS_SQL = 'p.id, p.name, p.stock_quantity, p.out_of_stock_threshold, p.low_stock_threshold, p.cost_price_usd, p.cost_price_khr, p.is_group, p.parent_id'
+// A quantity as text that reads back as the same number (json_array keeps 15 digits only).
+const exactSql = (column: string) => `format('%!.17g', ${column})`
+
+/**
+ * The same rows as familyStockOverviewSql, for a catalogue with idx_products_list_order (migration 0339). An active product without a parent and with a name is its name_key's family, and that index
+ * holds those products by name_key, so their families are totalled as they are read: nothing is sorted and nothing is stored. The few other rows (products with a parent, products without a name, inactive
+ * products that still have stock) are read apart; a family that has one of them is taken out of the walk and totalled from all its rows. The walk returns one row: the totals, and the families that are low
+ * or out as two JSON lists, from which the previews are picked. Requires idx_products_list_order: without it the statement fails and getFamilyStockOverview runs the one above.
+ */
+export function familyStockOverviewWalkSql(lowThresholdSql: string): string {
+  const walk = `products p INDEXED BY ${LIST_ORDER_INDEX}`
+  const flagged = "json_array(family_root_id, family_name, " + exactSql('minimum_qty') + ", " + exactSql('total_qty') + ", family_size, nh_count)"
+  const preview = (state: FamilyStockAlertState, column: string) => `SELECT * FROM (
+        SELECT j.value ->> 0 AS family_root_id, '${state}' AS alert_state, CAST(j.value ->> 5 AS INTEGER) AS nh_count, CAST(j.value ->> 3 AS NUMERIC) AS e_total_qty, CAST(j.value ->> 4 AS INTEGER) AS e_family_size,
+               CAST(j.value ->> 2 AS NUMERIC) AS minimum_qty, j.value ->> 1 AS family_name
+        FROM totals, json_each(totals.${column}) j
+        ORDER BY minimum_qty ASC, family_name ASC, family_root_id ASC LIMIT @previewSize)`
+  return `
+    WITH apart AS MATERIALIZED (
+      SELECT ${FAMILY_ROOT_KEY_SQL} AS k, ${OVERVIEW_ROW_COLUMNS_SQL}
+        FROM products p INDEXED BY idx_products_parent_pg LEFT JOIN products parent ON parent.id = p.parent_id
+        WHERE p.parent_id IS NOT NULL AND ${stockVisibleProductSql('p', false)}
+      UNION ALL SELECT 'id:' || p.id, ${OVERVIEW_ROW_COLUMNS_SQL} FROM ${walk} WHERE p.is_active = 1 AND p.parent_id IS NULL AND p.name_key = ''
+      UNION ALL SELECT 'id:' || p.id, ${OVERVIEW_ROW_COLUMNS_SQL} FROM ${walk} WHERE p.is_active = 1 AND p.parent_id IS NULL AND p.name_key IS NULL
+      UNION ALL SELECT COALESCE(NULLIF(p.name_key, ''), 'id:' || p.id), ${OVERVIEW_ROW_COLUMNS_SQL} FROM products p WHERE (p.is_active < 1 OR p.is_active > 1 OR p.is_active IS NULL) AND +p.parent_id IS NULL AND ${productHasStockSql()}
+    ),
+    agg AS NOT MATERIALIZED (
+      SELECT p.name_key AS family_root_id, ${overviewAggregateSql(lowThresholdSql)}
+        FROM ${walk} WHERE p.is_active = 1 AND p.parent_id IS NULL AND p.name_key > '' AND p.name_key NOT IN (SELECT k FROM apart)
+        GROUP BY p.name_key
+      UNION ALL
+      SELECT p.k, ${overviewAggregateSql(lowThresholdSql)}
+        FROM (
+          SELECT * FROM apart
+          UNION ALL SELECT p.name_key, ${OVERVIEW_ROW_COLUMNS_SQL} FROM (SELECT DISTINCT k FROM apart) keys CROSS JOIN ${walk} ON p.name_key = keys.k WHERE p.is_active = 1 AND p.parent_id IS NULL AND p.name_key > ''
+        ) p GROUP BY p.k
+    ),
+    totals AS MATERIALIZED (
+      SELECT ${OVERVIEW_TOTALS_SQL},
+        json_group_array(${flagged}) FILTER (WHERE has_healthy = 0 AND has_low = 1) AS low_families,
+        json_group_array(${flagged}) FILTER (WHERE has_healthy = 0 AND has_low = 0) AS out_families
+      FROM (SELECT ${OVERVIEW_FAMILY_COLUMNS_SQL} FROM agg)
+    ),
+    previewed AS MATERIALIZED (
+      SELECT f.*, ROW_NUMBER() OVER (PARTITION BY alert_state ORDER BY minimum_qty ASC, family_name ASC, family_root_id ASC) AS family_rank
+      FROM (${preview('low', 'low_families')} UNION ALL ${preview('out', 'out_families')}) f
+    ),
+    ${overviewAlertCtesSql(lowThresholdSql)}
+    ${overviewResultSql(`total_products, in_stock, healthy, low_stock, out_of_stock, total_stock_quantity, stock_value_usd, stock_value_khr, stock_value_unknown_products, stock_value_unknown_quantity
+    FROM totals`)}
   `
 }
 
@@ -481,11 +557,19 @@ export async function getFamilyStockOverview(opts: {
   db: D1Compat
   lowStock: LowStockConfig
   previewSize: number
+  /** Read switch products_list_walk: total the families in index order (familyStockOverviewWalkSql). */
+  listWalk?: boolean
 }): Promise<FamilyStockOverview> {
   const { db, lowStock } = opts
   const pageSize = Math.max(1, Math.trunc(opts.previewSize) || 1)
   const lowThresholdSql = lowStockThresholdSql(lowStock, 'p.low_stock_threshold')
-  const rows = await db.prepare(familyStockOverviewSql(lowThresholdSql)).all<Record<string, unknown>>({ previewSize: pageSize })
+  const read = async (sql: string) => db.prepare(sql).all<Record<string, unknown>>({ previewSize: pageSize })
+  const walked = opts.listWalk ? await read(familyStockOverviewWalkSql(lowThresholdSql)).catch((error: unknown) => {
+    // The figures must not wait for an index: without it the statement below answers, as with the switch off.
+    console.error('[dashboard] stock figures by index failed, using the default statement', error instanceof Error ? error.message.slice(0, 200) : 'non-error throw')
+    return null
+  }) : null
+  const rows = walked ?? await read(familyStockOverviewSql(lowThresholdSql))
 
   const list = Array.isArray(rows) ? rows : []
   const statsRow = list.find((row) => row.row_kind === 'stats') || {}

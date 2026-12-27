@@ -5802,6 +5802,8 @@
   "read_switch_name_inventory_seek": "Inventory list: one pass per page",
   "read_switch_name_catalog_cards": "Shop catalogue: kept ranking",
   "read_switch_name_ledger_filter_sets": "Stock Changes: faster search and supplier filter",
+  "read_switch_name_products_list_walk": "Product list: order from an index",
+  "read_switch_name_products_text_order_js": "Typed text: order results in the app server",
   "read_switch_name_governor": "Daily database allowance guard",
   "read_switch_stale": "The switches changed elsewhere. Showing the current ones.",
   "read_switch_state_off": "Off",

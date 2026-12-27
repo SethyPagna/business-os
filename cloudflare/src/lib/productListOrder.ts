@@ -11,10 +11,9 @@
 // Same families, same order, same total as the sorted statement. Anything this module does not recognise answers null and the caller runs
 // the sorted statement.
 import type { D1Compat } from './db'
-import { compareStored } from './familyPagination'
+import { compareStored, LIST_ORDER_INDEX } from './familyPagination'
 import { promotedRankReadsDiscountOnly } from './promotionRulesSql'
 
-export const LIST_ORDER_INDEX = 'idx_products_list_order'
 export const LIST_ORDER_SWITCH = 'products_list_walk'
 
 type ListOrder = 'name' | 'newest'

@@ -92,8 +92,9 @@ export async function computeDashboardStockOverview(env: Env, lowStock: LowStock
   const db = getDb(env)
   // Stamped before the reads: the figures are no newer than this, so "as of" never claims a moment later than the data.
   const asOf = new Date(now()).toISOString()
+  const listWalk = await readSwitch(env, 'products_list_walk')
   const [overview, expiring, expiringCount] = await Promise.all([
-    getFamilyStockOverview({ db, lowStock, previewSize: DASHBOARD_STOCK_PREVIEW_SIZE }),
+    getFamilyStockOverview({ db, lowStock, previewSize: DASHBOARD_STOCK_PREVIEW_SIZE, listWalk }),
     db.prepare(dashboardExpiringProductsSql(DASHBOARD_STOCK_PREVIEW_SIZE)).all<DashboardExpiringRow>(),
     db.prepare(`
       SELECT (SELECT COUNT(*) FROM products p WHERE ${DASHBOARD_EXPIRY_WHERE_SQL})

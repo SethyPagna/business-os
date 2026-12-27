@@ -52,6 +52,8 @@ import type { D1Compat } from './db'
  */
 /** The most families one page of the products list may ask for: the reader's clamp (routes/products.ts) and the wired Inventory Check list's bound (lib/inventoryCheckList.ts) are both this one number. */
 export const PRODUCT_LIST_MAX_PAGE_SIZE = 100
+/** The partial index that holds the active products without a parent by name_key (migration 0339): their families in list order. */
+export const LIST_ORDER_INDEX = 'idx_products_list_order'
 export const FAMILY_ROOT_KEY_SQL = `COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent.id, p.id))`
 
 /**
