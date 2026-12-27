@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { createServer, transformWithEsbuild } from 'vite'
+import { createServer, transformWithEsbuild } from './viteTestServer.ts'
 import { closeBrowserFixture, closeCdpBrowser, removeBrowserProfile, waitForBrowser } from './browserProfileTeardown.ts'
 
 // The real Sidebar in headless Chrome at 360x740: the mobile title is a button that opens a compact dropdown of the page's

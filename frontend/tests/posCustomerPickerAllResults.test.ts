@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
-import { createServer } from 'vite'
+import { createServer } from './viteTestServer.ts'
 
 // Owner 10 Nov 2026 (R5): the till's customer picker asks the server for up to 50 matches and showed only the first 6,
 // with no way to reach the rest. It now lists every match it received in a short scrolling list, and says so when the

@@ -35,18 +35,21 @@ export const deploymentId = (env: Env): string => env.CF_VERSION_METADATA?.id ||
 export const unsafeVersionToken = (): string => `${UNSAFE_VERSION_PREFIX}${crypto.randomUUID()}`
 export const isUnsafeVersion = (version: string): boolean => typeof version !== 'string' || version.includes(UNSAFE_VERSION_PREFIX)
 
+// Parameters no body depends on: the cache-version parameter, and the product search's metrics label (lib/requestMetrics.ts).
+const UNKEYED_PARAMS = new Set(['_v', 'searchFallback'])
+
 const paramName = (piece: string): string => {
   const name = piece.split('=', 1)[0].replace(/\+/g, ' ')
   try { return decodeURIComponent(name) } catch { return name }
 }
 
 /**
- * Path plus the query, parameters ordered by name; the cache-version parameter never counts.
+ * Path plus the query, parameters ordered by name; a parameter no body depends on never counts.
  * Repeated parameters keep their order and every piece keeps its spelling, because a handler acts on the first one it recognises:
  * two requests may share a kept answer only when every handler reads them alike.
  */
 export function canonicalParams(url: URL): string {
-  const pieces = url.search.slice(1).split('&').filter((piece) => piece && paramName(piece) !== '_v').map((piece) => ({ piece, name: paramName(piece) }))
+  const pieces = url.search.slice(1).split('&').filter((piece) => piece && !UNKEYED_PARAMS.has(paramName(piece))).map((piece) => ({ piece, name: paramName(piece) }))
   pieces.sort((a, b) => (a.name === b.name ? 0 : a.name < b.name ? -1 : 1))
   return `${url.pathname}?${pieces.map(({ piece }) => piece).join('&')}`
 }

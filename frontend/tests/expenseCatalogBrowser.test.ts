@@ -12,6 +12,8 @@ const fixtureSource = String.raw`
   import { AppContext, FALLBACK_APP_CONTEXT } from '/src/app/AppContextCore.tsx'
   import { setSyncServerUrl } from '/src/api/http.ts'
   import ExpenseLabelManagerModal from '/src/components/fees/ExpenseLabelManagerModal.tsx'
+  // The manager loads this window on demand. Loaded with the page here, so that Vite knows its packages from the start.
+  import '/src/components/shared/EntityRecordsFloat.tsx'
   import en from '/src/lang/en.json'
   import km from '/src/lang/km.json'
   import '@fontsource/noto-sans-khmer/400.css'
@@ -54,7 +56,7 @@ const fixtureSource = String.raw`
 `
 
 const browser = await launchResolveFixture('expense-catalog-browser', fixtureSource)
-const { evaluate, pause, open, press, khmerRoom } = browser
+const { evaluate, pause, open, press, khmerRoom, waitFor } = browser
 const typeInto = async (selector: string, text: string) => {
   await evaluate(`(() => { const input = document.querySelector(${JSON.stringify(selector)}); input.focus(); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, ${JSON.stringify(text)}); input.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
   await pause(40)
@@ -79,6 +81,8 @@ async function recordsScenario() {
   await opened(420, 'lang=en&records=1')
   assert.deepEqual(await evaluate<string[]>(`[...document.querySelectorAll('[data-expense-records="label"]')].map((b) => b.getAttribute('aria-label'))`), ['Records Packing tape', 'Records Landlord', 'Records Old courier'])
   await clickButton('Records Landlord')
+  await waitFor('the history is asked for', () => evaluate<true | null>('__log.audit.length > 0 || null'))
+  // Time for a second question, which would be wrong.
   await pause(200)
   assert.deepEqual(await evaluate<string[]>('__log.audit'), ['?entity=fee_label&entityId=2&page=1&pageSize=100'], 'the history asked for is that label\'s own catalog row')
   assert.equal(await evaluate<string>(`document.body.dataset.fixtureError || ''`), '', 'the float opened without an error')
