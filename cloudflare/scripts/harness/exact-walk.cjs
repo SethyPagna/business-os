@@ -5,6 +5,7 @@
 // After every step the whole shop is recounted from the raw rows (`recount`) and compared with a second set of books kept here by the meaning of each action (`books`):
 // a sale of three takes three from the branch, a cancel brings back what is still out, an undo gives the exact start.
 const { SHOP, STORE, PRODUCTS, CUSTOMERS, COURIER } = require('./exact-shop.cjs')
+const { importQueue, addFiles } = require('./exact-files.cjs')
 
 function random(seed) {
   let a = seed >>> 0
@@ -137,9 +138,11 @@ function recountMoney(shop) {
     const fee = sale.is_delivery && sale.delivery_fee_paid_by !== 'store' ? units4(sale.delivery_fee_usd) : 0
     const exact = subtotal - units4(sale.discount_usd) - units4(sale.membership_discount_usd) + units4(sale.tax_usd) + fee
     if (cents(sale.total_usd) !== halfUpCents(exact)) fail('total is lines, discount, tax and delivery', `${at}: ${sale.total_usd} against ${exact / 1e4}`)
-    if (units4(sale.calculated_total_usd) !== exact) fail('calculated total', `${at}: ${sale.calculated_total_usd} against ${exact / 1e4}`)
-    if (units4(sale.total_usd) - units4(sale.calculated_total_usd) !== units4(sale.rounding_adjustment_usd)) fail('rounding is the difference', `${at}: ${sale.total_usd} ${sale.calculated_total_usd} ${sale.rounding_adjustment_usd}`)
-    if (!near(sale.total_khr, Number(sale.total_usd) * Number(sale.exchange_rate))) fail('riel total follows the rate', `${at}: ${sale.total_khr} for ${sale.total_usd} at ${sale.exchange_rate}`)
+    // A sale written by the stock sheet keeps no exact total beside the rounded one.
+    const bySheet = sale.calculated_total_usd === null && String(sale.receipt_number).startsWith('IMP-')
+    if (!bySheet && units4(sale.calculated_total_usd) !== exact) fail('calculated total', `${at}: ${sale.calculated_total_usd} against ${exact / 1e4}`)
+    if (!bySheet && units4(sale.total_usd) - units4(sale.calculated_total_usd) !== units4(sale.rounding_adjustment_usd)) fail('rounding is the difference', `${at}: ${sale.total_usd} ${sale.calculated_total_usd} ${sale.rounding_adjustment_usd}`)
+    if (!(bySheet && !shop.wide) && !near(sale.total_khr, Number(sale.total_usd) * Number(sale.exchange_rate))) fail('riel total follows the rate', `${at}: ${sale.total_khr} for ${sale.total_usd} at ${sale.exchange_rate}`)
     for (const item of items) {
       const gone = back.get(item.id) ?? 0
       if (gone > item.quantity + 1e-9) fail('no more back than sold', `${at} line ${item.id}: ${gone} of ${item.quantity}`)
@@ -485,6 +488,59 @@ const STEPS = {
     else if (done(answer)) for (const lot of counted) { const have = now.get(lot.batchId) ?? 0; move(books, product.id, branch, Math.max(0, have + lot.counted - lot.seen) - have) }
     return answer
   },
+  /** A file, one row per product and branch; now and then it is stopped part way and started again with Retry. */
+  async file(shop, books, r) {
+    const kind = r.pick(['add', 'add', 'remove', 'set', 'set', 'prices', 'new', 'direct', 'direct', 'reconcile', 'day'])
+    const chosen = [...new Set(Array.from({ length: r.int(1, 4) }, () => r.pick(PRODUCTS)))]
+    const rows = chosen.map((p) => { const branch = r.pick([SHOP, SHOP, STORE]); return { product: p.id, branch, have: shop.stock(p.id, branch), cost: r.pick([p.cost, 1.2345]) } })
+    const options = r.chance(0.3) ? { stopAt: r.int(1, 3), whenStopped: async () => {
+      // Half a file: whatever is saved by now must hang together, and Retry must bring the rest once.
+      const now = { ...books, stock: new Map([...books.stock.keys()].map((key) => { const [product, branch] = key.split(':').map(Number); return [key, key.endsWith(TORN) ? torn(shop, product) : shop.stock(product, branch)] })) }
+      await recount(shop, now)
+    } } : {}
+    const column = (row, value) => (row.branch === SHOP ? { shop: value } : { warehouse: value })
+    const expected = [] // [product, branch, units]
+    // The sales of one day on a sheet are one receipt: with a line at the Warehouse, where nothing is sold, none of them is saved.
+    const oneReceipt = (list) => (list.some(([, branch, units]) => units < 0 && branch !== SHOP) ? list.filter(([, , units]) => units > 0) : list)
+    let answer
+    if (kind === 'add') {
+      const list = rows.flatMap((row) => Array.from({ length: r.int(1, 2) }, () => ({ ...row, quantity: r.int(1, 9) })))
+      for (const row of list) expected.push([row.product, row.branch, row.quantity])
+      answer = await shop.stockFile('add', list, options)
+    } else if (kind === 'remove') {
+      for (const row of rows) { row.quantity = r.chance(0.15) ? row.have + 2 : r.int(1, Math.max(1, row.have)); if (row.quantity <= row.have) expected.push([row.product, row.branch, -row.quantity]) }
+      answer = await shop.stockFile('remove', rows, options)
+    } else if (kind === 'set') {
+      for (const row of rows) { row.quantity = r.chance(0.15) ? 0 : r.int(0, 40); expected.push([row.product, row.branch, row.quantity - row.have]) }
+      answer = await shop.stockFile('set', rows, options)
+    } else if (kind === 'prices') {
+      answer = await shop.productFile(['name', 'barcode', 'selling_price_usd'], chosen.map((p) => ({ name: p.name, barcode: `8850000${p.id}`, selling_price_usd: r.pick([p.usd, 1.99, 6.25]) })), options)
+    } else if (kind === 'new') {
+      const tag = r.int(100000, 999999)
+      const list = chosen.map((p, i) => ({ name: `New ${tag} ${i}`, sku: `N-${tag}-${i}`, barcode: `77${tag}${i}`, stock_quantity: r.int(1, 9), cost_price_usd: 1.5, selling_price_usd: 3.25, supplier: 'Supplier One', branch: 'Shop' }))
+      answer = await shop.productFile(['name', 'sku', 'barcode', 'stock_quantity', 'cost_price_usd', 'selling_price_usd', 'supplier', 'branch'], list, options)
+      if (done(answer)) for (const item of list) {
+        const made = shop.world.rows('SELECT id FROM products WHERE name=?', item.name)
+        if (made.length !== 1) fail('a file makes each product once', `${item.name}: ${made.length}`)
+        for (const key of [`${made[0].id}:${SHOP}`, `${made[0].id}:${STORE}`, `${made[0].id}:${TORN}`]) { books.stock.set(key, 0); books.seedStock.set(key, 0) }
+        expected.push([made[0].id, SHOP, item.stock_quantity])
+      }
+    } else if (kind === 'direct') {
+      const list = rows.map((row) => { const sale = row.have > 0 && r.chance(0.5); const n = r.int(1, sale ? Math.min(9, row.have) : 9); expected.push([row.product, row.branch, sale ? -n : n]); return { product: row.product, action: sale ? 'sale' : 'add', ...column(row, n), ...(sale ? {} : { cost: row.cost }) } })
+      answer = await shop.stockSheet('direct', list, options); expected.splice(0, expected.length, ...oneReceipt(expected))
+    } else if (kind === 'reconcile') {
+      const list = rows.map((row) => { const count = r.int(0, 40); expected.push([row.product, row.branch, count - row.have]); return { product: row.product, ...column(row, count), ...(count > row.have ? { cost: row.cost } : {}) } })
+      answer = await shop.stockSheet('reconcile', list, options); expected.splice(0, expected.length, ...oneReceipt(expected))
+    } else {
+      for (const row of rows) { row.count = r.int(0, 40); expected.push([row.product, row.branch, row.count - row.have]) }
+      answer = await shop.dayCount(rows)
+    }
+    shop.fileKind = `${kind}${answer.stopped ? ' stopped' : ''}`
+    if (!done(answer)) return answer
+    if (answer.job && !/^completed/.test(answer.job.status)) fail('a file ends', `${kind}: ${answer.text}`)
+    for (const [product, branch, units] of expected) move(books, product, branch, units)
+    return answer
+  },
   async expense(shop, books, r) { return shop.expense(r.chance(0.5) ? { amount_usd: r.pick([1, 2.5, 0.35]) } : { amount_khr: r.pick([1000, 4000, 12500]) }) },
   async revertMovement(shop, books, r) {
     const rows = shop.world.rows("SELECT * FROM inventory_movements WHERE movement_type IN ('add','remove') ORDER BY id DESC LIMIT 10"); if (!rows.length) return null
@@ -508,7 +564,7 @@ async function lookAgain(shop) {
 const WEIGHTS = { sell: 9, pay: 3, cancel: 4, bringBack: 3, addItems: 3, edit: 7, returnPart: 5, exchange: 2, returnStatus: 4, transfer: 4, addStock: 3, removeStock: 2, setStock: 3, clearStock: 1, stockIn: 2, transferBulk: 2, bulkStatus: 3, count: 2, expense: 1, revertMovement: 2, undo: 6, redo: 3, twice: 3, together: 3, look: 3 }
 const WHEEL = Object.entries(WEIGHTS).flatMap(([kind, weight]) => Array(weight).fill(kind))
 // The first steps sell, so the rest of the walk has something to work on.
-const makeWalk = (seed, length) => { const r = random(seed); return Array.from({ length }, (_, i) => ({ kind: i < 3 ? 'sell' : r.pick(WHEEL), seed: r.int(1, 2 ** 31 - 1) })) }
+const makeWalk = (seed, length, { files = false } = {}) => { const r = random(seed), wheel = files ? [...WHEEL, ...Array(24).fill('file')] : WHEEL; return Array.from({ length }, (_, i) => ({ kind: i < 3 ? 'sell' : r.pick(wheel), seed: r.int(1, 2 ** 31 - 1) })) }
 // Every speed-up that is only a faster way to the same answer; each walk has some of them on.
 const SWITCHES = ['report_atomic', 'report_atomic_long', 'call_counting', 'expense_reads', 'ic_simple', 'ic_fix_stock', 'ic_wired', 'ic_lot_counts', 'catalog_ranked_scope', 'products_parent_seek', 'ledger_keyset', 'stock_bump_narrow', 'products_typed_order_js', 'inventory_seek', 'ledger_filter_sets']
 const COUNTING = ['ic_simple', 'ic_fix_stock', 'ic_wired', 'ic_lot_counts']
@@ -581,7 +637,7 @@ async function takeStep(shop, books, step, tally) {
     if (changed) fail('a refusal changes nothing', `${step.kind} ${JSON.stringify(answer.json).slice(0, 200)}: ${changed}`)
     return
   }
-  count(`${step.kind} ok`)
+  count(`${step.kind} ok${step.kind === 'file' ? ` ${shop.fileKind}` : ''}`)
   books.lastDone = { ...shop.last, as: shop.as }
   const history = shop.world.rows('SELECT id,label,reversible,status FROM action_history WHERE id>? ORDER BY id', historyBefore).at(-1)
   const nowCounted = photograph(world, true)
@@ -610,8 +666,10 @@ async function together(shop, books, pair, seeds, count) {
 
 /** Runs one walk. Returns null, or the failure with the step it stopped at. */
 async function runWalk(shop, steps, tally = new Map(), conditions = {}) {
+  const queue = importQueue()
   return shop.world.run(async () => {
     shop.configure(conditions)
+    addFiles(shop, queue)
     shop.resetKeys()
     shop.as = 'admin'
     const books = newBooks(shop)
@@ -630,7 +688,7 @@ async function runWalk(shop, steps, tally = new Map(), conditions = {}) {
     } catch (error) {
       return { rule: error instanceof WalkFailure ? error.rule : 'the test itself', message: error instanceof WalkFailure ? error.message : error.stack, at: index, step: steps[index], last: shop.last, logs: shop.world.logs.slice(-3) }
     }
-  }, { bindings: { PLAN_TIER: conditions.plan ?? 'paid' } })
+  }, { bindings: { PLAN_TIER: conditions.plan ?? 'paid', ...(conditions.files ? { IMPORT_QUEUE: queue.binding } : {}) } })
 }
 
 /** Leaves out steps while the same rule still breaks, until no single step can go. */
