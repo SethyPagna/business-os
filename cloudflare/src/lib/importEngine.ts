@@ -110,7 +110,7 @@ import { parseStockAction, saleGroupKeyFor, stockActionPlanChangesStock } from '
 import { applyHistoricalSaleImport, MAX_HISTORICAL_SALE_LINES, planHistoricalSaleReceiptNumbers } from './salesImportCommit'
 import { getUnifiedStockMode, type UnifiedStockResolvedRow } from './stockActionImport'
 import { branchCanSell, branchRole } from './branchRoles'
-import { businessToday } from './businessDateWindow'
+import { businessToday, localDateOf } from './businessDateWindow'
 import { WAREHOUSE_NOT_SELLABLE_ERROR } from './branchRoleGuards'
 import {
   IMPORT_BRANCH_COLUMNS_SQL,
@@ -3424,7 +3424,7 @@ export async function planInventoryImportReceiptGroups(
     if (data.inventory_receipt_plan_version !== INVENTORY_RECEIPT_PLAN_VERSION) throw new Error('Analyze this inventory receipt again before applying.')
     const productId = Number(data.product_id)
     const lots = lotsByProduct.get(productId) || []
-    const receivedDate = String(data.created_at).slice(0, 10)
+    const receivedDate = localDateOf(String(data.created_at))
     const cost = data.unit_cost_usd == null ? null : Number(data.unit_cost_usd)
     const refusal = inventoryReceiptCostRefusal(cost, data.free_goods === true)
     if (refusal) throw new Error(refusal)
@@ -3552,7 +3552,7 @@ export async function planInventoryImportStockGroups(
     } else {
       // A Set above the count. receivedDate: the row's own date, else today (the Add import's convention).
       pair.onHand += delta
-      const increase = delta > 0 ? planImportCountIncrease({ productId, branchId, quantity: delta, receivedDate: String(data.created_at || nowIso).slice(0, 10) }) : null
+      const increase = delta > 0 ? planImportCountIncrease({ productId, branchId, quantity: delta, receivedDate: localDateOf(String(data.created_at || nowIso)) }) : null
       planned.push({ row, productId, branchId, delta, takes: [], increase, cost: null })
     }
     if (direction) pair.direction = direction
