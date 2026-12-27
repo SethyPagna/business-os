@@ -111,7 +111,7 @@ for (const [file, calls] of Object.entries(byFile)) {
   const compute = stockOverview.slice(stockOverview.indexOf('export async function computeDashboardStockOverview'), stockOverview.indexOf('// Bump when the cached shape changes'))
   check('the overview compute function was located', compute.length > 300)
   check('the overview computes the family block through the one-pass helper with no where/join/range input',
-    /getFamilyStockOverview\(\{ db, lowStock, previewSize: DASHBOARD_STOCK_PREVIEW_SIZE \}\)/.test(compute)
+    /getFamilyStockOverview\(\{ db, lowStock, previewSize: DASHBOARD_STOCK_PREVIEW_SIZE(?:, listWalk)?(?:, removed)? \}\)/.test(compute)
     && !RANGE_SCOPE.test(compute))
   check('the overview expiry list and count both use the one active-catalog predicate',
     (stockOverview.match(/WHERE \$\{DASHBOARD_EXPIRY_WHERE_SQL\}/g) || []).length === 2 && stockOverview.includes('INACTIVE_EXPIRY_WHERE_SQL'))
@@ -123,12 +123,14 @@ for (const [file, calls] of Object.entries(byFile)) {
   // The statement text lives in familyStockOverviewSql (the one-pass builder); getFamilyStockOverview runs it.
   const builderStart = familyStockStats.indexOf('export function familyStockOverviewSql')
   const overviewSql = familyStockStats.slice(builderStart, familyStockStats.indexOf('export async function getFamilyStockOverview'))
-  check('getFamilyStockOverview runs the one-pass builder', builderStart > 0 && /db\.prepare\(familyStockOverviewSql\(lowThresholdSql\)\)/.test(overviewFn))
+  // The slice above holds both statements: the one-pass builder, and the one that totals the families in index order (read switch products_list_walk).
+  check('getFamilyStockOverview runs the one-pass builder, or the walk in index order', builderStart > 0 && /await read\(familyStockOverviewSql\(lowThresholdSql\)\)/.test(overviewFn)
+    && /opts\.listWalk \? await read\(familyStockOverviewWalkSql\(lowThresholdSql/.test(overviewFn) && overviewSql.includes('export function familyStockOverviewWalkSql'))
   check('getFamilyStockOverview starts from the plain active catalog',
     /FROM products p\s+LEFT JOIN products parent ON parent\.id = p\.parent_id\s+WHERE \$\{stockVisibleProductSql\(\)\}\s+GROUP BY 1/.test(overviewSql))
   check('getFamilyStockOverview carries no date/sales range scope and takes no where/join/params from its caller',
     !RANGE_SCOPE.test(overviewSql)
-    && /opts: \{\s*db: D1Compat\s*lowStock: LowStockConfig\s*previewSize: number\s*\}/.test(overviewFn))
+    && /opts: \{\s*db: D1Compat\s*lowStock: LowStockConfig\s*previewSize: number\s*(?:\/\*\*[^*]*\*\/\s*(?:listWalk\?: boolean|removed\?: string \| null)\s*)*\}/.test(overviewFn))
   check('getFamilyStockOverview shares the configured low-stock threshold expression',
     /lowStockThresholdSql\(lowStock, 'p\.low_stock_threshold'\)/.test(overviewFn))
 }

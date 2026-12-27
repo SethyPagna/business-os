@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { chromium } from '@playwright/test'
-import { createServer, transformWithEsbuild } from 'vite'
+import { createServer, transformWithEsbuild } from './viteTestServer.ts'
 import * as XLSX from 'xlsx'
 const root = path.resolve(import.meta.dirname, '..'), reportDir = path.join(root, 'src/components/sales/reports')
 const packs = Object.fromEntries(['en', 'km'].map(l => [l, JSON.parse(fs.readFileSync(path.join(root, 'src/lang', l+'.json'), 'utf8'))]))
@@ -25,6 +25,8 @@ import{AppContext,FALLBACK_APP_CONTEXT}from'/src/app/AppContextCore.tsx';import{
 import{makeReportMoneyFormatter}from'/src/utils/reportMoney.ts';import en from'/src/lang/en.json';import km from'/src/lang/km.json';
 import{getSyncServerUrl,setSyncServerUrl}from'/src/api/httpState.ts';window.__initialServer=getSyncServerUrl();window.__server=value=>setSyncServerUrl(value);
 import'/src/styles/main.css';import'/src/components/sales/reports/reports-surface.css';import'@fontsource/noto-sans-khmer/400.css';
+// The Excel button loads this on demand. Loaded with the page here, so that Vite knows its package from the start.
+import'/src/utils/xlsxExport.ts';
 const params=new URLSearchParams(location.search),kind=params.get('kind')||'returns',language=params.get('lang')||'en',old=params.get('old')==='1';
 window.__locale=language;const t=k=>(window.__locale==='km'?km:en)[k]||k,tr=(k,f)=>t(k)===k?f:t(k);document.body.className=language==='km'?'lang-km':'';
 window.__calls=[];window.__files=[];window.__popups=[];window.__allow=true;window.__mode='ok';window.__held=[];
