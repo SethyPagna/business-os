@@ -169,6 +169,16 @@ test('a read-switch flip names its action and its record type in both packs, nev
   assert.equal(auditActionLabel('read_switch_unlisted', labelKm), 'Read Switch Unlisted')
 })
 
+test('a product that comes back with its goods, and its removal again, have words in both packs', () => {
+  for (const [action, key, raw] of [['product_removal_undo', 'audit_product_back', 'Product Removal Undo'], ['product_removal_redo', 'audit_product_removed_again', 'Product Removal Redo']]) {
+    assert.equal(typeof en[key], 'string')
+    assert.notEqual(km[key], en[key])
+    assert.equal(auditActionLabel(action, label), en[key])
+    assert.equal(auditActionLabel(action, labelKm), km[key])
+    assert.notEqual(auditActionLabel(action, label), raw)
+  }
+})
+
 test('POSITIVE CONTROL: an unnamed entity reads as Title Case, never blank or raw', () => {
   // If auditEntityLabel answered the same way for everything, the case above
   // would prove nothing.
