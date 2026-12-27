@@ -2356,10 +2356,8 @@ async function readBackupSummaryTail(env: Env, key: string): Promise<BackupPaylo
   try { return JSON.parse(/"summary":(\{[^{}]*\})\}\s*$/.exec(text)?.[1] ?? 'null') } catch { return null }
 }
 
-/**
- * Whether one run can restore this set, asked BEFORE anything is held or deleted. The summary alone refuses the clear cases; otherwise the
- * rows of each table are counted from the document, only until they are too many. Reads storage only, never the database.
- */
+// Whether one run can restore this set, asked BEFORE anything is held or deleted. The summary alone refuses the clear cases; otherwise the
+// rows of each table are counted from the document, only until they are too many. Reads storage only, never the database.
 export async function planCloudflareRestore(env: Env, source: string): Promise<RestoreRunNeed> {
   const key = resolveBackupKey(source)
   const summary = await readBackupSummaryTail(env, key)
