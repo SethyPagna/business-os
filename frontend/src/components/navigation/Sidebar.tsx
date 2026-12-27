@@ -8,6 +8,7 @@ import { useMobileSectionNavMode } from '../../utils/sectionNavPreference.ts'
 import { useIsCompactViewport } from '../../utils/useViewport.ts'
 import { APP_NAVIGATION_EVENT, isAdminHostname } from '../../app/pathRouting.ts'
 import { Suspense, type ComponentType, type CSSProperties, type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import { getRegisteredWork, subscribeDirtyWork } from '../../utils/dirtyWork.ts'
 import { restartIntoLatestApp } from '../../utils/appUpdate.ts'
 import { installMenuRoute, promptAppInstall, subscribeInstallOffer } from '../../utils/standaloneNavigation.ts'
@@ -689,7 +690,9 @@ export default function Sidebar({ notificationSlot = null, desktopNotificationSl
             </button>
             {accountOpen ? (
               <>
+                {/* The bar has a transform, so this layer covers the bar only; the page below needs one of its own, just under the bar. */}
                 <div className="fixed inset-0 z-40" onClick={() => setAccountOpen(false)} />
+                {createPortal(<div className="fixed inset-0 z-[45] md:hidden" onClick={() => setAccountOpen(false)} />, document.body)}
                 <div className="absolute right-0 top-full z-50 mt-2 w-56 overflow-hidden rounded-xl border border-gray-200 bg-white p-1 shadow-xl dark:border-gray-700 dark:bg-gray-800">
                   {renderAccountProfile()}
                   {accountActions.map(renderAccountAction)}
