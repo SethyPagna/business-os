@@ -110,12 +110,14 @@ async function main() {
   // The sale the returned units were sold on: every new return names one.
   sql.exec(`INSERT INTO sales(id,receipt_number,branch_id,branch_name,exchange_rate,subtotal_usd,total_usd,sale_status,amount_paid_usd) VALUES(9101,'BRIDGE-1',1,'Shop',4100,20,20,'completed',20);
     INSERT INTO sale_items(id,sale_id,product_id,product_name,quantity,branch_id,applied_price_usd,total_usd,cost_price_usd,batch_id) VALUES(9101,9101,1001,'Stock',10,1,2,20,1,1001)`)
+  // The frozen route gets the request of its day, without a sale: only that way does it reach its stock write, which the barrier has to refuse.
+  const asThen = ({ sale_id: _sale, ...request }) => ({ ...request, items: request.items.map(({ sale_item_id: _line, ...item }) => item) })
   await check('customer return stock and durable RETURNING receipt commit under barrier', async () => {
     const request = { client_request_id:'bridge-customer-return-1', reason:'Fixture return', branch_id:1, sale_id:9101,
       items:[{ sale_item_id:9101, product_id:1001, product_name:'Stock', quantity:1, stock_action:'restock', branch_id:1, batch_id:1001, applied_price_usd:2, applied_price_khr:0 }] }
     const before = physical(), beforeTotal = total()
-    const old = await send('/returns',request,frozen)
-    assert.notEqual(old.status,200,JSON.stringify(old)); assert.equal(physical(),before)
+    const old = await send('/returns',asThen(request),frozen)
+    assert.deepEqual([old.status,old.body.code],[409,'write_conflict'],JSON.stringify(old)); assert.equal(physical(),before)
     const saved = await send('/returns',request)
     assert.equal(saved.status,200,JSON.stringify(saved)); assert.equal(total(),beforeTotal+1)
     const after = physical(); assert.equal((await send('/returns',request)).status,200); assert.equal(physical(),after)
@@ -124,7 +126,8 @@ async function main() {
     const request = { client_request_id:'bridge-damaged-return-1', reason:'Fixture tagged return', branch_id:1, sale_id:9101,
       items:[{ sale_item_id:9101, product_id:1001, product_name:'Stock', quantity:1, stock_action:'damaged', condition_tag:'broken', damaged_disposition:'keep', branch_id:1, batch_id:1001, applied_price_usd:2, applied_price_khr:0 }] }
     const before = physical(), beforeTag = tagged(), beforeTotal = total()
-    assert.notEqual((await send('/returns',request,frozen)).status,200); assert.equal(physical(),before)
+    const old = await send('/returns',asThen(request),frozen)
+    assert.deepEqual([old.status,old.body.code],[409,'write_conflict'],JSON.stringify(old)); assert.equal(physical(),before)
     const saved = await send('/returns',request)
     assert.equal(saved.status,200,JSON.stringify(saved)); assert.equal(tagged(),beforeTag+1); assert.equal(total(),beforeTotal)
     const after = physical(); assert.equal((await send('/returns',request)).status,200); assert.equal(physical(),after)
@@ -135,7 +138,7 @@ async function main() {
       items:[{ sale_item_id:9101, product_id:1001, product_name:'Stock', quantity:2, stock_action:'damaged', condition_tag:'broken', damaged_disposition:'keep', branch_id:1, applied_price_usd:2, applied_price_khr:0 }] }
     const before = physical(), beforeTag = tagged(), beforeTotal = total()
     const old = await send(`/returns/${row.id}`,request,frozen,'PATCH')
-    assert.notEqual(old.status,200,JSON.stringify(old)); assert.equal(physical(),before)
+    assert.notEqual(old.status,200,JSON.stringify(old)); assert.match(old.body.error,/stock_transaction_required/); assert.equal(physical(),before)
     const saved = await send(`/returns/${row.id}`,request,app,'PATCH')
     assert.equal(saved.status,200,JSON.stringify(saved)); assert.equal(tagged(),beforeTag+1); assert.equal(total(),beforeTotal)
     const after = physical(); assert.equal((await send(`/returns/${row.id}`,request,app,'PATCH')).status,200); assert.equal(physical(),after)
@@ -152,8 +155,8 @@ async function main() {
   await check('non-restock return keeps metadata availability at a future stock epoch', async () => {
     sql.exec("UPDATE system_flags SET value='future-epoch' WHERE key='stock_schema_epoch'")
     const before = physical()
-    const request = { client_request_id:'bridge-no-stock-return', reason:'Fixture no restock', branch_id:1,
-      items:[{ product_id:1001, product_name:'Stock', quantity:1, stock_action:'none', branch_id:1, applied_price_usd:2, applied_price_khr:0 }] }
+    const request = { client_request_id:'bridge-no-stock-return', reason:'Fixture no restock', branch_id:1, sale_id:9101,
+      items:[{ sale_item_id:9101, product_id:1001, product_name:'Stock', quantity:1, stock_action:'none', branch_id:1, applied_price_usd:2, applied_price_khr:0 }] }
     const saved = await send('/returns',request)
     assert.equal(saved.status,200,JSON.stringify(saved)); assert.equal(physical(),before)
     sql.prepare("UPDATE system_flags SET value=? WHERE key='stock_schema_epoch'").run(executor.STOCK_SCHEMA_EPOCH)
