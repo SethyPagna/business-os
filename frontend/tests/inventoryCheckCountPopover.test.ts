@@ -213,6 +213,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.deepEqual(order, ['count', 'difference', 'clear'], 'Reset stands after the difference: ' + order.join(', '))
     assert.equal(flat(inPopover(s, 'data-popover-delta')[0]), '−5')
     assert.equal(inPopover(s, 'data-check-reason').length, 1, 'a difference asks for its reason here')
+    for (const field of s.findAll(node => node.getAttribute('data-check-reason') !== null)) assert.equal(field.getAttribute('data-scan-guard'), 'true', 'a barcode scanned into a reason goes to Search, here and in the row')
     const meta = s.find(node => node.getAttribute('data-detail-meta-row') !== null, 'identity line')
     assert.ok(meta.textContent.indexOf('8851') < meta.textContent.indexOf('Dior') && meta.textContent.indexOf('Dior') < meta.textContent.indexOf('Skin'), 'barcode, brand, category')
     const fold = s.find(node => node.getAttribute('data-detail-fold') !== null, 'fold'), arrow = s.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-controls') === fold.getAttribute('id'), 'arrow')
@@ -290,6 +291,18 @@ const cases: Array<[string, () => Promise<void>]> = [
     await enter(inPopover(s, 'data-check-reason')[0])
     assert.equal(popoverOpen(s), false)
     assert.ok(doc.activeElement === s.find(node => node.getAttribute('data-check-count') !== null && row(s, 702).contains(node), 'next row count'), 'on to the next product')
+  }],
+  ['a Set that answers after its window was closed does not close the window opened since', async () => {
+    let answer = (_written: boolean) => {}
+    const s = await mount({ lotCounts: false, products: [product, { ...other, quantity: 4 }], drafts: { 701: { selected: true, count: '4', checked: false, note: 'Broken', seen: 9 }, 702: { selected: true, count: '1', checked: false, note: 'Broken', seen: 4 } }, onSetCount: () => new Promise<boolean>(resolve => { answer = resolve }) })
+    await open(s)
+    await s.click(action(s, 'set'))
+    await s.click(action(s, 'close'))
+    await open(s, 702)
+    answer(true); await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(popover(s).getAttribute('data-inventory-check-popover'), '702', 'the second window stays open')
+    await s.click(action(s, 'set')); answer(true); await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(popoverOpen(s), false, 'its own answer closes it')
   }],
   ['a Submit or a Set without its reason turns the reason red in the window and takes the cursor there', async () => {
     const s = await mount({ lotCounts: false, drafts: { 701: { selected: true, count: '4', checked: false, note: '' } } })

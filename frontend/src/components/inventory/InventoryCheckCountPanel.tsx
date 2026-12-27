@@ -4,6 +4,7 @@ import Save from 'lucide-react/dist/esm/icons/save.js'
 import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
 import type { InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
 import { countCheck, datesMissBranch, lotTotals, type LotDraft } from './inventoryCheckLots.ts'
+import { SCAN_GUARD_PROPS } from '../../utils/scannerWedge.ts'
 import { rowSetReady } from './inventoryCheckRowSet.ts'
 import InventoryCheckStockMoved, { stockMovedSinceTyped } from './InventoryCheckStockMoved.tsx'
 import { lazyRetry } from '../../utils/lazyImport.ts'
@@ -87,6 +88,9 @@ export default function InventoryCheckCountPanel({ product, stockLine, draft, by
   // Dates read here that cannot tell the whole story (more than one count carries, or units on no date) give way to the one Total box.
   const batches = byBatch && rows.length > 0 && (!readHere || carried || !(more || datesMissBranch(product.quantity, rows)))
   useEffect(() => { if (focus) bodyRef.current?.querySelector<HTMLInputElement>('input[data-popover-count]')?.focus() }, [])
+  // A Set answers after this window was closed and another opened: it closes only its own.
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   // The reason stands here, under the count: asked for when it is missing, never behind the window.
   const reasonRef = useRef<HTMLInputElement | null>(null)
   useEffect(() => { if (needReason) reasonRef.current?.focus() }, [needReason])
@@ -132,10 +136,10 @@ export default function InventoryCheckCountPanel({ product, stockLine, draft, by
         {delta !== null && delta !== 0 ? <span data-popover-delta className="shrink-0 font-semibold tabular-nums text-amber-800 dark:text-amber-200">{signedDelta(Math.round(delta * 10000) / 10000)}</span> : null}
         <button type="button" data-popover-action="clear" disabled={locked || !draft} className={tool} aria-label={tr('inventory_check_popover_clear', 'Clear this count')} title={tr('inventory_check_popover_clear', 'Clear this count')} onClick={() => onClear(product)}><RotateCcw className="h-4 w-4" aria-hidden="true" /></button>
         {settable ? <button type="button" data-popover-action="set" disabled={locked} className="inline-flex h-11 shrink-0 items-center gap-1 rounded-lg border border-blue-600 bg-transparent px-2 text-xs font-semibold text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-9 dark:text-blue-300"
-          aria-label={`${tr('inventory_check_set', 'Set')}: ${product.name}`} onClick={() => { void onSet!(product).then(written => { if (written) onClose() }) }}><Save className="h-4 w-4" aria-hidden="true" />{tr('inventory_check_set', 'Set')}</button> : null}
+          aria-label={`${tr('inventory_check_set', 'Set')}: ${product.name}`} onClick={() => { void onSet!(product).then(written => { if (written && alive.current) onClose() }) }}><Save className="h-4 w-4" aria-hidden="true" />{tr('inventory_check_set', 'Set')}</button> : null}
       </div>
     </div>
-    {reasonShown ? <input ref={reasonRef} data-check-reason type="text" maxLength={500} value={draft?.note ?? ''} readOnly={locked} placeholder={`${reasonWord} *`} aria-label={`${reasonWord}: ${product.name}`} aria-required="true" aria-invalid={reasonMissing ? true : undefined} onChange={event => onNote(product, event.target.value)} onKeyDown={onReasonEnter}
+    {reasonShown ? <input ref={reasonRef} data-check-reason {...SCAN_GUARD_PROPS} type="text" maxLength={500} value={draft?.note ?? ''} readOnly={locked} placeholder={`${reasonWord} *`} aria-label={`${reasonWord}: ${product.name}`} aria-required="true" aria-invalid={reasonMissing ? true : undefined} onChange={event => onNote(product, event.target.value)} onKeyDown={onReasonEnter}
       className={`mt-1.5 h-10 w-full min-w-0 rounded-lg border bg-white px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:h-9 dark:bg-gray-900 ${reasonMissing ? INVALID_INPUT_CLASS : 'border-gray-300 dark:border-gray-600'}`} /> : null}
     {canViewStock && stock !== null && stockMovedSinceTyped(product, draft, check?.kind) ? <InventoryCheckStockMoved product={product} onConfirm={onConfirmMoved} t={t} className="mt-1.5" /> : null}
     {error ? <p role="alert" data-popover-error className="ui-error-field mt-1.5"><Sentences text={error} /></p> : null}

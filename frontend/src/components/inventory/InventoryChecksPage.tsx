@@ -370,8 +370,12 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const [detail, setDetail] = useState<InventoryCheckProduct | null>(null)
   // The one window of a product: opened from its row, or from its count box (the cursor then starts in the count).
   const [countFocus, setCountFocus] = useState(false)
-  const openDetail = useCallback((product: InventoryCheckProduct) => { setCountFocus(false); setDetail(product) }, [])
-  const openCount = useCallback((product: InventoryCheckProduct) => { setCountFocus(true); setDetail(product) }, [])
+  // What the page already said before the window opened belongs to another product: the window shows only what comes after.
+  const errorNow = useRef(''); errorNow.current = writeError
+  const [errorBefore, setErrorBefore] = useState('')
+  useEffect(() => { if (!writeError) setErrorBefore('') }, [writeError])
+  const openDetail = useCallback((product: InventoryCheckProduct) => { setCountFocus(false); setErrorBefore(errorNow.current); setDetail(product) }, [])
+  const openCount = useCallback((product: InventoryCheckProduct) => { setCountFocus(true); setErrorBefore(errorNow.current); setDetail(product) }, [])
   const [advanceRequest, setAdvanceRequest] = useState<{ id: InventoryCheckProduct['id']; token: number }>()
   const [fixStock, setFixStock] = useState<FixStockOpening | null>(null)
   const [costFor, setCostFor] = useState<InventoryCheckProduct | null>(null)
@@ -1663,7 +1667,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         </div> : null}
         {pagerNode('bottom')}
         {detailNow && fresh ? <Suspense fallback={null}><InventoryCheckDetail product={detailNow} covered={confirmDialog !== null} onScan={(code, origin) => { setDetail(null); setGunScan({ code, token: ++scanSeq.current, origin }) }} count={selecting && !issuingNow && !sessionId && !detailNow.is_group && detailNow.checkable !== false ? {
-          draft: drafts[String(detailNow.id)], lotCounts: lotCountsOn && !!branchId, loadLots, canViewCounts, locked: busy || !!submitAttempt.current, focus: countFocus, refused: !!rowRefusals[String(detailNow.id)], needReason: needReason.has(String(detailNow.id)), error: writeError,
+          draft: drafts[String(detailNow.id)], lotCounts: lotCountsOn && !!branchId, loadLots, canViewCounts, locked: busy || !!submitAttempt.current, focus: countFocus, refused: !!rowRefusals[String(detailNow.id)], needReason: needReason.has(String(detailNow.id)), error: writeError === errorBefore ? '' : writeError,
           onCount: draftHandlers.onCount, onNote: draftHandlers.onNote, onConfirmMoved: draftHandlers.onConfirmMoved, onLotCount: draftHandlers.onLotCount, onClear: draftHandlers.onClear, onClearLots: draftHandlers.onClearLots,
           onSet: lotCountsOn && directSetOn ? setFromRow : undefined, onAdvance: () => setAdvanceRequest(previous => ({ id: detailNow.id, token: (previous?.token ?? 0) + 1 })) } : undefined} observation={observations[String(detailNow.id)]} unavailable={unavailableIds.has(String(detailNow.id))} fields={access.fields} priceText={access.fields.price ? priceText : undefined} promotionRules={data?.promotionRules} exchangeRate={exchangeRate} fmtUSD={fmtUSD} fmtKHR={fmtKHR} navigateTo={navigateTo} t={t} onClose={() => setDetail(null)}
           onFixStock={fixOpening ? () => openFixStock(fixOpening) : undefined}

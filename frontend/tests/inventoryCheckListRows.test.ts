@@ -462,6 +462,13 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(row(s, 502).getAttribute('data-scan-hit'), '', 'the row is ringed for a moment')
     assert.ok(!calls.some(call => call[0] === 'count' && call[1] === 502 && call.length > 2 && call[2] !== '4' && call[2] !== ''), 'a scan enters no value')
   }],
+  // Release 43 review: the list is drawn anew after a search or a page change; a move-on that was done must not take the focus from the search box again (its digits would become the next product's count).
+  ['a move-on request is done once: a list drawn again with the same request leaves the focus alone, a new one moves it', async () => {
+    const s = await mount({ products: [listed[0], listed[1]], advanceRequest: { id: 501, token: 4 } })
+    assert.ok(active(s) !== inRow(s, 502, 'data-check-count'), 'drawn again with request 4: nobody is moved')
+    await s.render({ ...base, products: [listed[0], listed[1]], advanceRequest: { id: 501, token: 5 } })
+    assert.ok(active(s) === inRow(s, 502, 'data-check-count'), 'request 5 is new: on to the next row')
+  }],
   ['a count waiting for approval shows ONE pending mark on this surface, in the count box: no gutter tag repeats it', async () => {
     const waiting = { ...listed[1], check_pending: true }
     const surface = await mount({ products: [waiting, listed[0], { ...listed[5], check_pending: false }] })

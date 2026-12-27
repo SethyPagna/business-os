@@ -204,11 +204,11 @@ export default function ProductDetailModal({
   // float: double-click on a pointer device, press-and-hold on touch.
   const copy = useCopyFloat(T)
   const productName = String(p.name || '')
-  // The keyboard contract of a dialog (focus in, Tab inside, Escape out, focus back to the row) where the person types in this window. A float opened from it takes the first Escape.
+  // The keyboard contract of a dialog (focus in, Tab inside, Escape out, focus back to the row) where the person types in this window. A float opened from it takes the first Escape; the cost float may be sending, so only its own buttons close it.
   const panelRef = useRef<HTMLDivElement | null>(null)
   // The window rises above a phone keyboard: Inventory counts in it.
   useVisualViewportInset()
-  useDialogKeyboard(panelRef, { enabled: folding, promptOpen: false, onPromptEscape: () => {}, onEscape: () => { if (costFloatOpen) setCostFloatOpen(false); else if (fieldHistoryOpen) setFieldHistoryOpen(false); else if (descriptionDetailOpen) setDescriptionDetailOpen(false); else onClose() } })
+  useDialogKeyboard(panelRef, { enabled: folding, promptOpen: false, onPromptEscape: () => {}, onEscape: () => { if (costFloatOpen) return; if (fieldHistoryOpen) setFieldHistoryOpen(false); else if (descriptionDetailOpen) setDescriptionDetailOpen(false); else onClose() } })
   // Set on the element: React 18 drops inert={true} without a word.
   useLayoutEffect(() => {
     const panel = panelRef.current
@@ -395,7 +395,9 @@ export default function ProductDetailModal({
                     ) : <span className="text-gray-300 dark:text-gray-600">—</span>}
                   </PriceCell> : null}
                 </div> : null}
-                {showPrice && promotion.active ? (
+    </>
+  )
+  const discountLine = showPrice && promotion.active ? (
                   <Row label={T('product_discount', 'Discounts')}>
                     <span className="text-rose-600 dark:text-rose-300">{priceText(fmtUSD, promotion.applied_price_usd)}</span>
                     {promotion.applied_price_khr > 0 ? <span className="ml-2 text-xs text-gray-400">{priceText(fmtKHR, promotion.applied_price_khr)}</span> : null}
@@ -403,12 +405,10 @@ export default function ProductDetailModal({
                       {p.discount_label || `${promotion.percent_off || 0}%`}
                     </span>
                   </Row>
-                ) : null}
-    </>
-  )
+                ) : null
   // Stock, unit and status on ONE row (owner, 30 Sep): the badge needs no "Status" label of its own. A viewer whose grants cut stock sees no stock row at all, never a false 0.
   const stockLine = showStock ? (
-                <Row label={T('stock', 'Stock')}>
+                <Row label={folding ? T('stock', 'Stock') : T('label_stock', 'Stock')}>
                   <strong className="text-gray-900 dark:text-white">{stockQuantity}</strong>
                   {p.unit ? (
                     unitColor ? (
@@ -486,6 +486,7 @@ export default function ProductDetailModal({
           <>
             <div id={foldId} hidden={!unfolded} data-detail-fold="" className="max-h-[calc(45*var(--app-vh))] shrink-0 space-y-1.5 overflow-auto px-4 pb-2 pt-1">
               {priceLine}
+              {discountLine}
               {identityRows}
               {fold}
             </div>
@@ -508,6 +509,7 @@ export default function ProductDetailModal({
                 <div className="min-w-0 space-y-2.5 border-t border-gray-100 pt-2.5 dark:border-gray-700 sm:border-t-0 sm:pl-5 sm:pt-0">
                   {priceLine}
                   {renderStock ? renderStock(stockLine) : stockLine}
+                  {discountLine}
                 </div>
               </div>
             )}

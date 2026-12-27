@@ -58,7 +58,7 @@ function sheetMetaProblems(source: string): string[] {
 const hasStatusRow = (source: string): boolean => source.includes("Row label={T('status'")
 
 function stockRow(source: string): string {
-  const start = source.search(/<Row label=\{T\('(label_)?stock'/)
+  const start = source.search(/<Row label=\{(folding \? )?T\('(label_)?stock'/)
   assert.ok(start > 0, 'Stock row not found')
   return source.slice(start, source.indexOf('</Row>', start))
 }

@@ -17,6 +17,7 @@ import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
 import type { InventoryCheckId, InventoryCheckListMoment, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
 import type { PromotionRule } from '../../utils/promotionRules.ts'
 import { INVALID_INPUT_CLASS } from '../shared/fieldMarks.tsx'
+import { SCAN_GUARD_PROPS } from '../../utils/scannerWedge.ts'
 import InventoryCheckStockMoved, { stockMovedSinceTyped } from './InventoryCheckStockMoved.tsx'
 import { countCheck, countCheckText, draftAsCounted, lotTotals, type LotDraft, type StockedDate } from './inventoryCheckLots.ts'
 import { DEFAULT_COUNT_NOTE, isDraftKind, momentOf, rowStatusKind, ROW_STATUS_WORDS } from './inventoryCheckStatus.ts'
@@ -378,7 +379,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
     {reasonShown ? <label className="mt-1 flex min-w-0 items-center gap-2 text-xs text-amber-800 lg:pl-12 dark:text-amber-200" data-check-draft-note>
       {difference !== 0 ? <span data-check-difference className="shrink-0 font-semibold tabular-nums">{signedDelta(difference!)}</span> : null}
       {datesDiffer ? <span data-check-dates-differ className="shrink-0 font-semibold">{tr('inventory_check_dates_differ', 'Dates differ')}</span> : null}
-      <input data-check-reason type="text" value={draft?.note ?? ''} maxLength={500} readOnly={locked} placeholder={`${tr('inventory_check_reason', 'Reason')} *`} aria-label={`${tr('inventory_check_reason', 'Reason')}: ${product.name}`}
+      <input data-check-reason {...SCAN_GUARD_PROPS} type="text" value={draft?.note ?? ''} maxLength={500} readOnly={locked} placeholder={`${tr('inventory_check_reason', 'Reason')} *`} aria-label={`${tr('inventory_check_reason', 'Reason')}: ${product.name}`}
         aria-required="true" aria-invalid={reasonMissing ? true : undefined} onBlur={() => setReasonLeft(true)}
         className={`lg:max-w-md ${reasonMissing ? INVALID_INPUT_CLASS : ''} h-11 min-w-0 flex-1 rounded-lg border border-gray-300 px-2 text-xs lg:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-gray-600 dark:bg-gray-900`} onChange={event => onNote(product, event.target.value)} />
     </label> : null}
@@ -429,7 +430,13 @@ export default function InventoryCheckListRows({ products, sections, drafts, ado
       if (input) { input.focus(); input.select(); break }
     }
   }, [advance])
-  useEffect(() => { if (advanceRequest) onAdvance(advanceRequest.id) }, [advanceRequest?.token])
+  // Once per request: a list drawn again (a search, a page) finds the last one already done and leaves the focus where the person is typing.
+  const advancedTo = useRef(advanceRequest?.token)
+  useEffect(() => {
+    if (!advanceRequest || advanceRequest.token === advancedTo.current) return
+    advancedTo.current = advanceRequest.token
+    onAdvance(advanceRequest.id)
+  }, [advanceRequest?.token])
 
   const label = props.t('inventory_check_products')
   return <div className="min-w-0 max-w-full">
