@@ -130,3 +130,9 @@ export function calculateProductDiscount(product: ProductDiscountInput = {}, exc
     percent_off: Math.max(0, percentOff),
   }
 }
+
+/** A variant form has dollar boxes only: the riel price follows the typed dollars (0 gives 0), the parent's own riel figure only with the parent's own dollar price. */
+export function variantRielPrice(usd: number, parentUsd: unknown, parentKhr: unknown, exchangeRate: number): number {
+  if (!(usd > 0)) return 0
+  return usd === Number(parentUsd) && Number(parentKhr) > 0 ? Number(parentKhr) : Math.round(usd * exchangeRate)
+}

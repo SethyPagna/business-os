@@ -179,13 +179,6 @@ export default function ExportFieldsModal({ rowCount, onClose, scopes, selectedS
       <div className="flex justify-end gap-2">
         <button
           type="button"
-          className="px-4 py-2 rounded-lg text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-          onClick={onClose}
-        >
-          {tr('cancel', 'Cancel')}
-        </button>
-        <button
-          type="button"
           title={tr('export_confirm_hint', 'Download the chosen scope and fields in the selected format')}
           className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-green-600 hover:bg-green-700 disabled:opacity-50"
           disabled={!selected.size}

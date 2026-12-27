@@ -41,6 +41,7 @@ export interface SaleRow {
   payment_method: string
   status: string
   gross_sales_usd: number
+  item_discount_usd: number
   store_discount_usd: number
   membership_discount_usd: number
   tax_usd: number
@@ -58,7 +59,7 @@ export interface SaleRow {
 }
 
 const MONEY_KEYS: Array<keyof SaleRow> = [
-  'gross_sales_usd', 'store_discount_usd', 'membership_discount_usd', 'tax_usd', 'delivery_usd', 'refund_usd', 'net_revenue_usd', 'pending_revenue_usd', 'collected_total_usd',
+  'gross_sales_usd', 'item_discount_usd', 'store_discount_usd', 'membership_discount_usd', 'tax_usd', 'delivery_usd', 'refund_usd', 'net_revenue_usd', 'pending_revenue_usd', 'collected_total_usd',
 ]
 
 export function mapSaleRow(raw: unknown, index: number): SaleRow {
@@ -74,7 +75,7 @@ export function mapSaleRow(raw: unknown, index: number): SaleRow {
     customer_phone: String(r.customer_phone || ''),
     payment_method: String(r.payment_method || ''),
     status: String(r.status || ''),
-    gross_sales_usd: 0, store_discount_usd: 0, membership_discount_usd: 0, tax_usd: 0, delivery_usd: 0, refund_usd: 0, net_revenue_usd: 0, pending_revenue_usd: 0, collected_total_usd: 0,
+    gross_sales_usd: 0, item_discount_usd: 0, store_discount_usd: 0, membership_discount_usd: 0, tax_usd: 0, delivery_usd: 0, refund_usd: 0, net_revenue_usd: 0, pending_revenue_usd: 0, collected_total_usd: 0,
   }
   for (const k of MONEY_KEYS) (row as unknown as Record<string, number>)[k] = num(r[k])
   // Admin-only keys: copied ONLY when present (never assigned as 0).
@@ -146,8 +147,8 @@ export default function SalesListReport(p: ReportViewProps) {
   const rows = paged.rows
   const totals = useMemo(() => sumSaleRows(rows), [rows])
   const showProfit = rows.length > 0 && typeof totals.gross_profit_usd === 'number'
-  const basisOf = (r: SaleRow) => (options.basis === 'gross' ? r.gross_sales_usd : options.basis === 'collected' ? r.collected_total_usd : r.net_revenue_usd)
-  const basisLabel = options.basis === 'gross' ? tr('gross_sales', 'Gross sales') : options.basis === 'collected' ? tr('collected_total', 'Collected total') : tr('revenue', 'Revenue')
+  const basisOf = (r: SaleRow) => (options.basis === 'gross' ? round4(r.gross_sales_usd + r.item_discount_usd) : options.basis === 'collected' ? r.collected_total_usd : r.net_revenue_usd)
+  const basisLabel = options.basis === 'gross' ? tr('rpt_total_sales', 'Total sales') : options.basis === 'collected' ? tr('collected_total', 'Collected total') : tr('revenue', 'Revenue')
 
   const buildColumns = (profitVisible: boolean, goodsOnly = !!totals.profit_excludes_delivery): Array<ReportColumn<SaleRow>> => {
     const list: Array<ReportColumn<SaleRow> | null> = [
@@ -161,8 +162,8 @@ export default function SalesListReport(p: ReportViewProps) {
       { key: 'branch', label: tr('branch', 'Branch'), value: (r) => r.branch, defaultVisible: false },
       { key: 'payment_method', label: tr('payment_method', 'Payment method'), value: (r) => r.payment_method },
       { key: 'status', label: tr('status', 'Status'), value: (r) => r.id ? getStatusLabel(r.status, t) : '' },
-      { key: 'gross_sales_usd', label: tr('gross_sales', 'Gross sales'), kind: 'money', value: (r) => r.gross_sales_usd, defaultVisible: options.basis === 'gross', emphasis: options.basis === 'gross' },
-      { key: 'discounts', label: tr('discounts', 'Discounts'), kind: 'money', value: (r) => round4(r.store_discount_usd + r.membership_discount_usd), defaultVisible: false },
+      { key: 'gross_sales_usd', label: tr('rpt_total_sales', 'Total sales'), kind: 'money', value: (r) => round4(r.gross_sales_usd + r.item_discount_usd), defaultVisible: options.basis === 'gross', emphasis: options.basis === 'gross' },
+      { key: 'discounts', label: tr('discounts', 'Discounts'), kind: 'money', value: (r) => round4(r.item_discount_usd + r.store_discount_usd + r.membership_discount_usd), defaultVisible: false },
       { key: 'tax_usd', label: tr('tax', 'Tax'), kind: 'money', value: (r) => r.tax_usd, defaultVisible: false },
       { key: 'delivery_usd', label: tr('delivery', 'Delivery'), kind: 'money', value: (r) => r.delivery_usd, defaultVisible: false },
       { key: 'refund_usd', label: tr('refunds', 'Refunds'), kind: 'money', value: (r) => r.refund_usd },
@@ -234,7 +235,8 @@ export default function SalesListReport(p: ReportViewProps) {
   ]
   const moneyLines = (r: SaleRow) => {
     const lines = [
-      { key: 'gross', label: tr('gross_sales', 'Gross sales'), value: fmtRow(r.gross_sales_usd), kind: 'add' as const },
+      { key: 'gross', label: tr('rpt_total_sales', 'Total sales'), value: fmtRow(round4(r.gross_sales_usd + r.item_discount_usd)), kind: 'add' as const },
+      { key: 'item_disc', label: tr('rpt_item_discounts', 'Item discounts'), value: fmtRow(r.item_discount_usd), kind: 'sub' as const },
       { key: 'store_disc', label: tr('rpt_store_discounts', 'Store discounts'), value: fmtRow(r.store_discount_usd), kind: 'sub' as const },
       { key: 'member_disc', label: tr('rpt_membership_discounts', 'Membership discounts'), value: fmtRow(r.membership_discount_usd), kind: 'sub' as const },
       { key: 'refund', label: tr('refunds', 'Refunds'), value: fmtRow(r.refund_usd), kind: 'sub' as const },

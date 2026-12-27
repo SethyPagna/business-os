@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useApp } from '../../app/AppContextCore.tsx'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js'
 
@@ -28,6 +29,7 @@ const FONTS: FontOption[] = [
 ]
 
 export default function FontFamilyPicker({ value, onChange }: FontFamilyPickerProps) {
+  const { t } = useApp() as { t?: (key: string) => string }
   const [open, setOpen] = useState(false)
   const active = FONTS.find((font) => font.id === value) || FONTS[0]
   const ToggleIcon = open ? ChevronUp : ChevronDown
@@ -40,7 +42,7 @@ export default function FontFamilyPicker({ value, onChange }: FontFamilyPickerPr
         className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg border-2 border-gray-200 dark:border-gray-600 text-left hover:border-blue-400 transition-colors"
       >
         <div>
-          <div className="text-xs text-gray-500 dark:text-gray-400 mb-0.5">Font Family</div>
+          <div className="text-xs text-gray-500 dark:text-gray-400 mb-0.5">{t?.('font_family') || 'Font Family'}</div>
           <div className="text-sm font-medium text-gray-800 dark:text-gray-200" style={{ fontFamily: active.css }}>
             {active.label}
           </div>

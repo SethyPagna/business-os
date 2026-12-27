@@ -33,7 +33,7 @@
 //   routes/inventory.ts's disclosure comment.
 import type { D1Compat } from './db'
 import { receivingBranchAssertion } from './receivingBranch'
-import { dateToBatchCode, normalizeTypedDate } from './batchCode'
+import { dateToBatchCode, isStorableDate, normalizeTypedDate } from './batchCode'
 import { businessToday } from './businessDateWindow'
 import { addMoney4, multiplyMoney4, nullableMoney4, roundMoney4, sellingPriceCeilCent } from './moneyPrecision'
 import { buildInClause, selectInChunks } from './sqlBinding'
@@ -702,6 +702,7 @@ export async function receiveBatchStock(db: D1Compat, input: {
   const receivedAt = normalizeTypedDate(input.receivedDate) || businessToday()
   // Goods that have arrived are never dated ahead (one day for a fast clock). Imports and a replayed receipt do not pass here.
   if (!input.historicalReceiptReplay && input.batchId == null && Date.parse(receivedAt) - Date.parse(businessToday()) > 86_400_000) throw new Error('The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។')
+  if (!input.historicalReceiptReplay && input.expiryDate && !isStorableDate(input.expiryDate)) throw new Error('The expiry date cannot be read. មិនអាចអានកាលបរិច្ឆេទផុតកំណត់បានទេ។')
   let receiptLotTarget: ReceiptLotTarget | undefined
   if (input.historicalReceiptReplay && input.batchId == null) throw new Error('Historical receipt replay requires its recorded batch')
   if (!input.provenanceKey && !input.historicalReceiptReplay) receiptLotTarget = await prepareReceiptLotTarget(db, input)

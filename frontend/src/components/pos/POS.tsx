@@ -2793,6 +2793,8 @@ export default function POS() {
         } : {}),
       } as CartLineRecord]
     }
+    // Said only when the line went in and it really adds nothing.
+    if (!(Number(priceValues.applied_price_usd) > 0) && Number(product.selling_price_khr) > 0) notify(t('pos_no_usd_price'), 'warning')
     patchActive({ cart: newCart, money_precision_version: version })
     // Clear + refocus the search only on desktop -- both exist for the
     // barcode-scanner workflow (scan -> item added -> search cleared ->

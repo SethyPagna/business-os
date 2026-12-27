@@ -154,7 +154,7 @@ export default function ZeroQuantityCleanupModal({
   }
 
   return (
-    <Modal title={T('zero_quantity_cleanup_title', 'Remove 0-quantity products')} onClose={onClose} size="lg" unsavedChanges="read-only">
+    <Modal title={T('zero_quantity_cleanup_title', 'Remove 0-quantity products')} onClose={onClose} size="lg" unsavedChanges="read-only" closeDisabled={working}>
       <div className="space-y-4 text-sm text-gray-700 dark:text-gray-300">
         <div className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-900/50 dark:bg-blue-950/20">
           <Trash2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
@@ -244,7 +244,7 @@ export default function ZeroQuantityCleanupModal({
                           </span>
                         ) : (
                           <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] text-gray-600 dark:bg-gray-800 dark:text-gray-300">
-                            {T('zero_quantity_cleanup_sold_out_since', 'Sold out since {date}').replace('{date}', formatZeroSince(candidate.zeroSince))}
+                            {T('zero_quantity_cleanup_sold_out_since', 'No stock since {date}').replace('{date}', formatZeroSince(candidate.zeroSince))}
                           </span>
                         )}
                         <span className="text-[11px] text-gray-400">
@@ -310,13 +310,6 @@ export default function ZeroQuantityCleanupModal({
             {working
               ? T('zero_quantity_cleanup_working', 'Removing...')
               : T('zero_quantity_cleanup_confirm_count', 'Remove {count} product(s)').replace('{count}', String(selectedIds.length))}
-          </button>
-          <button
-            onClick={onClose}
-            disabled={working}
-            className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-600 disabled:opacity-40 dark:border-gray-600 dark:text-gray-300"
-          >
-            {T('cancel', 'Cancel')}
           </button>
         </div>
       </div>

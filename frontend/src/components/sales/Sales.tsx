@@ -38,7 +38,8 @@ import { getSalesCustomerPicker, getDeliveryContacts } from '../../api/contactRe
 import { customerRequestIsCurrent, saleCustomerMode } from '../../utils/saleCustomerMode.ts'
 import StatsStrip, { type StatCardDef } from '../shared/StatsStrip.tsx'
 import ShiftHistoryModal from '../shifts/ShiftHistoryModal.tsx'
-import { EMPTY_DATE_TIME_RANGE, todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
+import { useTodayRange } from '../shared/useTodayRange.ts'
+import { EMPTY_DATE_TIME_RANGE, type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
 import { getUsers as fetchUsers } from '../../api/userReadTransport.ts'
 import {
   beginTrackedRequest,
@@ -456,7 +457,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
   // stats strip AND the receipts list — there is no separate hidden Period
   // filter. Receipts initially show all time; quick ranges are chosen inside
   // the opened date/time picker rather than silently pre-filtering to Today.
-  const [stripRange, setStripRange] = useState<DateTimeRange>(() => todayDateTimeRange())
+  const [stripRange, setStripRange] = useTodayRange()
   // The exact sale a link named (salesFocus.ts): while the search box still holds its receipt and no dates are set, the list and totals read it by id.
   const [salesFocus, setSalesFocus] = useState<SalesFocus | null>(null)
   // An EntityLink elsewhere (the shift report's "changed after close" sales)

@@ -89,7 +89,7 @@ await test('Settings page: a failed save keeps the form dirty and says so; it is
 
 await test('Settings page: the payment-methods save does not announce success for a failed write', () => {
   const body = settingsPage.slice(settingsPage.indexOf('const savePaymentMethods'), settingsPage.indexOf('const refreshUnregisteredPaymentMethods'))
-  assert.ok(body.indexOf('settingsSaveSucceeded(result)') > 0 && body.indexOf('settingsSaveSucceeded(result)') < body.indexOf("notify('Payment methods saved.'"))
+  assert.ok(body.indexOf('settingsSaveSucceeded(result)') > 0 && body.indexOf('settingsSaveSucceeded(result)') < body.indexOf("notify(copy('payment_methods_saved'"))
 })
 
 await test('Settings page: "keep server" and "reload latest" never replace the form with the conflict\'s partial key set', () => {
