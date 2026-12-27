@@ -205,7 +205,7 @@ runTest('the Add button states the receipt gate reason before the click, from th
   assert.match(draftSource, /const gate = stockReceiptGateCode\(qty === 0/)
   assert.match(modalSource, /let refusal: LineEntryRefusal \| null = lineEntryRefusal\(\{/)
   assert.match(modalSource, /refusal\.gate\s*\? tr\(STOCK_RECEIPT_GATE_KEYS\[refusal\.gate\], STOCK_RECEIPT_GATE_FALLBACKS\[refusal\.gate\]\)/)
-  assert.match(modalSource, /refusal=\{refusal \? refusalMessage : null\}/)
+  assert.match(modalSource, /refusal=\{refusal \? refusalMessage : kindRefusal \? tr\(kindRefusal, kindRefusal\) : null\}/)
   assert.match(lineEntrySource, /aria-disabled=\{refusal \? true : undefined\}\s+title=\{refusal \|\| undefined\}/)
 })
 
