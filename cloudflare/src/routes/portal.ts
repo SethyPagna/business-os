@@ -8,7 +8,7 @@ import { readDataEpoch } from '../lib/readSwitches'
 import { admitRequestBody, SMALL_BODY_BYTES, PORTAL_SCREENSHOT_BODY_BYTES, requireJsonSameOriginCredentialPost } from '../lib/requestBodyGuard'
 import { requireAuth, type SessionUser } from '../lib/auth'
 import { hasPermission } from '../lib/permissions'
-import { audit } from '../lib/audit'
+import { audit, changedFields } from '../lib/audit'
 import { checkRateLimit, getClientNetworkKey, peekRateLimit, recordRateLimitEvent, releaseRateLimitSlot } from '../lib/rateLimit'
 import { getPlanLimits } from '../lib/planTier'
 import { BUSINESS_UTC_OFFSET_MINUTES, businessToday, dayBoundSql, explicitWindowBound } from '../lib/businessDateWindow'
@@ -2863,7 +2863,7 @@ app.patch('/submissions/:id/review', requireAuth, async (c) => {
   const reviewNote = String(body.review_note || '').trim().slice(0, 4000)
 
   const db = getDb(c.env)
-  const existing = await db.prepare('SELECT id FROM customer_share_submissions WHERE id = @id').get({ id })
+  const existing = await db.prepare('SELECT id, status, reward_points, review_note FROM customer_share_submissions WHERE id = @id').get<Record<string, unknown>>({ id })
   if (!existing) return c.json({ error: 'Submission not found' }, 404)
 
   try {
@@ -2887,7 +2887,9 @@ app.patch('/submissions/:id/review', requireAuth, async (c) => {
     throw error
   }
 
-  await audit(c.env, user?.id ?? null, actorSnapshot(user), 'review', 'portal_submission', id ?? null, { status, rewardPoints })
+  // A second review replaces the first one's note: the old note, decision and points stay in the history.
+  await audit(c.env, user?.id ?? null, actorSnapshot(user), 'review', 'portal_submission', id ?? null, { status, rewardPoints },
+    changedFields(existing, { status, reward_points: status === 'approved' ? rewardPoints : 0, review_note: reviewNote || null }, { keys: ['status', 'reward_points', 'review_note'] }))
   await bumpVersion(c.env, 'customers')
   c.executionCtx.waitUntil(broadcast(c.env, 'portalSubmissions', { action: 'review', id }))
   return c.json({ success: true })
