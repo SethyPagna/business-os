@@ -37,8 +37,8 @@ app.use('*', requireAuth)
 // permission" instruction.
 //
 // The one deliberate exception: a user whose only route into product data
-// is `products_image_only`, or who has real (full or review) `products`
-// access, can still use the upload endpoint specifically to wire a new
+// is `products_image_only`, or who may change product images (full or review
+// `products` with the image action on), can still use the upload endpoint specifically to wire a new
 // image onto a product via the file picker -- that flow calls this same
 // `/upload` route (FilePickerModal.tsx has no separate endpoint), so the
 // gate below has to allow it explicitly rather than only checking
@@ -56,8 +56,16 @@ export function hasFullLibraryAccess(user: SessionUser): boolean {
 function canChangeProductImages(user: SessionUser): boolean {
   return getActionTier(user, 'products', 'image') === 'full' || hasPermission(user, 'products_image_only')
 }
+/** May add a picture to put on a product, directly or for review. */
 export function canWireProductImages(user: SessionUser): boolean {
-  return getPermissionTier(user, 'products') !== 'none' || hasPermission(user, 'products_image_only')
+  return getActionTier(user, 'products', 'image') !== 'none' || hasPermission(user, 'products_image_only')
+}
+/** Staff names belong to the Users page, which only an administrator opens. */
+function maySeeStaffNames(user: SessionUser): boolean {
+  return isAdminControlUser(user)
+}
+function withoutUploader<T extends object>(user: SessionUser, asset: T): T {
+  return maySeeStaffNames(user) ? asset : { ...asset, created_by_id: null, created_by_name: null }
 }
 
 const ALLOWED_MEDIA_TYPES = new Set(['all', 'image', 'video', 'document', 'file'])
@@ -348,7 +356,7 @@ app.get('/', async (c) => {
     const referenceProductId = row.reference_product_id == null ? null : Number(row.reference_product_id)
     const referenceProductName = String(row.reference_product_name || '').trim() || null
     return {
-      ...rest,
+      ...withoutUploader(c.get('user'), rest),
       logical_id: referenceProductId ? `${row.id}:product:${referenceProductId}` : `${row.id}:asset`,
       logical_name: logicalLibraryName(row.original_name, referenceProductName),
       physical_original_name: row.original_name,
@@ -371,7 +379,7 @@ app.get('/', async (c) => {
 app.post('/upload', async (c) => {
   const user = c.get('user')
   if (!hasFullLibraryAccess(user) && !canWireProductImages(user)) {
-    return c.json({ error: 'Uploading to the library requires Full Access to Library.' }, 403)
+    return c.json({ error: 'Adding a file needs the Images right of Products or Full Access to Library.' }, 403)
   }
   const rlKey = user?.id ? `user:${user.id}` : getClientIp(c.req.raw)
   const rl = await checkRateLimit(c.env, 'files:upload', rlKey, 30, 5 * 60 * 1000)
@@ -517,7 +525,9 @@ app.get('/:id/download', async (c) => {
 // 8.1 (Part 418): the drill-in behind the list's usage COUNTS -- which
 // products/rows/avatars/promotions/settings actually reference this asset, by NAME.
 // Read-only, so it follows the list's own rule: any authenticated user can
-// see it (no cost or money data lives here).
+// see it (no cost or money data lives here). Whose avatar it is stays with the
+// administrator: everyone else gets one nameless entry for each, so the count
+// and the "in use" answer are the same for all.
 app.get('/:id/usage', async (c) => {
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id) || id <= 0) return c.json({ error: 'Invalid file id' }, 400)
@@ -546,7 +556,7 @@ app.get('/:id/usage', async (c) => {
     public_path: publicPath,
     covers,
     gallery,
-    avatars,
+    avatars: maySeeStaffNames(c.get('user')) ? avatars : avatars.map((_, index) => ({ id: -1 - index, name: '—', username: null })),
     promotions: (promotionReferences.get(publicPath) || []).map(({ id, title, is_active }) => ({ id, title, is_active })),
     settings: settingKeys,
   })
@@ -671,7 +681,7 @@ app.patch('/:id', async (c) => {
     to: nextName,
   })
   c.executionCtx.waitUntil(broadcast(c.env, 'files', { action: 'rename', id }))
-  return c.json(asset)
+  return c.json(withoutUploader(user, asset as object))
 })
 
 app.delete('/:id', async (c) => {
@@ -741,7 +751,7 @@ app.delete('/:id', async (c) => {
     usage: usageCount > 0 ? usageBreakdown : undefined,
   })
   c.executionCtx.waitUntil(broadcast(c.env, 'files', { action: 'delete', id }))
-  return c.json(asset)
+  return c.json(withoutUploader(user, asset))
 })
 
 export default app

@@ -260,8 +260,14 @@ for (const prefix of CONTACT_PATH_PREFIXES) {
   app.use(`${prefix}/*`, requireAuth)
 }
 
+// The shape of a list that was asked for, read the same way as the handlers read it (the whole parsed query). A gate that lets a
+// small answer through must see exactly the word the handler will act on; asking for the one parameter by name can see another one.
+function requestedFields(c: Context): string {
+  return String(c.req.query().fields || '')
+}
+
 function isSupplierNamesRead(c: Context): boolean {
-  return c.req.method === 'GET' && /^\/(?:api\/)?suppliers\/?$/.test(c.req.path) && c.req.query('fields') === 'names'
+  return c.req.method === 'GET' && /^\/(?:api\/)?suppliers\/?$/.test(c.req.path) && requestedFields(c) === 'names'
 }
 
 // "View and search" off hides the directory. Writes keep their own action
@@ -294,7 +300,7 @@ const requireContactsAccess = async (c: Context<{ Bindings: Env; Variables: { us
   // only this exact list request; the ordinary Contacts list, customer
   // detail and financial-history routes still require Contacts access.
   if (c.req.method === 'GET' && /^\/(?:api\/)?customers$/.test(c.req.path)
-    && c.req.query('fields') === 'sales_picker'
+    && requestedFields(c) === 'sales_picker'
     && (getPermissionTier(user, 'pos') !== 'none' || getPermissionTier(user, 'sales') !== 'none')) return next()
   if (getPermissionTier(user, 'contacts') === 'none') return c.json({ error: 'You do not have permission to perform this action' }, 403)
   if (isContactDirectoryRead(c) && getActionTier(user, 'contacts', 'view') === 'none') {
@@ -328,7 +334,7 @@ for (const prefix of CONTACT_PATH_PREFIXES) {
 const requireSupplierAccess = async (c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>, next: Next) => {
   const user = c.get('user')
   if (isAdminControlUser(user) || hasPermission(user, 'contacts_suppliers')) return next()
-  if (c.req.method === 'GET' && /\/suppliers\/?$/.test(c.req.path) && String(c.req.query('fields') || '') === 'names') return next()
+  if (c.req.method === 'GET' && /\/suppliers\/?$/.test(c.req.path) && requestedFields(c) === 'names') return next()
   return c.json({ error: 'The suppliers section is admin-managed. Ask an admin for the suppliers permission if you need it.' }, 403)
 }
 app.use('/suppliers', requireSupplierAccess)
@@ -1127,7 +1133,8 @@ function registerContactRoutes(config: ContactConfig) {
       const version = await getContactReadCacheVersion(c.env, config.table)
       const rows = await cachedPhoneJson(c.req.raw, c.executionCtx, c.get('user'), version, CONTACT_READ_CACHE_TTL_SECONDS, () =>
         db.prepare(`SELECT id, name FROM ${config.table} ${config.table === 'customers' ? `WHERE ${customerIsProfileSql()}` : ''} ORDER BY lower(name) ASC`).all<Record<string, unknown>>(),
-      cacheIdentity(c))
+      // Its own scope: this answer is open to more people than the full list, so the two may never share a cache entry.
+      cacheIdentity(c, { scope: 'names' }))
       return c.json(rows)
     }
     // fields=picker: the bounded offline-mirror / picker shape. Only the
@@ -1888,12 +1895,12 @@ function registerContactRoutes(config: ContactConfig) {
   // path — no SMS provider is wired for self-serve reset, and few customers
   // have an email). Issues a fresh temporary password, returns it ONCE so
   // staff can pass it to the customer, and kills every live session for that
-  // account. Customers only; full contacts tier only (review tier is limited).
+  // account. Customers only; needs what editing the customer directly needs: full Contacts with Edit on.
   if (config.table === 'customers') {
     app.post(`${config.path}/:id/portal-reset`, async (c) => {
       const user = c.get('user')
-      if (getPermissionTier(user, 'contacts') !== 'full') {
-        return c.json({ error: 'Resetting a storefront password needs full Contacts permission' }, 403)
+      if (getActionTier(user, 'contacts', 'edit') !== 'full') {
+        return c.json({ error: 'Resetting a storefront password needs full Contacts permission with Edit.' }, 403)
       }
       const id = c.req.param('id')
       const db = getDb(c.env)

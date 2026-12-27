@@ -306,7 +306,7 @@ check('routes/contacts.ts wires the narrow Sales/POS picker without a full custo
   const accessStart = routeSource.indexOf('const requireContactsAccess')
   const accessEnd = routeSource.indexOf('\nfunction denyUnlessFullContactAction', accessStart)
   const access = routeSource.slice(accessStart, accessEnd)
-  assert.match(access, /c\.req\.query\('fields'\) === 'sales_picker'/)
+  assert.match(access, /requestedFields\(c\) === 'sales_picker'/)
   assert.match(access, /getPermissionTier\(user, 'pos'\) !== 'none' \|\| getPermissionTier\(user, 'sales'\) !== 'none'/)
   assert.match(access, /\^\\\/\(\?:api\\\/\)\?customers\$/)
 })
