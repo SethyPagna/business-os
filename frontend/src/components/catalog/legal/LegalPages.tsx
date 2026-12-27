@@ -15,7 +15,8 @@ import type { ReactNode } from 'react'
 import Globe from 'lucide-react/dist/esm/icons/globe.js'
 import ShieldCheck from 'lucide-react/dist/esm/icons/shield-check.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
-import { PORTAL_SOCIAL_ICONS, PortalSocialText } from '../PortalSocialRow.tsx'
+import { PORTAL_SOCIAL_ICONS, PortalAppGroup, PortalSocialText } from '../PortalSocialRow.tsx'
+import { groupByPlatform } from '../portalSocialLinks.ts'
 import type { SocialPlatform } from '../../../utils/socialHandles.ts'
 import { contactHref } from '../../../utils/socialLinks.ts'
 import {
@@ -97,7 +98,7 @@ type CopyFn = (key: string, fallback?: string, fallbackKm?: string) => string
 /** A storefront section the footer can jump to (the nav's own tabs). */
 export type PortalFooterQuickLink = { key: string; label: string; onSelect: () => void }
 /** An already-normalised external profile link (website/facebook/...). */
-export type PortalFooterSocialLink = { key: string; label: string; value: string; platform?: string; accessibleName?: string; latin?: boolean }
+export type PortalFooterSocialLink = { key: string; label: string; value: string; platform?: string; platformName?: string; accessibleName?: string; latin?: boolean }
 
 export type PortalFooterProps = {
   copy: CopyFn
@@ -121,6 +122,17 @@ const FOOTER_LINK_CLASS = 'inline-flex min-h-10 items-center text-sm leading-6 t
 function SocialIcon({ kind }: { kind: string }) {
   const Icon = PORTAL_SOCIAL_ICONS[kind as SocialPlatform] || Globe
   return <Icon className="h-4 w-4 shrink-0" />
+}
+
+function footerAccount(link: PortalFooterSocialLink, withIcon: boolean) {
+  return (
+    <li key={link.key}>
+      <a className={`${FOOTER_LINK_CLASS} gap-2`} href={link.value} target="_blank" rel="noreferrer" aria-label={link.accessibleName}>
+        {withIcon ? <SocialIcon kind={link.platform ?? link.key} /> : null}
+        <span className="notranslate" translate="no"><PortalSocialText text={link.label} latin={link.latin ?? true} /></span>
+      </a>
+    </li>
+  )
 }
 
 /**
@@ -387,14 +399,13 @@ export default function PortalFooter({
             <div className="min-w-0" data-portal-footer-social="true">
               <div className={FOOTER_HEADING_CLASS}>{text('portal_legal_footer_contact')}</div>
               <ul className="flex flex-col">
-                {socialLinks.map((link) => (
-                  <li key={link.key}>
-                    <a className={`${FOOTER_LINK_CLASS} gap-2`} href={link.value} target="_blank" rel="noreferrer" aria-label={link.accessibleName}>
-                      <SocialIcon kind={link.platform ?? link.key} />
-                      <span className="notranslate" translate="no"><PortalSocialText text={link.label} latin={link.latin ?? true} /></span>
-                    </a>
+                {groupByPlatform(socialLinks.map((link) => ({ ...link, platform: link.platform ?? link.key }))).map((group) => (group.length === 1 ? footerAccount(group[0], true) : (
+                  <li key={group[0].platform}>
+                    <PortalAppGroup platform={group[0].platform as SocialPlatform} platformName={group[0].platformName ?? group[0].label} count={group.length} rowClass={`${FOOTER_LINK_CLASS} gap-2`} iconClass="h-4 w-4 shrink-0">
+                      {group.map((link) => footerAccount(link, false))}
+                    </PortalAppGroup>
                   </li>
-                ))}
+                )))}
               </ul>
             </div>
           ) : null}

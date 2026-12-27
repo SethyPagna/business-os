@@ -134,6 +134,7 @@ type PortalConfig = LooseRecord & {
   intro?: string
   linkLabels?: Record<string, string>
   links?: Record<string, string>
+  socialAccounts?: unknown
   logoFit?: string
   logoPositionX?: number
   logoPositionY?: number
@@ -1082,6 +1083,7 @@ export default function PublicCatalogPage() {
   const { chat: contactEntries, accounts: accountEntries, channels: contactChannels } = buildPortalContactEntries({
     social: socialBuilt.social,
     contact: socialBuilt.contact,
+    ownerList: socialBuilt.ownerList,
     phone: businessFacts.find((item) => item.key === 'phone')?.value,
     shopName: displayConfig.businessName || displayConfig.title,
     language: pageLanguage,

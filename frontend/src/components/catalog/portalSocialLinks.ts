@@ -2,10 +2,10 @@
 // and "Contact us" channels. One implementation for the live page and the
 // Website Editor preview, which used to carry two copies of this logic.
 //
-// A platform holds an ORDERED LIST of accounts, because the header will get a
-// per-platform picker. Today's settings hold one link per platform; that shape
-// (a plain string, plus the old per-platform `linkLabels` entry) is accepted
-// unchanged and yields a one-item list.
+// A shop that saved its accounts as a list publishes `socialAccounts`: any number
+// per platform, in the owner's order, each link checked by the server. A shop
+// that has not still publishes one link per platform (a plain string, plus the
+// old per-platform `linkLabels` entry), which yields a one-item list.
 //
 // URL normalization is never re-implemented here: every contact channel goes
 // through the derive*/resolve* helpers in utils/socialLinks.ts. Visible text
@@ -19,7 +19,7 @@ import {
   deriveWhatsappLink,
   resolveMessengerLink,
 } from '../../utils/socialLinks.ts'
-import { SOCIAL_PLATFORM_NAMES, resolveSocialDisplay, type SocialDisplayKind, type SocialLanguage, type SocialPlatform } from '../../utils/socialHandles.ts'
+import { SOCIAL_PLATFORM_NAMES, deriveSocialHandle, resolveSocialDisplay, type SocialDisplayKind, type SocialLanguage, type SocialPlatform } from '../../utils/socialHandles.ts'
 
 export type PortalAccountEntry = string | { href?: unknown; customLabel?: unknown }
 export type PortalAccountInput = PortalAccountEntry | readonly PortalAccountEntry[] | null | undefined
@@ -185,6 +185,7 @@ export type PortalFlatSocialLink = {
   label: string
   accessibleName: string
   latin: boolean
+  platformName: string
 }
 
 // The storefront's contact data, split in two (owner A57, 21 Nov 2026: "the contact don't merge the chat with the account"):
@@ -206,6 +207,17 @@ export type PortalContactEntry = {
   /** "Facebook: leanggirlactik": the platform stays available to a screen reader. */
   accessibleName: string
   latin: boolean
+  /** The row's name when several accounts of one platform share it. */
+  platformName: string
+  /** The owner typed this name in the accounts list. */
+  named?: true
+}
+
+/** The rows of each platform as one group, at the place of its first: a group of several is drawn as one row that opens the names. */
+export function groupByPlatform<T extends { platform: string }>(rows: readonly T[]): T[][] {
+  const groups = new Map<string, T[]>()
+  for (const row of rows) groups.set(row.platform, [...(groups.get(row.platform) ?? []), row])
+  return [...groups.values()]
 }
 
 /**
@@ -239,18 +251,29 @@ export const PORTAL_ACCOUNT_ORDER: readonly PortalAccountPlatform[] = ['facebook
 const KHMER_TEXT = /[ក-៿᧠-᧿]/
 const clean = (value: unknown): string => String(value ?? '').trim()
 
-/** One account is one row however it is typed: a number by its digits, anything else by platform and name. */
-const entryIdentity = (entry: Pick<PortalContactEntry, 'platform' | 'href' | 'label'>): string =>
-  entry.platform === 'phone' ? `phone|${entry.href.replace(/\D/g, '').replace(/^855/, '').replace(/^0+/, '')}` : `${entry.platform}|${entry.label.toLowerCase()}`
+/** The account name inside a link, or '' when the link names none (a share or invite link). */
+const accountName = (entry: Pick<PortalContactEntry, 'platform' | 'href'>): string => {
+  const handle = deriveSocialHandle(entry.platform, entry.href)
+  return handle?.kind === 'username' ? handle.text.toLowerCase() : ''
+}
+
+/**
+ * One account is one row however it is typed: a number by its digits, anything else by the account its link opens. Never by the name shown:
+ * two accounts may carry the same name, and one of them would vanish.
+ */
+const entryIdentity = (entry: Pick<PortalContactEntry, 'platform' | 'href'>): string =>
+  entry.platform === 'phone' ? `phone|${entry.href.replace(/\D/g, '').replace(/^855/, '').replace(/^0+/, '')}` : `${entry.platform}|${accountName(entry) || entry.href}`
 
 /** The only links the Contact panel draws: https and tel. A row with no such link is not drawn at all. */
 export const safeContactHref = (href: string): string => (/^(?:https:\/\/|tel:)/i.test(href) ? href : '')
 
 /** One account by name, so a message link is only ever paired with the page of the same account. A Telegram bot is its page's account plus "_bot". */
-const accountStem = (entry: Pick<PortalContactEntry, 'platform' | 'label'>): string => {
-  const name = entry.label.toLowerCase()
+const accountStem = (entry: Pick<PortalContactEntry, 'platform' | 'href' | 'label'>): string => {
+  const name = accountName(entry) || entry.label.toLowerCase()
   return entry.platform === 'telegram' ? name.replace(/_?bot$/, '') : name
 }
+
+const uniqueOrder = <T,>(platforms: readonly T[]): T[] => [...new Set(platforms)]
 
 /**
  * The chat entries and the account entries. `contact` are the direct-message channels (Messenger, Telegram, WhatsApp, Call, Instagram),
@@ -261,18 +284,30 @@ const accountStem = (entry: Pick<PortalContactEntry, 'platform' | 'label'>): str
  *
  * A Facebook link with no readable name (the live shop's is a facebook.com/share/ link) takes, in this order: the owner's label (already
  * applied by resolveSocialDisplay), the account name of the same business's Messenger link, then the shop name.
+ *
+ * `ownerList`: the groups are the shop's own accounts list. The platforms then come in the owner's order, a name the owner typed is never
+ * replaced by another account's, and links that name no account are numbered, so no two rows read the same.
  */
 export function buildPortalContactEntries(input: {
   social?: readonly PortalSocialGroup[]
   contact?: readonly PortalSocialGroup[]
+  ownerList?: boolean
   phone?: unknown
   shopName?: unknown
   language?: string
 }): { chat: PortalContactEntry[]; accounts: PortalContactEntry[]; channels: PortalContactChannel[] } {
   const language: SocialLanguage = input.language === 'km' ? 'km' : 'en'
+  const ownerList = input.ownerList === true
   const shopName = clean(input.shopName)
-  const make = (platform: PortalContactPlatform, href: string, label: string, accessibleName: string): PortalContactEntry | null =>
-    href && label ? { key: '', platform, href, label, accessibleName, latin: !KHMER_TEXT.test(label) } : null
+  const social = input.social ?? []
+  const contact = input.contact ?? []
+  const contactOrder = contact.map((group) => group.platform)
+  const chatOrder = ownerList
+    ? uniqueOrder([...(contactOrder.includes('phone') ? [] : ['phone']), ...contactOrder.filter((platform) => platform !== 'instagram')] as PortalContactPlatform[])
+    : PORTAL_CHAT_ORDER
+  const accountOrder = ownerList ? uniqueOrder([...social.map((group) => group.platform), 'instagram'] as PortalContactPlatform[]) : PORTAL_ACCOUNT_ORDER
+  const make = (platform: PortalContactPlatform, href: string, label: string, accessibleName: string, kind?: SocialDisplayKind): PortalContactEntry | null =>
+    href && label ? { key: '', platform, href, label, accessibleName, latin: !KHMER_TEXT.test(label), platformName: SOCIAL_PLATFORM_NAMES[platform][language], ...(ownerList && kind === 'label' ? { named: true as const } : {}) } : null
   const collect = (order: readonly PortalContactPlatform[], candidates: Array<PortalContactEntry | null>): PortalContactEntry[] => {
     const seen = new Set<string>()
     const found: PortalContactEntry[] = []
@@ -288,35 +323,43 @@ export function buildPortalContactEntries(input: {
       .map((entry, position) => ({ ...entry, key: `${entry.platform}-${position}` }))
   }
 
-  const messengerName = (input.contact ?? [])
-    .filter((group) => group.platform === 'messenger')
-    .flatMap((group) => group.links)
-    .find((link) => link.kind === 'username')?.visibleText || ''
-  const fromGroup = (group: PortalSocialGroup): Array<PortalContactEntry | null> => group.links.map((link) => {
-    if (group.platform === 'facebook' && link.kind === 'platform') {
-      const name = messengerName || shopName
-      if (name) return make('facebook', link.href, name, `${SOCIAL_PLATFORM_NAMES.facebook[language]}: ${name}`)
-    }
-    return make(group.platform, link.href, link.visibleText, link.accessibleName)
-  })
+  const messengerLinks = contact.filter((group) => group.platform === 'messenger').flatMap((group) => group.links)
+  const messengerName = messengerLinks.find((link) => link.kind === 'username')?.visibleText || ''
+  const fromGroup = (group: PortalSocialGroup): Array<PortalContactEntry | null> => {
+    const oneShop = !ownerList || (group.links.length === 1 && messengerLinks.length === 1)
+    let nameless = 0
+    return group.links.map((link) => {
+      if (link.kind !== 'platform') return make(group.platform, link.href, link.visibleText, link.accessibleName, link.kind)
+      const platformName = SOCIAL_PLATFORM_NAMES[group.platform][language]
+      const known = group.platform === 'facebook' ? (oneShop && messengerName) || shopName : ''
+      nameless += 1
+      const label = `${known || link.visibleText}${ownerList && nameless > 1 ? ` ${nameless}` : ''}`
+      return make(group.platform, link.href, label, label === platformName ? link.accessibleName : `${platformName}: ${label}`)
+    })
+  }
 
   const phone = clean(input.phone)
   const businessPhone = phone ? (() => {
     const display = resolveSocialDisplay({ platform: 'phone', href: phone, language })
     return make('phone', contactHref('tel', phone), display.visibleText, display.accessibleName)
   })() : null
-  const chat = collect(PORTAL_CHAT_ORDER, [
-    ...(input.contact ?? []).flatMap(fromGroup),
+  const chat = collect(chatOrder, [
+    ...contact.flatMap(fromGroup),
     businessPhone,
   ])
-  const accounts = collect(PORTAL_ACCOUNT_ORDER, [
-    ...(input.social ?? []).flatMap(fromGroup),
-    ...(input.contact ?? []).filter((group) => group.platform === 'instagram').flatMap(fromGroup),
+  const accounts = collect(accountOrder, [
+    ...social.flatMap(fromGroup),
+    ...contact.filter((group) => group.platform === 'instagram').flatMap(fromGroup),
   ])
-  const socialInstagram = collect(['instagram'], (input.social ?? []).filter((group) => group.platform === 'instagram').flatMap(fromGroup))
-  const instagramMessages = collect(['instagram'], (input.contact ?? []).filter((group) => group.platform === 'instagram').flatMap(fromGroup))
+  const socialInstagram = collect(['instagram'], social.filter((group) => group.platform === 'instagram').flatMap(fromGroup))
+  const instagramMessages = collect(['instagram'], contact.filter((group) => group.platform === 'instagram').flatMap(fromGroup))
   const channels: PortalContactChannel[] = []
-  for (const pair of PANEL_PAIRS) {
+  // Pages first, in the owner's order, then the ways to chat that have no page of their own.
+  const place = (pair: (typeof PANEL_PAIRS)[number]): number => {
+    const page = accounts.findIndex((entry) => entry.platform === pair.page)
+    return page >= 0 ? page : accounts.length + chat.findIndex((entry) => entry.platform === pair.chat)
+  }
+  for (const pair of ownerList ? [...PANEL_PAIRS].sort((a, b) => place(a) - place(b)) : PANEL_PAIRS) {
     const pages = (pair.page === 'instagram' ? socialInstagram : accounts.filter((entry) => entry.platform === pair.page))
       .filter((entry) => safeContactHref(entry.href))
     const unmatched = pair.chat === 'instagram' ? [...instagramMessages] : chat.filter((entry) => entry.platform === pair.chat)
@@ -325,10 +368,11 @@ export function buildPortalContactEntries(input: {
       return { page, message: at >= 0 ? unmatched.splice(at, 1)[0] : undefined }
     })
     const loosePages = rows.filter((row) => !row.message)
-    if (loosePages.length === 1 && unmatched.length === 1) loosePages[0].message = unmatched.pop()
+    // One page and one chat left over are the same shop, unless the owner gave the chat a name of its own.
+    if (loosePages.length === 1 && unmatched.length === 1 && (!unmatched[0].named || unmatched[0].label === loosePages[0].page?.label)) loosePages[0].message = unmatched.pop()
     for (const message of unmatched) rows.push({ message })
     rows.forEach(({ page, message }, index) => {
-      const named = (page ?? message) as PortalContactEntry
+      const named = (message?.named && !page?.named ? message : page ?? message) as PortalContactEntry
       const platform = (page ? pair.page : pair.chat) as PortalContactPlatform
       const pageHref = safeContactHref(page?.href ?? '')
       const messageHref = safeContactHref(message?.href ?? '')
@@ -371,11 +415,30 @@ export function portalFooterAccounts(accounts: readonly PortalContactEntry[], ch
 
 /** The footer's column lists the account entries. */
 export function portalContactFooterLinks(accounts: readonly PortalContactEntry[]): PortalFlatSocialLink[] {
-  return accounts.map((entry) => ({ key: entry.key, platform: entry.platform as SocialPlatform, value: entry.href, label: entry.label, accessibleName: entry.accessibleName, latin: entry.latin }))
+  return accounts.map((entry) => ({ key: entry.key, platform: entry.platform as SocialPlatform, value: entry.href, label: entry.label, accessibleName: entry.accessibleName, latin: entry.latin, platformName: entry.platformName }))
 }
 
+type PublishedAccount = { use: 'page' | 'chat'; app: SocialPlatform; name: string; link: string }
+
+/** The published list, or null when the shop has none (or the server is older): then the one-account fields are read. */
+function publishedAccounts(value: unknown): PublishedAccount[] | null {
+  if (!Array.isArray(value)) return null
+  return value.filter((entry): entry is PublishedAccount => (
+    !!entry && typeof entry === 'object' && (entry.use === 'page' || entry.use === 'chat') && typeof entry.name === 'string'
+    && typeof entry.link === 'string' && Object.prototype.hasOwnProperty.call(SOCIAL_PLATFORM_NAMES, entry.app)
+  ))
+}
+
+function groupsOfAccounts(accounts: readonly PublishedAccount[], use: PublishedAccount['use'], language: SocialLanguage): PortalSocialGroup[] {
+  const links = accounts.filter((account) => account.use === use).flatMap((account): PortalSocialLink[] => {
+    const href = account.app === 'phone' ? contactHref('tel', account.link) : safeContactHref(account.link)
+    return href ? [{ platform: account.app, href, ...resolveSocialDisplay({ platform: account.app, customLabel: account.name, href, language }) }] : []
+  })
+  return groupByPlatform(links).map((group) => ({ platform: group[0].platform, links: group }))
+}
 
 type PortalSocialConfig = {
+  socialAccounts?: unknown
   links?: PortalAccountMap
   linkLabels?: PortalLabelMap
   contactLinks?: PortalAccountMap
@@ -392,7 +455,12 @@ type PortalSocialConfig = {
 }
 
 /** Both page builders (live and editor preview) read the portal config through this one function. */
-export function buildPortalSocialFromConfig(config: PortalSocialConfig, language: string): { social: PortalSocialGroup[]; contact: PortalSocialGroup[] } {
+export function buildPortalSocialFromConfig(config: PortalSocialConfig, language: string): { social: PortalSocialGroup[]; contact: PortalSocialGroup[]; ownerList?: true } {
+  const accounts = publishedAccounts(config.socialAccounts)
+  if (accounts) {
+    const words: SocialLanguage = language === 'km' ? 'km' : 'en'
+    return { social: groupsOfAccounts(accounts, 'page', words), contact: groupsOfAccounts(accounts, 'chat', words), ownerList: true }
+  }
   const show: PortalShowMap = { website: config.showWebsite, facebook: config.showFacebook, instagram: config.showInstagram, telegram: config.showTelegram }
   return {
     social: buildPortalSocialLinks({ links: config.links, labels: config.linkLabels, show, language }),
