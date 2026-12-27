@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { createServer, transformWithEsbuild } from 'vite'
+import { createServer, transformWithEsbuild } from './viteTestServer.ts'
 import { closeBrowserFixture, closeCdpBrowser, removeBrowserProfile, waitForBrowser } from './browserProfileTeardown.ts'
 
 // Interaction contract for the shared pager, on the REAL control in headless Chrome, EN and KM, in all six layouts. Each is
