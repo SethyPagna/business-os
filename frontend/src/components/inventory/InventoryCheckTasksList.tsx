@@ -157,7 +157,7 @@ function mergedEntries(tasks: readonly InventoryCheckTask[], counts?: OutsideCou
 }
 
 /** The branch of a row, named only when the list shows several. It sits in the free space, so no column moves. */
-const RowBranch = ({ name }: { name?: string }) => name ? <span data-row-branch className="ml-auto max-w-[7rem] shrink-0 truncate pl-1 text-[11px] font-normal leading-relaxed text-gray-500 dark:text-gray-400">{name}</span> : null
+const RowBranch = ({ name }: { name?: string }) => name ? <span data-row-branch className="ml-auto min-w-0 max-w-[7rem] truncate pl-1 text-[11px] font-normal leading-relaxed text-gray-500 dark:text-gray-400">{name}</span> : null
 
 /** A count made outside a task: the task row's design, with "Count" in the number's place. */
 function CountRow({ count, t, busy, branch, onOpen, onApprove }: { count: InventoryCheckSession; t: Translator; busy: boolean; branch?: string; onOpen: () => void; onApprove: () => void }) {
