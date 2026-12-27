@@ -559,6 +559,23 @@ assert.deepEqual(telegram.formatReturnTelegramLines({
   'Refund: $10.25',
   'By: Za',
 ])
+// A refund names how it was paid back (owner, 27 Dec 2026): each method with its own amount, dollars and riel never added up.
+const refundOf = (refundParts, extra = {}) => telegram.formatReturnTelegramLines({ kind: 'customer', returnNumber: 'RET-3', items: [{ product: 'A', quantity: 1 }], refundUsd: 10, refundKhr: 20500, refundParts, ...extra })
+  .filter((line) => line.startsWith('Refund:'))
+const aba = { method: 'ABA', amount_usd: 10, amount_khr: 0, cash: 0 }, cash = { method: 'Cash', amount_usd: 0, amount_khr: 20500, cash: 1 }
+assert.deepEqual(refundOf([aba]), ['Refund: $10.00 (ABA)'])
+assert.deepEqual(refundOf([aba, cash]), ['Refund: $10.00 (ABA) + 20,500៛ (Cash)'])
+assert.deepEqual(refundOf([{ method: 'Cash', amount_usd: 5, amount_khr: 20500, cash: 1 }]), ['Refund: $5.00 · 20,500៛ (Cash)'], 'one method, both currencies')
+assert.deepEqual(refundOf([{ ...aba, amount_usd: 12, credit: 1 }, cash]), ['Refund: 20,500៛ (Cash)'], 'what paid for the new goods of an exchange was not given back')
+assert.deepEqual(refundOf([], { refundUsd: 0, refundKhr: 0, debtLoweredUsd: 5 }), [], 'only the debt went down: no refund line')
+assert.deepEqual(refundOf(undefined), ['Refund: $10.00 · 20,500៛'], 'a return from before the methods were asked reads as it always did')
+assert.deepEqual(refundOf([{ ...aba, method: 'ABA\nBy: somebody else' }]).length, 1, 'a method name cannot start a line of its own')
+// Cancelled or brought back: a refund by bank touches no drawer (refundUsd and refundKhr are 0), and the message still names it.
+const moved = (returns) => telegram.formatReturnStatusTelegramLines({ kind: 'customer', returns, nowMs: 0 })
+assert.ok(moved([{ returnNumber: 'RET-3', refundUsd: 0, refundKhr: 0, refundParts: [aba] }]).includes('Refund: $10.00 (ABA)'))
+assert.ok(moved([{ returnNumber: 'RET-3', refundUsd: 0, refundKhr: 20500, refundParts: [aba, cash] }, { returnNumber: 'RET-4', refundUsd: 3, refundKhr: 0 }]).join(' ')
+  .replace(/\s+/g, ' ').includes('RET-3 $10.00 (ABA) + 20,500៛ (Cash) • RET-4 $3.00'), 'a group: each return with its own methods, an older one with its amount')
+
 // A replacement-only return has no money. It used to say "Refund: none";
 // since Sep 6 2026 a line with nothing in it is not sent at all -- the same
 // zero-value rule the reports follow.

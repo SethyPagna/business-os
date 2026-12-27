@@ -3474,6 +3474,8 @@ export type TelegramReturnLine = {
   product: string; quantity: number; refundUsd?: number | null; receivedDate?: string | null; lot?: string | null
   stockAction?: string | null; branchOnHand?: number | null; totalOnHand?: number | null
 }
+/** One method of a refund. `credit` paid for the goods of an exchange: it is no money given back. */
+export type TelegramRefundPart = { method: string; amount_usd: number; amount_khr: number; credit?: 1 }
 export type TelegramReturnSummary = {
   kind: 'customer' | 'supplier'; createdAt?: string | null; returnNumber: string
   receiptNumber?: string | null; party?: string | null; branch?: string | null
@@ -3481,6 +3483,8 @@ export type TelegramReturnSummary = {
   items: TelegramReturnLine[]; refundUsd?: number | null; refundKhr?: number | null
   /** Part of a customer return that lowered a Not Paid sale's debt; refundUsd/refundKhr are then the cash part. */
   debtLoweredUsd?: number | null
+  /** How it was paid back, as the return stores it (returns.refund_payments); left out when the return names no methods. */
+  refundParts?: readonly TelegramRefundPart[] | null
   compensationUsd?: number | null; compensationKhr?: number | null; lossUsd?: number | null; lossKhr?: number | null
   replacements?: Array<{ product: string; quantity: number }>; by?: string | null
 }
@@ -3533,7 +3537,16 @@ export function formatTransferTelegramLines(transfer: TelegramTransferSummary): 
   ]
 }
 
+// `Refund: $10.00 (ABA) + 20,500៛ (Cash)`: every method with its own amount, in the form of the sale's Paid line.
+// A return from before the methods were asked has only its amount.
+function refundText(ret: { refundUsd?: number | null; refundKhr?: number | null; refundParts?: readonly TelegramRefundPart[] | null }): string {
+  const parts = (ret.refundParts ?? []).filter((part) => !part.credit && (part.amount_usd || part.amount_khr))
+  if (parts.length) return parts.map((part) => `${money(part.amount_usd, part.amount_khr)} (${cleanLine(part.method, 40)})`).join(' + ')
+  return Number(ret.refundUsd) || Number(ret.refundKhr) ? money(ret.refundUsd, ret.refundKhr) : ''
+}
+
 export function formatReturnTelegramLines(ret: TelegramReturnSummary): string[] {
+  const refund = refundText(ret)
   const items = ret.items.slice(0, TELEGRAM_MAX_ITEM_LINES).flatMap((item) => {
     const received = receivedDateText(item.receivedDate, item.lot)
     return telegramRowLines(`• ${cleanLine(item.product, 100)}`, [
@@ -3546,7 +3559,6 @@ export function formatReturnTelegramLines(ret: TelegramReturnSummary): string[] 
   })
   const replacements = (ret.replacements || []).slice(0, TELEGRAM_MAX_ITEM_LINES)
     .flatMap((rep) => telegramRowLines(`↔ ${cleanLine(rep.product, 100)}`, [String(Math.abs(Number(rep.quantity) || 0))]))
-  const hasMoney = (ret.refundUsd || 0) !== 0 || (ret.refundKhr || 0) !== 0
   return [
     `Date: ${formatBusinessDateTime(ret.createdAt)}`,
     `${ret.kind === 'supplier' ? 'SRET' : 'RET'}: ${ret.returnNumber}`,
@@ -3565,7 +3577,7 @@ export function formatReturnTelegramLines(ret: TelegramReturnSummary): string[] 
       // No refund money means no refund line. A settlement that moved no cash
       // (a replacement, a write-off) already says so on its own Settlement
       // line, so "Refund: none" was a line that stated nothing.
-      : (hasMoney ? `Refund: ${money(ret.refundUsd, ret.refundKhr)}` : ''),
+      : (refund ? `Refund: ${refund}` : ''),
     ret.kind === 'customer' && (ret.debtLoweredUsd || 0) > 0 ? `Debt lowered: ${usd(Number(ret.debtLoweredUsd))}` : '',
     ret.kind === 'supplier' && ((ret.lossUsd || 0) > 0 || (ret.lossKhr || 0) > 0) ? `Loss: ${money(ret.lossUsd, ret.lossKhr)}` : '',
     ret.by ? `By: ${ret.by}` : '',
@@ -3632,11 +3644,13 @@ export async function sendReturnTelegramEvent(env: Env, returnId: number, base: 
 // status NOW, so an undo of a cancel reports a restore without the caller
 // having to work out the direction.
 
-// refund*: the cash part only (what left, or comes back to, a drawer -- the shift drawer SQL); debtLoweredUsd: the
+// refundUsd, refundKhr: the cash part only (what left, or comes back to, a drawer -- the shift drawer SQL). refundParts: every
+// method, bank transfers too, when the return names them. debtLoweredUsd: the
 // part that lowered a Not Paid sale's debt instead (returns.owed_reduction_usd).
 export type TelegramReturnStatusRow = {
   returnNumber: string; receiptNumber?: string | null; party?: string | null; branch?: string | null
   refundUsd?: number | null; refundKhr?: number | null; debtLoweredUsd?: number | null
+  refundParts?: readonly TelegramRefundPart[] | null
 }
 
 /**
@@ -3650,23 +3664,22 @@ export function formatReturnStatusTelegramLines(input: { kind: 'customer' | 'sup
   const lines: string[] = [`Date: ${formatBusinessDateTime(null, input.nowMs ?? Date.now())}`]
   if (input.returns.length === 1) {
     const ret = input.returns[0]
-    const hasMoney = (Number(ret.refundUsd) || 0) !== 0 || (Number(ret.refundKhr) || 0) !== 0
+    const refund = input.kind === 'customer' ? refundText(ret) : ''
     lines.push(
       `${code}: ${ret.returnNumber}`,
       ret.receiptNumber ? `INV: ${ret.receiptNumber}` : '',
       ret.party ? `${partyLabel}: ${ret.party}` : '',
       ret.branch ? `Branch: ${ret.branch}` : '',
-      input.kind === 'customer' && hasMoney ? `Refund: ${money(ret.refundUsd, ret.refundKhr)}` : '',
+      refund ? `Refund: ${refund}` : '',
     )
   } else {
     // No cap needed: a grouped Returns action holds at most RETURN_BULK_LIMIT
     // (25) returns, and the sender below never passes more than that.
     for (const ret of input.returns) {
-      const hasMoney = (Number(ret.refundUsd) || 0) !== 0 || (Number(ret.refundKhr) || 0) !== 0
       lines.push(...telegramRowLines(`• ${cleanLine(ret.returnNumber, 40)}`, [
         ret.receiptNumber ? cleanLine(ret.receiptNumber, 40) : '',
         ret.party ? cleanLine(ret.party, 60) : '',
-        input.kind === 'customer' && hasMoney ? money(ret.refundUsd, ret.refundKhr) : '',
+        input.kind === 'customer' ? refundText(ret) : '',
       ].filter(Boolean)))
     }
   }
