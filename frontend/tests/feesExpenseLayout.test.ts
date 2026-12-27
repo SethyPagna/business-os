@@ -481,3 +481,61 @@ console.log('PASS expense grouping, detail actions, guarded delete/cancel and ac
   }
   console.log('PASS expenses page mounted: several types and branches, order of buttons, red amounts, Receipt ID, cashier')
 }
+
+// ---- The delete question shows the date as the app writes it, and the sale number in the list opens the sale. ----
+{
+  const harness = await createHarness({ localStorage: { 'bos_table_columns_reports-expenses-each': JSON.stringify(['linked_sale_receipt_number']) } })
+  const went: Array<[string, string | undefined]> = []
+  const app = {
+    page: 'sales', t: (key: string) => key, language: 'en', notify: () => {}, user: { id: 7 }, displayCurrency: 'usd',
+    fmtUSD: (value: unknown) => `$${value}`, fmtKHR: (value: unknown) => `${value}R`, khrToUsd: () => 0, usdToKhr: () => 0,
+    can: () => true, getPermissionTier: () => 'full', navigateTo: (page: string, anchor?: string) => { went.push([page, anchor]) },
+  }
+  const fee = { id: 1, fee_type: 'expense', label: 'Lunch', amount_usd: 3, amount_khr: 0, fee_date: '2026-09-11', sale_id: 12, sale_receipt_number: 'R-12', branch_id: 1, branch_name: 'Main', delivery_contact_id: null, notes: null, created_by: 7, created_by_name: 'Sok', created_at: '2026-09-11T01:02:03.000Z', updated_at: '2026-09-11T01:02:03.000Z' }
+  const byAttr = (name: string) => (node: MemoryNode) => node.getAttribute(name) !== null
+  try {
+    const page = await harness.mount({
+      component: 'components/fees/FeesPage.tsx', app,
+      doubles: {
+        'api/feesTransport.ts': { getFees: async () => ({ fees: [fee], total: 1, limit: 20, offset: 0, summary: [] }), getFeesReport: async () => ({}), getFeeTypes: async () => ({ types: [] }) },
+        'api/branchTransport.ts': { getBranches: async () => [] },
+      },
+    })
+    const row = () => page.find((n) => n.tagName === 'TR' && n.getAttribute('data-clickable') === 'true', 'row')
+    const link = row().querySelector('a')
+    assert.ok(link, 'the sale number in the list is a link')
+    assert.match(link.textContent, /R-12/)
+    await page.click(link)
+    assert.deepEqual(went, [['sales', 'hub:sales:sales']])
+    assert.equal(page.findAll(byAttr('data-expense-detail')).length, 0, 'the link does not open the row')
+    await page.call(row(), 'onKeyDown', [{ key: 'Enter', target: row().querySelector('a'), currentTarget: row(), preventDefault() { assert.fail('Enter on the link is the link\'s own') } }])
+    assert.equal(page.findAll(byAttr('data-expense-detail')).length, 0)
+    await page.click(row())
+    await page.click(page.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'Delete', 'Delete'))
+    assert.match(page.text(), /11\/09\/2026/)
+    assert.doesNotMatch(page.text(), /2026-09-11/, 'no ISO date in the delete question')
+    await page.unmount()
+
+    const report = await harness.mount({
+      component: 'components/sales/reports/ExpensesReport.tsx', app,
+      doubles: {
+        'api/feesTransport.ts': { getFeesReport: async () => ({}) },
+        'api/reportsTransport.ts': { getBusinessSummaryExpensesPage: async () => ({ rows: [{ id: 1, date: '2026-09-11', type: 'expense', label: 'Lunch', linked_sale_receipt_number: 'R-12', amount_usd: 3 }] }) },
+      },
+      props: {
+        view: { id: 'expenses', labelKey: 'rpt_expenses', fallback: 'Expenses' }, filters: { startDate: '2026-09-11', endDate: '2026-09-11', startTime: '', endTime: '' },
+        search: '', options: {}, style: 'table', fmtMoney: (usd: number) => `$${usd}`, khrToUsd: () => 0, tr: (_key: string, fallback: string) => fallback, t: (key: string) => key,
+        perms: {}, canExport: () => true, compact: false, onDrill: () => {}, onOptionsChange: () => {},
+      },
+    })
+    await report.click(report.find((n) => n.tagName === 'BUTTON' && n.textContent === 'Each expense', 'Each expense'))
+    const receipt = report.find((n) => n.tagName === 'A' && n.textContent === 'R-12', 'receipt link')
+    went.length = 0
+    await report.click(receipt)
+    assert.deepEqual(went, [['sales', 'hub:sales:sales']], 'the report receipt opens the sale')
+    await report.unmount()
+  } finally {
+    await harness.close()
+  }
+  console.log('PASS delete question date and sale links mounted')
+}

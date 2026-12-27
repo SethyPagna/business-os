@@ -14,6 +14,8 @@ import { downloadCSV } from '../../../utils/csv.ts'
 import { openPrintExport } from '../../../utils/exportOptions.ts'
 import { fmtDateOnly } from '../../../utils/formatters.ts'
 import { FEE_TYPE_OPTIONS } from '../../fees/FeeForm.tsx'
+import { useApp } from '../../../AppContext.tsx'
+import EntityLink, { type EntityNavigate } from '../../shared/EntityLink.tsx'
 import { Button, Fold } from '../../shared/kit'
 import ReportExportMenu from './ReportExportMenu.tsx'
 import { RailChip } from '../../shared/kit/ChipRail.tsx'
@@ -89,6 +91,7 @@ function moneyColumns<Row extends Money>(tr: Tr, totalUsd: number): Array<Report
 
 export default function ExpensesReport(p: ReportViewProps) {
   const { tr, fmtMoney, style, filters, view, search } = p
+  const { navigateTo, can } = (useApp() || {}) as { navigateTo?: EntityNavigate; can?: (permission: string, action: string) => boolean }
   const [mode, setMode] = useState<Mode>('days')
   const params = useMemo(() => reportQueryParams(filters, view), [filters, view])
   const depsKey = JSON.stringify(params)
@@ -146,7 +149,12 @@ export default function ExpensesReport(p: ReportViewProps) {
     { key: 'label', label: tr('rpt_label', 'Label'), value: (r) => r.label || '—' },
     { key: 'type', label: tr('type', 'Type'), value: (r) => feeTypeLabel(r.type, tr) },
     { key: 'branch', label: tr('branch', 'Branch'), value: (r) => r.branch, defaultVisible: false },
-    { key: 'linked_sale_receipt_number', label: tr('receipt', 'Receipt'), value: (r) => r.linked_sale_receipt_number, defaultVisible: false },
+    {
+      key: 'linked_sale_receipt_number', label: tr('receipt', 'Receipt'), value: (r) => r.linked_sale_receipt_number, defaultVisible: false,
+      render: (r) => r.linked_sale_receipt_number && navigateTo && can?.('sales', 'view')
+        ? <EntityLink page="sales" anchor="hub:sales:sales" search={r.linked_sale_receipt_number} navigate={navigateTo}>{r.linked_sale_receipt_number}</EntityLink>
+        : r.linked_sale_receipt_number || '—',
+    },
     { key: 'notes', label: tr('rpt_notes', 'Notes'), value: (r) => r.notes, defaultVisible: false },
     { key: 'amount', label: tr('amount', 'Amount'), kind: 'money', value: (r) => r.amount_usd, khr: (r) => r.amount_khr, emphasis: true },
   ]

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { stripTypeScriptTypes } from 'node:module'
 import { nativeChangeAmounts, roundMoney2 } from '../src/utils/moneyPrecision.ts'
 import { rielCashAmountValid } from '../src/utils/saleStatusResolution.ts'
-import { createHarness, type MemoryNode } from './mountedComponentHarness.ts'
+import { createHarness, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const read = (relative: string) => fs.readFileSync(path.resolve(here, relative), 'utf8')
@@ -40,7 +40,7 @@ assert.match(formSource, /receipt, customer, phone, product, SKU or barcode/, 't
 assert.match(formSource, /rows\.filter\(\(sale\) => feeSaleBranchCanCarryExpense\(allBranchesRef\.current, sale\.branch_id\)\)/, 'only sales at a selling branch (by role, not by name) appear as link candidates')
 assert.doesNotMatch(formSource, /branchCanSell\(sale\.branch_name\)/, 'a sale snapshot name never decides whether it can carry an expense')
 assert.match(formSource, /set\('sale_id', String\(sale\.id\)\)[\s\S]*set\('branch_id', String\(sale\.branch_id\)\)/, 'choosing a sale carries its exact id and branch together')
-assert.match(formSource, /Sale ID #\{selectedSale\.id\}/, 'the selected sale keeps its database id visible')
+assert.match(formSource, /formatSaleOptionLabel\(selectedSale, fmtUSD, t\('sale'\) \|\| 'Sale'\)/, 'the selected sale is named by its receipt number, or its sale number')
 assert.match(formSource, /role="listbox"[\s\S]*role="option"/, 'the search results expose listbox semantics')
 assert.doesNotMatch(formSource, /id="fee-sale-id"/, 'staff are not asked to type an unverified numeric sale id')
 assert.match(formSource, /directory\.filter\(\(row\) => branchCanSellNow\(row\)\)/, 'manual expenses offer only active branches that sell by role')
@@ -215,4 +215,62 @@ console.log('PASS fee picker, exact recovery and busy modal lifecycle contract')
     await harness.close()
   }
   console.log('PASS expense form mounted: wrong date and riel block the save at the field, field refusals show there')
+}
+
+// ---- One X and no Cancel, a branch choice only when there is one, the shop's money and receipt numbers (27 Dec 2026). ----
+{
+  const harness = await createHarness()
+  const saved: Array<Record<string, unknown>> = []
+  const app = { t: (key: string) => key, language: 'en', notify: () => {}, fmtUSD: (value: unknown) => `USD<${value}>` }
+  const main = { id: 1, name: 'Main', role: 'shop', is_active: true }
+  const open = async (branches: unknown[], fee: Record<string, unknown> | null, sales: unknown[] = []) => harness.mount({
+    component: 'components/fees/FeeForm.tsx', app,
+    doubles: {
+      'api/feesTransport.ts': { getFeeLabels: async () => ({ labels: [] }), getFeeTypes: async () => ({ types: [] }), getPendingFeeCreate: () => null },
+      'api/branchTransport.ts': { getBranches: async () => branches },
+      'api/salesTransport.ts': { getSales: async () => sales },
+    },
+    props: { fee, actorId: 7, onClose: () => {}, onSave: async (payload: Record<string, unknown>) => { saved.push(payload) } },
+  })
+  const fee = { id: 4, fee_type: 'expense', label: 'Lunch', amount_usd: 2, amount_khr: 0, fee_date: '2026-09-11', sale_id: null, branch_id: 1, delivery_contact_id: null, notes: null, created_by: 1, created_by_name: 'Sok', created_at: '2026-09-11T01:00:00Z', updated_at: '2026-09-11T01:00:00Z' }
+  const picker = (surface: MountedSurface) => surface.findAll((n: MemoryNode) => n.getAttribute('id') === 'fee-branch').length
+  const save = (surface: MountedSurface) => surface.call(surface.find((n: MemoryNode) => n.tagName === 'FORM', 'form'), 'onSubmit', [{ preventDefault() {} }])
+  try {
+    let surface = await open([main], fee)
+    assert.equal(surface.findAll((n: MemoryNode) => n.tagName === 'BUTTON' && n.textContent === 'cancel').length, 0, 'the X of the window is the one way out')
+    assert.equal(picker(surface), 0, 'one branch: no branch choice')
+    await save(surface)
+    assert.equal(saved.at(-1)?.branch_id, 1, 'the saved branch is the same')
+    await surface.unmount()
+
+    surface = await open([main], null)
+    assert.equal(picker(surface), 0)
+    await surface.type(surface.find((n: MemoryNode) => n.getAttribute('id') === 'fee-amount-usd', 'usd'), '3')
+    await save(surface)
+    assert.equal(saved.at(-1)?.branch_id, 1, 'a new expense takes the one branch')
+    await surface.unmount()
+
+    surface = await open([main, { id: 2, name: 'Second', role: 'shop', is_active: true }], fee)
+    assert.equal(picker(surface), 1, 'two branches: the choice is drawn')
+    await surface.unmount()
+
+    surface = await open([main, { id: 9, name: 'Old', is_active: false }], { ...fee, branch_id: 9 })
+    assert.equal(picker(surface), 1, 'an expense of a closed branch still shows where it is')
+    await surface.unmount()
+
+    const sales = [{ id: 12, receipt_number: 'R-12', total_usd: 5, branch_id: 1, branch_name: 'Main' }]
+    surface = await open([main], { ...fee, sale_id: 12 }, sales)
+    const text = surface.text()
+    assert.match(text, /R-12/, 'the sale is named by its receipt number')
+    assert.match(text, /USD<5>/, 'its total in the shop money format')
+    assert.doesNotMatch(text, /Sale ID/)
+    await surface.unmount()
+
+    surface = await open([main], { ...fee, sale_id: 12 }, [{ ...sales[0], receipt_number: null }])
+    assert.match(surface.text(), /sale #12/, 'no receipt number: the sale number, in the language of the page')
+    await surface.unmount()
+  } finally {
+    await harness.close()
+  }
+  console.log('PASS expense form mounted: no Cancel, one branch is not asked, shop money, receipt numbers')
 }

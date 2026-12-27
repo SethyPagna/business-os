@@ -64,7 +64,7 @@ import ExportMenu from '../shared/ExportMenu.tsx'
 import SectionExportAction from '../shared/SectionExportAction.tsx'
 import { makeReportMoneyFormatter } from '../../utils/reportMoney.ts'
 import { todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker'
-import { fmtClock24 } from '../../utils/formatters.ts'
+import { fmtClock24, fmtDateOnly } from '../../utils/formatters.ts'
 import { columnsFromRows } from '../../utils/exportOptions.ts'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
@@ -760,7 +760,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
         message: tr('delete_fee_confirm', 'Delete this expense record? This cannot be undone.'),
         items: [
           { label: tr('fee_label', 'Label'), value: fee.label || `#${fee.id}` },
-          { label: tr('fee_date', 'Date'), value: fee.fee_date },
+          { label: tr('fee_date', 'Date'), value: fmtDateOnly(fee.fee_date) },
           { label: tr('amount', 'Amount'), value: fmtUSD(fee.amount_usd) },
         ],
         confirmLabel: tr('delete', 'Delete'),
@@ -1015,7 +1015,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
                     <td colSpan={5} className="!py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-200">{formatFeeDate(group.date)}</td>
                   </tr>
                   {group.rows.map((fee) => (
-                  <tr key={feeRowKey(fee)} data-clickable="true" tabIndex={0} onClick={() => openDetail(fee)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openDetail(fee) } }}>
+                  <tr key={feeRowKey(fee)} data-clickable="true" tabIndex={0} onClick={() => openDetail(fee)} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openDetail(fee) } }}>
                     <td className="relative whitespace-nowrap text-slate-500 dark:text-slate-400"><PendingReviewTag section="fees" entityType="fee" ids={[fee.id]} className="-left-px top-1" />{fmtClock24(fee.created_at)}</td>
                     <td className="whitespace-nowrap">
                       <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${feeTypeToneClass(fee.fee_type)}`} title={fee.kind === 'sale_delivery' ? tr('expense_from_sale', 'From a sale') : undefined}>
@@ -1032,7 +1032,16 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
                         {fee.sale_receipt_number || fee.sale_id ? (
                           <span className="inline-flex min-w-0 items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                             <Receipt className="h-3 w-3 shrink-0" />
-                            <span className="detail-scroll-text">{expenseSaleLabel(fee.sale_receipt_number, fee.sale_id, tr('sale', 'Sale'))}</span>
+                            {canViewSales && navigateTo && fee.sale_id ? (
+                              // A press on the link is the link's alone, also with a modifier key (a new tab).
+                              <span className="min-w-0" onClick={(event) => event.stopPropagation()}>
+                                <EntityLink page="sales" anchor="hub:sales:sales" {...saleLinkTarget(fee.sale_id, fee.sale_receipt_number)} navigate={navigateTo} className="detail-scroll-text">
+                                  {expenseSaleLabel(fee.sale_receipt_number, fee.sale_id, tr('sale', 'Sale'))}
+                                </EntityLink>
+                              </span>
+                            ) : (
+                              <span className="detail-scroll-text">{expenseSaleLabel(fee.sale_receipt_number, fee.sale_id, tr('sale', 'Sale'))}</span>
+                            )}
                           </span>
                         ) : null}
                         {feePerson(fee) ? (

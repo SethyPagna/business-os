@@ -13,7 +13,6 @@ import { isDraftAuthorityCurrent, type DraftAuthority } from '../../utils/draftA
 import { useFrozenDraftAuthority } from '../../utils/useFrozenDraftAuthority.ts'
 import DraftAuthorityNotice from '../shared/DraftAuthorityNotice.ts'
 import { parseServerTimestampMs } from '../../utils/formatters.ts'
-import { useModalClose } from '../shared/modalCloseContext.ts'
 import AppSelect from '../shared/AppSelect.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import SearchInput from '../shared/SearchInput.tsx'
@@ -69,16 +68,15 @@ type SaleSearchRow = {
   branch_name?: string | null
 }
 
-function formatSaleOptionLabel(sale: SaleSearchRow): string {
-  const receipt = sale.receipt_number || `#${sale.id}`
-  const parts = [receipt]
+function formatSaleOptionLabel(sale: SaleSearchRow, fmtUSD: (value: unknown) => string, saleWord: string): string {
+  const parts = [sale.receipt_number || `${saleWord} #${sale.id}`]
   if (sale.customer_name) parts.push(sale.customer_name)
-  if (sale.total_usd != null) parts.push(`$${Number(sale.total_usd).toFixed(2)}`)
+  if (sale.total_usd != null) parts.push(fmtUSD(sale.total_usd))
   return parts.join(' \u2022 ')
 }
 
 type TranslateFn = (key: string) => string | undefined
-const useApp = useAppHook as unknown as () => { t: TranslateFn }
+const useApp = useAppHook as unknown as () => { t: TranslateFn; fmtUSD: (value: unknown) => string }
 
 export const FEE_TYPE_OPTIONS: { value: FeeType; labelKey: string; fallback: string }[] = [
   { value: 'tax', labelKey: 'fee_type_tax', fallback: 'Tax' },
@@ -269,7 +267,7 @@ export function feeFormInteractionLocked(saving: boolean, pending: PendingFeeCre
 }
 
 export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, onClose, onInteractionLockChange, conflicted = false, onReloadLatest, draftAuthority }: FeeFormProps) {
-  const { t } = useApp()
+  const { t, fmtUSD } = useApp()
   const { askToConfirm, confirmDialog } = useConfirmDialog(t)
   // Frozen when the form opens: the draft key is never recomputed from the
   // live account and server, so a sync-server switch under an open form cannot
@@ -302,7 +300,6 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
   const savedRef = useRef(false)
   const dirtyRef = useRef(false)
   dirtyRef.current = (dirty || !!restoredDraftRef.current || !!pendingCreate) && !savedRef.current
-  const requestClose = useModalClose(onClose)
   useEffect(() => registerDirtyWork({
     key: feeFormWorkKey(fee?.id),
     pageId: 'sales',
@@ -480,6 +477,9 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
     }
     return [{ value: '', label: t('select_branch') || 'Select Shop' }, ...options]
   })()
+
+  // One branch and the expense is already on it: nothing to choose.
+  const branchChoice = !(branches.length === 1 && form.branch_id === String(branches[0].id))
 
   const handleSave = async () => {
     if (savingRef.current) return
@@ -690,8 +690,8 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
         {selectedSale ? (
           <div className="flex min-h-11 items-center justify-between gap-3 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm dark:border-emerald-700 dark:bg-emerald-950/30">
             <div className="min-w-0">
-              <div className="detail-scroll-text font-semibold text-emerald-900 dark:text-emerald-100">{formatSaleOptionLabel(selectedSale)}</div>
-              <div className="text-xs text-emerald-700 dark:text-emerald-300">Sale ID #{selectedSale.id}{selectedSale.branch_name ? ` · ${selectedSale.branch_name}` : ''}</div>
+              <div className="detail-scroll-text font-semibold text-emerald-900 dark:text-emerald-100">{formatSaleOptionLabel(selectedSale, fmtUSD, t('sale') || 'Sale')}</div>
+              {selectedSale.branch_name ? <div className="text-xs text-emerald-700 dark:text-emerald-300">{selectedSale.branch_name}</div> : null}
             </div>
             <button
               type="button"
@@ -727,8 +727,8 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => pickSale(sale)}
                   >
-                    <span className="block font-medium">{formatSaleOptionLabel(sale)}</span>
-                    <span className="block text-xs text-gray-500">Sale ID #{sale.id}{sale.branch_name ? ` · ${sale.branch_name}` : ''}</span>
+                    <span className="block font-medium">{formatSaleOptionLabel(sale, fmtUSD, t('sale') || 'Sale')}</span>
+                    {sale.branch_name ? <span className="block text-xs text-gray-500">{sale.branch_name}</span> : null}
                   </button>
                 )) : (
                   <div className="px-3 py-2 text-sm text-gray-500">{t('no_results') || 'No Shop sales found'}</div>
@@ -759,9 +759,9 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
         {dateWrong ? <p className="ui-error-field mt-1" role="alert" data-fee-date-error>{t('date_entry_invalid') || 'Enter the date as dd/mm/yyyy (day first).'}</p> : null}
       </div>
 
-      <div>
+      {branchChoice ? <div>
         <label htmlFor="fee-branch" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-          {t('branch') || 'Shop'}<RequiredMark />
+          {t('branch') || 'Branch'}<RequiredMark />
         </label>
         <AppSelect
           id="fee-branch"
@@ -772,9 +772,9 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
           onChange={(value) => set('branch_id', value as string)}
         />
         {touched && !form.branch_id.trim() ? (
-          <p className="mt-1 text-xs text-red-500">{t('select_branch') || 'Select the Shop branch.'}</p>
+          <p className="mt-1 text-xs text-red-500">{t('select_branch') || 'Select Branch'}</p>
         ) : null}
-      </div>
+      </div> : null}
 
       <div>
         <label htmlFor="fee-notes" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -793,7 +793,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
       </fieldset>
 
       {/* Sticky footer: pinned to the bottom of Modal.tsx's scrollable area
-          (.modal-scroll) so Save/Cancel stay reachable without scrolling to
+          (.modal-scroll) so Save stays reachable without scrolling to
           the end of the form on small screens. -mx-5 -mb-5 cancels the
           modal's own p-5 padding so the bar spans full width and sits flush
           against the bottom edge; px-5 pb-5 pt-4 puts it back inside the bar. */}
@@ -809,13 +809,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
           <button className="btn-secondary" type="button" disabled={saving} onClick={discardPending}>
             {t('discard_retry') || 'Discard retry'}
           </button>
-        ) : (
-          /* Cancel is a dismissal: through the modal's guard, not straight
-             to onClose (S4-21). */
-          <button className="btn-secondary" type="button" disabled={saving} onClick={requestClose}>
-            {t('cancel') || 'Cancel'}
-          </button>
-        )}
+        ) : null}
       </div>
       {confirmDialog}
     </form>
