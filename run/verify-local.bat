@@ -10,7 +10,7 @@ REM  wrangler, never touches D1, never pushes secrets, never deploys -- use
 REM  this after pulling in a change to confirm it actually installs,
 REM  typechecks, passes its tests, and builds, without cutting a release.
 REM  See ops\scripts\powershell\verify-local.ps1 for the implementation.
-REM  For an actual release, use run\full-automation.bat instead.
+REM  An actual release is made on GitHub: see DEPLOY.md.
 REM ==========================================================================
 
 if defined BUSINESS_OS_REPO_ROOT (

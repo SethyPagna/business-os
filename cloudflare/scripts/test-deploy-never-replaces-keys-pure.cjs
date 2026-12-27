@@ -58,9 +58,10 @@ check('the old command stops with one sentence that names the release on GitHub'
   assert.equal(guard({ BUSINESS_OS_FIRST_SETUP: '1' }).status, 0)
 })
 
-check('npm run deploy:full asks before it does anything', () => {
-  const script = JSON.parse(read('cloudflare', 'package.json')).scripts['deploy:full']
-  assert.ok(script.startsWith('node scripts/first-setup-only.cjs && '), script)
+check('every npm command that sends the secrets and publishes asks before it does anything', () => {
+  const scripts = Object.entries(JSON.parse(read('cloudflare', 'package.json')).scripts).filter(([, script]) => /secrets:sync/.test(script))
+  assert.deepEqual(scripts.map(([name]) => name).sort(), ['deploy:full', 'deploy:full:free'])
+  for (const [name, script] of scripts) assert.ok(script.startsWith('node scripts/first-setup-only.cjs && '), name)
 })
 
 check('the one-command release for Windows asks before its first step', () => {

@@ -42,9 +42,12 @@ account_id = "743e5b727d139e85ed11679097f6f99e"
 # (Historical record: the outage happened on the OLD domain above, before
 # leangbeauty.com existed -- do not "update" it in a rename sweep.)
 #
-# Worth remembering if the shop ever goes dark again with a healthy Worker:
-# flipping this to true and deploying restores access in about a minute,
-# independent of DNS.
+# If the domain stops resolving again, workers_dev = true does NOT bring the
+# till back: a *.workers.dev name serves only the public shop, because the
+# staff app and its sign-in answer only on a name that starts with "admin."
+# (src/lib/publicHostGate.ts). A second way in for staff is a second domain
+# with admin.<that domain> added below as a custom domain, with the deploy
+# token allowed for that domain's zone.
 workers_dev = false
 
 # leangbeauty.com (bought Aug 2026, registered on this Cloudflare account) is
