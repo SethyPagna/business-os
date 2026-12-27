@@ -640,6 +640,10 @@ assert.ok(!/Broken|Lost|incl\. losses/.test(partsOf(undefined).join('\n')))
 assert.equal((telegramSource.match(/removalLossParts: removalLossPartsOf\(totals\)/g) || []).length, 3, 'the day report, the shift report and the overview after it')
 assert.equal((telegramSource.match(/sales\.push\(\.\.\.removalLossRows\(/g) || []).length, 3)
 
+// Stock that left without a recorded cost is no money, but it is said how many rows it was.
+const uncosted = telegram.formatShiftReport('Shop', closedThenCancelled, { ...lossFigures, removalLossUsd: 0, removalLossUnvaluedRows: 3, removalLossParts: { broken: 0, lost: 0, unsorted: 0, revenueInclUsd: 25, profitInclUsd: 15 } }, Date.parse('2026-09-05T12:00:00.000Z')).split('\n')
+assert.deepEqual(uncosted.filter((line) => /Loss|loss/.test(line)), ['· Loss/ខាតបង់: $0.00 (3?)'])
+
 // Zero, and ABSENT, both print nothing: a $0.00 Loss row would assert that
 // nothing was destroyed, and the kernel omits the key entirely when it could
 // not scope the window (older Worker, or a filtered/non-admin totals reply).

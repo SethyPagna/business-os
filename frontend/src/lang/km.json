@@ -6855,6 +6855,7 @@
   "loss_broken": "ខូច",
   "loss_lost": "បាត់",
   "loss_units": "{count} ឯកតា",
+  "loss_units_one": "1 ឯកតា",
   "loss_unsorted": "ខាតបង់ មិនទាន់ចាត់ប្រភេទ",
   "rpt_removal_loss": "ខាតបង់ (ស្តុកដកចេញ)",
   "rpt_revenue_after_losses": "ចំណូលរួមខាតបង់",

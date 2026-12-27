@@ -1,6 +1,8 @@
 // The points a chart draws. Up to 180 days are drawn day by day; a longer range is added up per week, and past 180 weeks per month,
 // so that no sale, refund or loss of the range is left out of the picture and every total can still be read from it.
 
+import { fmtDateOnly } from '../../utils/formatters.ts'
+
 export interface ChartPeriod { period?: string; period_label?: string }
 
 export const CHART_POINT_LIMIT = 180
@@ -30,6 +32,10 @@ function addUp<T extends ChartPeriod>(rows: T[], periodOf: (day: string) => stri
 export function chartPeriods<T extends ChartPeriod>(rows: T[] | null | undefined, limit = CHART_POINT_LIMIT): T[] {
   const list = (rows ?? []).filter(Boolean)
   if (list.length <= limit || !list.every((row) => isDay(row.period))) return list
-  const weeks = addUp(list, mondayOf, (monday) => `${monday} – ${iso(Date.parse(`${monday}T00:00:00Z`) + 6 * DAY)}`)
+  const days = list.map((row) => row.period as string).sort(), first = days[0], last = days[days.length - 1]
+  const weeks = addUp(list, mondayOf, (monday) => {
+    const sunday = iso(Date.parse(`${monday}T00:00:00Z`) + 6 * DAY)
+    return `${fmtDateOnly(monday < first ? first : monday)} – ${fmtDateOnly(sunday > last ? last : sunday)}`
+  })
   return weeks.length <= limit ? weeks : addUp(list, (day) => day.slice(0, 7), (month) => month)
 }

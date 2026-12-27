@@ -34,7 +34,8 @@ const step = Math.ceil(400 / CHART_POINT_LIMIT)
 assert.equal(rows(400).filter((row, index) => index % step === 0 && row.removal_loss_usd).length, 0)
 
 const weeks = chartPeriods(rows(200)) as Row[]
-assert.deepEqual([weeks[0].period, weeks[0].period_label, weeks[1].period], ['2024-12-30', '2024-12-30 – 2025-01-05', '2025-01-06'], 'a week begins on Monday and says its days')
+assert.deepEqual([weeks[0].period, weeks[0].period_label, weeks[1].period], ['2024-12-30', '01/01/2025 – 05/01/2025', '2025-01-06'], 'a week begins on Monday and names only days of the range')
+assert.equal(weeks[weeks.length - 1].period_label, '14/07/2025 – 19/07/2025')
 
 for (const chart of ['LineChart', 'BarChart']) assert.match(readFileSync(new URL(`../src/components/dashboard/charts/${chart}.tsx`, import.meta.url), 'utf8'), /period_label \|\|/, `${chart} names the week`)
 assert.match(readFileSync(new URL('../src/components/dashboard/Dashboard.tsx', import.meta.url), 'utf8'), /chartRenderData = useMemo\(\(\) => chartPeriods\(chartData\)/)

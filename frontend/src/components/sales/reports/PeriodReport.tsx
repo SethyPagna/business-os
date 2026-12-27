@@ -46,7 +46,7 @@ import {
   type SortState,
 } from './reportModel.ts'
 import { exportMenuItems, rangeSubtitle, tableLabels, type ReportViewProps } from './reportTypes.ts'
-import { useIncludeLosses } from '../../../utils/lossView.ts'
+import { lossLabels, useIncludeLosses } from '../../../utils/lossView.ts'
 import IncludeLossesSwitch from '../../shared/IncludeLossesSwitch.tsx'
 
 export interface PeriodRow extends ReportTotals {
@@ -91,9 +91,13 @@ export default function PeriodReport(p: ReportViewProps) {
   // would make the column silently short, so the columns appear only when
   // EVERY row carries it.
   const showLosses = rows.length > 0 && rows.every((r) => hasRemovalLosses(r))
-  // The switch puts revenue and profit with the losses taken off in the place of the two; the losses themselves are columns of a range that has any.
+  // The switch changes what the Revenue and Profit columns say, under the names of the figures with the losses taken off: the same two columns, so that a
+  // person's own choice of columns stays. The losses themselves are columns of a range that has any.
   const includeLosses = useIncludeLosses() && showLosses
   const anyLoss = showLosses && rows.some((r) => r.removal_loss_usd)
+  const incl = lossLabels(tr)
+  const profitOf = (r: ReportTotals) => num(includeLosses ? r.profit_after_losses_usd : r.profit_usd)
+  const basisOf = (r: ReportTotals) => (includeLosses && options.basis === 'revenue' ? num(r.revenue_after_losses_usd) : basisValue(r, options.basis))
   const basisLabel = tr(BASIS_LABELS[options.basis].key, BASIS_LABELS[options.basis].fallback)
   const fmtDate = (iso: string) => fmtDateOnly(iso)
 
@@ -105,17 +109,15 @@ export default function PeriodReport(p: ReportViewProps) {
       { key: 'gross_sales_usd', label: tr('rpt_total_sales', 'Total sales'), kind: 'money', value: (r) => r.gross_sales_usd + r.item_discount_usd, defaultVisible: options.basis === 'gross', emphasis: options.basis === 'gross' },
       { key: 'discounts', label: tr('discounts', 'Discounts'), kind: 'money', value: (r) => r.total_discount_usd, defaultVisible: false },
       { key: 'refund_usd', label: tr('refunds', 'Refunds'), kind: 'money', value: (r) => r.refund_usd },
-      { key: 'revenue_usd', label: tr('revenue', 'Revenue'), kind: 'money', value: (r) => r.revenue_usd, defaultVisible: !includeLosses, emphasis: options.basis === 'revenue' },
-      includeLosses ? { key: 'revenue_after_losses_usd', label: tr('rpt_revenue_after_losses', 'Revenue incl. losses'), kind: 'money', value: (r) => r.revenue_after_losses_usd ?? null, emphasis: options.basis === 'revenue' } : null,
+      { key: 'revenue_usd', label: includeLosses ? incl.revenue : tr('revenue', 'Revenue'), kind: 'money', value: (r) => (includeLosses ? r.revenue_after_losses_usd ?? null : r.revenue_usd), emphasis: options.basis === 'revenue' },
       { key: 'pending_revenue_usd', label: tr('rpt_pending_credit', 'Not Paid'), kind: 'money', value: (r) => r.pending_revenue_usd, defaultVisible: false },
       { key: 'revenue_without_not_paid_usd', label: tr('revenue_paid_only', 'Revenue (paid only)'), kind: 'money', value: (r) => r.revenue_without_not_paid_usd, defaultVisible: false },
       { key: 'not_paid_owed_usd', label: tr('not_paid_owed', 'Still owed'), kind: 'money', value: (r) => r.not_paid_owed_usd, defaultVisible: false },
       { key: 'collected_total_usd', label: tr('collected_total', 'Collected total'), kind: 'money', value: (r) => r.collected_total_usd, defaultVisible: options.basis === 'collected', emphasis: options.basis === 'collected' },
       { key: 'avg_order_usd', label: tr('avg_order', 'Avg order'), kind: 'money', value: (r) => r.avg_order_usd, defaultVisible: false },
       showProfit ? { key: 'cost_usd', label: tr('cost', 'Cost'), kind: 'money', value: (r) => r.cost_usd ?? null, defaultVisible: false } : null,
-      showProfit ? { key: 'profit_usd', label: profitLabel(totals, tr), kind: 'money', value: (r) => r.profit_usd ?? null, defaultVisible: !includeLosses } : null,
-      includeLosses && showProfit ? { key: 'profit_after_losses_usd', label: tr('rpt_profit_after_losses', 'Profit incl. losses'), kind: 'money', value: (r) => r.profit_after_losses_usd ?? null } : null,
-      showProfit ? { key: 'margin_pct', label: tr('rpt_margin', 'Margin'), kind: 'pct', value: (r) => pct(num(r.profit_usd), basisValue(r, options.basis)) } : null,
+      showProfit ? { key: 'profit_usd', label: includeLosses ? incl.profit : profitLabel(totals, tr), kind: 'money', value: (r) => (includeLosses ? r.profit_after_losses_usd : r.profit_usd) ?? null } : null,
+      showProfit ? { key: 'margin_pct', label: tr('rpt_margin', 'Margin'), kind: 'pct', value: (r) => pct(profitOf(r), basisOf(r)) } : null,
       // Stock removed entirely, at cost, per period -- the same three figures
       // the row's own fold and the Overview statement show, as columns so the
       // periods can be compared side by side. Shown when the range has a loss
@@ -126,10 +128,10 @@ export default function PeriodReport(p: ReportViewProps) {
         rows.some((r) => r.removal_loss_unsorted_usd) ? { key: 'removal_loss_unsorted_usd', label: tr('loss_unsorted', 'Loss, not sorted'), kind: 'money' as const, value: (r: PeriodRow) => r.removal_loss_unsorted_usd ?? null } : null,
       ] : []),
       showLosses ? { key: 'removal_loss_usd', label: tr('rpt_removal_loss', 'Losses (stock removed)'), kind: 'money', value: (r) => r.removal_loss_usd ?? null, defaultVisible: anyLoss } : null,
-      showLosses && !includeLosses ? { key: 'revenue_after_losses_usd', label: tr('rpt_revenue_after_losses', 'Revenue incl. losses'), kind: 'money', value: (r) => r.revenue_after_losses_usd ?? null, defaultVisible: false } : null,
+      showLosses ? { key: 'revenue_after_losses_usd', label: tr('rpt_revenue_after_losses', 'Revenue incl. losses'), kind: 'money', value: (r) => r.revenue_after_losses_usd ?? null, defaultVisible: false } : null,
       // Only when profit itself survived: a profit-including-losses built on an
       // absent profit would be the loss printed as a business result.
-      showLosses && showProfit && !includeLosses ? { key: 'profit_after_losses_usd', label: tr('rpt_profit_after_losses', 'Profit incl. losses'), kind: 'money', value: (r) => r.profit_after_losses_usd ?? null, defaultVisible: false } : null,
+      showLosses && showProfit ? { key: 'profit_after_losses_usd', label: tr('rpt_profit_after_losses', 'Profit incl. losses'), kind: 'money', value: (r) => r.profit_after_losses_usd ?? null, defaultVisible: false } : null,
     ]
     return list.filter((c): c is ReportColumn<PeriodRow> => !!c)
   }, [tr, g, options.basis, showProfit, showLosses, includeLosses, anyLoss, rows, totals])
@@ -143,9 +145,9 @@ export default function PeriodReport(p: ReportViewProps) {
     ? joinSummary([
         countLabel(rows.length, REPORT_NOUNS[g], tr),
         countLabel(totals.tx_count, REPORT_NOUNS.sale, tr),
-        `${basisLabel} ${fmtMoney(basisValue(totals, options.basis))}`,
+        `${includeLosses && options.basis === 'revenue' ? incl.revenue : basisLabel} ${fmtMoney(basisOf(totals))}`,
         totals.refund_usd ? `${tr('refunds', 'Refunds')} ${fmtMoney(totals.refund_usd)}` : null,
-        hasProfit(totals) ? `${profitLabel(totals, tr)} ${fmtMoney(totals.profit_usd)} (${fmtPct(pct(totals.profit_usd, basisValue(totals, options.basis)))})` : null,
+        hasProfit(totals) ? `${includeLosses ? incl.profit : profitLabel(totals, tr)} ${fmtMoney(profitOf(totals))} (${fmtPct(pct(profitOf(totals), basisOf(totals)))})` : null,
         // Only when there was a loss: a "$0.00 removed" term on every quiet
         // range is the kind of noise the summary row exists to avoid.
         hasRemovalLosses(totals) && totals.removal_loss_usd

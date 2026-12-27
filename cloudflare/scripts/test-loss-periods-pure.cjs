@@ -76,6 +76,8 @@ function fill() {
       db.prepare("INSERT INTO sales (id, receipt_number, created_at, sale_status, branch_id, branch_name, subtotal_usd, total_usd, payment_method) VALUES (?,?,?,'completed',?,'B',?,?,'Cash')").run([id, `T-${id}`, at(pick([1, 2, 3, 9, 20, 40])), branch, total, total])
       db.prepare("INSERT INTO sale_items (sale_id, product_id, product_name, quantity, applied_price_usd, total_usd, cost_price_usd) VALUES (?,1,'Item',1,?,?,0.4)").run([id, total, total])
     }
+    // One day has a cancelled sale and nothing else.
+    db.prepare("INSERT INTO sales (id, receipt_number, created_at, sale_status, branch_id, branch_name, subtotal_usd, total_usd, payment_method) VALUES (15,'T-15',?,'cancelled',1,'B',5,5,'Cash')").run(['2026-09-16 05:00:00'])
     for (let id = 1; id <= 40; id += 1) {
       const row = { id, branch_id: pick([1, 1, 2]), movement_type: pick(['remove', 'remove', 'remove', 'write_off', 'sale', 'transfer_out']), quantity: pick([1, 2, 5, 0.5]), unit_cost_usd: pick([null, 0, 1.2345, 8]), batch_id: pick([null, null, 1]),
         removal_kind: pick(['broken', 'broken', 'lost', 'lost', 'count', null]), created_at: at(pick([0, 1, 2, 2, 5, 6, 9, 21, 40, 41])), reference_id: null }
@@ -133,10 +135,12 @@ async function rounds(app, count, seed) {
         && report.rows.every((row) => right.some((other) => other.period === row.period) || row.removal_loss_usd === 0)
       if (!same) found.different += 1
     }
+    const every = (await app.get('/reports/periods', query, ADMIN)).rows.filter((row) => row.tx_count || row.cancelled_tx_count).map((row) => row.period)
     for (const endpoint of ['/analytics', '/reports/periods']) {
       const answer = await app.get(endpoint, query, NO_COST)
-      const text = JSON.stringify(answer), days = (answer.periodData ?? answer.rows).filter((row) => (row.tx_count ?? row.count) === 0 && !row.void_count && !row.gross_sales_usd)
-      if (/removal_loss|after_losses|lossPeriods/.test(text) || (endpoint === '/analytics' && days.length)) found.leaked += 1
+      const text = JSON.stringify(answer), days = (answer.periodData ?? answer.rows).filter((row) => (row.tx_count ?? row.count) === 0 && !row.void_count && !row.cancelled_tx_count && !row.gross_sales_usd)
+      if (answer.rows && String(answer.rows.map((row) => row.period)) !== String(every)) found.different += 1
+      if (/removal_loss|after_losses|lossPeriods/.test(text) || days.length) found.leaked += 1
     }
   }
   return found
@@ -161,10 +165,12 @@ async function main() {
     'every range is drawn by day': ['lib/salesAnalytics.ts', "(row) => periodKeyFor({ id: 0, created_at: row.created_at }, granularity), BUCKET_MONEY_PLACES)]", "(row) => periodKeyFor({ id: 0, created_at: row.created_at }, 'day'), BUCKET_MONEY_PLACES)]"],
     'a count is a loss': ['lib/removalLosses.ts', "`${alias}.removal_kind IS NOT 'count'`", '`1 = 1`'],
     'only days with a sale show a loss': ['routes/compat.ts', '? { lossPeriods } : {})', '? { lossPeriods: lossPeriods.filter((row) => periodData.some((sold) => sold.period === row.period)) } : {})'],
+    'Reports shows everyone the day of a loss': ['routes/reports.ts', 'filter((row) => costs || row.tx_count > 0', 'filter((row) => true || row.tx_count > 0'],
+    'a day with only a cancelled sale is left out': ['routes/reports.ts', ' || row.cancelled_tx_count > 0', ''],
     'the losses reach everyone': ['routes/compat.ts', '...(canViewCosts && lossPeriods ?', '...(lossPeriods ?'],
   }
   for (const [name, edit] of Object.entries(CONTROLS)) {
-    const wrong = await rounds(server(edit), 12, 11)
+    const wrong = await rounds(server(edit), name.includes('cancelled') ? 40 : 12, 11)
     assert.ok(wrong.different + wrong.leaked > 0, `control not caught: ${name}`)
     console.log(`ok  control caught: ${name} (${wrong.different} different, ${wrong.leaked} leaked)`)
   }

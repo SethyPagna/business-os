@@ -96,7 +96,8 @@ export interface DashboardExportContext {
   topMode: string
   translateOr: (key: string, fallback: string) => string
   profitLabel: string
-  profitLines: Array<{ key: string; color: string; label: string; dash?: string }>
+  profitLines: LossChartLine[]
+  revenueLine: LossChartLine
 }
 
 // Report figures are displayed money: the nearest cent (owner, 24 Sep 2026), not the selling-price round-up.
@@ -422,7 +423,8 @@ export async function exportDashboardPackage(ctx: DashboardExportContext): Promi
     title: 'Dashboard Analytics Report',
     subtitle: `${ctx.periodShort} - ${ctx.rangeLabel}`,
     exportedAt: new Date().toISOString(),
-    summaryCards: ctx.periodKpis.slice(0, 6).map((kpi) => ({
+    // Six cards as before, and the losses beside them.
+    summaryCards: [...ctx.periodKpis.filter((kpi) => kpi.id !== 'losses').slice(0, 6), ...ctx.periodKpis.filter((kpi) => kpi.id === 'losses')].map((kpi) => ({
       label: String(kpi.label ?? ''),
       value: String(kpi.value ?? ''),
       sub: kpi.sub ? String(kpi.sub) : '',
@@ -460,7 +462,7 @@ export async function exportDashboardPackage(ctx: DashboardExportContext): Promi
           lines: [
             { key: 'gross_sales_usd', color: '#0891b2', label: ctx.grossSalesLabel },
             { key: 'refund_usd', color: '#f97316', label: ctx.refundsLabel },
-            { key: 'revenue_usd', color: '#2563eb', label: ctx.netRevenueLabel },
+            ctx.revenueLine,
           ],
         },
       },

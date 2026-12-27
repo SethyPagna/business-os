@@ -8,7 +8,8 @@ type Row = Record<string, unknown>
 type Translate = (key: string, fallback: string, khmerFallback?: string) => string
 
 export const INCLUDE_LOSSES_STORAGE_KEY = 'bos:ui:include-losses'
-const CHANGED = 'bos:include-losses'
+const listeners = new Set<() => void>()
+/** Held here only where the device keeps nothing (storage is blocked): until the page is closed. */
 let chosen: boolean | null = null
 
 export function readIncludeLosses(): boolean {
@@ -21,13 +22,13 @@ export function readIncludeLosses(): boolean {
 }
 
 export function writeIncludeLosses(include: boolean): void {
-  chosen = include
   try {
     window.localStorage.setItem(INCLUDE_LOSSES_STORAGE_KEY, include ? '1' : '0')
+    chosen = null
   } catch {
-    // Storage is blocked: the choice holds until the page is closed.
+    chosen = include
   }
-  window.dispatchEvent(new Event(CHANGED))
+  for (const notify of [...listeners]) notify()
 }
 
 function subscribe(notify: () => void): () => void {
@@ -36,10 +37,10 @@ function subscribe(notify: () => void): () => void {
     chosen = null
     notify()
   }
-  window.addEventListener(CHANGED, notify)
+  listeners.add(notify)
   window.addEventListener('storage', fromOtherTab)
   return () => {
-    window.removeEventListener(CHANGED, notify)
+    listeners.delete(notify)
     window.removeEventListener('storage', fromOtherTab)
   }
 }
@@ -102,7 +103,7 @@ export function lossGroupRows(losses: LossFigures, tr: Translate): Array<{ key: 
 /** The Losses card of Dashboard and Sales. */
 export function lossCard(losses: LossFigures, incl: { revenueUsd: number; profitUsd: number }, tr: Translate, fmtUsd: (value: number) => string) {
   const label = lossLabels(tr), groups = lossGroupRows(losses, tr)
-  const units = (qty: number) => tr('loss_units', '{count} units', '{count} ឯកតា').replace('{count}', String(qty))
+  const units = (qty: number) => (qty === 1 ? tr('loss_units_one', '1 unit', '1 ឯកតា') : tr('loss_units', '{count} units', '{count} ឯកតា')).replace('{count}', String(qty))
   const unvalued = losses.unvalued ? tr('rpt_note_removal_unvalued', '{count} removed row(s) had no recorded cost').replace('{count}', String(losses.unvalued)) : ''
   return {
     label: label.losses,
@@ -152,6 +153,12 @@ export function chartRowsWithLosses<T extends { period?: string }>(rows: T[], pe
       ...(typeof profit === 'number' ? { shown_profit_usd: profit - taken } : {}),
     }
   })
+}
+
+/** The revenue line of the revenue graph. Rows without losses (an older server) draw revenue as sold, and say so. */
+export function revenueChartLine(rows: LossChartFields[], include: boolean, label: string, tr: Translate): LossChartLine {
+  const taken = include && rows.some((row) => typeof row.shown_revenue_usd === 'number')
+  return { key: taken ? 'shown_revenue_usd' : 'revenue_usd', color: '#2563eb', label: taken ? lossLabels(tr).revenue : label }
 }
 
 export interface LossChartLine { key: string; color: string; label: string; dash?: string }

@@ -142,6 +142,13 @@ async function main() {
   assert.deepEqual(await labels([]), [['ABA', 6]])
   assert.equal((await labels([{ file, from, to }])).length, 2)
   console.log('ok  control caught: ABA and aba are two methods')
+  // A stored list that is not a list of payments is refused with the report's own error. It never becomes a wrong figure.
+  for (const list of [[null], ['ABA'], {}]) {
+    const made = world({})
+    fill(made, { sales: [{ id: 1, total: 10, status: 'completed', method: 'ABA', paid: 10 }], returns: [{ id: 1, sale: 1, value: 4, owed: 0, rate: 4000, list }] })
+    await assert.rejects(answers(made), (error) => error.name === 'ReportMoneyPrecisionError' || error.constructor.name === 'ReportMoneyPrecisionError', JSON.stringify(list))
+  }
+  console.log('ok  a stored list that is not one is refused by name')
   console.log('PASS test-refund-methods-collected-pure')
 }
 main().catch((error) => { console.error(error); process.exitCode = 1 })

@@ -2547,7 +2547,9 @@ const reportMethodLabel = (sale: ReportScalarRow): string => String(sale.payment
 function reportRefundMoves(sale: ReportScalarRow, returned: ReportScalarRow[]): ReportSaleFacts['refundMoves'] {
   return returned.flatMap((row) => {
     if (row.refund_payments == null) return []
-    const parts = (JSON.parse(String(row.refund_payments)) as Array<{ method?: unknown; amount_usd?: unknown; amount_khr?: unknown }>)
+    const list = JSON.parse(String(row.refund_payments)) as unknown
+    if (!Array.isArray(list) || list.some((part) => !part || typeof part !== 'object')) throw new ReportMoneyPrecisionError('unsupported_row')
+    const parts = (list as Array<{ method?: unknown; amount_usd?: unknown; amount_khr?: unknown }>)
       .map((part) => ({ method: String(part.method || '').trim() || 'Unknown', usd: reportQ4(num(part.amount_usd) + num(part.amount_khr) / (num(row.refund_rate) || 1)) }))
     if (!parts.length) return []
     const paid = reportQ4(row.total_refund_usd).subtract(reportQ4(row.owed_reduction_usd))

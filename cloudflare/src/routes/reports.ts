@@ -544,8 +544,10 @@ app.get('/periods', async (c) => {
   try { f = parseViewFilters(query) } catch (error) { return c.json({ error: filterError(error) }, 400) }
   const granularity = parseGranularity(query.granularity)
   const isAdmin = isAdminControlUser(user)
-  const periodRows = await getBusinessSummaryPeriodRows(c.env, f, granularity)
-  const rows = periodRows.map((r) => gateTotals(r as unknown as Record<string, unknown>, isAdmin, canViewAcquisitionCosts(user), BUCKET_MONEY_PLACES, canViewCourierCost(user)))
+  const costs = canViewAcquisitionCosts(user)
+  // A period is also there for a stock loss alone. Without the cost right such a row would be a $0.00 day that says something was lost: it is left out.
+  const periodRows = (await getBusinessSummaryPeriodRows(c.env, f, granularity)).filter((row) => costs || row.tx_count > 0 || row.cancelled_tx_count > 0)
+  const rows = periodRows.map((r) => gateTotals(r as unknown as Record<string, unknown>, isAdmin, costs, BUCKET_MONEY_PLACES, canViewCourierCost(user)))
   return c.json({ granularity, is_admin: isAdmin, filters: f, rows })
 })
 

@@ -222,24 +222,24 @@ function profitValue(profitUsd: unknown, missingLines?: unknown, knownLines?: un
   if (!wholeCount(knownLines)) return `${bi('Unknown', 'មិនស្គាល់')} (${missing})`
   return `${usd(profitUsd)} (${missing} ${unknownCostWord()})`
 }
-/** Owner, 20 Oct 2026: revenue and profit WITHOUT Not Paid sales, printed under the full figure only when Not Paid sales moved it. */
 interface RemovalLossParts { broken?: number; lost?: number; unsorted?: number; revenueInclUsd?: number; profitInclUsd?: number }
 const removalLossPartsOf = (totals: Pick<SalesTotals, 'removal_loss_broken_usd' | 'removal_loss_lost_usd' | 'removal_loss_unsorted_usd' | 'revenue_after_losses_usd' | 'profit_after_losses_usd'>): RemovalLossParts => ({
   broken: totals.removal_loss_broken_usd, lost: totals.removal_loss_lost_usd, unsorted: totals.removal_loss_unsorted_usd,
   revenueInclUsd: totals.revenue_after_losses_usd, profitInclUsd: totals.profit_after_losses_usd,
 })
-/** Stock removed, at cost: the sum, its parts, and revenue and profit with it taken off (owner, 27 Dec 2026). A quiet day prints nothing; so does an unknown figure. */
+/** Stock removed, at cost: the sum, its parts, and revenue and profit with it taken off (owner, 27 Dec 2026). A quiet day prints nothing; so does an unknown figure. Removals without a recorded cost are always counted: "$0.00 (3?)". */
 const removalLossRows = (figures: { removalLossUsd?: number; removalLossUnvaluedRows?: number; removalLossParts?: RemovalLossParts } | null | undefined): string[] => {
-  if (!figures?.removalLossUsd) return []
-  const { broken, lost, unsorted, revenueInclUsd, profitInclUsd } = figures.removalLossParts ?? {}
+  if (!figures?.removalLossUsd && !(Number(figures?.removalLossUnvaluedRows) > 0)) return []
+  const { broken, lost, unsorted, revenueInclUsd, profitInclUsd } = (figures?.removalLossUsd && figures.removalLossParts) || {}
   const part = (key: 'lossBroken' | 'lossLost' | 'lossUnsorted', value: number | undefined) => (value ? [labeled(key, usd(value))] : [])
   return [
-    labeled('loss', usd(figures.removalLossUsd) + unvaluedSuffix(figures.removalLossUnvaluedRows)),
+    labeled('loss', usd(figures?.removalLossUsd) + unvaluedSuffix(figures?.removalLossUnvaluedRows)),
     ...part('lossBroken', broken), ...part('lossLost', lost), ...part('lossUnsorted', unsorted),
     ...(revenueInclUsd === undefined ? [] : [labeled('revenueInclLosses', usd(revenueInclUsd))]),
     ...(profitInclUsd === undefined ? [] : [labeled('profitInclLosses', usd(profitInclUsd))]),
   ]
 }
+/** Owner, 20 Oct 2026: revenue and profit WITHOUT Not Paid sales, printed under the full figure only when Not Paid sales moved it. */
 const paidOnlyRows = (key: 'revenuePaidOnly' | 'profitPaidOnly', withUsd: unknown, withoutUsd: unknown): string[] =>
   (withoutUsd == null || Number(withoutUsd) === Number(withUsd) ? [] : [labeled(key, usd(withoutUsd))])
 /** The courier cost part of a delivery row (empty when there is nothing to say). NULL is not $0: a recorded $0 prints, an unrecorded one is counted. */

@@ -37,6 +37,9 @@ lib.writeIncludeLosses(true)
 assert.deepEqual([lib.readIncludeLosses(), stored.get('bos:ui:include-losses')], [true, '1'])
 assert.equal((await load()).readIncludeLosses(), true, 'the next visit on this device starts with it')
 assert.ok(markup('km').includes(packs.km.include_losses))
+stored.set('bos:ui:include-losses', '0')
+assert.equal(lib.readIncludeLosses(), false, 'another tab changed it while no page here listened')
+lib.writeIncludeLosses(true)
 blocked = true
 lib.writeIncludeLosses(false)
 assert.equal(lib.readIncludeLosses(), false, 'blocked storage: the choice holds for this page')
@@ -65,13 +68,18 @@ assert.deepEqual(lines(lib.chartRowsWithLosses(sold, periods, true), true), ['sh
 assert.ok(lines(lib.chartRowsWithLosses(sold, [loss('2026-12-03', 1, 1, 2)], false), false).includes('removal_loss_unsorted_usd: Loss, not sorted'))
 assert.equal(new Set(lib.profitChartLines(lib.chartRowsWithLosses(sold, [loss('2026-12-03', 1, 1, 2)], false), false, words, tr('en')).map((line: { color: string }) => line.color)).size, 7, 'every line has its own colour')
 
+// The revenue graph: an older server sends no losses per day, so revenue is drawn as sold under its own name, never a flat 0.
+const revenueLine = (rows: unknown, include: boolean) => { const line = lib.revenueChartLine(rows, include, 'Revenue', tr('en')); return `${line.key}: ${line.label}` }
+assert.deepEqual([revenueLine(sold, true), revenueLine(lib.chartRowsWithLosses(sold, periods, true), true), revenueLine(lib.chartRowsWithLosses(sold, periods, false), false)],
+  ['revenue_usd: Revenue', 'shown_revenue_usd: Revenue incl. losses', 'revenue_usd: Revenue'])
+
 // 3. The card: the parts, the units, what had no cost, and an older server that sends the sum alone.
 const usd = (value: number) => `$${value.toFixed(2)}`
 const card = (totals: unknown, language = 'en') => lib.lossCard(lib.lossFiguresOf(totals), { revenueUsd: 7, profitUsd: -1 }, tr(language), usd)
 const totals = { ...loss('x', 12, 3), removal_loss_unvalued_rows: 2 }
 assert.equal(card(totals).sub, 'Broken $12.00 | Lost $3.00')
 assert.deepEqual(card(totals).details.map((row: { label: string; value: string }) => `${row.label}: ${row.value}`), [
-  'Broken: $12.00 · 1 units', 'Lost: $3.00 · 1 units', 'Losses (stock removed): $15.00 · 2 units (2 removed row(s) had no recorded cost)', 'Revenue incl. losses: $7.00', 'Profit incl. losses: $-1.00',
+  'Broken: $12.00 · 1 unit', 'Lost: $3.00 · 1 unit', 'Losses (stock removed): $15.00 · 2 units (2 removed row(s) had no recorded cost)', 'Revenue incl. losses: $7.00', 'Profit incl. losses: $-1.00',
 ])
 assert.ok(card(totals, 'km').sub.startsWith(`${packs.km.loss_broken} $12.00 | ${packs.km.loss_lost}`))
 assert.ok(card({ removal_loss_usd: 9, removal_loss_qty: 4 }).sub.endsWith('Loss, not sorted $9.00'), 'an older server: the sum is a loss that is not sorted')

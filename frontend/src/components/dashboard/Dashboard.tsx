@@ -39,7 +39,7 @@ import { finishDashboardStockAlertRequest, invalidateDashboardStockAlertRequest 
 import { dashboardRangeQuery, dashboardRangeLabel, type DashboardRangeQuery } from './dashboardRange.ts'
 import { stockAsOfText } from './stockAsOf.ts'
 import { chartPeriods } from './chartPeriods.ts'
-import { chartRowsWithLosses, lossCard, lossFiguresOf, lossLabels, profitChartLines, useIncludeLosses } from '../../utils/lossView.ts'
+import { chartRowsWithLosses, lossCard, lossFiguresOf, lossLabels, profitChartLines, revenueChartLine, useIncludeLosses } from '../../utils/lossView.ts'
 import IncludeLossesSwitch from '../shared/IncludeLossesSwitch.tsx'
 import { showsBranchComparison } from '../../utils/branchScope.ts'
 import { useBranchRows } from '../../utils/useBranchRows.ts'
@@ -1537,7 +1537,7 @@ export default function Dashboard() {
     () => profitChartLines(chartData, includeLosses, { revenue: profitRevenueLabel, cogs: cogsLabel, profit: estProfitLabel }, translateOr),
     [chartData, cogsLabel, estProfitLabel, includeLosses, profitRevenueLabel, translateOr],
   )
-  const revenueLine = includeLosses ? { key: 'shown_revenue_usd', color: '#2563eb', label: lossLabel.revenue } : { key: 'revenue_usd', color: '#2563eb', label: netRevenueLabel }
+  const revenueLine = useMemo(() => revenueChartLine(chartData, includeLosses, netRevenueLabel, translateOr), [chartData, includeLosses, netRevenueLabel, translateOr])
   const stockValueFormulaText = translateOr('dashboard_formula_stock_value', 'Stock value = quantity on hand x unit cost')
   const revenueFormulaText = translateOr('dashboard_formula_revenue', 'Net revenue = Gross sales - Discounts - Refunds')
   const collectedFormulaText = translateOr('dashboard_formula_collected_total', 'Collected total = paid sales with tax and delivery + amounts paid on Not Paid sales − cash refunds')
@@ -1753,7 +1753,7 @@ ${translateOr('profit_margin', 'Margin')} = ${translateOr('gross_profit', 'Profi
       label: includeLosses ? lossLabel.profit : aProfitExclDelivery ? translateOr('rpt_profit_excl_delivery', 'Profit (excl. delivery)') : translateOr('gross_profit', 'Gross Profit'),
       value: fmtUSD(includeLosses ? aProfitInclLosses : aProfit),
       color: (includeLosses ? aProfitInclLosses : aProfit) >= 0 ? 'text-blue-600' : 'text-red-600',
-      sub: includeLosses ? `${translateOr('gross_profit', 'Gross Profit')} ${fmtUSD(aProfit)}` : aRevenue > 0 ? `${((aProfit / aRevenue) * 100).toFixed(1)}% ${marginShortLabel}` : '',
+      sub: includeLosses ? `${aProfitExclDelivery ? translateOr('rpt_profit_excl_delivery', 'Profit (excl. delivery)') : translateOr('gross_profit', 'Gross Profit')} ${fmtUSD(aProfit)}` : aRevenue > 0 ? `${((aProfit / aRevenue) * 100).toFixed(1)}% ${marginShortLabel}` : '',
       // Evened out (user, Aug 29): dropped the duplicate "Revenue" line (it
       // headlines its own card) -- the profit formula's own parts remain.
       details: [
@@ -1954,6 +1954,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
     refundsLabel,
     revenueExampleText,
     revenueFormulaText,
+    revenueLine,
     summary,
     topList,
     topMode,
@@ -1978,6 +1979,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
     refundsLabel,
     revenueExampleText,
     revenueFormulaText,
+    revenueLine,
     summary,
     t,
     topList,

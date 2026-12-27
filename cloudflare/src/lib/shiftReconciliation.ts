@@ -832,12 +832,12 @@ export type ShiftFigures = {
    * movement window, so the row is omitted rather than printed as $0.00.
    */
   removal_loss_usd?: number
-  /** Revenue and profit WITH the removal losses taken off. Absent together
-   *  with removal_loss_usd. profit may be negative -- that is the loss view. */
   /** Its parts: broken, lost, and old removals nobody sorted. They add up to removal_loss_usd. */
   removal_loss_broken_usd?: number
   removal_loss_lost_usd?: number
   removal_loss_unsorted_usd?: number
+  /** Revenue and profit WITH the removal losses taken off. Absent together
+   *  with removal_loss_usd. profit may be negative -- that is the loss view. */
   revenue_after_losses_usd?: number
   profit_after_losses_usd?: number
   /** Of the removal-loss rows above, how many carried no cost anywhere --
