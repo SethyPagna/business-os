@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { cacheInvalidate } from '../../api/http.ts'
 import { subscribeSyncFlush, type SyncFlushDetail } from '../../api/syncRuntime.ts'
 import { FOREGROUND_RESUME_GAP_REASON } from '../../utils/permissionRefreshAccumulator.ts'
 
@@ -23,11 +24,11 @@ export function createDashboardSync(actions: Actions, subscribe: typeof subscrib
   const stop = subscribe(DASHBOARD_CHANNELS, (detail: SyncFlushDetail) => {
     refresh(detail.reason === FOREGROUND_RESUME_GAP_REASON && detail.channels.includes('dashboard'))
   })
-  // A phone that wakes reconnects too: one refresh serves both.
+  // A phone that wakes reconnects too: one refresh serves both. What was read just before the connection came back may lack the change that was missed, so it is not used again.
   const onReconnected = () => {
     if (reconnect) clearTimeout(reconnect)
     const at = Date.now()
-    reconnect = setTimeout(() => { reconnect = null; if (refreshedAt < at) refresh(true) }, AFTER_RECONNECT_MS)
+    reconnect = setTimeout(() => { reconnect = null; if (refreshedAt >= at) return; cacheInvalidate('dashboard'); refresh(true) }, AFTER_RECONNECT_MS)
   }
   window.addEventListener('sync:reconnected', onReconnected)
   return {

@@ -134,6 +134,6 @@ test('tracker, bell and Dashboard read the same import-jobs key', () => {
   assert.doesNotMatch(tracker, /IMPORT_TRACKER_IDLE_POLL_MS : |activeJobs\.length \? IMPORT_TRACKER_ACTIVE_POLL_MS/, 'no idle cadence')
   assert.match(bell, /listImportJobsRequest\(\{ limit: IMPORT_JOBS_SHARED_LIMIT \}\)/)
   assert.doesNotMatch(dashboard, /listImportJobs\(\{ limit: 5 \}\)/)
-  assert.equal((dashboard.match(/listImportJobs\(\{ limit: IMPORT_JOBS_SHARED_LIMIT \}\)/g) || []).length, 2)
+  assert.equal((dashboard.match(/listImportJobs\(\{ limit: IMPORT_JOBS_SHARED_LIMIT \}\)/g) || []).length, 1, 'one reader serves the first load, a push and a resume')
   assert.doesNotMatch(dashboard, /IMPORT_RELATED_SYNC_CHANNELS/, 'a sale push must not re-read import jobs')
 })
