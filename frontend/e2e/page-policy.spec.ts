@@ -76,42 +76,48 @@ for (const [name, address, ours] of [['staff sign-in', `${ADMIN_ORIGIN}/login`, 
     await expect(page.locator(ours).first()).toBeVisible()
     expect(stopped, 'our own page loses nothing').toEqual([])
     await foreignCodeIsStopped(page, stopped)
+    await page.unrouteAll({ behavior: 'ignoreErrors' }) // a page still reading its settings must not fail the test that ends
   })
 }
 
-test('the public shop: every section, the map, a picture and a video of another site, the legal pages', async ({ context, page }) => {
-  const stopped = await enforcePolicy(context)
-  await seedStorefrontLanguage(context, STOREFRONT_ORIGIN, 'en')
-  await context.route('**/maps/embed**', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>map</title><p id="map">map</p>' }))
-  await context.route('https://pictures.example/**', (route) => (route.request().url().endsWith('.mp4')
-    ? route.fulfill({ status: 200, contentType: 'video/mp4', body: '' })
-    : route.fulfill({ contentType: 'image/svg+xml', body: framedPicture(400, 300, 'Other site') })))
-  await stubStorefrontConfig(page, {
-    showFaq: true, aiEnabled: true, showGoogleMap: true, googleMapsEmbed: MAP_EMBED, showAddress: true, businessAddress: '12 Street 271, Phnom Penh',
-    aboutBlocks: [
-      { id: 'a', type: 'image', title: 'Picture', body: '', mediaUrl: 'https://pictures.example/a.svg' },
-      { id: 'b', type: 'video', title: 'Video', body: '', mediaUrl: 'https://pictures.example/b.mp4' },
-    ],
+test.describe('the public shop', () => {
+  // Playwright's WebKit cannot answer a request of another site for a page that has a service worker: the picture stays empty with the policy off as well.
+  test.use({ serviceWorkers: ({ browserName }, use) => use(browserName === 'webkit' ? 'block' : 'allow') })
+  test('the public shop: every section, the map, a picture and a video of another site, the legal pages', async ({ context, page }) => {
+    const stopped = await enforcePolicy(context)
+    await seedStorefrontLanguage(context, STOREFRONT_ORIGIN, 'en')
+    await context.route('**/maps/embed**', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>map</title><p id="map">map</p>' }))
+    await context.route('https://pictures.example/**', (route) => (route.request().url().endsWith('.mp4')
+      ? route.fulfill({ status: 200, contentType: 'video/mp4', body: '' })
+      : route.fulfill({ contentType: 'image/svg+xml', body: framedPicture(400, 300, 'Other site') })))
+    await stubStorefrontConfig(page, {
+      showFaq: true, aiEnabled: true, showGoogleMap: true, googleMapsEmbed: MAP_EMBED, showAddress: true, businessAddress: '12 Street 271, Phnom Penh',
+      aboutBlocks: [
+        { id: 'a', type: 'image', title: 'Picture', body: '', mediaUrl: 'https://pictures.example/a.svg' },
+        { id: 'b', type: 'video', title: 'Video', body: '', mediaUrl: 'https://pictures.example/b.mp4' },
+      ],
+    })
+    await page.goto(`${STOREFRONT_ORIGIN}/`)
+    const links = page.locator('[data-portal-nav-item]')
+    await expect(links.first()).toBeVisible()
+    for (const key of await links.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-portal-nav-item')))) {
+      await page.locator(`[data-portal-nav-item="${key}"]`).first().click()
+      await settled(page)
+    }
+    await page.locator('[data-portal-nav-item="about"]').first().click()
+    const frame = page.locator('[data-portal-map-card] iframe')
+    await frame.scrollIntoViewIfNeeded()
+    await expect(page.frameLocator('[data-portal-map-card] iframe').locator('#map'), 'the map is not stopped').toBeVisible()
+    const picture = page.locator('img[src="https://pictures.example/a.svg"]').first()
+    await picture.scrollIntoViewIfNeeded()
+    expect(stopped, 'the policy stops nothing of the About page').toEqual([])
+    await expect.poll(() => picture.evaluate((img: HTMLImageElement) => (img.complete ? img.naturalWidth : 0)), 'a picture of another site shows').toBeGreaterThan(0)
+    for (const legal of ['privacy', 'terms', 'cookies']) {
+      await page.goto(`${STOREFRONT_ORIGIN}/?legal=${legal}`)
+      await expect(page.locator(`[data-portal-legal-page="${legal}"]`)).toBeVisible()
+    }
+    expect(stopped).toEqual([])
   })
-  await page.goto(`${STOREFRONT_ORIGIN}/`)
-  const links = page.locator('[data-portal-nav-item]')
-  await expect(links.first()).toBeVisible()
-  for (const key of await links.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-portal-nav-item')))) {
-    await page.locator(`[data-portal-nav-item="${key}"]`).first().click()
-    await settled(page)
-  }
-  await page.locator('[data-portal-nav-item="about"]').first().click()
-  const frame = page.locator('[data-portal-map-card] iframe')
-  await frame.scrollIntoViewIfNeeded()
-  await expect(page.frameLocator('[data-portal-map-card] iframe').locator('#map'), 'the map is not stopped').toBeVisible()
-  const picture = page.locator('img[src="https://pictures.example/a.svg"]').first()
-  await picture.scrollIntoViewIfNeeded()
-  await expect.poll(() => picture.evaluate((img: HTMLImageElement) => (img.complete ? img.naturalWidth : 0)), 'a picture of another site shows').toBeGreaterThan(0)
-  for (const legal of ['privacy', 'terms', 'cookies']) {
-    await page.goto(`${STOREFRONT_ORIGIN}/?legal=${legal}`)
-    await expect(page.locator(`[data-portal-legal-page="${legal}"]`)).toBeVisible()
-  }
-  expect(stopped).toEqual([])
 })
 
 test('the public shop in a machine language: every host we know Google Translate uses is allowed', async ({ context, page }) => {
@@ -137,7 +143,7 @@ test('the public shop in a machine language: every host we know Google Translate
   expect(stopped).toEqual([])
 })
 
-test('the staff app: sign-in, every page, a second start from the stored copy', async ({ context, page }) => {
+test('the staff app: sign-in, every page, a second start from the stored copy', async ({ browserName, context, page }) => {
   test.setTimeout(240_000)
   const stopped = await enforcePolicy(context)
   await signIn(page, E2E_ACCOUNTS.cashierA) // carries the fixture administrator's role (support/rows.ts)
@@ -149,6 +155,7 @@ test('the staff app: sign-in, every page, a second start from the stored copy', 
   await page.evaluate(async () => { await navigator.serviceWorker?.ready })
   await page.reload()
   await settled(page)
+  if (browserName === 'webkit') return // Playwright's WebKit cannot reload without a connection (storefront-boot.spec.ts)
   // Without a connection the page can only come from the copy the service worker stored.
   await context.setOffline(true)
   const again = await page.reload()
@@ -174,11 +181,12 @@ test('a printed list opens in its own window and prints once', async ({ context,
     }
   })
   await signIn(page, E2E_ACCOUNTS.cashierA)
-  await gotoAdminPage(page, '/products')
-  await page.getByRole('button', { name: EN.manage, exact: true }).first().click()
-  await page.locator('[data-portal-menu-content]').last().getByRole('button', { name: EN.export, exact: true }).click()
+  await page.route('**/api/system/audit-logs**', (route) => route.fulfill({ json: { items: [{ id: 1, user_id: 1, user_name: 'cashier_a', action: 'login', entity: 'user', table_name: 'user', details: '{}', created_at: new Date().toISOString().slice(0, 19).replace('T', ' ') }], nextCursor: null, hasMore: false } }))
+  await gotoAdminPage(page, '/audit-log')
+  await page.getByRole('button', { name: EN.export, exact: true }).first().click()
+  await page.getByText(EN.export_visible_logs, { exact: true }).click()
   const dialog = page.getByRole('dialog').last()
-  await dialog.getByRole('button', { name: EN.export_format_pdf, exact: true }).click()
+  await dialog.getByRole('button', { name: EN.export_format_pdf }).click()
   await dialog.getByRole('button', { name: EN.export, exact: true }).click()
   await expect.poll(() => page.evaluate(() => (window as unknown as { __prints: string[] }).__prints), { timeout: 20_000 }).toEqual(['table'])
   await page.waitForTimeout(500)
