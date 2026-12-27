@@ -164,7 +164,7 @@ export function planProductMergeCaseSnapshot(
       // EVERY lot of the discarded product, as base reads it: an active one is folded or created on the keeper, an already-inactive one is
       // re-pointed onto the keeper untouched (lead ruling 16 Nov 2026, B2: its sale lines move to the keeper, so the lot must follow or a later
       // return of that line is refused as 'owned by another product').
-      sql: `SELECT id, batch_key, batch_number, received_at, expiry_date, unit_cost_usd, is_active,
+      sql: `SELECT id, batch_key, batch_number, received_at, expiry_date, unit_cost_usd, is_active, supplier_id, supplier_name, payment_status, credit_due_date,
         (SELECT COALESCE(SUM(quantity), 0) FROM branch_batch_stock WHERE batch_id = product_batches.id) AS lot_quantity,
         (SELECT COUNT(*) FROM branch_batch_stock WHERE batch_id = product_batches.id) AS lot_stock_rows
         FROM product_batches WHERE variant_product_id = @id`,

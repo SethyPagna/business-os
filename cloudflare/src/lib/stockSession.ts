@@ -937,7 +937,8 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
     } satisfies ReceiptLotCandidate))
     try {
       receiptTargets.set(line.line_id, resolveReceiptLotTarget(lots, line.received_date, line.unit_cost_usd,
-        baselineByProduct.get(line.product_id as number) || 0, line.batch_id))
+        baselineByProduct.get(line.product_id as number) || 0, line.batch_id,
+        { time: request.client_request_id, supplierId: line.supplier_id, supplierName: line.supplier_name, paymentStatus: line.payment_status, creditDueDate: line.credit_due_date }))
     } catch {
       fail('Selected received-date price or override baseline changed; choose the received date again.', 409, 'batch_cost_mismatch')
     }

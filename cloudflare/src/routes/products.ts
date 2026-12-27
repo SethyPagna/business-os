@@ -56,7 +56,7 @@ import { CATALOG_COST_DERIVE_SQL, COST_MIRROR_COLUMNS, HALF_UP_4DP, isCostRoundi
 import { explicitCostReviewWritePlan, mergeCostOutcome, mergeCostReviewStatements, mergeCostAuthorityUsdSql, type MergeCostFallback, type MergeCostOutcome } from '../lib/productCostReview'
 import { PRODUCT_MERGE_READ_BATCH_MAX_STATEMENTS, productMergeSourceExtent, readProductMergeCaseSnapshot, readProductMergeDependentLotSnapshots, planProductMergeCaseSnapshot, planProductMergeDependentLotSnapshots, runProductMergeReadBatch, type ProductMergeReadPlan } from '../lib/productMergeSnapshot'
 import type { ProductMergeCaseSnapshot, ProductMergeLotSnapshot } from '../lib/productMergeSnapshot'
-import { isMergeableLot, matchDuplicateLots, mergeLotReceivedDate, planFoldedLotMetadata, type MergeLotRow } from '../lib/productMergeLots'
+import { isMergeableLot, lotPurchaseTag, matchDuplicateLots,mergeLotReceivedDate, planFoldedLotMetadata, type MergeLotRow } from '../lib/productMergeLots'
 import {
   PRODUCT_CONFLICT_MERGE_MANIFEST_VERSION,
   ProductConflictMergeValidationError,
@@ -5221,7 +5221,7 @@ BEGIN SELECT RAISE(ABORT,'transfer provenance is immutable'); END`,
       const batchIsTransferEvidenced = transferEvidencedBatchIds.has(batchRow.id)
       // UNIQUE(variant_product_id, batch_key): a lot with no same-date kept lot is created, but the keeper may already
       // own that key on another date (or on no date). The created lot then takes a key of its own; its lot code stays.
-      const batchKeyOnKeeper = canonicalBatchKeys.has(String(batchRow.batch_key)) ? ` merged-from-lot:${batchRow.id}` : undefined
+      const batchKeyOnKeeper = canonicalBatchKeys.has(String(batchRow.batch_key)) ? ` merged-from-lot:${batchRow.id}${lotPurchaseTag(batchRow.batch_key)}` : undefined
       if (batchIsTransferEvidenced) {
         statements.push({ sql: 'DROP TRIGGER IF EXISTS transfer_batch_identity_update' })
         statements.push(repointLotsStatement(canonicalId, [{ id: batchRow.id, number: nextCanonicalBatchNumber, key: batchKeyOnKeeper }]))
@@ -7334,6 +7334,7 @@ function selectedConflictStateFingerprintSqlTerms(clusterType: ProductConflictPr
     `SELECT 'product_batch' AS kind, printf('%020d', id) AS row_key,
             json_object('id',id,'variant_product_id',variant_product_id,'batch_key',batch_key,
               'batch_number',batch_number,'is_active',is_active,'updated_at',updated_at,
+              'supplier_id',supplier_id,'supplier_name',supplier_name,'payment_status',payment_status,'credit_due_date',credit_due_date,
               'unit_cost_usd',${selectedConflictExactScalarSql('unit_cost_usd')},'received_at',received_at) AS value
      FROM product_batches WHERE variant_product_id IN (@keeperId, @mergedId)`,
     `SELECT 'branch_batch_stock' AS kind, printf('%020d:%020d', bbs.batch_id, bbs.branch_id) AS row_key,
@@ -8322,7 +8323,8 @@ async function buildProductConflictActionFinalPlan(
   // 16 Nov 2026: a lot folds into the kept lot received the same business day, else it is created (productMergeLots.ts).
   // Each fold reads the keeper as the earlier folds left it, so a lot an earlier member created is a target for the next.
   const distinctLots = (rows: readonly ProductConflictActionLotRow[]): MergeLotRow[] => [...new Map(rows.map((row) => [Number(row.batch_id),
-    { id: Number(row.batch_id), received_at: row.received_at, batch_number: row.batch_number }])).values()]
+    { id: Number(row.batch_id), received_at: row.received_at, batch_number: row.batch_number, batch_key: row.batch_key,
+      supplier_id: row.supplier_id, supplier_name: row.supplier_name, payment_status: row.payment_status, credit_due_date: row.credit_due_date }])).values()]
   const keeperLots = distinctLots(plan.lots.rows.filter((row) => Number(row.product_id) === resolution.keeper_id))
   const lotDispositions: ProductConflictActionFinalPlan['projected_result']['lot_dispositions'] = []
   for (const memberId of foldMembers) {

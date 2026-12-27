@@ -374,6 +374,8 @@ async function runReceiveBatchActionKernel(c: BatchesContext, body: ReceiveBody,
       expiryDate: body.expiry_date || null,
       receivedDate: body.received_date || null,
       batchId: explicitBatchId,
+      // One stock-in session is one purchase; a receipt on its own is its own, and its retry is the same one.
+      purchaseTime: String(sessionId ?? (String(body.client_request_id || '').trim() || crypto.randomUUID())),
       notes: body.notes || null,
       supplierId: Number.isFinite(Number(body.supplier_id)) && Number(body.supplier_id) > 0 ? Number(body.supplier_id) : null,
       supplierName: body.supplier_name || null,
