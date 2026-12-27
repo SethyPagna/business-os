@@ -353,16 +353,33 @@ async function approvableBoardTasks(c: IcContext, branchId: number, closedPage: 
     getPlanLimits(c.env).productListCacheSeconds, async () => [...await approvableTasks(c.env, user, board.rows)], cacheIdentity(c))
   return new Set(ids)
 }
+const taskCapabilities = (env: Env, user: SessionUser) => ({ issue: canIssueInventoryCountTasks(user), work: canWorkInventoryCountTasks(user), approve: canApproveInventoryCountTasks(user), maxProducts: getInventoryCheckTaskLimits(env).maxProducts, maxOpenTasks: getInventoryCheckTaskLimits(env).maxOpenTasks })
+// Several branches are for looking only: each board is read and cached as one branch's, at up to four D1 calls each, so fewer may be named here than on the list.
+const TASK_BOARDS_MAX_BRANCHES = 10
+async function readSeveralTaskBoards(c: IcContext, branchIds: number[], closedPage: number) {
+  if (branchIds.length > TASK_BOARDS_MAX_BRANCHES) throw new InventoryCheckQueryError(400, 'inventory_check_invalid_query', 'branchId')
+  const user = c.get('user')
+  const boards = await Promise.all(branchIds.map(async (branchId) => {
+    const board = await readTaskBoard(c, branchId, closedPage)
+    return { ...board, approvable: await approvableBoardTasks(c, branchId, closedPage, board) }
+  }))
+  return { branchId: branchIds[0], branchIds, version: boards.map((board) => board.version).join('|'),
+    items: boards.flatMap((board) => board.rows.map((row) => taskView(row, user, board.approvable.has(row.id)))),
+    closed: { page: closedPage, pageSize: boards[0].pageSize, more: boards.some((board) => board.more) },
+    capabilities: { ...taskCapabilities(c.env, user), issue: false } }
+}
 app.get('/tasks', async c => {
   if (!await readSwitch(c.env, 'ic_wired')) return notWired(c)
   singleValued(c)
   const user = c.get('user')
   if (!getInventoryCheckAccess(user).canView) throw new InventoryCheckQueryError(403, 'inventory_check_view_required', '')
-  const branchId = positiveWord(c.req.query('branchId'), 'branchId'), closedPage = c.req.query('closedPage') === undefined ? 1 : positiveWord(c.req.query('closedPage'), 'closedPage')
+  const word = c.req.query('branchId'), picked = word?.includes(',') ? pickedBranchIds(word) : null
+  const branchId = picked?.[0] ?? positiveWord(word, 'branchId'), closedPage = c.req.query('closedPage') === undefined ? 1 : positiveWord(c.req.query('closedPage'), 'closedPage')
+  if (picked && picked.length > 1) return c.json(await readSeveralTaskBoards(c, picked, closedPage))
   const { rows, more, pageSize, version, productsVersion } = await readTaskBoard(c, branchId, closedPage)
   const approvable = await approvableBoardTasks(c, branchId, closedPage, { rows, version, productsVersion })
   return c.json({ branchId, version, items: rows.map((row) => taskView(row, user, approvable.has(row.id))), closed: { page: closedPage, pageSize, more },
-    capabilities: { issue: canIssueInventoryCountTasks(user), work: canWorkInventoryCountTasks(user), approve: canApproveInventoryCountTasks(user), maxProducts: getInventoryCheckTaskLimits(c.env).maxProducts, maxOpenTasks: getInventoryCheckTaskLimits(c.env).maxOpenTasks } })
+    capabilities: taskCapabilities(c.env, user) })
 })
 // The filter keys a task may be issued from: the list's own (a closed set; the list's search code validates them for this viewer, as it does for /list).
 const TASK_FILTER_KEYS = ['query', 'brand', 'category', 'stockState', 'checkState', 'checkedOn'] as const
@@ -492,7 +509,9 @@ app.get('/sessions/:id', async c => c.json(await getInventoryCheckSession(getDb(
 // Approving a submitted count that waits (owner, 10 Dec 2026): who and when on the count's own row, no stock changes (the screen's second step sets stock through the Set quantity path).
 // The units of that second step: the products of this count that are still at its figure and differ from stock now (null for a viewer without the stock field).
 app.post('/sessions/:id/approve', async c => {
-  const result = await approveInventoryCheckCount(getDb(c.env), await principal(c), c.req.param('id'), await c.req.json().catch(() => null))
+  // It moves no task figure, but the Tasks page lists the branch's counts beside its board and re-reads on the board's version.
+  boardWrites(c)
+  const result = boardBranch(c, await approveInventoryCheckCount(getDb(c.env), await principal(c), c.req.param('id'), await c.req.json().catch(() => null)))
   if (!result.replayed) await announceCount(c.env, c.get('user'), { kind: 'approved', sessionId: result.item.id })
   return c.json(result)
 })

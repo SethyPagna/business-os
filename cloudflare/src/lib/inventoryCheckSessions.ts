@@ -1,7 +1,7 @@
 import type { D1Compat } from './db'
 import type { SessionUser } from './auth'
 import { resolveLowStockConfig, type LowStockConfig } from './lowStockSettings'
-import { canApproveInventoryCounts, canApproveInventoryCountTasks, ownCountBars, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, projectInventoryCheckProduct, validateInventoryCheckQuery } from './inventoryCheckAccess'
+import { canApproveInventoryCounts, canApproveInventoryCountTasks, ownCountBars, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, pickedBranchIds, projectInventoryCheckProduct, validateInventoryCheckQuery } from './inventoryCheckAccess'
 import { unitsForViewer } from './countSpread'
 import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, newerCountSql, readSessionCountedUnits, type StockUnit, closedTaskIds, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, readTaskLeftToCount, reopenedTaskIds, TASK_COUNTABLE_SQL, taskItemCountableSql, taskLeftSql, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy, taskCountedByActorSql } from './inventoryCheckTasks'
 import { buildInventoryCheckStockQuery, readInventoryCheckStock, resetInventoryCheckStockSchemaMemo, type InventoryCheckStockRow } from './inventoryCheckStock'
@@ -417,7 +417,9 @@ const sessionRowsSql = (pageSql: string, order = 'page.updated_at DESC,page.id D
 export async function listInventoryCheckSessions(db: D1Compat, principal: InventoryCheckPrincipal, query: Record<string, string>, options: { approvals?: boolean; tasks?: (branchId: number) => Promise<Map<string, InventoryCheckPickupTask>> } = {}) {
   let actor = await currentInventoryCheckActor(db, principal); await schemaReady(db)
   const page = pageNumber(query.page, 1, 100000), pageSize = pageNumber(query.pageSize, 20, SESSION_LIST_MAX_PAGE_SIZE)
-  const branchId = query.branchId ? positive(Number(query.branchId)) : null
+  // The view of the counts outside a task may name several branches (looking only); the list without a view takes one.
+  const branches = query.view === 'outside' && query.branchId?.includes(',') ? pickedBranchIds(query.branchId) : null
+  const branchId = branches ? branches.length === 1 ? branches[0] : null : query.branchId ? positive(Number(query.branchId)) : null
   const filters = sessionListFilters(query)
   const outsideView = query.view == null || query.view === '' ? false : query.view === 'outside' ? true : fail(400, 'inventory_check_invalid_filter')
   if (outsideView && (filters.status !== null || query.approval)) fail(400, 'inventory_check_invalid_filter')
@@ -431,7 +433,8 @@ export async function listInventoryCheckSessions(db: D1Compat, principal: Invent
   const params = { organization, branchId, ...filters, actorId: actor.id, limit: pageSize, offset: (page-1)*pageSize }
   const flags = showsApprovals ? { approvals: true } : mayReview ? { count_approval: true } : {}
   if (outsideView) {
-    const [count, activeRows, doneRows] = await db.batch(outsideCountStatements(showsApprovals).map((sql) => ({ sql, params: { ...params, activeLimit: SESSION_LIST_MAX_PAGE_SIZE + 1 } })))
+    const several = branches !== null && branches.length > 1
+    const [count, activeRows, doneRows] = await db.batch(outsideCountStatements(showsApprovals, several).map((sql) => ({ sql, params: { ...params, ...(several ? { branchIds: JSON.stringify(branches) } : {}), activeLimit: SESSION_LIST_MAX_PAGE_SIZE + 1 } })))
     actor = await currentInventoryCheckActor(db, principal)
     if (actor.organization_id !== organization) fail(403, 'inventory_check_authority_changed')
     const found = (activeRows.results || []) as SessionListRow[], shown = found.slice(0, SESSION_LIST_MAX_PAGE_SIZE)
@@ -455,11 +458,12 @@ export async function listInventoryCheckSessions(db: D1Compat, principal: Invent
  * `view=outside`: the counts no task row stands for, for the Tasks page. Task and pickup rows are left out, and so is every count of an open task. Three statements, one batch:
  *   the number of finished ones; the ACTIVE ones (open, or waiting by the rule of ?approval=pending; waiting first); a page of the finished ones (a finished count of a closed task is that task's history).
  */
-function outsideCountStatements(showsApprovals: boolean): string[] {
+function outsideCountStatements(showsApprovals: boolean, severalBranches: boolean): string[] {
   const waiting = showsApprovals
     ? "EXISTS(SELECT 1 FROM inventory_check_approvals a WHERE a.session_id=s.id AND a.status='pending' AND a.organization_id IS @organization)"
     : "s.approval_state IS 'waiting'"
-  const outside = `s.organization_id IS @organization AND (@branchId IS NULL OR s.branch_id=@branchId) AND COALESCE(json_extract(s.scope_json,'$.membership'),'') NOT IN ('${TASK_MEMBERSHIP}','${PICKUP_MEMBERSHIP}')
+  const atBranch = severalBranches ? 's.branch_id IN (SELECT value FROM json_each(@branchIds))' : '(@branchId IS NULL OR s.branch_id=@branchId)'
+  const outside = `s.organization_id IS @organization AND ${atBranch} AND COALESCE(json_extract(s.scope_json,'$.membership'),'') NOT IN ('${TASK_MEMBERSHIP}','${PICKUP_MEMBERSHIP}')
     AND (@mine=0 OR s.created_by=@actorId) AND (@startDate IS NULL OR ${localDateExpr('s.started_at')}>=@startDate) AND (@endDate IS NULL OR ${localDateExpr('s.started_at')}<=@endDate)
     AND NOT EXISTS(SELECT 1 FROM inventory_check_sessions o WHERE o.id=json_extract(s.scope_json,'$.task') AND o.organization_id IS @organization AND o.status='open')`
   const done = `${outside} AND s.status='closed' AND NOT (${waiting}) AND json_extract(s.scope_json,'$.task') IS NULL`
