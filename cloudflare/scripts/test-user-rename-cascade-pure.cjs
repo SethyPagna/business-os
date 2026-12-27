@@ -82,6 +82,13 @@ async function run() {
     assert.ok(statements.every((statement) => statement.params.id === 2 && statement.params.name === 'James'))
   })
 
+  await check('every statement runs on the full schema, and an expense shows the new name of the user who wrote it', () => {
+    const { db } = require('./harness/d1compat.cjs').openDb(require('./harness/load_migrations.cjs').loadAll())
+    db.exec("INSERT INTO fees(id,label,fee_date,created_by,created_by_name) VALUES(1,'Ice','2026-12-01',3,'Old'),(2,'Ice','2026-12-01',4,'Other')")
+    for (const { sql, params } of buildUserRenameStatements(3, 'New')) db.prepare(sql).run(params)
+    assert.deepStrictEqual(db.prepare('SELECT created_by_name AS name FROM fees ORDER BY id').all().map((row) => row.name), ['New', 'Other'])
+  })
+
   await check('no-op guards: blank username or non-finite id cascade nothing', async () => {
     const blank = makeRecordingDb()
     assert.strictEqual(await cascadeUserRename(blank, 3, '   '), 0, 'blank/whitespace username -> no cascade')

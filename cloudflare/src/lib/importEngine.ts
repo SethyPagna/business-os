@@ -32,6 +32,7 @@ import { planImportCountIncrease, planRemovalLotRecord, planReconcileBranchSnaps
 import { catalogCostRecomputeStatement, COST_MIRROR_COLUMNS, costMirrorSql, typedCostEntryBeforeWriteStatement } from './catalogCostRecompute'
 import { explicitCostReviewWritePlan } from './productCostReview'
 import { actorId, actorSnapshot } from './actorSnapshot'
+import { buildAuditStatement, changedFields } from './audit'
 import { multiplyMoney4, roundMoney4 } from './moneyPrecision'
 import { resolveMovementCostSnapshot, type MovementCostComponent, type MovementCostPair } from './movementCostSnapshot'
 import { PRODUCT_HAS_STOCK_CODE, PRODUCT_HAS_STOCK_MESSAGE, productHasStockSql,
@@ -1661,11 +1662,13 @@ function normalizeContactFieldRule(value: unknown, fallback: ContactFieldRule): 
 // Mirrors resolveFieldValue exactly: merge_blank_only keeps the existing
 // value unless it's falsy (null/''/0), in which case the imported value
 // fills the gap -- it does NOT mean "never touch existing data".
-function resolveContactFieldValue(existingValue: unknown, incomingValue: unknown, rule: unknown, defaultRule: ContactFieldRule): unknown {
+function resolveContactFieldValue(key: string, existingValue: unknown, incomingValue: unknown, rule: unknown, defaultRule: ContactFieldRule): unknown {
   const effectiveRule = normalizeContactFieldRule(rule, defaultRule)
   const existing = existingValue ?? null
   const incoming = incomingValue ?? null
   if (effectiveRule === 'clear_value') return null
+  // A new note replaces the old one, an empty cell is not a new note. Emptying notes on purpose is the 'clear_value' rule.
+  if (key === 'notes' && !str(incoming)) return existing
   if (effectiveRule === 'use_imported') return incoming
   if (effectiveRule === 'keep_existing') return existing
   return existing || incoming
@@ -2534,7 +2537,27 @@ export function productImportChangedGuardSql(includesImage: boolean): string {
   return ` AND (${differs.join(' OR ')})`
 }
 
-export const CONTACT_IMPORT_UNCHANGED_CODE = 'contact_import_unchanged'
+const CONTACT_IMPORT_AUDIT_ENTITY = { customers: 'customer', suppliers: 'supplier', delivery_contacts: 'delivery_contact' } as const
+
+// What an import replaced on a contact stays in that contact's own history, in the same save as the change, like an edit by hand (routes/contacts.ts).
+// `changes` was judged against the stored row in this same run, and the stale guard refuses the save if the row moved since, so it is the true old text.
+export function contactImportHistoryStatement(
+  table: 'customers' | 'suppliers' | 'delivery_contacts', row: ImportRowResult, actor: { id: number | null; name: string | null }, jobId: string,
+): { sql: string; params: Record<string, unknown> } | null {
+  const before: Record<string, unknown> = {}
+  const after: Record<string, unknown> = {}
+  for (const [key, change] of Object.entries((row.changes || {}) as Record<string, { from: unknown; to: unknown }>)) {
+    before[key] = change.from
+    after[key] = change.to
+  }
+  const keys = CONTACT_IMPORT_COLUMNS[table].filter((column) => column in after && column !== 'membership_number' && column !== 'phone_normalized')
+  const change = keys.length ? changedFields(before, after, { keys }) : null
+  if (!change) return null
+  return buildAuditStatement(actor.id, actor.name, 'update', CONTACT_IMPORT_AUDIT_ENTITY[table], String(row.existingId),
+    { source: 'import', importJobId: jobId, row: row.rowNumber, name: (row.data as Record<string, unknown>).name ?? null }, change)
+}
+
+export const CONTACT_IMPORT_UNCHANGED_CODE ='contact_import_unchanged'
 export const CONTACT_IMPORT_UNCHANGED_MESSAGE = 'No changes: this row already matches the record on file.'
 
 // True when an UPDATE of these merged values would leave every written column exactly as stored (null and blank count as equal, the
@@ -2872,7 +2895,7 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
       const defaultRule: ContactFieldRule = policy.conflictMode === 'overwrite' ? 'use_imported' : 'merge_blank_only'
       const merged: Record<string, unknown> = {}
       for (const key of Object.keys(data)) {
-        merged[key] = resolveContactFieldValue(match[key], data[key], policy.fieldRules[key], defaultRule)
+        merged[key] = resolveContactFieldValue(key, match[key],data[key], policy.fieldRules[key], defaultRule)
       }
       // name is required regardless of rule -- fall back to whichever side has it.
       if (!str(merged.name)) merged.name = data.name || match.name
@@ -2903,7 +2926,7 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
         const pending = results[pendingUpdateIndex]
         const pendingData = pending.data as Record<string, unknown>
         for (const key of Object.keys(data)) {
-          pendingData[key] = resolveContactFieldValue(pendingData[key], data[key], policy.fieldRules[key], defaultRule)
+          pendingData[key] = resolveContactFieldValue(key, pendingData[key],data[key], policy.fieldRules[key], defaultRule)
         }
         if (!str(pendingData.name)) pendingData.name = data.name || match.name
         if (table === 'customers') pendingData.phone_normalized = canonicalizePhone(pendingData.phone)
@@ -3225,6 +3248,7 @@ export async function planInventoryImportReceiptGroups(
   db: D1Compat,
   results: ImportRowResult[],
   rowGuardStatement: (rowNumber: number) => { sql: string; params: Record<string, unknown> },
+  noteActor?: { id: number | null; name: string | null },
 ): Promise<Array<Array<{ sql: string; params: Record<string, unknown> }>>> {
   if (!results.length) return []
   type Lot = ReceiptLotCandidate & { received_cost_usd: number | null }
@@ -3264,7 +3288,8 @@ export async function planInventoryImportReceiptGroups(
     const reservedBatchId = existing ? undefined : ++nextId
     const plan = planReceiveBatchStock({
       productId, branchId: Number(data.branch_id), quantity: Number(data.quantity),
-      receivedDate, notes: String(data.reason || 'import'), unitCostUsd: cost,
+      // A sheet without a reason has no words of its own: it never replaces the note of a received date that exists.
+      receivedDate, notes: existing && String(data.reason || 'import') === 'import' ? null : String(data.reason || 'import'), noteActor, unitCostUsd: cost,
       receiptLotTarget: target, reservedBatchId,
       receiptCostPreimage: { batchExists: !!existing, receivedCostUsd: existing?.received_cost_usd ?? null },
     })
@@ -7889,6 +7914,8 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
           })
           const assignments = columns.filter((c) => c !== 'membership_number').map((c) => `"${c}"=@${c}`).join(', ')
           group.push({ sql: `UPDATE "${table}" SET ${assignments}, updated_at=@updated_at WHERE id=@id`, params: { ...d, id: r.existingId, updated_at: nowIso } })
+          const history = contactImportHistoryStatement(table, r, importCostActor, jobId)
+          if (history) group.push(history)
         } else {
           const cols = [...columns, 'created_at', 'updated_at']
           group.push({
@@ -7912,7 +7939,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
     } else if (job.type === 'inventory') {
       const receiptRows = actionable.filter(row => (row.data as Record<string, unknown>).inventory_receipt_plan_version === INVENTORY_RECEIPT_PLAN_VERSION
         && !appliedRowGuards.has(`row:${row.rowNumber}`))
-      guardedGroups.push(...await planInventoryImportReceiptGroups(db, receiptRows, rowGuardStatement))
+      guardedGroups.push(...await planInventoryImportReceiptGroups(db, receiptRows, rowGuardStatement, importCostActor))
       // Remove / Set / legacy rows: each row's redelivery guard and movement in
       // the same atomic group as the lot, branch and product writes, planned
       // above (planInventoryImportStockGroups). A guarded row composes nothing.
