@@ -37,7 +37,10 @@ run('INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(11,91,4)
   run(`INSERT INTO product_batches(id,variant_product_id,batch_key,unit_cost_usd,is_active) VALUES(31,3,'k31',2,1)`)
   run('INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(31,91,3)')
   h.setActionTier(() => 'full')
-  const again = await send('/possible-duplicates/merge', { keepId: 1, mergeId: 3, stock: 'write_off' })
+  // A merge into a product that already took one in closes that earlier merge's Undo; the preview counts them.
+  const preview = await h.app.request('http://local/possible-duplicates/merge-preview?keepId=1&mergeId=3', {}, { DB }, { waitUntil: () => {}, passThroughOnException: () => {} })
+  assert.equal((await preview.json()).closesMergeUndo, 1)
+  const again =await send('/possible-duplicates/merge', { keepId: 1, mergeId: 3, stock: 'write_off' })
   assert.equal(again.status, 200, JSON.stringify(again.json))
   const actions = h.load('routes/actionHistory.ts').default
   const history = raw.prepare('SELECT id FROM action_history ORDER BY id DESC LIMIT 1').get({})
