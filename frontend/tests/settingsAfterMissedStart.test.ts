@@ -56,26 +56,30 @@ function clock() {
 // --- AppContext: loadSettings, the asking and startWithoutSettings, cut out and run together ---
 const from = source.indexOf('  const loadSettings = useCallback('), to = source.indexOf('  type LocalBusinessStateResetOptions', from)
 assert.ok(from > 0 && to > from, 'the three stand together in AppContext.tsx')
-const block = ts.transpileModule(source.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+const change = source.match(/!isOwnSettingsWrite\(detail\.payload\)\) \{\n([\s\S]*?)\n {8}\}/)?.[1]
+assert.ok(change, 'what a change on another device does')
+const block = ts.transpileModule(`${source.slice(from, to)}\nconst changedElsewhere = () => {${change}}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 
 type Answer = () => Promise<Record<string, string>>
 /** One page with its own state. `copy` answers an ordinary read (server first, then the device's copy), `server` only the server. */
 function page(answers: { copy: Answer; server: Answer }) {
-  const now = { settings: {} as Record<string, string>, owed: false, user: { id: 7 } as object | null, asked: 0 }
+  const now = { settings: {} as Record<string, string>, owed: 0, user: { id: 7 } as object | null, asked: 0 }
   let ask: null | (() => Promise<unknown>) = null
+  const news = { current: 0 }
   const parts = {
     useCallback: (fn: unknown) => fn, useEffect: (run: () => (() => void) | undefined) => { run() },
     askAgain: (next: () => Promise<unknown>) => { ask = next; return () => { ask = null } },
-    user: now.user, settingsOwed: false, setSettingsOwed: (value: boolean) => { now.owed = value },
+    user: now.user, settingsOwed: 0, setSettingsOwed: (value: number | ((count: number) => number)) => { now.owed = typeof value === 'function' ? value(now.owed) : value }, settingsNews: news,
     getStoredUserPayload: () => now.user, mergeSettingsWithDeviceOverrides: (value: object) => ({ ...value }), setSettings: (value: Record<string, string>) => { now.settings = value; ref.current = value },
     writeStoredSessionDuration() {}, setLanguage() {}, setTheme() {}, APP_SETTINGS_LOAD_TIMEOUT_MS: 9000, withLoaderTimeout: (run: () => Promise<unknown>) => run(),
     getAppApi: () => ({ getSettings: (options: { serverOnly?: boolean }) => { now.asked += 1; return options.serverOnly ? answers.server() : answers.copy() } }),
     getErrorMessage: String, console: { warn() {} },
   }
   const ref = { current: now.settings }
-  const render = () => new Function(...Object.keys(parts), 'settingsRef', `${block}\nreturn { startWithoutSettings }`)(...Object.values({ ...parts, user: now.user, settingsOwed: now.owed }), ref) as { startWithoutSettings: () => Promise<void> }
+  const render = () => new Function(...Object.keys(parts), 'settingsRef', `${block}\nreturn { startWithoutSettings, loadSettings, changedElsewhere }`)(...Object.values({ ...parts, user: now.user, settingsOwed: now.owed }), ref) as { startWithoutSettings: () => Promise<void>; loadSettings: () => Promise<unknown>; changedElsewhere: () => void }
   // What React does: the effect of the last render ends, the next one starts.
-  return { now, render: () => { ask = null; return render() }, tick: async () => { await ask?.(); await settle() }, asking: () => ask !== null }
+  const saveHere = (value: Record<string, string>) => { news.current += 1; now.settings = value; ref.current = value }
+  return { now, saveHere, render: () => { ask = null; return render() }, tick: async () => { await ask?.(); await settle() }, asking: () => ask !== null }
 }
 
 const shop = { exchange_rate: '4080', tax_rate: '10' }, old = { exchange_rate: '4000' }
@@ -92,10 +96,10 @@ const refused: Answer = () => Promise.reject(new Error('database_unreachable'))
   p.render()
   assert.equal(p.asking(), true)
   await p.tick()
-  assert.deepEqual([p.now.settings, p.now.owed], [old, true], 'the copy does not count as an answer, a refused try leaves everything as it is')
+  assert.deepEqual([p.now.settings, p.now.owed], [old, 1], 'the copy does not count as an answer, a refused try leaves everything as it is')
   server = async () => shop
   await p.tick()
-  assert.deepEqual([p.now.settings, p.now.owed], [shop, false], "the shop's own settings")
+  assert.deepEqual([p.now.settings, p.now.owed], [shop, 0], "the shop's own settings")
   app = p.render()
   assert.equal(p.asking(), false, 'and the asking ends')
   // Somebody else signs in later on the same page and that start is missed too.
@@ -117,6 +121,33 @@ const refused: Answer = () => Promise.reject(new Error('database_unreachable'))
   assert.deepEqual(p.now.settings, shop)
 }
 
+// Another device changes the settings: only the server's answer is taken, never the copy, and a second change asks again even when an answer to the first is under way.
+{
+  let answers: Array<(value: Record<string, string>) => void> = []
+  let server: Answer = refused
+  const p = page({ copy: async () => old, server: () => server() })
+  p.saveHere(shop)
+  let app = p.render()
+  app.changedElsewhere(); app = p.render()
+  await p.tick()
+  assert.deepEqual([p.now.settings, p.now.owed], [shop, 1], 'a refused read leaves good settings alone and is asked again')
+  server = () => new Promise((done) => { answers.push(done) })
+  const first = p.tick()
+  app.changedElsewhere(); app = p.render()
+  answers[0]({ exchange_rate: '4090' }); await first
+  assert.deepEqual([p.now.settings, p.now.owed > 0], [shop, true], 'an answer from before the second change is old')
+  const second = p.tick()
+  answers[1]({ exchange_rate: '4100' }); await second
+  assert.deepEqual([p.now.settings, p.now.owed], [{ exchange_rate: '4100' }, 0])
+  // A setting saved here while a read is under way stays.
+  answers = []
+  app.changedElsewhere(); p.render()
+  const third = p.tick()
+  p.saveHere({ exchange_rate: '4200' })
+  answers[0]({ exchange_rate: '4100' }); await third
+  assert.deepEqual([p.now.settings.exchange_rate, p.now.owed > 0], ['4200', true])
+}
+
 // Nobody signed in: nothing is asked, whatever is owed.
 {
   const p = page({ copy: async () => old, server: async () => shop })
@@ -130,6 +161,10 @@ const refused: Answer = () => Promise.reject(new Error('database_unreachable'))
 assert.equal(source.split('startWithoutSettings()').length - 1, 4)
 assert.match(source, /if \(!bootstrap\) \{\s*runStartupHealthProbe\(\)\s*void startWithoutSettings\(\)/)
 assert.match(source, /if \(bootstrap\?\.offline\) \{\s*setSyncServerUnreachable\(true\)\s*void startWithoutSettings\(\)/)
-assert.match(source, /if \(Object\.keys\(payloadSettings\)\.length\) setSettingsOwed\(false\)/)
+// A sign-in whose start-up read was lost comes back as an empty 'offline' answer: that is a missed start too.
+assert.equal(source.split('else if (bootstrap && !bootstrap.offline) {').length - 1, 2)
+// What was asked before a start-up answer or a save of this device is old.
+assert.match(source, /if \(Object\.keys\(payloadSettings\)\.length\) settingsNews\.current \+= 1/)
+assert.match(source, /settingsNews\.current \+= 1\n\s*settingsRef\.current = \{ \.\.\.settingsRef\.current, \.\.\.adopted \}/)
 
 console.log('settings after a missed start: all checks passed')

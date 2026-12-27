@@ -143,7 +143,11 @@ async function getServerSettings(): Promise<SettingsPayload> {
 }
 
 export async function getSettings(options: SettingsOptions = {}): Promise<SettingsPayload> {
-  if (options.serverOnly) return getServerSettings()
+  if (options.serverOnly) {
+    const settings = await getServerSettings()
+    void saveSettingsLocally(settings)
+    return settings
+  }
   if (options.force) cacheInvalidate('settings')
   const settings = await routeMirrored(
     'settings:get',

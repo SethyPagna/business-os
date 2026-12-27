@@ -770,8 +770,10 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
   const writeBlockedNoticeAtRef = useRef(0)
   const lastNotificationRef = useRef<{ message: string; type: string; at: number }>({ message: '', type: '', at: 0 })
   const syncErrorLogAtRef = useRef<Record<string, number>>({})
-  /** A start or a sign-in ended without the shop's settings. Only the server's own answer pays it, never the copy kept on this device. */
-  const [settingsOwed, setSettingsOwed] = useState(false)
+  /** Above 0: a start or sign-in ended without the shop's settings, or another device changed them. Each call asks anew; only the server's own answer ends it. */
+  const [settingsOwed, setSettingsOwed] = useState(0)
+  /** Counts what is newer than any read already under way: the shop's answer, a save here, a change elsewhere. Such a read is old when it ends and is dropped. */
+  const settingsNews = useRef(0)
   const [authReady, setAuthReady] = useState(() => {
     if (publicMode) return true
     const hasStoredSession = !!getStoredUserPayload()
@@ -888,16 +890,21 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
         return fallbackSettings
       }
       const api = getAppApi()
+      const asked = settingsNews.current
       const serverSettings = await withLoaderTimeout(
         () => api.getSettings?.({ force: options?.force === true, serverOnly: options?.serverOnly === true }),
         'App settings',
         APP_SETTINGS_LOAD_TIMEOUT_MS,
       )
+      if (asked !== settingsNews.current) return settingsRef.current
       // A transient mirrored/offline read can legitimately resolve to an
       // empty object before its local cache is hydrated. Do not replace an
       // already-rendered settings form with that empty payload: it makes the
       // Settings page appear to reset until the user manually refreshes.
-      if (options?.serverOnly && serverSettings && Object.keys(serverSettings).length) setSettingsOwed(false)
+      if (options?.serverOnly && serverSettings && Object.keys(serverSettings).length) {
+        settingsNews.current += 1
+        setSettingsOwed(0)
+      }
       const currentSettings = settingsRef.current && typeof settingsRef.current === 'object' ? settingsRef.current : {}
       const sourceSettings = serverSettings && Object.keys(serverSettings).length
         ? serverSettings
@@ -935,7 +942,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
   // The device's copy first and to its end: an old copy that comes late must not cover the answer of the asking.
   const startWithoutSettings = useCallback(async () => {
     await loadSettings()
-    setSettingsOwed(true)
+    setSettingsOwed((count) => count + 1)
   }, [loadSettings])
 
   type LocalBusinessStateResetOptions = {
@@ -1060,7 +1067,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     )
 
     setSettings(mergedSettings)
-    if (Object.keys(payloadSettings).length) setSettingsOwed(false)
+    if (Object.keys(payloadSettings).length) settingsNews.current += 1
     // The offline, invalid-session and recovery fallbacks carry no system block: keep the plan already known rather than reading it as "everything allowed".
     const bootstrapPlan = readProductPlan(safePayload?.system)
     if (bootstrapPlan) setProductPlan(bootstrapPlan)
@@ -1336,7 +1343,10 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
         // A resume with the socket open throughout missed no settings push.
         // A save made in this tab is not re-read: its answer already carried the
         // saved values (see saveSettings).
-        if (channel === 'settings' && detail.reason !== FOREGROUND_RESUME_REASON && !detail.ownSettingsWrite && !isOwnSettingsWrite(detail.payload)) loadSettings().catch(() => {})
+        if (channel === 'settings' && detail.reason !== FOREGROUND_RESUME_REASON && !detail.ownSettingsWrite && !isOwnSettingsWrite(detail.payload)) {
+          settingsNews.current += 1
+          setSettingsOwed((count) => count + 1)
+        }
         setSyncChannel({
           channel,
           ts: Date.now(),
@@ -1559,7 +1569,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
       if (!isActorReadScopeCurrent(otpScope, false)) return
       if (bootstrap?.unauthorized) {
         await handleUnauthorizedSession(bootstrap.authError || 'Please sign in again to continue.')
-      } else if (bootstrap) {
+      } else if (bootstrap && !bootstrap.offline) {
         await applyBootstrapPayload(bootstrap, { fallbackUser: safeUser })
       } else {
         setUser(safeUser)
@@ -2010,7 +2020,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     if (!isActorReadScopeCurrent(loginScope, false)) return
     if (bootstrap?.unauthorized) {
       await handleUnauthorizedSession(bootstrap.authError || 'Please sign in again to continue.')
-    } else if (bootstrap) {
+    } else if (bootstrap && !bootstrap.offline) {
       await applyBootstrapPayload(bootstrap, { fallbackUser: nextUser })
     } else {
       await startWithoutSettings()
@@ -2395,6 +2405,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
         // here, in the ref at once (a save made before the next render must diff
         // against them) and in state, so nothing is re-read from the server.
         const adopted = { ...serverUpdates, ...workerNormalised }
+        settingsNews.current += 1
         settingsRef.current = { ...settingsRef.current, ...adopted }
         setSettings((prev) => ({ ...prev, ...adopted }))
       }

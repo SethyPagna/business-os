@@ -51,12 +51,15 @@ export default function ReturnReasonManagerModal({ onClose, onChanged, notify, t
 
   useEffect(() => { void load() }, [load])
 
+  const readFirst = async (): Promise<boolean> => {
+    if (wasRead.current) return true
+    await load()
+    if (wasRead.current) notify(tr('return_reason_save_failed', 'Reasons not saved'), 'error')
+    return false
+  }
+
   const persist = async (next: ReturnReasonPresets, successMessage: string): Promise<boolean> => {
-    if (!wasRead.current) {
-      await load()
-      if (wasRead.current) notify(tr('return_reason_save_failed', 'Reasons not saved'), 'error')
-      return false
-    }
+    if (!await readFirst()) return false
     setSaving(true)
     try {
       const response = await saveReturnReasonPresets(next) as ReturnReasonPresetResponse
@@ -84,7 +87,7 @@ export default function ReturnReasonManagerModal({ onClose, onChanged, notify, t
 
   const rename = async (from: string, to: string): Promise<boolean> => {
     if (to.toLocaleLowerCase() === from.toLocaleLowerCase()) return true
-    if (!wasRead.current) { await load(); return false }
+    if (!await readFirst()) return false
     setSaving(true)
     try {
       const impact = await getReturnReasonImpact({ return_scope: scope, from, to }) as { linked_records?: number; target_exists?: boolean }
@@ -157,7 +160,7 @@ export default function ReturnReasonManagerModal({ onClose, onChanged, notify, t
           items={rows}
           tr={tr}
           loading={loading}
-          busy={saving}
+          busy={saving || loading}
           draft={draft}
           onDraftChange={setDraft}
           onAdd={(label) => add(label)}
