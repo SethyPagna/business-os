@@ -65,6 +65,7 @@ import {
   type AppContextCoreValue,
   type SyncContextCoreValue,
 } from './app/AppContextCore.tsx'
+import { askAgain } from './app/askAgain.ts'
 
 import { planAllowsFeature, readProductPlan, type ProductPlanSummary } from './utils/productPlan.ts'
 
@@ -202,7 +203,7 @@ type AuthResult = AppRecord & {
 type AppRuntimeApi = {
   completeGoogleOauth?: (payload: AppRecord) => Promise<AuthResult>
   getAppBootstrap?: () => Promise<BootstrapPayload>
-  getSettings?: (options?: { force?: boolean }) => Promise<AppSettings>
+  getSettings?: (options?: { force?: boolean; serverOnly?: boolean }) => Promise<AppSettings>
   login?: (payload: AppRecord) => Promise<AuthResult>
   logout?: () => Promise<unknown>
   saveSettings?: (settings: AppSettings, options: Required<SettingsWriteOptions>) => Promise<WriteConflictDetail | { success?: boolean }>
@@ -768,6 +769,8 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
   const writeBlockedNoticeAtRef = useRef(0)
   const lastNotificationRef = useRef<{ message: string; type: string; at: number }>({ message: '', type: '', at: 0 })
   const syncErrorLogAtRef = useRef<Record<string, number>>({})
+  /** The server gave the shop's own settings at least once since this page was opened; the copy kept on this device does not count. */
+  const [shopSettingsRead, setShopSettingsRead] = useState(false)
   const [authReady, setAuthReady] = useState(() => {
     if (publicMode) return true
     const hasStoredSession = !!getStoredUserPayload()
@@ -870,7 +873,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
   }, [])
 
   // Settings (defined before any useEffect that uses it).
-  const loadSettings = useCallback(async (options: { force?: boolean } = {}): Promise<AppSettings> => {
+  const loadSettings = useCallback(async (options: { force?: boolean; serverOnly?: boolean } = {}): Promise<AppSettings> => {
     try {
       const hasAuthSession = !!getStoredUserPayload()
       if (!hasAuthSession) {
@@ -885,7 +888,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
       }
       const api = getAppApi()
       const serverSettings = await withLoaderTimeout(
-        () => api.getSettings?.({ force: options?.force === true }),
+        () => api.getSettings?.({ force: options?.force === true, serverOnly: options?.serverOnly === true }),
         'App settings',
         APP_SETTINGS_LOAD_TIMEOUT_MS,
       )
@@ -893,6 +896,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
       // empty object before its local cache is hydrated. Do not replace an
       // already-rendered settings form with that empty payload: it makes the
       // Settings page appear to reset until the user manually refreshes.
+      if (options?.serverOnly && serverSettings && Object.keys(serverSettings).length) setShopSettingsRead(true)
       const currentSettings = settingsRef.current && typeof settingsRef.current === 'object' ? settingsRef.current : {}
       const sourceSettings = serverSettings && Object.keys(serverSettings).length
         ? serverSettings
@@ -919,6 +923,14 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
       return fallbackSettings
     }
   }, [])
+
+  // A start the database missed leaves this device's old copy or the built-in values: another rate, no tax, other payment methods. Nothing
+  // may be sold with them for longer than it takes to ask again.
+  const signedIn = !!user
+  useEffect(() => {
+    if (publicMode || !authReady || !signedIn || shopSettingsRead) return undefined
+    return askAgain(() => loadSettings({ serverOnly: true }))
+  }, [authReady, loadSettings, publicMode, shopSettingsRead, signedIn])
 
   type LocalBusinessStateResetOptions = {
     clearAuth?: boolean
@@ -1042,6 +1054,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     )
 
     setSettings(mergedSettings)
+    if (Object.keys(payloadSettings).length) setShopSettingsRead(true)
     // The offline, invalid-session and recovery fallbacks carry no system block: keep the plan already known rather than reading it as "everything allowed".
     const bootstrapPlan = readProductPlan(safePayload?.system)
     if (bootstrapPlan) setProductPlan(bootstrapPlan)
@@ -1686,6 +1699,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
               .then(async (bootstrap) => {
                 if (!bootstrap) {
                   runStartupHealthProbe()
+                  loadSettings().catch(() => {})
                   return
                 }
                 if (bootstrap?.offline) {
