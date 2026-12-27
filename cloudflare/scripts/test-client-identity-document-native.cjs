@@ -197,7 +197,9 @@ const APP_ROUTES = ['/', '/?legal=privacy', '/index.html', ...wranglerStringArra
   .map((route) => route.replace('*', 'deeper/42?x=1'))]
 
 // Every way of asking for the app: the document routes, the file itself, and addresses nothing serves.
-const DOCUMENT_PATHS = ['/', '/?legal=privacy', '/?page=products&q=cream', '/index.html', '/products', '/login', '/?settings=integrations', '/pos/open', '/privacy', '/customer-portal', '/no/such/page', '/x.php', '/index.html/', '/INDEX.HTML', '/pos.html']
+const DOCUMENT_PATHS = ['/', '/?legal=privacy', '/?page=products&q=cream', '/index.html', '/products', '/login', '/?settings=integrations', '/pos/open', '/privacy', '/customer-portal', '/no/such/page']
+// A name with a file ending that no file has: 404, under a listed route too.
+const FILE_PATHS = ['/x.php', '/wp-login.php', '/.env', '/app.js.map', '/index.html/', '/INDEX.HTML', '/pos.html', '/admin/.env', '/pos/shell.php']
 const REDIRECTS = ['/index', '/index/', '//index.html', '/%69ndex.html', '/index%2ehtml']
 
 async function assertFirstShop(script, config) {
@@ -211,6 +213,12 @@ async function assertFirstShop(script, config) {
         assert.deepEqual(shellNames(served.text), { adminTitle: 'Leang Cosmetics Admin', shopName: 'Leang Cosmetics' }, `${host}${route}`)
         assert.equal(served.headers.get('cache-control'), DOCUMENT_CACHE, `${host}${route}`)
         assert.ok(served.headers.get('content-security-policy-report-only'), `${host}${route} keeps the _headers policy`)
+      }
+    }
+    for (const host of [SHOP, STAFF]) {
+      for (const route of FILE_PATHS) {
+        const served = await get(mf, `https://${host}${route}`)
+        assert.deepEqual([served.status, served.text], [404, 'Not found'], `${config} ${host}${route}`)
       }
     }
     for (const redirect of REDIRECTS) {

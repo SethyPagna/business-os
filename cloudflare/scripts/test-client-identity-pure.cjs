@@ -213,9 +213,14 @@ check('only a successful GET of HTML is rewritten', () => {
 check('an unmatched address gets the page for a page request only', () => {
   const page = (path, extra = {}) => routes.isAppPageRequest({ method: 'GET', path, ...extra })
   const navigate = { fetchMode: 'navigate', accept: 'text/html' }
-  for (const p of ['/nothing', '/privacy', '/a/b/c', '/x.php']) assert.strictEqual(page(p, navigate), true, 'navigation ' + p)
-  for (const p of ['/nothing', '/page.html']) assert.strictEqual(page(p, { accept: '*/*' }), true, 'link preview ' + p)
-  for (const p of ['/missing.png', '/missing.js', '/.env', '/wp-login.php', '/favicon2.ico']) assert.strictEqual(page(p, { accept: '*/*' }), false, 'file ' + p)
+  for (const p of ['/nothing', '/privacy', '/a/b/c', '/.git/config']) assert.strictEqual(page(p, navigate), true, 'navigation ' + p)
+  for (const p of ['/nothing', '/a/b']) assert.strictEqual(page(p, { accept: '*/*' }), true, 'link preview ' + p)
+  // A name with a file ending is never a page, however it is asked for.
+  for (const p of ['/missing.png', '/missing.js', '/.env', '/wp-login.php', '/favicon2.ico', '/x.php/', '/pos.html', '/admin/.env']) {
+    assert.strictEqual(routes.isMissingFileRequest(p), true, p)
+    for (const extra of [navigate, { accept: '*/*' }]) assert.strictEqual(page(p, extra), false, 'file ' + p)
+  }
+  for (const p of ['/index.html', '/', '/pos', '/api/x.php', '/assets/a.js', '/uploads/a.png', '/.git/config']) assert.strictEqual(routes.isMissingFileRequest(p), false, p)
   for (const mode of ['cors', 'no-cors', 'same-origin']) assert.strictEqual(page('/nothing', { fetchMode: mode, accept: '*/*' }), false, mode)
   for (const p of ['/api/x', '/api', '/uploads/a', '/assets/x', '/health', '/ws', '/sitemap.xml', '/robots.txt']) assert.strictEqual(page(p, navigate), false, 'reserved ' + p)
   assert.strictEqual(page('/nothing', { accept: 'application/json' }), false)

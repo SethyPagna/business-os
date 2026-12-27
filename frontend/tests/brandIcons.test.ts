@@ -348,6 +348,13 @@ for (const [hostname, html] of [['leangbeauty.com', servedShop], ['admin.leangbe
   for (const content of [null, '', '{']) assert.deepEqual(startScriptChanges(html, hostname, '/', content), [], `${hostname}: ${content}`)
 }
 assert.notDeepEqual(startScriptChanges(indexHtml, 'admin.leangbeauty.com'), [], 'the check sees a change when there is one')
+// The page policy allows the start script by the fingerprint of the BUILT text,
+// so every shop must be served exactly that text.
+const inlineScripts = (html: string) => [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, body]) => body)
+assert.ok(inlineScripts(indexHtml).some((body) => body.includes('setInitialBusinessOsRoute')), 'the start script was read')
+for (const [hostname, vars] of [['leangbeauty.com', undefined], ['admin.leangbeauty.com', undefined], ['mart.example', secondShopVars], ['shop.example', {}]] as const) {
+  assert.deepEqual(inlineScripts(servedDocument(indexHtml, hostname, vars)), inlineScripts(indexHtml), `${hostname}: a served script differs from the built one`)
+}
 assert.equal(runBootstrap('admin.leangbeauty.com', '/', identityContentOf(indexHtml)).document.title, 'FlexOS Admin')
 assert.equal(runBootstrap('mart.example', '/', identityContentOf(servedDocument(indexHtml, 'mart.example', secondShopVars))).document.title, 'Made Up Mart')
 

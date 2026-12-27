@@ -700,9 +700,9 @@ function isStaleBuildAsset(request, response) {
         return false;
     if (response.status === 404)
         return true;
-    // wrangler.toml sets not_found_handling = "single-page-application", so a
-    // chunk the deploy deleted is NOT answered with 404: the asset layer
-    // returns index.html with status 200. Recognising only the 404 is what let
+    // Under not_found_handling = "single-page-application" (the setting before
+    // Dec 2026, which a rollback of the Worker brings back) a chunk the deploy
+    // deleted can be answered with index.html at status 200, not with 404. Recognising only the 404 is what let
     // a worker keep serving a shell whose chunks no longer exist -- the page
     // died on "Expected a JavaScript-or-Wasm module script" and the recovery
     // above never ran. The content type is the honest signal here.

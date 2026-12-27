@@ -18,7 +18,7 @@ import { isStaffHostname } from './publicHostGate'
 
 // Everything src/index.ts needs for the app document and the manifests, in one import.
 export { MANIFEST_ROUTES, resolveClientIdentity } from './clientIdentity'
-export { isAppPageRequest } from './documentRoutes'
+export { isAppPageRequest, isMissingFileRequest } from './documentRoutes'
 
 export const ADMIN_DOCUMENT_THEME_COLOR = '#fffdf8'
 export const ADMIN_DOCUMENT_MANIFEST_HREF = '/manifest.json'

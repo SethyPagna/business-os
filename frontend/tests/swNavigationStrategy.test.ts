@@ -135,8 +135,8 @@ return isValidDocumentResponse`)() as (response: unknown) => boolean
     assert.match(body, /else if \(isStaleBuildAsset\(request, response\)\) \{[\s\S]{0,40}await recoverStaleShell\(event\)/, 'the network-miss branch must await the shell recovery on a stale asset')
     const guard = functionBody(source, 'function isStaleBuildAsset', 'async function recoverStaleShell')
     assert.match(guard, /startsWith\('\/assets\/'\)/, 'only hashed build assets count -- icons and manifests are unhashed')
-    // Sep 17 outage: wrangler.toml sets not_found_handling =
-    // "single-page-application", so a chunk the deploy deleted is NOT a 404 --
+    // Sep 17 outage: under not_found_handling = "single-page-application" (the
+    // old setting, back with a Worker rollback) a deleted chunk is NOT a 404 --
     // the asset layer answers with index.html at status 200 and the page dies
     // on "Expected a JavaScript-or-Wasm module script". Recognising only the
     // 404 is what left every cached shell unable to recover, and this test

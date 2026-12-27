@@ -20,19 +20,29 @@ export const APP_DOCUMENT_ROUTES: readonly string[] = [
 
 // Paths that have their own handler or must answer 404 as data, never as a page.
 const NOT_A_PAGE = /^\/(?:api|uploads|assets|ws|health|robots\.txt|sitemap\.xml)(?:\/|$)/i
-const FILE_NAME = /\.(?!html$)[a-z0-9]+$/i
+const FILE_NAME = /\.[a-z0-9]+\/*$/i
+
+/**
+ * The last part of the path ends like a file (.php, .env, .map, .js ...) and it
+ * is not the built document itself. No app address does: the app keeps what it
+ * opens in the query and the hash, and a shop's own public path cannot hold a
+ * dot. So it is answered 404 at once, never with the document. Scanners ask for
+ * thousands of these.
+ */
+export function isMissingFileRequest(path: string): boolean {
+  return path !== '/index.html' && !NOT_A_PAGE.test(path) && FILE_NAME.test(path)
+}
 
 /**
  * For an address no route and no asset file matches (a typed or mistyped URL):
- * is it someone opening a page? A browser says so itself (Sec-Fetch-Mode). A
- * client that sends no such header (link previews, crawlers, old Safari) gets
- * the page for a page-like address only, so a missing file stays a 404.
+ * is it someone opening a page? A browser says so itself (Sec-Fetch-Mode); a
+ * client that sends no such header (link previews, crawlers, old Safari) says
+ * it with Accept.
  */
 export function isAppPageRequest(input: { method: string; path: string; fetchMode?: string; accept?: string }): boolean {
   if (input.method !== 'GET' && input.method !== 'HEAD') return false
-  if (NOT_A_PAGE.test(input.path)) return false
+  if (NOT_A_PAGE.test(input.path) || isMissingFileRequest(input.path)) return false
   if (input.fetchMode) return input.fetchMode === 'navigate'
-  if (FILE_NAME.test(input.path.slice(input.path.lastIndexOf('/') + 1))) return false
   const accept = String(input.accept || '').toLowerCase()
   return !accept || accept.includes('text/html') || accept.includes('*/*')
 }

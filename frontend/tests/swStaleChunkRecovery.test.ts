@@ -18,7 +18,8 @@
 //
 // The fixture below is that shape, not a mock of it: two real build
 // generations of a tiny app that uses the real lazyRetry + chunkReloadGuard,
-// a static host with wrangler's not_found_handling = "single-page-application"
+// a static host with not_found_handling = "single-page-application" (the old
+// setting, which a rollback of the Worker brings back)
 // (an unknown /assets/* is index.html at 200 text/html), and a document route
 // that answers non-navigation reads with the challenge page once the new
 // generation is live.
@@ -234,7 +235,7 @@ function createFixture(workerSource: string, options: FixtureOptions = {}) {
         response.end(chunkScript(generation))
         return
       }
-      // wrangler.toml: not_found_handling = "single-page-application".
+      // The old setting, not_found_handling = "single-page-application".
       response.setHeader('Content-Type', 'text/html')
       response.end(document_(generation))
       return

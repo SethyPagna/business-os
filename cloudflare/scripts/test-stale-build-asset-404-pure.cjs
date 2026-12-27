@@ -142,11 +142,18 @@ function makeContext(assetResponse, { bound = true } = {}) {
   check('an off-origin redirect is returned as-is, never followed',
     (await follow(offsiteAssets, ctx, URL, class { constructor(url) { this.url = url } })) === offsite)
 
-  // With not_found_handling "none" a miss is a 404, not the fallback document.
+  // The rule holds under BOTH asset settings: a rollback of the Worker brings
+  // the old setting back. What the asset layer answers for a missing chunk:
   const miss = makeResponse(404, null, null)
-  const missed = await handler(makeContext(miss))
-  check('a 404 for a chunk is answered uncached, never with the lifetime of /assets/*',
-    missed.synthesized === true && missed.status === 404 && missed.headers['Cache-Control'] === 'no-store')
+  for (const [setting, answer] of [
+    ['single-page-application', makeResponse(200, 'text/html; charset=utf-8', '<!doctype html>')],
+    ['none', miss],
+    ['none, with a page body', makeResponse(404, 'text/html; charset=utf-8', '<!doctype html>')],
+  ]) {
+    const missed = await handler(makeContext(answer))
+    check(`not_found_handling ${setting}: a missing chunk is our own uncached 404, never with the lifetime of /assets/*`,
+      missed.synthesized === true && missed.status === 404 && missed.headers['Cache-Control'] === 'no-store')
+  }
   const routeSeen = []
   const routeAssets = { fetch: async (req) => { routeSeen.push(String(req.url || req)); return routeSeen.length === 1 ? miss : doc } }
   check('an app route that is no file gets the document at /',

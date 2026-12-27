@@ -5,9 +5,10 @@ const path = require('node:path')
 const ts = require('typescript')
 const { Hono } = require('hono')
 
-function load(relative, dependencies = {}) {
+// transform(source) plants a fault for a negative control.
+function load(relative, dependencies = {}, transform = (text) => text) {
   const filename = path.join(__dirname, '../src', relative)
-  const source = fs.readFileSync(filename, 'utf8')
+  const source = transform(fs.readFileSync(filename, 'utf8'))
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
     fileName: filename,
@@ -203,7 +204,7 @@ async function main() {
     return c.json({ ok: true })
   })
   const routes = Object.fromEntries([...indexSource.matchAll(/import \w+ from '(\.\/routes\/[^']+)'/g)].map(([, name]) => [name, { __esModule: true, default: new Hono() }]))
-  const worker = load('index.ts', {
+  const dependencies = {
     './lib/productStockGuard': load('lib/productStockGuard.ts'),
     './lib/db': { guardEnvDatabases: (env) => env },
     ...routes,
@@ -246,7 +247,8 @@ async function main() {
     './lib/coreInvariantsGate': { ensureCoreDataInvariantsForRequest: async () => { calls.bootstrap++ } },
     './lib/maintenance': { isMaintenanceGatedRequest: () => true, getMaintenance: async () => { calls.maintenance++; return null } },
     './lib/errorReporting': { reportError: async () => {} },
-  }).default
+  }
+  const worker = load('index.ts', dependencies).default
   const ctx = { waitUntil() {} }
   const env = { BUSINESS_OS_PUBLIC_URL: 'https://unit.test' }
   // The staff app's host: on a storefront host only the storefront API exists
@@ -337,6 +339,55 @@ async function main() {
   assert.equal(screenshotError.error, 'Please sign in to your account before sharing a screenshot.')
   assert.equal(JSON.stringify(screenshotError).includes('membershipNumber'), false, 'body membership data is not reflected or disclosed')
   assert.equal(calls.effect, 0)
+
+  // Every made-up address starts the Worker (not_found_handling "none"), and
+  // scanners ask for thousands. No database read on any of these roads, and a
+  // name with a file ending is refused before the document step.
+  async function unknownAddresses(subject, paths, method, headers) {
+    let reads = 0, assetReads = 0
+    const statement = { bind: () => statement, first: async () => null, all: async () => ({ results: [] }), run: async () => ({}) }
+    const counted = {
+      BUSINESS_OS_PUBLIC_URL: 'https://unit.test',
+      DB: new Proxy({}, { get: () => () => { reads += 1; return statement } }),
+      STATIC_ASSETS: { fetch: async (request) => {
+        assetReads += 1
+        return new URL(request.url).pathname === '/' ? new Response('<!doctype html>', { headers: { 'content-type': 'text/html' } }) : new Response('', { status: 404 })
+      } },
+    }
+    const answers = []
+    for (const host of ['unit.test', 'admin.unit.test']) {
+      for (const route of paths) {
+        const response = await subject.fetch(new Request(`https://${host}${route}`, { method, headers }), counted, ctx)
+        answers.push({ route: `${method} ${host}${route}`, status: response.status, cache: response.headers.get('cache-control'), text: await response.text() })
+      }
+    }
+    return { reads, assetReads, answers }
+  }
+  const FILES = ['/wp-login.php', '/.env', '/.env.local', '/app.js.map', '/missing.js', '/backup.sql', '/wp-admin/setup-config.php', '/x.php/', '/phpinfo.PHP', '/pos.html', '/admin/.env', '/app/config.php', '/pos/shell.php']
+  const NAVIGATION = { 'sec-fetch-mode': 'navigate', accept: 'text/html' }
+  const unchanged = { ...calls }
+  for (const [method, headers] of [['GET', NAVIGATION], ['GET', { accept: '*/*' }], ['HEAD', { accept: '*/*' }], ['POST', { accept: '*/*' }]]) {
+    const cost = await unknownAddresses(worker, FILES, method, headers)
+    for (const answer of cost.answers) {
+      assert.equal(answer.status, 404, answer.route)
+      assert.doesNotMatch(answer.text, /doctype/i, answer.route)
+    }
+    assert.deepEqual([cost.reads, cost.assetReads], [0, 0], `${method}: a file name costs no database and no asset read`)
+  }
+  const pages = await unknownAddresses(worker, ['/nothing', '/wp-admin', '/.git/config', '/a/b/c'], 'GET', NAVIGATION)
+  assert.deepEqual([pages.reads, pages.answers.every((answer) => answer.status === 200)], [0, true], 'a mistyped page address gets the document without a database read')
+  assert.deepEqual(calls, unchanged, 'no bootstrap or maintenance step either')
+  // Negative controls: the counts see a read on the road, and a missing refusal.
+  const planted = (find, replace) => load('index.ts', dependencies, (file) => {
+    const source = file.replace(/\r\n/g, '\n')
+    assert.ok(source.includes(find), `the fault can be planted: ${find}`)
+    return source.replace(find, replace)
+  }).default
+  const reading = planted("app.on(['GET', 'HEAD'], '*', async (c, next) => {", "app.on(['GET', 'HEAD'], '*', async (c, next) => { await c.env.DB.prepare('SELECT 1').first()")
+  assert.ok((await unknownAddresses(reading, ['/wp-login.php'], 'GET', NAVIGATION)).reads > 0, 'a database read on the road is counted')
+  const serving = planted("  if (isMissingFileRequest(c.req.path)) return c.text('Not found', 404, { 'Cache-Control': 'no-store' })\n  const assets", '  const assets')
+  assert.ok((await unknownAddresses(serving, ['/admin/.env'], 'GET', NAVIGATION)).assetReads > 0, 'a file name that reaches the document step is seen')
+  console.log('PASS unknown addresses: no database read; file names are refused before the document step')
   console.log('PASS request admission: byte boundaries, cancellation, parser preservation, exact scope, real index/portal/backups, 401/403/429 and no downstream effects')
 }
 
