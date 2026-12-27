@@ -27,7 +27,7 @@ import PortalSheet from './PortalSheet.tsx'
 import CatalogPreviewSurface from './CatalogPreviewSurface'
 import type { ProductDetailViewState } from './ProductDetailFlyout'
 import { bootstrapPageSizeMatchesViewer, CATALOG_DEFAULT_PAGE_SIZE, normalizeCatalogPageSize, readStoredCatalogPageSize, writeStoredCatalogPageSize } from './catalogPagination'
-import { getPortalProductGridClass, buildPortalPricePresentation, resolvePortalStockStatus, shouldShowStockStatus } from './portalCatalogDisplay.ts'
+import { getPortalProductGridClass, buildPortalPricePresentation, formatPortalPrice, portalListPriceText,resolvePortalStockStatus, shouldShowStockStatus } from './portalCatalogDisplay.ts'
 import type { PromotionRule } from '../../utils/promotionRules.ts'
 import { mergePortalCatalogProducts } from './portalProductGrouping.ts'
 import { DEFAULT_PORTAL_BROWSE_SORT, isDefaultPortalBrowse, isPortalPriceSort, portalBrowseParams, usePortalBrowse } from './portalBrowse.ts'
@@ -399,18 +399,6 @@ function normalizeProductGallery(product: CatalogProduct | null | undefined): st
   }
   if (!unique.length && product?.image_path) unique.push(String(product.image_path))
   return unique
-}
-
-function formatPortalPrice(usd: unknown, khr: unknown, config: { exchangeRate?: unknown; priceDisplay?: unknown }): string {
-  const usdValue = Number(usd || 0)
-  const exchangeRate = Number(config.exchangeRate || 4100)
-  const khrValue = khr != null ? Number(khr || 0) : usdValue * exchangeRate
-  const usdText = `$${usdValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-  const khrText = `${Math.round(khrValue).toLocaleString('en-US')}៛`
-  const display = normalizePriceDisplay(config.priceDisplay)
-  if (display === 'KHR') return khrText
-  if (display === 'BOTH') return `${usdText} / ${khrText}`
-  return usdText
 }
 
 function replaceVars(template: unknown, values: Record<string, unknown>): string {
@@ -1249,14 +1237,23 @@ export default function PublicCatalogPage() {
   // The product cards and the detail sheet add and save through these same two
   // functions, so a product behaves the same wherever it is tapped.
   // The list and the saved items keep no picture, so the page remembers the one a product had when it was added on this device.
+  const priceOf = (product: CatalogProduct) => buildPortalPricePresentation(product, displayConfig, formatPortalPrice, portalPromotionRules)
+  const rowToKeep = (product: CatalogProduct) => ({ ...portalRowFromProduct(product), priceUsd: displayConfig.showPrices ? priceOf(product).priceUsd : undefined })
   const addToBucket = (product: CatalogProduct, priceText?: string) => {
     listImages.remember(product.id, String(product.image_path || ''))
-    bucket.add(portalRowFromProduct(product), priceText)
+    bucket.add(rowToKeep(product), priceText)
   }
   const toggleWishlist = (product: CatalogProduct, priceText?: string) => {
     listImages.remember(product.id, String(product.image_path || ''))
-    wishlist.toggle(portalRowFromProduct(product), priceText)
+    wishlist.toggle(rowToKeep(product), priceText)
   }
+  // My List and Saved rows are priced now, not as they were saved (portalListPriceText).
+  const pricedRow = <T extends { id: string | number; priceText?: string; priceUsd?: number }>(row: T): T => {
+    const loaded = products.find((product) => String(product.id) === String(row.id))
+    return { ...row, priceText: portalListPriceText(row, loaded ? priceOf(loaded).primaryText : undefined, displayConfig) || undefined }
+  }
+  const listRows = bucket.items.map(pricedRow)
+  const savedRows = wishlist.items.map(pricedRow)
   const closeProductDetailView = () => setProductDetailView((prev) => ({ ...prev, open: false }))
   // The announcement strip and the promotion cards link to a product by id.
   // It is usually not on the loaded page, and there is no public by-id
@@ -1427,7 +1424,7 @@ export default function PublicCatalogPage() {
   const bucketBusinessName = String(displayConfig.businessName || displayConfig.title || STOREFRONT_NAME).trim()
 
   const handleBucketCopy = () => {
-    const text = formatPortalBucketText(bucket.items, bucketBusinessName)
+    const text = formatPortalBucketText(listRows, bucketBusinessName)
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(text)
         .then(() => setBucketCopyState('copied'))
@@ -1439,7 +1436,7 @@ export default function PublicCatalogPage() {
   }
 
   const handleBucketDownload = () => {
-    const text = formatPortalBucketText(bucket.items, bucketBusinessName)
+    const text = formatPortalBucketText(listRows, bucketBusinessName)
     downloadPortalBucketFile(text, bucketBusinessName)
   }
 
@@ -1531,8 +1528,8 @@ export default function PublicCatalogPage() {
       segment={listView}
       onSegment={setListView}
       onBack={() => closeListView()}
-      listItems={bucket.items}
-      savedItems={wishlist.items}
+      listItems={listRows}
+      savedItems={savedRows}
       imageFor={listImages.imageFor}
       inList={bucket.hasItem}
       onSetQty={bucket.setQty}
@@ -1540,7 +1537,7 @@ export default function PublicCatalogPage() {
       onClearList={bucket.clear}
       onAddSaved={(id) => {
         const item = wishlist.items.find((entry) => String(entry.id) === String(id))
-        if (item && !bucket.hasItem(item.id)) bucket.add({ id: item.id, name: item.name, shopLine: item.shopLine, category: item.category, brand: item.brand }, item.priceText)
+        if (item && !bucket.hasItem(item.id)) bucket.add({ id: item.id, name: item.name, shopLine: item.shopLine, category: item.category, brand: item.brand, priceUsd: item.priceUsd }, item.priceText)
       }}
       onRemoveSaved={wishlist.remove}
       onClearSaved={wishlist.clear}

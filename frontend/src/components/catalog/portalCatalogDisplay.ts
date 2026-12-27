@@ -1,10 +1,12 @@
-import { calculateProductDiscount, isProductDiscountActive } from '../../utils/pricing.ts'
+import { calculateProductDiscount, isProductDiscountActive, normalizePriceValue } from '../../utils/pricing.ts'
+import { rielForUsd } from '../../utils/rielCash.ts'
 import { promotionBadgeForProduct, evaluatePromotionPricing, isProductPromoted, type PromotionRule } from '../../utils/promotionRules.ts'
 
 type PortalProduct = Record<string, unknown>
 
 interface PortalDisplayConfig {
   priceDisplay?: string
+  exchangeRate?: unknown
   highlightRankLimit?: unknown
   showRecommendedBadge?: boolean
   showPromotionBadge?: boolean
@@ -28,6 +30,35 @@ interface PortalPromotionDetails {
 
 type PortalCopy = (key: string, fallback: string) => string
 type PortalPriceFormatter = (usd: unknown, khr: unknown, config: PortalDisplayConfig) => string
+
+/**
+ * Every price the public shop shows. The dollar price rounds up to the cent, as the till charges it; the riel is that
+ * price at today's rate in cash notes (utils/rielCash.ts). The saved riel price is not read: the till ignores it.
+ */
+export function formatPortalPrice(usd: unknown, _savedKhr: unknown, config: PortalDisplayConfig): string {
+  const usdValue = normalizePriceValue(usd || 0)
+  const usdText = `$${usdValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  const display = String(config.priceDisplay || '').toUpperCase()
+  if (display !== 'KHR' && display !== 'BOTH') return usdText
+  const khrText = `${rielForUsd(usdValue, Number(config.exchangeRate) || 4100).toLocaleString('en-US')}៛`
+  return display === 'KHR' ? khrText : `${usdText} / ${khrText}`
+}
+
+/**
+ * The price on a My List or Saved row, and in its share text. The stored text is as old as the day it was saved, so it
+ * is written again: from the loaded product, else from the stored dollar price (or the dollars in an older text).
+ */
+export function portalListPriceText(
+  row: { priceText?: string; priceUsd?: number },
+  loadedText: string | undefined,
+  config: PortalDisplayConfig & { showPrices?: boolean },
+): string {
+  if (!config.showPrices) return ''
+  if (loadedText !== undefined) return loadedText
+  const written = /\$([\d,]+(?:\.\d+)?)/.exec(row.priceText || '')
+  const usd = row.priceUsd ?? (written ? Number(written[1].replace(/,/g, '')) : undefined)
+  return usd === undefined ? '' : formatPortalPrice(usd, undefined, config)
+}
 
 // This used to be a second, independent copy of the same discount math
 // as utils/pricing.ts (the one POS.tsx and ProductForm.tsx use) -- same
@@ -249,6 +280,7 @@ export function buildPortalPricePresentation(
   const priced = product?.selling_price_usd !== undefined || product?.selling_price_khr !== undefined
   return {
     primaryText: priced ? formatPortalPrice(activeUsd, activeKhr, config) : '',
+    priceUsd: priced ? Number(activeUsd) || 0 : undefined,
     originalText: priceCut && priced
       ? formatPortalPrice(product?.selling_price_usd, product?.selling_price_khr, config)
       : '',

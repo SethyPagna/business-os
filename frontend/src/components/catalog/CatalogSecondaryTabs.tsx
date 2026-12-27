@@ -2,7 +2,7 @@ import Sentences from '../shared/Sentences.tsx'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, Dispatch, SetStateAction } from 'react'
 import { buildLogoImageStyle } from './logoImageStyle'
-import { normalizePriceValue } from '../../utils/pricing.ts'
+import { formatPortalPrice } from './portalCatalogDisplay.ts'
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import Info from 'lucide-react/dist/esm/icons/info.js'
@@ -61,6 +61,7 @@ interface PreviewConfig {
   logoSize?: number
   logoZoom?: number
   priceDisplay?: string
+  exchangeRate?: unknown
   showPrices?: boolean
   showCover?: boolean
   showLogo?: boolean
@@ -1086,11 +1087,9 @@ function CatalogAiSection(props: CatalogAiSectionProps) {
       {assistantResponse?.recommendations?.length ? (
         <div className="mt-4 space-y-3" data-portal-assistant-products="true">
           {assistantResponse.recommendations.map((item) => {
-            const servedPrice = previewConfig.showPrices === true
-              ? (previewConfig.priceDisplay === 'KHR' ? item.selling_price_khr : item.selling_price_usd)
-              : undefined
+            const servedPrice = previewConfig.showPrices === true ? item.selling_price_usd : undefined
             const priceLabel = typeof servedPrice === 'number' && Number.isFinite(servedPrice)
-              ? (previewConfig.priceDisplay === 'KHR' ? `${servedPrice.toLocaleString()}៛` : `$${normalizePriceValue(servedPrice).toFixed(2)}`)
+              ? formatPortalPrice(servedPrice, undefined, previewConfig)
               : ''
             const productId = Number(item.product_id)
             const canOpen = Boolean(openProductById) && Number.isFinite(productId)

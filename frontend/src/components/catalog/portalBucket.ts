@@ -20,6 +20,8 @@ export type PortalBucketItem = {
   category?: string
   brand?: string
   priceText?: string
+  // The dollar price when added, so the riel can be written again at today's rate. Older saved items have none.
+  priceUsd?: number
   qty: number
   // The shop's own name when the heading above is the official one. Older saved items have none.
   shopLine?: string
@@ -27,6 +29,10 @@ export type PortalBucketItem = {
 
 const STORAGE_KEY = 'business-os-portal-bucket-v1'
 const MAX_QTY = 999
+
+const keptUsd = (value: unknown): { priceUsd?: number } => (
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? { priceUsd: value } : {}
+)
 
 function readStoredBucket(): PortalBucketItem[] {
   if (typeof window === 'undefined') return []
@@ -62,7 +68,7 @@ export function usePortalBucket() {
   }, [items])
 
   const add = useCallback((
-    product: { id: string | number; name?: string; shopLine?: string; category?: string; brand?: string; categories?: string; brands?: string },
+    product: { id: string | number; name?: string; shopLine?: string; category?: string; brand?: string; categories?: string; brands?: string; priceUsd?: number },
     priceText?: string,
     qty = 1,
   ) => {
@@ -71,7 +77,7 @@ export function usePortalBucket() {
       if (existing) {
         return current.map((item) => (
           String(item.id) === String(product.id)
-            ? { ...item, priceText: priceText ?? item.priceText, qty: Math.max(1, Math.min(MAX_QTY, item.qty + qty)) }
+            ? { ...item, ...keptUsd(product.priceUsd), priceText: priceText ?? item.priceText, qty: Math.max(1, Math.min(MAX_QTY, item.qty + qty)) }
             : item
         ))
       }
@@ -84,6 +90,7 @@ export function usePortalBucket() {
           category: portalPrimaryValue(product.category, product.categories) || undefined,
           brand: portalPrimaryValue(product.brand, product.brands) || undefined,
           priceText,
+          ...keptUsd(product.priceUsd),
           qty: Math.max(1, Math.min(MAX_QTY, qty)),
         },
       ]
@@ -143,6 +150,7 @@ function sanitizeBucketItems(raw: unknown): PortalBucketItem[] {
       category: portalPrimaryValue((entry as PortalBucketItem)?.category) || undefined,
       brand: portalPrimaryValue((entry as PortalBucketItem)?.brand) || undefined,
       priceText: (entry as PortalBucketItem)?.priceText ? String((entry as PortalBucketItem).priceText) : undefined,
+      ...keptUsd((entry as PortalBucketItem)?.priceUsd),
       qty: Math.max(1, Math.min(MAX_QTY, Math.round(Number((entry as PortalBucketItem)?.qty)) || 1)),
     }))
     .filter((entry) => entry.id != null && entry.name)
@@ -172,6 +180,7 @@ export type PortalWishlistItem = {
   category?: string
   brand?: string
   priceText?: string
+  priceUsd?: number
   shopLine?: string
 }
 
@@ -196,6 +205,7 @@ function sanitizeWishlistItems(raw: unknown): PortalWishlistItem[] {
       category: portalPrimaryValue((entry as PortalWishlistItem)?.category) || undefined,
       brand: portalPrimaryValue((entry as PortalWishlistItem)?.brand) || undefined,
       priceText: (entry as PortalWishlistItem)?.priceText ? String((entry as PortalWishlistItem).priceText) : undefined,
+      ...keptUsd((entry as PortalWishlistItem)?.priceUsd),
     })
   }
   return out
@@ -228,7 +238,7 @@ export function usePortalWishlist() {
 
   const has = useCallback((id: string | number) => items.some((item) => String(item.id) === String(id)), [items])
 
-  const toggle = useCallback((product: { id: string | number; name?: string; shopLine?: string; category?: string; brand?: string; categories?: string; brands?: string }, priceText?: string) => {
+  const toggle = useCallback((product: { id: string | number; name?: string; shopLine?: string; category?: string; brand?: string; categories?: string; brands?: string; priceUsd?: number }, priceText?: string) => {
     setItems((current) => {
       if (current.some((item) => String(item.id) === String(product.id))) {
         return current.filter((item) => String(item.id) !== String(product.id))
@@ -242,6 +252,7 @@ export function usePortalWishlist() {
           category: portalPrimaryValue(product.category, product.categories) || undefined,
           brand: portalPrimaryValue(product.brand, product.brands) || undefined,
           priceText,
+          ...keptUsd(product.priceUsd),
         },
       ]
     })
