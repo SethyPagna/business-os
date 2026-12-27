@@ -1394,7 +1394,8 @@ export default function Users() {
               await load({ silent: true })
             },
             redo: async () => {
-              const redoResult = await runRoleMutation(() => getUsersApi().createRole(buildRoleWritePayload(createdSnapshot)), 'Redo role creation')
+              const redoResult = await withOwnPassword((own) => runRoleMutation(() => getUsersApi().createRole({ ...buildRoleWritePayload(createdSnapshot), ...own }), 'Redo role creation'))
+              if (!redoResult) throw new Error(notConfirmed())
               if (redoResult?.success === false) throw new Error(redoResult.error || 'Failed to recreate role')
               createdRoleId = extractHistoryResultId(redoResult)
               await load({ silent: true })
@@ -1448,7 +1449,8 @@ export default function Users() {
       actionHistory.pushAction({
         label: tr('role_history_delete', 'Delete role {name}').replace('{name}', snapshot.name || '').trim(),
         undo: async () => {
-          const undoResult = await runRoleMutation(() => getUsersApi().createRole(buildRoleWritePayload(snapshot)), 'Undo role deletion')
+          const undoResult = await withOwnPassword((own) => runRoleMutation(() => getUsersApi().createRole({ ...buildRoleWritePayload(snapshot), ...own }), 'Undo role deletion'))
+          if (!undoResult) throw new Error(notConfirmed())
           if (undoResult?.success === false) throw new Error(undoResult.error || 'Failed to restore role')
           restoredRoleId = extractHistoryResultId(undoResult)
           await load({ silent: true })

@@ -1,3 +1,5 @@
+// A failed read never looks like "there is nothing". Two ways it did: the browser's own flag, and an empty stand-in ({ fees: [], limit: 100 })
+// that counted as rows of this device.
 // A list never becomes empty because the browser says it is offline. navigator.onLine can be false with a working server (a VPN,
 // an iPhone home-screen app): the read then asks the server like any other. Without a signal the read fails, so the page keeps the
 // rows it shows and says why. Before this, both cases answered the empty copy of this device as if there were no sales at all.
@@ -16,6 +18,10 @@ Object.assign(globalThis, { window: win })
 Object.defineProperty(globalThis, 'navigator', { value: navigatorState, configurable: true })
 
 const { route, setSyncServerUrl, cacheClearAll, __resetApiHealthForTests } = await import('../src/api/http.ts')
+const { getFees, getFeeLabels, getFeeTypes } = await import('../src/api/feesTransport.ts')
+const { getNotes } = await import('../src/api/notesTransport.ts')
+const { getPendingActions } = await import('../src/api/reviewQueueTransport.ts')
+const { getInventoryMovementBalance, getInventoryReasons } = await import('../src/api/inventoryTransport.ts')
 
 let failed = 0
 async function check(name: string, run: () => Promise<void>): Promise<void> {
@@ -46,6 +52,26 @@ try {
     await check(`${say}, no signal but rows on this device: those are shown`, async () => {
       start()
       assert.deepEqual(await read(noSignal, rows), rows)
+    })
+  }
+  const readers: Record<string, () => Promise<unknown>> = {
+    expenses: () => getFees(), 'expense labels': () => getFeeLabels(), 'expense types': () => getFeeTypes(), notes: () => getNotes(),
+    'the review queue': () => getPendingActions(), 'a movement balance': () => getInventoryMovementBalance(7), 'stock reasons': () => getInventoryReasons(),
+  }
+  const answers: Record<string, () => Promise<Response>> = {
+    'no signal': async () => { throw new TypeError('Failed to fetch') },
+    'a server error': async () => new Response('{"error":"broken"}', { status: 500, headers: { 'content-type': 'application/json' } }),
+  }
+  for (const [why, answer] of Object.entries(answers)) {
+    await check(`${why}: every page that has an empty stand-in is told, and nothing empty is kept`, async () => {
+      navigatorState.onLine = true
+      for (const [name, ask] of Object.entries(readers)) {
+        cacheClearAll(); __resetApiHealthForTests()
+        globalThis.fetch = answer as typeof fetch
+        await assert.rejects(ask(), undefined, name)
+        globalThis.fetch = (async () => new Response('{"fees":[{"id":1}],"total":1,"notes":[{"id":1}],"data":[{"id":1}],"labels":[{"label":"x"}],"types":[{"name":"x"}],"items":["x"],"id":7,"before_qty":1}', { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch
+        assert.match(JSON.stringify(await ask()), /:1|"x"/, `${name}: the next try asks the server`)
+      }
     })
   }
 } finally {

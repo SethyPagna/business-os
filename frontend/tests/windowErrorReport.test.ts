@@ -21,6 +21,12 @@ for (const [name, value, message] of [
   ['a time limit', new DOMException('signal timed out', 'TimeoutError'), ''],
   ['a remark of the browser', undefined, 'ResizeObserver loop completed with undelivered notifications.'],
   ['a script of another site', undefined, 'Script error.'],
+  ['no connection (iPhone app)', new Error('The Internet connection appears to be offline.'), ''],
+  ['no connection (iPhone app, server away)', new Error('Could not connect to the server.'), ''],
+  ['a page part that did not load (Safari)', new TypeError('Importing a module script failed.'), ''],
+  ['a stopped request (Safari)', new TypeError('cancelled'), ''],
+  ['the browser inside another app', new Error('Java object is gone'), ''],
+  ['the same on an iPhone', undefined, "ReferenceError: Can't find variable: _AutofillCallbackHandler"],
   ['nothing', undefined, ''],
 ] as Array<[string, unknown, string]>) assert.equal(reportableWindowError(value, message), null, name)
 
@@ -39,9 +45,15 @@ for (let i = 0; i < 3; i += 1) tab.press(new Error('the same button'))
 tab.reject(new Error('a promise nobody waits for'))
 tab.reject(undefined)
 assert.deepEqual(tab.sent, ['the same button', 'a promise nobody waits for'])
+assert.equal(reportableWindowError(new Error('cancelled sale could not be shown'))?.message, 'cancelled sale could not be shown', 'only the bare word is a stopped request')
 const again = openTab()
 for (const name of ['the same button', 'c', 'd', 'e', 'f']) again.press(new Error(name))
 assert.deepEqual(again.sent, ['c', 'd', 'e'], 'a reload does not start again, and five in all is the end')
+Object.assign(globalThis, { __FRONTEND_BUILD_REVISION__: 'abcdef1' })
+const updated = openTab()
+updated.press(new Error('what the new version breaks'))
+assert.deepEqual(updated.sent, ['what the new version breaks'], 'a new version has its own five')
+delete (globalThis as Record<string, unknown>).__FRONTEND_BUILD_REVISION__
 
 // What is sent: message, stack, page id and version, never the address of the page.
 const realFetch = globalThis.fetch

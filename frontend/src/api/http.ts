@@ -958,19 +958,17 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
 }
 
+// Does this device really hold an answer? Many readers have an empty stand-in ({ fees: [], total: 0, limit: 100 }): empty lists, page
+// numbers and nulls are nothing, or a lost connection would look like "no expenses".
 function hasUsableLocalData(value: any): boolean {
   if (value == null) return false
   if (Array.isArray(value)) return value.length > 0
-  if (typeof value === 'object') {
-    if (Array.isArray(value.items)) {
-      return value.items.length > 0 || Number(value.total || 0) > 0
-    }
-    if (Array.isArray(value.rows)) {
-      return value.rows.length > 0 || Number(value.total || 0) > 0
-    }
-    return Object.keys(value).length > 0
-  }
-  return true
+  if (typeof value !== 'object') return true
+  return Number(value.total || 0) > 0 || Object.values(value).some((part) => {
+    if (Array.isArray(part)) return part.length > 0
+    if (part && typeof part === 'object') return Object.keys(part).length > 0
+    return typeof part === 'string' && part !== ''
+  })
 }
 
 function isRequestTimeoutError(error: any): boolean {

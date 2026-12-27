@@ -63,11 +63,11 @@ for (const other of [null, 'text', {}, { code: 5 }, refused('toString')]) assert
 
 // Every request of these pages that the Worker can question goes through it, undo and redo included.
 const users = read('../src/components/users/Users.tsx'), profile = read('../src/components/users/UserProfileModal.tsx')
-for (const [name, text, calls] of [['updateUser', users, 3], ['createUser', users, 1], ['resetPassword', users, 1], ['updateRole', users, 3], ['updateUserProfile', profile, 1]] as const) {
+for (const [name, text, calls] of [['updateUser', users, 3], ['createUser', users, 1], ['resetPassword', users, 1], ['updateRole', users, 3], ['createRole', users, 3], ['updateUserProfile', profile, 1]] as const) {
   const found = [...text.matchAll(new RegExp(`Api\\(\\)\\.${name}\\(`, 'g'))]
   assert.equal(found.length, calls, name)
   for (const match of found) {
-    const before = text.slice(Math.max(0, match.index - 260), match.index), after = text.slice(match.index, match.index + 700)
+    const before = text.slice(Math.max(0, match.index - 320), match.index), after = text.slice(match.index, match.index + 700)
     assert.ok(/withOwnPassword\(\(own\) =>/.test(before), `${name} is not sent through withOwnPassword`)
     assert.ok(/\.\.\.own\b/.test(after), `${name} drops the typed password`)
   }

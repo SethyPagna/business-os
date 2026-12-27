@@ -667,7 +667,7 @@ app.put('/users/:id', async (c) => {
   const nextRoleId = body.role_id ? Number(body.role_id) : null
   const nextPermissions = body.permissions === undefined ? parseJsonSafe(existing.permissions) : normalizePermissionMap(body.permissions)
   // Never leave zero active administrators (FX-sec2, lib/adminControlGuard.ts).
-  const adminGuard = await planAdminControlWrite(db, { user: { id, roleId: nextRoleId, permissions: JSON.stringify(nextPermissions), active: nextIsActive === 1 } })
+  const adminGuard = await planAdminControlWrite(db, { user: { id, roleId: nextRoleId, roleWas: existing.role_id, permissions: JSON.stringify(nextPermissions), active: nextIsActive === 1 } })
   if ('refusal' in adminGuard) return c.json(adminGuard.refusal, 409)
   // The account id is the source of truth: when the username changes, propagate
   // it to every denormalized snapshot (cashier_name, movement user_name, etc.)

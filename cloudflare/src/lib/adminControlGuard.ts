@@ -56,7 +56,7 @@ export function isAdminControlGuardAbort(error: unknown): boolean {
 // Values are passed exactly as the writer binds them, so the witness re-check
 // compares against what the batch really stores.
 export type AdminControlChange =
-  | { user: { id: number | string; roleId: unknown; permissions: string; active: boolean } }
+  | { user: { id: number | string; roleId: unknown; roleWas?: unknown; permissions: string; active: boolean } }
   | { role: { id: number | string; permissions: string } }
 
 type AdminRow = {
@@ -106,8 +106,8 @@ export async function planAdminControlWrite(db: D1Compat, change: AdminControlCh
     after = rows.filter((row) => !affected(row))
     const role = next.roleId == null ? null : await db.prepare('SELECT code, permissions FROM roles WHERE id = @id')
       .get<{ code: string | null; permissions: string | null }>({ id: next.roleId })
-    // A person in a role that is not there yet would get whatever the next new role is given.
-    if (role === undefined) return { refusal: roleMissingBody() }
+    // A person in a role that is not there yet would get whatever the next new role is given. Who is in a lost role already can still be saved or switched off.
+    if (role === undefined && Number(next.roleId) !== Number(next.roleWas)) return { refusal: roleMissingBody() }
     if (role) guards.push({ sql: ROLE_AS_READ_SQL, params: { id: next.roleId, code: role.code ?? null, permissions: role.permissions ?? null } })
     if (next.active) {
       after.push({ id: Number(next.id), role_id: next.roleId, permissions: next.permissions, role_code: role?.code ?? null, role_permissions: role?.permissions ?? null })

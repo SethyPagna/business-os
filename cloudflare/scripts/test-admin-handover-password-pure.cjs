@@ -149,6 +149,15 @@ const saves = (answer, label) => assert.equal(answer.status, 200, `${label}: ${J
     assert.equal(sessionUser(HELPER).role_code, 'employee')
   })
 
+  await check('a person whose role is gone can still be saved, switched off and deleted', async () => {
+    const lost = () => { reset(); raw.exec(`UPDATE users SET role_id = 4321 WHERE id = ${HELPER}`) }
+    lost(); saves(await edit(HELPER, { name: 'New name' }), 'saved')
+    lost(); saves(await edit(HELPER, { is_active: 0 }), 'switched off')
+    lost(); saves(await edit(HELPER, { delete_user: true }), 'deleted')
+    lost(); assert.equal((await edit(HELPER, { role_id: 4322 })).code, 'role_missing', 'another lost role is still refused')
+    lost(); asks(await send(users, 'POST', '/roles', { name: 'Late', permissions: { all: true } }), 'the role that would fall to that person')
+  })
+
   await check('"active" is one value for the check and for the write', async () => {
     const odd = '1.00000000000000011102230246251565404236316680908203126' // 1 for the database, not for JavaScript
     const answer = await edit(RETIRED, { is_active: odd })
