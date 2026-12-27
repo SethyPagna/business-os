@@ -2437,6 +2437,8 @@ app.get('/stock-ledger', async (c) => {
   const query = c.req.query()
   const clockError = localRangeClockError(query.startTime, query.endTime)
   if (clockError) return c.json({ code: 'invalid_time_range', error: clockError }, 400)
+  const branchIds = parseBranchIds(query.branchIds)
+  if (branchIds === false) return c.json(BRANCH_IDS_REFUSAL, 400)
   const page = Math.max(1, Number(query.page) || 1)
   // Read switch ledger_keyset: the list pages by cursor (lib/stockLedgerKeyset.ts) and its page cap is the plan's stockLedgerExportPageRows.
   const keyset = await readSwitch(c.env, 'ledger_keyset')
@@ -2449,6 +2451,7 @@ app.get('/stock-ledger', async (c) => {
     view: String(query.view || 'all') as StockLedgerView,
     productId: Number(query.productId) || 0,
     branchId: Number(query.branchId) || 0,
+    branchIds,
     startDate: String(query.startDate || ''),
     endDate: String(query.endDate || ''),
     startTime: String(query.startTime || ''),
@@ -2459,10 +2462,21 @@ app.get('/stock-ledger', async (c) => {
   }, { filterSets })
 
   const db = getDb(c.env)
+  // before_qty -> after_qty is the product's total across every branch, whatever the branch choice. For one product under
+  // branchIds each row also says what happened at its OWN branch (null when that cannot be walked back).
+  const withOwnBranch = async (items: Array<Record<string, unknown>>) => {
+    if (!branchIds || !(Number(query.productId) > 0)) return items
+    const { balances } = await loadMovementStockBalances(db, items.map((item) => Number(item.id)))
+    return items.map((item) => {
+      const own = balances.get(Number(item.id))
+      return { ...item, branch_before_qty: own?.branch_before_qty ?? null, branch_after_qty: own?.branch_after_qty ?? null }
+    })
+  }
   if (keyset) {
     const cursor = query.cursor ? decodeStockLedgerCursor(query.cursor) : null
     if (query.cursor && !cursor) return c.json({ code: 'invalid_cursor', error: 'The cursor is not valid. Start again from the first page.' }, 400)
-    return c.json(await readStockLedgerKeyset(db, ledger, { page, pageSize, cursor, totals: query.totals === '1', view:['all', 'in', 'out'].includes(String(query.view || '')) ? String(query.view) : 'all' }))
+    const body = await readStockLedgerKeyset(db, ledger, { page, pageSize, cursor, totals: query.totals === '1', view:['all', 'in', 'out'].includes(String(query.view || '')) ? String(query.view) : 'all' })
+    return c.json({ ...body, items: await withOwnBranch(body.items as Array<Record<string, unknown>>) })
   }
   const viewName = ['all', 'in', 'out'].includes(String(query.view || '')) ? String(query.view) : 'all'
   // Part 553: the In vs Out counts and totals come over the base filters (the view chip ignored); one scan of the movements alone answers them and the view's count.
@@ -2473,7 +2487,7 @@ app.get('/stock-ledger', async (c) => {
   const fromEnd = early !== null && ledgerPageFromEnd(early.total, offset, pageSize)
   const rows = await db.prepare(fromEnd ? ledger.rowsSqlFromEnd! : ledger.rowsSql).all<Record<string, unknown>>({ ...ledger.params, limit: pageSize, offset, ...(fromEnd ? { total: early!.total } : {}) })
   const totals = early ?? await readTotals()
-  return c.json({ items: attachBeforeQty(rows || []), total: totals.total, page, pageSize, totalPages: Math.max(1, Math.ceil(totals.total / pageSize)), view: viewName, summary: totals.summary })
+  return c.json({ items: await withOwnBranch(attachBeforeQty(rows || [])), total: totals.total, page, pageSize, totalPages: Math.max(1, Math.ceil(totals.total / pageSize)), view: viewName, summary: totals.summary })
 })
 
 // U-records: ONE Stock Changes row's before -> after, branch pair and total

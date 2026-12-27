@@ -52,6 +52,9 @@ export type StockLedgerFilters = {
   view?: StockLedgerView
   productId?: number
   branchId?: number
+  // Several branches (the product details window); wins over branchId. Rows without a branch are in the unfiltered ledger only.
+  // The filter picks ROWS: before_qty -> after_qty stays the product's total across EVERY branch whatever is chosen, as with branchId.
+  branchIds?: number[] | null
   startDate?: string
   endDate?: string
   // Optional local (UTC+7) wall-clock bound, 'HH:MM', ADDITIONAL to the
@@ -389,7 +392,9 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}, options:
   const productId = Number(filters.productId) || 0
   const branchId = Number(filters.branchId) || 0
   if (productId > 0) { base.push('m.product_id = @productId'); params.productId = productId }
-  if (branchId > 0) { base.push('m.branch_id = @branchId'); params.branchId = branchId }
+  // The unary plus keeps the product and date indexes in charge of the walk.
+  if (filters.branchIds?.length) { base.push('+m.branch_id IN (SELECT CAST(value AS INTEGER) FROM json_each(@branchIds))'); params.branchIds = JSON.stringify(filters.branchIds) }
+  else if (branchId > 0) { base.push('m.branch_id = @branchId'); params.branchId = branchId }
   const movementId = Number(filters.movementId) || 0
   if (movementId > 0) { base.push('m.id = @movementId'); params.movementId = movementId }
   // Inclusive LOCAL (UTC+7) calendar-day bounds on the stored-UTC timestamp.
