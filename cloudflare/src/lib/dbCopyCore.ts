@@ -125,7 +125,7 @@ export function planSchema(rows: MasterRow[]): SchemaPlan {
  * The only tables, besides search shadows and SQLite's reserved `sqlite_` names, that a copy may leave out, each by its
  * exact name: D1's (read in workerd), Litestream's and libSQL's, and this tool's. Any other stops a start by name.
  */
-const OWN_TABLES = /^(?:sqlite_\w*|_cf_(?:KV|METADATA|ALARM|EXTERNALS)|_litestream_(?:seq|lock)|libsql_(?:wasm_func_table|vector_meta_shadow)|_copy_job|_move_(?:route|log|key|gap))$/i
+const OWN_TABLES = /^(?:sqlite_\w*|_cf_(?:KV|METADATA|ALARM|EXTERNALS)|_litestream_(?:seq|lock)|libsql_(?:wasm_func_table|vector_meta_shadow)|_copy_job|_move_(?:route|log|key|gap|tail|state))$/i
 
 /**
  * Tables the plan does not create and nobody else made: they would be missing on the new database. Read from the database's

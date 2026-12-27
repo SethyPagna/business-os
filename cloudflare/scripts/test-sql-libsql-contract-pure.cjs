@@ -199,7 +199,7 @@ async function loaderCheck() {
 }
 
 const LOADER_NAMES = /\b(?:createLibsqlLoader|independentBatchRequest|atomicBatchRequest)\b/
-const LOADER_ALLOWED = new Set(['lib/sql/libsqlDriver.ts', 'lib/sql/hrana.ts', 'lib/dbCopy.ts'])
+const LOADER_ALLOWED = new Set(['lib/sql/libsqlDriver.ts', 'lib/sql/hrana.ts', 'lib/dbCopy.ts', 'lib/moveApply.ts'])
 const loaderOffenders = (files) => files.filter(([name, text]) => !LOADER_ALLOWED.has(name) && LOADER_NAMES.test(text)).map(([name]) => name)
 
 function sourceFiles(root, prefix = '') {

@@ -1,0 +1,766 @@
+'use strict'
+// The follower of the database move (src/lib/moveApply.ts) and the shop's triggers on it (src/lib/moveTriggers.ts), on the
+// migrated schema: node:sqlite behind a D1 double, and the fake Turso. Broken copies of the modules prove the checks.
+// Run: node scripts/test-db-move-apply-pure.cjs   (MOVE_APPLY_ONLY=<pattern> runs the matching checks, without the controls)
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { DatabaseSync } = require('node:sqlite')
+const os = require('node:os')
+const { d1Over } = require('./harness/db_backend_world.cjs')
+const { migrated, seed, permitted, KHMER } = require('./harness/db_copy_world.cjs')
+const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
+const { loadAll } = require('./harness/load_migrations.cjs')
+const { loadMove } = require('./harness/move_capture_load.cjs')
+
+const master = (db) => db.prepare('SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name').all().map((row) => ({ ...row }))
+const shopTriggerText = (db) => Object.fromEntries(master(db).filter((row) => row.type === 'trigger' && !row.name.startsWith('_move_')).map((row) => [row.name, row.sql]))
+const setRoute = (db, phase) => db.prepare('UPDATE _move_route SET phase = ? WHERE id = 1').run(phase)
+
+async function captured(core, db, phase, options = {}) {
+  const driver = core.createD1Driver(d1Over(db))
+  await core.installCapture(driver, { phase, gen: 1, ...options })
+  return driver
+}
+
+/** Fails the n-th atomic call before it reaches the database. */
+function cutting(driver, at) {
+  let calls = 0
+  return { ...driver, atomic: async (stmts, options) => { calls += 1; if (calls === at) throw new Error('cut off'); return driver.atomic(stmts, options) } }
+}
+
+async function triggerClasses(core) {
+  const db = migrated()
+  const triggers = await core.shopTriggers(core.createD1Driver(d1Over(db)))
+  const count = (cls) => triggers.filter((one) => one.cls === cls).length
+  // A new trigger moves one of these: say which class it belongs to before the number is raised.
+  assert.deepEqual([count('search'), count('permit'), count('gated'), triggers.length], [30, 23, 194, 247])
+  assert.ok(triggers.filter((one) => one.cls === 'permit').every((one) => /_(0243|0258)$/.test(one.name)), 'the permit class is the stock permit of 0243 and 0258')
+  for (const one of triggers) {
+    assert.equal(core.ungate(core.gate(one.sql)), one.sql, `${one.name}: gate and back`)
+    assert.equal(core.ungate(one.sql), one.sql, `${one.name}: ungate leaves an original alone`)
+  }
+  db.exec("CREATE TRIGGER zz_mixed AFTER INSERT ON categories BEGIN INSERT INTO products_fts(products_fts) VALUES('optimize'); UPDATE categories SET name = name; END")
+  await assert.rejects(core.shopTriggers(core.createD1Driver(d1Over(db))), /move_search_trigger_writes/, 'a search trigger that also writes another table stops')
+  console.log('PASS 247 triggers: 30 search, 23 permit, 194 gated; gate and back is exact')
+}
+
+async function gatesThereAndBack(core) {
+  const db = seed(migrated())
+  const driver = core.createD1Driver(d1Over(db))
+  await assert.rejects(core.setTriggerGates(driver, 'gated'), /move_route_missing/)
+  await captured(core, db, 'live')
+  const before = shopTriggerText(db)
+  await assert.rejects(core.setTriggerGates(driver, 'gated'), /move_side_takes_saves/, 'the rules of a side that takes saves are not silenced')
+  assert.deepEqual(shopTriggerText(db), before)
+  setRoute(db, 'follower')
+  const gated = () => db.prepare("SELECT value FROM _move_state WHERE key = 'gated'").get().value
+  // Cut in the middle: some tables gated, the flag says no, and a side opened like this still saves.
+  await assert.rejects(core.setTriggerGates(cutting(driver, 22), 'gated'), /cut off/)
+  const half = Object.values(shopTriggerText(db)).filter((sql) => sql.includes(core.NOT_APPLYING)).length
+  assert.ok(half > 0 && half < 194, `cut after ${half} triggers`)
+  assert.equal(gated(), '0')
+  setRoute(db, 'live')
+  permitted(db, () => db.exec("INSERT INTO products(id, name, name_key, name_normalized, is_active) VALUES (970001, 'Half Gated', 'half gated', 'half gated', 1)"))
+  setRoute(db, 'follower')
+  const { changed } = await core.setTriggerGates(driver, 'gated')
+  assert.equal(changed, 194 - half, 'the second call finishes')
+  assert.equal(gated(), '1')
+  assert.deepEqual(await core.setTriggerGates(driver, 'gated'), { changed: 0 })
+  assert.equal((await core.captureComplete(driver)).complete, true, 'gates do not disturb capture')
+  for (const one of await core.shopTriggers(driver)) assert.equal(one.sql, core.textOnFollower(one), one.name)
+  await assert.rejects(core.removeCapture(driver, { confirmPhase: 'follower' }), /move_gates_left/)
+  setRoute(db, 'live')
+  await assert.rejects(core.setTriggerGates(cutting(driver, 9), 'original'), /cut off/)
+  permitted(db, () => db.exec("UPDATE products SET name = 'Half Back' WHERE id = 970001"))
+  await core.setTriggerGates(driver, 'original')
+  assert.deepEqual(shopTriggerText(db), before, 'back to the text of before, byte for byte')
+  assert.equal(gated(), '0')
+  await core.removeCapture(driver)
+  console.log('PASS gates: refused on a saving side, finished after a cut, back byte for byte')
+}
+
+async function removalWithOneGate(core) {
+  const db = seed(migrated())
+  const driver = await captured(core, db, 'follower')
+  await core.setTriggerGates(driver, 'gated')
+  const one = (await core.shopTriggers(driver)).find((trigger) => trigger.cls === 'gated' && trigger.table === 'products' && /AFTER INSERT/i.test(trigger.sql))
+  setRoute(db, 'live')
+  await core.setTriggerGates(driver, 'original')
+  db.exec(`DROP TRIGGER "${one.name}"`)
+  db.exec(core.gate(one.sql))
+  const sale = () => permitted(db, () => db.exec("INSERT INTO products(id, name, name_key, name_normalized, is_active) VALUES (970002, 'After', 'after', 'after', 1)"))
+  await assert.rejects(core.removeCapture(driver), /move_gates_left/)
+  sale()
+  db.exec('DELETE FROM system_flags WHERE key = \'stock_transaction_permit\'')
+  console.log('PASS removal with one gate left is refused')
+  return { db, driver }
+}
+
+async function removalControl() {
+  const broken = await loadMove([['moveCapture.ts', "if (gated) throw new CopyRefusal('move_gates_left', gated.tbl_name)", 'void gated']])
+  const db = seed(migrated())
+  const driver = await captured(broken, db, 'follower')
+  await broken.setTriggerGates(driver, 'gated')
+  setRoute(db, 'live')
+  await broken.removeCapture(driver)
+  assert.throws(() => permitted(db, () => db.exec("INSERT INTO products(id, name, name_key, name_normalized, is_active) VALUES (970003, 'Fails', 'fails', 'fails', 1)")), /_move_route/)
+  console.log('PASS control: without the refusal the next save fails on the missing route table')
+}
+
+// ---- two databases, one following the other ----
+
+const TURSO = { url: 'libsql://fake-database-fake-org.turso.io', authToken: 'fake-hrana-token' }
+
+/** A side: `db` for direct writes and checks, `driver` what the module gets, `loader` when it is a Turso. */
+function side(core, kind) {
+  if (kind === 'd1') {
+    const db = new DatabaseSync(':memory:')
+    db.exec('PRAGMA foreign_keys = ON')
+    return { kind, db, driver: core.createD1Driver(d1Over(db)) }
+  }
+  const server = createFakeHranaServer({ token: TURSO.authToken })
+  return { kind, db: server.db, server, driver: core.createLibsqlDriver({ ...TURSO, fetch: server.fetch }), loader: core.createFollowerDriver({ ...TURSO, fetch: server.fetch }) }
+}
+
+/** The schema of `from`, without rows, then capture as a follower and the shop's triggers gated. */
+async function follow(core, from, kind) {
+  const to = side(core, kind)
+  const plan = core.planSchema(master(from))
+  to.db.exec('PRAGMA foreign_keys = OFF')
+  for (const object of [...plan.tables, ...plan.indexes, ...plan.views, ...plan.triggers]) to.db.exec(object.sql)
+  to.db.exec('CREATE TABLE IF NOT EXISTS system_flags_probe(x); DROP TABLE system_flags_probe')
+  to.db.exec(`PRAGMA foreign_keys = ${kind === 'd1' ? 'ON' : 'OFF'}`)
+  await core.installCapture(to.driver, { phase: 'follower', gen: 1 })
+  await core.setTriggerGates(to.driver, 'gated')
+  return to
+}
+
+const tablesOf = (core, db) => core.planSchema(master(db)).tables.filter((table) => !table.virtual && table.name !== 'quota_usage').map((table) => table.name)
+
+/** What the mover does before the first filling: every row of the source is named in its log. */
+function nameRows(core, db) {
+  for (const table of tablesOf(core, db)) db.exec(`INSERT INTO _move_log(tbl, rid) SELECT '${table}', rowid FROM "${table}"`)
+}
+
+const newestOf = (db) => Number(db.prepare('SELECT coalesce(max(seq), 0) AS s FROM _move_log').get().s)
+
+const contents = (core, db) => {
+  const out = {}
+  for (const table of tablesOf(core, db)) {
+    const columns = db.prepare(`PRAGMA table_info("${table}")`).all().map((column) => `quote("${column.name}")`).join(`||'|'||`)
+    const filter = core.NOT_COPIED_ROWS[table] ? ` WHERE ${core.NOT_COPIED_ROWS[table]}` : ''
+    out[table] = db.prepare(`SELECT rowid || ':' || ${columns} AS v FROM "${table}"${filter} ORDER BY rowid`).all().map((row) => row.v)
+  }
+  out.sqlite_sequence = db.prepare('SELECT name || \':\' || seq AS v FROM sqlite_sequence ORDER BY name').all().map((row) => row.v)
+  return out
+}
+
+const WORDS = ['Cream', KHMER, 'owd', 'Nested', 'Serum', 'Renamed', 'Zebra', '0123', '099']
+const found = (core, db) => {
+  const out = {}
+  for (const { name } of core.planSchema(master(db)).tables.filter((table) => table.virtual)) {
+    for (const word of WORDS) {
+      try { out[`${name} ${word}`] = db.prepare(`SELECT rowid AS r FROM ${name} WHERE ${name} MATCH ? ORDER BY rowid`).all(`"${word}"`).map((row) => Number(row.r)) } catch (error) { out[`${name} ${word}`] = error.message }
+    }
+  }
+  return out
+}
+
+function equalSides(core, a, b, label) {
+  const [left, right] = [contents(core, a), contents(core, b)]
+  for (const table of Object.keys(left)) assert.deepEqual(right[table], left[table], `${label}: ${table}`)
+  assert.deepEqual(found(core, b), found(core, a), `${label}: search`)
+}
+
+/** MOVE_APPLY_DEBUG=1 prints what a database refused, which the module never passes on. */
+const shown = (driver) => (process.env.MOVE_APPLY_DEBUG && driver ? { ...driver, kind: driver.kind, atomic: async (stmts, options) => { try { return await driver.atomic(stmts, options) } catch (error) { console.error(error.raw, error.stepIndex, stmts.map((one) => one.sql.slice(0, 160)).join('\n')); throw error } } } : driver)
+const apply = (core, from, to, options = {}) => core.applyChanges(from.driver, shown(to.driver), { untilMs: Date.now() + 600_000, loader: shown(to.loader), ...options })
+
+async function applied(core, from, to, label, options) {
+  const result = await apply(core, from, to, options)
+  assert.equal(result.stopped, undefined, `${label}: ${JSON.stringify(result.stopped)}`)
+  assert.deepEqual([result.whole, result.position], [true, newestOf(from.db)], label)
+  return result
+}
+
+/** A seeded serving side with capture, and its follower filled by the first filling. */
+async function pair(core, fromKind, toKind) {
+  const from = side(core, fromKind)
+  from.db.exec('PRAGMA foreign_keys = ON')
+  for (const sql of loadAll()) from.db.exec(sql)
+  from.db.exec('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)')
+  seed(from.db)
+  await core.installCapture(from.driver, { phase: 'live', gen: 1 })
+  const to = await follow(core, from.db, toKind)
+  nameRows(core, from.db)
+  await applied(core, from, to, 'first filling', { first: true })
+  return { from, to }
+}
+
+/** Every shape of write the capture test knows, as the shop makes them. */
+function writeShapes(db, run = 1) {
+  const q = (sql) => db.exec(sql)
+  const id = 700 + run * 10
+  q('PRAGMA foreign_keys = ON')
+  permitted(db, () => {
+    q("INSERT INTO settings(key, value) VALUES ('shape', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value || 'x'")
+    q(`INSERT OR REPLACE INTO settings(key, value) VALUES ('replaced', '${run}')`)
+    q(`INSERT OR IGNORE INTO categories(name) VALUES ('kept${run}')`)
+    q(`INSERT INTO products(id, name, name_key, name_normalized, barcode, sku, is_active) VALUES (${id}, 'Nested Cream ${run}', 'nested cream ${run}', 'nested cream ${run}', '8857${id}', 'N-${id}', 1)`)
+    q(`UPDATE products SET name = 'Nested Serum ${run}', name_key = 'nested serum ${run}', name_normalized = 'nested serum ${run}' WHERE id = ${id}`)
+    q(`INSERT INTO product_batches(id, variant_product_id, batch_key) VALUES (${id}, ${id}, 'L1')`)
+    q(`INSERT INTO branches(id, name) VALUES (${id}, 'Capture branch ${run}')`)
+    q(`INSERT INTO branch_batch_stock(batch_id, branch_id, quantity) VALUES (${id}, ${id}, 3)`)
+    q(`DELETE FROM products WHERE id = ${40 + run}`)
+    q(`UPDATE customers SET phone = '099 000 11${run}', phone_normalized = '09900011${run}' WHERE id = 3`)
+    q(`INSERT INTO users(id, username, name, password, permissions, is_active) VALUES (${id}, 'cascade${run}', 'Cascade', 'x', '{}', 1)`)
+    q(`INSERT INTO user_notes(user_id, content) VALUES (${id}, 'a'), (${id}, 'b')`)
+    q(`INSERT INTO action_history(id, scope, label) VALUES (${id}, 'global', 'x')`)
+    q(`INSERT INTO product_conflict_merge_runs(id, actor_id, request_id, request_digest, manifest_version, manifest_digest, request_json) VALUES ('run${run}', 901, 'r${run}', 'd', 1, 'm', '{}')`)
+    q(`INSERT INTO product_conflict_merge_run_cases(run_id, ordinal, case_key, keeper_product_id, merged_product_id, expected_state_digest, operation_id, action_history_id) VALUES ('run${run}', 0, 'k', 2, 3, 'd', 'op${run}', ${id})`)
+    if (run > 1) {
+      q(`DELETE FROM users WHERE id = ${id - 10}`)
+      q(`DELETE FROM action_history WHERE id = ${id - 10}`)
+      q(`DELETE FROM product_conflict_merge_runs WHERE id = 'run${run - 1}'`)
+      // A row number that changes. Not a product: the shop's own search triggers do not follow a changed product number.
+      q(`UPDATE categories SET id = id + 1000 WHERE name = 'kept1'`)
+    }
+  })
+}
+
+async function bothDirections(core) {
+  for (const [fromKind, toKind] of [['d1', 'turso'], ['turso', 'd1']]) {
+    const { from, to } = await pair(core, fromKind, toKind)
+    equalSides(core, from.db, to.db, `${fromKind} to ${toKind}, filled`)
+    for (const run of [1, 2]) {
+      writeShapes(from.db, run)
+      await applied(core, from, to, `${fromKind} to ${toKind}, run ${run}`)
+      equalSides(core, from.db, to.db, `${fromKind} to ${toKind}, run ${run}`)
+    }
+    assert.deepEqual(await apply(core, from, to), { position: newestOf(from.db), newest: newestOf(from.db), rows: 0, whole: true }, 'a second call writes nothing')
+    console.log(`PASS ${fromKind} to ${toKind}: first filling and every write shape, all tables, counters and search equal`)
+  }
+}
+
+// ---- tails in parts, links, held values ----
+
+/** One part per call: the follower's stored size, and a time limit that has passed. */
+async function onePart(core, from, to, rows, options) {
+  to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ rows, ceiling: 500 }))
+  const result = await apply(core, from, to, { untilMs: 0, ...options })
+  assert.equal(result.stopped, undefined, JSON.stringify(result.stopped))
+  return result
+}
+
+const tailOf = (db, after) => db.prepare('SELECT DISTINCT tbl, CAST(rid AS TEXT) AS rid FROM _move_log WHERE seq > ? ORDER BY tbl, rid').all(after).map((row) => ({ tbl: row.tbl, rid: row.rid }))
+const positionOf = (db) => Number(db.prepare('SELECT position FROM _move_route').get().position)
+
+/** Applies in parts of one row and looks at the follower after each. */
+async function inPartsOfOne(core, from, to, label, each) {
+  const start = positionOf(to.db)
+  const listed = tailOf(from.db, start)
+  let calls = 0
+  for (;;) {
+    const result = await onePart(core, from, to, 1)
+    calls += 1
+    if (result.whole) break
+    const unfinished = await core.unfinishedRows(to.driver)
+    assert.equal(unfinished.whole, false, `${label}: not whole between parts`)
+    assert.deepEqual(unfinished.rows, listed, `${label}: exactly the rows of the tail are listed`)
+    assert.ok((await core.openingProblems(to.driver, 247)).includes('not_whole'), `${label}: may not be opened`)
+    each?.(calls)
+    assert.ok(calls < 60, `${label}: ends`)
+  }
+  assert.ok(calls > 1, `${label}: went in parts (${calls})`)
+  assert.deepEqual((await core.unfinishedRows(to.driver)).rows, [])
+  equalSides(core, from.db, to.db, label)
+  return calls
+}
+
+async function partsLinksAndHeldValues(core) {
+  for (const [fromKind, toKind] of [['d1', 'turso'], ['turso', 'd1']]) {
+    const { from, to } = await pair(core, fromKind, toKind)
+    const q = (sql) => from.db.exec(sql)
+    const label = `${fromKind} to ${toKind}`
+    from.db.exec('PRAGMA foreign_keys = ON')
+    q(`INSERT INTO users(id, username, name, password, permissions, is_active) VALUES (801,'anna','A','x','{}',1), (802,'ben','B','x','{}',1), (803,'cara','C','x','{}',1)`)
+    q("INSERT INTO user_aliases(user_id, alias) VALUES (801, 'Red'), (802, 'Blue')")
+    q("INSERT INTO user_notes(id, user_id, content) VALUES (9001, 801, 'note'), (9002, 803, 'stays')")
+    q("INSERT INTO user_sessions(user_id, token_hash, device_name, device_tz, expires_at, last_seen_at) VALUES (801, 'h-anna', 'd', 'Asia/Phnom_Penh', '2099-01-01', '2026-01-01')")
+    q("INSERT INTO categories(id, name) VALUES (601, 'Soap'), (602, 'Cream'), (603, 'Gel')")
+    q("INSERT INTO undo_snapshots(id, kind, payload_json) VALUES (501, 'x', '{}')")
+    q("INSERT INTO action_history(id, scope, label) VALUES (511, 'global', 'x')")
+    await applied(core, from, to, `${label}: base`)
+
+    // Two users trade login names and aliases, two categories trade names; the old holder of each comes later in the log.
+    q("UPDATE categories SET name = 'trade' WHERE id = 601")
+    q("UPDATE categories SET name = 'Soap' WHERE id = 602")
+    q("UPDATE categories SET name = 'Cream' WHERE id = 601")
+    q("UPDATE user_aliases SET alias = 'tmp' WHERE user_id = 801")
+    q("UPDATE user_aliases SET alias = 'Red' WHERE user_id = 802")
+    q("UPDATE user_aliases SET alias = 'Blue' WHERE user_id = 801")
+    q("UPDATE users SET username = CASE id WHEN 801 THEN 'ben' ELSE 'anna' END WHERE id IN (801, 802)")
+    await inPartsOfOne(core, from, to, `${label}: traded names`)
+
+    // A child read before its new parent's entry, and a parent that goes while a child moved away from it.
+    q("UPDATE user_notes SET content = 'first' WHERE id = 9001")
+    q(`INSERT INTO users(id, username, name, password, permissions, is_active) VALUES (804,'dan','D','x','{}',1)`)
+    q('UPDATE user_notes SET user_id = 804 WHERE id = 9001')
+    q("UPDATE users SET name = 'going' WHERE id = 803")
+    q('UPDATE user_notes SET user_id = 804 WHERE id = 9002')
+    q('DELETE FROM users WHERE id = 803')
+    const notes = () => to.db.prepare('SELECT count(*) AS n FROM user_notes WHERE id IN (9001, 9002)').get().n
+    await inPartsOfOne(core, from, to, `${label}: parents and children`, () => assert.equal(notes(), 2, `${label}: no child the source still has is removed`))
+
+    // A held value whose old holder is gone, and one that moves to a new row.
+    q("DELETE FROM categories WHERE id = 603")
+    q("INSERT INTO categories(id, name) VALUES (604, 'Gel')")
+    q("UPDATE categories SET name = 'Balm' WHERE id = 601")
+    q("INSERT INTO categories(id, name) VALUES (605, 'Cream')")
+    await inPartsOfOne(core, from, to, `${label}: values that moved`)
+
+    // The source takes a write between the first read of the log and the one atomic read.
+    q("UPDATE categories SET name = 'Balm 2' WHERE id = 601")
+    let reads = 0
+    const busy = { ...from, driver: { ...from.driver, atomic: async (stmts, options) => { if (++reads === 2) q("UPDATE categories SET name = 'between' WHERE id = 602"); return from.driver.atomic(stmts, options) } } }
+    const before = newestOf(from.db)
+    await onePart(core, busy, to, 500)
+    assert.ok(reads >= 2)
+    assert.ok(positionOf(to.db) <= before || contents(core, to.db).categories.join().includes('between'), `${label}: never a position without its row`)
+    await applied(core, from, to, `${label}: after the write between`)
+    equalSides(core, from.db, to.db, `${label}: end`)
+    console.log(`PASS ${label}: parts, list of the unfinished rows, parents, children, traded and moved unique values`)
+  }
+}
+
+async function brokenLink(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  from.db.exec("INSERT INTO users(id, username, name, password, permissions, is_active) VALUES (811,'eve','E','x','{}',1)")
+  await applied(core, from, to, 'base')
+  from.db.exec("INSERT INTO user_notes(id, user_id, content) VALUES (9101, 811, 'a'), (9102, 811, 'b')")
+  await onePart(core, from, to, 1)
+  to.db.exec('PRAGMA foreign_keys = OFF; UPDATE _move_route SET apply_pass = 1; DELETE FROM users WHERE id = 811; UPDATE _move_route SET apply_pass = 0')
+  const result = await apply(core, from, to)
+  assert.deepEqual([result.stopped, result.whole], [{ code: 'link_broken', table: 'user_notes' }, false])
+  assert.equal((await core.unfinishedRows(to.driver)).whole, false, 'a follower with a broken link is never called whole')
+  console.log('PASS a broken link after a tail in parts stops by name and the follower stays not whole')
+}
+
+async function ordinaryBeats(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  const bodies = () => to.server.stats.bodies.length
+  let linkChecks = 0
+  let listStatements = 0
+  const at = bodies()
+  for (let beat = 0; beat < 100; beat += 1) {
+    from.db.exec(`INSERT INTO categories(name) VALUES ('beat ${beat}')`)
+    await applied(core, from, to, `beat ${beat}`)
+  }
+  for (const body of to.server.stats.bodies.slice(at)) {
+    const text = JSON.stringify(body)
+    if (text.includes('pragma_foreign_key_check')) linkChecks += 1
+    if (text.includes('INSERT OR IGNORE INTO _move_tail')) listStatements += 1
+  }
+  assert.deepEqual([linkChecks, listStatements], [0, 0], 'no whole link check and no list in an ordinary beat')
+  console.log(`PASS 100 ordinary beats: no foreign_key_check, no list, ${(bodies() - at) / 100} requests to the follower each`)
+}
+
+// ---- stops ----
+
+async function stops(core) {
+  const { from, to } = await pair(core, 'turso', 'd1')
+  from.db.exec("INSERT INTO categories(name) VALUES ('s1')")
+  await applied(core, from, to, 'base')
+  from.db.exec("INSERT INTO categories(name) VALUES ('s2')")
+  const before = () => [contents(core, to.db), positionOf(to.db)]
+  const route = () => ({ ...to.db.prepare('SELECT * FROM _move_route').get() })
+  const undo = async (make, unmake, code, table = null) => {
+    const state = before()
+    make()
+    const result = await apply(core, from, to)
+    assert.deepEqual(result.stopped, { code, table }, code)
+    assert.equal(result.whole, false)
+    unmake()
+    assert.deepEqual(before(), state, `${code}: nothing written`)
+  }
+  const exec = (db, sql) => () => db.exec(sql)
+  const position = positionOf(to.db)
+  await undo(exec(from.db, "INSERT INTO _move_gap VALUES('sales')"), exec(from.db, 'DELETE FROM _move_gap'), 'capture_gap', 'sales')
+  const trigger = from.db.prepare("SELECT sql FROM sqlite_master WHERE name = '_move_u_sales'").get().sql
+  await undo(exec(from.db, 'DROP TRIGGER _move_u_sales'), exec(from.db, trigger), 'capture_incomplete')
+  await undo(exec(from.db, 'UPDATE _move_route SET gen = 2'), exec(from.db, 'UPDATE _move_route SET gen = 1'), 'gen_differs')
+  await undo(exec(to.db, `UPDATE _move_route SET position = ${position + 50}`), exec(to.db, `UPDATE _move_route SET position = ${position}`), 'source_went_back')
+  await undo(exec(from.db, `UPDATE _move_route SET pruned_upto = ${position + 1}`), exec(from.db, 'UPDATE _move_route SET pruned_upto = 0'), 'source_pruned')
+  // A log that was started again, or set back, and has grown past the old position: the entry at the position is another.
+  const entry = from.db.prepare('SELECT tbl FROM _move_log WHERE seq = ?').get(position).tbl
+  await undo(exec(from.db, `UPDATE _move_log SET tbl = 'settings' WHERE seq = ${position}`), exec(from.db, `UPDATE _move_log SET tbl = '${entry}' WHERE seq = ${position}`), 'source_log_changed')
+  const phase = route().phase
+  await undo(exec(to.db, "UPDATE _move_route SET phase = 'live'"), exec(to.db, `UPDATE _move_route SET phase = '${phase}'`), 'target_takes_saves')
+  await undo(exec(to.db, "UPDATE _move_state SET value = '0' WHERE key = 'gated'"), exec(to.db, "UPDATE _move_state SET value = '1' WHERE key = 'gated'"), 'target_not_gated')
+  await undo(exec(from.db, "CREATE TABLE zz_new(x); INSERT INTO _move_log(tbl,rid) VALUES('zz_new',1)"), exec(from.db, 'DROP TABLE zz_new; UPDATE _move_log SET tbl = \'categories\', rid = 1 WHERE tbl = \'zz_new\''), 'table_missing', 'zz_new')
+  // The whole check, asked for when a mover starts, sees a trigger whose text changed; the cheap one does not.
+  from.db.exec('DROP TRIGGER _move_u_sales')
+  from.db.exec('CREATE TRIGGER "_move_u_sales" AFTER UPDATE ON "sales" BEGIN SELECT 1; END')
+  assert.deepEqual((await apply(core, from, to, { check: true })).stopped, { code: 'capture_incomplete', table: 'sales' })
+  assert.equal((await apply(core, from, to)).stopped, undefined, 'the cheap check counts triggers only')
+  from.db.exec('DROP TRIGGER _move_u_sales')
+  from.db.exec(trigger)
+
+  // A follower set back in time (an older copy of itself) catches up, the log being whole.
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'move-apply-'))
+  const file = path.join(directory, 'restored.sqlite')
+  to.db.exec(`VACUUM INTO '${file.replace(/\\/g, '/')}'`)
+  from.db.exec("INSERT INTO categories(name) VALUES ('s3'), ('s4')")
+  await applied(core, from, to, 'ahead')
+  const db = new DatabaseSync(file)
+  db.exec('PRAGMA foreign_keys = ON')
+  await applied(core, from, { kind: 'd1', db, driver: core.createD1Driver(d1Over(db)) }, 'restored follower')
+  equalSides(core, from.db, db, 'restored follower')
+  db.close()
+  fs.rmSync(directory, { recursive: true })
+  console.log('PASS every stop of rule 6 writes nothing; a restored follower catches up')
+}
+
+// ---- lost answers and two runners ----
+
+/** Executes the n-th call of one end and loses its answer. */
+function losing(core, end, at, counter) {
+  const wrap = (driver) => driver && ({
+    kind: driver.kind,
+    atomic: async (stmts, options) => {
+      const out = await driver.atomic(stmts, options)
+      if (++counter.calls === at) throw new core.SqlError({ code: 'outcome_unknown', retryable: false, raw: 'lost' })
+      return out
+    },
+    independent: async (stmts, options) => {
+      const out = await driver.independent(stmts, options)
+      if (++counter.calls === at) return out.map(() => new core.SqlError({ code: 'outcome_unknown', retryable: false, raw: 'lost' }))
+      return out
+    },
+  })
+  return { ...end, driver: wrap(end.driver), loader: wrap(end.loader) }
+}
+
+async function lostAnswers(core) {
+  for (const [fromKind, toKind] of [['d1', 'turso'], ['turso', 'd1']]) {
+    const { from, to } = await pair(core, fromKind, toKind)
+    for (const which of ['source', 'follower']) {
+      let at = 1
+      for (; at < 200; at += 1) {
+        from.db.exec(`INSERT INTO categories(name) VALUES ('lost ${which} ${at}'); UPDATE categories SET name = name || '!' WHERE name LIKE 'lost ${which} %' AND name NOT LIKE '%!'; INSERT INTO categories(name) VALUES ('more ${which} ${at}')`)
+        const counter = { calls: 0 }
+        // Parts of one row, so that a tail in parts meets the loss too.
+        to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run('{"rows":2,"ceiling":2}')
+        const first = which === 'source'
+          ? await apply(core, losing(core, from, at, counter), to)
+          : await apply(core, from, losing(core, to, at, counter))
+        if (first.stopped) assert.equal(first.stopped.code, 'answer_lost', `${which} call ${at}: ${JSON.stringify(first.stopped)}`)
+        await applied(core, from, to, `${fromKind} to ${toKind}, ${which} call ${at}`)
+        equalSides(core, from.db, to.db, `${which} call ${at}`)
+        if (counter.calls < at) break
+      }
+      assert.ok(at > (which === 'source' ? 3 : 8) && at < 200, `${which}: every call was lost once (${at - 1})`)
+      console.log(`PASS ${fromKind} to ${toKind}: the answer of each of ${at - 1} ${which} calls lost once; equal again, nothing twice`)
+    }
+  }
+}
+
+async function twoRunners(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  for (let round = 0; round < 5; round += 1) {
+    for (let i = 0; i < 12; i += 1) from.db.exec(`INSERT INTO categories(name) VALUES ('two ${round} ${i}')`)
+    to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run('{"rows":3,"ceiling":3}')
+    const results = await Promise.all([apply(core, from, to), apply(core, from, to)])
+    for (const result of results) assert.ok(!result.stopped || result.stopped.code === 'follower_changed', JSON.stringify(result.stopped))
+    assert.equal(results[0].rows + results[1].rows, 12, `round ${round}: each row written once`)
+    await applied(core, from, to, 'two runners')
+    equalSides(core, from.db, to.db, `two runners ${round}`)
+  }
+  console.log('PASS two runners at once: every part applied once')
+}
+
+// ---- random changes, with the shop writing between any two statements ----
+
+/** A fixed seed gives the same run again. */
+function randomFrom(seedNumber) {
+  let state = seedNumber >>> 0
+  return (n) => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return Math.floor((state / 4294967296) * n) }
+}
+
+/** One change the schema may refuse (a taken name, a held parent): a refused statement changes nothing and logs nothing. */
+function randomWrite(db, random, state) {
+  const pick = (table) => db.prepare(`SELECT rowid AS r FROM ${table} ORDER BY rowid LIMIT 1 OFFSET ${random(Math.max(1, Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n)))}`).get()?.r
+  const n = (state.next += 1)
+  const name = () => `n${random(40)}`
+  const q = (sql) => { try { db.exec(sql); return true } catch { return false } }
+  switch (random(16)) {
+    case 0: return q(`INSERT INTO categories(name) VALUES ('${name()}')`)
+    case 1: { const r = pick('categories'); return r && q(`UPDATE categories SET name = '${name()}' WHERE id = ${r}`) }
+    case 2: { // two rows trade a unique value
+      const [a, b] = [pick('categories'), pick('categories')]
+      if (!a || !b || a === b) return false
+      const [x, y] = [a, b].map((r) => db.prepare(`SELECT name FROM categories WHERE id = ${r}`).get().name)
+      return q(`UPDATE categories SET name = 'swap${n}' WHERE id = ${a}`) && q(`UPDATE categories SET name = '${x}' WHERE id = ${b}`) && q(`UPDATE categories SET name = '${y}' WHERE id = ${a}`)
+    }
+    case 3: { const r = pick('categories'); return r && q(`DELETE FROM categories WHERE id = ${r}`) }
+    case 4: { const r = pick('categories'); return r && q(`UPDATE categories SET id = ${10000 + n} WHERE id = ${r}`) }
+    case 5: return q(`INSERT OR REPLACE INTO settings(key, value) VALUES ('${name()}', '${n}')`)
+    case 6: return q(`INSERT INTO settings(key, value) VALUES ('${name()}', '${n}') ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+    case 7: return q(`INSERT INTO users(username, name, password, permissions, is_active) VALUES ('${name()}', 'R ${n}', 'x', '{}', 1)`)
+    case 8: { const r = pick('users'); return r && r !== 901 && q(`DELETE FROM users WHERE id = ${r}`) }
+    case 9: { const u = pick('users'); return u && q(`INSERT INTO user_notes(user_id, content) VALUES (${u}, 'note ${n}')`) }
+    case 10: { const [r, u] = [pick('user_notes'), pick('users')]; return r && u && q(`UPDATE user_notes SET user_id = ${u} WHERE id = ${r}`) }
+    case 11: { const u = pick('users'); return u && q(`INSERT INTO user_aliases(user_id, alias) VALUES (${u}, '${name()}')`) }
+    case 12: { const r = pick('user_aliases'); return r && q(`UPDATE user_aliases SET alias = '${name()}' WHERE rowid = ${r}`) }
+    case 13: return q(`INSERT INTO customers(name, phone, phone_normalized) VALUES ('Cream ${n}', '099${String(n).padStart(6, '0')}', '099${String(n).padStart(6, '0')}')`)
+    case 14: { const r = pick('customers'); return r && q(`UPDATE customers SET name = 'Zebra ${n}' WHERE id = ${r}`) }
+    default: { const r = pick('customers'); return r && q(`DELETE FROM customers WHERE id = ${r}`) }
+  }
+}
+
+/** Before each call of either end, the shop may write. */
+function withShop(end, db, random, state, chance) {
+  const wrap = (driver) => driver && ({
+    kind: driver.kind,
+    atomic: async (stmts, options) => { while (state.open && random(100) < chance) state.done += randomWrite(db, random, state) ? 1 : 0; return driver.atomic(stmts, options) },
+    independent: (stmts, options) => driver.independent(stmts, options),
+  })
+  return { ...end, driver: wrap(end.driver), loader: wrap(end.loader) }
+}
+
+async function randomChanges(core) {
+  const total = Number(process.env.MOVE_APPLY_CHANGES) || 10_000
+  for (const [fromKind, toKind, seedNumber] of [['d1', 'turso', 20261227], ['turso', 'd1', 71]]) {
+    const { from, to } = await pair(core, fromKind, toKind)
+    from.db.exec('PRAGMA foreign_keys = ON')
+    const random = randomFrom(seedNumber)
+    const state = { next: 0, done: 0, open: false }
+    const busyFrom = withShop(from, from.db, random, state, 30)
+    const busyTo = withShop(to, from.db, random, state, 30)
+    let checks = 0
+    let calls = 0
+    while (state.done < total / 2) {
+      const batch = 20 + random(400)
+      for (let i = 0; i < batch; i += 1) state.done += randomWrite(from.db, random, state) ? 1 : 0
+      // Some rounds in small parts, some at once; the shop writes on while the follower reads and writes.
+      if (random(3) === 0) to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ rows: 1 + random(40), ceiling: 500 }))
+      state.open = true
+      for (let i = 0; i < 1 + random(3); i += 1) {
+        const result = await apply(core, busyFrom, busyTo, { untilMs: 0 })
+        assert.equal(result.stopped, undefined, JSON.stringify(result.stopped))
+        calls += 1
+      }
+      state.open = false
+      await applied(core, from, to, `random ${state.done}`)
+      checks += 1
+      equalSides(core, from.db, to.db, `random, seed ${seedNumber}, after ${state.done}`)
+    }
+    console.log(`PASS ${fromKind} to ${toKind}: ${state.done} random changes (seed ${seedNumber}), ${calls} calls with the shop writing between statements, equal at ${checks} stored positions`)
+  }
+}
+
+/** The first filling from an empty follower, the shop writing between any two statements of it. */
+async function fillingUnderWrites(core) {
+  for (const [fromKind, toKind] of [['d1', 'turso'], ['turso', 'd1']]) {
+    const { from } = await pair(core, fromKind, toKind)
+    from.db.exec('PRAGMA foreign_keys = ON')
+    const to = await follow(core, from.db, toKind)
+    nameRows(core, from.db)
+    const random = randomFrom(5)
+    const state = { next: 1_000_000, done: 0, open: true }
+    let result
+    let calls = 0
+    do {
+      to.db.prepare("INSERT OR IGNORE INTO _move_state(key,value) VALUES('part','{\"rows\":25,\"ceiling\":25}')").run()
+      result = await apply(core, withShop(from, from.db, random, state, 40), withShop(to, from.db, random, state, 40), { first: true, untilMs: 0 })
+      assert.equal(result.stopped, undefined, JSON.stringify(result.stopped))
+      calls += 1
+      if (!result.whole) assert.equal((await core.unfinishedRows(to.driver)).whole, false)
+      if (calls > 30) state.open = false
+      assert.ok(calls < 300, 'the filling ends')
+    } while (!result.whole)
+    state.open = false
+    await applied(core, from, to, 'filling under writes', { first: true })
+    equalSides(core, from.db, to.db, `${fromKind} to ${toKind}, filled under writes`)
+    console.log(`PASS ${fromKind} to ${toKind}: first filling in ${calls} calls with ${state.done} shop writes between its statements`)
+  }
+}
+
+// ---- opening, slow follower, private values ----
+
+async function opening(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  const count = (await core.shopTriggers(to.driver)).length
+  const guarded = async () => to.driver.atomic([await core.openingGuard(to.driver, count)])
+  assert.deepEqual(await core.openingProblems(to.driver, count), [])
+  const guard = await core.openingGuard(to.driver, count)
+  await to.driver.atomic([guard])
+  const one = (await core.shopTriggers(to.driver)).find((trigger) => trigger.cls === 'gated')
+  const faults = [
+    ['a shop trigger missing', `DROP TRIGGER "${one.name}"`, one.sql, /trigger_count/],
+    ['the wrong text', `DROP TRIGGER "${one.name}"; ${core.ungate(one.sql)}`, `DROP TRIGGER "${one.name}"; ${one.sql}`, /trigger_text/],
+    ['apply_pass left at 1', 'UPDATE _move_route SET apply_pass = 1', 'UPDATE _move_route SET apply_pass = 0', /apply_pass/],
+    ['half a tail', "INSERT INTO _move_tail VALUES('sales', 1)", 'DELETE FROM _move_tail', /not_whole/],
+  ]
+  for (const [name, make, unmake, expected] of faults) {
+    to.db.exec(make)
+    assert.match((await core.openingProblems(to.driver, count)).join(), expected, name)
+    await assert.rejects(to.driver.atomic([guard]), undefined, `${name}: the opening transaction fails`)
+    to.db.exec(unmake)
+  }
+  assert.deepEqual(await core.openingProblems(to.driver, count), [])
+  await guarded()
+  equalSides(core, from.db, to.db, 'opening')
+  console.log('PASS opening: a missing trigger, a wrong text, apply_pass and half a tail are refused, by the list and by the transaction')
+}
+
+/** The bodies of a table's CHECK( ... ) clauses, texts in quotes blanked. */
+function checkClauses(sql) {
+  const text = sql.replace(/--[^\n]*/g, ' ').replace(/'(?:[^']|'')*'/g, "''")
+  return [...text.matchAll(/\bCHECK\s*\(/gi)].map((match) => {
+    const start = match.index + match[0].length
+    let depth = 1
+    let at = start
+    for (; at < text.length && depth; at += 1) {
+      if (text[at] === '(') depth += 1
+      else if (text[at] === ')') depth -= 1
+    }
+    return text.slice(start, at - 1)
+  })
+}
+
+/** Every unique key of the schema: its old holder takes a value its columns allow, or is written before the others. */
+async function parkedValues(core) {
+  const db = migrated()
+  const driver = core.createD1Driver(d1Over(db))
+  const rows = master(db)
+  const names = core.planSchema(rows).tables.filter((table) => !table.virtual).map((table) => table.name)
+  const tables = await core.loadTables(driver, rows, names)
+  const checked = []
+  const early = []
+  db.exec('PRAGMA foreign_keys = OFF')
+  for (const table of tables) {
+    const clauses = checkClauses(rows.find((row) => row.type === 'table' && row.name === table.name).sql)
+    for (const key of table.keys) {
+      if (!key.park) { early.push(`${table.name}(${key.exprs.join(',')})`); continue }
+      const own = key.columns.filter((column) => clauses.some((clause) => new RegExp(`\\b${column}\\b`, 'i').test(clause)))
+      if (own.length) checked.push(`${table.name}(${key.columns.join(',')}): CHECK on ${own.join(',')}, parked ${key.park.column}=${key.park.value}`)
+      assert.ok(key.park.value === 'NULL' || !own.includes(key.park.column), `${table.name}.${key.park.column} takes a made-up value past its CHECK`)
+    }
+  }
+  console.log(`PASS unique keys: ${tables.reduce((n, table) => n + table.keys.length, 0)} of the schema; written early instead of parked: ${early.join(' ') || 'none'}`)
+  if (process.env.MOVE_APPLY_REPORT) console.log(`parked in a table that has a CHECK: ${checked.join(' ')}`)
+}
+
+/** Each statement of the follower takes `perStatement` ms of a false clock; past 5 s the transaction is refused whole. */
+async function slowFollower(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  for (let i = 0; i < 300; i += 1) from.db.exec(`INSERT INTO categories(name) VALUES ('slow ${i}')`)
+  const real = Date.now
+  let clock = real()
+  Date.now = () => clock
+  const sizes = []
+  const refused = []
+  const slow = (perStatement) => (driver) => ({
+    kind: driver.kind,
+    independent: (stmts) => driver.independent(stmts),
+    atomic: async (stmts, options) => {
+      const rows = stmts.filter((one) => /^INSERT INTO "categories"/.test(one.sql)).length
+      if (!rows) return driver.atomic(stmts, options)
+      clock += stmts.length * perStatement
+      if (stmts.length * perStatement > 5000) {
+        refused.push(rows)
+        throw new core.SqlError({ code: 'outcome_unknown', retryable: false, raw: 'interrupted' })
+      }
+      sizes.push(rows)
+      return driver.atomic(stmts, options)
+    },
+  })
+  const slowed = (perStatement) => ({ ...to, driver: slow(perStatement)(to.driver), loader: slow(perStatement)(to.loader) })
+  try {
+    const result = await apply(core, from, slowed(60), { untilMs: clock + 3_600_000 })
+    assert.equal(result.stopped, undefined, JSON.stringify(result.stopped))
+    assert.equal(result.whole, true)
+    assert.ok(refused.length > 0 && new Set(refused).size === refused.length, `never twice over the limit at one size (${refused})`)
+    assert.ok(Math.max(...sizes) < Math.min(...refused), `parts stay under a size that was refused (${Math.max(...sizes)} < ${Math.min(...refused)})`)
+    assert.equal(sizes.reduce((a, b) => a + b, 0), 300, 'nothing lost or doubled')
+    equalSides(core, from.db, to.db, 'slow follower')
+    from.db.exec("INSERT INTO categories(name) VALUES ('one too slow')")
+    const stuck = await apply(core, from, slowed(2000), { untilMs: clock + 3_600_000 })
+    assert.deepEqual(stuck.stopped, { code: 'row_too_slow', table: 'categories' })
+  } finally { Date.now = real }
+  console.log(`PASS slow follower: refused at ${refused.slice(0, -1).join(', ')} rows, then ${sizes.length} parts of at most ${Math.max(...sizes)}; one row too slow stops by name`)
+}
+
+async function privateValues(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  const planted = ['Sokha-Planted-Name', '918273.45']
+  const said = []
+  const quiet = { log: console.log, error: console.error, warn: console.warn }
+  const results = []
+  for (const key of Object.keys(quiet)) console[key] = (...args) => said.push(args.join(' '))
+  try {
+    from.db.exec(`INSERT INTO categories(name) VALUES ('${planted[0]}'); INSERT INTO settings(key, value) VALUES ('amount', '${planted[1]}')`)
+    // The follower holds the name already, on another number, and the log does not say so: the insert is refused.
+    to.db.exec(`UPDATE _move_route SET apply_pass = 1; INSERT INTO categories(id, name) VALUES (90000, '${planted[0]}'); UPDATE _move_route SET apply_pass = 0`)
+    to.db.exec("UPDATE _move_state SET value = '1' WHERE key = 'gated'")
+    const failing = { kind: 'libsql', independent: (s) => to.driver.independent(s), atomic: async (s, o) => { if (s.some((one) => /^INSERT INTO "categories"/.test(one.sql))) throw new core.SqlError({ code: 'constraint', retryable: false, raw: `UNIQUE constraint failed: ${planted.join(' ')}` }); return to.driver.atomic(s, o) } }
+    results.push(await apply(core, from, { ...to, driver: failing, loader: failing }))
+    results.push(await apply(core, from, { ...to, driver: { ...failing, atomic: async () => { throw new core.SqlError({ code: 'unknown', retryable: false, raw: planted.join(' ') }) } } }))
+  } finally { Object.assign(console, quiet) }
+  assert.deepEqual(results.map((result) => result.stopped), [{ code: 'apply_failed', table: null }, { code: 'database_error', table: null }])
+  for (const value of planted) assert.ok(!`${JSON.stringify(results)} ${said.join(' ')}`.includes(value), 'no value of a row in an answer or a log line')
+  console.log('PASS a planted name and amount appear in no answer and no log line')
+}
+
+// ---- controls: a broken copy must fail the check named for it ----
+
+async function mustFail(name, changes, check) {
+  const broken = await loadMove(changes)
+  const quiet = console.log
+  let failed = null
+  console.log = () => {}
+  try { await check(broken) } catch (error) { failed = error } finally { console.log = quiet }
+  assert.ok(failed, `mutant "${name}" passed ${check.name}`)
+  console.log(`PASS control: mutant "${name}" fails ${check.name}: ${String(failed.message).split('\n')[0].slice(0, 100)}`)
+}
+
+/** The shop's own triggers left as they are while the follower applies: it must be refused or differ. */
+async function originalTriggers(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  to.db.exec("UPDATE _move_route SET phase = 'follower'")
+  to.db.prepare('SELECT 1').get()
+  for (const trigger of await core.shopTriggers(to.driver)) if (trigger.cls === 'gated') to.db.exec(`DROP TRIGGER "${trigger.name}"; ${core.ungate(trigger.sql)}`)
+  writeShapes(from.db, 1)
+  const result = await apply(core, from, to)
+  let same = !result.stopped
+  if (same) try { equalSides(core, from.db, to.db, 'original triggers') } catch { same = false }
+  assert.ok(!same, 'with the original triggers the follower would be equal, and the gates would be for nothing')
+  console.log(`PASS control: with the original triggers the follower is ${result.stopped ? `refused (${result.stopped.code})` : 'different'}`)
+}
+
+async function controls() {
+  await mustFail('the row is replaced instead of updated', [['moveApply.ts', "return stmt(`${n.sql} UPDATE ${quoteIdent(table.name)} SET (${columns}) = (SELECT ${columns} FROM n) WHERE ${table.rid} = ${row.rid}`, n.args)",
+    "const insert = insertStmt(table.name, table.rid, table.columns, row)\n    return { ...insert, sql: insert.sql.replace('INSERT INTO', 'INSERT OR REPLACE INTO') + (columns && n ? '' : '') }"]], bothDirections)
+  await mustFail('nothing is parked', [['moveApply.ts', 'if (key.park) parks.push(', 'if (key.park) void (']], partsLinksAndHeldValues)
+  await mustFail('no parents or children are taken along', [['moveApply.ts', 'if (!enforced) return', 'if (enforced !== null) return']], partsLinksAndHeldValues)
+  await mustFail('the list is never stored', [['moveApply.ts', ": filling ? [] : [listStmt(after), setState('listed', String(after.length ? after[after.length - 1].seq : listedFrom))]", ': []']], partsLinksAndHeldValues)
+  await mustFail('the position is not checked in the transaction', [['moveApply.ts', 'AND gen=${gen} AND position=${position})', 'AND gen=${gen})']], twoRunners)
+  await mustFail('a new log number counts as read', [['moveApply.ts', 'if (!wanted.get(entry.tbl)?.has(entry.rid)) break', 'if (!wanted.has(entry.tbl)) break']], fillingUnderWrites)
+  await mustFail('a rewritten log is not noticed', [['moveApply.ts', "throw new Stop('source_log_changed')", 'void 0']], stops)
+  await mustFail('no link check after parts', [['moveApply.ts', "if (broken) throw new Stop('link_broken', String(broken.name))", 'void broken']], brokenLink)
+  await mustFail('the permit triggers are gated too', [['moveTriggers.ts', "return PERMIT_BODY.test(body) ? 'permit' : 'gated'", "return 'gated'"]], triggerClasses)
+}
+
+const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, privateValues, fillingUnderWrites, originalTriggers, randomChanges]
+
+async function main() {
+  const core = await loadMove()
+  const only = process.env.MOVE_APPLY_ONLY
+  for (const check of CHECKS.filter((one) => !only || new RegExp(only).test(one.name))) await check(core)
+  if (!only) await removalControl()
+  if (!only || only === 'controls') await controls()
+}
+
+main().catch((error) => { console.error(error); process.exitCode = 1 })
