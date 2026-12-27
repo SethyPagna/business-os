@@ -1264,8 +1264,8 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
   if (allocations.length > 400) fail('Select fewer received-date allocations to return (maximum 400).', 400)
   // A line sold from one date can only go back to it; only the others need to be asked what each date still has out.
   const datedLines = [...new Set(allocations.filter((row) => Number(row.line_dates) > 1).map((row) => Number(row.sale_item_id)))]
-  const stillOut = datesStillOut(datedLines.length ? await rowsForIds<SoldDateRow>(db, datedLines, (marks) => `SELECT ${soldDateColumnsSql('a')}
-    FROM sale_item_batch_allocations a WHERE a.sale_item_id IN (${marks}) ORDER BY a.id`) : [])
+  const stillOut = datesStillOut(datedLines.length ? await db.prepare(`SELECT ${soldDateColumnsSql('a')}
+    FROM sale_item_batch_allocations a WHERE a.sale_item_id IN (SELECT value FROM json_each(?)) ORDER BY a.id`).all<SoldDateRow>([JSON.stringify(datedLines)]) : [])
   const damaged = await rowsForIds<DamagedLot>(db, matchingIds, (marks) => `SELECT d.*,CASE WHEN d.quantity_remaining=0 THEN (SELECT json_group_array(m.id) FROM inventory_movements m
       WHERE m.reference_id=d.return_id AND m.movement_type='write_off' AND m.product_id=d.product_id AND m.quantity=d.quantity) END AS write_offs
     FROM damaged_stock_lots d WHERE d.return_id IN (${marks}) ORDER BY d.id LIMIT 301`)

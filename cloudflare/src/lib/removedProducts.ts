@@ -41,7 +41,7 @@ export function goodsOrigins(source: string, receipt: string | null, moves: Read
 }
 
 /** The stock moves among a plan's own statements: each one writes its movement row. */
-export const movementsIn = (statements: readonly Statement[]) => statements.filter((statement) => /^\s*INSERT INTO inventory_movements/.test(statement.sql))
+export const movementsIn = (statements: readonly Statement[]) => statements.filter((statement) => /^\s*INSERT INTO\s+inventory_movements/.test(statement.sql))
   .map(({ params = {} }) => ({ product: params.product_id, date: params.batch_id, quantity: Number(params.quantity) }))
 
 /** What the answer tells the person, by name. Empty when no removed product was touched. */
