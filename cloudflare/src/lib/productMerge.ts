@@ -67,6 +67,8 @@ export type ProductMergeEconomics = {
   issues: ProductMergeNumericIssue[]
   /** Prices typed in the edit that merged: laid over the computed ones, inside the merge's own batch and record. */
   typed?: Partial<Record<MergeMoneyField, number>>
+  /** The edited row's own name and barcode, when an edit of them made it merge: Undo gives them back. */
+  editedFrom?: { name: string | null; barcode: string | null }
 }
 
 type NumericValue = { kind: 'missing' } | { kind: 'value'; value: number } | { kind: 'invalid'; code: 'negative' | 'malformed' }

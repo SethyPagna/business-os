@@ -3411,7 +3411,8 @@ app.put('/:id', async (c) => {
               { id: duplicate.id, name: duplicate.name },
               { id: dupRow.id, name: dupRow.name, image_path: dupRow.image_path },
               branchNameById,
-              'edit identity fold', 'merge', Object.keys(typedMergePrices).length ? { merged: {}, distinctCosts: {}, issues: [], typed: typedMergePrices } : undefined,
+              'edit identity fold', 'merge', { merged: {}, distinctCosts: {}, issues: [], editedFrom: { name: dupRow.name, barcode: dupRow.barcode },
+                ...(Object.keys(typedMergePrices).length ? { typed: typedMergePrices } : {}) },
               { operationId: crypto.randomUUID(), costAuthorityVersion: 3 },
             )
           } catch (error) {
@@ -4761,7 +4762,7 @@ export async function foldDuplicateProductInto(
     && reviewedPlan.keeper_id === canonicalId
     && reviewedPlan.member_ids.includes(dup.id)
     && reviewedPlan.fold_members.some((member) => member.member_id === dup.id && member.operation_id === atomicHistory?.operationId)
-  if (!canonicalBefore || !dupPricing || (!reviewedAuthorityValid && !keeperChoice?.follows && !productsShareExactIdentity(canonicalBefore, dupPricing))) {
+  if (!canonicalBefore || !dupPricing || (!reviewedAuthorityValid && !keeperChoice?.follows && !economicsOverride?.editedFrom && !productsShareExactIdentity(canonicalBefore, dupPricing))) {
     throw new Error('merge_identity_conflict')
   }
   // The grid's chosen Final values; the survivor's name and
@@ -4806,7 +4807,7 @@ export async function foldDuplicateProductInto(
   const typedPrices = economicsOverride?.typed
   const computedEconomics = atomicHistory?.bulkClusterPlan
     ? resolveProductMergeClusterPlanEconomics(atomicHistory.bulkClusterPlan)
-    : keeperChoice?.economics ?? (typedPrices ? undefined : economicsOverride) ?? resolveProductMergeEconomics([canonicalBefore, dupPricing])
+    : keeperChoice?.economics ?? (typedPrices || economicsOverride?.editedFrom ? undefined : economicsOverride) ?? resolveProductMergeEconomics([canonicalBefore, dupPricing])
   const foldEconomics = typedPrices ? { ...computedEconomics, merged: { ...computedEconomics.merged, ...typedPrices } } : computedEconomics
   // N4: the cost the reviewer chose in the grid (the route checked the cost
   // edit permission) replaces the averaged cost; KHR follows the chosen record,
@@ -4834,7 +4835,10 @@ export async function foldDuplicateProductInto(
   const costOutliers: MergedCostOutlier[] = []
   const canonicalBarcode = keeperChoice?.follows
     ? keeperFollowsBarcode(canonicalBefore, dupPricing)
-    : reviewedAuthorityValid ? reviewedPlan.selected.barcode.value : canonicalProductBarcode([canonicalBefore, dupPricing])
+    : reviewedAuthorityValid ? reviewedPlan.selected.barcode.value
+      // A redone edit merge: the returned row has its own barcode again, and the kept one stays as it is.
+      : economicsOverride?.editedFrom && !productsShareExactIdentity(canonicalBefore, dupPricing) ? String(canonicalBefore.barcode ?? '')
+        : canonicalProductBarcode([canonicalBefore, dupPricing])
   // A barcode picked in the Resolve grid is written on the survivor at the step
   // that merges the record it came from, and the survivor's own barcode moves
   // onto that record: a barcode is one column, so that record is the only row
@@ -5405,6 +5409,7 @@ BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
     // Replay (undo or redo) of a merge whose price was chosen by hand needs the same grant.
     ...(priceOverrides.length || typedPrices ? { priceOverridden: true } : {}),
     ...(typedPrices ? { typedPrices } : {}),
+    ...(economicsOverride?.editedFrom ? { editedFrom: economicsOverride.editedFrom } : {}),
     // The fold now rewrites a kept lot's cost and expiry: undo's safety fingerprint must cover them, or a later edit of
     // that lot would be silently overwritten by the before-image. (The plain fingerprint projects only lot identity.)
     ...(keeperChoice?.economics || keeperLotMetadataWritten ? { fullBatchMetadataFingerprint: true } : {}),
