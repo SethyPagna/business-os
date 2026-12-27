@@ -167,6 +167,8 @@ export const BRANCH_RULE_CODE_KEYS: Readonly<Record<string, string>> = {
   sale_units_remove_required: 'sale_units_remove_required',
   sale_replacement_required: 'sale_replacement_required',
   sale_replacement_qty_required: 'sale_replacement_qty_required',
+  damaged_stock_short: 'damaged_stock_short',
+  damaged_stock_no_room: 'damaged_stock_no_room',
 }
 
 type BranchRuleErrorLike = {

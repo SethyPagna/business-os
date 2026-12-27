@@ -327,6 +327,13 @@ async function main() {
   assert.deepEqual(racers.map(result => result.status).sort(), [200, 201])
   assert.deepEqual(racers[0].body, racers[1].body)
   assert.deepEqual(counts(), { fees: beforeRace.fees + 1, receipts: beforeRace.receipts + 1, audits: beforeRace.audits + 1 })
+  // The harness fixes today at 2026-09-11.
+  const dayFromToday = (n) => new Date(Date.parse('2026-09-11') + n * 86_400_000).toISOString().slice(0, 10)
+  const ahead = await create({ ...normalBody, client_request_id: 'fee-date-ahead-0001', fee_date: dayFromToday(2) })
+  assert.equal(ahead.status, 400, JSON.stringify(ahead.body))
+  assert.equal(ahead.body.code, 'date_in_future')
+  const tomorrow = await create({ ...normalBody, client_request_id: 'fee-date-tomorrow-0001', fee_date: dayFromToday(1) })
+  assert.equal(tomorrow.status, 201, 'one day is allowed for a fast clock: ' + JSON.stringify(tomorrow.body))
   // ---- CUTOVER-LC G-G: the expense guard follows the branch ROLE, and an old Shop sale still takes an expense ----
   // Before: both Shop rows above are plain names (NULL role) and already behaved as before. Now consolidate:
   // branch 2 becomes "LC Store" (role shop), branch 3 (which holds sale 11) is retired as "Old Shop" -> LC Store.

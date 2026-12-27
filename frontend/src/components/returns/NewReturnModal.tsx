@@ -43,7 +43,7 @@ import { getProductBatches, type ProductBatch } from '../../api/batchesTransport
 import { searchProducts } from '../../api/methods.ts'
 import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
 import { PAYMENT_METHODS } from '../../constants.ts'
-import { STOCK_ACTION_OPTIONS, returnLineNeedsLotPick, describeBatchOption, stockActionOption, type ReturnStockAction } from './helpers/returnOptions.ts'
+import { returnLineNeedsLotPick, describeBatchOption, stockActionOption, stockActionOptions, type ReturnStockAction } from './helpers/returnOptions.ts'
 import { planReplacementParts, replacementPartsTotalUsd, replacementRowsTotalUsd, resolveSameItemCatalog } from './helpers/replacementPricing.ts'
 import StockConditionTagRow from '../inventory/StockConditionTagRow.tsx'
 import { DEFAULT_STOCK_CONDITION_TAG } from '../../utils/stockCondition.ts'
@@ -119,7 +119,10 @@ interface SaleItemRow {
   batch_id?: number | string | null
   batch_label?: string | null
   lot_allocation_count?: number | string | null
+  // Sold from damaged stock: Restock puts the units back there, so no received date is asked for.
+  damaged_lot_id?: number | string | null
 }
+const soldFromDamaged = (item: SaleItemRow): boolean => Number(item.damaged_lot_id) > 0
 
 interface SaleReturnItem extends SaleItemRow {
   alreadyQty: number
@@ -717,7 +720,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
         // active lot is offered, not only the ones with stock left: an empty
         // lot is exactly where returned units of that lot belong.
         void Promise.all(items.map(async (item, index) => {
-          const lotKnown = toNumber(item.batch_id) > 0 || toNumber(item.lot_allocation_count) > 0
+          const lotKnown = toNumber(item.batch_id) > 0 || toNumber(item.lot_allocation_count) > 0 || soldFromDamaged(item)
           const branchId = item.branch_id || found.branch_id || null
           if (lotKnown || !item.product_id || !branchId) return
           try {
@@ -1394,7 +1397,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                                   happens to this item's stock */}
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex flex-wrap gap-1">
-                                  {STOCK_ACTION_OPTIONS.map((option) => (
+                                  {stockActionOptions(soldFromDamaged(item)).map((option) => (
                                     <button key={option.value} type="button"
                                       onClick={() => updateItemAction(idx, option.value)}
                                       title={T(option.descKey, option.descEn)}
@@ -1435,7 +1438,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                                   including a multi-lot split. When the sale
                                   cannot say, the operator names one; there is
                                   nothing unspecified to fall back on. */}
-                              {item.stock_action === 'restock' && (
+                              {item.stock_action === 'restock' && !soldFromDamaged(item) && (
                                 toNumber(item.batch_id) > 0 || toNumber(item.lot_allocation_count) > 0 ? (
                                   <div data-lot="known" className="flex items-center gap-1 text-xs leading-relaxed text-gray-400">
                                     <StockActionIcon action="restock" />
@@ -1726,7 +1729,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                       ) : null}
                     </span>
                     <span className="block text-xs leading-relaxed text-gray-400">
-                      <StockActionIcon action={it.stock_action} className="mr-0.5 h-3 w-3 align-[-2px]" />{T(stockActionOption(it.stock_action).labelKey, stockActionOption(it.stock_action).labelEn)}
+                      <StockActionIcon action={it.stock_action} className="mr-0.5 h-3 w-3 align-[-2px]" />{T(stockActionOption(it.stock_action, soldFromDamaged(it)).labelKey, stockActionOption(it.stock_action, soldFromDamaged(it)).labelEn)}
                       {' · '}{T('quantity', 'qty')} {it.returnQty}
                     </span>
                   </div>

@@ -3,6 +3,7 @@
 // permission/role/user changes and reverts are kept forever (an undo or redo only when what it undid is kept); every other row follows the retention setting (floor 21
 // days). Lead decision, 14 Oct: where deletion cannot be undone the record stays too (system-wide writes, sales
 // ownership and receivables, cost and price edits, shift and cash records, review approvals that apply stock or money).
+// Owner, 27 Dec 2026: rows that hold a replaced or removed note or reason stay as well.
 // This seeds a 400-day-old row for EVERY entity/action pair the Worker writes (scripts/harness/audit_retention_classes.cjs,
 // read from the writers) AND for every pair of the rule as written by hand (OWNER_KEPT / OWNER_PRUNED in the same
 // file, independent of the table), plus a recent row of each, runs the daily purge (the scheduled handler) and the
@@ -28,11 +29,11 @@ const SPECIAL = [
   { label: 'legacy row, no entity, action login', entity: null, table: null, action: 'login', kept: false },
   { label: 'entity in capitals with spaces', entity: ' SALE ', table: null, action: 'update', kept: true },
   { label: 'pending_action approve, expenses section', entity: 'pending_action', table: 'pending_action', action: 'approve', details: '{"section":"fees"}', kept: true },
-  { label: 'pending_action reject, products section', entity: 'pending_action', table: 'pending_action', action: 'reject', details: '{"section":"products"}', kept: false },
+  { label: 'pending_action reject, products section', entity: 'pending_action', table: 'pending_action', action: 'reject', details: '{"section":"products"}', kept: true },
   { label: 'user update (account change)', entity: 'users', table: 'users', action: 'update', kept: true },
   { label: 'an undo of an unlisted entity (brand) follows retention', entity: 'brand', table: 'brand', action: 'brand_rename_undo', kept: false },
   { label: 'a redo of an unlisted entity (brand) follows retention', entity: 'brand', table: 'brand', action: 'action_redo', kept: false },
-  { label: 'a branch edit undo follows retention', entity: 'branch', table: 'branch', action: 'action_undo', kept: false },
+  { label: 'a branch edit undo is kept', entity: 'branch', table: 'branch', action: 'action_undo', kept: true },
   { label: 'a product undo (it may have undone stock or a price) is kept', entity: 'product', table: 'product', action: 'action_undo', kept: true },
   { label: 'an undo of an unknown entity is kept', entity: 'action_history', table: 'action_history', action: 'action_undo', kept: true },
   { label: 'an expense undo is kept', entity: 'fee', table: 'fee', action: 'action_undo', kept: true },
