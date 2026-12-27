@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { getDb } from '../lib/db'
-import { requireAuth, revokeSessionsForDevice, revokeUserSessions, type SessionUser } from '../lib/auth'
+import { closeLiveConnections, requireAuth, revokeSessionsForDevice, revokeUserSessions, type SessionUser } from '../lib/auth'
 import { audit, changedFields } from '../lib/audit'
 import { parseSessionIdleDays, readSessionIdleDays, SESSION_IDLE_CHOICES, SESSION_IDLE_SETTING_KEY, sessionEndsAt, sessionIdleCutoff } from '../lib/sessionIdle'
 import { isAdminControlUser } from '../lib/permissions'
@@ -116,6 +116,7 @@ app.post('/sessions/:id/revoke', async (c) => {
   if (!session) return c.json({ error: 'Live session not found' }, 404)
 
   await db.prepare('UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE id = @id').run({ id })
+  await closeLiveConnections(c.env, session.user_id)
 
   await audit(c.env, admin.id, admin.username, 'session_revoked', 'user', session.user_id, {
     sessionId: session.id, deviceId: session.device_id, deviceName: session.device_name,
@@ -398,6 +399,7 @@ app.post('/:id/approve-replacing', async (c) => {
     throw error
   }
   const revokedSessions = Number(results[2]?.meta?.changes || 0)
+  if (revokedSessions) await closeLiveConnections(c.env, device.user_id)
 
   await audit(c.env, admin.id, admin.username, 'device_revoked', 'user', old.user_id, {
     deviceId: old.device_id, deviceName: old.device_name, userAgent: old.user_agent,
@@ -462,6 +464,7 @@ app.post('/:id/reset', async (c) => {
     throw error
   }
   const revokedSessions = Number(resetResults[1]?.meta?.changes || 0)
+  if (revokedSessions) await closeLiveConnections(c.env, device.user_id)
 
   await audit(c.env, admin.id, admin.username, 'device_reapproval_reset', 'user', device.user_id, {
     targetTrustedDeviceRowId: device.id,
@@ -707,6 +710,8 @@ app.post('/shop/:shopId/unmark', async (c) => {
     },
   ])
   const revokedSessions = Number(results[1]?.meta?.changes || 0)
+  // Several people may have signed in here: every page asks again once.
+  if (revokedSessions) await closeLiveConnections(c.env, null)
   await audit(c.env, admin.id, admin.username, 'shop_device_unmarked', 'user', admin.id, {
     deviceId: shop.device_id, label: shop.label, shopDeviceRowId: shop.id, revokedSessions,
   })

@@ -1,7 +1,7 @@
 import { executeStockTransaction } from '../lib/stockTransaction'
 import { Hono } from 'hono'
 import type { Env } from '../index'
-import { getSessionUser, requireAuth } from '../lib/auth'
+import { closeLiveConnections, getSessionUser, requireAuth } from '../lib/auth'
 import { RESET_UNUSED_DELIVERY_CONTACTS_SQL } from '../lib/contactDeleteGuard'
 import { hasPermission, isAdminControlUser } from '../lib/permissions'
 import { getDb } from '../lib/db'
@@ -1429,6 +1429,7 @@ app.post('/factory-reset', async (c) => {
     })
 
     await rotateEpochAfterReset(c.env, 'factory-reset')
+    await closeLiveConnections(c.env, null)
 
     return c.json({
       success: true,

@@ -821,7 +821,7 @@ app.post('/password-reset/complete', async (c) => {
   await setPasswordMustChange(db, user.id, false)
   // Reset means "I may have lost control of this account" -- every
   // existing session (including any an attacker holds) should stop working.
-  await db.prepare('UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at IS NULL').run([user.id])
+  await revokeUserSessions(c.env, user.id)
   await audit(c.env, user.id, user.name, 'password_reset', 'user', user.id, { via: 'email_link' })
 
   return c.json({ success: true, username: user.username, name: user.name })

@@ -326,6 +326,23 @@ export async function reissueSession<E extends { Bindings: Env } = { Bindings: E
   return written ? session : null
 }
 
+// The live connection of a page (GET /ws) was checked once, when it opened. Whoever ends a sign-in calls this, or the page
+// would go on hearing what changes in the shop.
+// `whose`: an account's id, a sign-in (sessionTag), or null for everybody.
+export async function closeLiveConnections(env: Env, whose: number | string | null): Promise<void> {
+  if (!env.BROADCAST_HUB) return
+  const { endLiveConnections } = await import('../durable-objects/broadcastHub')
+  await endLiveConnections(env, whose == null || String(whose).startsWith('session:') ? whose as string | null : userTag(whose))
+}
+const userTag = (userId: number | string): string => `user:${Number(userId)}`
+const sessionTag = (tokenHash: string): string => `session:${tokenHash.slice(0, 32)}`
+
+/** Whose live connection this is: the account, and the sign-in of this browser. */
+export async function liveTags<E extends { Bindings: Env } = { Bindings: Env }>(c: Context<E>, userId: number | string): Promise<string[]> {
+  const token = getCookie(c, SESSION_COOKIE_NAME)
+  return [userTag(userId), ...(token ? [sessionTag(await hashToken(token))] : [])]
+}
+
 // Called from routes/devices.ts when an admin rejects a pending device or
 // revokes a previously-approved one. Previously trust decisions here only
 // affected the device's *next* login attempt -- a session already issued
@@ -352,6 +369,7 @@ export async function revokeSessionsForDevice(env: Env, userId: number, deviceId
         OR limit_family_id IN (SELECT id FROM user_sessions WHERE user_id = @user_id AND device_id = @device_id)
       )
   `).run({ user_id: userId, device_id: deviceId })
+  if (result?.changes) await closeLiveConnections(env, userId)
   return result?.changes || 0
 }
 
@@ -687,6 +705,7 @@ export async function revokeSession<E extends { Bindings: Env } = { Bindings: En
   const tokenHash = await hashToken(token)
   const db = getDb(c.env)
   await db.prepare("UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE token_hash = ?").run([tokenHash])
+  await closeLiveConnections(c.env, sessionTag(tokenHash))
 }
 
 // Ported from backend/src/sessionAuth.ts's revokeUserSessions(). Unlike
@@ -715,6 +734,7 @@ export async function revokeUserSessions<E extends { Bindings: Env } = { Binding
      WHERE user_id = @user_id AND revoked_at IS NULL
        AND (@keep_token_hash IS NULL OR token_hash != @keep_token_hash)`,
   ).run({ user_id: userId, keep_token_hash: keepTokenHash })
+  await closeLiveConnections(env, userId)
 }
 
 // Hono middleware -- equivalent to the original's `authToken` Express

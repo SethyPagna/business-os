@@ -146,7 +146,7 @@ const systemRoute = withStepUp(loadReal, 'routes/system.ts', {
   '../lib/actorSnapshot': actorSnapshotKernel,
   '../lib/imageVariantStore': imageVariantStore,
   '../lib/db': { getDb: () => db },
-  '../lib/auth': { requireAuth: async (c, next) => { c.set('user', sessionUser); return next() } },
+  '../lib/auth': { closeLiveConnections: async () => {}, requireAuth: async (c, next) => { c.set('user', sessionUser); return next() } },
   // The REAL current-password guard and the real lib/passwordHash.ts (a
   // legacy bcrypt row below, so a real bcrypt compare); only its
   // rate-limit store is stubbed, like '../lib/rateLimit' below.

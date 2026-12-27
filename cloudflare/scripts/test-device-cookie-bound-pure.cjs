@@ -65,7 +65,7 @@ function setup(mutate = (t) => t, envPatch = {}) {
   const admin = { id: 11, username: 'owner', name: 'Owner', role_code: 'admin', role_permissions: '{"all":true}', permissions: '{}' }
   const devices = loadTs('routes/devices.ts', {
     '../lib/db': { getDb: () => h.db },
-    '../lib/auth': { requireAuth: async (c, next) => { c.set('user', admin); return next() }, revokeSessionsForDevice: async () => 0, revokeUserSessions: async () => {} },
+    '../lib/auth': { requireAuth: async (c, next) => { c.set('user', admin); return next() }, revokeSessionsForDevice: async () => 0, revokeUserSessions: async () => {}, closeLiveConnections: async () => {} },
     '../lib/audit': { audit: async () => {} },
     '../lib/permissions': permissions,
     '../durable-objects/broadcastHub': { broadcast: async () => {} },

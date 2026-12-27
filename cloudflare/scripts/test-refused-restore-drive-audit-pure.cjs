@@ -47,7 +47,7 @@ let sessionUser = null
 const overrides = {
   '../lib/db': { getDb: () => db },
   './db': { getDb: () => db },
-  '../lib/auth': { requireAuth: async (c, next) => { c.set('user', sessionUser); return next() } },
+  '../lib/auth': { closeLiveConnections: async () => {}, requireAuth: async (c, next) => { c.set('user', sessionUser); return next() } },
 }
 const cache = new Map()
 function load(rel) {

@@ -81,7 +81,7 @@ const app = withStepUp(loadReal, 'routes/system.ts', {
   '../lib/planTier': loadReal('lib/planTier.ts'),
   '../lib/actorSnapshot': { actorSnapshot: (u) => u?.username || null },
   '../lib/db': { getDb: () => db },
-  '../lib/auth': { requireAuth: async (c, next) => { c.set('user', actor); return next() } },
+  '../lib/auth': { closeLiveConnections: async () => {}, requireAuth: async (c, next) => { c.set('user', actor); return next() } },
   '../lib/contactDeleteGuard': loadReal('lib/contactDeleteGuard.ts'),
   '../lib/audit': { audit: async (...args) => { log.push(`audit:${args[3]}`) }, auditRefusalOnce: async () => { log.push('audit:step_up_refused') } },
   '../lib/permissions': permissions,

@@ -38,7 +38,7 @@ import telegramRoute from './routes/telegram'
 import reviewQueueRoute from './routes/reviewQueue'
 import posRoute from './routes/pos'
 import { createSyncRoute } from './routes/sync'
-import { getSessionUser } from './lib/auth'
+import { getSessionUser, liveTags } from './lib/auth'
 import { hasPermission, isAdminControlUser } from './lib/permissions'
 import { admitRequestBody, SMALL_BODY_BYTES, MIGRATION_FINALIZE_BODY_BYTES, smallBodyAccess } from './lib/requestBodyGuard'
 import { ensureCoreDataInvariantsForRequest } from './lib/coreInvariantsGate'
@@ -721,7 +721,8 @@ app.get('/ws', async (c) => {
     server.close(4001, 'invalid_session')
     return new Response(null, { status: 101, webSocket: pair[0] })
   }
-  return broadcastHubStub(c.env).fetch(c.req.raw)
+  const tags = new URLSearchParams((await liveTags(c, user.id)).map((tag) => ['tag', tag]))
+  return broadcastHubStub(c.env).fetch(new Request(`https://broadcast-hub.internal/ws?${tags}`, c.req.raw))
 })
 
 // Public: serves uploaded files straight from R2. Unauthenticated by design

@@ -79,7 +79,7 @@ function setup(mutate = (text) => text) {
   let current = ADMIN
   const devices = loadTs('routes/devices.ts', {
     '../lib/db': { getDb: () => h.db },
-    '../lib/auth': { requireAuth: async (c, next) => { c.set('user', current); return next() }, revokeSessionsForDevice: async () => 0, revokeUserSessions: async () => {} },
+    '../lib/auth': { requireAuth: async (c, next) => { c.set('user', current); return next() }, revokeSessionsForDevice: async () => 0, revokeUserSessions: async () => {}, closeLiveConnections: async () => {} },
     '../lib/audit': { audit: async (...args) => { audits.push([args[3], args[4], args[5], args[6]]) } },
     '../lib/permissions': permissions,
     '../durable-objects/broadcastHub': { broadcast: async () => {} },
