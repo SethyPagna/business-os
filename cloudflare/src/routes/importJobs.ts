@@ -9,7 +9,8 @@ import { hasPermission, hasAnyPermission, isActionBlocked, getActionTier } from 
 import { audit } from '../lib/audit'
 import { sanitizeOriginalFileName, buildUniqueStoredName, getMediaType } from '../lib/fileAssets'
 import { classifyImportUpload, validateUploadedBuffer, EMBEDDED_MARKUP_MESSAGE, MISMATCHED_UPLOAD_MESSAGE, UNSUPPORTED_IMAGE_MESSAGE, UNSUPPORTED_UPLOAD_MESSAGE } from '../lib/uploadSecurity'
-import { stockSheetLinesRaisingPrice, runImportAnalyze,runImportApply, buildErrorsCsv, loadAndClassify, judgeChosenRows, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
+import { refusedRowNumbers } from '../lib/importNumbers'
+import { stockSheetLinesRaisingPrice, runImportAnalyze, runImportApply, buildErrorsCsv, loadAndClassify, judgeChosenRows, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
 import { IMPORT_BRANCH_REDIRECT_POLICY_KEY } from '../lib/importBranchAuthority'
 import { IMPORT_READ_AGAIN, importAnalysisIsOld, planImport, planImportStock, stockToZeroRefusal } from '../lib/importStockPlan'
 import { branchRedirectTarget } from '../lib/branchEffect'
@@ -315,7 +316,7 @@ async function requireChangedProductImportPriceAction(c: any, job: Record<string
   if (type === 'stock_actions') {
     const lines = await stockSheetLinesRaisingPrice(c.env, job as any)
     if (!lines.length) return null
-    return c.json({ success: false, ...PRODUCT_DISCOUNT_PRICE_REFUSAL, params: { rows: lines.slice(0, 20).join(', ') + (lines.length > 20 ? ', ...' : '') } }, 403)
+    return c.json({ success: false, ...PRODUCT_DISCOUNT_PRICE_REFUSAL, params: refusedRowNumbers(lines) }, 403)
   }
   if (!(await productImportChangesPrice(c.env, job as any))) return null
   return c.json({ success: false, ...PRODUCT_DISCOUNT_PRICE_REFUSAL }, 403)

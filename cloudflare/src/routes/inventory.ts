@@ -56,7 +56,9 @@ import { parseDatedStockCountEntries, buildDatedStockCountPlan, type DatedStockC
 import { planDatedCountStock, stockToZeroRefusal } from '../lib/importStockPlan'
 import { applyDatedStockCountPlan, DatedStockCountConflictError } from '../lib/datedStockCountApply'
 import { parseRawDatedCountRows, resolveDatedStockCountRows } from '../lib/datedStockCountResolve'
-import { applyDatedStockCountDecisions, type DatedCountDecision } from '../lib/datedStockCountDecisions'
+import { applyDatedStockCountDecisions, datedCountRowsNeedingRights, type DatedCountDecision } from '../lib/datedStockCountDecisions'
+import { PRODUCT_DISCOUNT_PRICE_REFUSAL } from '../lib/productDiscountGate'
+import { refusedRowNumbers } from '../lib/importNumbers'
 import { formatStockChangeTelegramLines, formatTransferTelegramLines, sendTelegramEvent } from '../lib/telegram'
 import { TRANSFER_DIRECTION_ERROR, transferDirectionError } from '../lib/branchRoleGuards'
 import { catalogCostRecomputeIfChangedStatement, mirrorCostColumns, roundStoredCost } from '../lib/catalogCostRecompute'
@@ -2867,12 +2869,26 @@ app.post('/dated-stock-count/resolve/apply-decisions', async (c) => {
   const decisionsIn = Array.isArray(body.decisions) ? body.decisions : []
   if (!resolvedIn || !unresolvedIn) return c.json({ success: false, error: 'resolved and unresolved (from a prior /resolve call) are both required' }, 400)
 
+  // A price and a new product take the rights of the product window; the refusal names the rows and nothing is written.
+  const needs = datedCountRowsNeedingRights(resolvedIn as any, unresolvedIn as any, decisionsIn as DatedCountDecision[])
+  if (needs.price.length && (getActionTier(user, 'products', 'edit') !== 'full' || getActionTier(user, 'products', 'price') === 'none')) {
+    return c.json({ success: false, ...PRODUCT_DISCOUNT_PRICE_REFUSAL, params: refusedRowNumbers(needs.price) }, 403)
+  }
+  const addRefused = getActionTier(user, 'products', 'add') !== 'full' ? needs.add : getActionTier(user, 'products', 'variant') !== 'full' ? needs.child : []
+  if (addRefused.length) {
+    return c.json({ success: false, error: 'You do not have permission to add products', code: 'import_product_add_required', params: refusedRowNumbers(addRefused) }, 403)
+  }
+
   const db = getDb(c.env)
   const result = await applyDatedStockCountDecisions(db, resolvedIn as any, unresolvedIn as any, decisionsIn as DatedCountDecision[])
 
   // New products, and a price decision on an existing one, both change product rows: the product lists turn over now, not at their TTL.
   // Awaited before any announcement (W3 Slice A).
   if (result.productsCreated.length || decisionsIn.length) await bumpVersion(c.env, 'products')
+  for (const { productId, before, after } of result.pricesChanged) {
+    const change = changedFields({ ...before }, { ...after })
+    if (change) await audit(c.env, user?.id ?? null, actorSnapshot(user), 'update', 'product', String(productId), null, change)
+  }
   if (result.productsCreated.length) {
     await audit(c.env, user?.id ?? null, actorSnapshot(user), 'dated_stock_count_resolve_products_created', 'inventory', null, { productsCreated: result.productsCreated })
     c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update' }))

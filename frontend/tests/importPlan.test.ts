@@ -51,7 +51,7 @@ for (const [language, pack] of Object.entries(packs)) {
   }
   // A stock sheet that raises prices names its lines; a products file is refused as a whole, in the words the request already carries.
   const priceRefusal = (params?: object) => Object.assign(new Error('server words'), { code: 'product_price_edit_required', params })
-  assert.equal(importApprovalErrorText(priceRefusal({ rows: '2, 4' }), translate), pack.import_price_rows.replace('{rows}', '2, 4'))
+  assert.equal(importApprovalErrorText(priceRefusal({ row_numbers: '2, 4' }), translate), pack.import_price_rows.replace('{row_numbers}', '2, 4'))
   assert.equal(importApprovalErrorText(priceRefusal(), translate), 'server words')
   assert.equal(importApprovalErrorText(new Error('server words'), translate), 'server words')
 }

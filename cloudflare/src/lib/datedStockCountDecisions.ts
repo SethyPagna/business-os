@@ -1,5 +1,7 @@
 import { executeStockTransaction } from './stockTransaction'
 import { foldNativeDigits } from './searchMatch'
+import { parseImportCost } from './importNumbers'
+import { sellingPriceCeilCent } from './moneyPrecision'
 // Executes a human's per-row decisions against Part 288/289/290's
 // analysis-only resolve output (lib/datedStockCountResolve.ts). That
 // layer never writes a product or a price -- it only reports what it
@@ -122,17 +124,52 @@ export interface ApplyDatedStockCountDecisionsResult {
   skipped: DatedCountSkipped[]
   errors: DatedCountDecisionError[]
   productsCreated: ProductCreatedFromDecision[]
+  pricesChanged: Array<{ productId: number; before: StoredPrices; after: StoredPrices }>
 }
+
+interface StoredPrices { selling_price_usd: number | null; selling_price_khr: number | null }
 
 // The client echoes /resolve's rows back, so the barcode of a product created here folds again (Khmer-layout scanner
 // digits -> ASCII) rather than trusting the echo.
 const createdBarcode = (row: UnresolvedDatedCountRow['raw']): string | null => row.barcode == null ? null : foldNativeDigits(row.barcode)
 
-function pickPrice(row: UnresolvedDatedCountRow['raw']): { usd: number; khr: number } {
+const PRICE_BELOW_ZERO = 'The price is not a clear number from 0 up. Correct it or leave the cell empty.'
+
+/** The two prices a request carries, null where it gives none, or null altogether when one is not a price. */
+function readPrices(usd: unknown, khr: unknown): { usd: number | null; khr: number | null } | null {
+  const [dollars, riel] = [parseImportCost(usd), parseImportCost(khr)]
+  return dollars === 'invalid' || riel === 'invalid' ? null : { usd: dollars == null ? null : sellingPriceCeilCent(dollars), khr: riel }
+}
+
+/** What the choices ask for beyond a count, by row: the route holds each against the right it takes. */
+export function datedCountRowsNeedingRights(resolved: ResolvedDatedCountRow[], unresolved: UnresolvedDatedCountRow[], decisions: DatedCountDecision[]): { price: number[]; add: number[]; child: number[] } {
+  const chosen = new Map(decisions.map((decision) => [decision.rowNumber, decision]))
+  const created = (action: DatedCountDecisionAction) => unresolved.filter((row) => chosen.get(row.rowNumber)?.action === action).map((row) => row.rowNumber)
   return {
-    usd: row.sellingPriceUsd != null && Number.isFinite(row.sellingPriceUsd) ? Number(row.sellingPriceUsd) : 0,
-    khr: row.sellingPriceKhr != null && Number.isFinite(row.sellingPriceKhr) ? Number(row.sellingPriceKhr) : 0,
+    price: resolved.filter((row) => row.priceConflict && chosen.get(row.rowNumber)?.priceResolution === 'apply_new').map((row) => row.rowNumber),
+    add: [...created('create_new'), ...created('create_child')].sort((a, b) => a - b),
+    child: created('create_child'),
   }
+}
+
+/**
+ * Makes the product of a row, or finds the one made for the same name and barcode a moment ago: by another row of the file,
+ * by the same choices sent again, or by a second person. Without a barcode the SKU tells two products of one name apart.
+ * The products the person was offered and did not take are not that product.
+ */
+async function createProductOnce(db: D1Compat, row: UnresolvedDatedCountRow, name: string, price: { usd: number | null; khr: number | null }): Promise<{ productId: number; created: boolean }> {
+  const same = `is_active = 1 AND lower(name) = lower(@name) AND COALESCE(barcode, '') = COALESCE(@barcode, '')
+    AND (COALESCE(barcode, '') <> '' OR COALESCE(sku, '') = COALESCE(@sku, '')) AND id NOT IN (SELECT value FROM json_each(@offered))`
+  const params = { name, sku: row.raw.sku || null, barcode: createdBarcode(row.raw) || null, offered: JSON.stringify(row.candidateProductIds ?? []) }
+  const [inserted] = await executeStockTransaction(db, [{
+    sql: `INSERT INTO products (name, sku, barcode, selling_price_usd, selling_price_khr, cost_price_usd, cost_price_khr, is_active)
+      SELECT @name, @sku, @barcode, @usd, @khr, NULL, NULL, 1 WHERE NOT EXISTS (SELECT 1 FROM products WHERE ${same})`,
+    params: { ...params, usd: price.usd ?? 0, khr: price.khr ?? 0 },
+  }], 'retry')
+  if (Number(inserted.meta?.changes ?? 0) > 0) return { productId: Number(inserted.meta?.last_row_id), created: true }
+  const found = await db.prepare(`SELECT id FROM products WHERE ${same} ORDER BY id LIMIT 1`).get<{ id: number }>(params)
+  if (!found) throw new Error('Could not find the product of this row after creating it.')
+  return { productId: Number(found.id), created: false }
 }
 
 export async function applyDatedStockCountDecisions(
@@ -160,6 +197,7 @@ export async function applyDatedStockCountDecisions(
       errors: [...new Set([...resolved.map((row) => row.rowNumber), ...unresolved.map((row) => row.rowNumber)])]
         .map((rowNumber) => ({ rowNumber, error: branchAuthorityError })),
       productsCreated: [],
+      pricesChanged: [],
     }
   }
   const guardedDb = withCanonicalImportBranchWriteGuard(db, branchIds)
@@ -167,16 +205,18 @@ export async function applyDatedStockCountDecisions(
   // ---- Part 1: price-conflict decisions on already-resolved rows ----
   // No row is dropped here -- every resolved row is carried through to
   // the output either way; only its priceConflict (if any) is acted on.
+  // The stored price is read here again: the row came back from the client.
   const finalResolved: ResolvedDatedCountRow[] = []
+  const pricesChanged: ApplyDatedStockCountDecisionsResult['pricesChanged'] = []
   for (const row of resolved) {
-    if (row.priceConflict) {
-      const decision = decisionByRow.get(row.rowNumber)
-      const resolution = decision?.priceResolution ?? row.priceConflict.suggestedResolution
-      if (resolution === 'apply_new') {
-        const usd = row.priceConflict.importedUsd ?? row.priceConflict.currentUsd
-        const khr = row.priceConflict.importedKhr ?? row.priceConflict.currentKhr
-        await guardedDb.prepare(`UPDATE products SET selling_price_usd = @usd, selling_price_khr = @khr, updated_at = CURRENT_TIMESTAMP WHERE id = @id`).run({ usd, khr, id: row.productId })
-      }
+    if (row.priceConflict && decisionByRow.get(row.rowNumber)?.priceResolution === 'apply_new') {
+      const price = readPrices(row.priceConflict.importedUsd, row.priceConflict.importedKhr)
+      if (!price) { errors.push({ rowNumber: row.rowNumber, error: PRICE_BELOW_ZERO }); continue }
+      const before = await db.prepare('SELECT selling_price_usd, selling_price_khr FROM products WHERE id = @id').get<StoredPrices>({ id: row.productId })
+      if (!before) { errors.push({ rowNumber: row.rowNumber, error: `Product ${row.productId} no longer exists.` }); continue }
+      const after = { selling_price_usd: price.usd ?? before.selling_price_usd, selling_price_khr: price.khr ?? before.selling_price_khr }
+      await guardedDb.prepare(`UPDATE products SET selling_price_usd = @selling_price_usd, selling_price_khr = @selling_price_khr, updated_at = CURRENT_TIMESTAMP WHERE id = @id`).run({ ...after, id: row.productId })
+      pricesChanged.push({ productId: row.productId, before, after })
     }
     finalResolved.push(row)
   }
@@ -226,13 +266,10 @@ export async function applyDatedStockCountDecisions(
     if (decision.action === 'create_new') {
       const name = String(row.raw.productName ?? '').trim()
       if (!name) { errors.push({ rowNumber: row.rowNumber, error: 'create_new requires a product name; this row had none.' }); continue }
-      const price = pickPrice(row.raw)
-      const [inserted] = await executeStockTransaction(guardedDb, [{
-        sql: `INSERT INTO products (name, sku, barcode, selling_price_usd, selling_price_khr, cost_price_usd, cost_price_khr, is_active) VALUES (@name, @sku, @barcode, @usd, @khr, NULL, NULL, 1)`,
-        params: { name, sku: row.raw.sku ?? null, barcode: createdBarcode(row.raw), usd: price.usd, khr: price.khr },
-      }], 'retry')
-      const productId = Number(inserted.meta?.last_row_id)
-      productsCreated.push({ rowNumber: row.rowNumber, productId, name, action: 'create_new' })
+      const price = readPrices(row.raw.sellingPriceUsd, row.raw.sellingPriceKhr)
+      if (!price) { errors.push({ rowNumber: row.rowNumber, error: PRICE_BELOW_ZERO }); continue }
+      const { productId, created } = await createProductOnce(guardedDb, row, name, price)
+      if (created) productsCreated.push({ rowNumber: row.rowNumber, productId, name, action: 'create_new' })
       newlyResolved.push({ rowNumber: row.rowNumber, date: row.raw.date, productId, branchId, count: row.raw.count })
       continue
     }
@@ -277,15 +314,29 @@ export async function applyDatedStockCountDecisions(
     // parent's real stored name, never anything from the row/decision.
     const nameUnlocked = nameDiffers && !!decision.nameOverrideConfirmed
     const finalName = nameUnlocked ? (requestedName as string) : parent.name
-    const price = pickPrice(row.raw)
-    const [inserted] = await executeStockTransaction(guardedDb, [{
-      sql: `INSERT INTO products (name, sku, barcode, selling_price_usd, selling_price_khr, cost_price_usd, cost_price_khr, is_active) VALUES (@name, @sku, @barcode, @usd, @khr, NULL, NULL, 1)`,
-      params: { name: finalName, sku: row.raw.sku ?? null, barcode: createdBarcode(row.raw), usd: price.usd, khr: price.khr },
-    }], 'retry')
-    const productId = Number(inserted.meta?.last_row_id)
-    productsCreated.push({ rowNumber: row.rowNumber, productId, name: finalName, action: 'create_child', ...(nameUnlocked ? { nameUnlocked: true } : {}) })
+    const price = readPrices(row.raw.sellingPriceUsd, row.raw.sellingPriceKhr)
+    if (!price) { errors.push({ rowNumber: row.rowNumber, error: PRICE_BELOW_ZERO }); continue }
+    const { productId, created } = await createProductOnce(guardedDb, row, finalName, price)
+    if (created) productsCreated.push({ rowNumber: row.rowNumber, productId, name: finalName, action: 'create_child', ...(nameUnlocked ? { nameUnlocked: true } : {}) })
     newlyResolved.push({ rowNumber: row.rowNumber, date: row.raw.date, productId, branchId, count: row.raw.count })
   }
 
-  return { resolved: [...finalResolved, ...newlyResolved], skipped, errors, productsCreated }
+  // One figure for one product at one branch on one day: the first row stands, another figure is named, the same one says nothing new.
+  const counted = new Map<string, ResolvedDatedCountRow>()
+  const contradicting: ResolvedDatedCountRow[] = []
+  for (const row of [...finalResolved, ...newlyResolved].sort((a, b) => a.rowNumber - b.rowNumber)) {
+    const key = `${row.date}|${row.productId}|${row.branchId}`
+    const first = counted.get(key)
+    if (!first) counted.set(key, row)
+    else if (Number(first.count) !== Number(row.count)) contradicting.push(row)
+    else skipped.push({ rowNumber: row.rowNumber })
+  }
+  if (contradicting.length) {
+    const names = new Map((await db.prepare('SELECT id, name FROM branches').all<{ id: number; name: string }>()).map((branch) => [Number(branch.id), branch.name]))
+    for (const row of contradicting) {
+      const first = counted.get(`${row.date}|${row.productId}|${row.branchId}`)!
+      errors.push({ rowNumber: row.rowNumber, error: `Row ${first.rowNumber} already counts this product at ${names.get(Number(row.branchId)) ?? ''}. Keep one count per product and branch.` })
+    }
+  }
+  return { resolved: [...counted.values()], skipped, errors, productsCreated, pricesChanged }
 }

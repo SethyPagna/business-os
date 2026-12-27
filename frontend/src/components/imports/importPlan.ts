@@ -47,8 +47,8 @@ export function readImportPlan(value: unknown): ImportPlan | null {
 
 /** Why the server did not apply an import, in the person's language where this page knows the reason. */
 export function importApprovalErrorText(error: unknown, translate: Translate): string {
-  const { code, params } = (error ?? {}) as { code?: string; params?: { rows?: unknown } | null }
-  if (code === 'product_price_edit_required' && params?.rows) return translate('import_price_rows', 'You do not have permission to change product prices. Leave the price empty or ask someone who may. Rows: {rows}').replace('{rows}', String(params.rows))
+  const { code, params } = (error ?? {}) as { code?: string; params?: { row_numbers?: unknown } | null }
+  if (code === 'product_price_edit_required' && params?.row_numbers) return translate('import_price_rows', 'You do not have permission to change product prices. Leave the price empty or ask someone who may. Rows: {row_numbers}').replace('{row_numbers}', String(params.row_numbers))
   if (code === 'import_stock_to_zero') return translate('import_stock_to_zero', 'The products that go to 0 have changed. Look at the list again and confirm.')
   if (code === 'import_read_again') return translate('import_read_again', 'The app was updated after this file was read. It is being read again now. Look at it in a moment and confirm.')
   return error instanceof Error && error.message ? error.message : translate('import_apply_failed', 'Could not approve import')

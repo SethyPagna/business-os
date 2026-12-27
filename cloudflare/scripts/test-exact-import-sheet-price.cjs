@@ -16,7 +16,7 @@ runImportCases({
     const before = s.stockPicture()
     const id = await s.imports.prepare(sheet([add(CREAM, '99,'), add(MINT, '4.75,'), add(TINT, '1.05,0.99')], { as: 'stocker' }))
     const answer = await s.imports.approve(id, confirm, 'stocker')
-    assert.deepEqual([answer.status, answer.json.code, answer.json.params], [403, 'product_price_edit_required', { rows: '2, 4' }], JSON.stringify(answer.json))
+    assert.deepEqual([answer.status, answer.json.code, answer.json.params], [403, 'product_price_edit_required', { row_numbers: '2, 4' }], JSON.stringify(answer.json))
     assert.deepEqual([price(w, 105), price(w, 106)[1], s.stockPicture()], [[21.99, price(w, 105)[1]], 0.95, before])
     assert.equal(s.imports.jobRow(id).status, 'awaiting_review', 'somebody with the right can still confirm it')
     assert.equal((await s.imports.approve(id, confirm)).status, 200)
