@@ -42,9 +42,9 @@ export const SEARCH_TIER_FUZZY = 4
 export const SEARCH_MAX_GROUPS = 6
 export const SEARCH_MAX_TOKENS_PER_GROUP = 8
 
-// Above this many matches a query is "broad" (one or two letters typed):
-// only tiers 0-2 are returned, which keeps a first keystroke cheap and its
-// list meaningful (design 4.4).
+// Above this many matches a query is "broad" (one or two letters typed, or a
+// common word in a large catalogue). Every match is still returned, in rank
+// order; a caller that sends the ids to the server sends the best ones only.
 export const SEARCH_BROAD_LIMIT = 1500
 
 const LEVEL_EXACT = 4
@@ -637,7 +637,7 @@ export interface SearchHit {
 export interface SearchResult {
   total: number
   hits: SearchHit[]
-  // True when the match was too broad and only tiers 0-2 are listed.
+  // True when the match is broad (see SEARCH_BROAD_LIMIT).
   broad: boolean
 }
 
@@ -686,9 +686,7 @@ export function searchTermIndex(index: SearchTermIndex, rawQuery: unknown, optio
       merged.set(doc, { tier: SEARCH_TIER_EXACT_CODE, score: Number.MAX_SAFE_INTEGER })
     }
   }
-  let ranked = [...merged.entries()]
-  const broad = ranked.length > SEARCH_BROAD_LIMIT
-  if (broad) ranked = ranked.filter(([, hit]) => hit.tier <= SEARCH_TIER_NAME_PREFIX)
+  const ranked = [...merged.entries()]
   ranked.sort(([a, x], [b, y]) => (x.tier - y.tier) || (y.score - x.score) || (index.nameOrder[a] - index.nameOrder[b]))
-  return { total: ranked.length, hits: ranked.map(([doc, hit]) => ({ id: index.ids[doc], tier: hit.tier, score: hit.score })), broad }
+  return { total: ranked.length, hits: ranked.map(([doc, hit]) => ({ id: index.ids[doc], tier: hit.tier, score: hit.score })), broad: ranked.length > SEARCH_BROAD_LIMIT }
 }

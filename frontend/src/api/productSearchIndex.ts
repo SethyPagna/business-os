@@ -19,6 +19,7 @@ import { captureActorReadScope, isActorReadScopeCurrent, subscribeCatalogueChang
 import {
   SEARCH_CORE_VERSION,
   SEARCH_TIER_EXACT_CODE,
+  SEARCH_TIER_NAME_PREFIX,
   createSearchIndexBuilder,
   searchTermIndex,
   type SearchOptions,
@@ -40,6 +41,8 @@ const SYNC_REVALIDATE_DELAY_MS = 1_500
 const BUILD_SLICE_MS = 8
 // Hydration sends at most this many ranked ids (the Worker's RANKED_ID_LIMIT).
 export const RANKED_ID_LIMIT = 1500
+// A broad search sends every exact match and every name that starts with the text, and at least this many of the best matches: the server reads each id it is sent, on every pause in the typing.
+export const BROAD_ID_COUNT = 300
 
 type IndexRow = [number, string, string, string, string, string]
 
@@ -299,7 +302,10 @@ export function searchProductIndex(query: string, options: SearchOptions = {}): 
     return null
   }
   if (Date.now() - state.checkedAt > revalidateMs()) void ensureProductSearchIndex()
-  return searchTermIndex(state.index, query, options)
+  const result = searchTermIndex(state.index, query, options)
+  if (!result.broad) return result
+  const leading = result.hits.findIndex((hit) => hit.tier > SEARCH_TIER_NAME_PREFIX)
+  return { ...result, hits: result.hits.slice(0, Math.max(BROAD_ID_COUNT, leading < 0 ? result.hits.length : leading)) }
 }
 
 /**
