@@ -123,8 +123,9 @@ runTest('every surface that shows a price calls priceText: card, sheets, product
     ['components/sales/saleRecordValue.ts', /priceText\(fmtUSD, unitPrice\)/],
     ['components/sales/SaleDetailModal.tsx', /priceText\(fmtUSD, line\.unitPriceUsd\)/],
     ['components/pos/posCore.ts', /label = priceText\(formatPrice, price\)/],
-    ['components/catalog/CatalogPage.tsx', /const usdValue = normalizePriceValue\(usd \|\| 0\)/],
-    ['components/catalog/CatalogSecondaryTabs.tsx', /normalizePriceValue\(servedPrice\)\.toFixed\(2\)/],
+    // The public shop and its editor preview share one formatter.
+    ['components/catalog/portalCatalogDisplay.ts', /const usdValue = normalizePriceValue\(usd \|\| 0\)/],
+    ['components/catalog/CatalogSecondaryTabs.tsx', /formatPortalPrice\(servedPrice, undefined, previewConfig\)/],
     ['components/products/forms/ProductForm.tsx', /normalizePriceValue\(Number\(form\.selling_price_usd \|\| 0\)\)\.toFixed\(2\)/],
     ['components/products/MergeStockChoiceDialog.tsx', /normalizePriceValue\(amount\)\.toFixed\(2\)/],
   ]
