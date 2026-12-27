@@ -247,12 +247,15 @@ async function unknownUpdate() {
     'the answer is lost after it ran': async (send) => { await send(); throw new TypeError('fetch failed') },
     'HTTP 500 after it ran': async (send) => { await send(); return new Response('', { status: 500 }) },
     'an unreadable answer': async (send) => { await send(); return new Response('x') },
+    'an ok answer with no response': async (send) => { await send(); return new Response(JSON.stringify({ results: [{ type: 'ok' }, { type: 'ok', response: { type: 'close' } }] })) },
+    'an ok answer for something else': async (send) => { await send(); return new Response(JSON.stringify({ results: [{ type: 'ok', response: { type: 'close' } }, { type: 'ok', response: { type: 'close' } }] })) },
     'no first result': async (send) => { await send(); return new Response(JSON.stringify({ results: [null, null] })) },
     'an error answer with no code': async (send) => { await send(); return new Response(JSON.stringify({ results: [{ type: 'error', error: { message: 'x', code: null } }, { type: 'ok', response: { type: 'close' } }] })) },
   })) {
     const db = turso()
     const bad = faulty(db, 'sequence', answer)
     const error = await libsql.applyMigrations({ dir, env: ENV, fetchImpl: bad.fetchImpl }).then(() => null, (e) => e)
+    assert.ok(error, `${name}: the update is not counted as applied`)
     assert.equal(error.unknown, true, name)
     assert.match(error.message, /0002_two\.sql/, name)
     assert.match(error.message, UNKNOWN, name)

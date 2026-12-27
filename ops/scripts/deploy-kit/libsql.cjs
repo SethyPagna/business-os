@@ -252,6 +252,8 @@ async function applyMigrations({ dir, env = process.env, fetchImpl }) {
         : unknownWrite(`Database update ${name} failed (${codeOf(answer.error)}).`)
       throw Object.assign(failure, { applied })
     }
+    // Only an answer that says the script ran counts as applied.
+    if (answer.response?.type !== 'sequence') throw Object.assign(unknownWrite(`Database update ${name}: the database answer could not be read.`), { applied })
     applied.push(name)
   }
   return applied
