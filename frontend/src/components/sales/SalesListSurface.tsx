@@ -29,14 +29,15 @@ const EntityLink = SaleCopyValue
 
 const phoneDigits = (value: string): string => value.replace(/\D/g, '').replace(/^(?:855|0)/, '')
 
-/** The customer's present number is the one to call. The sale keeps the number it was made with, shown beside it when the two differ. */
+/** The customer's present number is the one to call. The sale keeps the number it was made with, shown beside it when the two differ; a line never breaks inside it. */
 export function SaleCustomerPhone({ sale, className = '' }: { sale: { customer_phone?: string | null; customer_present_phone?: string | null }; className?: string }) {
   const { t } = useAppHook() as { t: (key: string) => string }
   const onSale = sale.customer_phone?.trim() || ''
   const present = sale.customer_present_phone?.trim() || onSale
+  const [before, after = ''] = (t('phone_on_this_sale') || 'on this sale: {phone}').split('{phone}')
   return <>
     <SaleCopyValue page="contacts" className={className}>{present}</SaleCopyValue>
-    {phoneDigits(present) !== phoneDigits(onSale) ? <span className="text-gray-400"> ({(t('phone_on_this_sale') || 'on this sale: {phone}').replace('{phone}', onSale)})</span> : null}
+    {phoneDigits(present) !== phoneDigits(onSale) ? <span className="text-gray-400"> ({before}<span className="whitespace-nowrap">{onSale}{after})</span></span> : null}
   </>
 }
 

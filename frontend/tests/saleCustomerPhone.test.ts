@@ -30,6 +30,7 @@ const changed = { customer_phone: '012 555 777', customer_present_phone: '012 99
 assert.equal(text(shown('en', changed)), '012 999 888 (on this sale: 012 555 777)')
 assert.equal(text(shown('km', changed)), '012 999 888 (លើការលក់នេះ៖ 012 555 777)')
 assert.match(shown('en', changed), /data-copy-value="012 999 888"/, 'a copy takes the present number alone')
+for (const language of ['en', 'km']) assert.match(shown(language, changed), /<span class="whitespace-nowrap">012 555 777\)<\/span>/, 'no line break inside the old number')
 
 for (const present of ['012 555 777', '012555777', '+855 12 555 777', '', null, undefined]) {
   const same = text(shown('en', { customer_phone: '012 555 777', customer_present_phone: present }))
