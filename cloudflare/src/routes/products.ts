@@ -11,7 +11,7 @@ import { enqueueImageNormalization } from '../lib/imageAudit'
 import { getDb } from '../lib/db'
 import { collectMergeProductIds, describeMergeFailure } from '../lib/mergeRouteLog'
 import { getImportFencedDb, isImportMaintenanceFenceError } from '../lib/importMaintenanceFence'
-import { INTRA_FAMILY_NAME_BARCODE_SQL, PRODUCT_LIST_MAX_PAGE_SIZE, pageFamiliesByKeys, paginateProductFamilies, paginateRankedIdFamilies, rankProductFamilies, typedOrderDrivenRead, typedOrderEligible, type FamilyGroupTotals, type FamilyPaginationOptions } from '../lib/familyPagination'
+import { INTRA_FAMILY_NAME_BARCODE_SQL, PRODUCT_LIST_MAX_PAGE_SIZE, pageFamiliesByKeys, paginateProductFamilies, paginateRankedIdFamilies, paginateTextFamilies, rankProductFamilies, typedOrderDrivenRead, typedOrderEligible, type FamilyGroupTotals, type FamilyPaginationOptions } from '../lib/familyPagination'
 import { groupingPlan, type InventoryCheckGrouping } from '../lib/inventoryCheckGrouping'
 import { nextPromotionEdge, readPromotionEdge, readRankedScope, type RankedScope } from '../lib/rankedScope'
 import { listOrderRequest, readNewestProduct, readStoredListOrder, storedListOrder, type ListOrderRead } from '../lib/productListOrder'
@@ -1061,6 +1061,8 @@ async function refreshCachedProductRows(env: Env, items: Array<Record<string, un
 }
 
 const SEEK_PAGE_MIN_RANKED_IDS = 300
+// More matching rows than this and the statement orders them: the rows travel to the Worker before a page is cut (about 150 bytes each).
+const TEXT_ORDER_MAX_ROWS = 2500
 
 async function paginateRankedFamilies(opts: FamilyPaginationOptions, scope: RankedScope): Promise<{ items: Array<Record<string, unknown>>; total: number; totalPages: number; groups?: FamilyGroupTotals[] }> {
   const { page, pageSize } = opts
@@ -1287,8 +1289,14 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
       console.error('[products] typed order read failed, using the default statement', { ids: rankedIdCount, error: error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'non-error throw' })
       return null
     }) : null
+  // products_text_order_js: text the server matches itself reads the matching rows once and orders their families in the Worker (paginateTextFamilies).
+  const textOrdered = candidateRead && !rankedIdCount && !options.ranked && await readSwitch(env, 'products_text_order_js')
+    ? await paginateTextFamilies<Record<string, unknown>>(familyOptions, TEXT_ORDER_MAX_ROWS).catch((error: unknown) => {
+      console.error('[products] text order read failed, using the default statement', { error: error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'non-error throw' })
+      return null
+    }) : null
   if (grouped && !(options.ranked && seekPageRead)) throw new Error('a grouped read needs the ranked scope and the keyed page read')
-  const paged: { items: Array<Record<string, unknown>>; total: number; totalPages: number; groups?: FamilyGroupTotals[] } = typedOrdered ?? (options.ranked && seekPageRead
+  const paged: { items: Array<Record<string, unknown>>; total: number; totalPages: number; groups?: FamilyGroupTotals[] } = typedOrdered ?? textOrdered ?? (options.ranked && seekPageRead
     ? await paginateRankedFamilies(familyOptions, options.ranked)
     : await paginateProductFamilies<Record<string, unknown>>(familyOptions))
   const { items, total, totalPages } = paged
