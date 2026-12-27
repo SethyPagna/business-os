@@ -166,6 +166,9 @@ function loadReviewApply(state, updateChanges = 1) {
   }
   const productWrites = {
     readProductMoneyPlan: realProductWrites.readProductMoneyPlan,
+    // Field clashes are proved on the real routes by test-product-edit-clash-pure.cjs; no case here queues one.
+    queuedProductEditClashes: async () => ({ clashes: [], stored: {} }),
+    productClashSentence: () => '',
     createProductWithInitialStock: async (_env, body, required, maxImages, approval) => runNativeCreate(state, body, required, maxImages, approval),
     updateRow: async (_env, _table, _id, body) => { state.updated.push({ ...body }); return updateChanges },
     defaultBranchId: async () => 1,
