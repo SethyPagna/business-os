@@ -2653,7 +2653,7 @@ app.post('/bulk-price-adjust', async (c) => {
   }
   const noDollar = fields.filter((field) => dollarTwin(field)).map((field) => `((${baseCondition(field)}) AND COALESCE(${dollarTwin(field)}, 0) <= 0)`).join(' OR ')
   const skippedNoUsd = noDollar
-    ? Number((await db.prepare(`SELECT COUNT(*) AS n FROM products WHERE is_active = 1 AND (${noDollar})`).get<{ n: number }>())?.n || 0)
+    ? Number((await db.prepare(`SELECT COUNT(*) AS n FROM products WHERE is_active = 1 AND (${noDollar}) AND NOT (${fields.map((field) => `(${fieldCondition(field)})`).join(' OR ')})`).get<{ n: number }>())?.n || 0)
     : 0
   const skipNote = (skipped: number) => (skipped ? { skipped, skipped_reason: 'no_usd_price' } : {})
 

@@ -1000,3 +1000,8 @@ export function resolveChangeExchangeRate(rawSetting: unknown, mainRate: number)
   const parsed = parseFloat(String(rawSetting ?? '').trim())
   return Number.isFinite(parsed) && parsed > 0 ? parsed : mainRate
 }
+
+/** A line that went in at $0 because the product has a riel price and no dollar price. */
+export function addsNothingForWantOfDollars(product: ProductRecord | null | undefined, appliedUsd: unknown): boolean {
+  return !(Number(appliedUsd) > 0) && !(Number(product?.selling_price_usd) > 0) && Number(product?.selling_price_khr) > 0
+}
