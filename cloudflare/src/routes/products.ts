@@ -1084,7 +1084,7 @@ async function paginateRankedFamilies(opts: FamilyPaginationOptions, scope: Rank
     })
     return { items, total: window.total, totalPages: Math.max(1, Math.ceil(window.total / pageSize)), groups: groups.filter((group) => group.last >= offset + 1 && group.first <= offset + pageSize) }
   }
-  // products_list_walk: an unfiltered list is ordered by a walk of idx_products_list_order instead of sorting every product. The same families, order and total; a read the walk does not
+  // list_walk: an unfiltered list is ordered by a walk of idx_products_list_order instead of sorting every product. The same families, order and total; a read the walk does not
   // answer, or a walk that fails (a database without the index), is ranked by the statement.
   const listRead: ListOrderRead = { db: opts.db, params: opts.params, whereSql: opts.whereSql, joinSql: opts.joinSql, familyOrderSql: opts.familyOrderSql, promotedRankSql: opts.promotedRankSql,
     other: Boolean(opts.candidateSql || opts.rankCteSql || opts.matchRankSql || opts.matchTierSql || opts.familySortValueSql || opts.familyNumericSortSql) }
@@ -1296,8 +1296,8 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
       console.error('[products] typed order read failed, using the default statement', { ids: rankedIdCount, error: error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'non-error throw' })
       return null
     }) : null
-  // products_text_order_js: text the server matches itself reads the matching rows once and orders their families in the Worker (paginateTextFamilies).
-  const textOrdered = candidateRead && !rankedIdCount && !options.ranked && await readSwitch(env, 'products_text_order_js')
+  // text_order: text the server matches itself reads the matching rows once and orders their families in the Worker (paginateTextFamilies).
+  const textOrdered = candidateRead && !rankedIdCount && !options.ranked && await readSwitch(env, 'text_order')
     ? await paginateTextFamilies<Record<string, unknown>>(familyOptions, TEXT_ORDER_MAX_ROWS).catch((error: unknown) => {
       console.error('[products] text order read failed, using the default statement', { error: error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'non-error throw' })
       return null
@@ -1819,7 +1819,7 @@ export async function readProductSearchList(c: Context<{ Bindings: Env; Variable
     const anHour = !options.grouping && !restricted && !productSearchMembershipReadsStock(query) && await readSwitch(c.env, 'ranking_hour')
     const ttlSeconds = anHour ? Math.max(3_600, limits.productListCacheSeconds) : limits.productListCacheSeconds
     const rankedPayload = await searchRestrictedProductsWithIndexFallback(c.env, query, { restrictIdsJson: options.restrictIdsJson, excludeIdsJson: options.excludeIdsJson, leafOnly: options.leafOnly, grouping: options.grouping, lowStock,
-      ranked: { ctx: c.executionCtx, request: keyRequest, versions, edgeVersions, identity: cacheIdentity(c), ttlSeconds, listWalk: await readSwitch(c.env, 'products_list_walk'), storedOnly: options.storedOnly } })
+      ranked: { ctx: c.executionCtx, request: keyRequest, versions, edgeVersions, identity: cacheIdentity(c), ttlSeconds, listWalk: await readSwitch(c.env, 'list_walk'), storedOnly: options.storedOnly } })
     const [taggedRanked, lotsRanked] = await Promise.all([attachFoldedTaggedLots(c.env, user, include, rankedPayload, options.taggedLotsAdmitted === true), attachLotRows(c.env, user, include, rankedPayload, options.lotsAdmitted === true)])
     return lotsRanked === rankedPayload ? taggedRanked : { ...taggedRanked, items: lotsRanked.items }
   }
@@ -1965,10 +1965,10 @@ app.get('/', async (c) => {
   return c.json(items)
 })
 
-// The till's first list. With products_list_walk (and the ranked scope it needs) the unfiltered list uses the shared list order as GET /search does; no attachment is added, so the body is the one
+// The till's first list. With list_walk (and the ranked scope it needs) the unfiltered list uses the shared list order as GET /search does; no attachment is added, so the body is the one
 // this endpoint always gave. A filtered list, a typed search, and every list with the switch off are ranked for this request alone as before.
 async function readBootstrapList(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>, query: Record<string, string>) {
-  const shared = !isTypedSearch(query) && await readSwitch(c.env, 'products_list_walk') && await readSwitch(c.env, 'catalog_ranked_scope')
+  const shared = !isTypedSearch(query) && await readSwitch(c.env, 'list_walk') && await readSwitch(c.env, 'catalog_ranked_scope')
   if (!shared) return searchProductsWithIndexFallback(c.env, query)
   const url = new URL(c.req.url)
   url.pathname = url.pathname.replace(/\/bootstrap\/?$/, '/search')

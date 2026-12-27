@@ -1,4 +1,4 @@
-// Read switch products_text_order_js through the real routes: a text the server matches itself answers the same bytes with it on and off (the order alone is proven in test-typed-text-order-pure.cjs).
+// Read switch text_order through the real routes: a text the server matches itself answers the same bytes with it on and off (the order alone is proven in test-typed-text-order-pure.cjs).
 //
 //   1. Every kind of typed list a screen asks for: words, Khmer, part of a word, barcodes, two groups (AND, OR), filters, sorts, page steps, the till's opening, a text nobody matches.
 //   2. Nothing is hidden: the pages of a word together list every product that carries it, counted apart from the search.
@@ -40,10 +40,10 @@ const LISTS = [...TEXTS.flatMap((text) => VIEWS.map((view) => `search?${view}&qu
 const LEAN = /LIMIT @__maxRows/, STATEMENT = (sql) => /^\s*WITH\s+matched AS/.test(sql) && !LEAN.test(sql)
 
 const answers = async (app, list) => {
-  app.setSwitch('products_text_order_js', 'off'); app.clearCaches()
+  app.setSwitch('text_order', 'off'); app.clearCaches()
   let mark = app.mark()
   const off = await app.get(`/api/products/${list}`), before = app.since(mark)
-  app.setSwitch('products_text_order_js', 'on'); app.clearCaches()
+  app.setSwitch('text_order', 'on'); app.clearCaches()
   mark = app.mark()
   const on = await app.get(`/api/products/${list}`)
   return { off, on, before, after: app.since(mark) }
@@ -99,7 +99,7 @@ async function main() {
     'the last page is lost': { 'lib/familyPagination.ts': [['  const items = await pageFamiliesByKeys<T>(opts, keys.slice((page - 1) * pageSize, page * pageSize))\n  return { items, total: keys.length, page, pageSize, totalPages: Math.max(1, Math.ceil(keys.length / pageSize)) }\n}', '  const items = await pageFamiliesByKeys<T>(opts, keys.slice((page - 1) * pageSize, page * pageSize))\n  return { items, total: keys.length, page, pageSize, totalPages: Math.max(1, Math.floor(keys.length / pageSize)) }\n}']] },
   })) {
     const wrong = world(edits)
-    wrong.setSwitch('catalog_ranked_scope', 'on'); wrong.setSwitch('products_text_order_js', 'on')
+    wrong.setSwitch('catalog_ranked_scope', 'on'); wrong.setSwitch('text_order', 'on')
     assert.ok(missing(await walk(wrong)).length > 0, `control not caught: ${label}`)
     console.log(`ok  control caught: ${label}`)
   }

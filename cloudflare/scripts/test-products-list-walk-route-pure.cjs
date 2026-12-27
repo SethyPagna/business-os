@@ -1,4 +1,4 @@
-// Read switch products_list_walk through the real routes: GET /api/products/search and GET /api/products/bootstrap answer the same bytes with it on and off.
+// Read switch list_walk through the real routes: GET /api/products/search and GET /api/products/bootstrap answer the same bytes with it on and off.
 //
 //   1. Every list a screen asks for (till grid with a branch, Products page, all sorts, page steps, filters, typed text, the till's opening with and without its lists), first answer and kept answer.
 //   2. One kept order serves every screen, branch, page size and the till's opening; a kept answer ranks nothing.
@@ -57,18 +57,18 @@ async function main() {
   // What a fresh read gives: the switch off, nothing kept, then everything kept is put back.
   const freshOf = (application) => async (list) => {
     const kept = new Map(application.cacheStore)
-    application.setSwitch('products_list_walk', 'off')
+    application.setSwitch('list_walk', 'off')
     application.clearCaches()
     const answer = await application.get(url(list))
     application.clearCaches()
     for (const [key, value] of kept) application.cacheStore.set(key, value)
-    application.setSwitch('products_list_walk', 'on')
+    application.setSwitch('list_walk', 'on')
     return answer
   }
   const fresh = freshOf(app)
 
   // 1. the same bytes
-  app.setSwitch('products_list_walk', 'on')
+  app.setSwitch('list_walk', 'on')
   for (const list of LISTS) {
     const off = await fresh(list)
     assert.equal(off.status, 200, `${list}: ${off.text.slice(0, 200)}`)
@@ -309,7 +309,7 @@ async function main() {
 
   // A database without the stamp's row (a world of its own: two worlds share one Cache API).
   const unstamped = world()
-  unstamped.setSwitch('catalog_ranked_scope', 'on'); unstamped.setSwitch('products_list_walk', 'on')
+  unstamped.setSwitch('catalog_ranked_scope', 'on'); unstamped.setSwitch('list_walk', 'on')
   unstamped.raw.db.exec("DELETE FROM system_flags WHERE key = 'product_list_stamp'")
   assert.equal(await nothingOld(unstamped, freshOf(unstamped)), kinds)
   assert.ok(await unannounced(unstamped, freshOf(unstamped), false), 'a new product and a family that is gone')
@@ -341,7 +341,7 @@ async function main() {
   }
   for (const stamped of [true, false]) {
     const restored = world()
-    restored.setSwitch('catalog_ranked_scope', 'on'); restored.setSwitch('products_list_walk', 'on')
+    restored.setSwitch('catalog_ranked_scope', 'on'); restored.setSwitch('list_walk', 'on')
     if (!stamped) restored.raw.db.exec("DELETE FROM system_flags WHERE key = 'product_list_stamp'")
     assert.ok(await restoring(restored, freshOf(restored)), `a list read during a restore ${stamped ? 'with' : 'without'} the stamp`)
   }
@@ -365,7 +365,7 @@ async function main() {
   }
   for (const [label, edits] of Object.entries(CONTROLS)) {
     const wrong = world(edits)
-    wrong.setSwitch('catalog_ranked_scope', 'on'); wrong.setSwitch('products_list_walk', 'on')
+    wrong.setSwitch('catalog_ranked_scope', 'on'); wrong.setSwitch('list_walk', 'on')
     let caught
     if (/products version|without the stamp/.test(label)) wrong.raw.db.exec("DELETE FROM system_flags WHERE key = 'product_list_stamp'")
     if (/promoted/.test(label)) caught = !(await fine(wrong, freshOf(wrong)))
