@@ -5,7 +5,7 @@ import { bumpVersion } from '../lib/cache'
 import { getDb } from '../lib/db'
 import { getActionTier } from '../lib/permissions'
 import { getPlanLimits } from '../lib/planTier'
-import { STOCK_REASON_MAX_LENGTH, stockReasonTooLong } from '../lib/stockReason'
+import { checkStockCorrection } from '../lib/stockKindRule'
 import { stockMutationRequestIdMissing, STOCK_MUTATION_REQUEST_ID_REQUIRED, withStockMutationReceipt } from '../lib/stockMutationReceipt'
 import { stockTransactionRefusal } from '../lib/stockTransaction'
 import { announceStockClear, clearStock, StockClearError, type StockClearProduct } from '../lib/stockClear'
@@ -23,9 +23,10 @@ app.post('/', async (c) => {
   }
   const body = await c.req.json<Record<string, unknown>>().catch(() => ({})) as Record<string, unknown>
   if (stockMutationRequestIdMissing(body)) return c.json(STOCK_MUTATION_REQUEST_ID_REQUIRED, 400)
-  const reason = String(body.reason ?? '').trim()
-  if (!reason) return c.json({ error: 'A reason is required', code: 'reason_required' }, 400)
-  if (stockReasonTooLong(reason)) return c.json({ error: `The reason is longer than ${STOCK_REASON_MAX_LENGTH} characters`, code: 'reason_too_long' }, 400)
+  // One Operation and one Note for all the products of the request; it only ever lowers stock.
+  const rule = checkStockCorrection(user, { before: 1, after: 0, removal_kind: body.removal_kind, reason: body.reason })
+  if (!rule.ok) return c.json(rule.body, rule.status)
+  const reason = rule.note
   const listed = Array.isArray(body.products) ? body.products as Array<Record<string, unknown>> : []
   const products: StockClearProduct[] = listed.map(entry => ({ productId: Number(entry?.productId), shown: typeof entry?.shown === 'number' ? entry.shown : Number.NaN }))
   if (!products.length || products.some(entry => !Number.isSafeInteger(entry.productId) || entry.productId <= 0 || !Number.isFinite(entry.shown))
@@ -46,7 +47,7 @@ app.post('/', async (c) => {
     (value, status) => c.json(value as never, status as never),
     async (_markWritten, atomicMark) => {
       try {
-        const { answer, names } = await clearStock(c.env, user, products, reason, atomicMark)
+        const { answer, names } = await clearStock(c.env, user, products, reason, rule.removalKind, atomicMark)
         if (answer.changed) {
           await bumpVersion(c.env, 'products')
           c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update' }))
