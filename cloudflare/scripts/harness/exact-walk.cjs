@@ -245,8 +245,14 @@ async function recountDrawer(shop, books) {
   }
   for (const row of world.rows("SELECT * FROM returns WHERE COALESCE(status,'completed')<>'cancelled'")) {
     const cash = units4(row.total_refund_usd) - units4(row.owed_reduction_usd)
-    // A cancelled sale has given all of its money back, this refund included: the box is where it was before the sale.
-    if (shop.saleRow(row.sale_id).sale_status === 'cancelled') { if (cash) plain = false; continue }
+    // A cancelled sale gives back what it took. Paid in cash: this refund is part of that, and the box is where it was before the sale.
+    // Paid by bank: the refund still left the box. Paid both ways: nobody can say which money came back, so the box is not judged.
+    const sale = shop.saleRow(row.sale_id)
+    if (sale.sale_status === 'cancelled' && cash) {
+      const ways = new Set((JSON.parse(sale.payment_details || '[]') || []).map((paid) => paid.method === 'Cash'))
+      if (ways.size > 1) return
+      if (ways.has(true)) { plain = false; continue }
+    }
     if (row.refund_currency === 'KHR') khr -= row.total_refund_usd > 0 ? Math.floor((row.total_refund_khr * cash) / units4(row.total_refund_usd) / 100 + 1e-9) * 100 : 0
     else usd -= halfUpCents(cash)
   }
