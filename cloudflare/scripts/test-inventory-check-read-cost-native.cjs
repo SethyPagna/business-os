@@ -1,18 +1,10 @@
 'use strict'
-// Rows read and D1 calls of the counts reads on the read-budget seed (Free, its second branch switched on, 500 closed counts, open counts and open tasks).
-// This run measures the sources of 859a60e4e beside the present ones and prints both; it fails on purpose until the ceilings are written in.
+// Rows read and D1 calls of the counts reads on the read-budget seed (Free, its second branch switched on, 500 closed counts, 200 closed tasks, open counts and open tasks).
+// Ceilings are the figures measured on 27 Dec 2026. Every request that asks for one value read the same before several choices existed (base 859a60e4e).
 //
 // Run: node scripts/test-inventory-check-read-cost-native.cjs
-const fs = require('node:fs')
-const path = require('node:path')
-const { execFileSync } = require('node:child_process')
 const { bootWorld, runShape } = require('./read-budget/world.cjs')
 
-const ROOT = path.join(__dirname, '..')
-const FILES = ['src/lib/inventoryCheckSessions.ts', 'src/lib/inventoryCheckApprovals.ts', 'src/lib/inventoryCheckLineInput.ts', 'src/lib/inventoryCheckAccess.ts', 'src/lib/inventoryCheckList.ts',
-  'src/lib/inventoryCheckOverlay.ts', 'src/lib/inventoryCheckGrouping.ts', 'src/lib/inventoryCheckSalesFigures.ts', 'src/routes/inventoryChecks.ts']
-const patches = () => FILES.map((file) => ({ name: file, file, from: fs.readFileSync(path.join(ROOT, file), 'utf8'), to: execFileSync('git', ['show', `859a60e4e:cloudflare/${file}`], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 }) }))
-  .filter((patch) => patch.from !== patch.to)
 const HISTORY = 500
 
 async function history(world) {
@@ -44,34 +36,50 @@ async function history(world) {
 }
 
 const api = '/api/inventory-checks'
+// [name, request, rows read, D1 calls, statements]
 const CASES = [
-  ['ses1', '/sessions?branchId=1&page=1&pageSize=20'], ['sesAll', '/sessions?page=1&pageSize=20'],
-  ['out1', '/sessions?view=outside&branchId=1&page=1&pageSize=20'], ['outAll', '/sessions?view=outside&page=1&pageSize=20'], ['out2', '/sessions?view=outside&branchId=1,2&page=1&pageSize=20'],
-  ['tasks1', '/tasks?branchId=1'], ['tasks2', '/tasks?branchId=1,2'],
-  ['tasks1from', '/tasks?branchId=1&startDate=2026-12-01'], ['tasks1mine', '/tasks?branchId=1&mine=1'], ['tasks2both', '/tasks?branchId=1,2&startDate=2026-12-01&mine=1'],
-  ['list1', '/list?branchId=1&page=1&pageSize=50'], ['listAll', '/list?page=1&pageSize=50'], ['list2br', '/list?branchId=1,2&page=1&pageSize=50'],
-  ['stock1', '/list?branchId=1&stockState=low_stock&page=1&pageSize=50'], ['stock2', '/list?branchId=1&stockState=low_stock,out_of_stock&page=1&pageSize=50'],
-  ['check1', '/list?branchId=1&checkState=issue&page=1&pageSize=50'], ['check2', '/list?branchId=1&checkState=ok,issue&page=1&pageSize=50'], ['unchecked', '/list?branchId=1&checkState=not_checked&page=1&pageSize=50'],
-  ['last1', '/list?branchId=1&groupBy=checked&page=1&pageSize=50'], ['last2br', '/list?branchId=1,2&groupBy=checked&page=1&pageSize=50'],
-  ['all2', '/list?branchId=1,2&checkState=ok,issue&stockState=low_stock,out_of_stock&page=1&pageSize=50'],
-  ['over1', '/overlay?branchId=1&ids=1001,1002,1003,1031,1032&lots=0'], ['over2', '/overlay?branchId=1,2&ids=1001,1002,1003,1031,1032&lots=0'],
-  ['sales1', '/sales-figures?branchId=1&days=30&ids=1001,1002,1003,1004,1005'], ['sales2', '/sales-figures?branchId=1,2&days=30&ids=1001,1002,1003,1004,1005'],
+  ['ses1', '/sessions?branchId=1&page=1&pageSize=20', 2153, 10, 11],
+  ['sesAll', '/sessions?page=1&pageSize=20', 2211, 10, 11],
+  ['out1', '/sessions?view=outside&branchId=1&page=1&pageSize=20', 2968, 10, 12],
+  ['outAll', '/sessions?view=outside&page=1&pageSize=20', 3096, 10, 12],
+  ['out2', '/sessions?view=outside&branchId=1,2&page=1&pageSize=20', 3102, 10, 12],
+  ['tasks1', '/tasks?branchId=1', 163, 7, 7],
+  ['tasks2', '/tasks?branchId=1,2', 300, 9, 9],
+  ['tasks1from', '/tasks?branchId=1&startDate=2026-12-01', 165, 7, 7],
+  ['tasks1mine', '/tasks?branchId=1&mine=1', 163, 7, 7],
+  ['tasks2both', '/tasks?branchId=1,2&startDate=2026-12-01&mine=1', 302, 9, 9],
+  ['list1', '/list?branchId=1&page=1&pageSize=50', 59317, 21, 23],
+  ['listAll', '/list?page=1&pageSize=50', 40113, 17, 17],
+  ['list2br', '/list?branchId=1,2&page=1&pageSize=50', 63120, 20, 25],
+  ['stock1', '/list?branchId=1&stockState=low_stock&page=1&pageSize=50', 38481, 21, 23],
+  ['stock2', '/list?branchId=1&stockState=low_stock,out_of_stock&page=1&pageSize=50', 56292, 21, 23],
+  ['check1', '/list?branchId=1&checkState=issue&page=1&pageSize=50', 28868, 21, 23],
+  ['check2', '/list?branchId=1&checkState=ok,issue&page=1&pageSize=50', 36386, 21, 23],
+  ['unchecked', '/list?branchId=1&checkState=not_checked&page=1&pageSize=50', 67007, 21, 23],
+  ['last1', '/list?branchId=1&groupBy=checked&page=1&pageSize=50', 94245, 22, 24],
+  ['last2br', '/list?branchId=1,2&groupBy=checked&page=1&pageSize=50', 107675, 21, 26],
+  ['all2', '/list?branchId=1,2&checkState=ok,issue&stockState=low_stock,out_of_stock&page=1&pageSize=50', 48203, 20, 25],
+  ['over1', '/overlay?branchId=1&ids=1001,1002,1003,1031,1032&lots=0', 20187, 11, 17],
+  ['over2', '/overlay?branchId=1,2&ids=1001,1002,1003,1031,1032&lots=0', 24037, 10, 19],
+  ['sales1', '/sales-figures?branchId=1&days=30&ids=1001,1002,1003,1004,1005', 153, 7, 7],
+  ['sales2', '/sales-figures?branchId=1,2&days=30&ids=1001,1002,1003,1004,1005', 184, 8, 8],
 ]
+// Cloudflare Free: 50 D1 queries in one request.
+const FREE_QUERIES = 50
 
 ;(async () => {
-  const measured = new Map(CASES.map(([key]) => [key, []]))
-  for (const before of [true, false]) {
-    const world = await bootWorld({ tier: 'free', switches: { ic_wired: 'on', ic_fix_stock: 'on', ic_lot_counts: 'on', ic_simple: 'on' }, patches: before ? patches() : [] })
-    try {
-      await world.db.prepare("UPDATE branches SET name='Second Store',is_active=1,successor_branch_id=NULL WHERE id=2").run()
-      await history(world)
-      for (const [key, url] of CASES) {
-        const out = await runShape(world, { method: 'GET', url: api + url }, { cold: true })
-        measured.get(key).push(out.status === 200 ? `${out.rowsRead}r/${out.calls}c/${out.statements}s` : `!${out.status}`)
-      }
-    } finally { await world.dispose() }
-  }
-  const rows = [...measured].map(([key, [before, after]]) => `${key} ${before} > ${after}`)
-  for (let at = 0; at < rows.length; at += 3) console.log(rows.slice(at, at + 3).join(' ; '))
-  process.exit(1)
+  const world = await bootWorld({ tier: 'free', switches: { ic_wired: 'on', ic_fix_stock: 'on', ic_lot_counts: 'on', ic_simple: 'on' } })
+  const over = []
+  try {
+    await world.db.prepare("UPDATE branches SET name='Second Store',is_active=1,successor_branch_id=NULL WHERE id=2").run()
+    await history(world)
+    for (const [key, url, rows, calls, statements] of CASES) {
+      const out = await runShape(world, { method: 'GET', url: api + url }, { cold: true })
+      const line = `${key} ${out.status} ${out.rowsRead}r/${out.calls}c/${out.statements}s (ceiling ${rows}r/${calls}c/${statements}s)`
+      console.log(line)
+      if (out.status !== 200 || !out.rowsRead || out.rowsRead > rows || out.calls > calls || out.statements > statements || out.statements > FREE_QUERIES) over.push(line)
+    }
+  } finally { await world.dispose() }
+  if (over.length) { console.log(`FAILED:\n${over.join('\n')}`); process.exit(1) }
+  console.log('OK')
 })().catch((error) => { console.log(String(error && error.stack || error).split('\n').slice(0, 6).join('\n')); process.exit(1) })

@@ -218,7 +218,7 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": true
+        "can_approve": false
       }
     },
     "accepted_one": {
@@ -462,7 +462,7 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": true
+        "can_approve": false
       },
       "answer": {
         "applied": 1,
@@ -711,7 +711,7 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": true
+        "can_approve": false
       }
     },
     "claimed_by_other": {
@@ -959,7 +959,7 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": true
+        "can_approve": false
       }
     },
     "part_written": {
@@ -1200,7 +1200,7 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": true
+        "can_approve": false
       }
     },
     "before_takeover": {
@@ -1423,7 +1423,7 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": true
+        "can_approve": false
       }
     },
     "taken_over": {
@@ -1645,7 +1645,7 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": true
+        "can_approve": false
       },
       "answer": {
         "applied": 0,
@@ -1901,7 +1901,7 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": true
+        "can_approve": false
       }
     },
     "approved_with_rejected": {
@@ -2172,7 +2172,7 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": true
+        "can_approve": false
       }
     },
     "fully_applied": {
@@ -2458,7 +2458,7 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": true
+        "can_approve": false
       }
     },
     "replaced_line": {
@@ -2705,7 +2705,7 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": true
+        "can_approve": false
       }
     }
   },

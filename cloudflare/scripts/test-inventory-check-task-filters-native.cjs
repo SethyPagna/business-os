@@ -16,14 +16,19 @@ let shared, edits
 async function seeded() {
   if (shared) return shared
   const w = buildWorld(edits), s = {}
-  // The issue day and the issuer are set by hand below; the real table keeps both unchanged for ever.
-  w.raw.prepare('DROP TRIGGER inventory_check_sessions_identity').run()
+  // The issue day and the issuer are set by hand; the real table keeps both unchanged for ever. The trigger is put back at once, or the app finds its schema incomplete.
+  const byHand = (sql, params) => {
+    const trigger = w.row("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='inventory_check_sessions_identity'").sql
+    w.raw.prepare('DROP TRIGGER inventory_check_sessions_identity').run()
+    w.raw.prepare(sql).run(params)
+    w.raw.prepare(trigger).run()
+  }
   const issue =async (name, branchId, day, { by, close } = {}) => {
     s[name] = ok(await ic(w, 'admin', 'POST', '/tasks', { branchId, productIds: [100 + Object.keys(s).length], title: name, requestId: w.rid('tsk') }), 201).item.id
     const at = day.includes('T') ? day : `${day}T03:00:00.000Z`
-    if (close) w.raw.prepare('UPDATE inventory_check_sessions SET started_at=? WHERE id=?').run([at, s[name]])
-    else w.raw.prepare('UPDATE inventory_check_sessions SET started_at=?,updated_at=? WHERE id=?').run([at, at, s[name]])
-    if (by) w.raw.prepare('UPDATE inventory_check_sessions SET created_by=? WHERE id=?').run([w.USERS[by].id, s[name]])
+    byHand('UPDATE inventory_check_sessions SET started_at=? WHERE id=?', [at, s[name]])
+    if (!close) w.raw.prepare('UPDATE inventory_check_sessions SET updated_at=? WHERE id=?').run([at, s[name]])
+    if (by) byHand('UPDATE inventory_check_sessions SET created_by=? WHERE id=?', [w.USERS[by].id, s[name]])
   }
   const pickup = async (name, who) => ok(await ic(w, who, 'POST', `/tasks/${s[name]}/pickup`, { requestId: w.rid('pck') }), 201)
   const release = async (name, who) => ok(await ic(w, who, 'POST', `/tasks/${s[name]}/release`, { requestId: w.rid('rel') }))
