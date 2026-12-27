@@ -27,7 +27,10 @@ const WHOLE_ROW_TABLES = [
 //   'state'      a later action sets it and an undo must not run over it: list it in RECEIPT_STATE_COLUMNS (lib/undoAppliers.ts) and test the refusal.
 // A column an undo has to put back needs more than this list: teach the undo, with a test of a record saved before the column.
 const REVIEWED_THROUGH = 337
-const DECIDED = {}
+const DECIDED = {
+  // Why a removal happened (0343). A merge or a stock-in session never writes it, and a person may sort an old removal later.
+  'inventory_movements.removal_kind': 'described',
+}
 
 const all = (db, sql) => db.prepare(sql).all().map((row) => ({ ...row }))
 const columnsOf = (db, table) => all(db, `SELECT name FROM pragma_table_info('${table}')`).map((row) => row.name)
