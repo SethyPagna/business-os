@@ -16,7 +16,9 @@
 //       marked READ are SELECT-only.
 //
 //   --emit-stamp-sql                   print the d1_migrations stamp and the read switches row as SQL (for the remote plan)
+//   --emit-switches-sql                print the read switches row alone, for a shop that lacks it
 //   --verify-schema-json <file>        compare a saved `d1 execute --json` run of the schema query with the baseline fingerprint
+//   --verify-flags-json <file>         compare a saved run of `SELECT key, value FROM system_flags` with a new shop's rows
 //
 // Why baseline + stamp: docs/setup/migrations-multi-client.md.
 import fs from 'node:fs'
@@ -57,6 +59,11 @@ function stampSql(names) {
   // The switches row goes in the same file as the stamp, so one upload writes both; the plan's check reads it back.
   // The refusal stands first: nothing is written before it, even if an upload were not all or nothing.
   return [base.REFUSE_FILLED_SHOP_SQL, base.D1_MIGRATIONS_DDL + ';',...names.map((n) => `INSERT INTO d1_migrations (name) VALUES ('${n}');`), base.flagInsertSql(base.newShopSwitchRow()), ''].join('\n')
+}
+
+/** The read switches row alone, for a shop whose stamp file lost its last line. A plain INSERT: it never overwrites. */
+function switchesSql() {
+  return [base.REFUSE_FILLED_SHOP_SQL, base.flagInsertSql(base.newShopSwitchRow()), ''].join('\n')
 }
 
 function localMode(file) {
@@ -261,7 +268,7 @@ Run the D1 commands through the approved ops path from the cloudflare/ directory
 run the node commands from the repo root.
 A relative --config path is read from the cloudflare/ directory.
 Write <tmp> as an absolute path: the node commands and the D1 commands run from different folders.
-Run the two lines that use > in Git Bash or PowerShell 7: Windows PowerShell 5.1 writes such a file as UTF-16, which the next command cannot read.
+Run every line that uses > in Git Bash or PowerShell 7: Windows PowerShell 5.1 writes such a file as UTF-16, which the next command cannot read.
 Target database: ${database}   config: ${config}${notices.map((n) => `\n${n}`).join('')}
 
 0. READ   the database must be empty (expect zero rows):
@@ -278,12 +285,22 @@ Target database: ${database}   config: ${config}${notices.map((n) => `\n${n}`).j
    ${w} --json --command "${base.SCHEMA_SELECT_SQL.replace(/"/g, '\\"')}" > <tmp>/schema.json
    node ops/scripts/client/provision-database.mjs --verify-schema-json <tmp>/schema.json
 
-4. READ   rows (expect ${names.length}, then exactly the seed keys and read_switches, then all zero):
+4. READ   the seed rows and read switches, before the first account or branch is made (expect MATCH):
+   ${w} --json --command "SELECT key, value FROM system_flags ORDER BY key" > <tmp>/flags.json
+   node ops/scripts/client/provision-database.mjs --verify-flags-json <tmp>/flags.json
+   If it says read_switches is missing, run step 5 and then this step again; for any other difference stop and do not use this database.
+
+5. WRITE  only when step 4 says read_switches is missing: write that row alone. It refuses a filled shop and never overwrites a row.
+   node ops/scripts/client/provision-database.mjs --emit-switches-sql > <tmp>/switches.sql
+   ${w} --file <tmp>/switches.sql
+   The file holds:
+${switchesSql().trim().replace(/^/gm, '   ')}
+
+6. READ   rows (expect ${names.length}, then all zero):
    ${w} --json --command "SELECT COUNT(*) AS stamped FROM d1_migrations"
-   ${w} --json --command "SELECT key, value FROM system_flags ORDER BY key"
    ${w} --json --command "SELECT (SELECT COUNT(*) FROM fees) fees, (SELECT COUNT(*) FROM organizations) organizations, (SELECT COUNT(*) FROM user_aliases) user_aliases, (SELECT COUNT(*) FROM customers) customers, (SELECT COUNT(*) FROM products) products, (SELECT COUNT(*) FROM sales) sales, (SELECT COUNT(*) FROM settings) settings"
 
-5. WRITE  apply 0270 and later only:
+7. WRITE  apply 0270 and later only:
    wrangler d1 migrations apply ${database} ${target}
 ${GUARD_NOTE}`)
 }
@@ -311,10 +328,24 @@ function verifySchemaJson(file) {
   process.exit(1)
 }
 
+function verifyFlagsJson(file) {
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+  const rows = (Array.isArray(parsed) ? parsed : [parsed]).flatMap((entry) => entry.results || [])
+  const differences = base.newShopFlagDifferences(rows)
+  if (!differences.length) {
+    console.log('MATCH the seed rows and read switches are those of a new shop')
+    return
+  }
+  console.error(`MISMATCH\n${differences.join('\n')}`)
+  process.exit(1)
+}
+
 if (has('--emit-stamp-sql')) process.stdout.write(stampSql(base.chainFiles({ through })))
+else if (has('--emit-switches-sql')) process.stdout.write(switchesSql())
+else if (arg('--verify-flags-json')) verifyFlagsJson(arg('--verify-flags-json'))
 else if (arg('--verify-schema-json')) verifySchemaJson(arg('--verify-schema-json'))
 else if (has('--remote')) {
   const { database, config, notices } = remoteArguments()
   remotePlan(database, config, notices)
 } else if (arg('--local')) localMode(path.resolve(arg('--local')))
-else die('usage: provision-database.mjs --local <file.sqlite> | --remote --database <name> --config <wrangler.toml> | --emit-stamp-sql | --verify-schema-json <file>')
+else die('usage: provision-database.mjs --local <file.sqlite> | --remote --database <name> --config <wrangler.toml> | --emit-stamp-sql | --emit-switches-sql | --verify-schema-json <file> | --verify-flags-json <file>')

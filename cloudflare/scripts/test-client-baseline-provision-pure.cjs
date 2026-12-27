@@ -300,9 +300,9 @@ check('--remote prints a plan and runs nothing: the script imports no process or
   assert.match(result.stdout, /WRITE  apply the schema baseline/)
   assert.ok(result.stdout.includes(`wrangler d1 execute client-two --remote --config ${CLIENT_CONFIG} --file baseline/schema-0269.sql`), result.stdout)
   assert.match(result.stdout, /stamp the ledger with 215 migration names/)
-  assert.ok(result.stdout.includes(`\n5. WRITE  apply 0270 and later only:\n   wrangler d1 migrations apply client-two --remote --config ${CLIENT_CONFIG}\n`), result.stdout)
+  assert.ok(result.stdout.includes(`\n7. WRITE  apply 0270 and later only:\n   wrangler d1 migrations apply client-two --remote --config ${CLIENT_CONFIG}\n`), result.stdout)
   const commands = result.stdout.split('\n').filter((line) => line.includes('wrangler '))
-  assert.equal(commands.length, 8, commands.join('\n'))
+  assert.equal(commands.length, 9, commands.join('\n'))
   assert.deepEqual(commands.filter((line) => !line.includes(`--config ${CLIENT_CONFIG}`)), [], 'every command names the client config')
   const bare = run(PROVISION, ['--remote', '--database', 'client-two'])
   assert.notEqual(bare.status, 0, '--remote without --config is refused')
@@ -393,7 +393,7 @@ const standInRefuses = (lines, sentence, name) => refused(standInArgs(lines, nam
 const standInAccepts = (lines) => {
   const result = run(STAND_IN_PROVISION, ['--remote', ...standInArgs(lines)])
   assert.equal(result.status, 0, `${lines.join(' | ')}: ${result.stderr}`)
-  assert.equal(result.stdout.split('\n').filter((line) => line.includes('wrangler ')).length, 8)
+  assert.equal(result.stdout.split('\n').filter((line) => line.includes('wrangler ')).length, 9)
 }
 
 check('--remote needs the client\'s own account at the top of the config, readable as 32 hex characters', () => {
@@ -454,8 +454,8 @@ check('the whole plan is pinned: steps in order, each marked, the mark fits the 
   const lines = result.stdout.split('\n')
   assert.ok(lines.includes('A relative --config path is read from the cloudflare/ directory.'))
   assert.ok(lines.includes('Write <tmp> as an absolute path: the node commands and the D1 commands run from different folders.'))
-  assert.ok(lines.includes('Run the two lines that use > in Git Bash or PowerShell 7: Windows PowerShell 5.1 writes such a file as UTF-16, which the next command cannot read.'))
-  assert.equal(lines.filter((line) => / > <tmp>/.test(line)).length, 2)
+  assert.ok(lines.includes('Run every line that uses > in Git Bash or PowerShell 7: Windows PowerShell 5.1 writes such a file as UTF-16, which the next command cannot read.'))
+  assert.equal(lines.filter((line) => / > <tmp>/.test(line)).length, 4)
 
   const target = `client-two --remote --config ${CLIENT_CONFIG}`
   const execute = `wrangler d1 execute ${target} `
@@ -484,10 +484,19 @@ check('the whole plan is pinned: steps in order, each marked, the mark fits the 
     [execute, select('SELECT type, name, tbl_name, sql FROM sqlite_master '), ' > <tmp>/schema.json'],
     'node ops/scripts/client/provision-database.mjs --verify-schema-json <tmp>/schema.json',
     '4. READ',
-    [execute, select('SELECT COUNT\\(\\*\\) AS stamped FROM d1_migrations'), ''],
-    [execute, select('SELECT key, value FROM system_flags '), ''],
-    [execute, select('SELECT \\(SELECT COUNT\\(\\*\\) FROM fees\\) fees, '), ''],
+    [execute, select('SELECT key, value FROM system_flags '), ' > <tmp>/flags.json'],
+    'node ops/scripts/client/provision-database.mjs --verify-flags-json <tmp>/flags.json',
+    'If it says read_switches is missing, run step 5 and then this step again; for any other difference stop and do not use this database.',
     '5. WRITE',
+    'node ops/scripts/client/provision-database.mjs --emit-switches-sql > <tmp>/switches.sql',
+    `${execute}--file <tmp>/switches.sql`,
+    'The file holds:',
+    base.REFUSE_FILLED_SHOP_SQL,
+    [`INSERT INTO system_flags (key, value, updated_at) VALUES ('read_switches', `, /^'\{"epoch":1,.*'/, ', CURRENT_TIMESTAMP);'],
+    '6. READ',
+    [execute, select('SELECT COUNT\\(\\*\\) AS stamped FROM d1_migrations'), ''],
+    [execute, select('SELECT \\(SELECT COUNT\\(\\*\\) FROM fees\\) fees, '), ''],
+    '7. WRITE',
     `wrangler d1 migrations apply ${target}`,
   ]
   assert.equal(found.length, want.length, found.join('\n'))

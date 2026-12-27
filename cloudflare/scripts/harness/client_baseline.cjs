@@ -84,6 +84,30 @@ function newShopSwitchRow(setAt = new Date().toISOString()) {
  */
 const REFUSE_FILLED_SHOP_SQL = "INSERT INTO system_flags (key, value) SELECT 'setup_refused_shop_not_empty', part FROM (SELECT 'a' AS part UNION ALL SELECT 'b') WHERE EXISTS (SELECT 1 FROM branches) OR EXISTS (SELECT 1 FROM users) OR EXISTS (SELECT 1 FROM products);"
 
+/**
+ * What differs between the saved rows of `SELECT key, value FROM system_flags` and the rows a new shop is set up with
+ * (SEED_ROWS and NEW_SHOP_SWITCHES), as short sentences; none means they agree. Only set_at is not compared. Other keys
+ * are left alone: the migrations after the baseline write their own.
+ */
+function newShopFlagDifferences(rows) {
+  const stored = new Map(rows.map((r) => [r.key, r.value]))
+  const out = []
+  for (const seed of SEED_ROWS) {
+    if (!stored.has(seed.key)) out.push(`${seed.key} is missing`)
+    else if (stored.get(seed.key) !== seed.value) out.push(`${seed.key} differs`)
+  }
+  const want = JSON.parse(newShopSwitchRow('').value)
+  if (!stored.has('read_switches')) return [...out, 'read_switches is missing']
+  let got = null
+  try { got = JSON.parse(stored.get('read_switches')) } catch { /* reported below */ }
+  const switches = got && typeof got.switches === 'object' && got.switches ? got.switches : {}
+  const names = [...new Set([...Object.keys(want.switches), ...Object.keys(switches)])].filter((name) => want.switches[name] !== switches[name])
+  if (got?.epoch !== want.epoch) names.push('epoch')
+  if (got?.set_by !== want.set_by) names.push('set_by')
+  if (names.length) out.push(`read_switches differs: ${names.join(', ')}`)
+  return out
+}
+
 const q = (v) => `'${String(v).replace(/'/g, "''")}'`
 
 const flagInsertSql = (row) => `INSERT INTO system_flags (key, value, updated_at) VALUES (${q(row.key)}, ${q(row.value)}, CURRENT_TIMESTAMP);`
@@ -247,5 +271,5 @@ module.exports = {
   BASELINE_DIR, MANIFEST_PATH, DEFAULT_THROUGH, SEED_ROWS, D1_MIGRATIONS_DDL, SCHEMA_SELECT_SQL,
   chainFiles, replayChain, readSchema, fingerprint, schemaCounts, manifestDigest, renderBaseline,
   rowCensus, isEmptyDatabase, provision, applyPending, baselinePath, buildBaseline, statementCount,
-  NEW_SHOP_SWITCHES, newShopSwitchRow, flagInsertSql, REFUSE_FILLED_SHOP_SQL,
+  NEW_SHOP_SWITCHES, newShopSwitchRow, flagInsertSql, REFUSE_FILLED_SHOP_SQL, newShopFlagDifferences,
 }
