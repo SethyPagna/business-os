@@ -225,7 +225,8 @@ assert.match(detail, /ref=\{overlayRef\}/)
 assert.match(detail, /aria-hidden=\{addSheetGroup \|\| replacePicking \? true : undefined\}/)
 assert.match(detail, /onClick=\{addSheetGroup \|\| replacePicking \? undefined : closeGuard\.requestClose\}/)
 assert.match(detail, /<UnsavedChangesPrompt guard=\{closeGuard\}/)
-assert.match(detail, /requestAnimationFrame\(\(\) => addSearchInputRef\.current\?\.focus\(\)\)/)
+// Closed without a pick: useInert gives the focus back to the card that opened the sheet; the search field takes it only when nobody has it (useInertFocus.test.ts).
+assert.match(detail, /const closeAddPicker = \(\): void => \{\s*setAddSheetGroup\(null\)\s*requestAnimationFrame\(\(\) => \{ if \(document\.activeElement === document\.body\) addSearchInputRef\.current\?\.focus\(\) \}\)\s*\}/)
 // 6. A barcode -- typed or scanned -- NARROWS the list and never auto-adds
 //    (owner rule, every surface). The search effect may only set candidates;
 //    the ONE call that stages a line sits inside the sheet's onPick, behind a
