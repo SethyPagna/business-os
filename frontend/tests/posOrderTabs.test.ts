@@ -80,6 +80,18 @@ console.log('PASS an order sold in one tab is not sold again from another')
   assert.equal(a.complete('two'), 'two', 'the next order goes out from its own window')
 }
 {
+  // A sale in the other tab saves twice: the order that waits for its answer, then the list without it. Who comes back hears the end of it, not both.
+  const storage = device(), a = tab(storage, [order('one', 3), order('two', 1)]), b = tab(storage, [order('one', 3), order('two', 1)])
+  a.state.window = 'one'; a.state.focus = false
+  b.change([order('one', 3, { checkoutRequestId: 'sale_one', checkoutPayload: { client_request_id: 'sale_one' } }), order('two', 1)])
+  a.hear()
+  b.change([order('two', 1)])
+  a.hear()
+  a.state.focus = true
+  a.hear()
+  assert.deepEqual([a.state.window, a.state.notices], [null, [packs.en.pos_order_finished_elsewhere]])
+}
+{
   // The press lands before the page is drawn again: the handler still holds the finished order.
   const storage = device(), a = tab(storage, [order('one', 3), order('two', 1)]), b = tab(storage, [order('one', 3), order('two', 1)])
   a.complete('one')
