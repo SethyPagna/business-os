@@ -71,6 +71,15 @@ const sold = (json) => json.sales.by_day.reduce((sum, row) => ({ qty: sum.qty + 
   assert.equal((await lots('&branchId=1&branchIds=')).text, legacy.text, 'an empty branchIds changes nothing')
   assert.equal((await lots('&branchId=')).status, 400)
 
+  // With no branch parameter the answer is still ONE product's: its dates and their stock rows are sought by index, never scanned.
+  for (const branchIds of [null, [1, 2]]) {
+    const plan = []
+    const explain = { prepare: (sql) => ({ all: async (params) => { plan.push(...raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(params).map((row) => row.detail)); return [] } }) }
+    await h.load('lib/productBatches.ts').listBatchesAcrossBranches(explain, 100, branchIds)
+    assert.ok(plan.some((line) => /SEARCH pb USING .*INDEX/.test(line)) && plan.some((line) => /SEARCH bbs USING (COVERING )?INDEX .*batch_id=\?/.test(line)), plan.join(' | '))
+    assert.ok(!plan.some((line) => /SCAN (pb|bbs|product_batches|branch_batch_stock)/.test(line)), plan.join(' | '))
+  }
+
   // ---- refused input, the same on all four routes ----
   const fiftyOne = Array.from({ length: 51 }, (_, i) => i + 1).join(',')
   for (const bad of ['a', '0', '-1', '1,', ',1', '1.5', '1;2', '%201', '01', fiftyOne]) {
