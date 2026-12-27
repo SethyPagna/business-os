@@ -86,6 +86,7 @@ type InitialOption = ReturnType<typeof aggregateInitialOptions>[number]
 
 type PortalPreviewConfig = {
   priceDisplay?: string
+  exchangeRate?: unknown
   highlightRankLimit?: unknown
   showRecommendedBadge?: boolean
   showPromotionBadge?: boolean

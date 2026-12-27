@@ -80,15 +80,17 @@ export default function PortalPromoStrip({
     for (const product of products) {
       if (taken >= MAX_PRODUCT_ITEMS) break
       if (!isProductPromoted(product, promotionRules)) continue
-      const evaluation = evaluatePromotionPricing(product, 1, promotionRules)
+      const saving = evaluatePromotionPricing(product, 1, promotionRules)
       const tillUsd = tillPieceUsd(product, promotionRules, exchangeRate)
+      // A saving written only in riel lowers the till's price though the rule above reads no dollar saving.
+      const evaluation = { ...saving, active: saving.active || tillUsd < normalizePriceValue(product.selling_price_usd || 0) }
       taken++
       out.push({
         kind: 'product',
         key: `product-${product.id}`,
         product,
         label: resolveProductNames(product).heading,
-        priceText: showPrices && (evaluation.active || tillUsd < normalizePriceValue(product.selling_price_usd || 0))
+        priceText: showPrices && evaluation.active
           ? formatPrice(tillUsd, Number(product.selling_price_usd) > 0 ? undefined : evaluation.unit_price_khr)
           : (evaluation.title || copy('promotionBadge', 'Promo')),
         color: evaluation.badge_color || PROMO_FALLBACK_COLOR,
