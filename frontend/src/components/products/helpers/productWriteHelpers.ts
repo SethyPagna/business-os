@@ -234,10 +234,19 @@ export async function saveResolvingClashes<T>(
     try {
       return { response: await deps.send(withSeen(body, seen)), body, seen }
     } catch (error) {
-      const changed = (error as { changed?: Array<{ field: string }> } | null)?.changed
-      if (!seen || !changed?.length || round >= 3) throw error
+      const refusal = error as { changed?: Array<{ field: string }> | null; code?: string } | null
+      if (!seen || round >= 3 || (!refusal?.changed?.length && refusal?.code !== 'write_conflict')) throw error
       const current = await deps.latest() as ProductUpdates | null | undefined
       if (!current) throw error
+      // A refusal by the time stamp names no field: compare the newest row with the one the form opened with.
+      const opening = seen as ProductUpdates
+      const changed = refusal?.changed?.length ? refusal.changed : Object.keys(body)
+        .filter((field) => !['updated_at', 'stock_quantity', 'expectedUpdatedAt'].includes(field) && Object.prototype.hasOwnProperty.call(opening, field) && Object.prototype.hasOwnProperty.call(current, field)
+          && JSON.stringify(current[field] ?? '') !== JSON.stringify(opening[field] ?? ''))
+        .map((field) => ({ field }))
+      if ('expectedUpdatedAt' in body) body = { ...body, expectedUpdatedAt: current.updated_at }
+      // Nothing the form writes differs (a sale moved the stamp): send again, asking nothing.
+      if (!changed.length) continue
       const clashes = changed.map(({ field }) => ({ field, mine: body[field], theirs: current[field] }))
       const theirs = Object.fromEntries(changed.map(({ field }) => [field, current[field]]))
       if (changed.some(({ field }) => field === 'image_gallery')) theirs.image_path = current.image_path

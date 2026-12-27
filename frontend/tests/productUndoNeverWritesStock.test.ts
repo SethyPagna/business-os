@@ -162,6 +162,14 @@ await runTest('a real clash shows both values and lets the person keep either, n
   assert.deepEqual([theirs.sent[1].selling_price_usd, theirs.sent[1].description], [15, 'mine'])
   const neither = await run([false, false])
   assert.deepEqual([neither.result, neither.sent.length], ['clash', 1])
+  // A refusal by the stamp with no field changed (a sale): sent again with the newest version, nothing asked.
+  const stamped: Array<Record<string, unknown>> = []
+  const resent = await saveResolvingClashes({ description: 'mine', expectedUpdatedAt: 'v1' }, { ...opened, updated_at: 'v1' }, {
+    send: async (body) => { stamped.push(body); if (body.expectedUpdatedAt !== 'v2') throw Object.assign(new Error('stale'), { code: 'write_conflict' }); return 'saved' },
+    latest: async () => ({ ...opened, updated_at: 'v2', stock_quantity: 3 }),
+    choose: async () => { throw new Error('asked') },
+  })
+  assert.deepEqual([resent.response, stamped.length], ['saved', 2])
 })
 
 await runTest('positive control: the retired snapshot-minus-current restore puts 3 phantom units back', async () => {
