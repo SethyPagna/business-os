@@ -30,10 +30,10 @@ const lib = loadLib('portalTelegramToken')
 const { PLAN_LIMITS_BY_TIER } = loadLib('planTier')
 const TTL = PLAN_LIMITS_BY_TIER.paid.portalTelegramTokenTtlSeconds
 
-const SECRET = 'portal-test-secret-that-is-at-least-32-chars'
-const OLD_SECRET = 'previous-test-secret-that-is-at-least-32-chars'
+const SECRET = 'NOT-A-REAL-portal-value-of-32-chars-or-more'
+const OLD_SECRET = 'NOT-A-REAL-previous-value-of-32-chars-or-more'
 const BOT_TOKEN = '123456:TEST'
-const WEBHOOK_SECRET = 'webhook-test-secret-with-at-least-32-chars-ok'
+const WEBHOOK_SECRET = 'NOT-A-REAL-webhook-value-of-32-chars-or-more'
 const T0 = Date.UTC(2026, 10, 21, 8, 0, 0)
 const baseEnv = () => ({ PORTAL_ABUSE_HMAC_SECRET: SECRET, PORTAL_TELEGRAM_BOT_TOKEN: BOT_TOKEN, PORTAL_TELEGRAM_WEBHOOK_SECRET: WEBHOOK_SECRET })
 
