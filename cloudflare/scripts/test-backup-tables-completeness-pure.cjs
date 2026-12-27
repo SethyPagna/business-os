@@ -92,9 +92,6 @@ const EXCLUDED = {
 // needs an owner/council ruling: back it up (with its restore position) or
 // move it to EXCLUDED with a reason. Do not add new tables here.
 const UNRULED = {
-  product_cost_entries: '0177 manual cost-edit ledger -- looks like business data',
-  portal_accounts: '0087 storefront customer accounts (password hashes)',
-  user_aliases: '0098 legacy cashier alias -> user map used by imports',
   loyalty_points_reset_log: '0117 audit of a points reset (carries undo_sql)',
   legacy_deleted_sale_items: '0088 legacy ledger',
   legacy_inventory_effects: '0088 legacy ledger',
@@ -154,9 +151,9 @@ check('every BACKUP_TABLES entry exists in the migrated schema', () => {
   assert.deepEqual(ghosts, [], `backed up but never created: ${ghosts.join(', ')}`)
 })
 
-check('the unruled list only shrinks (base-era 19; none blocked on a trigger carve-out)', () => {
+check('the unruled list only shrinks (16 left of the base-era 19; none blocked on a trigger carve-out)', () => {
   assert.deepEqual(Object.keys(UNRULED_SINCE_BASE), [], 'a backed-up table must be restorable: carve out its triggers, do not park it')
-  assert.ok(Object.keys(UNRULED).length <= 19, 'do not park new tables in UNRULED -- decide')
+  assert.ok(Object.keys(UNRULED).length <= 16, 'do not park new tables in UNRULED -- decide')
 })
 
 // A full restore deletes every backed-up table, plus the products update and the stock_crossing_alerts clear, before it

@@ -163,6 +163,8 @@ export const BACKUP_TABLES = [
   'settings',
   'roles',
   'users',
+  // The cashier names of the old system (0098): a restore of `users` cascades them away, so they travel with their users.
+  'user_aliases',
   'user_notes',
   'pending_actions',
   'branches',
@@ -170,6 +172,8 @@ export const BACKUP_TABLES = [
   'units',
   'suppliers',
   'customers',
+  // Website member accounts. They hold password hashes, as `users` does.
+  'portal_accounts',
   'customer_receivables',
   'supplier_invoices',
   'customer_share_submissions',
@@ -179,6 +183,8 @@ export const BACKUP_TABLES = [
   'product_duplicate_dismissals',
   'product_conflict_marks',
   'product_batches',
+  // Typed cost prices: the cost formula starts from the latest one (lib/catalogCostRecompute.ts).
+  'product_cost_entries',
   'branch_stock',
   'branch_batch_stock',
   'damaged_stock_lots',
@@ -313,9 +319,11 @@ export const BACKUP_TABLE_BORN: Record<string, number> = Object.fromEntries(Obje
   74: 'damaged_stock_lots return_replacement_items',
   76: 'import_auto_merges',
   83: 'product_duplicate_dismissals',
+  87: 'portal_accounts',
   88: 'supplier_invoices',
   94: 'customer_receivables',
   97: 'undo_snapshots',
+  98: 'user_aliases',
   115: 'sale_amendments',
   116: 'shift_sessions',
   118: 'shift_session_amendments',
@@ -332,6 +340,7 @@ export const BACKUP_TABLE_BORN: Record<string, number> = Object.fromEntries(Obje
   148: 'transfer_operation_receipts',
   150: 'fee_operation_receipts',
   151: 'transfer_operation_members',
+  177: 'product_cost_entries',
   192: 'stock_mutation_receipts',
   193: 'stock_lot_adjustment_operations',
   224: 'branch_cutovers',
@@ -1804,7 +1813,28 @@ function restoreSafeSectionTables(tables: readonly string[]): Set<string> {
   if ([...SALE_REPLAY_RESTORE_BUNDLE, ...SALE_REPLAY_OPTIONAL_TABLES].some((table) => requested.has(table))) {
     for (const table of [...SALE_REPLAY_RESTORE_BUNDLE, ...SALE_REPLAY_OPTIONAL_TABLES]) requested.add(table)
   }
+  if (requested.has('products')) requested.add('product_cost_entries')
   return requested
+}
+
+// user_aliases and product_cost_entries joined the list long after they were created, so an older set can lack them while it
+// restores the rows they belong to. Names are kept for the users still there; only costs typed after the set are dropped.
+const KEPT_ALIASES_FLAG = 'restore_kept_user_aliases'
+const COSTS_TYPED_AFTER_SET = "FROM product_cost_entries WHERE datetime(created_at) > COALESCE(datetime(?), '')"
+const KEPT_ALIAS_OWNER = "u.id = json_extract(k.value, '$.user_id') AND u.username = json_extract(k.value, '$.username')"
+
+function laterAddedHandling(schema: RestoreSchema, documentTables: ReadonlySet<string>, emptied: readonly string[]) {
+  const lacks = (table: string) => schema.tables.has(table) && !documentTables.has(table) && !emptied.includes(table)
+  return {
+    keepAliases: documentTables.has('users') && lacks('user_aliases'),
+    dropNewerCosts: documentTables.has('products') && lacks('product_cost_entries'),
+  }
+}
+
+async function countCostsTypedAfter(env: Env, createdAt: string | null): Promise<RemovedRows[]> {
+  const result = await env.DB.prepare(`SELECT COUNT(*) AS n ${COSTS_TYPED_AFTER_SET}`).bind(createdAt).all<{ n: number }>()
+  countRawRows(result)
+  return removedEntry('product_cost_entries', Number(result.results?.[0]?.n || 0))
 }
 
 type RestoreSchemaRow = { table_name: string; parent_table: string | null; fk_id: number | null; fk_seq: number | null; has_cost_review?: number }
@@ -1863,7 +1893,8 @@ function tablesNewerThanSet(schema: RestoreSchema, documentTables: ReadonlySet<s
 function tablesRestoreEmpties(schema: RestoreSchema, documentTables: ReadonlySet<string>, setMigration: number | null) {
   const optional: string[] = SALE_REPLAY_OPTIONAL_TABLES.filter((t) => schema.tables.has(t) && !documentTables.has(t)
     && SALE_REPLAY_RESTORE_BUNDLE.some((table) => documentTables.has(table)))
-  const newer = [...tablesNewerThanSet(schema, documentTables, setMigration).emptied].filter((t) => !optional.includes(t))
+  // user_aliases is never emptied outright: it falls with `users` and is put back (laterAddedHandling).
+  const newer = [...tablesNewerThanSet(schema, documentTables, setMigration).emptied].filter((t) => !optional.includes(t) && t !== 'user_aliases')
   return { optional, newer, all: [...optional, ...newer] }
 }
 
@@ -1871,6 +1902,7 @@ function restoreDependencyError(schema: RestoreSchema, documentTables: ReadonlyS
   const liveTables = new Set<string>(BACKUP_TABLES.filter(table => schema.tables.has(table)))
   const { newer, emptied } = tablesNewerThanSet(schema, documentTables, setMigration)
   const restored = new Set([...liveTables].filter(table => documentTables.has(table) || emptied.has(table)))
+  if (restored.has('users') && liveTables.has('user_aliases')) restored.add('user_aliases')
   if (restored.size === liveTables.size) return null
   const missing = new Set<string>()
   if ([...SALE_REPLAY_RESTORE_BUNDLE, ...SALE_REPLAY_OPTIONAL_TABLES].some(table => restored.has(table))) {
@@ -1906,14 +1938,20 @@ const TABLE_WORDS: Record<string, string> = {
   inventory_check_lot_lines: 'counted received dates',
   fee_types: 'expense types',
   fee_labels: 'expense labels',
+  product_cost_entries: 'typed cost prices',
+  portal_accounts: 'website accounts',
+  user_aliases: 'old cashier names',
+}
+
+function removedEntry(table: string, rows: number): RemovedRows[] {
+  return rows > 0 ? [{ table, label: TABLE_WORDS[table] ?? table.replace(/_/g, ' '), rows }] : []
 }
 
 async function countRemovedRows(env: Env, tables: readonly string[]): Promise<RemovedRows[]> {
   if (!tables.length) return []
   const results = await env.DB.batch<{ n: number }>(tables.map((table) => env.DB.prepare(`SELECT COUNT(*) AS n FROM ${qid(table)}`)))
   countRawRows(results)
-  return tables.map((table, index) => ({ table, label: TABLE_WORDS[table] ?? table.replace(/_/g, ' '), rows: Number(results[index].results?.[0]?.n || 0) }))
-    .filter((entry) => entry.rows > 0)
+  return tables.flatMap((table, index) => removedEntry(table, Number(results[index].results?.[0]?.n || 0)))
 }
 
 function removedRowsReport(removed: RemovedRows[], done: boolean) {
@@ -2110,6 +2148,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
   // pass 2 deletes anything; do not query D1 once per document table.
   const documentTables = new Set<string>()
   let pass1Summary: BackupPayload['summary'] | null = null
+  let setCreatedAt: string | null = null
   const admitStockRow = restoreStockAdmission()
   const stockTableOrder = ['products', 'product_batches', 'branch_stock', 'branch_batch_stock', 'damaged_stock_lots']
   let lastStockTableIndex = -1
@@ -2137,6 +2176,8 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
         documentTables.add(ev.table)
       } else if (ev.type === 'meta' && ev.key === 'summary') {
         pass1Summary = ev.value as BackupPayload['summary']
+      } else if (ev.type === 'meta' && ev.key === 'createdAt') {
+        setCreatedAt = String(ev.value || '') || null
       }
       // Only inactive product/lot identities are retained, with a hard cap.
     }
@@ -2190,7 +2231,9 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
   // unsafe dependency gaps below; report any unrelated omitted tables rather
   // than letting a scoped restore read as complete.
   const emptied = tablesRestoreEmpties(liveSchema, documentTables, backupMigrationNumber)
-  const tablesNotInBackup = (BACKUP_TABLES as readonly string[]).filter((t) => !documentTables.has(t) && !emptied.all.includes(t))
+  const later = laterAddedHandling(liveSchema, documentTables, emptied.all)
+  const tablesNotInBackup = (BACKUP_TABLES as readonly string[]).filter((t) => !documentTables.has(t) && !emptied.all.includes(t)
+    && !(later.keepAliases && t === 'user_aliases') && !(later.dropNewerCosts && t === 'product_cost_entries'))
 
   // Recheck against the live schema even if the caller already validated the
   // document. This MUST precede progress callbacks and every DELETE/write.
@@ -2219,6 +2262,20 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
     const hasCrossingLog = orderedTables.includes('inventory_movements')
       && (await presentTableNames(env, [STOCK_CROSSING_ALERTS_TABLE])).has(STOCK_CROSSING_ALERTS_TABLE)
     const removed = await countRemovedRows(env, emptied.all)
+    if (later.dropNewerCosts) {
+      removed.push(...await countCostsTypedAfter(env, setCreatedAt))
+      deletes.push(env.DB.prepare(`DELETE ${COSTS_TYPED_AFTER_SET}`).bind(setCreatedAt))
+    }
+    if (later.keepAliases) {
+      // In the delete's own transaction: a restore stopped after it and run again still has the names. The outer SELECT
+      // writes nothing once they are gone, so the second run does not overwrite what the first one saved.
+      deletes.push(env.DB.prepare(`INSERT INTO system_flags (key, value, updated_at)
+        SELECT '${KEPT_ALIASES_FLAG}', names, CURRENT_TIMESTAMP FROM (
+          SELECT json_group_array(json_object('id', a.id, 'user_id', a.user_id, 'username', u.username, 'alias', a.alias, 'created_at', a.created_at)) AS names,
+            COUNT(*) AS n FROM user_aliases AS a JOIN users AS u ON u.id = a.user_id
+        ) WHERE n > 0
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`))
+    }
     for (const table of emptied.optional) deletes.push(env.DB.prepare(`DELETE FROM ${qid(table)}`))
     // 0272: the crossing log is not backed up, but its claim keys embed movement and sale ids that this restore rolls back;
     // leaving its rows would let an old key swallow the first crossing after the restore. Cleared whenever the movements are.
@@ -2302,6 +2359,19 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
       }
     }
     await flush()
+    if (later.keepAliases) {
+      const gone = await env.DB.prepare(`SELECT COUNT(*) AS n FROM system_flags AS s, json_each(s.value) AS k
+        WHERE s.key = '${KEPT_ALIASES_FLAG}' AND NOT EXISTS (SELECT 1 FROM users AS u WHERE ${KEPT_ALIAS_OWNER})`).all<{ n: number }>()
+      countRawRows(gone)
+      removed.push(...removedEntry('user_aliases', Number(gone.results?.[0]?.n || 0)))
+      await executeRawRestoreStockTransaction(env.DB, [
+        env.DB.prepare(`INSERT OR IGNORE INTO user_aliases (id, user_id, alias, created_at)
+          SELECT json_extract(k.value, '$.id'), u.id, json_extract(k.value, '$.alias'), json_extract(k.value, '$.created_at')
+          FROM system_flags AS s, json_each(s.value) AS k JOIN users AS u ON ${KEPT_ALIAS_OWNER}
+          WHERE s.key = '${KEPT_ALIASES_FLAG}'`),
+        env.DB.prepare(`DELETE FROM system_flags WHERE key = '${KEPT_ALIASES_FLAG}'`),
+      ], await restoreStockAuthority(env, restoreToken || '', source))
+    }
     // A backup older than migration 0270 (or one with no schema stamp) holds the implicit-only permission shapes.
     const permissionRowsMaterialized = orderedTables.includes('roles') && orderedTables.includes('users')
       && (backupMigrationNumber == null || backupMigrationNumber < PERMISSION_EXTRAS_MIGRATION)
@@ -2380,12 +2450,23 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
 
 export async function validateCloudflareBackup(env: Env, source: string) {
   const key = resolveBackupKey(source)
-  const streamed = await inspectCloudflareBackupStream(await openBackupStream(env, key))
+  const setUsers = new Map<unknown, unknown>()
+  const streamed = await inspectCloudflareBackupStream(await openBackupStream(env, key), (table, row) => {
+    if (table === 'users') setUsers.set(row.id, row.username)
+  })
   const schema = await discoverRestoreSchema(env)
   const documentTables = new Set(streamed.tableNames)
   const setMigration = migrationNumber(streamed.summary?.schemaMigration)
   const dependencyError = restoreDependencyError(schema, documentTables, setMigration)
-  const removed = dependencyError ? [] : await countRemovedRows(env, tablesRestoreEmpties(schema, documentTables, setMigration).all)
+  const emptied = tablesRestoreEmpties(schema, documentTables, setMigration).all
+  const later = laterAddedHandling(schema, documentTables, emptied)
+  const removed = dependencyError ? [] : await countRemovedRows(env, emptied)
+  if (!dependencyError && later.dropNewerCosts) removed.push(...await countCostsTypedAfter(env, streamed.createdAt || null))
+  if (!dependencyError && later.keepAliases) {
+    const live = await env.DB.prepare('SELECT u.id, u.username FROM user_aliases AS a JOIN users AS u ON u.id = a.user_id').all<{ id: number; username: string }>()
+    countRawRows(live)
+    removed.push(...removedEntry('user_aliases', (live.results || []).filter((user) => setUsers.get(user.id) !== user.username).length))
+  }
   const backupName = key.slice(CLOUDFLARE_BACKUP_PREFIX.length).replace(/\.json$/, '')
   const lifecycle = await getCloudflareBackupState(env, backupName)
   const copiedCount = lifecycle?.copiedKeys.length ?? streamed.r2?.copiedKeys?.length ?? streamed.summary?.assetsBackedUp ?? 0
@@ -2427,6 +2508,7 @@ export type StreamedBackupInspection = {
  */
 export async function inspectCloudflareBackupStream(
   body: ReadableStream<Uint8Array>,
+  onRow?: (table: string, row: Record<string, unknown>) => void,
 ): Promise<StreamedBackupInspection> {
   let format = ''
   let formatVersion = 0
@@ -2444,7 +2526,7 @@ export async function inspectCloudflareBackupStream(
     }
     if (event.type === 'row' && event.table === 'custom_tables') assertCustomTableName(event.row?.name)
     if (event.type === 'table') { tableCount += 1; tableNames.push(event.table) }
-    else if (event.type === 'row') rowCount += 1
+    else if (event.type === 'row') { rowCount += 1; onRow?.(event.table, event.row) }
     else if (event.key === 'format') format = String(event.value || '')
     else if (event.key === 'formatVersion') formatVersion = Number(event.value || 0)
     else if (event.key === 'createdAt') createdAt = String(event.value || '')

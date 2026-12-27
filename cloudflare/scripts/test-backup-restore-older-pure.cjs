@@ -73,6 +73,9 @@ const SEED_EARLIER = `
   INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,scope_json,started_at,updated_at)
     VALUES('count-1',1,1,1,'Count','{}','2026-10-01','2026-10-01');
   INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_json) VALUES('count-1',1,1,'{}','{}');
+  INSERT INTO user_aliases(user_id,alias) VALUES(1,'Old till name');
+  INSERT INTO product_cost_entries(product_id,cost_usd,source,created_at) VALUES(1,4.5,'manual','2026-01-01 08:00:00');
+  INSERT INTO portal_accounts(membership_id,name,phone,password_hash) VALUES('LC-1','Fixture member','000000001','fixture-hash');
 `
 const SEED_LATER = `
   INSERT INTO inventory_check_approvals(session_id,branch_id,lines,submitted_by,submitted_at) VALUES('count-1',1,1,1,'2026-12-01');
@@ -80,7 +83,17 @@ const SEED_LATER = `
     VALUES('count-1',1,1,0,'branch',3,'screen','2026-12-01');
   INSERT INTO fee_types(name,name_key) VALUES('Transport','transport'),('Rent','rent');
   UPDATE settings SET value='Changed since' WHERE key='business_name';
+  INSERT INTO users(id,username,name,password) VALUES(2,'later-user','Later','unused');
+  INSERT INTO user_aliases(user_id,alias) VALUES(2,'Later till name');
+  INSERT INTO product_cost_entries(product_id,cost_usd,source,created_at) VALUES(1,9,'manual','2099-01-01 08:00:00');
+  INSERT INTO portal_accounts(name,phone) VALUES('Later member','000000002');
 `
+// Backed up only since these were added to the list: a set made before that does not hold them.
+const ADDED_LATER = ['user_aliases', 'product_cost_entries', 'portal_accounts']
+const madeBefore = (env, key) => variant(env, key, 'made-before', (document) => { for (const table of ADDED_LATER) delete document.tables[table] })
+const aliases = (sql) => sql.prepare('SELECT user_id,alias FROM user_aliases ORDER BY id').all()
+const costs = (sql) => sql.prepare('SELECT cost_usd FROM product_cost_entries ORDER BY id').all().map((row) => row.cost_usd)
+const stash = (sql) => sql.prepare("SELECT COUNT(*) n FROM system_flags WHERE key='restore_kept_user_aliases'").get().n
 // The migration the older sets are stamped with: before 0286 (approvals), 0292 (expense choices) and 0294 (counted lots).
 const EARLIER = 285
 const NEWER_TABLES = ['inventory_check_approvals', 'inventory_check_lot_lines', 'fee_types', 'fee_labels']
@@ -190,6 +203,49 @@ async function main() {
       assert.deepEqual(['settings', 'inventory_check_items', ...NEWER_TABLES].map((name) => count(sql, name)), before)
       assert.equal(sql.prepare("SELECT value FROM settings WHERE key='business_name'").get().value, 'Changed since')
     }
+    sql.close()
+  })
+
+  await check('typed cost prices, website accounts and old cashier names are in the backup and come back with it', async () => {
+    const { sql, env, full, sections } = await world()
+    const saved = JSON.parse(env.ASSETS._store.get(full).body).tables
+    for (const table of ADDED_LATER) assert.equal(saved[table]?.rows.length, 1, table)
+    await restoreOwned(env, full)
+    assert.deepEqual(aliases(sql), [{ user_id: 1, alias: 'Old till name' }])
+    assert.deepEqual(costs(sql), [4.5])
+    assert.deepEqual(sql.prepare('SELECT name,password_hash FROM portal_accounts').all(), [{ name: 'Fixture member', password_hash: 'fixture-hash' }])
+    assert.ok(sections)
+    const products = await backup.createSectionBackup(env, ['products'])
+    assert.ok(JSON.parse(env.ASSETS._store.get(products.key).body).tables.product_cost_entries, 'a set with products holds their typed costs')
+    sql.close()
+  })
+
+  await check('a set made before them: newer typed costs go, names of users still there stay, the rest is listed', async () => {
+    const { sql, env, full } = await world()
+    const key = await madeBefore(env, full)
+    const expected = { ...EXPECTED_REMOVED, product_cost_entries: 1, user_aliases: 1 }
+    const validation = await backup.validateCloudflareBackup(env, key)
+    assert.equal(validation.restorable, true, validation.restoreError)
+    assert.deepEqual(listed(validation), expected)
+    const result = await restoreOwned(env, key)
+    assert.deepEqual(listed(result), expected)
+    assert.match(result.removedRowsMessage, /1 typed cost prices/)
+    assert.deepEqual(costs(sql), [4.5])
+    assert.deepEqual(aliases(sql), [{ user_id: 1, alias: 'Old till name' }])
+    assert.equal(count(sql, 'portal_accounts'), 2, 'website accounts such a set never held are left as they are')
+    assert.equal(stash(sql), 0)
+    assert.deepEqual(sql.pragma('foreign_key_check'), [])
+    sql.close()
+  })
+
+  await check('a restore stopped after the users were deleted still puts the cashier names back when run again', async () => {
+    const { sql, env, full } = await world()
+    const key = await madeBefore(env, full)
+    await assert.rejects(restoreOwned(env, key, async (progress) => { if (progress.table === 'branches') throw new Error('stopped here') }), /stopped here/)
+    assert.deepEqual(aliases(sql), [], 'the delete of the users took the names with it')
+    await restoreOwned(env, key)
+    assert.deepEqual(aliases(sql), [{ user_id: 1, alias: 'Old till name' }])
+    assert.equal(stash(sql), 0)
     sql.close()
   })
 
