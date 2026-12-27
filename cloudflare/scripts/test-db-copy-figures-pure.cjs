@@ -4,8 +4,8 @@
 //  1. Every shop figure reads tables and columns that exist, and none is named as a table (a failure names one or the other).
 //  2. Equal databases with whole numbers at the 64-bit limit, 0.1 + 0.2, infinity, NUL in text, blobs, Khmer and empty
 //     tables differ nowhere.
-//  3. One change on the new database names the table or figure that holds it, also where a table's sums stay equal: stock
-//     moved between branches, amounts swapped between months, a debt moved to another customer.
+//  3. One change on the new database names the table or figure that holds it: stock moved between branches, amounts
+//     swapped between months, a debt moved to another customer, two rows that trade a value, a riel figure of a shift.
 //  4. A table over 50,000 rows is read in parts of at most 50,000, and a difference in any part is found; a table too wide
 //     for one statement is compared whole.
 // Run: node scripts/test-db-copy-figures-pure.cjs
@@ -112,10 +112,12 @@ async function figures() {
   await reported('one row more', "INSERT INTO fees(id, fee_type, amount_usd, amount_khr, fee_date) VALUES (990009, 'expense', 0, 0, '2026-01-01')", 'DELETE FROM fees WHERE id = 990009', ['fees', 'expenses_by_type'])
   await reported('one row fewer', 'DELETE FROM sale_items WHERE id = 990005', 'INSERT INTO sale_items(id, sale_id, product_id, quantity, total_usd, total_khr, branch_id) VALUES (990005, 990005, 991002, 1, 7.75, 31000, 990001)', ['sale_items', 'sale_lines_by_month'])
   const move = (from, to, amount) => `UPDATE branch_stock SET quantity = quantity - ${amount} WHERE product_id = 991001 AND branch_id = ${from}; UPDATE branch_stock SET quantity = quantity + ${amount} WHERE product_id = 991001 AND branch_id = ${to}`
-  await reported('stock moved from one branch to another', move(990001, 990002, 3), move(990002, 990001, 3), ['stock_by_branch', 'stock_ledgers_differ'], ['branch_stock'])
+  await reported('stock moved from one branch to another', move(990001, 990002, 3), move(990002, 990001, 3), ['stock_by_branch', 'stock_ledgers_differ'])
+  await reported('the riel opening float of a shift changed', 'UPDATE shift_sessions SET opening_float_khr = 4000 WHERE id = 990001', 'UPDATE shift_sessions SET opening_float_khr = 0 WHERE id = 990001', ['shift_sessions', 'shift_cash'])
+  await reported('riel cash added to a shift', 'UPDATE shift_sessions SET additional_cash_khr = 4000 WHERE id = 990001', 'UPDATE shift_sessions SET additional_cash_khr = 0 WHERE id = 990001', ['shift_sessions', 'shift_cash'])
   const swap = (column, a, b) => `UPDATE sales SET ${column} = (SELECT sum(${column}) FROM sales WHERE id IN (${a}, ${b})) - ${column} WHERE id IN (${a}, ${b})`
-  await reported('two amounts swapped between sales of different months', swap('total_usd', 990001, 990004), swap('total_usd', 990001, 990004), ['sales_by_month'], ['sales'])
-  await reported('a debt moved to another customer', swap('customer_id', 990002, 990007), swap('customer_id', 990002, 990007), ['customer_debts'], ['sales', 'sales_by_month'])
+  await reported('two amounts swapped between sales of different months', swap('total_usd', 990001, 990004), swap('total_usd', 990001, 990004), ['sales_by_month'])
+  await reported('a debt moved to another customer', swap('customer_id', 990002, 990007), swap('customer_id', 990002, 990007), ['customer_debts'], ['sales_by_month'])
   w.server.close()
 }
 
@@ -128,9 +130,11 @@ async function places() {
   both('UPDATE sales SET subtotal_usd = total_usd WHERE id >= 990001')
   both('UPDATE sale_items SET cost_price_usd = total_usd / 2 WHERE id >= 990001')
   both("UPDATE returns SET return_scope = 'customer' WHERE id IN (990001, 990002)")
+  both("UPDATE sale_payment_events SET payment_method = 'card' WHERE id = 990002")
   assert.deepEqual(await differing(data, target), [], 'equal before any trade')
 
-  for (const [label, table, column, a, b] of [
+  // The last column names who has to see it, where the table's own figure cannot: 'cash' and 'card' are of one length.
+  for (const [label, table, column, a, b, seenBy = table] of [
     ['two sales trade customers', 'sales', 'customer_id', 990001, 990006],
     ['two sales trade branches', 'sales', 'branch_id', 990001, 990006],
     ['two sales of one month trade subtotals', 'sales', 'subtotal_usd', 990004, 990005],
@@ -138,17 +142,18 @@ async function places() {
     ['two sale lines trade products', 'sale_items', 'product_id', 990001, 990002],
     ['two returns trade refunds', 'returns', 'total_refund_usd', 990001, 990002],
     ['two returns trade sales, one of them none', 'returns', 'sale_id', 990001, 990002],
+    ['two payments trade cash and card', 'sale_payment_events', 'payment_method', 990001, 990002, 'payments_by_direction'],
   ]) {
     const read = (id) => target.prepare(`SELECT ${column} AS x FROM ${table} WHERE id = ?`).get(id).x
     const trade = () => {
       const [x, y] = [read(a), read(b)]
       assert.notEqual(x, y, `${label}: control, the two differ`)
-      const literal = (value) => (value === null ? 'NULL' : String(value))
+      const literal = (value) => (value === null ? 'NULL' : typeof value === 'string' ? `'${value}'` : String(value))
       quietly(target, `UPDATE ${table} SET ${column} = CASE id WHEN ${a} THEN ${literal(y)} ELSE ${literal(x)} END WHERE id IN (${a}, ${b})`)
     }
     trade()
     const found = await differing(data, target)
-    assert.ok(found.includes(table), `${label}: ${table} is not named (${found})`)
+    assert.ok(found.includes(seenBy), `${label}: ${seenBy} is not named (${found})`)
     trade()
     assert.deepEqual(await differing(data, target), [], `${label}: undone`)
     console.log(`PASS named: ${label} (${found.join(', ')})`)
