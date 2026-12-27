@@ -2823,6 +2823,8 @@ export function businessSummarySalesRowsFromSnapshot(snapshot: SalesReportSnapsh
       customer: Number(sale.customer_is_anonymous) !== 0 ? '' : String(sale.customer_name || ''),
       customer_phone: String(sale.customer_phone || ''), payment_method: String(sale.payment_method || ''), status: reportStatus(sale),
       gross_sales_usd: reportMoney(sale, 'subtotal_usd', version).toNumber(BUCKET_MONEY_PLACES),
+      // The line discounts the subtotal already took off: with them the list's Total sales is the report's.
+      item_discount_usd: fact.itemDiscount.toNumber(BUCKET_MONEY_PLACES),
       store_discount_usd: reportMoney(sale, 'discount_usd', version).toNumber(BUCKET_MONEY_PLACES),
       membership_discount_usd: reportMoney(sale, 'membership_discount_usd', version).toNumber(BUCKET_MONEY_PLACES),
       tax_usd: reportMoney(sale, 'tax_usd', version).toNumber(BUCKET_MONEY_PLACES), delivery_usd: fact.delivery.toNumber(BUCKET_MONEY_PLACES),
