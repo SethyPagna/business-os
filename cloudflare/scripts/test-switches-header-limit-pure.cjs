@@ -57,7 +57,7 @@ check('every known switch name parses in the frontend (lower case, digits and un
 
 check('positive control: one more switch than the limit allows is caught', () => {
   const extra = Array.from({ length: 20 }, (_, i) => `'extra_switch_number_${i}'`).join(', ')
-  const grown = load('lib/readSwitches.ts', requireFor, (text) => text.replace(/'governor'\] as const/, `'governor', ${extra}] as const`))
+  const grown = load('lib/readSwitches.ts', requireFor, (text) => text.replace(/('[a-z0-9_]+')\] as const/, `$1, ${extra}] as const`))
   assert.ok(grown.KNOWN_READ_SWITCHES.length === sw.KNOWN_READ_SWITCHES.length + 20, 'the control really added twenty switches')
   assert.ok(longestHeader(grown).length > LIMIT, 'twenty long names must exceed the limit, so the first check can fail')
 })

@@ -33,6 +33,7 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/api/serverSignals.ts', 'api-http-core'],
   ['/src/api/dataEpoch.ts', 'api-http-core'],
   ['/src/api/readBudgetShed.ts', 'api-http-core'],
+  ['/src/api/productNotes.ts', 'api-http-core'],
   ['/src/components/catalog/catalogPagination.tsx', 'catalog-public-utils'],
   ['/src/components/catalog/portalContrast.ts', 'catalog-public-utils'],
   // The one primary-button recipe and the category/brand name parser are read by the storefront surfaces, the page and the Products chunk alike.

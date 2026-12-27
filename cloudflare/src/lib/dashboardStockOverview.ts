@@ -11,9 +11,8 @@
 // COST BEFORE: 5 full-catalog family CTE passes (stats, and COUNT + items for
 // each alert list) plus 2 full active-catalog expiry scans per load, and
 // /dashboard/startup and every sync-triggered reload paid it again.
-// COST NOW, on a miss: ONE family pass (getFamilyStockOverview) plus two
-// expiry statements that retain migration 0228's partial index for active products.
-// Inactive products with stock are included as invariant violations. On a hit:
+// COST NOW, on a miss: ONE family pass (getFamilyStockOverview) plus one
+// expiry statement (lib/expiryAlerts.ts, the same as the bell's). On a hit:
 // zero D1 rows (two cache-version reads, KV first).
 //
 // FRESHNESS: the key folds in the 'products' and 'stock' cache versions --
@@ -21,8 +20,8 @@
 // routes/products.ts productSearchCacheVersion) -- so a sale, adjustment,
 // receive, transfer, import or product edit makes the cached answer
 // unreachable at once. The low-stock config is part of the key (it is read
-// anyway, and changing it changes every number). The UTC date is part of the
-// key because the expiry window is computed from SQLite's 'now'. The TTL is
+// anyway, and changing it changes every number). The shop's date is part of the
+// key because the expiry window is counted in its days. The TTL is
 // only the ceiling for a writer that forgets to bump: plan-tiered, longer on
 // Free (planTier.ts dashboardStockOverviewCacheSeconds).
 //
@@ -44,77 +43,54 @@
 
 import type { Env } from '../index'
 import { getDb } from './db'
-import { productHasStockSql } from './productStockGuard'
+import { readExpiringProducts, type ExpiringProduct } from './expiryAlerts'
 import { getVersionsWithFallback } from './cache'
 import { deploymentId, isUnsafeVersion } from './cacheKey'
-import { BUSINESS_UTC_OFFSET_MINUTES } from './businessDateWindow'
+import { BUSINESS_UTC_OFFSET_MINUTES, businessToday } from './businessDateWindow'
 import { readDataEpoch, readSwitch } from './readSwitches'
 import { getFamilyStockOverview, type FamilyStockAlertPage, type FamilyStockStats } from './familyStockStats'
 import { loadLowStockConfig, type LowStockConfig } from './lowStockSettings'
 import { getPlanLimits } from './planTier'
+import { removedProductsWithStock } from './removedStock'
 
 export const DASHBOARD_STOCK_PREVIEW_SIZE = 10
 export const DASHBOARD_OVERVIEW_SWITCH = 'dash_overview_5m'
-
-export interface DashboardExpiringRow {
-  id: number
-  name: string | null
-  category: string | null
-  unit: string | null
-  expiry_date: string | null
-  days_until_expiry: number | null
-}
 
 export interface DashboardStockOverview {
   inventory: FamilyStockStats
   low: FamilyStockAlertPage
   out: FamilyStockAlertPage
-  expiring: DashboardExpiringRow[]
+  expiring: ExpiringProduct[]
   expiringCount: number
   /** UTC ISO time the figures above were computed; a cached copy keeps its own. */
   asOf: string
-}
-
-const EXPIRY_DATE_WHERE_SQL = `expiry_date IS NOT NULL AND date(expiry_date) <= date('now', '+' || COALESCE(expiry_alert_days, 30) || ' day')`
-export const DASHBOARD_EXPIRY_WHERE_SQL = `p.is_active = 1 AND ${EXPIRY_DATE_WHERE_SQL}`
-const INACTIVE_EXPIRY_WHERE_SQL = `p.is_active IS NOT 1 AND ${productHasStockSql()} AND ${EXPIRY_DATE_WHERE_SQL}`
-
-export function dashboardExpiringProductsSql(limit: number): string {
-  if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid expiry list limit')
-  return `SELECT *, CAST(julianday(expiry_date) - julianday('now') AS INTEGER) AS days_until_expiry FROM (
-    SELECT id, name, category, unit, expiry_date FROM products p WHERE ${DASHBOARD_EXPIRY_WHERE_SQL}
-    UNION ALL
-    SELECT id, name, category, unit, expiry_date FROM products p WHERE ${INACTIVE_EXPIRY_WHERE_SQL}
-  ) ORDER BY date(expiry_date) ASC LIMIT ${limit}`
 }
 
 export async function computeDashboardStockOverview(env: Env, lowStock: LowStockConfig, now: () => number = Date.now): Promise<DashboardStockOverview> {
   const db = getDb(env)
   // Stamped before the reads: the figures are no newer than this, so "as of" never claims a moment later than the data.
   const asOf = new Date(now()).toISOString()
-  const [overview, expiring, expiringCount] = await Promise.all([
-    getFamilyStockOverview({ db, lowStock, previewSize: DASHBOARD_STOCK_PREVIEW_SIZE }),
-    db.prepare(dashboardExpiringProductsSql(DASHBOARD_STOCK_PREVIEW_SIZE)).all<DashboardExpiringRow>(),
-    db.prepare(`
-      SELECT (SELECT COUNT(*) FROM products p WHERE ${DASHBOARD_EXPIRY_WHERE_SQL})
-        + (SELECT COUNT(*) FROM products p WHERE ${INACTIVE_EXPIRY_WHERE_SQL}) AS count
-    `).get<{ count: number }>(),
+  const listWalk = await readSwitch(env, 'products_list_walk')
+  const removed = listWalk ? await removedProductsWithStock(env) : null
+  const [overview, expiring] = await Promise.all([
+    getFamilyStockOverview({ db, lowStock, previewSize: DASHBOARD_STOCK_PREVIEW_SIZE, listWalk, removed }),
+    readExpiringProducts(db, 'product', DASHBOARD_STOCK_PREVIEW_SIZE),
   ])
   return {
     inventory: overview.stats,
     low: overview.low,
     out: overview.out,
-    expiring: expiring || [],
-    expiringCount: Number(expiringCount?.count || 0),
+    expiring: expiring.rows,
+    expiringCount: expiring.total,
     asOf,
   }
 }
 
 // Bump when the cached shape changes, so an old entry can never be read back
-// as the new shape. dso3: `asOf` joined the body.
-const OVERVIEW_CACHE_SCHEMA = 'dso3'
+// as the new shape. dso4: the expiring list reads received dates.
+const OVERVIEW_CACHE_SCHEMA = 'dso4'
 // The switched key lives under its own schema: an entry made one way is never read back the other way.
-const OVERVIEW_5M_CACHE_SCHEMA = 'dso3-5m'
+const OVERVIEW_5M_CACHE_SCHEMA = 'dso4-5m'
 
 const lowStockToken = (lowStock: LowStockConfig): string => `${lowStock.enabled ? 1 : 0}:${lowStock.mode}:${lowStock.threshold}`
 
@@ -122,25 +98,25 @@ export function dashboardStockOverviewKey(parts: {
   productsVersion: string
   stockVersion: string
   lowStock: LowStockConfig
-  utcDate: string
+  shopDate: string
   // The Worker deployment and the database's data epoch (lib/cacheKey.ts): a deploy, a rollback or a restore never reads an older body.
   build?: string
   epoch?: string
 }): string {
-  return [OVERVIEW_CACHE_SCHEMA, parts.utcDate, `p=${parts.productsVersion}`, `s=${parts.stockVersion}`, `l=${lowStockToken(parts.lowStock)}`, `n=${DASHBOARD_STOCK_PREVIEW_SIZE}`,
+  return [OVERVIEW_CACHE_SCHEMA, parts.shopDate, `p=${parts.productsVersion}`, `s=${parts.stockVersion}`, `l=${lowStockToken(parts.lowStock)}`, `n=${DASHBOARD_STOCK_PREVIEW_SIZE}`,
     `b=${parts.build ?? ''}`, `e=${parts.epoch ?? ''}`].join('|')
 }
 
 /**
  * The key with the read switch ON. No 'stock' version: a stock-only write does not end an entry, the window does. `bucket` is the business-time
- * bucket index (businessBucket); the UTC date stays because the expiry window reads SQLite's 'now', and a window that does not divide a day
+ * bucket index (businessBucket); the shop's date stays because the expiry window is counted in its days, and a window that does not divide a day
  * would otherwise let one bucket span midnight.
  */
 export function dashboardStockOverviewFiveMinuteKey(parts: {
   productsVersion: string
   lowStock: LowStockConfig
   bucket: number
-  utcDate: string
+  shopDate: string
   build: string
   epoch: string
   org: string
@@ -149,7 +125,7 @@ export function dashboardStockOverviewFiveMinuteKey(parts: {
   costGrant: string
 }): string {
   return [OVERVIEW_5M_CACHE_SCHEMA, `b=${parts.build}`, `o=${parts.org}`, `e=${parts.epoch}`, `br=${parts.branchScope}`, `cg=${parts.costGrant}`,
-    `l=${lowStockToken(parts.lowStock)}`, `n=${DASHBOARD_STOCK_PREVIEW_SIZE}`, `p=${parts.productsVersion}`, `d=${parts.utcDate}`, `t=${parts.bucket}`].join('|')
+    `l=${lowStockToken(parts.lowStock)}`, `n=${DASHBOARD_STOCK_PREVIEW_SIZE}`, `p=${parts.productsVersion}`, `d=${parts.shopDate}`, `t=${parts.bucket}`].join('|')
 }
 
 const BUSINESS_OFFSET_MS = BUSINESS_UTC_OFFSET_MINUTES * 60_000
@@ -229,7 +205,7 @@ export async function loadDashboardStockOverview(env: Env, ctx: DashboardStockOv
   const epoch = ctx.epoch === undefined ? await readDataEpoch(env) : ctx.epoch
   // No epoch or an unsafe version is no safe key: compute, and cache nothing (CACHE-LIFECYCLE R3).
   if (!epoch || versions.some(isUnsafeVersion)) return computeDashboardStockOverview(env, lowStock, ctx.now)
-  const utcDate = new Date(now).toISOString().slice(0, 10)
+  const shopDate = businessToday(now)
   const deployment = deploymentId(env)
 
   let plan: Plan
@@ -238,7 +214,7 @@ export async function loadDashboardStockOverview(env: Env, ctx: DashboardStockOv
     if (!(windowMs > 0) || ctx.org === undefined || ctx.branchScope === undefined || ctx.costGrant === undefined) return computeDashboardStockOverview(env, lowStock, ctx.now)
     const { bucket, endsAt } = businessBucket(now, windowMs)
     plan = {
-      key: dashboardStockOverviewFiveMinuteKey({ productsVersion: versions[0], lowStock, bucket, utcDate, build: deployment, epoch, org: ctx.org, branchScope: ctx.branchScope, costGrant: ctx.costGrant }),
+      key: dashboardStockOverviewFiveMinuteKey({ productsVersion: versions[0], lowStock, bucket, shopDate, build: deployment, epoch, org: ctx.org, branchScope: ctx.branchScope, costGrant: ctx.costGrant }),
       // Never past the end of the bucket and never past the window: an entry made at the start of a bucket is the oldest one served.
       expiresAt: Math.min(now + windowMs, endsAt),
       cacheSeconds: Math.max(1, Math.ceil((Math.min(now + windowMs, endsAt) - now) / 1000)),
@@ -247,7 +223,7 @@ export async function loadDashboardStockOverview(env: Env, ctx: DashboardStockOv
   } else {
     const ttlSeconds = limits.dashboardStockOverviewCacheSeconds
     plan = {
-      key: dashboardStockOverviewKey({ productsVersion: versions[0], stockVersion: versions[1], lowStock, utcDate, build: deployment, epoch }),
+      key: dashboardStockOverviewKey({ productsVersion: versions[0], stockVersion: versions[1], lowStock, shopDate, build: deployment, epoch }),
       expiresAt: now + ttlSeconds * 1000,
       cacheSeconds: ttlSeconds,
       usable: () => true,

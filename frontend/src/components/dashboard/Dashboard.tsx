@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { loadErrorClass } from '../../api/readBudgetShed.ts'
-import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook, useLowStockConfig, useSync as useSyncHook } from '../../AppContext.tsx'
+import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook, useLowStockConfig } from '../../AppContext.tsx'
 import { effectiveLowStockThreshold } from '../../utils/lowStockSettings.ts'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import { formatUsd4 } from '../../utils/reportMoney.ts'
@@ -30,7 +30,7 @@ import { getDashboardInsightList, getDashboardStartup, getDashboardStockAlerts, 
 import { isInvalidSessionError } from '../../api/http.ts'
 import { listImportJobs } from '../../api/importJobsTransport.ts'
 import { IMPORT_JOBS_SHARED_LIMIT, onImportJobPush } from '../../utils/importJobRefresh.ts'
-import { FOREGROUND_RESUME_GAP_REASON } from '../../utils/permissionRefreshAccumulator.ts'
+import { useDashboardSync } from './dashboardSync.ts'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import DollarSign from 'lucide-react/dist/esm/icons/dollar-sign.js'
 import FileText from 'lucide-react/dist/esm/icons/file-text.js'
@@ -88,14 +88,6 @@ interface AppContextValue {
   can: (permissionKey: string, actionKey: string) => boolean
 }
 
-interface SyncContextValue {
-  syncChannel?: {
-    channel?: string
-    reason?: string | null
-    ts?: string | number
-  } | null
-}
-
 interface DashboardProduct {
   id?: EntityId
   product_id?: EntityId
@@ -109,7 +101,8 @@ interface DashboardProduct {
   qty_sold?: number
   revenue_usd?: number
   expiry_date?: string
-  days_until_expiry?: number
+  /** null: the date cannot be read */
+  days_until_expiry?: number | null
   insightType?: string
   rank?: number
   [key: string]: unknown
@@ -287,7 +280,6 @@ interface DashboardApi {
 type DashboardExportModule = typeof import('./dashboardExport.ts')
 
 const useApp = useAppHook as () => AppContextValue
-const useSync = useSyncHook as () => SyncContextValue
 const isBrokenLocalizedString = isBrokenLocalizedStringHook as (value: unknown) => boolean
 
 // Summary and analytics are both halves of GET /api/dashboard/startup, which the Worker builds
@@ -656,6 +648,11 @@ function BranchPerformanceCard({ analytics, analyticsPending, analyticsUnavailab
   </div>
 }
 
+function ExpiryBadge({ item, translateOr }: { item: DashboardProduct; translateOr: (key: string, fallback: string, khmerFallback?: string) => string }) {
+  const days = item.days_until_expiry
+  return <span className={`shrink-0 ${Number(days || 0) < 0 ? 'badge-red' : 'badge-yellow'}`}>{days === null ? translateOr('check_this_date', 'Check this date', 'សូមពិនិត្យកាលបរិច្ឆេទនេះ') : item.expiry_date}</span>
+}
+
 function ExpiryAlertsCard({ summary, translateOr, onOpen, onViewMore }: {
   summary: DashboardSummary | null
   translateOr: (key: string, fallback: string, khmerFallback?: string) => string
@@ -665,7 +662,7 @@ function ExpiryAlertsCard({ summary, translateOr, onOpen, onViewMore }: {
   const items = summary?.expiring_products || []
   return <div className="card flex flex-col">
     <div className="flex items-center justify-between border-b border-gray-100 px-3 py-2.5 sm:px-4 dark:border-gray-700"><h2 className="font-semibold text-gray-900 dark:text-white">{translateOr('product_expiry_alerts', 'Expiry alerts', 'ការជូនដំណឹងផុតកំណត់')}</h2>{Number(summary?.expiring_count || 0) > 0 ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">{summary?.expiring_count}</span> : null}</div>
-    <div className={`divide-y divide-gray-100 dark:divide-gray-700 ${CARD_LIST_BODY}`}>{!items.length ? <p className="p-4 text-center text-sm text-gray-400">{translateOr('no_data', 'No data found', 'រកមិនឃើញទិន្នន័យ')}</p> : items.map((item) => <button key={item.id} type="button" onClick={() => onOpen(item)} className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800/50 sm:px-4"><p className="min-w-0 break-words text-[13px] leading-4 text-gray-700 dark:text-gray-300 sm:text-sm">{item.name}</p><span className={`shrink-0 ${Number(item.days_until_expiry || 0) < 0 ? 'badge-red' : 'badge-yellow'}`}>{item.expiry_date}</span></button>)}</div>
+    <div className={`divide-y divide-gray-100 dark:divide-gray-700 ${CARD_LIST_BODY}`}>{!items.length ? <p className="p-4 text-center text-sm text-gray-400">{translateOr('no_data', 'No data found', 'រកមិនឃើញទិន្នន័យ')}</p> : items.map((item) => <button key={item.id} type="button" onClick={() => onOpen(item)} className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800/50 sm:px-4"><p className="min-w-0 break-words text-[13px] leading-4 text-gray-700 dark:text-gray-300 sm:text-sm">{item.name}</p><ExpiryBadge item={item} translateOr={translateOr} /></button>)}</div>
     <DashboardViewMoreFooter show={items.length > 5} translateOr={translateOr} onClick={onViewMore} />
   </div>
 }
@@ -799,7 +796,6 @@ export default function Dashboard() {
   // Settings > Stock Alerts -- the number the low-stock card's rows were
   // judged by, shown in the drill panel and carried into the export.
   const lowStockConfig = useLowStockConfig()
-  const { syncChannel } = useSync()
   const isActive = useIsPageActive('dashboard')
   const isKhmer = /[\u1780-\u17FF]/.test(t('cancel') || '')
   const translateOr = useCallback((key: string, fallbackEn: string, fallbackKm = fallbackEn): string => {
@@ -907,6 +903,8 @@ export default function Dashboard() {
   const [mobileSection, setMobileSection] = useState<DashboardMobileSection>('overview')
   const summaryRequestRef = useRef(0)
   const analyticsRequestRef = useRef(0)
+  // How often a refresh has put figures on the page: the first reading, answered later than a refresh that began after it, holds older ones.
+  const refreshedRef = useRef({ summary: 0, analytics: 0 })
   const startupRequestRef = useRef(0)
   const refreshRequestRef = useRef(0)
   const lowStockRequestRef = useRef(0)
@@ -978,6 +976,7 @@ export default function Dashboard() {
     setLoading(true)
     setAnalyticsLoading(true)
     const query = getCurrentDashboardRange()
+    const before = { ...refreshedRef.current }
     try {
       const data = await withLoaderTimeout(
         () => getDashboardApi().getDashboardStartup(query),
@@ -995,8 +994,8 @@ export default function Dashboard() {
       const normalizedSummary = normalizeDashboardSummaryPayload(payload.summary)
       const normalizedAnalytics = normalizeDashboardAnalyticsPayload(payload.analytics)
       if (!normalizedSummary || !normalizedAnalytics) throw new Error('Dashboard startup returned invalid data.')
-      setSummary({ scope: requestScope, data: normalizedSummary })
-      setAnalytics({ scope: requestScope, data: normalizedAnalytics })
+      if (refreshedRef.current.summary === before.summary) setSummary({ scope: requestScope, data: normalizedSummary })
+      if (refreshedRef.current.analytics === before.analytics) setAnalytics({ scope: requestScope, data: normalizedAnalytics })
       setSummaryError('')
       setAnalyticsError('')
       return data
@@ -1044,6 +1043,7 @@ export default function Dashboard() {
       }
       const normalized = normalizeDashboardSummaryPayload(data)
       if (!normalized) throw new Error('Dashboard summary returned invalid data.')
+      refreshedRef.current.summary += 1
       setSummary({ scope: requestScope, data: normalized })
       setSummaryError('')
       return data
@@ -1152,6 +1152,7 @@ export default function Dashboard() {
       }
       const normalized = normalizeDashboardAnalyticsPayload(data)
       if (!normalized) throw new Error('Dashboard analytics returned invalid data.')
+      refreshedRef.current.analytics += 1
       setAnalytics({ scope: requestScope, data: normalized })
       setAnalyticsError('')
       return data
@@ -1275,31 +1276,18 @@ export default function Dashboard() {
     })
   }, [isActive, loadAnalytics, setAnalyticsLoading])
 
-  useEffect(() => {
-    if (!isActive || !syncChannel?.channel) return
-    const ch = syncChannel.channel
-    // 'dashboard' itself is one of the channels a completed background
-    // import broadcasts (see importJobRefresh.ts's
-    // getImportCompletionRefreshChannels) -- it was missing from this list,
-    // so on the (common) case where 'dashboard' happened to be the last of
-    // several same-tick channel events to settle, the Dashboard would end
-    // up NOT refreshing even though earlier channels in the same batch
-    // (products/inventory/sales) usually did trigger a refresh moments
-    // before. Listing it explicitly closes that gap instead of relying on
-    // a sibling channel happening to still be "in flight".
-    if (ch === 'sales' || ch === 'products' || ch === 'returns' || ch === 'inventory' || ch === 'dashboard' || ch === 'settings') {
-      const refreshId = beginTrackedRequest(refreshRequestRef)
-      setSilentRefresh(true)
-      Promise.allSettled([
-        loadSummary({ label: 'Dashboard summary refresh' }),
-        loadAnalytics({ silent: true }),
-      ]).finally(() => {
-        if (isTrackedRequestCurrent(refreshRequestRef, refreshId)) {
-          setSilentRefresh(false)
-        }
-      })
-    }
-  }, [isActive, loadAnalytics, loadSummary, syncChannel?.channel, syncChannel?.ts])
+  const refreshFromSync = () => {
+    const refreshId = beginTrackedRequest(refreshRequestRef)
+    setSilentRefresh(true)
+    Promise.allSettled([
+      loadSummary({ label: 'Dashboard summary refresh' }),
+      loadAnalytics({ silent: true }),
+    ]).finally(() => {
+      if (isTrackedRequestCurrent(refreshRequestRef, refreshId)) {
+        setSilentRefresh(false)
+      }
+    })
+  }
 
   useEffect(() => () => {
     invalidateTrackedRequest(summaryRequestRef)
@@ -1334,18 +1322,18 @@ export default function Dashboard() {
     })) as ImportFileSummary[]
   }
 
+  // Only the newest reading is shown: one that began earlier may end later.
+  const importsReadRef = useRef(0)
+  const loadRecentImportFiles = useCallback(() => {
+    const read = ++importsReadRef.current
+    listImportJobs({ limit: IMPORT_JOBS_SHARED_LIMIT })
+      .then((result) => { if (read === importsReadRef.current) setRecentImportFiles(mapRecentImportJobs(result)) })
+      .catch(() => { /* non-critical widget -- silently leave the list as-is on failure, the card itself still renders with a no-data/error-tolerant state below */ })
+      .finally(() => { if (read === importsReadRef.current) setRecentImportFilesLoading(false) })
+  }, [])
+
   useEffect(() => {
     if (!isActive) return
-    let cancelled = false
-    const loadRecentImportFiles = () => {
-      listImportJobs({ limit: IMPORT_JOBS_SHARED_LIMIT })
-        .then((result) => {
-          if (cancelled) return
-          setRecentImportFiles(mapRecentImportJobs(result))
-        })
-        .catch(() => { /* non-critical widget -- silently leave the list as-is on failure, the card itself still renders with a no-data/error-tolerant state below */ })
-        .finally(() => { if (!cancelled) setRecentImportFilesLoading(false) })
-    }
     loadRecentImportFiles()
     const onActivity = () => loadRecentImportFiles()
     window.addEventListener('import-job:activity', onActivity)
@@ -1358,28 +1346,18 @@ export default function Dashboard() {
     // the same sync-channel signal the rest of the Dashboard reacts to
     // above (see the effect right below this one).
     return () => {
-      cancelled = true
+      importsReadRef.current += 1
       window.removeEventListener('import-job:activity', onActivity)
       stopPush()
     }
-  }, [isActive])
+  }, [isActive, loadRecentImportFiles])
 
   // Imports finished on another tab or device arrive as the Worker's
   // { action: 'import' } push (effect above). Re-reading on every products/
   // inventory/sales event re-read import jobs after each sale at a till
   // (G39 item 7), so the only other catch-up is a resume after a socket gap,
   // when a push may have been missed.
-  useEffect(() => {
-    if (!isActive || syncChannel?.channel !== 'dashboard' || syncChannel.reason !== FOREGROUND_RESUME_GAP_REASON) return
-    let cancelled = false
-    listImportJobs({ limit: IMPORT_JOBS_SHARED_LIMIT })
-      .then((result) => {
-        if (cancelled) return
-        setRecentImportFiles(mapRecentImportJobs(result))
-      })
-      .catch(() => { /* non-critical widget -- silently leave it as-is on failure */ })
-    return () => { cancelled = true }
-  }, [isActive, syncChannel?.channel, syncChannel?.reason, syncChannel?.ts])
+  useDashboardSync(isActive, refreshFromSync, loadRecentImportFiles)
 
   const summaryReady = isDashboardSummaryPayload(summary)
   const analyticsReady = isDashboardAnalyticsPayload(analytics)
@@ -1633,7 +1611,7 @@ export default function Dashboard() {
       details: [
         { label: t('category') || 'Category', value: item.category || '--' },
         { label: translateOr('expiry_date', 'Expiry date'), value: item.expiry_date || '--' },
-        Number.isFinite(days) ? { label: translateOr('days_until_expiry', 'Days until expiry'), value: days < 0 ? `${Math.abs(days)} ${translateOr('days_overdue', 'overdue')}` : days } : null,
+        item.days_until_expiry === null ? { label: translateOr('note', 'Note'), value: translateOr('check_this_date', 'Check this date', 'សូមពិនិត្យកាលបរិច្ឆេទនេះ') } : Number.isFinite(days) ? { label: translateOr('days_until_expiry', 'Days until expiry'), value: days < 0 ? `${Math.abs(days)} ${translateOr('days_overdue', 'overdue')}` : days } : null,
       ].filter(Boolean) as Array<{ label: ReactNode; value: ReactNode }>,
     })
   }, [t, translateOr])
@@ -2702,7 +2680,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
               onClick={() => { setExpiryAlertsListOpen(false); openExpiryDetail(item) }}
             >
               <div className="min-w-0 break-words text-sm text-gray-700 dark:text-gray-300">{item.name}</div>
-              <span className={`shrink-0 ${Number(item.days_until_expiry || 0) < 0 ? 'badge-red' : 'badge-yellow'}`}>{item.expiry_date}</span>
+              <ExpiryBadge item={item} translateOr={translateOr} />
             </button>
           )}
         />
