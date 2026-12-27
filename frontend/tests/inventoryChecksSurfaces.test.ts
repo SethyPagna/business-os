@@ -79,7 +79,8 @@ const doubles = {
       if (productGate) await productGate
       return productsBody(params)
     },
-    readInventoryCheckTasks: async () => ({ branchId: 1, version: 'k1:1', items: [], capabilities: { issue: false, work: true, maxProducts: 300, maxOpenTasks: 30 } }),
+    readInventoryCheckTasks: async (asked: string | number) => { const ids = String(asked).split(',').map(Number); return { branchId: ids[0], ...(ids.length > 1 ? { branchIds: ids } : {}), version: 'k1:1', items: [], capabilities: { issue: false, work: true, maxProducts: 300, maxOpenTasks: 30 } } },
+    readInventoryCheckOutsideCounts: async () => ({ view: 'outside', active: [], items: [], total: 0, page: 1, pageSize: 20 }),
     readInventoryCheckSessions: async (params: Record<string, unknown>) => { sessionReads.push(params); return { items: sessionList, total: sessionTotal || sessionList.length, page: Number(params.page) || 1, pageSize: 20, ...(sessionApprovals ? { approvals: true } : {}) } },
     readInventoryCheckSession: async () => ({ item: selected, items: members }),
     readInventoryCheckHistory: async () => {
@@ -229,12 +230,12 @@ try {
     await noProducts.click(emptyClear(noProducts, pack.clear)[0])
     assert.equal(productReads.at(-1)?.brand, '', `${language}: Clear resets the chosen brand`)
     await noProducts.unmount()
-    // The third section is Tasks (the Issues list is gone). With no branch chosen the board says so, in both languages; an old Issues link lands there.
+    // The third section is Tasks (the Issues list is gone). With no branch chosen the board looks at all of them (A240), in both languages; an old Issues link lands there.
     products = [product(12, 'Row twelve', { barcode: '885000111', brand: 'Brand B' }), product(13, 'Row thirteen')]
     goTo('issues')
     const tasksCold = await mount()
     assert.equal(tasksCold.button(pack.inventory_check_tasks).getAttribute('aria-pressed'), 'true', `${language}: the old Issues link selects Tasks`)
-    assert.ok(tasksCold.text().includes(pack.inventory_check_count_blocked_branch), `${language}: the Tasks board with no branch chosen says so`)
+    assert.ok(tasksCold.text().includes(pack.all_branches), `${language}: the board with no branch chosen looks at all of them`)
     assert.equal(tasksCold.findAll(node => node.getAttribute('data-inventory-check-row') !== null).length, 0, `${language}: the board draws no product rows`)
     await tasksCold.unmount()
   }
