@@ -94,7 +94,7 @@ const VERDICT = {
     '409 headerConflict': 'no', '409 write_conflict': 'no', '500 unexpectedFailureBody': 'ask', '200 committedMutationResponse': 'saved', '400 delivery_cost_unchanged': 'no', '400 delivery_fee_unchanged': 'no', '400 sale_line_required': 'no',
     '404 sale_line_not_found': 'no', '400 SALE_BRANCH_MISMATCH_BODY': 'no', '409 refusal': 'no', '409 historical_line_total_review_needed': 'no', '409 sale_pricing_quote_conflict': 'no', '409 sale_last_line_remove_refused': 'no',
     '400 sale_use_remove': 'no', '409 insufficient_stock_for_item': 'no', '400 sale_units_add_required': 'no', '400 sale_units_remove_required': 'no', '400 sale_replacement_required': 'no', '400 sale_replacement_qty_required': 'no',
-    '400 error.code': 'no', '409 error.code': 'no',
+    '400 error.code': 'no', '409 error.code': 'no', '409 DAMAGED_STOCK_NO_ROOM': 'no', '409 damagedRefusal': 'no',
   },
 }
 for (const [name, found] of [['items', items.list], ['amendments', amendments.list]]) {
