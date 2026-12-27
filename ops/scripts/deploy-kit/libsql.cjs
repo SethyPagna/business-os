@@ -138,7 +138,7 @@ async function pipeline({ env, token, requests, fetchImpl = fetch, write = false
     throw new TursoError(`The database refused the request (HTTP ${status}).`)
   }
   const body = await response.json().catch(() => null)
-  if (!body || !Array.isArray(body.results) || body.results.length !== requests.length + 1) throw noAnswer('The database answer could not be read.')
+  if (!body || !Array.isArray(body.results) || body.results.length !== requests.length + 1 || typeof body.results[0]?.type !== 'string') throw noAnswer('The database answer could not be read.')
   return body.results
 }
 

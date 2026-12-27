@@ -186,6 +186,8 @@ async function unknownResults() {
     'a redirect': after(307),
     'an unreadable answer': async (send) => { await send(); return new Response('<html>bad gateway</html>') },
     'a short answer': async () => new Response(JSON.stringify({ results: [] })),
+    'no first result': async () => new Response(JSON.stringify({ results: [null, null] })),
+    'a first result that is not an object': async () => new Response(JSON.stringify({ results: [0, { type: 'ok', response: { type: 'close' } }] })),
     'an error answer with no code': failure(null),
     'busy': failure('SQLITE_BUSY'),
     'COMMIT failed, nothing to roll back': batchAnswer(1, { 3: { code: 'SQLITE_BUSY', message: planted }, 4: { code: 'SQLITE_ERROR', message: 'no transaction' } }),
@@ -245,6 +247,7 @@ async function unknownUpdate() {
     'the answer is lost after it ran': async (send) => { await send(); throw new TypeError('fetch failed') },
     'HTTP 500 after it ran': async (send) => { await send(); return new Response('', { status: 500 }) },
     'an unreadable answer': async (send) => { await send(); return new Response('x') },
+    'no first result': async (send) => { await send(); return new Response(JSON.stringify({ results: [null, null] })) },
     'an error answer with no code': async (send) => { await send(); return new Response(JSON.stringify({ results: [{ type: 'error', error: { message: 'x', code: null } }, { type: 'ok', response: { type: 'close' } }] })) },
   })) {
     const db = turso()
