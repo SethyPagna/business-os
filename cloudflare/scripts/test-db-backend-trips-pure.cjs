@@ -170,17 +170,52 @@ const hopelessFor = (chosen, sent) => (send, url, init) => new Promise((resolve,
   init.signal.addEventListener('abort', () => { clearTimeout(open); reject(init.signal.reason) })
 })
 
+/** Counts the requests that are open at once, and how often each read was sent. */
+const watched = (transport, seen) => (send, url, init) => {
+  seen.open += 1
+  seen.most = Math.max(seen.most, seen.open)
+  seen.calls += 1
+  for (const stmt of statementsOf(init.body)) seen.sent.set(Number(stmt.args[0].value), (seen.sent.get(Number(stmt.args[0].value)) || 0) + 1)
+  return transport(send, url, init).finally(() => { seen.open -= 1 })
+}
+const nothingSeen = () => ({ open: 0, most: 0, calls: 0, sent: new Map() })
+
+async function fifty(transport, limit, sources) {
+  const seen = nothingSeen()
+  const world = rig(sources, { transport: watched(transport, seen), timeoutMs: limit })
+  const started = performance.now()
+  const settled = await world.run(() => Promise.allSettled(ids(50).map(world.read)))
+  const took = (performance.now() - started) / limit
+  assert.ok(seen.most <= 6, `${seen.most} requests open at once`)
+  assert.ok(Math.max(...seen.sent.values()) <= 2, 'no read is asked alone twice')
+  const lost = settled.filter((s) => s.status === 'rejected')
+  assert.ok(lost.every((s) => s.reason.code === 'network' && s.reason.waited === true), 'what is not answered fails as unavailable and is not repeated')
+  return { seen, took, answered: settled.length - lost.length }
+}
+
 async function oneDeadline(sources) {
   const limit = 500
-  const sent = []
-  const slowOnes = rig(sources, { transport: hopelessFor((id) => id % 6 === 1, sent), timeoutMs: limit })
-  const started = performance.now()
-  const settled = await slowOnes.run(() => Promise.allSettled(ids(50).map(slowOnes.read)))
-  const took = performance.now() - started
-  assert.ok(took < 3 * limit, `one hopeless read in every six settles in ${(took / limit).toFixed(1)} limits`)
-  assert.deepEqual(settled.slice(1, 6).map((s) => s.value), ids(5, 2).map((i) => `v${i}`), 'the quick reads asked in time are answered')
-  assert.equal(sent.length, 1 + 6, 'no read is sent after the time is spent')
-  assert.ok(settled.filter((s) => s.status === 'rejected').every((s) => s.reason.code === 'network'), 'the rest fail as unavailable')
+  // One hopeless read holds one place, not its five neighbours' places.
+  for (const hopeless of [[1], [1, 2]]) {
+    const run = await fifty(hopelessFor((id) => hopeless.includes(id), []), limit, sources)
+    assert.equal(run.answered, 50 - hopeless.length, `${hopeless.length} hopeless: ${run.answered} of 50 answered`)
+    assert.ok(run.took < 2.6, `the trip and one limit: ${run.took.toFixed(1)} limits`)
+  }
+
+  // A silent database: the trip and six reads, then nothing more.
+  const silentRun = await fifty(hopelessFor(() => true, []), limit, sources)
+  assert.equal(silentRun.answered, 0)
+  assert.equal(silentRun.seen.calls, 1 + 6)
+  assert.ok(silentRun.took < 2.6, `${silentRun.took.toFixed(1)} limits`)
+
+  // Six reads lost at once with none answered is silence too, however early they are lost.
+  const dropped = await fifty((send, url, init) => Promise.reject(new TypeError('fetch failed')), limit, sources)
+  assert.equal(dropped.seen.calls, 1 + 6)
+
+  // The limit runs out in the middle: every caller gets an answer of some kind, and none hangs.
+  const cut = await fifty(slow(limit / 5, []), limit, sources)
+  assert.ok(cut.answered > 6 && cut.answered < 50, `${cut.answered} answered before the limit`)
+  assert.ok(cut.took < 2.6, `${cut.took.toFixed(1)} limits`)
 
   // The same through lib/db.ts, which repeats a failed read unless the wait is already spent.
   const calls = []

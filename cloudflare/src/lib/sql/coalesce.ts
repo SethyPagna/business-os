@@ -31,27 +31,40 @@ export function withReadTrips<T>(run: () => T): T {
 }
 
 export function coalesceReads(driver: SqlDriver, limitMs = LIBSQL_DEFAULT_TIMEOUT_MS): SqlDriver {
-  // Each failed read of a shared trip, alone, once. Only reads are ever queued, so no write can be repeated here. They share
-  // one time limit, and a group in which nothing is answered ends it: the database is silent, and is not waited for read by read.
-  const sendAlone = async (failed: Array<{ one: Waiting; outcome: SqlError }>, limit: number) => {
+  // Each failed read of a shared trip, alone, once, six at once: a place that comes free takes the next read. Only reads are
+  // ever queued, so no write can be repeated here. They share one time limit. Until one is answered only six are sent: a
+  // database that answers none of them is silent, and is not waited for read by read.
+  const sendAlone = (failed: Array<{ one: Waiting; outcome: SqlError }>, limit: number) => new Promise<void>((done) => {
     const deadline = performance.now() + limit
     // lib/db.ts must not repeat these: the read was asked twice, or the time for asking it is spent.
     const spent = (outcome: StmtResult | SqlError) => (sharedFailure(outcome) ? Object.assign(outcome as SqlError, { waited: true }) : outcome)
-    let silent = false
-    for (let from = 0; from < failed.length; from += ALONE_AT_ONCE) {
-      const group = failed.slice(from, from + ALONE_AT_ONCE)
-      const left = deadline - performance.now()
-      if (silent || left <= 0) {
-        group.forEach(({ one, outcome }) => one.resolve(spent(outcome)))
-        continue
+    let next = 0
+    let open = 0
+    let answered = false
+    const fill = () => {
+      while (open < ALONE_AT_ONCE && next < failed.length && (answered || next < ALONE_AT_ONCE)) {
+        const left = deadline - performance.now()
+        if (left <= 0) break
+        const { one } = failed[next++]
+        open += 1
+        driver.independent([one.stmt], { ...one.options, timeoutMs: Math.min(one.options?.timeoutMs ?? left, left) }).then(
+          ([outcome]) => {
+            if (!(outcome instanceof SqlError && outcome.code === 'network')) answered = true
+            one.resolve(spent(outcome))
+          },
+          (error) => one.reject(error),
+        ).then(() => {
+          open -= 1
+          fill()
+        })
       }
-      const unanswered = await Promise.all(group.map(({ one }) => driver.independent([one.stmt], { ...one.options, timeoutMs: Math.min(one.options?.timeoutMs ?? left, left) }).then(
-        ([outcome]) => { one.resolve(spent(outcome)); return outcome instanceof SqlError && outcome.code === 'network' },
-        (error) => { one.reject(error); return true },
-      )))
-      silent = group.length > 1 && unanswered.every(Boolean)
+      if (open > 0) return
+      failed.slice(next).forEach(({ one, outcome }) => one.resolve(spent(outcome)))
+      next = failed.length
+      done()
     }
-  }
+    fill()
+  })
   const send = async (waiting: Waiting[]) => {
     if (waiting.length === 0) return
     const trip = waiting.splice(0)
