@@ -23,7 +23,7 @@ const LOG = "    ;(globalThis.__icIds ||= []).push((options.idsOnly ? 'ids' : 'l
 const LOGP = "  ;(globalThis.__icIds ||= []).push((options.idsOnly ? 'ids' : 'list') + ':page')\n"
 const EDITS = {
   'routes/products.ts': [
-    ['    const limits = getPlanLimits(c.env)\n    const rankedPayload = await searchRestrictedProductsWithIndexFallback(', LOG + '    const limits = getPlanLimits(c.env)\n    const rankedPayload = await searchRestrictedProductsWithIndexFallback('],
+    ['    const rankedPayload = await searchRestrictedProductsWithIndexFallback(', LOG + '    const rankedPayload = await searchRestrictedProductsWithIndexFallback('],
     ['  const baseVersion = await productSearchCacheVersion(c.env, query)\n  const version = restricted ?', LOGP + '  const baseVersion = await productSearchCacheVersion(c.env, query)\n  const version = restricted ?'],
   ],
   'lib/inventoryCheckTaskLimits.ts': [['  return INVENTORY_CHECK_TASK_LIMITS_BY_TIER[resolvePlanTier(env)]', '  return (globalThis as any).__icIdsBig ? { ...INVENTORY_CHECK_TASK_LIMITS_BY_TIER.paid, maxProducts: 5000 } : INVENTORY_CHECK_TASK_LIMITS_BY_TIER[resolvePlanTier(env)]']],
