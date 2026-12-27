@@ -115,8 +115,10 @@ Module._load = function patchedLoad(request, parent, isMain) {
 let route
 try {
   const loaded = { exports: {} }
+  // A module the route loads later (the alarm about a stopped import) is asked for after Module._load is back to normal.
+  const requireLater = (request) => (request.startsWith('../lib/') && Module._load === originalLoad ? fallback : require(request))
   new Function('exports', 'require', 'module', '__filename', '__dirname', output)(
-    loaded.exports, require, loaded, routePath, path.dirname(routePath),
+    loaded.exports, requireLater, loaded, routePath, path.dirname(routePath),
   )
   route = loaded.exports
 } finally {

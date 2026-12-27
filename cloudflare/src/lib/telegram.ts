@@ -76,10 +76,11 @@ type TelegramUpdate = { message?: TelegramMessage }
 // The owner's Telegram forum topics: one settings key per message family,
 // read the same way every other Telegram setting is (generic key/value, no
 // migration). Empty means "send to General", exactly as before this existed.
+// telegram_topic_system: failed jobs, repeated errors and limits (lib/systemAlarm.ts); empty falls back to the summary topic.
+// No comment inside the list: ops/scripts/ops-settings-upsert.mjs reads it.
 export const TELEGRAM_TOPIC_KEYS = [
   'telegram_topic_shift', 'telegram_topic_sales', 'telegram_topic_status', 'telegram_topic_returns',
   'telegram_topic_expenses', 'telegram_topic_stock', 'telegram_topic_reports', 'telegram_topic_alerts',
-  // Failed jobs, repeated errors and limits (lib/systemAlarm.ts); empty falls back to the summary topic.
   'telegram_topic_system',
 ] as const
 export type TelegramTopicKey = typeof TELEGRAM_TOPIC_KEYS[number]
