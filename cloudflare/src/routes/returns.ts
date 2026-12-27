@@ -48,6 +48,7 @@ import {
   planReturnMoney, readSalesReturnMoney, refundCashOut, refundCashUsd, RETURN_REOPENS_PAID_SALE_DEBT, RETURN_REOPENS_PAID_SALE_DEBT_ERROR,
   ReturnMoneyError, saleReturnMoney, saleReturnMoneySql, saleReturnTagWrite,
 } from '../lib/returnRefundSplit'
+import { type CheckedRefund, refundColumnList, refundHeldSql, RefundPartsError, refundValueList, requestedRefund } from '../lib/refundParts'
 import type { SaleReturnState } from '../lib/saleStatusResolution'
 import { refundDrawerKhrSql, refundDrawerUsdSql } from '../lib/shiftReconciliation'
 // A replacement line is an ordinary sale line, so the warehouse may not
@@ -1627,6 +1628,8 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
       ? await db.prepare("SELECT id FROM returns WHERE id=? AND replacement_sale_id=? AND COALESCE(status,'completed')='completed' AND COALESCE(return_scope,'customer')='customer'").get<{ id: number }>([exchangeId, requestedSaleId])
       : undefined
     if (!owner) return c.json({ error: 'This take-back does not belong to that exchange.', code: 'take_back_marker_invalid' }, 400)
+    // Cancelling the exchange splits this refund again (planCreditReversals): what it pays back is not known yet.
+    if (canonicalIntent.refund_payments !== undefined) return c.json({ error: 'Taking an exchange back names no refund methods.', code: 'return_refund_parts_exchange' }, 400)
   }
 
   // A money-v1 return with replacement lines is the one-step exchange (owner, 22 Oct 2026). It reads once and writes set-based so a Free
@@ -1796,7 +1799,8 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
   // then) and every new row says so; while every branch is active this is the
   // identity (nothing below changes).
   const recordedBranchId = Number(body.branch_id || saleMeta?.branch_id || replacementInputsRaw[0]?.branch_id) || null
-  const branchDirectory = await db.prepare(`SELECT ${BRANCH_EFFECT_COLUMNS_SQL}, ${branchCashShiftColumnsSql()}, (SELECT value FROM settings WHERE key = 'pos_payment_method_kinds') AS method_kinds FROM branches`).all<BranchEffectRow & { cash_shift?: string | null; cash_shift_all?: string | null; method_kinds?: string | null }>({ shiftUserId: user.id })
+  const namesRefundMethods = canonicalIntent.refund_payments !== undefined
+  const branchDirectory = await db.prepare(`SELECT ${BRANCH_EFFECT_COLUMNS_SQL}, ${branchCashShiftColumnsSql()}, (SELECT value FROM settings WHERE key = 'pos_payment_method_kinds') AS method_kinds${namesRefundMethods ? ", (SELECT value FROM settings WHERE key = 'pos_payment_methods') AS methods" : ''} FROM branches`).all<BranchEffectRow & { cash_shift?: string | null; cash_shift_all?: string | null; method_kinds?: string | null; methods?: string | null }>({ shiftUserId: user.id })
   const cashShiftOf = (branch: number | null) => pickCashShiftProbe(branchDirectory, branch)
   const redirectTarget = branchRedirectTarget(c)
   let headerEffect: BranchEffect | null = null
@@ -1962,7 +1966,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
 
   // The refund first lowers what the customer still owes (owner, 29 Sep 2026);
   // only the rest is cash, paid in the currency the till chose.
-  const refundCurrency = canonicalIntent.refund_currency === 'KHR' ? 'KHR' : 'USD'
+  let refundCurrency: 'USD' | 'KHR' = canonicalIntent.refund_currency === 'KHR' ? 'KHR' : 'USD'
   let owedReductionUsd = 0
   // Finding E (owner, 20 Oct 2026): a replacement on a sale that reads Not Paid
   // is itself Not Paid -- no tender is invented. The return lowers the debt
@@ -1984,12 +1988,23 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     }
   }
   const cashRefundUsd = refundCashUsd(totalRefundUsd, owedReductionUsd)
+  // The methods the refund was paid back by (owner, 27 Dec 2026). A page from before names none: all cash in one currency, as it always was.
+  const refundRate = customerReturnV1Plan ? Number(customerReturnV1Plan.authority.sale.exchange_rate) : returnExchangeRate
+  let refund: CheckedRefund | null = null
+  try {
+    refund = requestedRefund(canonicalIntent, { dueUsd: cashRefundUsd, rate: refundRate, methods: branchDirectory[0]?.methods, kinds: branchDirectory[0]?.method_kinds })
+  } catch (error) {
+    if (error instanceof RefundPartsError) return c.json({ error: error.message, code: error.code, params: error.params }, 400)
+    throw error
+  }
+  if (refund) refundCurrency = refund.currency
   // R40 (owner, 27 Nov 2026): cash handed back needs an open shift at the branch the refund leaves from. A return that only lowers a Not Paid debt has no cash share.
-  const refundShiftRefused = cashRefundUsd > 0
-    ? cashShiftRefusal({ probe: cashShiftOf(branchId), user, cash: { usd: cashRefundUsd, khr: 0 }, branchId: branchId ?? null, direction: 'out' })
+  const cashOut = refund ? refund.cash : { usd: cashRefundUsd, khr: 0 }
+  const refundShiftRefused = cashOut.usd > 0 || cashOut.khr > 0
+    ? cashShiftRefusal({ probe: cashShiftOf(branchId), user, cash: cashOut, branchId: branchId ?? null, direction: 'out' })
     : null
   if (refundShiftRefused) return c.json(refundShiftRefused, 409)
-  if (refundCurrency === 'KHR' && cashRefundUsd > 0 && !(Number(totalRefundKhr) > 0)) {
+  if (!refund && refundCurrency === 'KHR' && cashRefundUsd > 0 && !(Number(totalRefundKhr) > 0)) {
     return c.json({ error: 'This return has no riel price to refund in riel. Refund it in dollars.', code: 'return_refund_khr_unavailable' }, 400)
   }
 
@@ -2277,12 +2292,12 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
       return_number,client_request_id,sale_id,receipt_number,cashier_id,cashier_name,
       customer_id,customer_name,branch_id,branch_name,return_scope,reason,return_type,
       notes,total_refund_usd,total_refund_khr,exchange_rate,status,search_normalized,
-      money_precision_version,calculated_refund_usd,rounding_adjustment_usd,refund_currency,owed_reduction_usd${addressedBranchName ? ',addressed_branch_name' : ''}
+      money_precision_version,calculated_refund_usd,rounding_adjustment_usd,refund_currency,owed_reduction_usd${addressedBranchName ? ',addressed_branch_name' : ''}${refundColumnList(refund)}
     ) VALUES(
       @return_number,@returnClientRequestId,@sale_id,@receipt_number,@cashier_id,@cashier_name,
       @customer_id,@customer_name,@branch_id,@branch_name,'customer',@reason,@return_type,
       @notes,@total_refund_usd,@total_refund_khr,@exchange_rate,'completed',@search_normalized,
-      @money_precision_version,@calculated_refund_usd,@rounding_adjustment_usd,@refund_currency,@owed_reduction_usd${addressedBranchName ? ',@addressed_branch_name' : ''}
+      @money_precision_version,@calculated_refund_usd,@rounding_adjustment_usd,@refund_currency,@owed_reduction_usd${addressedBranchName ? ',@addressed_branch_name' : ''}${refundValueList(refund)}
     )`,
     params: {
       return_number: returnNumber, returnClientRequestId: clientRequestId, sale_id: requestedSaleId,
@@ -2296,10 +2311,8 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
       ...(addressedBranchName ? { addressed_branch_name: addressedBranchName } : {}),
       return_type: String(canonicalIntent.return_type), notes: canonicalIntent.notes,
       total_refund_usd: totalRefundUsd, total_refund_khr: totalRefundKhr,
-      refund_currency: refundCurrency, owed_reduction_usd: owedReductionUsd,
-      exchange_rate: customerReturnV1Plan
-        ? Number(customerReturnV1Plan.authority.sale.exchange_rate)
-        : returnExchangeRate,
+      refund_currency: refundCurrency, owed_reduction_usd: owedReductionUsd, ...refund?.columns,
+      exchange_rate: refundRate,
       money_precision_version: isMoneyV1 ? 1 : 0,
       calculated_refund_usd: customerReturnV1Plan?.quote.calculated_refund_usd ?? null,
       rounding_adjustment_usd: customerReturnV1Plan?.quote.rounding_adjustment_usd ?? 0,
@@ -2592,6 +2605,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     movements: movementCount, event: eventBytes > 0 ? 1 : 0,
     sale_status: saleStatusAfter, tag: tagWrite ? { value: projectedTag } : null, branch_stock: branchSnapshots, batch_stock: batchSnapshots,
     money: { refund_currency: refundCurrency, owed_reduction_usd: owedReductionUsd },
+    ...(refund ? { refund: refund.columns } : {}),
     v1_header: customerReturnV1Plan ? {
       money_precision_version: 1,
       calculated_refund_usd: customerReturnV1Plan.quote.calculated_refund_usd,
@@ -2634,7 +2648,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     AND (json_type(@expectedJson,'$.sale_status')='null' OR COALESCE((SELECT sale_status FROM sales WHERE id=@saleId),'completed')=json_extract(@expectedJson,'$.sale_status'))
     AND (json_type(@expectedJson,'$.tag')='null' OR (SELECT return_state FROM sales WHERE id=@saleId) IS json_extract(@expectedJson,'$.tag.value'))
     AND EXISTS(SELECT 1 FROM returns r WHERE r.id=${returnIdExpression} AND r.refund_currency=json_extract(@expectedJson,'$.money.refund_currency')
-      AND r.owed_reduction_usd=json_extract(@expectedJson,'$.money.owed_reduction_usd'))
+      AND r.owed_reduction_usd=json_extract(@expectedJson,'$.money.owed_reduction_usd')${refund ? ` AND ${refundHeldSql('r', '@expectedJson', '$.refund')}` : ''})
     AND NOT EXISTS(SELECT 1 FROM json_each(@expectedJson,'$.branch_stock') j
       WHERE COALESCE((SELECT quantity FROM branch_stock WHERE product_id=json_extract(j.value,'$.product_id')
         AND branch_id=json_extract(j.value,'$.branch_id')),0)!=json_extract(j.value,'$.after'))
@@ -2734,7 +2748,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     party: body.customer_name || saleMeta?.customer_name || null, branch: branchName, reason,
     returnType: String(canonicalIntent.return_type), by: actorSnapshot(user),
     // What left the till, in the currency it left in, beside the debt the return lowered.
-    ...(owedReductionUsd === 0 && refundCurrency === 'USD' ? { refundUsd: totalRefundUsd, refundKhr: totalRefundKhr } : {
+    ...(refund ? { refundUsd: refund.paid.usd, refundKhr: refund.paid.khr, debtLoweredUsd: owedReductionUsd } : owedReductionUsd === 0 && refundCurrency === 'USD' ? { refundUsd: totalRefundUsd, refundKhr: totalRefundKhr } : {
       refundUsd: refundCurrency === 'USD' ? cashRefundUsd : 0,
       refundKhr: refundCurrency === 'KHR' ? refundCashOut({ total_refund_usd: totalRefundUsd, total_refund_khr: totalRefundKhr, owed_reduction_usd: owedReductionUsd, refund_currency: 'KHR' }).khr : 0,
       debtLoweredUsd: owedReductionUsd,

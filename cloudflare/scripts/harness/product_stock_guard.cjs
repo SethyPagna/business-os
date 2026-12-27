@@ -33,6 +33,8 @@ function withProductStockGuard(nextRequire) {
     if (name === 'productStockGuard') return productStockGuard
     if (name === 'stockTransaction') return stockTransaction
     if (name === 'removedProducts') return removedProducts
+    // No request of these fixtures names refund methods; test-refund-parts-pure.cjs runs the real module.
+    if (name === 'refundParts') return { requestedRefund: () => null, storedRefund: () => null, refundColumnList: () => '', refundValueList: () => '', refundHeldSql: () => '1', RefundPartsError: class extends Error {} }
     if (name === 'supplierReturnDates') return loadDependency(name, { './moneyPrecision': loadDependency('moneyPrecision'), './productBatches': nextRequire('../lib/productBatches') })
     return withFixStockHoldStub(nextRequire)(request)
   }
