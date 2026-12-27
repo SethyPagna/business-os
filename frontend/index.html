@@ -305,6 +305,26 @@
         min-height: 100dvh; /* installed on an iPad, 100vh is taller than the page by the status bar: the document then scrolls */
         background: #f5f7fb;
       }
+      /* Installed on an iPhone or iPad, the system blurs the top of the page unless something full-width and solid is fixed there.
+         The top bar is that only while it shows (not on an iPad held sideways). This strip paints nothing: the system reads its colour.
+         It must stand here from the first frame and never be hidden. Colours: --nav-surface in nav-chrome.css. */
+      @supports (-webkit-touch-callout: none) {
+        @media (display-mode: standalone) {
+          [data-business-os-initial-route="admin"] .top-edge {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 12px;
+            z-index: 2147483647;
+            pointer-events: none;
+            background-color: #fffdf8;
+            -webkit-background-clip: text;
+            background-clip: text;
+          }
+          .dark[data-business-os-initial-route="admin"] .top-edge { background-color: #141414; }
+        }
+      }
       .business-os-initial-shell {
         position: fixed;
         inset: 0;
@@ -378,6 +398,7 @@
     </style>
   </head>
   <body>
+    <div class="top-edge" aria-hidden="true"></div>
     <div id="root">
       <div class="business-os-initial-shell" role="status" aria-live="polite">
         <div class="business-os-initial-panel">
