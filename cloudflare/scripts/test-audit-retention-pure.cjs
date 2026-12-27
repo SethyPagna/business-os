@@ -99,15 +99,19 @@ const CUTOFF = '2026-09-01 00:00:00'
   // Controls that must still expire: the same action names on entities the rule does not name.
   insert.run(200, 'shift.close', 'settings', null, 5, JSON.stringify({ request }), null, null, OLD)
   insert.run(201, 'update', 'settings', 'bulk-price-adjust', 21, JSON.stringify(priceReceipt), '{"rows_touched":0}', '{"rows_touched":2}', OLD)
-  insert.run(202, 'delete', 'product', '7', 21, '{}', null, null, OLD)
+  insert.run(202, 'wire_images', 'product', '7', 21, '{}', null, null, OLD)
+  // Owner, 27 Dec 2026: the rows that hold a replaced or removed note, phone, address or reason stay.
+  insert.run(300, 'update', 'customer', '7', 21, '{"name":"A"}', '{"notes":"Old words"}', '{"notes":"New words"}', OLD)
+  insert.run(301, 'delete', 'supplier', '7', 21, '{"name":"A"}', '{"notes":"Old words"}', null, OLD)
+  insert.run(302, 'delete', 'product', '7', 21, '{"reason":"Expired"}', null, null, OLD)
   insert.run(203, 'update', 'settings', null, 5, '{}', null, null, '2026-09-07 00:00:00')
 
   const result = sqlite.prepare(shipped).run({ cutoff: CUTOFF })
   assert.equal(result.changes, 3, 'only the old rows of entities outside the rule expire')
   assert.deepEqual(
     sqlite.prepare('SELECT id FROM audit_logs ORDER BY id').all().map((row) => row.id),
-    [10, 11, 12, 13, 14, 15, 16, 17, 18, 100, 101, 102, 203],
-    'every shift_session row and every product update survives; settings rows and a product delete expire',
+    [10, 11, 12, 13, 14, 15, 16, 17, 18, 100, 101, 102, 203, 300, 301, 302],
+    'every shift_session row, product update and row with a replaced or removed note survives; settings rows and a picture change expire',
   )
   sqlite.close()
 }
@@ -164,7 +168,12 @@ const wrongRows = (outcome) => outcome.filter((row) => !row.recent || row.old !=
     { entity: 'brand', action: 'brand_rename_undo', kept: false },
     { entity: 'brand', action: 'brand_rename_redo', kept: false },
     { entity: 'brand', action: 'action_undo', kept: false },
-    { entity: 'branch', action: 'action_redo', kept: false },
+    { entity: 'branch', action: 'action_redo', kept: true },
+    { entity: ' Customer ', action: 'update', kept: true },
+    { entity: null, table: 'supplier', action: 'update', kept: true },
+    { entity: 'customer', action: null, kept: false },
+    { entity: 'customer', action: 'update_seen', kept: false },
+    { entity: 'supplier', action: 'rename', kept: false },
     { entity: 'customer', action: 'customer_gender_restore_undo', kept: false },
     { entity: 'settings', action: 'action_undo', kept: false },
     { entity: 'product', action: 'action_undo', kept: true },
@@ -178,10 +187,11 @@ const wrongRows = (outcome) => outcome.filter((row) => !row.recent || row.old !=
     { entity: 'brand', action: 'redo', kept: false },
     { entity: 'pending_action', action: 'approve', details: '{"section":"fees"}', kept: true },
     { entity: 'pending_action', action: 'approve', details: '{"section":"products"}', kept: true },
-    { entity: 'pending_action', action: 'approve', details: '{"section":"branches"}', kept: false },
-    { entity: 'pending_action', action: 'approve', details: '{broken', kept: false },
-    { entity: 'pending_action', action: 'reject', details: '{"section":"products"}', kept: false },
-    { entity: 'pending_action', action: 'reject', details: '{broken', kept: false },
+    { entity: 'pending_action', action: 'approve', details: '{"section":"branches"}', kept: true },
+    { entity: 'pending_action', action: 'approve', details: '{broken', kept: true },
+    { entity: 'pending_action', action: 'reject', details: '{"section":"products"}', kept: true },
+    { entity: 'pending_action', action: 'reject', details: '{broken', kept: true },
+    { entity: 'pending_action', action: 'viewed', details: '{"section":"products"}', kept: false },
     { entity: 'settings', action: 'adjust', details: '{"note":"stock_revert"}', kept: false },
     { entity: 'users', action: 'update', kept: true },
     { entity: 'user', action: 'login', kept: false },
@@ -203,13 +213,14 @@ const wrongRows = (outcome) => outcome.filter((row) => !row.recent || row.old !=
       .replace("IN ('create', 'update', 'cost_override', 'catalog_cost_recompute_backfill')", "IN ('create')"),
     'every undo and redo kept, whatever entity it replayed': shipped.replace("IN ('product', 'products', 'action_history', '')", "LIKE '%'"),
     'no undo or redo kept (product and unknown-entity replays expire)': shipped.replace("IN ('product', 'products', 'action_history', '')", "IN ('no_such_entity')"),
+    'the rule before 27 Dec (a replaced contact note, a removed product\'s reason and a rejection expire)': shipped.replace(/\n\s*AND NOT \(\(LOWER\([^\n]*\n(?:\s*OR \(LOWER\([^\n]*\n)*/, '\n'),
     'every user row kept (sign-ins included)': mutate(`\n      AND NOT (${shipped.match(clause)[0].replace(/AND NOT \(/, '').replace(/\)\s*$/, '')} OR entity IN ('user', 'users'))\n`),
   }
   for (const [name, sql] of Object.entries(wrong)) {
     assert.notEqual(sql, shipped, `${name}: the mutation applied`)
     assert.notDeepEqual(wrongRows(runPolicy(sql, rows)), [], `${name} must not satisfy the ruling`)
   }
-  console.log('audit retention 14 Oct: every kept-forever class survives, every other old row expires; 8 wrong policies rejected')
+  console.log(`audit retention 14 Oct and 27 Dec: every kept-forever class survives, every other old row expires; ${Object.keys(wrong).length} wrong policies rejected`)
 }
 
 /// ---- DRIFT: every audit write in the source is classified, read from the syntax tree --------------------------------------
