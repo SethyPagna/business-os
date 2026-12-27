@@ -6,7 +6,7 @@ const Database = require('better-sqlite3')
 const source = fs.readFileSync(path.join(__dirname, '../src/routes/sales.ts'), 'utf8')
 // Execute the actual list query and actual response mapper. Fail closed if
 // either moves or stops being extractable; a copied facsimile is not parity.
-const query = source.match(/const sales = await db\.prepare\(`([\s\S]*?linked_driver_name[\s\S]*?)`\)\.all<SaleRow>\(params\)/)?.[1]
+const query = source.match(/const readPage = \([^\n]*\) => db\.prepare\(`([\s\S]*?linked_driver_name[\s\S]*?)`\)\.all<SaleRow>\(values\)/)?.[1]
 assert.ok(query, 'driver-enriched sales list SQL was not found')
 const mapStart = source.indexOf('return Promise.all(sales.map(async(sale) => {')
 const mapEnd = source.indexOf('\n    }))', mapStart)
@@ -42,7 +42,7 @@ delivery_contact_name TEXT, delivery_contact_phone TEXT, sale_status TEXT);
 INSERT INTO delivery_contacts VALUES(1,'ដារ៉ា','0012034567');
 INSERT INTO sales VALUES(1,NULL,1,1,NULL,'  ','completed'),(2,NULL,1,1,'Original name','000123','completed'),
 (3,NULL,1,0,NULL,NULL,'completed'),(4,NULL,99,1,NULL,NULL,'completed'),(5,NULL,1,1,'','00456','completed');`)
-const sql = query.replace("${where.join(' AND ')}", '1=1').replace('${orderSql}', 's.id ASC')
+const sql = query.replace("${conditions.join(' AND ')}", '1=1').replace('${orderSql}', 's.id ASC')
 assert.ok(!sql.includes('${'), 'unresolved query template')
 ;(async () => {
 const rows = await shape(db.prepare(sql).all({limit:20,offset:0}), new Map(), new Map(), new Map(), 1,
