@@ -184,6 +184,27 @@ async function places() {
   console.log('PASS kinds differ, and trades are seen at the ends of the row numbers')
 }
 
+/** A mistyped amount or quantity near the 64-bit limit of ten-thousandths is compared like any other. */
+async function huge() {
+  const made = () => {
+    const db = seedShop(seed(migrated()))
+    permitted(db, () => db.exec(`UPDATE sales SET total_khr = 5e14, amount_paid_khr = 5e14 WHERE id IN (990001, 990004);
+      UPDATE sales SET sale_status = 'completed', created_at = '2026-01-05 03:00:00' WHERE id = 990004;
+      UPDATE fees SET amount_khr = 5e14, fee_type = 'expense' WHERE id IN (990001, 990002);
+      UPDATE branch_stock SET quantity = 5e14 WHERE product_id = 991001;
+      UPDATE branch_batch_stock SET quantity = 5e14 WHERE batch_id = 990001`))
+    return db
+  }
+  const data = made()
+  const same = made()
+  assert.deepEqual(await differing(data, same), [], 'equal databases with huge amounts')
+  quietly(same, 'UPDATE fees SET amount_khr = 5e14 - 1 WHERE id = 990001')
+  assert.deepEqual(await differing(data, same), ['fees', 'expenses_by_type'], 'and one riel less is still seen')
+  data.close()
+  same.close()
+  console.log('PASS amounts and quantities of 5e14 are compared without overflow')
+}
+
 async function large() {
   const pair = [new DatabaseSync(':memory:'), new DatabaseSync(':memory:')]
   // Even ids leave room for an extra row inside a part.
@@ -336,7 +357,7 @@ async function largeInTheJob() {
 }
 
 ;(async () => {
-  const all = [names, figures, places, large, blindStatement, inTheJob, largeInTheJob]
+  const all = [names, figures, places, huge, large,blindStatement, inTheJob, largeInTheJob]
   // Names as arguments run those alone, so that a busy laptop can take the file in parts.
   const named = process.argv.slice(2)
   for (const check of all) if (!named.length || named.includes(check.name)) await check()

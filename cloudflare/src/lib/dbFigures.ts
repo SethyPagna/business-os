@@ -75,8 +75,8 @@ export async function compareTablePart(source: SqlDriver, target: SqlDriver, tab
 }
 
 const tenThousandths = (value: string): string => `CAST(round((${value}) * 10000) AS INTEGER)`
-/** Money, units and points as whole ten-thousandths, answered as text: a sum may pass what a JS number holds exactly. */
-const total = (value: string): string => `CAST(coalesce(sum(${tenThousandths(value)}), 0) AS TEXT)`
+/** Money, units and points as whole ten-thousandths, each taken modulo MOD so that one very large amount cannot overflow the sum. */
+const total = (value: string): string => `CAST(coalesce(sum(${tenThousandths(value)} % ${MOD}), 0) AS TEXT)`
 /** A check sum that also follows whose amount it is, so that an amount moved to another owner shows. */
 const owned = (value: string, owner: string): string => `CAST(coalesce(sum(((${tenThousandths(value)} % ${MOD}) * (${owner} % ${MOD})) % ${MOD}), 0) AS TEXT)`
 const count = 'count(*) AS n'
@@ -99,8 +99,8 @@ export const SHOP_FIGURES: readonly ShopFigure[] = Object.freeze([
   { name: 'payments_by_direction', sql: `SELECT coalesce(direction,'') AS direction, ${count}, ${total('amount_paid_usd')} AS a, ${total('amount_paid_khr')} AS b, ${total('change_usd')} AS c, ${owned('amount_paid_usd', 'sale_id')} AS d FROM sale_payment_events GROUP BY 1` },
   { name: 'receivable_totals', sql: `SELECT ${count}, ${total('total_amount_usd')} AS a, ${total('amount_paid_usd')} AS b, ${total('outstanding_balance_usd')} AS c, ${owned('outstanding_balance_usd', 'customer_id')} AS d FROM customer_receivables` },
   { name: 'stock_by_branch', sql: `SELECT branch_id, ${count}, ${total('quantity')} AS a, ${owned('quantity', 'product_id')} AS b FROM branch_stock GROUP BY 1` },
-  { name: 'lot_stock_by_branch', sql: `SELECT branch_id, ${count}, CAST(coalesce(sum(q), 0) AS TEXT) AS a, CAST(coalesce(sum(((q % ${MOD}) * (product_id % ${MOD})) % ${MOD}), 0) AS TEXT) AS b FROM (SELECT b.variant_product_id AS product_id, s.branch_id, sum(${tenThousandths('s.quantity')}) AS q FROM branch_batch_stock s JOIN product_batches b ON b.id = s.batch_id GROUP BY 1, 2) GROUP BY 1` },
-  { name: 'stock_ledgers_differ', sql: `SELECT count(DISTINCT product_id) AS n FROM (SELECT product_id, branch_id FROM (SELECT product_id, branch_id, ${tenThousandths('quantity')} AS q FROM branch_stock UNION ALL SELECT b.variant_product_id, s.branch_id, -${tenThousandths('s.quantity')} FROM branch_batch_stock s JOIN product_batches b ON b.id = s.batch_id) GROUP BY 1, 2 HAVING coalesce(sum(q), 0) <> 0)` },
+  { name: 'lot_stock_by_branch', sql: `SELECT branch_id, ${count}, CAST(coalesce(sum(q % ${MOD}), 0) AS TEXT) AS a, CAST(coalesce(sum(((q % ${MOD}) * (product_id % ${MOD})) % ${MOD}), 0) AS TEXT) AS b FROM (SELECT b.variant_product_id AS product_id, s.branch_id, sum(${tenThousandths('s.quantity')} % ${MOD}) AS q FROM branch_batch_stock s JOIN product_batches b ON b.id = s.batch_id GROUP BY 1, 2) GROUP BY 1` },
+  { name: 'stock_ledgers_differ', sql: `SELECT count(DISTINCT product_id) AS n FROM (SELECT product_id, branch_id FROM (SELECT product_id, branch_id, ${tenThousandths('quantity')} AS q FROM branch_stock UNION ALL SELECT b.variant_product_id, s.branch_id, -${tenThousandths('s.quantity')} FROM branch_batch_stock s JOIN product_batches b ON b.id = s.batch_id) GROUP BY 1, 2 HAVING total(q) <> 0)` },
   { name: 'movements_by_type', sql: `SELECT coalesce(movement_type,'') AS type, ${count}, ${total('quantity')} AS a, ${owned('quantity', 'product_id')} AS b FROM inventory_movements GROUP BY 1` },
   { name: 'products_by_state', sql: `SELECT is_active, ${count} FROM products GROUP BY 1` },
   { name: 'customer_totals', sql: `SELECT ${count}, max(id) AS last FROM customers` },
