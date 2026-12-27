@@ -131,7 +131,8 @@ function makeDb(products: Spec[]): DatabaseSync {
     CREATE TABLE product_batches (id INTEGER, variant_product_id INTEGER);
     CREATE TABLE branch_batch_stock (batch_id INTEGER, quantity REAL);
     CREATE TABLE damaged_stock_lots (product_id INTEGER, quantity_remaining REAL);
-    CREATE INDEX idx_products_parent_pg ON products (parent_id, is_group);`)
+    CREATE INDEX idx_products_parent_pg ON products (parent_id, is_group);
+    CREATE INDEX idx_products_active_stock_name_pg ON products (is_active, stock_quantity, name);`)
   const insert = db.prepare('INSERT INTO products (id, name, name_key, is_active, is_group, parent_id, stock_quantity, low_stock_threshold, out_of_stock_threshold) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)')
   for (const p of products) insert.run(p.id, p.key, p.key, p.group ?? 0, p.parent ?? 0, p.qty, p.low, p.out)
   return db
@@ -252,6 +253,7 @@ const KNOWN_COMPARISONS: Array<[file: string, count: number, by: string, text: s
   ["lib/salesAnalytics.ts", 1, NOT_A_THRESHOLD, "while (low < high) {"], // NOT_A_THRESHOLD_REASON
   ["lib/searchMatch.ts", 1, "searchMatch issue 'out_of_stock'", "return `${stockExpr} <= COALESCE(p.out_of_stock_threshold, 0)`"],
   ["lib/stockCrossingAlert.ts", 1, "classifyCrossing", "if (before > low && after <= low && after > out) return 'low'"],
+  ["lib/lowStockList.ts", 1, "bell inventory list", "const isOut = `${qty} <= ${out}`, isLow = `(${qty} > ${out} AND ${qty} <= ${lowThresholdSql})`"],
   ["lib/stockCrossingAlert.ts", 1, "classifyCrossing", "if (before > out && after <= out) return 'out'"],
   ["lib/telegram.ts", 1, "telegram counts", "COALESCE(SUM(CASE WHEN COALESCE(stock_quantity, 0) <= COALESCE(out_of_stock_threshold, 0) THEN 1 ELSE 0 END), 0) AS out_of_stock,"],
   ["lib/telegram.ts", 1, "telegram counts", "COALESCE(SUM(CASE WHEN COALESCE(stock_quantity, 0) > COALESCE(out_of_stock_threshold, 0) AND COALESCE(stock_quantity, 0) <= ${lowThresholdSql} THEN 1 ELSE 0 END), 0) AS low_stock"],
@@ -305,6 +307,7 @@ async function failuresOf(read: Read, fe: any, firstOnly = false): Promise<strin
   const lowSettings = loadWorker(read, 'src/lib/lowStockSettings.ts')
   const family = loadWorker(read, 'src/lib/familyStockStats.ts')
   const guard = loadWorker(read, 'src/lib/productStockGuard.ts')
+  const bellList = loadWorker(read, 'src/lib/lowStockList.ts')
   const read2 = (rel: string) => read(`src/${rel}`)
   const bellSource = read2('routes/notifications.ts')
   const sameSet = (got: number[], want: number[], label = 'ids') => assert.deepEqual([...got].sort((a, b) => a - b), want, label)
@@ -367,6 +370,14 @@ async function failuresOf(read: Read, fe: any, firstOnly = false): Promise<strin
         assert.equal(first.out_total, want('out').length, 'out_total')
         assert.equal(first.flagged_total, want('out').length + want('low').length, 'flagged_total')
       }
+    })
+
+    // The bell's next list (lib/lowStockList.ts, no route asks it yet): the same rule.
+    await check(`bell inventory list ${tag}`, async () => {
+      const list = await bellList.readLowStockList(d1(matrixDb), lowSql, 100000) as { rows: Array<{ id: number; is_out: number }>; outCount: number; lowCount: number }
+      const listed = new Map(list.rows.map((r) => [r.id, r]))
+      assert.deepEqual(ids.map((id) => { const hit = listed.get(id); return !hit ? 'healthy' : hit.is_out === 1 ? 'out' : 'low' }), refs)
+      assert.deepEqual([listed.size, list.outCount, list.lowCount], [list.rows.length, want('out').length, want('low').length], 'each product once, and the counts')
     })
 
     // Stock-state filters, run as written.
