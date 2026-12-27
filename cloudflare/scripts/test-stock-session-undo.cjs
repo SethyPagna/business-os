@@ -435,6 +435,41 @@ async function main() {
     assert.deepEqual(f.sql.prepare('SELECT * FROM branch_stock ORDER BY id').all(), stocks)
     console.log('PASS absent stock rows and all-branch create seeds restore exact stable IDs')
   }
+  {
+    // A product with stock at two branches, stock-in at one of them. Undo and redo move the branch the session named and nothing else: the other
+    // branch keeps its quantity, its row ids and its received dates, also when both branches hold the very date the session received.
+    const places = (f) => ({
+      products: f.sql.prepare('SELECT id, stock_quantity q FROM products ORDER BY id').all().map(row => ({ ...row })),
+      branches: f.sql.prepare('SELECT id, product_id p, branch_id b, quantity q FROM branch_stock ORDER BY id').all().map(row => ({ ...row })),
+      dates: f.sql.prepare('SELECT id, batch_id l, branch_id b, quantity q FROM branch_batch_stock ORDER BY id').all().map(row => ({ ...row })),
+    })
+    const whole = (f) => {
+      assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM products p WHERE ABS(p.stock_quantity-(SELECT COALESCE(SUM(quantity),0) FROM branch_stock WHERE product_id=p.id))>0.000001').get().n, 0, 'product total = its branches')
+      assert.equal(f.sql.prepare(`SELECT COUNT(*) n FROM branch_stock s WHERE ABS(s.quantity-(SELECT COALESCE(SUM(bs.quantity),0) FROM branch_batch_stock bs JOIN product_batches pb ON pb.id=bs.batch_id
+        WHERE pb.variant_product_id=s.product_id AND bs.branch_id=s.branch_id))>0.000001`).get().n, 0, 'every branch = its received dates')
+    }
+    for (const sharedDate of [true, false]) for (const extraLine of [false, true]) {
+      const f = fixture()
+      seedStockFixture(f.sql, () => f.sql.exec("INSERT INTO branches(id,name,is_active) VALUES(2,'Warehouse',1)"))
+      const at = (id, branch, quantity, date) => { const request = receiveRequest(id, quantity); request.defaults = { ...request.defaults, branch_id: branch, received_date: date }; return request }
+      await api.commitStockSession(f.env, user, at('two-branches-shop', 1, 55, '2026-09-05'))
+      await api.commitStockSession(f.env, user, at('two-branches-ware', 2, 20, '2026-09-05'))
+      const start = places(f)
+      const request = at('two-branches-more', 1, 5, sharedDate ? '2026-09-05' : '2026-09-06')
+      if (extraLine) request.items.push({ line_id: 'line-002', kind: 'create_receive', quantity: 2, unit_cost_usd: 1, product: { name: 'New cream', barcode: 'CREAM', cost_price_usd: 1 } })
+      const receipt = await api.commitStockSession(f.env, user, request)
+      const received = places(f); whole(f)
+      await replay(f, receipt, 'undo', 0)
+      const undone = places(f); whole(f)
+      const old = (state) => ({ products: state.products.filter(row => row.id === 1), branches: state.branches.filter(row => row.p === 1), dates: state.dates.filter(row => start.dates.some(date => date.id === row.id)) })
+      assert.deepEqual(old(undone), start, `undo gives the exact start back (${sharedDate ? 'same' : 'new'} date)`)
+      await replay(f, receipt, 'redo', 1)
+      assert.deepEqual(places(f), received, 'redo gives the received state back'); whole(f)
+      await replay(f, receipt, 'undo', 2)
+      assert.deepEqual(places(f), undone, 'a second undo is the first one again'); whole(f)
+    }
+    console.log('PASS undo and redo of a stock-in leave the other branches of the product alone')
+  }
 }
 
 module.exports = { payload, state, createRequest }
