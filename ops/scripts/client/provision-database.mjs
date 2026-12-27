@@ -69,6 +69,18 @@ function switchesSql() {
 function localMode(file) {
   const { baselineSql, built } = loadBuilt()
   const existed = fs.existsSync(file)
+  // Looked at read-only first: opening for writing folds a write-ahead log into the file, even for a refused one.
+  if (existed) {
+    let reader
+    try {
+      reader = new Database(file, { readonly: true })
+      base.assertEmptyDatabase(reader)
+    } catch (error) {
+      reader?.close()
+      die(`provisioning failed, nothing was written: ${error.message}`)
+    }
+    reader.close()
+  }
   const db = new Database(file)
   try {
     base.provision(db, { baselineSql, stampNames: built.stampNames, expectedFingerprint: built.fingerprint, switchRow: base.newShopSwitchRow() })

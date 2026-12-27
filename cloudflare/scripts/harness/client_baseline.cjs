@@ -60,12 +60,12 @@ const NEW_SHOP_SWITCHES = Object.freeze([
   ['ledger_keyset', 'off', 'the running shop has it off'],
   ['ic_lot_counts', 'on', 'counts per received date'],
   ['stock_bump_narrow', 'off', 'the running shop has it off'],
-  ['products_typed_order_js', 'on', 'typed search reads less'],
+  ['products_typed_order_js', 'on', 'typed search reads less; its processor time must be read before a Free shop has thousands of products'],
   ['sales_daily', 'off', 'the running shop has it off'],
   ['inventory_seek', 'off', 'the running shop has it off'],
   ['catalog_cards', 'off', 'no reader uses the store yet'],
   ['ledger_filter_sets', 'off', 'the running shop has it off'],
-  ['governor', 'shadow:0.1', 'counts the daily allowance, refuses nothing'],
+  ['governor', 'shadow:0.1', 'counts the daily allowance, refuses nothing; on Free it also sends the owner a Telegram alert at 70, 85 and 95 percent'],
 ].map((row) => Object.freeze(row)))
 
 /**
@@ -200,17 +200,21 @@ function isEmptyDatabase(db) {
   return { empty: objects.length === 0 && ledger === 0, objects, ledgerRows: ledger }
 }
 
+/** Throws when the database holds any schema object or ledger row. */
+function assertEmptyDatabase(db) {
+  const state = isEmptyDatabase(db)
+  if (state.empty) return
+  const what = state.objects.length ? `${state.objects.length} schema object(s), first: ${state.objects[0].type} ${state.objects[0].name}` : `d1_migrations holds ${state.ledgerRows} row(s)`
+  throw new Error(`refusing to provision: the database is not empty (${what})`)
+}
+
 /**
  * Baseline + seed + stamp, in one transaction. Throws (and rolls back) on a
  * non-empty database or any mismatch; the database is then left empty.
  * A new shop passes switchRow (newShopSwitchRow); without it the result is the schema, its seeds and the stamp alone.
  */
 function provision(db, { baselineSql, stampNames, expectedFingerprint, switchRow = null }) {
-  const state = isEmptyDatabase(db)
-  if (!state.empty) {
-    const what = state.objects.length ? `${state.objects.length} schema object(s), first: ${state.objects[0].type} ${state.objects[0].name}` : `d1_migrations holds ${state.ledgerRows} row(s)`
-    throw new Error(`refusing to provision: the database is not empty (${what})`)
-  }
+  assertEmptyDatabase(db)
   db.exec('BEGIN')
   try {
     db.exec(baselineSql)
@@ -270,6 +274,6 @@ function statementCount(text) { return splitStatements(text).length }
 module.exports = {
   BASELINE_DIR, MANIFEST_PATH, DEFAULT_THROUGH, SEED_ROWS, D1_MIGRATIONS_DDL, SCHEMA_SELECT_SQL,
   chainFiles, replayChain, readSchema, fingerprint, schemaCounts, manifestDigest, renderBaseline,
-  rowCensus, isEmptyDatabase, provision, applyPending, baselinePath, buildBaseline, statementCount,
+  rowCensus, isEmptyDatabase, assertEmptyDatabase, provision, applyPending, baselinePath, buildBaseline, statementCount,
   NEW_SHOP_SWITCHES, newShopSwitchRow, flagInsertSql, REFUSE_FILLED_SHOP_SQL, newShopFlagDifferences,
 }
