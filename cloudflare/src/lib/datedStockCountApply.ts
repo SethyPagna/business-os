@@ -228,7 +228,9 @@ export async function applyDatedStockCountPlan(
   const refFor = (movement: StockCountPlanMovement, action: PlannedBatchAction): LotRef =>
     action.batchId != null ? { kind: 'id', batchId: action.batchId } : newLotRef(movement.productId, action.date, movement.productName)
   const receipts: StockWriteStatement[] = []
-  for (const movement of plan.movementsToCreate) {
+  // Adds first: a decrease of an earlier day may take from the lot a later day of the series creates.
+  const addsFirst = [...plan.movementsToCreate].sort((a, b) => Number(b.movementType === 'add') - Number(a.movementType === 'add'))
+  for (const movement of addsFirst) {
     const entry = group(movement.productId, movement.branchId)
     entry.net += movement.movementType === 'add' ? movement.quantity : -movement.quantity
     for (const action of movement.batchActions) {

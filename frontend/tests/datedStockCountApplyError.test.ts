@@ -45,6 +45,16 @@ runTest('every mapped code is one the Worker apply route actually returns', () =
   }
 })
 
+runTest('more sold since than was counted: the product, the day and both figures in the language of the person, from the preview too', () => {
+  const params = { product: 'Night Cream', branch: 'Shop', date: '2026-12-26', count: 3, out: 5 }
+  const server = read('../cloudflare/src/lib/datedStockCountImport.ts').match(/super\(`([^`]+)`\)/)?.[1].replace(/\$\{params\.(\w+)\}/g, (_token, name) => String(params[name as keyof typeof params]))
+  const refused = Object.assign(new Error(server), { status: 409, code: 'dated_count_sold_since', params })
+  assert.equal(datedStockCountApplyErrorText(refused, trFrom(packs.en)), server)
+  const khmer = datedStockCountApplyErrorText(refused, trFrom(packs.km))
+  assert.ok(Object.values(params).every((value) => khmer.includes(String(value))) && /[ក-៿]/.test(khmer) && !khmer.includes('{'), khmer)
+  assert.equal(read('src/components/products/import/DatedStockReconciliationModal.tsx').split('datedStockCountApplyErrorText(').length - 1, 3)
+})
+
 runTest('both language packs carry every key, non-empty', () => {
   for (const [key] of Object.values(DATED_STOCK_COUNT_APPLY_ERRORS)) {
     for (const lang of ['en', 'km']) assert.ok(String(packs[lang][key] || '').trim(), `${lang}.${key}`)

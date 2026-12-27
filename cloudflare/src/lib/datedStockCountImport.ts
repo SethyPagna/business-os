@@ -198,9 +198,21 @@ export interface StockCountPlan {
 
 export const DATED_STOCK_COUNT_REASON = 'Dated stock count import'
 
+/** Units that came in (+) or went out (-) on one business day, dated counts not included. */
+export interface StockMovedOnDay { productId: number; branchId: number; day: string; quantity: number }
+
+/** More left after the counted day than was counted: the count cannot be true together with those movements. */
+export class DatedCountSoldSinceError extends Error {
+  constructor(readonly params: { product: string; branch: string; date: string; count: number; out: number }) {
+    super(`${params.product} at ${params.branch}: ${params.count} were counted on ${params.date}, but ${params.out} more went out than came in since. Count it again and use the date of today.`)
+  }
+}
+
 function groupKey(productId: number, branchId: number): string {
   return `${productId}:${branchId}`
 }
+
+const roundUnits = (value: number): number => Math.round(value * 1e6) / 1e6
 
 // Batch-level FIFO layer for ONE product+branch group's already-computed
 // dated delta series. `deltas` is `[date, signedDelta]` pairs in the same
@@ -237,6 +249,9 @@ function computeBatchPlanForGroup(
   deltas: { date: string; delta: number }[],
   existingBatches: ExistingBatchState[],
   priorReceiptLots: ReadonlySet<number> = new Set(),
+  // Units sold since are gone from the lots already, so a decrease of an early
+  // day may only be covered by what a later day of the same series brings in.
+  receiptsFirst = false,
 ): { topUps: BatchTopUp[]; creates: BatchCreate[]; drains: BatchDrain[]; deactivations: { productId: number; branchId: number; batchId: number }[]; actionsByDelta: PlannedBatchAction[][]; rebalances: PlannedLotRebalance[] } {
   type Lot = { kind: 'existing'; batchId: number; date: string; remaining: number } | { kind: 'new'; date: string; remaining: number }
 
@@ -262,10 +277,12 @@ function computeBatchPlanForGroup(
     return created
   }
 
-  const actionsByDelta: PlannedBatchAction[][] = []
-  for (const { date, delta } of deltas) {
-    const actions: PlannedBatchAction[] = []
-    actionsByDelta.push(actions)
+  const actionsByDelta: PlannedBatchAction[][] = deltas.map(() => [])
+  const order = deltas.map((_, index) => index)
+  if (receiptsFirst) order.sort((a, b) => Number(deltas[b].delta > 0) - Number(deltas[a].delta > 0) || a - b)
+  for (const index of order) {
+    const { date, delta } = deltas[index]
+    const actions = actionsByDelta[index]
     if (delta > 0) {
       const lot = findOrCreateLotForDate(date)
       lot.remaining += delta
@@ -404,7 +421,15 @@ export function computeDatedStockCountPlan(
   existingCountMovements: ExistingCountMovement[],
   currentStock: CurrentStock[],
   existingBatches: ExistingBatchState[] = [],
+  movedLater: readonly StockMovedOnDay[] = [],
 ): StockCountPlan {
+  // Net units of everything but dated counts that came in after the end of a day.
+  const movedByKey = new Map<string, StockMovedOnDay[]>()
+  for (const moved of movedLater) {
+    const key = groupKey(moved.productId, moved.branchId)
+    movedByKey.set(key, [...(movedByKey.get(key) || []), moved])
+  }
+  const movedAfter = (key: string, date: string) => roundUnits((movedByKey.get(key) || []).reduce((sum, moved) => sum + (moved.day > date ? moved.quantity : 0), 0))
   const groups = new Map<string, DatedCountEntry[]>()
   for (const entry of entries) {
     const key = groupKey(entry.productId, entry.branchId)
@@ -452,21 +477,26 @@ export function computeDatedStockCountPlan(
     // dated counts of the same product: apply as a sequential series,
     // not latest-wins.
     const sorted = [...groupEntries].sort((a, b) => a.date.localeCompare(b.date))
-    const dateSet = new Set(sorted.map((entry) => entry.date))
-
+    const priorForGroup = existingByKey.get(key) || []
     let baseline = stockByKey.get(key) ?? 0
 
+    // An earlier import counted this product on a later day that this file
+    // does not name: that day keeps the figure it ended at.
+    const named = new Set(sorted.map((entry) => entry.date))
+    const laterDays = [...new Set(priorForGroup.map((movement) => movement.date))].filter((date) => date > sorted[0].date && !named.has(date))
+    for (const date of laterDays) {
+      const countedLater = priorForGroup.reduce((sum, movement) => sum + (movement.date > date ? movement.signedQuantity : 0), 0)
+      sorted.push({ ...sorted[0], date, count: roundUnits(baseline - movedAfter(key, date) - countedLater), addressedBranchName: null })
+    }
+    if (laterDays.length) sorted.sort((a, b) => a.date.localeCompare(b.date))
+    const dateSet = new Set(sorted.map((entry) => entry.date))
+
     // Reconstruct the baseline stock had BEFORE this import's own prior
-    // movements for these exact dates -- not today's live stock, which
-    // already reflects them on a rerun. Only this import's own
-    // previously-created movements are undone here; any unrelated
-    // movement on this product/branch (a sale, a manual adjustment) that
-    // happened since is assumed to still be correct and is left alone,
-    // not replayed -- reconciling against those is a different, harder
-    // problem (would need to know WHEN relative to the count series they
-    // happened), out of scope for this pass.
+    // movements for these dates -- not today's live stock, which already
+    // reflects them on a rerun. Every other movement stays: what came or
+    // went after the end of a counted day (`movedLater`) is not part of
+    // what lay there on that day.
     const deletedMovements: ExistingCountMovement[] = []
-    const priorForGroup = existingByKey.get(key) || []
     groupFingerprints.push({
       productId,
       branchId,
@@ -482,11 +512,14 @@ export function computeDatedStockCountPlan(
       }
     }
 
-    let running = baseline
+    // What this import adds, day by day: the count of a day less what the
+    // stock says lay there at the end of it.
+    let corrected = 0
+    let belowZero = false
     const deltas: { date: string; delta: number }[] = []
     const groupMovements: { deltaIndex: number; movement: StockCountPlanMovement }[] = []
     for (const entry of sorted) {
-      const delta = entry.count - running
+      const delta = roundUnits(entry.count - (baseline - movedAfter(key, entry.date) + corrected))
       if (delta !== 0) {
         const movement: StockCountPlanMovement = {
           productId,
@@ -504,10 +537,16 @@ export function computeDatedStockCountPlan(
         groupMovements.push({ deltaIndex: deltas.length, movement })
       }
       deltas.push({ date: entry.date, delta })
-      running = entry.count
+      corrected += delta
+      if (baseline + corrected < -1e-9) belowZero = true
     }
 
-    finalBranchStock.push({ productId, branchId, quantity: running })
+    const last = sorted[sorted.length - 1]
+    const quantity = roundUnits(baseline + corrected)
+    if (quantity < 0) {
+      throw new DatedCountSoldSinceError({ product: last.productName, branch: last.branchName, date: last.date, count: last.count, out: roundUnits(last.count - quantity) })
+    }
+    finalBranchStock.push({ productId, branchId, quantity })
 
     // Batch actions for every group, first import or rerun alike --
     // reconstructBatchBaseline undoes this group's own prior batch
@@ -518,7 +557,7 @@ export function computeDatedStockCountPlan(
     const reconstructed = reconstructBatchBaseline(groupBatches, deletedMovements, productId, branchId)
     const priorReceiptLots = new Set(deletedMovements.flatMap((movement) =>
       (movement.batchActions || []).filter((action) => action.quantity > 0).map((action) => action.batchId)))
-    const batchPlan = computeBatchPlanForGroup(productId, branchId, deltas, reconstructed, priorReceiptLots)
+    const batchPlan = computeBatchPlanForGroup(productId, branchId, deltas, reconstructed, priorReceiptLots, belowZero)
     batchTopUps.push(...batchPlan.topUps)
     batchCreates.push(...batchPlan.creates)
     batchDrains.push(...batchPlan.drains)

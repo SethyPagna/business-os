@@ -586,6 +586,8 @@
   "dated_count_none": "-- none --",
   "dated_count_nothing_to_import": "Nothing left to import after those decisions.",
   "dated_count_plan_summary": "{n} stock movement(s) will be created.",
+  "dated_count_after_stays": "What was sold, received or moved after the counted day stays.",
+  "dated_count_sold_since": "{product} at {branch}: {count} were counted on {date}, but {out} more went out than came in since. Count it again and use the date of today.",
   "dated_count_preview_failed": "Could not build a preview for this import.",
   "dated_count_price_conflicts": "Price differences found",
   "dated_count_product": "Product",

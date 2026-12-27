@@ -12,5 +12,10 @@ export function datedStockCountApplyErrorText(error: unknown, tr: (key: string, 
   const entry = DATED_STOCK_COUNT_APPLY_ERRORS[String(source.code || '')]
   if (entry) return tr(entry[0], entry[1])
   const message = String(source.message ?? source.error ?? '')
+  // More went out after the counted day than was counted: the server names the product, the day and both figures.
+  if (source.code === 'dated_count_sold_since' && source.params && typeof source.params === 'object') {
+    const params = source.params as Record<string, unknown>
+    return tr('dated_count_sold_since', message).replace(/\{(\w+)\}/g, (token, name) => String(params[name] ?? token))
+  }
   return message || tr('dated_count_apply_failed', 'The import failed to apply.')
 }

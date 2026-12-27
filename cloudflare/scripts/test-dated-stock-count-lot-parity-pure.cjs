@@ -376,7 +376,7 @@ async function main() {
       ['FIFO sale 5', () => sell(db, rawDb, P, 5), { branch: 1, lots: '2026-08-01=0 2026-08-16=1' }],
       ['series re-applied', () => applyCount(db, P, SERIES), { branch: 6, lotSum: 6 }],
       ['corrected series 08-16 = 9, 08-20 = 4', () => applyCount(db, P, [['2026-08-16', 9], ['2026-08-20', 4]]), { branch: 4, lotSum: 4 }],
-      ['only 08-16 = 1 re-uploaded (08-20 stays in the ledger)', () => applyCount(db, P, [['2026-08-16', 1]]), { branch: 1, lotSum: 1 }],
+      ['only 08-16 = 1 re-uploaded: the later count of 08-20 keeps its figure', () => applyCount(db, P, [['2026-08-16', 1]]), { branch: 4, lotSum: 4 }],
     ])
   })
 
@@ -875,6 +875,14 @@ async function main() {
       addProduct(rawDb, P)
       let lastFile = null
       const trace = []
+      // The file's last count, unless a later day was counted by an import before: that day keeps its figure, and so does the
+      // stock. (The walk's sales and receipts leave no movement, so nothing else is known to have come after a count.)
+      const figureAfter = (file) => {
+        const last = [...file].sort((a, b) => a[0].localeCompare(b[0])).at(-1)[0]
+        const later = rawDb.prepare(`SELECT COUNT(*) AS n FROM inventory_movements m WHERE m.product_id = @p AND m.reason = 'Dated stock count import' AND substr(m.created_at, 1, 10) > @last
+          AND NOT EXISTS (SELECT 1 FROM inventory_movements r WHERE r.reference_id = 'revert:' || m.id)`).get({ p: P, last }).n
+        return later ? branchQty(rawDb, P) : latestCount(file)
+      }
       for (let op = 0; op < OPS; op += 1) {
         const r = rnd()
         let expectBranch = null
@@ -895,18 +903,18 @@ async function main() {
           const second = int(0, DATES.length - 1)
           lastFile = [[DATES[first], int(0, 12)]]
           if (second !== first && rnd() < 0.5) lastFile.push([DATES[second], int(0, 12)])
+          expectBranch = figureAfter(lastFile)
           await applyCount(db, P, lastFile)
-          expectBranch = latestCount(lastFile)
-          trace.push(`count ${lastFile.map(([d, n]) => `${d.slice(5)}=${n}`).join(',')}`)
+          trace.push(`count${lastFile.map(([d, n]) => `${d.slice(5)}=${n}`).join(',')}`)
         } else if (r < 0.77 && lastFile) {
+          expectBranch = figureAfter(lastFile)
           await applyCount(db, P, lastFile)
-          expectBranch = latestCount(lastFile)
           trace.push('re-apply')
         } else if (r < 0.87 && lastFile) {
           lastFile = lastFile.map(([date, count]) => [date, Math.max(0, count + int(-4, 4))])
+          expectBranch = figureAfter(lastFile)
           await applyCount(db, P, lastFile)
-          expectBranch = latestCount(lastFile)
-          trace.push(`corrected ${lastFile.map(([d, n]) => `${d.slice(5)}=${n}`).join(',')}`)
+          trace.push(`corrected${lastFile.map(([d, n]) => `${d.slice(5)}=${n}`).join(',')}`)
         } else if (r < 0.93) {
           const empty = rawDb.prepare(`SELECT pb.id FROM product_batches pb WHERE pb.variant_product_id = @p AND pb.is_active = 1
             AND NOT EXISTS (SELECT 1 FROM branch_batch_stock b WHERE b.batch_id = pb.id AND b.quantity > 0) ORDER BY pb.id LIMIT 1`).get({ p: P })

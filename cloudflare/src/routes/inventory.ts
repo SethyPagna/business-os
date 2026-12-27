@@ -52,7 +52,7 @@ import { normalizeTypedDate } from '../lib/batchCode'
 import { appendReceiptNotes, FREE_GOODS_REASON_NOTE, FREE_QUANTITY_NOT_RECEIPT, parseFreeQuantity, stockReceiptGateCode, stockReceiptGateMessage } from '../lib/stockReceiptGate'
 import { effectiveUnitCost } from '../lib/stockSessionMath'
 import { hasColumn } from '../lib/schemaProbe'
-import { parseDatedStockCountEntries, buildDatedStockCountPlan } from '../lib/datedStockCountRoute'
+import { parseDatedStockCountEntries, buildDatedStockCountPlan, type DatedStockCountPlanRefusal } from '../lib/datedStockCountRoute'
 import { planDatedCountStock, stockToZeroRefusal } from '../lib/importStockPlan'
 import { applyDatedStockCountPlan, DatedStockCountConflictError } from '../lib/datedStockCountApply'
 import { parseRawDatedCountRows, resolveDatedStockCountRows } from '../lib/datedStockCountResolve'
@@ -2881,6 +2881,8 @@ app.post('/dated-stock-count/resolve/apply-decisions', async (c) => {
   return c.json({ success: true, ...result })
 })
 
+const datedCountRefused = (c: InventoryContext, { status, ...refusal }: DatedStockCountPlanRefusal) => c.json({ success: false, ...refusal }, status)
+
 app.post('/dated-stock-count/preview', async (c) => {
   const user = c.get('user')
   if (getActionTier(user, 'inventory', 'stock_count') !== 'full') {
@@ -2900,7 +2902,7 @@ app.post('/dated-stock-count/preview', async (c) => {
     if (refusal) return c.json(refusal, 409)
     throw error
   }
-  if ('error' in built) return c.json({ success: false, error: built.error }, built.status)
+  if ('error' in built) return datedCountRefused(c, built)
 
   return c.json({ success: true, plan: built.plan, stock: await planDatedCountStock(getDb(c.env), built.plan) })
 })
@@ -2925,7 +2927,7 @@ app.post('/dated-stock-count/apply', async (c) => {
     if (refusal) return c.json(refusal, 409)
     throw error
   }
-  if ('error' in built) return c.json({ success: false, error: built.error }, built.status)
+  if ('error' in built) return datedCountRefused(c, built)
 
   // A count that empties products needs a yes for exactly those products (lib/importStockPlan.ts, the same gate as a file import).
   const zeroRefusal = stockToZeroRefusal((await planDatedCountStock(db, built.plan)).zero, body.confirm_zero_key)

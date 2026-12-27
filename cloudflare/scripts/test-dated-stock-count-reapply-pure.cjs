@@ -138,14 +138,13 @@ async function main() {
       assert.deepStrictEqual({ branch: s.branch, product: s.product }, { branch: 12, product: 12 })
       if (lot) assert.strictEqual(s.lots, 12)
       await applyEntries(db, [{ date: '2026-08-16', productId: 1, branchId: 1, count: 8 }])
-      // A count is absolute: the file's only (latest) count is 8, so the
-      // stock is 8. Only the 08-16 movement is replaced; the 08-20 one stays
-      // in the ledger. Pre-fix: 12 + (8 - 11) without the -1 reversal = 9.
-      assert.strictEqual(snapshot(rawDb).branch, 8)
+      // The count of 08-20 is the later one and keeps its figure (28 Dec 2026):
+      // what lay there on an earlier day says nothing about the stock after it.
+      assert.strictEqual(snapshot(rawDb).branch, 12)
       assert.strictEqual(snapshot(rawDb).movements, 2)
     })
 
-    await test(`${label}: re-applying after a sale still lands on the count (a count is absolute), not count + prior effect`, async () => {
+    await test(`${label}: re-applying after a sale keeps the sale, and never adds the prior effect again`, async () => {
       const { rawDb, db } = freshDb()
       seed(rawDb, { stock: 7, lot })
       await applyEntries(db, COUNT_10)
@@ -153,11 +152,12 @@ async function main() {
       seedStockFixture(rawDb,()=>rawDb.prepare('UPDATE branch_stock SET quantity = quantity - 2 WHERE product_id = 1 AND branch_id = 1').run())
       seedStockFixture(rawDb,()=>rawDb.prepare('UPDATE products SET stock_quantity = stock_quantity - 2 WHERE id = 1').run())
       if (lot) seedStockFixture(rawDb,()=>rawDb.prepare('UPDATE branch_batch_stock SET quantity = quantity - 2 WHERE batch_id = 1').run())
+      rawDb.prepare("INSERT INTO inventory_movements (product_id, branch_id, movement_type, quantity, created_at) VALUES (1, 1, 'sale', 2, '2026-08-18 04:00:00')").run()
       await applyEntries(db, COUNT_10)
       const s = snapshot(rawDb)
-      // Pre-fix: 8 + 5 without reversing the prior +3 = 13.
-      assert.deepStrictEqual({ branch: s.branch, product: s.product }, { branch: 10, product: 10 })
-      if (lot) assert.strictEqual(s.lots, 10)
+      // 10 lay there at the end of 08-16, 2 were sold on 08-18.
+      assert.deepStrictEqual({ branch: s.branch, product: s.product }, { branch: 8, product: 8 })
+      if (lot) assert.strictEqual(s.lots, 8)
     })
 
     await test(`${label}: a failure at the last statement leaves stock, lots and history unchanged`, async () => {
