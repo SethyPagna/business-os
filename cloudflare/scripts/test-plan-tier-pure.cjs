@@ -230,6 +230,22 @@ const PAID = {
   governorHoldSeconds: 30,
   portalAiDailyMax: 300,
   portalAiVisitorDailyMax: 30,
+  portalTelegramTokenTtlSeconds: 600,
+  portalTelegramPollDelay1Ms: 2000,
+  portalTelegramPollDelay2Ms: 3000,
+  portalTelegramPollDelay3Ms: 5000,
+  portalTelegramPollDelay4Ms: 8000,
+  portalTelegramPollDelay5Ms: 10000,
+  portalTelegramPollWindowMs: 180000,
+  portalTelegramPendingAttemptsMax: 5,
+  portalTelegramPendingWindowSeconds: 900,
+  portalTelegramSessionsPerMemberMax: 10,
+  portalTelegramSessionsPerMemberWindowSeconds: 86400,
+  portalTelegramJoinsPerWindowMax: 30,
+  portalTelegramJoinsWindowSeconds: 3600,
+  portalTelegramGateMemoSeconds: 30,
+  portalMemberSeenIntervalSeconds: 86400,
+  portalSessionTouchIntervalSeconds: 3600,
 }
 const FREE = {
   tier: 'free',
@@ -339,6 +355,22 @@ const FREE = {
   governorHoldSeconds: 30,
   portalAiDailyMax: 100,
   portalAiVisitorDailyMax: 10,
+  portalTelegramTokenTtlSeconds: 600,
+  portalTelegramPollDelay1Ms: 2000,
+  portalTelegramPollDelay2Ms: 3000,
+  portalTelegramPollDelay3Ms: 5000,
+  portalTelegramPollDelay4Ms: 8000,
+  portalTelegramPollDelay5Ms: 10000,
+  portalTelegramPollWindowMs: 180000,
+  portalTelegramPendingAttemptsMax: 5,
+  portalTelegramPendingWindowSeconds: 900,
+  portalTelegramSessionsPerMemberMax: 10,
+  portalTelegramSessionsPerMemberWindowSeconds: 86400,
+  portalTelegramJoinsPerWindowMax: 30,
+  portalTelegramJoinsWindowSeconds: 3600,
+  portalTelegramGateMemoSeconds: 30,
+  portalMemberSeenIntervalSeconds: 86400,
+  portalSessionTouchIntervalSeconds: 3600,
 }
 
 check('the paid table is exactly the numbers production runs today', async () => {
@@ -385,6 +417,9 @@ const FREE_IS_LONGER_ALL = [...FREE_IS_LONGER, ...FREE_IS_LONGER_PAGE_SIZES]
 // the per-row CPU estimate, the fixed day cost, the queries a day costs and the reserve are facts of the code, the same on both tiers.
 // 20 Nov: the bell section lifetime is 245 s on both tiers (the follow-up read adds 25 s slack, up to 20 s jitter and an 8 s read) (owner 11 Nov: up to 5 minutes), and the three catalogue lifetimes that were literals keep today's single value on both.
 const SAME_ON_BOTH_TIERS = ['stockClearProductsPerWrite', 'shiftPeopleListMax','inventoryCheckSalesFigureMaxIds','notificationSectionCacheSeconds','catalogVocabularyCacheSeconds', 'productListLegacyCacheSeconds', 'productSearchIndexCacheSeconds', 'expenseExportPageRows', 'dashboardOverviewMaxAgeSeconds', 'coreInvariantsReverifySeconds', 'sessionTouchIntervalSeconds', 'maxApprovedDevicesPerUser', 'scheduledBackupAfterHourLocal', 'scheduledBackupKeep', 'scheduledBackupMaxAttemptsPerDay', 'scheduledBackupCopyPollGapMinutes', 'scheduledBackupStaleHours', 'backupPoolGraceHours', 'driveStaleMirrorHours', 'salesDailyReconcileRecentDays', 'dailyReportDefaultDays', 'salesDailyReconcileMinIntervalSeconds', 'salesDailyAlertListedDays', 'salesDailyCpuMsPerSourceRow', 'salesDailyCpuMsPerDayFixed', 'salesDailyRowBuildCpuMsPerSourceRow', 'salesDailyRowCompareCpuMsPerSourceRow','salesDailyKernelQueriesPerDay', 'salesDailyQueryReserve', 'catalogCardQueryReserve', 'catalogCardClaimStaleSeconds', 'salesDailyFailBackoffSeconds', 'salesDailyFailBackoffMaxSeconds', 'salesDailyPoisonAlertAfter', 'governorAmberPercent', 'governorRedPercent', 'governorBlackPercent', 'governorFlushRows', 'governorFlushSeconds', 'governorZoneRefreshSeconds', 'governorHoldSeconds', 'governorLongRangeDays']
+
+// The shopper Telegram sign-in limits (G38 S3): security and pacing rules, not plan sizes. Their own line, so no other lane edits it.
+SAME_ON_BOTH_TIERS.push(...Object.keys(PAID).filter((key) => key.startsWith('portalTelegram')), 'portalMemberSeenIntervalSeconds', 'portalSessionTouchIntervalSeconds')
 
 // ---- POSITIVE CONTROL -----------------------------------------------------
 //

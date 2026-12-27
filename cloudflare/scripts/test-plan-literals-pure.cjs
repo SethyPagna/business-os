@@ -284,6 +284,11 @@ const ALLOWED_HITS = [
 const NO_READER_YET = [
   { field: 'stockActionAddConcurrency', row: 14, why: 'importEngine.ts keeps its own STOCK_ACTION_ADD_CONCURRENCY (row 13); changing this field does nothing' },
   { field: 'd1MaxDatabaseBytes', row: 14, why: 'reported platform fact; no reader in any tree' },
+  // Shopper Telegram sign-in (G38): the slice that adds a reader deletes its lines here.
+  ...['portalTelegramPollWindowMs', 'portalTelegramPendingAttemptsMax', 'portalTelegramPendingWindowSeconds',
+    'portalTelegramSessionsPerMemberMax', 'portalTelegramSessionsPerMemberWindowSeconds', 'portalTelegramJoinsPerWindowMax',
+    'portalTelegramJoinsWindowSeconds', 'portalTelegramGateMemoSeconds', 'portalMemberSeenIntervalSeconds',
+    'portalSessionTouchIntervalSeconds'].map((field) => ({ field, row: 14, why: 'G38 S3a library: its reader comes with a later slice' })),
 ]
 
 // ---- Checks ---------------------------------------------------------------

@@ -583,6 +583,34 @@ export type PlanLimits = {
   // both tiers (routes/portal.ts portalAiDailyBudget).
   portalAiDailyMax: number
   portalAiVisitorDailyMax: number
+
+  // ---- Shopper Telegram sign-in (G38 S3) ---------------------------------
+  // The owner's Free rule holds on both tiers: every value below is the same on Paid and Free.
+
+  // Lifetime of the start token and of the pending join row.
+  portalTelegramTokenTtlSeconds: number
+  // The waiting page's poll gaps in order (the fifth repeats; read them with pollScheduleMs) and how long it polls.
+  // Five scalar fields, not an array: the kernel fingerprint accepts constants only.
+  portalTelegramPollDelay1Ms: number
+  portalTelegramPollDelay2Ms: number
+  portalTelegramPollDelay3Ms: number
+  portalTelegramPollDelay4Ms: number
+  portalTelegramPollDelay5Ms: number
+  portalTelegramPollWindowMs: number
+  // Per Telegram user: starts allowed in one window.
+  portalTelegramPendingAttemptsMax: number
+  portalTelegramPendingWindowSeconds: number
+  // Per member: sign-ins allowed in one window.
+  portalTelegramSessionsPerMemberMax: number
+  portalTelegramSessionsPerMemberWindowSeconds: number
+  // Join circuit breaker: new Telegram members allowed in one window.
+  portalTelegramJoinsPerWindowMax: number
+  portalTelegramJoinsWindowSeconds: number
+  // How long one isolate remembers the sign-in switch.
+  portalTelegramGateMemoSeconds: number
+  // Minimum gap between two writes of a member's last_seen_at, and of a session's last_seen_at.
+  portalMemberSeenIntervalSeconds: number
+  portalSessionTouchIntervalSeconds: number
 }
 
 function deepFreeze<T>(value: T): T {
@@ -701,6 +729,22 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   governorHoldSeconds: 30,
   portalAiDailyMax: 300,
   portalAiVisitorDailyMax: 30,
+  portalTelegramTokenTtlSeconds: 600,
+  portalTelegramPollDelay1Ms: 2_000,
+  portalTelegramPollDelay2Ms: 3_000,
+  portalTelegramPollDelay3Ms: 5_000,
+  portalTelegramPollDelay4Ms: 8_000,
+  portalTelegramPollDelay5Ms: 10_000,
+  portalTelegramPollWindowMs: 180_000,
+  portalTelegramPendingAttemptsMax: 5,
+  portalTelegramPendingWindowSeconds: 900,
+  portalTelegramSessionsPerMemberMax: 10,
+  portalTelegramSessionsPerMemberWindowSeconds: 86_400,
+  portalTelegramJoinsPerWindowMax: 30,
+  portalTelegramJoinsWindowSeconds: 3_600,
+  portalTelegramGateMemoSeconds: 30,
+  portalMemberSeenIntervalSeconds: 86_400,
+  portalSessionTouchIntervalSeconds: 3_600,
 })
 
 const FREE_LIMITS: PlanLimits = deepFreeze({
@@ -811,6 +855,22 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   governorHoldSeconds: 30,
   portalAiDailyMax: 100,
   portalAiVisitorDailyMax: 10,
+  portalTelegramTokenTtlSeconds: 600,
+  portalTelegramPollDelay1Ms: 2_000,
+  portalTelegramPollDelay2Ms: 3_000,
+  portalTelegramPollDelay3Ms: 5_000,
+  portalTelegramPollDelay4Ms: 8_000,
+  portalTelegramPollDelay5Ms: 10_000,
+  portalTelegramPollWindowMs: 180_000,
+  portalTelegramPendingAttemptsMax: 5,
+  portalTelegramPendingWindowSeconds: 900,
+  portalTelegramSessionsPerMemberMax: 10,
+  portalTelegramSessionsPerMemberWindowSeconds: 86_400,
+  portalTelegramJoinsPerWindowMax: 30,
+  portalTelegramJoinsWindowSeconds: 3_600,
+  portalTelegramGateMemoSeconds: 30,
+  portalMemberSeenIntervalSeconds: 86_400,
+  portalSessionTouchIntervalSeconds: 3_600,
 })
 
 /**
