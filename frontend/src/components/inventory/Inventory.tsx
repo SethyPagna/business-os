@@ -2039,7 +2039,7 @@ ${inventoryFeesFormulaText}`,
   const inventoryFilterSections = useMemo(() => {
     if (tab === 'rfid') {
       return [
-        branches.length > 0 ? {
+        branches.length > 1 ? {
           id: 'branch',
           label: t('branch') || 'Branch',
           options: [
@@ -2057,7 +2057,7 @@ ${inventoryFeesFormulaText}`,
 
     if (tab === 'movements') {
       return [
-        branches.length > 0 ? {
+        branches.length > 1 ? {
           id: 'branch',
           label: t('branch') || 'Branch',
           options: [
@@ -2133,7 +2133,7 @@ ${inventoryFeesFormulaText}`,
     }
 
     if (tab === 'products') {
-      return branches.length > 0 ? [{
+      return branches.length > 1 ? [{
         id: 'branch',
         label: t('branch') || 'Branch',
         options: [

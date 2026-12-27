@@ -200,7 +200,7 @@ test('the products table matches the sibling dense-list header weight, column ti
   const loss = render(React.createElement(api.default, { ...props, items: [{ ...rows[0], id: 6, profit_usd: -4 }] }))
   assert.ok(loss.includes('text-yellow-600'), 'a negative profit reads yellow like a negative Products margin')
   assert.ok(positive.includes('text-red-700') && positive.includes('text-green-700'), 'cost is red and price is green like Products')
-  assert.match(surface, /<thead className="[^"]*font-semibold/)
+  assert.match(surface, /<table className="table-bordered /, 'the shared list heading, as Products (one table look, A231)')
   assert.doesNotMatch(surface, /<t[hd] className="[^"]*\bpy-2\b/, 'rows and headers use the compact py-1.5 rhythm')
   assert.ok(!positive.includes('py-2'), 'no rendered cell keeps the looser padding')
 })

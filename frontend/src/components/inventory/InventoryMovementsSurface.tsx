@@ -295,9 +295,9 @@ export default function InventoryMovementsSurface({
           ) : null}
         </div>
         <div className="overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700">
-          <table className="w-full min-w-[560px] border-collapse text-xs">
+          <table className="table-bordered w-full min-w-[560px] text-xs">
             <thead>
-              <tr className="bg-gray-100 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+              <tr className="text-left">
                 <th className={`${cellClass} w-8 text-right`}>#</th>
                 <th className={cellClass}>{t('product') || 'Product'}</th>
                 <th className={`${cellClass} text-right`}>{t('quantity') || 'Qty'}</th>
@@ -572,8 +572,8 @@ export default function InventoryMovementsSurface({
 
           <div className="card hidden overflow-hidden sm:block">
             <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead className="sticky top-0 z-10 bg-gray-50 dark:bg-gray-700/50">
+              <table className="list-table w-full text-xs">
+                <thead className="sticky top-0 z-10">
                   <tr>
                     {movementSelectMode ? (
                       <th className="w-10 px-3 py-2">
