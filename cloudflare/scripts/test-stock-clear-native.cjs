@@ -86,7 +86,7 @@ async function balanced(t, H, ids, before, label) {
   return after
 }
 const same = (t, label, a, b) => t.eq(label, { d: a.dates, b: a.branches, p: a.products, m: a.moves.length }, { d: b.dates, b: b.branches, p: b.products, m: b.moves.length })
-const body = (items, id = rid()) => ({ client_request_id: id, reason: 'Bulk set out of stock', products: items.map(s => ({ productId: s.p, shown: s.total })) })
+const body = (items, id = rid()) => ({ client_request_id: id, reason: 'Bulk set out of stock', removal_kind: 'lost', products: items.map(s => ({ productId: s.p, shown: s.total })) })
 const clear = (H, b, as) => H.api('POST', '/api/inventory/clear', b, as ? { as } : {})
 const historyId = async H => (await H.q1("SELECT MAX(id) id FROM action_history WHERE entity='stock_clear'")).id
 const replay = (H, id, direction) => H.api('POST', `/api/action-history/${id}/${direction}`, { require_applied: true })
@@ -102,7 +102,7 @@ async function main() {
   await check('C1', 'Undo puts the units back on their own date, with its cost', 'F1', async t => {
     const old = await seed(H, [[LC, '2026-09-02', 3, 10]])
     const send = extra => H.api('POST', '/api/inventory/adjust', { productId: old.p, branchId: LC, quantity: 10, reason: 'Bulk set out of stock', client_request_id: rid(), ...extra })
-    await send({ type: 'remove' })
+    await send({ type: 'remove', removal_kind: 'lost' })
     await send({ type: 'add', attribution: 'correction' })
     const dates = await H.q('SELECT d.received_at day, d.unit_cost_usd cost, s.quantity q FROM branch_batch_stock s JOIN product_batches d ON d.id=s.batch_id WHERE d.variant_product_id=? ORDER BY d.id', old.p)
     t.note('old path, /adjust remove then the page Undo: ' + JSON.stringify(dates))
@@ -169,7 +169,7 @@ async function main() {
 
   await check('C6', 'a sale between read and write: ends at 0, movements add up', 'F3', async t => {
     const set = await two(H), ids = set.map(s => s.p), before = await books(H, ids)
-    await H.control('hooks', { hooks: [{ pattern: 'INSERT INTO stock_session_guards', request: H.hookRequest('POST', '/api/inventory/adjust', { productId: set[0].p, type: 'remove', quantity: 3, branchId: LC, reason: 'sold', client_request_id: rid() }) }] })
+    await H.control('hooks', { hooks: [{ pattern: 'INSERT INTO stock_session_guards', request: H.hookRequest('POST', '/api/inventory/adjust', { productId: set[0].p, type: 'remove', quantity: 3, branchId: LC, reason: 'sold', removal_kind: 'lost', client_request_id: rid() }) }] })
     const done = await clear(H, body(set))
     const hook = (await H.controlGet('hooks/result'))[0]
     await H.disarm()
@@ -260,7 +260,7 @@ async function main() {
       t.ok('undo ok under 50', undone.status === 200 && undone.d1 < 50, [undone.status, undone.d1, undone.body])
       await balanced(t, H, ids, cleared, label + ' undo')
     }
-    const tooMany = await clear(H, { client_request_id: rid(), reason: 'x', products: Array.from({ length: 101 }, (_, i) => ({ productId: i + 1, shown: 0 })) })
+    const tooMany = await clear(H, { client_request_id: rid(), reason: 'x', removal_kind: 'lost', products: Array.from({ length: 101 }, (_, i) => ({ productId: i + 1, shown: 0 })) })
     t.eq('101 refused', [tooMany.status, tooMany.body.code], [400, 'stock_clear_too_many'])
   })
 
@@ -282,7 +282,8 @@ async function main() {
     await H.addSession('viewer', 50)
     t.eq('viewer', (await clear(H, body([s]), 'viewer')).status, 403)
     t.eq('no id', (await clear(H, { ...body([s]), client_request_id: undefined })).status, 400)
-    t.eq('no reason', (await clear(H, { ...body([s]), reason: '' })).body.code, 'reason_required')
+    t.eq('no Note', (await clear(H, { ...body([s]), reason: '' })).body.code, 'stock_note_required')
+    t.eq('no Operation', (await clear(H, { ...body([s]), removal_kind: undefined })).body.code, 'stock_kind_required')
     t.eq('twice', (await clear(H, body([s, s]))).body.code, 'invalid_products')
   })
 
@@ -327,7 +328,7 @@ async function main() {
     const F = await world({ plan: 'free' })
     try {
       const s = await seed(F, [[LC, '2026-09-02', 3, 6]]), request = body([s])
-      await F.control('hooks', { hooks: [{ pattern: 'INSERT INTO stock_session_guards', request: F.hookRequest('POST', '/api/inventory/adjust', { productId: s.p, type: 'remove', quantity: 1, branchId: LC, reason: 'sold', client_request_id: rid() }) }] })
+      await F.control('hooks', { hooks: [{ pattern: 'INSERT INTO stock_session_guards', request: F.hookRequest('POST', '/api/inventory/adjust', { productId: s.p, type: 'remove', quantity: 1, branchId: LC, reason: 'sold', removal_kind: 'lost', client_request_id: rid() }) }] })
       const first = await clear(F, request)
       await F.disarm()
       const again = await clear(F, request)

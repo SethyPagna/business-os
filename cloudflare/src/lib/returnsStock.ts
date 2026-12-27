@@ -467,8 +467,9 @@ export function planDamagedReturnLine(input: {
         // this write_off is not reachable from the generic Stock Change
         // ledger revert in the first place ('write_off' is not on
         // stockRevert.ts's REVERTIBLE_MOVEMENT_TYPES allowlist at all).
-        sql: `INSERT INTO inventory_movements(product_id,product_name,branch_id,movement_type,quantity,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,batch_id)
-              VALUES(@wo_product_id,@wo_product_name,@wo_branch_id,'${TAGGED_DISPOSAL_MOVEMENT_TYPE}',@wo_quantity,@wo_unit_cost_usd,@wo_unit_cost_khr,ROUND(@wo_unit_cost_usd*@wo_quantity,4),ROUND(@wo_unit_cost_khr*@wo_quantity,4),@wo_reason,${input.returnIdSql},@wo_user_id,@wo_user_name,@wo_batch_id)`,
+        // Units thrown away in a return are Broken; profit already carries their cost, so removalLosses.ts shows them beside the losses.
+        sql: `INSERT INTO inventory_movements(product_id,product_name,branch_id,movement_type,quantity,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,batch_id,removal_kind)
+              VALUES(@wo_product_id,@wo_product_name,@wo_branch_id,'${TAGGED_DISPOSAL_MOVEMENT_TYPE}',@wo_quantity,@wo_unit_cost_usd,@wo_unit_cost_khr,ROUND(@wo_unit_cost_usd*@wo_quantity,4),ROUND(@wo_unit_cost_khr*@wo_quantity,4),@wo_reason,${input.returnIdSql},@wo_user_id,@wo_user_name,@wo_batch_id,'broken')`,
         params: {
           wo_product_id: input.productId, wo_product_name: input.productName, wo_branch_id: input.branchId,
           wo_quantity: quantity, wo_unit_cost_usd: input.unitCostUsd, wo_unit_cost_khr: input.unitCostKhr,

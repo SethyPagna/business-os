@@ -247,20 +247,21 @@ export function gateTotals<T extends Record<string, unknown>>(row: T, isAdmin: b
   // -- stock priced at what it cost -- so it leaves by the same door. That
   // includes revenue_after_losses_usd: revenue itself is not admin-only, so
   // sending it beside the canonical revenue would let any caller recover the
-  // loss (and therefore cost) by subtraction. All five travel together, and
+  // loss (and therefore cost) by subtraction. They travel together, and
   // they are OMITTED rather than zeroed, like every other gated key here.
+  // Every figure named removal_loss_... belongs to it, the groups and any
+  // figure added later too, so they are told by the name and not one by one.
   const {
     cost_usd, profit_usd, cost_missing_snapshot_lines, cost_known_lines, cost_complete, pending_cost_usd, pending_profit_usd,
     profit_without_not_paid_usd, unvalued_cost_usd, returned_cost_usd, returned_cost_shortfall_usd,
     delivery_actual_cost_usd, delivery_actual_cost_count, delivery_margin_usd, delivery_net_usd,
     recognized_delivery_cost_usd, pending_delivery_cost_usd, margin_pct,
-    removal_loss_usd, removal_loss_qty, removal_loss_unvalued_rows,
     revenue_after_losses_usd, profit_after_losses_usd,
-    money_precision_mode, money_complete, money_unknown_cost_lines, money_contributing_rows, ...others
+    money_precision_mode, money_complete, money_unknown_cost_lines, money_contributing_rows, ...named
   } = row as Record<string, unknown>
-  // Broken, lost and not sorted: whatever groups the kernel knows, they leave and stay with the sum they are parts of.
-  const lossGroups = Object.entries(others).filter(([key]) => key.startsWith('removal_loss_'))
-  const rest: Record<string, unknown> = Object.fromEntries(Object.entries(others).filter(([key]) => !key.startsWith('removal_loss_')))
+  const isLoss = ([key]: [string, unknown]): boolean => key.startsWith('removal_loss_')
+  const losses = Object.entries(named).filter((entry) => isLoss(entry) && entry[1] !== undefined)
+  const rest: Record<string, unknown> = Object.fromEntries(Object.entries(named).filter((entry) => !isLoss(entry)))
   // The kernel quantizes money: 2 places for a window total, 4 for a bucket row
   // (BUCKET_MONEY_PLACES, owner 13 Oct 2026). A bucket row keeps its 4 places.
   const money = (value: number): number => (places === 4 ? Math.round(value * 10_000) / 10_000 : round2(value))
@@ -292,11 +293,8 @@ export function gateTotals<T extends Record<string, unknown>>(row: T, isAdmin: b
     // matched to stock movements (a payment-method or status filter, a grouped
     // row), and turning that into 0 would print "no losses" for a question
     // that was never asked.
-    ...(removal_loss_usd === undefined ? {} : {
-      removal_loss_usd: money(num(removal_loss_usd)),
-      removal_loss_qty: num(removal_loss_qty),
-      removal_loss_unvalued_rows: num(removal_loss_unvalued_rows),
-      ...Object.fromEntries(lossGroups.map(([key, value]) => [key, key.endsWith('_usd') ? money(num(value)) : num(value)])),
+    ...(losses.length === 0 ? {} : {
+      ...Object.fromEntries(losses.map(([key, value]) => [key, key.endsWith('_usd') ? money(num(value)) : num(value)])),
       revenue_after_losses_usd: money(num(revenue_after_losses_usd)),
       profit_after_losses_usd: money(num(profit_after_losses_usd)),
     }),

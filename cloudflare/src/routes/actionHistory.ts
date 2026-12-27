@@ -617,7 +617,7 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
         // A grouped return action is one atomic batch whose size grows with its stock lines (see lib/returnBulkAction.ts).
         const returnBulkQueryBudget = applier.name === RETURN_BULK_ACTION_KIND && metrics
           ? { statementsUsed: () => (callCounting ? metrics.invocation.attemptedCalls : metrics.attemptedStatements) + 1, reserveStatements: 8, callCounting } : undefined
-        outcome = await applier.run(payload, { env: c.env, user, direction, historyId: existing.id, generation: body.expected_generation, stockSessionQueryBudget, returnBulkQueryBudget, effects })
+        outcome = await applier.run(payload, { env: c.env, user, direction, historyId: existing.id, recordedBy: existing.created_by_id ?? null, generation: body.expected_generation, stockSessionQueryBudget, returnBulkQueryBudget, effects })
         applied = true
         // Server-applied undo/redo rewrites product and stock rows, but the
         // appliers only BROADCAST; none bumps a cache version. Every reader
@@ -654,8 +654,8 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
         const saleCustomerReplay = SALE_BULK_UPDATE_KINDS.has(applier.name) && (payload.action === 'customer' || payload.action === 'customer_name' || applier.name === SINGLE_DELIVERY_UPDATE_KIND)
         const status = (stockReplay || saleCustomerReplay || genderReplay || legacyConvertReplay) && (code === 400 || code === 403 || code === 404 || code === 503) ? code : code === 409 ? 409 : 500
         // Every 409 refusal names a machine code, so the client can restate it
-        // in the operator's language.
-        const refusalCode = status === 409 ? replayRefusalCode(error) : null
+        // in the operator's language. A missing right (403) carries the code its refusal names.
+        const refusalCode = status === 409 || (status === 403 && typeof (error as { code?: unknown })?.code === 'string') ? replayRefusalCode(error) : null
         // RET-D: a stock applier that named the record it collided with
         // (lib/stockRefusalBlocker.ts) hands { reason, blocker, destination }
         // through, so the refusal can say WHY and link WHERE.

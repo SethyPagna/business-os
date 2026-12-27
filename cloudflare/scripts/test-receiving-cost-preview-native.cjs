@@ -113,7 +113,7 @@ async function main() {
     const actual=await writer(line(cost,2,{batchId:target}));assert.equal(actual.status,400,JSON.stringify(actual))
   })
   await check('legacy five-place lot not merged into new rounded price',async()=>{await add(4,2);arrange('UPDATE product_batches SET unit_cost_usd=4.00001');await parity(line(4,2,{receivedDate:'01/09/2026'}),4);assert.equal(f.sql().prepare('SELECT COUNT(*) n FROM product_batches').get().n,2)})
-  await check('sold-out fallback survives free receipt',async()=>{await add(8,2);await f.request({productId:1,branchId:1,type:'remove',quantity:2,reason:'Fixture'});await parity(line(0,2,{freeGoods:true}),8)})
+  await check('sold-out fallback survives free receipt',async()=>{await add(8,2);await f.request({productId:1,branchId:1,type:'remove',quantity:2,reason:'Fixture',removal_kind:'lost'});await parity(line(0,2,{freeGoods:true}),8)})
   await check('tagged receipt has net zero shelf delta',async()=>{await add(4,2);await parity(line(8,2,{conditionTag:'damaged'}),4)})
   await check('new tagged lot still changes sold-out fallback',async()=>{await parity(line(8,2,{conditionTag:'damaged'}),8)})
   await check('direct receive paid/free dilution parity',async()=>{await add(4,2);await parity({...line(8,2,{freeQuantity:2}),wire:'receive'},4)})

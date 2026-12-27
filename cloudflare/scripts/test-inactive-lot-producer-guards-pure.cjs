@@ -124,6 +124,7 @@ const batchRoute = loadReal('routes/batches.ts', {
   // The one shared reason-length cap (lib/stockReason.ts). REAL, not a
   // stub: the point of the module is that every wire measures the same way.
   '../lib/stockReason': loadReal('lib/stockReason.ts'),
+  '../lib/stockKindRule': require('./harness/stock-kind-rule.cjs'),
   '../lib/actorSnapshot': { actorSnapshot: () => 'Tester' },
   '../lib/catalogCostRecompute': loadReal('lib/catalogCostRecompute.ts'),
 }).default
@@ -141,7 +142,8 @@ const stockLotAdjustment = loadReal('lib/stockLotAdjustment.ts', {
   './branchRedirectWrite': require('./harness/branch_redirect_write.cjs'),
   './movementCostSnapshot': loadReal('lib/movementCostSnapshot.ts'),
   './damagedLotActions': { planHoldAsTagged: () => { throw new Error('not used') } },
-  './stockReason': loadReal('lib/stockReason.ts'),
+  './stockKindRule': require('./harness/stock-kind-rule.cjs'),
+  './removalLosses': loadReal('lib/removalLosses.ts'),
   '../durable-objects/broadcastHub': { broadcast: async () => {} },
   './cache': { bumpVersion: async () => {}, bumpVersions: async () => {} },
   // INV S6: the narrow-bump switch (OFF here) and the Issue-closing statements (not under test) the writer now imports.

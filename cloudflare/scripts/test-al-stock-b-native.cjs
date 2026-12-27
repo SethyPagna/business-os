@@ -485,7 +485,7 @@ async function main() {
     })
     await check('B2-control-adjust', 'control: the same Remove 2 through POST /api/inventory/adjust satisfies the same ledger invariants', 'control', async (t) => {
       const s = await seedProduct(H, { lc: 10, a: 5, b: 5 })
-      const r = await H.api('POST', '/api/inventory/adjust', { productId: s.p, branchId: LC, type: 'remove', quantity: 2, reason: 'AL control', client_request_id: 'al-b-control-' + s.p })
+      const r = await H.api('POST', '/api/inventory/adjust', { productId: s.p, branchId: LC, type: 'remove', quantity: 2, reason: 'AL control', removal_kind: 'lost', client_request_id: 'al-b-control-' + s.p })
       const l = await ledger(H, s)
       t.eq('status', r.status, 200)
       t.eq('lot ledger total', l.lotsSum, 8)
@@ -524,7 +524,7 @@ async function main() {
     })
     await check('B3-control-adjust', 'control: Set to 6 through POST /api/inventory/adjust (setScope "branch") satisfies the same invariants', 'control', async (t) => {
       const s = await seedProduct(H, { lc: 10, a: 5, b: 5 })
-      const r = await H.api('POST', '/api/inventory/adjust', { productId: s.p, branchId: LC, type: 'set', setScope: 'branch', quantity: 6, batchId: s.lotA, reason: 'AL control', client_request_id: 'al-b-control-set-' + s.p })
+      const r = await H.api('POST', '/api/inventory/adjust', { productId: s.p, branchId: LC, type: 'set', setScope: 'branch', quantity: 6, batchId: s.lotA, reason: 'AL control', removal_kind: 'lost', client_request_id: 'al-b-control-set-' + s.p })
       await H.settle()
       const l = await ledger(H, s)
       t.eq('status', r.status, 200)
@@ -640,7 +640,7 @@ async function main() {
       const s = await seedProduct(H, { lc: 10, a: 5, b: 5 })
       // The import's own lot guard (named parameters reach D1 as ?N, so match its SQL text, not @takes).
       await H.control('hooks', { hooks: [{ pattern: "json_extract\\(t\\.value,'\\$\\.batchId'\\)", request: H.hookRequest('POST', '/api/inventory/adjust',
-        { productId: s.p, branchId: LC, type: 'remove', quantity: 3, batchId: s.lotA, reason: 'AL race', client_request_id: 'al-b-race-' + s.p }) }] })
+        { productId: s.p, branchId: LC, type: 'remove', quantity: 3, batchId: s.lotA, reason: 'AL race', removal_kind: 'lost', client_request_id: 'al-b-race-' + s.p }) }] })
       const r = await importCsv(H, 'remove', [row(s, 4)])
       const hook = (await H.controlGet('hooks/result'))[0]
       await H.disarm()

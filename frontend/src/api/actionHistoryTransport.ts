@@ -115,12 +115,15 @@ const REPLAY_REFUSAL_KEYS: Readonly<Record<string, { undo: string; redo: string 
   undo_closed_branch_cutover_move: { undo: 'undo_refused_closed_branch_cutover_move', redo: 'redo_refused_closed_branch_cutover_move' },
   undo_closed_branch_cutover_product_moved: { undo: 'undo_refused_closed_branch_cutover_product_moved', redo: 'redo_refused_closed_branch_cutover_product_moved' },
   merge_conflict_retry: { undo: 'undo_refused_merge_conflict_retry', redo: 'redo_refused_merge_conflict_retry' },
+  undo_sale_window_closed: { undo: 'undo_refused_sale_window_closed', redo: 'redo_refused_sale_window_closed' },
   undo_refused: { undo: 'undo_refused_generic', redo: 'redo_refused_generic' },
+  // A missing right (403); the price and supplier rights are restated by api/http.ts for every surface.
+  product_cost_edit_required: { undo: 'product_cost_edit_required', redo: 'product_cost_edit_required' },
 }
 
 async function localizeReplayRefusal(error: unknown, direction: 'undo' | 'redo'): Promise<never> {
   const refusal = error instanceof Error ? error as Error & { status?: unknown; code?: unknown } : null
-  const keys = refusal && refusal.status === 409 && typeof refusal.code === 'string' && Object.prototype.hasOwnProperty.call(REPLAY_REFUSAL_KEYS, refusal.code)
+  const keys = refusal && (refusal.status === 409 || refusal.status === 403) && typeof refusal.code === 'string' && Object.prototype.hasOwnProperty.call(REPLAY_REFUSAL_KEYS, refusal.code)
     ? REPLAY_REFUSAL_KEYS[refusal.code]
     : null
   // REVERT-SET: a stock Undo/Redo refused with a Stock Changes code (the units

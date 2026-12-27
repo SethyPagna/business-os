@@ -93,6 +93,10 @@ CREATE TABLE inventory_movements (
 );
 CREATE TABLE product_batches (id INTEGER PRIMARY KEY, variant_product_id INTEGER, unit_cost_usd REAL, is_active INTEGER DEFAULT 1, received_at TEXT);
 CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, cost_price_usd REAL DEFAULT 0);
+-- Read to tell goods from a customer return, whose cost profit already carries. None here; test-returned-goods-counted-once-pure.cjs has them.
+CREATE TABLE returns (id INTEGER PRIMARY KEY, sale_id INTEGER, status TEXT, return_scope TEXT);
+CREATE TABLE sales (id INTEGER PRIMARY KEY, sale_status TEXT);
+CREATE TABLE damaged_stock_lots (id INTEGER PRIMARY KEY, return_id INTEGER);
 
 INSERT INTO products(id,name,cost_price_usd) VALUES (1,'Priced product',2.50),(2,'Lot-priced product',NULL),(3,'Costless product',NULL);
 -- products.cost_price_usd is REAL DEFAULT 0 (migration 0001): an uncosted
@@ -370,7 +374,8 @@ function readRows(params = { startDate: '2026-09-10', endDate: '2026-09-10', bra
   const none = lib.removalLossTotals(100, 30, lib.EMPTY_REMOVAL_LOSS)
   assert.equal(none.revenue_after_losses_usd, 100, 'no losses -> the two views agree exactly')
   assert.equal(none.profit_after_losses_usd, 30)
-  const gated = ['profit_after_losses_usd', 'removal_loss_broken_qty', 'removal_loss_broken_usd', 'removal_loss_lost_qty', 'removal_loss_lost_usd', 'removal_loss_qty', 'removal_loss_unsorted_qty', 'removal_loss_unsorted_usd',
+  const gated = ['profit_after_losses_usd', 'removal_loss_broken_qty', 'removal_loss_broken_usd', 'removal_loss_lost_qty', 'removal_loss_lost_usd', 'removal_loss_qty',
+    'removal_loss_returned_qty', 'removal_loss_returned_unvalued_rows', 'removal_loss_returned_usd', 'removal_loss_unsorted_qty', 'removal_loss_unsorted_usd',
     'removal_loss_unvalued_rows', 'removal_loss_usd', 'revenue_after_losses_usd']
   assert.deepEqual(Object.keys(lib.removalLossTotals(100, 30, { ...loss, day: '2026-09-10', branch_id: 2 })).sort(), gated,
     'the totals block keeps its gated keys; completeness is read with isRemovalLossComplete so no ungated key leaks')
@@ -554,6 +559,7 @@ function readRows(params = { startDate: '2026-09-10', endDate: '2026-09-10', bra
   assert.deepEqual(all, {
     removal_loss_usd: 28, removal_loss_qty: 9, removal_loss_unvalued_rows: 1,
     removal_loss_broken_usd: 13, removal_loss_broken_qty: 3, removal_loss_lost_usd: 12, removal_loss_lost_qty: 3, removal_loss_unsorted_usd: 3, removal_loss_unsorted_qty: 3,
+    removal_loss_returned_usd: 0, removal_loss_returned_qty: 0, removal_loss_returned_unvalued_rows: 0,
   })
   ok('a count is no loss; broken, lost and not sorted have their own units and value')
 

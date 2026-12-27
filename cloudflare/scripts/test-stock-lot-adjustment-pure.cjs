@@ -107,7 +107,8 @@ async function send(f, method, url, body, headers) {
   const res = await call(f, method, url, body, headers)
   return { status: res.status, json: await res.json().catch(() => ({})) }
 }
-const setLot = (id, quantity, extra = {}) => ({ type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 10, quantity, reason: 'Physical count', client_request_id: id, ...extra })
+// The Operation is read only where the figure goes down (lib/stockKindRule.ts); 'lost' keeps a lowered figure the loss these tests count.
+const setLot = (id, quantity, extra = {}) => ({ type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 10, quantity, reason: 'Physical count', removal_kind: 'lost', client_request_id: id, ...extra })
 
 function stock(f) {
   const q = (sql, ...a) => Number(f.sql.prepare(sql).get(...a)?.q ?? 0)
@@ -366,16 +367,16 @@ async function main() {
     assert.deepEqual(delivery(f), { received_quantity: 30, received_cost_usd: 210, is_active: 1 })
     const dated = f.sql.prepare('SELECT supplier_name, payment_status FROM product_batches WHERE id=21').get()
     assert.deepEqual(dated, { supplier_name: 'Dane japan', payment_status: 'paid' }, 'supplier attribution kept through both')
-    assert.deepEqual(loss(f), { removal_loss_usd: 0, removal_loss_qty: 0, removal_loss_unvalued_rows: 0 }, 'no Revert and no Undo is a loss')
+    assert.deepEqual(loss(f), losses.EMPTY_REMOVAL_LOSS, 'no Revert and no Undo is a loss')
     // Step 3: Remove Stock -> received date 02/09 -> 3, with a reason.
-    const removed = await send(f, 'POST', '/api/inventory/adjust', { type: 'remove', productId: 1, branchId: 1, batchId: 20, quantity: 3, reason: 'Not on the shelf (stock count)', client_request_id: 'ss-remove-000003' })
+    const removed = await send(f, 'POST', '/api/inventory/adjust', { type: 'remove', productId: 1, branchId: 1, batchId: 20, quantity: 3, reason: 'Not on the shelf (stock count)', removal_kind: 'lost', client_request_id: 'ss-remove-000003' })
     assert.equal(removed.status, 200, JSON.stringify(removed.json))
     assert.deepEqual(lots(f), { old: 0, delivery: 30, branch: 30, product: 30, cost: 7 }, 'only the delivery is on hand, at its own cost')
     assert.deepEqual(delivery(f), { received_quantity: 30, received_cost_usd: 210, is_active: 1 })
     const last = movements(f).at(-1)
     assert.deepEqual([last.movement_type, last.quantity, last.batch_id, last.reference_id], ['remove', 3, 20, null])
     // Fixture lot cost is 5 (production: 7 -> $21). A Remove from the wrong lot would read 3 x 7 here.
-    assert.deepEqual(loss(f), { removal_loss_usd: 15, removal_loss_qty: 3, removal_loss_unvalued_rows: 0 }, 'only the 3 count as a loss, at their lot cost')
+    assert.deepEqual(loss(f), { ...losses.EMPTY_REMOVAL_LOSS, removal_loss_usd: 15, removal_loss_qty: 3, removal_loss_lost_usd: 15, removal_loss_lost_qty: 3 }, 'only the 3 count as a loss, at their lot cost')
     // Every Revert is its own row, linked to the row it reverses; nothing was rewritten.
     const refs = f.sql.prepare("SELECT reference_id r FROM inventory_movements WHERE reference_id LIKE 'revert:%' ORDER BY id").all().map((row) => row.r)
     assert.deepEqual(refs, ['revert:48026', `revert:${wrong.id}`, `revert:${forward.id}`])

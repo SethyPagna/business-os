@@ -81,6 +81,8 @@ import { dateToBatchCode, normalizeTypedDate } from './batchCode'
 import { businessToday } from './businessDateWindow'
 import { resolveReceiptLotTarget, type ReceiptLotCandidate, type StockWriteStatement } from './productBatches'
 import { catalogCostRecomputeIfChangedStatement, catalogCostRecomputeStatement } from './catalogCostRecompute'
+import type { RemovalKind } from './removalLosses'
+import { checkStockCorrection } from './stockKindRule'
 import { STOCK_REASON_MAX_LENGTH, stockReasonTooLong } from './stockReason'
 import { stockReceiptGateCode, stockReceiptGateMessage } from './stockReceiptGate'
 import { divideMoney4, multiplyMoney4, roundMoney4, subtractMoney4, addMoney4 } from './moneyPrecision'
@@ -117,6 +119,10 @@ export type StockInLineEditRequest = {
   supplierId: number | null
   supplierName: string | null
   reason: string | null
+  /** An Operation the page sent: a lowered line is always a count, so any other is refused. Absent when the page sent none, so an older request keeps its fingerprint. */
+  removalKind?: unknown
+  /** The line is taken back whole (Revert of a line that was edited before): no correction, so it asks for nothing. */
+  revert?: true
   expectedQuantity: number | null
   expectedBatchId: number | null
   expectedBatchRevision: number
@@ -147,7 +153,7 @@ export type EditState = {
   lots: LotState[]
 }
 
-type MovementPlan = { type: 'add' | 'remove' | 'adjustment'; quantity: number; unitCostUsd: number | null; totalCostUsd: number | null; role: 'source' | 'target' }
+type MovementPlan = { type: 'add' | 'remove' | 'adjustment'; quantity: number; unitCostUsd: number | null; totalCostUsd: number | null; role: 'source' | 'target'; removalKind?: RemovalKind | null }
 
 type LineSnapshot = { quantity: number; unitCostUsd: number | null; totalCostUsd: number | null; receivedDate: string | null; supplierName: string | null; batchId: number | null }
 
@@ -251,6 +257,7 @@ export function parseStockInLineEditRequest(movementId: number, body: Row): Stoc
     if (typeof body.supplier_id !== 'number' || !Number.isSafeInteger(body.supplier_id) || body.supplier_id <= 0) refuse(400, 'supplier_id must be a positive integer.', 'invalid_request')
     supplierId = body.supplier_id as number
   }
+  if (body.revert === true && quantity !== 0) refuse(400, 'A Revert takes the whole line back.', 'invalid_request')
   const reason = text(body.reason)
   if (stockReasonTooLong(reason)) refuse(400, `Reason is too long (max ${STOCK_REASON_MAX_LENGTH} characters).`, 'reason_too_long')
   const expectedQuantity = body.expected_quantity == null ? null : num(body.expected_quantity)
@@ -262,6 +269,8 @@ export function parseStockInLineEditRequest(movementId: number, body: Row): Stoc
   return {
     kind: 'stock_in_line_edit', movementId, quantity, unitCostUsd, unitCostProvided, freeGoods: body.free_goods === true, receivedDate,
     supplierProvided, supplierId, supplierName, reason, expectedQuantity, expectedBatchId, expectedBatchRevision,
+    ...(body.removal_kind === undefined ? {} : { removalKind: body.removal_kind }),
+    ...(body.revert === true ? { revert: true as const } : {}),
   }
 }
 
@@ -355,10 +364,11 @@ function movementStatements(input: {
     const lot = input.lotIds[plan.role]
     return {
       sql: `INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,movement_type,quantity,
-          unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,created_at,batch_id)
+          unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,created_at,batch_id${plan.removalKind ? ',removal_kind' : ''})
         VALUES(@product,@productName,@branch,@branchName,@type,@quantity,@unit,NULL,@total,NULL,
-          @reason,@reference,@userId,@userName,CURRENT_TIMESTAMP,${lotIdSql('lot')})`,
+          @reason,@reference,@userId,@userName,CURRENT_TIMESTAMP,${lotIdSql('lot')}${plan.removalKind ? ',@removalKind' : ''})`,
       params: {
+        ...(plan.removalKind ? { removalKind: plan.removalKind } : {}),
         product: input.state.productId, productName: input.productName, branch: input.state.branchId, branchName: input.branchName,
         type: plan.type, quantity: plan.quantity, unit: plan.unitCostUsd, total: plan.totalCostUsd, reason: input.reason,
         reference: input.reference, userId: input.user.id ?? null, userName: actorSnapshot(input.user), lotId: lot.id, lotKey: lot.key,
@@ -375,6 +385,7 @@ function counterPlans(plans: MovementPlan[]): MovementPlan[] {
     type: plan.type === 'adjustment' ? 'adjustment' : plan.quantity > 0 ? 'remove' : 'add',
     quantity: plan.quantity === 0 ? 0 : -plan.quantity,
     totalCostUsd: plan.totalCostUsd == null ? null : roundMoney4(-plan.totalCostUsd),
+    removalKind: null,
   }))
 }
 
@@ -507,6 +518,14 @@ async function applyInner(db: D1Compat, user: SessionUser, movementId: number, b
   // ---- What changes.
   const q1 = request.quantity
   const d = q1 - q0
+  // A lowered line corrects what was received: always a count, with a Note, and no loss, because the receipt's quantity and cost go down with it (removalLosses.ts guard 2).
+  // Goods that arrived and are broken or lost leave through Remove, which books the loss.
+  if (d < 0 && request.removalKind !== undefined && request.removalKind !== 'count') {
+    refuse(400, 'This corrects what was received. For broken or lost goods, use Remove. នេះកែចំនួនដែលបានទទួល។ ទំនិញខូច ឬបាត់ សូមប្រើ "ដក"។', 'stock_line_not_a_loss')
+  }
+  const rule = d < 0 && !request.revert ? checkStockCorrection(user, { before: q0, after: q1, fixedKind: 'count', reason: request.reason }) : null
+  if (rule && !rule.ok) refuse(rule.status, rule.body.error, rule.body.code)
+  const removalKind = rule?.ok ? rule.removalKind : null
   let supplier = { id: A.supplierId, name: A.supplierName }
   if (request.supplierProvided) {
     if (request.supplierId != null) {
@@ -622,7 +641,7 @@ async function applyInner(db: D1Compat, user: SessionUser, movementId: number, b
     })
     // An unrecorded line cost stays unrecorded unless the edit sets one.
     const recordTotals = t0 != null || costChanged
-    plans.push({ type: 'remove', quantity: -q0, unitCostUsd: A.unitCostUsd, totalCostUsd: t0 == null ? null : roundMoney4(-t0), role: 'source' })
+    plans.push({ type: 'remove', quantity: -q0, unitCostUsd: A.unitCostUsd, totalCostUsd: t0 == null ? null : roundMoney4(-t0), role: 'source', ...(removalKind ? { removalKind } : {}) })
     plans.push({ type: 'add', quantity: q1, unitCostUsd: u, totalCostUsd: recordTotals && lineCost != null ? lineCost : null, role: 'target' })
     t1 = recordTotals && lineCost != null ? lineCost : null
   } else {
@@ -652,7 +671,7 @@ async function applyInner(db: D1Compat, user: SessionUser, movementId: number, b
       isActive: stock > 0 ? 1 : A.isActive,
     })
     if (d > 0) plans.push({ type: 'add', quantity: d, unitCostUsd: u, totalCostUsd: qtyTotal, role: 'source' })
-    if (d < 0) plans.push({ type: 'remove', quantity: d, unitCostUsd: u, totalCostUsd: qtyTotal, role: 'source' })
+    if (d < 0) plans.push({ type: 'remove', quantity: d, unitCostUsd: u, totalCostUsd: qtyTotal, role: 'source', ...(removalKind ? { removalKind } : {}) })
     if (remainder != null && Math.abs(remainder) >= EPSILON) plans.push({ type: 'adjustment', quantity: 0, unitCostUsd: u, totalCostUsd: remainder, role: 'source' })
   }
 
@@ -724,7 +743,7 @@ async function applyInner(db: D1Compat, user: SessionUser, movementId: number, b
     { sql: `INSERT INTO audit_logs(user_id,user_name,action,entity,entity_id,details,table_name,record_id,old_value,new_value)
       VALUES(@actor,@actorName,'stock_in_line_edit','product',@entityId,@details,'inventory_movements',@root,@oldValue,@newValue)`, params: {
       actor: user.id ?? null, actorName: actorSnapshot(user), entityId: String(productId), root: movementId,
-      details: JSON.stringify({ operationId, movementId, branchId, reason: request.reason, moved: move }),
+      details: JSON.stringify({ operationId, movementId, branchId, reason: request.reason, ...(removalKind ? { removal_kind: removalKind } : {}), moved: move }),
       oldValue: JSON.stringify(auditChange.before), newValue: JSON.stringify(auditChange.after),
     } },
   ]
@@ -938,6 +957,13 @@ export async function replayStockInLineEdit(
   const revision = JSON.parse(row.revision_json) as Revision
   const forwardBefore = JSON.parse(row.before_json) as EditState
   const forwardAfter = JSON.parse(row.after_json) as EditState
+  // An edit saved before the payload named a supplier change: the saved lots say it (the lot the line left, the lot it went to).
+  if (payload.requires_supplier_edit == null && getActionTier(user, 'products', 'supplier') === 'none') {
+    const left = forwardBefore.lots.find((lot) => lot.role === 'source'), reached = forwardAfter.lots.find((lot) => lot.role === 'target') ?? forwardAfter.lots.find((lot) => lot.role === 'source')
+    if (supplierKey(left?.supplierId ?? null, left?.supplierName ?? null) !== supplierKey(reached?.supplierId ?? null, reached?.supplierName ?? null)) {
+      throw new StockInLineEditReplayError(PRODUCT_SUPPLIER_REFUSAL.error, 403, PRODUCT_SUPPLIER_REFUSAL.code)
+    }
+  }
   const targetLotId = revision.targetCreated ? Number(revision.targetLotId) || null : null
   if (revision.targetCreated && !targetLotId) throw new StockInLineEditReplayError('The received date this edit created is unknown, so it cannot be reversed exactly.')
   // A target the forward write created is retained, empty, after an undo.

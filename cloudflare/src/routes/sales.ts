@@ -5488,8 +5488,6 @@ app.post('/:id/amendments', async (c) => {
   } catch (error) {
     const stockGuard = productStockGuardError(error)
     if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
-    const damagedRefusal = soldDamagedLotRefusal(error)
-    if (damagedRefusal) return c.json(damagedRefusal, 409)
     const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
       WHERE actor_id=@actor AND mutation_kind='amendment' AND request_id=@request`)
       .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: amendmentRequestId })
@@ -5498,6 +5496,8 @@ app.post('/:id/amendments', async (c) => {
       return c.json(storedMutationResponse(retry.response_json))
     }
     if (retry) return c.json({ error: 'client_request_id was already used with different amendment data.', code: 'idempotency_conflict' }, 409)
+    const damagedRefusal = soldDamagedLotRefusal(error)
+    if (damagedRefusal) return c.json(damagedRefusal, 409)
     const message = (error as Error).message || ''
     if (/CHECK constraint|constraint failed|malformed JSON/i.test(message)) {
       return c.json({ error: 'The sale, stock, or monetary settings changed. Refresh and review this amendment again.', code: 'write_conflict' }, 409)
@@ -6563,10 +6563,10 @@ export function gateSalesReportMoney(row:Record<string,unknown>,isAdmin:boolean,
     // cost of every removal by subtraction. /day-report reaches this gate with
     // the block populated (getSalesDayReport carries it), so this is a live
     // path, not a precaution.
-    revenue_after_losses_usd,profit_after_losses_usd,
-    ...others}=row
-  // The sum, its units and its groups (broken, lost, not sorted).
-  const publicRow=Object.fromEntries(Object.entries(others).filter(([key])=>!key.startsWith('removal_loss_')))
+    removal_loss_usd,removal_loss_qty,removal_loss_unvalued_rows,revenue_after_losses_usd,profit_after_losses_usd,
+    ...named}=row
+  // The groups of the losses, and any figure added later, start with the same name.
+  const publicRow=Object.fromEntries(Object.entries(named).filter(([key])=>!key.startsWith('removal_loss_')))
   return {...publicRow,...courierMoney}
 }
 /** Who may see which cost money: [administrator, product costs, the courier's actual cost]. */

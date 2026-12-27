@@ -20,8 +20,9 @@ const inventory = (world) => world.load('routes/inventory.ts').default
 const fastStockIn = (world) => world.load('routes/stockInCommit.ts').default
 
 const add = (branchId, extra = {}) => ({ productId: 10, branchId, type: 'add', quantity: 4, reason: 'delivery', supplierId: 5, supplierName: 'Acme', unitCostUsd: 4, receivedDate: '03/10/2026', ...extra })
-const remove = (branchId, extra = {}) => ({ productId: 10, branchId, type: 'remove', quantity: 3, reason: 'broken jar', ...extra })
-const scopedSet = (branchId, extra = {}) => ({ productId: 10, branchId, type: 'set', setScope: 'lot', batchId: 500, quantity: 12, reason: 'count', ...extra })
+// The archived routes do not know removal_kind and pass over it; the current one asks for it where stock goes down.
+const remove = (branchId, extra = {}) => ({ productId: 10, branchId, type: 'remove', quantity: 3, reason: 'broken jar', removal_kind: 'broken', ...extra })
+const scopedSet = (branchId, extra = {}) => ({ productId: 10, branchId, type: 'set', setScope: 'lot', batchId: 500, quantity: 12, reason: 'count', removal_kind: 'count', ...extra })
 
 
 async function main() {
@@ -44,7 +45,7 @@ async function main() {
   await W.check('historical BEFORE/AFTER: every adjust kind preserves business statements and ledgers with atomic receipts to the eb5dd0ba3 oracle', async () => {
     // The explicit-lot remove has its own check below: AL-STOCK A changed its statements on purpose.
     const bodies = [
-      add(2), remove(2), { productId: 10, branchId: 2, type: 'set', quantity: 6, reason: 'count' },
+      add(2), remove(2), { productId: 10, branchId: 2, type: 'set', quantity: 6, reason: 'count', removal_kind: 'count' },
       scopedSet(2, { quantity: 4 }), remove(2, { quantity: 1, conditionTag: 'broken' }), add(1, { productId: 20 }),
     ]
     for (const body of bodies) {
@@ -63,7 +64,7 @@ async function main() {
   await W.check('current adjust routes keep receipt, movement, guards and cost in the stock transaction', async () => {
     // The explicit-lot remove has its own check below: AL-STOCK A changed its statements on purpose.
     const bodies = [
-      add(2), remove(2), { productId: 10, branchId: 2, type: 'set', quantity: 6, reason: 'count' },
+      add(2), remove(2), { productId: 10, branchId: 2, type: 'set', quantity: 6, reason: 'count', removal_kind: 'count' },
       scopedSet(2, { quantity: 4 }), remove(2, { quantity: 1, conditionTag: 'broken' }), add(1, { productId: 20 }),
     ]
     for (const body of bodies) {
@@ -164,7 +165,7 @@ async function main() {
       assert.equal(W.qty(db, 'branch_batch_stock', 'batch_id', 500, 1), null, 'the folded lot is not re-created at LC Store')
       assert.deepEqual(W.movements(db, since).map((m) => [m.branch_id, m.addressed_branch_name, m.batch_id]), [[1, 'Old Shop', 600]])
     }],
-    ['legacy Set (no setScope)', { productId: 10, branchId: 2, type: 'set', quantity: 11, reason: 'count' }, (db, since) => {
+    ['legacy Set (no setScope)', { productId: 10, branchId: 2, type: 'set', quantity: 11, reason: 'count', removal_kind: 'count' }, (db, since) => {
       assert.equal(W.qty(db, 'branch_stock', 'product_id', 10, 1), 11, 'the Set is evaluated at the confirmed branch')
       assert.equal(W.qty(db, 'branch_batch_stock', 'batch_id', 600, 1), 11)
       assert.deepEqual(W.movements(db, since).map((m) => [m.branch_id, m.addressed_branch_name, m.movement_type, m.quantity]), [[1, 'Old Shop', 'remove', 4]])

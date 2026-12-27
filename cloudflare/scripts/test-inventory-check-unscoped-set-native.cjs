@@ -10,7 +10,7 @@ const { createLotSetWorld } = require('./harness/lot_set_world.cjs')
 const w = createLotSetWorld({ admin: true })
 const planTier = w.load('lib/planTier.ts')
 const ON = { ic_simple: 'on', ic_fix_stock: 'on', ic_lot_counts: 'on' }
-const unscoped = (body = {}) => ({ type: 'set', productId: 1, branchId: 1, quantity: 8, reason: 'Physical count', client_request_id: 'inventory_set_u1234567', ...body })
+const unscoped = (body = {}) => ({ type: 'set', productId: 1, branchId: 1, quantity: 8, reason: 'Physical count', removal_kind: 'count', client_request_id: 'inventory_set_u1234567', ...body })
 const adjust = (f, body) => w.call(f, 'POST', '/api/inventory/adjust', unscoped(body))
 const failures = []
 async function check(name, run) { try { await run(); console.log('PASS ' + name) } catch (error) { failures.push(name); console.error('FAIL ' + name, error) } }
