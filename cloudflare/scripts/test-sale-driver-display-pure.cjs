@@ -34,7 +34,7 @@ const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const shape = new AsyncFunction('sales', 'refundsBySale', 'itemsBySale', 'recordsBySale', 'SALE_RECORDS_SELF_COUNT',
   'ReportExactDecimal', 'stripMoney', 'db', 'resolveProductMergeLineage', 'validateCapturedSaleBasket', 'sumRefundsUsd', mapper)
 const db = new Database(':memory:')
-db.exec(`CREATE TABLE customers(id INTEGER PRIMARY KEY, membership_number TEXT, is_anonymous INTEGER DEFAULT 0);
+db.exec(`CREATE TABLE customers(id INTEGER PRIMARY KEY, phone TEXT, membership_number TEXT, is_anonymous INTEGER DEFAULT 0);
 CREATE TABLE delivery_contacts(id INTEGER PRIMARY KEY, name TEXT, phone TEXT);
 CREATE TABLE audit_logs(id INTEGER PRIMARY KEY, action TEXT, entity TEXT, table_name TEXT, entity_id TEXT, record_id TEXT, details TEXT);
 CREATE TABLE sales(id INTEGER PRIMARY KEY, customer_id INTEGER, delivery_contact_id INTEGER, is_delivery INTEGER,
