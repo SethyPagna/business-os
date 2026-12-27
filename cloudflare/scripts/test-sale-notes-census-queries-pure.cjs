@@ -87,4 +87,25 @@ const root = path.resolve(__dirname, '../..')
   history('merge', '2', '{"moved":{"sales":[[7,3],[8,3]]}}')
   assert.deepEqual(details(), { edits_in_history: 2, customers_edited: 1, sales_older_than_an_edit: 1, merges: 1, sales_moved_by_a_merge: 2 })
   console.log('PASS the sales older than a change of phone or address, and the sales a merge moved, are counted')
+
+  run("UPDATE sales SET notes=NULL WHERE notes=''")
+  const changed = (created, updated, ...details) => {
+    const saleId = sale('', { created })
+    run('UPDATE sales SET updated_at=? WHERE id=?', updated, saleId)
+    for (const [action, entityId, extra] of details) run("INSERT INTO audit_logs(action,entity,entity_id,details) VALUES(?,'sale',?,?)", action, `${saleId}${entityId}`, extra)
+    return saleId
+  }
+  const recent = db.prepare("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day') AS at").get().at
+  event(changed('2026-10-01 03:00:00', '2026-11-02T03:00:00.000Z', ['update', '.0', '{"newStatus":"completed"}'], ['update', '', '{"note":"SECRET"}'], ['update', '', 'not json']))
+  changed('2026-08-30 03:00:00', '2026-08-30T03:00:30.000Z')
+  const paid = changed('2026-10-01 04:00:00', recent, ['update', '', '{"newStatus":"awaiting_payment"}'], ['update', '', '{"newStatus":"completed"}'], ['sale_settlement', '', '{}'])
+  run("INSERT INTO sale_bulk_operations(id,actor_id,request_id,request_json,receipt_json) VALUES('op',1,'r','{}','{}')")
+  run("INSERT INTO sale_bulk_members(operation_id,sale_id,revision,movement_fingerprint) VALUES('op',?,1,'x')", paid)
+  const rows = db.prepare(guard.loadQuery('sale-notes-changes-census-20261228').sql).all().map((row) => Object.values(row))
+  assert.deepEqual(rows, [
+    ['2026-08', '2026-08', 1, 0, 0, 0, 1, 0, 1],
+    ['2026-10', '2026-11', 0, 1, 0, 0, 0, 0, 1],
+    ['2026-10', recent.slice(0, 7), 0, 1, 1, 1, 0, 1, 1],
+  ])
+  console.log('PASS the known changes of the sales with an emptied note are counted by month')
 })().catch((error) => { console.error(error); process.exitCode = 1 })
