@@ -11,7 +11,8 @@ import type { Env } from '../index'
 //
 // Every call does one conditional INSERT against a small table, so this
 // isn't free -- fine for endpoints gated at a few requests/minute, not
-// meant for hot internal paths.
+// meant for hot internal paths. Floods are stopped before the database by
+// lib/edgeLimit.ts; this is the exact count behind it.
 
 // Match SQLite's UTC text ordering without applying a function to indexed
 // created_at columns. Keep milliseconds for short windows; legacy rows with
@@ -22,6 +23,29 @@ export function sqliteUtcTimestamp(milliseconds: number): string {
     throw new RangeError('Timestamp is outside the supported SQLite UTC range')
   }
   return date.toISOString().replace('T', ' ').replace('Z', '')
+}
+
+// A refusal is remembered in the isolate for a tenth of its window (30 s at most), so a flood that is already refused costs no database
+// read per try. It can only keep refusing that much longer than the window itself would, never admit more, and a slot given back
+// (a till that signed in) ends it at once. Kept per database binding.
+const REFUSAL_MEMORY_MAX_MS = 30_000
+const REFUSAL_MEMORY_ENTRIES = 1_000
+const refusals = new WeakMap<object, Map<string, number>>()
+
+function refusalsOf(env: Env): Map<string, number> {
+  const owner = (env.DB as object | undefined) ?? env
+  let kept = refusals.get(owner)
+  if (!kept) refusals.set(owner, kept = new Map())
+  return kept
+}
+
+const refusalKey = (bucket: string, clientKey: string): string => `${bucket}\n${clientKey}`
+
+function rememberRefusal(env: Env, key: string, now: number, windowMs: number): void {
+  const kept = refusalsOf(env)
+  if (kept.size >= REFUSAL_MEMORY_ENTRIES) for (const [old, until] of kept) if (until <= now) kept.delete(old)
+  if (kept.size >= REFUSAL_MEMORY_ENTRIES) kept.delete(kept.keys().next().value as string)
+  kept.set(key, now + Math.min(REFUSAL_MEMORY_MAX_MS, windowMs / 10))
 }
 
 export async function checkRateLimit(
@@ -35,6 +59,8 @@ export async function checkRateLimit(
     throw new RangeError('Rate limit and windowMs must be positive safe integers')
   }
   const now = Date.now()
+  const key = refusalKey(bucket, clientKey)
+  if ((refusalsOf(env).get(key) ?? 0) > now) return { allowed: false, retryAfterSeconds: Math.ceil(windowMs / 1000) }
   const windowStart = sqliteUtcTimestamp(now - windowMs)
   const createdAt = sqliteUtcTimestamp(now)
   const db = getDb(env)
@@ -52,6 +78,7 @@ export async function checkRateLimit(
   `).run({ bucket, clientKey, createdAt, since: windowStart, max })
 
   if (Number(result.changes ?? 0) > 0) return { allowed: true, retryAfterSeconds: 0, slot: createdAt }
+  rememberRefusal(env, key, now, windowMs)
   return { allowed: false, retryAfterSeconds: Math.ceil(windowMs / 1000) }
 }
 
@@ -62,6 +89,7 @@ export async function checkRateLimit(
 // Two slots admitted in the same millisecond are interchangeable.
 export async function releaseRateLimitSlot(env: Env, bucket: string, clientKey: string, slot: string | undefined): Promise<void> {
   if (!slot) return
+  refusalsOf(env).delete(refusalKey(bucket, clientKey))
   await getDb(env).prepare(`
     DELETE FROM rate_limit_events WHERE id = (
       SELECT id FROM rate_limit_events

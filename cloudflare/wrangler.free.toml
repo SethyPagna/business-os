@@ -250,6 +250,20 @@ name = "PORTAL_SEARCH_LIMITER"
 namespace_id = "1001"
 simple = { limit = 30, period = 60 }
 
+# Sign-in tries and website requests per network, counted at the edge before
+# any D1 read (lib/edgeLimit.ts). A shop's tills share one address: 60 leaves
+# 20 tills three tries each in one minute, and staff work with a session is
+# never counted. 600 is far above what visitors behind one phone network do.
+[[ratelimits]]
+name = "SIGN_IN_LIMITER"
+namespace_id = "1002"
+simple = { limit = 60, period = 60 }
+
+[[ratelimits]]
+name = "WEBSITE_LIMITER"
+namespace_id = "1003"
+simple = { limit = 600, period = 60 }
+
 # The deployed version's id, folded into the storefront's edge cache keys so a
 # new build never reads entries an older build stored.
 [version_metadata]
