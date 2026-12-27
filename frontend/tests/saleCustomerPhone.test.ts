@@ -32,8 +32,21 @@ assert.equal(text(shown('km', changed)), '012 999 888 (លើការលក់�
 assert.match(shown('en', changed), /data-copy-value="012 999 888"/, 'a copy takes the present number alone')
 for (const language of ['en', 'km']) assert.match(shown(language, changed), /<span class="whitespace-nowrap">012 555 777\)<\/span>/, 'no line break inside the old number')
 
-for (const present of ['012 555 777', '012555777', '+855 12 555 777', '', null, undefined]) {
+for (const present of ['012 555 777', '012555777', '+855 12 555 777', null, undefined]) {
   const same = text(shown('en', { customer_phone: '012 555 777', customer_present_phone: present }))
   assert.equal(same, present || '012 555 777', `no second number for ${present}`)
 }
+assert.equal(text(shown('en', { customer_phone: '012 555 777', customer_present_phone: '' })), '(on this sale: 012 555 777)', 'a number removed from the customer is not shown as the present one')
+for (const onSale of ['', null]) assert.equal(text(shown('en', { customer_phone: onSale, customer_present_phone: '012 999 888' })), '012 999 888', 'a sale made without a phone shows the present one')
+
+const address = (onSale: string, present: string) => { shown('en', changed); return text(renderToStaticMarkup(React.createElement(mod.exports.SaleCustomerAddress, { onSale, present }))) }
+assert.deepEqual([address('Street 5', 'Street 9'), address('Street 9', 'street  9 '), address('', 'Street 9'), address('Street 5', '')],
+  ['Street 9 (on this sale: Street 5)', 'street  9 ', 'Street 9', '(on this sale: Street 5)'], 'an open sale shows the present address first')
+
+// The rows are there when either value is, and the address of today only where the server sends it (a sale that still waits).
+const list = read('../src/components/sales/SalesListSurface.tsx')
+assert.equal((list.match(/\{sale\.customer_phone\?\.trim\(\) \|\| sale\.customer_present_phone\?\.trim\(\) \? /g) || []).length, 2, 'both layouts of the list')
+const detail = read('../src/components/sales/SaleDetailModal.tsx')
+assert.match(detail, /\{sale\.customer_phone \|\| sale\.customer_present_phone \? <DetailRow/)
+assert.match(detail, /value=\{customerAddress\}>\s+\{presentAddress != null && \(presentAddress \|\| customerAddress\) \? <SaleCustomerAddress onSale=\{customerAddress\} present=\{presentAddress\} \/> : null\}/)
 console.log('PASS the present number is shown, with the number of the sale beside it only when it differs')
