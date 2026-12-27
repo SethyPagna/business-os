@@ -1,11 +1,10 @@
 // The products to warn about because of their expiry date: the bell and the Dashboard ask here, so they can never disagree.
 //
-// The date is on the goods. Each received date that still holds stock counts with its own expiry, and while there is stock to sell the product's own date counts too: it speaks for the pieces without a
-// date of their own, and it is where a correction on the product form is saved. It is left out in one case only: every piece carries its own date, and the product's date is the one of a received date that
-// is sold out (Add stock writes the first expiry in both places). A product with nothing to sell is not listed. A product is listed once, by its earliest date. A text that is not a date ("2029") counts
-// as none.
+// The date is on the goods. Each received date that still holds stock counts with its own expiry, and the product's own date speaks for the pieces that carry none: stock without a received date, or on a
+// received date without an expiry. Once every piece carries its own date, the product's date says nothing about the goods in the shop: it may be the date of a delivery that is sold out. A product with
+// nothing to sell is not listed (damaged pieces are not for sale). A product is listed once, by its earliest date. A text that is not a date ("2029") counts as none.
 //
-// Cost: the received dates inside the window and nothing else (idx_product_batches_expiry_day, migration 0339), the products whose own date is inside it (idx_products_active_expiry_day, 0228), and the
+// Cost: the received dates with an expiry up to the end of the window (idx_product_batches_expiry_day, migration 0339; also those of past years that are sold out, a few today), the products whose own date is inside it (idx_products_active_expiry_day, 0228), and the
 // few products with a window longer than the usual one (idx_products_long_expiry_alert, 0339). Without those indexes the answer is the same.
 import type { D1Compat } from './db'
 import { BUSINESS_TZ_FORWARD } from './businessDateWindow'
@@ -24,12 +23,11 @@ const LOT_DAY = 'substr(pb.expiry_date, 1, 10)'
 // The pattern lets a month 19 through; the index cannot hold more than the pattern.
 const LOT_IS_DATED = `${LOT_HAS_DAY} AND date(${LOT_DAY}) IS NOT NULL`
 const HOLDS_STOCK = 'EXISTS (SELECT 1 FROM branch_batch_stock s WHERE s.batch_id = pb.id AND s.quantity > 0)'
-// The pieces of a product that carry a date of their own, and the least amount that counts as a piece.
+// The pieces of a product (its own total, or its branches' when that total is behind) and those of them that carry a date.
+const PIECES = 'MAX(COALESCE(p.stock_quantity, 0), COALESCE((SELECT SUM(s.quantity) FROM branch_stock s WHERE s.product_id = p.id AND s.quantity > 0), 0))'
 const DATED_PIECES = `COALESCE((SELECT SUM(s.quantity) FROM product_batches pb JOIN branch_batch_stock s ON s.batch_id = pb.id AND s.quantity > 0 WHERE pb.variant_product_id = p.id AND ${LOT_IS_DATED}), 0)`
-// Damaged pieces are not for sale; the parts are asked beside the product's own total, in case that total is behind.
-const HAS_GOODS = `(p.stock_quantity > 0 OR EXISTS (SELECT 1 FROM branch_stock s WHERE s.product_id = p.id AND s.quantity > 0) OR EXISTS (SELECT 1 FROM product_batches pb WHERE pb.variant_product_id = p.id AND ${HOLDS_STOCK}))`
-const OWN_DATE_COUNTS = `${HAS_GOODS} AND p.expiry_date ${DAY_PATTERN} AND (p.stock_quantity > ${DATED_PIECES} + 0.0001
-        OR NOT EXISTS (SELECT 1 FROM product_batches pb WHERE pb.variant_product_id = p.id AND ${LOT_HAS_DAY} AND ${LOT_DAY} = date(p.expiry_date)))`
+const OWN_DATE_COUNTS = `p.expiry_date ${DAY_PATTERN} AND (${PIECES} > ${DATED_PIECES} + 0.0001
+        OR EXISTS (SELECT 1 FROM product_batches pb WHERE pb.variant_product_id = p.id AND ${HOLDS_STOCK} AND (${LOT_IS_DATED}) IS NOT 1))`
 
 export function expiringProductsSql(window: ExpiryWindow): string {
   const own = window === 'product'

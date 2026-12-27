@@ -64,10 +64,10 @@ function truth(window) {
     const dated = lots.filter((l) => l.variant_product_id === p.id && readable(l.expiry_date))
     const piecesOf = (l) => held.filter((h) => h.batch_id === l.id && h.quantity > 0).reduce((sum, h) => sum + h.quantity, 0)
     const dates = dated.filter((l) => piecesOf(l) > 0).map((l) => readable(l.expiry_date)), own = readable(p.expiry_date)
-    const undated = p.stock_quantity - dated.reduce((sum, l) => sum + piecesOf(l), 0)
-    // The product's own date: for the pieces without one, or because it is nobody else's (typed or corrected on the form).
-    const goods = p.stock_quantity > 0 || branches.some((b) => b.product_id === p.id && b.quantity > 0) || lots.some((l) => l.variant_product_id === p.id && piecesOf(l) > 0)
-    if (own && goods && (undated > 0 || !dated.some((l) => readable(l.expiry_date) === own))) dates.push(own)
+    // The product's own date speaks for the pieces without one: stock without a received date, or on a received date without an expiry.
+    const atBranches = branches.filter((b) => b.product_id === p.id && b.quantity > 0).reduce((sum, b) => sum + b.quantity, 0)
+    const undated = Math.max(p.stock_quantity, atBranches) - dated.reduce((sum, l) => sum + piecesOf(l), 0)
+    if (own && (undated > 0 || lots.some((l) => l.variant_product_id === p.id && !readable(l.expiry_date) && piecesOf(l) > 0))) dates.push(own)
     const first = dates.filter(Boolean).sort()[0]
     if (!first) continue
     const ahead = window === 'product' ? (p.expiry_alert_days === null ? 30 : p.expiry_alert_days) : window.days
@@ -133,9 +133,11 @@ async function main() {
   assert.equal(await total(), 0, 'every piece carries its own later date, and the old one is of a sold-out received date')
   world.db.exec('UPDATE products SET stock_quantity = 6')
   assert.equal(await total(), 1, 'a sixth piece without a received date goes by the date of the product')
-  // A date corrected on the product form is saved on the product only: it counts at once.
+  // A date typed too early and corrected on the received date: the product still carries the wrong one, for no piece.
   world.db.exec(`UPDATE products SET stock_quantity = 5, expiry_date = '${day(4)}'`)
-  assert.equal(await total(), 1, 'a date nobody else carries was typed for these pieces')
+  assert.equal(await total(), 0, 'every piece carries its own date')
+  world.db.exec('UPDATE product_batches SET expiry_date = NULL WHERE id = 2')
+  assert.equal(await total(), 1, 'pieces on a received date without an expiry go by the date of the product')
   world.db.exec(`UPDATE products SET expiry_date = '${day(-200)}', stock_quantity = 0; UPDATE branch_batch_stock SET quantity = 0; INSERT INTO damaged_stock_lots (product_id, branch_id, quantity, quantity_remaining) VALUES (1, 1, 1, 1)`)
   assert.equal(await total(), 0, 'the last piece sold, one broken piece kept: the old date does not come up')
   world.db.exec('UPDATE products SET stock_quantity = 1')
@@ -171,11 +173,11 @@ async function main() {
   // 6. controls
   const CONTROLS = {
     'received dates without stock count': ['s.batch_id = pb.id AND s.quantity > 0)', 's.batch_id = pb.id AND s.quantity >= 0)'],
-    'pieces without a date are forgotten': ['p.stock_quantity > ${DATED_PIECES} + 0.0001', '1 = 0'],
-    'a date typed on the product is ignored': ['OR NOT EXISTS (SELECT 1 FROM product_batches pb WHERE', 'OR 0 AND EXISTS (SELECT 1 FROM product_batches pb WHERE'],
-    'the product date always counts': ['OR NOT EXISTS (SELECT 1 FROM product_batches pb WHERE', 'OR 1 OR EXISTS (SELECT 1 FROM product_batches pb WHERE'],
-    'a sold-out product is listed': ['${HAS_GOODS} AND', '1 AND'],
-    'a total that is behind hides the product': ['OR EXISTS (SELECT 1 FROM branch_stock s', 'OR 0 AND EXISTS (SELECT 1 FROM branch_stock s'],
+    'pieces without a received date are forgotten': ['${PIECES} > ${DATED_PIECES} + 0.0001', '1 = 0'],
+    'a received date without an expiry is forgotten': ['OR EXISTS (SELECT 1 FROM product_batches pb WHERE', 'OR 0 AND EXISTS (SELECT 1 FROM product_batches pb WHERE'],
+    'the product date always counts': ['OR EXISTS (SELECT 1 FROM product_batches pb WHERE', 'OR 1 OR EXISTS (SELECT 1 FROM product_batches pb WHERE'],
+    'a sold-out product is listed': ['${PIECES} > ${DATED_PIECES} + 0.0001', '${PIECES} >= ${DATED_PIECES}'],
+    'a total that is behind hides the product': ['FROM branch_stock s WHERE s.product_id = p.id AND s.quantity > 0', 'FROM branch_stock s WHERE s.product_id = p.id AND s.quantity > 99'],
     'an impossible date is a date': ['${LOT_HAS_DAY} AND date(${LOT_DAY}) IS NOT NULL', '${LOT_HAS_DAY}'],
     'a long window is forgotten': ['p.expiry_alert_days > ${USUAL_DAYS}', 'p.expiry_alert_days > 100000'],
     'a short window is forgotten': ['WHERE first.day <= ${until}', 'WHERE first.day <= ${usual}'],
