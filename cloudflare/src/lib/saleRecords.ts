@@ -139,6 +139,7 @@ export const SALE_RECORD_FIELDS = [
   'change_khr',
   'cancel_reason',
   'cancel_note',
+  'notes',
   'item_count',
   'held_units',
   'stock_effect',
