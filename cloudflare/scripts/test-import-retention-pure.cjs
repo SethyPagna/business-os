@@ -243,6 +243,24 @@ async function main() {
     assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM import_jobs`).get({}).n, 0)
   })
 
+  await check('marks of rows without a date go after seven days, a limited number in a run; all others stay', async () => {
+    const atMost = planTier.getPlanLimits({}).importRetentionMaxJobsPerTier * 100
+    const db = openDb(migrationSqls)
+    currentDb = db
+    const mark = db.prepare(`INSERT INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value) VALUES (@job, @content, @mark, 1)`)
+    const at = (ago) => new Date(Date.now() - ago * DAY).toISOString().slice(0, 19)
+    for (let row = 1; row <= atMost + 200; row += 1) mark.run({ job: 'written_rows_undated', content: `${row}:1:set:5:`, mark: `${at(8)}|1|old|${row}` })
+    mark.run({ job: 'written_rows_undated', content: '7:1:add:5:', mark: `${at(6)}|1|new|2` })
+    mark.run({ job: 'written_rows', content: '7:1:add:5:2026-01-20', mark: `${at(300)}|1|dated|2` })
+    const left = []
+    for (let run = 0; run < 3; run += 1) {
+      db.prepare(`DELETE FROM settings WHERE key='import_retention_last_run'`).run({})
+      assert.strictEqual((await retention.maybeRunScheduledImportRetention({ ASSETS: makeBucket() })).skipped, false)
+      left.push([count(db, 'import_stock_action_guards', 'written_rows_undated'), count(db, 'import_stock_action_guards', 'written_rows')])
+    }
+    assert.deepStrictEqual(left, [[201, 1], [1, 1], [1, 1]])
+  })
+
   await check('settings override: import_detail_retention_hours=1 prunes a 2h-old job', async () => {
     const db = openDb(migrationSqls)
     currentDb = db
@@ -266,7 +284,7 @@ async function main() {
     // Orphans: job-scoped rows whose import_jobs row is gone.
     seedDetail(db, 'ghost')
     // What an import wrote stays known when the import is gone: these marks belong to no import, and are no orphans.
-    db.prepare(`INSERT INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value) VALUES ('written_rows', '7:1:add:5:2026-12-20', '2026-12-20T03:00:00|1|gone|2', 1)`).run({})
+    db.prepare(`INSERT INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value) VALUES ('written_rows', '7:1:add:5:2026-12-20', '2026-12-20T03:00:00|1|gone|2', 1), ('written_rows_undated', '7:1:add:5:', '2026-12-20T03:00:00|1|gone|3', 1)`).run({})
     const ghostGuards = count(db, 'import_stock_action_guards', 'ghost')
 
     const dry = await retention.cleanOrphanImportStaging({ ASSETS: bucket }, { apply: false })
@@ -285,7 +303,7 @@ async function main() {
       assert.ok(count(db, table, 'live') > 0, `${table} live rows wrongly deleted`)
     }
     assert.deepStrictEqual(bucket.deletedKeys, ['imports/ghost/raw.csv'])
-    assert.strictEqual(count(db, 'import_stock_action_guards', 'written_rows'), 1)
+    assert.deepStrictEqual(['written_rows', 'written_rows_undated'].map((marks) => count(db, 'import_stock_action_guards', marks)), [1, 1])
   })
 
   await check('deleteObjectsBulk: 1000-key chunks, a failing chunk is reported while the rest proceed', async () => {

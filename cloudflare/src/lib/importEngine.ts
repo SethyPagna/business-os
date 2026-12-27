@@ -107,7 +107,7 @@ import { classifyUnifiedStockActions, type StockActionImportResult } from './sto
 import { countUnifiedStockConfirmationRows, sealUnifiedStockAnalyzeConflicts } from './stockActionSeal'
 import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, normalizedBatchLabel, readStockedLots, sheetRowAfterRefused, sheetRowDateUnknown, sheetSaleTooLong, sheetRowShort, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
 import { parseStockAction, saleGroupKeyFor, stockActionPlanChangesStock } from './stockActionResolver'
-import { findWrittenRows, leaveOutWrittenRows, withWrittenMark, writtenRowOf, type WrittenBy } from './importRowsWritten'
+import { findWrittenRows, leaveOutWrittenRows, noteUnchangedCounts, readShownWrittenRows, withWrittenMark, writtenRowOf, type WrittenBy } from './importRowsWritten'
 import { noteUnfinishedSheets, noteWrittenSheetRows, readWrittenSheetRows, STOCK_SHEET_LOWER_ACTION } from './stockSheetWritten'
 import { clockOfSaleDate, fromUtcClock, hasSameLines, isSameReceipt, readPresentReceipts, readSalesAtMinutes, salesLineWithOwnDate, salesLineWithoutReceipt, salesNumberOnTwoDates, salesReceiptDiffers, salesReceiptPresent, salesSalePresent } from './salesImportPresent'
 import { applyHistoricalSaleImport, MAX_HISTORICAL_SALE_LINES, planHistoricalSaleReceiptNumbers } from './salesImportCommit'
@@ -7640,7 +7640,9 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
     const nowIso = new Date().toISOString()
     if (job.type === 'products' || job.type === 'inventory') {
       // Asked again: another file may have written the same rows since this one was looked at.
-      await leaveOutWrittenRows(db, { id: jobId, type: job.type, policy: parsePolicyObject(job.policy_json) }, results, (rowNumber) => appliedRowGuards.has(`row:${rowNumber}`) || appliedRowGuards.has(`made:${rowNumber}`))
+      const isOwn = (rowNumber: number) => appliedRowGuards.has(`row:${rowNumber}`) || appliedRowGuards.has(`made:${rowNumber}`)
+      await leaveOutWrittenRows(db, { id: jobId, type: job.type, policy: parsePolicyObject(job.policy_json) }, results, isOwn, await readShownWrittenRows(db, jobId, results.map((result) => result.rowNumber)))
+      if (job.type === 'inventory') await noteUnchangedCounts(db, jobId, GENERIC_APPLY_GUARD_ACTION, results, isOwn)
     }
     if (job.type === 'inventory') {
       // Identity/availability is still revalidated against live state, but

@@ -81,14 +81,14 @@ export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirme
             <details key={earlier.id} className="mt-1" open={plan.known!.count <= 10}>
               <summary className="cursor-pointer">{fillCount(tr('import_plan_known_by', 'Import of {date} by {person}'), { date: fmtDateTime24(earlier.at), person: earlier.by })} · {importQuantityText(earlier.count)}</summary>
               <ul className="ml-4 mt-0.5 max-h-40 overflow-y-auto">
-                {plan.known!.rows.filter((row) => row.id === earlier.id).map((row) => <li key={row.rowNumber} className="break-words">{tr('row', 'Row')} {row.rowNumber} · {row.name}</li>)}
+                {plan.known!.rows.filter((row) => row.id === earlier.id).map((row) => <li key={row.rowNumber} className="break-words">{tr('row', 'Row')} {row.rowNumber} · {row.name}{row.set == null ? '' : ` · ${fillCount(tr('import_plan_known_set', 'set to {set}, now {now}'), { set: importQuantityText(row.set), now: importQuantityText(row.now ?? 0) })}`}</li>)}
               </ul>
               <div className="ml-4">{more(plan.known!.rows.filter((row) => row.id === earlier.id).length, earlier.count)}</div>
             </details>
           ))}
           {onWriteAgain ? (
             <p className="mt-2">
-              {tr('import_plan_known_why', 'Did the same really happen a second time?')}{' '}
+              {plan.known.rows[0]?.set == null ? tr('import_plan_known_why', 'Did the same really happen a second time?') : tr('import_plan_known_set_why', 'The stock has moved since. Is this count still right?')}{' '}
               <button type="button" className="font-semibold underline" disabled={disabled} onClick={onWriteAgain}>{tr('import_plan_known_again', 'Write these rows again')}</button>
             </p>
           ) : null}

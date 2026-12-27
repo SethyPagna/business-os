@@ -140,10 +140,10 @@ runImportCases({
   async 'an Add file without dates, days later: asked with the date and the person, added only after a yes'(s, w) {
     const first = await s.imports.run({ ...ADD, as: 'helper' })
     assert.equal(cream(s), 17)
-    const mark = w.row("SELECT guard_key FROM import_stock_action_guards WHERE job_id='written_rows'").guard_key
+    const mark = w.row("SELECT guard_key FROM import_stock_action_guards WHERE job_id='written_rows_undated'").guard_key
     const day = (ago) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 19)
     for (const [ago, known] of [[6, 1], [8, 0]]) {
-      w.exec(`UPDATE import_stock_action_guards SET guard_key='${day(ago)}${mark.slice(19)}' WHERE job_id='written_rows'`)
+      w.exec(`UPDATE import_stock_action_guards SET guard_key='${day(ago)}${mark.slice(19)}' WHERE job_id='written_rows_undated'`)
       const plan = await planOf(s, await s.imports.prepare(ADD))
       assert.deepEqual([plan.known.count, plan.lineCount, Boolean(plan.sameFile)], [known, 1 - known, !known], `${ago} days`)
       // Another file with that row is a new delivery by then; a row with its own date never is.
@@ -216,10 +216,68 @@ runImportCases({
     assert.deepEqual([s.stock(made, SHOP), s.stock(made, 2), cream(s), s.stock(103, SHOP), w.row('SELECT selling_price_usd AS price FROM products WHERE id=105').price], [10, 7, 17, clay + 4, 23], 'the details of a known row are still written')
     s.assertLedgers('made by the first file')
   },
-  async 'a file that sets the stock is asked about as a whole: its rows say what is there now'(s) {
+  async 'a file that sets the stock, corrected and sent again: what was sold since does not come back without a yes'(s, w) {
+    const rows = (last) => inventory('set', ['SKU-105,Shop,17,9.8755,Supplier One', 'SKU-104,Shop,60,0.12,Supplier One', `${last},Shop,9,1.4,Supplier One`])
+    const clay = s.stock(103, SHOP)
+    const sell = () => s.sell({ items: [{ product: 105, quantity: 3 }, { product: 104, quantity: 2 }], payment: [{ method: 'Cash', amount_usd: 66.67 }] })
+    const stocks = () => [cream(s), s.stock(104, SHOP), s.stock(103, SHOP)]
+    const known = (plan) => plan.known.rows.map((row) => [row.rowNumber, row.id, row.set, row.now])
+    const first = (await s.imports.run({ ...rows('SKU-999'), as: 'helper' })).id
+    assert.deepEqual(stocks(), [17, 60, clay], 'the second row was at its count already')
+    for (const [since, change] of Object.entries(SINCE)) {
+      w.exec('SAVEPOINT one')
+      await change(s, first, w)
+      // Nothing has moved: setting it again changes nothing, and nothing is asked or listed.
+      const still = await planOf(s, await s.imports.prepare(rows('SKU-103')))
+      assert.deepEqual([still.sameFile, still.known.count, still.lines.map((line) => line.name)], [undefined, 0, ['Clay Mask']], since)
+      await sell()
+      const id = await s.imports.prepare(rows('SKU-103'))
+      const plan = await planOf(s, id)
+      assert.deepEqual([plan.sameFile, plan.known.imports.map(({ by, count }) => [by, count]), known(plan), plan.lines.map((line) => [line.name, line.from, line.to])],
+        [undefined, [['helper', 2]], [[2, first, 17, 14], [3, first, 60, 58]], [['Clay Mask', clay, 9]]], since)
+      assert.equal((await s.imports.approve(id)).status, 200)
+      assert.deepEqual(stocks(), [14, 58, 9], since)
+      s.assertLedgers(since)
+      const third = await s.imports.prepare(rows('SKU-103'))
+      assert.equal((await s.imports.approve(third, { write_again: true })).json.code, 'import_rows_again')
+      const step = await planOf(s, third)
+      assert.deepEqual([step.known.count, step.lines.map((line) => [line.name, line.from, line.to])], [0, [['Oat Soap', 58, 60], ['Night Cream', 14, 17]].sort()], since)
+      assert.deepEqual([(await s.imports.approve(third)).status, stocks()], [200, [17, 60, 9]], since)
+      s.assertLedgers(`${since}, set again on purpose`)
+      w.exec('ROLLBACK TO one'); w.exec('RELEASE one')
+    }
+    // Sold between the look and the yes.
+    const waiting = await s.imports.prepare(rows('SKU-103'))
+    await sell()
+    assert.deepEqual([(await s.imports.approve(waiting)).status, stocks()], [200, [14, 58, 9]])
+    assert.deepEqual(s.imports.rowsOf(waiting, 'apply').map((row) => row.code ?? null).slice(0, 2), ['import_row_written_before', 'import_row_written_before'])
+  },
+  async 'a file that sets the stock, stopped after a row that was at its count already: Retry and the same file do not set that row again'(s, w) {
+    const set = inventory('set', ['SKU-104,Shop,60,0.12,Supplier One', 'SKU-105,Shop,17,9.8755,Supplier One'])
+    for (const retry of [true, false]) {
+      w.exec('SAVEPOINT one')
+      const first = await s.imports.prepare(set)
+      w.exec("CREATE TRIGGER lost_line BEFORE INSERT ON inventory_movements BEGIN SELECT RAISE(ABORT, 'D1_ERROR: Network connection lost.'); END")
+      await s.imports.approve(first).catch(() => {})
+      w.exec("DROP TRIGGER lost_line; UPDATE import_jobs SET status='failed' WHERE id='" + first + "'")
+      s.imports.messages.length = 0
+      await s.sell({ items: [{ product: 104, quantity: 2 }], payment: [{ method: 'Cash', amount_usd: 0.7 }] })
+      let id = first
+      if (retry) { await post(s, first, 'retry'); await s.imports.drain() } else id = await s.imports.prepare(set)
+      const plan = await planOf(s, id)
+      assert.deepEqual([plan.known.count, plan.lines.map((line) => [line.name, line.from, line.to])], [retry ? 0 : 1, [['Night Cream', 12, 17]]], JSON.stringify(plan.known))
+      assert.deepEqual([(await s.imports.approve(id)).status, s.stock(104, SHOP), cream(s)], [200, 58, 17])
+      s.assertLedgers(retry ? 'Retry' : 'sent again')
+      w.exec('ROLLBACK TO one'); w.exec('RELEASE one')
+    }
+  },
+  async 'the same count more than seven days later is a new count; the same file is still asked about'(s, w) {
     const set = inventory('set', ['SKU-105,Shop,17,9.8755,Supplier One'])
     const first = (await s.imports.run(set)).id
     await s.sell({ items: [{ product: 105, quantity: 2 }], payment: [{ method: 'Cash', amount_usd: 43.98 }] })
+    w.exec(`UPDATE import_stock_action_guards SET guard_key='${new Date(Date.now() - 8 * 86_400_000).toISOString().slice(0, 19)}' || substr(guard_key, 20) WHERE job_id LIKE 'written_rows%'`)
+    const other = await planOf(s, await s.imports.prepare(inventory('set', ['SKU-105,Shop,17,9.8755,Supplier One', 'SKU-103,Shop,9,1.4,Supplier One'])))
+    assert.deepEqual([other.sameFile, other.known.count, other.lineCount], [undefined, 0, 2])
     const id = await s.imports.prepare(set)
     const plan = await planOf(s, id)
     assert.deepEqual([plan.sameFile?.id, plan.known.count, plan.lines.map((line) => [line.from, line.to])], [first, 0, [[15, 17]]])

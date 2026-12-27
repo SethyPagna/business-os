@@ -15,7 +15,7 @@ export interface ImportPlan extends StockChangeSummary {
   /** The import that already applied this same file with the same action: applying it again moves the stock again. */
   sameFile?: { id: string; at: string; by: string; counted?: boolean; sales?: boolean }
   /** Rows an earlier import wrote already, and which one. They are left out unless the person has them written again. */
-  known?: { count: number; imports: Array<{ id: string; at: string; by: string; count: number }>; rows: Array<{ rowNumber: number; name: string; id: string }> }
+  known?: { count: number; imports: Array<{ id: string; at: string; by: string; count: number }>; rows: Array<{ rowNumber: number; name: string; id: string; set?: number; now?: number }> }
   /** A sales file only: the receipts the shop has already. They are left out. */
   present?: { count: number; rows: Array<{ rowNumber: number; receipt: string }> }
   /** Lines of a sales file without a receipt number, with the new receipt they count to. */

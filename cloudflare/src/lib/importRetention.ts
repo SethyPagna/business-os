@@ -3,7 +3,7 @@ import { getPlanLimits } from './planTier'
 import type { Env } from '../index'
 import { audit } from './audit'
 import { deleteObjectsBulk } from './r2'
-import { MARKS } from './importRowsWritten'
+import { forgetUndatedMarks, MARKS, UNDATED_MARKS } from './importRowsWritten'
 import { keepImportInHistory, noteWrittenSheetRows } from './stockSheetWritten'
 
 // K4 phase 1 (storage/jobs hardening): scheduled retention for import
@@ -303,6 +303,8 @@ export async function maybeRunScheduledImportRetention(env: Env): Promise<Import
       summaryDeleted += 1
     }
 
+    // 500 on Free, 2,000 on Paid, several times a day.
+    await forgetUndatedMarks(db, maxJobsPerTier * 100)
     await setSettingValue(env, IMPORT_RETENTION_LAST_RUN_KEY, new Date().toISOString())
 
     if (detailPruned > 0 || summaryDeleted > 0) {
@@ -332,7 +334,7 @@ export interface OrphanStagingReport {
 }
 
 // The marks of written rows (importRowsWritten.ts) belong to no import and stay.
-const ORPHANED = `job_id NOT IN (SELECT id FROM import_jobs) AND job_id <> '${MARKS}'`
+const ORPHANED = `job_id NOT IN (SELECT id FROM import_jobs) AND job_id NOT IN ('${MARKS}', '${UNDATED_MARKS}')`
 
 // Orphan staging = job-scoped rows whose import_jobs row no longer exists
 // (left behind by the pre-K4 per-job delete, which skipped half the

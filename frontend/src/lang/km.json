@@ -891,6 +891,8 @@
   "import_plan_known": "ជួរ {count} បានកត់រួចហើយ ហើយត្រូវបានរំលង",
   "import_plan_known_by": "ការនាំចូលនៅ {date} ដោយ {person}",
   "import_plan_known_why": "តើរឿងដដែលនេះពិតជាកើតឡើងលើកទីពីរមែនទេ?",
+  "import_plan_known_set": "បានកំណត់ជា {set} ឥឡូវមាន {now}",
+  "import_plan_known_set_why": "ស្តុកបានផ្លាស់ប្តូរចាប់តាំងពីពេលនោះ។ តើចំនួននេះនៅតែត្រឹមត្រូវទេ?",
   "import_plan_known_again": "កត់ជួរទាំងនេះម្តងទៀត",
   "import_rows_again": "ឯកសារកំពុងត្រូវបានអានម្តងទៀត ជាមួយជួរទាំងនេះ។ សូមមើលវាបន្តិចទៀត ហើយបញ្ជាក់។",
   "import_row_written_before": "បានកត់រួចហើយដោយការនាំចូលនៅ {date} ({person})។ វាមិនត្រូវកត់ម្តងទៀតទេ។",

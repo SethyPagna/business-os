@@ -891,6 +891,8 @@
   "import_plan_known": "{count} row(s) are already written and are left out",
   "import_plan_known_by": "Import of {date} by {person}",
   "import_plan_known_why": "Did the same really happen a second time?",
+  "import_plan_known_set": "set to {set}, now {now}",
+  "import_plan_known_set_why": "The stock has moved since. Is this count still right?",
   "import_plan_known_again": "Write these rows again",
   "import_rows_again": "The file is being read again with these rows. Look at it in a moment and confirm.",
   "import_row_written_before": "Already written by the import of {date} ({person}). It is not written again.",

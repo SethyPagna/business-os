@@ -14,7 +14,7 @@ import { IMPORT_SAME_FILE_POLICY_KEYS, lastUseOfFile, importFileHash, noNewerImp
 import { runImportAnalyze, runImportApply, buildErrorsCsv, loadAndClassify, judgeChosenRows, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
 import { IMPORT_BRANCH_REDIRECT_POLICY_KEY } from '../lib/importBranchAuthority'
 import { writeAgainOf } from '../lib/importRowsWritten'
-import { IMPORT_READ_AGAIN, IMPORT_ROWS_AGAIN, importAnalysisIsOld, importsOfKnownRows, knownRows, planImport, planImportStock, stockToZeroRefusal } from '../lib/importStockPlan'
+import { IMPORT_READ_AGAIN, IMPORT_ROWS_AGAIN, importAnalysisIsOld, importsOfKnownRows, planImport, planImportStock, stockToZeroRefusal } from '../lib/importStockPlan'
 import { branchRedirectTarget } from '../lib/branchEffect'
 import { readCentralDirectory, extractZipEntry, ZipFormatError, type ZipEntry } from '../lib/zipReader'
 import { MAX_IMAGES_PER_PRODUCT, buildImageDisplayName } from '../lib/importImageMatch'
@@ -344,7 +344,7 @@ async function sameFileBefore(c: any, job: Record<string, unknown>): Promise<{ e
   }
   if (!(await productImportChangesStock(c.env, job as any))) return { earlier: null, seen, harmless: true }
   // Once its rows are known one by one, or the person has them written again, the question about the whole file says nothing more.
-  const answered = writeAgainOf(policy).length > 0 || (await knownRows(db, String(job.id))).count > 0
+  const answered = writeAgainOf(policy).length > 0 || (await importsOfKnownRows(db, String(job.id))).length > 0
   return { earlier: answered ? null : seen, seen, harmless: false }
 }
 

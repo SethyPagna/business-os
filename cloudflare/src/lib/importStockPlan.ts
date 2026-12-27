@@ -37,7 +37,7 @@ export interface ImportPlan extends StockChangeSummary {
   lowered?: { count: number }
   refused: { count: number; rows: Array<{ rowNumber: number; identifier: string | null; code: string | null; params: unknown; message: string | null }> }
   /** A file that moves stock: rows an earlier import wrote already. They are left out unless the person has them written again. */
-  known?: { count: number; imports: Array<{ id: string; at: string; by: string; count: number }>; rows: Array<{ rowNumber: number; name: string; id: string }> }
+  known?: { count: number; imports: Array<{ id: string; at: string; by: string; count: number }>; rows: Array<{ rowNumber: number; name: string; id: string; set?: number; now?: number }> }
   /** A sales file only: the receipts the shop has already. They are left out. */
   present?: { count: number; rows: Array<{ rowNumber: number; receipt: string }> }
   /** Lines of a sales file without a receipt number, with the new receipt they count to. */
@@ -164,10 +164,11 @@ async function importStockEffects(db: D1Compat, job: ImportPlanJob): Promise<Sto
     }
   } else if (job.type === 'inventory') {
     // A Set row keeps the count it states in stockTarget, also when it was already there at analysis: stock may have come since.
+    // A row another import wrote is left out (knownRows).
     const rows = await db.staging.prepare(`SELECT row_number, action, json_extract(result_json,'$.existingId') AS product_id, COALESCE(json_extract(result_json,'$.data.product_name'), identifier) AS name,
         json_extract(result_json,'$.data.branch_id') AS branch_id, json_extract(result_json,'$.data.signedQuantity') AS moved,
         json_extract(result_json,'$.stockTarget.branchId') AS target_branch, json_extract(result_json,'$.stockTarget.quantity') AS target
-      FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action<>'error' AND json_extract(result_json,'$.existingId') IS NOT NULL ORDER BY row_number`)
+      FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action<>'error' AND json_extract(result_json,'$.existingId') IS NOT NULL AND json_extract(result_json,'$.known') IS NULL ORDER BY row_number`)
       .all<{ row_number: number; action: string; product_id: number; name: string | null; branch_id: number | null; moved: number | null; target_branch: number | null; target: number | null }>({ id: job.id })
     for (const row of rows) {
       if (written.has(Number(row.row_number)) || decisions[String(row.row_number)]?.action === 'skip') continue
@@ -284,12 +285,22 @@ export async function planImport(db: D1Compat, job: ImportPlanJob, judged: Reado
 
 /** Rows whose stock another import wrote already (importRowsWritten.ts): they are left out, and which imports those were. */
 export async function knownRows(db: D1Compat, id: string): Promise<NonNullable<ImportPlan['known']>> {
-  const marked = "FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action<>'error' AND json_extract(result_json,'$.known') IS NOT NULL"
-  const imports = await db.staging.prepare(`SELECT json_extract(result_json,'$.known.id') AS id, json_extract(result_json,'$.known.at') AS at, json_extract(result_json,'$.known.by') AS by, COUNT(*) AS n ${marked} GROUP BY 1, 2, 3 ORDER BY 2 DESC`)
-    .all<{ id: string; at: string; by: string; n: number }>({ id })
-  const rows = imports.length ? await db.staging.prepare(`SELECT row_number, COALESCE(json_extract(result_json,'$.data.productName'), json_extract(result_json,'$.data.product_name'), json_extract(result_json,'$.data.name'), identifier) AS name,
-      json_extract(result_json,'$.known.id') AS id ${marked} ORDER BY row_number LIMIT ${SHOWN_LINES}`).all<{ row_number: number; name: string | null; id: string }>({ id }) : []
-  return { count: imports.reduce((sum, row) => sum + Number(row.n), 0), imports: imports.map(({ n, ...earlier }) => ({ ...earlier, count: Number(n) })), rows: rows.map((row) => ({ rowNumber: row.row_number, name: String(row.name ?? ''), id: row.id })) }
+  const marked = await db.staging.prepare(`SELECT row_number, COALESCE(json_extract(result_json,'$.data.productName'), json_extract(result_json,'$.data.product_name'), json_extract(result_json,'$.data.name'), identifier) AS name,
+      json_extract(result_json,'$.known.id') AS id, json_extract(result_json,'$.known.at') AS at, json_extract(result_json,'$.known.by') AS by, json_extract(result_json,'$.existingId') AS product_id,
+      json_extract(result_json,'$.stockTarget.branchId') AS branch_id, json_extract(result_json,'$.stockTarget.quantity') AS target
+    FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action<>'error' AND json_extract(result_json,'$.known') IS NOT NULL ORDER BY row_number`)
+    .all<{ row_number: number; name: string | null; id: string; at: string; by: string; product_id: number | null; branch_id: number | null; target: number | null }>({ id })
+  // "Set exact count": only where the stock has moved since. A count that is still there leaves nothing out.
+  const onHand = await readStockOnHand(db, marked.flatMap((row) => (row.target == null ? [] : [Number(row.product_id)])))
+  const rows = marked.map((row) => ({ ...row, now: onHand.get(pairKey(Number(row.product_id), Number(row.branch_id))) ?? 0 }))
+    .filter((row) => row.target == null || Math.abs(row.now - row.target) > 1e-9)
+  const imports = new Map<string, { id: string; at: string; by: string; count: number }>()
+  for (const { id: earlier, at, by } of rows) imports.set(earlier, { id: earlier, at, by, count: (imports.get(earlier)?.count ?? 0) + 1 })
+  return {
+    count: rows.length,
+    imports: [...imports.values()].sort((a, b) => b.at.localeCompare(a.at)),
+    rows: rows.slice(0, SHOWN_LINES).map((row) => ({ rowNumber: row.row_number, name: String(row.name ?? ''), id: row.id, ...(row.target == null ? {} : { set: row.target, now: row.now }) })),
+  }
 }
 
 /** Every import that wrote a row like the ones that are left out: the answer "write these rows again" is about all of them. */
