@@ -216,14 +216,13 @@ async function admitHold(env: Env, state: RestoreMaintenanceState | DatabaseMove
   // Conversely, once this INSERT wins, every fenced business batch refuses.
   const held = replaceStopped ? await restoreStockAuthority(env, replaceStopped.token, replaceStopped.backupKey) : null
   if (held && (!restoreHoldStopped(replaceStopped!) || await stateRevision(held.snapshot) !== replaceStopped!.revision)) throw new MaintenanceAdmissionConflictError()
-  const statement = held
-    ? env.DB.prepare(`UPDATE system_flags SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ? AND value = ? AND ${NO_OPEN_JOB_SQL}`)
-      .bind(JSON.stringify(state), MAINTENANCE_FLAG_KEY, held.snapshot)
-    : env.DB.prepare(`INSERT INTO system_flags (key, value, updated_at)
+  const [sql, values] = held
+    ? [`UPDATE system_flags SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ? AND value = ? AND ${NO_OPEN_JOB_SQL}`, [JSON.stringify(state), MAINTENANCE_FLAG_KEY, held.snapshot]] as const
+    : [`INSERT INTO system_flags (key, value, updated_at)
     SELECT ?, ?, CURRENT_TIMESTAMP
     WHERE ${NO_OPEN_JOB_SQL}
-    ON CONFLICT(key) DO NOTHING`)
-      .bind(MAINTENANCE_FLAG_KEY, JSON.stringify(state))
+    ON CONFLICT(key) DO NOTHING`, [MAINTENANCE_FLAG_KEY, JSON.stringify(state)]] as const
+  const statement = env.DB.prepare(sql).bind(...values)
   let result: D1Result
   try { [result] = held ? await executeRawRestoreStockTransaction(env.DB, [statement], held) : await executeRawStockTransaction(env.DB, [statement]) } catch (error) {
     if (error instanceof Error && ('code' in error && error.code === 'stock_schema_unavailable')) throw new MaintenanceAdmissionConflictError()

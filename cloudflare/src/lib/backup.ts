@@ -2448,12 +2448,13 @@ export async function inspectCloudflareBackupStream(
   const tableNames: string[] = []
   const tableRows = new Map<string, number>()
   for await (const event of streamBackupEvents(body)) {
+    if (event.type !== 'meta') tableRows.set(event.table, (tableRows.get(event.table) ?? 0) + (event.type === 'row' ? 1 : 0))
     if (event.type === 'table' && event.table === 'custom_tables' && !event.columns.includes('name')) {
       throw new Error('Invalid custom table metadata: missing name column.')
     }
     if (event.type === 'row' && event.table === 'custom_tables') assertCustomTableName(event.row?.name)
-    if (event.type === 'table') { tableCount += 1; tableNames.push(event.table); tableRows.set(event.table, 0) }
-    else if (event.type === 'row') { rowCount += 1; tableRows.set(event.table, (tableRows.get(event.table) ?? 0) + 1) }
+    if (event.type === 'table') { tableCount += 1; tableNames.push(event.table) }
+    else if (event.type === 'row') rowCount += 1
     else if (event.key === 'format') format = String(event.value || '')
     else if (event.key === 'formatVersion') formatVersion = Number(event.value || 0)
     else if (event.key === 'createdAt') createdAt = String(event.value || '')
