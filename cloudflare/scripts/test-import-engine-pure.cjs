@@ -427,6 +427,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
   if (request === './importNumbers') {
     return importNumbersModuleObj.exports // real module -- classifySales actually calls into it
   }
+  if (request === './importQuantities') return loadPureSibling('importQuantities') // real module -- the quantity reader
   if (request === './searchMatch') {
     return searchMatchModuleObj.exports // real module -- product write paths call normalizeSearchText/compactSearchText
   }
@@ -1686,8 +1687,9 @@ assert.strictEqual(isD1CpuLimitError(new Error('Network request failed')), false
   cases.push(['name that matches several products by real barcode', await one('add', [item(1, { barcode: '8850000000011', name: 'Same' }), item(2, { barcode: '8850000000028', name: 'Same' })], { name: 'Same' }),
     'inventory_import_name_matches_several', { name: 'Same' }, 'error'])
   cases.push(['product not found', await one('add', [item(1)], { sku: 'NOPE' }), 'inventory_import_product_not_found', undefined, 'error'])
-  cases.push(['invalid quantity', await one('add', [item(1)], { sku: 'INV-1', quantity: 'abc' }), 'inventory_import_quantity_invalid', undefined, 'error'])
-  cases.push(['negative quantity', await one('add', [item(1)], { sku: 'INV-1', quantity: -3 }), 'inventory_import_quantity_negative', undefined, 'error'])
+  cases.push(['invalid quantity', await one('add', [item(1)], { sku: 'INV-1', quantity: 'abc' }), 'import_quantity_unreadable', { value: 'abc' }, 'error'])
+  cases.push(['negative quantity', await one('add', [item(1)], { sku: 'INV-1', quantity: -3 }), 'import_quantity_negative', { value: '-3' }, 'error'])
+  for (const action of ['add', 'remove', 'set', null]) cases.push([`empty quantity, ${action}`, await one(action, [item(1)], { sku: 'INV-1', quantity: '' }), 'import_quantity_blank', undefined, 'skip'])
   cases.push(['zero quantity add', await one('add', [item(1)], { sku: 'INV-1', quantity: 0 }), 'inventory_import_zero_receipt', undefined, 'skip'])
   cases.push(['zero quantity remove', await one('remove', [item(1)], { sku: 'INV-1', quantity: 0 }), 'inventory_import_zero_removal', undefined, 'skip'])
   cases.push(['zero quantity on the legacy template', await one(null, [item(1)], { sku: 'INV-1', quantity: 0 }), 'inventory_import_quantity_zero', undefined, 'error'])
@@ -3248,7 +3250,7 @@ assert.strictEqual(isD1CpuLimitError(new Error('Network request failed')), false
       _rowNumber: 1, name: 'Cost Keeper', sku: 'SKU-COST',
       selling_price_usd: '45', cost_price_usd: '', _action: 'override_replace',
     }], 'job-override-respected', null, new Map())
-    assert.strictEqual(results[0].data.cost_price_usd, null, 'a reviewer-chosen override_replace takes the row as-is (blank -> unknown, never 0)')
+    assert.strictEqual(results[0].data.cost_price_usd, 38, 'the choice "update details" takes what the row states, and an empty cell states nothing')
   }
 
   console.log('PASS preserveExistingMoneyOnBlankCells -- blank money cells on matched merge rows keep existing values (61-product cost-wipe regression)')

@@ -1,4 +1,5 @@
 import { parseCsvCost } from '../../../utils/csvImport.ts'
+import { quantityColumnForm, readImportQuantity, type QuantityColumnForm } from '../../../utils/importQuantities.ts'
 // Canonical file contract for progress.md §12. This is the only frontend
 // definition of the ten-column Add / Sale / Reconciliation sheet; the
 // upload screen, review screen and template download all consume it.
@@ -124,11 +125,9 @@ function parseFreeGoodsFlag(value: unknown): boolean {
   return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'y'
 }
 
-function parseOptionalNumber(value: unknown): number | null | 'invalid' {
-  const text = clean(value)
-  if (!text) return null
-  const parsed = Number(text.replace(/[$៛,\s]/g, ''))
-  return Number.isFinite(parsed) ? parsed : 'invalid'
+function parseOptionalQuantity(value: unknown, form: QuantityColumnForm): number | null | 'invalid' {
+  const cell = readImportQuantity(value, { form })
+  return cell.kind === 'refused' ? 'invalid' : cell.kind === 'number' ? cell.value : null
 }
 
 /**
@@ -169,18 +168,21 @@ export function parseUnifiedStockRows(
   const headerMap = mapUnifiedStockHeaders(headers)
   const rows: UnifiedStockParsedRow[] = []
   const issues: UnifiedStockRowIssue[] = []
+  const formOf = (key: 'shop' | 'warehouse' | 'store'): QuantityColumnForm => (
+    quantityColumnForm(headerMap[key] ? sourceRows.map((source) => source[headerMap[key] as string]) : []))
+  const forms = { shop: formOf('shop'), warehouse: formOf('warehouse'), store: formOf('store') }
 
   sourceRows.forEach((source, index) => {
     const rowNumber = index + 2
     const read = (key: UnifiedStockHeader) => headerMap[key] ? source[headerMap[key] as string] : undefined
     const name = clean(read('name'))
     const barcode = clean(read('barcode'))
-    const shop = parseOptionalNumber(read('shop'))
-    const warehouse = parseOptionalNumber(read('warehouse'))
-    const store = parseOptionalNumber(read('store'))
+    const shop = parseOptionalQuantity(read('shop'), forms.shop)
+    const warehouse = parseOptionalQuantity(read('warehouse'), forms.warehouse)
+    const store = parseOptionalQuantity(read('store'), forms.store)
     const date = normalizeUnifiedStockDate(read('date'))
-    const sellingPrice = parseOptionalNumber(read('selling_price'))
-    const wholesalePrice = parseOptionalNumber(read('wholesale_price'))
+    const sellingPrice = parseCsvCost(read('selling_price'))
+    const wholesalePrice = parseCsvCost(read('wholesale_price'))
     const costPrice = parseCsvCost(read('cost_price'))
 
     if (!name && !barcode) issues.push({ rowNumber, code: 'missing_identity', message: 'Name or barcode is required.' })

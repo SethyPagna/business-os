@@ -8,6 +8,7 @@ import {
   parseCsvCost,
   parseCsvRows,
 } from '../../../utils/csvImport.ts'
+import { readImportQuantity } from '../../../utils/importQuantities.ts'
 import { barcodeSearchKeys } from '../../../utils/searchMatch.ts'
 
 export const PRODUCT_COST_FIELDS = ['cost_price_usd', 'cost_price_khr', 'purchase_price_usd', 'purchase_price_khr', 'cost_usd', 'cost_khr']
@@ -44,6 +45,33 @@ export const PRODUCT_NUMBER_FIELDS = [
   'parent_id',
   'is_group',
 ]
+
+// The number columns the server reads itself. The page may show them its own way, but the upload carries each cell
+// exactly as the file has it: an empty cell or a missing column must reach the server as nothing, never as a 0 or a
+// default the page filled in, and a cell that is no number must be refused there by name. (Costs already travel so:
+// parseCsvCost keeps an empty cell empty and the page stops on an unreadable one.)
+const SERVER_READ_FIELDS = [
+  ...PRODUCT_MONEY_FIELDS.filter((field) => !PRODUCT_COST_FIELDS.includes(field)), ...PRODUCT_PERCENT_FIELDS, 'price_usd', 'price_khr',
+  'stock_quantity', 'quantity', 'low_stock_threshold', 'out_of_stock_threshold', 'expiry_alert_days',
+  'discount_enabled', 'promotion_enabled', 'on_promotion', 'discount_type', 'discount_badge_color', 'unit',
+]
+
+export type ProductDetailPreset = 'merge_blank_only' | 'keep_existing' | 'use_imported'
+export const DEFAULT_PRODUCT_DETAIL_PRESET: ProductDetailPreset = 'merge_blank_only'
+const PRODUCT_DETAIL_RULE_FIELDS = [
+  'sku', 'category', 'brand', 'unit', 'supplier', 'description', 'low_stock_threshold', 'out_of_stock_threshold',
+  'expiry_date', 'expiry_alert_days', 'discount',
+]
+
+/** The rule per detail for the choice "Existing product details" (cloudflare importEngine.ts applyProductDetailFieldRules). */
+export function productDetailRules(preset: ProductDetailPreset): Record<string, string> {
+  return { __preset: preset, ...Object.fromEntries(PRODUCT_DETAIL_RULE_FIELDS.map((field) => [field, preset])) }
+}
+
+/** What the upload says: the choice the window shows, also when it was never touched. Only "Add" offers that choice. */
+export function productDetailRulesForUpload(importMode: string, chosen: Record<string, string>): Record<string, string> {
+  return importMode === 'merge' ? productDetailRules((chosen.__preset as ProductDetailPreset) || DEFAULT_PRODUCT_DETAIL_PRESET) : {}
+}
 
 const IMAGE_FIELDS = new Set([
   'image_filename',
@@ -278,6 +306,8 @@ export function normalizeProductImportRow(row: ImportRow = {}, index = 0): Impor
     if (!normalizedKey) return
     normalized[normalizedKey] = typeof value === 'string' ? value.normalize('NFC').trim() : value
   })
+  normalized._cells = row?._cells ?? Object.fromEntries(
+    SERVER_READ_FIELDS.filter((field) => Object.hasOwn(normalized, field)).map((field) => [field, normalized[field]]))
 
   normalized._price_columns_blank = [...PRODUCT_COST_FIELDS, 'selling_price_usd', 'selling_price_khr', 'wholesale_price_usd', 'wholesale_price_khr', 'vip_price_usd', 'vip_price_khr', 'special_price_usd', 'special_price_khr'].every((field) => normalized[field] == null || String(normalized[field]).trim() === '' || /^null$/i.test(String(normalized[field]).trim()))
 
@@ -290,9 +320,14 @@ export function normalizeProductImportRow(row: ImportRow = {}, index = 0): Impor
     if (normalized[field] !== undefined && normalized[field] !== '') normalized[field] = normalizeCsvPercent(normalized[field], 0)
   })
   PRODUCT_NUMBER_FIELDS.forEach((field) => {
-    if (normalized[field] !== undefined && normalized[field] !== '') {
+    if (normalized[field] === undefined || normalized[field] === '') return
+    if (field === 'parent_id' || field === 'is_group') {
       normalized[field] = parseCsvNumber(normalized[field], 0, { allowNegative: false })
+      return
     }
+    // A cell that is no number stays as typed on the page; the server refuses that row by its line.
+    const cell = readImportQuantity(normalized[field])
+    normalized[field] = cell.kind === 'number' ? cell.value : cell.kind === 'refused' ? cell.shown : ''
   })
   ;['discount_enabled', 'promotion_enabled', 'on_promotion'].forEach((field) => {
     if (normalized[field] !== undefined && normalized[field] !== '') normalized[field] = normalizeFlag(normalized[field], 0)
@@ -346,6 +381,15 @@ export function normalizeProductImportRow(row: ImportRow = {}, index = 0): Impor
   normalized._import_row_index = Number(row?._import_row_index ?? index)
   normalized._rowNumber = Number(row?._rowNumber ?? index + 2)
   return normalized
+}
+
+/** The row as the upload carries it: the page's own notes (`_...`) and filled-in numbers are left out. */
+export function productImportServerRow(row: ImportRow = {}): ImportRow {
+  const own = new Set(SERVER_READ_FIELDS)
+  return {
+    ...Object.fromEntries(Object.entries(row).filter(([key]) => !key.startsWith('_') && !own.has(key))),
+    ...(row._cells ?? {}),
+  }
 }
 
 function normalizeProductForSignature(product: ImportRow = {}): ImportRow {

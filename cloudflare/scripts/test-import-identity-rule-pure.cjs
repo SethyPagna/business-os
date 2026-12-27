@@ -21,7 +21,7 @@ const Database = require('better-sqlite3')
 const libDir = path.join(__dirname, '..', 'src', 'lib')
 
 const REAL = new Set([
-  'batchCode', 'importNumbers', 'stockActionResolver', 'stockActionImport',
+  'batchCode', 'importNumbers', 'importQuantities', 'stockActionResolver', 'stockActionImport',
   'stockActionCatalog', 'stockActionCommit', 'sqlBinding', 'productDetailRule',
   'branchRoles', 'importBranchAuthority', 'stockReceiptGate',
   'phone',

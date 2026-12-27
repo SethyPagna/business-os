@@ -10,6 +10,7 @@ import { approveImportJob, getImportJob, getImportJobReview, updateImportJobDeci
 import { beginSingleAction, finishSingleAction } from '../../../utils/actionGuards'
 import { importPollDelayMs } from '../../../utils/importPoll'
 import { importRowMessage } from '../../../utils/dateWindowOrder.ts'
+import { importRowMessageText } from '../../imports/importRowText.ts'
 import { visibleTimeout } from '../../../utils/visibilityPolling.ts'
 
 const PAGE_SIZE = 50
@@ -22,6 +23,8 @@ type ReviewRow = {
   action: string
   identifier?: string | null
   message?: string | null
+  code?: string | null
+  params?: Record<string, unknown> | null
   warnings?: Array<{ kind?: string; message?: string }>
   data?: Record<string, unknown>
   plannedMode?: string | null
@@ -268,7 +271,7 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
   )
   return <div className="space-y-4">
     <div><h3 className="text-sm font-semibold">{tr('import_review_title', 'Review before importing')} — Products</h3><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{summary || tr('import_review_no_actions', 'No actionable rows were found.')}</p>{replaceAll ? <p className="mt-1 text-xs text-slate-500 dark:text-slate-400"><Sentences text={tr('import_replace_skip_note', 'Replace entire catalog: a row you skip keeps its product. Only products the file never mentions are removed.')} /></p> : null}</div>
-    {unresolved > 0 ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100"><strong>{unresolved} flagged row(s) still need a decision.</strong> Barcode/SKU collisions stay separate by default; negative stock becomes 0. Confirm that safe result or skip the row.</div> : null}
+    {unresolved > 0 ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100"><Sentences text={tr('import_flagged_rows_hint', '{n} rows need a choice. A barcode or SKU that another product has makes a separate product. Accept that, or skip the row.').replace('{n}', String(unresolved))} /></div> : null}
     <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
       <label className="relative block"><Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input type="search" value={queryDraft} onChange={(event) => setQueryDraft(event.target.value)} placeholder={tr('search_rows', 'Search rows')} className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-8 pr-3 text-sm dark:border-slate-700 dark:bg-slate-900" /></label>
       <AppSelect value={filter} onChange={(value) => { setFilter(value); setPage(1) }} ariaLabel="Filter rows" buttonClassName="w-full px-2.5 py-2 text-sm" options={[{ value: 'all', label: 'All' }, { value: 'create', label: 'Create' }, { value: 'update', label: 'Update' }, { value: 'skip', label: 'Skip' }, { value: 'error', label: 'Errors' }]} />
@@ -286,7 +289,7 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
           { value: 'skip', label: replaceAll ? tr('import_skip_row_kept', 'Skip row (product kept)') : 'Skip row' },
         ]
         if (row.action === 'update') options.splice(1, 0, { value: 'merge_stock', label: 'Stock only' }, { value: 'override_add', label: 'Update + add stock' }, { value: 'override_replace', label: 'Update details; keep stock' })
-        return <tr key={row.rowNumber} className="border-t border-slate-100 align-top dark:border-slate-800"><td className="px-3 py-2">{row.rowNumber}</td><td className="px-3 py-2 font-medium">{row.identifier || String(row.data?.name || '—')}<div className="mt-0.5 font-normal text-slate-400">{String(row.data?.barcode || row.data?.sku || '')}</div></td><td className="px-3 py-2">{row.action}</td><td className="max-w-sm px-3 py-2 text-slate-500 dark:text-slate-400">{importRowMessage(row.message, t) || (row.warnings || []).map((warning) => warning.message).filter(Boolean).join(' · ') || '—'}</td><td className="w-52 px-3 py-2"><AppSelect value={choiceFor(row)} onChange={(value) => void saveDecision(row, value)} ariaLabel={`Decision for row ${row.rowNumber}`} buttonClassName="w-full px-2 py-1.5 text-xs" options={options} disabled={!canEditCosts || savingRow !== null} /></td></tr>
+        return <tr key={row.rowNumber} className="border-t border-slate-100 align-top dark:border-slate-800"><td className="px-3 py-2">{row.rowNumber}</td><td className="px-3 py-2 font-medium">{row.identifier || String(row.data?.name || '—')}<div className="mt-0.5 font-normal text-slate-400">{String(row.data?.barcode || row.data?.sku || '')}</div></td><td className="px-3 py-2">{row.action}</td><td className="max-w-sm px-3 py-2 text-slate-500 dark:text-slate-400">{importRowMessageText(importRowMessage(row.message, t), tr, row.code, row.params) || (row.warnings || []).map((warning) => warning.message).filter(Boolean).join(' · ') || '—'}</td><td className="w-52 px-3 py-2"><AppSelect value={choiceFor(row)} onChange={(value) => void saveDecision(row, value)} ariaLabel={`Decision for row ${row.rowNumber}`} buttonClassName="w-full px-2 py-1.5 text-xs" options={options} disabled={!canEditCosts || savingRow !== null} /></td></tr>
       })}</tbody></table> : <div className="p-8 text-center text-sm text-slate-500">No matching rows.</div>}
     </div>
     <div className="flex justify-center">{pager}</div>

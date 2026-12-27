@@ -3,7 +3,8 @@
 // targeted catalog/branch/stock rows needed for one bounded window.
 
 import { dateToBatchCode, normalizeToIsoDate } from './batchCode'
-import { parseImportNumericValue, parseImportCost, normalizeImportSellingPrice } from './importNumbers'
+import { parseImportCost, normalizeImportSellingPrice } from './importNumbers'
+import { importQuantityRefusal, readImportQuantity } from './importQuantities'
 import { indexCanonicalImportBranches, resolveImportBranchRequest, type CanonicalImportBranchRow, type ImportBranchRequestOptions } from './importBranchAuthority'
 // The ONE fold. Imported from the rule module both packages carry verbatim, so
 // this path cannot reach a different verdict from the create/edit guard, the
@@ -111,24 +112,16 @@ function parseFreeGoodsFlag(value: unknown): boolean {
   return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'y'
 }
 
-function optionalNumber(value: unknown, field: string): { value: number | null; error: string | null } {
-  if (!text(value)) return { value: null, error: null }
-  try {
-    const parsed = parseImportNumericValue(value, 0, { strict: true, field })
-    return { value: parsed, error: null }
-  } catch (error) {
-    return { value: null, error: error instanceof Error ? error.message : `Invalid ${field}` }
-  }
+function optionalQuantity(value: unknown): { value: number | null; error: string | null } {
+  const cell = readImportQuantity(value)
+  return cell.kind === 'refused' ? { value: null, error: importQuantityRefusal(cell).message }
+    : { value: cell.kind === 'number' ? cell.value : null, error: null }
 }
 
 function optionalMoney(value: unknown, field: string, selling = false): { value: number | null; error: string | null } {
-  if (!selling) {
-    const cost = parseImportCost(value)
-    return cost === 'invalid' ? { value: null, error: `Invalid ${field}` } : { value: cost, error: null }
-  }
-  if (!text(value)) return { value: null, error: null }
-  const parsed = optionalNumber(value, field)
-  return parsed.error ? parsed : { value: normalizeImportSellingPrice(parsed.value), error: null }
+  const money = parseImportCost(value)
+  if (money === 'invalid') return { value: null, error: `Invalid ${field}` }
+  return { value: money !== null && selling ? normalizeImportSellingPrice(value) : money, error: null }
 }
 
 export function getUnifiedStockMode(policyJson: string | null | undefined): StockActionMode {
@@ -233,9 +226,9 @@ export function resolveUnifiedStockImportRows(
     // client-side mirror of the same ruling.
     const date = normalizeToIsoDate(text(raw.date), 'month-first') || ''
     const action = text(raw.action)
-    const shop = optionalNumber(raw.shop, 'shop quantity')
-    const warehouse = optionalNumber(raw.warehouse, 'warehouse quantity')
-    const store = optionalNumber(raw.store, 'store quantity')
+    const shop = optionalQuantity(raw.shop)
+    const warehouse = optionalQuantity(raw.warehouse)
+    const store = optionalQuantity(raw.store)
     const selling = optionalMoney(raw.selling_price, 'selling price', true)
     // Wholesale price -- the sheet column renamed from vip_price by migration
     // 0111. The legacy vip_price / special_price spellings still resolve here:
@@ -250,7 +243,7 @@ export function resolveUnifiedStockImportRows(
     const errors = [shop.error, warehouse.error, store.error, selling.error, wholesale.error, cost.error].filter((value): value is string => !!value)
     if (!name && !barcode) errors.push('Name or barcode is required.')
     if (!date) errors.push('Date must be mm/dd/yyyy (month first, as this column has always been) or yyyy-mm-dd.')
-    if (shop.value == null && warehouse.value == null && store.value == null) errors.push('Enter a shop, warehouse or store quantity.')
+    if (![shop, warehouse, store].some((cell) => cell.value != null || cell.error)) errors.push('Enter a shop, warehouse or store quantity.')
 
     const batchLabel = text(raw.batch)
     const effectiveBatchLabel = batchLabel || (date ? String(dateToBatchCode(date)) : '')

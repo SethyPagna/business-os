@@ -27,7 +27,7 @@
 // Run: node tests/productImportReviewSurfaces.test.ts
 import assert from 'node:assert/strict'
 import { stripTypeScriptTypes } from 'node:module'
-import { analyzeProductImportRows } from '../src/components/products/import/productImportPlanner.ts'
+import { analyzeProductImportRows, productDetailRulesForUpload, productImportServerRow } from '../src/components/products/import/productImportPlanner.ts'
 import { parseCsvRows } from '../src/utils/csvImport.ts'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -95,7 +95,7 @@ runTest('BackgroundImportTracker hands the product conflicts modal the same t it
 const REQUIRED_KEYS: Array<[key: string, english: string]> = [
   ['products_import_conflicts_title', 'Resolve product import conflicts'],
   ['products_import_conflicts_intro', 'Choose what happens for every barcode, SKU, or negative-stock warning.'],
-  ['products_import_conflicts_intro_apply', 'keeps the server preview (a colliding identifier stays a separate product; negative stock becomes 0).'],
+  ['products_import_conflicts_intro_apply', 'keeps the server preview (a colliding identifier stays a separate product).'],
   ['products_import_conflicts_intro_skip', 'makes no change for that row.'],
   ['products_import_conflicts_remaining', '{count} unresolved of {total} flagged rows'],
   ['products_import_conflicts_search', 'Search product, barcode, or SKU'],
@@ -206,7 +206,10 @@ const dated = read('components/products/import/DatedStockReconciliationModal.tsx
 
 const DATED_LABEL_KEYS: Array<[key: string, english: string]> = [
   ['dated_count_reason_invalid_date', 'Invalid or missing date'],
-  ['dated_count_reason_invalid_count', 'Invalid or missing count'],
+  ['dated_count_reason_invalid_count', 'The count is not a clear number'],
+  ['dated_count_reason_blank_count', 'No count: the stock stays as it is'],
+  ['dated_count_reason_invalid_price', 'The price is not a clear number'],
+  ['dated_count_reason_branch_not_found', 'No such branch'],
   ['dated_count_reason_missing_branch', 'Missing branch'],
   ['dated_count_reason_missing_identifier', 'No product name, SKU, or barcode given'],
   ['dated_count_reason_product_not_found', 'No matching product found'],
@@ -250,9 +253,18 @@ runTest('actual upload CSV preserves missing cost columns and blank versus zero 
   const start = source.indexOf('  const buildCsvForServerReview =')
   const end = source.indexOf('  const handleCancelCurrentJob', start)
   const body = stripTypeScriptTypes(source.slice(start, end).replace('const buildCsvForServerReview =', 'const build ='))
-  const build = (rows: Record<string, unknown>[]) => new Function('importRows', 'getIncomingImageFilenames', 'findImageReferenceForRow', 'imageFiles', 'fieldRules', 'csvEscape', body + '; return build()')(
-    rows, () => [], () => '', {}, {}, (value: unknown) => String(value ?? ''),
+  const build = (rows: Record<string, unknown>[], importMode = 'merge') => new Function('importRows', 'getIncomingImageFilenames', 'findImageReferenceForRow', 'imageFiles', 'fieldRules', 'csvEscape', 'productImportServerRow', 'productDetailRulesForUpload', 'importMode', body + '; return build()')(
+    rows, () => [], () => '', {}, {}, (value: unknown) => /[",]/.test(String(value ?? '')) ? `"${String(value).replaceAll('"', '""')}"` : String(value ?? ''),
+    productImportServerRow, productDetailRulesForUpload, importMode,
   ) as string
+  // The upload carries the file's own cells: nothing the page filled in, nothing it could not read turned into 0.
+  const typed = parseCsvRows(build(analyzeProductImportRows([{ name: 'Night Cream', barcode: '8850000105', selling_price_usd: '25', stock_quantity: '', low_stock_threshold: 'few' }, { name: 'Clay Mask', selling_price_usd: '', stock_quantity: '1,200' }, { name: 'Oat Soap', stock_quantity: '-4', selling_price_usd: 'ask' }], []).rows))
+  assert.deepEqual(typed.map((row) => [row.selling_price_usd, row.stock_quantity, row.low_stock_threshold]), [['25', '', 'few'], ['', '1,200', ''], ['ask', '-4', '']])
+  for (const column of ['unit', 'wholesale_price_usd', 'out_of_stock_threshold', 'expiry_alert_days', 'discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_badge_color']) {
+    assert.ok(!Object.hasOwn(typed[0], column), `${column} is not in the file, so it is not in the upload`)
+  }
+  assert.ok(Object.values(JSON.parse(String(typed[0]._field_rules))).every((rule) => rule === 'merge_blank_only'), 'an untouched choice is sent as the window shows it')
+  assert.equal(parseCsvRows(build(analyzeProductImportRows([{ name: 'Night Cream' }], []).rows, 'replace_columns'))[0]._field_rules, '{}', 'only Add offers that choice')
   const predicateStart = source.indexOf('function isBlankImportValue')
   const predicateEnd = source.indexOf('function getProductImportIssueLabel', predicateStart)
   const predicate = new Function('IMPORT_PRICE_FIELDS', stripTypeScriptTypes(source.slice(predicateStart, predicateEnd)) + '; return hasPriceReviewIssue')(['cost_price_usd', 'selling_price_usd', 'wholesale_price_usd'])

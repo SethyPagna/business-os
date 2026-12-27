@@ -58,6 +58,11 @@ export const IMPORT_ROW_CODES: Readonly<Record<string, readonly RowCodeSpec[]>> 
   inventory_import_name_matches_several: [{ key: 'inventory_import_name_matches_several', params: ['name'] }],
   inventory_import_quantity_invalid: [{ key: 'inventory_import_quantity_invalid', params: [] }],
   inventory_import_quantity_negative: [{ key: 'inventory_import_quantity_negative', params: [] }],
+  // The shared quantity reader (utils/importQuantities.ts on both sides).
+  import_quantity_unreadable: [{ key: 'import_quantity_unreadable', params: ['value'] }],
+  import_quantity_negative: [{ key: 'import_quantity_negative', params: ['value'] }],
+  import_quantity_blank: [{ key: 'import_quantity_blank', params: [] }],
+  import_number_unreadable: [{ key: 'import_number_unreadable', params: ['column', 'value'] }],
   inventory_import_zero_receipt: [{ key: 'inventory_import_zero_receipt', params: [] }],
   inventory_import_zero_removal: [{ key: 'inventory_import_zero_removal', params: [] }],
   inventory_import_quantity_zero: [{ key: 'inventory_import_quantity_zero', params: [] }],
@@ -81,6 +86,12 @@ export const IMPORT_ROW_SENTENCES: ReadonlyArray<readonly [string, string]> = [
 // import ("Invalid shop quantity", "cost price cannot be negative") carry a per-field name from the shared parser and stay
 // the Worker's English.
 export const IMPORT_ROW_PATTERNS: ReadonlyArray<{ pattern: RegExp; key: string; names: readonly string[] }> = [
+  // The shared quantity reader's sentences inside a joined message (a stock sheet row, one line of a receipt).
+  { pattern: /Row (\d+): the quantity is empty\. Type how many were sold\./g, key: 'import_sale_quantity_blank', names: ['row'] },
+  { pattern: /Row (\d+):(?= (?:Quantity|\w+:) ")/g, key: 'import_row_prefix', names: ['row'] },
+  { pattern: /Quantity "([^"]*)" is not a clear number\. Type digits only, for example 1200\./g, key: 'import_quantity_unreadable', names: ['value'] },
+  { pattern: /Quantity "([^"]*)" is below zero\. Type 0 or more\./g, key: 'import_quantity_negative', names: ['value'] },
+  { pattern: /(\w+): "([^"]*)" is not a clear number\. Correct it or leave the cell empty\./g, key: 'import_number_unreadable', names: ['column', 'value'] },
   { pattern: /Received date "([^"]*)" belongs to (\d+) matching product rows; choose the exact row\./g, key: 'stock_import_batch_ambiguous', names: ['batch', 'count'] },
   { pattern: /Name\/barcode match (\d+) product rows; merge the exact duplicates before importing\./g, key: 'stock_import_match_several_rows', names: ['count'] },
   { pattern: /Barcode (.+?) matches (\d+) products; add the product name so the right row is chosen\./g, key: 'stock_import_barcode_matches_several', names: ['barcode', 'count'] },

@@ -73,7 +73,7 @@ function loadPureLib(name) {
 const PURE_LIB_SPECIFIERS = [
   './salesStatus', './productBatches', './batchCode', './searchMatch',
   './productDetailRule', './productDescriptionSections', './sqlBinding',
-  './membershipNumber', './permissions', './media', './productImagePermission',
+  './membershipNumber', './permissions', './media', './productImagePermission', './importQuantities',
   // planTier.ts is the free-vs-paid limit table. It must be loaded REAL, not
   // stubbed: importEngine's chunk/unit ceilings read getPlanLimits(env), and a
   // {} stub would make them read undefined and silently classify zero rows.

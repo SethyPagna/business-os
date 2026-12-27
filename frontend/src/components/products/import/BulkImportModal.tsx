@@ -23,6 +23,10 @@ import {
   getProductImportBarcodeIssue,
   isBlockingProductImportIssue,
   normalizeImportProductName,
+  productDetailRules,
+  productDetailRulesForUpload,
+  productImportServerRow,
+  type ProductDetailPreset,
 } from './productImportPlanner.ts'
 import { beginNamedAction, finishNamedAction } from '../../../utils/actionGuards.ts'
 import { withLoaderTimeout } from '../../../utils/loaders.ts'
@@ -118,7 +122,7 @@ const PRODUCT_IMPORT_ANALYSIS_TIMEOUT_MS = 60000
 type EntityId = string | number
 type ImportActionName = 'retry' | 'delete' | 'image-only' | 'pick-csv' | 'import'
 type ImportMode = 'products' | 'images'
-type FieldRulePreset = 'merge_blank_only' | 'keep_existing' | 'use_imported'
+type FieldRulePreset = ProductDetailPreset
 type ImportDecision = string
 type RowIndex = number
 type ImportRecord = Record<string, any>
@@ -1577,15 +1581,13 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
       // client-side conflict decisions into the upload. The authoritative
       // action is classified from persisted rows on Screen 2 and saved via
       // PATCH /decisions before one explicit approval.
-      const editedRow = Object.fromEntries(
-        Object.entries(row || {}).filter(([key]) => !key.startsWith('_')),
-      ) as ProductImportRow
+      const editedRow = productImportServerRow(row || {}) as ProductImportRow
       const matchedImageRef = getIncomingImageFilenames(editedRow).length ? '' : findImageReferenceForRow(editedRow, imageFiles)
       return {
         ...editedRow,
         ...(matchedImageRef ? { image_filename_1: matchedImageRef } : {}),
         image_conflict_mode: row?.image_conflict_mode || (getIncomingImageFilenames(editedRow).length || matchedImageRef ? 'replace_with_csv' : 'keep_existing'),
-        _field_rules: JSON.stringify(fieldRules || {}),
+        _field_rules: JSON.stringify(productDetailRulesForUpload(importMode, fieldRules || {})),
       }
     })
     const headers = Array.from(instructions.reduce((set: Set<string>, row) => {
@@ -1932,7 +1934,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
       if (!selectedReplaceColumns.length) return
       const confirmed = await askToConfirm({
         title: T('csv_mode_replace_columns_title', 'Replace selected columns'),
-        message: T('confirm_replace_columns_import', 'Replace mode: for every product this file matches, the selected columns will be overwritten with this file\'s values -- including blanks. Continue?'),
+        message: T('confirm_replace_columns_import', 'For every product this file matches, the chosen columns take the values of this file. An empty cell keeps the old value. Continue?'),
         items: [
           ...importFileReviewItems(totalCount),
           {
@@ -1957,7 +1959,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
           type: 'products',
           policy: {
             source: 'products_modal',
-            field_rules: fieldRules,
+            field_rules: productDetailRulesForUpload(importMode, fieldRules || {}),
             import_mode: importMode,
             ...(importMode === 'replace_columns' ? { replace_columns: selectedReplaceColumns } : {}),
             // No extra payload for 'fill_blank' -- unlike replace_columns,
@@ -2282,15 +2284,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
 
   const applyFieldRulePreset = (preset: FieldRulePreset) => {
     pushReviewUndoSnapshot('Changed detail merge rule')
-    const fields = [
-      'category', 'brand', 'unit', 'supplier', 'description', 'low_stock_threshold',
-    ]
-    const rule = preset === 'use_imported'
-      ? 'use_imported'
-      : preset === 'keep_existing'
-        ? 'keep_existing'
-        : 'merge_blank_only'
-    setFieldRules({ __preset: preset, ...Object.fromEntries(fields.map((field) => [field, rule])) })
+    setFieldRules(productDetailRules(preset))
   }
 
   // Shared by the three labeled sub-rows this renders into (see
@@ -2853,21 +2847,21 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
                 />
               ) : null}
             </div>
-            <label className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+            {importMode === 'merge' ? <label className="mt-3 flex flex-wrap items-center gap-2 text-xs">
               <span className="font-semibold text-gray-600 dark:text-gray-300">{T('product_detail_handling', 'Existing product details')}</span>
               <AppSelect
                 value={(fieldRules.__preset as FieldRulePreset | undefined) || 'merge_blank_only'}
                 onChange={(nextValue) => applyFieldRulePreset(nextValue as FieldRulePreset)}
-                ariaLabel="Product detail handling"
+                ariaLabel={T('product_detail_handling', 'Existing product details')}
                 className="min-w-[12rem] flex-1"
                 buttonClassName="w-full px-2.5 py-2 text-xs"
                 options={[
-                  { value: 'merge_blank_only', label: 'Fill blanks only' },
-                  { value: 'keep_existing', label: 'Keep existing' },
-                  { value: 'use_imported', label: 'Use imported' },
+                  { value: 'merge_blank_only', label: T('product_detail_fill_blanks', 'Fill blanks only') },
+                  { value: 'keep_existing', label: T('product_detail_keep', 'Keep existing') },
+                  { value: 'use_imported', label: T('product_detail_use_file', 'Use imported') },
                 ]}
               />
-            </label>
+            </label> : null}
             {topMode === 'replace' && !canReplaceAll ? (
               <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
                 <Sentences text={T('csv_replace_permission_required', 'Replace imports require destructive-data permission. Choose Add / Update, or ask an administrator for access.')} />
@@ -2878,7 +2872,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
                 <p className="ui-error flex items-start gap-2">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>
-                    <Sentences text={T('csv_mode_replace_columns_warning', 'For every product this file matches, the selected columns below will be overwritten with this file\'s values -- including a blank cell, which will clear that field. Pick only the columns you actually mean to overwrite.')} />
+                    <Sentences text={T('csv_mode_replace_columns_warning', 'For every product this file matches, the columns chosen below take the values of this file. An empty cell keeps the old value. Choose only the columns you mean to change.')} />
                   </span>
                 </p>
                 <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">

@@ -33,6 +33,8 @@
 import type { D1Compat } from './db'
 import { buildInClause, selectInChunks } from './sqlBinding'
 import { normalizeToIsoDate } from './batchCode'
+import { parseImportCost } from './importNumbers'
+import { quantityColumnForm, readImportQuantity } from './importQuantities'
 import { identityBarcodeClassKey, identityBarcodeKeySql } from './productIdentity'
 import { foldNativeDigits } from './searchMatch'
 import {
@@ -52,7 +54,11 @@ export interface RawDatedCountRow {
   sku?: string | null
   barcode?: string | null
   productName?: string | null
+  // NaN when the cell was refused; countBlank when it was empty (an empty cell is no count, never 0).
   count: number
+  countBlank?: boolean
+  // A price cell that is not a number: the row is refused, never read as "no price".
+  priceUnreadable?: boolean
   // Optional, mirroring productImportPlanner.ts's own dual-currency
   // money-field convention (selling_price_usd/khr) rather than inventing
   // a new one -- a row's own count/received `date` already IS the batch
@@ -98,7 +104,7 @@ export interface ResolvedDatedCountRow {
   }
 }
 
-export type UnresolvedReason = 'invalid_date' | 'invalid_count' | 'missing_branch' | 'branch_not_found' | 'missing_identifier' | 'product_not_found' | 'ambiguous_barcode' | 'ambiguous_name'
+export type UnresolvedReason = 'invalid_date' | 'invalid_count' | 'blank_count' | 'invalid_price' | 'missing_branch' | 'branch_not_found' | 'missing_identifier' | 'product_not_found' | 'ambiguous_barcode' | 'ambiguous_name'
 
 export interface UnresolvedDatedCountRow {
   rowNumber: number
@@ -162,6 +168,8 @@ export async function resolveDatedStockCountRows(
     // field typed into the app -- month-first, stated rather than defaulted.
     const normalizedDate = normalizeToIsoDate(row.date, 'month-first') || (ISO_DATE_RE.test(String(row.date ?? '')) ? String(row.date) : '')
     if (!normalizedDate) { unresolved.push({ rowNumber: row.rowNumber, reason: 'invalid_date', raw: row, suggestedActions: [] }); continue }
+    if (row.countBlank) { unresolved.push({ rowNumber: row.rowNumber, reason: 'blank_count', raw: row, suggestedActions: [] }); continue }
+    if (row.priceUnreadable) { unresolved.push({ rowNumber: row.rowNumber, reason: 'invalid_price', raw: row, suggestedActions: [] }); continue }
     if (!Number.isFinite(row.count) || row.count < 0) { unresolved.push({ rowNumber: row.rowNumber, reason: 'invalid_count', raw: row, suggestedActions: [] }); continue }
     if (!lower(row.sku) && !lower(row.barcode) && !lower(row.productName)) {
       unresolved.push({ rowNumber: row.rowNumber, reason: 'missing_identifier', raw: row, suggestedActions: [] })
@@ -384,10 +392,14 @@ export function parseRawDatedCountRows(body: Record<string, unknown>): { rows: R
   if (!Array.isArray(raw) || raw.length === 0) return { error: 'rows is required and must be a non-empty array' }
   if (raw.length > MAX_RAW_DATED_COUNT_ROWS) return { error: `Too many rows (max ${MAX_RAW_DATED_COUNT_ROWS})` }
 
+  const form = quantityColumnForm(raw.map((entry) => (entry as Record<string, unknown> | null)?.count))
   const rows: RawDatedCountRow[] = raw.map((entry, i) => {
     const row = (entry || {}) as Record<string, unknown>
     const rowNumber = Number(row.rowNumber)
-    const count = Number(row.count)
+    const countCell = readImportQuantity(row.count, { form })
+    const count = countCell.kind === 'number' ? countCell.value : Number.NaN
+    const priceUsd = parseImportCost(row.sellingPriceUsd)
+    const priceKhr = parseImportCost(row.sellingPriceKhr)
     return {
       rowNumber: Number.isFinite(rowNumber) && rowNumber > 0 ? rowNumber : i + 1,
       date: String(row.date ?? ''),
@@ -401,14 +413,12 @@ export function parseRawDatedCountRows(body: Record<string, unknown>): { rows: R
       // invalid_count rather than this function silently coercing it to
       // some default that would hide a genuinely malformed cell.
       count,
-      // Optional. Absent entirely (undefined) means "no price column in
-      // this file" -- resolveDatedStockCountRows only raises a
-      // priceConflict when a price was actually supplied, so a file with
-      // no price column never triggers one. An unparseable non-empty
-      // value is left null rather than NaN/0, which would look like a
-      // real imported price of zero and could wrongly flag a conflict.
-      sellingPriceUsd: row.sellingPriceUsd != null && String(row.sellingPriceUsd).trim() !== '' ? (Number.isFinite(Number(row.sellingPriceUsd)) ? Number(row.sellingPriceUsd) : null) : undefined,
-      sellingPriceKhr: row.sellingPriceKhr != null && String(row.sellingPriceKhr).trim() !== '' ? (Number.isFinite(Number(row.sellingPriceKhr)) ? Number(row.sellingPriceKhr) : null) : undefined,
+      ...(countCell.kind === 'blank' ? { countBlank: true } : {}),
+      ...(priceUsd === 'invalid' || priceKhr === 'invalid' ? { priceUnreadable: true } : {}),
+      // Optional. Absent entirely (undefined) means "no price in this row" -- resolveDatedStockCountRows only raises a
+      // priceConflict when a price was actually supplied, so a file with no price column never triggers one.
+      sellingPriceUsd: typeof priceUsd === 'number' ? priceUsd : undefined,
+      sellingPriceKhr: typeof priceKhr === 'number' ? priceKhr : undefined,
     }
   })
   return { rows }

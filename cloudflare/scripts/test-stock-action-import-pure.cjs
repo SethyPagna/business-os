@@ -48,6 +48,7 @@ const subject = loadCompiled('stockActionImport.ts', {
   './searchMatch': loadCompiled('searchMatch.ts', {}), // the barcode fold (lane 6.0.938)
   './batchCode': batchCode,
   './importNumbers': importNumbers,
+  './importQuantities': loadCompiled('importQuantities.ts', {}),
   './stockActionResolver': resolver,
   './productDetailRule': productDetailRule,
 })
