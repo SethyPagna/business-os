@@ -4898,22 +4898,24 @@ export async function foldDuplicateProductInto(
     const qty = Number(row.quantity) || 0
     if (!qty) continue
     if (writeOffStock) {
-      // REMOVE: nothing lands on the keeper. One negative movement per branch,
-      // equal to exactly what the discarded row held there, written against the
-      // DISCARDED product so it sits in that row's own history -- the reparent
-      // pass further down then carries it onto the keeper with the rest of that
-      // history, which is what keeps the keeper's ledger balanced (the stock
-      // came in on the discarded row and went out again on the same row).
+      // REMOVE: nothing lands on the keeper. One 'write_off' per branch, equal to what the discarded row held there, so it
+      // is a removal loss like any other (lib/removalLosses.ts). Written on the KEEPER, where the discarded row's history goes,
+      // so its ledger balances and Undo finds it by the merge marker. Cost: the lots' own, unknown unless they cover every unit.
       quantityWrittenOff += qty
       statements.push({
         sql: `INSERT INTO inventory_movements (product_id, product_name, branch_id, branch_name, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, user_id, user_name, created_at)
-              VALUES (@productId, @productName, @branchId, @branchName, 'adjustment', @quantity, NULL, NULL, NULL, NULL, @reason, @userId, @userName, CURRENT_TIMESTAMP)`,
+              VALUES (@productId, @productName, @branchId, @branchName, 'write_off', @quantity, NULL, NULL,
+                (SELECT CASE WHEN ABS(SUM(s.quantity) - @quantity) < 1e-9 AND COUNT(b.unit_cost_usd) = COUNT(*) THEN SUM(s.quantity * b.unit_cost_usd) END
+                 FROM branch_batch_stock s JOIN product_batches b ON b.id = s.batch_id
+                 WHERE b.variant_product_id = @dupId AND s.branch_id = @branchId AND s.quantity <> 0),
+                NULL, @reason, @userId, @userName, CURRENT_TIMESTAMP)`,
         params: {
-          productId: dup.id,
-          productName: dup.name,
+          dupId: dup.id,
+          productId: canonicalId,
+          productName: canonicalName,
           branchId: row.branch_id,
           branchName: branchNameById.get(row.branch_id) || null,
-          quantity: -qty,
+          quantity: qty,
           reason: writeOffReason(dup, `${mergeContext}${adjustmentMovementMarker ? ` ${adjustmentMovementMarker}` : ''}`),
           userId: user?.id ?? null,
           userName: actorSnapshot(user),
@@ -5511,13 +5513,11 @@ BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
   // fold's rows carry the dup-specific reason fragment -- the dup is now
   // inactive and cannot be re-merged, so no other rows can match) so undo
   // deletes those exact rows by id rather than by a fragile reason match.
-  // A WRITE-OFF's balancing rows were written on the DUP and then carried onto
-  // the keeper by the reparent pass, so they answer to the keeper id here just
-  // like the merge path's adjustments. Both fragments are matched so undo
+  // A WRITE-OFF's rows are on the keeper too. Both fragments are matched so undo
   // deletes exactly this fold's own rows whichever disposition ran.
   const adjustmentMovementIds = atomicHistory ? [] : (await db
     .prepare(`SELECT id FROM inventory_movements
-              WHERE product_id = @keeperId AND movement_type = 'adjustment'
+              WHERE product_id = @keeperId AND movement_type IN ('adjustment', 'write_off')
                 AND (reason LIKE @frag OR reason LIKE @writeOffFrag)`)
     .all<{ id: number }>({
       keeperId: canonicalId,

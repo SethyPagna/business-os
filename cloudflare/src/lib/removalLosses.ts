@@ -47,12 +47,10 @@
  *                             loss like a single delete's 'write_off' is, with
  *                             the same shared-reference revert guard (clause 5)
  *                             covering it.
- *   'adjustment'              duplicate-product merge write-off
- *                             (routes/products.ts, the `writeOffStock` branch)
- *                             -- a NEGATIVE-quantity row cleaning up a phantom
- *                             duplicate catalog row, not destroyed goods.
- *                             Excluded twice over: wrong type, and the
- *                             `quantity > 0` guard below.
+ *   'adjustment'              a duplicate-merge write-off made before 27 Dec 2026
+ *                             (a NEGATIVE-quantity row), left as it was
+ *                             recorded. Since then the merge writes 'write_off'
+ *                             and it IS a loss (owner, 27 Dec 2026).
  *
  * On the condition-tag transition table (p3/tag, Sep 14 2026): a tagged HOLD
  * writes 'damage_out' and is correctly NOT a loss here (the units are still

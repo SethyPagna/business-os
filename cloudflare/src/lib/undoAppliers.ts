@@ -900,7 +900,7 @@ function mergeFingerprintReads(reversals: MergeReversal[], lockAllBatchMetadata 
       reads.push({
         key: `adjustments:${reversalIndex}:marker`,
         sql: `SELECT * FROM inventory_movements
-              WHERE product_id=? AND movement_type='adjustment'
+              WHERE product_id=? AND movement_type IN ('adjustment','write_off')
                 AND instr(COALESCE(reason, ''), ?) > 0`,
         // The merge marker is literal data. D1 rejects some long LIKE patterns,
         // while instr preserves the intended contains check without wildcard parsing.
@@ -2489,7 +2489,7 @@ async function buildMergeReversalStatements(env: Env, r: MergeReversal, canChang
   } else if (r.adjustmentMovementMarker) {
     stmts.push({
       sql: `DELETE FROM inventory_movements
-            WHERE product_id=@keeperId AND movement_type='adjustment'
+            WHERE product_id=@keeperId AND movement_type IN ('adjustment','write_off')
               AND instr(COALESCE(reason, ''), @marker) > 0`,
       params: { keeperId, marker: String(r.adjustmentMovementMarker) },
     })
