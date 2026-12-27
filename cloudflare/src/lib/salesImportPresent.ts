@@ -18,7 +18,7 @@ const text = (value: unknown) => String(value ?? '').trim().toLowerCase().replac
 export const salesReceiptPresent = (receipt: string) => ({ code: 'sales_import_receipt_present', params: { receipt }, message: `Receipt ${receipt} is already in the shop.` })
 export const salesReceiptDiffers = (receipt: string) => ({
   code: 'sales_import_receipt_differs', params: { receipt },
-  message: `Receipt ${receipt} is already in the shop with other content. Nothing was written. If it is another sale, give it another number in the file.`,
+  message: `Receipt ${receipt} is already in the shop with other content. Nothing was written. If it is another sale, change its number in the file, for example add the month.`,
 })
 export const salesReceiptArrived = (receipt: string) => `Receipt ${receipt} came into the shop while this file was applied. Nothing was written for it. Import the file again.`
 

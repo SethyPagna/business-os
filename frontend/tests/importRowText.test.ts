@@ -73,7 +73,7 @@ assert.equal(importRowMessageText(`Name or barcode is required. Barcode {count} 
 assert.equal(importRowMessageText('Date must be mm/dd/yyyy (month first, as this column has always been) or yyyy-mm-dd.', translate), km.stock_import_date_invalid)
 // What the writers of a day of sales and of a sales file refuse; the same sentences are in their source.
 const writer = ['stockActionCommit', 'salesImportPresent'].map((name) => fs.readFileSync(new URL(`../../cloudflare/src/lib/${name}.ts`, import.meta.url), 'utf8')).join('\n')
-for (const [code, inSource] of [['sales_import_receipt_present', ' is already in the shop.'], ['sales_import_receipt_differs', ' is already in the shop with other content. Nothing was written. If it is another sale, give it another number in the file.']] as const) {
+for (const [code, inSource] of [['sales_import_receipt_present', ' is already in the shop.'], ['sales_import_receipt_differs', ' is already in the shop with other content. Nothing was written. If it is another sale, change its number in the file, for example add the month.']] as const) {
   const [params, sentence] = [{ receipt: '20261105-100000' }, fill(en[code], { receipt: '20261105-100000' })]
   assert.ok(writer.includes(`'${code}'`) && writer.includes(`\${receipt}${inSource}\``) && sentence.endsWith(inSource), code)
   assert.equal(importRowMessageText(sentence, translate, code, params), fill(km[code], params))

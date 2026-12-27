@@ -886,7 +886,7 @@
   "import_plan_same_file_sales": "If you confirm, sales without a receipt number are booked a second time.",
   "import_plan_present": "{count} receipt(s) are already in the shop and are left out",
   "sales_import_receipt_present": "Receipt {receipt} is already in the shop.",
-  "sales_import_receipt_differs": "Receipt {receipt} is already in the shop with other content. Nothing was written. If it is another sale, give it another number in the file.",
+  "sales_import_receipt_differs": "Receipt {receipt} is already in the shop with other content. Nothing was written. If it is another sale, change its number in the file, for example add the month.",
   "sales_import_receipt_arrived": "Receipt {receipt} came into the shop while this file was applied. Nothing was written for it. Import the file again.",
   "import_read_again": "The app was updated after this file was read. It is being read again now. Look at it in a moment and confirm.",
   "import_exported_stock_edited": "This file was exported from the app, so {value} is a count, not a delivery. Use Inventory, Import, Set exact count, or leave this cell empty.",
