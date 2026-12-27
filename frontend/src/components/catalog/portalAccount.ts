@@ -127,7 +127,7 @@ export function usePortalAccount(bucket: BucketLike, wishlist: WishlistLike, cop
     listStateRef.current[name] = 'reading'
     let serverItems: unknown[] | null = null
     try {
-      serverItems = readItems(await (name === 'cart' ? a.getPortalCart?.() : a.getPortalWishlist?.()))
+      serverItems = readItems(await (name === 'cart' ? a.getPortalCart && a.getPortalCart() : a.getPortalWishlist && a.getPortalWishlist()))
     } catch { /* not read */ }
     if (visit !== visitRef.current) return
     listStateRef.current[name] = serverItems ? 'read' : 'failed'
@@ -135,11 +135,11 @@ export function usePortalAccount(bucket: BucketLike, wishlist: WishlistLike, cop
     if (name === 'cart') {
       const merged = mergeBucketItems(bucketItemsRef.current, serverItems as PortalBucketItem[])
       bucket.setAll(merged)
-      await a.savePortalCart?.(merged).catch(() => {})
+      if (a.savePortalCart) await a.savePortalCart(merged).catch(() => {})
     } else {
       const merged = mergeWishlistItems(wishlistItemsRef.current, serverItems as PortalWishlistItem[])
       wishlist.setAll(merged)
-      await a.savePortalWishlist?.(merged).catch(() => {})
+      if (a.savePortalWishlist) await a.savePortalWishlist(merged).catch(() => {})
     }
   }, [bucket, wishlist])
 
