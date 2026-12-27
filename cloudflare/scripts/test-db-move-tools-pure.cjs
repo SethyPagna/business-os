@@ -395,7 +395,24 @@ async function publishStopsInANewProcess(run) {
   }
 }
 
+/** One config names Turso and the other is missing: the kit stops, as the ops tasks and the wrapper do. */
+function oneConfigMissing() {
+  const release = (name, files) => {
+    const dir = path.join(temp, name, 'cloudflare')
+    fs.mkdirSync(dir, { recursive: true })
+    for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), text)
+    return { releaseDir: path.dirname(dir) }
+  }
+  for (const [name, files] of Object.entries({ 'paid-only-turso': { 'wrangler.toml': TURSO_TOML }, 'free-only-turso': { 'wrangler.free.toml': TURSO_TOML } })) {
+    assert.throws(() => ex.releaseBackend(release(name, files)), { name: 'Error', message: /^One Worker config is missing and the other names Turso; both must be there and agree\.$/ }, name)
+  }
+  assert.equal(ex.releaseBackend(release('paid-only-d1', { 'wrangler.toml': D1_TOML })), 'd1')
+  assert.equal(ex.releaseBackend(release('free-only-d1', { 'wrangler.free.toml': D1_TOML })), 'd1')
+  assert.equal(ex.releaseBackend(release('neither', {})), 'd1')
+}
+
 async function releaseKit() {
+  oneConfigMissing()
   const dir = configDir('release', TURSO_TOML)
   const releaseDir = path.dirname(dir)
   fs.writeFileSync(path.join(dir, 'migrations', '0002_next.sql'), 'CREATE TABLE next (id);')

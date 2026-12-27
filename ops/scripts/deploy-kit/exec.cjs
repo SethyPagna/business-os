@@ -196,14 +196,20 @@ function specInvocation(spec, ctx) {
   return { cmd: inner[0], args: inner[1], cwd: cfDir }
 }
 
-// The database the release's own config names. With no config file at all there is no Turso setting; an unclear one throws.
+// The database the release's own config names. A missing config is D1 only while the other names no Turso; an unclear one throws.
 function releaseBackend(ctx) {
   if (ctx.databaseBackend) return ctx.databaseBackend
   try {
     return libsql.readBackend(path.join(ctx.releaseDir, 'cloudflare'))
   } catch (error) {
-    if (error.code === 'ENOENT') return 'd1'
-    throw error
+    if (error.code !== 'ENOENT') throw error
+    // A missing config is no Turso setting only while the other one names none either.
+    const namesTurso = (name) => {
+      const file = path.join(ctx.releaseDir, 'cloudflare', name)
+      return fs.existsSync(file) && libsql.backendOfToml(fs.readFileSync(file, 'utf8')) === 'libsql'
+    }
+    if (['wrangler.toml', 'wrangler.free.toml'].some(namesTurso)) throw new libsql.TursoError('One Worker config is missing and the other names Turso; both must be there and agree.')
+    return 'd1'
   }
 }
 
