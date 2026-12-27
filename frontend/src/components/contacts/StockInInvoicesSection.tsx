@@ -78,8 +78,8 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
     if (!line.product_name || lotSupplier.dirty) return line.product_name || '--'
     return <EntityLink page="products" anchor="hub:products:products" search={line.product_name} navigate={(target, anchor) => { closeGroup(); navigateTo(target, anchor) }} className="-my-2 inline-block py-2">{line.product_name}</EntityLink>
   }
-  const setSupplierMark = (group: InvoiceGroup) => maySetSupplier && supplierMissing(group.supplier_key) ? (
-    <span data-set-supplier="" className="ml-2 inline-block whitespace-nowrap rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+  const setSupplierMark = (group: InvoiceGroup, gap = '') => maySetSupplier && supplierMissing(group.supplier_key) ? (
+    <span data-set-supplier="" className={`${gap} inline-block shrink-0 whitespace-nowrap rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200`}>
       {tr('set_supplier', 'Set supplier')}
     </span>
   ) : null
@@ -264,7 +264,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                         <td className="whitespace-nowrap px-3 py-2 text-gray-800 dark:text-gray-100">
                           {group.received_day ? <time dateTime={group.received_day}>{fmtDateOnly(group.received_day)}</time> : tr('no_date_recorded', 'No date recorded')}
                         </td>
-                        <td className="px-3 py-2 text-gray-800 dark:text-gray-100">{supplierLabel(group)}{setSupplierMark(group)}</td>
+                        <td className="px-3 py-2 text-gray-800 dark:text-gray-100">{supplierLabel(group)}{setSupplierMark(group, 'ml-2')}</td>
                         <td className="px-3 py-2 text-gray-500">{branchNames || tr('not_recorded', 'Not recorded')}</td>
                         <td className="px-3 py-2 text-right text-gray-500">{group.line_count}</td>
                         <td className="px-3 py-2 text-right text-gray-500">{qty(group.units_received)}</td>
@@ -299,7 +299,8 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                       <span className="whitespace-nowrap text-sm font-semibold tabular-nums text-gray-900 dark:text-white">
                         {group.received_day ? <time dateTime={group.received_day}>{fmtDateOnly(group.received_day)}</time> : tr('no_date_recorded', 'No date recorded')}
                       </span>
-                      <span className="min-w-0 flex-1 detail-scroll-text text-sm text-gray-700 dark:text-gray-200">{supplierLabel(group)}{setSupplierMark(group)}</span>
+                      <span className="min-w-0 flex-1 detail-scroll-text text-sm text-gray-700 dark:text-gray-200">{supplierLabel(group)}</span>
+                      {setSupplierMark(group)}
                       {branchNames ? <span className="text-[11px] text-gray-400">{branchNames}</span> : null}
                       {group.credit_lines > 0 ? (
                         <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">{tr('on_credit', 'Not Yet Paid')}: {group.credit_lines}</span>
@@ -364,7 +365,10 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                 // (user: the row click opens a float), still paging through the
                 // existing per-invoice loader.
                 content: linesState?.error ? (
-                  <div className="px-3 py-2 text-sm leading-6 text-amber-800 dark:text-amber-200">{linesState.error}</div>
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 text-sm leading-6 text-amber-800 dark:text-amber-200">
+                    <span>{linesState.error}</span>
+                    <button type="button" className="btn-secondary min-h-10 whitespace-nowrap py-1 text-xs" onClick={() => loadLines(detailGroup, linesState.page)}>{tr('retry', 'Retry')}</button>
+                  </div>
                 ) : !linesState || (linesState.loading && linesState.lines.length === 0) ? (
                   <div className="px-3 py-3 text-center text-sm leading-6 text-gray-400">{tr('loading', 'Loading...')}</div>
                 ) : (

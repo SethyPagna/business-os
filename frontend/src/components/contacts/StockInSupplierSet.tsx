@@ -38,7 +38,16 @@ export function useLotSupplier({ t, notify, onRead, askToConfirm }: { t: Transla
     if (!next.delete(id)) next.add(id)
     return next
   })
-  const toggleAll = (ids: number[]) => setUnticked(ids.every((id) => !unticked.has(id)) ? new Set(ids) : new Set())
+  // Only the page in view: what was taken out on another page stays out.
+  const toggleAll = (ids: number[]) => setUnticked((current) => {
+    const takeOut = ids.every((id) => !current.has(id))
+    const next = new Set(current)
+    for (const id of ids) {
+      if (takeOut) next.add(id)
+      else next.delete(id)
+    }
+    return next
+  })
 
   const save = async (ids: number[]) => {
     const { supplierId, supplierName } = choice
@@ -46,23 +55,25 @@ export function useLotSupplier({ t, notify, onRead, askToConfirm }: { t: Transla
     if (supplierId == null || !batchIds.length) return
     const confirmed = await askToConfirm({
       title: tr('set_supplier', 'Set supplier'),
-      message: tr('set_supplier_confirm', 'Set the supplier of {n} received dates to {name}?').replace('{n}', String(batchIds.length)).replace('{name}', () => supplierName),
+      message: tr('set_supplier_confirm', 'Set supplier to {name}? Lines: {n}').replace('{n}', String(batchIds.length)).replace('{name}', () => supplierName),
       confirmLabel: tr('save', 'Save'),
     })
     if (!confirmed) return
     setBusy(true)
     try {
-      const result = await attributeSupplierLots(supplierId, batchIds) as { updated?: number } | null
-      notify(tr('supplier_attributed_n', 'Attributed {n} received date(s) to {name}').replace('{n}', String(result?.updated ?? batchIds.length)).replace('{name}', () => supplierName), 'success')
+      // "already" answers a repeat of a save whose first answer was lost: every line sent has this supplier.
+      const result = await attributeSupplierLots(supplierId, batchIds) as { updated?: number; already?: boolean } | null
+      const set = result?.already ? batchIds.length : result?.updated ?? batchIds.length
+      notify(tr('set_supplier_done', 'Supplier set to {name}. Lines: {n}').replace('{n}', String(set)).replace('{name}', () => supplierName), 'success')
       reset()
-      onRead()
     } catch (error) {
-      const taken = (error as { code?: string }).code === 'supplier_already_set'
-      notify(taken
-        ? tr('supplier_already_set', 'Some already have a supplier. Nothing was saved.')
-        : (error as Error).message || tr('supplier_attribute_failed', 'Could not attribute the supplier.'), 'error')
-      if (taken) { setUnticked(new Set()); onRead() }
+      const code = (error as { code?: string }).code
+      notify(code === 'supplier_already_set' ? tr('supplier_already_set', 'Some already have a supplier. Nothing was saved.')
+        : code === 'received_date_gone' ? tr('supplier_line_gone', 'Some lines are no longer in use. Nothing was saved.')
+          : (error as Error).message || tr('supplier_attribute_failed', 'Could not attribute the supplier.'), 'error')
     } finally {
+      // Read again after a refusal or a lost answer too: the write may have arrived.
+      onRead()
       setBusy(false)
     }
   }
