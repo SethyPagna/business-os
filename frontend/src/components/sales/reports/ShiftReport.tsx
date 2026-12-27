@@ -171,7 +171,7 @@ export default function ShiftReport(p: ReportViewProps) {
             // late, so the tag shows on the shift whose history this report holds.
             node: (
               <ShiftHeaderRow shift={row} inline>
-                {row.id === shift?.id && closedLate ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">{tr('shift_closed_late', 'Closed late')}</span> : null}
+                {row.id === shift?.id && closedLate ? <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">{tr('shift_closed_late', 'Closed late')}</span> : null}
               </ShiftHeaderRow>
             ),
             selected: row.id === selectedId,
