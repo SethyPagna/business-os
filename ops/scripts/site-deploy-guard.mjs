@@ -3,7 +3,7 @@
 //   site     the FlexOS home page (site/) on the Worker named "flexos".
 //   forward  the script-free forwarding pages (ops/site-forward/) on the old Worker name "home".
 //
-//   before  Refuses any Cloudflare account but the expected one, then refuses to go on when a Worker with the target's name
+//   before  Refuses a config that is not exactly this site's own, then any Cloudflare account but the expected one, then refuses to go on when a Worker with the target's name
 //           already exists there and is not this site, so the deploy can never overwrite someone else's Worker, nor make
 //           one in someone else's account. Reads only; changes nothing.
 //   after   Checks the account again, waits for the public address to serve this site, then checks the files that must and
@@ -24,7 +24,7 @@ export const FORWARD_MARKER = 'flexos-forward'
 // The id the home page carried while it lived on the name "home". The forwarding deploy may replace that site, and only that site.
 export const OLD_SITE_MARKER = 'business-os-home'
 // The one account these sites live in, as its workers.dev subdomain. A subdomain belongs to exactly one account, so this tells
-// the accounts apart even when GitHub hands over the secrets of another one. This is the only place that names it.
+// the accounts apart even when GitHub hands over the secrets of another one. The console guard has its own copy; the tests hold both.
 export const EXPECTED_SUBDOMAIN = 'khshop'
 // The address the old name forwards to: the FlexOS Worker in that account.
 export const FORWARD_TARGET_HOST = `${WORKER_NAME}.${EXPECTED_SUBDOMAIN}.workers.dev`
@@ -53,8 +53,8 @@ export const FORWARD_EXPECTED = [
 export const REQUIRED_HEADERS = ['content-security-policy', 'x-robots-tag']
 
 export const TARGETS = {
-  site: { name: WORKER_NAME, marker: SITE_MARKER, accepted: [SITE_MARKER], expected: EXPECTED, refusal: REFUSAL, redirects: false, indexFile: '../../site/index.html' },
-  forward: { name: FORWARD_WORKER_NAME, marker: FORWARD_MARKER, accepted: [FORWARD_MARKER, OLD_SITE_MARKER], expected: FORWARD_EXPECTED, refusal: FORWARD_REFUSAL, redirects: true, indexFile: '../site-forward/index.html' }
+  site: { name: WORKER_NAME, marker: SITE_MARKER, accepted: [SITE_MARKER], expected: EXPECTED, refusal: REFUSAL, redirects: false, configFile: '../site/wrangler.toml', assets: '../../site', indexFile: '../../site/index.html' },
+  forward: { name: FORWARD_WORKER_NAME, marker: FORWARD_MARKER, accepted: [FORWARD_MARKER, OLD_SITE_MARKER], expected: FORWARD_EXPECTED, refusal: FORWARD_REFUSAL, redirects: true, configFile: '../site-forward/wrangler.toml', assets: '.', indexFile: '../site-forward/index.html' }
 }
 export const SITE_FIRST = 'Deploy the site first: the FlexOS address does not serve the home page yet, so the old address has nowhere to forward to. Nothing was changed.'
 
@@ -67,6 +67,18 @@ export function localIndexText(target = 'site') {
 }
 
 export class GuardError extends Error {}
+
+// wrangler takes an account from the config before it looks at the environment. So the config holds these lines and no others:
+// a second account, a route, code or another folder in it stops the run.
+export function configProblems(text, target = 'site') {
+  const t = targetOf(target)
+  const want = [`name = "${t.name}"`, 'compatibility_date = ', 'workers_dev = true', 'preview_urls = false', '[assets]', `directory = "${t.assets}"`, 'not_found_handling = "404-page"']
+  const have = String(text).split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith('#'))
+    .map((line) => (/^compatibility_date = "\d{4}-\d{2}-\d{2}"$/.test(line) ? 'compatibility_date = ' : line))
+  const problems = have.filter((line, i) => line !== want[i]).map((line) => `"${line.split('=')[0].trim()}" is not what this line of the config holds`)
+  if (have.length < want.length) problems.push('the config is not complete')
+  return problems
+}
 
 export function targetOf(name = 'site') {
   const target = TARGETS[name]
@@ -177,9 +189,14 @@ async function ownSubdomain(api, expected, outcome) {
   return sub
 }
 
-export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.log, target = 'site', expectedSub = EXPECTED_SUBDOMAIN } = {}) {
+export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.log, target = 'site', expectedSub = EXPECTED_SUBDOMAIN, configText = null } = {}) {
   const t = targetOf(target)
   const api = makeApi(env, fetchImpl)
+  const problems = configProblems(configText === null ? readFileSync(fileURLToPath(new URL(t.configFile, import.meta.url)), 'utf8') : configText, target)
+  if (problems.length) {
+    problems.forEach((p) => log('FAIL ' + p))
+    throw new GuardError('The config is not this site\'s own. Nothing was changed.')
+  }
   const sub = await ownSubdomain(api, expectedSub, 'Nothing was changed.')
   if (t.redirects) {
     // The forwarding pages name the FlexOS address in their own text. Before home is replaced, that address must already serve
@@ -268,7 +285,7 @@ async function main() {
     console.error('Usage: site-deploy-guard.mjs before|after [site|forward]')
     return 2
   } catch (e) {
-    console.error(e instanceof GuardError ? e.message : 'The guard stopped on an unexpected error (' + (e && e.name ? e.name : 'Error') + '). Nothing was changed.')
+    console.error(e instanceof GuardError ? e.message : 'The guard stopped on an unexpected error (' + (e && e.name ? e.name : 'Error') + ').')
     return 1
   }
 }

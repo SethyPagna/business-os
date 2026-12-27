@@ -106,11 +106,12 @@ async function getPublic(fetchImpl, url) {
   return { status: res.status, headers, text: await res.text() }
 }
 
-async function addressOf(api) {
+// outcome: what is true at this moment. Only the first step of the run may say that nothing was changed.
+async function addressOf(api, outcome) {
   const res = await api('/workers/subdomain')
   const sub = res.status === 200 ? res.json?.result?.subdomain : null
-  if (typeof sub !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/i.test(sub)) throw new GuardError('The account has no workers.dev subdomain, or it could not be read. Nothing was changed.')
-  if (sub !== EXPECTED_SUBDOMAIN) throw new GuardError('This is not the console\'s account: its workers.dev subdomain differs. Nothing was changed.')
+  if (typeof sub !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/i.test(sub)) throw new GuardError('The account has no workers.dev subdomain, or it could not be read. ' + outcome)
+  if (sub !== EXPECTED_SUBDOMAIN) throw new GuardError('This is not the console\'s account: its workers.dev subdomain differs. ' + outcome)
   return `https://${WORKER_NAME}.${sub}.workers.dev`
 }
 
@@ -130,7 +131,7 @@ export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.l
     problems.forEach((p) => log('FAIL ' + p))
     throw new GuardError('The config is not the console\'s own. Nothing was changed.')
   }
-  const address = await addressOf(api)
+  const address = await addressOf(api, 'Nothing was changed.')
   if (await workerExists(api)) {
     let marker = ''
     try {
@@ -169,10 +170,10 @@ export async function runBefore(env, { fetch: fetchImpl = fetch, log = console.l
 
 export async function runSecrets(env, { fetch: fetchImpl = fetch, log = console.log, random = () => randomBytes(32).toString('hex') } = {}) {
   const api = makeApi(env, fetchImpl)
-  await addressOf(api)
+  await addressOf(api, 'No secret was made.')
   const list = await api(`/workers/scripts/${WORKER_NAME}/secrets`)
   // An unreadable list must never look like "no secrets": a new pepper or key would break the owner's sign-in.
-  if (list.status !== 200 || !Array.isArray(list.json?.result)) throw new GuardError(`Could not list the secrets (status ${list.status}). Nothing was changed.`)
+  if (list.status !== 200 || !Array.isArray(list.json?.result)) throw new GuardError(`Could not list the secrets (status ${list.status}). No secret was made.`)
   const have = new Set(list.json.result.map((s) => s?.name))
   for (const name of SECRET_NAMES) {
     if (have.has(name)) {
@@ -187,7 +188,7 @@ export async function runSecrets(env, { fetch: fetchImpl = fetch, log = console.
 }
 
 export async function runAfter(env, { fetch: fetchImpl = fetch, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tries = 36, everyMs = 5000 } = {}) {
-  const base = await addressOf(makeApi(env, fetchImpl))
+  const base = await addressOf(makeApi(env, fetchImpl), 'The public address was not checked.')
   const wanted = [['/console-id.txt', 200], ['/signin', 200], ['/app.js', 200], ['/api/me', 401], ['/no-such-page', 404]]
   let lines = []
   for (let attempt = 1; attempt <= tries; attempt += 1) {

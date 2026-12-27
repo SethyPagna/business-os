@@ -124,8 +124,8 @@ async function main() {
   // secrets hold: GitHub falls back to a repository-level secret when the environment lacks one, and says nothing about it.
   guarded('another account is refused in every step, whether the Worker exists or not; nothing else is asked', async () => {
     for (const worker of [false, true]) {
-      for (const step of ['before', 'secrets', 'after']) {
-        const cloud = fakeCloud({ worker, subdomain: 'someone-else' })
+      for (const step of ['before', 'secrets', 'after']) for (const subdomain of ['someone-else', 'khshop-2', 'KHSHOP', 'my-khshop']) {
+        const cloud = fakeCloud({ worker, subdomain })
         const run = { before: () => before(cloud), secrets: () => guard.runSecrets(ENV, { fetch: cloud.fetchImpl, log: quiet }), after: () => guard.runAfter(ENV, { fetch: cloud.fetchImpl, log: quiet, sleep: async () => {}, tries: 1 }) }[step]
         await assert.rejects(run(), /is not the console's account/, step)
         assert.deepEqual(cloud.calls.map((c) => c.url.split('fake-account')[1]), ['/workers/subdomain'], step)
@@ -217,6 +217,43 @@ async function main() {
     assert.ok(guardRuns[0].includes('node ops/scripts/console-deploy-guard.mjs before cloudflare/console/wrangler.toml'))
   }
   check('the workflow is manual, protected, from main, always names the console config and migrates first', () => workflow(workflowText))
+  // The account the guard looked at is the account wrangler writes to, and no step goes on after a refusal.
+  const oneAccount = (yml) => {
+    const steps = deployJob(yml).split(/\n {6}- name: /).filter((s) => /console-deploy-guard|npx wrangler/.test(s))
+    assert.equal(steps.length, 5)
+    for (const s of steps) {
+      assert.match(s, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}\n/)
+      assert.match(s, /CLOUDFLARE_ACCOUNT_ID: \$\{\{ secrets\.CLOUDFLARE_ACCOUNT_ID \}\}\n/)
+      assert.doesNotMatch(s, /\n {8}if:|continue-on-error|\|\||;|&/)
+    }
+    assert.doesNotMatch(yml, /continue-on-error/)
+  }
+  check('every guard and wrangler step takes the same two names, and none is skipped or forgiven', () => oneAccount(workflowText))
+  for (const [name, find, put] of [
+    ['the migrations go to another account', /(run: npx wrangler d1)/, null],
+    ['the deploy goes to another account', /(run: npx wrangler deploy)/, null],
+    ['the guard may fail', /(\n {8}run: node ops\/scripts\/console-deploy-guard\.mjs before)/, '\n        continue-on-error: true$1'],
+    ['the guard\'s answer is dropped', /(console-deploy-guard\.mjs before [^\n]*)/, '$1 || true'],
+    ['the deploy runs after a refusal', /(\n {8}run: npx wrangler deploy)/, '\n        if: always()$1'],
+  ]) {
+    check(`red when ${name}`, () => {
+      const at = workflowText.search(find)
+      assert.ok(at > 0)
+      const changed = put ? workflowText.replace(find, put) : (() => {
+        const steps = workflowText.split('\n      - name: ')
+        const i = steps.findIndex((s) => find.test(s))
+        steps[i] = steps[i].replace('secrets.CLOUDFLARE_ACCOUNT_ID', 'secrets.OTHER_ACCOUNT_ID')
+        return steps.join('\n      - name: ')
+      })()
+      assert.notEqual(changed, workflowText)
+      assert.throws(() => oneAccount(changed), assert.AssertionError)
+    })
+  }
+  guarded('a refusal after the deploy does not say that nothing was changed', async () => {
+    for (const run of [(c) => guard.runSecrets(ENV, { fetch: c.fetchImpl, log: () => {} }), (c) => guard.runAfter(ENV, { fetch: c.fetchImpl, log: () => {}, sleep: async () => {}, tries: 1 })]) {
+      await assert.rejects(run(fakeCloud({ worker: true, subdomain: 'someone-else' })), (e) => /is not the console's account/.test(e.message) && !/Nothing was changed/.test(e.message))
+    }
+  })
   // What no line of the workflow can enforce, because an edited copy on a branch would drop it.
   check('the workflow tells the owner what only GitHub and the deployed Worker can settle', () => {
     const notes = workflowText.split('\nname:')[0]
