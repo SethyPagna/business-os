@@ -39,7 +39,7 @@ const CLOSE_WORD = /['"](?:cancel|close|dismiss|done|products_import_conflicts_d
 const SAME_AS_X = /^\{(?:onClose|handleClose|requestClose(?: \|\| onClose)?|requestClose(?:Rule|Discount))\}$/
 // Shared by other owners' screens, or a question (its Cancel is its one way out beside the action).
 const SECOND_CLOSE_ALLOWED = new Set(['shared/ConfirmDialog.tsx'])
-const MINE = /^(shared|products\/forms|products\/import|promotions|review|imports|utils-settings|receipt-settings|shifts|notes|loyalty-points)\//
+const MINE = /^(shared|products\/forms|products\/import|promotions|review|imports|utils-settings|receipt-settings|shifts|notes|loyalty-points)\/|^products\/(DeleteConfirmModal|ExportFieldsModal|TaggedStockRows|WireImagesReviewModal|ZeroQuantityCleanupModal|MergeDuplicatesReviewModal|SelectedConflictMergeReviewModal|ProductsImageOnlyView)\.tsx$/
 const second: string[] = []
 for (const file of files.filter((name) => MINE.test(name) && !SECOND_CLOSE_ALLOWED.has(name))) {
   const tree = ts.createSourceFile(file, source.get(file)!, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
