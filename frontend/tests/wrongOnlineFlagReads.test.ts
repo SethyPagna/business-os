@@ -17,11 +17,12 @@ const win = Object.assign(new EventTarget(), { setTimeout, clearTimeout, setInte
 Object.assign(globalThis, { window: win })
 Object.defineProperty(globalThis, 'navigator', { value: navigatorState, configurable: true })
 
-const { route, setSyncServerUrl, cacheClearAll, __resetApiHealthForTests } = await import('../src/api/http.ts')
+const { apiFetch, route, setSyncServerUrl, cacheClearAll, __resetApiHealthForTests } = await import('../src/api/http.ts')
 const { getFees, getFeeLabels, getFeeTypes } = await import('../src/api/feesTransport.ts')
 const { getNotes } = await import('../src/api/notesTransport.ts')
 const { getPendingActions } = await import('../src/api/reviewQueueTransport.ts')
 const { getInventoryMovementBalance, getInventoryReasons } = await import('../src/api/inventoryTransport.ts')
+const { getReturnReasonPresets } = await import('../src/api/returnsReadTransport.ts')
 
 let failed = 0
 async function check(name: string, run: () => Promise<void>): Promise<void> {
@@ -57,6 +58,8 @@ try {
   const readers: Record<string, () => Promise<unknown>> = {
     expenses: () => getFees(), 'expense labels': () => getFeeLabels(), 'expense types': () => getFeeTypes(), notes: () => getNotes(),
     'the review queue': () => getPendingActions(), 'a movement balance': () => getInventoryMovementBalance(7), 'stock reasons': () => getInventoryReasons(),
+    'return reasons': () => getReturnReasonPresets(),
+    'older history entries': () => route('audit_log:get:cursor=9', () => apiFetch('GET', '/api/system/audit-logs?cursor=9'), () => ({ items: [], nextCursor: null, hasMore: false, source: 'local', partial: true }), { raceLocalFallback: false }),
   }
   const answers: Record<string, () => Promise<Response>> = {
     'no signal': async () => { throw new TypeError('Failed to fetch') },
@@ -74,6 +77,13 @@ try {
       }
     })
   }
+  await check('what this device really holds still shows: settings with an empty list in them, a list with one row', async () => {
+    globalThis.fetch = answers['no signal'] as typeof fetch
+    for (const held of [{ shop_name: 'Shop', holidays: [] }, { items: [{ id: 1 }], total: 0 }, { settings: { shop_name: 'Shop' }, roles: [] }]) {
+      cacheClearAll(); __resetApiHealthForTests()
+      assert.deepEqual(await route('settings:get', () => apiFetch('GET', '/api/settings'), () => held as never, { raceLocalFallback: false }), held)
+    }
+  })
 } finally {
   globalThis.fetch = realFetch
 }

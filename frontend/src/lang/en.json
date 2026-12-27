@@ -2334,6 +2334,7 @@
   "factory_item6": "All uploaded images",
   "factory_reset": "Factory Reset (EVERYTHING)",
   "factory_reset_admin_only": "Only an administrator can run a factory reset.",
+  "reset_actor_changed": "Your account or its rights changed, so the reset stopped.",
   "factory_reset_complete": "Factory reset complete. Please set up the app from scratch.",
   "factory_reset_confirm_word": "FACTORY RESET",
   "factory_reset_desc": "Wipes everything including users, roles, settings, and branches. The database is fully reset to its initial empty state.",

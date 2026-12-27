@@ -107,6 +107,7 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   sale_units_remove_required: 'sale_units_remove_required',
   sale_replacement_required: 'sale_replacement_required',
   sale_replacement_qty_required: 'sale_replacement_qty_required',
+  reset_actor_changed: 'reset_actor_changed',
 }
 
 // The database's own refusals (cloudflare/src/lib/sql/databaseText.ts, selectBackend.ts, d1DailyLimit.ts, maintenance.ts).

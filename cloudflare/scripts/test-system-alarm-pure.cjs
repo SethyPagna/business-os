@@ -268,14 +268,19 @@ async function main() {
     await isolate().alarm.refreshAlarmTarget(env)
     databaseDown = true
     const one = isolate()
+    const realNow = Date.now
+    let ahead = 0
+    Date.now = () => realNow() + ahead
+    for (let i = 0; i < 9; i += 1) await one.alarm.noteDatabaseUnreachable(env)
+    ahead += 6_000
     await one.alarm.noteDatabaseUnreachable(env)
-    await one.alarm.noteDatabaseUnreachable(env)
-    assert.equal(sent.length, 0, 'a dropped connection or two is not an outage')
-    for (let i = 0; i < 8; i += 1) await one.alarm.noteDatabaseUnreachable(env)
+    assert.equal(sent.length, 0, 'the nine reads of one page and one more try are not an outage')
+    for (let i = 0; i < 8; i += 1) { ahead += 6_000; await one.alarm.noteDatabaseUnreachable(env) }
     assert.equal(sent.length, 1)
     assert.match(sent[0].text, /does not answer/); assert.match(sent[0].text, KHMER); assert.equal(sent[0].message_thread_id, 66)
     const other = isolate()
-    for (let i = 0; i < 5; i += 1) await other.alarm.noteDatabaseUnreachable(env)
+    for (let i = 0; i < 5; i += 1) { ahead += 6_000; await other.alarm.noteDatabaseUnreachable(env) }
+    Date.now = realNow
     assert.equal(sent.length, 1, 'another isolate in the same hour is quiet')
   })
 

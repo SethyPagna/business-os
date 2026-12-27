@@ -148,19 +148,20 @@ await runTest('while the limit holds, one cheap read a minute checks whether the
   } finally { globalThis.setTimeout = realSetTimeout }
 }))
 
-await runTest('the bootstrap is not turned into "offline" by the limit', async () => {
+await runTest('the start of the app is not turned into "offline" by a database that refuses or does not answer', async () => {
   const bundled = buildSync({
     stdin: { contents: "export * from './src/api/appBootstrapTransport.ts'; export * as http from './src/api/http.ts'", resolveDir: FRONTEND, loader: 'ts' },
     bundle: true, write: false, format: 'cjs', platform: 'node', logLevel: 'silent',
   }).outputFiles[0].text
   const mod = { exports: {} as Record<string, any> }
   new Function('module', 'exports', 'require', bundled)(mod, mod.exports, (name: string) => { throw new Error(`unexpected require ${name}`) })
-  await onPage(async () => {
+  for (const code of ['d1_daily_limit', 'database_usage_limit', 'database_unreachable']) await onPage(async (page) => {
+    page.answer = () => ({ status: 503, body: { success: false, code, error: 'Worker words' } })
     ;(globalThis as { window?: any }).window.__businessOsAuthBootstrapPromise = null
     ;(globalThis as { document?: unknown }).document = { getElementById: () => null, documentElement: { getAttribute: () => 'en' } }
     mod.exports.http.setSyncServerUrl('https://sync.example.test')
     const error: any = await mod.exports.getAppBootstrap().then(() => null, (e: unknown) => e)
-    assert.equal(error?.code, 'd1_daily_limit', 'it rejects with the limit instead of resolving as an offline shell')
+    assert.equal(error?.code, code, 'it rejects with the reason instead of resolving as an offline shell')
     delete (globalThis as { document?: unknown }).document
     mod.exports.http.__resetApiHealthForTests()
   })

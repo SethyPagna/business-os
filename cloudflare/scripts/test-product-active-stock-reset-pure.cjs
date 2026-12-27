@@ -36,7 +36,7 @@ const backup = async()=>{backupCalls++; if(backupFails) throw new Error('fixture
 const noop = async()=>{}
 const { withStepUp } = require('./harness/step_up_lib.cjs')
 const app = withStepUp(load, 'routes/system.ts', {
- hono:require('hono'), '../lib/auth':{requireAuth:async(c,next)=>{c.set('user',actor);return next()}},
+ hono:require('hono'), '../lib/auth':{closeLiveConnections:async()=>{},requireAuth:async(c,next)=>{c.set('user',actor);return next()}},
  '../lib/permissions':load('lib/permissions.ts'), '../lib/db':{getDb:()=>db}, '../lib/audit':{audit:noop,auditRefusalOnce:noop},
  '../lib/dataIntegrity':{}, '../lib/contactDeleteGuard':load('lib/contactDeleteGuard.ts'), '../lib/productStockGuard':guard,
  '../lib/r2':{listObjects:async()=>[],deleteObject:noop,deleteObjectsBulk:async()=>({deleted:0,errors:[]})},
@@ -103,7 +103,7 @@ async function main() {
   // Changed while the backup was being taken: the delete itself stops.
   for(const mutate of [off,gone,"UPDATE users SET role_id=904 WHERE id=901","UPDATE users SET permissions='{\"all\":false}' WHERE id=901"]) {
    setup();before=snapshot();duringBackup=()=>rawDb.exec(mutate);result=await post(mode)
-   assert.equal(result.status,500,`${mode} ${mutate}: ${JSON.stringify(result)}`);assert.equal(snapshot(),before)
+   assert.equal(result.status,409,`${mode} ${mutate}: ${JSON.stringify(result)}`);assert.deepEqual(result.json,{success:false,code:'reset_actor_changed',error:'Your account or its rights changed, so the reset stopped.'});assert.equal(snapshot(),before)
   }
   for(const patch of [{currentPassword:undefined},{currentPassword:'wrong'}]) {
    setup();before=snapshot();result=await post(mode,patch);assert.equal(result.json.code,patch.currentPassword?'incorrect_password':'current_password_required',JSON.stringify(result));assert.equal(snapshot(),before);assert.equal(backupCalls,0)

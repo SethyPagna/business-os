@@ -519,7 +519,7 @@ export function isD1DailyLimitActive(): boolean {
   return _databaseRefusal === D1_DAILY_LIMIT_CODE
 }
 
-function isDatabaseRefusal(code: unknown): code is DatabaseRefusalCode {
+export function isDatabaseRefusal(code: unknown): code is DatabaseRefusalCode {
   return typeof code === 'string' && Object.prototype.hasOwnProperty.call(DATABASE_REFUSALS, code)
 }
 
@@ -971,16 +971,15 @@ function sleep(ms: number): Promise<void> {
 }
 
 // Does this device really hold an answer? Many readers have an empty stand-in ({ fees: [], total: 0, limit: 100 }): empty lists, page
-// numbers and nulls are nothing, or a lost connection would look like "no expenses".
+// numbers and nulls are nothing, or a lost connection would look like "no expenses". A list (`items`, `rows`) speaks for the whole.
 function hasUsableLocalData(value: any): boolean {
   if (value == null) return false
   if (Array.isArray(value)) return value.length > 0
   if (typeof value !== 'object') return true
-  return Number(value.total || 0) > 0 || Object.values(value).some((part) => {
-    if (Array.isArray(part)) return part.length > 0
-    if (part && typeof part === 'object') return Object.keys(part).length > 0
-    return typeof part === 'string' && part !== ''
-  })
+  if (Number(value.total || 0) > 0) return true
+  const list = [value.items, value.rows].find(Array.isArray)
+  if (list) return list.length > 0
+  return Object.values(value).some((part) => (typeof part === 'string' ? part !== '' : typeof part === 'object' && hasUsableLocalData(part)))
 }
 
 function isRequestTimeoutError(error: any): boolean {

@@ -68,6 +68,12 @@ async function rotateEpochAfterReset(env: Env, source: string): Promise<void> {
   }
 }
 
+function resetFailed(c: any, error: unknown, fallback: string) {
+  const message = (error as Error).message || fallback
+  if (!message.includes('reset_actor_changed')) return c.json({ success: false, error: message }, 500)
+  return c.json({ success: false, code: 'reset_actor_changed', error: 'Your account or its rights changed, so the reset stopped.' }, 409)
+}
+
 // sale_record_events is immutable outside restore/reset. Keep its short-lived
 // reset authority inside the same D1 transaction as every destructive delete:
 // no request can observe the flag and a failure rolls the flag and deletes back.
@@ -523,7 +529,7 @@ app.post('/reset-data', async (c) => {
         message: `Products reset complete - products, their received dates, and their branch stock deleted${includeMovements ? ', movement/audit history deleted' : ''}${includeSales ? ', sales and returns deleted' : ''}${includeImages ? `, ${imagesDeleted} image file(s) deleted` : ''}. ${keptSuffix} A fresh backup was taken first.${imagesOverCap ? ` Note: ${imagesOverCap} more image file(s) were left in storage -- a single request cannot delete more than ${imageDeleteCap}. They are no longer referenced by any product and can be removed from the Library.` : ''}${imageDeleteErrors.length ? ` Note: ${imageDeleteErrors.length} image file(s) failed to delete from storage (the database was still updated correctly).` : ''}`,
       })
     } catch (error) {
-      return c.json({ success: false, error: (error as Error).message || 'Reset failed' }, 500)
+      return resetFailed(c, error, 'Reset failed')
     }
   }
 
@@ -722,7 +728,7 @@ app.post('/reset-data', async (c) => {
       keptCount: keptDrivers,
     })
   } catch (error) {
-    return c.json({ success: false, error: (error as Error).message || 'Reset failed' }, 500)
+    return resetFailed(c, error, 'Reset failed')
   }
 })
 
@@ -1435,7 +1441,7 @@ app.post('/factory-reset', async (c) => {
       r2CleanupErrors: r2Errors.length ? r2Errors : undefined,
     })
   } catch (error) {
-    return c.json({ success: false, error: (error as Error).message || 'Factory reset failed' }, 500)
+    return resetFailed(c, error, 'Factory reset failed')
   }
 })
 

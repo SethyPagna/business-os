@@ -170,11 +170,14 @@ export async function noteServerError(env: Env, path: string): Promise<void> {
 
 /** A single dropped connection is not an outage: the third unanswered read of this isolate is. */
 export const DATABASE_UNREACHABLE_THRESHOLD = 3
+export const DATABASE_UNREACHABLE_APART_MS = 5_000
 
 /** One `database_unreachable` answer (index.ts app.onError). The database is what fails, so this isolate counts alone. */
 export async function noteDatabaseUnreachable(env: Env): Promise<void> {
   const now = Date.now()
   const own = ownErrors.get('database-unreachable')
+  // The reads of one page fail together: they are one try.
+  if (own && now - own.at < DATABASE_UNREACHABLE_APART_MS) return
   const count = own && now - own.at <= SERVER_ERROR_GAP_MINUTES * 60_000 ? own.count + 1 : 1
   ownErrors.set('database-unreachable', { count, at: now })
   if (count >= DATABASE_UNREACHABLE_THRESHOLD) await raiseSystemAlarm(env, { kind: 'database-unreachable' })
