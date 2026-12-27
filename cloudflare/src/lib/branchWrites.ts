@@ -1,3 +1,4 @@
+import type { AuditFieldChange } from './audit'
 import { toDbBool } from './db'
 import {
   canonicalBranchIdentityGuardStatement,
@@ -220,6 +221,24 @@ function storedBranchText(value: unknown): string | null {
 
 function has(fields: BranchWriteFields, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(fields, key)
+}
+
+/** What a branch edit replaces, as the old and new values of its history row: a replaced note stays readable. Null when nothing changes. */
+export function branchEditHistory(current: BranchReplayRow, fields: BranchWriteFields): AuditFieldChange | null {
+  const before: Record<string, unknown> = {}
+  const after: Record<string, unknown> = {}
+  const name = has(fields, 'name') ? String(fields.name ?? '').trim() : ''
+  if (name && name !== String(current.name ?? '')) { before.name = current.name; after.name = name }
+  for (const key of BRANCH_REPLAY_TEXT_FIELDS) {
+    if (!has(fields, key) || storedBranchText(current[key]) === storedBranchText(fields[key])) continue
+    before[key] = storedBranchText(current[key])
+    after[key] = storedBranchText(fields[key])
+  }
+  if (has(fields, 'is_default') && toDbBool(current.is_default, 0) !== toDbBool(fields.is_default, 0)) {
+    before.is_default = toDbBool(current.is_default, 0)
+    after.is_default = toDbBool(fields.is_default, 0)
+  }
+  return Object.keys(after).length ? { before, after } : null
 }
 
 /**

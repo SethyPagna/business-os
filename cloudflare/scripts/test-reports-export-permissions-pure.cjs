@@ -12,7 +12,7 @@ const cache = new Map()
 let user, opens = 0, reads = 0, checks = 0
 const sql = new Database(':memory:')
 sql.exec(`
-CREATE TABLE customers(id INTEGER PRIMARY KEY, is_anonymous INTEGER DEFAULT 0);
+CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, phone TEXT, is_anonymous INTEGER DEFAULT 0);
 CREATE TABLE sales(id INTEGER PRIMARY KEY, created_at TEXT, sale_status TEXT, branch_id INTEGER, branch_name TEXT,
  cashier_name TEXT, cashier_id INTEGER, customer_id INTEGER, customer_name TEXT, customer_phone TEXT, receipt_number TEXT, payment_method TEXT,
  subtotal_usd REAL, discount_usd REAL DEFAULT 0, membership_discount_usd REAL DEFAULT 0, tax_usd REAL DEFAULT 0,

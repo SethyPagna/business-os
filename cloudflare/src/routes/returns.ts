@@ -719,13 +719,15 @@ function returnsFilter(query: Record<string, string>, range: { sql: string; para
     // concatenation exactly as buildSalesSearchWhere does -- additive, so a
     // folded query matches folded storage while a row without a blob still
     // searches through the raw columns as before. See the migration comment.
+    // A return keeps the customer name it was made with and is found by the present one too.
+    const presentCustomerName = `COALESCE((SELECT pc.name FROM customers pc WHERE pc.id = r.customer_id), '')`
     const flatHaystack = `(
       COALESCE(r.search_normalized, '') || ' ' ||
       COALESCE(r.return_number, '') || ' ' || CAST(r.id AS TEXT) || ' ' ||
       COALESCE(r.receipt_number, '') || ' ' || COALESCE(r.cashier_name, '') || ' ' ||
       COALESCE(r.customer_name, '') || ' ' || COALESCE(r.supplier_name, '') || ' ' ||
       COALESCE(r.reason, '') || ' ' || COALESCE(r.notes, '') || ' ' ||
-      COALESCE(r.return_type, '') || ' ' || COALESCE(r.supplier_settlement, '')
+      COALESCE(r.return_type, '') || ' ' || COALESCE(r.supplier_settlement, '') || ' ' || ${presentCustomerName}
     )`
     const itemHaystack = `(
       COALESCE(rii.product_name, '') || ' ' || COALESCE(rip.sku, '') || ' ' ||
@@ -740,7 +742,7 @@ function returnsFilter(query: Record<string, string>, range: { sql: string; para
     const digitWordHaystack = `(${restrictedHaystackParts([
       'r.return_number', { sql: 'CAST(r.id AS TEXT)', key: 'id' }, 'r.receipt_number', 'r.cashier_name',
       'r.supplier_name', 'r.reason', 'r.notes', 'r.return_type', 'r.supplier_settlement',
-    ]).concat(customerNameLookupSql('r.customer_name')).join(" || ' ' || ")})`
+    ]).concat(customerNameLookupSql('r.customer_name'), presentCustomerName).join(" || ' ' || ")})`
     let usesRestrictedHaystack = false
     let groupIndex = 0
     const groupClauses = searchGroups.map((words) => {
@@ -2140,8 +2142,8 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     })
     const candidateCustomerId = Number(body.customer_id || saleMeta?.customer_id) || null
     const candidateCustomer = candidateCustomerId
-      ? await db.prepare('SELECT id,membership_number,is_anonymous FROM customers WHERE id=?')
-        .get<{ id: number; membership_number: string | null; is_anonymous: number | null }>([candidateCustomerId])
+      ? await db.prepare('SELECT id,membership_number,is_anonymous,name,phone,address FROM customers WHERE id=?')
+        .get<{ id: number; membership_number: string | null; is_anonymous: number | null; name: string | null; phone: string | null; address: string | null }>([candidateCustomerId])
       : null
     if (candidateCustomerId) {
       replacementCustomerGuard = {
@@ -2152,9 +2154,10 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     }
     const candidateIsAnonymous = isAnonymousCustomer(candidateCustomer)
     replacementCustomerId = candidateCustomer && !candidateIsAnonymous ? candidateCustomerId : null
-    replacementCustomerName = candidateIsAnonymous ? null : body.customer_name || saleMeta?.customer_name || null
-    replacementCustomerPhone = candidateIsAnonymous ? null : saleMeta?.customer_phone || null
-    replacementCustomerAddress = candidateIsAnonymous ? null : contactDisplayAddress(saleMeta?.customer_address) || null
+    // The replacement sale is made today: it takes the customer's present details, and the old sale's own only when that sale has no customer.
+    replacementCustomerName = candidateIsAnonymous ? null : candidateCustomer?.name || body.customer_name || saleMeta?.customer_name || null
+    replacementCustomerPhone = candidateIsAnonymous ? null : (candidateCustomer ? candidateCustomer.phone : saleMeta?.customer_phone) || null
+    replacementCustomerAddress = candidateIsAnonymous ? null : contactDisplayAddress(candidateCustomer ? candidateCustomer.address : saleMeta?.customer_address) || null
     replacementMembershipNumber = candidateCustomer && !candidateIsAnonymous ? candidateCustomer.membership_number || null : null
     const paymentDetails = replacementPaymentMethod && subtotalUsd > 0 ? [{ method: replacementPaymentMethod, amount_usd: subtotalUsd, amount_khr: 0 }] : []
     const replacementShiftRefused = cashShiftRefusal({

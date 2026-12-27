@@ -27,6 +27,36 @@ export function SaleCopyValue({ children, className = '' }: ComponentProps<typeo
 }
 const EntityLink = SaleCopyValue
 
+const phoneDigits = (value: string): string => value.replace(/\D/g, '').replace(/^(?:855|0)/, '')
+
+/**
+ * What the customer has today and, when it differs, what the sale was made with beside it. `present` is null when there is no customer to ask
+ * (the sale's own value is all there is) and '' when the customer has none any more (the old value is then marked as the sale's).
+ */
+function SalePresentValue({ onSale, present, differs, className = '', oldClassName = '' }: { onSale: string; present: string | null; differs: boolean; className?: string; oldClassName?: string }) {
+  const { t } = useAppHook() as { t: (key: string) => string }
+  const [before, after = ''] = (t('on_this_sale') || 'on this sale: {value}').split('{value}')
+  const shown = present ?? onSale
+  return <>
+    {shown ? <SaleCopyValue page="contacts" className={className}>{shown}</SaleCopyValue> : null}
+    {onSale && present !== null && differs ? <span className="text-gray-400">{shown ? ' ' : ''}({before}<span className={oldClassName}>{onSale}{after})</span></span> : null}
+  </>
+}
+
+/** The present number is the one to call; a line never breaks inside the old one. */
+export function SaleCustomerPhone({ sale, className = '' }: { sale: { customer_phone?: string | null; customer_present_phone?: string | null }; className?: string }) {
+  const onSale = sale.customer_phone?.trim() || ''
+  const present = sale.customer_present_phone?.trim() ?? null
+  return <SalePresentValue onSale={onSale} present={present} differs={phoneDigits(present || '') !== phoneDigits(onSale)} className={className} oldClassName="whitespace-nowrap" />
+}
+
+const oneAddress = (value: string): string => value.trim().replace(/\s+/g, ' ').toLowerCase()
+
+/** The server sends the present address only while the sale still waits for payment or delivery, so that nobody delivers to the old place. */
+export function SaleCustomerAddress({ onSale, present }: { onSale: string; present: string }) {
+  return <SalePresentValue onSale={onSale} present={present} differs={oneAddress(present) !== oneAddress(onSale)} />
+}
+
 type TranslateFn = (key: string) => string
 type MoneyFormatter = (value: number | string) => string
 const useApp = useAppHook as unknown as () => { can: (section: string, action?: string) => boolean; navigateTo?: (page: string, anchor?: string) => void }
@@ -53,6 +83,7 @@ interface SaleRecord {
   // membership/address detail opens in SaleDetailModal on row click.
   customer_name?: string
   customer_phone?: string
+  customer_present_phone?: string | null
   customer_is_anonymous?: number | boolean | null
   // N9: resolved server-side (delivery_contact_name falls back to the
   // linked driver's live name in GET /sales) -- see utils/salesDriverLabel.ts.
@@ -337,7 +368,7 @@ export default function SalesListSurface({
                                     address, line items). */}
                                 <div className="min-w-0 max-w-[12rem]">
                                   <div className="detail-scroll-text font-medium text-gray-800 dark:text-gray-200">{Number(sale.customer_is_anonymous || 0) === 1 ? (t('walk_in') || 'General') : sale.customer_name?.trim() ? <EntityLink page="contacts" anchor="hub:contacts:customers" search={sale.customer_name} navigate={navigateTo}>{sale.customer_name}</EntityLink> : (t('walk_in') || 'General')}</div>
-                                  {sale.customer_phone?.trim() ? <div className="detail-scroll-text text-xs text-gray-400"><EntityLink page="contacts" anchor="hub:contacts:customers" search={sale.customer_phone} navigate={navigateTo}>{sale.customer_phone}</EntityLink></div> : null}
+                                  {sale.customer_phone?.trim() || sale.customer_present_phone?.trim() ? <div className="detail-scroll-text text-xs text-gray-400"><SaleCustomerPhone sale={sale} /></div> : null}
                                 </div>
                               </td>
                               <td className="px-3 py-1.5"><StatusBadge sale={sale} t={t} /></td>
@@ -508,7 +539,7 @@ export default function SalesListSurface({
                                 tapping the card opens the full detail. */}
                             <div className="mt-0.5 flex min-w-0 flex-nowrap items-center gap-x-2 overflow-x-auto overscroll-x-contain whitespace-nowrap text-xs text-gray-500 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                               <span className="font-medium text-gray-700 dark:text-gray-300">{Number(sale.customer_is_anonymous || 0) === 1 ? (t('walk_in') || 'General') : sale.customer_name?.trim() ? <EntityLink page="contacts" anchor="hub:contacts:customers" search={sale.customer_name} navigate={navigateTo}>{sale.customer_name}</EntityLink> : (t('walk_in') || 'General')}</span>
-                              {sale.customer_phone?.trim() ? <EntityLink page="contacts" anchor="hub:contacts:customers" search={sale.customer_phone} navigate={navigateTo} className="text-gray-400">{sale.customer_phone}</EntityLink> : null}
+                              {sale.customer_phone?.trim() || sale.customer_present_phone?.trim() ? <SaleCustomerPhone sale={sale} className="text-gray-400" /> : null}
                               {/* U22: phone and delivery stay on one compact
                                   contact line. The driver's actual name is the
                                   useful fact here; the repeated "Driver" label

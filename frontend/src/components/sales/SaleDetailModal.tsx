@@ -49,7 +49,7 @@ import { multiplyMoney4, sellingPriceCeilCent, subtractMoney4, sumMoney4 } from 
 import { promotionLabelText, saleEditorInputWidth } from '../../utils/saleItemNameLayout.ts'
 import ProductNameRail from '../shared/ProductNameRail.tsx'
 import CopyableId from '../shared/CopyableId.tsx'
-import { SaleCopyValue as EntityLink } from './SalesListSurface.tsx'
+import { SaleCopyValue as EntityLink, SaleCustomerAddress, SaleCustomerPhone } from './SalesListSurface.tsx'
 import { DetailRow, DetailRowGroup, MoneyRow } from '../shared/DetailRows.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
 import StatusBadge, { getSaleStatusText, getStatusBadgeLabel as getStatusLabel } from './StatusBadge.tsx'
@@ -181,6 +181,8 @@ interface SaleDetail {
   device_name?: string | null
   customer_name?: string | null
   customer_phone?: string | null
+  customer_present_phone?: string | null
+  customer_present_address?: string | null
   customer_id?: number | string | null
   customer_address?: string | null
   notes?: string | null
@@ -1672,6 +1674,7 @@ export default function SaleDetailModal({
   // sales.customer_address was snapshotted RAW out of customers.address,
   // which holds the Contact Options JSON -- that is the "[]" the owner saw.
   const customerAddress = contactDisplayAddress(sale.customer_address)
+  const presentAddress = sale.customer_present_address
   const paymentDetails = parsePaymentDetails(sale.payment_details)
   const refundCreditLabel = translateOr('refund_credit', 'Refund credit', 'ប្រាក់សងវិញ')
   const paymentMethodShown = paymentDetails.some((detail) => detail.refund_credit)
@@ -2226,8 +2229,10 @@ export default function SaleDetailModal({
                 <DetailRow label={t('customer_name') || 'Customer'}>
                   {customerIsAnonymous ? (t('walk_in') || 'General') : sale.customer_name ? <EntityLink page="contacts" anchor="hub:contacts:customers" search={sale.customer_name} navigate={navigateTo}>{sale.customer_name}</EntityLink> : (t('walk_in') || 'General')}
                 </DetailRow>
-                {sale.customer_phone ? <DetailRow label={t('phone') || 'Phone'}><EntityLink page="contacts" anchor="hub:contacts:customers" search={sale.customer_phone} navigate={navigateTo}>{sale.customer_phone}</EntityLink></DetailRow> : null}
-                <DetailRow label={t('address') || 'Address'} value={customerAddress} />
+                {sale.customer_phone || sale.customer_present_phone ? <DetailRow label={t('phone') || 'Phone'}><SaleCustomerPhone sale={sale} /></DetailRow> : null}
+                <DetailRow label={t('address') || 'Address'} value={customerAddress}>
+                  {presentAddress != null && (presentAddress || customerAddress) ? <SaleCustomerAddress onSale={customerAddress} present={presentAddress} /> : null}
+                </DetailRow>
                 {customerIsAnonymous ? null : onAttachMembership ? (
                   <DetailRow label={t('membership') || 'Membership'}>
                     <span data-sale-membership-row="" className="block min-w-0">
