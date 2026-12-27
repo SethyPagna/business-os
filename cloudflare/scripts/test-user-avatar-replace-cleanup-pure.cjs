@@ -71,7 +71,7 @@ const app = load('routes/users.ts', {
   '../lib/db': { getDb: (env) => env.DB },
   '../lib/userIdentity': { buildUserRenameStatements: () => [] },
   // The last-administrator guard is proven by test-last-admin-guard-pure.cjs; this fixture has no admin rows.
-  '../lib/adminControlGuard': { planAdminControlWrite: async () => ({ guard: { sql: 'SELECT 1', params: {} } }), isAdminControlGuardAbort: () => false, lastAdminRequiredBody: () => ({}) },
+  '../lib/adminControlGuard': { planAdminControlWrite: async () => ({ guards: [{ sql: 'SELECT 1', params: {} }] }), isAdminControlChanged: () => false, adminControlChangedBody: () => ({}), isAdminControlGuardAbort: () => false, lastAdminRequiredBody: () => ({}) },
   '../lib/auth': { requireAuth: async (c, next) => { c.set('user', actor); return next() }, revokeUserSessions: noop },
   '../lib/audit': {
     changedFields: (before, after) => ({ before, after }),

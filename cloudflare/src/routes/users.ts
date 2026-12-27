@@ -7,7 +7,7 @@ import { requireAuth, revokeUserSessions, type SessionUser } from '../lib/auth'
 import { audit, changedFields, auditChangeColumns, requestDeviceColumnSql, requestDeviceParams } from '../lib/audit'
 import { isAdminControlUser, normalizePermissionMap } from '../lib/permissions'
 import { DEFAULT_ROLE_PERMISSIONS } from '../lib/roleDefaults'
-import { isAdminControlGuardAbort, lastAdminRequiredBody, planAdminControlWrite } from '../lib/adminControlGuard'
+import { adminControlChangedBody, isAdminControlChanged, isAdminControlGuardAbort, lastAdminRequiredBody, planAdminControlWrite } from '../lib/adminControlGuard'
 import { assertUpdatedAtMatch, getExpectedUpdatedAt, writeConflictResponse, WriteConflictError } from '../lib/conflictControl'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersions } from '../lib/cache'
@@ -559,6 +559,9 @@ app.delete('/users/:id/avatar', async (c) => {
 
 // -- User CRUD (admin control) --------------------------------------------
 
+// One value for the check and for the write: JavaScript and the database do not round every number text alike.
+const activeFlag = (value: unknown) => (Number(value) === 1 ? 1 : 0)
+
 app.post('/users', async (c) => {
   const actor = c.get('user')
   if (!isAdminControlUser(actor)) return c.json({ success: false, error: 'No permission' }, 403)
@@ -597,17 +600,20 @@ app.post('/users', async (c) => {
     }
     const { orgId, groupId } = await resolveDefaultOrg(c, actor)
     const hash = await hashPassword(password, c.env)
+    // The role must still be what was just checked: it can gain full control while the password is hashed.
     const result = await db.prepare(`
       INSERT INTO users (
         username, name, organization_id, organization_group_id, phone, phone_lookup, phone_verified,
         email, email_verified, avatar_path, password, permissions, role_id, is_active
-      ) VALUES (@username, @name, @org, @group, @phone, @phone_lookup, 0, @email, 0, @avatar, @password, @permissions, @role_id, @is_active)
+      ) SELECT @username, @name, @org, @group, @phone, @phone_lookup, 0, @email, 0, @avatar, @password, @permissions, @role_id, @is_active
+      WHERE EXISTS (SELECT 1 FROM roles WHERE id = @role_id AND code IS @role_code AND permissions IS @role_permissions)
     `).run({
       username, name, org: orgId, group: groupId, phone, phone_lookup: phoneLookup,
       email, avatar: avatar.value, password: hash,
-      permissions, role_id: roleId,
-      is_active: body.is_active == null ? 1 : body.is_active,
+      permissions, role_id: roleId, role_code: role.code ?? null, role_permissions: role.permissions ?? null,
+      is_active: body.is_active == null ? 1 : activeFlag(body.is_active),
     })
+    if (result.changes === 0) return c.json(adminControlChangedBody(), 409)
     const createdId = result.lastInsertRowid
     await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'create', 'user', createdId, { username, name, roleId })
     c.executionCtx.waitUntil(broadcast(c.env, 'users', { action: 'create', id: createdId }))
@@ -657,10 +663,11 @@ app.put('/users/:id', async (c) => {
   if (!avatar.ok) return avatar.response
 
   const markDeleted = !!body.delete_user
-  const nextIsActive = markDeleted ? 0 : (body.is_active ?? Number(existing.is_active || 0))
+  const nextIsActive = markDeleted ? 0 : activeFlag(body.is_active ?? existing.is_active)
+  const nextRoleId = body.role_id ? Number(body.role_id) : null
   const nextPermissions = body.permissions === undefined ? parseJsonSafe(existing.permissions) : normalizePermissionMap(body.permissions)
   // Never leave zero active administrators (FX-sec2, lib/adminControlGuard.ts).
-  const adminGuard = await planAdminControlWrite(db, { user: { id, roleId: body.role_id || null, permissions: JSON.stringify(nextPermissions), active: Number(nextIsActive) === 1 } })
+  const adminGuard = await planAdminControlWrite(db, { user: { id, roleId: nextRoleId, permissions: JSON.stringify(nextPermissions), active: nextIsActive === 1 } })
   if ('refusal' in adminGuard) return c.json(adminGuard.refusal, 409)
   // The account id is the source of truth: when the username changes, propagate
   // it to every denormalized snapshot (cashier_name, movement user_name, etc.)
@@ -687,19 +694,19 @@ app.put('/users/:id', async (c) => {
       params: {
       username, name, phone, phone_lookup: phoneLookup, email,
       avatar: avatar.value,
-      permissions: JSON.stringify(nextPermissions), role_id: body.role_id || null,
+      permissions: JSON.stringify(nextPermissions), role_id: nextRoleId,
       is_active: nextIsActive, deleted_at: markDeleted ? new Date().toISOString() : null, id,
       },
     }
     await db.batch([
       updateUserStatement,
-      adminGuard.guard,
+      ...adminGuard.guards,
       ...(usernameChanged && renameScope === 'carry' ? buildUserRenameStatements(Number(id), username) : []),
     ])
     // Deactivation must kill the currently-issued sessions as well. Otherwise
     // an old cookie becomes valid again if the account is re-enabled before
     // that session expires, which defeats the meaning of an admin disable.
-    if (Number(nextIsActive) === 0) {
+    if (nextIsActive === 0) {
       // Revoke ALL (no keep): a disabled account keeps no session, even if
       // an admin somehow deactivates themself.
       await revokeUserSessions(c.env, Number(id))
@@ -725,8 +732,8 @@ app.put('/users/:id', async (c) => {
         name,
         phone,
         email,
-        role_id: body.role_id || null,
-        is_active: Number(nextIsActive || 0),
+        role_id: nextRoleId,
+        is_active: nextIsActive,
         deleted: markDeleted ? 1 : 0,
         permissions: nextPermissions,
       },
@@ -737,6 +744,7 @@ app.put('/users/:id', async (c) => {
     c.executionCtx.waitUntil(broadcast(c.env, 'users', { action: 'update', id }))
     return c.json({ success: true, ...sanitizeUserRow(await getUserWithRole(c, id)) })
   } catch (error) {
+    if (isAdminControlChanged(error)) return c.json(adminControlChangedBody(), 409)
     if (isAdminControlGuardAbort(error)) return c.json(lastAdminRequiredBody(), 409)
     const message = String((error as Error)?.message || '')
     const mapped = mapIdentityErrorMessage(message)
@@ -1069,11 +1077,15 @@ app.post('/roles', async (c) => {
   const name = String(body.name || '').trim()
   if (!name) return c.json({ success: false, error: 'Name required' }, 400)
   if (normalizeLookup(name) === 'admin') return c.json({ success: false, error: 'Admin role is reserved' }, 400)
+  const permissions = JSON.stringify(normalizePermissionMap(body.permissions))
+  // Nobody holds a new role yet, except an account whose old role is gone and had this number.
+  if (isAdminControlUser({ role_permissions: permissions })) {
+    const refused = await refuseWithoutOwnPassword(c, body)
+    if (refused) return refused
+  }
   try {
     const db = getDb(c.env)
-    const result = await db.prepare('INSERT INTO roles (name, code, is_system, permissions) VALUES (@name, NULL, 0, @permissions)').run({
-      name, permissions: JSON.stringify(normalizePermissionMap(body.permissions)),
-    })
+    const result = await db.prepare('INSERT INTO roles (name, code, is_system, permissions) VALUES (@name, NULL, 0, @permissions)').run({ name, permissions })
     await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'create', 'role', result.lastInsertRowid, { name })
     c.executionCtx.waitUntil(broadcast(c.env, 'roles', { action: 'create', id: result.lastInsertRowid }))
     return c.json({ success: true, id: result.lastInsertRowid })
@@ -1165,7 +1177,7 @@ app.put('/roles/:id', async (c) => {
               ${requestDeviceColumnSql('@user_id', 'device_tz', '(SELECT device_tz FROM user_sessions WHERE user_id = @user_id AND revoked_at IS NULL ORDER BY last_seen_at DESC, id DESC LIMIT 1)')}
             WHERE changes() = 1`,
       params: { user_id: actor?.id ?? null, user_name: actorSnapshot(actor), id, details, ...roleChangeColumns, ...requestDeviceParams() },
-    }, adminGuard.guard])
+    }, ...adminGuard.guards])
     const firstResult = results[0] as { changes?: number; meta?: { changes?: number } } | undefined
     const updatedRows = Number(firstResult?.meta?.changes ?? firstResult?.changes ?? 0)
     if (!(updatedRows > 0)) {
@@ -1181,6 +1193,7 @@ app.put('/roles/:id', async (c) => {
       'SELECT id, name, code, is_system, permissions, created_at, updated_at FROM roles WHERE id = @id',
     ).get({ id })) })
   } catch (error) {
+    if (isAdminControlChanged(error)) return c.json(adminControlChangedBody(), 409)
     if (isAdminControlGuardAbort(error)) return c.json(lastAdminRequiredBody(), 409)
     const message = String((error as Error)?.message || '')
     return c.json({ success: false, error: message.includes('UNIQUE') ? 'Role already exists' : (message || 'Failed to update role') }, 500)

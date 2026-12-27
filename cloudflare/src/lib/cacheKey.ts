@@ -41,7 +41,9 @@ export const isUnsafeVersion = (version: string): boolean => typeof version !== 
  */
 export function canonicalParams(url: URL): string {
   const pairs = [...url.searchParams.entries()].filter(([name]) => name !== '_v').sort(([a], [b]) => (a === b ? 0 : a < b ? -1 : 1))
-  return `${url.pathname}?${pairs.map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`).join('&')}`
+  const query = pairs.map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`).join('&')
+  // Bytes that are no text all read as the same sign here, while a route may tell them apart: then the query counts as it was sent.
+  return `${url.pathname}?${query}${query.includes('%EF%BF%BD') ? `#${url.search}` : ''}`
 }
 
 /** The deployment's own configured origin, never the request Host: the same host for every request and every caller. */

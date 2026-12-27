@@ -6,6 +6,13 @@
 // Undo/Redo of an edit, the same way currentPasswordErrors.ts does.
 export const LAST_ADMIN_REQUIRED_CODE = 'last_admin_required'
 
+// Every refusal of that guard, each with a pack key of its own name.
+const SENTENCES: Record<string, string> = {
+  last_admin_required: 'This change would leave no active administrator. Give another active user the admin role first. No changes were saved.',
+  admin_control_changed: 'The role or its people changed at the same moment. Check them and save again. No data was changed.',
+  role_missing: 'Selected role no longer exists. No data was changed.',
+}
+
 // Works on a thrown ApiError (http.ts createApiError carries `code`) and on a
 // `{ success: false, code }` result object alike.
 export function isLastAdminRequired(value: unknown): boolean {
@@ -14,8 +21,8 @@ export function isLastAdminRequired(value: unknown): boolean {
 }
 
 export function lastAdminRequiredMessage(value: unknown, tr: (key: string, fallback: string) => string): string | null {
-  if (!isLastAdminRequired(value)) return null
-  return tr('last_admin_required', 'This change would leave no active administrator. Give another active user the admin role first. No changes were saved.')
+  const code = value && typeof value === 'object' ? (value as { code?: unknown }).code : null
+  return typeof code === 'string' && Object.hasOwn(SENTENCES, code) ? tr(code, SENTENCES[code]) : null
 }
 
 // Undo/Redo show a thrown error's own message (utils/actionHistory.ts), so the
@@ -23,5 +30,5 @@ export function lastAdminRequiredMessage(value: unknown, tr: (key: string, fallb
 // returned untouched for the caller to rethrow.
 export function lastAdminRequiredError(error: unknown, tr: (key: string, fallback: string) => string): unknown {
   const message = lastAdminRequiredMessage(error, tr)
-  return message ? Object.assign(new Error(message), { code: LAST_ADMIN_REQUIRED_CODE }) : error
+  return message ? Object.assign(new Error(message), { code: (error as { code?: unknown }).code }) : error
 }

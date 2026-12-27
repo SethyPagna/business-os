@@ -30,12 +30,15 @@ globalThis.fetch = async (url, init) => {
 
 let raw, actorId = OWNER, family = 1
 const audits = []
+// What another request writes in the moment between the check and the write of the one under test.
+let meanwhile = null
+const inBetween = () => { const sql = meanwhile; meanwhile = null; if (sql) raw.exec(sql) }
 const db = {
   prepare: (sql) => {
     const s = raw.prepare(sql)
-    return { get: async (p) => s.get(p), all: async (p) => s.all(p), run: async (p) => { const r = s.run(p); return { changes: r.meta?.changes ?? 0, lastInsertRowid: Number(r.meta?.last_row_id ?? 0) } } }
+    return { get: async (p) => s.get(p), all: async (p) => s.all(p), run: async (p) => { inBetween(); const r = s.run(p); return { changes: r.meta?.changes ?? 0, lastInsertRowid: Number(r.meta?.last_row_id ?? 0) } } }
   },
-  batch: (items) => raw.batch(items), exec: (sql) => raw.exec(sql),
+  batch: (items) => { inBetween(); return raw.batch(items) }, exec: (sql) => raw.exec(sql),
 }
 const sessionUser = (id) => {
   const row = raw.prepare(`SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, r.code AS role_code, r.permissions AS role_permissions
@@ -73,7 +76,9 @@ const users = load('routes/users.ts').default
 const auth = load('routes/auth.ts').default
 const env = () => ({ DB: raw, CACHE: { get: async () => null, put: async () => {}, delete: async () => {} }, APP_ENCRYPTION_KEY: 'd'.repeat(64), RESEND_API_KEY: 'placeholder', RESEND_FROM_EMAIL: 'shop@example.test', BUSINESS_OS_ADMIN_URL: 'https://admin.shop.test' })
 async function send(app, method, url, body) {
-  const res = await app.request(url, { method, headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.9', 'Sec-Fetch-Site': 'same-origin' }, body: JSON.stringify(body) }, env(), { waitUntil() {}, passThroughOnException() {} })
+  const later = []
+  const res = await app.request(url, { method, headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.9', 'Sec-Fetch-Site': 'same-origin' }, body: JSON.stringify(body) }, env(), { waitUntil: (work) => { later.push(work) }, passThroughOnException() {} })
+  await Promise.all(later) // the reset e-mail goes out after the answer
   const json = await res.json().catch(() => null)
   return { status: res.status, code: json?.code, body: json }
 }
@@ -92,7 +97,7 @@ const newUser = (changes = {}) => send(users, 'POST', '/users', { username: 'fre
 
 function reset() {
   raw = openDb(MIGRATIONS)
-  actorId = OWNER; family = 1; mailed.length = 0; audits.length = 0
+  actorId = OWNER; family = 1; mailed.length = 0; audits.length = 0; meanwhile = null
   const has = raw.prepare("SELECT COUNT(*) AS n FROM roles WHERE code IN ('admin','employee')").get({}).n
   if (Number(has) < 2) raw.exec(`INSERT OR IGNORE INTO roles(name,code,permissions,is_system) VALUES('Admin','admin','{"all":true}',1),('Employee','employee','{"sales":true}',0)`)
   raw.exec("INSERT INTO roles(id,name,code,permissions,is_system) VALUES(77,'Team leader',NULL,'{\"sales\":true}',0),(78,'Owners',NULL,'{\"all\":true}',0)")
@@ -130,6 +135,60 @@ const saves = (answer, label) => assert.equal(answer.status, 200, `${label}: ${J
     assert.equal(sessionUser(HELPER).role_code, 'employee')
     assert.equal(row(RETIRED).is_active, 0)
     assert.equal(JSON.parse(raw.prepare('SELECT permissions FROM roles WHERE id = 77').get({}).permissions).all, undefined)
+  })
+
+  await check('a person cannot be put into a role that is not there yet, and a role with full control is not made without the password', async () => {
+    const next = Number(raw.prepare('SELECT MAX(id) AS n FROM roles').get({}).n) + 1
+    const early = await edit(HELPER, { role_id: next })
+    assert.deepEqual([early.status, early.code], [409, 'role_missing'], JSON.stringify(early.body))
+    for (const odd of ['abc', -1, 1.5, '77x']) assert.equal((await edit(HELPER, { role_id: odd })).code, 'role_missing', String(odd))
+    asks(await send(users, 'POST', '/roles', { name: 'Helpers', permissions: { all: true } }), 'a new role with full control')
+    assert.equal(Number(raw.prepare('SELECT MAX(id) AS n FROM roles').get({}).n), next - 1)
+    saves(await send(users, 'POST', '/roles', { name: 'Helpers', permissions: { sales: true } }), 'an ordinary new role')
+    saves(await send(users, 'POST', '/roles', { name: 'Partners', permissions: { all: true }, currentPassword: PASSWORD }), 'with the password')
+    assert.equal(sessionUser(HELPER).role_code, 'employee')
+  })
+
+  await check('"active" is one value for the check and for the write', async () => {
+    const odd = '1.00000000000000011102230246251565404236316680908203126' // 1 for the database, not for JavaScript
+    const answer = await edit(RETIRED, { is_active: odd })
+    if (answer.status === 200) assert.equal(row(RETIRED).is_active, 0, JSON.stringify(answer.body))
+    const raised = await edit(HELPER, { role_id: roleId('admin'), is_active: odd })
+    assert.ok(raised.code === 'current_password_required' || row(HELPER).is_active === 0, JSON.stringify(raised.body))
+    assert.equal(sessionUser(HELPER)?.role_code === 'admin', false)
+    saves(await edit(CASHIER, { is_active: 2 }), 'an odd number')
+    assert.equal(row(CASHIER).is_active, 0)
+    saves(await edit(CASHIER, { is_active: true }), 'true')
+    assert.equal(row(CASHIER).is_active, 1)
+  })
+
+  await check('two edits at the same moment do not make an administrator without the password', async () => {
+    const changed = (answer, label) => assert.deepEqual([answer.status, answer.code], [409, 'admin_control_changed'], `${label}: ${JSON.stringify(answer.body)}`)
+    const roleGains = "UPDATE roles SET permissions = '{\"all\":true}' WHERE id = 77"
+    meanwhile = roleGains
+    changed(await edit(HELPER, { role_id: 77 }), 'the role gains full control while the person is put into it')
+    assert.equal(sessionUser(HELPER).role_code, 'employee')
+
+    reset()
+    raw.exec("UPDATE users SET role_id = (SELECT id FROM roles WHERE code = 'employee') WHERE id = 903") // nobody holds role 77
+    meanwhile = `UPDATE users SET role_id = 77 WHERE id = ${HELPER}`
+    changed(await send(users, 'PUT', '/roles/77', { name: 'Team leader', permissions: { all: true } }), 'the person comes into the role while it gains full control')
+    assert.equal(JSON.parse(raw.prepare('SELECT permissions FROM roles WHERE id = 77').get({}).permissions).all, undefined)
+
+    reset()
+    raw.exec(`UPDATE users SET permissions = '{"all":false}' WHERE id = ${CASHIER}`) // in role 77, kept out of full control by an own entry
+    meanwhile = `UPDATE users SET permissions = '{}' WHERE id = ${CASHIER}`
+    changed(await send(users, 'PUT', '/roles/77', { name: 'Team leader', permissions: { all: true } }), 'the own entry goes at the same moment')
+
+    reset()
+    const before = count()
+    meanwhile = roleGains
+    changed(await newUser({ role_id: 77 }), 'a new account in that role')
+    assert.equal(count(), before)
+
+    reset()
+    saves(await edit(HELPER, { role_id: 77 }), 'control: nothing else happens')
+    saves(await newUser({ role_id: 77 }), 'control: a new account')
   })
 
   await check('an open session cannot take another administrator over', async () => {

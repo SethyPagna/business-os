@@ -71,7 +71,10 @@ for (const own of ['chrome-extension://abc/x.js', 'moz-extension://abc', 'safari
   assert.equal(describePolicyViolation({ effectiveDirective: 'script-src', blockedURI: own, disposition: 'report' }), null, `${own || 'nothing'} is the browser's own doing`)
 }
 assert.equal(describePolicyViolation({ effectiveDirective: 'img-src', blockedURI: 'https://ads.example/x', sourceFile: 'chrome-extension://abc/x.js' }), null, 'an extension that loads something')
-assert.ok(describePolicyViolation({ effectiveDirective: 'img-src', blockedURI: 'https://ads.example/x', sourceFile: 'https://shop.example/assets/a.js' }))
+assert.equal(describePolicyViolation({ effectiveDirective: 'script-src-elem', blockedURI: 'inline', sourceFile: 'chrome-extension' }), null, 'the same, shortened to the bare scheme')
+for (const sourceFile of ['https://shop.example/assets/a.js', 'inline', 'blob', undefined]) {
+  assert.ok(describePolicyViolation({ effectiveDirective: 'img-src', blockedURI: 'https://ads.example/x', sourceFile }), String(sourceFile))
+}
 
 // One tab: what was stopped before this code ran is told too (the browser keeps it), each once, five at most, also after a reload.
 const stored = new Map<string, string>()
@@ -116,6 +119,13 @@ const found = await checkPage('https://shop.example/', live(injected, strict))
 assert.equal(found.problems.length, 2)
 assert.match(found.problems[0], /^1 inline script\(s\) our build did not write: 'sha256-/)
 assert.match(found.problems[1], /https:\/\/static\.cloudflareinsights\.com$/)
+for (const [added, says] of [
+  ['<img src="/a.png" onerror="go()">', /event attribute on <img>/], ['<base href="https://evil.example/">', /a <base>/],
+  ['<iframe src="https://evil.example/x"></iframe>', /a frame of https:\/\/evil\.example/], ['<!-- --!><script>go()</script><!-- -->', /comment that hides/],
+] as const) assert.match((await checkPage('https://shop.example/', live(page.replace('</body>', `${added}</body>`), strict))).problems.join(), says)
+for (const harmless of ['<p title="a onclick=b">on = off</p>', '<iframe src="/receipt"></iframe>']) {
+  assert.deepEqual((await checkPage('https://shop.example/', live(page.replace('</body>', `${harmless}</body>`), strict))).problems, [], harmless)
+}
 assert.match((await checkPage('https://shop.example/', live(page, declared))).problems.join(), /still allows every inline script/)
 assert.match((await checkPage('https://shop.example/', live(page, null, 503))).problems.join(), /503.*no page policy/)
 

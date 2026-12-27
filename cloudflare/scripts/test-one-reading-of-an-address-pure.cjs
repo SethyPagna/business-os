@@ -99,6 +99,8 @@ const HOST = 'https://admin.example.test'
     const key = (query) => canonicalParams(new URL(`${HOST}/api/x?${query}`))
     assert.equal(key('b=2&a=1&_v=9'), key('a=1&b=2'), 'the order of different names does not matter')
     assert.notEqual(key('branch=1&branch=2'), key('branch=2&branch=1'), 'the first value is the one that counts')
+    assert.notEqual(key('q=%FF'), key('q=%FE'), 'bytes that are no text are two addresses, not one')
+    assert.equal(key('q=%E1%9E%80'), key('q=\u1780'), 'Khmer text is one address however it is written')
   })
 
   if (failures) { console.error(`${failures} check(s) failed`); process.exit(1) }

@@ -7,7 +7,9 @@
 //
 //   node ops/scripts/page-policy-check.mjs https://shop.example https://admin.shop.example/login
 //
-// It asks for each page once, like a visitor, and sends nothing. Exit 0: every script is allowed. Exit 1: something is not.
+// It asks for each page once, like a visitor, and sends nothing. Exit 0: nothing foreign found. Exit 1: something is.
+// It reads the page as text: scripts, frames, event attributes and <base>. What a script adds later only a browser shows (the
+// report the pages themselves send while the policy only reports).
 import { pathToFileURL } from 'node:url'
 import { inlineScriptHashes } from '../../frontend/build/pagePolicy.ts'
 
@@ -18,7 +20,21 @@ export function strangersIn(html, policy, address) {
   const inline = inlineScriptHashes(html).filter((hash) => !rule.includes(hash))
   const files = [...html.matchAll(/<script\b[^>]*?\ssrc\s*=\s*["']?([^"'\s>]+)/gi)].map((match) => new URL(match[1], address))
     .filter((url) => url.origin !== new URL(address).origin && !allowedSites.includes(url.origin)).map((url) => url.origin)
-  return { inline, files: [...new Set(files)] }
+  return { inline, files: [...new Set(files)], other: otherStrangers(html, address) }
+}
+
+/** Our pages have no event attribute and no <base>, and no frame of another site until a person asks for one. */
+function otherStrangers(html, address) {
+  const tags = [...html.replace(/(<(script|style)\b[^>]*>)[\s\S]*?<\/\2\s*>/gi, '$1').matchAll(/<([a-z][a-z0-9-]*)\b((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi)]
+  const found = new Set(html.includes('--!>') ? ['a comment that hides what follows it from this check'] : [])
+  for (const [, name, attributes] of tags) {
+    const tag = name.toLowerCase()
+    if (/(^|[\s"'/])on[a-z]+\s*=/i.test(attributes.replace(/=\s*("[^"]*"|'[^']*')/g, '=""'))) found.add(`an event attribute on <${tag}>`)
+    if (tag === 'base') found.add('a <base>')
+    const source = /\ssrc\s*=\s*["']?([^"'\s>]+)/i.exec(attributes)?.[1]
+    if (/^(iframe|frame|embed)$/.test(tag) && source && new URL(source, address).origin !== new URL(address).origin) found.add(`a frame of ${new URL(source, address).origin}`)
+  }
+  return [...found]
 }
 
 export async function checkPage(address, get = fetch) {
@@ -30,9 +46,10 @@ export async function checkPage(address, get = fetch) {
   if (!policy) problems.push('the page carries no page policy')
   else if (/script-src[^;]*'unsafe-inline'/.test(policy)) problems.push('the policy still allows every inline script: this build is older than the strict policy')
   else {
-    const { inline, files } = strangersIn(html, policy, answer.url || address)
+    const { inline, files, other } = strangersIn(html, policy, answer.url || address)
     if (inline.length) problems.push(`${inline.length} inline script(s) our build did not write: ${inline.join(' ')}`)
     if (files.length) problems.push(`script files of other sites: ${files.join(' ')}`)
+    if (other.length) problems.push(`not from our build: ${other.join(', ')}`)
   }
   return { blocks: answer.headers.has('content-security-policy'), problems }
 }

@@ -1354,7 +1354,7 @@ export default function Users() {
       }
       const result = await withOwnPassword((own) => (selectedRole
         ? runRoleMutation(() => getUsersApi().updateRole(selectedRole.id, { ...payload, ...own }), 'Update role')
-        : runRoleMutation(() => getUsersApi().createRole(payload), 'Create role')))
+        : runRoleMutation(() => getUsersApi().createRole({ ...payload, ...own }), 'Create role')))
       if (!result) return
 
       if (result.success === false) {

@@ -12,7 +12,8 @@ type PolicyWindow = Pick<Window, 'addEventListener'> & {
 // The rule and the address only: a path or a query can name a customer.
 // null for what a browser or its extensions do by themselves.
 export function describePolicyViolation(event: Violation): string | null {
-  if (/^(?!https?:|blob:|data:)[a-z-]+:/i.test(String(event.sourceFile || ''))) return null
+  // Chrome may shorten an extension's address to its bare scheme.
+  if (/^(?!https?:|blob:|data:)[a-z-]+(:|$)/i.test(String(event.sourceFile || '')) && !/^(inline|blob|data|https?)$/i.test(String(event.sourceFile))) return null
   const blocked = String(event.blockedURI || event.blockedURL || '')
   let source = blocked
   if (/^https?:|^wss?:/i.test(blocked)) {

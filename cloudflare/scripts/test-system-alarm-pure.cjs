@@ -17,10 +17,11 @@ const { loadAll } = require('./harness/load_migrations.cjs')
 
 const SRC = path.join(__dirname, '..', 'src')
 const sent = []
-let telegramStatus = 200
+let telegramStatus = 200 // 0: Telegram does not answer in time
 globalThis.fetch = async (url, init) => {
   assert.ok(String(url).startsWith('https://api.telegram.org/bot'), 'only the Telegram API is ever called')
   sent.push(JSON.parse(init.body))
+  if (telegramStatus === 0) throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' })
   return new Response(telegramStatus === 200 ? '{"ok":true}' : '{"ok":false,"description":"chat not found"}', { status: telegramStatus })
 }
 
@@ -158,6 +159,33 @@ async function main() {
         rawDb.exec('DELETE FROM quota_usage')
       }
     } finally { Date.now = realNow }
+  })
+
+  await check('when Telegram only does not answer, the message may have arrived: the same cause is quiet for its hour', async () => {
+    const realNow = Date.now, env = newEnv(), one = isolate()
+    try {
+      telegramStatus = 0
+      assert.equal(await one.alarm.raiseSystemAlarm(env, BACKUP), false)
+      const tries = sent.length
+      assert.ok(tries >= 1)
+      telegramStatus = 200
+      Date.now = () => realNow() + 11 * 60_000
+      assert.equal(await one.alarm.raiseSystemAlarm(env, BACKUP), false, 'the same isolate, ten minutes later')
+      assert.equal(await isolate().alarm.raiseSystemAlarm(env, BACKUP), false, 'another isolate')
+      assert.equal(sent.length, tries, 'nobody is told twice')
+      later(61)
+      assert.equal(await isolate().alarm.raiseSystemAlarm(env, BACKUP), true, 'after the hour it is said again')
+    } finally { Date.now = realNow }
+  })
+
+  await check('with no chat yet nothing is used up: the first failure after a chat is chosen is said', async () => {
+    const env = newEnv()
+    setSetting('telegram_chat_id', '')
+    assert.equal(await isolate().alarm.raiseSystemAlarm(env, BACKUP), false)
+    assert.equal(rawDb.prepare("SELECT COUNT(*) AS n FROM quota_usage WHERE resource LIKE 'alarm:%'").get().n, 0)
+    setSetting('telegram_chat_id', '555000111')
+    assert.equal(await isolate().alarm.raiseSystemAlarm(env, BACKUP), true)
+    assert.equal(sent.length, 1)
   })
 
   await check('errors of one part of the app do not silence another part, and made-up addresses share one line', async () => {

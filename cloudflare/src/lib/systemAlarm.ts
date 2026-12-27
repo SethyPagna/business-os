@@ -2,8 +2,8 @@
 // refuses to work. One Telegram message through the existing sender (lib/telegram.ts), at most one per cause per hour.
 //
 // The claim is ONE statement on quota_usage (resource `alarm:<cause>`), so of every isolate that sees the same failure only the
-// one whose statement returned a row sends. A message that could not be sent gives its claim back. One row per cause, reused;
-// a limit adds one per day.
+// one whose statement returned a row sends. A message that could not be sent gives its claim back, unless Telegram only did not
+// answer: that message may have arrived. One row per cause, reused; a limit adds one per day.
 //
 // When the database itself is down there is nothing to claim in and no settings to read. The last known chat is then taken from
 // KV (kept there by refreshAlarmTarget, every heavy cron visit) and KV holds the hour. Nothing here ever throws: an alarm must
@@ -69,10 +69,13 @@ async function claimInDatabase(env: Env, cause: string, day: string | null, quie
   // Asked once: a repeat after a lost answer would find its own claim taken, and nobody would send.
   const claimed = await (claim.allOnce ? claim.allOnce<{ used: number }>({ ...row, quiet_minutes: quietMinutes }) : claim.all<{ used: number }>({ ...row, quiet_minutes: quietMinutes }))
   if (!claimed.length) return null
-  const { systemAlarmTarget } = await import('./telegram')
-  return {
-    target: await systemAlarmTarget(env),
-    giveBack: () => db.prepare('DELETE FROM quota_usage WHERE resource = @resource AND window_key = @window_key').run(row),
+  const giveBack = () => db.prepare('DELETE FROM quota_usage WHERE resource = @resource AND window_key = @window_key').run(row)
+  try {
+    const { systemAlarmTarget } = await import('./telegram')
+    return { target: await systemAlarmTarget(env), giveBack }
+  } catch (error) {
+    await giveBack()
+    throw error
   }
 }
 
@@ -110,12 +113,18 @@ export async function raiseSystemAlarm(env: Env, alarm: SystemAlarm, options: { 
       quietUntil.set(memoryKey, now + TRY_AGAIN_MS)
       return false
     }
-    if (!claim.target) return false
+    if (!claim.target) {
+      // No chat yet: the first failure after Telegram is switched on is still said. This isolate asks again in an hour.
+      quietUntil.set(memoryKey, now + ALARM_QUIET_MINUTES * 60_000)
+      await claim.giveBack()
+      return false
+    }
     const { sendSystemAlarm } = await import('./telegram')
     await sendSystemAlarm(env, claim.target, alarm)
     return true
   } catch (error) {
     console.error('[alarm] could not be sent', cause, String((error as Error)?.message || error).slice(0, 200))
+    if ((error as { code?: string })?.code === 'telegram_no_answer') return false
     quietUntil.set(memoryKey, now + TRY_AGAIN_MS)
     try { await claim?.giveBack() } catch { /* the quiet time then stands */ }
     return false

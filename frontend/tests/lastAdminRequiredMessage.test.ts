@@ -40,6 +40,15 @@ try {
 }
 const need = (): Mod => { assert.ok(mod, 'components/users/lastAdminErrors.ts exists'); return mod! }
 
+await runTest('the other two refusals of the same guard are told in both languages too', () => {
+  for (const code of ['admin_control_changed', 'role_missing']) {
+    for (const pack of [en, km]) assert.equal(need().lastAdminRequiredMessage({ success: false, code }, (key, fallback) => pack[key] ?? fallback), pack[code])
+    assert.ok(km[code] && km[code] !== en[code])
+    assert.match(read('../../cloudflare/src/lib/adminControlGuard.ts'), new RegExp(`'${code}'`))
+  }
+  assert.equal(need().lastAdminRequiredMessage({ code: 'write_conflict' }, (_key, fallback) => fallback), null)
+})
+
 // The app's tr: the pack value when present, else the call's fallback.
 const trFrom = (pack: Record<string, string>) => (key: string, fallback: string) => pack[key] ?? fallback
 
