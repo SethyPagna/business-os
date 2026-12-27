@@ -54,8 +54,9 @@ function loadBuilt() {
 }
 
 function stampSql(names) {
-  // The switches row goes in the same file as the stamp, so one upload writes both and neither can be skipped.
-  return [base.D1_MIGRATIONS_DDL + ';', ...names.map((n) => `INSERT INTO d1_migrations (name) VALUES ('${n}');`), base.flagInsertSql(base.newShopSwitchRow()), ''].join('\n')
+  // The switches row goes in the same file as the stamp, so one upload writes both; the plan's check reads it back.
+  // The refusal stands first: nothing is written before it, even if an upload were not all or nothing.
+  return [base.REFUSE_FILLED_SHOP_SQL, base.D1_MIGRATIONS_DDL + ';',...names.map((n) => `INSERT INTO d1_migrations (name) VALUES ('${n}');`), base.flagInsertSql(base.newShopSwitchRow()), ''].join('\n')
 }
 
 function localMode(file) {

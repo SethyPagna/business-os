@@ -223,6 +223,126 @@ async function main() {
     } finally { db.close() }
   })
 
+  // A file handed to a person goes wherever it is sent. It is sent here statement by statement with no surrounding
+  // transaction (db.exec stops at the first error), so only what stands before the refusal could ever be written.
+  const snapshot = (db) => JSON.stringify(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name").all()
+    .map(({ name }) => [name, db.prepare(`SELECT * FROM "${name}"`).all()]))
+  const flipped = JSON.stringify({ epoch: 7, set_at: '2027-01-01T00:00:00.000Z', set_by: 1, switches: { ic_simple: 'off', governor: 'on' } })
+  const filledShops = () => {
+    const setFlags = `UPDATE system_flags SET value = '${flipped}' WHERE key = 'read_switches';`
+    const branch = "INSERT INTO branches (name) VALUES ('Probe Branch');"
+    return Object.entries({
+      'a shop with a branch and its own switches': branch + setFlags,
+      'the same without a ledger': `${branch}${setFlags} DROP TABLE d1_migrations;`,
+      'only an account, no ledger': "INSERT INTO users (username, name, password) VALUES ('probe', 'Probe', 'x'); DROP TABLE d1_migrations; DELETE FROM system_flags WHERE key = 'read_switches';",
+      'no stock_schema_epoch key, no ledger': `${branch} DELETE FROM system_flags WHERE key IN ('stock_schema_epoch', 'read_switches'); DROP TABLE d1_migrations;`,
+      // Nothing for the first line to see: the ledger's and the row's own keys are what refuse here.
+      'set up, a switch flipped, nothing entered yet': setFlags,
+    }).map(([label, sql], index) => {
+      const file = provisioned(`sent-${index}-${Math.random().toString(36).slice(2, 8)}.sqlite`)
+      const db = new Database(file)
+      try { db.exec(sql) } finally { db.close() }
+      return { label, file }
+    })
+  }
+  let shops = null
+  /** The labels of the filled shops the file did not leave alone. */
+  const notRefused = (sql) => {
+    shops ||= filledShops()
+    return shops.filter(({ file }) => {
+      const copy = `${file}.copy`
+      fs.copyFileSync(file, copy)
+      const db = new Database(copy)
+      try {
+        const before = snapshot(db)
+        let refused = false
+        try { db.exec(sql) } catch { refused = true }
+        return !refused || snapshot(db) !== before
+      } finally { db.close() }
+    }).map((shop) => shop.label)
+  }
+  const stampText = () => {
+    const stamp = run('--emit-stamp-sql')
+    assert.equal(stamp.status, 0, stamp.stderr)
+    return stamp.stdout
+  }
+
+  await check('the stamp file refuses a filled shop by itself and leaves every row', () => {
+    assert.deepEqual(notRefused(stampText()), [])
+  })
+
+  await check('the cases above do see a file that overwrites, and a file without its first line', () => {
+    const lines = stampText().trim().split('\n')
+    const overwriting = lines.map((line) => line.replace(/^INSERT INTO d1_migrations/, 'INSERT OR IGNORE INTO d1_migrations')
+      .replace(/^(INSERT INTO system_flags \(key, value, updated_at\) VALUES \('read_switches'.*\));$/, '$1 ON CONFLICT(key) DO UPDATE SET value = excluded.value;')).join('\n')
+    assert.match(overwriting, /ON CONFLICT\(key\) DO UPDATE/)
+    assert.deepEqual(notRefused(overwriting), ['set up, a switch flipped, nothing entered yet'])
+    assert.match(lines[0], /setup_refused_shop_not_empty/, 'the refusal is the first statement')
+    assert.ok(notRefused(lines.slice(1).join('\n')).includes('the same without a ledger'))
+  })
+
+  const verifyFlags = (db) => {
+    const saved = path.join(tmp, 'flags.json')
+    fs.writeFileSync(saved, JSON.stringify([{ results: db.prepare('SELECT key, value FROM system_flags').all(), success: true }]))
+    return run('--verify-flags-json', saved)
+  }
+
+  await check('a stamp file cut before its last line is noticed, and the row can be written alone, once', () => {
+    const built = base.buildBaseline()
+    const db = new Database(':memory:')
+    try {
+      db.exec(built.text)
+      db.exec(stampText().trim().split('\n').slice(0, -1).join('\n'))
+      const missing = verifyFlags(db)
+      assert.equal(missing.status, 1, missing.stdout)
+      assert.match(missing.stderr, /MISMATCH[\s\S]*read_switches is missing/)
+      const alone = run('--emit-switches-sql')
+      assert.equal(alone.status, 0, alone.stderr)
+      const lines = alone.stdout.trim().split('\n')
+      assert.equal(lines.length, 2, 'the refusal and the row')
+      assert.equal(lines[0], stampText().split('\n')[0])
+      db.exec(alone.stdout)
+      const repaired = verifyFlags(db)
+      assert.equal(repaired.status, 0, repaired.stderr)
+      assert.match(repaired.stdout, /^MATCH/)
+      db.prepare("UPDATE system_flags SET value = ? WHERE key = 'read_switches'").run(flipped)
+      const differs = verifyFlags(db)
+      assert.equal(differs.status, 1)
+      assert.match(differs.stderr, /read_switches differs: .*ic_simple/)
+      assert.throws(() => db.exec(alone.stdout), /UNIQUE/, 'an existing row is never overwritten')
+      assert.equal(db.prepare("SELECT value FROM system_flags WHERE key = 'read_switches'").get().value, flipped)
+      db.exec("DELETE FROM system_flags WHERE key = 'stock_schema_epoch'")
+      assert.match(verifyFlags(db).stderr, /stock_schema_epoch is missing/)
+    } finally { db.close() }
+    assert.deepEqual(notRefused(run('--emit-switches-sql').stdout), [], 'the row alone refuses a filled shop too')
+  })
+
+  await check('the local way refuses a database with rows still in its write-ahead log, without touching a byte', () => {
+    const source = provisioned('wal-source.sqlite')
+    const file = path.join(tmp, 'wal.sqlite')
+    const writer = new Database(source)
+    try {
+      writer.pragma('journal_mode = WAL')
+      writer.pragma('wal_autocheckpoint = 0')
+      writer.exec("INSERT INTO branches (name) VALUES ('Probe Branch')")
+      // Copied while open: the row is only in the log, as after a process that stopped without closing.
+      fs.copyFileSync(source, file)
+      fs.copyFileSync(`${source}-wal`, `${file}-wal`)
+    } finally { writer.close() }
+    const before = [fs.readFileSync(file), fs.readFileSync(`${file}-wal`)]
+    const again = run('--local', file)
+    assert.notEqual(again.status, 0)
+    assert.match(again.stderr, /refusing to provision: the database is not empty/)
+    assert.ok(fs.readFileSync(file).equals(before[0]), 'the database file changed')
+    assert.ok(fs.existsSync(`${file}-wal`) && fs.readFileSync(`${file}-wal`).equals(before[1]), 'the log changed')
+  })
+
+  await check('the list tells what the two switches that differ by plan do on Free', () => {
+    const why = Object.fromEntries(base.NEW_SHOP_SWITCHES.map(([name, , reason]) => [name, reason]))
+    assert.match(why.governor, /Free.*Telegram.*70, 85 and 95/)
+    assert.match(why.products_typed_order_js, /processor time.*Free.*thousands of products/)
+  })
+
   await check('a new shop answers on every switched path, empty and then with one product', async () => {
     const file = provisioned('serving.sqlite')
     const built = base.buildBaseline()
@@ -235,6 +355,8 @@ async function main() {
     d1compat.openDb = () => openCompat(file)
     const { createInvApp } = require('./harness/inv-app.cjs')
     const app = createInvApp({ mount: { '/api/inventory-checks/products': 'routes/inventoryCheckProducts.ts', '/api/inventory-checks': 'routes/inventoryChecks.ts', '/api/products': 'routes/products.ts' } })
+    // Free is the plan with the tighter paths; nothing below clears a cache, so a stale answer shows.
+    app.env.PLAN_TIER = 'free'
     try {
       const reads = async (productCount) => {
         const get = async (url) => {
@@ -268,12 +390,8 @@ async function main() {
         }
       }
       await reads(0)
-      app.seedStockFixture(app.raw.db, () => {
-        app.raw.db.prepare("INSERT INTO products (id, name, is_active) VALUES (1, 'Probe Product', 1)").run()
-        app.raw.db.prepare('INSERT INTO branch_stock (branch_id, product_id, quantity) VALUES (1, 1, 3)').run()
-      })
-      app.clearCaches()
-      app.kv.clear()
+      const created = await app.send('POST', '/api/products', { name: 'Probe Product' })
+      assert.ok(created.status < 300, `create: ${created.status} ${created.text.slice(0, 300)}`)
       await reads(1)
     } finally { app.raw.db.close() }
   })

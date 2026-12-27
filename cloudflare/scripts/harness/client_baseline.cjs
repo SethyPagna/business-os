@@ -77,6 +77,13 @@ function newShopSwitchRow(setAt = new Date().toISOString()) {
   return { key: 'read_switches', value: JSON.stringify({ epoch: 1, set_at: setAt, set_by: 0, switches }) }
 }
 
+/**
+ * The first statement of every file a person sends to a remote database. In a shop that holds a branch, an account or a
+ * product it inserts one key twice within one statement, which fails whatever rows that shop has; a new database has
+ * none of the three and gets nothing.
+ */
+const REFUSE_FILLED_SHOP_SQL = "INSERT INTO system_flags (key, value) SELECT 'setup_refused_shop_not_empty', part FROM (SELECT 'a' AS part UNION ALL SELECT 'b') WHERE EXISTS (SELECT 1 FROM branches) OR EXISTS (SELECT 1 FROM users) OR EXISTS (SELECT 1 FROM products);"
+
 const q = (v) => `'${String(v).replace(/'/g, "''")}'`
 
 const flagInsertSql = (row) => `INSERT INTO system_flags (key, value, updated_at) VALUES (${q(row.key)}, ${q(row.value)}, CURRENT_TIMESTAMP);`
@@ -240,5 +247,5 @@ module.exports = {
   BASELINE_DIR, MANIFEST_PATH, DEFAULT_THROUGH, SEED_ROWS, D1_MIGRATIONS_DDL, SCHEMA_SELECT_SQL,
   chainFiles, replayChain, readSchema, fingerprint, schemaCounts, manifestDigest, renderBaseline,
   rowCensus, isEmptyDatabase, provision, applyPending, baselinePath, buildBaseline, statementCount,
-  NEW_SHOP_SWITCHES, newShopSwitchRow, flagInsertSql,
+  NEW_SHOP_SWITCHES, newShopSwitchRow, flagInsertSql, REFUSE_FILLED_SHOP_SQL,
 }
