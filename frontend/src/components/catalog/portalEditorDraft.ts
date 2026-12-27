@@ -1,5 +1,7 @@
 import type { PrivateAiState } from './portalPrivateAi.ts'
 import { safeLinkUrl } from '../../utils/safeLinkUrl.ts'
+import { SOCIAL_ACCOUNTS_KEY } from './portalSocialAccounts.ts'
+import { loadedAccountsText } from './portalSocialAccountsDraft.ts'
 
 // The storefront config lacks some editor keys, so a Save writes only keys it
 // loaded (public config or staff settings) or saw edited.
@@ -50,6 +52,7 @@ export function overlayStaffSettings(draft: EditorDraft, staff: StaffSettings | 
     const stored = staff[key]
     next[key] = typeof draft[key] === 'boolean' ? storedSwitch(stored, draft[key] as boolean) : String(stored ?? '')
   }
+  if (hasOwn(next, SOCIAL_ACCOUNTS_KEY) && !keepAsTyped.has(SOCIAL_ACCOUNTS_KEY)) next[SOCIAL_ACCOUNTS_KEY] = loadedAccountsText(next)
   return next
 }
 

@@ -7,6 +7,8 @@ import { fmtTime } from '../../utils/formatters.ts'
 import { normalizePriceValue } from '../../utils/pricing.ts'
 import { settingsSaveNormalisedKeys } from '../../utils/settingsSave.ts'
 import { buildPortalContactEntries, buildPortalSocialFromConfig, portalContactFooterLinks, portalFooterAccounts } from './portalSocialLinks.ts'
+import { SOCIAL_ACCOUNTS_KEY } from './portalSocialAccounts.ts'
+import { ACCOUNT_PROBLEM_TEXT, accountField, accountsAfterSave, accountsSave, isSocialAccountSetting, joinStoredAccounts, previewAccounts, publishedAccountsText, SOCIAL_ACCOUNTS_CHANGED } from './portalSocialAccountsDraft.ts'
 import { canWriteSettingKey } from '../../utils/portalPermissions.ts'
 import { registerDirtyWork } from '../../utils/dirtyWork.ts'
 import Bot from 'lucide-react/dist/esm/icons/bot.js'
@@ -186,6 +188,7 @@ type PortalConfig = LegacyCatalogRecord & {
   language?: string
   links?: Record<string, string>
   linkLabels?: Record<string, string>
+  socialAccounts?: unknown
   lowStockThreshold?: string | number
   outOfStockThreshold?: string | number
   priceDisplay?: string
@@ -709,6 +712,7 @@ function buildDraft(config: PortalConfig): PortalDraft {
     // explicit blank override blank; the publicUrl fall-through only fires for an
     // older cached config that predates the publicUrlOverride field.
     customer_portal_public_url: (config.publicUrlOverride ?? config.publicUrl) || '',
+    customer_portal_social_accounts: publishedAccountsText(config.socialAccounts),
     customer_portal_website: config.links?.website || '',
     customer_portal_facebook: config.links?.facebook || '',
     customer_portal_instagram: config.links?.instagram || '',
@@ -853,6 +857,7 @@ function applyDraft(config: PortalConfig, draft: PortalDraft): PortalConfig {
     // publicUrl rather than going blank, mirroring the backend's fallback.
     publicUrlOverride: String(draft.customer_portal_public_url || '').trim(),
     publicUrl: String(draft.customer_portal_public_url || '').trim() || config.publicUrl || '',
+    socialAccounts: previewAccounts(draft) ?? config.socialAccounts,
     links: {
       website: draft.customer_portal_website || '',
       facebook: draft.customer_portal_facebook || '',
@@ -2534,6 +2539,15 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
     return { ok: false, messageKey, field }
   }
 
+  // Nothing was saved: the list keeps both people's changes, still unsaved, and the person looks before saving again.
+  function joinAccountsChangedElsewhere(storedList: unknown): PortalSaveResult {
+    const opened = overlayStaffSettings(buildDraft(config), staffSettingsRef.current)
+    const joined = joinStoredAccounts(opened, editorFormRef.current, storedList)
+    staffSettingsRef.current = { ...staffSettingsRef.current, ...joined.staff }
+    setEditorDraft((current) => replaceDraftValues(current, joined.draft))
+    return refuseSave('web_editor_accounts_joined', 'Another device changed the accounts too. Both changes are in the list. Check it, then save again.')
+  }
+
   function discardPortalDraft() {
     const discarded = discardEditorDraft(buildDraft(config), staffSettingsRef.current, privateAi)
     for (const controller of mediaUploadControllersRef.current.values()) controller.abort()
@@ -2606,6 +2620,11 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
       }
       if (announcementIssues.range) {
         return refuseSave('announcementBarRangeInvalid', 'The end day is before the start day.', 'customer_portal_announcement_end')
+      }
+      const accountsChange = editedKeysRef.current.has(SOCIAL_ACCOUNTS_KEY) ? accountsSave(editorDraft) : null
+      if (accountsChange && !accountsChange.ok) {
+        const [messageKey, sentence] = ACCOUNT_PROBLEM_TEXT[accountsChange.problem]
+        return refuseSave(messageKey, sentence, accountField(accountsChange.id))
       }
       let sanitizedTranslations = '{}'
       try {
@@ -2694,33 +2713,9 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
         customer_portal_show_email: editorDraft.customer_portal_show_email ? 'true' : 'false',
         customer_portal_show_address: editorDraft.customer_portal_show_address ? 'true' : 'false',
         customer_portal_public_url: sanitizedPublicUrl,
-        customer_portal_website: editorDraft.customer_portal_website || '',
-        customer_portal_facebook: editorDraft.customer_portal_facebook || '',
-        customer_portal_instagram: editorDraft.customer_portal_instagram || '',
-        customer_portal_telegram: editorDraft.customer_portal_telegram || '',
-        customer_portal_website_label: String(editorDraft.customer_portal_website_label || 'Website').trim() || 'Website',
-        customer_portal_facebook_label: String(editorDraft.customer_portal_facebook_label || 'Facebook').trim() || 'Facebook',
-        customer_portal_instagram_label: String(editorDraft.customer_portal_instagram_label || 'Instagram').trim() || 'Instagram',
-        customer_portal_telegram_label: String(editorDraft.customer_portal_telegram_label || 'Telegram').trim() || 'Telegram',
-        customer_portal_show_website: editorDraft.customer_portal_show_website ? 'true' : 'false',
-        customer_portal_show_facebook: editorDraft.customer_portal_show_facebook ? 'true' : 'false',
-        customer_portal_show_instagram: editorDraft.customer_portal_show_instagram ? 'true' : 'false',
-        customer_portal_show_telegram: editorDraft.customer_portal_show_telegram ? 'true' : 'false',
-        customer_portal_contact_messenger: String(editorDraft.customer_portal_contact_messenger || '').trim(),
-        customer_portal_contact_telegram: String(editorDraft.customer_portal_contact_telegram || '').trim(),
-        customer_portal_contact_whatsapp: String(editorDraft.customer_portal_contact_whatsapp || '').trim(),
-        customer_portal_contact_phone: String(editorDraft.customer_portal_contact_phone || '').trim(),
-        customer_portal_contact_instagram: String(editorDraft.customer_portal_contact_instagram || '').trim(),
-        customer_portal_contact_messenger_label: String(editorDraft.customer_portal_contact_messenger_label || 'Messenger').trim() || 'Messenger',
-        customer_portal_contact_telegram_label: String(editorDraft.customer_portal_contact_telegram_label || 'Telegram').trim() || 'Telegram',
-        customer_portal_contact_whatsapp_label: String(editorDraft.customer_portal_contact_whatsapp_label || 'WhatsApp').trim() || 'WhatsApp',
-        customer_portal_contact_phone_label: String(editorDraft.customer_portal_contact_phone_label || '').trim(),
-        customer_portal_contact_instagram_label: String(editorDraft.customer_portal_contact_instagram_label || 'Instagram').trim() || 'Instagram',
-        customer_portal_show_contact_messenger: editorDraft.customer_portal_show_contact_messenger ? 'true' : 'false',
-        customer_portal_show_contact_telegram: editorDraft.customer_portal_show_contact_telegram ? 'true' : 'false',
-        customer_portal_show_contact_whatsapp: editorDraft.customer_portal_show_contact_whatsapp ? 'true' : 'false',
-        customer_portal_show_contact_phone: editorDraft.customer_portal_show_contact_phone ? 'true' : 'false',
-        customer_portal_show_contact_instagram: editorDraft.customer_portal_show_contact_instagram === false ? 'false' : 'true',
+        // The accounts travel together and only when the person changed one: an editor opened before another device's change would put the older
+        // ones back while saving something else.
+        ...accountsChange?.values,
         customer_portal_title: String(editorDraft.business_name || editorDraft.customer_portal_title || '').trim(),
         customer_portal_title_size: String(Math.min(64, Math.max(28, Math.round(toNumber(editorDraft.customer_portal_title_size, 40))))),
         customer_portal_intro: editorDraft.customer_portal_intro || '',
@@ -2793,6 +2788,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
       ), assistantAllowed)
       const clearKeys = privateAiChanges.clearKeys.filter((key) => Object.prototype.hasOwnProperty.call(savePayload, key))
       const result = await saveSettings(savePayload, { baselineSettings, clearKeys }) as LegacyCatalogRecord
+      if (result?.code === SOCIAL_ACCOUNTS_CHANGED) return joinAccountsChangedElsewhere(result.currentSettings?.[SOCIAL_ACCOUNTS_KEY])
       if (result?.conflict) {
         return refuseSave('portalSettingsConflict', 'Website settings changed on another device while you were editing. Your changes here are still safe — just click Save again to apply them.')
       }
@@ -2806,7 +2802,10 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
       // landed would bring back the old one, so it is dropped.
       invalidateTrackedRequest(privateAiReadRef)
       setPrivateAi((current) => settlePrivateAiSave(current, savePayload))
-      staffSettingsRef.current = { ...staffSettingsRef.current, ...savePayload }
+      const savedAccounts = accountsChange
+        ? accountsAfterSave(accountsChange.list, staffSettingsRef.current?.[SOCIAL_ACCOUNTS_KEY], sentDraft[SOCIAL_ACCOUNTS_KEY], editorFormRef.current)
+        : null
+      staffSettingsRef.current = { ...staffSettingsRef.current, ...savePayload, ...savedAccounts?.staff }
       setRefusedAboutImage(null)
       setRefusedLink(null)
       const stillEdited = settleSavedEdits(editedKeysRef.current, sentDraft, editorFormRef.current)
@@ -2820,13 +2819,14 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
         customer_portal_promo_items: serializePromoItems(sanitizedPromoItems),
       }
       const settledMediaValues = Object.fromEntries(Object.entries(savedMediaValues).filter(([key]) => !stillEdited.has(key)))
-      setEditorDraft((current) => replaceDraftValues(current, settledMediaValues))
-      setConfig((current) => applyDraft(current, replaceDraftValues(editorDraft, savedMediaValues)))
+      setEditorDraft((current) => replaceDraftValues(current, { ...settledMediaValues, ...savedAccounts?.draft }))
+      setConfig((current) => applyDraft(current, replaceDraftValues(editorDraft, { ...savedMediaValues, ...savedAccounts?.saved })))
       // The website is re-read only when the Worker stored something other than
       // what was sent (it names those keys in the answer); otherwise the editor
       // already holds exactly what was saved and a read of the whole storefront
-      // bootstrap -- invalidated by this very save -- buys nothing.
-      if (settingsSaveNormalisedKeys(result).length) {
+      // bootstrap -- invalidated by this very save -- buys nothing. The accounts
+      // always come back with their new number, which savedAccounts already has.
+      if (settingsSaveNormalisedKeys(result).filter((key) => !isSocialAccountSetting(key)).length) {
         await loadPortal().catch((error) => notify(getCatalogErrorMessage(error, 'Failed to load the website'), 'error'))
       }
       return { ok: true }
@@ -3025,6 +3025,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
   const { chat: contactEntries, accounts: accountEntries, channels: contactChannels } = buildPortalContactEntries({
     social: socialBuilt.social,
     contact: socialBuilt.contact,
+    ownerList: socialBuilt.ownerList,
     phone: businessFacts.find((item) => item.key === 'phone')?.value,
     shopName: displayConfig.businessName || displayConfig.title,
     language: activeCopyLanguage,

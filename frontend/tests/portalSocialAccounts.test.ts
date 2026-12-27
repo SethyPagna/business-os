@@ -1,0 +1,317 @@
+// Several accounts per app (owner, 27 Dec 2026): the Website Editor's list and what the website draws from it.
+//
+// Wrong implementations this file catches:
+//   - two accounts whose shown name is the same become one, so an account vanishes (two Facebook share links both read as the shop's name);
+//   - opening an older shop's settings as a list changes what its website shows (a Messenger chat that only followed the Facebook page);
+//   - a chat is offered under another account's name, or the owner's order is replaced by a fixed one;
+//   - saving anything else sends the accounts too, or two people's changes to the list lose one of them;
+//   - several accounts of one app take several rows of the page.
+//
+// Run: node tests/portalSocialAccounts.test.ts
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { createRequire } from 'node:module'
+import { buildSync } from 'esbuild'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { buildPortalContactEntries, buildPortalSocialFromConfig, portalContactFooterLinks } from '../src/components/catalog/portalSocialLinks.ts'
+import { MAX_SOCIAL_ACCOUNTS, parseSocialAccounts, serializeSocialAccounts, SOCIAL_ACCOUNTS_KEY, type SocialAccount } from '../src/components/catalog/portalSocialAccounts.ts'
+import {
+  ACCOUNT_PROBLEM_TEXT, accountField, accountLinkElementId, accountProblems, accountsAfterSave, accountsFromOldFields, accountsSave, addAccount,
+  editorAccounts, isSocialAccountSetting, joinStoredAccounts, loadedAccountsText, mergeAccounts, moveAccount, previewAccounts, publishedAccountsText,
+} from '../src/components/catalog/portalSocialAccountsDraft.ts'
+import { editorFieldTarget } from '../src/components/catalog/editor/editorSections.ts'
+
+const requireActual = createRequire(import.meta.url)
+const SRC = path.join(import.meta.dirname, '..', 'src')
+
+let passed = 0
+let failed = 0
+function check(name: string, fn: () => void) {
+  try {
+    fn()
+    passed += 1
+    console.log(`PASS ${name}`)
+  } catch (error) {
+    failed += 1
+    console.log(`FAIL ${name}: ${(error as Error).message.split('\n').slice(0, 14).join('\n').slice(0, 900)}`)
+  }
+}
+function loadModule(relative: string) {
+  const bundle = buildSync({
+    entryPoints: [path.join(SRC, relative)],
+    bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic',
+    external: ['react', 'react-dom'], loader: { '.css': 'empty' }, write: false, logLevel: 'silent',
+  })
+  const module = { exports: {} as Record<string, unknown> }
+  new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(requireActual, module, module.exports)
+  return module.exports
+}
+
+const page = (id: string, app: SocialAccount['app'], link: string, extra: Partial<SocialAccount> = {}): SocialAccount => ({ id, use: 'page', app, name: '', link, ...extra })
+const chat = (id: string, app: SocialAccount['app'], link: string, extra: Partial<SocialAccount> = {}): SocialAccount => ({ id, use: 'chat', app, name: '', link, ...extra })
+type Config = Parameters<typeof buildPortalSocialFromConfig>[0]
+const website = (config: Config, options: { phone?: string; language?: 'en' | 'km' } = {}) => {
+  const language = options.language ?? 'en'
+  const built = buildPortalSocialFromConfig(config, language)
+  return buildPortalContactEntries({ social: built.social, contact: built.contact, ownerList: built.ownerList, phone: options.phone, shopName: 'Leang Cosmetics', language })
+}
+const rows = (channels: ReturnType<typeof website>['channels']) => channels.map((channel) => [channel.platform, channel.label, channel.pageHref, channel.messageHref])
+
+// ---- the website --------------------------------------------------------------------------------------------------------------------------
+
+const SHARE_ONE = 'https://www.facebook.com/share/1EuXg47WiG'
+const SHARE_TWO = 'https://www.facebook.com/share/19zzzzzzzz'
+
+check('two accounts that would show the same name are both there, and told apart', () => {
+  const { accounts } = website({ socialAccounts: [page('a', 'facebook', SHARE_ONE), page('b', 'facebook', SHARE_TWO)] })
+  assert.deepEqual(accounts.map((entry) => [entry.label, entry.href]), [['Leang Cosmetics', SHARE_ONE], ['Leang Cosmetics 2', SHARE_TWO]])
+  const sameName = website({ socialAccounts: [page('a', 'facebook', 'https://www.facebook.com/one', { name: 'Leang' }), page('b', 'facebook', 'https://www.facebook.com/two', { name: 'Leang' })] })
+  assert.equal(sameName.accounts.length, 2, 'the same name typed twice is still two accounts')
+})
+
+check('the old one-account shape: two groups with one name keep both accounts too', () => {
+  const link = (href: string) => ({ platform: 'facebook', links: [{ platform: 'facebook', href, visibleText: 'Leang', accessibleName: 'Facebook: Leang', latin: true, kind: 'label' }] })
+  const { accounts } = buildPortalContactEntries({ social: [link(SHARE_ONE), link(SHARE_TWO)] as never, language: 'en' })
+  assert.deepEqual(accounts.map((entry) => entry.href), [SHARE_ONE, SHARE_TWO])
+})
+
+check('the owner\'s order is the website\'s order, in every list', () => {
+  const { accounts, chat: ways, channels } = website({ socialAccounts: [
+    page('t', 'tiktok', 'https://www.tiktok.com/@leang'), page('f', 'facebook', 'https://www.facebook.com/leang'), page('t2', 'tiktok', 'https://www.tiktok.com/@leang.two'),
+    chat('w', 'whatsapp', 'https://wa.me/85512345678'), chat('g', 'telegram', 'https://t.me/leangshop'),
+  ] }, { phone: '012 345 678' })
+  assert.deepEqual(accounts.map((entry) => entry.label), ['leang', 'leang.two', 'leang'], 'one app stands together, at the place of its first')
+  assert.deepEqual(accounts.map((entry) => entry.platform), ['tiktok', 'tiktok', 'facebook'])
+  assert.deepEqual(ways.map((entry) => entry.platform), ['phone', 'whatsapp', 'telegram'], 'the shop phone first, then his order')
+  assert.deepEqual(channels.map((channel) => channel.platform), ['tiktok', 'tiktok', 'facebook', 'phone', 'whatsapp', 'telegram'])
+})
+
+check('a chat is joined to the page of the same account, keeps the name the owner gave it, and is never put under another account', () => {
+  const same = website({ socialAccounts: [page('a', 'facebook', 'https://www.facebook.com/leang'), page('b', 'facebook', 'https://www.facebook.com/leangwholesale', { name: 'Wholesale' }), chat('c', 'messenger', 'https://m.me/leangwholesale')] })
+  assert.deepEqual(rows(same.channels), [['facebook', 'leang', 'https://www.facebook.com/leang', ''], ['facebook', 'Wholesale', 'https://www.facebook.com/leangwholesale', 'https://m.me/leangwholesale']])
+  const named = website({ socialAccounts: [page('a', 'facebook', SHARE_ONE, { name: 'Main shop' }), chat('c', 'messenger', 'https://m.me/leangorders', { name: 'Orders' })] })
+  assert.deepEqual(rows(named.channels), [['facebook', 'Main shop', SHARE_ONE, ''], ['messenger', 'Orders', '', 'https://m.me/leangorders']], 'a chat with its own name is not hidden under the page')
+  const unnamed = website({ socialAccounts: [page('a', 'facebook', SHARE_ONE), chat('c', 'messenger', 'https://m.me/leang')] })
+  assert.deepEqual(rows(unnamed.channels), [['facebook', 'leang', SHARE_ONE, 'https://m.me/leang']], 'one page and one chat with no names are the one shop, as before')
+})
+
+check('the published list wins over the one-account fields; anything unreadable in it is left out alone', () => {
+  const config = { links: { facebook: 'https://www.facebook.com/old' }, showFacebook: true, socialAccounts: [page('a', 'facebook', 'https://www.facebook.com/new'), null, { use: 'page', app: 'toString', name: '', link: 'https://x.example' }, page('b', 'website', 'javascript:alert(1)'), page('c', 'website', 'http://plain.example')] }
+  assert.deepEqual(website(config as Config).accounts.map((entry) => entry.href), ['https://www.facebook.com/new'])
+  assert.deepEqual(website({ ...config, socialAccounts: undefined }).accounts.map((entry) => entry.href), ['https://www.facebook.com/old'], 'an older server: the old fields')
+  assert.deepEqual(website({ ...config, socialAccounts: [] }).accounts, [], 'an empty list is a choice, not a missing one')
+})
+
+const { PortalContactRows } = loadModule('components/catalog/PortalSocialRow.tsx') as { PortalContactRows: React.ComponentType<Record<string, unknown>> }
+const { ContactPanelContent } = loadModule('components/catalog/PortalDock.tsx') as { ContactPanelContent: React.ComponentType<Record<string, unknown>> }
+const footerModule = loadModule('components/catalog/legal/LegalPages.tsx') as { default: React.ComponentType<Record<string, unknown>> }
+const copyFor = (language: 'en' | 'km') => (_key: string, en = '', km = en) => (language === 'km' ? km : en)
+const several: Config = { socialAccounts: [
+  page('a', 'facebook', 'https://www.facebook.com/leang', { name: 'Main shop' }), page('b', 'facebook', 'https://www.facebook.com/leangwholesale', { name: 'ហាងលក់ដុំ' }),
+  page('i', 'instagram', 'https://www.instagram.com/leang'), chat('p', 'phone', '012345678', { name: 'Shop' }), chat('q', 'phone', '098765432', { name: 'Delivery' }),
+] }
+
+for (const language of ['en', 'km'] as const) {
+  check(`${language}: one account is a link that opens at once; several are one closed row with their number`, () => {
+    const built = website(several, { language })
+    const inline = renderToStaticMarkup(React.createElement(PortalContactRows, { entries: built.chat, copy: copyFor(language), inline: true }))
+    assert.equal((inline.match(/<button/g) ?? []).length, 1, inline)
+    assert.match(inline, /<button[^>]*aria-expanded="false"[^>]*data-portal-app-group="phone"/)
+    assert.equal((inline.match(/<a /g) ?? []).length, 0, 'the names wait behind the row')
+    assert.match(inline, /<ul id="[^"]+" hidden=""/)
+    const panel = renderToStaticMarkup(React.createElement(ContactPanelContent, { channels: built.channels, copy: copyFor(language) }))
+    assert.match(panel, /data-portal-app-group="facebook"/)
+    assert.match(panel, /href="https:\/\/www\.instagram\.com\/leang"/, 'the only Instagram account has its button at once')
+    assert.doesNotMatch(panel, /facebook\.com\/leang"/)
+    const footer = renderToStaticMarkup(React.createElement(footerModule.default, { config: { businessName: 'Leang Cosmetics' }, copy: copyFor(language), language, socialLinks: portalContactFooterLinks(built.accounts), onOpenLegal() {}, onNavigate() {} }))
+    assert.match(footer, /data-portal-app-group="facebook"/)
+    assert.match(footer, /href="https:\/\/www\.instagram\.com\/leang"/)
+    for (const html of [inline, panel, footer]) assert.doesNotMatch(html.replace(/<[^>]*>/g, ''), /@/, 'no "@" is shown')
+  })
+}
+
+// ---- opening older settings as a list -----------------------------------------------------------------------------------------------------
+
+// Every way an older shop may have filled the nine fields: the website must read the same after the editor turned them into a list.
+const OLD_SHOPS: Record<string, Record<string, unknown>> = {
+  live: {
+    business_phone: '012 345 678', customer_portal_show_phone: true,
+    customer_portal_website: 'https://leang.example', customer_portal_facebook: SHARE_ONE, customer_portal_instagram: 'https://instagram.com/leanggirlactik', customer_portal_telegram: 'https://t.me/Leangcosmetic?direct',
+    customer_portal_contact_messenger: 'https://m.me/leanggirlactik', customer_portal_contact_telegram: 'https://t.me/Leangcosmetic?direct',
+    customer_portal_facebook_label: 'Facebook', customer_portal_contact_messenger_label: 'Messenger',
+  },
+  chatsFollowThePages: { customer_portal_facebook: 'https://www.facebook.com/leang', customer_portal_telegram: 'https://t.me/leangshop', customer_portal_instagram: 'https://www.instagram.com/leang' },
+  named: { customer_portal_facebook: 'https://www.facebook.com/leang', customer_portal_facebook_label: 'Leang Cosmetics', customer_portal_contact_whatsapp: '+855 12 999 888', customer_portal_show_contact_whatsapp: true, customer_portal_contact_whatsapp_label: 'WhatsApp' },
+  callButtonOnly: { business_phone: '012 345 678', customer_portal_show_phone: false, customer_portal_show_contact_phone: true },
+  empty: {},
+}
+const DEFAULT_ON = ['website', 'facebook', 'instagram', 'telegram', 'contact_messenger', 'contact_telegram', 'contact_instagram']
+const oldDraft = (shop: Record<string, unknown>): Record<string, unknown> => ({ ...Object.fromEntries(DEFAULT_ON.map((name) => [`customer_portal_show_${name}`, true])), ...shop })
+const oldConfig = (draft: Record<string, unknown>): Config => {
+  const read = (names: string[], prefix: string, suffix = '') => Object.fromEntries(names.map((name) => [name, String(draft[`customer_portal_${prefix}${name}${suffix}`] ?? '')]))
+  const pages = ['website', 'facebook', 'instagram', 'telegram']
+  const chats = ['messenger', 'telegram', 'whatsapp', 'phone', 'instagram']
+  const contactLinks = read(chats, 'contact_')
+  return {
+    links: read(pages, ''), linkLabels: read(pages, '', '_label'), contactLinkLabels: read(chats, 'contact_', '_label'),
+    contactLinks: { ...contactLinks, phone: contactLinks.phone || String(draft.business_phone ?? '') },
+    showWebsite: draft.customer_portal_show_website, showFacebook: draft.customer_portal_show_facebook, showInstagram: draft.customer_portal_show_instagram, showTelegram: draft.customer_portal_show_telegram,
+    showContactMessenger: draft.customer_portal_show_contact_messenger, showContactTelegram: draft.customer_portal_show_contact_telegram, showContactInstagram: draft.customer_portal_show_contact_instagram,
+    showContactWhatsapp: draft.customer_portal_show_contact_whatsapp ?? false, showContactPhone: draft.customer_portal_show_contact_phone ?? false,
+  }
+}
+// The same place, however the link is written: with or without www, a "/" at the end, or +855.
+const place = (href: string) => href.replace('://www.', '://').replace(/\/$/, '').replace(/^tel:(?:\+855|0)/, 'tel:0')
+
+for (const [name, shop] of Object.entries(OLD_SHOPS)) {
+  check(`older settings as a list, "${name}": the website offers the same accounts, names and actions as before`, () => {
+    const draft = oldDraft(shop)
+    const phone = draft.customer_portal_show_phone === false ? '' : String(draft.business_phone ?? '')
+    const before = website(oldConfig(draft), { phone })
+    const accounts = accountsFromOldFields(draft)
+    assert.ok(accountProblems(accounts).size === 0, 'the list can be saved as it is')
+    const after = website({ socialAccounts: accounts.filter((item) => !item.hidden) }, { phone })
+    const seen = (built: typeof before) => built.channels.map((channel) => [channel.platform, channel.label, place(channel.pageHref), place(channel.messageHref)].join(' ')).sort()
+    assert.deepEqual(seen(after), seen(before))
+    const listed = (entries: typeof before.accounts) => entries.map((entry) => [entry.platform, entry.label, place(entry.href)].join(' ')).sort()
+    assert.deepEqual(listed(after.accounts), listed(before.accounts))
+    assert.deepEqual(listed(after.chat), listed(before.chat))
+  })
+}
+
+check('a WhatsApp number typed the local way opens nothing on the older website; the list gives it its country code', () => {
+  const draft = oldDraft({ customer_portal_contact_whatsapp: '012 999 888', customer_portal_show_contact_whatsapp: true })
+  assert.equal(website(oldConfig(draft)).chat[0].href, 'https://wa.me/012999888')
+  assert.equal(website({ socialAccounts: accountsFromOldFields(draft) }).chat[0].href, 'https://wa.me/85512999888')
+})
+
+check('a hidden older account comes in hidden, a refused link comes in as typed, and the shop phone is not copied', () => {
+  const items = accountsFromOldFields(oldDraft({ ...OLD_SHOPS.live, customer_portal_show_facebook: false, customer_portal_website: 'http://leang.example', customer_portal_contact_phone: '012 345 678', customer_portal_show_contact_phone: true }))
+  assert.deepEqual(items.find((item) => item.id === 'page-facebook')?.hidden, true)
+  assert.equal(items.find((item) => item.id === 'page-website')?.link, 'http://leang.example')
+  assert.equal(accountProblems(items).get('page-website'), 'link_https')
+  assert.equal(items.some((item) => item.app === 'phone'), false)
+  assert.equal(items.find((item) => item.id === 'page-facebook')?.name, '', '"Facebook" was the field\'s own word, not a name')
+})
+
+// ---- editing ------------------------------------------------------------------------------------------------------------------------------
+
+const three = [page('f1', 'facebook', '@leang'), page('f2', 'facebook', '@leang2'), page('i1', 'instagram', '@leang'), chat('p1', 'phone', '012345678')]
+const ids = (items: readonly SocialAccount[]) => items.map((item) => item.id).join(' ')
+
+check('a new account goes under the others of its app; one step moves it inside its app, then the whole app', () => {
+  assert.equal(ids(addAccount(three, 'page', 'facebook', 'f3')), 'f1 f2 f3 i1 p1')
+  assert.equal(ids(addAccount(three, 'chat', 'telegram', 't1')), 'f1 f2 i1 p1 t1')
+  assert.equal(ids(moveAccount(three, 'f1', 1)), 'f2 f1 i1 p1')
+  assert.equal(ids(moveAccount(three, 'f2', 1)), 'i1 f1 f2 p1', 'past the edge of its app: the app moves, its accounts stay in order')
+  assert.equal(ids(moveAccount(three, 'i1', -1)), 'i1 f1 f2 p1')
+  assert.equal(ids(moveAccount(three, 'f1', -1)), 'f1 f2 i1 p1', 'the first stays')
+  assert.equal(ids(moveAccount(three, 'p1', -1)), 'f1 f2 i1 p1', 'a chat never moves into the pages')
+})
+
+check('every bad account is named at once; the preview leaves them out', () => {
+  const items = [...three, page('empty', 'tiktok', ''), page('again', 'facebook', 'https://m.facebook.com/leang'), page('bad', 'telegram', 'https://evil.example/x'), chat('two', 'phone', '012 345 678 / 098 765 432')]
+  assert.deepEqual(Object.fromEntries(accountProblems(items)), { empty: 'link_missing', again: 'twice', bad: 'link_app', two: 'phone' })
+  const shown = previewAccounts({ [SOCIAL_ACCOUNTS_KEY]: serializeSocialAccounts({ rev: 1, items: [...items, page('h', 'website', 'leang.example', { hidden: true })] }) }) ?? []
+  assert.deepEqual(shown.map((item) => item.id), ['f1', 'f2', 'i1', 'p1', 'again'])
+  assert.equal(shown[0].link, 'https://www.facebook.com/leang')
+  assert.equal(previewAccounts({}), undefined)
+  const many = Array.from({ length: MAX_SOCIAL_ACCOUNTS + 1 }, (_, index) => page(`n${index}`, 'facebook', `@leang${index}`))
+  assert.deepEqual([...accountProblems(many)], [[`n${MAX_SOCIAL_ACCOUNTS}`, 'too_many']])
+})
+
+check('a refused account is found on the screen, and each reason has its sentence in both packs', () => {
+  assert.deepEqual(editorFieldTarget(accountField('ab12'), { promo: [], about: [] }), { section: 'contact', elementId: accountLinkElementId('ab12') })
+  const pack = (language: string) => JSON.parse(fs.readFileSync(path.join(SRC, 'lang', `${language}.json`), 'utf8')) as Record<string, string>
+  const [en, km] = [pack('en'), pack('km')]
+  for (const [key, english, khmer] of Object.values(ACCOUNT_PROBLEM_TEXT)) assert.deepEqual([en[key], km[key]], [english, khmer], key)
+  assert.equal(typeof km.web_editor_accounts_joined, 'string')
+})
+
+// ---- saving -------------------------------------------------------------------------------------------------------------------------------
+
+const stored = (rev: number, items: SocialAccount[]) => serializeSocialAccounts({ rev, items })
+const draftOf = (rev: number, items: SocialAccount[]) => ({ [SOCIAL_ACCOUNTS_KEY]: stored(rev, items) })
+
+check('a save sends the list and the older fields, cleaned; a bad account stops it and is named', () => {
+  const save = accountsSave(draftOf(4, [page('a', 'facebook', ' m.facebook.com/leang ', { name: ' @Main shop ' }), page('b', 'facebook', '@two')]))
+  assert.ok(save.ok)
+  assert.deepEqual(parseSocialAccounts(save.values[SOCIAL_ACCOUNTS_KEY]), { rev: 4, items: [page('a', 'facebook', 'https://www.facebook.com/leang', { name: 'Main shop' }), page('b', 'facebook', 'https://www.facebook.com/two')] })
+  assert.deepEqual([save.values.customer_portal_facebook, save.values.customer_portal_facebook_label, save.values.customer_portal_show_instagram], ['https://www.facebook.com/leang', 'Main shop', 'false'])
+  assert.ok(Object.keys(save.values).every(isSocialAccountSetting))
+  assert.deepEqual(accountsSave(draftOf(4, [three[0], page('bad', 'telegram', 'x y')])), { ok: false, problem: 'link_app', id: 'bad' })
+})
+
+check('after a save the next one starts from the new number; an edit typed meanwhile stays; an unchanged list was not written', () => {
+  const draft = draftOf(2, three)
+  const save = accountsSave(draft)
+  assert.ok(save.ok)
+  const after = accountsAfterSave(save.list, stored(2, []), draft[SOCIAL_ACCOUNTS_KEY], draft)
+  assert.equal(parseSocialAccounts(after.draft[SOCIAL_ACCOUNTS_KEY])?.rev, 3)
+  assert.equal(after.staff[SOCIAL_ACCOUNTS_KEY], after.draft[SOCIAL_ACCOUNTS_KEY])
+  assert.equal(after.staff.customer_portal_show_facebook, 'true')
+  assert.equal(after.draft.customer_portal_show_facebook, true, 'a switch in the draft is true or false, not a word')
+  const typed = accountsAfterSave(save.list, stored(2, []), draft[SOCIAL_ACCOUNTS_KEY], draftOf(2, [...three, page('new', 'tiktok', '@leang')]))
+  assert.deepEqual([parseSocialAccounts(typed.draft[SOCIAL_ACCOUNTS_KEY])?.rev, parseSocialAccounts(typed.draft[SOCIAL_ACCOUNTS_KEY])?.items.length], [3, 5])
+  assert.equal(parseSocialAccounts(accountsAfterSave(save.list, serializeSocialAccounts(save.list), draft[SOCIAL_ACCOUNTS_KEY], draft).staff[SOCIAL_ACCOUNTS_KEY])?.rev, 2)
+})
+
+check('two people changed the list: every change of both is in the joined one', () => {
+  const base = three
+  const mine = [page('f1', 'facebook', '@leang', { name: 'Main' }), three[2], three[3], page('mine', 'tiktok', '@mine')]
+  const theirs = [three[2], three[0], page('f2', 'facebook', '@leang2', { hidden: true }), three[3], page('theirs', 'facebook', '@theirs')]
+  const merged = mergeAccounts(base, mine, theirs)
+  assert.equal(ids(merged), 'i1 f1 f2 theirs p1 mine', 'their order; the account I removed stays because they changed it')
+  assert.equal(merged.find((item) => item.id === 'f1')?.name, 'Main')
+  assert.equal(ids(mergeAccounts(base, three.slice(1), three)), 'f2 i1 p1', 'an account only I touched is removed')
+  assert.equal(ids(mergeAccounts(base, three, three.slice(1))), 'f2 i1 p1', 'an account they removed and I left alone stays removed')
+  assert.equal(ids(mergeAccounts([], [page('x', 'facebook', 'https://www.facebook.com/leang')], [page('y', 'facebook', 'https://www.facebook.com/leang')])), 'y', 'both added the same account: once')
+})
+
+check('the answer "the list changed" becomes a list that can be saved, with accounts this editor never saw', () => {
+  const opened = { [SOCIAL_ACCOUNTS_KEY]: publishedAccountsText([three[0]]) }
+  const joined = joinStoredAccounts(opened, draftOf(0, [three[0], page('mine', 'tiktok', '@mine')]), stored(7, [three[0], page('secret', 'instagram', 'https://www.instagram.com/hidden', { hidden: true })]))
+  const list = parseSocialAccounts(joined.draft[SOCIAL_ACCOUNTS_KEY])
+  assert.deepEqual([list?.rev, ids(list?.items ?? [])], [7, 'f1 secret mine'])
+  assert.equal(joined.staff[SOCIAL_ACCOUNTS_KEY], stored(7, [three[0], page('secret', 'instagram', 'https://www.instagram.com/hidden', { hidden: true })]))
+})
+
+check('an account typed into an older field while an older version ran is in the editor\'s list; nothing changes otherwise', () => {
+  const text = stored(3, [page('a', 'facebook', 'https://www.facebook.com/leang')])
+  const fields = { customer_portal_facebook: 'https://www.facebook.com/leang', customer_portal_show_facebook: true }
+  assert.equal(loadedAccountsText({ [SOCIAL_ACCOUNTS_KEY]: text, ...fields }), text)
+  assert.equal(loadedAccountsText({ ...fields }), '')
+  const kept = editorAccounts({ [SOCIAL_ACCOUNTS_KEY]: loadedAccountsText({ [SOCIAL_ACCOUNTS_KEY]: text, ...fields, customer_portal_instagram: '@leang', customer_portal_show_instagram: true }) })
+  assert.deepEqual(kept.items.map((item) => item.link), ['https://www.facebook.com/leang', 'https://www.instagram.com/leang'])
+})
+
+// ---- the editor's panel -------------------------------------------------------------------------------------------------------------------
+
+const Panel = loadModule('components/catalog/editor/SocialAccountsPanel.tsx').default as React.ComponentType<Record<string, unknown>>
+const panelHtml = (language: 'en' | 'km', draft: Record<string, unknown>, failedField: (field: string) => string = () => '') =>
+  renderToStaticMarkup(React.createElement(Panel, { ed: (_key: string, en: string, km: string) => (language === 'km' ? km : en), language, draft, setDraft() {}, failedField }))
+
+for (const language of ['en', 'km'] as const) {
+  check(`${language}: the editor has the two lists, one row per account, and a needed link is a red star, not a word`, () => {
+    const html = panelHtml(language, { ...draftOf(1, [...three, page('empty', 'tiktok', '')]), business_phone: '012 999 111', customer_portal_show_phone: true })
+    assert.match(html, /data-testid="portal-accounts-page"/)
+    assert.match(html, /data-testid="portal-accounts-chat"/)
+    assert.equal((html.match(/data-portal-account="/g) ?? []).length, 5)
+    assert.equal((html.match(/class="portal-account-needed">\*</g) ?? []).length, 1)
+    const words = html.replace(/<[^>]*>/g, ' ')
+    assert.match(words, /012 999 111/)
+    assert.doesNotMatch(words, /optional|@/i)
+    assert.match(words, language === 'km' ? /ឆាត និងហៅ/ : /Chat and call/)
+  })
+}
+
+check('a refused account shows its sentence at its own field and nowhere else', () => {
+  const html = panelHtml('en', draftOf(1, three), (field) => (field === accountField('f2') ? 'This account is already in the list.' : ''))
+  assert.equal((html.match(/aria-invalid="true"/g) ?? []).length, 1)
+  assert.match(html, /<p id="portal-account-link-f2-error" role="alert"[^>]*>This account is already in the list\.<\/p>/)
+})
+
+console.log(`\nportalSocialAccounts: ${passed} passed, ${failed} failed`)
+if (failed) process.exit(1)

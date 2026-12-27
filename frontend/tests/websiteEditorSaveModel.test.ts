@@ -116,8 +116,9 @@ await runTest('T-S3: savePortalDraft answers { ok: true } only after a landed wr
   assert.ok(successAt > save.indexOf('settleSavedEdits('), 'success is answered after the write settled')
   const refusals = returns.filter((value) => value !== '{ ok: true }')
   for (const value of refusals) {
-    assert.match(value, /^(?:refuseSave\(|\{ ok: false\b)/, `every early exit answers false: "return ${value}"`)
+    assert.match(value, /^(?:refuseSave\(|joinAccountsChangedElsewhere\(|\{ ok: false\b)/, `every early exit answers false: "return ${value}"`)
   }
+  assert.match(page, /function joinAccountsChangedElsewhere\([^\n]*\{\n(?: {4}(?!return)[^\n]*\n)+ {4}return refuseSave\(/, 'joining two lists saves nothing, so it answers false too')
   const catchBlock = save.slice(save.lastIndexOf('} catch (error) {'))
   assert.match(catchBlock, /return \{ ok: false \}/, 'a thrown save answers false')
   assert.match(page, /type PortalSaveResult = \{ ok: true \} \| \{ ok: false; field\?: string; messageKey\?: string \}/)
@@ -201,7 +202,7 @@ await runTest('T-S5: every buildDraft key and every save-payload key maps to exa
   const draftKeys = keysOf(between(page, 'function buildDraft(', '\n}\n'))
   assert.ok(draftKeys.length > 100, `parsed buildDraft (${draftKeys.length} keys)`)
   const payloadKeys = keysOf(between(savePortalDraftSource(), 'const fullSavePayload', 'const privateAiChanges'))
-  assert.ok(payloadKeys.length > 100, `parsed the save payload (${payloadKeys.length} keys)`)
+  assert.ok(payloadKeys.length > 80, `parsed the save payload (${payloadKeys.length} keys; the accounts join it as one unit)`)
   const hidden = new Set<string>(HIDDEN_DRAFT_KEYS)
   for (const key of new Set([...draftKeys, ...payloadKeys])) {
     const section = sectionIdForKey(key)
@@ -342,7 +343,9 @@ await runTest('T-S12: every field sits in a section whose gate is the grant that
     assert.equal(holder?.id, sectionIdForKey(key), `${key} is edited inside #portal-section-${holder?.id} but belongs to ${sectionIdForKey(key)}`)
     placed += 1
   }
-  assert.ok(placed > 80, `checked ${placed} field writes`)
+  assert.ok(placed > 70, `checked ${placed} field writes`)
+  const accountsAt = surfaceSource.indexOf('<SocialAccountsPanel ')
+  assert.equal([...markers].reverse().find((marker) => marker.at <= accountsAt)?.id, sectionIdForKey('customer_portal_social_accounts'), 'the accounts list is edited in the section its key belongs to')
 })
 
 await runTest('T-S12 wiring: CatalogPage\'s gate literal is the table in editorSections.ts, without importing it at run time (a catalog -> catalog-editor chunk cycle)', async () => {

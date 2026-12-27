@@ -68,7 +68,7 @@ export const EDITOR_SECTIONS: readonly EditorSectionDef[] = [
       // Written out in full: a bare telegram_label would read as a Settings-only row name to the guard in bootstrapSettingsReaders.test.ts.
       'customer_portal_telegram_label',
       ...portalKeys(
-        'address_link show_phone show_email show_address website website_label show_website facebook facebook_label ' +
+        'address_link show_phone show_email show_address social_accounts website website_label show_website facebook facebook_label ' +
         'show_facebook instagram instagram_label show_instagram telegram show_telegram contact_messenger ' +
         'contact_messenger_label show_contact_messenger contact_telegram contact_telegram_label show_contact_telegram ' +
         'contact_instagram contact_instagram_label show_contact_instagram contact_whatsapp contact_whatsapp_label ' +
@@ -228,6 +228,8 @@ const FIELD_TARGETS: Readonly<Record<string, FieldTarget>> = {
 export function editorFieldTarget(field: string, ids: { promo: readonly string[]; about: readonly string[] }): FieldTarget | null {
   const fixed = FIELD_TARGETS[field]
   if (fixed) return fixed
+  // accountField() and accountLinkElementId() of portalSocialAccountsDraft.ts; a test holds the two spellings together.
+  if (field.startsWith('social_account:')) return { section: 'contact', elementId: field.replace('social_account:', 'portal-account-link-') }
   const listed = field.match(/^(promo_items|about_blocks)\[(\d+)\]\.(linkUrl|mediaUrl)$/)
   if (!listed) return null
   const [, list, position, property] = listed

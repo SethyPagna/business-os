@@ -17,7 +17,7 @@ async function test(name: string, fn: () => void | Promise<void>): Promise<void>
 await test('Website Editor: no storefront re-read after its own save unless the Worker normalised something; its own dispatch does not reload it', () => {
   const catalog = read('../src/components/catalog/CatalogPage.tsx')
   const save = catalog.slice(catalog.indexOf('async function savePortalDraft('), catalog.indexOf('async function askAssistant'))
-  assert.match(save, /if \(settingsSaveNormalisedKeys\(result\)\.length\) \{\n\s+await loadPortal\(\)/)
+  assert.match(save, /if \(settingsSaveNormalisedKeys\(result\)\.filter\(\(key\) => !isSocialAccountSetting\(key\)\)\.length\) \{\n\s+await loadPortal\(\)/)
   assert.equal((save.match(/await loadPortal\(\)/g) || []).length, 1, 'the one remaining reload is the conditional one')
   assert.match(catalog, /if \(syncChannel\.ownSettingsWrite\) return undefined/)
 })

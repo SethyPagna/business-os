@@ -4,12 +4,9 @@ import InfoHint from '../shared/InfoHint'
 import { buildLogoImageStyle } from './logoImageStyle'
 import ExternalLink from 'lucide-react/dist/esm/icons/external-link.js'
 import Eye from 'lucide-react/dist/esm/icons/eye.js'
-import Globe from 'lucide-react/dist/esm/icons/globe.js'
 import Images from 'lucide-react/dist/esm/icons/images.js'
-import PhoneCall from 'lucide-react/dist/esm/icons/phone-call.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Search from 'lucide-react/dist/esm/icons/search.js'
-import Send from 'lucide-react/dist/esm/icons/send.js'
 import ShoppingBag from 'lucide-react/dist/esm/icons/shopping-bag.js'
 import Sparkles from 'lucide-react/dist/esm/icons/sparkles.js'
 import Upload from 'lucide-react/dist/esm/icons/upload.js'
@@ -17,8 +14,6 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useApp, type AppContextCoreValue } from '../../app/AppContextCore.tsx'
 import { ProductImg } from '../products/shared/primitives'
 import AppSelect, { type AppSelectOption } from '../shared/AppSelect.tsx'
-import { FacebookIcon, InstagramIcon, MessengerIcon } from '../shared/BrandIcons.tsx'
-import ButtonGuidePopover from '../shared/ButtonGuidePopover'
 import { CatalogPageProvider, useCatalogPageContext } from './CatalogPageContext'
 import ImageField from './CatalogImageField'
 import { SectionShell } from './catalogUi'
@@ -31,6 +26,7 @@ import { lazyRetry } from '../../utils/lazyImport.ts'
 import { createEditorText } from './editor/editorText.ts'
 import { PORTAL_MAP_FRAME_REFERRER, PORTAL_MAP_FRAME_SANDBOX } from './portalEditorUtils.ts'
 import EditorBar from './editor/EditorBar.tsx'
+import SocialAccountsPanel from './editor/SocialAccountsPanel.tsx'
 import {
   EDITOR_SECTIONS,
   SECTION_PICKER_ID,
@@ -81,20 +77,7 @@ type CatalogEditorDraft = Record<string, DraftPrimitive> & {
   customer_portal_ai_provider_id?: string | number
   customer_portal_ai_title?: string
   customer_portal_business_tagline?: string
-  customer_portal_contact_messenger?: string
-  customer_portal_contact_messenger_label?: string
-  customer_portal_contact_telegram?: string
-  customer_portal_contact_telegram_label?: string
-  customer_portal_contact_instagram?: string
-  customer_portal_contact_instagram_label?: string
-  customer_portal_show_contact_instagram?: boolean
-  customer_portal_contact_phone?: string
-  customer_portal_contact_phone_label?: string
-  customer_portal_contact_whatsapp?: string
-  customer_portal_contact_whatsapp_label?: string
   customer_portal_cover_image?: string | null
-  customer_portal_facebook?: string
-  customer_portal_facebook_label?: string
   customer_portal_faq_title?: string
   customer_portal_favicon_image?: string | null
   customer_portal_google_maps_embed?: string
@@ -111,8 +94,6 @@ type CatalogEditorDraft = Record<string, DraftPrimitive> & {
   customer_portal_hero_gradient_mid?: string
   customer_portal_hero_gradient_start?: string
   customer_portal_highlight_rank_limit?: string | number
-  customer_portal_instagram?: string
-  customer_portal_instagram_label?: string
   customer_portal_intro?: string
   customer_portal_language?: string
   customer_portal_logo_fit?: string
@@ -131,11 +112,7 @@ type CatalogEditorDraft = Record<string, DraftPrimitive> & {
   customer_portal_refresh_seconds?: string | number
   customer_portal_stock_threshold_mode?: string
   customer_portal_submission_instructions?: string
-  customer_portal_telegram?: string
-  customer_portal_telegram_label?: string
   customer_portal_translations?: string
-  customer_portal_website?: string
-  customer_portal_website_label?: string
 }
 
 type CatalogProductOption = {
@@ -947,124 +924,7 @@ function CatalogEditorSurfaceContent() {
               </div>
             </div>
 
-            <div data-testid="portal-social-links-grid" className="grid min-w-0 gap-3 sm:grid-cols-2 2xl:grid-cols-4">
-              <div className="space-y-2">
-                <label htmlFor="portal-website" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><Globe className="h-3.5 w-3.5 text-slate-500" />{ed('web_editor_website', 'Website', 'គេហទំព័រ')}</label>
-                <input id="portal-website" name="customer_portal_website" autoComplete="url" className="input" value={editorDraft.customer_portal_website || ''} onChange={(event) => setDraft('customer_portal_website', event.target.value)} />
-                <input id="portal-website-label" name="customer_portal_website_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_website_label || ''} onChange={(event) => setDraft('customer_portal_website_label', event.target.value)} />
-              </div>
-              <div className="space-y-2">
-                <label htmlFor="portal-facebook" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><FacebookIcon className="h-3.5 w-3.5 text-[#1877F2]" />{ed('web_editor_facebook', 'Facebook', 'Facebook')}</label>
-                <input id="portal-facebook" name="customer_portal_facebook" autoComplete="url" className="input" value={editorDraft.customer_portal_facebook || ''} onChange={(event) => setDraft('customer_portal_facebook', event.target.value)} />
-                <input id="portal-facebook-label" name="customer_portal_facebook_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_facebook_label || ''} onChange={(event) => setDraft('customer_portal_facebook_label', event.target.value)} />
-              </div>
-              <div className="space-y-2">
-                <label htmlFor="portal-instagram" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><InstagramIcon className="h-3.5 w-3.5 text-[#E1306C]" />{ed('web_editor_instagram', 'Instagram', 'Instagram')}</label>
-                <input id="portal-instagram" name="customer_portal_instagram" autoComplete="url" className="input" value={editorDraft.customer_portal_instagram || ''} onChange={(event) => setDraft('customer_portal_instagram', event.target.value)} />
-                <input id="portal-instagram-label" name="customer_portal_instagram_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_instagram_label || ''} onChange={(event) => setDraft('customer_portal_instagram_label', event.target.value)} />
-              </div>
-              <div className="space-y-2">
-                <label htmlFor="portal-telegram" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><Send className="h-3.5 w-3.5 text-[#26A5E4]" />{ed('web_editor_telegram', 'Telegram', 'Telegram')}</label>
-                <input id="portal-telegram" name="customer_portal_telegram" autoComplete="url" className="input" value={editorDraft.customer_portal_telegram || ''} onChange={(event) => setDraft('customer_portal_telegram', event.target.value)} />
-                <input id="portal-telegram-label" name="customer_portal_telegram_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_telegram_label || ''} onChange={(event) => setDraft('customer_portal_telegram_label', event.target.value)} />
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-              <div className="mb-3 text-sm font-semibold text-slate-900">{copy('socialVisibility', 'Social visibility')}</div>
-              <div className="grid min-w-0 gap-2 sm:grid-cols-2 2xl:grid-cols-4">
-                <label className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2" htmlFor="portal-show-website">
-                  <span className="text-sm text-slate-700">{copy('showWebsite', 'Show website')}</span>
-                  <input id="portal-show-website" name="customer_portal_show_website" type="checkbox" checked={!!editorDraft.customer_portal_show_website} onChange={(event) => setDraft('customer_portal_show_website', event.target.checked)} />
-                </label>
-                <label className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2" htmlFor="portal-show-facebook">
-                  <span className="text-sm text-slate-700">{copy('showFacebook', 'Show Facebook')}</span>
-                  <input id="portal-show-facebook" name="customer_portal_show_facebook" type="checkbox" checked={!!editorDraft.customer_portal_show_facebook} onChange={(event) => setDraft('customer_portal_show_facebook', event.target.checked)} />
-                </label>
-                <label className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2" htmlFor="portal-show-instagram">
-                  <span className="text-sm text-slate-700">{copy('showInstagram', 'Show Instagram')}</span>
-                  <input id="portal-show-instagram" name="customer_portal_show_instagram" type="checkbox" checked={!!editorDraft.customer_portal_show_instagram} onChange={(event) => setDraft('customer_portal_show_instagram', event.target.checked)} />
-                </label>
-                <label className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2" htmlFor="portal-show-telegram">
-                  <span className="text-sm text-slate-700">{copy('showTelegram', 'Show Telegram')}</span>
-                  <input id="portal-show-telegram" name="customer_portal_show_telegram" type="checkbox" checked={!!editorDraft.customer_portal_show_telegram} onChange={(event) => setDraft('customer_portal_show_telegram', event.target.checked)} />
-                </label>
-              </div>
-            </div>
-
-            {/* "Contact us" floating button config -- the draft/save mapping and the
-                FAB itself (PublicCatalogPage.tsx) already existed and are fully wired;
-                this editor section was simply never built, so there was no way to
-                populate customer_portal_contact_* / turn the show-contact-* toggles on,
-                which is why the FAB never appeared even though the code path is correct. */}
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-              <div className="mb-3 flex min-w-0 items-center gap-2">
-                <div className="text-sm font-semibold text-slate-900">{copy('contactChannels', 'Contact us button')}</div>
-                <InfoHint
-                  label={copy('contactChannels', 'Contact us button')}
-                  text={copy('contactChannelsHint', 'A direct-message floating button shown on the storefront, separate from the social links above. Messenger/Telegram fall back to your Facebook/Telegram links above if left blank.')}
-                />
-                <ButtonGuidePopover
-                  title={copy('contactChannelsGuideTitle', 'Contact us channels')}
-                  triggerLabel={copy('contactChannelsGuideTitle', 'Contact us channels')}
-                  entries={[
-                    { icon: <MessengerIcon className="h-4 w-4" />, label: ed('web_editor_messenger', 'Messenger', 'Messenger'), description: copy('contactGuideMessenger', 'Username, @username, or full m.me / facebook.com link. Blank uses the Facebook link above.') },
-                    { icon: <Send className="h-4 w-4" />, label: ed('web_editor_telegram', 'Telegram', 'Telegram'), description: copy('contactGuideTelegram', 'Username, @username, or full t.me link, including group/channel invites. Blank uses the Telegram link above.') },
-                    { icon: <InstagramIcon className="h-4 w-4" />, label: ed('web_editor_instagram', 'Instagram', 'Instagram'), description: copy('contactGuideInstagram', 'Username, @username, or full instagram.com / ig.me link. Opens a direct message, not the profile. Blank uses the Instagram link above.') },
-                    { icon: <PhoneCall className="h-4 w-4" />, label: ed('web_editor_call', 'Call', 'ហៅទូរស័ព្ទ'), description: copy('contactGuideCall', 'Phone number to dial. Blank uses your business phone.') },
-                  ]}
-                />
-              </div>
-              <div data-testid="portal-contact-channel-grid" className="grid min-w-0 gap-3 sm:grid-cols-2 2xl:grid-cols-3">
-                <div className="space-y-2">
-                  <label htmlFor="portal-contact-messenger" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><MessengerIcon className="h-3.5 w-3.5 text-amber-600" />{ed('web_editor_messenger', 'Messenger', 'Messenger')}</label>
-                  <input id="portal-contact-messenger" name="customer_portal_contact_messenger" autoComplete="off" className="input" placeholder="username or m.me/username" value={editorDraft.customer_portal_contact_messenger || ''} onChange={(event) => setDraft('customer_portal_contact_messenger', event.target.value)} />
-                  <input id="portal-contact-messenger-label" name="customer_portal_contact_messenger_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_contact_messenger_label || ''} onChange={(event) => setDraft('customer_portal_contact_messenger_label', event.target.value)} />
-                </div>
-                <div className="space-y-2">
-                  <label htmlFor="portal-contact-telegram" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><Send className="h-3.5 w-3.5 text-[#26A5E4]" />{ed('web_editor_telegram', 'Telegram', 'Telegram')}</label>
-                  <input id="portal-contact-telegram" name="customer_portal_contact_telegram" autoComplete="off" className="input" placeholder="username or t.me/username" value={editorDraft.customer_portal_contact_telegram || ''} onChange={(event) => setDraft('customer_portal_contact_telegram', event.target.value)} />
-                  <input id="portal-contact-telegram-label" name="customer_portal_contact_telegram_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_contact_telegram_label || ''} onChange={(event) => setDraft('customer_portal_contact_telegram_label', event.target.value)} />
-                </div>
-                <div className="space-y-2">
-                  <label htmlFor="portal-contact-instagram" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><InstagramIcon className="h-3.5 w-3.5 text-[#E1306C]" />{ed('web_editor_instagram', 'Instagram', 'Instagram')}</label>
-                  <input id="portal-contact-instagram" name="customer_portal_contact_instagram" autoComplete="off" className="input" placeholder="username or instagram.com/username" value={editorDraft.customer_portal_contact_instagram || ''} onChange={(event) => setDraft('customer_portal_contact_instagram', event.target.value)} />
-                  <input id="portal-contact-instagram-label" name="customer_portal_contact_instagram_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_contact_instagram_label || ''} onChange={(event) => setDraft('customer_portal_contact_instagram_label', event.target.value)} />
-                </div>
-                <div className="space-y-2">
-                  <label htmlFor="portal-contact-whatsapp" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><PhoneCall className="h-3.5 w-3.5 text-[#25D366]" />{copy('whatsapp', 'WhatsApp')}</label>
-                  <input id="portal-contact-whatsapp" name="customer_portal_contact_whatsapp" autoComplete="off" className="input" placeholder="phone number or wa.me link" value={editorDraft.customer_portal_contact_whatsapp || ''} onChange={(event) => setDraft('customer_portal_contact_whatsapp', event.target.value)} />
-                  <input id="portal-contact-whatsapp-label" name="customer_portal_contact_whatsapp_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_contact_whatsapp_label || ''} onChange={(event) => setDraft('customer_portal_contact_whatsapp_label', event.target.value)} />
-                </div>
-                <div className="space-y-2">
-                  <label htmlFor="portal-contact-phone" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><PhoneCall className="h-3.5 w-3.5 text-emerald-600" />{ed('web_editor_call', 'Call', 'ហៅទូរស័ព្ទ')}</label>
-                  <input id="portal-contact-phone" name="customer_portal_contact_phone" autoComplete="off" className="input" placeholder="phone number" value={editorDraft.customer_portal_contact_phone || editorDraft.business_phone || ''} onChange={(event) => setDraft('customer_portal_contact_phone', event.target.value)} />
-                  <input id="portal-contact-phone-label" name="customer_portal_contact_phone_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_contact_phone_label || ''} onChange={(event) => setDraft('customer_portal_contact_phone_label', event.target.value)} />
-                </div>
-              </div>
-              <div className="mt-3 grid min-w-0 gap-2 sm:grid-cols-2 2xl:grid-cols-5">
-                <label className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2" htmlFor="portal-show-contact-messenger">
-                  <span className="text-sm text-slate-700">{copy('showContactMessenger', 'Show Messenger button')}</span>
-                  <input id="portal-show-contact-messenger" name="customer_portal_show_contact_messenger" type="checkbox" checked={editorDraft.customer_portal_show_contact_messenger !== false} onChange={(event) => setDraft('customer_portal_show_contact_messenger', event.target.checked)} />
-                </label>
-                <label className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2" htmlFor="portal-show-contact-telegram">
-                  <span className="text-sm text-slate-700">{copy('showContactTelegram', 'Show Telegram button')}</span>
-                  <input id="portal-show-contact-telegram" name="customer_portal_show_contact_telegram" type="checkbox" checked={editorDraft.customer_portal_show_contact_telegram !== false} onChange={(event) => setDraft('customer_portal_show_contact_telegram', event.target.checked)} />
-                </label>
-                <label className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2" htmlFor="portal-show-contact-instagram">
-                  <span className="text-sm text-slate-700">{copy('showContactInstagram', 'Show Instagram button')}</span>
-                  <input id="portal-show-contact-instagram" name="customer_portal_show_contact_instagram" type="checkbox" checked={editorDraft.customer_portal_show_contact_instagram !== false} onChange={(event) => setDraft('customer_portal_show_contact_instagram', event.target.checked)} />
-                </label>
-                <label className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2" htmlFor="portal-show-contact-whatsapp">
-                  <span className="text-sm text-slate-700">{copy('showContactWhatsapp', 'Show WhatsApp button')}</span>
-                  <input id="portal-show-contact-whatsapp" name="customer_portal_show_contact_whatsapp" type="checkbox" checked={!!editorDraft.customer_portal_show_contact_whatsapp} onChange={(event) => setDraft('customer_portal_show_contact_whatsapp', event.target.checked)} />
-                </label>
-                <label className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2" htmlFor="portal-show-contact-phone">
-                  <span className="text-sm text-slate-700">{copy('showContactPhone', 'Show Call button')}</span>
-                  <input id="portal-show-contact-phone" name="customer_portal_show_contact_phone" type="checkbox" checked={!!editorDraft.customer_portal_show_contact_phone} onChange={(event) => setDraft('customer_portal_show_contact_phone', event.target.checked)} />
-                </label>
-              </div>
-            </div>
+            <SocialAccountsPanel ed={ed} language={language} draft={editorDraft} setDraft={setDraft} failedField={failedField} />
 
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
               <div className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-slate-900">{copy('mapEmbed', 'Google map embed URL')}<InfoHint label={copy('mapEmbed', 'Google map embed URL')} text={copy('mapEmbedHint', 'Paste a Google Maps link or embed URL. The website will show it as an interactive map card.')} /></div>

@@ -539,6 +539,7 @@ async function main() {
     JSON.stringify({ km: { about: 'x' } }),
     JSON.stringify({ km: { aboutTitle: 'x' } }),
     JSON.stringify([5, 6]),
+    JSON.stringify({ rev: 1, items: [{ id: 'a', use: 'page', app: 'tiktok', name: '', link: 'https://www.tiktok.com/@probe' }] }),
   ]
   function publishedFrom(key, fields) {
     if (!fields.length) return false
