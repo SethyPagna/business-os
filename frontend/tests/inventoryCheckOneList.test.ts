@@ -36,7 +36,7 @@ const newViewer = (id: number) => { world.user = { ...viewerUser('admin'), id } 
 {
   reset()
   const surface = await mount()
-  assert.deepEqual(listed(surface), ['held', 'c-wait', 'c-open', 'c-done', 'old'], 'open tasks, then the counts that wait or are open, then everything closed, newest first')
+  assert.deepEqual(listed(surface), ['held', 'c-wait', 'c-open', 'old', 'c-done'], 'open tasks, then the counts that wait or are open, then closed tasks, then closed counts')
   assert.equal(world.count('outside'), 1, 'the counts are read once')
   assert.equal(world.count('sessions'), 0, 'the old count list is not read')
   const row = countRow(surface, 'c-wait')
@@ -60,7 +60,7 @@ const newViewer = (id: number) => { world.user = { ...viewerUser('admin'), id } 
   assert.deepEqual(listed(surface), ['held'], 'the open task at once, no closed one yet')
   answer(); world.holdOutside = null
   await surface.settle()
-  assert.deepEqual(listed(surface), ['held', 'c-wait', 'c-open', 'c-done', 'old'])
+  assert.deepEqual(listed(surface), ['held', 'c-wait', 'c-open', 'old', 'c-done'])
   await surface.unmount()
 }
 
@@ -73,7 +73,7 @@ const newViewer = (id: number) => { world.user = { ...viewerUser('admin'), id } 
   assert.ok(surface.text().includes(words.inventory_check_counts_load_failed))
   world.outsideDown = false
   await surface.click(surface.button(words.retry, surface.find(node => node.getAttribute('data-counts-failed') !== null, 'the failed line')))
-  assert.deepEqual(listed(surface), ['held', 'c-wait', 'c-open', 'c-done', 'old'], 'Retry reads them')
+  assert.deepEqual(listed(surface), ['held', 'c-wait', 'c-open', 'old', 'c-done'], 'Retry reads them')
   await surface.unmount()
 }
 
@@ -128,9 +128,9 @@ const chooseState = async (surface: Surface, option: string) => {
   assert.deepEqual(listed(surface), ['held', 'c-wait', 'c-open'], 'two states together')
   await state(words.all)
   await state(words.shift_status_closed)
-  assert.deepEqual(listed(surface), ['c-done', 'old'], 'the closed ones')
+  assert.deepEqual(listed(surface), ['old', 'c-done'], 'the closed ones')
   await state(words.all)
-  assert.deepEqual(listed(surface), ['held', 'c-wait', 'c-open', 'c-done', 'old'], 'All alone shows everything')
+  assert.deepEqual(listed(surface), ['held', 'c-wait', 'c-open', 'old', 'c-done'], 'All alone shows everything')
   assert.equal(world.calls.length, reads, 'nothing was read again')
   await surface.unmount()
   reset(); newViewer(10); world.board = []; world.outside = { active: [], done: [approved] }

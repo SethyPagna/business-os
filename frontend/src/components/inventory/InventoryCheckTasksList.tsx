@@ -132,7 +132,7 @@ type Entry = { kind: 'task'; task: InventoryCheckTask } | { kind: 'count'; count
 const closedAt = (entry: Entry) => entry.kind === 'task' ? entry.task.closed_at ?? entry.task.issued_at : entry.kind === 'count' ? entry.count.closed_at ?? entry.count.updated_at : ''
 
 /**
- * One list of tasks and counts: the open tasks, then the counts that wait or are open, then everything closed, newest first.
+ * One list of tasks and counts: the open tasks, then the counts that wait or are open, then the closed tasks and the closed counts; each group newest first.
  * Nothing under the open tasks is drawn until the counts have answered, so a row already on screen never moves.
  */
 export function listEntries(tasks: readonly InventoryCheckTask[], counts?: OutsideCounts | null, states = ''): Entry[] {
@@ -150,7 +150,9 @@ function mergedEntries(tasks: readonly InventoryCheckTask[], counts?: OutsideCou
   // Newest first, also when the tasks of several branches arrive one branch after another.
   const open = tasks.filter(one => one.status !== 'closed').sort((a, b) => b.issued_at.localeCompare(a.issued_at)).map(task)
   if (!counts.settled) return open
-  const closed = [...tasks.filter(one => one.status === 'closed').map(task), ...(counts.data?.items ?? []).map(count)].sort((a, b) => closedAt(b).localeCompare(closedAt(a)))
+  // Closed rows read like the open ones: tasks, then counts, each newest first. Each pages on its own, so one date order could not hold from page to page.
+  const newest = (rows: Entry[]) => rows.sort((a, b) => closedAt(b).localeCompare(closedAt(a)))
+  const closed = [...newest(tasks.filter(one => one.status === 'closed').map(task)), ...newest((counts.data?.items ?? []).map(count))]
   return [...open, ...(counts.data?.active ?? []).map(count), ...(counts.failed ? [{ kind: 'failed' } as Entry] : []), ...closed]
 }
 
