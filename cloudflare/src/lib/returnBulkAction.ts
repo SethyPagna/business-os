@@ -648,6 +648,10 @@ async function planStatusMoney(db: D1Compat, members: Member[], rows: readonly R
     : undefined
   const asked: Array<{ id: number; return_number: string; due_usd: number; was_usd: number; exchange_rate: number }> = []
   const touched = members.filter(member => member.changed && member.updateSale && member.saleId && member.scope === 'customer' && !member.linked)
+  // Methods are stored with a customer's return of a sale; for any other return that comes back they would be dropped in silence.
+  if (request.items.some(item => item.refund_payments && members.some(member => member.id === item.id && member.changed && !touched.includes(member)))) {
+    fail('Refund methods only apply to a customer return that belongs to a sale.', 400, 'return_refund_parts_invalid')
+  }
   for (const [saleId, money] of await readSalesReturnMoney(db, [...new Set(touched.map(member => member.saleId!))])) {
     const own = touched.filter(member => member.saleId === saleId)
     const status = new Map(own.map(member => [member.id, member.after.status]))

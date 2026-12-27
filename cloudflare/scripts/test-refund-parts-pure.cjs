@@ -321,6 +321,36 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
   }
   pass('bringing back and editing an old return count riel at the rate of the sale, not at the rate that return was written with')
 
+  // Methods are kept with a customer's return of a sale. Where nothing would be stored the request is refused, whatever the sum: never a 200 that dropped them.
+  await world.run(async () => {
+    const sale = await sell(SERUM, 4)
+    const id = shop.ok(await giveBack(sale, 1), 'return').id
+    const withSale = shop.ok(await giveBack(sale, 1), 'one that has its sale').id
+    world.exec(`UPDATE returns SET money_precision_version=0,calculated_refund_usd=NULL,rounding_adjustment_usd=0,sale_id=NULL WHERE id=${id}; UPDATE return_items SET sale_item_id=NULL WHERE return_id=${id}`)
+    const supplier = { client_request_id: shop.key('supplier'), branch_id: SHOP, supplier_name: 'Supplier One', reason: 'Broken', settlement: 'refund', items: [{ product_id: SERUM, product_name: 'Item', quantity: 1, cost_price_usd: 5, cost_price_khr: 20500 }] }
+    const start = shop.everything()
+    for (const refund of [[cash(5)], [], 'ABA']) says(await shop.call('POST', '/api/returns/supplier', { ...supplier, refund_payments: refund }), 'return_refund_parts_invalid', `to a supplier: ${JSON.stringify(refund)}`)
+    shop.assertUntouched(start, 'to a supplier')
+    const sent = shop.ok(await shop.call('POST', '/api/returns/supplier', supplier), 'without methods it is saved').id
+    // A return to a supplier is named by its settlement.
+    const turn = (one, source, target, refund) => shop.call('POST', '/api/returns/bulk', { client_request_id: shop.key('turn'), field: 'status', source, target,
+      items: [{ id: one, expected_status: source, expected_method: one === sent ? 'refund' : row(one).return_type, expected_updated_at: row(one).updated_at, ...(refund ? { refund_payments: refund } : {}) }] })
+    for (const [one, at] of [[id, 'without a sale'], [sent, 'to a supplier']]) {
+      shop.ok(await turn(one, 'completed', 'cancelled'), `cancel, ${at}`)
+      const before = shop.everything()
+      for (const refund of [[aba(1)], [aba(12.5)], []]) says(await turn(one, 'cancelled', 'completed', refund), 'return_refund_parts_invalid', `brought back, ${at}: ${JSON.stringify(refund)}`)
+      shop.assertUntouched(before, at)
+    }
+    shop.ok(await shop.returnStatus(withSale, 'completed', 'cancelled'), 'cancel the third')
+    const before = shop.everything()
+    says(await restore([withSale, id], { [withSale]: [aba(12.5)], [id]: [aba(12.5)] }), 'return_refund_parts_invalid', 'one of the group has no sale')
+    shop.assertUntouched(before, 'one of the group has no sale')
+    shop.ok(await restore([withSale, id], { [withSale]: [aba(12.5)] }), 'methods only for the one with a sale')
+    assert.deepEqual([row(id).refund_payments, parts(withSale).length], [null, 1])
+    shop.ok(await turn(sent, 'cancelled', 'completed'), 'and the supplier, without methods')
+  })
+  pass('methods for a return without a sale, or to a supplier, are refused instead of dropped')
+
   world.dispose()
   console.log(`\n${passed} passed (branch ${SHOP})`)
 })().catch((error) => { console.error(error); process.exit(1) })

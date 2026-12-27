@@ -2792,6 +2792,9 @@ app.post('/supplier', async (c) => {
   const clientRequestId = normalizeClientRequestId(body.client_request_id)
   if (!Array.isArray(body.items) || body.items.length === 0) return c.json({ error: 'Return items required' }, 400)
   if (!body.reason) return c.json({ error: 'Reason is required' }, 400)
+  if ((body as Record<string, unknown>).refund_payments !== undefined) {
+    return c.json({ error: 'A return to a supplier names no refund methods.', code: 'return_refund_parts_invalid' }, 400)
+  }
 
   // A request with an id is recorded under the actor's immutable receipt, exactly like a customer return: the same
   // request replays, a changed one or another account's id is refused (lib/supplierReturnReceipt.ts). A request
