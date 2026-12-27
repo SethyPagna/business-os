@@ -61,6 +61,17 @@ const rawBalance = (basis = 'usd', usd = 1.5, khr = 0) => sqlite.prepare(`WITH c
 // returns that count and are not cancelled: RET-EARNED 2 USD + RET-NO-SALE 1 + RET-NULL-SCOPE 1 = 4 USD x 1.5 = 6.
 assert.equal(rawBalance(), 16.5 - 4 - 6, 'raw balance: the refunds of the non-accruing sales (20 + 3 USD) take no points back')
 
+// A cancelled sale earns nothing, so its refund takes nothing back: 25 sold, 12.50 refunded, then cancelled leaves the balance where it was before the sale.
+// Brought back, the sale earns again and the refund counts again.
+const balanceOf = (status) => { sqlite.prepare('UPDATE sales SET sale_status = ? WHERE id = 15').run(status); return rawBalance() }
+sale.run({ id: 15, r: 'R-CANCELLED-LATER', usd: 25, khr: 100000, redeemed: 0, accrual: 1 })
+ret.run({ id: 8, n: 'RET-OF-CANCELLED-SALE', sale: 15, scope: 'customer', status: 'completed', usd: 12.5, khr: 50000 })
+assert.equal(balanceOf('completed'), 6.5 + 12.5 * 1.5, 'control: while the sale stands it earns 25 and its refund takes 12.50 back')
+assert.equal(balanceOf('cancelled'), 6.5, 'raw balance: the refund of a cancelled sale takes no points back')
+assert.equal(balanceOf('completed'), 6.5 + 12.5 * 1.5, 'the sale is brought back: earned and taken back as before')
+assert.equal((scope.customerPointsReturnSql.match(/FROM sales\b/g) || []).length, 1, 'one look at the sale by its id answers all of it: no extra read')
+sqlite.exec('DELETE FROM returns WHERE id = 8')
+
 // ---- 3. loyaltyAffectingSaleSql agrees ----
 const affecting = new Function(transpiled('export function loyaltyAffectingSaleSql(', '\nexport function isLoyaltyAssignmentError') + ';return loyaltyAffectingSaleSql;')()
 const isAffecting = (id) => sqlite.prepare(`SELECT ${affecting('s')} AS a FROM sales s WHERE s.id = ?`).get(id).a

@@ -13,8 +13,8 @@ export const loyaltySaleSinceSql = loyaltyAfterResetSql('sales')
 export const loyaltySubmissionSinceSql = `(${loyaltyAfterResetSql('submissions')} AND loyalty_eligible = 1)`
 export const loyaltyAdjustmentSinceSql = loyaltyAfterResetSql('adjustments')
 
-// Refunding a sale whose earnings were cleared must not deduct newly earned points.
+// Refunding a sale whose earnings were cleared must not deduct newly earned points, nor may the refund of a cancelled sale, which earns none.
 export const customerPointsReturnSql = `(COALESCE(return_scope,'customer') <> 'supplier'
   AND ${loyaltyAfterResetSql('returns', 'returns.id')}
   AND NOT EXISTS (SELECT 1 FROM sales points_sale WHERE points_sale.id = returns.sale_id
-    AND (COALESCE(points_sale.loyalty_accrual,1) = 0 OR EXISTS (SELECT 1 FROM system_flags WHERE key = printf('loyalty_sale_earning:%d:%s',points_sale.id,hex(points_sale.client_request_id)) AND value = 'skipped') OR NOT (${loyaltyAfterResetSql('sales', 'points_sale.id')}))))`
+    AND (points_sale.sale_status = 'cancelled' OR COALESCE(points_sale.loyalty_accrual,1) = 0 OR EXISTS (SELECT 1 FROM system_flags WHERE key = printf('loyalty_sale_earning:%d:%s',points_sale.id,hex(points_sale.client_request_id)) AND value = 'skipped') OR NOT (${loyaltyAfterResetSql('sales', 'points_sale.id')}))))`
