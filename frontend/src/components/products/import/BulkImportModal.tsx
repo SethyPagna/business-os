@@ -2804,7 +2804,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
                 active={importMode === 'merge'}
                 icon={PackagePlus}
                 title={T('csv_mode_merge_title', 'Add / update products')}
-                description={T('csv_mode_merge_hint', 'A row with no match becomes a new product. A matched row updates the existing product and adds its stock; nothing already in your catalog is removed.')}
+                description={T('csv_mode_merge_hint', "A row with no match becomes a new product. A row with the same name and barcode adds its quantity to that product's stock, whatever the cost. The higher selling price stays. Nothing in your catalog is removed.")}
                 onClick={() => setImportMode('merge')}
               />
               {/* Non-destructive, like Add -- available to everyone, no
@@ -2842,7 +2842,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
                   dangerous
                   icon={RefreshCw}
                   title={T('csv_mode_replace_title', 'Replace entire catalog')}
-                  description={T('csv_mode_replace_hint', 'This file becomes the complete catalog. Matched products update in place; omitted products with no stock are removed. Stock blocks the removal step.')}
+                  description={T('csv_mode_replace_hint', "This file becomes the complete catalog. Matched products take the file's stock, price and cost, also lower ones; an empty cell keeps the old value. Omitted products with no stock are removed. Stock blocks the removal step.")}
                   onClick={() => setImportMode('replace_all')}
                 />
               ) : null}

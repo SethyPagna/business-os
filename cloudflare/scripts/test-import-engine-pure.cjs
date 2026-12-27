@@ -626,16 +626,12 @@ assert.strictEqual(
 
 // -- Test 7b: the fold that Test 7 now produces must ADD the second
 // receipt's units, not replace them. A folded row with no plannedMode falls
-// through to the legacy replace path, so runImportApply marks a
-// cost-differing or lot-differing fold as merge_stock at the point it folds.
+// through to the replace path, so every fold is merge_stock at the point it
+// folds, whatever its cost or lot (the stock itself: test-exact-import-add-or-set.cjs).
 {
   const engineSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'importEngine.ts'), 'utf8')
-  const foldIndex = engineSource.indexOf('const earlier = inBatchSignatureToId.get(signature)')
-  const additiveIndex = engineSource.indexOf('if (costsDiffer || lotsDiffer) {')
-  assert.ok(foldIndex !== -1 && additiveIndex > foldIndex,
-    'the in-batch fold must decide merge_stock from a cost or lot difference')
-  assert.ok(engineSource.includes("r.plannedMode = 'merge_stock'"),
-    'and the additive mode must actually be the one it sets')
+  assert.match(engineSource, /const earlier = inBatchSignatureToId\.get\(signature\)\s+if \(earlier != null\) \{\s+r\.action = 'update'\s+r\.existingId = earlier\.id\s+(?:\/\/[^\n]*\n\s+)*r\.plannedMode = 'merge_stock'/,
+    'every in-batch fold adds, with no condition in front of it')
 }
 
 console.log('PASS productImportRowSignature merges true in-batch duplicates and keeps genuinely different rows apart')

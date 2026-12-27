@@ -63,6 +63,7 @@ export const IMPORT_ROW_CODES: Readonly<Record<string, readonly RowCodeSpec[]>> 
   import_quantity_negative: [{ key: 'import_quantity_negative', params: ['value'] }],
   import_quantity_blank: [{ key: 'import_quantity_blank', params: [] }],
   import_number_unreadable: [{ key: 'import_number_unreadable', params: ['column', 'value'] }],
+  import_stock_choice_needed: [{ key: 'import_stock_choice_needed', params: ['stock', 'value'] }],
   import_yes_no_unreadable: [{ key: 'import_yes_no_unreadable', params: ['column', 'value'] }],
   import_exported_stock_edited: [{ key: 'import_exported_stock_edited', params: ['value'] }],
   inventory_import_zero_receipt: [{ key: 'inventory_import_zero_receipt', params: [] }],

@@ -1112,7 +1112,13 @@ export default function BackgroundImportTracker() {
       if (!policy || policy.auto_approve !== true) continue
       if (normalizeJobStatus(job) !== 'awaiting_review') continue
       autoApprovedJobIdsRef.current.add(jobId)
-      approve(job)
+      if (!STOCK_JOB_TYPES.has(String(job?.type || ''))) { approve(job); continue }
+      // Something a person has to say yes to: the file waits, its row says why, and the list opens. Any other file goes on.
+      void import('../imports/ImportWaiting').then(({ importJobNeedsAYes }) => importJobNeedsAYes(jobId)).then((waits) => {
+        if (!waits) { (autoApproveHandlerRef.current ?? approve)(job); return }
+        setExpanded(true)
+        setWaitingJobId(jobId)
+      }).catch(() => { autoApprovedJobIdsRef.current.delete(jobId) }) // not read (no line): asked again at the next look
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobs])

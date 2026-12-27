@@ -1,12 +1,19 @@
 import { useRef, useState } from 'react'
-import { approveImportJob } from '../../api/importJobsTransport'
+import { approveImportJob, getImportJobStockPlan } from '../../api/importJobsTransport'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards'
 import Modal from '../shared/Modal'
 import Sentences from '../shared/Sentences.tsx'
 import ImportStockPlan, { useImportPlan } from './ImportStockPlan.tsx'
-import { fillCount, importApprovalErrorText, importPlanNeedsALook, importQuantityText } from './importPlan.ts'
+import { fillCount, importApprovalErrorText, importPlanNeedsALook, importPlanNeedsAYes, importQuantityText, readImportPlan } from './importPlan.ts'
 
 type TranslateFn = (key: string) => string | undefined
+
+/** Whether a file that applies by itself has to wait for a yes. Fails when the step cannot be read: nobody knows then. */
+export async function importJobNeedsAYes(jobId: string): Promise<boolean> {
+  const plan = readImportPlan(await getImportJobStockPlan(jobId))
+  if (!plan) throw new Error('The step before applying could not be read')
+  return importPlanNeedsAYes(plan)
+}
 
 /**
  * A job in the import tracker that waits for a yes: its row says why ("5 product(s) go to 0"), and Look opens what it would
@@ -54,6 +61,8 @@ export default function ImportWaiting({ jobId, revision, stockActions, open, onO
   const reasons = plan ? [
     plan.zero.count ? fillCount(tr('import_plan_zero', '{count} product(s) go to 0'), { count: importQuantityText(plan.zero.count) }) : '',
     plan.refused?.count ? fillCount(tr('import_plan_refused', '{count} row(s) will be left out'), { count: importQuantityText(plan.refused.count) }) : '',
+    plan.unused?.length ? fillCount(tr('import_plan_unused', '{count} value(s) in the file are not used'), { count: importQuantityText(plan.unused.reduce((sum, entry) => sum + entry.count, 0)) }) : '',
+    plan.fraction?.count ? fillCount(tr('import_plan_fraction', '{count} count(s) are not whole. Is it right?'), { count: importQuantityText(plan.fraction.count) }) : '',
   ].filter(Boolean) : []
   return <>
     {importPlanNeedsALook(plan) ? (

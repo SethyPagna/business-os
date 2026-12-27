@@ -112,7 +112,7 @@ runImportCases({
     const rows = s.imports.rowsOf(id, 'analyze')
     assert.deepEqual(rows.map((row) => row.action), ['error', 'error', 'create'], JSON.stringify(rows.map((row) => row.message)))
     assert.equal(rows[0].message, 'Row 2: the quantity is empty. Type how many were sold.')
-    assert.match(rows[1].message, /^Row 3: unit_price_usd: "free" is not a clear number\./)
+    assert.match(rows[1].message, /^Row 3: unit_price_usd: "free" is not a clear number from 0 up\./)
     void w
   },
 }).then(() => console.log('PASS exact import quantities'), (error) => { console.error(error); process.exitCode = 1 })

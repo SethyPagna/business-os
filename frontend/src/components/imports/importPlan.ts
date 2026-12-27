@@ -24,6 +24,14 @@ export function importPlanNeedsALook(plan: ImportPlan | null | undefined): boole
   return Boolean(plan && (plan.lineCount || plan.zero?.count || plan.refused?.count || plan.fields?.length || plan.unused?.length))
 }
 
+/**
+ * For a file that was sent to apply by itself: it stops only for something a person has to say yes to. Stock and details that
+ * change as the file says are no such thing.
+ */
+export function importPlanNeedsAYes(plan: ImportPlan | null | undefined): boolean {
+  return Boolean(plan && (plan.zero?.count || plan.refused?.count || plan.unused?.length || plan.fraction?.count))
+}
+
 /** The answer of GET /:id/stock-plan, or null when it is not one (an older server has no such page). */
 export function readImportPlan(value: unknown): ImportPlan | null {
   const plan = (value as { plan?: ImportPlan } | null)?.plan

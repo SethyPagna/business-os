@@ -53,6 +53,8 @@ function defaultPolicyFor(type: DetectedImportType, accrueLoyalty: boolean): Rec
     // existing contacts rather than duplicating or skipping.
     return { source: 'import_hub', conflictMode: 'merge' }
   }
+  // The products window's own default: a matched row adds its quantity (cloudflare/src/lib/importEngine.ts fileAdds).
+  if (type === 'products') return { source: 'import_hub', import_mode: 'merge' }
   return { source: 'import_hub' }
 }
 

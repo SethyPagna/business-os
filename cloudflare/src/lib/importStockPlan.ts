@@ -117,6 +117,9 @@ async function importStockEffects(db: D1Compat, job: ImportPlanJob): Promise<Sto
   const policy = parse(job.policy_json)
   const decisions = (policy.decisionsByRowNumber && typeof policy.decisionsByRowNumber === 'object' ? policy.decisionsByRowNumber : {}) as Record<string, RowDecision>
   const effects: StockEffect[] = []
+  // Rows an earlier run of this import already wrote (importEngine.ts row guards): applying it again passes them by.
+  const written = new Set(job.type === 'stock_actions' ? [] : (await db.prepare("SELECT guard_key FROM import_stock_action_guards WHERE job_id=@id AND action_key='generic_apply' AND (guard_key LIKE 'row:%' OR guard_key LIKE 'made:%')")
+    .all<{ guard_key: string }>({ id: job.id })).map((guard) => Number(guard.guard_key.split(':')[1])))
   if (job.type === 'products') {
     const mode = String(policy.import_mode || 'merge')
     if (mode === 'fill_blank' || (mode === 'replace_columns' && Array.isArray(policy.replace_columns) && policy.replace_columns.length)) return []
@@ -125,20 +128,20 @@ async function importStockEffects(db: D1Compat, job: ImportPlanJob): Promise<Sto
       FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action='update' AND json_extract(result_json,'$.existingId') IS NOT NULL
         AND json_extract(result_json,'$.data.branch_id') IS NOT NULL AND json_extract(result_json,'$.data.branch_id_explicit') AND json_extract(result_json,'$.data.__stockGiven') IS NOT 0
       ORDER BY row_number`).all<{ row_number: number; product_id: number; planned: string | null; name: string | null; branch_id: number; quantity: number | null }>({ id: job.id })
-    // Two rows that state a figure for one product and branch end as their sum, with whatever other rows add to it
-    // (importEngine.ts reconcileDuplicateProductSnapshotRows); one such row is written where it stands.
+    // Several rows for one product and branch of which one states a figure end as their sum, in any order
+    // (importEngine.ts reconcileDuplicateProductSnapshotRows).
     const pairs = new Map<string, StockEffect[]>()
     for (const row of rows) {
       const decision = decisions[String(row.row_number)]
       const planned = decision?.field_overrides?._action || row.planned
-      if (decision?.action === 'skip' || planned === 'skip_row' || planned === 'override_replace') continue
+      if (written.has(Number(row.row_number)) || decision?.action === 'skip' || planned === 'skip_row' || planned === 'override_replace') continue
       const adds = planned === 'merge_stock' || planned === 'override_add'
       const effect: StockEffect = { productId: Number(row.product_id), name: String(row.name ?? ''), branchId: Number(row.branch_id), kind: adds ? 'add' : 'set', quantity: Number(row.quantity) || 0, counted: !adds }
       const key = pairKey(effect.productId, effect.branchId)
       pairs.set(key, [...(pairs.get(key) ?? []), effect])
     }
     for (const pair of pairs.values()) {
-      if (pair.filter((effect) => effect.kind === 'set').length > 1) effects.push({ ...pair[0], kind: 'set', counted: true, quantity: pair.reduce((sum, effect) => sum + effect.quantity, 0) })
+      if (pair.length > 1 && pair.some((effect) => effect.kind === 'set')) effects.push({ ...pair[0], kind: 'set', counted: true, quantity: pair.reduce((sum, effect) => sum + effect.quantity, 0) })
       else effects.push(...pair)
     }
   } else if (job.type === 'inventory') {
@@ -149,7 +152,7 @@ async function importStockEffects(db: D1Compat, job: ImportPlanJob): Promise<Sto
       FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action<>'error' AND json_extract(result_json,'$.existingId') IS NOT NULL ORDER BY row_number`)
       .all<{ row_number: number; action: string; product_id: number; name: string | null; branch_id: number | null; moved: number | null; target_branch: number | null; target: number | null }>({ id: job.id })
     for (const row of rows) {
-      if (decisions[String(row.row_number)]?.action === 'skip') continue
+      if (written.has(Number(row.row_number)) || decisions[String(row.row_number)]?.action === 'skip') continue
       const base = { productId: Number(row.product_id), name: String(row.name ?? '') }
       if (row.target != null) effects.push({ ...base, branchId: Number(row.target_branch), kind: 'set', quantity: Number(row.target), counted: true })
       else if (row.action !== 'skip' && row.branch_id != null && Number(row.moved)) {
