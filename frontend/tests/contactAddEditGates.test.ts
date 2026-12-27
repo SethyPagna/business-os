@@ -133,13 +133,13 @@ function loadModule(file: string, store: Store, overrides: Record<string, unknow
   const labels: Record<string, string> = { edit: 'EDIT-LABEL', delete: 'DELETE-LABEL', close: 'CLOSE-LABEL' }
   const render = (props: Record<string, unknown>) => renderToStaticMarkup(React.createElement(DetailModal, { item: { id: 1, name: 'A' }, fields: [], onClose() {}, t: (key: string) => labels[key], ...props }))
   const full = render({ onEdit() {}, onDelete() {} })
-  assert.ok(full.includes('EDIT-LABEL') && full.includes('DELETE-LABEL') && full.includes('CLOSE-LABEL'), 'with handlers the float draws Edit, Delete and Close')
+  assert.ok(full.includes('EDIT-LABEL') && full.includes('DELETE-LABEL') && !full.includes('CLOSE-LABEL'), 'with handlers the float draws Edit and Delete, and no second Close beside the window X')
   const noEdit = render({ onDelete() {} })
   assert.ok(!noEdit.includes('EDIT-LABEL') && noEdit.includes('DELETE-LABEL'), 'no edit handler: no Edit button, Delete stays')
   const noDelete = render({ onEdit() {} })
   assert.ok(noDelete.includes('EDIT-LABEL') && !noDelete.includes('DELETE-LABEL'), 'no delete handler: no Delete button, Edit stays')
   const neither = render({})
-  assert.ok(!neither.includes('EDIT-LABEL') && !neither.includes('DELETE-LABEL') && neither.includes('CLOSE-LABEL'), 'a read-only role still gets Close')
+  assert.ok(!neither.includes('EDIT-LABEL') && !neither.includes('DELETE-LABEL') && !neither.includes('CLOSE-LABEL'), 'a read-only role gets no buttons at all: the window X closes it')
 }
 assert.match(read('../src/components/contacts/shared.tsx').split('export function ThreeDotMenu')[1], /onEdit && \{ label:/, 'ThreeDotMenu drops Edit when no handler is passed')
 console.log('PASS Customers, Suppliers and Delivery withhold Add and Edit without the action; the real DetailModal renders accordingly')

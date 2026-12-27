@@ -102,6 +102,7 @@ interface AppContextValue {
   getPermissionTier: (key: string) => string
   fmtUSD: (value: unknown) => string
   fmtKHR: (value: unknown) => string
+  navigateTo: (pageId: string, anchor?: string) => void
   user?: AppUser | null
 }
 
@@ -487,7 +488,6 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
             CustomerFormModal.tsx's own fix. */}
         <div className="sticky bottom-0 -mx-5 -mb-5 flex gap-3 border-t border-gray-200 bg-white px-5 pb-5 pt-4 dark:border-gray-700 dark:bg-gray-800">
           <button className="btn-primary flex-1" onClick={handleSubmit} disabled={saving}>{saving ? (t('saving') || 'Saving...') : t('save')}</button>
-          <button className="btn-secondary" onClick={onClose} disabled={saving}>{t('cancel')}</button>
         </div>
       </div>
       {confirmOpen ? (
@@ -516,7 +516,7 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
 
 function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: SuppliersTabProps) {
   const [pagerHost, setPagerHost] = useState<HTMLDivElement | null>(null)
-  const { can, user, getPermissionTier, fmtUSD, fmtKHR, language } = useApp()
+  const { can, user, getPermissionTier, fmtUSD, fmtKHR, language, navigateTo } = useApp()
   // routes/contacts.ts 403s DELETE and POST /bulk-delete-jobs outright for
   // the Review Required tier rather than queueing them, so those controls
   // are withheld instead of rendered and then failing on click. Add stays
@@ -580,6 +580,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: S
     if (!initialSearch || initialSearch === appliedInitialSearchRef.current) return
     appliedInitialSearchRef.current = initialSearch
     setSearch(initialSearch)
+    setSection('directory')
   }, [initialSearch])
   const [modal, setModal] = useState<ContactModal>(null)
   const [section, setSection] = useState<SupplierSection>('directory')
@@ -1241,7 +1242,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: S
     <div className="flex flex-col gap-3">
       {section !== 'directory' ? (
         <Suspense fallback={<>{sectionTabs}<div className="py-6 text-center text-sm text-gray-400">{tr('loading', 'Loading...', 'កំពុងផ្ទុក...')}</div></>}>
-          <SupplierInvoicesSection t={t} view={section} leading={sectionTabs} />
+          <SupplierInvoicesSection t={t} view={section} leading={sectionTabs} onSupplier={(name) => { setSection('directory'); setSearch(name) }} />
         </Suspense>
       ) : (
       <>
@@ -1601,6 +1602,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: S
             fetchPurchases={async (id, params) => (await loadContactReadTransportModule()).getSupplierPurchases(id, params)}
             onClose={() => setModal('detail')}
             t={t}
+            navigate={(page, anchor) => { setModal(null); navigateTo(page, anchor) }}
           />
         </Suspense>
       ) : null}

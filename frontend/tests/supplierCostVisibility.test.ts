@@ -49,7 +49,7 @@ function load(name: string, state: Record<string, unknown> = {}): any {
     if (id === 'react') return { ...React, useState: (initial: any) => [typeof initial === 'function' ? initial() : initial, noop], useEffect: noop, useMemo: (fn: any) => fn(), useCallback: (fn: any) => fn, useRef: (current: any) => ({ current }) }
     if (id === 'react/jsx-runtime') return require(id)
     if (id.includes('CostValue')) return CostValue
-    if (id.includes('AppContext')) return { useApp: () => ({ user }) }
+    if (id.includes('AppContext')) return { useApp: () => ({ user, fmtUSD: (value: unknown) => `$${Number(value).toFixed(2)}` }) }
     if (id.includes('acquisitionCostAccess')) return { canViewAcquisitionCosts }
     if (id.includes('useStockInInvoiceReport')) {
       // Execute the real scoped hook, supplying already-loaded state just as

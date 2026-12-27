@@ -104,6 +104,7 @@ interface AppContextValue {
   getPermissionTier: (key: string) => string
   fmtUSD: (value: unknown) => string
   fmtKHR: (value: unknown) => string
+  navigateTo: (pageId: string, anchor?: string) => void
   user?: AppUser | null
 }
 
@@ -313,7 +314,7 @@ type CustomerSection = 'directory' | 'invoices'
 
 function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: CustomersTabProps) {
   const [pagerHost, setPagerHost] = useState<HTMLDivElement | null>(null)
-  const { can, user, getPermissionTier, fmtUSD, fmtKHR, language, settings } = useApp()
+  const { can, user, getPermissionTier, fmtUSD, fmtKHR, language, settings, navigateTo } = useApp()
   // Off: the membership id stays, balances are not shown (the Worker answers zeros without reading the ledgers).
   const pointsOn = isLoyaltyPointsOn(settings?.loyalty_points_enabled)
   const savingGate = useSavingGate()
@@ -372,6 +373,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
     if (!initialSearch || initialSearch === appliedInitialSearchRef.current) return
     appliedInitialSearchRef.current = initialSearch
     setSearch(initialSearch)
+    setSection('directory')
   }, [initialSearch])
   const [modal, setModal] = useState<ContactModal>(null)
   useEffect(() => {
@@ -1117,7 +1119,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
     <div className="flex flex-col gap-3">
       {showInvoices ? (
         <Suspense fallback={<>{sectionTabs}<div className="py-6 text-center text-sm text-gray-400">{tr(t, 'loading', 'Loading...')}</div></>}>
-          <ArInvoicesSection t={t} leading={sectionTabs} />
+          <ArInvoicesSection t={t} leading={sectionTabs} onCustomer={(name) => { setSection('directory'); setSearch(name) }} />
         </Suspense>
       ) : (
       <>
@@ -1521,6 +1523,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
             customerName={String(selected.name || '')}
             t={t}
             onClose={() => setModal('detail')}
+            navigate={(page, anchor) => { setModal(null); navigateTo(page, anchor) }}
           />
         </Suspense>
       ) : null}

@@ -21,6 +21,8 @@ import PaginationControls, { clampPage, DEFAULT_PAGE_SIZE, TopPager } from '../s
 import InvoiceLedgerSummary from './InvoiceLedgerSummary.tsx'
 import InvoiceDetailFloat from './InvoiceDetailFloat.tsx'
 import CopyableId from '../shared/CopyableId.tsx'
+import EntityLink from '../shared/EntityLink.tsx'
+import { saleLinkTarget } from '../sales/salesFocus.ts'
 
 type TranslateFn = (key: string) => string | undefined
 
@@ -74,6 +76,8 @@ type ArPayload = {
 type ArInvoicesSectionProps = {
   t: TranslateFn
   leading?: ReactNode
+  /** Shows a customer's own row in the directory. */
+  onCustomer?: (name: string) => void
 }
 
 const AR_OPTIONAL_COLUMNS: TableColumnDef[] = [
@@ -82,8 +86,8 @@ const AR_OPTIONAL_COLUMNS: TableColumnDef[] = [
   { key: 'vat', label: 'VAT', defaultVisible: false },
 ]
 
-export default function ArInvoicesSection({ t, leading }: ArInvoicesSectionProps) {
-  const { notify } = useApp() as Pick<AppContextCoreValue, 'notify'>
+export default function ArInvoicesSection({ t, leading, onCustomer }: ArInvoicesSectionProps) {
+  const { notify, fmtUSD, navigateTo } = useApp() as Pick<AppContextCoreValue, 'notify' | 'fmtUSD' | 'navigateTo'>
   const tr = (key: string, fallback: string): string => t(key) || fallback
   const sizing = useContactColumns('contacts_customer_invoices')
   const head = (key: string, label: string, align = '') => (
@@ -159,7 +163,12 @@ export default function ArInvoicesSection({ t, leading }: ArInvoicesSectionProps
   const totalInvoices = Number(data?.total_invoices) || 0
   const ledgerReady = data?.ledger_ready !== false
 
-  const money = (value: unknown): string => `$${(Number(value) || 0).toFixed(2)}`
+  const money = (value: unknown): string => fmtUSD(Number(value) || 0)
+  const customerName = (row: ArInvoice) => {
+    const name = String(row.customer_name || '').trim()
+    if (!name || !onCustomer) return row.customer_name || '--'
+    return <EntityLink page="contacts" anchor="hub:contacts:customers" search={name} navigate={() => { setDetail(null); onCustomer(name) }} className="-my-2 inline-block py-2">{name}</EntityLink>
+  }
   // The open receivable may not survive the new filter, so the float closes
   // with the list it was opened from rather than outliving its row.
   const changeFilter = (apply: () => void) => { apply(); setPage(1); setDetail(null) }
@@ -315,7 +324,7 @@ export default function ArInvoicesSection({ t, leading }: ArInvoicesSectionProps
                         onClick={() => setDetail(row)}
                       >
                         <td className="whitespace-nowrap px-3 py-2 text-gray-800 dark:text-gray-100"><time dateTime={row.invoice_date}>{fmtDate(row.invoice_date)}</time></td>
-                        <td className="px-3 py-2 text-gray-800 dark:text-gray-100">{row.customer_name || '--'}</td>
+                        <td className="px-3 py-2 text-gray-800 dark:text-gray-100">{customerName(row)}</td>
                         {cols.isVisible('invoice_no') ? (
                           <td className="whitespace-nowrap px-3 py-2 text-gray-500">
                             {row.invoice_no || '--'}
@@ -342,11 +351,11 @@ export default function ArInvoicesSection({ t, leading }: ArInvoicesSectionProps
                   tabIndex={0}
                   className="cursor-pointer rounded-xl border border-gray-200 px-3 py-2 active:bg-gray-50 dark:border-gray-700 dark:active:bg-gray-700/40"
                   onClick={() => setDetail(row)}
-                  onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setDetail(row) } }}
+                  onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setDetail(row) } }}
                 >
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     <time dateTime={row.invoice_date} className="whitespace-nowrap text-xs leading-5 tabular-nums text-gray-500">{fmtDate(row.invoice_date)}</time>
-                    <span className="min-w-0 flex-1 detail-scroll-text text-sm leading-6 text-gray-900 dark:text-white">{row.customer_name || '--'}</span>
+                    <span className="min-w-0 flex-1 detail-scroll-text text-sm leading-6 text-gray-900 dark:text-white">{customerName(row)}</span>
                     <span className="text-sm font-semibold leading-6 tabular-nums text-gray-900 dark:text-white">{money(row.total_amount_usd)}</span>
                   </div>
                   <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -391,7 +400,7 @@ export default function ArInvoicesSection({ t, leading }: ArInvoicesSectionProps
               title: tr('details', 'Details'),
               facts: [
                 { key: 'invoice_date', label: tr('invoice_date', 'Invoice date'), value: <time dateTime={detail.invoice_date}>{fmtDate(detail.invoice_date)}</time> },
-                { key: 'customer', label: tr('customer', 'Customer'), value: detail.customer_name || '--' },
+                { key: 'customer', label: tr('customer', 'Customer'), value: customerName(detail) },
                 { key: 'customer_code', label: tr('customer_code', 'Customer code'), value: detail.customer_code || '--' },
                 { key: 'legacy_id', label: tr('legacy_record_id', 'Legacy record id'), value: `#${detail.legacy_id}` },
               ],
@@ -422,12 +431,9 @@ export default function ArInvoicesSection({ t, leading }: ArInvoicesSectionProps
                     key: 'matched_sale',
                     label: tr('ar_matched_sale', 'Matching sale'),
                     value: (
-                      <CopyableId
-                        value={detail.matched_receipt_number}
-                        copyLabel={tr('copy', 'Copy')}
-                        copiedLabel={tr('copied', 'Copied')}
-                        valueClassName="text-sm leading-6 text-gray-900 dark:text-white"
-                      />
+                      <EntityLink page="sales" anchor="hub:sales:sales" {...saleLinkTarget(null, detail.matched_receipt_number)} navigate={(page, anchor) => { setDetail(null); navigateTo(page, anchor) }} className="-my-2 inline-block py-2">
+                        {detail.matched_receipt_number}
+                      </EntityLink>
                     ),
                   }]
                 : undefined,

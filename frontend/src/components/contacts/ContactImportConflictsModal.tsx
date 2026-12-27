@@ -11,6 +11,8 @@ import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js'
 import Search from 'lucide-react/dist/esm/icons/search.js'
 import Modal from '../shared/Modal'
 import AppSelect from '../shared/AppSelect'
+import FilterMenu from '../shared/FilterMenu'
+import { togglePick } from '../../utils/filterPicks.ts'
 import PaginationControls, { TopPager } from '../shared/PaginationControls'
 import { getImportJobReview, updateImportJobDecisions } from '../../api/importJobsTransport'
 import {
@@ -109,7 +111,9 @@ export default function ContactImportConflictsModal({ jobId, entityLabel, t, not
   const [unresolvedTotal, setUnresolvedTotal] = useState(0)
   const [searchDraft, setSearchDraft] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
-  const [conflictFilter, setConflictFilter] = useState<ConflictFilter>('all')
+  // Several of each; none or both is All.
+  const [typePicks, setTypePicks] = useState<string[]>([])
+  const conflictFilter: ConflictFilter = typePicks.length === 1 ? typePicks[0] as ConflictFilter : 'all'
   const [sort, setSort] = useState<ReviewSort>('name_asc')
 
   useEffect(() => {
@@ -449,16 +453,19 @@ export default function ContactImportConflictsModal({ jobId, entityLabel, t, not
                   className="w-full rounded-lg border border-gray-200 bg-white py-2 pl-8 pr-3 text-sm dark:border-zinc-700 dark:bg-zinc-900"
                 />
               </label>
-              <AppSelect
-                value={conflictFilter}
-                onChange={(value) => { setConflictFilter(value as ConflictFilter); setPage(1) }}
-                ariaLabel={tr('contacts_import_conflicts_filter', 'Conflict type')}
-                options={[
-                  { value: 'all', label: tr('contacts_import_conflicts_filter_all', 'All conflicts') },
-                  { value: 'name', label: tr('contacts_import_conflicts_filter_name', 'Name conflicts') },
-                  { value: 'phone', label: tr('contacts_import_conflicts_filter_phone', 'Phone conflicts') },
-                ]}
-                buttonClassName="w-full px-2.5 py-2 text-sm"
+              <FilterMenu
+                label={tr('filters', 'Filters')}
+                activeCount={Number(conflictFilter !== 'all')}
+                sections={[{
+                  id: 'type', label: tr('contacts_import_conflicts_filter', 'Conflict type'), multiple: true,
+                  options: [
+                    { id: 'all', label: tr('all', 'All'), active: !typePicks.length, onClick: () => { setTypePicks([]); setPage(1) } },
+                    ...([['name', tr('contacts_import_conflicts_filter_name', 'Name conflicts')], ['phone', tr('contacts_import_conflicts_filter_phone', 'Phone conflicts')]] as const).map(([value, label]) => (
+                      { id: value, label, active: typePicks.includes(value), onClick: () => { setTypePicks((current) => togglePick(current, value)); setPage(1) } }
+                    )),
+                  ],
+                }]}
+                compact
               />
               <AppSelect
                 value={sort}
@@ -713,11 +720,6 @@ export default function ContactImportConflictsModal({ jobId, entityLabel, t, not
                 : ''}
           </span>
           <div className="flex gap-2">
-            {onConfirm ? (
-              <button type="button" className="btn-secondary px-3 py-1.5 text-sm" disabled={confirming} onClick={onClose}>
-                {tr('contacts_import_review_later', 'Review later')}
-              </button>
-            ) : null}
             <button
               type="button"
               className="btn-primary px-3 py-1.5 text-sm"

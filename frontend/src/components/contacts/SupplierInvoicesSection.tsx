@@ -27,16 +27,17 @@ type SupplierInvoicesSectionProps = {
   view: 'stock_in' | 'ap'
   /** The Suppliers tab's section chips, drawn in the ledger's own controls row. */
   leading?: ReactNode
+  onSupplier?: (name: string) => void
 }
 
-export default function SupplierInvoicesSection({ t, view, leading }: SupplierInvoicesSectionProps) {
+export default function SupplierInvoicesSection({ t, view, leading, onSupplier }: SupplierInvoicesSectionProps) {
   const tr = (key: string, fallback: string): string => t(key) || fallback
   const note = tr('supplier_invoices_hint', 'Both supplier ledgers in one place. Stock-In lists what was received (product lines, received date, cost, remaining). AP lists the old billing documents (invoice number, due date, VAT, paid, outstanding). They are separate records with no shared invoice number, so each keeps its own full detail rather than being forced into one table.')
 
   return (
     <Suspense fallback={<>{leading}<div className="py-6 text-center text-sm text-gray-400">{tr('loading', 'Loading...')}</div></>}>
       {view === 'ap'
-        ? <ApInvoicesSection t={t} leading={leading} note={note} />
+        ? <ApInvoicesSection t={t} leading={leading} note={note} onSupplier={onSupplier} />
         : <StockInInvoicesSection t={t} leading={leading} note={note} />}
     </Suspense>
   )

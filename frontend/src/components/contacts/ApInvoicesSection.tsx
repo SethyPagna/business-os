@@ -23,6 +23,7 @@ import PaginationControls, { clampPage, DEFAULT_PAGE_SIZE, TopPager } from '../s
 import InvoiceLedgerSummary from './InvoiceLedgerSummary.tsx'
 import InvoiceDetailFloat from './InvoiceDetailFloat.tsx'
 import CopyableId from '../shared/CopyableId.tsx'
+import EntityLink from '../shared/EntityLink.tsx'
 
 type TranslateFn = (key: string) => string | undefined
 
@@ -72,10 +73,12 @@ type ApInvoicesSectionProps = {
   leading?: ReactNode
   /** What this ledger is, shown behind the (i) mark. */
   note?: string
+  /** Shows a supplier's own row in the directory. */
+  onSupplier?: (name: string) => void
 }
 
-export default function ApInvoicesSection({ t, leading, note }: ApInvoicesSectionProps) {
-  const { user, notify } = useApp() as Pick<AppContextCoreValue, 'user' | 'notify'>
+export default function ApInvoicesSection({ t, leading, note, onSupplier }: ApInvoicesSectionProps) {
+  const { user, notify, fmtUSD } = useApp() as Pick<AppContextCoreValue, 'user' | 'notify' | 'fmtUSD'>
   const canViewCosts = canViewAcquisitionCosts(user)
   const tr = (key: string, fallback: string): string => t(key) || fallback
   const sizing = useContactColumns('contacts_supplier_bills')
@@ -153,7 +156,13 @@ export default function ApInvoicesSection({ t, leading, note }: ApInvoicesSectio
   const supplierOptions = Array.isArray(data?.meta?.suppliers) ? data!.meta!.suppliers! : []
   const totalInvoices = Number(data?.total_invoices) || 0
 
-  const money = (value: unknown): string => `$${(Number(value) || 0).toFixed(2)}`
+  const money = (value: unknown): string => fmtUSD(Number(value) || 0)
+  const supplierName = (row: ApInvoice) => {
+    const name = String(row.supplier_name || '').trim()
+    const shown = supplierDisplay(row.supplier_name, tr)
+    if (!name || !onSupplier) return shown
+    return <EntityLink page="contacts" anchor="hub:contacts:suppliers" search={name} navigate={() => { setDetail(null); onSupplier(name) }} className="-my-2 inline-block py-2">{shown}</EntityLink>
+  }
 
   const changeFilter = (apply: () => void) => {
     apply()
@@ -187,8 +196,10 @@ export default function ApInvoicesSection({ t, leading, note }: ApInvoicesSectio
   const invoiceLabel = (row: ApInvoice): string => String(row.invoice_no || '').trim() || `#${row.legacy_id}`
 
   const statusChip = (row: ApInvoice) => {
-    if (!canViewCosts) return <span className="text-xs text-gray-500">{row.status || tr('not_recorded', 'Not recorded')}</span>
-    if (Number(row.outstanding_balance_usd) > 0) {
+    // Without cost view there is no balance, so the old system's status word decides the mark.
+    const word = String(row.status || '').trim().toLowerCase()
+    if (!canViewCosts && word !== 'paid' && word !== 'outstanding') return <span className="text-xs text-gray-500">{row.status || tr('not_recorded', 'Not recorded')}</span>
+    if (canViewCosts ? Number(row.outstanding_balance_usd) > 0 : word === 'outstanding') {
       return (
         <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
           {tr('ap_outstanding', 'Outstanding')}
@@ -229,7 +240,7 @@ export default function ApInvoicesSection({ t, leading, note }: ApInvoicesSectio
           label={tr('filters', 'Filters')}
           activeCount={Number(branchPicks.length > 0) + Number(supplierPicks.length > 0) + Number(statusPicks.length > 0)}
           sections={[
-            {
+            branchFilterOptions.length > 1 && {
               id: 'branch', label: tr('branch', 'Branch'), multiple: true,
               options: [
                 { id: 'branch-all', label: tr('all', 'All'), active: !branchPicks.length, onClick: () => changeFilter(() => setBranchPicks([])) },
@@ -320,7 +331,7 @@ export default function ApInvoicesSection({ t, leading, note }: ApInvoicesSectio
                     >
                       <td className="whitespace-nowrap px-3 py-2 text-gray-800 dark:text-gray-100"><time dateTime={row.invoice_date}>{fmtDate(row.invoice_date)}</time></td>
                       <td className="px-3 py-2 text-gray-500">{branchLabel(row.source_branch)}</td>
-                      <td className="px-3 py-2 text-gray-800 dark:text-gray-100">{supplierDisplay(row.supplier_name, tr)}</td>
+                      <td className="px-3 py-2 text-gray-800 dark:text-gray-100">{supplierName(row)}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-gray-500">
                         {row.invoice_no || '--'}
                         <span className="ml-1 text-[10px] text-gray-400">#{row.legacy_id}</span>
@@ -345,11 +356,11 @@ export default function ApInvoicesSection({ t, leading, note }: ApInvoicesSectio
                   tabIndex={0}
                   className="cursor-pointer rounded-xl border border-gray-200 px-3 py-2 active:bg-gray-50 dark:border-gray-700 dark:active:bg-gray-700/40"
                   onClick={() => setDetail(row)}
-                  onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setDetail(row) } }}
+                  onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setDetail(row) } }}
                 >
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     <time dateTime={row.invoice_date} className="whitespace-nowrap text-xs leading-5 tabular-nums text-gray-500">{fmtDate(row.invoice_date)}</time>
-                    <span className="min-w-0 flex-1 detail-scroll-text text-sm leading-6 text-gray-900 dark:text-white">{supplierDisplay(row.supplier_name, tr)}</span>
+                    <span className="min-w-0 flex-1 detail-scroll-text text-sm leading-6 text-gray-900 dark:text-white">{supplierName(row)}</span>
                     {canViewCosts ? <span className="text-sm font-semibold leading-6 tabular-nums text-gray-900 dark:text-white">{money(row.total_amount_usd)}</span> : null}
                   </div>
                   <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -396,7 +407,7 @@ export default function ApInvoicesSection({ t, leading, note }: ApInvoicesSectio
                 { key: 'due_date', label: tr('due_date', 'Due date'), value: detail.due_date ? <time dateTime={detail.due_date}>{fmtDate(detail.due_date)}</time> : '--' },
                 { key: 'term_days', label: tr('term_days', 'Payment terms (days)'), value: detail.term_days == null ? '--' : String(detail.term_days) },
                 { key: 'branch', label: tr('branch', 'Branch'), value: branchLabel(detail.source_branch) },
-                { key: 'supplier', label: tr('supplier', 'Supplier'), value: supplierDisplay(detail.supplier_name, tr) },
+                { key: 'supplier', label: tr('supplier', 'Supplier'), value: supplierName(detail) },
                 { key: 'legacy_id', label: tr('legacy_record_id', 'Legacy record id'), value: `#${detail.legacy_id}` },
               ],
             },

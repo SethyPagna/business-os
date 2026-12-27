@@ -487,7 +487,6 @@ function DeliveryForm({ contact, onSave, onUseExisting, onClose, t }: DeliveryFo
             CustomerFormModal.tsx's own fix. */}
         <div className="sticky bottom-0 -mx-5 -mb-5 flex gap-3 border-t border-gray-200 bg-white px-5 pb-5 pt-4 dark:border-gray-700 dark:bg-gray-800">
           <button type="button" className="btn-primary flex-1" onClick={handleSave} disabled={saving}>{saving ? (t('saving') || 'Saving...') : t('save')}</button>
-          <button type="button" className="btn-secondary" onClick={onClose} disabled={saving}>{t('cancel')}</button>
         </div>
       </div>
       {confirmOpen ? (

@@ -589,7 +589,7 @@ runTest('the allowlist mechanisms are the real ones', () => {
 // stops being rendered at all.
 const SCROLLED_VALUES: Array<[string, string]> = [
   // product names
-  ['components/contacts/SupplierPurchasesModal.tsx', "batch.product_name || '--'"],
+  ['components/contacts/SupplierPurchasesModal.tsx', 'productName(batch)'],
   ['components/catalog/CatalogEditorSurface.tsx', 'product.name'],
   ['components/sales/ExportModal.tsx', 'row.product_name'],
   ['components/returns/EditReturnModal.tsx', 'item.product_name'],
@@ -600,8 +600,8 @@ const SCROLLED_VALUES: Array<[string, string]> = [
   ['components/contacts/CustomersTab.tsx', 'customerRow.name'],
   ['components/contacts/SuppliersTab.tsx', 'supplier.name'],
   ['components/contacts/DeliveryTab.tsx', 'contact.name'],
-  ['components/contacts/ApInvoicesSection.tsx', 'supplierDisplay(row.supplier_name, tr)'],
-  ['components/contacts/ArInvoicesSection.tsx', "row.customer_name || '--'"],
+  ['components/contacts/ApInvoicesSection.tsx', 'supplierName(row)'],
+  ['components/contacts/ArInvoicesSection.tsx', 'customerName(row)'],
   ['components/contacts/StockInInvoicesSection.tsx', 'supplierLabel(group)'],
   ['components/pos/POS.tsx', 'active.customer.name'],
   ['components/pos/POS.tsx', 'active.selectedDelivery.name'],

@@ -16,6 +16,7 @@ import { useStockInInvoiceReport, groupKeyOf, LINE_PAGE_SIZE, type InvoiceGroup,
 import InvoiceLedgerSummary from './InvoiceLedgerSummary.tsx'
 import InvoiceDetailFloat from './InvoiceDetailFloat.tsx'
 import CopyableId from '../shared/CopyableId.tsx'
+import EntityLink from '../shared/EntityLink.tsx'
 import { batchDisplayLabel } from '../../utils/batchLabel.ts'
 import { stockInInvoiceBranchNames, stockInReportBranchOptions } from '../../utils/stockInInvoiceBranches.ts'
 import { LotSupplierBar, mayAttributeLots, supplierMissing, useLotSupplier } from './StockInSupplierSet.tsx'
@@ -44,7 +45,7 @@ type StockInInvoicesSectionProps = {
 }
 
 export default function StockInInvoicesSection({ t, leading, note }: StockInInvoicesSectionProps) {
-  const { user, notify } = useApp() as { user: any; notify: (message: string, tone?: string) => void }
+  const { user, notify, navigateTo } = useApp() as { user: any; notify: (message: string, tone?: string) => void; navigateTo: (pageId: string, anchor?: string) => void }
   const canViewCosts = canViewAcquisitionCosts(user)
   const maySetSupplier = mayAttributeLots(user)
   const tr = (key: string, fallback: string): string => t(key) || fallback
@@ -70,6 +71,11 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
   })
   const lotSupplier = useLotSupplier({ t, notify, onRead: reload })
   const openGroup = (group: InvoiceGroup) => { lotSupplier.reset(); openInvoice(group) }
+  // A supplier picked and not saved is not lost to a link: names are plain text until it is saved or discarded.
+  const productName = (line: InvoiceLine) => {
+    if (!line.product_name || lotSupplier.dirty) return line.product_name || '--'
+    return <EntityLink page="products" anchor="hub:products:products" search={line.product_name} navigate={(target, anchor) => { closeGroup(); navigateTo(target, anchor) }} className="-my-2 inline-block py-2">{line.product_name}</EntityLink>
+  }
   const setSupplierMark = (group: InvoiceGroup) => maySetSupplier && supplierMissing(group.supplier_key) ? (
     <span data-set-supplier="" className="ml-2 inline-block whitespace-nowrap rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
       {tr('set_supplier', 'Set supplier')}
@@ -156,7 +162,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
           label={tr('filters', 'Filters')}
           activeCount={Number(branchPicks.length > 0) + Number(supplierPicks.length > 0)}
           sections={[
-            {
+            branches.length > 1 && {
               id: 'branch', label: tr('branch', 'Branch'), multiple: true,
               options: [
                 { id: 'branch-all', label: tr('all', 'All'), active: !branchPicks.length, onClick: () => changeFilter(() => setBranchPicks([])) },
@@ -394,7 +400,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                                   </label>
                                 </td>
                               ) : null}
-                              <td className="px-3 py-2 leading-6 text-gray-800 dark:text-gray-100">{line.product_name || '--'}</td>
+                              <td className="px-3 py-2 leading-6 text-gray-800 dark:text-gray-100">{productName(line)}</td>
                               <td className="px-3 py-2 leading-6 text-gray-500">
                                 {line.barcode ? (
                                   <CopyableId value={line.barcode} copyLabel={tr('copy', 'Copy')} copiedLabel={tr('copied', 'Copied')} valueClassName="text-xs leading-5 text-gray-500" />

@@ -353,12 +353,10 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
 
         {/* Sticky footer, same reasoning/pattern as ProductForm.tsx and
             FeeForm.tsx's own fix (see their comments): pinned to the
-            bottom of Modal.tsx's scrollable area so Save/Cancel stay
+            bottom of Modal.tsx's scrollable area so Save stays
             reachable without scrolling to the end of a long form. */}
         <div className="sticky bottom-0 -mx-5 -mb-5 flex flex-col gap-3 border-t border-gray-200 bg-white px-5 pb-5 pt-4 dark:border-gray-700 dark:bg-gray-800 sm:flex-row">
-          <button className="btn-primary flex-1" onClick={handleSubmit} disabled={saving || !!savingBlockedText} aria-describedby={savingBlockedText ? 'customer-saving-blocked' : undefined}>{saving ? tr(t, 'saving', 'Saving...') : tr(t, 'save', 'Save')}</button>
-          <button className="btn-secondary" onClick={onClose} disabled={saving}>{tr(t, 'cancel', 'Cancel')}</button>
-        </div>
+          <button className="btn-primary flex-1" onClick={handleSubmit} disabled={saving || !!savingBlockedText} aria-describedby={savingBlockedText ? 'customer-saving-blocked' : undefined}>{saving ? tr(t, 'saving', 'Saving...') : tr(t, 'save', 'Save')}</button>        </div>
       </div>
       {confirmOpen ? (
         <ConfirmDialog

@@ -664,17 +664,17 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
           } catch { /* header-only or malformed preview stays empty */ }
           return previewRows.length ? (
             <div className="max-h-40 overflow-auto rounded-lg border border-gray-200 dark:border-zinc-700">
-              <table className="w-full text-left text-[11px]">
-                <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800">
+              <table className="list-table w-full text-left text-[11px]">
+                <thead className="sticky top-0">
                   <tr>
                     {previewColumns.map((column) => (
-                      <th key={column} className="whitespace-nowrap px-2 py-1 font-medium text-slate-500 dark:text-slate-400">{column}</th>
+                      <th key={column} className="whitespace-nowrap px-2 py-1">{column}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   {previewRows.map((row, index) => (
-                    <tr key={index} className="border-t border-gray-100 dark:border-zinc-800">
+                    <tr key={index}>
                       {previewColumns.map((column) => (
                         <td key={column} className="whitespace-nowrap px-2 py-1 text-slate-600 dark:text-slate-300">{String(row[column] ?? '')}</td>
                       ))}
@@ -760,7 +760,6 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
           <button type="button" className="btn-primary flex-1" disabled={!canImportContacts || loading || analyzingCsv || readingFile || !rowCount} onClick={handleImport}>
             {loading ? (t('importing') || 'Importing...') : readingFile ? tr('import_reading_file', 'Reading file...') : analyzingCsv ? tr('contacts_import_checking', 'Checking...') : tr('contacts_import_button', 'Import')}
           </button>
-          <button type="button" className="btn-secondary" onClick={onClose}>{t('close') || 'Close'}</button>
         </div>
       </div>
       )}
