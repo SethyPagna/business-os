@@ -9,7 +9,8 @@ import { hasPermission, hasAnyPermission, isActionBlocked, getActionTier } from 
 import { audit } from '../lib/audit'
 import { sanitizeOriginalFileName, buildUniqueStoredName, getMediaType } from '../lib/fileAssets'
 import { classifyImportUpload, validateUploadedBuffer, EMBEDDED_MARKUP_MESSAGE, MISMATCHED_UPLOAD_MESSAGE, UNSUPPORTED_IMAGE_MESSAGE, UNSUPPORTED_UPLOAD_MESSAGE } from '../lib/uploadSecurity'
-import { IMPORT_SAME_FILE_POLICY_KEYS, earlierImportOfFile, importFileHash, noNewerImportOfFile, sameFileRefusal, type EarlierImport } from '../lib/importSameFile'
+import { keepImportInHistory } from '../lib/stockSheetWritten'
+import { IMPORT_SAME_FILE_POLICY_KEYS, lastUseOfFile, importFileHash, noNewerImportOfFile, sameFileRefusal, type EarlierImport } from '../lib/importSameFile'
 import { runImportAnalyze, runImportApply, buildErrorsCsv, loadAndClassify, judgeChosenRows, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
 import { IMPORT_BRANCH_REDIRECT_POLICY_KEY } from '../lib/importBranchAuthority'
 import { IMPORT_READ_AGAIN, importAnalysisIsOld, planImport, planImportStock, stockToZeroRefusal } from '../lib/importStockPlan'
@@ -328,8 +329,8 @@ async function sameFileBefore(c: any, job: Record<string, unknown>): Promise<{ e
   const sales = job.type === 'sales'
   if (!sales && !isStockAdjustImportType(String(job.type || ''))) return { earlier: null, harmless: true }
   const db = getDb(c.env)
-  const earlier = await earlierImportOfFile(db, { id: String(job.id), type: String(job.type) }, safeJsonParse<Record<string, unknown>>(job.policy_json as string, {}))
-  if (!earlier || earlier.counted) return { earlier, harmless: false }
+  const earlier = (await lastUseOfFile(db, { id: String(job.id), type: String(job.type) }, safeJsonParse<Record<string, unknown>>(job.policy_json as string, {})))?.earlier
+  if (!earlier || earlier.counted) return { earlier: earlier ?? null, harmless: false }
   if (sales) {
     // Receipts with a number are known by it (salesImportPresent.ts); the question is for the sales that have none.
     const books = await db.staging.prepare("SELECT 1 AS hit FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action='create' LIMIT 1").get({ id: job.id })
@@ -1700,7 +1701,7 @@ app.post('/:id/cancel', async (c) => {
   return c.json({ success: true, job: serializeJob(cancelled || job) })
 })
 
-async function deleteJobData(c: any, id: string) {
+async function deleteJobData(c: any, id: string, type: string) {
   const db = await getImportFencedDb(c.env)
   const files = await db.prepare(`SELECT stored_path, file_asset_id FROM import_job_files WHERE job_id = @id`).all<{ stored_path: string; file_asset_id: number | null }>({ id })
   for (const file of files) {
@@ -1722,6 +1723,7 @@ async function deleteJobData(c: any, id: string) {
   // between them) would strand the staging rows with no parent -- an orphan no
   // automatic sweep reaches. Staging-first means a mid-failure leaves the job
   // reachable, and retention re-cleans it (a staging re-delete is a no-op).
+  await keepImportInHistory(db, id, type)
   await db.staging.batch(importJobStagingDeleteStatements(id))
   await db.batch(importJobFullDeleteStatements(id))
 }
@@ -1739,7 +1741,7 @@ async function handleDelete(c: any) {
   if (!force && ['analyzing', 'applying', 'cancelling'].includes(status)) {
     return c.json({ success: false, error: 'Import is still stopping. Wait for it to settle or pass force=true.', code: 'import_still_stopping' }, 409)
   }
-  await deleteJobData(c, id)
+  await deleteJobData(c, id, String(job.type || ''))
   await auditImportEvent(c, 'import_job_delete', id, job, null, { source: 'api' })
   await bumpVersion(c.env, 'products') // the job leaves the bell's imports section (stamped with this version)
   return c.json({ success: true, deleted: true, id })
@@ -1803,7 +1805,8 @@ app.post('/:id/retry', async (c) => {
   await db.prepare(`
     UPDATE import_jobs SET status = 'queued', phase = 'queued', cancel_requested = 0,
       processed_rows = 0, failed_rows = 0, last_error = NULL,
-      policy_json = COALESCE(@policy, policy_json), updated_at = CURRENT_TIMESTAMP
+      policy_json = CASE WHEN processed_rows > 0 AND json_extract(policy_json, '$.apply_authorized_at') IS NOT NULL
+        THEN json_set(COALESCE(@policy, policy_json), '$.wrote_before', 1) ELSE COALESCE(@policy, policy_json) END, updated_at = CURRENT_TIMESTAMP
     WHERE id = @id
   `).run({ id, policy: mode === 'apply' ? JSON.stringify(policy) : null })
   await dispatchImportWork(c.env, { jobId: id, kind: mode })

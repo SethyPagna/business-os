@@ -3,6 +3,7 @@ import { getPlanLimits } from './planTier'
 import type { Env } from '../index'
 import { audit } from './audit'
 import { deleteObjectsBulk } from './r2'
+import { keepImportInHistory, noteWrittenSheetRows } from './stockSheetWritten'
 
 // K4 phase 1 (storage/jobs hardening): scheduled retention for import
 // artifacts, per the locked execution plan's policy:
@@ -231,13 +232,13 @@ export async function maybeRunScheduledImportRetention(env: Env): Promise<Import
     // ---- 24h tier: strip bulk detail, keep the summary row -------------
     const detailCutoff = sqliteTimestamp(Date.now() - detailHours * 60 * 60 * 1000)
     const detailJobs = await db.prepare(`
-      SELECT id FROM import_jobs
+      SELECT id, type FROM import_jobs
       WHERE status IN ${TERMINAL_STATUS_SQL}
         AND details_pruned_at IS NULL
         AND ${FINISHED_AT_SQL} < @cutoff
       ORDER BY ${FINISHED_AT_SQL} ASC
       LIMIT ${maxJobsPerTier}
-    `).all<{ id: string }>({ cutoff: detailCutoff })
+    `).all<{ id: string; type: string }>({ cutoff: detailCutoff })
 
     for (const job of detailJobs) {
       // R2 first, best-effort: a failed object delete is reported in the
@@ -260,6 +261,8 @@ export async function maybeRunScheduledImportRetention(env: Env): Promise<Import
       // This is the ONLY delete of those tables (they were removed from the
       // detail builder), so it is not redundant even in single-DB envs
       // (db.staging === db).
+      // What a counted sheet wrote is read from these rows: noted first, for the same file may come again.
+      if (job.type === 'stock_actions') await noteWrittenSheetRows(db, job.id)
       await db.staging.batch(importJobStagingDeleteStatements(job.id))
       await db.batch([
         ...importJobDetailDeleteStatements(job.id),
@@ -278,12 +281,12 @@ export async function maybeRunScheduledImportRetention(env: Env): Promise<Import
     // in one go -- the full list contains every detail statement.
     const summaryCutoff = sqliteTimestamp(Date.now() - summaryHours * 60 * 60 * 1000)
     const summaryJobs = await db.prepare(`
-      SELECT id FROM import_jobs
+      SELECT id, type FROM import_jobs
       WHERE status IN ${TERMINAL_STATUS_SQL}
         AND ${FINISHED_AT_SQL} < @cutoff
       ORDER BY ${FINISHED_AT_SQL} ASC
       LIMIT ${maxJobsPerTier}
-    `).all<{ id: string }>({ cutoff: summaryCutoff })
+    `).all<{ id: string; type: string }>({ cutoff: summaryCutoff })
 
     for (const job of summaryJobs) {
       const r2 = await deleteUnlinkedJobFiles(env, job.id)
@@ -293,6 +296,7 @@ export async function maybeRunScheduledImportRetention(env: Env): Promise<Import
       // parent import_jobs row -- so a cross-DB mid-failure leaves a still-
       // reachable job that retention re-selects and retries, never an orphaned
       // staging set with no parent (see the detail tier for the full rationale).
+      await keepImportInHistory(db, job.id, job.type)
       await db.staging.batch(importJobStagingDeleteStatements(job.id))
       await db.batch(importJobFullDeleteStatements(job.id))
       summaryDeleted += 1

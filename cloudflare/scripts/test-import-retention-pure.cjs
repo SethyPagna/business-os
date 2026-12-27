@@ -50,6 +50,12 @@ const planTier = loadModule('lib/planTier.ts', (id) => {
   throw new Error(`unexpected import in planTier.ts: ${id}`)
 })
 
+// What an import did with its file is kept when it is cleaned up: the real modules, on the real schema.
+const written = loadModule('lib/stockSheetWritten.ts', (id) => {
+  assert.strictEqual(id, './importSameFile')
+  return loadModule('lib/importSameFile.ts', () => ({ BUSINESS_UTC_OFFSET_MINUTES: 420 }))
+})
+
 const auditEvents = []
 let currentDb = null
 const retention = loadModule('lib/importRetention.ts', (id) => {
@@ -57,6 +63,7 @@ const retention = loadModule('lib/importRetention.ts', (id) => {
   if (id === './audit') return { audit: async (_env, _uid, _uname, action, _entity, _entityId, details) => { auditEvents.push({ action, details }) } }
   if (id === './r2') return r2
   if (id === './planTier') return planTier
+  if (id === './stockSheetWritten') return written
   return require(id)
 })
 
@@ -205,6 +212,32 @@ async function main() {
     assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM import_auto_merges`).get({}).n, 1, 'merge evidence must never be touched')
     assert.ok(bucket.deletedKeys.includes('imports/ancient/raw.csv'))
     assert.ok(!bucket.deletedKeys.some((k) => k.startsWith('uploads/library-copy-')), 'Library-linked files must never be deleted')
+  })
+
+  await check('a cleaned-up import leaves what it did with its file in the history, once; one that wrote nothing leaves no line', async () => {
+    const db = openDb(migrationSqls)
+    currentDb = db
+    const plan = (kind, direction) => JSON.stringify({ data: { plan: { rowNumber: 0, kind, saleGroupKey: null, branchActions: [{ branchId: 1, direction, quantity: direction === 'none' ? 0 : 2 }], conflicts: [] } } })
+    for (const [id, ago] of [['sheet', 2 * DAY], ['empty', 10 * DAY]]) {
+      seedJob(db, id, 'completed_with_errors', ago)
+      db.prepare(`UPDATE import_jobs SET type='stock_actions', processed_rows=@n, policy_json='{"stock_action_mode":"reconcile","file_hash":"abc","apply_authorized_at":"2026-12-01T02:00:00.000Z"}' WHERE id=@id`).run({ id, n: id === 'sheet' ? 3 : 0 })
+    }
+    for (const [row, action, kind, direction] of [[2, 'update', 'add', 'add'], [3, 'update', 'noop', 'none'], [4, 'error', 'lower', 'lower'], [5, 'update', 'lower', 'lower']]) {
+      db.prepare(`INSERT INTO import_job_rows (job_id, phase, row_number, action, identifier, result_json) VALUES ('sheet', 'apply', @row, @action, 'x', @json)`).run({ row, action, json: plan(kind, direction) })
+    }
+    db.prepare(`INSERT INTO import_stock_action_commits (job_id, action_key, action_kind, status) VALUES ('sheet', 'row:2:add:branch:1', 'add', 'applied')`).run({})
+    db.prepare(`INSERT INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value) VALUES ('sheet', 'stock_sheet_lower', 'row:5:0', 1)`).run({})
+    const lines = () => db.prepare(`SELECT action, entity, entity_id, details FROM audit_logs WHERE action='import_file_kept'`).all({})
+    const sweep = async () => { db.prepare(`DELETE FROM settings WHERE key='import_retention_last_run'`).run({}); const result = await retention.maybeRunScheduledImportRetention({ ASSETS: makeBucket() }); assert.strictEqual(result.skipped, false) }
+    await sweep()
+    assert.strictEqual(count(db, 'import_job_rows', 'sheet'), 0, 'the rows are cleaned up after a day')
+    assert.deepStrictEqual(lines(), [], 'an import that wrote nothing leaves no line; the other one is still there')
+    db.prepare(`UPDATE import_jobs SET finished_at=@t WHERE id='sheet'`).run({ t: agoTs(9 * DAY) })
+    await sweep(); await sweep()
+    assert.deepStrictEqual(lines().map((line) => [line.entity, line.entity_id, JSON.parse(line.details)]), [
+      ['import_job', 'file:stock_actions::reconcile::abc', { jobId: 'sheet', at: '2026-12-01T02:00:00.000Z', by: '', written: '1:2-3,5' }],
+    ])
+    assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM import_jobs`).get({}).n, 0)
   })
 
   await check('settings override: import_detail_retention_hours=1 prunes a 2h-old job', async () => {

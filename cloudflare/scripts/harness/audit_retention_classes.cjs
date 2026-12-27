@@ -260,6 +260,7 @@ const ROWS = [
   ['import_job', 'import_job_dismiss', PURGED],
   ['import_job', 'import_job_cancel', PURGED],
   ['import_job', 'import_job_delete', PURGED],
+  ['import_job', 'import_file_kept', PURGED],
   ['import_job', 'import_retention_auto_clean', PURGED],
   ['file', 'upload', PURGED],
   ['file', 'rename', PURGED],

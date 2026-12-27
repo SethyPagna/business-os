@@ -1,5 +1,5 @@
 import type { D1Compat } from './db'
-import { earlierImportOfFile } from './importSameFile'
+import { keepFileInHistory, lastUseOfFile } from './importSameFile'
 import type { StockActionPlan } from './stockActionResolver'
 
 // What a stock sheet has already written, row by row and branch by branch. Retry and Resume read the file again, and the same
@@ -47,6 +47,10 @@ export async function noteWrittenSheetRows(db: D1Compat, jobId: string): Promise
       if (plan.settled?.includes(branchId) || isWhole(rowNumber) || isAdded(rowNumber, branchId)) written.push(`${rowKey(rowNumber)}:${branchId}`)
     }
   }
+  await markWritten(db, jobId, written)
+}
+
+async function markWritten(db: D1Compat, jobId: string, written: readonly string[]): Promise<void> {
   if (!written.length) return
   await db.prepare(`INSERT OR IGNORE INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value) SELECT @id, @action, value, 1 FROM json_each(@written)`)
     .run({ id: jobId, action: WRITTEN, written: JSON.stringify(written) })
@@ -57,12 +61,42 @@ export async function takeOverWrittenSheetRows(db: D1Compat, jobId: string): Pro
   const job = await db.prepare('SELECT type, policy_json FROM import_jobs WHERE id=@id').get<{ type: string; policy_json: string | null }>({ id: jobId })
   let policy: Record<string, unknown> = {}
   try { policy = JSON.parse(job?.policy_json || '{}') ?? {} } catch { /* no policy, no earlier import */ }
-  const earlier = policy.stock_action_mode === 'reconcile' ? await earlierImportOfFile(db, { id: jobId, type: String(job?.type) }, policy) : null
-  if (!earlier) return
-  await noteWrittenSheetRows(db, earlier.id)
+  const last = policy.stock_action_mode === 'reconcile' ? await lastUseOfFile(db, { id: jobId, type: String(job?.type) }, policy) : null
+  if (!last) return
+  if (last.written) return markWritten(db, jobId, rowsOfRanges(last.written))
+  await noteWrittenSheetRows(db, last.earlier.id)
   await db.prepare(`INSERT OR IGNORE INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value)
-      SELECT @id, action_key, guard_key, 1 FROM import_stock_action_guards WHERE job_id=@earlier AND action_key=@action`).run({ id: jobId, earlier: earlier.id, action: WRITTEN })
+      SELECT @id, action_key, guard_key, 1 FROM import_stock_action_guards WHERE job_id=@earlier AND action_key=@action`).run({ id: jobId, earlier: last.earlier.id, action: WRITTEN })
 }
+
+/** Before an import and its ledgers are deleted: the same file must still be known, with the rows a counted sheet wrote. */
+export async function keepImportInHistory(db: D1Compat, jobId: string, type: string): Promise<void> {
+  if (type !== 'stock_actions') return keepFileInHistory(db, jobId, '')
+  await noteWrittenSheetRows(db, jobId)
+  const noted = await db.prepare('SELECT guard_key FROM import_stock_action_guards WHERE job_id=@id AND action_key=@action ORDER BY guard_key').all<{ guard_key: string }>({ id: jobId, action: WRITTEN })
+  await keepFileInHistory(db, jobId, rangesOfRows(noted.map((row) => row.guard_key)))
+}
+
+/** The noted rows as one short text, `branch:2-20,22;branch:...`, and back. */
+function rangesOfRows(keys: readonly string[]): string {
+  const byBranch = new Map<string, Array<[number, number]>>()
+  for (const key of keys) {
+    const [row, branch] = [Number(key.split(':')[0]), key.split(':')[1]]
+    const ranges = byBranch.get(branch) ?? []
+    byBranch.set(branch, ranges)
+    const last = ranges[ranges.length - 1]
+    if (last && last[1] + 1 === row) last[1] = row
+    else ranges.push([row, row])
+  }
+  return [...byBranch].map(([branch, ranges]) => `${branch}:${ranges.map(([from, to]) => from === to ? from : `${from}-${to}`).join(',')}`).join(';')
+}
+const rowsOfRanges = (text: string) => text.split(';').flatMap((part) => {
+  const [branch, ranges] = part.split(':')
+  return ranges.split(',').flatMap((range) => {
+    const [from, to] = range.split('-').map(Number)
+    return Array.from({ length: (to ?? from) - from + 1 }, (_, at) => `${rowKey(from + at)}:${branch}`)
+  })
+})
 
 /** `${row}:${branch}` of what is noted, for these rows of the file. */
 export async function readWrittenSheetRows(db: D1Compat, jobId: string, rowNumbers: readonly number[]): Promise<ReadonlySet<string>> {

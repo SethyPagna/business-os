@@ -32,7 +32,6 @@ import { planImportCountIncrease, planRemovalLotRecord, planReconcileBranchSnaps
 import { catalogCostRecomputeStatement, COST_MIRROR_COLUMNS, costMirrorSql, typedCostEntryBeforeWriteStatement } from './catalogCostRecompute'
 import { explicitCostReviewWritePlan } from './productCostReview'
 import { actorId, actorSnapshot } from './actorSnapshot'
-import { buildAuditStatement, changedFields } from './audit'
 import { multiplyMoney4, roundMoney4 } from './moneyPrecision'
 import { resolveMovementCostSnapshot, type MovementCostComponent, type MovementCostPair } from './movementCostSnapshot'
 import { PRODUCT_HAS_STOCK_CODE, PRODUCT_HAS_STOCK_MESSAGE, productHasStockSql,
