@@ -40,6 +40,16 @@ export function storedListOrder(read: ListOrderRead): ListOrder | null {
   return ORDERS[read.familyOrderSql] ?? null
 }
 
+// What decides which products lead: the promoted condition and the rule values it binds. Its clock (@promoNow) is not part of it: the kept order ends at the next promotion edge.
+const promotedKey = (read: ListOrderRead): string => JSON.stringify([read.promotedRankSql, Object.entries(read.params).filter(([name]) => name.startsWith('promoRule')).sort(([a], [b]) => (a < b ? -1 : 1))])
+
+/** The kept order's request. An unfiltered list depends on its order and on which products lead, on nothing else a screen asks for: every screen, branch and page shares this one entry. */
+export function listOrderRequest(order: ListOrder, read: ListOrderRead): Request {
+  const url = new URL(`https://ranked.invalid/__bos/list-order?rk_list=${order}`)
+  url.searchParams.set('rk_promo', promotedKey(read))
+  return new Request(url.toString())
+}
+
 /** One family: its key, its name as the list sorts it, and its newest created_at (null when no row has one). */
 export type ListFamily = { k: string; fn: string; c: string | null }
 const byName = (a: ListFamily, b: ListFamily): number => compareStored(a.fn, b.fn) || compareStored(a.k, b.k)

@@ -62,6 +62,7 @@ function createInvApp({ mount, seed, users = USERS, sourceEdits = {} }) {
       if (!request.startsWith('.')) return request.startsWith('cloudflare:') ? { DurableObject: class {} } : require(request)
       const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(rel), request))
       const file = resolved.endsWith('.ts') ? resolved : `${resolved}.ts`
+      if (file === 'lib/audit.ts') return { ...load(file), ...stubs[file] } // the real helpers, no row written
       if (stubs[file]) return stubs[file]
       if (file === 'lib/db.ts') return { ...load(file), getDb: (env) => env.DB }
       if (file === 'lib/auth.ts') return { ...load(file), requireAuth: async (c, next) => { c.set('user', current); return next() }, getSessionUser: async () => current }

@@ -28,6 +28,8 @@ export type RankedScope = {
   edgeVersions: string
   identity: CacheIdentity
   ttlSeconds: number
+  /** Read switch products_list_walk: an unfiltered list takes its order from idx_products_list_order (lib/productListOrder.ts). */
+  listWalk?: boolean
 }
 
 const utcText = (date: Date): string => date.toISOString().replace('T', ' ').slice(0, 19)

@@ -14,6 +14,7 @@ import { getImportFencedDb, isImportMaintenanceFenceError } from '../lib/importM
 import { INTRA_FAMILY_NAME_BARCODE_SQL, PRODUCT_LIST_MAX_PAGE_SIZE, pageFamiliesByKeys, paginateProductFamilies, paginateRankedIdFamilies, rankProductFamilies, typedOrderDrivenRead, typedOrderEligible, type FamilyGroupTotals, type FamilyPaginationOptions } from '../lib/familyPagination'
 import { groupingPlan, type InventoryCheckGrouping } from '../lib/inventoryCheckGrouping'
 import { nextPromotionEdge, readPromotionEdge, readRankedScope, type RankedScope } from '../lib/rankedScope'
+import { listOrderRequest, readStoredListOrder, storedListOrder, type ListOrderRead } from '../lib/productListOrder'
 import { loadLowStockConfig, lowStockThresholdSql, type LowStockConfig } from '../lib/lowStockSettings'
 import { ImageOnlyQueryError, parseImageOnlyQuery, pushReceivedWindow, type ImageOnlyGrants, type ImageOnlyReceivedWindow } from '../lib/productImageOnlyQuery'
 import { cachedJsonResponse, getVersionWithFallback, getVersionsWithFallback, bumpVersion, bumpVersions } from '../lib/cache'
@@ -1077,8 +1078,20 @@ async function paginateRankedFamilies(opts: FamilyPaginationOptions, scope: Rank
     })
     return { items, total: window.total, totalPages: Math.max(1, Math.ceil(window.total / pageSize)), groups: groups.filter((group) => group.last >= offset + 1 && group.first <= offset + pageSize) }
   }
-  const ranked = await readRankedScope(scope, async () => {
-    const [ranking, edgeAt] = await Promise.all([rankProductFamilies(opts), readPromotionEdge(scope, () => nextPromotionEdge(opts.db, new Date()))])
+  // products_list_walk: an unfiltered list is ordered by a walk of idx_products_list_order instead of sorting every product. The same families, order and total; a read the walk does not
+  // answer, or a walk that fails (a database without the index), is ranked by the statement.
+  const listRead: ListOrderRead = { db: opts.db, params: opts.params, whereSql: opts.whereSql, joinSql: opts.joinSql, familyOrderSql: opts.familyOrderSql, promotedRankSql: opts.promotedRankSql,
+    other: Boolean(opts.candidateSql || opts.rankCteSql || opts.matchRankSql || opts.matchTierSql || opts.familySortValueSql || opts.familyNumericSortSql) }
+  const listOrder = scope.listWalk ? storedListOrder(listRead) : null
+  const rank = async () => {
+    const walked = listOrder ? await readStoredListOrder(listRead).catch((error: unknown) => {
+      console.error('[products] list order by index failed, using the default statement', error instanceof Error ? error.message.slice(0, 200) : 'non-error throw')
+      return null
+    }) : null
+    return walked ?? rankProductFamilies(opts)
+  }
+  const ranked = await readRankedScope(listOrder ? { ...scope, request: listOrderRequest(listOrder, listRead) } : scope, async () => {
+    const [ranking, edgeAt] = await Promise.all([rank(), readPromotionEdge(scope, () => nextPromotionEdge(opts.db, new Date()))])
     return { keys: ranking.keys, total: ranking.total, edgeAt }
   })
   const items = await pageFamiliesByKeys<Record<string, unknown>>(opts, ranked.keys.slice(offset, offset + pageSize))
@@ -1762,7 +1775,7 @@ export async function readProductSearchList(c: Context<{ Bindings: Env; Variable
     } catch { versions = edgeVersions = unsafeVersionToken() }
     const limits = getPlanLimits(c.env)
     const rankedPayload = await searchRestrictedProductsWithIndexFallback(c.env, query, { restrictIdsJson: options.restrictIdsJson, excludeIdsJson: options.excludeIdsJson, leafOnly: options.leafOnly, grouping: options.grouping,
-      ranked: { ctx: c.executionCtx, request: keyRequest, versions, edgeVersions, identity: cacheIdentity(c), ttlSeconds: limits.productListCacheSeconds } })
+      ranked: { ctx: c.executionCtx, request: keyRequest, versions, edgeVersions, identity: cacheIdentity(c), ttlSeconds: limits.productListCacheSeconds, listWalk: await readSwitch(c.env, 'products_list_walk') } })
     const [taggedRanked, lotsRanked] = await Promise.all([attachFoldedTaggedLots(c.env, user, include, rankedPayload, options.taggedLotsAdmitted === true), attachLotRows(c.env, user, include, rankedPayload, options.lotsAdmitted === true)])
     return lotsRanked === rankedPayload ? taggedRanked : { ...taggedRanked, items: lotsRanked.items }
   }
@@ -1908,6 +1921,17 @@ app.get('/', async (c) => {
   return c.json(items)
 })
 
+// The till's first list. With products_list_walk (and the ranked scope it needs) it reads the shared list order as GET /search does; no attachment is added, so the body is the one this
+// endpoint always gave. Otherwise, and for a typed search, it ranks for itself as before.
+async function readBootstrapList(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>, query: Record<string, string>) {
+  const shared = !isTypedSearch(query) && await readSwitch(c.env, 'products_list_walk') && await readSwitch(c.env, 'catalog_ranked_scope')
+  if (!shared) return searchProductsWithIndexFallback(c.env, query)
+  const url = new URL(c.req.url)
+  url.pathname = url.pathname.replace(/\/bootstrap\/?$/, '/search')
+  url.searchParams.delete('metadata')
+  return readProductSearchList(c, query, { include: new Set(), keyRequest: new Request(url.toString(), { method: 'GET' }) })
+}
+
 app.get('/bootstrap', async (c) => {
   const query = c.req.query()
   const user = c.get('user')
@@ -1949,7 +1973,7 @@ app.get('/bootstrap', async (c) => {
   // filter had nothing to populate from. Added the same active-branches
   // query routes/branches.ts's list endpoint uses.
   const [products, filters, branchRows] = await Promise.all([
-    searchProductsWithIndexFallback(c.env, query),
+    readBootstrapList(c, query),
     includeFilterMetadata ? loadProductFilters(c.env, query) : Promise.resolve(null),
     // POS only consumes these four fields. Keeping this bootstrap projection
     // narrow avoids shipping location/phone/manager/notes/timestamps on every
