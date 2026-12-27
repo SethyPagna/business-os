@@ -153,7 +153,8 @@ for (const key of enKeys) {
   const value = PORTAL_LEGAL_KM[key]
   assert.ok(value.trim().length > 0, `${key} has empty Khmer`)
   // Every Khmer string must contain Khmer script, and must not be the English
-  // string copied across.
+  // string copied across. The type cell reads "Cookie" in both (owner, 27 Dec 2026).
+  if (key === 'portal_legal_kind_cookie') { assert.equal(value, 'Cookie'); continue }
   assert.ok(KHMER.test(value), `${key} Khmer contains no Khmer script: ${value}`)
   assert.notEqual(value, PORTAL_LEGAL_EN[key], `${key} Khmer is the English string`)
 }
@@ -203,8 +204,8 @@ assert.match(
 // 7. day-first date, and a consent version tied to it
 assert.match(PORTAL_LEGAL_LAST_UPDATED_ISO, /^\d{4}-\d{2}-\d{2}$/)
 assert.equal(formatLegalLastUpdated('2026-09-07'), '07/09/2026')
-assert.equal(PORTAL_LEGAL_LAST_UPDATED_ISO, '2026-11-25', 'the 25 Nov 2026 wording (official-text notice naming the languages, measured rewordings, live map, Khmer check) moved the shown date')
-assert.equal(formatLegalLastUpdated(), '25/11/2026')
+assert.equal(PORTAL_LEGAL_LAST_UPDATED_ISO, '2026-12-27', 'the 27 Dec 2026 wording (the owner\'s Khmer corrections) moved the shown date')
+assert.equal(formatLegalLastUpdated(), '27/12/2026')
 assert.equal(PORTAL_LEGAL_CONSENT_VERSION, 'portal-legal-2026-10-20', 'the 21 Nov 2026 wording discloses more and asks nothing new of an account, so the consent version stays and nobody agrees again')
 assert.ok(PORTAL_LEGAL_CONSENT_VERSION.slice('portal-legal-'.length) <= PORTAL_LEGAL_LAST_UPDATED_ISO, 'a consent version is never newer than the shown date')
 

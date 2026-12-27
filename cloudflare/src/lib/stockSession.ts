@@ -8,6 +8,7 @@ import { getActionTier, isAdminControlUser } from './permissions'
 import { productDiscountChanged } from './productDiscountGate'
 import { DATE_WINDOW_REVERSED_CODE, DATE_WINDOW_REVERSED_MESSAGE, dateWindowReversed } from './productDiscountGate'
 import { hasAcquisitionCostInput } from './acquisitionCostAccess'
+import { businessToday } from './businessDateWindow'
 import { dateToBatchCode, normalizeTypedDate } from './batchCode'
 import { identityBarcodeKey, barcodeIdentityMatches, isRealBarcode, normalizeLeadingZeroBarcodeForCleanup, normalizeProductGroupName } from './productDetailRule'
 import { identityBarcodeMatchSql } from './productIdentity'
@@ -305,6 +306,7 @@ function parseRequest(rawValue: unknown, maxImages: number): StockSessionRequest
     const branchId = integer(expanded('branch_id'), 'branch_id') as number
     const quantity = finite(line.quantity, 'quantity', false) as number
     const receivedDate = date(expanded('received_date'), 'received_date', false) as string
+    if (Date.parse(receivedDate) - Date.parse(businessToday()) > 86_400_000) fail('The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។', 400, 'date_in_future')
     const payment = expanded('payment_status')
     if (payment != null && payment !== '' && payment !== 'paid' && payment !== 'credit') fail('payment_status must be paid or credit.', 400, 'invalid_request')
     const paymentStatus = payment === 'paid' || payment === 'credit' ? payment : null
@@ -1544,9 +1546,17 @@ export async function replayStockSession(env: Env, user: SessionUser, direction:
   // The stock rows the session moved, and by how much this replay moves them back or again.
   type StockChange = { key: 'branchStock' | 'branchBatchStock'; row: Row; original: Row | undefined; change: number }
   const stockChanges: StockChange[] = []
+  // The postimage holds these products' and dates' rows at EVERY branch, the preimage only those the lines
+  // name. A row no line of this session named is another branch's own stock, not one the session created:
+  // it is left alone, whatever the two images say. A product the session created is its own at every branch
+  // (its empty rows were seeded with it).
+  const place = (key: 'branchBatchStock' | 'branchStock', row: Row) => `${key}:${num(key === 'branchStock' ? row.product_id : row.batch_id)}:${num(row.branch_id)}`
+  const named = new Set(expectedMembers.flatMap(member => [place('branchStock', member), place('branchBatchStock', member)]))
+  const createdHere = new Set(expectedMembers.filter(member => num(member.product_created) === 1).map(member => num(member.product_id)))
   // Lots first, so a shortage names the received date before the branch total.
   for (const key of ['branchBatchStock', 'branchStock'] as const) {
     for (const row of after[key] || []) {
+      if (!named.has(place(key, row)) && !(key === 'branchStock' && createdHere.has(num(row.product_id)))) continue
       const original = originalOf(key, row)
       const delta = num(row.quantity) - num(original?.quantity)
       if (Math.abs(delta) < 1e-9 && original) continue

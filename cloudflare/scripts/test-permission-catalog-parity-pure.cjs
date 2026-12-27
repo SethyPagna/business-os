@@ -239,11 +239,6 @@ const DYNAMIC_SITES = [
       return [...kinds[1].matchAll(/'([a-z_]+)'/g)].map((m) => `${m[1] === 'expenses' ? 'fees' : m[1]}:export`)
     },
   },
-  {
-    file: 'routes/sales.ts',
-    needle: "getActionTier(user, 'sales', kind === 'add_items' ? 'add_items' : 'amend')",
-    reach: () => ['sales:add_items', 'sales:amend'],
-  },
 ]
 
 const workerActions = new Map()
