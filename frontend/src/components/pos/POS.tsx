@@ -115,6 +115,7 @@ import { branchCanSellNow } from '../../utils/branchRoles.ts'
 import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
 import { saleSubmitRefusalText } from '../../api/saleSubmitErrors.ts'
 import { cashShiftRefusalOutcome, saleRefusalReleaseKind } from './cashShiftRefusalRelease.ts'
+import { changeWasTyped, typedChangeAmounts, typedChangeProblem } from './posActualChange.ts'
 import { contactDisplayAddress, deliveryDisplayAddress } from '../contacts/contactOptionUtils.ts'
 import { filterSelectableCustomerRows, isAnonymousCustomerIdentity, isSelectableCustomerIdentity, resolveSelectableCustomerById } from '../../utils/customerIdentity.ts'
 import type { BatchSelection } from '../../api/batchesTransport.ts'
@@ -396,6 +397,8 @@ type PosOrder = Record<string, unknown> & {
   money_precision_version?: 0 | 1
   checkoutPayload?: Record<string, unknown>
   checkoutReviewRequestId?: string
+  // The shop's exchange rate, when the refused sale quoted another one.
+  checkoutReviewRate?: number
   customPayment?: boolean
   customer: CustomerRecord & {
     _baseCustomer?: CustomerRecord
@@ -1316,6 +1319,8 @@ export default function POS() {
   const [filterMetaReady, setFilterMetaReady] = useState(false)
   const [categoryOptionsReady, setCategoryOptionsReady] = useState(false)
   const [showStatusPicker, setShowStatusPicker] = useState(false)
+  // The texts of the two change boxes when one was last left or Complete was pressed: only then is a wrong change marked.
+  const [changeCheckedText, setChangeCheckedText] = useState('')
   const [membershipInfo,   setMembershipInfo]   = useState<MembershipInfo | null>(null)
   const [membershipLoading, setMembershipLoading] = useState(false)
   const [membershipError,  setMembershipError]  = useState('')
@@ -1393,10 +1398,14 @@ export default function POS() {
   const searchIndexGeneration = useProductSearchIndex(isActive)
   const searchTooShort = isProductSearchTooShort(debouncedProductSearch)
   const lastSearchParamsKeyRef = useRef('{}')
+  // The metrics label of the text search; kept out of the key so the index finishing its load sends nothing again.
+  const searchLabelRef = useRef<Record<string, string>>({})
   const productSearchParamsKey = useMemo(
     () => {
       if (isProductSearchTooShort(debouncedProductSearch)) return lastSearchParamsKeyRef.current
-      const key = JSON.stringify(productSearchRequest(debouncedProductSearch, { mode: searchMode }).params)
+      const request = productSearchRequest(debouncedProductSearch, { mode: searchMode })
+      searchLabelRef.current = request.label
+      const key = JSON.stringify(request.params)
       lastSearchParamsKeyRef.current = key
       return key
     },
@@ -1526,6 +1535,7 @@ export default function POS() {
           page: productPage,
           pageSize: productPageSize,
           ...(JSON.parse(productSearchParamsKey) as Record<string, string>),
+          ...searchLabelRef.current,
           searchMode,
           category: categoryFilter === 'all' ? '' : categoryFilter,
           brand: brandFilter === 'all' ? '' : brandFilter,
@@ -3232,6 +3242,24 @@ export default function POS() {
   const cashCollectKhr = cashierCollectKhr(totalKhr, { isCashPayment, isWalkIn: isWalkInSale })
   const cashChangeKhr = cashierChangeKhr(changeKhr)
 
+  // A change typed by hand counts while its boxes are on the screen (the sale is paid) and hold text. It is compared with what is owed here, before
+  // the order is sent: the Worker refuses the same amounts. The box says so once it is left or Complete is pressed, not while the cashier types.
+  const changeTyped = !active.checkoutRequestId && posTenderCovers && (paidUsdNum > 0 || paidKhrNum > 0) && changeWasTyped(active)
+  const changeProblem = changeTyped ? typedChangeProblem(active, { paidUsd: paidUsdNum, paidKhr: paidKhrNum, totalUsd, exchangeRate, changeExchangeRate }, { usd: changeUsd, khr: cashChangeKhr }, { t, fmtUSD, fmtKHR }) : null
+  const changeBoxesText = (khr = active.changeGivenKhr) => JSON.stringify([active.id, active.changeGivenUsd, khr])
+  const changeProblemShown = changeProblem !== null && changeCheckedText === changeBoxesText()
+  const leaveChangeBox = () => {
+    const typedKhr = parseFloat(active.changeGivenKhr)
+    const changeGivenKhr = Number.isFinite(typedKhr) ? String(cashierChangeKhr(typedKhr)) : active.changeGivenKhr
+    if (changeGivenKhr !== active.changeGivenKhr) patchActive({ changeGivenKhr })
+    setChangeCheckedText(changeBoxesText(changeGivenKhr))
+  }
+  const refuseTypedChange = () => {
+    setChangeCheckedText(changeBoxesText())
+    document.getElementById(active.changeGivenUsd.trim() ? 'pos-change-given-usd' : 'pos-change-given-khr')?.focus()
+    notify(changeProblem || t('invalid_actual_change_total'), 'error')
+  }
+
   const handleDiscountUsd = (v: string) => {
     if (moneyVersion !== 1) return patchActive({ discountType: 'fixed', discountUsd: v, discountKhr: String(CURRENCY.usdToKhr(parseFloat(v) || 0, exchangeRate)) })
     let khr = ''
@@ -3270,10 +3298,11 @@ export default function POS() {
   }, [membershipRedeemUnits, maxMembershipUnits]) // eslint-disable-line react-hooks/exhaustive-deps
 
 // Checkout
-  const openStatusPicker = useCallback(() => {
+  const openStatusPicker = () => {
     if (loading || checkoutInFlightRef.current || active.cart.length === 0 || savingBlocked) return
+    if (changeProblem) return refuseTypedChange()
     setShowStatusPicker(true)
-  }, [active.cart.length, loading, savingBlocked])
+  }
 
   const closeStatusPicker = useCallback(() => {
     if (loading || checkoutInFlightRef.current) return
@@ -3341,7 +3370,7 @@ export default function POS() {
         else notify(saleSubmitRefusalText(result, t) ?? (localizeBranchRuleError(result.error, t) || t('error')), 'error')
       } catch (error) {
         if (isActorReadScopeCurrent(checkoutScope)) {
-          if ((error as { code?: string })?.code === 'sale_pricing_quote_conflict') setOrders(previous => previous.map(order => order.id === resolvedActiveId && order.checkoutRequestId === pendingId ? { ...order, checkoutReviewRequestId: pendingId } : order))
+          if ((error as { code?: string })?.code === 'sale_pricing_quote_conflict') setOrders(previous => previous.map(order => order.id === resolvedActiveId && order.checkoutRequestId === pendingId ? { ...order, checkoutReviewRequestId: pendingId, checkoutReviewRate: Number((error as { params?: { exchange_rate?: unknown } }).params?.exchange_rate) || undefined } : order))
           const releaseKind = saleRefusalReleaseKind(error)
           if (releaseKind !== 'none') { if (await releaseCashShiftRefusal(pendingId, checkoutScope, finishRecorded, releaseKind === 'shift')) return }
           notify(saleSubmitRefusalText(error, t) ?? (getErrorMessage(error) === 'money_checkout_recovery_required' ? t('money_checkout_recovery_required') : getErrorMessage(error, t('error'))), 'error')
@@ -3376,6 +3405,7 @@ export default function POS() {
     // The row says it inline; nothing is sent, and the cashier is told why.
     if (rielCashInvalidIds.size) return notify(t('riel_cash_not_hundreds'), 'error')
     if (saleStatus !== 'awaiting_payment' && !posTenderCovers) return notify(t('insufficient_amount'), 'error')
+    if (changeProblem) return refuseTypedChange()
     // S4-41: the cashier could tender the full amount and still pick
     // "Not Paid", recording a settled sale as a debt. Resolve it here, with
     // the same shared kernel the Worker runs on POST /sales, so the body
@@ -3429,12 +3459,7 @@ export default function POS() {
     // payment method -- "Cash" here would be a fabrication; the method is
     // chosen later when the sale is completed on the Sales page.
     const hasPaymentInput = paidUsdNum > 0 || paidKhrNum > 0
-    if (active.changeIsActual === true) {
-      // Validate the original text before denomination rounding can erase a
-      // sub-tick negative. Saved/frozen requests bypass this new-input path.
-      parsePosInternalAmount(active.changeGivenUsd)
-      parsePosInternalAmount(active.changeGivenKhr)
-    }
+    const actualChange = changeTyped ? typedChangeAmounts(active) : null
 
     const device = getClientDeviceInfo()
     const checkoutCustomer: CustomerRecord = isSelectableCustomerIdentity(active.customer)
@@ -3508,16 +3533,12 @@ export default function POS() {
       payment_currency: (paidUsdNum > 0 && paidKhrNum > 0) ? 'MIXED' : paidKhrNum > 0 ? 'KHR' : 'USD',
       amount_paid_usd: paidUsdNum,
       amount_paid_khr: paidKhrNum,
-      // Only a direct edit marks these as the actual native amounts handed
-      // back. Explicit zero counts; the computed-fill shortcut keeps the
-      // canonical dual fallback and deliberately sends no intent marker.
-      change_usd: active.changeIsActual === true
-        ? roundMoney2(active.changeGivenUsd.trim() || '0')
-        : Math.max(0, changeUsd),
-      change_khr: active.changeIsActual === true
-        ? Math.max(0, cashierChangeKhr(parseFloat(active.changeGivenKhr) || 0))
-        : Math.max(0, changeKhr),
-      ...(active.changeIsActual === true ? { change_is_actual: true } : {}),
+      // Only typed text marks these as the actual native amounts handed back.
+      // Explicit zero counts; an emptied box and the computed-fill shortcut
+      // keep the canonical dual fallback and send no intent marker.
+      change_usd: actualChange ? actualChange.usd : Math.max(0, changeUsd),
+      change_khr: actualChange ? actualChange.khr : Math.max(0, changeKhr),
+      ...(actualChange ? { change_is_actual: true } : {}),
       exchange_rate: exchangeRate,
       is_delivery:               active.isDelivery ? 1 : 0,
       delivery_contact_id:       active.selectedDelivery?.id      || null,
@@ -3572,7 +3593,7 @@ export default function POS() {
       if (!isActorReadScopeCurrent(checkoutScope)) return
       const releaseKind = submittedRequestId ? saleRefusalReleaseKind(e) : 'none'
       if (submittedRequestId && releaseKind !== 'none') { if (await releaseCashShiftRefusal(submittedRequestId, checkoutScope, finishRecorded, releaseKind === 'shift')) return }
-      if (submittedRequestId && (e as { code?: string })?.code === 'sale_pricing_quote_conflict') setOrders(previous => previous.map(order => order.id === resolvedActiveId && order.checkoutRequestId === submittedRequestId ? { ...order, checkoutReviewRequestId: submittedRequestId! } : order))
+      if (submittedRequestId && (e as { code?: string })?.code === 'sale_pricing_quote_conflict') setOrders(previous => previous.map(order => order.id === resolvedActiveId && order.checkoutRequestId === submittedRequestId ? { ...order, checkoutReviewRequestId: submittedRequestId!, checkoutReviewRate: Number((e as { params?: { exchange_rate?: unknown } }).params?.exchange_rate) || undefined } : order))
       // Y2: a timeout is NOT a confirmed failure -- the request keeps
       // running server-side and may commit. Say so, and say that retrying
       // is safe (the stable client_request_id makes the retry return the
@@ -3629,9 +3650,16 @@ export default function POS() {
       const { getProductsByIds } = await import('../../api/productReadTransport.ts')
       assertActorSessionDispatchAllowed(scope)
       moneyCapability.assertReady()
-      // The shop's rate may be what changed: the cart is quoted at the one read now.
-      await loadSettings({ force: true })
+      // The shop's rate may be what changed: the cart opens at the one read now.
+      const rate = parseFloat(String((await loadSettings({ force: true }) as { exchange_rate?: unknown }).exchange_rate || '4100'))
       if (!isActorReadScopeCurrent(scope)) return
+      // A read that failed, or that is still behind, answers the settings on the screen: at that rate the sale would be refused again.
+      if (order.checkoutReviewRate && rate !== order.checkoutReviewRate) {
+        // Not the rate the sale was quoted at either: the shop may have changed it once more. The same answer to the next press settles it.
+        if (rate !== order.checkoutPayload?.exchange_rate) setOrders(previous => previous.map(entry => entry.id === orderId && entry.checkoutRequestId === requestId ? { ...entry, checkoutReviewRate: rate } : entry))
+        notify(t('pos_rate_not_read'), 'error')
+        return
+      }
       const response = await getProductsByIds(order.cart.map(item => item.id), { surface: 'pos', money_precision_version: 1, metadata: '1', pricing_review: Date.now() }) as { items?: ProductRecord[]; promotion_rules?: PromotionRule[] }
       if (!isActorReadScopeCurrent(scope)) return
       if (!Array.isArray(response.items) || !Array.isArray(response.promotion_rules)) throw new Error('money_precision_unavailable')
@@ -3643,11 +3671,11 @@ export default function POS() {
         // branch intent remain exactly what the cashier chose.
         return { ...item, pricing_product: fresh }
       })
-      quoteSaleCartLines(cart, response.promotion_rules, exchangeRate)
+      quoteSaleCartLines(cart, response.promotion_rules, rate)
       const current = ordersRef.current.find(entry => entry.id === orderId)
       if (current?.checkoutRequestId !== requestId || current.checkoutReviewRequestId !== requestId) throw new SaleCheckoutRecoveryRequiredError()
       assertActorSessionDispatchAllowed(scope)
-      const next = ordersRef.current.map(entry => entry.id === orderId ? { ...entry, cart, checkoutRequestId: '', checkoutPayload: undefined, checkoutReviewRequestId: undefined } : entry)
+      const next = ordersRef.current.map(entry => entry.id === orderId ? { ...entry, cart, checkoutRequestId: '', checkoutPayload: undefined, checkoutReviewRequestId: undefined, checkoutReviewRate: undefined } : entry)
       const serialized = JSON.stringify(next)
       writePosDraft(posOrdersStorageKey, serialized)
       if (readPosStorage('local', posOrdersStorageKey) !== serialized && readPosStorage('session', posOrdersStorageKey) !== serialized) throw new SaleCheckoutRecoveryRequiredError()
@@ -4456,6 +4484,8 @@ export default function POS() {
                               placeholder={changeUsd > 0 ? changeUsd.toFixed(2) : '0.00'}
                               value={active.changeGivenUsd}
                               onChange={e => patchActive({ changeGivenUsd: e.target.value, changeIsActual: true })}
+                              onBlur={leaveChangeBox}
+                              aria-invalid={changeProblemShown || undefined}
                               autoComplete="off"
                             />
                           </div>
@@ -4469,11 +4499,13 @@ export default function POS() {
                               placeholder="0"
                               value={active.changeGivenKhr}
                               onChange={e => patchActive({ changeGivenKhr: e.target.value, changeIsActual: true })}
-                              onBlur={() => patchActive({ changeGivenKhr: String(cashierChangeKhr(parseFloat(active.changeGivenKhr) || 0)), changeIsActual: true })}
+                              onBlur={leaveChangeBox}
+                              aria-invalid={changeProblemShown || undefined}
                               autoComplete="off"
                             />
                           </div>
                         </div>
+                        {changeProblemShown ? <p className="ui-error-field" role="alert" data-change-error>{changeProblem}</p> : null}
                       </div>
                     ) : (
                       <div className="flex justify-between">

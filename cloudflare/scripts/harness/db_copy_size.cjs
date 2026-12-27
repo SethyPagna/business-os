@@ -1,6 +1,7 @@
 'use strict'
-// Made-up rows added to the read-budget seed so that a measured copy is the shop's real size (about 460,000 rows and
-// 329 MB, 27 Dec 2026): sales with their lines and movements, and history rows with long texts.
+// Made-up rows added to the read-budget seed so that a measured copy is near the shop's real size (about 460,000 rows and
+// 329 MB, 27 Dec 2026): sales with their lines and movements, and history rows with long texts. The texts are Khmer, as
+// the shop's are: three bytes a letter, so a page fills with a third of the letters.
 
 const PART = 20000
 
@@ -9,9 +10,9 @@ const numbered = (rows, insert, select) => Array.from({ length: Math.ceil(rows /
   `WITH RECURSIVE n(j) AS (SELECT ${part * PART + 1} UNION ALL SELECT j + 1 FROM n WHERE j < ${Math.min(rows, (part + 1) * PART)}) ${insert} SELECT ${select} FROM n`)
 
 const day = "datetime('2026-01-01 03:00:00', '+' || (j % 360) || ' days')"
-const text = (length) => `printf('%.${length}c', 'h')`
+const text = (letters) => `replace(printf('%.${letters}c', 'h'), 'h', 'ក')`
 
-function sizeSeed({ sales = 30000, lines = 75000, movements = 75000, history = 40000, historyText = 1500 } = {}) {
+function sizeSeed({ sales = 8000, lines = 25000, movements = 25000, history = 40000, historyText = 540 } = {}) {
   return [
     ...numbered(sales, 'INSERT INTO sales(id, receipt_number, branch_id, sale_status, total_usd, total_khr, amount_paid_usd, amount_paid_khr, payment_method, notes, items, created_at)',
       `2000000 + j, 'SIZE-' || j, 1, 'completed', (j % 50) + 0.25, ((j % 50) + 0.25) * 4000, (j % 50) + 0.25, ((j % 50) + 0.25) * 4000, 'cash', ${text(80)}, ${text(400)}, ${day}`),
