@@ -131,5 +131,41 @@ async function check(name, fn) {
     }
   })
 
+  await check('an edit of a received line saved before the supplier mark: Undo and Redo look at the saved suppliers', async () => {
+    const keeper = role(), without = role({ 'products:supplier': false })
+    let days = 0
+    const line = async (key) => {
+      ok(await receive(keeper, key, { kind: 'receive', product_id: 4, quantity: 2, unit_cost_usd: 2, received_date: `2026-09-${10 + ++days}` }), 'receive')
+      const movement = db.prepare("SELECT id, batch_id FROM inventory_movements WHERE movement_type = 'add' ORDER BY id DESC LIMIT 1").get()
+      return { ...movement, lot: () => ({ ...db.prepare('SELECT supplier_id, supplier_name, received_quantity FROM product_batches WHERE id = ?').get(movement.batch_id) }) }
+    }
+    const edit = async (saved, key, change) => {
+      const revision = db.prepare("SELECT revision FROM stock_session_revisions WHERE entity_type = 'batch' AND entity_key = ?").get(String(saved.batch_id))?.revision ?? 0
+      ok(await post('inventory', `/stock-in-lines/${saved.id}/edit`, keeper, { client_request_id: `edit-${key}`, quantity: 2, expected_batch_revision: revision, ...change }), 'edit')
+      const id = db.prepare("SELECT MAX(id) AS id FROM action_history WHERE undo_payload LIKE '%stock.session_line_edit%'").get().id
+      db.prepare("UPDATE action_history SET undo_payload = json_remove(undo_payload,'$.requires_supplier_edit'), redo_payload = json_remove(redo_payload,'$.requires_supplier_edit') WHERE id = ?").run(id)
+      return id
+    }
+    for (const [key, change] of [['other-supplier', { supplier_id: 6 }], ['same-name-other-record', { supplier_id: null, supplier_name: 'Sample Trading' }], ['another-date-too', { supplier_id: 6, received_date: '2026-09-25' }]]) {
+      const saved = await line(key)
+      const before = saved.lot()
+      const id = await edit(saved, key, change)
+      const after = saved.lot()
+      assert.notDeepEqual(after, before, key)
+      for (const [direction, from, to] of [['undo', after, before], ['redo', before, after]]) {
+        const refused = await press(id, direction, without)
+        assert.deepEqual([refused.status, refused.json.code], [403, 'product_supplier_edit_required'], `${key} ${direction}: ${JSON.stringify(refused.json).slice(0, 300)}`)
+        assert.deepEqual(saved.lot(), from)
+        ok(await press(id, direction, keeper), `${key} ${direction}`)
+        assert.deepEqual(saved.lot(), to)
+      }
+    }
+    for (const [key, change] of [['quantity', { quantity: 5 }], ['date', { received_date: '2026-09-26' }]]) {
+      const id = await edit(await line(key), key, change)
+      ok(await press(id, 'undo', without), `an edit of the ${key} left the supplier alone, so it needs no supplier right`)
+      ok(await press(id, 'redo', without), `nor does its redo (${key})`)
+    }
+  })
+
   process.exit(failed ? 1 : 0)
 })()
