@@ -59,7 +59,6 @@ function defaultPolicyFor(type: DetectedImportType, accrueLoyalty: boolean): Rec
 export default function ImportHub({
   t,
   onUseClassic,
-  onClose,
   onBusy,
 }: {
   t: TranslateFn

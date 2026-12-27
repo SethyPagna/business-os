@@ -77,7 +77,6 @@ import {
 import StatsStrip, { type StatCardDef } from '../shared/StatsStrip.tsx'
 import ShiftHistoryModal from '../shifts/ShiftHistoryModal.tsx'
 import { useTodayRange } from '../shared/useTodayRange.ts'
-import { type DateTimeRange } from '../shared/DateTimeRangePicker'
 import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 import SectionExportAction from '../shared/SectionExportAction.tsx'
 import PagerActionRow from '../shared/PagerActionRow.tsx'

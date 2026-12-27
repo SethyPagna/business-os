@@ -1,5 +1,5 @@
 import { getHubDestinations, getHubPageFromLocation, hubAnchor, useHubSection } from '../shared/hubNavigation.ts'
-import { Suspense, lazy, useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect } from 'react'
 import Store from 'lucide-react/dist/esm/icons/store.js'
 import ArrowRightLeft from 'lucide-react/dist/esm/icons/arrow-right-left.js'
 import Radio from 'lucide-react/dist/esm/icons/radio.js'
@@ -7,7 +7,6 @@ import { useApp as useAppHook } from '../../AppContext.tsx'
 import { useIsPageActive } from '../shared/pageActivity'
 import HubSectionNav, { type HubSectionDef } from '../shared/HubSectionNav.tsx'
 import { useTodayRange } from '../shared/useTodayRange.ts'
-import { type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
 
 const BranchesSection = lazy(() => import('./Branches'))
 const InventorySection = lazy(() => import('../inventory/Inventory.tsx'))

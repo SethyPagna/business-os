@@ -61,7 +61,7 @@ import { buildInventoryProductsSearchParams, buildInventorySalesFiguresScope } f
 import { inventoryChooserColumns, inventoryColumnsFor, inventoryColumnsSurfaceKey, nextSalesFiguresState, salesFiguresWanted, visibleInventoryColumns } from './config/inventoryTableColumns.ts'
 import ColumnChooser from '../shared/ColumnChooser.tsx'
 import { useColumnPreferences } from '../shared/useColumnPreferences.ts'
-import StatsStrip, { statsPresetRange, type StatCardDef } from '../shared/StatsStrip.tsx'
+import StatsStrip, { type StatCardDef } from '../shared/StatsStrip.tsx'
 import StatsRangeRow from '../shared/StatsRangeRow.tsx'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import { useTodayRange } from '../shared/useTodayRange.ts'
