@@ -66,6 +66,67 @@ try {
   assert.equal(rows(surface).length, 0, 'Tab closes the menu')
   await surface.unmount()
   console.log('PASS ticks, All alone, the label, the keyboard, and the menu staying open')
+
+  // ---- applyOnClose: ticks stay in the open menu; closing it sends the choice once (lead, 27 Dec) ----
+  const sent: number[][] = []
+  let applied: number[] = []
+  const onApply = (ids: number[]) => { applied = ids; sent.push(ids) }
+  const props = () => ({ branches: branches.map((entry) => ({ ...entry })), value: [...applied], onChange: onApply, t, applyOnClose: true })
+  const held = await harness.mount({ component: 'components/shared/BranchPick.tsx', props: props(), app: { t }, doubles: {} })
+  const button = () => held.button(/Branch: /)
+  const selected = () => rows(held).filter((node) => node.getAttribute('aria-selected') === 'true').map((node) => node.getAttribute('data-branch-pick-row'))
+  const key = async (name: string) => held.call(held.find((node) => node.getAttribute('role') === 'listbox', 'listbox'), 'onKeyDown', [{ key: name, preventDefault() {}, stopPropagation() {} }])
+
+  await held.click(button())
+  await held.click(rows(held)[2])
+  await held.click(rows(held)[1])
+  assert.equal(sent.length, 0, 'nothing is sent while the menu is open')
+  assert.deepEqual(selected(), ['1', '2'], 'the menu shows the ticks')
+  assert.ok(accessibleText(button()).includes('All Branches'), 'the chip still says what is loaded')
+  await held.render(props())
+  assert.deepEqual(selected(), ['1', '2'], 'a re-render behind the menu keeps the ticks')
+  assert.equal(rows(held).length, 4, 'and the menu stays open')
+  await held.click(button())
+  await held.render(props())
+  assert.deepEqual(sent, [[1, 2]], 'two ticks, one load, when the chip closes it')
+
+  await held.click(button())
+  await held.click(rows(held)[2])
+  await key('Escape')
+  assert.equal(rows(held).length, 0, 'Escape closes')
+  assert.equal(sent.length, 1, 'and sends nothing')
+  assert.equal(button().ownerDocument.activeElement, button(), 'focus is back on the chip')
+
+  await held.click(button())
+  assert.deepEqual(selected(), ['1', '2'], 'the dropped ticks are not remembered')
+  await held.click(rows(held)[2])
+  await held.click(rows(held)[2])
+  await key('Tab')
+  assert.equal(sent.length, 1, 'the same choice as before sends nothing')
+
+  await held.click(button())
+  await held.click(rows(held)[3])
+  await key('Tab')
+  await held.render(props())
+  assert.deepEqual(sent.at(-1), [], 'every branch ticked is All')
+  assert.equal(sent.length, 2, 'Tab applies once')
+
+  await held.click(button())
+  await held.click(rows(held)[1])
+  await key('Tab')
+  await held.render(props())
+  await held.click(button())
+  await held.click(rows(held)[0])
+  assert.deepEqual(sent.at(-1), [], '"All branches" applies at once')
+  assert.equal(sent.length, 4)
+  assert.equal(rows(held).length, 0, 'and closes')
+  await held.unmount()
+
+  const only = await harness.mount({ component: 'components/shared/BranchPick.tsx', props: { ...props(), branches: branches.slice(0, 1) }, app: { t }, doubles: {} })
+  assert.equal(only.findAll((node) => node.tagName === 'BUTTON' && /Branch: /.test(node.getAttribute('aria-label') || '')).length, 0, 'one branch: no menu to open')
+  assert.ok(only.text().includes('LC Store'))
+  await only.unmount()
+  console.log('PASS applyOnClose: one send per closed menu, Escape drops, a re-render keeps the ticks')
 } finally {
   await harness.close()
 }
