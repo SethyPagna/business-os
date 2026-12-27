@@ -125,11 +125,16 @@ async function check(name, fn) {
     assert.deepEqual(live(), [11, 12], 'both cashier sessions revoked; owner sessions intact')
   })
 
-  await check('admin resetting their OWN password through reset-password keeps their current session', async () => {
+  await check('an administrator\'s own password is not reset without the old one: refused, password and sessions untouched', async () => {
     actor = { id: 1, username: 'owner', name: 'Owner', isAdmin: true }
-    const res = await post('/users/1/reset-password', { newPassword: 'owner-new' }, 'owner-phone')
-    assert.equal(res.status, 200, await res.text())
-    assert.deepEqual(live(), [12, 21, 22])
+    const res = await post('/users/1/reset-password', { newPassword: 'owner-new-pass' }, 'owner-phone')
+    assert.equal(res.status, 400)
+    assert.equal((await res.json()).code, 'current_password_required')
+    assert.notEqual(db.prepare('SELECT password FROM users WHERE id = 1').get({}).password, 'hash:owner-new-pass')
+    assert.deepEqual(live(), [11, 12, 21, 22])
+    const own = await post('/users/1/change-password', { currentPassword: 'old-owner', newPassword: 'owner-new-pass' }, 'owner-phone')
+    assert.equal(own.status, 200, await own.text())
+    assert.deepEqual(live(), [12, 21, 22], 'with the old password it changes, and this sign-in stays')
   })
 
   await check('a wrong current password changes nothing and revokes nothing', async () => {
