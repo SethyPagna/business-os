@@ -360,11 +360,15 @@ class Run {
     return Math.min(progress.limit ?? this.job.pageRows, this.job.pageRows)
   }
 
-  /** How many rows of the next page keep it inside the byte limit. */
+  /** How many rows of the next page keep it inside the byte limit. The rows sized set how many the next look asks for. */
   private async sizePage(side: SqlDriver, name: string, progress: TableProgress, columns: string[], rid: string, after: string | null, asked: number): Promise<{ rows: number; ended: boolean }> {
     const look = await query(side, sizeSql(name, columns, rid, after, asked))
     if (side === this.source) progress.rowsRead += look.meta.rowsRead ?? look.rows.length
-    return fitPage(look.rows as Array<{ b?: unknown }>, asked)
+    const sizes = look.rows as Array<{ b?: unknown }>
+    // In bytes, as the limit is: reckoned in letters it asked three times the rows of a Khmer table, on every page.
+    const bytes = sizes.reduce((sum, row) => sum + Number(row.b), 0)
+    if (sizes.length) progress.limit = Math.max(1, Math.min(this.job.pageRows, Math.floor((COPY_PAGE_BYTES * sizes.length) / bytes)))
+    return fitPage(sizes, asked)
   }
 
   private async readPage(progress: TableProgress, sql: string, width: number, name: string): Promise<PageRow[]> {
@@ -392,7 +396,6 @@ class Run {
       this.job.at += 1
       return this.commit()
     }
-    progress.limit = Math.max(1, Math.min(this.job.pageRows, Math.floor((COPY_PAGE_BYTES * rows.length) / rows.reduce((sum, row) => sum + row.bytes, 0))))
     const chunks = chunkRows(rows, this.job.pageRows)
     for (const [index, chunk] of chunks.entries()) {
       const inserts = chunk.map((row) => insertStmt(name, rid, columns, row))

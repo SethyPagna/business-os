@@ -96,6 +96,23 @@ async function fullCopy() {
   console.log(`PASS a full copy: ${rows} rows equal, ${job.order.length} tables, searches equal, each source row read twice`)
 }
 
+/** Khmer texts take three bytes a letter; a page is limited in bytes, so the next look must be reckoned in bytes too. */
+async function longKhmerRows() {
+  const w = world()
+  const add = w.data.prepare("INSERT INTO fees(fee_type, label, amount_usd, amount_khr, fee_date, notes) VALUES ('expense', 'Made-up long note', 1, 0, '2026-01-15', ?)")
+  const ROWS = 600
+  for (let i = 0; i < ROWS; i += 1) add.run('ក'.repeat(1500))
+  const PAGE = 200
+  await started(w, { pageRows: PAGE })
+  const { outcome, job } = await finished(w)
+  assert.equal(outcome, 'verified', JSON.stringify(job.failure))
+  const { rows, rowsRead } = job.tables.fees
+  assert.equal(rows, ROWS)
+  assert.ok(rowsRead <= 3 * rows + PAGE, `${rowsRead} rows read for ${rows} rows`)
+  w.server.close()
+  console.log(`PASS long Khmer rows: ${rowsRead} rows read for ${rows}, within three each and one page`)
+}
+
 async function interrupted() {
   const w = withFees(world())
   await started(w, { pageRows: 25 })
@@ -442,7 +459,7 @@ async function wayBack() {
 }
 
 ;(async () => {
-  const all = [fullCopy, interrupted, verifierControls, skippedTables, redaction, refusals, wayBack]
+  const all = [fullCopy, longKhmerRows, interrupted, verifierControls, skippedTables, redaction, refusals, wayBack]
   // Names as arguments run those alone, so that a busy laptop can take the file in parts.
   const named = process.argv.slice(2)
   for (const check of all) if (!named.length || named.includes(check.name)) await check()

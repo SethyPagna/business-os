@@ -204,6 +204,7 @@ function balancedSum(terms: string[]): string {
   return `(${balancedSum(terms.slice(0, half))}+${balancedSum(terms.slice(half))})`
 }
 
+/** `bytes` counts the letters of the literals, not bytes: it only shares a page, already bounded in bytes, into writes. */
 export interface PageRow { rid: string; values: string[]; bytes: number }
 
 export function pageRows(rows: ReadonlyArray<Record<string, unknown>>, width: number, table: string): PageRow[] {
