@@ -77,6 +77,10 @@ async function main() {
   }
   assert.ok(moves("INSERT INTO products (id, name, is_active) VALUES (4, 'New', 1)")[0], 'a new product')
   assert.ok(moves('DELETE FROM products WHERE id = 4')[0], 'a deleted one')
+  // A row put back whole, its name_key with it: no other trigger touches it, so the insert trigger alone raises the stamp.
+  const whole = "INSERT INTO products (id, name, name_key, is_active) VALUES (4, 'Whole', 'whole', 1)"
+  const once = (setUp) => { db.exec('BEGIN'); db.exec(setUp); const [raised] = moves(whole); db.exec('ROLLBACK'); return raised }
+  assert.deepEqual([once(''), once('DROP TRIGGER product_list_stamp_insert')], [true, false], 'a product put back whole')
   for (const same of ['selling_price_usd = 9.5', 'selling_price_khr = 40000', 'stock_quantity = 3', 'stock_quantity = 0', "image_path = 'a.webp'", "barcode = '885'", "description = 'x'", "updated_at = '2026-12-27 00:00:00'", "name = 'Rose', category = 'Face', brand = 'Alpha', is_active = 1, selling_price_usd = 11"]) {
     assert.ok(!moves(`UPDATE products SET ${same} WHERE id = 1`)[0], `keeps the stamp: ${same}`)
   }

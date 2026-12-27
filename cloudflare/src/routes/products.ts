@@ -1102,7 +1102,9 @@ async function paginateRankedFamilies(opts: FamilyPaginationOptions, scope: Rank
   const produce = async () => {
     produced = true
     // A stamped order reads its own edge, after the stamp: one kept under the products version, or read a moment earlier, may not know the discount that raised the stamp.
-    const nextEdge = () => nextPromotionEdge(opts.db, new Date())
+    // On the ranking's own clock: a discount that begins while the ranking runs is then the edge.
+    const { promoNow } = opts.params
+    const nextEdge = () => nextPromotionEdge(opts.db, typeof promoNow === 'string' ? new Date(`${promoNow.replace(' ', 'T')}Z`) : undefined)
     const edge = stamped ? null : readPromotionEdge(scope, nextEdge)
     const ranking = await rank(), edgeAt = await (edge ?? nextEdge())
     return { keys: ranking.keys, total: ranking.total, edgeAt, ...(ranking.proof === undefined ? {} : { proof: ranking.proof }) }

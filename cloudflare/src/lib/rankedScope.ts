@@ -16,7 +16,7 @@ import type { FamilyGroupTotals } from './familyPagination'
 // Promotion order is time-dependent without any write (a discount window opens at 09:00): the entry stores the next EDGE, the earliest future start or end among the active
 // promotion rules and the products' own discount windows, and is not served at or after it. Only results are cached: never a promise, so nothing is shared between requests.
 
-export type RankedWindow = { keys: string[]; total: number; /** An unfiltered list: what its order is compared with on every use (lib/productListOrder.ts). */ proof?: string | number | null; /** A grouped scope only (Inventory Check groupBy): every group of the scope in rank order, with its whole-scope totals and first/last family rank. */ groups?: FamilyGroupTotals[]; /** UTC 'YYYY-MM-DD HH:MM:SS' of the next promotion boundary, or null when none lies ahead. */ edgeAt: string | null }
+export type RankedWindow = { keys: string[]; total: number; /** An unfiltered list: what its order is compared with on every use (lib/productListOrder.ts); null: nothing proves it, so it is not kept. */ proof?: string | number | null; /** A grouped scope only (Inventory Check groupBy): every group of the scope in rank order, with its whole-scope totals and first/last family rank. */ groups?: FamilyGroupTotals[]; /** UTC 'YYYY-MM-DD HH:MM:SS' of the next promotion boundary, or null when none lies ahead. */ edgeAt: string | null }
 
 export type RankedScope = {
   ctx: { waitUntil(promise: Promise<unknown>): void }
@@ -39,15 +39,15 @@ export type RankedScope = {
 const utcText = (date: Date): string => date.toISOString().replace('T', ' ').slice(0, 19)
 const utcDate = (text: string): number => Date.parse(`${text.replace(' ', 'T')}Z`)
 
-/** The earliest promotion boundary after `now`: the products' own discount windows and the active rules' windows. A bounded read: one pass over discount-enabled products and the rules table. */
+/** The earliest promotion boundary after `now`, or `now` itself when a window ends in this very second (a discount counts through its last second): the products' own discount windows and the active rules' windows. A bounded read: one pass over discount-enabled products and the rules table. */
 export async function nextPromotionEdge(db: D1Compat, now: Date = new Date()): Promise<string | null> {
   const params = { edgeNow: utcText(now) }
   const [products, rules] = await Promise.all([
     db.prepare(`SELECT MIN(CASE WHEN ${dayBoundSql('discount_starts_at', 'start')} > datetime(@edgeNow) THEN ${dayBoundSql('discount_starts_at', 'start')} END) AS starts,
-        MIN(CASE WHEN ${dayBoundSql('discount_ends_at', 'over')} > datetime(@edgeNow) THEN ${dayBoundSql('discount_ends_at', 'over')} END) AS ends
+        MIN(CASE WHEN ${dayBoundSql('discount_ends_at', 'over')} >= datetime(@edgeNow) THEN ${dayBoundSql('discount_ends_at', 'over')} END) AS ends
       FROM products WHERE discount_enabled = 1`).get<{ starts: string | null; ends: string | null }>(params),
     db.prepare(`SELECT MIN(CASE WHEN ${dayBoundSql('starts_at', 'start')} > datetime(@edgeNow) THEN ${dayBoundSql('starts_at', 'start')} END) AS starts,
-        MIN(CASE WHEN ${dayBoundSql('ends_at', 'over')} > datetime(@edgeNow) THEN ${dayBoundSql('ends_at', 'over')} END) AS ends
+        MIN(CASE WHEN ${dayBoundSql('ends_at', 'over')} >= datetime(@edgeNow) THEN ${dayBoundSql('ends_at', 'over')} END) AS ends
       FROM promotion_rules WHERE is_active = 1`).get<{ starts: string | null; ends: string | null }>(params),
   ])
   const edges = [products?.starts, products?.ends, rules?.starts, rules?.ends].filter((edge): edge is string => typeof edge === 'string' && edge.length > 0)
@@ -93,7 +93,7 @@ export async function readRankedScope(scope: RankedScope, produce: () => Promise
     }
   }
   const window = await produce()
-  if (key) {
+  if (key && window.proof !== null) {
     const untilEdge = window.edgeAt === null ? Infinity : Math.floor((utcDate(window.edgeAt) - now()) / 1000)
     const ttl = Math.min(scope.ttlSeconds, untilEdge)
     if (ttl > 0) scope.ctx.waitUntil(caches.default.put(key, new Response(JSON.stringify(window), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${ttl}` } })))
