@@ -3037,7 +3037,7 @@ app.get('/suppliers/reports/stock-in-invoice-lines', async (c) => {
     id: number; batch_number: number | null; lot_code: string | null; received_at: string | null
     received_quantity: number | null; unit_cost_usd: number | null; received_cost_usd: number | null; payment_status: string | null
     credit_due_date: string | null; received_branch_id: number | null; received_branch_name: string | null
-    product_id: number; product_name: string | null; barcode: string | null; unit: string | null; remaining_quantity: number
+    product_id: number; product_name: string | null; barcode: string | null; unit: string | null; remaining_quantity: number; is_active: number
   }
   const [lines, countRow] = await Promise.all([
     db.prepare(`
@@ -3045,7 +3045,8 @@ app.get('/suppliers/reports/stock-in-invoice-lines', async (c) => {
              t.unit_cost_usd, t.received_cost_usd, t.payment_status, t.credit_due_date, t.received_branch_id,
              ${branchHistoryNameSql('t.received_branch_name', 'b.name')} AS received_branch_name,
              p.id AS product_id, p.name AS product_name, p.barcode, p.unit,
-             COALESCE((SELECT SUM(bbs.quantity) FROM branch_batch_stock bbs WHERE bbs.batch_id = t.id), 0) AS remaining_quantity
+             COALESCE((SELECT SUM(bbs.quantity) FROM branch_batch_stock bbs WHERE bbs.batch_id = t.id), 0) AS remaining_quantity,
+             (SELECT own.is_active FROM product_batches own WHERE own.id = t.id) AS is_active
       FROM (${STOCK_IN_REPORT_SOURCE}) t
       JOIN products p ON p.id = t.variant_product_id
       LEFT JOIN branches b ON b.id = t.received_branch_id

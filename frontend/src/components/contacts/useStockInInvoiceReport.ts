@@ -41,6 +41,8 @@ export type ReportPayload = {
 
 export type InvoiceLine = {
   id: number
+  /** 0 = a received date that is no longer in use: it is shown, and its supplier cannot be set. Missing from an older server. */
+  is_active?: number | null
   batch_number?: number | null
   lot_code?: string | null
   received_at?: string | null

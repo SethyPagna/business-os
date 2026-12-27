@@ -329,7 +329,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
           <PaginationControls compact rangeAsPageSize page={linesState.page} pageSize={linesState.pageSize} pageSizeOptions={[LINE_PAGE_SIZE]} editablePageSizeInput={false} totalItems={linesState.total} label={tr('invoice_lines', 'Lines').toLowerCase()} t={t} onPageChange={(nextPage) => loadLines(detailGroup, nextPage)} />
         ) : null
         const settable = maySetSupplier && supplierMissing(detailGroup.supplier_key)
-        const lineIds = linesState ? linesState.lines.map((line) => line.id) : []
+        const lineIds = linesState ? linesState.lines.filter((line) => line.is_active !== 0).map((line) => line.id) : []
         return (
           <InvoiceDetailFloat
             t={t}
@@ -397,9 +397,9 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                             <tr key={line.id}>
                               {settable ? (
                                 <td className="p-0">
-                                  <label className="flex min-h-10 min-w-10 cursor-pointer items-center justify-center">
+                                  {line.is_active === 0 ? null : <label className="flex min-h-10 min-w-10 cursor-pointer items-center justify-center">
                                     <input data-lot-tick="" type="checkbox" className="h-4 w-4 rounded" aria-label={`${tr('select', 'Select')} ${line.product_name || ''}`} checked={lotSupplier.ticked(line.id)} onChange={() => lotSupplier.toggle(line.id)} />
-                                  </label>
+                                  </label>}
                                 </td>
                               ) : null}
                               <td className="px-3 py-2 leading-6 text-gray-800 dark:text-gray-100">{productName(line)}</td>

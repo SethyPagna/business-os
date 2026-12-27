@@ -27,14 +27,15 @@ async function check(name: string, run: () => Promise<void>): Promise<void> {
   finally { for (const surface of mounted.splice(0)) await surface.unmount() }
 }
 
-async function open(options: { user?: Record<string, unknown>; refuse?: boolean } = {}) {
+async function open(options: { user?: Record<string, unknown>; refuse?: boolean; more?: Array<Record<string, unknown>> } = {}) {
+  const shown = [...lines, ...(options.more ?? [])]
   const log = { reports: 0, lineReads: 0, sent: [] as unknown[][] }
   const surface = await harness.mount({
     component: 'components/contacts/StockInInvoicesSection.tsx', props: { t }, app: appFor(options.user ?? OWNER),
     doubles: {
       'api/contactReadTransport.ts': {
         getStockInInvoiceReport: async () => { log.reports += 1; return { invoices: [group('none', null), group('name:kim', 'Kim'), group('id:3', 'Linked Co')], total_invoices: 3, totals: {} } },
-        getStockInInvoiceLines: async () => { log.lineReads += 1; return { lines, total_lines: lines.length } },
+        getStockInInvoiceLines: async () => { log.lineReads += 1; return { lines: shown, total_lines: shown.length } },
       },
       'api/contactsTransport.ts': { getSuppliers: async () => [{ id: 5, name: 'Kim Heng' }] },
       'api/contactWriteTransport.ts': {
@@ -100,6 +101,17 @@ try {
     assert.ok(log.reports > before.reports, 'the list and totals are read again')
     assert.ok(log.lineReads > before.lineReads, 'the open window is read again')
     assert.equal(ticks(surface).length, 2, 'the window stays open')
+  })
+
+  await check('a received date that is no longer active has no tick box and is never sent', async () => {
+    const { surface, log } = await open({ more: [{ id: 13, product_name: 'Old cream', is_active: 0 }, { id: 14, product_name: 'Serum', is_active: 1 }] })
+    await surface.click(rows(surface)[1])
+    assert.match(surface.text(), /Old cream/)
+    assert.equal(ticks(surface).length, 3)
+    await pickSupplier(surface, 'Kim Heng')
+    await surface.click(save(surface))
+    await surface.click(buttons(surface, pack.save).at(-1)!)
+    assert.deepEqual(log.sent, [[5, [11, 12, 14]]])
   })
 
   await check('an unticked line is left out', async () => {

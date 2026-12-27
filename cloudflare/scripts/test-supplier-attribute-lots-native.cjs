@@ -145,6 +145,14 @@ const report = async (t) => (await t.call('GET', '/api/suppliers/reports/stock-i
     assert.deepEqual([audit.entity, String(audit.entity_id)], ['product', '1'])
   })
 
+  await check('the lines of an opened invoice say which dates are active, so the page sends only those', async () => {
+    const t = world()
+    const opened = (await t.call('GET', '/api/suppliers/reports/stock-in-invoice-lines?supplier_key=none&day=2026-10-01', undefined, t.w.users.admin)).json
+    assert.deepEqual(opened.lines.map((line) => [line.id, line.is_active]), [[11, 1], [15, 0]])
+    const r = await attribute(t, opened.lines.filter((line) => line.is_active).map((line) => line.id))
+    assert.deepEqual([r.status, r.json.updated], [200, 1])
+  })
+
   await check('any id that is already set, inactive or unknown refuses everything', async () => {
     const t = world()
     const original = lots(t.sql)
