@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { approveInventoryCheckCount, approveInventoryCheckTask, closeInventoryCheckTask, issueInventoryCheckTask, pickupInventoryCheckTask, readInventoryCheckTasks, releaseInventoryCheckTask, type InventoryCheckTask, type InventoryCheckTaskScope, type InventoryCheckTasksAnswer, type InventoryCheckWriteScope } from '../../api/inventoryChecksTransport.ts'
+import { approveInventoryCheckCount, approveInventoryCheckTask, closeInventoryCheckTask, issueInventoryCheckTask, pickupInventoryCheckTask, readInventoryCheckTasks, releaseInventoryCheckTask, type InventoryCheckListScope, type InventoryCheckTask, type InventoryCheckTaskScope, type InventoryCheckTasksAnswer, type InventoryCheckWriteScope } from '../../api/inventoryChecksTransport.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import { startVisibleInterval } from '../../utils/visibilityPolling.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
@@ -38,6 +38,10 @@ type Args = {
   branchId: string
   /** The board (or a task view) is on screen: it is read now, and again when the app returns to the foreground. Nothing else reads it, and nothing polls. */
   enabled: boolean
+  /** The date range and "Mine" chosen on the list. */
+  scope?: InventoryCheckListScope
+  /** The closed page the board was on when it was left. */
+  firstClosedPage?: number
   /** The task a task view shows: a hand back (mine true, then false) is noticed on the board read. */
   taskId: string
   writeScope: InventoryCheckWriteScope
@@ -49,18 +53,23 @@ type Args = {
   /** False while the device is offline: every write is refused with the page's offline sentence, as every other save on the page is. */
   canWriteToServer: boolean
 }
-type Attempt = { requestId: string; scope?: InventoryCheckTaskScope }
+type Attempt = { requestId: string; scope?: InventoryCheckTaskScope; revision?: number | null }
 
 export function useInventoryCheckTasks(args: Args) {
   const { boundary, branchId, enabled } = args
-  const [closedPageState, setClosedPageState] = useState({ branchId, page: 1 })
-  const closedPage = closedPageState.branchId === branchId ? closedPageState.page : 1
-  const setClosedPage = useCallback((page: number) => setClosedPageState({ branchId, page: Math.max(1, page) }), [branchId])
-  const key = `${boundary}:${branchId}:${closedPage}`
+  const scope = args.scope ?? {}, scopeKey = `${scope.startDate ?? ''}|${scope.endDate ?? ''}|${scope.mine ?? ''}`
+  // Another branch or another filter starts again at the first closed page.
+  const listed = `${branchId}|${scopeKey}`
+  const [closedPageState, setClosedPageState] = useState({ listed, page: args.firstClosedPage ?? 1 })
+  const closedPage = closedPageState.listed === listed ? closedPageState.page : 1
+  const setClosedPage = useCallback((page: number) => setClosedPageState({ listed, page: Math.max(1, page) }), [listed])
+  const key = `${boundary}:${listed}:${closedPage}`
   for (const existing of [...held.keys()]) if (!existing.startsWith(`${boundary}:`)) held.delete(existing)
   const [board, setBoard] = useState<InventoryCheckTasksAnswer | null>(() => held.get(key) ?? null)
   const [loading, setLoading] = useState(!held.has(key))
   const [failed, setFailed] = useState(false)
+  /** A read of this screen has answered (with rows or a failure): until then the board on screen may be the held one. */
+  const [answered, setAnswered] = useState(false)
   const [off, setOff] = useState(offBoundary === boundary)
   /** The sentence of a 403 the board answered (this account may not work tasks): the held rows are gone and this is shown instead. */
   const [refusal, setRefusal] = useState('')
@@ -75,6 +84,9 @@ export function useInventoryCheckTasks(args: Args) {
   const live = useRef(true)
   const argsRef = useRef(args)
   argsRef.current = args
+  const drawnKey = useRef(key)
+  // The branch choice and filters the rows on screen were read for.
+  const drawnFor = useRef(`${boundary}:${listed}`)
   useEffect(() => { live.current = true; return () => { live.current = false; abort.current?.abort() } }, [])
 
   const refresh = useCallback(async () => {
@@ -83,7 +95,7 @@ export function useInventoryCheckTasks(args: Args) {
     const controller = new AbortController()
     abort.current = controller
     try {
-      const answer = await readInventoryCheckTasks(branchId, controller.signal, closedPage)
+      const answer = await readInventoryCheckTasks(branchId, controller.signal, closedPage, argsRef.current.scope)
       if (controller.signal.aborted || !live.current || !argsRef.current.current()) return
       const watched = argsRef.current.taskId
       const before = watched ? latest.current?.items.find(item => item.id === watched) : undefined
@@ -91,9 +103,9 @@ export function useInventoryCheckTasks(args: Args) {
       if (before?.mine === true && after && after.mine === false && after.status === 'open') setHandedBack(true)
       else if (after?.mine === true) setHandedBack(false)
       // The same board version: nothing changed, so the rows already on screen are kept as they are (no redraw).
-      const unchanged = latest.current?.version === answer.version && latest.current.closed?.page === answer.closed?.page
-      if (!unchanged) { held.set(key, answer); latest.current = answer; setBoard(answer) }
-      setFailed(false); setRefusal(''); setLoading(false)
+      const unchanged = drawnKey.current === key && latest.current?.version === answer.version && latest.current.closed?.page === answer.closed?.page
+      if (!unchanged) { held.set(key, answer); drawnKey.current = key; drawnFor.current = `${boundary}:${listed}`; latest.current = answer; setBoard(answer) }
+      setFailed(false); setRefusal(''); setLoading(false); setAnswered(true)
     } catch (cause) {
       if (controller.signal.aborted || !live.current || !argsRef.current.current()) return
       const refused = (cause as { status?: unknown; code?: unknown } | null)
@@ -105,7 +117,7 @@ export function useInventoryCheckTasks(args: Args) {
         if (controller.signal.aborted || !live.current || !argsRef.current.current()) return
         setRefusal(argsRef.current.tr(mapped?.key ?? 'inventory_check_error_tasks_required', mapped?.fallback ?? 'You do not have permission to pick up or count tasks.'))
       } else setFailed(true)
-      setLoading(false)
+      setLoading(false); setAnswered(true)
     }
   }, [key, branchId, boundary, closedPage])
 
@@ -180,12 +192,13 @@ export function useInventoryCheckTasks(args: Args) {
   }
   /** Approve a submitted count that waits: the same one-write review, no board read (a count is not on the board). */
   function approveCount(sessionId: string, review: TaskReview, expectedRevision?: number | null): Promise<TaskOutcome> {
-    return perform(`approve-count:${sessionId}`, review, undefined, attempt => approveInventoryCheckCount(args.writeScope, sessionId, attempt.requestId, expectedRevision))
+    // The revision the person saw travels with the request: sent again after a lost answer, a count changed meanwhile is refused.
+    return perform(`approve-count:${sessionId}`, review, undefined, attempt => approveInventoryCheckCount(args.writeScope, sessionId, attempt.requestId, attempt.revision), () => ({ revision: expectedRevision }))
   }
   async function approve(task: InventoryCheckTask, review: TaskReview, seenAt?: string | null): Promise<TaskOutcome> {
     const outcome = await perform(`approve:${task.id}`, review, undefined, attempt => approveInventoryCheckTask(args.writeScope, task.id, attempt.requestId, seenAt))
     if (outcome.kind === 'done' || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
     return outcome
   }
-  return { closedPage, setClosedPage, board, loading, failed, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, close, approve, approveCount }
+  return { closedPage, setClosedPage, board: drawnFor.current === `${boundary}:${listed}` ? board : held.get(key) ?? null, loading, failed, answered, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, close, approve, approveCount }
 }

@@ -16,6 +16,7 @@ import MinimizeButton from '../shared/MinimizeButton.tsx'
 import { markRestoreHandled } from '../../utils/minimizedWork.ts'
 import { TOOLBAR_BUTTON_BASE, toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 import KeyboardRoom from '../shared/KeyboardRoom.tsx'
+import { INVALID_INPUT_CLASS } from '../shared/fieldMarks.tsx'
 import { useSavedStockReasonCatalog } from '../../utils/useSavedStockReasons.ts'
 
 const StockReasonsManagerModal = lazy(() => import('../shared/StockReasonsManagerModal'))
@@ -63,6 +64,8 @@ type InventoryStockModalsProps = {
   transferForm: TransferForm
   transferDestinationBranchOptions?: AppSelectOption[]
   transferModal: InventoryProduct | null
+  /** Transfer was pressed and refused: each wrong field takes the red frame until it is right. */
+  transferRefused?: boolean
   transferSaving: boolean
   transferSourceBranchOptions: AppSelectOption[]
 }
@@ -83,6 +86,7 @@ export default function InventoryStockModals({
   transferForm,
   transferDestinationBranchOptions,
   transferModal,
+  transferRefused = false,
   transferSaving,
   transferSourceBranchOptions,
 }: InventoryStockModalsProps) {
@@ -90,6 +94,12 @@ export default function InventoryStockModals({
   // The saved transfer reasons, re-read after the reasons manager changes them.
   const { reasons: transferReasons, reload: reloadTransferReasons } = useSavedStockReasonCatalog('transfer')
   const [reasonsManagerOpen, setReasonsManagerOpen] = useState(false)
+  const wrong = transferRefused ? {
+    from: !transferForm.from_branch_id,
+    to: !transferForm.to_branch_id || String(transferForm.to_branch_id) === String(transferForm.from_branch_id),
+    quantity: !(Number(transferForm.quantity) > 0),
+    reason: !String(transferForm.reason || '').trim(),
+  } : { from: false, to: false, quantity: false, reason: false }
   const changeTransferSource = onTransferSourceChange || ((branchId: string) => {
     setTransferForm((current) => ({ ...current, from_branch_id: branchId, to_branch_id: '', batch_id: '', batch_quantity: '' }))
   })
@@ -165,7 +175,7 @@ export default function InventoryStockModals({
                   onChange={changeTransferSource}
                   ariaLabel={tr('source_branch', 'Source branch')}
                   className="w-full min-w-0"
-                  buttonClassName="h-9 w-full text-sm"
+                  buttonClassName={`h-9 w-full text-sm ${wrong.from ? INVALID_INPUT_CLASS : ''}`}
                   menuClassName="min-w-[13rem]"
                   optionClassName="text-sm"
                   options={transferSourceBranchOptions}
@@ -176,7 +186,7 @@ export default function InventoryStockModals({
                   onChange={(nextValue) => setTransferForm((current) => ({ ...current, to_branch_id: nextValue }))}
                   ariaLabel={tr('destination_branch', 'Destination branch')}
                   className="w-full min-w-0"
-                  buttonClassName="h-9 w-full text-sm"
+                  buttonClassName={`h-9 w-full text-sm ${wrong.to ? INVALID_INPUT_CLASS : ''}`}
                   menuClassName="min-w-[13rem]"
                   optionClassName="text-sm"
                   options={destinationBranchOptions}
@@ -209,7 +219,9 @@ export default function InventoryStockModals({
                   ]}
                 />
                 <input
-                  className="input h-9 text-sm tabular-nums"
+                  className={`input h-9 text-sm tabular-nums ${wrong.quantity ? INVALID_INPUT_CLASS : ''}`}
+                  aria-invalid={wrong.quantity || undefined}
+                  aria-required="true"
                   type="number"
                   min="0"
                   step="any"
@@ -225,7 +237,7 @@ export default function InventoryStockModals({
                   id="inventory-transfer-reason"
                   name="inventory_transfer_reason"
                   className="min-w-0 flex-1"
-                  inputClassName="h-9 text-sm"
+                  inputClassName={`h-9 text-sm ${wrong.reason ? INVALID_INPUT_CLASS : ''}`}
                   value={transferForm.reason}
                   options={transferReasons.map((entry) => entry.label)}
                   onChange={(next) => setTransferForm((current) => ({ ...current, reason: next }))}

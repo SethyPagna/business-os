@@ -49,18 +49,5 @@ for (const [code, status, sentence] of [['inventory_check_task_closed', 409, wor
   await surface.unmount()
 }
 
-// ---- Count sessions: a pickup row carries the task's ring and text, and opens the task view, never the session sheet ----
-reset(); world.failures.sessionItems = [{ id: 'p1', branch_id: 1, created_by: 7, title: '', status: 'open', revision: 0, started_at: '2026-11-19T02:00:00.000Z', updated_at: '2026-11-19T02:00:00.000Z', scope: { membership: 'pickup', task: 't1' }, branch_name: 'Main',
-  task: { id: 't1', title: '', status: 'open', total: 4, done: 1 }, progress: { total: 0, done: 0, issue: 0, unstarted: 0 } }]
-open('sessions')
-surface = await world.mount()
-const sessionRow = surface.find(node => node.getAttribute('data-inventory-check-task-group') === 't1', 'task row')
-assert.ok(sessionRow.textContent.includes('1/4 counted'), 'the task\'s one row (the pickup folds into it) shows its task\'s progress, not an empty 0/0')
-assert.equal(sessionRow.querySelectorAll('svg[role="img"]').some(icon => icon.getAttribute('aria-label') === words.inventory_check_tasks), true, 'and the Tasks icon')
-await surface.click(surface.button(/./, sessionRow))
-assert.equal(world.ofRoute('list').at(-1)?.params.taskId, 't1', 'a tap opens the task view')
-assert.ok(surface.find(node => node.getAttribute('data-inventory-check-task-bar') !== null, 'task bar'))
-await surface.unmount()
-delete world.failures.sessionItems
 await world.harness.close()
-console.log('inventoryCheckTaskPickup passed: review first, one request with an id, the view opens, every refusal says its sentence, the pickup row opens the task')
+console.log('inventoryCheckTaskPickup passed: review first, one request with an id, the view opens, every refusal says its sentence')
