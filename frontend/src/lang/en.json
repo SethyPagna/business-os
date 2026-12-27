@@ -7772,6 +7772,7 @@
   "sale_line_not_saved": "The earlier change to this sale was not saved.",
   "sale_line_unreadable": "An earlier change to this sale can't be read. Check the sale, then discard it.",
   "sale_line_price_changed": "The price changed. Choose the item again.",
+  "pos_rate_not_read": "The new exchange rate could not be read yet. Check the connection, then press Review prices again.",
   "product_collision_review_title": "Review product identity",
   "product_collision_review_description": "This edit matches another saved product. Review both saved rows and choose the barcode to keep. Your unsaved edits are not applied by the review.",
   "product_collision_review_unavailable": "No saved conflict group contains both products. Verify their identities before merging.",

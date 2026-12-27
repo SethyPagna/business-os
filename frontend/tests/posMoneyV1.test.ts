@@ -436,6 +436,34 @@ for (const options of [{ denied: true }, { stale: true }]) {
 assert.deepEqual((await reviewProbe({ proof: { committed: true, response: { id: 17, sale: saved } } })).calls, ['receipt', 'print', 'close'])
 console.log('PASS actual explicit price Review: proof-first, no auto submit, intent preserved, uncertainty/denial/stale actor frozen')
 
+// The shop's rate changed (27 Dec 2026): the server names it when it refuses, and a settings read that fails answers the settings on the screen without a word.
+// The cart must not open again at the old rate: it would be refused again, with the customer waiting.
+{
+  const rateRefusal = await checkoutProbe({ body: frozen, writeError: 'sale_pricing_quote_conflict', writeParams: { exchange_rate: 4200 } })
+  assert.equal(rateRefusal.env.reviewState[0].checkoutReviewRate, 4200, 'the rate of the refusal stays with the order')
+  assert.equal(conflict.env.reviewState[0].checkoutReviewRate, undefined, 'a changed price names no rate')
+  assert.equal(posSource.match(/checkoutReviewRequestId: (?:pendingId|submittedRequestId!), checkoutReviewRate: /g)?.length, 2, 'the first send and Retry both keep it')
+  for (const presses of [1, 3]) {
+    const behind = await reviewProbe({ refusedRate: 4200, readRate: '4000', presses })
+    assert.deepEqual(behind.calls, Array(presses).fill(['receipt', 'settings']).flat(), 'the read failed or is still behind: nothing is reopened')
+    assert.deepEqual([behind.ordersRef.current[0].checkoutRequestId, behind.ordersRef.current[0].checkoutPayload, behind.ordersRef.current[0].checkoutReviewRequestId], ['request-1', frozen, 'request-1'], 'the order stays in review')
+    assert.deepEqual(behind.notices, Array(presses).fill('pos_rate_not_read'), 'and says why')
+  }
+  const readNow = await reviewProbe({ refusedRate: 4200, readRate: '4200' })
+  assert.deepEqual(readNow.calls, ['receipt', 'settings', 'products', 'persist', 'orders'], 'control: the new rate was read, the cart opens at it')
+  assert.deepEqual([readNow.notices, readNow.ordersRef.current[0].checkoutReviewRate], [[], undefined])
+  // Changed once more after the refusal: never at once, but the same answer a second time is the shop's rate.
+  const twice = await reviewProbe({ refusedRate: 4200, readRate: '4300' })
+  assert.deepEqual([twice.calls, twice.notices, twice.ordersRef.current[0].checkoutRequestId], [['receipt', 'settings', 'kept'], ['pos_rate_not_read'], 'request-1'])
+  const second = await reviewProbe({ refusedRate: 4200, readRate: '4300', presses: 2 })
+  assert.equal(second.ordersRef.current[0].checkoutRequestId, '', 'no order is held for good')
+  assert.equal(second.notices.length, 1)
+  // A price that changed names no rate: the review goes on as it always did, whatever was read.
+  assert.equal((await reviewProbe({ readRate: '4300' })).ordersRef.current[0].checkoutRequestId, '')
+  for (const pack of ['en', 'km']) assert.ok(JSON.parse(fs.readFileSync(new URL(`../src/lang/${pack}.json`, import.meta.url), 'utf8')).pos_rate_not_read, pack)
+  console.log('PASS actual price Review after a changed rate: only at the rate the server named, otherwise it stays in review and says so')
+}
+
 const cartBundle = buildSync({ entryPoints: [fileURLToPath(new URL('../src/components/pos/CartItem.tsx', import.meta.url))], bundle: true, platform: 'node', format: 'cjs', external: ['react', 'react-dom'], write: false })
 const cartModule = { exports: {} as any }
 new Function('require', 'module', 'exports', cartBundle.outputFiles[0].text)(createRequire(import.meta.url), cartModule, cartModule.exports)
