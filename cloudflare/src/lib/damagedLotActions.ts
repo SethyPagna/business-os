@@ -51,9 +51,11 @@ export type OpenTaggedLot = {
   batch_id: number | null
   quantity_remaining: number
   unit_cost_usd: number | null
+  /** The customer return the units came back with; null for goods taken off our own shelf. */
+  return_id?: number | null
 }
 
-export type TaggedLotTake = { lotId: number; batchId: number | null; quantity: number; unitCostUsd: number | null }
+export type TaggedLotTake = { lotId: number; batchId: number | null; quantity: number; unitCostUsd: number | null; fromReturn?: true }
 
 /**
  * FIFO across a tag's open lots. Oldest lot first, because a held unit's cost
@@ -76,6 +78,7 @@ export function allocateTaggedLots(lots: OpenTaggedLot[], quantity: number): { t
       batchId: lot.batch_id != null ? Number(lot.batch_id) : null,
       quantity: take,
       unitCostUsd: lot.unit_cost_usd ?? null,
+      ...(lot.return_id != null ? { fromReturn: true as const } : {}),
     })
     remaining -= take
   }
@@ -278,26 +281,30 @@ function singleBatchId(takes: TaggedLotTake[]): number | null {
  * held lots shrink and a write_off movement books the loss at the cost the
  * units were carried at. Sellable stock is deliberately NOT touched; these
  * units left it when they were held.
+ *
+ * Goods from our own shelf share one row. Each held lot from a customer return
+ * has its own: profit may already carry its cost (removalLosses.ts), and the
+ * row's reference names the lot that tells.
  */
 export function planDisposeTagged(input: TaggedLotChangeInput): StockWriteStatement[] {
-  const quantity = takenQuantity(input.takes)
-  if (!(quantity > 0)) throw new Error('Disposed quantity must be positive')
+  if (!(takenQuantity(input.takes) > 0)) throw new Error('Disposed quantity must be positive')
+  const rows = [input.takes.filter((take) => !take.fromReturn), ...input.takes.filter((take) => take.fromReturn).map((take) => [take])].filter((takes) => takes.length > 0)
   return [
     ...input.takes.flatMap((take) => takeLotStatements(take.lotId, take.quantity)),
-    movementStatement({
+    ...rows.map((takes) => movementStatement({
       productId: input.productId,
       productName: input.productName,
       branchId: input.branchId,
       branchName: input.branchName,
       movementType: TAGGED_DISPOSAL_MOVEMENT_TYPE,
       removalKind: 'broken',
-      quantity,
-      cost: costForTakes(input),
+      quantity: takenQuantity(takes),
+      cost: costForTakes({ ...input, takes }),
       reason: taggedReasonText(input.tag, input.reason),
-      referenceId: damagedLotReference(input.takes[0].lotId),
-      batchId: singleBatchId(input.takes),
+      referenceId: damagedLotReference(takes[0].lotId),
+      batchId: singleBatchId(takes),
       actor: input.actor,
-    }),
+    })),
   ]
 }
 
@@ -402,7 +409,7 @@ export async function readOpenTaggedLots(db: D1Compat, input: {
   tag: StockConditionTag
 }): Promise<OpenTaggedLot[]> {
   return await db.prepare(`
-    SELECT id, batch_id, quantity_remaining, unit_cost_usd
+    SELECT id, batch_id, quantity_remaining, unit_cost_usd, return_id
     FROM damaged_stock_lots
     WHERE product_id = @productId AND branch_id = @branchId
       AND COALESCE(condition_tag, 'damaged') = @tag AND quantity_remaining > 0

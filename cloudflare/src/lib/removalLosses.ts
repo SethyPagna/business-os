@@ -194,6 +194,22 @@ export function removalLossMovementWhere(alias = 'm'): string {
 }
 
 /**
+ * 1 when profit already carries the cost of the units this row throws away, so that no loss may count it again.
+ *
+ * Goods a customer brought back broken stay in the sale's cost of goods (salesAnalytics.ts, correction b). Throwing them away, inside the return
+ * (reference_id = the return) or later from the held row (reference_id = 'damaged_lot:<id>'), costs the shop nothing more.
+ * Only while that sale counts: a cancelled sale has no cost in profit, and a return without a sale never had one. Then the row is a loss like any other.
+ * A removed product's rows ('product_remove:...') do not name the held row, so they stay a loss.
+ */
+const COST_ALREADY_IN_PROFIT = `CASE WHEN m.movement_type = 'write_off' AND EXISTS (
+    SELECT 1 FROM returns rt JOIN sales sl ON sl.id = rt.sale_id
+    WHERE rt.id = CASE
+        WHEN m.reference_id LIKE 'damaged_lot:%' THEN (SELECT held.return_id FROM damaged_stock_lots held WHERE held.id = CAST(SUBSTR(m.reference_id, 13) AS INTEGER))
+        WHEN CAST(m.reference_id AS TEXT) NOT GLOB '*[^0-9]*' THEN CAST(m.reference_id AS INTEGER) END
+      AND COALESCE(rt.status, '') <> 'cancelled' AND COALESCE(rt.return_scope, 'customer') = 'customer' AND COALESCE(sl.sale_status, '') <> 'cancelled'
+  ) THEN 1 ELSE 0 END`
+
+/**
  * The SELECT list this module's reducer expects. `own_lot_unit_cost_usd` is
  * the cost recorded on the lot the units were drawn from
  * (`product_batches.unit_cost_usd`), NULL when the movement names no lot or the
@@ -209,7 +225,8 @@ export const REMOVAL_LOSS_SELECT = `
   m.total_cost_usd AS total_cost_usd,
   m.removal_kind AS removal_kind,
   m.branch_id AS branch_id,
-  pb.unit_cost_usd AS own_lot_unit_cost_usd
+  pb.unit_cost_usd AS own_lot_unit_cost_usd,
+  ${COST_ALREADY_IN_PROFIT} AS cost_in_profit
 `
 
 /** The FROM/JOIN this module's SELECT list is written against. */
@@ -227,6 +244,7 @@ export type RemovalLossRow = {
   own_lot_unit_cost_usd?: number | string | null
   removal_kind?: string | null
   branch_id?: number | string | null
+  cost_in_profit?: number | null
 }
 
 /** Units and value at cost of each group. The groups always add up to removal_loss_usd and removal_loss_qty. */
@@ -240,6 +258,10 @@ export type RemovalLossSummary = RemovalLossGroupFigures & {
   /** Removal rows whose cost was never recorded (unknown, not $0) -- the loss is
    *  understated by whatever they were worth, and this says so instead of hiding it. */
   removal_loss_unvalued_rows: number
+  /** Broken goods from returns, already counted in profit: units, value at cost, and rows without a recorded cost. Shown on their own, in no group and never in the sum. */
+  removal_loss_returned_qty: number
+  removal_loss_returned_usd: number
+  removal_loss_returned_unvalued_rows: number
 }
 
 function groupFigures(usd: readonly number[], qty: readonly number[]): RemovalLossGroupFigures {
@@ -252,6 +274,9 @@ export const EMPTY_REMOVAL_LOSS: RemovalLossSummary = {
   removal_loss_usd: 0,
   removal_loss_qty: 0,
   removal_loss_unvalued_rows: 0,
+  removal_loss_returned_qty: 0,
+  removal_loss_returned_usd: 0,
+  removal_loss_returned_unvalued_rows: 0,
   ...groupFigures(LOSS_GROUPS.map(() => 0), LOSS_GROUPS.map(() => 0)),
 }
 
@@ -309,20 +334,27 @@ function roundParts(parts: readonly number[], total: number, places: 2 | 4): num
   return rounded
 }
 
-/** Reduce priced removal rows to one summary: the sum, and each group of it. */
+/** Reduce priced removal rows to one summary: the sum, each group of it, and beside them the broken goods from returns that profit already carries. */
 export function summarizeRemovalLosses(rows: readonly RemovalLossRow[] | null | undefined, places: 2 | 4 = 2): RemovalLossSummary {
   let usd = 0
   let qty = 0
   let unvalued = 0
+  const returned = { usd: 0, qty: 0, unvalued: 0 }
   const groupUsd = LOSS_GROUPS.map(() => 0)
   const groupQty = LOSS_GROUPS.map(() => 0)
   for (const row of rows || []) {
     const quantity = finite(row.quantity) ?? 0
     if (!(quantity > 0)) continue
+    const value = removalRowLossUsd(row)
+    if (Number(row.cost_in_profit) === 1) {
+      returned.qty += quantity
+      if (value == null) returned.unvalued += 1
+      else returned.usd += value
+      continue
+    }
     const group = LOSS_GROUPS.indexOf(lossGroupOf(row.removal_kind))
     qty += quantity
     groupQty[group] += quantity
-    const value = removalRowLossUsd(row)
     if (value == null) unvalued += 1
     else {
       usd += value
@@ -335,6 +367,9 @@ export function summarizeRemovalLosses(rows: readonly RemovalLossRow[] | null | 
     removal_loss_usd: totalUsd,
     removal_loss_qty: totalQty,
     removal_loss_unvalued_rows: unvalued,
+    removal_loss_returned_qty: round2(returned.qty),
+    removal_loss_returned_usd: roundTo(returned.usd, places),
+    removal_loss_returned_unvalued_rows: returned.unvalued,
     ...groupFigures(roundParts(groupUsd, totalUsd, places), roundParts(groupQty, totalQty, 2)),
   }
 }

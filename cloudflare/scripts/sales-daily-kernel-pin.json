@@ -1,6 +1,6 @@
 {
- "version": 14,
- "aggregate": "7d2b446199884b0dfd1b",
+ "version": 15,
+ "aggregate": "8964b02d11d9fa0f23c4",
  "history": [
   {
    "version": 1,
@@ -57,6 +57,10 @@
   {
    "version": 14,
    "aggregate": "7d2b446199884b0dfd1b"
+  },
+  {
+   "version": 15,
+   "aggregate": "8964b02d11d9fa0f23c4"
   }
  ],
  "files": {
@@ -311,19 +315,27 @@
    "decls": {
     "const REMOVAL_LOSS_MOVEMENT_TYPES": "f923a002a0ec71462a30",
     "const REMOVAL_LOSS_EXCLUDED_REASONS": "0a682d1c8f7fcedcff26",
+    "const REMOVAL_KINDS": "6b27baa2486eea432f75",
+    "const LOSS_KINDS": "a9e9b0c56dc7cb4e68a3",
+    "const LOSS_GROUPS": "0e0c2db2a5d84dcb019e",
+    "function lossGroupOf": "8d974741cacbb847bc74",
     "function quoted": "2e2ae4dc7d4512be2068",
-    "function removalLossMovementWhere": "90b657c9e326f24603c4",
-    "const REMOVAL_LOSS_SELECT": "44354561c4a4c2a504bf",
+    "function removalLossMovementWhere": "7dcad94c69295d6289a6",
+    "const COST_ALREADY_IN_PROFIT": "8ebe0d865935248d7063",
+    "const REMOVAL_LOSS_SELECT": "067ea2cc244322931095",
     "const REMOVAL_LOSS_FROM": "39427e13a8dad930d44c",
-    "const EMPTY_REMOVAL_LOSS": "61cb41446e0bbda4dabe",
+    "function groupFigures": "c0ceb30b4ade0b0bdb08",
+    "const EMPTY_REMOVAL_LOSS": "8b5dbb66476b82be35a9",
     "function round2": "e3a543a32822bd26beb4",
     "function roundTo": "291850d443e8cf1f032c",
     "function finite": "90fe2e326a3320c0edd1",
     "function removalRowLossUsd": "76c7d12a6767e8d23839",
-    "function summarizeRemovalLosses": "3434d704bbc16ca52973",
+    "function roundParts": "bfee818ca41f306a73dc",
+    "function summarizeRemovalLosses": "22bbb96b18ad2e7d1a8f",
     "function isRemovalLossComplete": "68058149c58ffd9f861a",
     "function removalLossesByBucket": "fb4721a4b43d9857f0cf",
-    "function removalLossTotals": "52ef78d5c9efcec52898"
+    "function removalLossesByDayAndBranch": "deeb5eec9a127619cc41",
+    "function removalLossTotals": "7055cd84997a217f7fb4"
    }
   },
   "src/lib/reportAtomicSwitch.ts": {
@@ -465,7 +477,7 @@
    }
   },
   "src/lib/salesAnalytics.ts": {
-   "imports": "e22ebbe3a1fed04fe96c",
+   "imports": "81e44342b4829b004c9d",
    "decls": {
     "function shiftWindowBound": "25b95c483aa632751737",
     "function shiftWindowFloor": "69f3b80418bed3d5bb56",
@@ -497,6 +509,8 @@
     "function whereRemovalMovements": "d5f95f917de72977852a",
     "function readRemovalLossRows": "9179fea221504805c184",
     "function removalLossesFor": "33eb254c04057ea15124",
+    "function reportBusinessDay": "ccbbc4d61d157d8c6dfa",
+    "function removalLossReportFor": "db9fc654b8063ee67de1",
     "function withRemovalLosses": "5efa6c531a87b033b149",
     "class SalesReportExportTooLargeError": "1be12bf27424a7beff70",
     "function refuseHeaderOnly": "84ce78f3840e789ff178",
@@ -681,10 +695,10 @@
     "function getSalesGroupedTotals": "a22353525ac76bd22c04",
     "function getProductSalesReport": "ac100f665d79c3778563",
     "function getProductSalesRanking": "79c11db645263e7ee17f",
-    "function getBusinessSummaryPeriodRows": "ce0975f83f918c98f574",
+    "function getBusinessSummaryPeriodRows": "69b2996d2562a784817d",
     "function getBusinessSummaryDayRows": "5b8c3e6ab5eb3342a197",
-    "ExportDeclaration #282": "4d271846e8df55814b4d",
-    "ExportDeclaration #283": "19aef09b15b02b2ac6ec"
+    "ExportDeclaration #284": "4d271846e8df55814b4d",
+    "ExportDeclaration #285": "19aef09b15b02b2ac6ec"
    }
   },
   "src/lib/salesDailyKernel.ts": {
@@ -788,7 +802,7 @@
    "imports": "ddbb1aad1044e3da0b79",
    "decls": {
     "const SALES_DAILY_SWITCH": "20bc7a43ec6fa430f24a",
-    "const SALES_DAILY_KERNEL_VERSION": "f004e7d5bb44e56a8b75",
+    "const SALES_DAILY_KERNEL_VERSION": "1234e1a3e58daacd2604",
     "const SALES_DAILY_PAYLOAD_VERSION": "054cea0f7338ae2977dc",
     "const SALES_DAILY_COVERAGE_KEY": "86f292c8431c54431371",
     "const SALES_DAILY_QUARANTINE_KEY": "f0c5320628edd96f8d89",

@@ -64,6 +64,7 @@ const sensitiveTotals = [
   // because revenue_usd itself stays visible and the pair would hand a
   // non-admin the loss (and therefore the cost) by subtraction.
   'removal_loss_usd','removal_loss_qty','removal_loss_unvalued_rows',
+  'removal_loss_broken_usd','removal_loss_lost_qty','removal_loss_unsorted_usd','removal_loss_returned_usd','removal_loss_returned_qty',
   'revenue_after_losses_usd','profit_after_losses_usd',
   'money_precision_mode','money_complete','money_unknown_cost_lines','money_contributing_rows',
 ]
@@ -119,7 +120,9 @@ assert.equal(Object.hasOwn(admin, 'margin_pct'), true)
   const salesSource = fs.readFileSync(path.join(root, 'src', 'routes', 'sales.ts'), 'utf8')
   const start = salesSource.indexOf('export function gateSalesReportMoney')
   assert.ok(start > 0, 'gateSalesReportMoney still exists in routes/sales.ts')
-  const body = salesSource.slice(start, salesSource.indexOf('...publicRow}=row', start))
+  const end = salesSource.indexOf('...named}=row', start)
+  assert.ok(end > start, 'the end of the list of hidden keys')
+  const body = salesSource.slice(start, end)
   for (const key of ['removal_loss_usd', 'removal_loss_qty', 'removal_loss_unvalued_rows',
     'revenue_after_losses_usd', 'profit_after_losses_usd']) {
     assert.ok(new RegExp(`\\b${key}\\b`).test(body), `routes/sales.ts gateSalesReportMoney must also strip ${key} for non-admins`)

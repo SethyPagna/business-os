@@ -6564,7 +6564,9 @@ export function gateSalesReportMoney(row:Record<string,unknown>,isAdmin:boolean,
     // the block populated (getSalesDayReport carries it), so this is a live
     // path, not a precaution.
     removal_loss_usd,removal_loss_qty,removal_loss_unvalued_rows,revenue_after_losses_usd,profit_after_losses_usd,
-    ...publicRow}=row
+    ...named}=row
+  // The groups of the losses, and any figure added later, start with the same name.
+  const publicRow=Object.fromEntries(Object.entries(named).filter(([key])=>!key.startsWith('removal_loss_')))
   return {...publicRow,...courierMoney}
 }
 /** Who may see which cost money: [administrator, product costs, the courier's actual cost]. */
