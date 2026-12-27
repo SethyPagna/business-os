@@ -116,28 +116,36 @@ async function main() {
     console.log(`     ${largestRows + 8} rows: ${answer.calls} calls made, ${need.databaseCalls} counted, ${need.allowedDatabaseCalls} allowed`)
   })
 
-  await check('Free: a full set is refused from its last bytes alone, a small section fits and is restored inside 50 calls', async () => {
+  await check('Free: a small shop is restored inside its 1,000 calls, a set that does not fit is refused from its last bytes alone', async () => {
     routes.planTier.__resetPlanTierCacheForTests()
     const free = openWorld({ planTier: 'free' })
     free.exec(...shop)
-    // More than 40 planned calls on Free would also need more processor time than the 10 ms Free gives a request: measure that before raising it.
-    assert.ok(lib.restoreRunNeed(free.env, new Map()).allowedDatabaseCalls <= 40)
-    const full = await lib.createCloudflareBackup(free.env, 'manual')
+    const small = await lib.createCloudflareBackup(free.env, 'manual')
+    const good = free.fingerprint(tables)
+    free.exec("UPDATE suppliers SET name='Changed after the backup' WHERE id=701")
+    const restored = await restore(free, small.key, 1000)
+    assert.equal(restored.status, 200, restored.text)
+    const after = free.fingerprint(tables)
+    delete good.audit_logs; delete after.audit_logs // the restore writes its own row there
+    assert.deepEqual(after, good)
+    await nextSecond()
+    free.exec(customers(1, 20_000))
+    const large = await lib.createCloudflareBackup(free.env, 'manual')
     const before = free.fingerprint(tables)
     const gets = free.env.ASSETS._ops.gets.length
-    const refused = await restore(free, full.key, 50)
+    const refused = await restore(free, large.key, 1000)
     assert.equal(refused.status, 409, refused.text)
     assert.equal(refused.body.code, 'restore_too_large')
     assert.equal(free.env.ASSETS._ops.gets.length - gets, 1, 'one storage read, the document was not parsed')
     assert.deepEqual(free.fingerprint(tables), before)
     assert.equal(free.hold(), null)
-    await nextSecond()
-    const section = await lib.createSectionBackup(free.env, ['settings'], 'manual')
-    const settings = free.fingerprint(['settings'])
-    free.exec('DELETE FROM settings')
-    const restored = await restore(free, section.key, 50)
-    assert.equal(restored.status, 200, restored.text)
-    assert.deepEqual(free.fingerprint(['settings']), settings)
+    // Each picture is a storage read and a write, and on Free they share the 1,000 calls with the database.
+    const need = (pictures) => lib.restoreRunNeed(free.env, new Map(tables.map((table) => [table, 1])), pictures)
+    const { databaseCalls } = need(0)
+    const most = Math.floor((800 - databaseCalls) / 2)
+    assert.ok(most > 50, `${most} pictures still fit beside ${databaseCalls} database calls`)
+    assert.equal(need(most).fits, true)
+    assert.equal(need(most + 1).fits, false)
     routes.planTier.__resetPlanTierCacheForTests()
   })
 

@@ -32,6 +32,8 @@ async function bundleRoutes() {
       export * as backupLib from './src/lib/backup.ts'
       export * as maintenanceLib from './src/lib/maintenance.ts'
       export * as planTier from './src/lib/planTier.ts'
+      export * as invariants from './src/lib/coreDataInvariants.ts'
+      export * as gate from './src/lib/coreInvariantsGate.ts'
     ` },
     bundle: true, write: false, format: 'cjs', platform: 'node', external: ['cloudflare:*'], logLevel: 'error',
     plugins: [{ name: 'stubs', setup(b) {

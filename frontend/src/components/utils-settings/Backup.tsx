@@ -368,7 +368,7 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal, onRunAgain }: {
       title: copy('restore_maintenance_clear', 'Force clear (accept half-state)'),
       message: copy(
         'restore_maintenance_clear_confirm',
-        'Force-clear restore maintenance? Writes re-open on a database whose restore did NOT finish. Restart the restore instead if you can.',
+        'Clear it now? The restore did not finish: part of the data is missing. Run the restore again instead if you can.',
       ),
       confirmLabel: copy('restore_maintenance_clear', 'Force clear (accept half-state)'),
       cancelLabel: copy('cancel', 'Cancel'),
@@ -395,6 +395,7 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal, onRunAgain }: {
       title: copy('restore_run_again', 'Run again'),
       message: copy('restore_run_again_confirm', 'Restore this backup again? It replaces all data with the backup.'),
       items: [{ label: copy('backup_folder', 'Folder'), value: state.backupKey }],
+      note: copy('restore_keep_page_open', 'Keep this page open until the restore is finished.'),
       confirmLabel: copy('restore_run_again', 'Run again'),
       cancelLabel: copy('cancel', 'Cancel'),
     }))) return
@@ -2102,6 +2103,7 @@ export default function Backup() {
       title: copy('import_backup', 'Import Backup'),
       message: copy('import_backup_warning', 'This will replace existing data. Export a fresh backup first if you want to keep your current data.'),
       items: [{ label: copy('backup_folder', 'Folder'), value: folderImportPath }],
+      note: copy('restore_keep_page_open', 'Keep this page open until the restore is finished.'),
       confirmLabel: copy('continue', 'Continue'),
       cancelLabel: copy('cancel', 'Cancel'),
     }))) {

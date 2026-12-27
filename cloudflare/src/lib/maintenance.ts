@@ -198,15 +198,6 @@ export async function beginMaintenance(env: Env, input: { backupKey: string; sta
   return state
 }
 
-const NO_OPEN_JOB_SQL = `NOT EXISTS (
-      SELECT 1 FROM import_jobs
-      WHERE status IN ('pending','queued','running','analyzing','approved','applying','cancelling')
-         OR julianday(lease_expires_at) > julianday('now')
-    )
-    AND NOT EXISTS (
-      SELECT 1 FROM bulk_delete_jobs WHERE status IN ('pending','processing')
-    )`
-
 /** The same admission for every hold that must not start over an open import or bulk delete. */
 async function admitHold(env: Env, state: RestoreMaintenanceState | DatabaseMoveMaintenanceState, replaceStopped?: RestoreMaintenanceState): Promise<void> {
   if (!parseState(JSON.stringify(state))) throw new MaintenanceAdmissionConflictError()
@@ -216,11 +207,19 @@ async function admitHold(env: Env, state: RestoreMaintenanceState | DatabaseMove
   // Conversely, once this INSERT wins, every fenced business batch refuses.
   const held = replaceStopped ? await restoreStockAuthority(env, replaceStopped.token, replaceStopped.backupKey) : null
   if (held && (!restoreHoldStopped(replaceStopped!) || await stateRevision(held.snapshot) !== replaceStopped!.revision)) throw new MaintenanceAdmissionConflictError()
+  // The exchange does not ask for open jobs: under a hold none can start, so any it finds were put back by the stopped restore itself.
   const [sql, values] = held
-    ? [`UPDATE system_flags SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ? AND value = ? AND ${NO_OPEN_JOB_SQL}`, [JSON.stringify(state), MAINTENANCE_FLAG_KEY, held.snapshot]] as const
+    ? ['UPDATE system_flags SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ? AND value = ?', [JSON.stringify(state), MAINTENANCE_FLAG_KEY, held.snapshot]] as const
     : [`INSERT INTO system_flags (key, value, updated_at)
     SELECT ?, ?, CURRENT_TIMESTAMP
-    WHERE ${NO_OPEN_JOB_SQL}
+    WHERE NOT EXISTS (
+      SELECT 1 FROM import_jobs
+      WHERE status IN ('pending','queued','running','analyzing','approved','applying','cancelling')
+         OR julianday(lease_expires_at) > julianday('now')
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM bulk_delete_jobs WHERE status IN ('pending','processing')
+    )
     ON CONFLICT(key) DO NOTHING`, [MAINTENANCE_FLAG_KEY, JSON.stringify(state)]] as const
   const statement = env.DB.prepare(sql).bind(...values)
   let result: D1Result

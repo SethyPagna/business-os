@@ -186,6 +186,33 @@ async function main() {
     assert.equal((await restore(section.key)).status, 200, 'control: with no stopped restore a section is restored as before')
   })
 
+  await check('an import that waited when the backup was made does not block running it again', async () => {
+    world.exec("INSERT INTO import_jobs(id,type,status) VALUES('waiting-import','products','queued')")
+    await new Promise((resolve) => setTimeout(resolve, 1100))
+    const waiting = await backupLib.createCloudflareBackup(world.env, 'manual')
+    assert.equal((await restore(waiting.key)).status, 409, 'control: a real waiting import still stops a restore from starting')
+    world.setHold({ ...held('inserting', 130), backupKey: waiting.key })
+    const again = await restore(waiting.key)
+    assert.equal(again.status, 200, again.text)
+    assert.equal(world.hold(), null)
+    world.exec("DELETE FROM import_jobs WHERE id='waiting-import'")
+  })
+
+  await check('nothing is seeded at start-up while a hold is on: a seeded row would stand in the way of the one coming back', async () => {
+    const standard = () => world.sqlite.prepare("SELECT COUNT(*) AS n FROM roles WHERE code IN ('manager','employee')").get().n
+    assert.equal(standard(), 0, 'this shop has no standard roles yet')
+    const before = world.fingerprint(tables)
+    world.setHold(held('inserting', 5))
+    routes.invariants.resetCoreDataInvariantsMemo()
+    await routes.gate.ensureCoreDataInvariantsForRequest(world.env)
+    assert.deepEqual(world.fingerprint(tables), before, 'nothing was seeded under the hold')
+    world.setHold(null)
+    await routes.gate.ensureCoreDataInvariantsForRequest(world.env)
+    assert.ok(standard() > 0, 'and the very next request without a hold seeds them')
+    assert.equal((await restore()).status, 200)
+    assert.deepEqual(world.fingerprint(tables), before, 'the restore takes the seeded ones away again')
+  })
+
   await check('a file without a single table is not a backup, with or without a stopped restore', async () => {
     const empty = 'backups/cloudflare/business-os-cloudflare-empty.json'
     world.env.ASSETS._set(empty, '{}', { customMetadata: { format: 'business-os-cloudflare-backup' } })
@@ -241,6 +268,30 @@ async function main() {
     assert.equal(answer.status, 200, answer.text)
     assert.equal(answer.kept.length, 1, 'the whole run is handed to waitUntil')
     await answer.kept[0]
+  })
+
+  // Last: without the fix it leaves this world with nobody who can sign in, and every check after it would fail for that reason.
+  await check('wherever a restore is cut off, the accounts are there to sign in and run it again', async () => {
+    world.setHold(null)
+    const good = world.fingerprint(tables)
+    const accounts = world.count('users')
+    assert.ok(accounts > 0)
+    world.meter.log = []
+    assert.equal((await restore()).status, 200)
+    const whole = world.meter.log
+    world.meter.log = null
+    const cleared = whole.findIndex((sql) => /^batch\((\d+)\)$/.test(sql) && Number(/\d+/.exec(sql)[0]) > 50) + 1
+    assert.ok(cleared > 0, 'the transaction that deletes is found')
+    for (const limit of [cleared, cleared + 1, cleared + 6, cleared + 20, cleared + 150]) {
+      const cut = await restore(set.key, { limit })
+      assert.equal(cut.status, 500, `cut at ${limit}: ${cut.text}`)
+      assert.equal(world.count('users'), accounts, `cut at ${limit}`)
+      const stopped = JSON.parse(world.hold())
+      world.setHold({ ...stopped, updatedAt: ago(130) })
+      const again = await restore()
+      assert.equal(again.status, 200, `run again after ${limit}: ${again.text}`)
+      assert.deepEqual(world.fingerprint(tables), good)
+    }
   })
 
   if (failed) process.exitCode = 1

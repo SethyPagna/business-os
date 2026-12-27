@@ -1717,6 +1717,8 @@ export const RESTORE_BEAT_MS = 30_000
 /** Calls of the whole request that do not depend on the set (27 measured, and a few of the middleware): sign-in, password, hold, checks, delete plan, audit, epoch, release. */
 export const RESTORE_FIXED_CALLS = 32
 const RESTORE_CALLS_PER_TABLE = 3 // its progress (read and write) and its columns
+/** Put back in the same transaction that deletes them, so that a restore that stops never leaves a shop nobody can sign in to. */
+const RESTORE_ACCOUNT_TABLES: readonly string[] = ['roles', 'users']
 /** Never more than this, whatever the plan allows: more calls, or more pictures (two storage calls each), outlast the ten minutes the page waits. */
 const RESTORE_RUN_MAX_CALLS = 1_000
 const RESTORE_RUN_MAX_PICTURES = 2_000
@@ -1736,8 +1738,12 @@ export function restoreRunNeed(env: Env, tableRows: ReadonlyMap<string, number>,
   }
   // A set from before the permission and organisation migrations rewrites its roles and accounts once more.
   databaseCalls += 2 * Math.ceil(((tableRows.get('roles') ?? 0) + (tableRows.get('users') ?? 0)) / PERMISSION_EXTRAS_CHUNK)
-  const allowedDatabaseCalls = Math.floor(Math.min(getPlanLimits(env).d1QueriesPerInvocation, RESTORE_RUN_MAX_CALLS) * RUN_SHARE_PERCENT / 100)
-  return { tables: tableRows.size, rows, pictures, databaseCalls, allowedDatabaseCalls, fits: databaseCalls <= allowedDatabaseCalls && pictures <= RESTORE_RUN_MAX_PICTURES }
+  const { serviceCallsPerInvocation } = getPlanLimits(env)
+  const share = (calls: number) => Math.floor(calls * RUN_SHARE_PERCENT / 100)
+  const allowedDatabaseCalls = share(Math.min(serviceCallsPerInvocation, RESTORE_RUN_MAX_CALLS))
+  // The platform counts the storage calls of the pictures (a read and a write each) in the same number.
+  const fits = databaseCalls <= allowedDatabaseCalls && pictures <= RESTORE_RUN_MAX_PICTURES && databaseCalls + 2 * pictures <= share(serviceCallsPerInvocation)
+  return { tables: tableRows.size, rows, pictures, databaseCalls, allowedDatabaseCalls, fits }
 }
 
 /** The English of the language pack key with the same name as the code. */
@@ -2058,6 +2064,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
   // pass 2 deletes anything; do not query D1 once per document table.
   const documentTables = new Set<string>()
   const documentRows = new Map<string, number>()
+  const accountRows = new Map<string, { columns: string[]; rows: Record<string, unknown>[] }>()
   let documentPictures = 0
   let pass1Summary: BackupPayload['summary'] | null = null
   const admitStockRow = restoreStockAdmission()
@@ -2074,6 +2081,8 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
           lastStockTableIndex = index
         }
       }
+      if (ev.type === 'table' && RESTORE_ACCOUNT_TABLES.includes(ev.table)) accountRows.set(ev.table, { columns: ev.columns, rows: [] })
+      if (ev.type === 'row') accountRows.get(ev.table)?.rows.push(ev.row)
       if (ev.type === 'row') { admitStockRow(ev.table, ev.row); documentRows.set(ev.table, (documentRows.get(ev.table) ?? 0) + 1) }
       if (ev.type === 'meta' && ev.key === 'r2') documentPictures = (ev.value as BackupPayload['r2'] | null)?.copiedKeys?.length ?? 0
       if (ev.type === 'row' && ((ev.table === 'products' && ev.row.cost_review_key != null)
@@ -2196,6 +2205,18 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
       }
       deletes.push(env.DB.prepare(`DELETE FROM ${qid(table)}`))
     }
+    // The accounts come back in the transaction that deletes them: if this run stops later, somebody can still sign in and run it again.
+    for (const [table, held] of accountRows) {
+      if (!orderedTables.includes(table)) continue
+      const live = new Set(await tableColumns(env, table))
+      const columns = held.columns.filter((column) => live.has(column))
+      if (!columns.length) continue
+      const values = columns.map((_, index) => `json_extract(value, '$[${index}]')`).join(', ')
+      const insert = `INSERT INTO ${qid(table)} (${columns.map(qid).join(', ')}) SELECT ${values} FROM json_each(?) ORDER BY key`
+      for (let at = 0; at < held.rows.length; at += RESTORE_ROWS_PER_BATCH) {
+        deletes.push(env.DB.prepare(insert).bind(JSON.stringify(held.rows.slice(at, at + RESTORE_ROWS_PER_BATCH).map((row) => columns.map((column) => row[column] ?? null)))))
+      }
+    }
     await onProgress?.({ phase: 'deleting' })
     statementCount += await runRestoreDeletePlan(env.DB, deletes, () => restoreStockAuthority(env, restoreToken || '', source))
 
@@ -2240,7 +2261,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
           await onProgress?.({ phase: 'inserting', table: ev.table, rowsDone: 0 })
         }
         restoreTable = ''
-        if (!orderedTables.includes(ev.table)) { insertSql = ''; insertColumns = []; continue }
+        if (!orderedTables.includes(ev.table) || accountRows.has(ev.table)) { insertSql = ''; insertColumns = []; continue }
         let liveColumns = liveColumnsCache.get(ev.table)
         if (!liveColumns) { liveColumns = new Set(await tableColumns(env, ev.table)); liveColumnsCache.set(ev.table, liveColumns) }
         insertColumns = ev.columns.filter((c) => liveColumns!.has(c))

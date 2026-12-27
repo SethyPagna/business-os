@@ -275,7 +275,8 @@ app.post('/', finishWithoutCaller(async (c) => {
       // silently half-restored database serving writes. Refused while any
       // import job is active: import queue consumers write outside the HTTP
       // gate, so an in-flight apply would interleave with the restore.
-      const activeImports = await c.env.DB.prepare(
+      // Over a stopped restore every import is one the stopped run put back: its hold has refused new ones since it began.
+      const activeImports = stoppedRestore ? { n: 0 } : await c.env.DB.prepare(
         "SELECT COUNT(*) AS n FROM import_jobs WHERE status IN ('pending','queued','running','analyzing','approved','applying','cancelling')",
       ).first<{ n: number }>().catch(() => null)
       // Unknown is not idle. Never begin destructive restore when the admission

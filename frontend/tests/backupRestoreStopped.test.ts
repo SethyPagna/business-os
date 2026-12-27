@@ -63,6 +63,7 @@ try {
           await surface.type(surface.field('backup-maintenance-clear-password'), PASSWORD)
           await surface.click(again[0])
           assert.ok(says(surface, words.restore_run_again_confirm), 'it asks first')
+          assert.ok(says(surface, words.restore_keep_page_open), 'and says to keep the page open')
           assert.deepEqual(state.restores, [])
           await surface.click(buttons(surface, words.restore_run_again).at(-1)!)
           await surface.settle()

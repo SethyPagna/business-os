@@ -27,7 +27,14 @@ export function coreInvariantsBuildKey(stamp: BuildStamp = getBuildStamp()): str
   return `${stamp.revision}:${stamp.sourceHash}`
 }
 
+/** Under a maintenance hold nothing is seeded (coreDataInvariants.ts): the request goes on, and the next one asks again. */
 export async function ensureCoreDataInvariantsForRequest(env: Env): Promise<void> {
+  try { await ensureForThisBuild(env) } catch (error) {
+    if ((error as { code?: unknown } | null)?.code !== 'core_invariants_held') throw error
+  }
+}
+
+async function ensureForThisBuild(env: Env): Promise<void> {
   const buildKey = coreInvariantsBuildKey()
   if (!buildKey) {
     await ensureCoreDataInvariantsOnce(env)

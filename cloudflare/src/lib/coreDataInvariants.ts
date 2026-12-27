@@ -247,6 +247,10 @@ export async function runCoreDataInvariants(env: Env): Promise<CoreDataInvariant
     if (!certifiedHealthy) console.warn('[core-invariants] inactive_product_stock: stock requires review; no automatic repair performed')
     return { invariants: fastPathResult, certifiedHealthy }
   }
+  // A restore or a database copy empties tables for a while. What is missing then comes back by itself; a row seeded now would stand in its way.
+  if (await db.prepare("SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'").get()) {
+    throw Object.assign(new Error('Core data is not checked while maintenance is on.'), { code: 'core_invariants_held' })
+  }
 
   // Prefer the configured identity (public_id, then slug); with none, adopt a
   // previous-identity row, preferring the one that owns users (a database made
