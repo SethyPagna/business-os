@@ -16,6 +16,9 @@ export function reportableWindowError(value: unknown, message = ''): Error | nul
   return value instanceof Error ? value : new Error(text)
 }
 
+// Injected by vite.config.ts.
+declare const __FRONTEND_BUILD_REVISION__: string | undefined
+
 /** Listens after the noise filters of index.tsx and web-api.ts, which stop what an extension or a browser bridge throws. */
 export function installWindowErrorReport(target: Pick<Window, 'addEventListener'>, send: (error: Error) => void): void {
   // Counted for each version: what a new one breaks is told also by a tab that has told its five.

@@ -71,7 +71,7 @@ try {
       for (const [name, ask] of Object.entries(readers)) {
         cacheClearAll(); __resetApiHealthForTests()
         globalThis.fetch = answer as typeof fetch
-        await assert.rejects(ask(), undefined, name)
+        await assert.rejects(ask(), () => true, name)
         globalThis.fetch = (async () => new Response('{"fees":[{"id":1}],"total":1,"notes":[{"id":1}],"data":[{"id":1}],"labels":[{"label":"x"}],"types":[{"name":"x"}],"items":["x"],"id":7,"before_qty":1}', { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch
         assert.match(JSON.stringify(await ask()), /:1|"x"/, `${name}: the next try asks the server`)
       }

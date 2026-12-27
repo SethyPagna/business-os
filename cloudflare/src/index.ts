@@ -673,7 +673,7 @@ async function readReadiness(env: Env): Promise<boolean> {
   } catch {
     return false
   } finally {
-    clearTimeout(timer)
+    if (timer !== undefined) clearTimeout(timer)
   }
 }
 
