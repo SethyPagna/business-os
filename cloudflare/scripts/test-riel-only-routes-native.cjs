@@ -53,6 +53,16 @@ async function main() {
     assert.deepEqual(row(id), before)
     console.log('PASS the Undo flag does not let a person without the price right change a price')
   })
+  await world.run(async () => {
+    await make('Serum', '8850000000401')
+    const variant = { name: 'Serum sample', barcode: '8850000000402', selling_price_usd: 0, wholesale_price_usd: 0, wholesale_price_khr: 0 }
+    // What the window used to send (the parent's riel price) is refused; with the riel price from the typed dollars it saves.
+    const kept = await world.send('POST', '/api/products/variant', { ...variant, selling_price_khr: 20500, client_request_id: 'variant_request_kept_1' })
+    assert.equal(kept.json.code, 'product_price_needs_usd', kept.text)
+    const free = await world.send('POST', '/api/products/variant', { ...variant, selling_price_khr: 0, client_request_id: 'variant_request_free_1' })
+    assert.equal(free.status, 200, free.text)
+    console.log('PASS a variant at 0 dollars and 0 riel is saved')
+  })
   world.dispose()
 }
 main().catch((error) => { console.error(error); process.exit(1) })
