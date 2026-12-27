@@ -7518,6 +7518,8 @@
   "removed_product_twin": "{names} was removed, and another product now has the same name and barcode. Return it without restocking, then add the stock to that product.",
   "products_back_with_goods": "Back on the product list: {names}",
   "products_removed_with_goods": "Removed from the product list again: {names}",
+  "audit_product_back": "Product back on the list",
+  "audit_product_removed_again": "Product removed again",
   "products_kept_with_goods": "Still on the product list, because it was used or changed since: {names}",
   "selected_conflict_review_title": "Review selected product merges",
   "selected_conflict_review_intro": "Check each kept and discarded product, then choose what happens to stock before confirming the merge.",

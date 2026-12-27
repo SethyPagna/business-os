@@ -10915,7 +10915,7 @@ app.post('/zero-quantity-delete', async (c) => {
     statements.push({
       sql: 'UPDATE products SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = @id',
       params: { id },
-    }, buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'zero_quantity_delete', 'product', id, { productName: row.name ?? null }))
+    }, buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'zero_quantity_delete', 'product', String(id), { productName: row.name ?? null }))
     deletedIds.push(id)
   }
 
