@@ -269,8 +269,10 @@ runTest('the refund is the ORIGINAL sale line price, resolved on the server', ()
   refused(() => edit({ product_id: 2, ...posted }), 'return_refund_price_ambiguous')
   refused(() => edit({ ...posted }), 'return_refund_sale_line_required')
   const editUnlinked = pricing.patch({ existing: { sale_id: null }, body: { items: [] }, saleItemBatchInfoForEdit: saleItemBatchInfo, editSalePriceLines: [] })
-  assert.deepEqual(price(editUnlinked({ sale_item_id: 1, ...posted })), [10.01, 40040])
   assert.deepEqual(price(editUnlinked({ applied_price_usd: 7, applied_price_khr: 28000 })), [7, 28000])
+  // Without a sale there is no recorded sale price: a higher price than the return itself recorded is refused before any line is priced.
+  assert.match(readFileSync(new URL('../../cloudflare/src/routes/returns.ts', import.meta.url), 'utf8'),
+    /if \(!existing\.sale_id && raisesReturnWithoutSale\(existingItems, newItems\)\) return c\.json\(RETURN_WITHOUT_SALE_LOWER_ONLY, 400\)\s*let editRefundPrices/)
 
   const routeSource = readFileSync(new URL('../../cloudflare/src/routes/returns.ts', import.meta.url), 'utf8')
   assert.match(routeSource, /const totalRefundUsd = customerReturnV1Plan\?\.quote\.total_refund_usd\s*\?\?/, 'v1 refunds use the authoritative net entitlement, not a rounded unit projection')

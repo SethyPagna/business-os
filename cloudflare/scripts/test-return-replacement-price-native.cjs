@@ -74,10 +74,12 @@ async function main() {
       sales: Number((await h.one('SELECT COUNT(*) AS n FROM sales')).n),
       stock822: Number((await h.one('SELECT quantity FROM branch_stock WHERE product_id=822 AND branch_id=1')).quantity),
     })
-    // A return with no original sale (the refund is the posted price of 823) and one replacement line.
+    // One unit of 823 back from an old sale in the old money format (40 at 4.00), and one replacement line.
+    await h.db.prepare(`INSERT INTO sales(id,receipt_number,branch_id,branch_name,exchange_rate,subtotal_usd,total_usd,sale_status,amount_paid_usd) VALUES(9201,'RP-OLD',1,'Shop',4000,160,160,'completed',160)`).run()
+    await h.db.prepare(`INSERT INTO sale_items(id,sale_id,product_id,product_name,quantity,branch_id,applied_price_usd,applied_price_khr,total_usd,cost_price_usd) VALUES(9201,9201,823,'RP Plain',40,1,4,16000,160,1)`).run()
     const exchange = (options, replacement, label) => h.call('POST', '/api/returns', {
-      client_request_id: `rp-${++seq}`, reason: 'RP probe', return_type: 'restock',
-      items: [{ product_id: 823, product_name: 'RP Plain', quantity: 1, applied_price_usd: 4, applied_price_khr: 16000, stock_action: 'restock', branch_id: 1 }],
+      client_request_id: `rp-${++seq}`, reason: 'RP probe', return_type: 'restock', sale_id: 9201,
+      items: [{ sale_item_id: 9201, product_id: 823, product_name: 'RP Plain', quantity: 1, applied_price_usd: 4, applied_price_khr: 16000, stock_action: 'restock', branch_id: 1 }],
       replacement_items: [{ product_id: 822, quantity: 1, branch_id: 1, ...replacement }] }, label, options)
     const forbidden = (result, productId = 822) => {
       assert.equal(result.status, 403, JSON.stringify(result.body))
