@@ -113,6 +113,14 @@ async function announceChange(ctx: UndoApplierContext, channel: BroadcastChannel
   await broadcast(ctx.env, channel, payload)
 }
 
+/** Goods that brought a removed product back, or removed it again: named in the answer, and the kept product lists go. */
+async function noteProducts(ctx: UndoApplierContext, products: ProductNotes): Promise<void> {
+  if (ctx.effects) ctx.effects.products = products
+  const { productListVersions } = await import('./removedProducts')
+  const versions = productListVersions(products)
+  if (versions.length) await bumpChange(ctx, versions)
+}
+
 /** Advance cache versions now (swallowed, as the old inline bump was), or record the namespaces for the route's single bump. */
 async function bumpChange(ctx: UndoApplierContext, namespaces: string[]): Promise<void> {
   if (ctx.effects) { for (const namespace of namespaces) if (!ctx.effects.namespaces.includes(namespace)) ctx.effects.namespaces.push(namespace); return }
@@ -4043,8 +4051,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
     permission: 'sales', action: 'bulk',
     run: async (payload, ctx) => {
       if (!ctx.user || !ctx.historyId) throw new UndoConflictError('Authoritative history identity required.')
-      const products = await replaySaleBulkStatus(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload)
-      if (ctx.effects) ctx.effects.products = products
+      await noteProducts(ctx, await replaySaleBulkStatus(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload))
     },
   },
   [BULK_UPDATE_KIND]: {
@@ -4090,8 +4097,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
     permission: 'returns', action: 'bulk',
     run: async (payload, ctx) => {
       if (!ctx.user || !ctx.historyId) throw new UndoConflictError('Authoritative history identity required.')
-      const products = await replayReturnBulkAction(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload, ctx.returnBulkQueryBudget)
-      if (ctx.effects) ctx.effects.products = products
+      await noteProducts(ctx, await replayReturnBulkAction(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload, ctx.returnBulkQueryBudget))
     },
   },
   [SALE_SETTLEMENT_ACTION_KIND]: {

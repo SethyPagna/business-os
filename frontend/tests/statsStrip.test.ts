@@ -342,6 +342,15 @@ test('Part 564: headline + day-group counts count only what the money counts', (
   assert.ok(/section\.items\.filter\(isCountedSale\)/.test(salesSurface), 'Sales day headers show the money-counting count')
   const returnsSurface = read('src/components/returns/ReturnsListSurface.tsx')
   assert.ok(/section\.items\.filter\(isCountedReturn\)/.test(returnsSurface), 'Returns day headers exclude cancelled from the count')
+
+  const returnsPage = read('src/components/returns/Returns.tsx')
+  const counted = returnsPage.match(/const isCountedReturn = useCallback\(\(ret: ReturnRow\) => (.+), \[\]\)/)
+  assert.ok(counted, 'the page says which returns count')
+  const counts = new Function('ret', `return ${counted[1].replace(/\(ret as \{ status\?: string \}\)/, 'ret')}`) as (ret: object) => boolean
+  assert.deepEqual([{}, { status: 'completed', sale_cancelled: 0 }, { status: 'cancelled' }, { status: 'completed', sale_cancelled: 1 }].map((ret) => counts(ret)), [true, true, false, false],
+    'a day counts neither a cancelled return nor a return whose sale was cancelled, as the totals do')
+  assert.equal((returnsSurface.match(/<SaleCancelledTag ret=\{ret\} tr=\{tr\} \/>/g) || []).length, 2, 'the row says so, on a phone and on a computer')
+  assert.match(returnsPage, /syncChannel\.channel === 'returns' \|\| syncChannel\.channel === 'sales'\) void loadStatsStrip\(\)/, 'cancelling a sale reloads the totals of the Returns page')
 })
 
 test('Part 552: report headers keep exactly four controls; hub tabs fit; branch merges', () => {
