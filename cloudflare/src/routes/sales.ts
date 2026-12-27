@@ -161,6 +161,10 @@ import {
   skipStockRefused,
   soldDamagedLotRefusal,
   soldDamagedLotStatements,
+  isStatusUndo,
+  noteReplacedByLastStatusChange,
+  statusNoteState,
+  typedStatusNote,
   type CancelReason,
   type SaleItemAllocation,
   type SoldDamagedLotMove,
@@ -2665,10 +2669,15 @@ app.patch('/:id/status', async (c) => {
   const statements: Array<{ sql: string; params: Record<string, unknown> }> = [saleRevisionGuard(Number(id), Number(sale.write_revision))]
   const updates = [SALE_STATE_SET_SQL, 'updated_at = @updated_at']
   const updateParams: Record<string, unknown> = { ...saleStateParams(target), id, updated_at: mutationStamp }
-  const emptySettlementNote = paymentFieldsSent && body.notes !== undefined && !String(body.notes ?? '').trim()
-  if (body.notes !== undefined && !emptySettlementNote) {
+  // The sale's note changes only when a person typed one; the page's Undo puts back the note this change replaced.
+  const typedNote = typedStatusNote(body.notes)
+  const nextNote = !paymentFieldsSent && isStatusUndo(body.notes)
+    ? noteReplacedByLastStatusChange((await db.prepare(`SELECT changes_json FROM sale_record_events WHERE sale_id=@sale AND source_kind='sale_status' ORDER BY occurred_at DESC,id DESC LIMIT 1`)
+      .get<{ changes_json: string }>({ sale: Number(id) }))?.changes_json, sale.notes)
+    : typedNote
+  if (nextNote !== undefined) {
     updates.push('notes = @notes')
-    updateParams.notes = body.notes
+    updateParams.notes = nextNote
   }
 
   // Y10: the payment for an awaiting-payment sale is decided when it is
@@ -2697,7 +2706,7 @@ app.patch('/:id/status', async (c) => {
         return c.json({ error: 'Recorded payment can only be replaced after a completed sale is moved back to Not Paid.', code: 'payment_correction_not_allowed' }, 409)
       }
     }
-    if ((body.notes !== undefined && !emptySettlementNote) || skipStockRequested) {
+    if (typedNote !== undefined || skipStockRequested) {
       return c.json({ error: 'Save the payment on its own.', code: 'sale_payment_separately' }, 400)
     }
     const settingRows = await db.prepare(`
@@ -2903,9 +2912,9 @@ app.patch('/:id/status', async (c) => {
       ...(skipStock ? { stock_skipped: 1 } : {}),
     }
     const statusChanges: Array<{
-      field: 'sale_status' | 'cancel_reason' | 'cancel_note'
-      before: { state: 'known_value'; value: string } | { state: 'known_none' }
-      after: { state: 'known_value'; value: string } | { state: 'known_none' }
+      field: 'sale_status' | 'cancel_reason' | 'cancel_note' | 'notes'
+      before: ReturnType<typeof statusNoteState>
+      after: ReturnType<typeof statusNoteState>
     }> = [{
       field: 'sale_status',
       before: { state: 'known_value', value: saleStatusWord(current) },
@@ -2927,6 +2936,11 @@ app.patch('/:id/status', async (c) => {
       if (JSON.stringify(noteBefore) !== JSON.stringify(noteAfter)) {
         statusChanges.push({ field: 'cancel_note', before: noteBefore, after: noteAfter })
       }
+    }
+    if (nextNote !== undefined) {
+      const noteBefore = statusNoteState(sale.notes)
+      const noteAfter = statusNoteState(nextNote)
+      if (JSON.stringify(noteBefore) !== JSON.stringify(noteAfter)) statusChanges.push({ field: 'notes', before: noteBefore, after: noteAfter })
     }
     const statusEvent = buildSaleRecordEventsInsert([{
       saleId: Number(id), sourceKind: 'sale_status', sourceId: statusSourceId,

@@ -6,7 +6,7 @@ import type { SessionUser } from './auth';
 import { getActionTier, isAdminControlUser } from './permissions';
 import { D1_MAX_BOUND_PARAMS } from './sqlBinding';
 import { RETURN_STATUSES, SALE_STATE_SET_SQL, VALID_SALE_STATUSES, requestedSaleState, sameSaleState, saleStateParams, saleStatusWord } from './salesStatus';
-import { addImportedReturnedQuantities, allocateReturnedQuantities, guardSaleStatusTransition, heldQuantity, normalizeCancelReason, planSaleStockTransition, SKIP_STOCK_RETIRED, skipStockRefused, soldDamagedLotGuard, soldDamagedLotRefusal, type TransitionItem, type StockStatement } from './saleTransitions';
+import { addImportedReturnedQuantities, allocateReturnedQuantities, guardSaleStatusTransition, heldQuantity, normalizeCancelReason, planSaleStockTransition, SKIP_STOCK_RETIRED, skipStockRefused, soldDamagedLotGuard, soldDamagedLotRefusal, statusNoteState, typedStatusNote, type TransitionItem, type StockStatement } from './saleTransitions';
 import { bumpVersions } from './cache';
 import { broadcast } from '../durable-objects/broadcastHub';
 import { actorSnapshot } from './actorSnapshot';
@@ -249,9 +249,11 @@ function recordState(value: unknown): SaleRecordValueState {
 }
 // Records and receipts show the payment state (and delivery) that moved; a return tag is not a status.
 function statusChanges(before: Row, after: Row, cancelled: boolean): SaleRecordChange[] {
-    const keys = cancelled ? ['sale_status', 'cancel_reason', 'cancel_note'] as const : ['sale_status'] as const;
+    const keys = cancelled ? ['sale_status', 'cancel_reason', 'cancel_note', 'notes'] as const : ['sale_status', 'notes'] as const;
+    // 2000 bytes a side: 25 sales share one bounded history write. The snapshot keeps the whole note for Undo.
+    const state = (field: typeof keys[number], row: Row) => field === 'notes' ? statusNoteState(row.notes, 2000) : recordState(field === 'sale_status' ? statusWordOf(row) : row[field]);
     return keys.flatMap(field => {
-        const left = recordState(field === 'sale_status' ? statusWordOf(before) : before[field]), right = recordState(field === 'sale_status' ? statusWordOf(after) : after[field]);
+        const left = state(field, before), right = state(field, after);
         return JSON.stringify(left) === JSON.stringify(right) ? [] : [{ field, before: left, after: right }];
     });
 }
@@ -459,8 +461,9 @@ export async function applySaleBulkStatus(env: Env, user: SessionUser, raw: Row,
         if (changed && !guard.ok)
             throw new SaleBulkError(guard.error || 'Invalid transition.', 400);
         const before = scalar(sale), after: Row = !changed ? { ...before } : { ...before, sale_status: targetState.saleStatus, return_state: targetState.returnState, delivery_pending: targetState.deliveryPending ? 1 : 0 };
-        if (changed && request.notes !== undefined)
-            after.notes = request.notes;
+        const typedNote = typedStatusNote(request.notes);
+        if (changed && typedNote !== undefined)
+            after.notes = typedNote;
         const itemCancel = expected.cancel;
         const createsCancellationFee = changed && request.target_status === 'cancelled' && !!itemCancel
             && (Number(itemCancel.fee_usd) > 0 || Number(itemCancel.fee_khr) > 0);

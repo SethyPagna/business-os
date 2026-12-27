@@ -246,6 +246,38 @@ export type SaleStockTransitionPlan = {
   skippedUnits: number
 }
 
+// The sale's own note while its status changes. Only words a person typed may replace it: an empty box is not an
+// instruction, and the page's Undo and Redo send a fixed text that was never a note.
+const STATUS_UNDO_TEXT = 'Undo sale status update'
+const STATUS_REDO_TEXT = 'Redo sale status update'
+export const STATUS_NOTE_BYTES = 8000
+
+export function typedStatusNote(notes: unknown): string | undefined {
+  const text = String(notes ?? '')
+  return !text.trim() || text === STATUS_UNDO_TEXT || text === STATUS_REDO_TEXT ? undefined : text
+}
+
+export function isStatusUndo(notes: unknown): boolean {
+  return notes === STATUS_UNDO_TEXT
+}
+
+type NoteState = { state: 'known_none' } | { state: 'known_value'; value: string } | { state: 'unknown' }
+
+/** The note as the sale's history keeps it. One too long to keep is said to be unknown, never cut short. */
+export function statusNoteState(note: unknown, limit = STATUS_NOTE_BYTES): NoteState {
+  const text = String(note ?? '')
+  if (!text.trim()) return { state: 'known_none' }
+  return new TextEncoder().encode(text).byteLength > limit ? { state: 'unknown' } : { state: 'known_value', value: text }
+}
+
+/** What an Undo puts back: the note the last status change replaced, while the note is still the one it wrote. undefined: leave the note alone. */
+export function noteReplacedByLastStatusChange(changesJson: string | null | undefined, currentNote: unknown): string | null | undefined {
+  const changes = JSON.parse(changesJson || '[]') as Array<{ field: string; before: NoteState; after: NoteState }>
+  const change = changes.find((entry) => entry.field === 'notes')
+  if (!change || change.before.state === 'unknown' || JSON.stringify(change.after) !== JSON.stringify(statusNoteState(currentNote))) return undefined
+  return change.before.state === 'known_value' ? change.before.value : null
+}
+
 // A line sold from damaged stock (sale_items.damaged_lot_id) took its units from that held lot, never from the
 // shelf, so whatever gives them back or takes more -- a status change, an edit, a return -- moves the SAME lot and
 // leaves branch stock and received dates alone. Every such writer uses these statements.
