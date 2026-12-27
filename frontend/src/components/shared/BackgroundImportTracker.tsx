@@ -1300,8 +1300,8 @@ export default function BackgroundImportTracker() {
         await loadJobs()
       } else if ((error as { code?: string } | null)?.code === 'import_sheet_running') {
         // One stock sheet at a time: this one waits in the list until the person confirms it.
-        const { params } = error as { params?: Record<string, unknown> }
-        notify((t('import_sheet_running') || getErrorMessage(error)).replace(/\{(\w+)\}/g, (_token, name) => String(params?.[name] ?? '')), 'info')
+        const { params = {} } = error as { params?: Record<string, unknown> }
+        notify((t('import_sheet_running') || getErrorMessage(error)).replace('{person}', String(params.person ?? '')).replace('{file}', String(params.file ?? '')).replace('{date}', String(params.date ?? '')), 'info')
         setExpanded(true)
       } else {
         notify(getErrorMessage(error) || (t('import_apply_failed') || 'Could not approve import'), 'error')
