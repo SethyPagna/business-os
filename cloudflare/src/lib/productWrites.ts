@@ -354,7 +354,12 @@ export async function queuedProductEditClashes(env: Env, id: number, body: Recor
     if (current) for (const field of fields) if ((!isRecord(body.seen) || owns(body, field) || plan.group_rename) && current[field] !== before[field]) priced.push({ field, from: before[field], to: current[field] })
     const kept = await withoutCostsMovedByStock(env, id, body, priced)
     // The write's own guard compares the price plan's before-image: an excused cost is expected as it now stands.
-    for (const change of priced) if (!kept.includes(change)) before[change.field] = change.to
+    for (const change of priced) if (!kept.includes(change)) {
+      before[change.field] = change.to
+      // The purchase twin is written and compared with the cost, so it is expected as it now stands too.
+      const twin = change.field.replace(/^cost_price_/, 'purchase_price_')
+      if (current && twin !== change.field && twin in current) before[twin] = current[twin]
+    }
     priced = kept
   }
   const seen = isRecord(body.seen) ? body.seen : {}

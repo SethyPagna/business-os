@@ -169,7 +169,12 @@ const form = (opened, edits) => ({ ...opened, ...edits, expectedUpdatedAt: opene
   // P-8: a waiting cost edit, one sale that moves the cost and its purchase twin: approved.
   product(18)
   seedStockFixture(raw, () => run(`UPDATE products SET purchase_price_usd=1, updated_at='2026-12-27 09:00:00' WHERE id=18`))
-  pending = await queue(18, { cost_price_usd: 6 }, true)
+  // The request names the cost alone, as the reviewer's did.
+  h.setUser(reviewer)
+  const waits = await send(h.app, 'PUT', '/18', { cost_price_usd: 6, expectedUpdatedAt: row(18).updated_at, seen: { cost_price_usd: 1, updated_at: row(18).updated_at } })
+  h.setUser(owner)
+  assert.equal(waits.status, 202, JSON.stringify(waits.json))
+  pending = waits.json.pendingActionId
   otherPerson(18, 'cost_price_usd=1.0002, purchase_price_usd=1.0002')
   res = await approve(pending)
   assert.equal(res.status, 200, JSON.stringify(res.json))
