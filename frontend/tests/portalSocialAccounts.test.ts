@@ -95,6 +95,12 @@ check('a chat is joined to the page of the same account, keeps the name the owne
   assert.deepEqual(rows(named.channels), [['facebook', 'Main shop', SHARE_ONE, ''], ['messenger', 'Orders', '', 'https://m.me/leangorders']], 'a chat with its own name is not hidden under the page')
   const unnamed = website({ socialAccounts: [page('a', 'facebook', SHARE_ONE), chat('c', 'messenger', 'https://m.me/leang')] })
   assert.deepEqual(rows(unnamed.channels), [['facebook', 'leang', SHARE_ONE, 'https://m.me/leang']], 'one page and one chat with no names are the one shop, as before')
+  const two = website({ socialAccounts: [page('a', 'facebook', 'https://www.facebook.com/leang'), page('b', 'facebook', 'https://www.facebook.com/leangwholesale'), chat('c', 'messenger', 'https://m.me/leang'), chat('d', 'messenger', 'https://m.me/someone.else')] })
+  assert.deepEqual(rows(two.channels), [['facebook', 'leang', 'https://www.facebook.com/leang', 'https://m.me/leang'], ['facebook', 'leangwholesale', 'https://www.facebook.com/leangwholesale', ''], ['messenger', 'someone.else', '', 'https://m.me/someone.else']], 'the leftover chat is not the leftover page')
+  const moved = website({ socialAccounts: [page('a', 'facebook', 'https://www.facebook.com/leangnew'), chat('c', 'messenger', 'https://m.me/leangold')] })
+  assert.deepEqual(rows(moved.channels), [['facebook', 'leangnew', 'https://www.facebook.com/leangnew', ''], ['messenger', 'leangold', '', 'https://m.me/leangold']], 'two different names are two accounts, also when they are the only two')
+  const channel = website({ socialAccounts: [page('a', 'telegram', 'https://t.me/leang'), page('b', 'telegram', 'https://t.me/leang?direct')] })
+  assert.equal(channel.accounts.length, 2, 'what the editor lists as two is two on the website')
 })
 
 check('the published list wins over the one-account fields; anything unreadable in it is left out alone', () => {
@@ -238,7 +244,7 @@ const draftOf = (rev: number, items: SocialAccount[]) => ({ [SOCIAL_ACCOUNTS_KEY
 check('a save sends the list and the older fields, cleaned; a bad account stops it and is named', () => {
   const save = accountsSave(draftOf(4, [page('a', 'facebook', ' m.facebook.com/leang ', { name: ' @Main shop ' }), page('b', 'facebook', '@two')]))
   assert.ok(save.ok)
-  assert.deepEqual(parseSocialAccounts(save.values[SOCIAL_ACCOUNTS_KEY]), { rev: 4, items: [page('a', 'facebook', 'https://www.facebook.com/leang', { name: 'Main shop' }), page('b', 'facebook', 'https://www.facebook.com/two')] })
+  assert.deepEqual(parseSocialAccounts(save.values[SOCIAL_ACCOUNTS_KEY]), { rev: 5, items: [page('a', 'facebook', 'https://www.facebook.com/leang', { name: 'Main shop' }), page('b', 'facebook', 'https://www.facebook.com/two')] })
   assert.deepEqual([save.values.customer_portal_facebook, save.values.customer_portal_facebook_label, save.values.customer_portal_show_instagram], ['https://www.facebook.com/leang', 'Main shop', 'false'])
   assert.ok(Object.keys(save.values).every(isSocialAccountSetting))
   assert.deepEqual(accountsSave(draftOf(4, [three[0], page('bad', 'telegram', 'x y')])), { ok: false, problem: 'link_app', id: 'bad' })
@@ -255,7 +261,7 @@ check('after a save the next one starts from the new number; an edit typed meanw
   assert.equal(after.draft.customer_portal_show_facebook, true, 'a switch in the draft is true or false, not a word')
   const typed = accountsAfterSave(save.list, stored(2, []), draft[SOCIAL_ACCOUNTS_KEY], draftOf(2, [...three, page('new', 'tiktok', '@leang')]))
   assert.deepEqual([parseSocialAccounts(typed.draft[SOCIAL_ACCOUNTS_KEY])?.rev, parseSocialAccounts(typed.draft[SOCIAL_ACCOUNTS_KEY])?.items.length], [3, 5])
-  assert.equal(parseSocialAccounts(accountsAfterSave(save.list, serializeSocialAccounts(save.list), draft[SOCIAL_ACCOUNTS_KEY], draft).staff[SOCIAL_ACCOUNTS_KEY])?.rev, 2)
+  assert.equal(parseSocialAccounts(accountsAfterSave(save.list, stored(2, save.list.items), draft[SOCIAL_ACCOUNTS_KEY], draft).staff[SOCIAL_ACCOUNTS_KEY])?.rev, 2)
 })
 
 check('two people changed the list: every change of both is in the joined one', () => {
@@ -265,17 +271,41 @@ check('two people changed the list: every change of both is in the joined one', 
   const merged = mergeAccounts(base, mine, theirs)
   assert.equal(ids(merged), 'i1 f1 f2 theirs p1 mine', 'their order; the account I removed stays because they changed it')
   assert.equal(merged.find((item) => item.id === 'f1')?.name, 'Main')
+  const [renamed, hidden] = [{ ...three[0], name: 'Main' }, { ...three[0], hidden: true as const }]
+  assert.deepEqual(mergeAccounts(base, [renamed, ...three.slice(1)], [hidden, ...three.slice(1)])[0], { ...renamed, hidden: true }, 'I named it, they hid it: it is named and stays hidden')
+  assert.deepEqual(mergeAccounts(base, [hidden, ...three.slice(1)], [renamed, ...three.slice(1)])[0], { ...renamed, hidden: true })
+  assert.deepEqual(mergeAccounts([hidden], [three[0]], [{ ...hidden, name: 'Main' }])[0], renamed, 'I showed it again, they named it')
+  assert.equal(ids(mergeAccounts(base, [three[1], three[0], ...three.slice(2)], [...three, page('theirs', 'facebook', '@theirs')])), 'f2 f1 theirs i1 p1', 'only I moved something: my order')
   assert.equal(ids(mergeAccounts(base, three.slice(1), three)), 'f2 i1 p1', 'an account only I touched is removed')
   assert.equal(ids(mergeAccounts(base, three, three.slice(1))), 'f2 i1 p1', 'an account they removed and I left alone stays removed')
-  assert.equal(ids(mergeAccounts([], [page('x', 'facebook', 'https://www.facebook.com/leang')], [page('y', 'facebook', 'https://www.facebook.com/leang')])), 'y', 'both added the same account: once')
+  assert.deepEqual(mergeAccounts([], [page('x', 'facebook', '@leang', { name: 'Main' })], [page('y', 'facebook', 'https://www.facebook.com/leang')]), [page('y', 'facebook', 'https://www.facebook.com/leang', { name: 'Main' })], 'both added the same account: once, with its name')
+  assert.equal(mergeAccounts([], [page('x', 'facebook', ''), page('z', 'facebook', '')], []).length, 2, 'two rows still being typed are two rows')
 })
 
 check('the answer "the list changed" becomes a list that can be saved, with accounts this editor never saw', () => {
-  const opened = { [SOCIAL_ACCOUNTS_KEY]: publishedAccountsText([three[0]]) }
+  const opened = editorAccounts({ [SOCIAL_ACCOUNTS_KEY]: publishedAccountsText([three[0]]) }).items
   const joined = joinStoredAccounts(opened, draftOf(0, [three[0], page('mine', 'tiktok', '@mine')]), stored(7, [three[0], page('secret', 'instagram', 'https://www.instagram.com/hidden', { hidden: true })]))
   const list = parseSocialAccounts(joined.draft[SOCIAL_ACCOUNTS_KEY])
   assert.deepEqual([list?.rev, ids(list?.items ?? [])], [7, 'f1 secret mine'])
   assert.equal(joined.staff[SOCIAL_ACCOUNTS_KEY], stored(7, [three[0], page('secret', 'instagram', 'https://www.instagram.com/hidden', { hidden: true })]))
+})
+
+check('the stored list is gone (an older backup came back): the editor keeps its whole list and saves it as a first one', () => {
+  const mine = [...three, page('mine', 'tiktok', '@mine')]
+  const joined = joinStoredAccounts(three, draftOf(5, mine), '')
+  assert.deepEqual(parseSocialAccounts(joined.draft[SOCIAL_ACCOUNTS_KEY]), { rev: 0, items: mine })
+  assert.deepEqual(joined.staff, { [SOCIAL_ACCOUNTS_KEY]: '' })
+})
+
+check('the page joins from the list its first edit started from, not from settings another device\'s save refreshed meanwhile', () => {
+  const source = fs.readFileSync(path.join(SRC, 'components', 'catalog', 'CatalogPage.tsx'), 'utf8')
+  assert.match(source, /if \(key === SOCIAL_ACCOUNTS_KEY && !editedKeysRef\.current\.has\(key\)\) accountsOpenedRef\.current = editorAccounts\(editorDraft\)\.items\s+markDraftEdited\(key\)/)
+  assert.match(source, /joinStoredAccounts\(accountsOpenedRef\.current, editorFormRef\.current, storedList\)\s+accountsOpenedRef\.current = joined\.stored/)
+  assert.match(source, /if \(accountsChange\) accountsOpenedRef\.current = accountsChange\.list\.items/)
+  const theirs = [{ ...three[0], name: 'Theirs' }, { ...three[1], hidden: true as const }, three[2], three[3], page('new', 'tiktok', '@theirs')]
+  const mine = [...three, page('mine', 'website', 'leang.example')]
+  assert.deepEqual(new Set(mergeAccounts(three, mine, theirs)), new Set([...theirs, mine[4]]), 'every change of theirs and mine')
+  assert.equal(mergeAccounts(theirs, mine, theirs).some((item) => item.id === 'new'), false, 'control: joined from the refreshed settings, their new account would be lost')
 })
 
 check('an account typed into an older field while an older version ran is in the editor\'s list; nothing changes otherwise', () => {

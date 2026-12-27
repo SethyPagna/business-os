@@ -43,7 +43,10 @@ export function accountsChangedRefusal(stored: string | undefined): SocialAccoun
   }
 }
 
-/** The rows one save of the list writes: the list itself and the older one-account fields that follow it. */
+/**
+ * The rows one save of the list writes: the list itself and the older one-account fields that follow it. The page sends the number after the one
+ * it opened. A server from before the list stores what it is sent, so the number has to go up in what is sent, not here.
+ */
 export function planSocialAccountsWrite(sent: unknown, stored: string | undefined): SocialAccountsWrite {
   if (stored !== undefined && sent === stored) return { values: null }
   const list = readSentList(sent)
@@ -55,9 +58,9 @@ export function planSocialAccountsWrite(sent: unknown, stored: string | undefine
   }
   const current = parseSocialAccounts(stored)
   if (current && JSON.stringify(current.items) === JSON.stringify(check.items)) return { values: null }
-  const rev = current?.rev ?? 0
+  const rev = (current?.rev ?? 0) + 1
   if (list?.rev !== rev) return { refusal: accountsChangedRefusal(stored) }
-  return { values: { ...oldFieldsOf(check.items), [SOCIAL_ACCOUNTS_KEY]: serializeSocialAccounts({ rev: rev + 1, items: check.items }) } }
+  return { values: { ...oldFieldsOf(check.items), [SOCIAL_ACCOUNTS_KEY]: serializeSocialAccounts({ rev, items: check.items }) } }
 }
 
 function readSentList(sent: unknown): { rev: number; items: unknown[] } | null {
@@ -103,8 +106,10 @@ type PublishedAccount = Pick<SocialAccount, 'id' | 'use' | 'app' | 'name' | 'lin
 export function publishSocialAccounts(settings: Record<string, string>): { accounts: PublishedAccount[]; oldFields: Record<string, string> } | null {
   const stored = parseSocialAccounts(settings[SOCIAL_ACCOUNTS_KEY])
   if (!stored) return null
-  const shown = withOldFieldAccounts(stored.items, (key) => settings[key])
-    .filter((item) => !item.hidden && cleanAccountLink(item.use, item.app, item.link).link === item.link)
+  const shown = withOldFieldAccounts(stored.items, (key) => settings[key]).flatMap((item) => {
+    const { link } = cleanAccountLink(item.use, item.app, item.link)
+    return link && !item.hidden ? [{ ...item, link }] : []
+  })
   return { accounts: shown.map(({ id, use, app, name, link }) => ({ id, use, app, name, link })), oldFields: oldFieldsOf(shown) }
 }
 

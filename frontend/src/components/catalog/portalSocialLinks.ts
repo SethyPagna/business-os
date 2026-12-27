@@ -308,13 +308,15 @@ export function buildPortalContactEntries(input: {
   const accountOrder = ownerList ? uniqueOrder([...social.map((group) => group.platform), 'instagram'] as PortalContactPlatform[]) : PORTAL_ACCOUNT_ORDER
   const make = (platform: PortalContactPlatform, href: string, label: string, accessibleName: string, kind?: SocialDisplayKind): PortalContactEntry | null =>
     href && label ? { key: '', platform, href, label, accessibleName, latin: !KHMER_TEXT.test(label), platformName: SOCIAL_PLATFORM_NAMES[platform][language], ...(ownerList && kind === 'label' ? { named: true as const } : {}) } : null
-  const collect = (order: readonly PortalContactPlatform[], candidates: Array<PortalContactEntry | null>): PortalContactEntry[] => {
+  // `again` are entries of another list that may repeat one of `candidates`. The owner's own list repeats none (its save refuses that): two links
+  // of one name in it, a channel and its chat, are two rows.
+  const collect = (order: readonly PortalContactPlatform[], candidates: Array<PortalContactEntry | null>, again: Array<PortalContactEntry | null> = []): PortalContactEntry[] => {
     const seen = new Set<string>()
     const found: PortalContactEntry[] = []
-    for (const entry of candidates) {
+    for (const [position, entry] of [...candidates, ...again].entries()) {
       if (!entry || !order.includes(entry.platform)) continue
       const identity = entryIdentity(entry)
-      if (seen.has(identity)) continue
+      if (seen.has(identity) && !(ownerList && position < candidates.length)) continue
       seen.add(identity)
       found.push(entry)
     }
@@ -343,14 +345,8 @@ export function buildPortalContactEntries(input: {
     const display = resolveSocialDisplay({ platform: 'phone', href: phone, language })
     return make('phone', contactHref('tel', phone), display.visibleText, display.accessibleName)
   })() : null
-  const chat = collect(chatOrder, [
-    ...contact.flatMap(fromGroup),
-    businessPhone,
-  ])
-  const accounts = collect(accountOrder, [
-    ...social.flatMap(fromGroup),
-    ...contact.filter((group) => group.platform === 'instagram').flatMap(fromGroup),
-  ])
+  const chat = collect(chatOrder, contact.flatMap(fromGroup), [businessPhone])
+  const accounts = collect(accountOrder, social.flatMap(fromGroup), contact.filter((group) => group.platform === 'instagram').flatMap(fromGroup))
   const socialInstagram = collect(['instagram'], social.filter((group) => group.platform === 'instagram').flatMap(fromGroup))
   const instagramMessages = collect(['instagram'], contact.filter((group) => group.platform === 'instagram').flatMap(fromGroup))
   const channels: PortalContactChannel[] = []
@@ -368,8 +364,11 @@ export function buildPortalContactEntries(input: {
       return { page, message: at >= 0 ? unmatched.splice(at, 1)[0] : undefined }
     })
     const loosePages = rows.filter((row) => !row.message)
-    // One page and one chat left over are the same shop, unless the owner gave the chat a name of its own.
-    if (loosePages.length === 1 && unmatched.length === 1 && (!unmatched[0].named || unmatched[0].label === loosePages[0].page?.label)) loosePages[0].message = unmatched.pop()
+    // One page and one chat left over are the same shop. In the owner's list only when they are the app's only two and one of the links names no
+    // account: two links that name different accounts are two accounts, and a chat with a name of its own is not hidden under a page.
+    const [page, message] = [loosePages[0]?.page, unmatched[0]]
+    const maySameShop = !ownerList || (rows.length === 1 && !message?.named && !!page && !!message && (!accountName(page) || !accountName(message)))
+    if (loosePages.length === 1 && unmatched.length === 1 && maySameShop) loosePages[0].message = unmatched.pop()
     for (const message of unmatched) rows.push({ message })
     rows.forEach(({ page, message }, index) => {
       const named = (message?.named && !page?.named ? message : page ?? message) as PortalContactEntry

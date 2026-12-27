@@ -938,8 +938,8 @@ function manualChunks(id: string): string | undefined {
       // add a catalog <-> catalog-legal cycle.
       || normalized.includes('/src/components/catalog/legal/aiProviderDisclosure.ts')
       // BrandIcons.tsx lives under components/shared/ but is only ever imported by
-      // catalog surfaces (CatalogEditorSurface -> catalog-editor, PortalSocialRow
-      // -> catalog-public-core). Left to the generic
+      // PortalSocialRow (catalog-public-core), whose one icon map the footer, the
+      // Contact menu, About and the Website Editor all use. Left to the generic
       // '/src/components/shared/' catch-all further down, it lands in 'app-shared' --
       // and since PublicCatalogPage (catalog-public) statically imports it, that
       // creates a catalog-public -> app-shared back-edge with no corresponding

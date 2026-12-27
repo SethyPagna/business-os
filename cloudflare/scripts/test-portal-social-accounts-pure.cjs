@@ -83,7 +83,13 @@ const UNDERSTOOD = [
   ['chat', 'whatsapp', 'https://api.whatsapp.com/send?phone=85512345678&text=hi', 'https://wa.me/85512345678'],
   ['chat', 'whatsapp', 'wa.me/85512345678', 'https://wa.me/85512345678'],
   ['chat', 'whatsapp', 'https://wa.me/message/ABCDEF123456', 'https://wa.me/message/ABCDEF123456'],
+  ['chat', 'whatsapp', 'https://chat.whatsapp.com/AbC123def', 'https://chat.whatsapp.com/AbC123def'],
+  ['chat', 'whatsapp', 'https://www.whatsapp.com/channel/0029VaAbC123', 'https://whatsapp.com/channel/0029VaAbC123'],
+  ['chat', 'whatsapp', 'https://wa.me/c/85512345678', 'https://wa.me/c/85512345678'],
+  ['chat', 'telegram', 'https://t.me/m/AbC_123', 'https://t.me/m/AbC_123'],
+  ['page', 'instagram', 'https://www.instagram.com/_u/leang.official', 'https://www.instagram.com/leang.official'],
   ['chat', 'phone', '012 345 678', '012345678'],
+  ['chat', 'phone', '012\u2013345\u2013678', '012345678'],
   // +44 20 7946 0958 is reserved for examples: nobody's phone.
   ['chat', 'phone', '\u202A+44 20 7946 0958\u202C', '+442079460958'],
   ['chat', 'phone', '(+44) 20-7946-0958', '+442079460958'],
@@ -94,9 +100,13 @@ const UNDERSTOOD = [
   ['page', 'website', 'leang.example', 'https://leang.example'],
   ['page', 'website', 'https://leang.example/shop?a=1', 'https://leang.example/shop?a=1'],
   ['page', 'website', '//leang.example/shop', 'https://leang.example/shop'],
+  ['page', 'website', 'https://leang.example/shop///', 'https://leang.example/shop'],
 ]
 check('the address shapes people paste are understood', () => {
   for (const [use, app, typed, link] of UNDERSTOOD) assert.deepEqual(cleanAccountLink(use, app, typed), { link }, `${use} ${app} ${JSON.stringify(typed)}`)
+})
+check('a number typed with its country code but no + is the same number', () => {
+  assert.deepEqual(cleanAccountLink('chat', 'phone', '855 12 345 678'), cleanAccountLink('chat', 'phone', '+855 12 345 678'))
 })
 check('a cleaned link stays the same when it is cleaned again (a second save changes nothing)', () => {
   for (const [use, app, , link] of UNDERSTOOD) assert.deepEqual(cleanAccountLink(use, app, link), { link }, `${app} ${link}`)
@@ -127,7 +137,20 @@ const REFUSED = [
   ['page', 'instagram', 'https://instagram.com/reel/abc', 'link_app'],
   ['page', 'tiktok', 'https://www.tiktok.com/discover', 'link_app'],
   ['chat', 'messenger', 'https://www.facebook.com/share/1EuXg47WiG', 'link_app'],
-  ['chat', 'whatsapp', 'https://chat.whatsapp.com/AbC123', 'link_app'],
+  // System pages: cut down to their first word they would open a stranger's account, or the visitor's own.
+  ['chat', 'messenger', 'https://business.facebook.com/latest/inbox/all?asset_id=1', 'link_app'],
+  ['chat', 'messenger', 'https://www.facebook.com/messages/e2ee/t/100063512345678', 'link_app'],
+  ['chat', 'messenger', 'https://www.messenger.com/e2ee/t/100063512345678', 'link_app'],
+  ['chat', 'messenger', 'https://www.facebook.com/home.php', 'link_app'],
+  ['page', 'facebook', 'https://www.facebook.com/photo/?fbid=100063512345678', 'link_app'],
+  ['page', 'facebook', 'https://www.facebook.com/permalink.php?story_fbid=1&id=2', 'link_app'],
+  ['page', 'facebook', 'https://m.facebook.com/story.php?story_fbid=1&id=2', 'link_app'],
+  ['page', 'facebook', 'https://www.facebook.com/flx/warn/?u=https%3A%2F%2Fevil.example', 'link_app'],
+  ['page', 'instagram', 'https://ig.me/j/AbCdEf12345', 'link_app'],
+  ['page', 'instagram', 'https://www.instagram.com/s/aGlnaGxpZ2h0', 'link_app'],
+  ['page', 'instagram', 'https://www.instagram.com/channel/AbCdEf', 'link_app'],
+  ['chat', 'telegram', 'https://t.me/contact/1700000000:AbCdEf', 'link_app'],
+  ['chat', 'whatsapp', 'https://www.whatsapp.com/download', 'link_app'],
   ['chat', 'whatsapp', 'leang', 'phone'],
   ['chat', 'phone', '012 345 678 / 098 765 432', 'phone'],
   ['chat', 'phone', '012 345 678 098 765 432', 'phone'],
@@ -145,7 +168,7 @@ check('script links, other sites, disguised addresses and two numbers in one box
 })
 
 check('whatever is typed, an accepted link is https on the app\'s own site, or a phone number', () => {
-  const sites = { facebook: /^(www\.facebook\.com|fb\.me)$/, messenger: /^m\.me$/, instagram: /^(www\.instagram\.com|ig\.me)$/, tiktok: /^(www|vm|vt)\.tiktok\.com$/, telegram: /^t\.me$/, whatsapp: /^wa\.me$/ }
+  const sites = { facebook: /^(www\.facebook\.com|fb\.me)$/, messenger: /^m\.me$/, instagram: /^(www\.instagram\.com|ig\.me)$/, tiktok: /^(www|vm|vt)\.tiktok\.com$/, telegram: /^t\.me$/, whatsapp: /^(wa\.me|(chat\.)?whatsapp\.com)$/ }
   const typed = [...UNDERSTOOD, ...REFUSED].map((row) => row[2])
   let kept = 0
   for (const [use, apps] of Object.entries(accounts.ACCOUNT_APPS)) for (const app of apps) for (const value of typed) {
@@ -228,14 +251,27 @@ check('a server from before the list finds the same accounts in its own fields, 
   assert.equal(oldFieldsOf([item('g', 'chat', 'whatsapp', 'https://wa.me/message/ABC123')]).customer_portal_contact_whatsapp, '', 'an old page would read other digits out of this link')
 })
 
-check('an account typed into an older field while the older version ran again is kept beside the list', () => {
-  const rows = { ...oldFieldsOf(LIST), customer_portal_facebook: 'facebook.com/typedinbetween', customer_portal_facebook_label: 'In between' }
-  const config = publish({ [SOCIAL_ACCOUNTS_KEY]: list(LIST), ...rows })
-  assert.deepEqual(config.socialAccounts.filter((account) => account.app === 'facebook').map((account) => account.name), ['Main shop', 'New shop', 'In between'])
-  assert.equal(withOldFieldAccounts(LIST, (key) => oldFieldsOf(LIST)[key]).length, LIST.length, 'control: rows written by the list itself add nothing')
-  for (const shown of [LIST, [], [LIST[0]], LIST.map((account) => ({ ...account, hidden: true }))]) {
-    assert.equal(withOldFieldAccounts(shown, (key) => oldFieldsOf(shown)[key]).length, shown.length, 'for any list')
+check('what was edited while the older version ran again counts: typed, replaced, renamed, hidden or emptied; nothing is removed', () => {
+  const edited = (change) => withOldFieldAccounts(LIST, (key) => ({ ...oldFieldsOf(LIST), ...change })[key])
+  const facebook = (accountsNow) => accountsNow.filter((account) => account.app === 'facebook').map((account) => `${account.name}${account.hidden ? ' (hidden)' : ''}`)
+  assert.deepEqual(facebook(edited({ customer_portal_facebook: 'facebook.com/typedinbetween', customer_portal_facebook_label: 'In between' })), ['Wholesale (hidden)', 'In between', 'Main shop (hidden)', 'New shop'])
+  assert.deepEqual(facebook(edited({ customer_portal_facebook_label: 'Renamed' })), ['Wholesale (hidden)', 'Renamed', 'New shop'])
+  assert.deepEqual(facebook(edited({ customer_portal_show_facebook: 'false' })), ['Wholesale (hidden)', 'Main shop (hidden)', 'New shop'], 'hidden there stays hidden here')
+  assert.deepEqual(facebook(edited({ customer_portal_facebook: '' })), ['Wholesale (hidden)', 'Main shop (hidden)', 'New shop'])
+  assert.deepEqual(facebook(edited({ customer_portal_facebook: 'https://facebook.com/leangnew', customer_portal_facebook_label: 'New shop' })), ['Wholesale (hidden)', 'Main shop (hidden)', 'New shop'], 'an account that is already in the list is not added again')
+  assert.deepEqual(edited({ customer_portal_instagram: '@leang', customer_portal_show_instagram: 'true' }).at(-1), { id: 'page-instagram-old', use: 'page', app: 'instagram', name: '', link: 'https://www.instagram.com/leang' })
+  assert.deepEqual(edited({ customer_portal_facebook: 'not a link at all' }), LIST)
+  const config = publish({ [SOCIAL_ACCOUNTS_KEY]: list(LIST), ...oldFieldsOf(LIST), customer_portal_show_facebook: 'false' })
+  assert.equal(JSON.stringify(config).includes('Main shop'), false, 'the website hides it too')
+  for (const items of [LIST, [], [LIST[0]], LIST.map((account) => ({ ...account, hidden: true })), [item('g', 'chat', 'whatsapp', 'https://wa.me/message/ABC123')]]) {
+    assert.deepEqual(withOldFieldAccounts(items, (key) => oldFieldsOf(items)[key]), items, 'control: the rows a list wrote itself change nothing')
+    assert.deepEqual(withOldFieldAccounts(items, () => undefined), items, 'nor do missing rows')
   }
+})
+
+check('a link stored before the rule changed is published as the rule writes it, not dropped', () => {
+  const config = publish({ [SOCIAL_ACCOUNTS_KEY]: list([item('w', 'page', 'website', 'https://leang.example/')]) })
+  assert.deepEqual(config.socialAccounts.map((account) => account.link), ['https://leang.example'])
 })
 
 check('a shop that never saved a list receives exactly what it did before', () => {

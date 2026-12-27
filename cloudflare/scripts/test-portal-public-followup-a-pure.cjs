@@ -78,6 +78,7 @@ const portalRoute = loadReal('routes/portal.ts', {
   '../lib/portalAbuseKey': loadReal('lib/portalAbuseKey.ts'),
   '../lib/safeLinkUrl': loadReal('lib/safeLinkUrl.ts'),
   '../lib/portalText': loadReal('lib/portalText.ts'),
+  '../lib/portalSocialAccountsStore': loadReal('lib/portalSocialAccountsStore.ts', { './portalSocialAccounts': loadReal('lib/portalSocialAccounts.ts') }),
   '../lib/portalImagePrivacy': loadReal('lib/portalImagePrivacy.ts'),
   '../lib/portalAccounts': { signupPortalAccount: async () => ({ ok: false }), signinPortalAccount: async () => ({ ok: false }) },
   '../lib/portalSession': { createPortalSession: async () => ({ token: '', expiresAt: '' }), setPortalCookie: () => {}, clearPortalCookie: () => {}, revokePortalSession: async () => {}, getPortalAccount: async () => null },

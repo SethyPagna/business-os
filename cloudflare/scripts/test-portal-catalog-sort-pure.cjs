@@ -114,6 +114,7 @@ const portalRoute = loadReal('routes/portal.ts', {
   '../lib/portalAbuseKey': loadReal('lib/portalAbuseKey.ts'),
   '../lib/safeLinkUrl': loadReal('lib/safeLinkUrl.ts'),
   '../lib/portalText': loadReal('lib/portalText.ts'),
+  '../lib/portalSocialAccountsStore': loadReal('lib/portalSocialAccountsStore.ts', { './portalSocialAccounts': loadReal('lib/portalSocialAccounts.ts') }),
   ...(fs.existsSync(path.join(__dirname, '..', 'src', 'lib', 'portalImagePrivacy.ts'))
     ? { '../lib/portalImagePrivacy': loadReal('lib/portalImagePrivacy.ts') }
     : {}),

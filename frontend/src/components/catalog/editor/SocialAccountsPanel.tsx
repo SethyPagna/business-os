@@ -51,7 +51,10 @@ export default function SocialAccountsPanel({ ed, language, draft, setDraft, fai
   const [focusId, setFocusId] = useState<string | null>(null)
   useEffect(() => {
     if (!focusId) return
-    document.getElementById(focusId)?.focus()
+    // A phone has the arrows in the "More" menu; there the row's own button takes the focus back.
+    const wanted = document.getElementById(focusId)
+    const seen = wanted?.offsetParent ? wanted : document.getElementById(focusId.replace(/^portal-account-(?:up|down)-/, 'portal-account-more-'))
+    seen?.focus()
     setFocusId(null)
   }, [focusId])
 
@@ -154,7 +157,7 @@ export default function SocialAccountsPanel({ ed, language, draft, setDraft, fai
           <span className="portal-account-narrow">
             <LazyPortalMenu
               align="right"
-              trigger={<EditorIconButton icon={MoreHorizontal} label={`${ed('web_editor_account_more', 'More', 'ច្រើនទៀត')}: ${app}`} className={ROW_BUTTON} />}
+              trigger={<EditorIconButton id={`portal-account-more-${item.id}`} icon={MoreHorizontal} label={`${ed('web_editor_account_more', 'More', 'ច្រើនទៀត')}: ${app}`} className={ROW_BUTTON} />}
               items={(['up', 'down', 'remove'] as const).map((key) => {
                 const Action = actions[key].icon
                 return { label: actions[key].label, icon: <Action className="h-4 w-4" />, disabled: actions[key].off, color: key === 'remove' ? 'red' : 'gray', onClick: actions[key].run }

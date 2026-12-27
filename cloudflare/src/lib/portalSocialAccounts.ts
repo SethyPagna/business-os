@@ -41,18 +41,23 @@ const APP_HOSTS: Readonly<Record<AccountApp, readonly string[]>> = {
 }
 const onHost = (host: string, domains: readonly string[]): boolean => domains.some((domain) => host === domain || host.endsWith(`.${domain}`))
 
-// First path parts that never name an account. Some of them also pass a visitor on to any other site (l.php, share.php, proxy).
-const NOT_A_FACEBOOK_PAGE = new Set(['l.php', 'login', 'login.php', 'sharer', 'sharer.php', 'share.php', 'dialog', 'plugins', 'help'])
+// First path parts that never name an account. Some of them also pass a visitor on to any other site (sharer, flx, proxy); others open the
+// visitor's own page (me, latest, messages). On Facebook every ....php but profile.php is one of them too.
+const NOT_A_FACEBOOK_PAGE = new Set([
+  'login', 'sharer', 'dialog', 'plugins', 'help', 'flx', 'home', 'me', 'latest', 'inbox', 'messages', 'e2ee', 'search', 'settings', 'bookmarks',
+  'notifications', 'friends', 'saved', 'memories', 'watch', 'photo', 'hashtag',
+])
 const NOT_A_MESSENGER_NAME = new Set([
-  ...NOT_A_FACEBOOK_PAGE, 'share', 'pages', 'people', 'groups', 'events', 'watch', 'marketplace', 'photo', 'photo.php', 'video.php',
-  'permalink.php', 'story.php', 'reel', 'reels', 'stories', 'business', 'ads', 'j', 'g', 'ch',
+  ...NOT_A_FACEBOOK_PAGE, 'share', 'pages', 'people', 'groups', 'events', 'marketplace', 'reel', 'reels', 'stories', 'gaming', 'business', 'ads',
+  'privacy', 'policies', 'j', 'g', 'ch', 't',
 ])
 const NOT_AN_INSTAGRAM_NAME = new Set([
   'p', 'reel', 'reels', 'tv', 'stories', 'explore', 'accounts', 'direct', 'about', 'legal', 'developer', 'privacy', 'help', 'web', 'share',
+  'j', 's', 'n', 'channel', 'challenge', 'directory', 'invites', 'locations', 'qr',
 ])
 const NOT_A_TELEGRAM_NAME = new Set([
   'c', 's', 'addstickers', 'addemoji', 'addtheme', 'share', 'proxy', 'socks', 'login', 'setlanguage', 'iv', 'bg', 'boost', 'invoice',
-  'confirmphone', 'giftcode', 'nft',
+  'confirmphone', 'contact', 'giftcode', 'nft',
 ])
 
 const NAME: Readonly<Record<'facebook' | 'instagram' | 'tiktok' | 'telegram', RegExp>> = {
@@ -68,13 +73,16 @@ function phoneDigits(value: string): string {
   const text = value
     .replace(/^tel:/i, '')
     .replace(/[\u17E0-\u17E9]/g, (digit) => String(digit.charCodeAt(0) - 0x17e0))
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
     .trim()
   if (!/^[(\s]*\+?[\d\s().-]+$/.test(text)) return ''
   const international = text.includes('+')
   // "+855 (0)12 345 678": the 0 in brackets is dialled only inside the country.
   const digits = (international ? text.replace(/\(0\)/, '') : text).replace(/\D/g, '')
   if (!international && digits.startsWith('00')) return digits.length >= 8 && digits.length <= 17 ? `+${digits.slice(2)}` : ''
-  return digits.length >= 6 && digits.length <= 15 ? `${international ? '+' : ''}${digits}` : ''
+  // "855 12 345 678" is the same number without its +; dialled as typed it would reach nobody.
+  const withCountry = international || (digits.startsWith('855') && digits.length >= 10)
+  return digits.length >= 6 && digits.length <= 15 ? `${withCountry ? '+' : ''}${digits}` : ''
 }
 
 /** WhatsApp and Telegram open a number only with its country code; a number typed the local way (012 ...) is a Cambodian one. */
@@ -107,11 +115,11 @@ function facebookLink(url: URL): LinkResult {
   const parts = partsOf(url)
   if (!parts.length) return refused('link_missing')
   const first = parts[0].toLowerCase()
-  if (NOT_A_FACEBOOK_PAGE.has(first)) return refused('link_app')
   if (first === 'profile.php') {
     const id = url.searchParams.get('id') ?? ''
     return /^\d+$/.test(id) ? accepted(`https://www.facebook.com/profile.php?id=${id}`) : refused('link_app')
   }
+  if (NOT_A_FACEBOOK_PAGE.has(first) || first.endsWith('.php')) return refused('link_app')
   return accepted(`https://${onHost(url.hostname, ['fb.me']) ? 'fb.me' : 'www.facebook.com'}/${parts.join('/')}`)
 }
 
@@ -125,13 +133,14 @@ function messengerLink(url: URL): LinkResult {
   // messenger.com/t/<name> and facebook.com/messages/t/<name>
   const thread = parts.indexOf('t')
   const name = known(thread === 0 || (thread === 1 && parts[0] === 'messages') ? parts[thread + 1] ?? '' : parts[0], NAME.facebook, NOT_A_MESSENGER_NAME)
-  return name ? accepted(`https://m.me/${name}`) : refused('link_app')
+  return name && !/\.php$/i.test(name) ? accepted(`https://m.me/${name}`) : refused('link_app')
 }
 
 function instagramLink(use: AccountUse, url: URL): LinkResult {
   const parts = partsOf(url)
   if (!parts.length) return refused('link_missing')
-  const name = known(onHost(url.hostname, ['ig.me']) && parts[0] === 'm' ? parts[1] ?? '' : parts[0], NAME.instagram, NOT_AN_INSTAGRAM_NAME)
+  const second = parts[0] === '_u' || (parts[0] === 'm' && onHost(url.hostname, ['ig.me']))
+  const name = known(second ? parts[1] ?? '' : parts[0], NAME.instagram, NOT_AN_INSTAGRAM_NAME)
   if (!name) return refused('link_app')
   return accepted(use === 'chat' ? `https://ig.me/m/${name}` : `https://www.instagram.com/${name}`)
 }
@@ -154,7 +163,8 @@ function telegramLink(url: URL): LinkResult {
   if (!first) return refused('link_missing')
   if (first.startsWith('+')) return CODE.test(first.slice(1)) ? accepted(`https://t.me/${first}`) : refused('link_app')
   const folder = first.toLowerCase()
-  if (folder === 'joinchat' || folder === 'addlist') return CODE.test(second) ? accepted(`https://t.me/${folder}/${second}`) : refused('link_app')
+  // "m" is the chat link of a Telegram Business account.
+  if (folder === 'joinchat' || folder === 'addlist' || folder === 'm') return CODE.test(second) ? accepted(`https://t.me/${folder}/${second}`) : refused('link_app')
   const name = known(first, NAME.telegram, NOT_A_TELEGRAM_NAME)
   // ?direct opens the chat of a channel; every other addition is tracking.
   return name ? accepted(`https://t.me/${name}${url.searchParams.has('direct') ? '?direct' : ''}`) : refused('link_app')
@@ -162,15 +172,21 @@ function telegramLink(url: URL): LinkResult {
 
 function whatsappLink(url: URL): LinkResult {
   const [first = '', second = ''] = partsOf(url)
-  if (onHost(url.hostname, ['wa.me']) && (first === 'message' || first === 'qr')) return CODE.test(second) ? accepted(`https://wa.me/${first}/${second}`) : refused('link_app')
-  const typed = onHost(url.hostname, ['wa.me']) ? first : url.searchParams.get('phone') ?? ''
+  const short = onHost(url.hostname, ['wa.me'])
+  // A group's invite and a channel have a code, not a number.
+  const code = onHost(url.hostname, ['chat.whatsapp.com']) ? { at: 'chat.whatsapp.com', value: first === 'invite' ? second : first }
+    : !short && first === 'channel' ? { at: 'whatsapp.com/channel', value: second }
+      : short && (first === 'message' || first === 'qr') ? { at: `wa.me/${first}`, value: second } : null
+  if (code) return CODE.test(code.value) ? accepted(`https://${code.at}/${code.value}`) : refused('link_app')
+  const catalog = short && first === 'c'
+  const typed = catalog ? second : short ? first : url.searchParams.get('phone') ?? ''
   if (!typed) return refused(first && first !== 'send' ? 'link_app' : 'link_missing')
   const phone = phoneDigits(typed)
-  return phone ? accepted(`https://wa.me/${internationalDigits(phone)}`) : refused('link_app')
+  return phone ? accepted(`https://wa.me/${catalog ? 'c/' : ''}${internationalDigits(phone)}`) : refused('link_app')
 }
 
 function websiteLink(url: URL): LinkResult {
-  return accepted(url.toString().replace(/\/$/, ''))
+  return accepted(url.search || url.hash ? url.toString() : url.toString().replace(/\/+$/, ''))
 }
 
 /**
@@ -287,22 +303,23 @@ export function parseSocialAccounts(stored: unknown): SocialAccountList | null {
 
 // ---- the older fields: one account per app ------------------------------------------------------------------------------------------------
 
+/** `word` is what the label holds when the owner typed no name. */
 export type OldAccountField = { use: AccountUse; app: AccountApp; link: string; label: string; show: string; word: string; shownByDefault: boolean }
-const oldField = (use: AccountUse, app: AccountApp, word: string, shownByDefault = true): OldAccountField => {
+const OLD_FIELDS: ReadonlyArray<readonly [AccountUse, AccountApp, word: string, shownByDefault: boolean]> = [
+  ['page', 'facebook', 'Facebook', true],
+  ['page', 'instagram', 'Instagram', true],
+  ['page', 'telegram', 'Telegram', true],
+  ['page', 'website', 'Website', true],
+  ['chat', 'phone', '', false],
+  ['chat', 'messenger', 'Messenger', true],
+  ['chat', 'telegram', 'Telegram', true],
+  ['chat', 'whatsapp', 'WhatsApp', false],
+  ['chat', 'instagram', 'Instagram', true],
+]
+export const OLD_ACCOUNT_FIELDS: readonly OldAccountField[] = OLD_FIELDS.map(([use, app, word, shownByDefault]) => {
   const name = use === 'chat' ? `contact_${app}` : app
   return { use, app, link: `customer_portal_${name}`, label: `customer_portal_${name}_label`, show: `customer_portal_show_${name}`, word, shownByDefault }
-}
-export const OLD_ACCOUNT_FIELDS: readonly OldAccountField[] = [
-  oldField('page', 'facebook', 'Facebook'),
-  oldField('page', 'instagram', 'Instagram'),
-  oldField('page', 'telegram', 'Telegram'),
-  oldField('page', 'website', 'Website'),
-  oldField('chat', 'phone', '', false),
-  oldField('chat', 'messenger', 'Messenger'),
-  oldField('chat', 'telegram', 'Telegram'),
-  oldField('chat', 'whatsapp', 'WhatsApp', false),
-  oldField('chat', 'instagram', 'Instagram'),
-]
+})
 export const OLD_ACCOUNT_KEYS: ReadonlySet<string> = new Set(OLD_ACCOUNT_FIELDS.flatMap((field) => [field.link, field.label, field.show]))
 
 type ReadField = (key: string) => unknown
@@ -317,12 +334,17 @@ export function oldFieldIsShown(field: OldAccountField, read: ReadField): boolea
 // A page from before the list would read any other WhatsApp link's digits as a phone number.
 const readableByOldPages = (item: SocialAccount): boolean => item.app !== 'whatsapp' || /^https:\/\/wa\.me\/\d+$/.test(item.link)
 
-/** What the older fields hold for a list: per app its first shown account, else its first hidden one switched off, else nothing. */
+/** The one account of the list an older field stands for: the first shown one of its app, else the first hidden one. */
+function accountOfOldField(items: readonly SocialAccount[], field: OldAccountField): SocialAccount | undefined {
+  const own = items.filter((item) => item.use === field.use && item.app === field.app && readableByOldPages(item))
+  return own.find((item) => !item.hidden) ?? own[0]
+}
+
+/** What the older fields hold for a list: per app that one account, switched off when it is hidden, else nothing. */
 export function oldFieldsOf(items: readonly SocialAccount[]): Record<string, string> {
   const values: Record<string, string> = {}
   for (const field of OLD_ACCOUNT_FIELDS) {
-    const own = items.filter((item) => item.use === field.use && item.app === field.app && readableByOldPages(item))
-    const first = own.find((item) => !item.hidden) ?? own[0]
+    const first = accountOfOldField(items, field)
     values[field.link] = first?.link ?? ''
     values[field.label] = first?.name || field.word
     values[field.show] = first && !first.hidden ? 'true' : 'false'
@@ -331,22 +353,36 @@ export function oldFieldsOf(items: readonly SocialAccount[]): Record<string, str
 }
 
 /**
- * The list plus any account only an older field names. Both are always written together, so that happens in one case: the older version ran
- * again for a while (a release taken back) and an account was typed there. It is kept, not lost.
+ * The list with what the older fields say now. Both are always written together, so they differ in one case: the older version ran again for a
+ * while (a release taken back) and someone edited there. That version knows one account per app (accountOfOldField), so a new name or a switch is
+ * done to that account. An emptied or replaced one is hidden, not removed: a tab left open there may have put an old value back.
  */
 export function withOldFieldAccounts(items: readonly SocialAccount[], read: ReadField): SocialAccount[] {
+  const written = oldFieldsOf(items)
+  const now: ReadField = (key) => read(key) ?? written[key]
   const all = [...items]
+  const put = (account: SocialAccount, name: string, shown: boolean): void => {
+    const { hidden: _hidden, ...rest } = account
+    all[all.indexOf(account)] = { ...rest, name, ...(shown ? {} : { hidden: true as const }) }
+  }
   for (const field of OLD_ACCOUNT_FIELDS) {
-    if (!oldFieldIsShown(field, read)) continue
-    const { link } = cleanAccountLink(field.use, field.app, read(field.link))
-    if (!link) continue
-    const identity = accountIdentity(field.use, field.app, link)
-    const own = all.filter((item) => item.use === field.use && item.app === field.app)
-    if (own.some((item) => accountIdentity(item.use, item.app, item.link) === identity)) continue
-    const name = cleanAccountName(read(field.label))
-    let id = `${field.use}-${field.app}-old`
-    while (all.some((item) => item.id === id)) id += 'x'
-    all.push({ id, use: field.use, app: field.app, name: name === field.word ? '' : name, link })
+    const typed = String(now(field.link)).trim()
+    const label = cleanAccountName(now(field.label))
+    const shown = oldFieldIsShown(field, now)
+    if (typed === written[field.link] && label === written[field.label] && shown === (written[field.show] === 'true')) continue
+    const account = accountOfOldField(all, field)
+    const link = typed ? cleanAccountLink(field.use, field.app, typed).link : ''
+    if (link === undefined) continue
+    const same = link ? all.find((item) => accountIdentity(item.use, item.app, item.link) === accountIdentity(field.use, field.app, link)) : undefined
+    if (account && account !== same) put(account, account.name, false)
+    const name = label === field.word ? '' : label
+    if (same) put(same, name, shown)
+    else if (link && (shown || account)) {
+      let id = `${field.use}-${field.app}-old`
+      while (all.some((item) => item.id === id)) id += 'x'
+      const place = account ? all.findIndex((item) => item.id === account.id) : all.length
+      all.splice(place, 0, { id, use: field.use, app: field.app, name, link, ...(shown ? {} : { hidden: true as const }) })
+    }
   }
   return all
 }

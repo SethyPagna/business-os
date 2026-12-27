@@ -7,8 +7,8 @@ import { fmtTime } from '../../utils/formatters.ts'
 import { normalizePriceValue } from '../../utils/pricing.ts'
 import { settingsSaveNormalisedKeys } from '../../utils/settingsSave.ts'
 import { buildPortalContactEntries, buildPortalSocialFromConfig, portalContactFooterLinks, portalFooterAccounts } from './portalSocialLinks.ts'
-import { SOCIAL_ACCOUNTS_KEY } from './portalSocialAccounts.ts'
-import { ACCOUNT_PROBLEM_TEXT, accountField, accountsAfterSave, accountsSave, isSocialAccountSetting, joinStoredAccounts, previewAccounts, publishedAccountsText, SOCIAL_ACCOUNTS_CHANGED } from './portalSocialAccountsDraft.ts'
+import { SOCIAL_ACCOUNTS_KEY, type SocialAccount } from './portalSocialAccounts.ts'
+import { ACCOUNT_PROBLEM_TEXT, accountField, accountsAfterSave, accountsSave, editorAccounts, isAccountField, isSocialAccountSetting, joinStoredAccounts, previewAccounts, publishedAccountsText, SOCIAL_ACCOUNTS_CHANGED } from './portalSocialAccountsDraft.ts'
 import { canWriteSettingKey } from '../../utils/portalPermissions.ts'
 import { registerDirtyWork } from '../../utils/dirtyWork.ts'
 import Bot from 'lucide-react/dist/esm/icons/bot.js'
@@ -1250,6 +1250,9 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
   const editedKeysRef = useRef<ReadonlySet<string>>(editedKeys)
   const editorDirty = editedKeys.size > 0
   const staffSettingsRef = useRef<StaffSettings | null>(null)
+  // The accounts as they were before the first unsaved edit. Not staffSettingsRef: another device's save refreshes that one under an open draft,
+  // and joining from it would take the other person's changes for my removals.
+  const accountsOpenedRef = useRef<readonly SocialAccount[]>([])
   const editorBaselineLoadedRef = useRef(false)
   // A state copy of the ref, so the bar re-renders (and says why Save waits) when the settings read lands.
   const [editorBaselineLoaded, setEditorBaselineLoaded] = useState(false)
@@ -2183,8 +2186,9 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
   }
 
   function setDraft(key: string, value: unknown) {
+    if (key === SOCIAL_ACCOUNTS_KEY && !editedKeysRef.current.has(key)) accountsOpenedRef.current = editorAccounts(editorDraft).items
     markDraftEdited(key)
-    if (saveFailure?.field === key) setSaveFailure(null)
+    if (saveFailure?.field === key || (key === SOCIAL_ACCOUNTS_KEY && isAccountField(saveFailure?.field))) setSaveFailure(null)
     if (isPrivateAiKey(key)) {
       setPrivateAi((current) => editPrivateAi(current, key, value))
       return
@@ -2541,8 +2545,8 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
 
   // Nothing was saved: the list keeps both people's changes, still unsaved, and the person looks before saving again.
   function joinAccountsChangedElsewhere(storedList: unknown): PortalSaveResult {
-    const opened = overlayStaffSettings(buildDraft(config), staffSettingsRef.current)
-    const joined = joinStoredAccounts(opened, editorFormRef.current, storedList)
+    const joined = joinStoredAccounts(accountsOpenedRef.current, editorFormRef.current, storedList)
+    accountsOpenedRef.current = joined.stored
     staffSettingsRef.current = { ...staffSettingsRef.current, ...joined.staff }
     setEditorDraft((current) => replaceDraftValues(current, joined.draft))
     return refuseSave('web_editor_accounts_joined', 'Another device changed the accounts too. Both changes are in the list. Check it, then save again.')
@@ -2805,6 +2809,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
       const savedAccounts = accountsChange
         ? accountsAfterSave(accountsChange.list, staffSettingsRef.current?.[SOCIAL_ACCOUNTS_KEY], sentDraft[SOCIAL_ACCOUNTS_KEY], editorFormRef.current)
         : null
+      if (accountsChange) accountsOpenedRef.current = accountsChange.list.items
       staffSettingsRef.current = { ...staffSettingsRef.current, ...savePayload, ...savedAccounts?.staff }
       setRefusedAboutImage(null)
       setRefusedLink(null)
