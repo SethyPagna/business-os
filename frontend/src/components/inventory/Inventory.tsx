@@ -1929,8 +1929,8 @@ ${inventoryFeesFormulaText}`,
   const [exportDialog, setExportDialog] = useState<{ rows: Array<Record<string, unknown>>; baseName: string; rememberKey: string } | null>(null)
   const exportMovementGroups = useCallback(async (groups: LegacyInventoryRecord[], filePrefix = 'inventory-movements') => {
     const exportModule = await loadInventoryExportModule()
-    setExportDialog({ rows: exportModule.collectInventoryMovementRows(groups), baseName: filePrefix, rememberKey: 'inventory-movements' })
-  }, [])
+    setExportDialog({ rows: exportModule.collectInventoryMovementRows(groups, canViewCosts), baseName: filePrefix, rememberKey: 'inventory-movements' })
+  }, [canViewCosts])
 
   // Ranged movement export (user, Aug 31: "do the date range for all the
   // exports... it will default shows that start/end date, but you can
@@ -2502,6 +2502,7 @@ ${inventoryFeesFormulaText}`,
       {showMovementsSection ? (
         <Suspense fallback={<div className="rounded-2xl border border-slate-200 bg-white/90 px-4 py-8 text-center text-sm text-slate-500 shadow-sm dark:border-slate-700 dark:bg-slate-900/80 dark:text-slate-300">{tr('loading_inventory_movements', 'Loading inventory movements...', 'Loading inventory movements...')}</div>}>
           <InventoryMovementsSurface
+            canViewCosts={canViewCosts}
             actionHistory={actionHistory}
             collapsedMovementSections={collapsedMovementSections}
             movementColorClass={movementGroupColorClass}
