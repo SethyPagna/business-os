@@ -155,7 +155,9 @@ try {
     const open = dialogFor(page, km.session_duration_password_title)
     assert.ok(open, 'the Khmer title')
     assert.ok(open.textContent.includes(km.session_duration_password_required))
-    assert.equal(passwordInput(page).getAttribute('placeholder'), km.your_current_password)
+    const field = dialogFor(page, km.session_duration_password_title)!
+    assert.ok(field.textContent.includes(`${km.your_current_password}*`), 'the needed password field is named and marked')
+    assert.equal(passwordInput(page).getAttribute('aria-required'), 'true')
     await page.type(passwordInput(page), 'wrong')
     await page.click(page.button(km.save, open))
     const alert = dialogFor(page, km.session_duration_password_title)!.querySelector('[role=alert]')

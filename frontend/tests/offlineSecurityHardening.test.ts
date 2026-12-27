@@ -114,10 +114,12 @@ await runTest('UX exposes security and update states; no vault or queue-conflict
   assert.match(appUpdateSource, /if \(!options\.discardUnsaved && hasDirtyWork\(\)\)[\s\S]*flushPendingWorkDrafts\(\)[\s\S]*return 'blocked'/)
   assert.match(appUpdateSource, /BUSINESS_OS_SKIP_WAITING/)
   assert.match(sidebarSource, /restartIntoLatestApp/)
-  assert.match(serverPageSource, /Sync Center/)
+  assert.match(serverPageSource, /t\('sync_center'\)/)
   assert.doesNotMatch(serverPageSource, /encrypted vault|vault unlock|offline mode is enabled/)
-  assert.match(serverPageSource, /Security/)
-  assert.match(serverPageSource, /Cloudflare Access/)
+  assert.match(serverPageSource, /t\('sync_security_line'\)/)
+  assert.match(serverPageSource, /t\('sync_access_advice'\)/)
+  const serverPageWords = JSON.parse(fs.readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8'))
+  assert.match(serverPageWords.sync_access_advice, /Cloudflare Access/)
 })
 
 await runTest('offline security hardening test is part of the utility suite', () => {

@@ -9,7 +9,7 @@ import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import Server from 'lucide-react/dist/esm/icons/server.js'
 import Wifi from 'lucide-react/dist/esm/icons/wifi.js'
 import WifiOff from 'lucide-react/dist/esm/icons/wifi-off.js'
-import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
+import { useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
 import PageHeader from '../shared/PageHeader'
 import RailMore from '../shared/kit/RailMore.tsx'
 import { useRailFold } from '../shared/kit/railFold.ts'
@@ -94,6 +94,7 @@ type ServerInfo = {
 
 type SystemConfig = {
   accessMode?: string
+  runtime?: string
 }
 
 type SystemBootstrap = {
@@ -104,6 +105,7 @@ type SystemBootstrap = {
 type SyncTestResult = {
   ok: boolean
   message?: string
+  detail?: string
   clients?: number
 }
 
@@ -118,7 +120,6 @@ type ServerApi = {
 
 const useApp = useAppHook as () => AppContextValue
 const useSync = useSyncHook as () => { syncConnected?: boolean }
-const isBrokenLocalizedString = isBrokenLocalizedStringHook as (value: unknown) => boolean
 
 function getServerApi(): ServerApi {
   return (window as unknown as { api: ServerApi }).api
@@ -149,17 +150,6 @@ function normalizeSystemBootstrap(value: unknown): SystemBootstrap {
   }
 }
 
-function useLocalCopy() {
-  const { settings, t } = useApp()
-  const isKhmer = settings?.language === 'km'
-  return (key: string, fallbackEn: string, fallbackKm = fallbackEn): string => {
-    const translated = t?.(key)
-    if (translated && translated !== key && !isBrokenLocalizedString(translated)) return translated
-    if (isKhmer && fallbackKm && !isBrokenLocalizedString(fallbackKm)) return fallbackKm
-    return isBrokenLocalizedString(fallbackEn) ? key : fallbackEn
-  }
-}
-
 function isAutoDetected(syncUrl?: string | null): boolean {
   if (!syncUrl || typeof window === 'undefined') return false
   const isViteDev = window.location.hostname === 'localhost' &&
@@ -181,7 +171,6 @@ function StatusRow({ label, value, mono = false, extra = null }: StatusRowProps)
 
 function InfoTab({ syncUrl, syncConnected, active = true }: InfoTabProps) {
   const { settings, t, formatDateTime, displayTimezone, deviceTimezone } = useApp()
-  const copy = useLocalCopy()
   const [clientTime, setClientTime] = useState<Date>(new Date())
   const [serverTime, setServerTime] = useState<Date | null>(null)
   const [serverErr, setServerErr] = useState<string | null>(null)
@@ -215,7 +204,7 @@ function InfoTab({ syncUrl, syncConnected, active = true }: InfoTabProps) {
       if (!raw) {
         if (!isTrackedRequestCurrent(fetchRequestRef, requestId)) return
         setServerTime(null)
-        setServerErr('Server did not return time')
+        setServerErr('')
       } else {
         const serverDate = new Date(raw)
         const adjusted = new Date(serverDate.getTime() + rtt / 2)
@@ -225,7 +214,7 @@ function InfoTab({ syncUrl, syncConnected, active = true }: InfoTabProps) {
       }
     } catch (error) {
       if (!isTrackedRequestCurrent(fetchRequestRef, requestId)) return
-      setServerErr(getErrorMessage(error, 'Fetch failed'))
+      setServerErr(getErrorMessage(error, ''))
       setServerTime(null)
     } finally {
       timeout.clear()
@@ -252,16 +241,14 @@ function InfoTab({ syncUrl, syncConnected, active = true }: InfoTabProps) {
   // fmtTimezoneLabel: an Asia/Bangkok value labels itself Asia/Phnom_Penh
   // (identical UTC+7 clock) -- naming only, formatting stays untouched.
   const appliedTimezone = fmtTimezoneLabel(settings?.display_timezone || displayTimezone)
-  const mode = syncUrl ? (isAutoDetected(syncUrl) ? copy('sync_auto_mode', 'Auto-detected (same origin)', 'រកឃើញស្វ័យប្រវត្តិ (ដែនដើមដូចគ្នា)') : copy('manual', 'Manual', 'កំណត់ដោយដៃ')) : copy('sync_local_only_mode', 'Local (IndexedDB only)', 'មូលដ្ឋានីយ៉ាងតែប៉ុណ្ណោះ (IndexedDB)')
-  const ws = syncUrl ? (syncConnected ? copy('connected', 'Connected', 'បានភ្ជាប់') : copy('reconnecting', 'Reconnecting...', 'កំពុងភ្ជាប់ឡើងវិញ...')) : copy('sync_local_only_short', 'Local only', 'មូលដ្ឋានីយ៉ាងតែប៉ុណ្ណោះ')
+  const mode = syncUrl ? (isAutoDetected(syncUrl) ? t('sync_auto_mode') : t('manual')) : t('not_connected')
+  const ws = syncUrl ? (syncConnected ? t('connected') : t('reconnecting')) : t('not_connected')
 
   const driftLabel = drift === null
     ? '--'
     : Math.abs(drift) < 1000
-      ? `${drift}ms (in sync)`
-      : Math.abs(drift) < 10000
-        ? `${(drift / 1000).toFixed(1)}s slight drift`
-        : `${(drift / 1000).toFixed(1)}s significant drift`
+      ? t('sync_drift_ok').replace('{n}', String(drift))
+      : t(Math.abs(drift) < 10000 ? 'sync_drift_small' : 'sync_drift_large').replace('{n}', (drift / 1000).toFixed(1))
 
   const driftColor = drift === null
     ? 'text-gray-400'
@@ -274,57 +261,59 @@ function InfoTab({ syncUrl, syncConnected, active = true }: InfoTabProps) {
   return (
     <div className="space-y-3 px-4 py-3 text-xs">
       <div className="space-y-1">
-        <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-700 dark:text-gray-300">{copy('sync_connection', 'Connection', 'ការតភ្ជាប់')}</p>
-        <StatusRow label={copy('sync_mode', 'Mode', 'របៀប')} value={mode} />
-        <StatusRow label={copy('server_url', 'Server URL', 'តំណម៉ាស៊ីនមេ')} value={syncUrl || copy('none', 'none', 'គ្មាន')} mono />
-        <StatusRow label={copy('sync_websocket', 'WebSocket', 'WebSocket')} value={ws} />
+        <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-700 dark:text-gray-300">{t('sync_connection')}</p>
+        <StatusRow label={t('sync_mode')} value={mode} />
+        <StatusRow label={t('sync_manual_url')} value={syncUrl || t('none')} mono />
+        <StatusRow label={t('sync_websocket')} value={ws} />
       </div>
 
       <div className="space-y-1 border-t border-gray-100 pt-2 dark:border-gray-700">
-        <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-700 dark:text-gray-300">{copy('sync_client_this_device', 'Client (This Device)', 'ឧបករណ៍នេះ')}</p>
-        <StatusRow label={copy('local_time', 'Local time', 'ម៉ោងមូលដ្ឋាន')} value={fmt(clientTime)} mono />
-        <StatusRow label={copy('display_timezone', 'Display timezone', 'តំបន់ម៉ោងបង្ហាញ')} value={appliedTimezone} mono />
-        <StatusRow label={copy('device_timezone', 'Device timezone', 'តំបន់ម៉ោងឧបករណ៍')} value={fmtTimezoneLabel(deviceTimezone)} mono />
+        <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-700 dark:text-gray-300">{t('sync_client_this_device')}</p>
+        <StatusRow label={t('local_time')} value={fmt(clientTime)} mono />
+        <StatusRow label={t('display_timezone')} value={appliedTimezone} mono />
+        <StatusRow label={t('device_timezone')} value={fmtTimezoneLabel(deviceTimezone)} mono />
       </div>
 
       {syncUrl ? (
         <div className="space-y-1 border-t border-gray-100 pt-2 dark:border-gray-700">
           <div className="mb-1 flex items-center justify-between">
-            <p className="text-xs font-semibold uppercase tracking-wide text-gray-700 dark:text-gray-300">Server Time</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-gray-700 dark:text-gray-300">{t('server_time')}</p>
             <button
               onClick={fetchServerTime}
               disabled={fetching}
               className="inline-flex items-center gap-1 text-xs text-blue-600 hover:underline disabled:opacity-50 dark:text-blue-400"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${fetching ? 'animate-spin' : ''}`} />
-              {fetching ? copy('fetching', 'Fetching...', 'កំពុងទាញយក...') : copy('refresh', 'Refresh', 'ស្រស់ថ្មី')}
+              {fetching ? t('fetching') : t('refresh')}
             </button>
           </div>
 
-          {serverErr ? (
+          {serverErr !== null ? (
             <div className="rounded-lg bg-red-50 p-2 text-red-600 dark:bg-red-900/20 dark:text-red-400">
               <div className="flex items-start gap-2">
                 <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-                <span>{serverErr} - server may be offline.</span>
+                <span>
+                  {t('sync_time_failed')}
+                  {serverErr ? <small className="block opacity-70">{serverErr}</small> : null}
+                </span>
               </div>
             </div>
           ) : (
             <>
-              <StatusRow label="Server time" value={fmt(serverTime)} mono />
+              <StatusRow label={t('server_time')} value={fmt(serverTime)} mono />
               <div className="flex gap-2 py-0.5">
-                <span className="w-32 flex-shrink-0 text-gray-500 dark:text-gray-400">Drift</span>
+                <span className="w-32 flex-shrink-0 text-gray-500 dark:text-gray-400">{t('sync_drift')}</span>
                 <span className={`text-xs font-mono ${driftColor}`}>{driftLabel}</span>
               </div>
-              {lastFetch ? <StatusRow label="Last checked" value={fmt(lastFetch)} /> : null}
+              {lastFetch ? <StatusRow label={t('sync_last_checked')} value={fmt(lastFetch)} /> : null}
             </>
           )}
 
           <div className="mt-1 space-y-0.5 rounded-lg bg-blue-50 p-2 text-blue-700 dark:bg-blue-900/20 dark:text-blue-400">
-            <p className="font-semibold">Time handling:</p>
-            <p>Client and server previews use the selected <strong>{t('display_timezone')}</strong>.</p>
-            <p>Audit metadata still keeps each device timezone for traceability.</p>
-            <p>Reads may fall back locally, but writes are blocked until the server reconnects.</p>
-            <p>If drift is above 10s, check the device clock settings.</p>
+            <p className="font-semibold">{t('sync_time_handling')}</p>
+            <p>{t('sync_time_zone_note')}</p>
+            <p>{t('sync_time_history_note')}</p>
+            <p>{t('sync_time_clock_note')}</p>
           </div>
         </div>
       ) : null}
@@ -333,7 +322,7 @@ function InfoTab({ syncUrl, syncConnected, active = true }: InfoTabProps) {
 }
 
 function DiagnosticsPanel({ syncUrl, syncConnected, active = true, initialDebugLog = null }: DiagnosticsPanelProps) {
-  const copy = useLocalCopy()
+  const { t } = useApp()
   const [clientLog, setClientLog] = useState<CallLogEntry[]>([])
   const [serverLog, setServerLog] = useState<ServerLogEntry[]>([])
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null)
@@ -410,12 +399,13 @@ function DiagnosticsPanel({ syncUrl, syncConnected, active = true, initialDebugL
     <div className="mt-6 overflow-hidden rounded-xl border border-gray-200 dark:border-gray-700">
       <div className="flex items-center justify-between border-b border-gray-200 bg-gray-50 px-4 py-2.5 dark:border-gray-700 dark:bg-gray-800">
         <div className="flex items-center gap-3">
-          <span className="text-sm font-semibold text-gray-800 dark:text-white">{copy('diagnostics', 'Diagnostics', 'ការវិនិច្ឆ័យ')}</span>
+          <span className="text-sm font-semibold text-gray-800 dark:text-white">{t('diagnostics')}</span>
           <span className={`h-2 w-2 rounded-full ${syncConnected ? 'bg-green-500' : syncUrl ? 'animate-pulse bg-yellow-400' : 'bg-gray-300'}`} />
-          {serverInfo ? <span className="text-xs text-gray-500">{serverInfo.clients ?? 0} {copy('devices', 'device(s)', 'ឧបករណ៍')} | {Math.round(serverInfo.uptime ?? 0)}s {copy('uptime', 'uptime', 'ពេលដំណើរការ')}</span> : null}
+          {serverInfo?.clients !== undefined ? <span className="text-xs text-gray-500">{t('sync_online_devices').replace('{n}', String(serverInfo.clients))}</span> : null}
+          {serverInfo?.uptime !== undefined ? <span className="text-xs text-gray-500">{t('sync_uptime_seconds').replace('{n}', String(Math.round(serverInfo.uptime)))}</span> : null}
           {writeErrors.length > 0 ? (
             <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs text-red-700">
-              {writeErrors.length} write error{writeErrors.length > 1 ? 's' : ''}
+              {t('sync_write_problems').replace('{n}', String(writeErrors.length))}
             </span>
           ) : null}
         </div>
@@ -429,31 +419,31 @@ function DiagnosticsPanel({ syncUrl, syncConnected, active = true, initialDebugL
               onChange={(event) => setAutoRefresh(event.target.checked)}
               className="h-3 w-3"
             />
-            {copy('auto', 'Auto', 'ស្វ័យប្រវត្តិ')}
+            {t('auto')}
           </label>
-          <button onClick={fetchServerLog} className="min-h-10 shrink-0 whitespace-nowrap text-xs text-blue-600 hover:underline sm:min-h-0">{copy('refresh', 'Refresh', 'ស្រស់ថ្មី')}</button>
-          <button onClick={() => { getServerApi().clearCallLog?.(); setClientLog([]) }} className="text-xs text-gray-400 hover:text-red-500">{copy('clear', 'Clear', 'សម្អាត')}</button>
+          <button onClick={fetchServerLog} className="min-h-10 shrink-0 whitespace-nowrap text-xs text-blue-600 hover:underline sm:min-h-0">{t('refresh')}</button>
+          <button onClick={() => { getServerApi().clearCallLog?.(); setClientLog([]) }} className="text-xs text-gray-400 hover:text-red-500">{t('clear')}</button>
         </div>
       </div>
 
       {writeErrors.length > 0 ? (
         <div className="ui-error mx-4 my-2">
-          <p className="mb-1 text-xs font-semibold">Write blocked - data was not saved to the server:</p>
+          <p className="mb-1 text-xs font-semibold">{t('sync_write_problems_title')}</p>
           {writeErrors.slice(0, 5).map((entry) => (
             <p key={entry._id} className="truncate text-xs">
               [{entry.ts?.slice(11, 19)}] <strong>{entry.channel}</strong>: {entry.error}
             </p>
           ))}
-          <button onClick={() => setWriteErrors([])} className="mt-1 text-xs text-red-400 hover:underline">Dismiss</button>
+          <button onClick={() => setWriteErrors([])} className="mt-1 text-xs text-red-400 hover:underline">{t('dismiss')}</button>
         </div>
       ) : null}
 
       <div ref={tabRow.rowRef} className="flex min-w-0 border-b border-gray-200 dark:border-gray-700">
         {[
-          { id: 'client', label: `${copy('client', 'Client', 'ឧបករណ៍')} (${clientLog.length})` },
-          { id: 'server', label: `${copy('server', 'Server', 'ម៉ាស៊ីនមេ')} (${serverLog.length})`, disabled: !syncUrl },
-          { id: 'sync-center', label: 'Sync Center' },
-          { id: 'info', label: copy('info', 'Info', 'ព័ត៌មាន') },
+          { id: 'client', label: `${t('sync_client_this_device')} (${clientLog.length})` },
+          { id: 'server', label: `${t('server')} (${serverLog.length})`, disabled: !syncUrl },
+          { id: 'sync-center', label: t('sync_center') },
+          { id: 'info', label: t('info') },
         ].map(({ id, label, disabled }) => (
           <button
             key={id}
@@ -465,14 +455,14 @@ function DiagnosticsPanel({ syncUrl, syncConnected, active = true, initialDebugL
             {label}
           </button>
         ))}
-        {tabRow.folds ? <RailMore moreRef={tabRow.moreRef} hidden={tabRow.hidden} rowLabel={copy('server', 'Server', 'ម៉ាស៊ីនមេ')} className="inline-flex h-10 min-w-10 items-center justify-center text-gray-500" /> : null}
+        {tabRow.folds ? <RailMore moreRef={tabRow.moreRef} hidden={tabRow.hidden} rowLabel={t('server')} className="inline-flex h-10 min-w-10 items-center justify-center text-gray-500" /> : null}
       </div>
 
       <div className="overflow-y-auto bg-white dark:bg-gray-900" style={{ maxHeight: 280 }}>
         {tab === 'client' ? (
           <div className="px-3 py-2">
             {clientLog.length === 0 ? (
-              <p className="py-4 text-center text-xs text-gray-400">No calls yet. Perform any action.</p>
+              <p className="py-4 text-center text-xs text-gray-400">{t('sync_no_calls')}</p>
             ) : clientLog.map((entry, index) => (
               <div key={index} className={`flex items-center gap-2 border-b border-gray-50 py-1 font-mono text-xs dark:border-gray-700/30 ${entry.ok === false ? 'bg-red-50 dark:bg-red-900/10' : ''}`}>
                 <span className="w-16 flex-shrink-0 text-gray-400">{entry.ts?.slice(11, 19)}</span>
@@ -488,7 +478,7 @@ function DiagnosticsPanel({ syncUrl, syncConnected, active = true, initialDebugL
         {tab === 'server' ? (
           <div className="px-3 py-2">
             {serverLog.length === 0 ? (
-              <p className="py-4 text-center text-xs text-gray-400">{syncUrl ? 'No records yet.' : 'No server configured.'}</p>
+              <p className="py-4 text-center text-xs text-gray-400">{t(syncUrl ? 'sync_no_server_records' : 'sync_no_server')}</p>
             ) : serverLog.map((entry, index) => (
               <div key={index} className="flex items-center gap-2 border-b border-gray-50 py-1 font-mono text-xs dark:border-gray-700/30">
                 <span className="w-16 text-gray-400">{entry.ts?.slice(11, 19)}</span>
@@ -503,13 +493,13 @@ function DiagnosticsPanel({ syncUrl, syncConnected, active = true, initialDebugL
         {tab === 'sync-center' ? (
           <div className="space-y-3 px-3 py-3 text-xs text-gray-700 dark:text-gray-200">
             <div className="rounded-lg border border-gray-200 p-3 dark:border-gray-700">
-              <div className="mb-2 font-semibold text-gray-900 dark:text-white">Sync Center</div>
+              <div className="mb-2 font-semibold text-gray-900 dark:text-white">{t('sync_center')}</div>
               <div className="grid gap-2 sm:grid-cols-3">
-                <span>Security: HttpOnly cookie auth</span>
+                <span>{t('sync_security_line')}</span>
               </div>
             </div>
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-200">
-              Cloudflare Access readiness is checked server-side. Add Zero Trust Access and WAF rules for admin.link before exposing admin traffic broadly.
+              {t('sync_access_advice')}
             </div>
           </div>
         ) : null}
@@ -621,7 +611,7 @@ export default function ServerPage() {
   async function handleTest() {
     const url = urlInput.trim().replace(/\/$/, '')
     if (!url) {
-      setTestResult({ ok: false, message: 'Server URL is required' })
+      setTestResult({ ok: false, message: t('sync_url_required') })
       return
     }
 
@@ -635,12 +625,12 @@ export default function ServerPage() {
         SERVER_SYNC_TEST_TIMEOUT_MS,
       )
       setOnlineCount(result.clients ?? null)
-      setTestResult({
-        ok: result.ok,
-        message: result.ok ? `Connected - ${result.clients ?? 0} device(s) online` : (result.message || 'Connection failed'),
-      })
+      const online = typeof result.clients === 'number' ? ` - ${t('sync_online_devices').replace('{n}', String(result.clients))}` : ''
+      setTestResult(result.ok
+        ? { ok: true, message: `${t('connected')}${online}` }
+        : { ok: false, message: t('sync_test_failed'), detail: result.message })
     } catch (error) {
-      setTestResult({ ok: false, message: getErrorMessage(error, 'Connection failed') })
+      setTestResult({ ok: false, message: t('sync_test_failed'), detail: getErrorMessage(error, '') })
     } finally {
       finishSingleAction(testSyncInFlightRef)
       setTesting(false)
@@ -650,8 +640,8 @@ export default function ServerPage() {
   function handleSave() {
     const url = urlInput.trim().replace(/\/$/, '')
     updateSyncUrl(url || null)
-    if (url) notify('Server URL saved - reconnecting...', 'success')
-    else notify('Switched to local-only mode', 'success')
+    if (url) notify(t('sync_saved_reconnecting'), 'success')
+    else notify(t('sync_disconnected_notice'), 'warning')
   }
 
   function handleDisconnect() {
@@ -659,7 +649,7 @@ export default function ServerPage() {
     setTestResult(null)
     setOnlineCount(null)
     updateSyncUrl(null)
-    notify('Switched to local-only mode', 'success')
+    notify(t('sync_disconnected_notice'), 'warning')
   }
 
   return (
@@ -668,8 +658,8 @@ export default function ServerPage() {
         <PageHeader
           icon={Server}
           tone="blue"
-          title={t('sync_server_title') || 'Sync Server'}
-          subtitle={t('sync_server_desc') || 'The app runs on Cloudflare and is always on. Every device opens it in a browser.'}
+          title={t('sync_server_title')}
+          subtitle={t('sync_server_desc')}
         />
 
         <div className={`card flex items-center gap-4 p-4 ${
@@ -684,18 +674,18 @@ export default function ServerPage() {
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-gray-900 dark:text-white">
-              {hasServer && syncConnected ? (t('sync_connected_label') || 'Connected') : hasServer ? (t('sync_connecting_label') || 'Connecting...') : (t('sync_local_label') || 'Local only')}
+              {t(hasServer && syncConnected ? 'sync_connected_label' : hasServer ? 'sync_connecting_label' : 'not_connected')}
               {autoDetected ? (
                 <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-normal text-green-700 dark:bg-green-900/30 dark:text-green-400">
-                  {t('sync_auto_detected') || 'auto-detected'}
+                  {t('sync_auto_detected')}
                 </span>
               ) : null}
             </div>
             {hasServer ? <div className="mt-0.5 truncate font-mono text-xs text-gray-500 dark:text-gray-400">{syncUrl}</div> : null}
-            {onlineCount !== null ? <div className="mt-0.5 text-xs text-blue-600 dark:text-blue-400">{(t('sync_online_devices') || '{n} device(s) currently online').replace('{n}', String(onlineCount))}</div> : null}
-            {!hasServer ? <div className="mt-0.5 text-xs text-gray-400"><Sentences text={t('sync_local_only_desc') || 'Data stored locally on this device only.'} /></div> : null}
+            {onlineCount !== null ? <div className="mt-0.5 text-xs text-blue-600 dark:text-blue-400">{t('sync_online_devices').replace('{n}', String(onlineCount))}</div> : null}
+            {!hasServer ? <div className="mt-0.5 text-xs text-gray-400"><Sentences text={t('sync_local_only_desc')} /></div> : null}
           </div>
-          {hasServer ? <button onClick={handleDisconnect} className="btn-danger flex-shrink-0 px-3 py-1 text-xs">{t('sync_disconnect') || 'Disconnect'}</button> : null}
+          {hasServer ? <button onClick={handleDisconnect} className="btn-danger flex-shrink-0 px-3 py-1 text-xs">{t('sync_disconnect')}</button> : null}
         </div>
 
         {autoDetected && syncConnected ? (
@@ -703,9 +693,9 @@ export default function ServerPage() {
             <div className="flex items-start gap-3">
               <CheckCircle2 className="mt-0.5 h-7 w-7 flex-shrink-0 text-green-600 dark:text-green-400" />
               <div>
-                <p className="mb-1 font-semibold text-green-800 dark:text-green-200">{t('sync_you_are_set') || 'You are all set!'}</p>
+                <p className="mb-1 font-semibold text-green-800 dark:text-green-200">{t('sync_you_are_set')}</p>
                 <p className="text-sm text-green-700 dark:text-green-300">
-                  {t('sync_auto_connected_desc') || 'This device connected by itself because you opened the app from its address.'}
+                  {t('sync_auto_connected_desc')}
                   {' '}
                   <span className="break-all font-mono font-medium">{syncUrl}</span>
                 </p>
@@ -714,26 +704,26 @@ export default function ServerPage() {
           </div>
         ) : (
           <div className="card border-blue-200 bg-blue-50 p-5 dark:border-blue-800 dark:bg-blue-900/20">
-            <p className="mb-3 font-semibold text-blue-800 dark:text-blue-300">{t('sync_how_to_connect') || 'How to connect this device'}</p>
+            <p className="mb-3 font-semibold text-blue-800 dark:text-blue-300">{t('sync_how_to_connect')}</p>
             <ol className="space-y-3 text-sm text-blue-700 dark:text-blue-300">
               <li className="flex gap-2">
                 <span className="flex-shrink-0 font-bold text-blue-800 dark:text-blue-200">1.</span>
                 <div>
-                  <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step1_title') || 'Open the app address'}</p>
-                  <p className="mt-0.5"><Sentences text={t('sync_step1_desc') || 'The app is always on at its web address. Open it there and this device connects by itself.'} /></p>
+                  <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step1_title')}</p>
+                  <p className="mt-0.5"><Sentences text={t('sync_step1_desc')} /></p>
                 </div>
               </li>
               <li className="flex gap-2">
                 <span className="flex-shrink-0 font-bold text-blue-800 dark:text-blue-200">2.</span>
                 <div>
-                  <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step2_title') || 'Not connected?'}</p>
-                  <p className="mt-0.5"><Sentences text={t('sync_step2_desc') || 'Open the manual server settings below, paste the address, then save and reconnect.'} /></p>
+                  <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step2_title')}</p>
+                  <p className="mt-0.5"><Sentences text={t('sync_step2_desc')} /></p>
                 </div>
               </li>
               <li className="flex gap-2">
                 <span className="flex-shrink-0 font-bold text-blue-800 dark:text-blue-200">3.</span>
                 <div>
-                  <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step3_title') || 'Log in'}</p>
+                  <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step3_title')}</p>
                 </div>
               </li>
             </ol>
@@ -746,19 +736,19 @@ export default function ServerPage() {
             className="flex items-center gap-1 text-sm text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
           >
             {showAdvanced ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-            <span>{t('sync_advanced_settings') || 'Advanced / manual server settings'} {autoDetected ? `(${t('sync_auto_detected') || 'auto-detected'})` : ''}</span>
+            <span>{t('sync_advanced_settings')} {autoDetected ? `(${t('sync_auto_detected')})` : ''}</span>
           </button>
 
           {showAdvanced ? (
             <div className="card mt-2 space-y-4 p-5">
               {autoDetected ? (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-700 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-300">
-                  <Sentences text={t('sync_auto_detected_note') || 'Your server was auto-detected from the page URL. Only change these settings if you need to connect to a different server.'} />
+                  <Sentences text={t('sync_auto_detected_note')} />
                 </div>
               ) : null}
 
               <div>
-                <label htmlFor="server-manual-url" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('sync_manual_url') || 'Server URL'}</label>
+                <label htmlFor="server-manual-url" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('sync_manual_url')}</label>
                 <input
                   id="server-manual-url"
                   name="server_manual_url"
@@ -769,14 +759,14 @@ export default function ServerPage() {
                   placeholder="https://admin.example.com"
                   className="input text-sm"
                 />
-                <p className="mt-1 text-xs text-gray-400"><Sentences text={t('sync_manual_url_hint') || 'No trailing slash.'} /></p>
+                <p className="mt-1 text-xs text-gray-400"><Sentences text={t('sync_manual_url_hint')} /></p>
               </div>
 
               {securityConfig ? (
                 <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-xs text-gray-600 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-300">
-                  <p><strong>Detected mode:</strong> {securityConfig.accessMode || 'local'}</p>
-                  <p><strong>Sign-in:</strong> Browser sessions now use your normal app login after the page loads.</p>
-                  <p><strong>Trusted path:</strong> {securityConfig.accessMode === 'tailscale-private' ? 'Legacy private tunnel identity' : 'Cloudflare or direct browser access'}</p>
+                  <p><strong>{t('sync_detected_mode')}</strong> {securityConfig.accessMode || (securityConfig.runtime === 'cloudflare-workers' ? 'Cloudflare' : '--')}</p>
+                  <p><strong>{t('sync_sign_in')}</strong> {t('sync_sign_in_normal')}</p>
+                  <p><strong>{t('sync_path')}</strong> {t(securityConfig.accessMode === 'tailscale-private' ? 'sync_path_private' : 'sync_path_web')}</p>
                 </div>
               ) : null}
 
@@ -785,25 +775,28 @@ export default function ServerPage() {
                   testResult.ok ? 'border-green-200 bg-green-50 text-green-700 dark:bg-green-900/20' : 'border-red-200 bg-red-50 text-red-700 dark:bg-red-900/20'
                 }`}>
                   {testResult.ok ? <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0" /> : <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />}
-                  <span>{testResult.message}</span>
+                  <span>
+                    {testResult.message}
+                    {testResult.detail ? <small className="block opacity-70">{testResult.detail}</small> : null}
+                  </span>
                 </div>
               ) : null}
 
               <div className="flex flex-wrap gap-3 pt-1">
                 <button onClick={handleTest} disabled={testing || !urlInput.trim()} className="btn-secondary inline-flex items-center gap-2 disabled:opacity-40">
                   <RefreshCw className={`h-4 w-4 ${testing ? 'animate-spin' : ''}`} />
-                  {testing ? (t('testing') || 'Testing...') : (t('sync_test') || 'Test Connection')}
+                  {t(testing ? 'testing' : 'sync_test')}
                 </button>
-                <button onClick={handleSave} className="btn-primary">{t('sync_save_connect') || 'Save and Reconnect'}</button>
-                {hasServer ? <button onClick={handleDisconnect} className="btn-danger">{t('sync_disconnect') || 'Disconnect'}</button> : null}
+                <button onClick={handleSave} className="btn-primary">{t('sync_save_connect')}</button>
+                {hasServer ? <button onClick={handleDisconnect} className="btn-danger">{t('sync_disconnect')}</button> : null}
               </div>
             </div>
           ) : null}
         </div>
 
         <div className="card bg-gray-50 p-4 text-sm text-gray-600 dark:bg-gray-800/50 dark:text-gray-400">
-          <strong className="text-gray-700 dark:text-gray-300">{t('offline_first') || 'Server-required writes:'} </strong>
-          Reads can fall back to local IndexedDB when the server is unreachable, but changes are blocked and treated as invalid until the live server reconnects.
+          <strong className="text-gray-700 dark:text-gray-300">{t('offline_first')} </strong>
+          <Sentences text={t('offline_first_desc')} />
         </div>
 
         {isAdminControlUser(user) ? <ReadSwitchesPanel /> : null}
