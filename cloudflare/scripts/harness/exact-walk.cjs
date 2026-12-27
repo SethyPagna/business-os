@@ -508,19 +508,23 @@ const STEPS = {
     const expected = [] // [product, branch, units]
     // The sales of one day on a sheet are one receipt: with a line at the Warehouse, where nothing is sold, none of them is saved.
     const oneReceipt = (list) => (list.some(([, branch, units]) => units < 0 && branch !== SHOP) ? list.filter(([, , units]) => units > 0) : list)
-    let answer
+    // A cell without a readable figure is no figure: that row changes nothing.
+    const spoil = () => (shop.allows('cells') && r.chance(0.35) ? { cell: r.pick(['', ' ', 'abc', '-3', '1,5,0', '#N/A', '?']) } : null)
+    let answer, spoiled = null
     if (kind === 'add') {
       const list = rows.flatMap((row) => Array.from({ length: r.int(1, 2) }, () => ({ ...row, quantity: r.int(1, 9) })))
-      for (const row of list) expected.push([row.product, row.branch, row.quantity])
+      for (const row of list) if ((spoiled = spoil())) row.quantity = spoiled.cell; else expected.push([row.product, row.branch, row.quantity])
       answer = await shop.stockFile('add', list, options)
     } else if (kind === 'remove') {
-      for (const row of rows) { row.quantity = r.chance(0.15) ? row.have + 2 : r.int(1, Math.max(1, row.have)); if (row.quantity <= row.have) expected.push([row.product, row.branch, -row.quantity]) }
+      for (const row of rows) { if ((spoiled = spoil())) { row.quantity = spoiled.cell; continue } row.quantity = r.chance(0.15) ? row.have + 2 : r.int(1, Math.max(1, row.have)); if (row.quantity <= row.have) expected.push([row.product, row.branch, -row.quantity]) }
       answer = await shop.stockFile('remove', rows, options)
     } else if (kind === 'set') {
-      for (const row of rows) { row.quantity = r.chance(0.15) ? 0 : r.int(0, 40); expected.push([row.product, row.branch, row.quantity - row.have]) }
+      for (const row of rows) { if ((spoiled = spoil())) { row.quantity = spoiled.cell; continue } row.quantity = r.chance(0.15) ? 0 : r.int(0, 40); expected.push([row.product, row.branch, row.quantity - row.have]) }
       answer = await shop.stockFile('set', rows, options)
     } else if (kind === 'prices') {
-      answer = await shop.productFile(['name', 'barcode', 'selling_price_usd'], chosen.map((p) => ({ name: p.name, barcode: `8850000${p.id}`, selling_price_usd: r.pick([p.usd, 1.99, 6.25]) })), options)
+      // A price list that names a branch but gives no stock figure is still only a price list.
+      const plain = shop.allows('cells') ? r.pick([[], ['branch'], ['stock_quantity', 'branch'], ['cost_price_usd', 'stock_quantity', 'branch']]) : []
+      answer = await shop.productFile(['name', 'barcode', 'selling_price_usd', ...plain], chosen.map((p) => ({ name: p.name, barcode: `8850000${p.id}`, selling_price_usd: r.pick([p.usd, 1.99, 6.25]), stock_quantity: '', branch: 'Shop' })), options)
     } else if (kind === 'new') {
       const tag = r.int(100000, 999999)
       const list = chosen.map((p, i) => ({ name: `New ${tag} ${i}`, sku: `N-${tag}-${i}`, barcode: `77${tag}${i}`, stock_quantity: r.int(1, 9), cost_price_usd: 1.5, selling_price_usd: 3.25, supplier: 'Supplier One', branch: 'Shop' }))
@@ -532,13 +536,13 @@ const STEPS = {
         expected.push([made[0].id, SHOP, item.stock_quantity])
       }
     } else if (kind === 'direct') {
-      const list = rows.map((row) => { const sale = row.have > 0 && r.chance(0.5); const n = r.int(1, sale ? Math.min(9, row.have) : 9); expected.push([row.product, row.branch, sale ? -n : n]); return { product: row.product, action: sale ? 'sale' : 'add', ...column(row, n), ...(sale ? {} : { cost: row.cost }) } })
+      const list = rows.map((row) => { if ((spoiled = spoil())) return { product: row.product, action: 'add', ...column(row, spoiled.cell), cost: row.cost }; const sale = row.have > 0 && r.chance(0.5); const n = r.int(1, sale ? Math.min(9, row.have) : 9); expected.push([row.product, row.branch, sale ? -n : n]); return { product: row.product, action: sale ? 'sale' : 'add', ...column(row, n), ...(sale ? {} : { cost: row.cost }) } })
       answer = await shop.stockSheet('direct', list, options); expected.splice(0, expected.length, ...oneReceipt(expected))
     } else if (kind === 'reconcile') {
-      const list = rows.map((row) => { const count = r.int(0, 40); expected.push([row.product, row.branch, count - row.have]); return { product: row.product, ...column(row, count), ...(count > row.have ? { cost: row.cost } : {}) } })
+      const list = rows.map((row) => { if ((spoiled = spoil())) return { product: row.product, ...column(row, spoiled.cell), cost: row.cost }; const count = r.int(0, 40); expected.push([row.product, row.branch, count - row.have]); return { product: row.product, ...column(row, count), ...(count > row.have ? { cost: row.cost } : {}) } })
       answer = await shop.stockSheet('reconcile', list, options); expected.splice(0, expected.length, ...oneReceipt(expected))
     } else {
-      for (const row of rows) { row.count = r.int(0, 40); expected.push([row.product, row.branch, row.count - row.have]) }
+      for (const row of rows) { if ((spoiled = spoil())) { row.count = spoiled.cell; continue } row.count = r.int(0, 40); expected.push([row.product, row.branch, row.count - row.have]) }
       answer = await shop.dayCount(rows)
     }
     shop.fileKind = `${kind}${answer.stopped ? ' stopped' : ''}`
@@ -592,7 +596,7 @@ async function lookAgain(shop) {
 const WEIGHTS = { sell: 9, pay: 3, cancel: 4, bringBack: 3, addItems: 3, edit: 7, returnPart: 5, exchange: 2, returnStatus: 4, transfer: 4, addStock: 3, removeStock: 2, setStock: 3, clearStock: 1, stockIn: 2, transferBulk: 2, bulkStatus: 3, count: 2, expense: 1, revertMovement: 2, undo: 6, redo: 3, twice: 3, together: 3, look: 3 }
 const WHEEL = Object.entries(WEIGHTS).flatMap(([kind, weight]) => Array(weight).fill(kind))
 // The first steps sell, so the rest of the walk has something to work on.
-const makeWalk = (seed, length, { files = false, shifts = false } = {}) => { const r = random(seed), wheel = [...WHEEL, ...Array(files ? 24 : 0).fill('file'), ...Array(shifts ? 6 : 0).fill('shift')]; return Array.from({ length }, (_, i) => ({ kind: i < 3 ? 'sell' : r.pick(wheel), seed: r.int(1, 2 ** 31 - 1) })) }
+const makeWalk = (seed, length, { files = false, shifts = false, late = false } = {}) => { const r = random(seed), wheel = [...WHEEL, ...Array(files ? 24 : 0).fill('file'), ...Array(shifts ? 6 : 0).fill('shift'), ...Array(late ? 14 : 0).fill('late')]; return Array.from({ length }, (_, i) => ({ kind: i < 3 ? 'sell' : r.pick(wheel), seed: r.int(1, 2 ** 31 - 1) })) }
 // Every speed-up that is only a faster way to the same answer; each walk has some of them on.
 const SWITCHES = ['report_atomic', 'report_atomic_long', 'call_counting', 'expense_reads', 'ic_simple', 'ic_fix_stock', 'ic_wired', 'ic_lot_counts', 'catalog_ranked_scope', 'products_parent_seek', 'ledger_keyset', 'stock_bump_narrow', 'products_typed_order_js', 'inventory_seek', 'ledger_filter_sets']
 const COUNTING = ['ic_simple', 'ic_fix_stock', 'ic_wired', 'ic_lot_counts']
@@ -644,6 +648,20 @@ async function takeStep(shop, books, step, tally) {
     if (changed) fail('the same request acts once', `${last.method} ${last.url}: ${changed}`)
     return
   }
+  if (step.kind === 'late') {
+    // An older action is undone, or done again, after other things have happened: it moves exactly its own units, or refuses and moves nothing.
+    const entry = (books.log ?? []).length ? r.pick(books.log.slice(-6)) : null
+    if (!entry) return
+    const direction = shop.history(entry.history).status === 'redoable' ? 'redo' : 'undo'
+    const answer = await shop.step(entry.history, direction)
+    if (answer.status >= 500) fail('the server answers', `late ${direction} ${answer.status} ${answer.text.slice(0, 300)}`)
+    count(`late ${done(answer) ? 'ok' : 'refused'} ${direction} ${entry.kind}${done(answer) ? '' : ` ${answer.json?.code ?? String(answer.json?.error ?? '').slice(0, 50)}`}`)
+    if (!done(answer)) { const changed = difference(standing, photograph(world, true)); if (changed) fail('a refusal changes nothing', `late ${direction} of ${entry.kind}: ${changed}`); return }
+    for (const [key, units] of entry.delta) books.stock.set(key, (books.stock.get(key) ?? 0) + (direction === 'undo' ? -units : units))
+    shop.last = { ...shop.last, late: `${direction} of ${entry.kind} (${entry.label})` }
+    books.undo.length = 0; books.redo.length = 0; books.lastDone = null
+    return
+  }
   if (step.kind === 'look') { await lookAgain(shop); count('look'); return }
   if (step.kind === 'together') {
     // Two people at once. Whatever each is told, the books of the accepted ones must hold.
@@ -673,6 +691,7 @@ async function takeStep(shop, books, step, tally) {
   const byHand = (step.kind === 'stockIn' && !shop.allows('stockin')) || (step.kind === 'addItems' && shop.tax && !shop.allows('tax'))
   if (!byHand && history && history.reversible && history.status === 'undoable') books.undo = [{ kind: step.kind, label: history.label, history: history.id, before, after: { photo: photograph(world), stock: new Map(books.stock) }, standing: nowCounted }]
   else books.undo.length = 0
+  if (!byHand && history && history.reversible) (books.log ??= []).push({ kind: step.kind, label: history.label, history: history.id, delta: [...books.stock].map(([key, units]) => [key, units - (before.stock.get(key) ?? 0)]).filter(([, units]) => units) })
 }
 
 /** Two steps started in the same moment on one database: their reads and writes interleave at every await. */
