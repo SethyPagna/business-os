@@ -263,6 +263,22 @@ async function main() {
     assert.equal(await isolate().alarm.raiseSystemAlarm(newEnv(), { kind: 'database-limit', daily: false }), false, 'no chat known: nothing sent, nothing thrown')
   })
 
+  await check('a database that does not answer: the third such read in one isolate says so, once an hour, through the chat in KV', async () => {
+    const env = newEnv()
+    await isolate().alarm.refreshAlarmTarget(env)
+    databaseDown = true
+    const one = isolate()
+    await one.alarm.noteDatabaseUnreachable(env)
+    await one.alarm.noteDatabaseUnreachable(env)
+    assert.equal(sent.length, 0, 'a dropped connection or two is not an outage')
+    for (let i = 0; i < 8; i += 1) await one.alarm.noteDatabaseUnreachable(env)
+    assert.equal(sent.length, 1)
+    assert.match(sent[0].text, /does not answer/); assert.match(sent[0].text, KHMER); assert.equal(sent[0].message_thread_id, 66)
+    const other = isolate()
+    for (let i = 0; i < 5; i += 1) await other.alarm.noteDatabaseUnreachable(env)
+    assert.equal(sent.length, 1, 'another isolate in the same hour is quiet')
+  })
+
   await check('the kept chat is written only when it changes, and says off when Telegram is turned off', async () => {
     const env = newEnv()
     await isolate().alarm.refreshAlarmTarget(env); await isolate().alarm.refreshAlarmTarget(env)
@@ -380,7 +396,7 @@ async function main() {
     const jobs = ['backup', 'drive-copy', 'import', 'bulk-delete', 'pictures', 'cleanup', 'daily-totals'].map((job) => ({ kind: 'job', job }))
     const areas = [...fs.readFileSync(path.join(SRC, 'index.ts'), 'utf8').matchAll(/app\.route\('\/api\/([a-z-]+)/g)].map((match) => isolate().alarm.alarmArea(`/api/${match[1]}`)).filter(Boolean)
     assert.ok(new Set(areas).size >= 14, 'the parts are read from the real addresses')
-    for (const alarm of [...jobs, ...areas.map((area) => ({ kind: 'server-errors', count: 5, area })), { kind: 'server-errors', count: 9, area: null }, { kind: 'limit', what: 'cache', zone: 'warn', percent: 70.4, day: '2026-12-27' }, { kind: 'database-limit', daily: true }, { kind: 'database-limit', daily: false }]) {
+    for (const alarm of [...jobs, ...areas.map((area) => ({ kind: 'server-errors', count: 5, area })), { kind: 'server-errors', count: 9, area: null }, { kind: 'limit', what: 'cache', zone: 'warn', percent: 70.4, day: '2026-12-27' }, { kind: 'database-limit', daily: true }, { kind: 'database-limit', daily: false }, { kind: 'database-unreachable' }]) {
       const lines = formatSystemAlarm('Synthetic Shop', alarm).split('\n')
       assert.ok(lines.length >= 3 && lines.length <= 4, JSON.stringify(alarm))
       for (const line of lines) { assert.ok(line.trim()); assert.match(line, KHMER, `${JSON.stringify(alarm)}: ${line}`); assert.match(line, /[A-Za-z]/) }

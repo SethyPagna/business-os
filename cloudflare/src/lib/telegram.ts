@@ -1976,6 +1976,7 @@ export type SystemAlarm =
   /** A daily limit past 70% (warn) or 90% (critical); `day` is the UTC day it is counted in. */
   | { kind: 'limit'; what: 'cache'; zone: 'warn' | 'critical'; percent: number; day: string }
   | { kind: 'database-limit'; daily: boolean }
+  | { kind: 'database-unreachable' }
 /** Everything a send needs apart from the bot token, so it can be kept where a database failure does not reach it. */
 export type SystemAlarmTarget = { chatId: string; threadId?: number; topicKey: TelegramTopicKey; language: TelegramLanguage; shop: string }
 
@@ -2026,8 +2027,15 @@ export function formatSystemAlarm(shopLabel: string, alarm: SystemAlarm): string
       words(limit.effect),
     ].join('\n')
   }
+  if (alarm.kind === 'database-unreachable') {
+    return [
+      `⛔ ${bi('The database does not answer. The shop cannot save.', 'មូលដ្ឋានទិន្នន័យមិនឆ្លើយតបទេ។ ហាងមិនអាចរក្សាទុកបានទេ។')}`,
+      shop,
+      bi('Check the app again in a few minutes.', 'សូមពិនិត្យកម្មវិធីម្ដងទៀតក្នុងពីរបីនាទី។'),
+    ].join('\n')
+  }
   return [
-    `⛔ ${bi('The database stopped. The shop cannot save.', 'មូលដ្ឋានទិន្នន័យបានឈប់។ ហាងមិនអាចរក្សាទុកបានទេ។')}`,
+    `⛔ ${bi('The database stopped. The shop cannot save.','មូលដ្ឋានទិន្នន័យបានឈប់។ ហាងមិនអាចរក្សាទុកបានទេ។')}`,
     shop,
     alarm.daily
       ? bi("Today's limit is used up. It works again at 07:00.", 'ដែនកំណត់ថ្ងៃនេះអស់ហើយ។ វាដំណើរការវិញនៅម៉ោង 07:00។')

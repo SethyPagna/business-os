@@ -168,6 +168,18 @@ export async function noteServerError(env: Env, path: string): Promise<void> {
   await raiseSystemAlarm(env, { kind: 'server-errors', count, area })
 }
 
+/** A single dropped connection is not an outage: the third unanswered read of this isolate is. */
+export const DATABASE_UNREACHABLE_THRESHOLD = 3
+
+/** One `database_unreachable` answer (index.ts app.onError). The database is what fails, so this isolate counts alone. */
+export async function noteDatabaseUnreachable(env: Env): Promise<void> {
+  const now = Date.now()
+  const own = ownErrors.get('database-unreachable')
+  const count = own && now - own.at <= SERVER_ERROR_GAP_MINUTES * 60_000 ? own.count + 1 : 1
+  ownErrors.set('database-unreachable', { count, at: now })
+  if (count >= DATABASE_UNREACHABLE_THRESHOLD) await raiseSystemAlarm(env, { kind: 'database-unreachable' })
+}
+
 /** Keeps the chat, topic and language where they can be read while the database is down. One KV read, a write only on a change. */
 export async function refreshAlarmTarget(env: Env): Promise<void> {
   try {

@@ -165,6 +165,35 @@ await runTest('the bootstrap is not turned into "offline" by the limit', async (
   })
 })
 
+const REFUSALS = [
+  ['database_unreachable', "The shop's database does not answer, so nothing can be saved."],
+  ['database_usage_limit', 'Database limit reached. Nothing can be saved.'],
+] as const
+
+for (const [code, sentence] of REFUSALS) {
+  await runTest(`${code} raises the same banner with its own sentence, asks no probe, blocks no write and lifts by itself`, () => onPage(async (page) => {
+    page.answer = () => ({ status: 503, body: { success: false, code, error: 'Worker words' } })
+    const error: any = await route('sales:get:x', () => apiFetch('GET', '/api/sales', undefined, 2000)).then(() => null, (e) => e)
+    await tick()
+    assert.equal(error?.message, sentence)
+    assert.equal(error.messageKey, code)
+    assert.equal(error.transientGateway, false)
+    assert.deepEqual(limitEvents(page), [true])
+    assert.equal(page.events.find((event) => event.type === D1_DAILY_LIMIT_EVENT)?.detail.code, code)
+    assert.equal(page.urls.includes('/health'), false, 'the server answered: no /health probe')
+    assert.equal(isD1DailyLimitActive(), false, 'the database may be back a second later')
+    assert.deepEqual(await route('sales:create', async () => ({ id: 7 }), null, true), { id: 7 }, 'a write is still sent')
+    page.answer = () => ({ status: 200, body: { ok: true } })
+    await apiFetch('GET', '/api/branches', undefined, 2000)
+    assert.deepEqual(limitEvents(page), [true, false])
+  }))
+  await runTest(`${code} is in both packs, Khmer without English`, () => {
+    assert.equal(EN[code], sentence)
+    assert.ok(KM[code] && KM[code] !== EN[code])
+    assert.doesNotMatch(KM[code], /[A-Za-z]/)
+  })
+}
+
 await runTest('the banner sentence is in both packs word for word, Khmer is short and has no English', () => {
   assert.equal(EN.d1_daily_limit_banner, D1_DAILY_LIMIT_MESSAGE)
   assert.ok(KM.d1_daily_limit_banner && KM.d1_daily_limit_banner !== EN.d1_daily_limit_banner)

@@ -87,13 +87,13 @@ import { runScheduledDriveSyncStep } from './lib/driveSyncCron'
 import { dispatchCron } from './lib/cronDispatch'
 import { settingsRotationStore } from './lib/cronRotationStore'
 import { deferRequestWork, runWithRequestDefer } from './lib/requestDefer'
-import { alarmForBackupVisit, alarmForCronVisit, DAILY_JOB_QUIET_MINUTES, noteServerError, raiseSystemAlarm, refreshAlarmTarget } from './lib/systemAlarm'
+import { alarmForBackupVisit, alarmForCronVisit, DAILY_JOB_QUIET_MINUTES, noteDatabaseUnreachable, noteServerError, raiseSystemAlarm, refreshAlarmTarget } from './lib/systemAlarm'
 // Installs the hook the storefront, Dashboard, core-data and stock-session code reach through (lib/buildShare.ts); nothing is imported from it.
 import './lib/buildShare'
 import { installReviewAlerts } from './lib/reviewAlert'
 import { PendingActionIdempotencyError } from './lib/pendingActions'
 import { d1DailyLimitBody } from './lib/d1DailyLimit'
-import { databaseBlockedBody } from './lib/d1DailyLimit'
+import { databaseBlockedBody, databaseUnreachableBody } from './lib/d1DailyLimit'
 import { guardEnvDatabases } from './lib/db'
 // Also registers the DB_BACKEND selector that lib/db.ts reads.
 import { databaseBackendRefusal } from './lib/sql/selectBackend'
@@ -329,6 +329,14 @@ app.onError((error, c) => {
   if (blocked) {
     announceDatabaseLimit(c, false)
     return c.json(blocked, 503)
+  }
+  // A read the database did not answer. A write keeps the answer below: what it saved is not known.
+  const unreachable = databaseUnreachableBody(error, c.req.method)
+  if (unreachable) {
+    console.warn('[worker] the database did not answer', c.req.method, c.req.path)
+    const noted = noteDatabaseUnreachable(c.env)
+    try { c.executionCtx.waitUntil(noted) } catch { /* no ExecutionContext (a test) */ }
+    return c.json(unreachable, 503)
   }
   const stockRefusal = productStockGuardError(error)
   if (stockRefusal) return c.json({ success: false, error: stockRefusal.message, code: stockRefusal.code }, 409)

@@ -494,27 +494,45 @@ export const D1_DAILY_LIMIT_CODE = 'd1_daily_limit'
 export const D1_DAILY_LIMIT_EVENT = 'server:d1-limit'
 export const D1_DAILY_LIMIT_KEY = 'd1_daily_limit_banner'
 export const D1_DAILY_LIMIT_MESSAGE = 'Daily limit. Nothing saves until 07:00.'
+
+// The database refuses or does not answer: the same bar and recheck for all three. Only the daily limit also blocks
+// saving, since the others may lift a moment later.
+export const DATABASE_REFUSALS = {
+  [D1_DAILY_LIMIT_CODE]: { key: D1_DAILY_LIMIT_KEY, message: D1_DAILY_LIMIT_MESSAGE },
+  database_usage_limit: { key: 'database_usage_limit', message: 'Database limit reached. Nothing can be saved.' },
+  database_unreachable: { key: 'database_unreachable', message: "The shop's database does not answer, so nothing can be saved." },
+} as const
+export type DatabaseRefusalCode = keyof typeof DATABASE_REFUSALS
+
 const D1_LIMIT_RECHECK_MS = 60_000
-let _d1LimitActive = false
+let _databaseRefusal: DatabaseRefusalCode | null = null
 let _d1LimitRecheck: ReturnType<typeof setTimeout> | null = null
 
+export function getDatabaseRefusal(): DatabaseRefusalCode | null {
+  return _databaseRefusal
+}
+
 export function isD1DailyLimitActive(): boolean {
-  return _d1LimitActive
+  return _databaseRefusal === D1_DAILY_LIMIT_CODE
+}
+
+function isDatabaseRefusal(code: unknown): code is DatabaseRefusalCode {
+  return typeof code === 'string' && Object.prototype.hasOwnProperty.call(DATABASE_REFUSALS, code)
 }
 
 // The Worker's refusal becomes the banner sentence, and is not a gateway failure (the server answered).
-function noteD1DailyLimit(error: ApiRuntimeError): void {
+function noteDatabaseRefusal(error: ApiRuntimeError, code: DatabaseRefusalCode): void {
   error.transientGateway = false
-  error.message = D1_DAILY_LIMIT_MESSAGE
-  error.messageKey = D1_DAILY_LIMIT_KEY
-  setD1DailyLimit(true)
+  error.message = DATABASE_REFUSALS[code].message
+  error.messageKey = DATABASE_REFUSALS[code].key
+  setDatabaseRefusal(code)
 }
 
-function setD1DailyLimit(active: boolean): void {
-  if (active === _d1LimitActive) return
-  _d1LimitActive = active
-  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(D1_DAILY_LIMIT_EVENT, { detail: { active } }))
-  if (active) scheduleD1LimitRecheck()
+function setDatabaseRefusal(code: DatabaseRefusalCode | null): void {
+  if (code === _databaseRefusal) return
+  _databaseRefusal = code
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(D1_DAILY_LIMIT_EVENT, { detail: { active: !!code, code } }))
+  if (code) scheduleD1LimitRecheck()
   else if (_d1LimitRecheck) { clearTimeout(_d1LimitRecheck); _d1LimitRecheck = null }
 }
 
@@ -522,16 +540,16 @@ function scheduleD1LimitRecheck(): void {
   if (_d1LimitRecheck) return
   _d1LimitRecheck = setTimeout(() => {
     _d1LimitRecheck = null
-    if (!_d1LimitActive) return
+    if (!_databaseRefusal) return
     const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden'
     const probe = visible ? apiFetch('GET', '/api/branches', undefined, 8000).catch(() => {}) : Promise.resolve()
-    void probe.then(() => { if (_d1LimitActive) scheduleD1LimitRecheck() })
+    void probe.then(() => { if (_databaseRefusal) scheduleD1LimitRecheck() })
   }, D1_LIMIT_RECHECK_MS)
 }
 
 // Nothing is sent: the database refuses every query until the day turns over.
 async function refuseWriteUnderD1Limit(channel: string): Promise<void> {
-  if (!_d1LimitActive) return
+  if (!isD1DailyLimitActive()) return
   logCall(channel, 'd1-limit-write-blocked', 0, false)
   const error = new Error(D1_DAILY_LIMIT_MESSAGE) as ApiRuntimeError
   error.status = 503
@@ -990,8 +1008,8 @@ function suspectServerDown(): void {
 }
 
 function noteReadFailure(channel: string, error: any, source: string, startedAt: number): boolean {
-  if (error?.code === D1_DAILY_LIMIT_CODE || isReadBudgetCode(error?.code)) {
-    logCall(channel, source || (error.code === D1_DAILY_LIMIT_CODE ? 'd1-daily-limit' : 'read-budget-paused'), Date.now() - startedAt, false)
+  if (isDatabaseRefusal(error?.code) || isReadBudgetCode(error?.code)) {
+    logCall(channel, source || (isDatabaseRefusal(error.code) ? error.code : 'read-budget-paused'), Date.now() - startedAt, false)
     return false
   }
   const gateway = isTransientGatewayError(error?.status)
@@ -1062,7 +1080,7 @@ export function __resetApiHealthForTests(): void {
   _healthTimer = null
   _healthInitialTimer = null
   _healthProbeInFlight = null
-  _d1LimitActive = false
+  _databaseRefusal = null
   if (_d1LimitRecheck) clearTimeout(_d1LimitRecheck)
   _d1LimitRecheck = null
   _lastHealthProbeResult = null
@@ -1277,13 +1295,13 @@ async function apiFetchOnce(method: unknown, path: string, body?: unknown, timeo
         dispatchPasswordChangeRequired(path, requestSequence)
       }
       // A branch-rule refusal is restated in the UI language by its code (api/branchRefusalLanguage.ts).
-      if (apiError.code === D1_DAILY_LIMIT_CODE) noteD1DailyLimit(apiError)
+      if (isDatabaseRefusal(apiError.code)) noteDatabaseRefusal(apiError, apiError.code)
       else if (res.status === 429 && isReadBudgetCode(apiError.code)) noteReadBudget(apiError, res.headers.get('Retry-After'), parsed?.resetsAt, normalizedMethod, path)
       if (apiError) await restateInKhmer(apiError)
       throw apiError || new Error(msg || `HTTP ${res.status}`)
     }
-    // Any API answer proves D1 is serving again.
-    if (_d1LimitActive && path.startsWith('/api/')) setD1DailyLimit(false)
+    // Any API answer proves the database is serving again.
+    if (_databaseRefusal && path.startsWith('/api/')) setDatabaseRefusal(null)
     const result = await res.json()
     if (isMutation) invalidateAfterMutation(path)
     if (establishesActor) {

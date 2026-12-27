@@ -2886,6 +2886,7 @@
   "request_failed_page": "The request failed. Please try again.",
   "d1_daily_limit_banner": "Daily limit. Nothing saves until 07:00.",
   "database_usage_limit": "Database limit reached. Nothing can be saved.",
+  "database_unreachable": "The shop's database does not answer, so nothing can be saved.",
   "database_backend_misconfigured": "Database not set up. Nothing read or saved. Contact admin.",
   "database_error": "Database error. Try again.",
   "database_move_in_progress": "Database is moving. Try again in a few minutes.",
