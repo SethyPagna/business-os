@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { build } from 'esbuild'
-import { chromium } from '@playwright/test'
+import { chromium, type Page } from '@playwright/test'
 
 const root = path.resolve(import.meta.dirname, '..')
 const pos = fs.readFileSync(path.join(root, 'src/components/pos/POS.tsx'), 'utf8').replace(/\r\n/g, '\n')
@@ -11,9 +11,13 @@ const pos = fs.readFileSync(path.join(root, 'src/components/pos/POS.tsx'), 'utf8
 const updateQty = /\n( {2}const updateQty = [\s\S]*?\n {2}\}\n)/.exec(pos)?.[1]
 assert.ok(updateQty, 'POS.tsx has updateQty')
 assert.match(pos, /onQtyChange=\{updateQty\}/, 'the line sends its number to updateQty')
+const openStatusPicker = /\n( {2}const openStatusPicker = [\s\S]*?\n {2}\}\n)/.exec(pos)?.[1]
+assert.ok(openStatusPicker, 'POS.tsx has openStatusPicker')
+// What the page puts on the line and on Complete for a number that is not taken.
+const lineProps = /onQtyRefused=\{[^\n]*?\}\}/.exec(pos)?.[0] ?? '', completeProps = /(?<=onClick=\{openStatusPicker\} )onMouseDown=\{[^\n]*?\}\}/.exec(pos)?.[0] ?? ''
 
 const fixture = `
-import React, { useState } from 'react'; import { createRoot } from 'react-dom/client';
+import React, { useRef, useState } from 'react'; import { createRoot } from 'react-dom/client';
 import CartItem from './src/components/pos/CartItem.tsx';
 const getCartLineId = (item) => item.cart_line_id
 const productsById = new Map(), t = (key) => key
@@ -23,9 +27,13 @@ const notify = (text) => { window.said.push(text) }
 function Till() {
   const [active, setActive] = useState({ cart: [{ id: 7, cart_line_id: 'a', name: 'Serum', quantity: 1, applied_price_usd: 7.5, applied_price_khr: 30750, batch_id: 12, batch_label: '05/12/2026', batch_available_quantity: 59 }] })
   const patchActive = (patch) => setActive((current) => ({ ...current, ...patch }))
+  const [statusPickerFor, setStatusPickerFor] = useState(null)
+  const resolvedActiveId = 'one', loading = false, savingBlocked = false, changeProblem = null, checkoutInFlightRef = useRef(false), quantityRefusedRef = useRef('')
+  const refuseTypedChange = () => {}, handleCheckout = () => {}
 ${updateQty}
-  window.cart = active.cart.map((item) => item.quantity)
-  return <div>{active.cart.map((item) => <CartItem key={item.cart_line_id} item={item} branches={[]} t={t} moneyPrecisionVersion={1} onQtyChange={updateQty}
+${openStatusPicker}
+  window.cart = active.cart.map((item) => item.quantity); window.picker = statusPickerFor !== null
+  return <div><button id="complete" ${completeProps} onClick={openStatusPicker}>Complete</button>{active.cart.map((item) => <CartItem key={item.cart_line_id} item={item} branches={[]} t={t} moneyPrecisionVersion={1} onQtyChange={updateQty} ${lineProps}
     onPriceChange={() => {}} onDiscountChange={() => {}} onBranchChange={() => {}} onToggleTierTag={() => {}} onRemove={(id) => patchActive({ cart: active.cart.filter((entry) => getCartLineId(entry) !== id) })}
     onShowDetails={() => { window.details += 1 }} fmtUSD={String} fmtKHR={String} usdSymbol="$" khrSymbol="៛" />)}<button id="other">other</button></div>
 }
@@ -97,7 +105,25 @@ try {
     await page.getByRole('button', { name: 'decrease_quantity', exact: true }).click()
     assert.deepEqual((await state()).cart, [5])
   })
-  await check('the minus at 1 and the x remove the line', async ({ page, state }) => {
+  // Complete pressed while the box is still open: with a mouse, and on a tablet, where a touched button does not leave the box.
+  for (const [device, press] of [['mouse', (page: Page) => page.locator('#complete').click()], ['touch', (page: Page) => page.evaluate(() => { document.getElementById('complete')!.click() })]] as const) {
+    for (const [typed, cart, open, said] of [['5', [5], true, []], ['60', [1], false, ['not_enough_stock']], ['0', [1], false, ['quantity_must_be_positive']], ['-1', [1], false, ['quantity_must_be_positive']], ['', [1], false, ['quantity_must_be_positive']]] as const) {
+      await check(`${device}: "${typed}" and Complete at once: ${open ? 'the status window opens on that number' : 'the window stays shut and the page says why'}`, async ({ page, box, state }) => {
+        await box.click()
+        await page.keyboard.press('Control+A')
+        await page.keyboard.press('Backspace')
+        await page.keyboard.type(typed)
+        await press(page)
+        const picker = () => page.evaluate(() => (window as unknown as { picker: boolean }).picker)
+        assert.deepEqual([(await state()).cart, await picker(), (await state()).said], [cart, open, said])
+        if (open) return
+        assert.equal(await box.inputValue(), '1', 'the old number is back')
+        await press(page)
+        assert.deepEqual([await picker(), (await state()).said], [true, said], 'the next press goes on with the number that is there')
+      })
+    }
+  }
+  await check('the minus at 1 and the x remove the line',async ({ page, state }) => {
     await page.getByRole('button', { name: 'decrease_quantity', exact: true }).click()
     assert.deepEqual((await state()).cart, [])
     const other = await till()

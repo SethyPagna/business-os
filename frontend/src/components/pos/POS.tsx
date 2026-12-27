@@ -2898,6 +2898,8 @@ export default function POS() {
     }
   }
 
+  // Why the last typed quantity was not taken: the word to say, 'said' when the page has said it, '' when it was taken.
+  const quantityRefusedRef = useRef('')
   const updateQty = (cartLineId: string | number, qty: number) => {
     if (qty <= 0) { patchActive({ cart: active.cart.filter((item) => getCartLineId(item) !== cartLineId) }); return }
     const cartItem = active.cart.find((item) => getCartLineId(item) === cartLineId)
@@ -2908,7 +2910,7 @@ export default function POS() {
     const stockCeiling = cartItem?.damaged_lot_id
       ? (cartItem.damaged_available_quantity ?? 0)
       : cartItem?.batch_id ? (cartItem.batch_available_quantity ?? 0) : cartItem?.unlotted_stock ? (cartItem.unlotted_available_quantity ?? 0) : getDisplayStock(product, cartItem)
-    if (qty > stockCeiling) { notify(t('not_enough_stock'), 'error'); return }
+    if (qty > stockCeiling) { quantityRefusedRef.current = 'said'; notify(t('not_enough_stock'), 'error'); return }
     patchActive({ cart: active.cart.map((item) => getCartLineId(item) === cartLineId ? { ...item, quantity: qty } : item) })
   }
 
@@ -3391,7 +3393,11 @@ export default function POS() {
     if (changeProblem) return refuseTypedChange()
     // A quantity or price still being typed is taken when its box is left. Leave it here, so that the status window opens on the numbers the cashier sees.
     const typing = document.activeElement as HTMLElement | null
+    quantityRefusedRef.current = ''
     if (typing?.tagName === 'INPUT') typing.blur()
+    // The line shows its old quantity again: the cashier looks before the sale goes on.
+    const refused = quantityRefusedRef.current
+    if (refused) { if (refused !== 'said') notify(t(refused), 'error'); return }
     // A sale already sent keeps the status it was sent with: Complete asks the server about it and has nothing to choose.
     if (active.checkoutRequestId) { void handleCheckout(); return }
     setStatusPickerFor(resolvedActiveId)
@@ -4130,7 +4136,7 @@ export default function POS() {
                   </div>
                   {active.cart.map(item => (
                     <CartItem key={item.cart_line_id || `${item.id}-${item.price_mode || 'selling'}-${item.branch_id || 'none'}`} item={item} branches={branches} t={t} moneyPrecisionVersion={moneyVersion} pricingQuote={(active.checkoutRequestId ? pendingPreview?.lines : pricedCart.quotes)?.get(getCartLineId(item))}
-                      onQtyChange={updateQty} onPriceChange={updatePrice} onDiscountChange={updateDiscount}
+                      onQtyChange={updateQty} onQtyRefused={() => { quantityRefusedRef.current = 'quantity_must_be_positive' }} onPriceChange={updatePrice} onDiscountChange={updateDiscount}
                       onBranchChange={updateItemBranch} onToggleTierTag={toggleTierTag}
                       onRemove={id => patchActive({ cart: active.cart.filter(i => getCartLineId(i) !== id) })}
                       onShowDetails={() => { const p = productsById.get(Number(item.id)); if (p) setDetailProduct(p) }}
@@ -4637,7 +4643,8 @@ export default function POS() {
               />
             </div>
             <CashShiftNote gate={posCashGate} state={posShift.state} branchId={primaryBranchFilterId} branchName={primaryBranchName} canOpenHere={false} className="mb-1.5 max-md:ml-8" />
-            <button ref={completeSaleRef} className="btn-success w-full py-3 text-sm font-bold" onClick={openStatusPicker} disabled={loading || showStatusPicker || active.cart.length === 0 || savingBlocked} aria-describedby={savingBlocked ? 'pos-saving-blocked' : undefined}>
+            {/* A mouse leaves the quantity box before its click arrives. The box stays open until the click, which can then tell whether the number was taken. */}
+            <button ref={completeSaleRef} className="btn-success w-full py-3 text-sm font-bold" onClick={openStatusPicker} onMouseDown={(event) => { if (document.activeElement?.hasAttribute('data-pos-quantity')) event.preventDefault() }} disabled={loading || showStatusPicker || active.cart.length === 0 || savingBlocked} aria-describedby={savingBlocked ? 'pos-saving-blocked' : undefined}>
               {loading ? t('loading') : (t('complete_sale') || 'Complete Sale')}
             </button>
             {savingBlocked ? <SavingBlockedNote id="pos-saving-blocked" text={savingBlockedText} className="mt-1.5" textClassName="text-center" /> : null}

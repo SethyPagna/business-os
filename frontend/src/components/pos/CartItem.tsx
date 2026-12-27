@@ -72,6 +72,8 @@ interface CartItemProps {
   branches: BranchOption[]
   t?: Translate
   onQtyChange: (lineId: string | number, quantity: number) => void
+  /** The box was left empty or on a number that is not above 0: the old number stays. */
+  onQtyRefused?: () => void
   onPriceChange: (lineId: string | number, kind: MoneyKind, value: string) => void
   onDiscountChange: (lineId: string | number, type: ManualDiscountType | null, value: string) => void
   onBranchChange: (lineId: string | number, branchId: string) => void
@@ -111,6 +113,7 @@ export default function CartItem({
   branches,
   t,
   onQtyChange,
+  onQtyRefused,
   onPriceChange,
   onDiscountChange,
   onBranchChange,
@@ -144,7 +147,8 @@ export default function CartItem({
     if (quantityDraft === null) return
     setQuantityDraft(null)
     const quantity = moneyPrecisionVersion === 1 ? Number(quantityDraft) : Number.parseInt(quantityDraft, 10)
-    if (Number.isFinite(quantity) && quantity > 0 && quantity !== item.quantity) onQtyChange(lineId, quantity)
+    if (!(quantity > 0)) onQtyRefused?.()
+    else if (quantity !== item.quantity) onQtyChange(lineId, quantity)
   }
   // Wholesale is the only discounted tier a line can be marked with since the
   // 2026-09-04 ruling deleted the "VIP" tier -- it was the wholesale price
@@ -287,6 +291,7 @@ export default function CartItem({
             min={moneyPrecisionVersion === 1 ? '0' : '1'}
             step={moneyPrecisionVersion === 1 ? 'any' : '1'}
             aria-label={translate(t, 'quantity', 'Quantity')}
+            data-pos-quantity
             value={quantityDraft ?? item.quantity}
             onChange={(event) => setQuantityDraft(event.target.value)}
             onBlur={commitQuantity}
