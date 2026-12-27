@@ -566,3 +566,22 @@ export function resolveRestoredProductParentId(
   const restoredParentId = Number(restoredIdMap.get(originalParentId) || 0)
   return Number.isFinite(restoredParentId) && restoredParentId > 0 ? restoredParentId : 0
 }
+
+const OPENED_ROW_FIELDS = ['name', 'barcode', 'category', 'brand', 'unit', 'supplier', 'description',
+  'selling_price_usd', 'selling_price_khr', 'wholesale_price_usd', 'wholesale_price_khr',
+  'cost_price_usd', 'cost_price_khr', 'purchase_price_usd', 'purchase_price_khr'] as const
+
+/** A field the person left as the form opened it takes the row's present value, so a change somebody else saved meanwhile is not written over. */
+export function keepNewerUntouched<F extends object>(form: F, opened: object | null | undefined, current: object | null | undefined): F {
+  const was = opened as Record<string, unknown> | null | undefined
+  const now = current as Record<string, unknown> | null | undefined
+  if (!was?.id || !now || Number(was.id) !== Number(now.id) || was.updated_at === now.updated_at) return form
+  const out = { ...form } as Record<string, unknown>
+  for (const field of OPENED_ROW_FIELDS) {
+    if (!(field in out) || !(field in now)) continue
+    const price = field.includes('_price_')
+    const same = price ? (Number(out[field]) || 0) === (Number(was[field]) || 0) : String(out[field] ?? '') === String(was[field] ?? '')
+    if (same) out[field] = now[field]
+  }
+  return out as F
+}

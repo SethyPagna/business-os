@@ -2559,7 +2559,9 @@ function ProductsFullEditor() {
     }
   }
 
-  const handleSaveWithGallery = async (form: ProductRecord) => {
+  const handleSaveWithGallery = async (form: ProductRecord, opened?: ProductRecord | null) => {
+    const { keepNewerUntouched } = await loadProductWriteHelpers()
+    form = keepNewerUntouched(form, opened, selected)
     const revision = productSaveAuthorityRef.current.revision
     const formRevision = productSaveFormRef.current.revision
     const assertAuthority = captureProductWriteGuard(() => {
@@ -5947,7 +5949,7 @@ function ProductsFullEditor() {
               name: String(product.name || ''),
             }))}
             initialTab={formInitialTab}
-            onSave={(payload) => handleSaveWithGallery((payload || {}) as unknown as ProductRecord)}
+            onSave={(payload, opened) => handleSaveWithGallery((payload || {}) as unknown as ProductRecord, opened as unknown as ProductRecord | null)}
             onClose={()=>{setModal(null);setSelected(null);setFormInitialTab('basic')}}
             // S4-20: minimizing is silent otherwise -- the form just
             // vanishes, which reads as lost work. Say where it went.
