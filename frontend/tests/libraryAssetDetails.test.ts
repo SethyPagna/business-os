@@ -63,15 +63,15 @@ runTest('8.1: the transport surfaces both endpoints without an offline mirage', 
 runTest('8.1/F57: the details modal shows promotions as protected, not rewritable, usage', () => {
   // the click-through modal fetches usage on open and renders each kind
   assert.match(pageSource, /filesApi\.getFileUsage\(asset\.id\)/)
-  assert.match(pageSource, /Product cover \(/)
-  assert.match(pageSource, /Product gallery \(/)
-  assert.match(pageSource, /User avatar \(/)
+  assert.match(pageSource, /tr\('files_use_cover', 'Product cover'/)
+  assert.match(pageSource, /tr\('files_use_gallery', 'Product gallery'/)
+  assert.match(pageSource, /tr\('files_use_avatar', 'User photo'/)
   assert.match(pageSource, /const promotionReferences = usage\?\.promotions \|\| \[\]/)
   assert.match(pageSource, /promotionReferences\.length > 0/)
   assert.match(pageSource, /promotionReferences\.map/)
   assert.match(pageSource, /Number\(row\.is_active\) === 0/)
   assert.match(pageSource, /if \(usage\.promotions\) parts\.push/)
-  assert.match(pageSource, /rewire skips these/)
+  assert.match(pageSource, /<EntityLink page="settings"/, 'settings uses are linked to the page that changes them; rewire skips them')
   // rewire only for managers, only for images, never against itself
   assert.match(pageSource, /canManage && asset\.media_type === 'image'/)
   assert.match(pageSource, /String\(row\.id\) === String\(asset\.id\)\) return false/)

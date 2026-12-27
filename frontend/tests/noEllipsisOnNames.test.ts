@@ -500,9 +500,6 @@ const DELIBERATELY_CLIPPED: Record<string, Array<[string, Mechanism, string]>> =
     ["editorDraft.business_name || previewConfig.businessName || ed('web_editor_shop_name', 'Shop name', 'ឈ្មោះហាង')", 'branding', "The same shop name on the preview's second breakpoint."],
     ["editorDraft.customer_portal_business_tagline || previewConfig.businessTagline", 'branding', "The merchant's own tagline, repeated in full in the About section."],
   ],
-  'components/files/FilesPage.tsx': [
-    ['compactTabLabel(label)', 'static-label', 'A section tab caption, deliberately shortened for the phone; the files it lists scroll.'],
-  ],
   'components/navigation/Sidebar.tsx': [
     ['item.label', 'static-label', 'A navigation entry caption from the language pack; the same word labels the page it opens.'],
     ['label', 'static-label', 'A navigation entry caption from the language pack, mobile rail.'],
