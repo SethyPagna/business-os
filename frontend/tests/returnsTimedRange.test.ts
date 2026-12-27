@@ -4,7 +4,8 @@ import ts from 'typescript'
 import { createRequire } from 'node:module'
 import { returnRangeParams } from '../src/api/returnsReadTransport.ts'
 import { reportQueryParams, REPORT_VIEWS } from '../src/components/sales/reports/reportModel.ts'
-import { projectExportRows, exportColumnLabel } from '../src/utils/exportOptions.ts'
+import { projectExportRows } from '../src/utils/exportOptions.ts'
+import { fmtTime } from '../src/utils/formatters.ts'
 import { returnsStatementRangeOrDefault } from '../src/utils/returnsExportWindow.ts'
 
 const range = { startDate: '2026-09-20', endDate: '2026-09-21', startTime: '22:00', endTime: '02:00' }
@@ -83,7 +84,7 @@ for (const time of ['22:00', '23:00']) {
   assert.deepEqual(rows, suppliedRows); assert.equal(stats.count, 1)
   evaluate(resetEffect.arguments[0].getText(ast), { setReturnPage: (value: number) => { pageNumber = value } })()
   assert.equal(pageNumber, 1)
-  const readHeldRows = evaluate(variable('readHeldRows'), { exportReturnRows: (value: unknown) => value, tr: (key: string) => key, canViewCosts: true, statementGuardRef: { current: null } })
+  const readHeldRows = evaluate(variable('readHeldRows'), { exportReturnRows: (value: unknown) => value, tr: (key: string) => key, canViewCosts: true })
   assert.deepEqual(await readHeldRows(rows, true)(), { rows: suppliedRows, total: suppliedRows.length, stopped: false }, 'the held rows are exported exactly as loaded')
   // The statement's dates step opens on the same timed period as the list.
   assert.deepEqual(returnsStatementRangeOrDefault(returnsDateRange, '2026-09-21').range, returnsDateRange)
@@ -100,8 +101,13 @@ try {
 assert.ok(error); assert.equal(stats, null)
 assert.deepEqual(firstRange, range)
 assert.match(page, /range=\{stripRange\}[\s\S]{0,100}showTime\s+continuous/)
-const exporterNode = nodes(node => ts.isFunctionDeclaration(node) && node.name?.text === 'exportReturnRows')[0]
-const exporter = evaluate(exporterNode.getText(ast), { normalizeScope: (value: unknown) => value, SUPPLIER_SCOPE: 'supplier', customerDisplayName: () => 'General', getReturnTypeLabel: () => 'refund' })
+const declared = (name: string) => nodes(node => ts.isFunctionDeclaration(node) && node.name?.text === name)[0].getText(ast)
+const named = (_key: string, fallback: string) => fallback
+const codeName = evaluate(declared('codeName'), {})
+const exporter = evaluate(declared('exportReturnRows'), {
+  normalizeScope: (value: unknown) => value, SUPPLIER_SCOPE: 'supplier', customerDisplayName: () => 'General', getReturnTypeLabel: () => 'refund',
+  codeName, SETTLEMENT_NAMES: evaluate(variable('SETTLEMENT_NAMES'), {}), RETURN_STATE_NAMES: evaluate(variable('RETURN_STATE_NAMES'), {}), fmtTime,
+})
 const exportSamples = [{ return_scope: 'supplier', supplier_compensation_usd: null, supplier_compensation_khr: 0, supplier_loss_usd: -1.1234 }, { return_scope: 'supplier', supplier_compensation_usd: 0 }]
 const permitted = exporter(exportSamples, (key: string) => key, true)
 assert.equal(permitted[0].Compensation_USD, '')
@@ -112,20 +118,21 @@ assert.ok(exporter(exportSamples, (key: string) => key, false).every((row: objec
 const keys = evaluate(variable('RETURN_EXPORT_KEYS'), {})
 const columnNode = nodes(node => ts.isJsxAttribute(node) && node.name.getText(ast) === 'columns' && Boolean(node.initializer?.getText(ast).includes('RETURN_EXPORT_KEYS')))[0] as ts.JsxAttribute
 const columnExpression = (columnNode.initializer as ts.JsxExpression).expression!.getText(ast)
-const actualColumns = (canViewCosts: boolean) => evaluate(columnExpression, { RETURN_EXPORT_KEYS: keys, canViewCosts, exportColumnLabel })
-const exportControls = exporter([...exportSamples, { return_scope: 'supplier', supplier_compensation_khr: 5.1244, supplier_loss_khr: -1.1234 }, { return_scope: 'customer', total_refund_usd: 5.1244, created_at: '2026-09-21 12:34:56' }], (key: string) => key, true)
+const returnColumnLabel = evaluate(declared('returnColumnLabel'), { RETURN_EXPORT_NAMES: evaluate(variable('RETURN_EXPORT_NAMES'), {}) })
+const actualColumns = (canViewCosts: boolean) => evaluate(columnExpression, { RETURN_EXPORT_KEYS: keys, canViewCosts, returnColumnLabel, tr: named })
+const exportControls = exporter([...exportSamples, { return_scope: 'supplier', supplier_compensation_khr: 5.1244, supplier_loss_khr: -1.1234 }, { return_scope: 'customer', total_refund_usd: 5.1244, created_at: '2026-09-21 12:34:56' }], named, true)
 const allowedColumns = actualColumns(true)
 const projected = projectExportRows(exportControls, allowedColumns, new Set(allowedColumns.map((column: { key: string }) => column.key)))
-assert.equal(projected[0]['Compensation KHR'], 0)
-assert.equal(projected[0]['Compensation USD'], '')
-assert.equal(projected[1]['Compensation USD'], 0)
-assert.equal(projected[2]['Compensation KHR'], 5.1244)
-assert.equal(projected[2]['Business Loss KHR'], -1.1234)
-assert.equal(projected[3]['Refund USD'], 5.1244)
-assert.equal(projected[3].Date, '2026-09-21 12:34:56')
+assert.equal(projected[0]['Supplier Compensation (KHR)'], 0)
+assert.equal(projected[0]['Supplier Compensation (USD)'], '')
+assert.equal(projected[1]['Supplier Compensation (USD)'], 0)
+assert.equal(projected[2]['Supplier Compensation (KHR)'], 5.1244)
+assert.equal(projected[2]['Business Loss (KHR)'], -1.1234)
+assert.equal(projected[3]['Refund (USD)'], 5.1244)
+assert.equal(projected[3].Date, '21/09/2026, 19:34')
 const deniedColumns = actualColumns(false)
 assert.ok(deniedColumns.every((column: { key: string }) => !/^(Compensation|Business_Loss)_/.test(column.key)))
-assert.ok(projectExportRows(exportControls, deniedColumns, new Set(keys)).every(row => !Object.keys(row).some(key => /^(Compensation|Business Loss) /.test(key))))
+assert.ok(projectExportRows(exportControls, deniedColumns, new Set(keys)).every(row => !Object.keys(row).some(key => /^(Supplier Compensation|Business Loss) /.test(key))))
 console.log('PASS Returns continuous times: Reports parity, cache identity, actual page request/reset/export flow, safe invalid drafts')
 
 // The list shows exactly what the server (and the statement export) returned for the search: once rows for the current search have arrived, the page does not

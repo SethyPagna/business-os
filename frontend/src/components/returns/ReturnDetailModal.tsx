@@ -226,12 +226,12 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
             <DetailRow label={tr('type', 'Type')} value={typeLabel} />
             {ret.receipt_number ? (
               <DetailRow label={tr('original_receipt', 'Original Receipt')}>
-                <ReturnReceiptLink saleId={ret.sale_id} receipt={ret.receipt_number} tr={tr} onLeave={onClose} className="text-sm" />
+                <ReturnReceiptLink saleId={ret.sale_id} receipt={ret.receipt_number} tr={tr} onLeave={onClose} className="text-sm" copy />
               </DetailRow>
             ) : null}
             {ret.replacement_receipt_number ? (
               <DetailRow label={tr('replacement_sale_receipt', 'Replacement Sale Receipt')}>
-                <ReturnReceiptLink saleId={ret.replacement_sale_id} receipt={ret.replacement_receipt_number} tr={tr} onLeave={onClose} className="text-sm font-semibold" />
+                <ReturnReceiptLink saleId={ret.replacement_sale_id} receipt={ret.replacement_receipt_number} tr={tr} onLeave={onClose} className="text-sm font-semibold" copy />
               </DetailRow>
             ) : null}
             <DetailRow label={isSupplier ? tr('supplier', 'Supplier') : tr('customer', 'Customer')}>

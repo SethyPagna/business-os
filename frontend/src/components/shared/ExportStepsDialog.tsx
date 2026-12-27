@@ -25,6 +25,10 @@ export interface ExportSource {
   count?: number | null
   /** What this choice leaves out or follows, in the page's words: the filters in force, or "only the rows of this page". */
   detail?: string
+  /** The start of this choice's file name, in place of the window's, so a part never passes for the whole. */
+  fileName?: string
+  /** The dates a choice without a dates step holds; they end its file name. */
+  fileRange?: ExportRange
   /** Every row of the choice, with the total the server counted. The window saves nothing when fewer rows than that arrive. */
   load: (request: ExportRequest) => Promise<ExportAnswer>
 }
@@ -49,7 +53,7 @@ interface ExportStepsDialogProps {
 
 type Read =
   | { key: string; state: 'loading'; loaded: number; total: number }
-  | { key: string; state: 'ready' | 'cut'; rows: Array<Record<string, unknown>>; total: number; at: number }
+  | { key: string; state: 'ready' | 'cut'; rows: Array<Record<string, unknown>>; total: number; at: number; stillCurrent?: () => boolean }
   | { key: string; state: 'failed'; message: string }
 
 const FORMATS: Array<{ id: ExportFormat; key: string; hintKey: string; fallback: string; hint: string }> = [
@@ -146,7 +150,7 @@ export default function ExportStepsDialog({
         onProgress: (loaded, total) => { if (!controller.signal.aborted) setRead({ key, state: 'loading', loaded, total }) },
       })
       if (controller.signal.aborted) return
-      setRead({ key, state: exportIsCut(answer) ? 'cut' : 'ready', rows: answer.rows, total: answer.total, at: Date.now() })
+      setRead({ key, state: exportIsCut(answer) ? 'cut' : 'ready', rows: answer.rows, total: answer.total, at: Date.now(), stillCurrent: answer.stillCurrent })
     } catch (error) {
       if (controller.signal.aborted) return
       setRead({ key, state: 'failed', message: error instanceof Error ? error.message : '' })
@@ -175,29 +179,31 @@ export default function ExportStepsDialog({
   const tooManyToPrint = format === 'pdf' && current?.state === 'ready' && current.rows.length > PRINT_ROWS_MAX
   const save = async () => {
     if (savingRef.current || current?.state !== 'ready' || !current.rows.length || !pickedColumns.length || tooManyToPrint) return
-    if (!allowed()) { onClose(); return }
+    const stillCurrent = current.stillCurrent
+    const held = () => allowed() && (stillCurrent?.() ?? true)
+    if (!held()) { onClose(); return }
     if (Date.now() - current.at > FRESH_MS) { void readRows(); return }
     savingRef.current = true
     setSaving(true)
     try {
       const rows = projectExportRows(current.rows, columns, picked)
-      const filename = `${fileBaseName}-${exportRangeSuffix(source?.dated ? range : null)}`
+      const filename = `${source?.fileName || fileBaseName}-${exportRangeSuffix(source?.dated ? range : source?.fileRange ?? null)}`
       if (format === 'csv') {
         const { downloadCSV } = await import('../../utils/csv.ts')
-        if (!allowed()) return
+        if (!held()) return
         downloadCSV(`${filename}.csv`, rows)
       } else if (format === 'xlsx') {
         const { downloadXLSX } = await import('../../utils/xlsxExport.ts')
-        if (!allowed()) return
+        if (!held()) return
         downloadXLSX(`${filename}.xlsx`, rows)
       } else {
-        // The print page asks again after this window has closed, so it is given the right alone and not "is the window open".
+        // The print page asks again after this window has closed: it is given the right and the read's own check, not "is the window open".
         const opened = openPrintExport({
           title,
           subtitle: [source?.dated ? rangeText : '', source?.detail || '', recordCount(rows.length)].filter(Boolean).join(' · '),
           headers: pickedColumns.map((column) => column.label),
           rows,
-        }, () => canExportRef.current())
+        }, () => canExportRef.current() && (stillCurrent?.() ?? true))
         if (!opened) {
           notify?.(tr('export_popup_blocked', 'The print view was blocked — allow pop-ups for this site and try again.'), 'error')
           return

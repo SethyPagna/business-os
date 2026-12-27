@@ -65,6 +65,35 @@ test('one source without dates: columns, file, check; the count is the number of
   assert.equal(closed(), 1)
 })
 
+test('a choice names its own file and the dates it holds end the name', async () => {
+  const load = async () => ({ rows: people, total: 2, stopped: false })
+  const { surface, saved } = await open({ sources: [{ id: 'part', label: 'Part', fileName: 'customers-part', fileRange: { startDate: '2026-12-01', endDate: '2026-12-27' }, load }] })
+  await surface.click(surface.button(/^File/)); await surface.click(surface.button(/^CSV/, panel(surface)))
+  await surface.click(surface.button(/^Check/))
+  await surface.click(surface.button('Export'))
+  assert.equal(saved[0].name, 'customers-part-2026-12-01_to_2026-12-27.csv')
+})
+
+test('a read that is no longer current makes no file and closes; a later read is asked on its own', async () => {
+  let current = true, reads = 0
+  const load = async () => { reads += 1; const mine = reads; return { rows: people, total: 2, stopped: false, stillCurrent: () => mine > 1 || current } }
+  const sources = [{ id: 'all', label: 'All', load }]
+  const first = await open({ sources })
+  await first.surface.click(first.surface.button(/^Check/))
+  current = false
+  await first.surface.click(first.surface.button('Export'))
+  assert.equal(first.saved.length, 0)
+  assert.equal(first.closed(), 1)
+  // A surface finds in the whole document, so the first window goes before the second is opened.
+  shown.splice(shown.indexOf(first.surface), 1)
+  await first.surface.unmount()
+  const second = await open({ sources })
+  await second.surface.click(second.surface.button(/^Check/))
+  await second.surface.click(second.surface.button('Export'))
+  await second.surface.waitFor(() => second.closed() === 1, 'the second window to close')
+  assert.equal(second.saved.length, 1)
+})
+
 test('fewer rows than the server counted: the window says so and no file can be saved, until a second read is whole', async () => {
   let reads = 0
   const { surface, saved } = await open({ sources: [{ id: 'all', label: 'All matching', load: async () => { reads += 1; return { rows: reads === 1 ? people.slice(0, 1) : people, total: 2, stopped: false } } }] })

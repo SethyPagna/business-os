@@ -370,17 +370,17 @@ export default function ReturnsListSurface({
                               <td>
                                 <div className="detail-scroll-text dense-id">
                                   {ret.receipt_number
-                                    ? <ReturnReceiptLink saleId={ret.sale_id} receipt={ret.receipt_number} tr={tr} />
+                                    ? <ReturnReceiptLink saleId={ret.sale_id} receipt={ret.receipt_number} tr={tr} plain={selectionModeActive} />
                                     : <span className="text-xs text-gray-400">{tr('manual_return', 'Manual')}</span>}
                                 </div>
                                 {ret.replacement_receipt_number ? (
                                   <div className="detail-scroll-text dense-id flex items-center gap-1" title={tr('replacement_sale_receipt', 'Replacement Sale Receipt')}>
                                     <Repeat className="h-3 w-3 shrink-0 text-emerald-600" aria-hidden="true" />
-                                    <ReturnReceiptLink saleId={ret.replacement_sale_id} receipt={ret.replacement_receipt_number} tr={tr} />
+                                    <ReturnReceiptLink saleId={ret.replacement_sale_id} receipt={ret.replacement_receipt_number} tr={tr} plain={selectionModeActive} />
                                   </div>
                                 ) : null}
                               </td>
-                              <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text"><ReturnPartyLink ret={ret} supplier={retScope === SUPPLIER_SCOPE} tr={tr} /></span></td>
+                              <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text"><ReturnPartyLink ret={ret} supplier={retScope === SUPPLIER_SCOPE} tr={tr} plain={selectionModeActive} /></span></td>
                               <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text">{ret.reason || '-'}</span></td>
                               <td>
                                 <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700 dark:bg-zinc-700 dark:text-gray-200">{typeLabel}</span>
@@ -522,22 +522,23 @@ export default function ReturnsListSurface({
                           </div>
                         </div>
                         {ret.receipt_number || ret.replacement_receipt_number ? (
-                          <div data-return-receipt-meta className="mt-1 flex min-w-0 flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain whitespace-nowrap text-xs text-gray-500 dark:text-gray-400 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                            <span className="shrink-0"><ReturnReceiptLink saleId={ret.sale_id} receipt={ret.receipt_number} tr={tr} className="inline-block py-2" /></span>
+                          <div data-return-receipt-meta className="relative mt-1 flex min-w-0 flex-nowrapitems-center gap-2 overflow-x-auto overscroll-x-contain whitespace-nowrap text-xs text-gray-500 dark:text-gray-400 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                            <span className="shrink-0"><ReturnReceiptLink saleId={ret.sale_id} receipt={ret.receipt_number} tr={tr} className="inline-block py-2" plain={selectionModeActive} /></span>
                             {ret.replacement_receipt_number ? (
                               <span className="flex shrink-0 items-center gap-1" title={tr('replacement_sale_receipt', 'Replacement Sale Receipt')}>
                                 <Repeat className="h-3 w-3 shrink-0 text-emerald-600" aria-hidden="true" />
-                                <ReturnReceiptLink saleId={ret.replacement_sale_id} receipt={ret.replacement_receipt_number} tr={tr} className="inline-block py-2" />
+                                <ReturnReceiptLink saleId={ret.replacement_sale_id} receipt={ret.replacement_receipt_number} tr={tr} className="inline-block py-2" plain={selectionModeActive} />
                               </span>
                             ) : null}
                           </div>
                         ) : null}
-                        <div data-return-secondary-meta className="mt-1 flex min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain whitespace-nowrap text-xs text-gray-500 dark:text-gray-400 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                        {/* The padding gives the name a 40px touch height; the margins take it back, so the card is no taller. */}
+                        <div data-return-secondary-meta className="-mb-3 -mt-2 py-3 flex min-w-0flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain whitespace-nowrap text-xs text-gray-500 dark:text-gray-400 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                           <span className="shrink-0" aria-label={`${tr('cashier', 'Cashier')}: ${ret.cashier_name || '-'}`}>{ret.cashier_name || '-'}</span>
                           <span aria-hidden="true" className="shrink-0">·</span>
                           <span className="shrink-0" aria-label={`${tr('branch', 'Branch')}: ${ret.branch_name || '-'}`}>{ret.branch_name || '-'}</span>
                           <span aria-hidden="true" className="shrink-0">·</span>
-                          <span className="shrink-0" aria-label={`${retScope === SUPPLIER_SCOPE ? tr('supplier', 'Supplier') : tr('customer', 'Customer')}: ${retScope === SUPPLIER_SCOPE ? supplierDisplay(ret.supplier_name, tr) : customerDisplayName(ret, tr('walk_in', 'General'))}`}><ReturnPartyLink ret={ret} supplier={retScope === SUPPLIER_SCOPE} tr={tr} /></span>
+                          <span className="shrink-0" aria-label={`${retScope === SUPPLIER_SCOPE ? tr('supplier', 'Supplier') : tr('customer', 'Customer')}: ${retScope === SUPPLIER_SCOPE ? supplierDisplay(ret.supplier_name, tr) : customerDisplayName(ret, tr('walk_in', 'General'))}`}><ReturnPartyLink ret={ret} supplier={retScope === SUPPLIER_SCOPE} tr={tr} plain={selectionModeActive} className="py-3" /></span>
                           <span aria-hidden="true" className="shrink-0">·</span>
                           <span className="shrink-0" aria-label={`${tr('reason', 'Reason')}: ${ret.reason || '-'}`}>{ret.reason || '-'}</span>
                         </div>

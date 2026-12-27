@@ -23,9 +23,10 @@ import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Tags from 'lucide-react/dist/esm/icons/tags.js'
+import History from 'lucide-react/dist/esm/icons/history.js'
 import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
 import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
-import { fmtClock24, parseServerTimestampMs } from '../../utils/formatters'
+import { fmtClock24, fmtTime, parseServerTimestampMs } from '../../utils/formatters'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import FilterMenu from '../shared/FilterMenu'
 import { loadSortSpec, saveSortSpec, sortRecords, type SortField, type SortSpec } from '../../utils/listSort'
@@ -38,7 +39,6 @@ import { UNDO_HIDDEN_VALUE_FALLBACK, undoNeedsHiddenValue } from '../../utils/hi
 import { toggleIdSet } from '../../utils/groupedRecords.ts'
 import { groupByBusinessDay } from '../../utils/businessDayGroups.ts'
 import { createLongPressState, type LongPressState } from '../../utils/longPress.ts'
-import { exportColumnLabel } from '../../utils/exportOptions.ts'
 import {
   beginTrackedRequest,
   invalidateTrackedRequest,
@@ -285,12 +285,35 @@ function getReturnTypeKey(ret?: ReturnRow | null): string {
   return String(ret?.return_type || 'manual').trim().toLowerCase() || 'manual'
 }
 
+// The stored codes, named from the packs. A code that is not listed stays as stored.
+const RETURN_TYPE_NAMES: Record<string, [string, string]> = {
+  restock: ['return_type_restock', 'Restock'],
+  writeoff: ['return_type_writeoff', 'Write-off'],
+  refund: ['return_type_refund', 'Refund Only'],
+  manual: ['manual_return', 'Manual'],
+}
+const SETTLEMENT_NAMES: Record<string, [string, string]> = {
+  refund: ['settlement_refund', 'Refund'],
+  credit: ['settlement_credit', 'Store balance'],
+  replacement: ['settlement_replacement', 'Replacement'],
+  writeoff: ['settlement_writeoff', 'No Compensation'],
+}
+const RETURN_STATE_NAMES: Record<string, [string, string]> = {
+  completed: ['completed', 'Completed'],
+  cancelled: ['cancelled', 'Cancelled'],
+}
+
+function codeName(names: Record<string, [string, string]>, code: string, tr: TranslateFn): string {
+  const found = names[code.trim().toLowerCase()]
+  return found ? tr(found[0], found[1]) : code
+}
+
 function getReturnTypeLabel(ret: ReturnRow | null | undefined, tr: TranslateFn): string {
   const scope = normalizeScope(ret?.return_scope)
   if (scope === SUPPLIER_SCOPE) {
-    return ret?.supplier_settlement || tr('settlement_refund', 'refund')
+    return codeName(SETTLEMENT_NAMES, String(ret?.supplier_settlement || 'refund'), tr)
   }
-  return ret?.return_type || tr('manual_return', 'manual')
+  return codeName(RETURN_TYPE_NAMES, String(ret?.return_type || 'manual'), tr)
 }
 
 function normalizeFiniteIdsFrom<T>(items: T[] = [], getValue: (value: T) => unknown = (value: T) => value): number[] {
@@ -328,22 +351,48 @@ export const RETURN_EXPORT_KEYS = [
   'Type', 'Settlement', 'Refund_USD', 'Replacement_Receipt', 'Replacement_USD', 'Compensation_USD', 'Compensation_KHR', 'Business_Loss_USD', 'Business_Loss_KHR', 'Status',
 ] as const
 
+// The name of each column, for the Columns step and the file: the pack's words, with the currency after an amount.
+const RETURN_EXPORT_NAMES: Record<(typeof RETURN_EXPORT_KEYS)[number], [string, string, string?]> = {
+  Return_Number: ['return_number', 'Return #'],
+  Scope: ['scope', 'Scope'],
+  Date: ['date', 'Date'],
+  Receipt: ['receipt', 'Receipt'],
+  Customer: ['customer', 'Customer'],
+  Supplier: ['supplier', 'Supplier'],
+  Reason: ['reason', 'Reason'],
+  Type: ['type', 'Type'],
+  Settlement: ['settlement_method', 'Settlement Method'],
+  Refund_USD: ['refund', 'Refund', 'USD'],
+  Replacement_Receipt: ['replacement_sale_receipt', 'Replacement Sale Receipt'],
+  Replacement_USD: ['replacement_sale_total', 'New sale total', 'USD'],
+  Compensation_USD: ['supplier_compensation', 'Supplier Compensation', 'USD'],
+  Compensation_KHR: ['supplier_compensation', 'Supplier Compensation', 'KHR'],
+  Business_Loss_USD: ['business_loss', 'Business Loss', 'USD'],
+  Business_Loss_KHR: ['business_loss', 'Business Loss', 'KHR'],
+  Status: ['status', 'Status'],
+}
+
+function returnColumnLabel(key: (typeof RETURN_EXPORT_KEYS)[number], tr: TranslateFn): string {
+  const [name, fallback, currency] = RETURN_EXPORT_NAMES[key]
+  return currency ? `${tr(name, fallback)} (${currency})` : tr(name, fallback)
+}
+
 function exportReturnRows(rows: ReturnRow[] = [], tr: TranslateFn, canViewCosts = false): Array<Record<string, unknown>> {
   return rows.map((ret) => ({
     Return_Number: ret.return_number || '',
-    Scope: normalizeScope(ret.return_scope),
-    Date: ret.created_at || '',
+    Scope: normalizeScope(ret.return_scope) === SUPPLIER_SCOPE ? tr('supplier', 'Supplier') : tr('customer', 'Customer'),
+    Date: ret.created_at ? fmtTime(ret.created_at) : '',
     Receipt: ret.receipt_number || '',
     Customer: normalizeScope(ret.return_scope) === SUPPLIER_SCOPE ? '' : customerDisplayName(ret, tr('walk_in', 'General')),
     Supplier: ret.supplier_name || '',
     Reason: ret.reason || '',
     Type: getReturnTypeLabel(ret, tr),
-    Settlement: ret.supplier_settlement || '',
+    Settlement: codeName(SETTLEMENT_NAMES, ret.supplier_settlement || '', tr),
     Refund_USD: ret.total_refund_usd || 0,
     Replacement_Receipt: ret.replacement_receipt_number || '',
     Replacement_USD: ret.replacement_total_usd ?? '',
     ...(canViewCosts ? { Compensation_USD: ret.supplier_compensation_usd ?? '', Business_Loss_USD: ret.supplier_loss_usd ?? '', Compensation_KHR: ret.supplier_compensation_khr ?? '', Business_Loss_KHR: ret.supplier_loss_khr ?? '' } : {}),
-    Status: ret.status || 'completed',
+    Status: codeName(RETURN_STATE_NAMES, ret.status || 'completed', tr),
   }))
 }
 
@@ -1485,27 +1534,19 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
   const exportScopeRef = useRef(exportScope)
   exportScopeRef.current = exportScope
   const [exportOpen, setExportOpen] = useState<string | null>(null)
-  // Throws once the returns, sales, products or customers a statement was read from have changed on this device.
-  const statementGuardRef = useRef<(() => void) | null>(null)
   useEffect(() => { setExportOpen(null) }, [exportScope])
 
   const exportChangedText = tr('returns_export_changed', 'The returns changed. Try again.')
   const mayExport = (openedScope: string | null): boolean => (
     canRef.current('returns', 'export') && canViewReturnsRef.current && exportScopeRef.current === openedScope
   )
-  const canExportNow = (): boolean => {
-    if (!mayExport(exportOpen)) return false
-    try { statementGuardRef.current?.() } catch { notify(exportChangedText, 'error'); return false }
-    return true
-  }
+  const canExportNow = (): boolean => mayExport(exportOpen)
 
-  const readHeldRows = (held: ReturnRow[], whole: boolean) => async () => {
-    statementGuardRef.current = null
-    return { rows: exportReturnRows(held, tr, canViewCosts), total: held.length, stopped: !whole }
-  }
+  const readHeldRows = (held: ReturnRow[], whole: boolean) => async () => (
+    { rows: exportReturnRows(held, tr, canViewCosts), total: held.length, stopped: !whole }
+  )
 
   const readStatement = (type: string | null) => async ({ range, signal, onProgress }: ExportRequest) => {
-    statementGuardRef.current = null
     const authorities = ['returns', 'sales', 'products', 'customers'].map(captureActorReadScope)
     const assertCurrent = () => { for (const authority of authorities) assertActorReadScope(authority) }
     const assertAllowed = () => {
@@ -1520,8 +1561,11 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         scope, ...(debouncedSearch.trim() ? { search: debouncedSearch.trim() } : {}), ...(type ? { type } : {}),
       }, { signal, assertAllowed, onProgress })
       assertAllowed()
-      statementGuardRef.current = assertCurrent
-      return { rows: exportReturnRows(complete.rows, tr, canViewCosts), total: complete.rows.length, stopped: false }
+      // These rows alone stop being savable once what they were read from changes on this device; another read starts clean.
+      const stillCurrent = (): boolean => {
+        try { assertCurrent(); return true } catch { notify(exportChangedText, 'error'); return false }
+      }
+      return { rows: exportReturnRows(complete.rows, tr, canViewCosts), total: complete.rows.length, stopped: false, stillCurrent }
     } catch (error) {
       if (error instanceof RangeError) throw new Error(tr('returns_export_dates_limit', 'Choose dates covering at most one year.'))
       if ((error as { name?: unknown } | null)?.name === 'AbortError') throw new Error(exportChangedText)
@@ -1542,17 +1586,22 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
       : tr('returns_export_dates_note', 'Every return of the chosen dates, at most one year.')
     const statementDetail = [datesNote, searched].filter(Boolean).join(' · ')
     const rowsAreCurrent = !loading && loadedQuery === JSON.stringify([scope, debouncedSearch, returnsDateRange])
+    // Each choice has its own file name; only the whole period of one scope is named by the scope alone.
+    const fileStart = `returns-${scope}`
+    const searchPart = searched ? '-search' : ''
     return [
       {
         id: 'all',
         label: listCapped ? tr('returns_export_newest', 'Newest 1,000 only') : tr('export_all_matching', 'All matching'),
         detail: listCapped ? `${cappedText} ${filterText}` : filterText,
         count: allVisibleReturns.length,
+        fileName: `${fileStart}-${listCapped ? 'newest-1000' : 'matching'}`,
+        fileRange: returnsDateRange,
         load: readHeldRows(allVisibleReturns, rowsAreCurrent),
       },
-      ...(selectedReturns.length ? [{ id: 'selected', label: tr('selected', 'Selected'), count: selectedReturns.length, load: readHeldRows(selectedReturns, true) }] : []),
-      ...(typeNames ? [{ id: 'type', label: `${scopeName} · ${typeNames}`, detail: statementDetail, dated: true, load: readStatement(typeFilter) }] : []),
-      { id: 'statement', label: scopeName, detail: statementDetail, dated: true, load: readStatement(null) },
+      ...(selectedReturns.length ? [{ id: 'selected', label: tr('selected', 'Selected'), count: selectedReturns.length, fileName: `${fileStart}-selected`, load: readHeldRows(selectedReturns, true) }] : []),
+      ...(typeNames ? [{ id: 'type', label: `${scopeName} · ${typeNames}`, detail: statementDetail, dated: true, fileName: `${fileStart}-${parseMultiValues(typeFilter).join('-')}${searchPart}`, load: readStatement(typeFilter) }] : []),
+      { id: 'statement', label: scopeName, detail: statementDetail, dated: true, fileName: `${fileStart}${searchPart}`, load: readStatement(null) },
     ]
   }
 
@@ -1783,8 +1832,8 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
           leading={(
             <div className="flex min-w-0 items-center gap-1">
               <ShiftHistoryModal
-                label={tr('shift_code', 'Shift')}
-                buttonClassName="btn-secondary inline-flex h-10 min-h-10 min-w-10 shrink-0 items-center justify-center px-3 py-0 text-xs"
+                label={<><History className="h-4 w-4 shrink-0" aria-hidden="true" /><span>{tr('shift_code', 'Shift')}</span></>}
+                buttonClassName="btn-secondary inline-flex h-10 min-h-10 min-w-10 shrink-0 items-center justify-center gap-1 px-2 py-0 text-xs"
               />
               {canEditReturn ? (
                 <button type="button" className="btn-secondary inline-flex h-10 min-h-10 min-w-10 shrink-0 items-center justify-center gap-1 px-2 py-0 text-xs" onClick={() => setShowReasonManager(true)} aria-label={tr('manage_return_reasons', 'Manage return reasons')} title={tr('manage_return_reasons', 'Manage return reasons')}>
@@ -1854,7 +1903,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
             title={t('export_options_title') || 'Export options'}
             fileBaseName={`returns-${scope}`}
             sources={exportSources()}
-            columns={RETURN_EXPORT_KEYS.filter(key => canViewCosts || !/^(Compensation|Business_Loss)_/.test(key)).map((key) => ({ key, label: exportColumnLabel(key) }))}
+            columns={RETURN_EXPORT_KEYS.filter(key => canViewCosts || !/^(Compensation|Business_Loss)_/.test(key)).map((key) => ({ key, label: returnColumnLabel(key, tr) }))}
             rememberKey="returns"
             pageRange={returnsStatementRangeOrDefault(returnsDateRange, todayStr()).range}
             showTime

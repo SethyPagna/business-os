@@ -18,6 +18,8 @@ export interface ExportAnswer {
   total: number
   /** The reader could not reach the end (a limit, a page that did not come, a row that came twice). */
   stopped: boolean
+  /** Belongs to this read alone and is asked right before its rows become a file. False closes the window; it says why itself. */
+  stillCurrent?: () => boolean
 }
 
 /** Rows that cannot be shown to be all of them never become a file. */
