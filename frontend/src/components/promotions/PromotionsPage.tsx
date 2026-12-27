@@ -626,7 +626,7 @@ export default function PromotionsPage() {
                   <table className="list-table w-full min-w-[760px] text-xs">
                     <thead className="text-left">
                       <tr>
-                        <th className="px-3 py-2 font-semibold">Ref</th>
+                        <th className="px-3 py-2 font-semibold">{t('ref_column') || 'Ref'}</th>
                         <th className="px-3 py-2 font-semibold">{t('promotions') || 'Promotion'}</th>
                         <th className="px-3 py-2 font-semibold">{t('type') || 'Type'}</th>
                         <th className="px-3 py-2 font-semibold">{t('scope') || 'Scope'}</th>
@@ -760,7 +760,7 @@ export default function PromotionsPage() {
                 <div className="list-frame hidden overflow-x-auto md:block">
                   <table className="list-table w-full min-w-[680px] text-xs">
                     <thead className="text-left">
-                      <tr><th className="px-3 py-2 font-semibold">Ref</th><th className="px-3 py-2 font-semibold">{t('product') || 'Product'}</th><th className="px-3 py-2 font-semibold">{t('price') || 'Price'}</th><th className="px-3 py-2 font-semibold">{t('promo_until') || 'Until'}</th><th className="px-3 py-2 font-semibold">{t('status') || 'Status'}</th><th className="px-2 py-2 text-right font-semibold">{t('actions') || 'Actions'}</th></tr>
+                      <tr><th className="px-3 py-2 font-semibold">{t('ref_column') || 'Ref'}</th><th className="px-3 py-2 font-semibold">{t('product') || 'Product'}</th><th className="px-3 py-2 font-semibold">{t('price') || 'Price'}</th><th className="px-3 py-2 font-semibold">{t('promo_until') || 'Until'}</th><th className="px-3 py-2 font-semibold">{t('status') || 'Status'}</th><th className="px-2 py-2 text-right font-semibold">{t('actions') || 'Actions'}</th></tr>
                     </thead>
                     <tbody>
                       {discountViews.map(({ product, promo, live }) => {

@@ -8592,5 +8592,11 @@
   "plan_tier_hint_paid_manual":"Full import batches. Backups run when you start them.",
   "export_backup_cloudflare_desc_manual":"Creates a full backup of your shop data: settings, users, stock, sales and returns, with what is needed to restore it.",
   "price_khr_apart": "At today's rate: {amount}",
-  "date_entry_after_today": "This date cannot be after today."
+  "date_entry_after_today": "This date cannot be after today.",
+  "import_mode_add_update": "Add / Update",
+  "import_mode_images": "Images Only",
+  "ref_column": "Ref",
+  "receipt_preview_failed": "Preview failed to load",
+  "loading_slow_title": "Still loading",
+  "loading_slow_hint": "This is taking longer than expected. You can retry without leaving the page."
 }

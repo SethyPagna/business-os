@@ -4,23 +4,26 @@ import Layers from 'lucide-react/dist/esm/icons/layers.js'
 import Repeat2 from 'lucide-react/dist/esm/icons/repeat-2.js'
 import type { ComponentType } from 'react'
 import InfoHint from '../../shared/InfoHint'
+import { useApp } from '../../../app/AppContextCore.tsx'
 
 export type ProductImportTopMode = 'general' | 'replace' | 'stock_actions' | 'images'
 
 const MODES = [
-  { id: 'general', label: 'Add / Update', icon: Layers, tone: 'blue' },
-  { id: 'replace', label: 'Replace', icon: AlertTriangle, tone: 'red' },
-  { id: 'stock_actions', label: 'Stock Actions', icon: Repeat2, tone: 'emerald' },
-  { id: 'images', label: 'Images Only', icon: ImagePlus, tone: 'violet' },
+  { id: 'general', label: 'Add / Update', labelKey: 'import_mode_add_update', icon: Layers, tone: 'blue' },
+  { id: 'replace', label: 'Replace', labelKey: 'amend_replace', icon: AlertTriangle, tone: 'red' },
+  { id: 'stock_actions', label: 'Stock Actions', labelKey: 'stock_actions', icon: Repeat2, tone: 'emerald' },
+  { id: 'images', label: 'Images Only', labelKey: 'import_mode_images', icon: ImagePlus, tone: 'violet' },
 ] as const
 
 export default function ProductImportModeTabs({ value, onChange }: {
   value: ProductImportTopMode
   onChange: (value: ProductImportTopMode) => void
 }) {
+  const { t } = useApp() as { t?: (key: string) => string }
+  const tr = (key: string, fallback: string) => { const value = t?.(key); return value && value !== key ? value : fallback }
   return (
     <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1 sm:grid-cols-4 dark:bg-slate-800/60" aria-label="Product import mode">
-      {MODES.map(({ id, label, icon: Icon, tone }) => {
+      {MODES.map(({ id, label, labelKey, icon: Icon, tone }) => {
         const active = value === id
         const activeClass = tone === 'red'
           ? 'bg-white text-red-700 shadow dark:bg-slate-900 dark:text-red-400'
@@ -38,7 +41,7 @@ export default function ProductImportModeTabs({ value, onChange }: {
             className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition ${active ? activeClass : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'}`}
           >
             <Icon className="h-3.5 w-3.5" />
-            {label}
+            {tr(labelKey, label)}
           </button>
         )
       })}
