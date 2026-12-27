@@ -382,6 +382,26 @@ async function run() {
   assert.equal(f.sql.prepare('SELECT SUM(stock_skipped) n FROM sales').get().n,9)
   assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM inventory_movements').get().n,0)
   console.log('PASS permission refusal and sticky skip in both directions')
+  // A redo of such a group follows the same rule: on marked sales, by an administrator; never on sales that did take units.
+  const groupId=skipped.body.actionHistoryId
+  const undone=snapshot(f)
+  user={id:1,name:'Former admin',username:'admin',role_code:'user',permissions:JSON.stringify({sales:true,'sales:bulk':true,'sales:status':true})} // its own maker, no longer an administrator
+  for(const marked of [true,false]) {
+    if(!marked) {
+      user={id:1,name:'Admin',username:'admin',role_code:'admin',permissions:{all:true}}
+      assert.equal((await replay(f,groupId,'redo',1)).status,200,'an administrator redoes it on marked sales')
+      assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM inventory_movements').get().n,0)
+      assert.equal((await replay(f,groupId,'undo',2)).status,200)
+      // A group saved before the rule: its sales carry no mark.
+      f.sql.exec('UPDATE sales SET stock_skipped=0;UPDATE sale_bulk_members SET revision=COALESCE((SELECT revision FROM sale_write_revisions WHERE sale_id=sale_bulk_members.sale_id),0)')
+    }
+    const held=marked?undone:snapshot(f)
+    const refused=await replay(f,groupId,'redo',marked?1:3)
+    assert.deepEqual([refused.status,refused.body.code],[409,'sale_skip_stock_retired'],JSON.stringify(refused.body).slice(0,300))
+    assert.equal(snapshot(f),held)
+  }
+  user={id:1,name:'Admin',username:'admin',role_code:'admin',permissions:{all:true}}
+  console.log('PASS redo of a group that left stock out follows the rule of a new group')
 
   f=fixture();seed(f,4)
   seedStockFixture(f.sql, () => f.sql.exec(`

@@ -660,7 +660,10 @@ export async function replaySaleBulkStatus(env: Env, user: SessionUser, directio
     // history route passes on). The member assertions below pin the money read
     // here: any write to a sale since bumps its revision.
     const moved = snapshot.members.filter(m => m.changed);
-    const money = await rowsIn<Row>(db, moved.map(m => m.id), marks => `SELECT id,receipt_number,sale_status,status_before_return,return_state,total_usd,amount_paid_usd,amount_paid_khr,exchange_rate,money_precision_version,calculated_total_usd FROM sales WHERE id IN (${marks})`);
+    const money = await rowsIn<Row>(db, moved.map(m => m.id), marks => `SELECT id,receipt_number,sale_status,status_before_return,return_state,total_usd,amount_paid_usd,amount_paid_khr,exchange_rate,money_precision_version,calculated_total_usd,stock_skipped FROM sales WHERE id IN (${marks})`);
+    // A redo leaves stock out only where a new group still may: an administrator, on sales the import marked.
+    if (direction === 'redo' && JSON.parse(String(op.request_json)).skip_stock === true && (!isAdminControlUser(user) || money.some(sale => skipStockRefused(true, sale.stock_skipped))))
+        throw Object.assign(new SaleBulkError(SKIP_STOCK_RETIRED.error, 409), { code: SKIP_STOCK_RETIRED.code });
     const withRefunds = await withDebtLowered(db, money);
     const unpaid = money.filter(sale => {
         const member = moved.find(m => m.id === Number(sale.id))!;
