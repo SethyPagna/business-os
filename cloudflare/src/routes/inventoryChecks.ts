@@ -68,9 +68,10 @@ app.onError((error,c) => {
 })
 /**
  * THE WRITERS OF THE TASK BOARD (P2.3/P2.4). The board (GET /tasks and the pickup rows of GET /sessions) is cached on ic_tasks:<branch> and the products version. A writer that calls boardWrites/boardBranch moves the namespace of the branch its answer
- * names, in the one awaited bump of the middleware above. They are exactly the writers that can change a figure or a row of the board: a count made final (a submission, the close of a count session), a count taken back (the
- * resume of one), a task issued, picked up, released or closed. NOT marked: an observation (an open session's count is not final), an approval decision and its line decisions (they flip issue to done without touching the time, and
- * both count), a new open session. The Sets that close a difference and their Undo, Redo and Revert are in routes/inventory.ts, routes/batches.ts and lib/stockLotAdjustment.ts. Pinned by test-inventory-check-tasks-board-version-pure.cjs.
+ * names, in the one awaited bump of the middleware above. They are exactly the writers that change what the Tasks page shows: a count made final (a submission, the close of a count session), a count taken back (the
+ * resume of one), a task issued, picked up, released or closed, and what the page lists beside the board: a new open count, a count approval, the decision that ends a stock approval. NOT marked: an observation
+ * (an open session's count is not final). The Sets that close a difference and their Undo, Redo and Revert are in routes/inventory.ts, routes/batches.ts and lib/stockLotAdjustment.ts.
+ * Pinned by test-inventory-check-tasks-board-version-pure.cjs.
  */
 type BoardContext = Context<{ Bindings: Env; Variables: IcVariables }>
 /** Before the writer runs: it can change the board (so a 5xx answer, whose branch is unknown, still moves the board's key). */
@@ -304,7 +305,8 @@ app.get('/lots', async c => {
 app.get('/sessions', async c => c.json(await listInventoryCheckSessions(getDb(c.env), await principal(c), c.req.query(), { approvals: await fixStockOn(c),
   tasks: async (branchId) => new Map((await readTaskBoard(c, branchId, 1)).rows.map((row): [string, InventoryCheckPickupTask] => [row.id, { id: row.id, title: row.title, status: row.status, total: row.total, done: row.done, ...(row.atClose ? { at_close: true as const } : {}) }])) })))
 app.post('/sessions', async c => {
-  const result = await createInventoryCheckSession(getDb(c.env), await principal(c), await c.req.json().catch(()=>null), await loadLowStockConfig(c.env), { simple: await readSwitch(c.env, 'ic_simple') })
+  boardWrites(c)
+  const result = boardBranch(c, await createInventoryCheckSession(getDb(c.env), await principal(c), await c.req.json().catch(()=>null), await loadLowStockConfig(c.env), { simple: await readSwitch(c.env, 'ic_simple') }))
   return c.json(result, result.created ? 201 : 200)
 })
 // ---- count tasks (owner, 18 Nov 2026; lib/inventoryCheckTasks.ts, contract docs/contracts/inventory-check-tasks-20261119.md) ----------------------------------------------------------
@@ -516,18 +518,34 @@ app.post('/sessions/:id/approve', async c => {
 app.get('/sessions/:id/units', async c => c.json({ units: await readInventoryCheckSessionUnits(getDb(c.env), await principal(c), c.req.param('id'), getInventoryCheckTaskLimits(c.env).maxProducts, c.req.query('all') === '1') }))
 // Approve, reject or close a submitted count (ic_fix_stock). Approving repeats with the same requestId until it answers done: true (one request applies the plan's lines per request).
 // Closing ends an approval that cannot be finished: no stock moves, the lines applied stay applied, the rest are recorded as not applied.
+/** The branch of a count whose approval a request ended, in the shape boardBranch reads. The decision's answer names none: it is the stock writer's, else it is read here, on this write only. */
+async function approvalBranch(c: BoardContext, sessionId: string, written?: number): Promise<{ item: { branch_id?: number } }> {
+  if (written) return { item: { branch_id: written } }
+  try {
+    const row = await getDb(c.env).prepare('SELECT branch_id FROM inventory_check_sessions WHERE id=@id AND organization_id IS @organization').get<{ branch_id: number }>({ id: sessionId, organization: c.get('user').organization_id ?? null })
+    return { item: { branch_id: row?.branch_id } }
+  } catch { return { item: {} } } // The decision is committed: an unread branch moves 'products' instead (the middleware above).
+}
 app.post('/sessions/:id/approval', async c => {
   if (!await fixStockOn(c)) throw new InventoryCheckSessionError(404, 'inventory_check_not_available')
   // The stock writer is the Set sessions' own commit; it is loaded only when a decision reaches stock, so every refusal and a rejection never touch it.
-  const writeStock = async (lines: StockInCommitLine[]) => (await import('./stockInCommit')).runStockInCommit(c as unknown as InventoryContext, lines)
+  let written: number | undefined
+  const writeStock = async (lines: StockInCommitLine[]) => {
+    written = Number((lines[0]?.body as { branchId?: unknown } | undefined)?.branchId) || written
+    return (await import('./stockInCommit')).runStockInCommit(c as unknown as InventoryContext, lines)
+  }
   const onDecided = approvalAnnouncer(c)
   const limits = { takeoverSeconds: getPlanLimits(c.env).inventoryCheckApprovalTakeoverSeconds }
-  return c.json(await decideInventoryCheckApproval(getDb(c.env), await principal(c), c.req.param('id'), await c.req.json().catch(()=>null), writeStock, limits, onDecided))
+  const result = await decideInventoryCheckApproval(getDb(c.env), await principal(c), c.req.param('id'), await c.req.json().catch(()=>null), writeStock, limits, onDecided)
+  if (result.done) { boardWrites(c); boardBranch(c, await approvalBranch(c, c.req.param('id'), written)) }
+  return c.json(result)
 })
 // One decision on one line of a waiting count (migration 0316): reject, modify or reopen it. It moves no stock; the alert is sent once, when the approval ends (see approvalAnnouncer).
 app.post('/sessions/:id/approval/lines', async c => {
   if (!await fixStockOn(c)) throw new InventoryCheckSessionError(404, 'inventory_check_not_available')
-  return c.json(await decideInventoryCheckLine(getDb(c.env), await principal(c), c.req.param('id'), await c.req.json().catch(()=>null), approvalAnnouncer(c)))
+  const result = await decideInventoryCheckLine(getDb(c.env), await principal(c), c.req.param('id'), await c.req.json().catch(()=>null), approvalAnnouncer(c))
+  if (result.done) { boardWrites(c); boardBranch(c, await approvalBranch(c, c.req.param('id'))) }
+  return c.json(result)
 })
 app.get('/sessions/:id/history', async c => c.json(await inventoryCheckSessionHistory(getDb(c.env), await principal(c), c.req.param('id'), c.req.query())))
 app.patch('/sessions/:id/items/:productId', async c => {
