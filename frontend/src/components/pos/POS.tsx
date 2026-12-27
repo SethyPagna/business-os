@@ -1026,6 +1026,8 @@ export default function POS() {
       if (!Array.isArray(parsed) || !parsed.length) return ''
       ordersRef.current = ordersFromOtherTab(ordersRef.current, parsed.map((order, index) => normalizeOrder(order as Partial<PosOrder>, index + 1)), checkoutInFlightRef.current)
     } catch { return '' }
+    // An order the other tab opened again no longer waits for the answer this tab missed.
+    for (const order of ordersRef.current) if (!order.checkoutRequestId) checkoutRequestIdsRef.current.delete(String(order.id))
     ordersTakenRef.current = true
     setOrders(ordersRef.current)
     if (!shown?.cart.length) return 'other'

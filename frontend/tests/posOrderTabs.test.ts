@@ -110,6 +110,19 @@ assert.match(pos, /setStatusPickerFor\(resolvedActiveId\)/, 'the window is opene
 assert.match(pos, /const showStatusPicker = statusPickerFor !== null && statusPickerFor === resolvedActiveId\n/, 'and shows only while that order is open')
 console.log('PASS the status window records only the order it was opened for')
 {
+  // Tab a sends the order and its answer is lost. The server refuses the sale in tab b, which opens the order again.
+  const storage = device(), a = tab(storage, [order('one', 3)]), b = tab(storage, [order('one', 3)])
+  const kept = a.env.checkoutRequestIdsRef as { current: Map<string, string> }
+  kept.current.set('one', 'sale_one').set('two', 'sale_two')
+  const waiting = { checkoutRequestId: 'sale_one', checkoutPayload: { client_request_id: 'sale_one' } }
+  a.change([order('one', 3, waiting), order('two', 1, { ...waiting, checkoutRequestId: 'sale_two' })])
+  b.look()
+  b.change([order('one', 3), order('two', 1, { ...waiting, checkoutRequestId: 'sale_two' })])
+  a.look()
+  assert.deepEqual([...kept.current.keys()], ['two'], 'tab a no longer waits for the order that is open again, and still does for the other one')
+}
+console.log('PASS an order opened again in one tab can be sold in the other')
+{
   const storage = device(), a = tab(storage, [order('one', 3)]), b = tab(storage, [order('one', 3)])
   a.change([order('one', 3, { checkoutRequestId: 'sale_one', checkoutPayload: { client_request_id: 'sale_one' } })])
   assert.equal(b.look(), 'pos_order_changed_elsewhere')
