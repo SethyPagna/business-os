@@ -100,7 +100,7 @@ const KHMER_DIGITS = Array.from({ length: 10 }, (_, digit) => String.fromCharCod
 
 /**
  * phoneDigitsSql for the contact tables, which also reads a number saved with no-break spaces or in Khmer digits as the digits it is
- * (canonicalizePhone leaves such a phone out of phone_normalized, so nothing else finds it by number).
+ * (a row saved before canonicalizePhone read Khmer digits has no phone_normalized, so nothing else finds it by number).
  */
 export function contactPhoneDigitsSql(value: string): string {
   let digits = phoneDigitsSql(value)
