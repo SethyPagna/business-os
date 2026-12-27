@@ -1982,7 +1982,7 @@ export default function Backup() {
   }, [])
   // Stays on the page until the next try: a notice alone goes away before its last sentence is read.
   const [restoreRefused, setRestoreRefused] = useState(false)
-  const tooLargeText = copy(RESTORE_TOO_LARGE_CODE, 'This backup is too large to restore here. Nothing was changed. To go back in time, ask your provider: the database keeps its own history (Cloudflare: 30 days, Free plan 7 days).')
+  const tooLargeText = copy('restore_too_large', 'This backup is too large to restore here. Nothing was changed. To go back in time, ask your provider: the database keeps its own history (Cloudflare: 30 days, Free plan 7 days).')
   const refuseTooLargeRestore = useCallback(() => {
     setRestoreRefused(true)
     notify(tooLargeText, 'error')
