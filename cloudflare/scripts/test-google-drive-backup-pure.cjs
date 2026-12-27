@@ -46,6 +46,8 @@ let staleHeadExists = false
 let finalUploaded = null
 let lastUpload = null
 const stubs = {
+  // The limits have their own test (test-google-drive-time-limits-pure.cjs).
+  './fetchWithin': { fetchWithin: (_ms, url, init) => fetch(url, init), isTimeLimitError: () => false },
   './db': { getDb: () => db },
   './secretCrypto': {
     decryptSecret: async (value) => value === 'access-enc' ? 'access-token' : 'refresh-token',

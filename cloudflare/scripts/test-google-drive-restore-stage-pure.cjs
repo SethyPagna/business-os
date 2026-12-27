@@ -31,6 +31,7 @@ const db = {
 
 let inspected = 0
 const stubs = {
+  './fetchWithin': { fetchWithin: (_ms, url, init) => fetch(url, init), isTimeLimitError: () => false },
   './db': { getDb: () => db },
   './secretCrypto': {
     decryptSecret: async (value) => value === 'access-enc' ? 'access-token' : 'refresh-token',

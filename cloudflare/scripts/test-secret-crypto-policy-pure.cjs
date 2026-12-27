@@ -105,6 +105,7 @@ async function main() {
       },
     }
     const drive = loadTs('googleDrive.ts', {
+      './fetchWithin': { fetchWithin: (_ms, url, init) => fetch(url, init), isTimeLimitError: () => false },
       './db': { getDb: () => db },
       './secretCrypto': crypto,
       './planTier': { getPlanLimits: () => ({ driveStaleMirrorHours: 24 }) },

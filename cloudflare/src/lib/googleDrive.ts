@@ -23,6 +23,7 @@
 import type { Env } from '../index'
 import { getDb } from './db'
 import { encryptSecret, decryptSecret, upgradeLegacySecret } from './secretCrypto'
+import { fetchWithin, isTimeLimitError } from './fetchWithin'
 import { getPlanLimits } from './planTier'
 import {
   DRIVE_STAGED_BACKUP_PREFIX,
@@ -53,6 +54,36 @@ export const DRIVE_SYNC_AUTHORIZED_BY_KEY = 'drive_sync_authorized_by'
 // one streamed binding PUT, so reject metadata outside that bound before
 // opening a remote body.
 export const DRIVE_STAGED_BACKUP_MAX_BYTES = (5 * 1024 * 1024 * 1024) - (5 * 1024 * 1024)
+
+// How long a call to Google may take, answer included. A person waits on the
+// connect, token and folder calls. A copy may be 5 GiB (the largest staged),
+// which passes in ten minutes at 9 MB a second; a queue job is ended after
+// fifteen, so ten still leaves time to record what happened.
+const DRIVE_WAIT_MS = 15_000
+const DRIVE_CALL_MS = 30_000
+const DRIVE_TRANSFER_MS = 10 * 60_000
+const DRIVE_TIMEOUT_MESSAGE = 'Google did not answer in time. Try again.'
+
+/** The answer's JSON, or {} when it is not JSON. A limit reached while reading is not an empty answer. */
+async function answerJson<T>(response: Response): Promise<T> {
+  try {
+    return await response.json() as T
+  } catch (error) {
+    if (isTimeLimitError(error)) throw error
+    return {} as T
+  }
+}
+
+/** null when Google did not answer in time. */
+async function requestGoogleToken(body: URLSearchParams): Promise<{ ok: boolean; payload: Record<string, unknown> } | null> {
+  try {
+    const response = await fetchWithin(DRIVE_WAIT_MS, GOOGLE_TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, redirect: 'error' })
+    return { ok: response.ok, payload: await answerJson<Record<string, unknown>>(response) }
+  } catch (error) {
+    if (isTimeLimitError(error)) return null
+    throw error
+  }
+}
 
 function trim(value: unknown): string {
   return String(value ?? '').trim()
@@ -283,14 +314,15 @@ export async function completeDriveOauth(env: Env, code: string, codeVerifier: s
   body.set('grant_type', 'authorization_code')
   body.set('redirect_uri', getRedirectUri(env))
   body.set('code_verifier', trim(codeVerifier))
-  const response = await fetch(GOOGLE_TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, redirect: 'error' })
-  const payload = await response.json().catch(() => ({} as Record<string, unknown>)) as Record<string, unknown>
-  if (!response.ok || !payload.refresh_token) {
+  const answer = await requestGoogleToken(body)
+  if (!answer) return { success: false, error: DRIVE_TIMEOUT_MESSAGE }
+  const { payload } = answer
+  if (!answer.ok || !payload.refresh_token) {
     return { success: false, error: String(payload.error_description || payload.error || 'Google did not return a refresh token (try disconnecting Drive access at myaccount.google.com/permissions and reconnecting so Google issues a fresh one).') }
   }
   let accountEmail: string | null = null
   try {
-    const infoRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { Authorization: `Bearer ${payload.access_token}` } })
+    const infoRes = await fetchWithin(DRIVE_WAIT_MS, 'https://openidconnect.googleapis.com/v1/userinfo', { headers: { Authorization: `Bearer ${payload.access_token}` } })
     const info = await infoRes.json().catch(() => ({} as Record<string, unknown>)) as Record<string, unknown>
     accountEmail = trim(info.email) || null
   } catch (_) { /* non-fatal */ }
@@ -361,9 +393,13 @@ async function getValidAccessToken(env: Env): Promise<{ token: string } | { erro
   body.set('client_secret', clientSecret)
   body.set('refresh_token', refreshToken)
   body.set('grant_type', 'refresh_token')
-  const response = await fetch(GOOGLE_TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, redirect: 'error' })
-  const payload = await response.json().catch(() => ({} as Record<string, unknown>)) as Record<string, unknown>
-  if (!response.ok || !payload.access_token) {
+  const answer = await requestGoogleToken(body)
+  if (!answer) {
+    await setSettings(env, [['drive_sync_last_error', DRIVE_TIMEOUT_MESSAGE]])
+    return { error: DRIVE_TIMEOUT_MESSAGE }
+  }
+  const { payload } = answer
+  if (!answer.ok || !payload.access_token) {
     const message = String(payload.error_description || payload.error || 'Failed to refresh Google Drive access token.')
     await setSettings(env, [['drive_sync_last_error', message]])
     return { error: message }
@@ -395,16 +431,16 @@ async function getValidAccessToken(env: Env): Promise<{ token: string } | { erro
 async function ensureFolder(token: string, folderName: string, existingFolderId: string): Promise<string> {
   if (existingFolderId) return existingFolderId
   const query = encodeURIComponent(`name = '${folderName.replace(/'/g, "\\'")}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`)
-  const searchRes = await fetch(`${DRIVE_FILES_URL}?q=${query}&fields=files(id,name)`, { headers: { Authorization: `Bearer ${token}` } })
-  const searchPayload = await searchRes.json().catch(() => ({} as { files?: { id: string }[] })) as { files?: { id: string }[] }
+  const searchRes = await fetchWithin(DRIVE_WAIT_MS, `${DRIVE_FILES_URL}?q=${query}&fields=files(id,name)`, { headers: { Authorization: `Bearer ${token}` } })
+  const searchPayload = await answerJson<{ files?: { id: string }[] }>(searchRes)
   if (searchPayload.files && searchPayload.files.length) return searchPayload.files[0].id
 
-  const createRes = await fetch(DRIVE_FILES_URL, {
+  const createRes = await fetchWithin(DRIVE_WAIT_MS, DRIVE_FILES_URL, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: folderName, mimeType: 'application/vnd.google-apps.folder' }),
   })
-  const created = await createRes.json().catch(() => ({} as { id?: string })) as { id?: string }
+  const created = await answerJson<{ id?: string }>(createRes)
   if (!created.id) throw new Error('Failed to create Google Drive sync folder.')
   return created.id
 }
@@ -461,7 +497,7 @@ export async function pushBackupToDrive(env: Env): Promise<{ success: boolean; e
         ...(mark ? { shop: mark } : {}),
       },
     }
-    const initRes = await fetch(`${DRIVE_UPLOAD_URL}?uploadType=resumable&fields=id,name,size,appProperties`, {
+    const initRes = await fetchWithin(DRIVE_CALL_MS, `${DRIVE_UPLOAD_URL}?uploadType=resumable&fields=id,name,size,appProperties`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -475,7 +511,8 @@ export async function pushBackupToDrive(env: Env): Promise<{ success: boolean; e
     if (!initRes.ok || !isTrustedDriveUploadSession(sessionUrl)) {
       throw new Error('Google Drive did not return a trusted resumable upload session.')
     }
-    const uploadRes = await fetch(sessionUrl, {
+    // An upload cut off here may still have arrived: the next try finds it by backupKey.
+    const uploadRes = await fetchWithin(DRIVE_TRANSFER_MS, sessionUrl, {
       method: 'PUT',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -484,7 +521,7 @@ export async function pushBackupToDrive(env: Env): Promise<{ success: boolean; e
       },
       body: object.body,
     })
-    const uploaded = await uploadRes.json().catch(() => ({} as { id?: string; size?: string; error?: unknown })) as { id?: string; size?: string; error?: unknown }
+    const uploaded = await answerJson<{ id?: string; size?: string; error?: unknown }>(uploadRes)
     if (!uploadRes.ok || !uploaded.id) throw new Error(typeof uploaded.error === 'string' ? uploaded.error : 'Google Drive upload failed.')
     if (uploaded.size && Number(uploaded.size) !== object.size) throw new Error('Google Drive upload size verification failed.')
 
@@ -492,7 +529,7 @@ export async function pushBackupToDrive(env: Env): Promise<{ success: boolean; e
     await setSettings(env, [['drive_sync_last_synced_at', new Date().toISOString()], ['drive_sync_last_backup_key', driveSyncMarker(settings.drive_sync_account_email, folderId, backup.key)], ['drive_sync_last_error', driveStaleSkipMessage(skippedStale, backup)]])
     return { success: true, fileId: uploaded.id, fileName: driveFileName }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Google Drive sync failed.'
+    const message = isTimeLimitError(error) ? DRIVE_TIMEOUT_MESSAGE : error instanceof Error ? error.message : 'Google Drive sync failed.'
     await setSettings(env, [['drive_sync_last_error', message]])
     return { success: false, error: message }
   }
@@ -667,9 +704,9 @@ async function listDriveBackups(token: string, folderId: string): Promise<DriveB
     url.searchParams.set('orderBy', 'createdTime desc')
     url.searchParams.set('pageSize', '1000')
     if (pageToken) url.searchParams.set('pageToken', pageToken)
-    const listRes = await fetch(url.toString(), { headers: { Authorization: `Bearer ${token}` }, redirect: 'error' })
+    const listRes = await fetchWithin(DRIVE_CALL_MS, url.toString(), { headers: { Authorization: `Bearer ${token}` }, redirect: 'error' })
     if (!listRes.ok) throw new Error('Failed to list Google Drive backups for retention.')
-    const listed = await listRes.json().catch(() => ({} as { files?: DriveBackupFile[]; nextPageToken?: string })) as { files?: DriveBackupFile[]; nextPageToken?: string }
+    const listed = await answerJson<{ files?: DriveBackupFile[]; nextPageToken?: string }>(listRes)
     files.push(...(listed.files || []))
     pageToken = String(listed.nextPageToken || '')
   } while (pageToken)
@@ -767,6 +804,14 @@ function chooseDriveCopy(files: DriveBackupFile[], fileId: string, mark: string,
  * invokes restore.
  */
 export async function stageLatestDriveBackupToR2(env: Env, options: { fileId?: string } = {}): Promise<DriveRestoreStageResult> {
+  try {
+    return await stageDriveCopy(env, options)
+  } catch (error) {
+    throw isTimeLimitError(error) ? new Error(DRIVE_TIMEOUT_MESSAGE) : error
+  }
+}
+
+async function stageDriveCopy(env: Env, options: { fileId?: string }): Promise<DriveRestoreStageResult> {
   const tokenResult = await getValidAccessToken(env)
   if ('error' in tokenResult) throw new Error(tokenResult.error)
   const settings = await getSettings(env, ['drive_sync_folder_id'])
@@ -815,7 +860,7 @@ export async function stageLatestDriveBackupToR2(env: Env, options: { fileId?: s
   const downloadUrl = new URL(`${DRIVE_FILES_URL}/${encodeURIComponent(file.id)}`)
   downloadUrl.searchParams.set('alt', 'media')
   downloadUrl.searchParams.set('supportsAllDrives', 'true')
-  const response = await fetch(downloadUrl.toString(), {
+  const response = await fetchWithin(DRIVE_TRANSFER_MS, downloadUrl.toString(), {
     headers: { Authorization: `Bearer ${tokenResult.token}` },
     redirect: 'error',
   })
@@ -878,8 +923,18 @@ export async function stageLatestDriveBackupToR2(env: Env, options: { fileId?: s
 async function pruneDriveBackups(token: string, files: DriveBackupFile[], keep: number, mark: string, ownKeys: ReadonlySet<string>): Promise<void> {
   const ours = files.filter((file) => file.appProperties?.businessOsBackup === 'true' && file.appProperties?.status === 'finalized'
     && driveCopyShop(file, mark, ownKeys) === 'this')
-  for (const file of ours.slice(Math.max(0, keep))) {
-    const response = await fetch(`${DRIVE_FILES_URL}/${encodeURIComponent(file.id)}`, {
+  // One backup is one copy: a retry can overlap an upload that Drive finished late.
+  const seen = new Set<string>()
+  const single: DriveBackupFile[] = []
+  const spare: DriveBackupFile[] = []
+  for (const file of ours) {
+    const key = trim(file.appProperties?.backupKey)
+    if (key && seen.has(key)) spare.push(file)
+    else single.push(file)
+    seen.add(key)
+  }
+  for (const file of [...single.slice(Math.max(0, keep)), ...spare]) {
+    const response = await fetchWithin(DRIVE_CALL_MS, `${DRIVE_FILES_URL}/${encodeURIComponent(file.id)}`, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ trashed: true }),

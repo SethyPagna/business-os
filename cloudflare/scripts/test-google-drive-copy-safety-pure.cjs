@@ -116,6 +116,7 @@ const env = {
 }
 
 const lib = load('googleDrive', {
+  './fetchWithin': { fetchWithin: (_ms, url, init) => fetch(url, init), isTimeLimitError: () => false },
   './db': {
     getDb: () => ({
       prepare: () => ({
