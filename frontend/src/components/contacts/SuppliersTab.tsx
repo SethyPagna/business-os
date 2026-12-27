@@ -60,6 +60,7 @@ import {
 import type { ContactOption } from './contactOptionUtils'
 import { ALL_PHONE_FIELDS_SENT, UNDO_PHONE_HIDDEN_FALLBACK, undoNeedsHiddenPhone, untouchedPhoneFields, withoutUntouchedPhoneFields, type UntouchedPhoneFields } from './contactPhoneFields.ts'
 import { undoNeedsHiddenValue } from '../../utils/hiddenValueUndo.ts'
+import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 
 const ContactImportModal = lazyRetry(() => import('./ContactImportModal'), 'suppliers-contact-import')
 const SupplierPurchasesModal = lazyRetry(() => import('./SupplierPurchasesModal'), 'suppliers-purchases-modal')
@@ -597,7 +598,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
   const [bulkActionBusy, setBulkActionBusy] = useState(false)
   const [yearFilter, setYearFilter] = useState('all')
   const [monthFilter, setMonthFilter] = useState('all')
-  const [genderFilter, setGenderFilter] = useState('all')
+  const [genderPicks, setGenderPicks] = useState<string[]>([])
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc')
   const [groupMode, setGroupMode] = useState<SupplierGroupMode>('time')
   // Server paging state -- see supplierQuery below (Part-77 parity finding).
@@ -617,7 +618,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
     search: deferredSearch.trim() || undefined,
     year: yearFilter !== 'all' ? yearFilter : undefined,
     month: yearFilter !== 'all' && monthFilter !== 'all' ? monthFilter : undefined,
-    gender: genderFilter !== 'all' ? genderFilter : undefined,
+    gender: picksParam(genderPicks),
     // Server-side ORDER BY + paging (Part-77 parity finding): the shared
     // contacts list handler has supported sort/dir/page/pageSize since the
     // CustomersTab wiring; this tab used to fetch every row unpaged and
@@ -628,12 +629,12 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
     dir: groupMode === 'alphabet' ? 'asc' : sortDirection,
     page: supplierPage,
     pageSize: supplierPageSize,
-  }), [deferredSearch, genderFilter, groupMode, monthFilter, sortDirection, supplierPage, supplierPageSize, yearFilter])
+  }), [deferredSearch, genderPicks, groupMode, monthFilter, sortDirection, supplierPage, supplierPageSize, yearFilter])
   // A search/filter/sort change re-scopes the whole result set -- start
   // back at page 1 (the sibling resets on sort; filters are included here
   // deliberately so a filter applied from page 3 can't land on an empty
   // page).
-  useEffect(() => { setSupplierPage(1) }, [deferredSearch, genderFilter, groupMode, monthFilter, sortDirection, yearFilter])
+  useEffect(() => { setSupplierPage(1) }, [deferredSearch, genderPicks, groupMode, monthFilter, sortDirection, yearFilter])
   const supplierTotalPages = Math.max(1, Math.ceil(Math.max(0, Number(supplierTotal || 0)) / Math.max(1, Number(supplierPageSize || 1))))
   // Same self-heal as CustomersTab/Products/Inventory (see the CustomersTab
   // comment): the server clamps `page` to [1, 100000], not to the query's
@@ -746,17 +747,17 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
     {
       id: 'gender',
       label: tr('gender', 'Gender'),
+      multiple: true,
       options: [
-        { id: 'gender-all', label: tr('all', 'All'), active: genderFilter === 'all', onClick: () => setGenderFilter('all') },
-        { id: 'gender-male', label: tr('male', 'Male'), active: genderFilter === 'male', onClick: () => setGenderFilter('male') },
-        { id: 'gender-female', label: tr('female', 'Female'), active: genderFilter === 'female', onClick: () => setGenderFilter('female') },
-        { id: 'gender-other', label: tr('other', 'Other'), active: genderFilter === 'other', onClick: () => setGenderFilter('other') },
-        { id: 'gender-unspecified', label: tr('unspecified', 'Unspecified'), active: genderFilter === 'unspecified', onClick: () => setGenderFilter('unspecified') },
+        { id: 'gender-all', label: tr('all', 'All'), active: !genderPicks.length, onClick: () => setGenderPicks([]) },
+        ...([['male', 'Male'], ['female', 'Female'], ['other', 'Other'], ['unspecified', 'Unspecified']] as const).map(([value, fallback]) => (
+          { id: `gender-${value}`, label: tr(value, fallback), active: genderPicks.includes(value), onClick: () => setGenderPicks((current) => togglePick(current, value)) }
+        )),
       ],
     },
 
-  ]), [availableYears, genderFilter, groupMode, language, monthFilter, sortDirection, tr, yearFilter])
-  const activeFilterCount = countActiveFlags([yearFilter !== 'all', monthFilter !== 'all', sortDirection !== 'desc', groupMode !== 'time', genderFilter !== 'all'])
+  ]), [availableYears, genderPicks, groupMode, language, monthFilter, sortDirection, tr, yearFilter])
+  const activeFilterCount = countActiveFlags([yearFilter !== 'all', monthFilter !== 'all', sortDirection !== 'desc', groupMode !== 'time', genderPicks.length > 0])
   const toggleSectionCollapsed = (sectionId: string) => setCollapsedSections((current) => {
     const next = new Set(current)
     if (next.has(sectionId)) next.delete(sectionId)
@@ -1327,7 +1328,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
               setMonthFilter('all')
               setSortDirection('desc')
               setGroupMode('time')
-              setGenderFilter('all')
+              setGenderPicks([])
             }}
             compact
             mobileIconOnly

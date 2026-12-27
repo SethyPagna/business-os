@@ -12,6 +12,7 @@ import { returnRangeParams } from '../src/api/returnsReadTransport.ts'
 import { buildAuditRequestParams, initialAuditViewState } from '../src/utils/auditLogView.ts'
 import { continuousRangeParams } from '../src/utils/continuousRangeParams.ts'
 import { invoiceRangeParams } from '../src/utils/invoiceRangeParams.ts'
+import { picksParam } from '../src/utils/filterPicks.ts'
 
 // Execute the production initializers, preference functions and request
 // expressions. No duplicate date-policy implementation lives in the fixture.
@@ -183,7 +184,7 @@ for (const [file, stateName] of pages) {
 // state. URL serialization proves All time drops both bounds in list APIs.
 const common = { search: '', debouncedSearch: '', typeFilter: 'all', scope: 'customer', branchFilter: '',
   page: 1, pageSize: 20, exportPage: 1, exportPageSize: 500, transferPage: 1, transferPageSize: 20, transferFromFilter: 'all', transferToFilter: 'all', showConsolidationTransfers: false,
-  deferredSearch: '', searchMode: 'auto', productsPage: 1, productsPageSize: 20 }
+  deferredSearch: '', searchMode: 'auto', productsPage: 1, productsPageSize: 20, typeParam: undefined, branchParam: undefined }
 
 // Secondary list/report surfaces execute the same Today policy on first
 // render. Each request expression below is production code evaluated with a
@@ -264,8 +265,8 @@ for (const surface of todayInvoiceSurfaces) {
 // contactReadTransport's buildQueryString drops from the URL, so the Worker's
 // invoice_date conditions never get added and the whole ledger comes back.
 const allTimeInvoiceSurfaces = [
-  { file: 'contacts/ArInvoicesSection.tsx', endpoint: 'getCustomerReceivables', context: { customer: 'all', status: 'all' } },
-  { file: 'contacts/ApInvoicesSection.tsx', endpoint: 'getSupplierApInvoices', context: { branch: 'all', supplier: 'all', status: 'all' } },
+  { file: 'contacts/ArInvoicesSection.tsx', endpoint: 'getCustomerReceivables', context: { customerPicks: [], statusPicks: [], picksParam } },
+  { file: 'contacts/ApInvoicesSection.tsx', endpoint: 'getSupplierApInvoices', context: { branchPicks: [], supplierPicks: [], statusPicks: [], picksParam } },
 ] as const
 for (const surface of allTimeInvoiceSurfaces) {
   const source = read(surface.file)

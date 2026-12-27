@@ -1,10 +1,11 @@
 import { useApp } from '../../AppContext'
 import type { AppContextCoreValue } from '../../app/AppContextCore.tsx'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { supplierDisplay } from '../../utils/supplierDisplay.ts'
-import AppSelect from '../shared/AppSelect.tsx'
-import SuggestionTextInput, { type SuggestionOption } from '../shared/SuggestionTextInput.tsx'
+import FilterMenu from '../shared/FilterMenu'
+import { nameFilterSection } from './NamePickList.tsx'
+import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 import StatsRangeRow from '../shared/StatsRangeRow.tsx'
 import { invoiceRangeParams } from '../../utils/invoiceRangeParams.ts'
 import type { ContinuousRange } from '../../utils/continuousRangeParams.ts'
@@ -72,13 +73,10 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
   const { user, notify } = useApp() as Pick<AppContextCoreValue, 'user' | 'notify'>
   const canViewCosts = canViewAcquisitionCosts(user)
   const tr = (key: string, fallback: string): string => t(key) || fallback
-  const [branch, setBranch] = useState('all')
-  const [supplier, setSupplier] = useState('all')
-  // P11-13: same searchable-picker treatment as the AR ledger's customer
-  // filter -- a search box that lists its options rather than a click-to-
-  // open menu with nothing typeable.
-  const [supplierQuery, setSupplierQuery] = useState('')
-  const [status, setStatus] = useState('all')
+  // Several of each; an empty list is All.
+  const [branchPicks, setBranchPicks] = useState<string[]>([])
+  const [supplierPicks, setSupplierPicks] = useState<string[]>([])
+  const [statusPicks, setStatusPicks] = useState<string[]>([])
   // P3-10: ALL TIME on first open, not Today. `supplier_invoices` holds only
   // the legacy account-payable documents imported on Aug 30 -- nothing writes
   // a row with today's date, so a Today default made the ledger open empty
@@ -114,9 +112,9 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
     setLoading(true)
     setError('')
     getSupplierApInvoices({
-      branch: branch === 'all' ? '' : branch,
-      supplier: supplier === 'all' ? '' : supplier,
-      status: status === 'all' ? '' : status,
+      branch: picksParam(branchPicks) ?? '',
+      supplier: picksParam(supplierPicks) ?? '',
+      status: picksParam(statusPicks) ?? '',
       ...invoiceRangeParams({ startDate: fromDate, endDate: toDate, startTime, endTime }),
       page,
       page_size: pageSize,
@@ -139,32 +137,14 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
         if (aliveRef.current && requestRef.current === requestId) setLoading(false)
       })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [branch, supplier, status, fromDate, toDate, startTime, endTime, page, pageSize, refreshToken])
+  }, [branchPicks, supplierPicks, statusPicks, fromDate, toDate, startTime, endTime, page, pageSize, refreshToken])
 
   const totals = data?.totals || {}
   const invoices = Array.isArray(data?.invoices) ? data!.invoices! : []
   const supplierOptions = Array.isArray(data?.meta?.suppliers) ? data!.meta!.suppliers! : []
   const totalInvoices = Number(data?.total_invoices) || 0
 
-  useEffect(() => {
-    if (supplier === 'all') { setSupplierQuery(''); return }
-    const match = supplierOptions.find((option) => option.key === supplier)
-    if (match) setSupplierQuery(String(match.name || match.key))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [supplier, supplierOptions.length])
-
-  const supplierSuggestionOptions = useMemo<SuggestionOption[]>(
-    () => supplierOptions.map((option) => ({
-      value: String(option.name || option.key),
-      key: option.key,
-      payload: option.key,
-      selected: supplier === option.key,
-    })),
-    [supplierOptions, supplier],
-  )
-
   const money = (value: unknown): string => `$${(Number(value) || 0).toFixed(2)}`
-  const anyFilter = branch !== 'all' || supplier !== 'all' || status !== 'all' || fromDate !== '' || toDate !== '' || startTime !== '' || endTime !== ''
 
   const changeFilter = (apply: () => void) => {
     apply()
@@ -235,58 +215,38 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
         t={t}
       />
       <p className="text-xs text-gray-500 dark:text-gray-400">{tr('invoice_unknown_time_included', 'Invoices without a recorded time remain included for the selected dates.')}</p>
-      {/* Part 567: filters kept to a single scrollable line (user: "the
-          filters options one row") rather than wrapping. */}
       <div className="flex flex-nowrap items-center gap-2 overflow-x-auto">
-        <AppSelect
-          ariaLabel={tr('branch', 'Branch')}
-          value={branch}
-          onChange={(value) => changeFilter(() => setBranch(value))}
-          className="min-w-[9rem]"
-          options={[
-            { value: 'all', label: tr('all_branches', 'All Branches') },
-            ...branchFilterOptions,
+        <FilterMenu
+          label={tr('filters', 'Filters')}
+          activeCount={Number(branchPicks.length > 0) + Number(supplierPicks.length > 0) + Number(statusPicks.length > 0)}
+          sections={[
+            {
+              id: 'branch', label: tr('branch', 'Branch'), multiple: true,
+              options: [
+                { id: 'branch-all', label: tr('all', 'All'), active: !branchPicks.length, onClick: () => changeFilter(() => setBranchPicks([])) },
+                ...branchFilterOptions.map(({ value, label }) => (
+                  { id: value, label, active: branchPicks.includes(value), onClick: () => changeFilter(() => setBranchPicks((current) => togglePick(current, value))) }
+                )),
+              ],
+            },
+            nameFilterSection({
+              id: 'supplier', label: tr('supplier', 'Supplier'), t,
+              choices: supplierOptions.map((option) => ({ value: option.key, label: String(option.name || option.key) })),
+              picks: supplierPicks, onChange: (next) => changeFilter(() => setSupplierPicks(next)),
+            }),
+            {
+              id: 'status', label: tr('status', 'Status'), multiple: true,
+              options: [
+                { id: 'status-all', label: tr('all', 'All'), active: !statusPicks.length, onClick: () => changeFilter(() => setStatusPicks([])) },
+                ...([['outstanding', tr('ap_outstanding', 'Outstanding')], ['paid', tr('paid', 'Paid')]] as const).map(([value, label]) => (
+                  { id: value, label, active: statusPicks.includes(value), onClick: () => changeFilter(() => setStatusPicks((current) => togglePick(current, value))) }
+                )),
+              ],
+            },
           ]}
+          onClear={() => changeFilter(() => { setBranchPicks([]); setSupplierPicks([]); setStatusPicks([]); setFromDate(''); setToDate(''); setStartTime(''); setEndTime('') })}
+          compact
         />
-        {/* P11-13: a search box that also lists its options -- typing
-            filters the supplier list, focus with nothing typed lists every
-            supplier, matching the standing picker rule. */}
-        <SuggestionTextInput
-          id="ap-supplier-filter"
-          ariaLabel={tr('supplier', 'Supplier')}
-          value={supplierQuery}
-          options={supplierSuggestionOptions}
-          className="min-w-[11rem]"
-          inputClassName="input h-9 w-full text-xs"
-          placeholder={tr('all_suppliers', 'All Suppliers')}
-          onChange={(next, option) => {
-            setSupplierQuery(next)
-            if (option) { changeFilter(() => setSupplier(String(option.payload))); return }
-            if (!next.trim()) { changeFilter(() => setSupplier('all')); return }
-            const exact = supplierOptions.find((row) => String(row.name || row.key).trim().toLowerCase() === next.trim().toLowerCase())
-            if (exact) changeFilter(() => setSupplier(exact.key))
-          }}
-        />
-        <AppSelect
-          ariaLabel={tr('status', 'Status')}
-          value={status}
-          onChange={(value) => changeFilter(() => setStatus(value))}
-          className="min-w-[9rem]"
-          options={[
-            { value: 'all', label: tr('all', 'All') },
-            { value: 'outstanding', label: tr('ap_outstanding', 'Outstanding') },
-            { value: 'paid', label: tr('paid', 'Paid') },
-          ]}
-        />
-        {anyFilter ? (
-          <button
-            type="button"
-            className="btn-secondary py-1 text-xs"
-            onClick={() => changeFilter(() => { setBranch('all'); setSupplier('all'); setStatus('all'); setFromDate(''); setToDate(''); setStartTime(''); setEndTime('') })}
-          >
-            {tr('clear', 'Clear')}
-          </button>
-        ) : null}
       </div>
       </div>
 

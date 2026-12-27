@@ -44,7 +44,7 @@ import { buildPeriodFilterOptions } from '../../utils/periodFilterOptions.ts'
 import { useActionHistory } from '../../utils/actionHistory.ts'
 import { cloneHistorySnapshot, extractHistoryResultId } from '../../utils/historyHelpers.ts'
 import { runConcurrentTasks } from '../../utils/bulkOps.ts'
-import { fuzzyTextMatches } from '../../utils/searchMatch.ts'
+import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
 import {
   CONTACT_OPTION_LIMIT,
@@ -597,13 +597,14 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
   const [bulkActionBusy, setBulkActionBusy] = useState(false)
   const [yearFilter, setYearFilter] = useState('all')
   const [monthFilter, setMonthFilter] = useState('all')
-  const [genderFilter, setGenderFilter] = useState('all')
+  const [genderPicks, setGenderPicks] = useState<string[]>([])
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc')
   const [groupMode, setGroupMode] = useState<DeliveryGroupMode>('time')
   // Server paging state -- see deliveryQuery below (Part-77 parity finding).
   const [deliveryPage, setDeliveryPage] = useState(1)
   const [deliveryPageSize, setDeliveryPageSize] = useState(DEFAULT_PAGE_SIZE)
   const [deliveryTotal, setDeliveryTotal] = useState(0)
+  const [availableYears, setAvailableYears] = useState<string[]>([])
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(() => new Set())
   const [historyReady, setHistoryReady] = useState(false)
   // Y1: same shared 180ms debounce as the other list pages (was only
@@ -616,63 +617,41 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
     search: deferredSearch.trim() || undefined,
     year: yearFilter !== 'all' ? yearFilter : undefined,
     month: yearFilter !== 'all' && monthFilter !== 'all' ? monthFilter : undefined,
+    gender: picksParam(genderPicks),
     // Server-side ORDER BY + paging -- same wiring and reasoning as
     // SuppliersTab.tsx's supplierQuery (Part-77 parity finding).
     sort: groupMode === 'alphabet' ? 'name' : 'created',
     dir: groupMode === 'alphabet' ? 'asc' : sortDirection,
     page: deliveryPage,
     pageSize: deliveryPageSize,
-  }), [deferredSearch, deliveryPage, deliveryPageSize, groupMode, monthFilter, sortDirection, yearFilter])
+  }), [deferredSearch, deliveryPage, deliveryPageSize, genderPicks, groupMode, monthFilter, sortDirection, yearFilter])
   // Reset to page 1 whenever the result set is re-scoped; self-heal a page
   // stranded past the last one -- see SuppliersTab.tsx's twin comments.
-  useEffect(() => { setDeliveryPage(1) }, [deferredSearch, groupMode, monthFilter, sortDirection, yearFilter])
+  useEffect(() => { setDeliveryPage(1) }, [deferredSearch, genderPicks, groupMode, monthFilter, sortDirection, yearFilter])
   const deliveryTotalPages = Math.max(1, Math.ceil(Math.max(0, Number(deliveryTotal || 0)) / Math.max(1, Number(deliveryPageSize || 1))))
   useEffect(() => {
     if (deliveryPage > deliveryTotalPages) setDeliveryPage(deliveryTotalPages)
   }, [deliveryPage, deliveryTotalPages])
 
-  // Same fix as CustomersTab.tsx's own filteredBySearch (see its comment):
-  // the server's delivery_contacts_fts search (part 108) is typo/joiner/
-  // order-tolerant, this literal `.includes()` chain was not, so it could
-  // hide a delivery contact the server correctly matched. Switched to the
-  // shared `fuzzyTextMatches` over a joined haystack matching
-  // delivery_contacts_fts's own column set (name, phone, area, address).
-  const filteredBySearch = useMemo(() => contacts.filter((contact) => (
-    fuzzyTextMatches(
-      [contact.name, contact.phone, contact.area, contact.address].join(' '),
-      deferredSearch,
-    )
-  )), [contacts, deferredSearch])
-
-  // Same same-page gender narrowing as CustomersTab.tsx/SuppliersTab.tsx
-  // (see their comments -- no server-side gender query param on GET
-  // /delivery-contacts).
-  const filteredByGender = useMemo(
-    () => (genderFilter === 'all' ? filteredBySearch : filteredBySearch.filter((contact) => (
-      genderFilter === 'unspecified' ? !contact.gender : contact.gender === genderFilter
-    ))),
-    [filteredBySearch, genderFilter],
-  )
-
+  // Search, date and gender are the server's, before paging: narrowing the page again here would hide rows the count includes.
   const timeMode = useMemo(() => getTimeGroupingMode(yearFilter, monthFilter), [monthFilter, yearFilter])
-  const availableYears = useMemo(() => getAvailableYears(filteredByGender, (contact) => contact?.created_at), [filteredByGender])
   const filteredSections = useMemo(() => (
     groupMode === 'alphabet'
-      ? buildAlphabetActionSections(filteredByGender, {
+      ? buildAlphabetActionSections(contacts, {
         getName: (contact) => contact?.name,
         getItemId: (contact) => Number(contact?.id),
         sortDirection: 'asc',
       })
-      : buildTimeActionSections(filteredByGender, {
+      : buildTimeActionSections(contacts, {
         getDate: (contact) => contact?.created_at,
         getItemId: (contact) => Number(contact?.id),
-        year: yearFilter,
-        month: monthFilter,
+        year: 'all',
+        month: 'all',
         timeMode,
         groupMode: 'time',
         sortDirection,
       })
-  ), [filteredByGender, groupMode, monthFilter, sortDirection, timeMode, yearFilter])
+  ), [contacts, groupMode, sortDirection, timeMode])
   useEffect(() => {
     setCollapsedSections((current) => new Set([...current].filter((id) => filteredSections.some((section) => section.id === id))))
   }, [filteredSections])
@@ -749,17 +728,17 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
     {
       id: 'gender',
       label: tr('gender', 'Gender'),
+      multiple: true,
       options: [
-        { id: 'gender-all', label: tr('all', 'All'), active: genderFilter === 'all', onClick: () => setGenderFilter('all') },
-        { id: 'gender-male', label: tr('male', 'Male'), active: genderFilter === 'male', onClick: () => setGenderFilter('male') },
-        { id: 'gender-female', label: tr('female', 'Female'), active: genderFilter === 'female', onClick: () => setGenderFilter('female') },
-        { id: 'gender-other', label: tr('other', 'Other'), active: genderFilter === 'other', onClick: () => setGenderFilter('other') },
-        { id: 'gender-unspecified', label: tr('unspecified', 'Unspecified'), active: genderFilter === 'unspecified', onClick: () => setGenderFilter('unspecified') },
+        { id: 'gender-all', label: tr('all', 'All'), active: !genderPicks.length, onClick: () => setGenderPicks([]) },
+        ...([['male', 'Male'], ['female', 'Female'], ['other', 'Other'], ['unspecified', 'Unspecified']] as const).map(([value, fallback]) => (
+          { id: `gender-${value}`, label: tr(value, fallback), active: genderPicks.includes(value), onClick: () => setGenderPicks((current) => togglePick(current, value)) }
+        )),
       ],
     },
 
-  ]), [availableYears, genderFilter, groupMode, language, monthFilter, sortDirection, tr, yearFilter])
-  const activeFilterCount = countActiveFlags([yearFilter !== 'all', monthFilter !== 'all', sortDirection !== 'desc', groupMode !== 'time', genderFilter !== 'all'])
+  ]), [availableYears, genderPicks, groupMode, language, monthFilter, sortDirection, tr, yearFilter])
+  const activeFilterCount = countActiveFlags([yearFilter !== 'all', monthFilter !== 'all', sortDirection !== 'desc', groupMode !== 'time', genderPicks.length > 0])
   const toggleSectionCollapsed = (sectionId: string) => setCollapsedSections((current) => {
     const next = new Set(current)
     if (next.has(sectionId)) next.delete(sectionId)
@@ -833,13 +812,16 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
         setContacts(rows)
         // Paged response envelope -- same extraction as SuppliersTab.tsx.
         const payload = data && typeof data === 'object' && !Array.isArray(data)
-          ? data as { total?: unknown; page?: unknown; pageSize?: unknown }
+          ? data as { total?: unknown; page?: unknown; pageSize?: unknown; availableYears?: unknown }
           : null
         setDeliveryTotal(Number(payload?.total || rows.length || 0))
         if (payload) {
           setDeliveryPage(Number(payload.page || deliveryPage) || 1)
           setDeliveryPageSize(Number(payload.pageSize || deliveryPageSize) || deliveryPageSize)
         }
+        setAvailableYears(Array.isArray(payload?.availableYears)
+          ? payload.availableYears.map((value) => String(value)).filter((value) => /^\d{4}$/.test(value))
+          : getAvailableYears(rows, (contact) => contact?.created_at))
         loadedOnceRef.current = true
         setLoadError('')
       } catch (error: unknown) {
@@ -1254,7 +1236,7 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
               setMonthFilter('all')
               setSortDirection('desc')
               setGroupMode('time')
-              setGenderFilter('all')
+              setGenderPicks([])
             }}
             compact
             mobileIconOnly

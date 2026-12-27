@@ -5,6 +5,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript'
 import { canViewAcquisitionCosts } from '../src/utils/acquisitionCostAccess.ts'
+import { picksParam, togglePick } from '../src/utils/filterPicks.ts'
 
 const require = createRequire(import.meta.url)
 let user: any = { id: 4, role: 'staff', permissions: { contacts_suppliers: true, product_cost_view: true } }
@@ -73,6 +74,9 @@ function load(name: string, state: Record<string, unknown> = {}): any {
     if (id.includes('useBranchRows')) return { useBranchRows: () => [] }
     if (id.includes('stockInInvoiceBranches')) return { stockInInvoiceBranchNames: () => 'Shop', stockInReportBranchOptions: () => [] }
     if (id.includes('PaginationControls')) return { default: Pass, TopPager: Pass, DEFAULT_PAGE_SIZE: 25, clampPage: (page: number) => page }
+    if (id.includes('filterPicks')) return { picksParam, togglePick }
+    // The name choices live inside the closed Filters panel; they carry names only, never a cost.
+    if (id.includes('NamePickList')) return { nameFilterSection: () => null }
     return { default: Pass }
   }
   new Function('require', 'module', 'exports', 'testState', compiled)(mockedRequire, module, module.exports, state)

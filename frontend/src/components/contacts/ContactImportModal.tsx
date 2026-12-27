@@ -682,6 +682,11 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
                   ))}
                 </tbody>
               </table>
+              {Number(rowCount) > previewRows.length ? (
+                <p className="px-2 py-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  {tr('contacts_import_preview_first', 'First {shown} of {total} rows.').replace('{shown}', String(previewRows.length)).replace('{total}', Number(rowCount).toLocaleString('en-US'))}
+                </p>
+              ) : null}
             </div>
           ) : null
         })() : null}

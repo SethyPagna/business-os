@@ -1,15 +1,16 @@
 import CostValue from '../shared/CostValue.tsx'
 import { useApp } from '../../AppContext'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
-import AppSelect from '../shared/AppSelect.tsx'
-import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
+import FilterMenu from '../shared/FilterMenu'
+import { nameFilterSection } from './NamePickList.tsx'
+import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 import StatsRangeRow from '../shared/StatsRangeRow.tsx'
 import PaginationControls, { DEFAULT_PAGE_SIZE, TopPager } from '../shared/PaginationControls'
 import { fmtDateOnly } from '../../utils/formatters'
 import { todayStr } from '../../utils/dateHelpers.ts'
-import { useStockInInvoiceReport, groupKeyOf, LINE_PAGE_SIZE, type InvoiceGroup, type InvoiceLine } from './useStockInInvoiceReport.ts'
+import { useStockInInvoiceReport, groupKeyOf, LINE_PAGE_SIZE, type InvoiceGroup, type InvoiceLine, type ReportPayload } from './useStockInInvoiceReport.ts'
 import InvoiceLedgerSummary from './InvoiceLedgerSummary.tsx'
 import InvoiceDetailFloat from './InvoiceDetailFloat.tsx'
 import CopyableId from '../shared/CopyableId.tsx'
@@ -40,9 +41,11 @@ export default function StockInInvoicesSection({ t }: StockInInvoicesSectionProp
   const { user } = useApp() as { user: any }
   const canViewCosts = canViewAcquisitionCosts(user)
   const tr = (key: string, fallback: string): string => t(key) || fallback
-  const [branchId, setBranchId] = useState('all')
-  const [supplierKey, setSupplierKey] = useState('all')
-  const [supplierQuery, setSupplierQuery] = useState('')
+  // Several of each; an empty list is All.
+  const [branchPicks, setBranchPicks] = useState<string[]>([])
+  const [supplierPicks, setSupplierPicks] = useState<string[]>([])
+  const branchParam = picksParam(branchPicks) ?? 'all'
+  const supplierParam = picksParam(supplierPicks) ?? 'all'
   const initialToday = todayStr()
   const [fromDate, setFromDate] = useState(initialToday)
   const [toDate, setToDate] = useState(initialToday)
@@ -50,15 +53,22 @@ export default function StockInInvoicesSection({ t }: StockInInvoicesSectionProp
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
   const [refreshToken, setRefreshToken] = useState(0)
   const { data, loading, error, lineCache, detailGroup, closeGroup, openGroup, loadLines } = useStockInInvoiceReport({
-    branchId, supplierKey, fromDate, toDate, page, pageSize, refreshToken,
+    branchId: branchParam, supplierKey: supplierParam, fromDate, toDate, page, pageSize, refreshToken,
     actorKey: JSON.stringify(user ?? null), setPage,
     errorText: tr('stock_in_invoices_failed', 'Stock-in report not loaded'),
   })
 
+  // The report is emptied while a new filter loads, but the Filters panel stays open for the next tick: the choice lists are kept
+  // for the same account only.
+  const actorKey = JSON.stringify(user ?? null)
+  const metaRef = useRef<{ actorKey: string; meta: NonNullable<ReportPayload['meta']> } | null>(null)
+  if (data?.meta) metaRef.current = { actorKey, meta: data.meta }
+  const meta = metaRef.current?.actorKey === actorKey ? metaRef.current.meta : undefined
+
   const totals = data?.totals || {}
   const invoices = Array.isArray(data?.invoices) ? data!.invoices! : []
-  const branches = Array.isArray(data?.meta?.branches) ? data!.meta!.branches! : []
-  const supplierOptions = Array.isArray(data?.meta?.suppliers) ? data!.meta!.suppliers! : []
+  const branches = Array.isArray(meta?.branches) ? meta!.branches! : []
+  const supplierOptions = Array.isArray(meta?.suppliers) ? meta!.suppliers! : []
   const totalInvoices = Number(data?.total_invoices) || 0
   const branchNameById = new Map(branches.map((branch) => [String(branch.id), String(branch.name || '')]))
 
@@ -66,7 +76,6 @@ export default function StockInInvoicesSection({ t }: StockInInvoicesSectionProp
   const cost = (value: unknown, unknown = 0, lines = 0) => <CostValue value={lines > 0 && unknown >= lines ? null : value} unknownCount={unknown} fmt={money} t={t} />
   const groupCost = (group: InvoiceGroup) => cost(group.cost_usd, group.lines_without_cost, group.line_count)
   const qty = (value: unknown): string => (value == null ? '--' : String(Number(value) || 0))
-  const anyFilter = branchId !== 'all' || supplierKey !== 'all' || supplierQuery !== '' || fromDate !== '' || toDate !== ''
 
   const changeFilter = (apply: () => void) => {
     apply()
@@ -127,44 +136,32 @@ export default function StockInInvoicesSection({ t }: StockInInvoicesSectionProp
           Part 567: kept to a single scrollable line (user: "the filters
           options one row") rather than wrapping to two. */}
       <div className="flex flex-nowrap items-center gap-2 overflow-x-auto">
-        <AppSelect
-          ariaLabel={tr('branch', 'Branch')}
-          value={branchId}
-          onChange={(value) => changeFilter(() => setBranchId(value))}
-          className="min-w-[9rem]"
-          options={[
-            { value: 'all', label: tr('all_branches', 'All Branches') },
-            ...stockInReportBranchOptions(branches, tr('branch_retired_tag', 'inactive')),
+        <FilterMenu
+          label={tr('filters', 'Filters')}
+          activeCount={Number(branchPicks.length > 0) + Number(supplierPicks.length > 0)}
+          sections={[
+            {
+              id: 'branch', label: tr('branch', 'Branch'), multiple: true,
+              options: [
+                { id: 'branch-all', label: tr('all', 'All'), active: !branchPicks.length, onClick: () => changeFilter(() => setBranchPicks([])) },
+                ...stockInReportBranchOptions(branches, tr('branch_retired_tag', 'inactive')).map(({ value, label }) => (
+                  { id: value, label, active: branchPicks.includes(value), onClick: () => changeFilter(() => setBranchPicks((current) => togglePick(current, value))) }
+                )),
+              ],
+            },
+            // Names can repeat: the choice is the supplier's key.
+            nameFilterSection({
+              id: 'supplier', label: tr('supplier', 'Supplier'), t,
+              choices: [
+                { value: 'none', label: tr('no_supplier_recorded', 'No supplier') },
+                ...supplierOptions.filter((option) => option.key !== 'none').map((option) => ({ value: option.key, label: String(option.name || option.key) })),
+              ],
+              picks: supplierPicks, onChange: (next) => changeFilter(() => setSupplierPicks(next)),
+            }),
           ]}
+          onClear={() => changeFilter(() => { setBranchPicks([]); setSupplierPicks([]); setFromDate(''); setToDate('') })}
+          compact
         />
-        <SuggestionTextInput
-          id="stock-in-invoice-supplier"
-          ariaLabel={tr('supplier', 'Supplier')}
-          value={supplierQuery}
-          onChange={(value, option) => changeFilter(() => {
-            // Names can repeat: only a picked row supplies the filter key.
-            // Typing/clearing releases the old filter while searching options.
-            setSupplierQuery(option?.payload === 'all' ? '' : value)
-            setSupplierKey(option ? String(option.payload) : 'all')
-          })}
-          className="min-w-[11rem]"
-          inputClassName="input h-9 w-full text-xs"
-          placeholder={tr('all_suppliers', 'All Suppliers')}
-          options={[
-            { value: tr('all_suppliers', 'All Suppliers'), key: 'all', payload: 'all' },
-            { value: tr('no_supplier_recorded', 'No supplier'), key: 'none', payload: 'none' },
-            ...supplierOptions.map((option) => ({ value: String(option.name || option.key), key: option.key, payload: option.key, selected: supplierKey === option.key })),
-          ]}
-        />
-        {anyFilter ? (
-          <button
-            type="button"
-            className="btn-secondary py-1 text-xs"
-            onClick={() => changeFilter(() => { setBranchId('all'); setSupplierKey('all'); setSupplierQuery(''); setFromDate(''); setToDate('') })}
-          >
-            {tr('clear', 'Clear')}
-          </button>
-        ) : null}
       </div>
       </div>
 
@@ -195,7 +192,7 @@ export default function StockInInvoicesSection({ t }: StockInInvoicesSectionProp
               {tr('purchase_cost_partial_hint', 'Some received dates have no recorded quantity/cost yet (received before tracking, or cost unknown) -- the totals above only count received dates where both are known:')} {totals.lines_without_cost}
             </div>
           ) : null}
-          {branchId !== 'all' && Number(totals.invoices_without_branch) > 0 ? (
+          {branchPicks.length > 0 && Number(totals.invoices_without_branch) > 0 ? (
             <div className="text-[11px] text-amber-700 dark:text-amber-300">
               {tr('stock_in_invoices_no_branch_note', 'Invoices with no recorded receiving branch are not shown under this branch filter:')} {totals.invoices_without_branch}
             </div>

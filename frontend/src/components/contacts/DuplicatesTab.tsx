@@ -18,6 +18,7 @@ import type { ContactDuplicateCluster, ContactDuplicateSeverity, ContactTableKin
 import { contactHistoryParts, createContactResolveAdapter } from './contactResolveAdapter.ts'
 import SaleLinkConflictsSection, { type SaleLinkToolbarControls } from './SaleLinkConflictsSection'
 import { useApp } from '../../AppContext.tsx'
+import { togglePick } from '../../utils/filterPicks.ts'
 import PaginationControls, { DEFAULT_PAGE_SIZE, paginateItems, TopPager } from '../shared/PaginationControls.tsx'
 import {
   RESTORE_WORK_EVENT,
@@ -255,7 +256,8 @@ export default function DuplicatesTab({ t, notify, active = true, includeSupplie
   const [loading, setLoading] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [search, setSearch] = useState('')
-  const [severityFilter, setSeverityFilter] = useState<ContactDuplicateSeverity | 'all'>('all')
+  // Several types at once; an empty list is All.
+  const [severityPicks, setSeverityPicks] = useState<string[]>([])
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
   // Reveal already-kept (dismissed) clusters alongside the open queue so a
@@ -533,20 +535,20 @@ export default function DuplicatesTab({ t, notify, active = true, includeSupplie
 
   const normalizedSearch = search.trim().toLowerCase()
   const visibleClusters = useMemo(() => clusters.filter((cluster) => {
-    if (severityFilter !== 'all' && cluster.severity !== severityFilter) return false
+    if (severityPicks.length && !severityPicks.includes(cluster.severity)) return false
     if (!normalizedSearch) return true
     const haystack = [
       cluster.value,
       ...cluster.contacts.flatMap((c) => [c.name, c.phone, c.membershipNumber]),
     ].filter(Boolean).join(' ').toLowerCase()
     return haystack.includes(normalizedSearch)
-  }), [clusters, normalizedSearch, severityFilter])
+  }), [clusters, normalizedSearch, severityPicks])
   const pagedClusters = useMemo(
     () => paginateItems(visibleClusters, page, pageSize),
     [page, pageSize, visibleClusters],
   )
 
-  useEffect(() => { setPage(1) }, [normalizedSearch, severityFilter, showKept, table])
+  useEffect(() => { setPage(1) }, [normalizedSearch, severityPicks, showKept, table])
 
   const counts = useMemo(() => {
     const result = { phone_conflict: 0, exact_match: 0, name_only: 0 }
@@ -575,10 +577,15 @@ export default function DuplicatesTab({ t, notify, active = true, includeSupplie
             { label: t('link_conflicts_section') || 'Sale links', icon: saleLinksActive ? <Check className="h-4 w-4" /> : undefined, onClick: () => setSaleLinksActive(true) },
           ]}
         />
-        <FilterMenu label={t('filters') || 'Filters'} iconOnly large activeCount={Number(controls.showKept) + Number(!saleLinksActive && severityFilter !== 'all')} sections={[
-          !saleLinksActive && { id: 'type', label: t('type') || 'Type', options: (['all', 'phone_conflict', 'exact_match', 'name_only'] as const).map(severity => {
+        <FilterMenu label={t('filters') || 'Filters'} iconOnly large activeCount={Number(controls.showKept) + Number(!saleLinksActive && severityPicks.length > 0)} sections={[
+          !saleLinksActive && { id: 'type', label: t('type') || 'Type', multiple: true, options: (['all', 'phone_conflict', 'exact_match', 'name_only'] as const).map(severity => {
             const [key, fallback] = severity === 'all' ? ['all_severities', 'All'] : SEVERITY_LABEL_KEY[severity]
-            return { id: severity, label: `${t(key) || fallback}${severity !== 'all' ? ` · ${counts[severity]}` : ''}`, active: severityFilter === severity, onClick: () => setSeverityFilter(severity) }
+            return {
+              id: severity,
+              label: `${t(key) || fallback}${severity !== 'all' ? ` · ${counts[severity]}` : ''}`,
+              active: severity === 'all' ? !severityPicks.length : severityPicks.includes(severity),
+              onClick: () => setSeverityPicks((current) => severity === 'all' ? [] : togglePick(current, severity)),
+            }
           }) },
           { id: 'show-kept', label: t('show_kept') || 'Show kept', options: [
             { id: 'no', label: t('no') || 'No', active: !controls.showKept, onClick: () => controls.setShowKept(false) },

@@ -1,8 +1,9 @@
 import { useApp } from '../../AppContext'
 import type { AppContextCoreValue } from '../../app/AppContextCore.tsx'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import AppSelect from '../shared/AppSelect.tsx'
-import SuggestionTextInput, { type SuggestionOption } from '../shared/SuggestionTextInput.tsx'
+import { useEffect, useRef, useState } from 'react'
+import FilterMenu from '../shared/FilterMenu'
+import { nameFilterSection } from './NamePickList.tsx'
+import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 import StatsRangeRow from '../shared/StatsRangeRow.tsx'
 import { invoiceRangeParams } from '../../utils/invoiceRangeParams.ts'
 import type { ContinuousRange } from '../../utils/continuousRangeParams.ts'
@@ -81,14 +82,9 @@ const AR_OPTIONAL_COLUMNS: TableColumnDef[] = [
 export default function ArInvoicesSection({ t }: ArInvoicesSectionProps) {
   const { notify } = useApp() as Pick<AppContextCoreValue, 'notify'>
   const tr = (key: string, fallback: string): string => t(key) || fallback
-  const [customer, setCustomer] = useState('all')
-  // P11-13: the customer filter is a search box that lists its options (the
-  // standing rule every picker in the app follows), not a click-to-open menu
-  // with nothing typeable. `customerQuery` is the text actually shown in the
-  // box; it stays in sync with `customer` (the value sent to the server) via
-  // the effect below, and diverges only while the operator is mid-type.
-  const [customerQuery, setCustomerQuery] = useState('')
-  const [status, setStatus] = useState('all')
+  // Several of each; an empty list is All.
+  const [customerPicks, setCustomerPicks] = useState<string[]>([])
+  const [statusPicks, setStatusPicks] = useState<string[]>([])
   // P3-10: ALL TIME on first open, not Today -- same reason as the AP ledger
   // it mirrors. `customer_receivables` is the legacy AR import (migration
   // 0094) and nothing writes a row dated today, so Today opened the section
@@ -124,8 +120,8 @@ export default function ArInvoicesSection({ t }: ArInvoicesSectionProps) {
     setLoading(true)
     setError('')
     getCustomerReceivables({
-      customer: customer === 'all' ? '' : customer,
-      status: status === 'all' ? '' : status,
+      customer: picksParam(customerPicks) ?? '',
+      status: picksParam(statusPicks) ?? '',
       ...invoiceRangeParams({ startDate: fromDate, endDate: toDate, startTime, endTime }),
       page,
       page_size: pageSize,
@@ -148,7 +144,7 @@ export default function ArInvoicesSection({ t }: ArInvoicesSectionProps) {
         if (aliveRef.current && requestRef.current === requestId) setLoading(false)
       })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [customer, status, fromDate, toDate, startTime, endTime, page, pageSize, refreshToken])
+  }, [customerPicks, statusPicks, fromDate, toDate, startTime, endTime, page, pageSize, refreshToken])
 
   const totals = data?.totals || {}
   const invoices = Array.isArray(data?.invoices) ? data!.invoices! : []
@@ -156,29 +152,7 @@ export default function ArInvoicesSection({ t }: ArInvoicesSectionProps) {
   const totalInvoices = Number(data?.total_invoices) || 0
   const ledgerReady = data?.ledger_ready !== false
 
-  // Keep the search box's text in sync with the applied filter (e.g. after
-  // "Clear", or once the option list arrives and can resolve the display
-  // name for an already-applied key). Never fires while the operator is
-  // mid-type: the box's own onChange is the only writer during that window.
-  useEffect(() => {
-    if (customer === 'all') { setCustomerQuery(''); return }
-    const match = customerOptions.find((option) => option.key === customer)
-    if (match) setCustomerQuery(String(match.name || match.key))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [customer, customerOptions.length])
-
-  const customerSuggestionOptions = useMemo<SuggestionOption[]>(
-    () => customerOptions.map((option) => ({
-      value: String(option.name || option.key),
-      key: option.key,
-      payload: option.key,
-      selected: customer === option.key,
-    })),
-    [customerOptions, customer],
-  )
-
   const money = (value: unknown): string => `$${(Number(value) || 0).toFixed(2)}`
-  const anyFilter = customer !== 'all' || status !== 'all' || fromDate !== '' || toDate !== '' || startTime !== '' || endTime !== ''
   // The open receivable may not survive the new filter, so the float closes
   // with the list it was opened from rather than outliving its row.
   const changeFilter = (apply: () => void) => { apply(); setPage(1); setDetail(null) }
@@ -234,42 +208,28 @@ export default function ArInvoicesSection({ t }: ArInvoicesSectionProps) {
       />
       <p className="text-xs text-gray-500 dark:text-gray-400">{tr('invoice_unknown_time_included', 'Invoices without a recorded time remain included for the selected dates.')}</p>
       <div className="flex flex-nowrap items-center gap-2 overflow-x-auto">
-        {/* P11-13: a search box that also lists its options, matching the
-            standing picker rule -- typing filters, an empty focus lists
-            every customer, and picking or clearing applies the filter. */}
-        <SuggestionTextInput
-          id="ar-customer-filter"
-          ariaLabel={tr('customer', 'Customer')}
-          value={customerQuery}
-          options={customerSuggestionOptions}
-          className="min-w-[11rem]"
-          inputClassName="input h-9 w-full text-xs"
-          placeholder={tr('all_customers', 'All Customers')}
-          onChange={(next, option) => {
-            setCustomerQuery(next)
-            if (option) { changeFilter(() => setCustomer(String(option.payload))); return }
-            if (!next.trim()) { changeFilter(() => setCustomer('all')); return }
-            const exact = customerOptions.find((row) => String(row.name || row.key).trim().toLowerCase() === next.trim().toLowerCase())
-            if (exact) changeFilter(() => setCustomer(exact.key))
-          }}
-        />
-        <AppSelect
-          ariaLabel={tr('status', 'Status')}
-          value={status}
-          onChange={(value) => changeFilter(() => setStatus(value))}
-          className="min-w-[9rem]"
-          options={[
-            { value: 'all', label: tr('all', 'All') },
-            { value: 'outstanding', label: tr('ar_outstanding', 'Owed') },
-            { value: 'overpaid', label: tr('ar_overpaid', 'Customer balance') },
-            { value: 'settled', label: tr('paid', 'Paid') },
+        <FilterMenu
+          label={tr('filters', 'Filters')}
+          activeCount={Number(customerPicks.length > 0) + Number(statusPicks.length > 0)}
+          sections={[
+            nameFilterSection({
+              id: 'customer', label: tr('customer', 'Customer'), t,
+              choices: customerOptions.map((option) => ({ value: option.key, label: String(option.name || option.key) })),
+              picks: customerPicks, onChange: (next) => changeFilter(() => setCustomerPicks(next)),
+            }),
+            {
+              id: 'status', label: tr('status', 'Status'), multiple: true,
+              options: [
+                { id: 'status-all', label: tr('all', 'All'), active: !statusPicks.length, onClick: () => changeFilter(() => setStatusPicks([])) },
+                ...([['outstanding', tr('ar_outstanding', 'Owed')], ['overpaid', tr('ar_overpaid', 'Customer balance')], ['settled', tr('paid', 'Paid')]] as const).map(([value, label]) => (
+                  { id: value, label, active: statusPicks.includes(value), onClick: () => changeFilter(() => setStatusPicks((current) => togglePick(current, value))) }
+                )),
+              ],
+            },
           ]}
+          onClear={() => changeFilter(() => { setCustomerPicks([]); setStatusPicks([]); setFromDate(''); setToDate(''); setStartTime(''); setEndTime('') })}
+          compact
         />
-        {anyFilter ? (
-          <button type="button" className="btn-secondary py-1 text-xs" onClick={() => changeFilter(() => { setCustomer('all'); setStatus('all'); setFromDate(''); setToDate(''); setStartTime(''); setEndTime('') })}>
-            {tr('clear', 'Clear')}
-          </button>
-        ) : null}
         <ColumnChooser
           columns={chooserColumns}
           isVisible={cols.isVisible}

@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom'
 import Search from 'lucide-react/dist/esm/icons/search.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { nextSuggestionIndex } from '../../utils/suggestionMatching.ts'
+import { useApp } from '../../AppContext.tsx'
+import { shownOfText } from './NamePickList.tsx'
 
 // Generic contact shape this picker needs -- customers/suppliers/delivery
 // contacts all satisfy this already (see CustomerRow/SupplierRow/
@@ -26,6 +28,8 @@ type ContactPickerProps = {
   disabled?: boolean
   emptyLabel?: string
   maxResults?: number
+  /** How many contacts there are when the server sent only some of them (`truncated`). */
+  total?: number
 }
 
 function normalize(value: unknown): string {
@@ -49,7 +53,9 @@ export default function ContactPicker({
   disabled = false,
   emptyLabel = 'No matches',
   maxResults = 8,
+  total,
 }: ContactPickerProps) {
+  const { t } = useApp() as { t: (key: string) => string | undefined }
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [cursor, setCursor] = useState(-1)
@@ -71,13 +77,14 @@ export default function ContactPicker({
   // name-sorted lists -- see contactReadTransport.ts's `ORDER BY
   // lower(name)` on every contact GET) so the list isn't empty on first
   // focus the way POS's own search-only autocomplete is.
-  const results = useMemo(() => {
+  const pool = useMemo(() => {
     const q = normalize(query)
-    const pool = !q
+    return !q
       ? contacts
       : contacts.filter((c) => normalize(c.name).includes(q) || normalize(c.phone).includes(q) || normalize(c.membership_number).includes(q))
-    return pool.slice(0, maxResults)
-  }, [contacts, query, maxResults])
+  }, [contacts, query])
+  const results = useMemo(() => pool.slice(0, maxResults), [pool, maxResults])
+  const matching = query.trim() ? pool.length : Math.max(pool.length, Number(total) || 0)
 
   // A cursor left pointing past the end of a shrinking list would make Enter
   // take a row the operator is no longer looking at -- same clamp as
@@ -245,6 +252,7 @@ export default function ContactPicker({
               {contact.phone ? <span className="shrink-0 text-xs text-gray-400">{contact.phone}</span> : null}
             </button>
           ))}
+          {matching > results.length ? <p className="px-3 py-1.5 text-xs text-gray-500 dark:text-gray-400">{shownOfText(t, results.length, matching)}</p> : null}
         </div>,
         document.body,
       )}

@@ -59,14 +59,14 @@ runTest('an invoice keeps the origin it was recorded with: never relabelled to t
 
 runTest('the Worker still accepts only the legacy literals (if this changes, the mapping must be revisited)', () => {
   const worker = read('../../cloudflare/src/routes/contacts.ts')
-  assert.match(worker, /if \(branch === 'warehouse' \|\| branch === 'shop'\) \{\s*conditions\.push\('si\.source_branch = @branch'\)/)
+  assert.match(worker, /const AP_BRANCH_CONDITIONS = \{ warehouse: `si\.source_branch = 'warehouse'`, shop: `si\.source_branch = 'shop'` \}/)
   assert.match(read('../../cloudflare/migrations/0223_branch_lifecycle_identity.sql'), /canonical_key TEXT CHECK \(canonical_key IS NULL OR canonical_key IN \('shop', 'warehouse'\)\)/, 'canonical_key is constrained to the same two literals')
 })
 
 runTest('the section builds its filter from the helper, with no literal Shop/Warehouse options left', () => {
   const section = read('../src/components/contacts/ApInvoicesSection.tsx')
   assert.match(section, /const branchFilterOptions = apInvoiceBranchOptions\(branchRows, apBranchLabels\)/)
-  assert.match(section, /\.\.\.branchFilterOptions,/)
+  assert.match(section, /\.\.\.branchFilterOptions\.map\(\(\{ value, label \}\) => \(/)
   assert.doesNotMatch(section, /\{ value: 'warehouse', label:/)
   assert.doesNotMatch(section, /\{ value: 'shop', label:/)
   assert.match(section, /const branchLabel = \(value: string\): string => apInvoiceRecordedBranchLabel\(value, apBranchLabels\)/)

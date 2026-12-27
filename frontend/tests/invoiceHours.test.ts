@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import test from 'node:test'
 import { transformSync } from 'esbuild'
 import { invoiceRangeParams } from '../src/utils/invoiceRangeParams.ts'
+import { picksParam } from '../src/utils/filterPicks.ts'
 
 const read = (name: string) => fs.readFileSync(new URL(`../src/components/contacts/${name}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n')
 for (const [file, api] of [['ApInvoicesSection.tsx', 'getSupplierApInvoices'], ['ArInvoicesSection.tsx', 'getCustomerReceivables']]) {
@@ -34,7 +35,7 @@ for (const [file, api] of [['ApInvoicesSection.tsx', 'getSupplierApInvoices'], [
     const create = new Function('ctx', `with(ctx){${code}}`)
     const context = {
       useEffect: (fn: () => unknown) => fn(), aliveRef: { current: true }, requestRef: { current: 0 },
-      setLoading() {}, setError() {}, setPage() {}, setData() {}, branch: 'all', supplier: 'all', customer: 'all', status: 'all', page: 1, pageSize: 20, refreshToken: 0,
+      setLoading() {}, setError() {}, setPage() {}, setData() {}, branchPicks: [], supplierPicks: [], customerPicks: [], statusPicks: [], picksParam, page: 1, pageSize: 20, refreshToken: 0,
       invoiceRangeParams, tr: (_: string, fallback: string) => fallback,
       [api]: async (params: any) => { sent = params; return { total_invoices: 3 } }, clampPage: (page: number) => page,
     }

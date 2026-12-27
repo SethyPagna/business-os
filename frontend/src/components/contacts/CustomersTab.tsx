@@ -50,6 +50,7 @@ import { contactWriteAccess, isContactFormAllowed } from './contactWriteAccess.t
 import { contactBulkKeptMessage, customerRowShowsHistory, isContactHistoryRefusal, localizeContactHistoryRefusal } from './deliveryRefusal'
 import { effectivePermissions, type PermissionUser } from '../../utils/permissions.ts'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
+import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 
 type TranslateFn = (key: string) => string | undefined
 type NotifyFn = (message: string, tone?: string) => void
@@ -412,7 +413,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
   const [availableYears, setAvailableYears] = useState<string[]>([])
   const [yearFilter, setYearFilter] = useState('all')
   const [monthFilter, setMonthFilter] = useState('all')
-  const [genderFilter, setGenderFilter] = useState('all')
+  const [genderPicks, setGenderPicks] = useState<string[]>([])
   // Unified sort (listSort.ts spec, now driven from the filter menu -- Part
   // 567 moved the "arrange by" controls off the visible SortChip and into the
   // FilterMenu Sort/Group sections). The spec drives BOTH the server query's
@@ -439,11 +440,11 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
     search: deferredSearch.trim() || undefined,
     year: yearFilter !== 'all' ? yearFilter : undefined,
     month: yearFilter !== 'all' && monthFilter !== 'all' ? monthFilter : undefined,
-    gender: genderFilter !== 'all' ? genderFilter : undefined,
+    gender: picksParam(genderPicks),
     // Server-side ORDER BY (see CUSTOMER_SORT_FIELD_DEFS' comment).
     sort: customerSortSpec.field === 'date' ? 'created' : 'name',
     dir: customerSortSpec.direction,
-  }), [customerSortSpec, deferredSearch, genderFilter, monthFilter, yearFilter])
+  }), [customerSortSpec, deferredSearch, genderPicks, monthFilter, yearFilter])
   // A sort change re-orders the whole result set -- start back at page 1.
   useEffect(() => { setCustomerPage(1) }, [customerSortSpec])
   const customerQuery = useMemo(() => ({
@@ -598,16 +599,17 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
     {
       id: 'gender',
       label: tr(t, 'gender', 'Gender'),
+      multiple: true,
       options: [
-        { id: 'gender-all', label: tr(t, 'all', 'All'), active: genderFilter === 'all', onClick: () => setGenderFilter('all') },
-        { id: 'gender-male', label: tr(t, 'male', 'Male'), active: genderFilter === 'male', onClick: () => setGenderFilter('male') },
-        { id: 'gender-female', label: tr(t, 'female', 'Female'), active: genderFilter === 'female', onClick: () => setGenderFilter('female') },
-        { id: 'gender-other', label: tr(t, 'other', 'Other'), active: genderFilter === 'other', onClick: () => setGenderFilter('other') },
-        { id: 'gender-unspecified', label: tr(t, 'no_gender', 'No gender'), active: genderFilter === 'unspecified', onClick: () => setGenderFilter('unspecified') },
+        { id: 'gender-all', label: tr(t, 'all', 'All'), active: !genderPicks.length, onClick: () => setGenderPicks([]) },
+        ...([['male', 'Male'], ['female', 'Female'], ['other', 'Other']] as const).map(([value, fallback]) => (
+          { id: `gender-${value}`, label: tr(t, value, fallback), active: genderPicks.includes(value), onClick: () => setGenderPicks((current) => togglePick(current, value)) }
+        )),
+        { id: 'gender-unspecified', label: tr(t, 'no_gender', 'No gender'), active: genderPicks.includes('unspecified'), onClick: () => setGenderPicks((current) => togglePick(current, 'unspecified')) },
       ],
     },
 
-  ]), [availableYears, customerSortSpec, genderFilter, language, monthFilter, t, yearFilter])
+  ]), [availableYears, customerSortSpec, genderPicks, language, monthFilter, t, yearFilter])
   const displayContactFilterSections = useMemo(() => (
     contactFilterSections.map((section) => {
       if (section.id !== 'group') return section
@@ -621,7 +623,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
       }
     })
   ), [contactFilterSections, t])
-  const activeFilterCount = countActiveFlags([yearFilter !== 'all', monthFilter !== 'all', genderFilter !== 'all', customerSortSpec.direction !== 'desc', customerSortSpec.field !== 'date'])
+  const activeFilterCount = countActiveFlags([yearFilter !== 'all', monthFilter !== 'all', genderPicks.length > 0, customerSortSpec.direction !== 'desc', customerSortSpec.field !== 'date'])
   const hasActiveCustomerSearchOrFilters = deferredSearch.trim().length > 0 || activeFilterCount > 0
   const toggleSectionCollapsed = (sectionId: string) => setCollapsedSections((current) => {
     const next = new Set(current)
@@ -1201,7 +1203,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
               setYearFilter('all')
               setMonthFilter('all')
               setCustomerSortSpec({ field: 'date', direction: 'desc' })
-              setGenderFilter('all')
+              setGenderPicks([])
             }}
             compact
             mobileIconOnly
