@@ -27,7 +27,7 @@ import {
   normalizeStockAction, resolveRefundUnitPrice, matchRefundSaleLine, recordedSoldLinesForReplacement, RefundSaleLineError, type RefundSaleLine, damagedReturnParts, planReturnedDates, ReturnLotRequiredError,
   reverseDamagedLots, planReplacementStock, listOpenDamagedLots,
   ConsumedDamagedStockError, DAMAGE_IN_MOVEMENT, DAMAGE_REVERSAL_MOVEMENT,
-  REPLACEMENT_OUT_MOVEMENT, backToReceivedDateStatements, resolveDamagedReturnChoice, planDamagedReturnLine, raisesReturnWithoutSale, wentBackToDamagedStock,
+  REPLACEMENT_OUT_MOVEMENT, backToReceivedDateStatements, planSupplierReturnLines, resolveDamagedReturnChoice, planDamagedReturnLine, raisesReturnWithoutSale, wentBackToDamagedStock,
 } from '../lib/returnsStock'
 import { uniqueBusinessDateTimeNumber } from '../lib/receiptNumber'
 import { computeSaleTotals } from '../lib/saleTotals'
@@ -2824,11 +2824,15 @@ app.post('/supplier', async (c) => {
 
   // A line with no recorded cost makes the return's cost, the default compensation and the loss unknown (null),
   // never a loss of 0. A recorded cost of 0 is a real cost.
+  const linePlans = await planSupplierReturnLines(db, { id: body.supplier_id, name: body.supplier_name }, body.items.map((item) => ({
+    productId: Number(item.product_id), branchId: Number(item.branch_id || body.branch_id), quantity: toNumber(item.quantity, 0),
+    unitCostUsd: firstRecordedCost(item.cost_price_usd, item.unit_cost_usd),
+  })))
   let totalCostUsd: number | null = 0
   let totalCostKhr: number | null = 0
-  for (const item of body.items) {
+  for (const [itemIndex, item] of body.items.entries()) {
     const qty = toNumber(item.quantity, 0)
-    const costUsd = firstRecordedCost(item.cost_price_usd, item.unit_cost_usd)
+    const costUsd = linePlans[itemIndex].unitCostUsd
     const costKhr = firstRecordedCost(item.cost_price_khr, item.unit_cost_khr)
     totalCostUsd = totalCostUsd === null || costUsd === null ? null : totalCostUsd + qty * costUsd
     totalCostKhr = totalCostKhr === null || costKhr === null ? null : totalCostKhr + qty * costKhr
@@ -2915,14 +2919,6 @@ app.post('/supplier', async (c) => {
       ...(supplierEffectGuard ? [supplierEffectGuard, { sql: 'DELETE FROM sale_bulk_guards', params: {} }] : []), returnHeaderStatement]
     const touchedProductIds = new Set<number>()
     const supplierPerItemBatchSplits: ReturnBatchSplit[][] = []
-    // Draw the deducted units out of the product's active lots FIFO, same as a
-    // sale of a no-lot line, so a supplier return of a batch-tracked product
-    // keeps branch_batch_stock in step with branch_stock instead of leaving the
-    // lot ledger high (a product×branch lot drift). Fetched once for the return.
-    const supplierFifoLots = await readFifoLotAvailabilityForCart(
-      db,
-      body.items.map((i) => ({ productId: Number(i.product_id), branchId: Number(i.branch_id || body.branch_id || 0) })),
-    )
     // Part-77 (oversell-clamp audit): validate availability BEFORE composing
     // the deduction — a supplier return can never send back more units than
     // the branch holds, and the old MAX(0, ...) clamp silently floored the
@@ -2951,9 +2947,9 @@ app.post('/supplier', async (c) => {
       }
       supplierAvailability.set(availabilityKey, remaining - qty)
     }
-    for (const item of body.items) {
+    for (const [itemIndex, item] of body.items.entries()) {
       const qty = toNumber(item.quantity, 0)
-      const unitCostUsd = firstRecordedCost(item.cost_price_usd, item.unit_cost_usd)
+      const unitCostUsd = linePlans[itemIndex].unitCostUsd
       const unitCostKhr = firstRecordedCost(item.cost_price_khr, item.unit_cost_khr)
       const totalUsd = unitCostUsd === null ? null : Number((qty * unitCostUsd).toFixed(2))
       const totalKhr = unitCostKhr === null ? null : Math.round(qty * unitCostKhr)
@@ -2985,24 +2981,11 @@ app.post('/supplier', async (c) => {
               ON CONFLICT(product_id, branch_id) DO UPDATE SET quantity = branch_stock.quantity - @quantity`,
         params: { product_id: item.product_id, branch_id: itemBranchId, quantity: qty },
       })
-      // Lot-ledger parity: pull the same units out of the product's active lots
-      // FIFO, strict for the same reason as the aggregate above (takes are
-      // bounded by the just-read availability, so only a race can overdraw --
-      // abort, don't clamp). The shared
-      // availability is consumed so a second line of the same product at this
-      // branch can't double-take a lot; any uncovered remainder is legacy
-      // unlotted stock that rides branch_stock alone, matching the bump above.
-      let supplierReturnTakes: Array<{ batchId: number; quantity: number }> = []
-      if (itemBranchId) {
-        const lots = supplierFifoLots.get(`${item.product_id}:${itemBranchId}`) || []
-        const { takes } = allocateAcrossLots(lots, qty)
-        supplierReturnTakes = takes
-        for (const take of takes) {
-          const lot = lots.find((entry) => entry.batchId === take.batchId)
-          if (lot) lot.available -= take.quantity
-          statements.push(decrementBatchStockStrictStatement(take.batchId, itemBranchId, take.quantity))
-        }
-      }
+      // The received dates give up the same units, strictly for the same reason:
+      // only a race can overdraw, and that aborts. Units under no date are
+      // legacy stock that rides branch_stock alone.
+      const supplierReturnTakes = linePlans[itemIndex].takes
+      if (itemBranchId) for (const take of supplierReturnTakes) statements.push(decrementBatchStockStrictStatement(take.batchId, itemBranchId, take.quantity))
       supplierPerItemBatchSplits.push(supplierReturnTakes.map((take) => ({
         batchId: take.batchId,
         branchId: itemBranchId,
