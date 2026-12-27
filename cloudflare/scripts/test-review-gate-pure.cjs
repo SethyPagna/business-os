@@ -255,6 +255,7 @@ const reviewApply = loadReal('lib/reviewApply.ts', {
 })
 
 const feesRoute = loadReal('routes/fees.ts', { '../lib/schemaObjectProbe': require('./harness/schema_object_probe.cjs'),
+  '../lib/filterPicks': loadReal('lib/filterPicks.ts'),
   // CUTOVER-LR: fees.ts resolves a disabled-branch redirect through the real branchEffect module.
   '../lib/branchEffect': loadReal('lib/branchEffect.ts', { './branchRoles': branchRoles, './sqlBinding': loadReal('lib/sqlBinding.ts') }),
   '../lib/moneyPrecision': loadReal('lib/moneyPrecision.ts'),

@@ -23,9 +23,10 @@ import {
   normalizeFeeTypeName,
   queryFeeList,
   resolveFeeType,
-  resolveFeeTypeFilter,
+  branchIdPicks,
   type FeeListPage,
 } from './fees'
+import { anyOfSql, filterNames } from '../lib/filterPicks'
 import type { Env } from '../index'
 
 // The Expenses page's second half (6.0.1053): the label and type catalogs an operator can add to, rename and archive, and the
@@ -586,6 +587,7 @@ type SaleDeliveryRow = {
   branch_name: string | null
   delivery_contact_id: number | null
   delivery_contact_name: string | null
+  cashier_name: string | null
   amount_usd: number
   amount_khr: number
   /** datetime(created_at): present only on the keyed statement (the export cursor's middle sort key). */
@@ -606,7 +608,7 @@ const roundKhr = (value: number): number => Math.round(value / 100) * 100
  * cancelled-sale rules are whereActiveSales' own (the clause every kernel report reads). Null when the filters exclude every
  * sale row (a type filter other than delivery).
  */
-export async function saleScope(db: Db, query: Record<string, string>, narrow: boolean): Promise<SaleScope | null> {
+export async function saleScope(_db: Db, query: Record<string, string>, narrow: boolean): Promise<SaleScope | null> {
   const range = feeRangePredicate(query)
   const filters: SalesFilters = {
     startDate: String(query.from || query.startDate || '').trim() || null,
@@ -630,17 +632,17 @@ export async function saleScope(db: Db, query: Record<string, string>, narrow: b
   // also read `0x1`, `1e0` and `1.0` as branch 1), the same rule as the expense half; anything else matches no sale, as `branch_id = 'abc'` always did.
   const branchText = String(query.branch_id || query.branchId || '').trim()
   if (branchText) {
-    const branchId = /^\d+$/.test(branchText) ? Number(branchText) : Number.NaN
-    if (Number.isSafeInteger(branchId) && branchId > 0) {
-      clauses.push('+sales.branch_id = @saleBranchId')
-      params.saleBranchId = branchId
+    const branchIds = branchIdPicks(branchText).filter((id) => id > 0)
+    if (branchIds.length) {
+      clauses.push(anyOfSql('+sales.branch_id', 'saleBranchId', branchIds, params))
     } else {
       clauses.push('1 = 0')
     }
   }
   if (narrow) {
-    const type = String(query.fee_type || '').trim()
-    if (type && type !== 'all' && await resolveFeeTypeFilter(db, type) !== 'delivery') return null
+    // A courier row is type 'delivery', a built-in name no custom type can take, so no catalog read is needed to know it.
+    const types = filterNames(query.fee_type)
+    if (types.length && !types.some((type) => type.toLowerCase() === 'delivery')) return null
     const search = String(query.search || '').trim()
     if (search) {
       clauses.push("(sales.receipt_number LIKE @saleSearch OR sales.delivery_contact_name LIKE @saleSearch OR 'delivery' LIKE @saleSearch)")
@@ -679,7 +681,7 @@ export function saleDeliveryRowsSql(scope: SaleScope, keyed = false): string {
   return `
     SELECT sales.id, sales.receipt_number, sales.created_at, ${localDateExpr('sales.created_at')} AS d, sales.branch_id,${keyed ? ' datetime(sales.created_at) AS dt,' : ''}
       COALESCE(NULLIF(TRIM(sales.branch_name), ''), b.name) AS branch_name,
-      sales.delivery_contact_id, NULLIF(TRIM(sales.delivery_contact_name), '') AS delivery_contact_name,
+      sales.delivery_contact_id, NULLIF(TRIM(sales.delivery_contact_name), '') AS delivery_contact_name, NULLIF(TRIM(sales.cashier_name), '') AS cashier_name,
       ${expressions.usd} AS amount_usd, ${expressions.khr} AS amount_khr
     FROM sales
     LEFT JOIN branches b ON b.id = sales.branch_id
@@ -767,6 +769,8 @@ const saleRowOut = (row: SaleDeliveryRow) => ({
   notes: null,
   created_by: null,
   created_by_name: null,
+  // Who rang up the sale; created_by stays null because nobody typed this row as an expense.
+  cashier_name: row.cashier_name ?? null,
   created_at: row.created_at,
   updated_at: row.created_at,
 })

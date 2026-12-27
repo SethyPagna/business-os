@@ -229,13 +229,15 @@ async function scenario(w) {
       const report = (await w.request('GET', `/api/fees/report?startDate=2026-10-10&endDate=2026-10-12&branchId=${same}&include=sales`, undefined, U.full)).json
       assert.deepEqual([report.totals, report.sale_delivery], [oneReport.totals, oneReport.sale_delivery], `report branchId=${same} is branch 1`)
     }
-    for (const bad of ['0x1', '0X1', '1e0', '1E0', '1.0', '1.', '.1', '%2B1', '-1', '1_0', '1,0', '%D9%A1', 'abc', '1abc', '0', '99999999999999999999']) {
+    for (const bad of ['0x1', '0X1', '1e0', '1E0', '1.0', '1.', '.1', '%2B1', '-1', '1_0', '%D9%A1', 'abc', '1abc', '0', '99999999999999999999']) {
       const r = (await list(`${RANGE}&branch_id=${bad}&source=all`)).json
       assert.deepEqual([r.fees.length, r.total, r.sale_delivery.count], [0, 0, 0], `list branch_id=${bad} matches nothing in either half`)
       assert.equal((await list(`${RANGE}&branch_id=${bad}`)).json.total, 0, `the old list, branch_id=${bad}`)
       const report = (await w.request('GET', `/api/fees/report?startDate=2026-10-10&endDate=2026-10-12&branchId=${bad}&include=sales`, undefined, U.full)).json
       assert.deepEqual([report.totals.count, report.sale_delivery.count], [0, 0], `report branchId=${bad} matches nothing in either half`)
     }
+    // a comma is a list of choices (6.0.3911): 1 and 0 read as branch 1, since 0 names no branch
+    assert.deepEqual(ids((await list(`${RANGE}&branch_id=1,0&source=all`)).json.fees), ids(one.fees))
   })
 
   await check('exact time window: sale rows follow createdFrom/createdTo (entry time), like the expense half', async () => {
@@ -481,21 +483,21 @@ async function scenarioPlanFees(patches = []) {
     ['cancelled sales are included in the sale half', { file: 'src/lib/salesAnalytics.ts', from: "clauses.push(`COALESCE(${alias}.sale_status, 'completed') <> 'cancelled'`)", to: "clauses.push('1=1')" }],
     ['the permission check is dropped from the list', { file: 'src/routes/feesCatalog.ts', from: "  const showSales = canViewCourierCost(c.get('user'))\n  try {", to: "  const showSales = true\n  try {" }],
     ['the permission check is dropped from the report block', { file: 'src/routes/feesCatalog.ts', from: "  const showSales = canViewCourierCost(c.get('user'))\n  let saleDelivery", to: "  const showSales = true\n  let saleDelivery" }],
-    ['the branch goes back through whereActiveSales as a plain equality (the planner walks the branch index again)', { file: 'src/routes/feesCatalog.ts', from: "clauses.push('+sales.branch_id = @saleBranchId')", to: "clauses.push('sales.branch_id = @saleBranchId')" }],
-    ['the branch id is bound as text, which the unary plus no longer coerces', { file: 'src/routes/feesCatalog.ts', from: 'params.saleBranchId = branchId', to: 'params.saleBranchId = String(branchId)' }],
+    ['the branch goes back through whereActiveSales as a plain equality (the planner walks the branch index again)', { file: 'src/routes/feesCatalog.ts', from: "anyOfSql('+sales.branch_id'", to: "anyOfSql('sales.branch_id'" }],
+    ['the branch id is bound as text, which the unary plus no longer coerces', { file: 'src/routes/feesCatalog.ts', from: "'saleBranchId', branchIds, params)", to: "'saleBranchId', branchIds.map(String), params)" }],
     ['a non-numeric branch matches every sale', { file: 'src/routes/feesCatalog.ts', from: "      clauses.push('1 = 0')\n", to: '' }],
     ['the list branch goes back to a plain equality (the planner walks the branch index again)', { file: 'src/routes/fees.ts', from: "    conditions.push(feeBranchClause(branchId, params))\n", to: "    conditions.push('f.branch_id = @branchId')\n    params.branchId = Number(branchId)\n" }],
-    ['the report branch goes back to a plain equality (the planner walks the branch index again)', { file: 'src/routes/fees.ts', from: "  if (query.branchId) clauses.push(feeBranchClause(query.branchId, params))", to: "  if (query.branchId) { clauses.push('f.branch_id = @branchId'); params.branchId = query.branchId }" }],
+    ['the report branch goes back to a plain equality (the planner walks the branch index again)', { file: 'src/routes/fees.ts', from: "if (query.branchId) clauses.push(feeBranchClause(query.branchId, params, range.sql !== '1=1'))", to: "if (query.branchId) { clauses.push('f.branch_id = @branchId'); params.branchId = query.branchId }" }],
     ['the report takes a window for no window (its windowed branch filter goes back to a plain equality)', { file: 'src/routes/fees.ts', from: "params, range.sql !== '1=1')", to: "params, range.sql === '1=1')" }],
-    ['the expense half reads a branch id with Number() again (hex, exponent and decimal point become branch 1)', { file: 'src/routes/fees.ts', from: "  const id = /^\\d+$/.test(text) ? Number(text) : Number.NaN\n", to: "  const id = text === '' ? Number.NaN : Number(text)\n" }],
-    ['the sale half reads a branch id with Number() again (hex, exponent and decimal point become branch 1)', { file: 'src/routes/feesCatalog.ts', from: "    const branchId = /^\\d+$/.test(branchText) ? Number(branchText) : Number.NaN\n", to: '    const branchId = Number(branchText)\n' }],
-    ['the expense branch id is bound as text, which the unary plus no longer coerces', { file: 'src/routes/fees.ts', from: '  params.branchId = id\n', to: '  params.branchId = String(id)\n' }],
-    ['a non-numeric expense branch matches every expense', { file: 'src/routes/fees.ts', from: "  if (!Number.isFinite(id)) return '1 = 0'\n", to: "  if (!Number.isFinite(id)) return '1 = 1'\n" }],
+    ['the expense half reads a branch id with Number() again (hex, exponent and decimal point become branch 1)', { file: 'src/routes/fees.ts', from: "filterIds(raw) ?? []", to: "String(raw).split(',').map(Number).filter(Number.isSafeInteger)" }],
+    ['the sale half reads a branch id with Number() again (hex, exponent and decimal point become branch 1)', { file: 'src/routes/feesCatalog.ts', from: "branchIdPicks(branchText).filter", to: '[Number(branchText)].filter' }],
+    ['the expense branch id is bound as text, which the unary plus no longer coerces', { file: 'src/routes/fees.ts', from: "'branchId', ids, params)", to: "'branchId', ids.map(String), params)" }],
+    ['a non-numeric expense branch matches every expense', { file: 'src/routes/fees.ts', from: "  if (!ids.length) return '1 = 0'\n", to: "  if (!ids.length) return '1 = 1'\n" }],
     ['a request without source also gets the sale rows (an older client would meet one)', { file: 'src/routes/feesCatalog.ts', from: "  if (source !== 'all' && source !== 'sale') return next()\n", to: '' }],
     ['the report block is added to every report, not only include=sales', { file: 'src/routes/feesCatalog.ts', from: "  if (c.req.query('include') !== 'sales') return next()\n", to: '' }],
     ['the merge drops the offset (page 2 repeats page 1)', { file: 'src/routes/feesCatalog.ts', from: "      fees: merged.slice(offset, offset + limit),", to: "      fees: merged.slice(0, limit)," }],
-    ['the total forgets the sale rows', { file: 'src/routes/feesCatalog.ts', from: "      total: fees.total + saleTotals.count,", to: "      total: fees.total," }],
-    ['a type filter other than delivery still lists the sale rows', { file: 'src/routes/feesCatalog.ts', from: "if (type && type !== 'all' && await resolveFeeTypeFilter(db, type) !== 'delivery') return null", to: "" }],
+    ['the total forgets the sale rows', { file: 'src/routes/feesCatalog.ts', from: "      total: fees.total + saleTotals.count,\n      limit,", to: "      total: fees.total,\n      limit," }],
+    ['a type filter other than delivery still lists the sale rows', { file: 'src/routes/feesCatalog.ts', from: "if (types.length && !types.some((type) => type.toLowerCase() === 'delivery')) return null", to: "" }],
     ['the shop-paid delivery fee is added as an expense', [
       { file: 'src/routes/feesCatalog.ts', from: "'(sales.delivery_actual_cost_usd IS NOT NULL OR sales.delivery_actual_cost_khr IS NOT NULL)',", to: "'(sales.delivery_actual_cost_usd IS NOT NULL OR sales.delivery_actual_cost_khr IS NOT NULL OR sales.delivery_fee_usd > 0)'," },
       { file: 'src/routes/feesCatalog.ts', from: "`(${expressions.usd} <> 0 OR ${expressions.khr} <> 0)`,", to: "`(${expressions.usd} <> 0 OR ${expressions.khr} <> 0 OR sales.delivery_fee_usd > 0)`," },

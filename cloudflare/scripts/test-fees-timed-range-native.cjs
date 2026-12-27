@@ -37,6 +37,7 @@ new Function('exports', 'require', 'module', compile(fs.readFileSync(path.join(r
   if (request === 'hono') return require('hono')
   if (request === '../lib/expenseReads') return expenseReads
   if (request === '../lib/planTier') return planTier
+  if (request === '../lib/filterPicks') return loadLib('lib/filterPicks.ts', {})
   if (request === '../lib/db') return { getDb: () => db }
   if (request === '../lib/auth') return { requireAuth: async (c, next) => { c.set('user', { id: 1, role: 'admin' }); await next() } }
   if (request === '../lib/permissions') return { getPermissionTier: () => 'full', getActionTier: () => 'full' }
