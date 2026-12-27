@@ -16,7 +16,7 @@ import { bumpVersions, cacheIdentity, cachedJsonResponse, getVersionWithFallback
 import { stockVisibleProductSql } from '../lib/productStockGuard'
 import { canApproveInventoryCounts, canApproveInventoryCountTasks, ownCountBars, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, INVENTORY_CHECK_MAX_BOARD_BRANCHES, InventoryCheckQueryError, pickedBranchIds } from '../lib/inventoryCheckAccess'
 import { unitsForViewer } from '../lib/countSpread'
-import { icTasksNamespace, readTaskCountedUnits, readTaskDetails, readTaskProducts, readTaskRow, readTaskRows, tasksCountedBy, type TaskRow } from '../lib/inventoryCheckTasks'
+import { icTasksNamespace, readTaskCountedUnits, readTaskDetails, readTaskProducts, readTaskRow, readTaskRows, tasksCountedBy, type TaskBoardFilter, type TaskRow } from '../lib/inventoryCheckTasks'
 import { canonicalProductsRequest, checkStateRestriction, inventoryChecksVersion, LIST_MAX_PAGE_SIZE, planInventoryList, projectInventoryList, readBranchCheckStateSets, readCheckSummary, type CheckStateSets } from '../lib/inventoryCheckList'
 import { parseOverlayIds, readInventoryOverlay } from '../lib/inventoryCheckOverlay'
 import { availableGroupings, buildGroupingBlock, type GroupingBlock } from '../lib/inventoryCheckGrouping'
@@ -27,7 +27,7 @@ import { getActionTier } from '../lib/permissions'
 import { attachLotRows, readProductSearchList } from './products'
 import { anotherTaskApproverExists, approveInventoryCheckCount, approveInventoryCheckTask, approvalsAvailable, readInventoryCheckSessionUnits, createInventoryCheckLotSubmission, createInventoryCheckSession, createInventoryCheckSubmission, lotLinesAvailable, getInventoryCheckSession, inventoryCheckDigest, inventoryCheckSessionHistory,
   InventoryCheckSessionError, listInventoryCheckSessions, patchInventoryCheckObservation, patchInventoryCheckSession, pickupInventoryCheckTask, releaseInventoryCheckTask, REPLACED_NOTE,
-  type InventoryCheckPickupTask } from '../lib/inventoryCheckSessions'
+  taskBoardFilter, type InventoryCheckPickupTask } from '../lib/inventoryCheckSessions'
 
 // A global hook, not an import: the alert module is installed by index.ts, many tests load this route alone, and an absent hook is a no-op
 // (the same contract as lib/reviewGate.ts). The Telegram alert is sent after the write it announces committed, never on a replay or a refusal.
@@ -314,11 +314,14 @@ app.post('/sessions', async c => {
 // The board (a branch's open and recent tasks with their done counts) is cached on the inventory_checks version: every writer that can change a task or a count moves it, so an unchanged open reads nothing.
 // Keyed on the BRANCH's board version (ic_tasks:<branch>, moved only by the writers marked with boardWrites and the Set paths) and on the products version (a deactivation, a merge or a header changes `total`, `done` and `removed`).
 // Both are read ONCE per open, in one call (a single D1 read for the ones KV does not hold), and the version the key holds is the one the answer carries (P2.5).
-async function readTaskBoard(c: IcContext, branchId: number, closedPage: number): Promise<{ rows: TaskRow[]; more: boolean; pageSize: number; version: string; productsVersion: string }> {
+/** What a filtered board adds to its cache address ("mine" is one person's): nothing without a filter, so the plain board's entry, which every 30 s poll reads, is the one it always was. */
+const boardFilterWord = (filter: TaskBoardFilter | null, userId: number): string => !filter ? '' : `&from=${filter.startDate ?? ''}&to=${filter.endDate ?? ''}&mine=${filter.mine ? userId : ''}`
+async function readTaskBoard(c: IcContext, branchId: number, closedPage: number, filter: TaskBoardFilter | null = null): Promise<{ rows: TaskRow[]; more: boolean; pageSize: number; version: string; productsVersion: string }> {
   const [version, productsVersion] = await getVersionsWithFallback(c.env, [icTasksNamespace(branchId), 'products'])
   const limits = getPlanLimits(c.env), taskLimits = getInventoryCheckTaskLimits(c.env)
-  const board = await cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-tasks?branchId=${branchId}&closedPage=${closedPage}&order=3`, { method: 'GET' }), c.executionCtx, `ict2:${version}:${productsVersion}:${closedPage}`, limits.productListCacheSeconds,
-    () => readTaskRows(getDb(c.env), { organization: c.get('user').organization_id ?? null, branchId, closedShown: taskLimits.tasksClosedShown, closedPage }), cacheIdentity(c))
+  const user = c.get('user')
+  const board = await cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-tasks?branchId=${branchId}&closedPage=${closedPage}&order=3${boardFilterWord(filter, user.id)}`, { method: 'GET' }), c.executionCtx, `ict2:${version}:${productsVersion}:${closedPage}`, limits.productListCacheSeconds,
+    () => readTaskRows(getDb(c.env), { organization: user.organization_id ?? null, branchId, closedShown: taskLimits.tasksClosedShown, closedPage, filter, actorId: user.id }), cacheIdentity(c))
   return { ...board, pageSize: taskLimits.tasksClosedShown, version, productsVersion }
 }
 /** What a viewer is told of a task: names (never account ids) of who issued and who picked it up, and what they may do with it. */
@@ -348,20 +351,20 @@ async function approvableTasks(env: Env, user: SessionUser, rows: TaskRow[]): Pr
   return new Set(waiting)
 }
 /** The board's answer, cached like the board itself (the same two versions and page, plus the viewer): a count, a take-back, an approval or a close moves the version, so the answer is read again. */
-async function approvableBoardTasks(c: IcContext, branchId: number, closedPage: number, board: { rows: TaskRow[]; version: string; productsVersion: string }): Promise<Set<string>> {
+async function approvableBoardTasks(c: IcContext, branchId: number, closedPage: number, board: { rows: TaskRow[]; version: string; productsVersion: string }, filter: TaskBoardFilter | null = null): Promise<Set<string>> {
   const user = c.get('user')
   if (!board.rows.some((row) => row.status === 'open' && row.approval_state === 'waiting') || !canApproveInventoryCountTasks(user)) return new Set()
-  const ids = await cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-tasks-approvable?branchId=${branchId}&closedPage=${closedPage}&user=${user.id}&order=4`, { method: 'GET' }), c.executionCtx, `ictap:${board.version}:${board.productsVersion}:${closedPage}`,
+  const ids = await cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-tasks-approvable?branchId=${branchId}&closedPage=${closedPage}&user=${user.id}&order=4${boardFilterWord(filter, user.id)}`, { method: 'GET' }), c.executionCtx, `ictap:${board.version}:${board.productsVersion}:${closedPage}`,
     getPlanLimits(c.env).productListCacheSeconds, async () => [...await approvableTasks(c.env, user, board.rows)], cacheIdentity(c))
   return new Set(ids)
 }
 const taskCapabilities = (env: Env, user: SessionUser) => ({ issue: canIssueInventoryCountTasks(user), work: canWorkInventoryCountTasks(user), approve: canApproveInventoryCountTasks(user), maxProducts: getInventoryCheckTaskLimits(env).maxProducts, maxOpenTasks: getInventoryCheckTaskLimits(env).maxOpenTasks })
 // Several branches are for looking only: each board is read and cached as one branch's, and a task is issued to exactly one.
-async function readSeveralTaskBoards(c: IcContext, branchIds: number[], closedPage: number) {
+async function readSeveralTaskBoards(c: IcContext, branchIds: number[], closedPage: number, filter: TaskBoardFilter | null) {
   const user = c.get('user')
   const boards = await Promise.all(branchIds.map(async (branchId) => {
-    const board = await readTaskBoard(c, branchId, closedPage)
-    return { ...board, approvable: await approvableBoardTasks(c, branchId, closedPage, board) }
+    const board = await readTaskBoard(c, branchId, closedPage, filter)
+    return { ...board, approvable: await approvableBoardTasks(c, branchId, closedPage, board, filter) }
   }))
   return { branchId: branchIds[0], branchIds, version: boards.map((board) => board.version).join('|'),
     items: boards.flatMap((board) => board.rows.map((row) => taskView(row, user, board.approvable.has(row.id)))),
@@ -375,9 +378,10 @@ app.get('/tasks', async c => {
   if (!getInventoryCheckAccess(user).canView) throw new InventoryCheckQueryError(403, 'inventory_check_view_required', '')
   const word = c.req.query('branchId'), picked = word?.includes(',') ? pickedBranchIds(word, INVENTORY_CHECK_MAX_BOARD_BRANCHES) : null
   const branchId = picked?.[0] ?? positiveWord(word, 'branchId'), closedPage = c.req.query('closedPage') === undefined ? 1 : positiveWord(c.req.query('closedPage'), 'closedPage')
-  if (picked && picked.length > 1) return c.json(await readSeveralTaskBoards(c, picked, closedPage))
-  const { rows, more, pageSize, version, productsVersion } = await readTaskBoard(c, branchId, closedPage)
-  const approvable = await approvableBoardTasks(c, branchId, closedPage, { rows, version, productsVersion })
+  const filter = taskBoardFilter(c.req.query())
+  if (picked && picked.length > 1) return c.json(await readSeveralTaskBoards(c, picked, closedPage, filter))
+  const { rows, more, pageSize, version, productsVersion } = await readTaskBoard(c, branchId, closedPage, filter)
+  const approvable = await approvableBoardTasks(c, branchId, closedPage, { rows, version, productsVersion }, filter)
   return c.json({ branchId, version, items: rows.map((row) => taskView(row, user, approvable.has(row.id))), closed: { page: closedPage, pageSize, more },
     capabilities: taskCapabilities(c.env, user) })
 })
