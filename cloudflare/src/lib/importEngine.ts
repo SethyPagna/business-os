@@ -2042,7 +2042,7 @@ export async function classifyProducts(
     // An empty number cell says nothing (null); one that is not a number refuses the row instead of becoming 0.
     // `field` is the product field the column states (its first name), for the mode that writes chosen fields only.
     const unreadableCells: Array<{ field: string; column: string; value: string; flag?: true }> = []
-    const unreadableDates: Array<{ column: string; refusal: Extract<ImportDate, { kind: 'refused' }> }> = []
+    const unreadableDates: Array<{ column: typeof PRODUCT_DATE_COLUMNS[number]; refusal: Extract<ImportDate, { kind: 'refused' }> }> = []
     const filledCell = (columns: readonly string[]) => columns.find((column) => !isBlankCell(row[column]))
     const refuseCell = (field: string, column: string, flag?: true): null => {
       unreadableCells.push({ field, column, value: quantityCellText(row[column]).slice(0, 40), ...(flag ? { flag } : {}) })
