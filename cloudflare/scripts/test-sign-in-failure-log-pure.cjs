@@ -94,7 +94,24 @@ async function check(name, fn) {
     assert.equal(all[0].parsed.account, 'none')
     assert.equal(all[0].parsed.tries, 40)
     assert.equal(all[0].parsed.places.length, 5, 'places are bounded')
+    assert.equal(all[0].parsed.places.at(-1).network, '203.0.113.40', 'the newest network is always named')
     assert.ok(!allText(h).includes('ghost-name'), 'an unmatched name may be a password: it is not stored')
+  })
+
+  await check('device names made up on one network take one place, so a second network still shows', async () => {
+    const h = harness()
+    for (let i = 0; i < 6; i += 1) await tryLogin(h, 'dara', { deviceName: `Made up ${i}` }, { ip: '198.51.100.7' })
+    await tryLogin(h, 'dara', { deviceName: 'Second' }, { ip: '203.0.113.9' })
+    assert.deepEqual(lines(h)[0].parsed.places.map((p) => [p.network, p.device, p.tries]), [['198.51.100.7', 'Made up 5', 6], ['203.0.113.9', 'Second', 1]])
+  })
+
+  await check('a body that is no sign-in is refused as such, not answered with a server error', async () => {
+    const h = harness()
+    for (const body of [null, 'text', 7, [], { username: { a: 1 }, password: 'x' }, { username: 'dara', password: 5 }]) {
+      const answer = await h.request('/login', 'POST', body)
+      assert.deepEqual([answer.status, answer.body.code], [400, 'credentials_required'], JSON.stringify(body))
+    }
+    assert.equal(lines(h).length, 0)
   })
 
   await check('no password, no code and no password typed as a name reaches the history', async () => {

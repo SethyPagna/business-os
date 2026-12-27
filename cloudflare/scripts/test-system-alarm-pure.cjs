@@ -1,5 +1,5 @@
 'use strict'
-// Alarms about the system itself (lib/systemAlarm.ts, wording and send in lib/telegram.ts): a failed job, five server errors in a row, a daily limit past
+// Alarms about the system itself (lib/systemAlarm.ts, wording and send in lib/telegram.ts): a failed job, five server errors of one part, a daily limit past
 // 70% and 90%, a database that refuses. Before this a failed backup or import was written down where nobody looks.
 //
 // What it pins: at most one message per cause per hour whatever isolate sees it; a daily job once a day; the System alarms topic, else the summary topic;
@@ -64,7 +64,7 @@ function isolate(stubs = {}) {
 }
 const kv = () => {
   const store = new Map()
-  return { store, puts: 0, get: async (key) => (store.has(key) ? store.get(key) : null), async put(key, value) { this.puts += 1; store.set(key, String(value)) } }
+  return { store, puts: 0, get: async (key) => (store.has(key) ? store.get(key) : null), async put(key, value) { this.puts += 1; store.set(key, String(value)) }, delete: async (key) => { store.delete(key) } }
 }
 const KHMER = /[ក-៿]/
 const setSetting = (key, value) => (value === null
@@ -140,7 +140,37 @@ async function main() {
     assert.equal(await isolate().alarm.raiseSystemAlarm(env, { kind: 'job', job: 'pictures' }), false)
   })
 
-  await check('five server errors in a row, counted across isolates; four, or five with a pause between them, say nothing', async () => {
+  await check('a message that could not be sent does not use up the quiet time: it is tried again ten minutes later, by whoever sees the failure', async () => {
+    const realNow = Date.now
+    const limit = { kind: 'limit', what: 'cache', zone: 'critical', percent: 91, day: '2026-12-27' }
+    try {
+      for (const [alarm, down] of [[BACKUP, false], [limit, false], [{ kind: 'database-limit', daily: true }, true]]) {
+        const env = newEnv(), one = isolate()
+        await one.alarm.refreshAlarmTarget(env)
+        databaseDown = down; telegramStatus = 400
+        assert.equal(await one.alarm.raiseSystemAlarm(env, alarm), false)
+        telegramStatus = 200
+        assert.equal(await one.alarm.raiseSystemAlarm(env, alarm), false, 'not at once, or a refusing Telegram would be asked at every error')
+        Date.now = () => realNow() + 11 * 60_000
+        assert.equal(await one.alarm.raiseSystemAlarm(env, alarm), true, JSON.stringify(alarm))
+        assert.equal(await isolate().alarm.raiseSystemAlarm(env, alarm), false, 'and is then said')
+        Date.now = realNow; databaseDown = false
+        rawDb.exec('DELETE FROM quota_usage')
+      }
+    } finally { Date.now = realNow }
+  })
+
+  await check('errors of one part of the app do not silence another part, and made-up addresses share one line', async () => {
+    const env = newEnv(), one = isolate()
+    for (let i = 0; i < 9; i += 1) await one.alarm.noteServerError(env, '/api/auth/login')
+    for (let i = 0; i < 5; i += 1) await one.alarm.noteServerError(env, '/api/sales')
+    assert.deepEqual(sent.map((body) => /Where[^\n]*: ([A-Za-z ]+)/.exec(body.text)?.[1].trim()), ['Sign in', 'Sales'])
+    for (let i = 0; i < 40; i += 1) await one.alarm.noteServerError(env, `/api/made-up-${i}/x`)
+    assert.equal(sent.length, 3); assert.ok(!/Where|made-up/.test(sent[2].text))
+    assert.equal(rawDb.prepare("SELECT COUNT(*) AS n FROM quota_usage WHERE resource LIKE 'alarm%'").get().n, 6, 'two rows per part')
+  })
+
+  await check('five server errors close to each other, counted across isolates; four, or five with a pause between them, say nothing', async () => {
     const env = newEnv()
     const a = isolate(), b = isolate()
     for (const one of [a, b, a, b]) await one.alarm.noteServerError(env, '/api/sales/12345?search=dara')
@@ -155,7 +185,7 @@ async function main() {
     later(11)
     await isolate().alarm.noteServerError(env, '/api/returns')
     assert.equal(sent.length, 0, 'a pause of ten minutes starts the count anew')
-    assert.equal(a.alarm.alarmArea('/api/import-jobs/7/apply'), 'import-jobs')
+    assert.equal(a.alarm.alarmArea('/api/import-jobs/7/apply'), 'import')
     assert.equal(a.alarm.alarmArea('/uploads/x.jpg'), null)
   })
 
@@ -239,6 +269,46 @@ async function main() {
     assert.equal(sent.length, 2); assert.match(sent[1].text, /Picture check/)
   })
 
+  await check('the real clean-up jobs: one that cannot do its work is a failed visit, though it throws nothing', async () => {
+    const T = Date.UTC(2026, 11, 27, 15, 17)
+    const visit = async (one, id, run) => {
+      let saved = null
+      const store = { load: async () => saved, save: async (state) => { saved = JSON.parse(JSON.stringify(state)); return true } }
+      return one.load('lib/cronRotation.ts').runRotationTick([{ id, run }], store, T, { slot: 1 })
+    }
+    const env = newEnv({ PLAN_TIER: 'paid', ASSETS: { list: async () => { throw new Error('storage refused') }, delete: async () => {} } })
+    const refusing = { getDb: () => ({ ...dbShim, staging: dbShim, prepare(sql) { if (/^\s*(DELETE|SELECT id\b|SELECT s\.|SELECT key)/i.test(sql) && !/FROM settings/i.test(sql)) throw new Error('disk I/O error'); return dbShim.prepare(sql) } }) }
+    const one = isolate({ 'lib/db.ts': refusing })
+    for (const [id, file, run] of [
+      ['ephemeral-retention:rate_limit', 'lib/ephemeralRetention.ts', (lib) => lib.maybeRunScheduledEphemeralRetention(env, 'rate_limit')],
+      ['ephemeral-retention:auth', 'lib/ephemeralRetention.ts', (lib) => lib.maybeRunScheduledEphemeralRetention(env, 'auth')],
+      ['import-retention', 'lib/importRetention.ts', (lib) => lib.maybeRunScheduledImportRetention(env)],
+      ['image-audit', 'lib/imageAudit.ts', (lib) => lib.maybeRunScheduledImageAudit(env)],
+    ]) {
+      const tick = await visit(one, id, () => run(one.load(file)))
+      assert.equal(tick.ok, false, id)
+      await isolate().alarm.alarmForCronVisit(env, { lane: 'rotation', tick })
+    }
+    assert.deepEqual(sent.map((body) => /Clean-up|Picture check/.exec(body.text)?.[0]), ['Clean-up', 'Picture check'])
+    const healthy = isolate()
+    const good = await visit(healthy, 'ephemeral-retention:rate_limit', () => healthy.load('lib/ephemeralRetention.ts').maybeRunScheduledEphemeralRetention(env, 'rate_limit'))
+    assert.equal(good.ok, true)
+  })
+
+  await check('a backup set whose picture copy stopped half way is announced once a day; one still copying is not', async () => {
+    const env = newEnv()
+    const since = (hours) => new Date(Date.now() - hours * 3600e3).toISOString()
+    const visit = (result) => isolate().alarm.alarmForBackupVisit(env, result)
+    const copying = (hours) => ({ skipped: true, reason: 'backup-in-progress', latest: { uploaded: since(hours) } })
+    for (const quiet of [copying(1), { skipped: true, reason: 'backup-in-progress', latest: {} }, { skipped: true, reason: 'recent-backup-exists', latest: { uploaded: since(20) } }, { backup: { status: 'finalized' } }, { backup: { status: 'copying' } }, undefined]) await visit(quiet)
+    assert.equal(sent.length, 0)
+    await visit(copying(3)); later(180); await visit(copying(6))
+    assert.equal(sent.length, 1); assert.match(sent[0].text, /Backup/)
+    await visit({ backup: { status: 'failed' } })
+    assert.equal(sent.length, 2, 'a set that then ends failed is news')
+    assert.match(fs.readFileSync(path.join(SRC, 'lib/backup.ts'), 'utf8'), /reason: 'backup-in-progress', incomplete: true, pollOnly: true, latest: activeCopy/, 'the words the backup answers with')
+  })
+
   await check('the daily clean-up jobs share one message a day', async () => {
     const env = newEnv()
     const visit = (stepId) => isolate().alarm.alarmForCronVisit(env, { lane: 'rotation', tick: { stepId, ok: false } })
@@ -280,7 +350,9 @@ async function main() {
   await check('every message is in both languages, short, and has no blank line', async () => {
     const { formatSystemAlarm } = isolate().load('lib/telegram.ts')
     const jobs = ['backup', 'drive-copy', 'import', 'bulk-delete', 'pictures', 'cleanup', 'daily-totals'].map((job) => ({ kind: 'job', job }))
-    for (const alarm of [...jobs, { kind: 'server-errors', count: 5, area: 'pos' }, { kind: 'server-errors', count: 9, area: null }, { kind: 'limit', what: 'cache', zone: 'warn', percent: 70.4, day: '2026-12-27' }, { kind: 'database-limit', daily: true }, { kind: 'database-limit', daily: false }]) {
+    const areas = [...fs.readFileSync(path.join(SRC, 'index.ts'), 'utf8').matchAll(/app\.route\('\/api\/([a-z-]+)/g)].map((match) => isolate().alarm.alarmArea(`/api/${match[1]}`)).filter(Boolean)
+    assert.ok(new Set(areas).size >= 14, 'the parts are read from the real addresses')
+    for (const alarm of [...jobs, ...areas.map((area) => ({ kind: 'server-errors', count: 5, area })), { kind: 'server-errors', count: 9, area: null }, { kind: 'limit', what: 'cache', zone: 'warn', percent: 70.4, day: '2026-12-27' }, { kind: 'database-limit', daily: true }, { kind: 'database-limit', daily: false }]) {
       const lines = formatSystemAlarm('Synthetic Shop', alarm).split('\n')
       assert.ok(lines.length >= 3 && lines.length <= 4, JSON.stringify(alarm))
       for (const line of lines) { assert.ok(line.trim()); assert.match(line, KHMER, `${JSON.stringify(alarm)}: ${line}`); assert.match(line, /[A-Za-z]/) }
@@ -291,11 +363,17 @@ async function main() {
     const index = fs.readFileSync(path.join(SRC, 'index.ts'), 'utf8').replace(/\r\n/g, '\n')
     assert.match(index, /await next\(\)\n  if \(c\.res\.status === 500\) await deferRequestWork\(\(\) => noteServerError\(c\.env, c\.req\.path\)\)/)
     assert.ok(index.indexOf('runWithRequestDefer(waitUntil') < index.indexOf('noteServerError(c.env'), 'inside the scope that owns waitUntil')
-    assert.match(index, /raiseSystemAlarm\(c\.env, \{ kind: 'database-limit', daily: true \}\)/)
-    assert.match(index, /raiseSystemAlarm\(c\.env, \{ kind: 'database-limit', daily: false \}\)/)
+    assert.match(index, /raiseSystemAlarm\(c\.env, \{ kind: 'database-limit', daily \}\)\n  try \{ c\.executionCtx\.waitUntil\(announced\) \}/, 'kept alive on every road, /ws too')
+    assert.deepEqual(index.match(/^ +announceDatabaseLimit\(c, (?:true|false)\)$/gm).map((line) => line.trim()), ['announceDatabaseLimit(c, true)', 'announceDatabaseLimit(c, false)'])
     assert.match(index, /await alarmForCronVisit\(env, visit\)/)
-    assert.match(index, /await alarmForBackupSet\(env, result\.backup\?\.status\)/)
-    assert.match(index, /if \(visit\.lane === 'heavy'\) await refreshAlarmTarget\(env\)/)
+    assert.match(index, /const result = await backup\.run\(\)\n +await alarmForBackupVisit\(env, result\)\n +return result/)
+    assert.ok(index.indexOf('=== CRON_HEAVY) await refreshAlarmTarget(env)') < index.indexOf('await dispatchCron('), 'the chat is kept before the heavy step, which may be cut off')
+    for (const file of ['wrangler.toml', 'wrangler.free.toml']) {
+      const toml = fs.readFileSync(path.join(SRC, '..', file), 'utf8')
+      const consumer = toml.slice(toml.lastIndexOf('\nqueue = "business-os-backup-assets"')) // the first one is the producer
+      const deliveries = 1 + Number(/^max_retries = (\d+)/m.exec(consumer)[1])
+      assert.match(fs.readFileSync(path.join(SRC, 'queue.ts'), 'utf8'), new RegExp(`BACKUP_QUEUE_DELIVERIES = ${deliveries}\\s`), `${file}: a Drive copy is announced at its last try`)
+    }
     assert.match(fs.readFileSync(path.join(SRC, 'routes/importJobs.ts'), 'utf8'), /raiseSystemAlarmLater\(env, \{ kind: 'job', job: 'import' \}\)/)
     assert.equal((fs.readFileSync(path.join(SRC, 'lib/driveSyncQueue.ts'), 'utf8').match(/await alarmDriveCopyFailed\(env\)/g) || []).length, 2)
   })

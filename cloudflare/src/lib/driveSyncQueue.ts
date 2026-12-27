@@ -64,7 +64,8 @@ async function alarmDriveCopyFailed(env: Env): Promise<void> {
   await raiseSystemAlarm(env, { kind: 'job', job: 'drive-copy' }, { quietMinutes: DAILY_JOB_QUIET_MINUTES })
 }
 
-export async function runQueuedDriveSync(env: Env, jobId: string): Promise<void> {
+/** `lastTry`: the queue will not deliver this job again, so a failure now is final and worth a message. */
+export async function runQueuedDriveSync(env: Env, jobId: string, lastTry = true): Promise<void> {
   const existing = await getSystemJob(env, jobId)
   if (!existing) throw new Error(`Google Drive sync job ${jobId} was not found.`)
   if (existing.status === 'cancelled' || existing.status === 'completed') {
@@ -112,7 +113,7 @@ export async function runQueuedDriveSync(env: Env, jobId: string): Promise<void>
       error: message,
       finished_at: new Date().toISOString(),
     })
-    await alarmDriveCopyFailed(env)
+    if (lastTry) await alarmDriveCopyFailed(env)
     // Throw so Cloudflare Queues applies its configured bounded retry budget.
     // The persisted failed state remains truthful if every retry is exhausted.
     throw new Error(message)

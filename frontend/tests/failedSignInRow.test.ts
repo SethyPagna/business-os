@@ -35,7 +35,7 @@ assert.equal(auditActionLabel(FAILED_SIGN_IN_ACTION, labelFor('km')), packs.km.l
 
 // Who, how often, and the LATEST place.
 assert.equal(failedSignInSummary(parsed(), labelFor('en')), 'dara · Tries: 7 · Safari on iOS (iPhone) · 2001:db8:1:2::/64')
-assert.equal(failedSignInSummary(parsed({ username: null, account: 'none' }), labelFor('en')).split(' · ')[0], 'No such account')
+assert.equal(failedSignInSummary(parsed({ username: null, account: 'none' }), labelFor('en')).split(' · ')[0], 'No matching account')
 assert.equal(failedSignInSummary(parsed({ account: 'off' }), labelFor('en')).split(' · ')[0], 'dara (account is off)')
 assert.equal(failedSignInPlaceText(parsed().places[0]), 'Chrome on Windows · 198.51.100.7 · KH')
 

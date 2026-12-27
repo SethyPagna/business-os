@@ -834,7 +834,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
   }
 
   const sessionDurationOptions = [
-    { value: 'always', label: tr('always_stay_signed_in', 'Always stay signed in') },
+    { value: 'always', label: tr('always_stay_signed_in', 'Stay signed in while in use') },
     { value: 'session', label: tr('until_browser_closes', 'Until browser closes') },
     { value: '1d', label: tr('for_1_day', 'For 1 day') },
     { value: '3d', label: tr('for_3_days', 'For 3 days') },

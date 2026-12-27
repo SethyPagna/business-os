@@ -236,6 +236,9 @@ export async function handleMediaQueue(batch: MessageBatch<MediaJobMessage>, env
   }
 }
 
+/** 1 + max_retries of 'business-os-backup-assets' in wrangler.toml and wrangler.free.toml. */
+const BACKUP_QUEUE_DELIVERIES = 4
+
 // Consumer for 'business-os-backup-assets' (Part 122). Each message is one
 // continuation step of a single backup's full-asset-coverage copy --
 // continueCloudflareBackupAssetCopy does the actual work (read the small
@@ -268,7 +271,7 @@ export async function handleBackupQueue(batch: MessageBatch<BackupQueueMessage |
     }
     try {
       if (message.body.kind === 'drive-sync') {
-        await runQueuedDriveSync(env, message.body.jobId)
+        await runQueuedDriveSync(env, message.body.jobId, message.attempts >= BACKUP_QUEUE_DELIVERIES)
       } else if (message.body.kind === 'drive-restore-stage') {
         await runQueuedDriveRestoreStage(env, message.body.jobId)
       } else {

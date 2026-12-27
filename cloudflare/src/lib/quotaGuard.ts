@@ -191,6 +191,22 @@ function buildStatus(env: Env, resource: QuotaResource, used: number): QuotaStat
 }
 
 /**
+ * A DAILY limit past 70% and past 90% is one Telegram message each a day (lib/systemAlarm.ts). Asked at every write above the
+ * line: the alarm remembers by day what this isolate already said, and tries again after a message that could not be sent.
+ * Its own trouble never changes the status the caller acts on.
+ */
+async function announceDailyLimit(env: Env, status: QuotaStatus, day: string): Promise<void> {
+  try {
+    const { raiseSystemAlarmLater } = await import('./systemAlarm')
+    await raiseSystemAlarmLater(env, {
+      kind: 'limit', what: 'cache', zone: status.zone === 'warn' ? 'warn' : 'critical', percent: (status.used / status.limit) * 100, day,
+    })
+  } catch (error) {
+    console.warn('[quota] the limit warning was not raised', String((error as Error)?.message || error).slice(0, 160))
+  }
+}
+
+/**
  * Records `amount` units of `resource` and returns the resulting status.
  *
  * Counting is best-effort on purpose: if the counter itself fails, the answer
@@ -239,14 +255,8 @@ export async function consumeQuota(env: Env, resource: QuotaResource, amount = 1
         labels: [resource, status.zone, windowKey],
         values: [status.used, status.limit],
       })
-      // A DAILY limit past 70% and past 90% is one Telegram message each (lib/systemAlarm.ts). Loaded only when a zone is entered.
-      if (resource === 'kv_write') {
-        const { raiseSystemAlarmLater } = await import('./systemAlarm')
-        await raiseSystemAlarmLater(env, {
-          kind: 'limit', what: 'cache', zone: status.zone === 'warn' ? 'warn' : 'critical', percent: (status.used / status.limit) * 100, day: windowKey,
-        })
-      }
     }
+    if (status.zone !== 'ok' && resource === 'kv_write') await announceDailyLimit(env, status, windowKey)
     return status
   } catch {
     return { ...buildStatus(env, resource, 0), zone: 'ok', allowed: true }

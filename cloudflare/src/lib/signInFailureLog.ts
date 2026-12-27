@@ -68,9 +68,12 @@ function addTry(prior: FailureDetails | null, failure: FailedSignIn, now: string
   next.last_try_at = now
   const network = failure.ip ? clientNetworkKey(String(failure.ip)) : null
   const device = cleanText(failure.deviceName) || cleanText(failure.userAgent)
-  const at = next.places.findIndex((place) => place.network === network && place.device === device)
-  if (at >= 0) next.places[at] = { ...next.places[at], tries: next.places[at].tries + 1, last_try_at: now }
-  else if (next.places.length < SIGN_IN_FAILURE_MAX_PLACES) {
+  // One place per network: the device name is whatever the caller says, so it must not fill the list. The last place is
+  // always the newest network; the tries of the one it replaces stay in the total ("Other places" on the page).
+  const at = next.places.findIndex((place) => place.network === network)
+  if (at >= 0) next.places[at] = { ...next.places[at], device, tries: next.places[at].tries + 1, last_try_at: now }
+  else {
+    next.places.splice(SIGN_IN_FAILURE_MAX_PLACES - 1, 1)
     next.places.push({ network, country: cleanText(failure.country), device, tries: 1, last_try_at: now })
   }
   return next

@@ -221,8 +221,8 @@ app.use('/oauth/start', requireJsonSameOriginCredentialPost)
 app.use('/device-status', requireJsonSameOriginCredentialPost)
 
 app.post('/login', async (c) => {
-  const body = await c.req.json<{ username: string; password: string; sessionDuration?: string; deviceName?: string; deviceId?: string; deviceTz?: string }>()
-  if (!body.username || !body.password) {
+  const body = await c.req.json<{ username: string; password: string; sessionDuration?: string; deviceName?: string; deviceId?: string; deviceTz?: string }>().catch(() => null)
+  if (typeof body?.username !== 'string' || typeof body.password !== 'string' || !body.username || !body.password) {
     return c.json({ error: 'Username and password are required', code: 'credentials_required' }, 400)
   }
 

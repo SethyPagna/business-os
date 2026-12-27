@@ -2,27 +2,29 @@
 // refuses to work. One Telegram message through the existing sender (lib/telegram.ts), at most one per cause per hour.
 //
 // The claim is ONE statement on quota_usage (resource `alarm:<cause>`), so of every isolate that sees the same failure only the
-// one whose statement returned a row sends. One row per cause, reused, so the table does not grow.
+// one whose statement returned a row sends. A message that could not be sent gives its claim back. One row per cause, reused;
+// a limit adds one per day.
 //
 // When the database itself is down there is nothing to claim in and no settings to read. The last known chat is then taken from
 // KV (kept there by refreshAlarmTarget, every heavy cron visit) and KV holds the hour. Nothing here ever throws: an alarm must
 // not make a failure worse.
-//
-// What this cannot say: that the Worker itself is down. Nothing inside a Worker can; that needs a check from outside.
 import type { Env } from '../index'
-import type { SystemAlarm, SystemAlarmTarget, SystemJob } from './telegram'
+import type { SystemAlarm, SystemAlarmTarget, SystemArea, SystemJob } from './telegram'
 import { getDb } from './db'
 import { deferRequestWork } from './requestDefer'
 
 export type { SystemAlarm, SystemJob } from './telegram'
 
 export const ALARM_QUIET_MINUTES = 60
-/** A daily job that keeps failing says so once a day, not at every visit. */
+/** What keeps failing by itself (a daily job, a limit of the month) says so once a day, not at every visit. */
 export const DAILY_JOB_QUIET_MINUTES = 23 * 60
 export const SERVER_ERROR_THRESHOLD = 5
 export const SERVER_ERROR_GAP_MINUTES = 10
+/** A picture copy of a backup takes minutes, an hour for a very large first one. */
+export const BACKUP_COPY_STUCK_MS = 2.5 * 60 * 60_000
 export const ALARM_TARGET_KEY = 'alarm:target'
-const LOST_CLAIM_QUIET_MS = 10 * 60_000
+const TRY_AGAIN_MS = 10 * 60_000
+const MINUTES_PER_DAY = 24 * 60
 
 export const ALARM_CLAIM_SQL = `INSERT INTO quota_usage (resource, window_key, used, updated_at) VALUES (@resource, @window_key, 1, CURRENT_TIMESTAMP)
 ON CONFLICT(resource, window_key) DO UPDATE SET used = used + 1, updated_at = CURRENT_TIMESTAMP
@@ -30,7 +32,7 @@ WHERE quota_usage.updated_at <= datetime('now', '-' || @quiet_minutes || ' minut
 RETURNING used`
 
 // Errors that follow each other within the gap are counted together, whichever isolate served them; a pause starts the count anew.
-export const SERVER_ERROR_COUNT_SQL = `INSERT INTO quota_usage (resource, window_key, used, updated_at) VALUES ('alarm_count:server-errors', 'last', 1, CURRENT_TIMESTAMP)
+export const SERVER_ERROR_COUNT_SQL = `INSERT INTO quota_usage (resource, window_key, used, updated_at) VALUES (@resource, 'last', 1, CURRENT_TIMESTAMP)
 ON CONFLICT(resource, window_key) DO UPDATE SET
   used = CASE WHEN quota_usage.updated_at <= datetime('now', '-${SERVER_ERROR_GAP_MINUTES} minutes') THEN 1 ELSE used + 1 END,
   updated_at = CURRENT_TIMESTAMP
@@ -39,63 +41,83 @@ RETURNING used`
 export function alarmCause(alarm: SystemAlarm): string {
   if (alarm.kind === 'job') return `job:${alarm.job}`
   if (alarm.kind === 'limit') return `limit:${alarm.what}:${alarm.zone}`
+  if (alarm.kind === 'server-errors') return `server-errors:${alarm.area ?? 'other'}`
   return alarm.kind
 }
 
-// A limit is announced once per zone per day; everything else once per quiet time.
-const alarmWindowKey = (alarm: SystemAlarm): string => (alarm.kind === 'limit' ? alarm.day : 'last')
+/** A daily limit belongs to its UTC day and is announced once in it; everything else has a quiet time. */
+function alarmDay(alarm: SystemAlarm): string | null {
+  if (alarm.kind === 'limit') return alarm.day
+  return alarm.kind === 'database-limit' && alarm.daily ? new Date().toISOString().slice(0, 10) : null
+}
 
 /** Causes this isolate need not ask about again before the stored time. */
 const quietUntil = new Map<string, number>()
-let ownErrors = 0
-let lastOwnErrorAt = 0
+const ownErrors = new Map<string, { count: number; at: number }>()
 
 export function resetSystemAlarmMemory(): void {
   quietUntil.clear()
-  ownErrors = 0
-  lastOwnErrorAt = 0
+  ownErrors.clear()
 }
 
-async function claimWithoutDatabase(env: Env, cause: string, quietMinutes: number): Promise<SystemAlarmTarget | null> {
+type Claim = { target: SystemAlarmTarget | null; giveBack: () => Promise<unknown> }
+
+async function claimInDatabase(env: Env, cause: string, day: string | null, quietMinutes: number): Promise<Claim | null> {
+  const db = getDb(env)
+  const claim = db.prepare(ALARM_CLAIM_SQL)
+  const row = { resource: `alarm:${cause}`, window_key: day ?? 'last' }
+  // Asked once: a repeat after a lost answer would find its own claim taken, and nobody would send.
+  const claimed = await (claim.allOnce ? claim.allOnce<{ used: number }>({ ...row, quiet_minutes: quietMinutes }) : claim.all<{ used: number }>({ ...row, quiet_minutes: quietMinutes }))
+  if (!claimed.length) return null
+  const { systemAlarmTarget } = await import('./telegram')
+  return {
+    target: await systemAlarmTarget(env),
+    giveBack: () => db.prepare('DELETE FROM quota_usage WHERE resource = @resource AND window_key = @window_key').run(row),
+  }
+}
+
+async function claimWithoutDatabase(env: Env, cause: string, day: string | null, quietMinutes: number): Promise<Claim | null> {
   const stored = await env.CACHE.get(ALARM_TARGET_KEY)
   if (!stored || stored === 'off') return null
-  const key = `alarm:sent:${cause}`
+  const key = `alarm:sent:${cause}${day ? `:${day}` : ''}`
   if (await env.CACHE.get(key)) return null
   // KV may refuse the write (its own daily limit); the message matters more than a possible second one.
-  try { await env.CACHE.put(key, '1', { expirationTtl: quietMinutes * 60 }) } catch { /* sent anyway */ }
-  return JSON.parse(stored) as SystemAlarmTarget
+  try { await env.CACHE.put(key, '1', { expirationTtl: Math.min(quietMinutes, MINUTES_PER_DAY) * 60 }) } catch { /* sent anyway */ }
+  return { target: JSON.parse(stored) as SystemAlarmTarget, giveBack: () => env.CACHE.delete(key) }
 }
 
 /** Sends one alarm unless the same cause was announced inside its quiet time. True when a message was sent. Never throws. */
 export async function raiseSystemAlarm(env: Env, alarm: SystemAlarm, options: { quietMinutes?: number } = {}): Promise<boolean> {
   const cause = alarmCause(alarm)
-  const memoryKey = `${cause}@${alarmWindowKey(alarm)}`
-  const quietMinutes = Math.max(ALARM_QUIET_MINUTES, Math.floor(options.quietMinutes ?? ALARM_QUIET_MINUTES))
-  if ((quietUntil.get(memoryKey) ?? 0) > Date.now()) return false
-  quietUntil.set(memoryKey, Date.now() + quietMinutes * 60_000)
+  const day = alarmDay(alarm)
+  const memoryKey = `${cause}@${day ?? 'last'}`
+  const now = Date.now()
+  if ((quietUntil.get(memoryKey) ?? 0) > now) return false
+  // Nothing inside its day may claim a daily limit again. A block that is not daily lasts until somebody acts.
+  const quietMinutes = day ? 40 * MINUTES_PER_DAY
+    : alarm.kind === 'database-limit' ? DAILY_JOB_QUIET_MINUTES
+      : Math.max(ALARM_QUIET_MINUTES, Math.floor(options.quietMinutes ?? ALARM_QUIET_MINUTES))
+  quietUntil.set(memoryKey, now + quietMinutes * 60_000)
+  let claim: Claim | null = null
   try {
-    const telegram = await import('./telegram')
-    let target: SystemAlarmTarget | null
     try {
-      const claimed = await getDb(env).prepare(ALARM_CLAIM_SQL).all<{ used: number }>({
-        resource: `alarm:${cause}`, window_key: alarmWindowKey(alarm),
-        // A limit's row belongs to its day; nothing inside that day may claim it again.
-        quiet_minutes: alarm.kind === 'limit' ? 60 * 24 * 40 : quietMinutes,
-      })
-      if (!claimed.length) {
-        quietUntil.set(memoryKey, Date.now() + LOST_CLAIM_QUIET_MS)
-        return false
-      }
-      target = await telegram.systemAlarmTarget(env)
+      claim = await claimInDatabase(env, cause, day, quietMinutes)
     } catch (error) {
       console.warn('[alarm] the database did not answer; the last known chat is used', cause, String((error as Error)?.message || error).slice(0, 160))
-      target = await claimWithoutDatabase(env, cause, quietMinutes)
+      claim = await claimWithoutDatabase(env, cause, day, quietMinutes)
     }
-    if (!target) return false
-    await telegram.sendSystemAlarm(env, target, alarm)
+    if (!claim) {
+      quietUntil.set(memoryKey, now + TRY_AGAIN_MS)
+      return false
+    }
+    if (!claim.target) return false
+    const { sendSystemAlarm } = await import('./telegram')
+    await sendSystemAlarm(env, claim.target, alarm)
     return true
   } catch (error) {
     console.error('[alarm] could not be sent', cause, String((error as Error)?.message || error).slice(0, 200))
+    quietUntil.set(memoryKey, now + TRY_AGAIN_MS)
+    try { await claim?.giveBack() } catch { /* the quiet time then stands */ }
     return false
   }
 }
@@ -105,25 +127,36 @@ export function raiseSystemAlarmLater(env: Env, alarm: SystemAlarm, options: { q
   return deferRequestWork(() => raiseSystemAlarm(env, alarm, options))
 }
 
-/** The part of the app an error came from: the path's first word after /api, never an id or a search text. */
-export function alarmArea(path: string): string | null {
-  const word = /^\/api\/([a-z][a-z-]{1,30})(?:\/|$)/.exec(String(path || ''))?.[1]
-  return word ?? null
+// The part of the app behind an address. A fixed list: an address made up by a stranger adds no row and no message of its own.
+const AREA_OF_ROUTE = new Map<string, SystemArea>([
+  ['sales', 'sales'], ['pos', 'sales'], ['returns', 'returns'], ['products', 'products'], ['batches', 'products'],
+  ['inventory', 'inventory'], ['inventory-checks', 'inventory'], ['reports', 'reports'], ['dashboard', 'dashboard'],
+  ['customers', 'contacts'], ['suppliers', 'contacts'], ['delivery-contacts', 'contacts'], ['branches', 'branches'],
+  ['settings', 'settings'], ['portal', 'website'], ['auth', 'sign-in'], ['users', 'users'], ['roles', 'users'], ['backups', 'backup'],
+  ['import-jobs', 'import'], ['files', 'library'], ['shifts', 'shift'], ['fees', 'expenses'], ['promotions', 'promotions'],
+])
+
+export function alarmArea(path: string): SystemArea | null {
+  const word = /^\/api\/([a-z-]+)(?:\/|$)/.exec(String(path || ''))?.[1]
+  return (word && AREA_OF_ROUTE.get(word)) || null
 }
 
-/** One 500 answer. The alarm goes out at the fifth one in a row (no pause of 10 minutes between two of them). */
+/** One 500 answer. The alarm goes out at the fifth one of the same part of the app, with no pause of 10 minutes between two of them. */
 export async function noteServerError(env: Env, path: string): Promise<void> {
   const now = Date.now()
-  if ((quietUntil.get('server-errors@last') ?? 0) > now) return
-  ownErrors = now - lastOwnErrorAt > SERVER_ERROR_GAP_MINUTES * 60_000 ? 1 : ownErrors + 1
-  lastOwnErrorAt = now
-  let count = ownErrors
+  const area = alarmArea(path)
+  const cause = `server-errors:${area ?? 'other'}`
+  if ((quietUntil.get(`${cause}@last`) ?? 0) > now) return
+  const own = ownErrors.get(cause)
+  const ownCount = own && now - own.at <= SERVER_ERROR_GAP_MINUTES * 60_000 ? own.count + 1 : 1
+  ownErrors.set(cause, { count: ownCount, at: now })
+  let count = ownCount
   try {
-    const row = await getDb(env).prepare(SERVER_ERROR_COUNT_SQL).get<{ used: number }>()
+    const row = await getDb(env).prepare(SERVER_ERROR_COUNT_SQL).get<{ used: number }>({ resource: `alarm_count:${cause}` })
     count = Math.max(count, Number(row?.used) || 0)
   } catch { /* the database may be what fails: this isolate's own count stands */ }
   if (count < SERVER_ERROR_THRESHOLD) return
-  await raiseSystemAlarm(env, { kind: 'server-errors', count, area: alarmArea(path) })
+  await raiseSystemAlarm(env, { kind: 'server-errors', count, area })
 }
 
 /** Keeps the chat, topic and language where they can be read while the database is down. One KV read, a write only on a change. */
@@ -153,10 +186,20 @@ export type CronVisit = { lane: string; tick?: { stepId: string | null; ok: bool
 export async function alarmForCronVisit(env: Env, visit: CronVisit): Promise<void> {
   const tick = visit.tick
   if (!tick?.stepId || tick.skipped || (tick.ok && !tick.killedBefore)) return
-  await raiseSystemAlarm(env, { kind: 'job', job: jobOfStep(tick.stepId) }, visit.lane === 'heavy' ? {} : { quietMinutes: DAILY_JOB_QUIET_MINUTES })
+  const job = jobOfStep(tick.stepId)
+  await raiseSystemAlarm(env, { kind: 'job', job }, job === 'backup' ? {} : { quietMinutes: DAILY_JOB_QUIET_MINUTES })
 }
 
-/** A backup set that ended without being complete; a set still copying is not a failure. */
-export async function alarmForBackupSet(env: Env, status: string | null | undefined): Promise<void> {
+/**
+ * After the nightly backup step (lib/backup.ts maybeRunScheduledBackup): a set that ended without being complete, or one whose
+ * picture copy stopped half way without a word. Neither is an error of the visit, so alarmForCronVisit does not cover them.
+ */
+export async function alarmForBackupVisit(env: Env, result: unknown): Promise<void> {
+  const visit = (result ?? {}) as { backup?: { status?: string }; reason?: string; latest?: { uploaded?: string | null } }
+  const status = visit.backup?.status
   if (status === 'failed' || status === 'partial') await raiseSystemAlarm(env, { kind: 'job', job: 'backup' })
+  const copyingSince = visit.reason === 'backup-in-progress' ? Date.parse(String(visit.latest?.uploaded)) : NaN
+  if (Date.now() - copyingSince > BACKUP_COPY_STUCK_MS) {
+    await raiseSystemAlarm(env, { kind: 'job', job: 'backup' }, { quietMinutes: DAILY_JOB_QUIET_MINUTES })
+  }
 }

@@ -16,6 +16,7 @@ let stageResult = { success: true, backupKey: 'backups/cloudflare/drive-staged-f
 let authorityResult = { allowed: true, userId: 1 }
 let pushes = 0
 const recordedErrors = []
+const alarms = []
 const stubs = {
   './backup': {
     getSystemJob: async (_env, id) => jobs.get(id) || null,
@@ -32,6 +33,8 @@ const stubs = {
   },
   // P1-2: the worker re-checks the connector's authoriser before every push.
   './driveSyncAuthority': { checkDriveSyncAuthorizer: async () => authorityResult },
+  // Loaded only when a copy failed.
+  './systemAlarm': { DAILY_JOB_QUIET_MINUTES: 1380, raiseSystemAlarm: async (_env, alarm) => { alarms.push(alarm.job); return true } },
 }
 
 const originalLoad = Module._load
@@ -42,7 +45,7 @@ Module._load = function(request, parent, isMain) {
 const moduleObj = { exports: {} }
 try {
   new Function('exports', 'require', 'module', '__filename', '__dirname', output)(
-    moduleObj.exports, require, moduleObj, sourcePath, path.dirname(sourcePath),
+    moduleObj.exports, (request) => (Object.prototype.hasOwnProperty.call(stubs, request) ? stubs[request] : require(request)), moduleObj, sourcePath, path.dirname(sourcePath),
   )
 } finally {
   Module._load = originalLoad
@@ -87,10 +90,13 @@ async function main() {
 
   const failedJob = await moduleObj.exports.enqueueDriveSyncJob(env, 'scheduled')
   driveResult = { success: false, error: 'temporary Drive outage' }
+  await assert.rejects(() => moduleObj.exports.runQueuedDriveSync(env, failedJob.id, false), /temporary Drive outage/)
+  assert.deepStrictEqual(alarms, [], 'the queue tries again: nobody is told yet')
   await assert.rejects(
     () => moduleObj.exports.runQueuedDriveSync(env, failedJob.id),
     /temporary Drive outage/,
   )
+  assert.deepStrictEqual(alarms, ['drive-copy'], 'the last try failed')
   assert.strictEqual(jobs.get(failedJob.id).status, 'failed')
   assert.strictEqual(jobs.get(failedJob.id).error, 'temporary Drive outage')
 
@@ -105,6 +111,7 @@ async function main() {
   assert.strictEqual(jobs.get(refusedJob.id).status, 'failed')
   assert.strictEqual(jobs.get(refusedJob.id).error, 'Google Drive sync is paused: reconnect.')
   assert.deepStrictEqual(recordedErrors, ['Google Drive sync is paused: reconnect.'])
+  assert.deepStrictEqual(alarms, ['drive-copy', 'drive-copy'], 'a refusal is final at once')
   assert.strictEqual(cache.has('system-active:google-drive-sync'), false, 'a refusal releases the lock too')
   authorityResult = { allowed: true, userId: 1 }
 

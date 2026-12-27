@@ -359,13 +359,16 @@ export async function enqueueImageNormalization(env: Env, key: string): Promise<
  * One cron tick: measure, then reprocess a small batch.
  *
  * Never throws. This runs alongside backup and drive-sync in the same
- * scheduled handler, and an image problem must not stop a backup.
+ * scheduled handler, and an image problem must not stop a backup. The
+ * rotation records `failed` as a failed visit.
  */
-export async function maybeRunScheduledImageAudit(env: Env): Promise<void> {
+export async function maybeRunScheduledImageAudit(env: Env): Promise<{ failed?: true; reason?: string }> {
   try {
     await sweepImageAudit(env)
     await reprocessAuditedImages(env)
+    return {}
   } catch (error) {
     console.error('[image-audit] pass failed', error)
+    return { failed: true, reason: 'image audit' }
   }
 }

@@ -190,6 +190,7 @@ async function deleteUnlinkedJobFiles(env: Env, jobId: string): Promise<{ delete
 export interface ImportRetentionRunResult {
   skipped: boolean
   reason?: string
+  failed?: true
   detailPruned?: number
   summaryDeleted?: number
   r2Deleted?: number
@@ -314,7 +315,7 @@ export async function maybeRunScheduledImportRetention(env: Env): Promise<Import
     return { skipped: false, detailPruned, summaryDeleted, r2Deleted, r2Errors: r2Errors.length, detailHours, summaryDays }
   } catch (error) {
     console.error('[import-retention] sweep failed', (error as Error).message || error)
-    return { skipped: true, reason: 'error' }
+    return { skipped: true, reason: 'error', failed: true } // a failed visit for the rotation (lib/cronRotation.ts)
   }
 }
 

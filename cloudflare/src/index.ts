@@ -79,13 +79,13 @@ import { readDataEpoch, readSwitchHeader } from './lib/readSwitches'
 import { loadPlanGrant, primePlan } from './lib/planPrime'
 import { callCountingMiddleware } from './lib/callCounting'
 import { phoneMaskResponses } from './lib/phoneMaskMiddleware'
-import { UNGATED_STEP_MIN_INTERVAL_MS } from './lib/cronRotation'
+import { CRON_HEAVY, UNGATED_STEP_MIN_INTERVAL_MS } from './lib/cronRotation'
 import type { RotationStep } from './lib/cronRotation'
 import { runScheduledDriveSyncStep } from './lib/driveSyncCron'
 import { dispatchCron } from './lib/cronDispatch'
 import { settingsRotationStore } from './lib/cronRotationStore'
 import { deferRequestWork, runWithRequestDefer } from './lib/requestDefer'
-import { alarmForBackupSet, alarmForCronVisit, DAILY_JOB_QUIET_MINUTES, noteServerError, raiseSystemAlarm, refreshAlarmTarget } from './lib/systemAlarm'
+import { alarmForBackupVisit, alarmForCronVisit, DAILY_JOB_QUIET_MINUTES, noteServerError, raiseSystemAlarm, refreshAlarmTarget } from './lib/systemAlarm'
 // Installs the hook the storefront, Dashboard, core-data and stock-session code reach through (lib/buildShare.ts); nothing is imported from it.
 import './lib/buildShare'
 import { installReviewAlerts } from './lib/reviewAlert'
@@ -286,7 +286,7 @@ app.use('/api/*', async (c, next) => {
   if (!waitUntil) return next()
   return runWithRequestDefer(waitUntil, () => next())
 })
-// A 500, thrown or returned by a route: the fifth in a row is one Telegram message (lib/systemAlarm.ts). After the answer, never part of it.
+// A 500, thrown or returned by a route: the fifth of one part of the app is one Telegram message (lib/systemAlarm.ts). After the answer, never part of it.
 app.use('/api/*', async (c, next) => {
   await next()
   if (c.res.status === 500) await deferRequestWork(() => noteServerError(c.env, c.req.path))
@@ -303,6 +303,14 @@ installReviewAlerts()
 // added later without its own try/catch -- returns a consistent JSON body
 // the frontend can actually parse and show a sane message for, instead of
 // a bare string.
+//
+// A database that refuses is announced from here on every road, /ws included, so it asks the context itself for waitUntil:
+// the scope above covers /api only, and work nobody waits for ends with the answer.
+function announceDatabaseLimit(c: Context<{ Bindings: Env }>, daily: boolean): void {
+  const announced = raiseSystemAlarm(c.env, { kind: 'database-limit', daily })
+  try { c.executionCtx.waitUntil(announced) } catch { /* no ExecutionContext (a test) */ }
+}
+
 app.onError((error, c) => {
   const transactionRefusal = stockTransactionRefusal(error)
   if (transactionRefusal) return c.json({ success: false, ...transactionRefusal }, 503)
@@ -310,14 +318,14 @@ app.onError((error, c) => {
   const dailyLimit = d1DailyLimitBody(error)
   if (dailyLimit) {
     console.warn('[worker] D1 daily limit reached', dailyLimit.limit, c.req.method, c.req.path)
-    void deferRequestWork(() => raiseSystemAlarm(c.env, { kind: 'database-limit', daily: true }))
+    announceDatabaseLimit(c, true)
     return c.json({ ...dailyLimit, error: 'The daily database limit was reached. It resets at 00:00 UTC.' }, 503, {
       'Retry-After': String(Math.max(1, Math.ceil((Date.parse(dailyLimit.resetsAt) - Date.now()) / 1000))),
     })
   }
   const blocked = databaseBlockedBody(error)
   if (blocked) {
-    void deferRequestWork(() => raiseSystemAlarm(c.env, { kind: 'database-limit', daily: false }))
+    announceDatabaseLimit(c, false)
     return c.json(blocked, 503)
   }
   const stockRefusal = productStockGuardError(error)
@@ -789,17 +797,18 @@ export function cronHeavySteps(env: Env, label: (name: string, step: () => Promi
   const step = (id: string, run: () => Promise<unknown>, minIntervalMs?: number): RotationStep => ({ id, run: label(id, run), ...(minIntervalMs ? { minIntervalMs } : {}) })
   // Failed or killed visits already counted tonight, handed to the backup so it can add the failed sets it sees in R2.
   let priorFailuresTonight = 0
+  const backup = step('backup', () => maybeRunScheduledBackup(env, Date.now(), undefined, priorFailuresTonight))
   return [
     // maybeRunScheduledBackup answers `incomplete: true` while tonight's set is still copying (or ended failed/partial):
     // runRotationTick then keeps the visit healthy but does not record okAt, so the lane re-selects the backup step on the
     // next heavy tick, which retries only if R2 shows no finalized set.
     {
-      ...step('backup', async () => {
-        const result = await maybeRunScheduledBackup(env, Date.now(), undefined, priorFailuresTonight)
-        // A set that ended failed or partial is no error of the visit, so the visit's own alarm does not cover it.
-        if ('backup' in result) await alarmForBackupSet(env, result.backup?.status)
+      ...backup,
+      run: async () => {
+        const result = await backup.run()
+        await alarmForBackupVisit(env, result)
         return result
-      }),
+      },
       attemptWindow: (nowMs) => scheduledBackupNightOf(nowMs, getPlanLimits(env).scheduledBackupAfterHourLocal),
       onClaim: (info) => { priorFailuresTonight = info.windowFailures },
       requiresState: true,
@@ -909,6 +918,8 @@ export default {
           throw error
         }
       }
+      // Where to send an alarm on the day the database does not answer. Before the heavy step, which may be cut off.
+      if (controller?.cron === CRON_HEAVY) await refreshAlarmTarget(env)
       const visit = await dispatchCron(controller?.cron, controller?.scheduledTime ?? Date.now(), {
         // The backstop for a shift overview nothing else has sent (the request
         // path drains too, but only while someone is using the app).
@@ -919,8 +930,6 @@ export default {
         storeFor: (key) => settingsRotationStore(env, key),
       })
       await alarmForCronVisit(env, visit)
-      // Eight times a day: where to send an alarm on the day the database does not answer.
-      if (visit.lane === 'heavy') await refreshAlarmTarget(env)
     })())
   },
 }

@@ -1961,9 +1961,11 @@ export async function sendTelegramGovernorAlert(env: Env, input: GovernorAlertIn
 // own. They go to the System alarms topic, or to the summary topic while none is set. No error text, no figure of money, no name: only what happened,
 // where, and what to do.
 export type SystemJob = 'backup' | 'drive-copy' | 'import' | 'bulk-delete' | 'pictures' | 'cleanup' | 'daily-totals'
+export type SystemArea = 'sales' | 'returns' | 'products' | 'inventory' | 'reports' | 'dashboard' | 'contacts' | 'branches' | 'settings' | 'website'
+  | 'sign-in' | 'users' | 'backup' | 'import' | 'library' | 'shift' | 'expenses' | 'promotions'
 export type SystemAlarm =
   | { kind: 'job'; job: SystemJob }
-  | { kind: 'server-errors'; count: number; area: string | null }
+  | { kind: 'server-errors'; count: number; area: SystemArea | null }
   /** A daily limit past 70% (warn) or 90% (critical); `day` is the UTC day it is counted in. */
   | { kind: 'limit'; what: 'cache'; zone: 'warn' | 'critical'; percent: number; day: string }
   | { kind: 'database-limit'; daily: boolean }
@@ -1981,12 +1983,13 @@ const SYSTEM_JOB_WORDS: Record<SystemJob, { name: Words; next: Words }> = {
   cleanup: { name: { en: 'Clean-up of old records', km: 'ការសម្អាតកំណត់ត្រាចាស់' }, next: RETRIES_ALONE },
   'daily-totals': { name: { en: 'Daily sales totals', km: 'សរុបការលក់ប្រចាំថ្ងៃ' }, next: RETRIES_ALONE },
 }
-const SYSTEM_AREA_WORDS: Record<string, Words> = {
-  sales: { en: 'Sales', km: 'ការលក់' }, pos: { en: 'Sales', km: 'ការលក់' }, returns: { en: 'Returns', km: 'ការប្រគល់មកវិញ' },
-  products: { en: 'Products', km: 'ផលិតផល' }, batches: { en: 'Products', km: 'ផលិតផល' }, inventory: { en: 'Inventory', km: 'ស្តុក' },
-  'inventory-checks': { en: 'Inventory', km: 'ស្តុក' }, reports: { en: 'Reports', km: 'របាយការណ៍' }, settings: { en: 'Settings', km: 'ការកំណត់' },
-  portal: { en: 'Website', km: 'គេហទំព័រ' }, auth: { en: 'Sign in', km: 'ការចូល' }, backups: { en: 'Backup', km: 'បម្រុងទុក' },
-  'import-jobs': { en: 'Import', km: 'នាំចូល' }, files: { en: 'Library', km: 'បណ្ណាល័យ' }, shifts: { en: 'Shift', km: 'វេន' }, fees: { en: 'Expenses', km: 'ចំណាយ' },
+const SYSTEM_AREA_WORDS: Record<SystemArea, Words> = {
+  sales: { en: 'Sales', km: 'ការលក់' }, returns: { en: 'Returns', km: 'ការប្រគល់មកវិញ' }, products: { en: 'Products', km: 'ផលិតផល' },
+  inventory: { en: 'Inventory', km: 'ស្តុក' }, reports: { en: 'Reports', km: 'របាយការណ៍' }, dashboard: { en: 'Dashboard', km: 'ផ្ទាំងគ្រប់គ្រង' },
+  contacts: { en: 'Contacts', km: 'ទំនាក់ទំនង' }, branches: { en: 'Branches', km: 'សាខា' }, settings: { en: 'Settings', km: 'ការកំណត់' },
+  website: { en: 'Website', km: 'គេហទំព័រ' }, 'sign-in': { en: 'Sign in', km: 'ការចូល' }, users: { en: 'Users', km: 'អ្នកប្រើប្រាស់' },
+  backup: { en: 'Backup', km: 'បម្រុងទុក' }, import: { en: 'Import', km: 'នាំចូល' }, library: { en: 'Library', km: 'បណ្ណាល័យ' },
+  shift: { en: 'Shift', km: 'វេន' }, expenses: { en: 'Expenses', km: 'ចំណាយ' }, promotions: { en: 'Promotions', km: 'ប្រូម៉ូសិន' },
 }
 const SYSTEM_LIMIT_WORDS: Record<'cache', { name: Words; effect: Words }> = {
   cache: { name: { en: 'cache', km: 'ឃ្លាំងបណ្ដោះអាសន្ន' }, effect: { en: 'Nothing stops: the app uses the database instead.', km: 'គ្មានអ្វីឈប់ទេ៖ កម្មវិធីប្រើមូលដ្ឋានទិន្នន័យជំនួសវិញ។' } },
@@ -2000,11 +2003,10 @@ export function formatSystemAlarm(shopLabel: string, alarm: SystemAlarm): string
     return [`⚠️ ${bi('A job failed', 'ការងារមួយបរាជ័យ')}`, shop, words(job.name), words(job.next)].join('\n')
   }
   if (alarm.kind === 'server-errors') {
-    const area = alarm.area ? SYSTEM_AREA_WORDS[alarm.area] ?? { en: cleanLine(alarm.area, 30), km: cleanLine(alarm.area, 30) } : null
     return [
-      `⚠️ ${bi(`The app failed ${Math.floor(alarm.count)} times in a row`, `កម្មវិធីបរាជ័យ ${Math.floor(alarm.count)} ដងជាប់គ្នា`)}`,
+      `⚠️ ${bi(`The app failed ${Math.floor(alarm.count)} times`, `កម្មវិធីបរាជ័យ ${Math.floor(alarm.count)} ដង`)}`,
       shop,
-      ...(area ? [`${bi('Where', 'កន្លែង')}: ${words(area)}`] : []),
+      ...(alarm.area ? [`${bi('Where', 'កន្លែង')}: ${words(SYSTEM_AREA_WORDS[alarm.area])}`] : []),
       bi('Open the app and check that saving works.', 'បើកកម្មវិធី ហើយពិនិត្យថាអាចរក្សាទុកបាន។'),
     ].join('\n')
   }

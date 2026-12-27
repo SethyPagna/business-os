@@ -62,7 +62,7 @@ const withCount = (label: LabelFn, key: string, fallback: string, value: number)
 
 /** The account tried, or that the name typed matches no account. */
 export function failedSignInWho(record: FailedSignInRecord, label: LabelFn): string {
-  if (record.account === 'none' || !record.who) return label('failed_sign_in_no_account', 'No such account')
+  if (record.account === 'none' || !record.who) return label('failed_sign_in_no_account', 'No matching account')
   return record.account === 'off' ? `${record.who} (${label('failed_sign_in_account_off', 'account is off')})` : record.who
 }
 

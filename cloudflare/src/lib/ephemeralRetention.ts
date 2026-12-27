@@ -164,6 +164,8 @@ export interface EphemeralRetentionResult {
   deleted?: Record<string, number>
   /** Stopped at the per-visit bound with work left; run again soon. */
   more?: boolean
+  /** One table or more was refused (named in `reason`); the others were still cleaned. The rotation records a failed visit. */
+  failed?: true
 }
 
 // Scheduled slices. Each is one cron visit; the legacy no-argument call still
@@ -329,6 +331,7 @@ export async function maybeRunScheduledEphemeralRetention(env: Env, group?: Ephe
 
   const db = getDb(env)
   const deleted: Record<string, number> = {}
+  const failedTables: string[] = []
   let more = false
   const want = (name: EphemeralRetentionGroup) => !group || group === name
   // Each table guarded independently: a table missing on a not-yet-migrated
@@ -336,7 +339,10 @@ export async function maybeRunScheduledEphemeralRetention(env: Env, group?: Ephe
   // table's own bounded budget is collected into `more`.
   const step = async (label: string, fn: (budget: Budget) => Promise<number>, batches: number = MAX_BATCHES_PER_VISIT) => {
     const budget = new Budget(batches)
-    try { deleted[label] = await fn(budget) } catch (error) { console.error(`[ephemeral-retention] ${label} failed`, (error as Error)?.message || error) }
+    try { deleted[label] = await fn(budget) } catch (error) {
+      failedTables.push(label)
+      console.error(`[ephemeral-retention] ${label} failed`, (error as Error)?.message || error)
+    }
     if (budget.more) more = true
   }
   // Tables that share one visit get one statement each; a slice with a single
@@ -381,5 +387,5 @@ export async function maybeRunScheduledEphemeralRetention(env: Env, group?: Ephe
   // Not stamped while work remains: the next visit resumes instead of waiting
   // out the interval.
   if (!more) await setSettingValue(env, lastRunKey, new Date().toISOString())
-  return { skipped: false, deleted, ...(more ? { more: true } : {}) }
+  return { skipped: false, deleted, ...(more ? { more: true } : {}), ...(failedTables.length ? { failed: true, reason: failedTables.join(', ') } : {}) }
 }
