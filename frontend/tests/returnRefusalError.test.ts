@@ -34,7 +34,8 @@ const trFrom = (pack: Record<string, string>) => (key: string, fallback: string)
 // still be resent and refused, and a Khmer till must read why.
 // 6.0.958: cancelling an exchange return asks about its replacement items, and a grouped action too big for a Free invocation is refused up front.
 const CODES = ['return_edit_cancelled', 'return_restore_over_capacity', 'return_refund_price_ambiguous', 'return_refund_sale_line_required', 'return_stock_skipped_sale', 'branch_retired_no_successor', 'return_edit_empty',
-  'return_cancel_replacement_choice_required', 'return_cancel_replacement_invalid', 'return_replacement_price_forbidden', 'return_edit_replacement_floor', 'return_bulk_over_plan_budget', 'return_restore_exchange_credit', 'return_restore_sale_repriced', 'return_cancel_exchange_change', 'return_exchange_line_no_lot']
+  'return_cancel_replacement_choice_required', 'return_cancel_replacement_invalid', 'return_replacement_price_forbidden', 'return_edit_replacement_floor', 'return_bulk_over_plan_budget', 'return_restore_exchange_credit', 'return_restore_sale_repriced', 'return_cancel_exchange_change', 'return_exchange_line_no_lot',
+  'return_sale_required', 'return_without_sale_lower_only']
 
 runTest('the mapping covers exactly the FX-returns refusal codes, RET-B E1, the retired-branch one and the empty edit', () => {
   assert.deepEqual(Object.keys(RETURN_REFUSAL_ERRORS).sort(), [...CODES].sort())
@@ -123,6 +124,9 @@ runTest('every mapped code is one the Worker actually sends, and the route forwa
   // CUTOVER-LR: the whole disabled-branch family (redirect required / invalid target / no successor) goes out as one 409 body.
   assert.ok(route.includes('const refusal = branchEffectRefusal(error)\n    if (refusal) return c.json(refusal, 409)') || route.includes('const refusal = branchEffectRefusal(error)\r\n    if (refusal) return c.json(refusal, 409)'), 'POST / forwards the retired-branch refusal with its code')
   assert.ok(readWorker('lib/branchEffect.ts').includes("export const BRANCH_RETIRED_NO_SUCCESSOR_CODE = 'branch_retired_no_successor'"), 'the code is the one the Worker defines')
+  for (const code of ['return_sale_required', 'return_without_sale_lower_only']) {
+    assert.ok(route.includes(`{ error: '${RETURN_REFUSAL_ERRORS[code]}', code: '${code}' }`), `the route refuses with ${code} in the helper's English`)
+  }
   // One sentence on both sides: the Worker's English for return_edit_empty is the helper's fallback.
   assert.match(route, /error: '([^']+)',\r?\n\s+code: 'return_edit_empty',/, 'PATCH /:id refuses an empty edit with return_edit_empty')
   assert.equal(/error: '([^']+)',\r?\n\s+code: 'return_edit_empty',/.exec(route)?.[1], RETURN_REFUSAL_ERRORS.return_edit_empty,

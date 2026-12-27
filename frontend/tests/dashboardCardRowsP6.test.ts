@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import ts from 'typescript'
 
 // P6-7: owner screenshots showed a misaligned "red line" under every card row
 // on the admin Dashboard -- a short card's bottom border stopped short of a
@@ -90,5 +93,16 @@ assert.doesNotMatch(statusMetaRowBody, /max-w-\[/, 'no child of the status-meta 
 assert.match(statusMetaRowBody, /EntityLink[^>]*className="shrink-0 whitespace-nowrap"/, 'the payment-method link is shrink-0 and does not wrap')
 assert.match(statusMetaRowBody, /badge-blue shrink-0 whitespace-nowrap text-xs/, 'the payment-method badge (and its N\\/A fallback) is shrink-0 and does not wrap')
 assert.match(statusMetaRowBody, /<span className="shrink-0"><StatusBadge/, 'StatusBadge is wrapped in a shrink-0 span since the component itself has no className passthrough')
+
+// An expiry that cannot be read says so in both lists: no wrong red or yellow date, and never an empty badge.
+const badgeSource = dashboard.replace(/\r\n/g, '\n').match(/function ExpiryBadge\([\s\S]*?\n\}\n/)![0]
+const ExpiryBadge = new Function('React', `${ts.transpileModule(badgeSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText}\nreturn ExpiryBadge`)({ createElement })
+const km = JSON.parse(readFileSync(new URL('../src/lang/km.json', import.meta.url), 'utf8')), en = JSON.parse(readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8'))
+const badge = (item: Record<string, unknown>, pack: Record<string, string>) => renderToStaticMarkup(createElement(ExpiryBadge, { item, translateOr: (key: string) => pack[key] ?? key }))
+assert.equal(badge({ expiry_date: '31/12/2026', days_until_expiry: null }, en), '<span class="shrink-0 badge-yellow">Check this date</span>')
+assert.equal(badge({ expiry_date: 'soon', days_until_expiry: null }, km), `<span class="shrink-0 badge-yellow">${km.check_this_date}</span>`)
+assert.equal(badge({ expiry_date: '2026-12-20', days_until_expiry: -8 }, en), '<span class="shrink-0 badge-red">2026-12-20</span>')
+assert.equal(badge({ expiry_date: '2027-01-05', days_until_expiry: 8 }, en), '<span class="shrink-0 badge-yellow">2027-01-05</span>')
+assert.equal(dashboard.match(/<ExpiryBadge item=\{item\}/g)?.length, 2, 'the card and its full list')
 
 console.log('PASS dashboard card row alignment, view-more floats, and sales last-row scroll (P6-7/P6-8)')

@@ -97,7 +97,12 @@ async function verifyReceiptRoutes() {
       assert.equal((await invoke({ ...line, manual_discount_type: null }, actor, kind)).status, 409, 'omitted and explicit-null discount intent cannot share one receipt identity')
     }
     const action = kind === 'add_items' ? 'add_items' : 'amend'
-    assert.equal((await invoke(line, { ...actor, permissions: { sales: true, [`sales:${action}`]: false } }, kind)).status, 403)
+    // Who lost the right to change sales still learns what became of his own change: it is all that ends the wait on his screen. Who may not see sales learns nothing.
+    assert.equal((await invoke(line, { ...actor, permissions: { sales: true, [`sales:${action}`]: false } }, kind)).body.committed, true)
+    assert.deepEqual((await invoke(line, { ...actor, id: 8 }, kind)).body, { committed: false }, 'another person is told nothing')
+    const beforeRefused = reads
+    assert.equal((await invoke(line, { ...actor, permissions: { products: true } }, kind)).status, 403)
+    assert.equal(reads, beforeRefused, 'refused before the receipt is read')
   }
   console.log('PASS actual receipt routes: screenshot ABA $7, committed/uncommitted lost response, actor isolation, same-ID conflict, revocation and line receipt parity')
 }

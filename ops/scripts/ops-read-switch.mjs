@@ -232,7 +232,9 @@ export async function runTask({ apply, rawInput, allowList, d1, context, now = (
   } else {
     report.write = { ok: true }
   }
-  lines.push(['write: {result}', { result: report.write.ok ? 'PASS' : 'FAIL' }])
+  lines.push(['write: {result}', { result: report.write.ok ? 'PASS' : w.unknown ? 'UNKNOWN' : 'FAIL' }])
+  // Turso only: the write may have been saved. It is never sent again; the read-back below shows what is stored.
+  if (w.unknown) lines.push(['whether it was saved is unknown; read the ledger first', {}])
 
   const after = await readRow(d1)
   if (!after.ok) {

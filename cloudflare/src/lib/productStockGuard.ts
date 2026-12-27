@@ -19,7 +19,9 @@ export function assertProductStatusInput(body: Record<string, unknown>): void {
 }
 
 export class ProductStockGuardError extends Error {
-  readonly code = PRODUCT_HAS_STOCK_CODE
+  code: string = PRODUCT_HAS_STOCK_CODE
+  /** What a refusal names (lib/removedProducts.ts); the page puts it into its own sentence. */
+  params?: Record<string, string>
   readonly status = 409
   constructor(readonly productIds: number[] = []) {
     super(PRODUCT_HAS_STOCK_MESSAGE)
@@ -40,6 +42,10 @@ export function productStockGuardError(error: unknown): ProductStockGuardError |
   }
   return null
 }
+
+export const productStockGuardAnswer = (error: ProductStockGuardError | ProductStatusUnsupportedError) => ({
+  error: error.message, code: error.code, ...('params' in error && error.params ? { params: error.params } : {}),
+})
 
 export function productHasStockSql(alias = 'p'): string {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(alias)) throw new Error('Invalid product SQL alias')

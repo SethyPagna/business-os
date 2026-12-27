@@ -207,6 +207,6 @@ check('S13 differential: the sweep deletes exactly the same ids with and without
   const withIndex = runAuditDelete(post)
   assert.deepEqual(withIndex, withoutIndex)
   const kept = fixtureIds(withIndex)
-  assert.deepEqual(kept, [1, 3, 5, 6, 8, 11, 12, 13], 'sale, user create/update, stock_add, approved products review, fees review, product undo, legacy-old and recent rows stay; login, settings, brand undo, rejected review go')
+  assert.deepEqual(kept, [1, 3, 5, 6, 7, 8, 11, 12, 13], 'sale, user create/update, stock_add, approved and rejected product reviews (owner, 27 Dec: reasons stay), fees review, product undo, legacy-old and recent rows stay; login, settings, brand undo go')
 })
 console.log(`${passed} checks passed.`)

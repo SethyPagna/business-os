@@ -42,9 +42,9 @@ async function loadVariant(replacements = []) {
   const dir = path.join(SCRATCH, `v${variantCount += 1}`)
   const scripts = path.join(dir, 'ops', 'scripts')
   const worker = path.join(dir, 'ops', 'r2-copy-worker', 'src')
-  fs.mkdirSync(scripts, { recursive: true })
+  fs.mkdirSync(path.join(scripts, 'deploy-kit'), { recursive: true })
   fs.mkdirSync(worker, { recursive: true })
-  for (const f of ['ops-common.mjs', 'ops-crypto.mjs', 'ops-r2-lib.mjs']) fs.copyFileSync(path.join(ROOT, 'ops', 'scripts', f), path.join(scripts, f))
+  for (const f of ['ops-common.mjs', 'ops-crypto.mjs', 'ops-r2-lib.mjs', 'deploy-kit/libsql.cjs']) fs.copyFileSync(path.join(ROOT, 'ops', 'scripts', f), path.join(scripts, f))
   fs.copyFileSync(path.join(ROOT, 'ops', 'r2-copy-worker', 'src', 'core.mjs'), path.join(worker, 'core.mjs'))
   let text = read('ops', 'scripts', 'ops-r2-retire.mjs')
   for (const [from, to] of replacements) {
@@ -393,10 +393,12 @@ async function main() {
   await check('retire: the task refuses to run outside refs/heads/main, before any other work', async () => {
     const { spawnSync } = require('child_process')
     const script = path.join(ROOT, 'ops', 'scripts', 'ops-r2-retire.mjs')
-    for (const ref of [undefined, '', 'refs/heads/lane/ops-r2-retire', 'refs/tags/main', 'refs/heads/main2']) {
+    // Were the branch check removed, the task would go on to call Cloudflare: the child cannot reach another machine.
+    const guard = path.join(__dirname, 'harness', 'no_real_tools_guard.cjs')
+    for(const ref of [undefined, '', 'refs/heads/lane/ops-r2-retire', 'refs/tags/main', 'refs/heads/main2']) {
       const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, CLOUDFLARE_API_TOKEN: 'not-a-token', CLOUDFLARE_ACCOUNT_ID: ACCOUNT, OPS_OUT_DIR: SCRATCH, OPS_R2_RETIRE_MODE: 'plan', OPS_R2_RETIRE_BUCKET: OLD, CONFIRM: 'r2-old-retire' }
       if (ref !== undefined) env.GITHUB_REF = ref
-      const r = spawnSync(process.execPath, [script, 'run'], { env, encoding: 'utf8', timeout: 20000 })
+      const r = spawnSync(process.execPath, ['--require', guard, script, 'run'], { env, encoding: 'utf8', timeout: 20000 })
       assert.notStrictEqual(r.status, 0, `ref ${JSON.stringify(ref)} ran`)
       assert.ok(/ref-not-main/.test(`${r.stdout}${r.stderr}`), `ref ${JSON.stringify(ref)}: ${r.stdout}${r.stderr}`)
     }

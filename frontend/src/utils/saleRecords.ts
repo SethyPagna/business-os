@@ -136,6 +136,7 @@ export const SALE_RECORD_FIELD_RULES: Record<string, { key: string; format: Sale
   receipt_number: { key: 'receipt_number', format: 'text' },
   cancel_reason: { key: 'reason', format: 'text' },
   cancel_note: { key: 'note', format: 'text' },
+  notes: { key: 'notes', format: 'text' },
   payment_method: { key: 'payment_method', format: 'text' },
   payment_details: { key: 'payment_details', format: 'text' },
   // sale_created carries the immutable payment and delivery snapshots as

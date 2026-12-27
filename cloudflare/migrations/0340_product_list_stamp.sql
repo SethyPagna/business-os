@@ -8,13 +8,19 @@
 --
 -- A backup restore holds the maintenance flag in mode 'restore' and the triggers stand down (the guard of 0124); it ends with a new data epoch, which is part of every kept list's key.
 --
--- PRE:  products has the columns below; system_flags has no row product_list_stamp.
--- POST: that row and three triggers. No product, stock or history row is read or changed.
+-- Two small indexes beside it hold only the expiry dates that cannot be read ("31/12/2026", "soon", 46387): the alerts show them to be checked (lib/expiryAlerts.ts) without reading every date.
+--   idx_product_batches_expiry_unreadable  on received dates
+--   idx_products_expiry_unreadable         on the products' own dates
+--
+-- PRE:  products has the columns below, product_batches has expiry_date; system_flags has no row product_list_stamp; neither index exists.
+-- POST: that row, three triggers and two indexes. No product, stock or history row is changed.
 -- Cost: a product created, removed or put back, renamed, moved to another parent, category or brand, or given another discount writes 1 or 2 more rows; an import writes them per product that really
 --       changes one of these. A sale, a stock move, a price, a cost, a photo or a barcode writes nothing more.
+--       The indexes read both tables once when they are made; afterwards only a date that cannot be read writes one row.
 -- Deploy order: before the Worker that reads it. Without the row that Worker keeps the order under the products version.
 -- RECOVERY: DROP TRIGGER IF EXISTS product_list_stamp_insert; DROP TRIGGER IF EXISTS product_list_stamp_delete; DROP TRIGGER IF EXISTS product_list_stamp_update;
 --           DELETE FROM system_flags WHERE key = 'product_list_stamp';
+--           DROP INDEX IF EXISTS idx_product_batches_expiry_unreadable; DROP INDEX IF EXISTS idx_products_expiry_unreadable;
 
 INSERT OR IGNORE INTO system_flags (key, value) VALUES ('product_list_stamp', lower(hex(randomblob(8))));
 
@@ -40,3 +46,7 @@ WHEN (OLD.id IS NOT NEW.id OR OLD.name IS NOT NEW.name OR OLD.name_key IS NOT NE
 BEGIN
   UPDATE system_flags SET value = lower(hex(randomblob(8))) WHERE key = 'product_list_stamp';
 END;
+
+CREATE INDEX IF NOT EXISTS idx_product_batches_expiry_unreadable ON product_batches (variant_product_id, expiry_date) WHERE trim(expiry_date) <> '' AND (expiry_date NOT GLOB '[12][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]*' OR substr(expiry_date, 6, 2) NOT BETWEEN '01' AND '12' OR substr(expiry_date, 9, 2) NOT BETWEEN '01' AND '31');
+
+CREATE INDEX IF NOT EXISTS idx_products_expiry_unreadable ON products (is_active) WHERE trim(expiry_date) <> '' AND (expiry_date NOT GLOB '[12][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]*' OR substr(expiry_date, 6, 2) NOT BETWEEN '01' AND '12' OR substr(expiry_date, 9, 2) NOT BETWEEN '01' AND '31');

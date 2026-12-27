@@ -98,7 +98,8 @@ interface DashboardProduct {
   qty_sold?: number
   revenue_usd?: number
   expiry_date?: string
-  days_until_expiry?: number
+  /** null: the date cannot be read */
+  days_until_expiry?: number | null
   insightType?: string
   rank?: number
   [key: string]: unknown
@@ -654,6 +655,11 @@ function BranchPerformanceCard({ analytics, analyticsPending, analyticsUnavailab
   </div>
 }
 
+function ExpiryBadge({ item, translateOr }: { item: DashboardProduct; translateOr: (key: string, fallback: string, khmerFallback?: string) => string }) {
+  const days = item.days_until_expiry
+  return <span className={`shrink-0 ${Number(days || 0) < 0 ? 'badge-red' : 'badge-yellow'}`}>{days === null ? translateOr('check_this_date', 'Check this date', 'សូមពិនិត្យកាលបរិច្ឆេទនេះ') : item.expiry_date}</span>
+}
+
 function ExpiryAlertsCard({ summary, translateOr, onOpen, onViewMore }: {
   summary: DashboardSummary | null
   translateOr: (key: string, fallback: string, khmerFallback?: string) => string
@@ -663,7 +669,7 @@ function ExpiryAlertsCard({ summary, translateOr, onOpen, onViewMore }: {
   const items = summary?.expiring_products || []
   return <div className="card flex flex-col">
     <div className="flex items-center justify-between border-b border-gray-100 px-3 py-2.5 sm:px-4 dark:border-gray-700"><h2 className="font-semibold text-gray-900 dark:text-white">{translateOr('product_expiry_alerts', 'Expiry alerts', 'ការជូនដំណឹងផុតកំណត់')}</h2>{Number(summary?.expiring_count || 0) > 0 ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">{summary?.expiring_count}</span> : null}</div>
-    <div className={`divide-y divide-gray-100 dark:divide-gray-700 ${CARD_LIST_BODY}`}>{!items.length ? <p className="p-4 text-center text-sm text-gray-400">{translateOr('no_data', 'No data found', 'រកមិនឃើញទិន្នន័យ')}</p> : items.map((item) => <button key={item.id} type="button" onClick={() => onOpen(item)} className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800/50 sm:px-4"><p className="min-w-0 break-words text-[13px] leading-4 text-gray-700 dark:text-gray-300 sm:text-sm">{item.name}</p><span className={`shrink-0 ${Number(item.days_until_expiry || 0) < 0 ? 'badge-red' : 'badge-yellow'}`}>{item.expiry_date}</span></button>)}</div>
+    <div className={`divide-y divide-gray-100 dark:divide-gray-700 ${CARD_LIST_BODY}`}>{!items.length ? <p className="p-4 text-center text-sm text-gray-400">{translateOr('no_data', 'No data found', 'រកមិនឃើញទិន្នន័យ')}</p> : items.map((item) => <button key={item.id} type="button" onClick={() => onOpen(item)} className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800/50 sm:px-4"><p className="min-w-0 break-words text-[13px] leading-4 text-gray-700 dark:text-gray-300 sm:text-sm">{item.name}</p><ExpiryBadge item={item} translateOr={translateOr} /></button>)}</div>
     <DashboardViewMoreFooter show={items.length > 5} translateOr={translateOr} onClick={onViewMore} />
   </div>
 }
@@ -1603,7 +1609,7 @@ export default function Dashboard() {
       details: [
         { label: t('category') || 'Category', value: item.category || '--' },
         { label: translateOr('expiry_date', 'Expiry date'), value: item.expiry_date || '--' },
-        Number.isFinite(days) ? { label: translateOr('days_until_expiry', 'Days until expiry'), value: days < 0 ? `${Math.abs(days)} ${translateOr('days_overdue', 'overdue')}` : days } : null,
+        item.days_until_expiry === null ? { label: translateOr('note', 'Note'), value: translateOr('check_this_date', 'Check this date', 'សូមពិនិត្យកាលបរិច្ឆេទនេះ') } : Number.isFinite(days) ? { label: translateOr('days_until_expiry', 'Days until expiry'), value: days < 0 ? `${Math.abs(days)} ${translateOr('days_overdue', 'overdue')}` : days } : null,
       ].filter(Boolean) as Array<{ label: ReactNode; value: ReactNode }>,
     })
   }, [t, translateOr])
@@ -2651,7 +2657,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
               onClick={() => { setExpiryAlertsListOpen(false); openExpiryDetail(item) }}
             >
               <div className="min-w-0 break-words text-sm text-gray-700 dark:text-gray-300">{item.name}</div>
-              <span className={`shrink-0 ${Number(item.days_until_expiry || 0) < 0 ? 'badge-red' : 'badge-yellow'}`}>{item.expiry_date}</span>
+              <ExpiryBadge item={item} translateOr={translateOr} />
             </button>
           )}
         />

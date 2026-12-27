@@ -111,6 +111,12 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   sale_units_remove_required: 'sale_units_remove_required',
   sale_replacement_required: 'sale_replacement_required',
   sale_replacement_qty_required: 'sale_replacement_qty_required',
+  // A sale line sold from damaged stock whose lot cannot give more, or can no longer take its units back (lib/saleTransitions.ts).
+  damaged_stock_short: 'damaged_stock_short',
+  damaged_stock_no_room: 'damaged_stock_no_room',
+  // Units of a removed product that cannot bring it back (lib/removedProducts.ts); params.names fills the sentence.
+  removed_product_merged: 'removed_product_merged',
+  removed_product_twin: 'removed_product_twin',
 }
 
 // The database's own refusals (cloudflare/src/lib/sql/databaseText.ts, selectBackend.ts, d1DailyLimit.ts, maintenance.ts).
@@ -165,7 +171,8 @@ export async function restateBranchRefusal<T extends Error & { code?: unknown }>
     const pack = (await import('../lang/km.json')).default as Record<string, unknown>
     if (code === 'write_outcome_unknown' && error.message !== UNKNOWN_OUTCOME_SENTENCE) return error
     const value = pack[keys[code]]
-    if (typeof value === 'string' && value.trim()) error.message = value
+    const params = (error as { params?: Record<string, unknown> | null }).params
+    if (typeof value === 'string' && value.trim()) error.message = value.replace(/\{(\w+)\}/g, (hole, name: string) => String(params?.[name] ?? hole))
   } catch {
     // Keep the Worker's English.
   }

@@ -1,10 +1,11 @@
 // Migration 0340_product_list_stamp.sql on the real chain: the database raises the version of the product list's order itself.
 //
-//   1. One system_flags row and three triggers, nothing else; a second run changes nothing (the stamp stays); the written recovery gives the old schema back.
+//   1. One system_flags row, three triggers and two indexes, nothing else; a second run changes nothing (the stamp stays); the written recovery gives the old schema back.
 //   2. Complete: every column that the order reads (lib/productListOrder.ts, lib/promotionRulesSql.ts) is a column of the trigger, read from their own statements, so a new one cannot be forgotten.
 //   3. Each such change, a new product and a deleted one raise the stamp; a save that repeats the same values, a price, a stock figure, a cost, a photo, a barcode do not.
 //   4. A restore (maintenance mode 'restore') writes no stamp.
 //   5. The writes it adds are counted: none for an unchanged save, at most two rows for a change.
+//   6. The two indexes hold the expiry dates that cannot be read, and only those.
 //
 // Run: node scripts/test-migration-0340-product-list-stamp-pure.cjs
 'use strict'
@@ -17,6 +18,7 @@ const { loadAll } = require('./harness/load_migrations.cjs')
 
 const ROOT = path.join(__dirname, '..')
 const sql = fs.readFileSync(path.join(ROOT, 'migrations', '0340_product_list_stamp.sql'), 'utf8')
+const INDEXES = ['idx_product_batches_expiry_unreadable', 'idx_products_expiry_unreadable']
 const NAMES = ['product_list_stamp_delete', 'product_list_stamp_insert', 'product_list_stamp_update']
 
 async function orderSql() {
@@ -42,12 +44,12 @@ async function main() {
   db.exec(sql)
   const after = schema(), first = stamp()
   assert.match(first, /^[0-9a-f]{16}$/)
-  assert.deepEqual([...after.keys()].filter((key) => !before.has(key)).sort(), NAMES.map((name) => `trigger ${name}`))
+  assert.deepEqual([...after.keys()].filter((key) => !before.has(key)).sort(), [...INDEXES.map((name) => `index ${name}`), ...NAMES.map((name) => `trigger ${name}`)])
   for (const [key, text] of before) assert.equal(after.get(key), text, key)
   assert.deepEqual(flags(), flagsBefore)
   db.exec(sql)
   assert.deepEqual([[...schema()], stamp()], [[...after], first], 'a second run changes nothing')
-  console.log('ok  one row and three triggers')
+  console.log('ok  one row, three triggers and two indexes')
 
   // 2
   const columns = new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('products').map((row) => row.name))
@@ -97,12 +99,26 @@ async function main() {
   assert.ok(more.slice(1).every((n) => n >= 1 && n <= 2), `one or two rows more: ${more}`)
   console.log(`ok  each change raises it, nothing else does; rows written more: ${more.join(', ')}`)
 
+  // 6. every text of the list is judged as SQLite's own date() judges its first ten signs
+  const DATES = ['2026-12-31', '2026-02-30', '2026-01-15T09:00:00', '2026-01-15 09:00', '1999-01-01', '31/12/2026', '2026-19-39', '2026-00-10', '2026-10-00', '2026-10-32', '2026-1-5', '2029', '46387', 'soon', 'now', '3026-01-01', ' ', '', null]
+  db.exec("INSERT INTO products (id, name, is_active) VALUES (50, 'Dated', 1)")
+  const lot = db.prepare("INSERT INTO product_batches (variant_product_id, batch_key, received_at, expiry_date) VALUES (50, ?, '2026-01-01', ?)")
+  DATES.forEach((text, index) => { lot.run(`b${index}`, text); if (text !== 'now') /* refused by the index of 0228 */ db.prepare("INSERT INTO products (id, name, is_active, expiry_date) VALUES (?, ?, 1, ?)").run(60 + index, `P ${index}`, text) })
+  const unreadable = DATES.filter((text) => text?.trim() && !(/^[12]\d{3}-\d{2}-\d{2}/.test(text) && db.prepare('SELECT date(?) AS day').get(text.slice(0, 10)).day !== null))
+  assert.equal(unreadable.length, 11)
+  for (const [name, table] of [[INDEXES[0], 'product_batches'], [INDEXES[1], 'products']]) {
+    const condition = /WHERE ([\s\S]*)$/.exec(after.get(`index ${name}`))[1], query = `SELECT expiry_date FROM ${table} INDEXED BY ${name} WHERE ${condition}`
+    assert.deepEqual(db.prepare(query).all().map((row) => row.expiry_date).sort(), unreadable.filter((text) => table !== 'products' || text !== 'now').sort(), name)
+  }
+  db.exec('DELETE FROM product_batches; DELETE FROM products WHERE id >= 50')
+  console.log(`ok  the indexes hold the ${unreadable.length} dates that cannot be read of ${DATES.length} texts`)
+
   // 4
   db.exec("INSERT OR REPLACE INTO system_flags (key, value) VALUES ('maintenance', '{\"mode\":\"restore\"}')")
   for (const write of ["INSERT INTO products (id, name, is_active) VALUES (5, 'Restored', 1)", "UPDATE products SET name = 'Restored 2' WHERE id = 5", 'DELETE FROM products WHERE id = 5']) assert.ok(!moves(write)[0], `in a restore: ${write}`)
   db.exec("DELETE FROM system_flags WHERE key = 'maintenance'")
-  const recovery = [...sql.matchAll(/^-- .*$/gm)].map((match) => match[0].replace(/^--\s*(RECOVERY:)?/, '')).join(' ').match(/DROP TRIGGER IF EXISTS \w+;|DELETE FROM system_flags WHERE key = 'product_list_stamp';/g)
-  assert.equal(recovery.length, 4)
+  const recovery = [...sql.matchAll(/^-- .*$/gm)].map((match) => match[0].replace(/^--\s*(RECOVERY:)?/, '')).join(' ').match(/DROP (TRIGGER|INDEX) IF EXISTS \w+;|DELETE FROM system_flags WHERE key = 'product_list_stamp';/g)
+  assert.equal(recovery.length, 6)
   db.exec(recovery.join('\n'))
   assert.deepEqual([[...schema()], stamp()], [[...before], undefined])
   console.log('ok  a restore writes no stamp, and the recovery takes it all away')

@@ -60,6 +60,13 @@ for (const text of ['laneige', 'serrum']) {
   assert.equal(productSearchRequest(text).params.rankIds?.split(',').length, RANKED_ID_LIMIT, text)
 }
 assert.deepEqual(productSearchRequest('serum').params, { query: 'serum' })
+// The same with a digit in the brand. A piece of a barcode goes as text, also beside a word: the server finds it, a count of names does not.
+await open(catalogue(1600, 0).map((row, index) => (index < 1600 ? { ...row, brand: '3CE', name: index % 2 ? row.name : `3CE ${row.name}` } : row)))
+assert.equal(productSearchRequest('3ce').params.rankIds?.split(',').length, RANKED_ID_LIMIT)
+for (const text of ['8850000', '8850000.', 'serum 8850000']) {
+  assert.equal(searchProductIndex(text)!.total, 1600, text)
+  assert.deepEqual(productSearchRequest(text).params, { query: text })
+}
 
 await open(catalogue(20000, 0))
 const started = performance.now()

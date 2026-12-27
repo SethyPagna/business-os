@@ -89,6 +89,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+          TURSO_CHECK_TOKEN: ${{ secrets.TURSO_CHECK_TOKEN }}
           OPS_PACK: ${{ inputs.pack || (github.event.schedule == '0 23 * * 0' && 'full' || 'recent') }}
           OPS_OUT_DIR: ${{ runner.temp }}/ops-out
         run: node ops/scripts/ops-consistency.mjs

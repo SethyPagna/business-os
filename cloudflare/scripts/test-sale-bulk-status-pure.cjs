@@ -19,6 +19,7 @@ function load(rel) {
   const output = ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
   const req = name => {
     if (name.endsWith('/productStockGuard')) return productStockGuard
+    if (name.endsWith('/removedProducts')) return productStockGuard.removedProducts
     if (name==='hono') return require(name)
     if (name.endsWith('/auth')) return { requireAuth: async(c,next)=>{c.set('user',user);return next()} }
     if (name.endsWith('/cache')) return {bumpVersion:async()=>{},bumpVersions:async()=>{},getVersionWithFallback:async()=>0, getVersionsWithFallback: async (_e, names) => names.map(() => 0)}

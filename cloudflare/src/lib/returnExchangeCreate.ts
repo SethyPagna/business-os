@@ -17,7 +17,8 @@ import { loyaltyAccrualSql } from './loyaltyEligibility'
 import { multiplyMoney4 } from './moneyPrecision'
 import { isCashPaymentMethod, paymentMethodKey, parseConfiguredMethods, parsePaymentMethodKinds } from './paymentMethodRegistry'
 import { RIEL_CASH_NOT_HUNDREDS, rielCashRowRefused } from './saleStatusResolution'
-import { productStockGuardError, PRODUCT_HAS_STOCK_CODE, PRODUCT_HAS_STOCK_MESSAGE } from './productStockGuard'
+import { productStockGuardAnswer, productStockGuardError } from './productStockGuard'
+import { executeGoodsMove, strandedDateRefusal, type ProductNotes } from './removedProducts'
 import { businessDateTimeId } from './receiptNumber'
 import { fillOmittedReturnCosts } from './returnCostAccess'
 import {
@@ -31,18 +32,19 @@ import { exchangeCashShiftRefusal, pickCashShiftProbe } from './shiftCurrentProb
 import { exchangeContextQuery, ExchangeContextTooLargeError, firstFreeNumber, numberCandidates, parseExchangeContext, type ExchangeContext, type ExchangeContextRow } from './returnExchangeContext'
 import { planExchangeReturnLots, planExchangeStock, type ExchangeReturnLine, type ExchangeStockAction } from './returnExchangePlan'
 import {
-  branchStockStatement, exchangePostconditionSql, exchangeSaleRows, fallbackLotStatement, lotReceivedStatement, lotStockStatement,
+  branchStockStatement, exchangePostconditionSql, exchangeSaleRows, fallbackLotStatement, lotReactivatedStatement, lotStockStatement,
   movementsStatement, productStockStatement, replacementItemsStatement, returnAllocationsStatement, returnItemsStatement,
   saleAllocationsStatement, saleItemsStatement,
   type ExchangeLotDelta, type ExchangeMovementRow, type ExchangeReturnAllocationRow, type ExchangeReturnItemRow,
 } from './returnExchangeWrite'
 import { refundCashOut, saleReturnTagWrite } from './returnRefundSplit'
-import { DAMAGE_IN_MOVEMENT, planDamagedReturnLine, REPLACEMENT_OUT_MOVEMENT, resolveDamagedReturnChoice } from './returnsStock'
+import { DAMAGE_IN_MOVEMENT, damagedReturnParts, planDamagedReturnLine, productsGivenBack, REPLACEMENT_OUT_MOVEMENT, resolveDamagedReturnChoice } from './returnsStock'
 import { buildSaleCreationSnapshot } from './saleCreationSnapshot'
 import { SaleMoneyContractError } from './saleMoneyPrecision'
+import { DAMAGED_STOCK_NO_ROOM, soldDamagedLotRefusal, soldDamagedLotStatements } from './saleTransitions'
 import { buildSaleRecordEventsInsert, sha256Hex } from './saleRecordEvents'
 import { normalizeSearchText } from './searchMatch'
-import { executeStockTransaction, stockTransactionRefusal, stockTransactionStatementCount } from './stockTransaction'
+import { stockTransactionRefusal, stockTransactionStatementCount } from './stockTransaction'
 import { recordStockCrossings } from './stockCrossingAlert'
 import { TAGGED_DISPOSAL_MOVEMENT_TYPE } from './stockCondition'
 import { formatSaleTelegramLines, sendReturnTelegramEvent } from './telegram'
@@ -104,7 +106,7 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
   const reply = (status: number, payload: Record<string, unknown>) => c.json(payload, status as 400)
   const guardMapped = (error: unknown): Response | null => {
     const stockGuard = productStockGuardError(error)
-    return stockGuard ? reply(409, { error: stockGuard.message, code: stockGuard.code }) : null
+    return stockGuard ? reply(409, productStockGuardAnswer(stockGuard)) : null
   }
 
   // ---- the one read -----------------------------------------------------------------------------------------------------
@@ -152,7 +154,8 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
   const beforeSaleStatus = String(sale.sale_status || 'completed')
 
   // ---- the lines being returned ----------------------------------------------------------------------------------------------
-  type MergedLine = ExchangeReturnLine & { condition_tag?: string; damaged_disposition?: string }
+  // back_to_damaged_lot: Restock of a line sold from damaged stock refills that held lot (returnsStock.ts wentBackToDamagedStock).
+  type MergedLine = ExchangeReturnLine & { back_to_damaged_lot: number | null; condition_tag?: string; damaged_disposition?: string }
   let returnLines: MergedLine[] = intent.items.map((item) => {
     const sold = soldById.get(item.sale_item_id)!
     return {
@@ -162,6 +165,7 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
       stock_action: item.stock_action, cost_price_usd: sold.cost_price_usd == null ? null : Number(sold.cost_price_usd),
       cost_price_khr: sold.cost_price_khr == null ? null : Number(sold.cost_price_khr),
       sold_batch_id: sold.batch_id == null ? null : Number(sold.batch_id), effect: null,
+      back_to_damaged_lot: item.stock_action === 'restock' && sold.damaged_lot_id != null ? Number(sold.damaged_lot_id) : null,
       ...(item.condition_tag ? { condition_tag: item.condition_tag } : {}),
       ...(item.damaged_disposition ? { damaged_disposition: item.damaged_disposition } : {}),
     }
@@ -171,6 +175,8 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
     const choice = resolveDamagedReturnChoice(line)
     if (!choice.ok) return reply(400, { error: choice.error })
   }
+  // A line that names a received date as well was raised from the shelf by an older version: which units came back cannot be told.
+  if (returnLines.some((line) => line.back_to_damaged_lot != null && ctx.allocations.has(line.sale_item_id))) return reply(409, { ...DAMAGED_STOCK_NO_ROOM })
   const committedReturnLines = plan.authority.prior_items.map((line) => ({ sale_item_id: line.sale_item_id == null ? null : Number(line.sale_item_id), quantity: Number(line.quantity) }))
   let projectedTag: ReturnType<typeof projectedReturnStateForReturnCreateV1>
   try {
@@ -232,10 +238,6 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
     if (mapped) return mapped
     return reply(409, { error: (error as Error).message, code: 'return_cost_source_review_required' })
   }
-  // Stock can only be added to a product that has not been removed (the guard a receive carries).
-  if (returnLines.some((line) => line.stock_action === 'restock' && line.product_id && Number(ctx.products.get(line.product_id)?.is_active || 0) !== 1)) {
-    return reply(409, { error: PRODUCT_HAS_STOCK_MESSAGE, code: PRODUCT_HAS_STOCK_CODE })
-  }
 
   // ---- the tender -----------------------------------------------------------------------------------------------------------------
   const configuredMethods = parseConfiguredMethods(ctx.settings.pos_payment_methods)
@@ -269,7 +271,9 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
 
   // ---- the stock: lots out and in, decided before any write ---------------------------------------------------------------------
   const productNames = new Map([...ctx.products.values()].map((product) => [product.id, product.name] as const))
-  const lots = planExchangeReturnLots(returnLines, ctx, productNames, branchId)
+  // To the shelf's plan, units that refill a held lot are units that do not come back.
+  const shelfLines = returnLines.map((line) => line.back_to_damaged_lot == null ? line : { ...line, stock_action: 'none' as const })
+  const lots = planExchangeReturnLots(shelfLines, ctx, productNames, branchId)
   if (!lots.ok) return reply(lots.refusal.status, lots.refusal.body)
   // A return redirected to the successor gives its units back to the lot that is there NOW: a lot the consolidation folded into another
   // is restocked as that survivor, never as the folded id.
@@ -281,12 +285,17 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
     for (const [folded, survivor] of await foldedLotSurvivors(db, effectId, wanted)) lotSurvivors.set(`${effectId}:${folded}`, survivor)
   }
   const stock = planExchangeStock({
-    ctx, returnLines, lotPlans: lots.lotPlans, lotSurvivors, headerBranchId: branchId, clientRequestId, occurredAt,
+    ctx, returnLines: shelfLines, lotPlans: lots.lotPlans, lotSurvivors, headerBranchId: branchId, clientRequestId, occurredAt,
     replacementLines: priced.lines.map((line, index) => ({
       productId: line.product_id, productName: line.product_name, branchId: line.branch_id, batchId: replacementIntents[index].batch_id, quantity: line.quantity,
     })),
   })
-  if (!stock.ok) return reply(stock.refusal.status, stock.refusal.body)
+  if (!stock.ok) {
+    const stranded = stock.refusal.body.code === 'write_conflict' ? await strandedDateRefusal(db, [{
+      source: null, receipt: null, products: productsGivenBack(shelfLines), dates: lots.lotPlans.flatMap((plan) => plan.splits.map((split) => split.batchId)),
+    }]) : null
+    return stranded ? reply(409, productStockGuardAnswer(stranded)) : reply(stock.refusal.status, stock.refusal.body)
+  }
 
   // ---- the customer on the replacement sale ----------------------------------------------------------------------------------
   const candidateCustomerId = Number(body.customer_id || sale.customer_id) || null
@@ -336,7 +345,6 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
   }
 
   // ---- the guard: exactly what was read ---------------------------------------------------------------------------------------
-  const restockProductIds = new Set(returnLines.filter((line) => line.stock_action === 'restock' && line.product_id).map((line) => Number(line.product_id)))
   const productIds = [...new Set([...returnLines.map((line) => Number(line.product_id)), ...priced.lines.map((line) => line.product_id)].filter((id) => Number.isSafeInteger(id) && id > 0))]
   const replacementProductIds = new Set(priced.lines.map((line) => line.product_id))
   const guardState = {
@@ -346,7 +354,7 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
       const product = ctx.products.get(id)
       return {
         id, updated_at: product?.updated_at || '', name: product?.name || '', is_active: Number(product?.is_active || 0),
-        requires_active: replacementProductIds.has(id) || restockProductIds.has(id) ? 1 : 0,
+        requires_active: replacementProductIds.has(id) ? 1 : 0,
         cost_price_usd: recordedCost(product?.cost_price_usd), cost_price_khr: recordedCost(product?.cost_price_khr),
         selling_price_usd: Number(product?.selling_price_usd) || 0, selling_price_khr: Number(product?.selling_price_khr) || 0,
       }
@@ -387,38 +395,51 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
     const productName = line.product_name?.trim() || (productId ? ctx.products.get(productId)?.name : null) || null
     const lotPlan = stock.plan.lotPlans[index]
     const fallback = stock.plan.fallbackLots.find((lot) => lot.lineIndex === index) ?? null
-    const recordedBatchId = lotPlan.splits.length === 1 && lotPlan.splits[0].quantity === line.quantity ? lotPlan.splits[0].batchId : null
+    const recordedBatchId = line.stock_action === 'restock' && lotPlan.splits.length === 1 && lotPlan.splits[0].quantity === line.quantity ? lotPlan.splits[0].batchId : null
     const fallbackKey = fallback && !lotPlan.splits.length ? fallback.batchKey : null
     if (line.stock_action === 'damaged' && productId && lineBranchId) {
       const choice = resolveDamagedReturnChoice(line)
-      if (choice.ok) {
+      if (choice.ok) for (const part of damagedReturnParts(lotPlan, effectiveBatchId(index, line.sold_batch_id), line.quantity)) {
         damagedStatements.push(...planDamagedReturnLine({
-          productId, productName, branchId: lineBranchId, batchId: effectiveBatchId(index, line.sold_batch_id), returnIdSql, quantity: line.quantity, reason,
+          productId, productName, branchId: lineBranchId, batchId: part.batchId, returnIdSql, quantity: part.quantity, reason,
           userId: actorId, userName: actorName, tag: choice.tag, disposition: choice.disposition, unitCostUsd: line.cost_price_usd, unitCostKhr: line.cost_price_khr,
         }).map((statement) => ({ sql: statement.sql, params: { ...(statement.params as Record<string, unknown>), returnClientRequestId: clientRequestId } })))
         movementCount += choice.disposition === 'remove' ? 2 : 1
       }
+      for (const split of lotPlan.splits) {
+        returnAllocationRows.push({ sale_item_id: line.sale_item_id, product_id: productId, branch_id: lineBranchId, quantity: split.quantity, batch_id: split.batchId, fallback_key: null })
+      }
+    }
+    const redirect = line.effect?.redirected ? line.effect : null
+    const backReason = `Return: ${reason}${redirect ? ` (sale at ${addressedLabel(redirect)})` : ''}`
+    const toShelf = line.stock_action === 'restock' && line.back_to_damaged_lot == null
+    if (line.back_to_damaged_lot != null && productId && lineBranchId) {
+      damagedStatements.push(...soldDamagedLotStatements({
+        lotId: line.back_to_damaged_lot, productId, productName, branchId: lineBranchId, quantity: line.quantity, reason: backReason,
+        reference: { sql: returnIdSql, params: { returnClientRequestId: clientRequestId } }, userId: actorId, userName: actorName,
+        ...(redirect ? { effect: { branchName: redirect.effectName, addressedName: addressedLabel(redirect) } } : {}),
+      }) as ReturnCreateStatement[])
+      movementCount += 1
     }
     returnItemRows.push({
       sale_item_id: line.sale_item_id, product_id: productId, product_name: productName, quantity: line.quantity,
       applied_price_usd: quote.applied_price_usd, applied_price_khr: quote.applied_price_khr,
       cost_price_usd: line.cost_price_usd, cost_price_khr: line.cost_price_khr, total_usd: quote.total_usd, total_khr: quote.total_khr,
-      return_to_stock: line.stock_action === 'restock' ? 1 : 0, stock_action: line.stock_action, branch_id: lineBranchId,
+      return_to_stock: toShelf ? 1 : 0, stock_action: line.stock_action, branch_id: lineBranchId,
       batch_id: recordedBatchId, fallback_key: fallbackKey, refund_snapshot_json: quote.refund_snapshot_json ?? null,
     })
-    if (line.stock_action === 'restock' && productId && lineBranchId) {
+    if (toShelf && productId && lineBranchId) {
       for (const split of lotPlan.splits) {
         returnAllocationRows.push({ sale_item_id: line.sale_item_id, product_id: productId, branch_id: lineBranchId, quantity: split.quantity, batch_id: split.batchId, fallback_key: null })
       }
       if (fallback) {
         returnAllocationRows.push({ sale_item_id: line.sale_item_id, product_id: productId, branch_id: lineBranchId, quantity: lotPlan.plainQuantity, batch_id: null, fallback_key: fallback.batchKey })
       }
-      const redirect = line.effect?.redirected ? line.effect : null
       movementRows.push({
         movement_type: 'return', product_id: productId, product_name: productName, branch_id: lineBranchId,
         branch_name: redirect?.effectName ?? null, addressed_branch_name: redirect ? addressedLabel(redirect) : null,
         quantity: line.quantity, unit_cost_usd: line.cost_price_usd, unit_cost_khr: line.cost_price_khr,
-        reason: `Return: ${reason}${redirect ? ` (sale at ${addressedLabel(redirect)})` : ''}`, batch_id: recordedBatchId, fallback_key: fallbackKey,
+        reason: backReason, batch_id: recordedBatchId, fallback_key: fallbackKey,
       })
       movementCount += 1
     }
@@ -515,7 +536,7 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
   push(returnItemsStatement(returnItemRows, clientRequestId))
   push(returnAllocationsStatement(returnAllocationRows, clientRequestId))
   for (const lot of stock.plan.fallbackLots) statements.push(fallbackLotStatement(lot))
-  push(lotReceivedStatement(stock.plan.lotRestocks))
+  push(lotReactivatedStatement(stock.plan.lotRestocks))
   push(lotStockStatement(lotDeltas))
   push(branchStockStatement(stock.plan.branchSnapshots))
   push(productStockStatement(stock.plan.touchedProductIds))
@@ -644,20 +665,41 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
 
   // ---- commit ------------------------------------------------------------------------------------------------------------------------
   let committed: { return_id: number; sale_id: number | null; request_digest: string; response_json: string } | undefined
+  let productNotes: ProductNotes = {}
   try {
     args.addStatements(transactionStatementCount)
     if (!db.batchOnce) throw new Error('Customer returns require single-attempt atomic writes')
-    const results = await executeStockTransaction(db, statements, 'once')
+    const { results, notes } = await executeGoodsMove(db, statements, {
+      user: { ...user, id: actorId }, policy: 'once', away: [],
+      back: [{
+        source: null, receipt: [originalReceipt, returnNumber].filter(Boolean).join(' / '),
+        products: productsGivenBack(returnLines), dates: stock.plan.lotRestocks.map((lot) => lot.batch_id),
+      }],
+      newReturnIdSql: { sql: returnIdSql, params: { returnClientRequestId: clientRequestId } },
+      again: (count) => {
+        const more = args.callCounting ? 1 : stockTransactionStatementCount(count)
+        assertReturnCreateQueryBudget(args.queryLimit, args.statementsUsed(), more, 14)
+        args.addStatements(more)
+      },
+    })
+    productNotes = notes
     if (results.length === statements.length) committed = results[receiptResultIndex]?.results?.[0] as typeof committed
   } catch (error) {
+    if (error instanceof ReturnCreateBudgetError) throw error
     const mapped = guardMapped(error)
     if (mapped) return mapped
     try {
       const receipt = await args.readReceipt()
       if (receipt) {
-        if (receipt.request_digest === requestDigest && (receipt.sale_id ?? null) === saleId) return c.json(JSON.parse(receipt.response_json) as ReturnCreateResponse)
+        if (receipt.request_digest === requestDigest && (receipt.sale_id ?? null) === saleId) {
+          // Committed, only the answer was lost: the versions move before the stored answer goes out, as for every other return (routes/returns.ts).
+          await bumpVersions(c.env, RETURN_WRITE_CACHE_NAMESPACES)
+          return c.json(JSON.parse(receipt.response_json) as ReturnCreateResponse)
+        }
         return reply(409, { error: 'client_request_id was already used for different return data.', code: 'idempotency_conflict' })
       }
+      const damagedRefusal = soldDamagedLotRefusal(error)
+      if (damagedRefusal) return reply(409, { ...damagedRefusal })
       const refusal = stockTransactionRefusal(error)
       if (refusal) return reply(503, refusal as Record<string, unknown>)
       return reply(409, { error: 'The sale or stock changed while this return was being recorded. Reload and try again.', code: 'write_conflict', action: 'reload_required' })
@@ -685,6 +727,6 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
   }, [{ type: 'sales', lines: formatSaleTelegramLines(replacementNotice as never) }])
     .catch((error) => console.error('[telegram] return notification failed', error)))
   c.executionCtx.waitUntil(broadcast(c.env, 'sales', { action: 'update', id: saleId }))
-  return c.json(response)
+  return c.json({ ...response, ...productNotes })
 }
 
