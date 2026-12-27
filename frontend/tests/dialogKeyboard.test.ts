@@ -161,8 +161,8 @@ console.log('PASS dialogKeyboard: focus, Escape, listbox precedence, Tab wrap, s
   const sale = readFileSync(new URL('../src/components/sales/SaleDetailModal.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
   assert.match(sale, /if \(event\.key === 'Escape'\) \{\s*(?:\/\/[^\n]*\n\s*)?if \(listOwnsEscape\(\)\) return\s*event\.preventDefault\(\)\s*event\.stopPropagation\(\)\s*if \(reviewOpen\) \{/)
   const reviewOpen = sale.match(/const reviewOpen = [^\n]*/)?.[0] || ''
-  for (const state of ['addConfirmOpen', 'driverConfirm', 'amendConfirm', 'lineReviewConfirm']) assert.ok(reviewOpen.includes(state), state)
-  assert.equal(sale.match(/<ConfirmDialog\b/g)?.length, 4, 'a new review dialog in the sale window needs its state in reviewOpen')
+  for (const state of ['addConfirmOpen', 'driverConfirm', 'amendConfirm', 'lineReviewConfirm', 'lineDiscardConfirm']) assert.ok(reviewOpen.includes(state), state)
+  assert.equal(sale.match(/<ConfirmDialog\b/g)?.length, 5, 'a new review dialog in the sale window needs its state in reviewOpen')
   assert.match(source, /if \(listOwnsEscape\(\) \|\| \(!promptShowing && hints\.length\)\) return/, 'one rule for both windows')
   console.log('PASS the sale window leaves Escape to an open list and counts every review dialog')
 
@@ -171,7 +171,7 @@ console.log('PASS dialogKeyboard: focus, Escape, listbox precedence, Tab wrap, s
   const effect = sale.slice(sale.lastIndexOf('useEffect(() => {', at), sale.indexOf('])', sale.indexOf('\n  }, [', at)) + 2)
   const code = ts.transpileModule(`${reviewOpen}\n${effect}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   const press = (state: Record<string, unknown>) => {
-    const open: Record<string, unknown> = { addConfirmOpen: false, driverConfirm: null, amendConfirm: null, lineReviewConfirm: null, ...state }
+    const open: Record<string, unknown> = { addConfirmOpen: false, driverConfirm: null, amendConfirm: null, lineReviewConfirm: null, lineDiscardConfirm: null, ...state }
     const calls: string[] = []
     let handler: ((event: unknown) => void) | undefined
     const env: Record<string, unknown> = {
@@ -182,6 +182,7 @@ console.log('PASS dialogKeyboard: focus, Escape, listbox precedence, Tab wrap, s
       setDriverConfirm: (value: unknown) => { if (open.driverConfirm !== value) calls.push('close driver') },
       setAmendConfirm: (value: unknown) => { if (open.amendConfirm !== value) calls.push('close change') },
       setLineReviewConfirm: (value: unknown) => { if (open.lineReviewConfirm !== value) calls.push('close total') },
+      setLineDiscardConfirm: (value: unknown) => { if (open.lineDiscardConfirm !== value) calls.push('close discard') },
       modalPanelRef: { current: null },
       document: { addEventListener: (_type: string, fn: (event: unknown) => void) => { handler = fn }, removeEventListener() {} },
       useEffect: (fn: () => void) => { fn() },
@@ -193,7 +194,7 @@ console.log('PASS dialogKeyboard: focus, Escape, listbox precedence, Tab wrap, s
   }
   const reviews: Array<[Record<string, unknown>, string]> = [
     [{ addConfirmOpen: true }, 'close add'], [{ driverConfirm: {} }, 'close driver'], [{ amendConfirm: {} }, 'close change'],
-    [{ lineReviewConfirm: { actor: 'me', detail: 'sale', scope: {} } }, 'close total'],
+    [{ lineReviewConfirm: { actor: 'me', detail: 'sale', scope: {} } }, 'close total'], [{ lineDiscardConfirm: 'unclear' }, 'close discard'],
   ]
   for (const [state, closed] of reviews) {
     assert.deepEqual(press(state), { calls: [closed], taken: true }, `${closed}: the review goes, the sale and its edits stay`)
