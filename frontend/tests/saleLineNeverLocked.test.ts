@@ -154,6 +154,63 @@ console.log(`PASS ${RELEASED.length} refusals given before any write leave the w
   console.log('PASS a refused Retry opens the window after the ten minutes in which the first send could still arrive')
 }
 {
+  // The ten minutes count from the last send that got no answer. Every Retry used to start them anew, so whoever pressed it now and then stayed locked for ever.
+  const lost = async (id: string) => {
+    let reply: () => unknown = refuse({ code: 'loader_timeout' })
+    const w = windowFor({ answer: () => reply() })
+    w.env.t = (key: string) => key === 'sale_line_wait' ? 'wait {n}' : key
+    await w.run('sale-add-items', addBody(id)).catch(() => {})
+    return { w, at: (minute: number) => { w.state.clock = start + minute * 60_000 }, answers: (next: () => unknown) => { reply = next } }
+  }
+  const refused = refuse({ status: 409, code: 'insufficient_stock_for_item' })
+  const often = await lost('often')
+  often.answers(refused)
+  for (const [minute, left] of [[3, 7], [6, 4], [9, 1]]) {
+    often.at(minute)
+    await often.w.run('sale-add-items')
+    assert.ok(often.w.saved(), 'the first send may still arrive')
+    assert.equal(often.w.state.note, `wait ${left}`, `after ${minute} minutes the window says how long it still takes`)
+  }
+  often.at(10)
+  await often.w.run('sale-add-items', undefined, false, 'settled')
+  assert.equal(often.w.saved(), null, 'ten minutes after the send without an answer, although a Retry was answered one minute ago')
+
+  // A Retry stopped on this device sent nothing.
+  const unsent = await lost('unsent')
+  unsent.at(9)
+  unsent.w.env.moneyCapability = { assertReady: () => { throw new Error('money_precision_unavailable') } }
+  await assert.rejects(unsent.w.run('sale-add-items'), /money_precision_unavailable/)
+  assert.deepEqual([unsent.w.state.sends.length, !!unsent.w.saved(), unsent.w.state.note], [1, true, 'wait 1'])
+  unsent.at(10)
+  await unsent.w.run('sale-add-items', undefined, false, 'settled')
+  assert.equal(unsent.w.saved(), null)
+
+  // Control: a Retry without a clear answer may itself still arrive, so the time does start anew.
+  for (const error of [{ code: 'loader_timeout' }, { status: 502 }]) {
+    const silent = await lost('silent')
+    silent.at(9)
+    silent.answers(refuse(error))
+    await silent.w.run('sale-add-items').catch(() => {})
+    for (const [minute, kept] of [[11, true], [18, true], [19, false]] as const) {
+      silent.at(minute)
+      await silent.w.run('sale-add-items', undefined, false, 'settled')
+      assert.equal(!!silent.w.saved(), kept, `${JSON.stringify(error)}, minute ${minute}`)
+    }
+  }
+  // Another tab sent the same request while this one waited for its refusal: that send counts.
+  const tabs = await lost('tabs')
+  const other = windowFor({ storage: tabs.w.storage, answer: refuse({ code: 'loader_timeout' }) })
+  tabs.at(5)
+  other.state.clock = start + 5 * 60_000 + 1_000
+  tabs.answers(() => other.run('sale-add-items').catch(() => {}).then(refused))
+  await tabs.w.run('sale-add-items')
+  assert.equal(other.state.sends.length, 1, 'control: the other tab did send')
+  tabs.at(11)
+  await tabs.w.run('sale-add-items', undefined, false, 'settled')
+  assert.ok(tabs.w.saved(), 'the send of the other tab got no answer')
+  console.log('PASS the ten minutes count from the last send without an answer, whatever was pressed since')
+}
+{
   // The right is gone, or the edit window closed: the request can never be sent again.
   for (const [kind, body, rights] of [['sale-amendment', amendBody, { mayAmend: false }], ['sale-add-items', addBody, { mayAdd: false }]] as const) {
     const first = windowFor({ answer: refuse({ code: 'loader_timeout' }) })

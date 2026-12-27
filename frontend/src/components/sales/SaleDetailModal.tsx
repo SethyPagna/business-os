@@ -1018,6 +1018,7 @@ export default function SaleDetailModal({
     if (body && lineUnreadable) return { mutationError: t('sale_line_unreadable') }
     const owner = Symbol('sale-line-request'), scope = captureActorReadScope('sale-line-request'), requestDetail = detailScope
     const current = () => detailAliveRef.current && detailScopeRef.current === requestDetail && isActorReadScopeCurrent(scope)
+    const waitNote = (ms: number) => t('sale_line_wait').replace('{n}', String(Math.ceil(ms / 60_000)))
     if (!authReady || !user?.id || !sale || !lineMutationActor || !current()) return false
     lineWriteOwnerRef.current = owner
     setLineRecoveryBusy(true)
@@ -1069,7 +1070,7 @@ export default function SaleDetailModal({
         }
         return outcome.result ?? false
       }
-      setLineRecoveryError(outcome.waitMs ? t('sale_line_wait').replace('{n}', String(Math.ceil(outcome.waitMs / 60_000))) : '')
+      setLineRecoveryError(outcome.waitMs ? waitNote(outcome.waitMs) : '')
       if (outcome.unclear && discard) setLineDiscardConfirm('unclear')
       const quote = reviewableHeader(outcome.result ?? false)
       if (quote) {
@@ -1080,8 +1081,9 @@ export default function SaleDetailModal({
       return outcome.result ?? false
     } catch (error) {
       if (current()) {
-        const waits = showSavedLine(), numberUsed = (error as { code?: unknown } | null)?.code === 'idempotency_conflict'
-        setLineRecoveryError(waits && !numberUsed ? t('sale_line_no_answer') : '')
+        const { code, wait_ms: waitMs } = (error || {}) as { code?: unknown; wait_ms?: number }
+        const waits = showSavedLine(), numberUsed = code === 'idempotency_conflict'
+        setLineRecoveryError(!waits || numberUsed ? '' : waitMs ? waitNote(waitMs) : t('sale_line_no_answer'))
         // Retry can never do more under a used number: straight to the question.
         if (waits && numberUsed && !readOnly) setLineDiscardConfirm('unclear')
       }

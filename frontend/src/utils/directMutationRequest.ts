@@ -483,9 +483,17 @@ export async function runSaleLineMutation<T>(options: {
   current()
   const sentAt = now()
   rememberSaleLineSend(kind, actorId, entityId, admitted.body.client_request_id, sentAt, storage)
+  // This send is over: answered, or it never left. Only the one before it may still arrive, so the ten minutes go on from there.
+  const waitForEarlierSend = async () => {
+    const isLast = await settleUnsaved(sentAt, () => rememberSaleLineSend(kind, actorId, entityId, admitted.body.client_request_id, admitted.lastSentAt, storage))
+    return isLast ? Math.max(0, admitted.lastSentAt + SALE_LINE_IN_FLIGHT_BOUND_MS - now()) : SALE_LINE_IN_FLIGHT_BOUND_MS
+  }
   const result = await options.send(freezeDirectMutationBody(admitted.body)).catch(async (error: unknown) => {
-    // A check on this device failed before the first send, so nothing waits for an answer.
-    if (!admitted.retry && (error as { not_sent?: unknown } | null)?.not_sent === true) await settleUnsaved(sentAt, drop)
+    // A check on this device failed before anything was sent.
+    if ((error as { not_sent?: unknown } | null)?.not_sent === true) {
+      if (admitted.retry) Object.assign(error as object, { wait_ms: await waitForEarlierSend() })
+      else await settleUnsaved(sentAt, drop)
+    }
     throw error
   })
   current()
@@ -494,7 +502,6 @@ export async function runSaleLineMutation<T>(options: {
     return { committed: true, result, body: admitted.body }
   }
   const kept = { committed: false, result, body: admitted.body }
-  if (sentAt - admitted.lastSentAt < SALE_LINE_IN_FLIGHT_BOUND_MS) return kept
   let unsaved = options.isProvenUncommitted?.(result) === true
   if (!unsaved && options.needsReceipt?.(result)) {
     const receipt = await options.readReceipt(freezeDirectMutationBody(admitted.body)).catch(() => null)
@@ -506,6 +513,7 @@ export async function runSaleLineMutation<T>(options: {
     unsaved = receipt?.committed === false
   }
   if (!unsaved) return kept
+  if (sentAt - admitted.lastSentAt < SALE_LINE_IN_FLIGHT_BOUND_MS) return { ...kept, waitMs: await waitForEarlierSend() }
   if (options.keepForReview?.(result)) {
     await settleUnsaved(sentAt, () => rememberSaleLineSend(kind, actorId, entityId, admitted.body.client_request_id, NO_SEND_ON_THE_WAY, storage))
     return kept
