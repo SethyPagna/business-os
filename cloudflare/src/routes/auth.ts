@@ -222,7 +222,7 @@ app.use('/device-status', requireJsonSameOriginCredentialPost)
 
 // The cookie of the new sign-in takes the place of the one this browser had. Nobody can sign that one out any more, so it ends
 // here. The new sign-in never fails because of it.
-async function endReplacedSignIn(c: Parameters<typeof revokeSession>[0]): Promise<void> {
+async function endReplacedSignIn(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>): Promise<void> {
   try { await revokeSession(c) } catch (error) { console.warn('[auth] the replaced sign-in was not ended', error) }
 }
 
