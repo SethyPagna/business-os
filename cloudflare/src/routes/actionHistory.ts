@@ -3,12 +3,12 @@ import { productStockGuardAnswer, productStockGuardError } from '../lib/productS
 import type { UndoApplierEffects } from '../lib/undoAppliers'
 import { stockTransactionRefusal } from '../lib/stockTransaction'
 import { Hono, type Context } from 'hono'
-import { acquisitionCostResponses, hasAcquisitionCostInput, projectAcquisitionCosts } from '../lib/acquisitionCostAccess'
+import { SUPPLIER_VIEW_REFUSAL, acquisitionCostResponses, canViewSupplier, hasAcquisitionCostInput, projectAcquisitionCosts } from '../lib/acquisitionCostAccess'
 import { getDb } from '../lib/db'
 import { requireAuth, type SessionUser } from '../lib/auth'
 import { audit, buildAuditStatement } from '../lib/audit'
 import { getActionTier, hasPermission, isAdminControlUser, isSensitiveActionHistory, permissionForActionHistory } from '../lib/permissions'
-import { SALE_ADD_ITEMS_ACTION_KIND, branchCutoverClosureRefusal, isUndoClosedByMerge, UNDO_CLOSED_BY_MERGE_CODE, UNDO_CLOSED_BY_MERGE_MESSAGE, PRODUCT_MERGE_GROUP_ACTION_KIND, PRODUCT_MERGE_APPLIER_KINDS, isServerReplayable, resolveUndoApplier, applierPermissionTier, applierAlsoActionDenied, mergeReplayPermissionEffects, replayRefusalCode, UNDO_HISTORY_STALE_CODE, UNDO_NEEDS_ORIGINAL_TAB_CODE, type UndoApplierOutcome } from '../lib/undoAppliers'
+import { CONFLICTS_ACCESS_REFUSAL, SALE_ADD_ITEMS_ACTION_KIND, branchCutoverClosureRefusal, isUndoClosedByMerge, UNDO_CLOSED_BY_MERGE_CODE, UNDO_CLOSED_BY_MERGE_MESSAGE, PRODUCT_MERGE_GROUP_ACTION_KIND, PRODUCT_MERGE_APPLIER_KINDS, isServerReplayable, resolveUndoApplier, applierPermissionTier, applierAlsoActionDenied, mergeReplayPermissionEffects, replayRefusalCode, UNDO_HISTORY_STALE_CODE, UNDO_NEEDS_ORIGINAL_TAB_CODE, type UndoApplierOutcome } from '../lib/undoAppliers'
 import { PRODUCT_SUPPLIER_REFUSAL } from '../lib/productSupplierGate'
 import { CUSTOMER_GENDER_RESTORATION_KIND, announceCustomerGenderRestoration, canRestoreCustomerGender } from '../lib/customerGenderRestoration'
 import { PRODUCT_REMOVE_ACTION_KIND } from '../lib/productDelete'
@@ -581,7 +581,11 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
       ? !canReplayStockSessionPayload(user, payload)
       : applierPermissionTier(user, applier) !== 'full'
         || (replayChangesProductImages && getActionTier(user, 'products', 'image') !== 'full'))) {
-      return c.json({ success: false, error: 'You do not have permission to perform this action', ...(applierAlsoActionDenied(user, applier) ? { code: PRODUCT_SUPPLIER_REFUSAL.code } : {}) }, 403)
+      // The words name the right that is missing: seeing suppliers, changing them, or Conflicts.
+      const missingRight = !applierAlsoActionDenied(user, applier) ? null
+        : applier.alsoAction !== 'supplier' ? CONFLICTS_ACCESS_REFUSAL
+        : canViewSupplier(user) ? PRODUCT_SUPPLIER_REFUSAL : SUPPLIER_VIEW_REFUSAL
+      return c.json({ success: false, ...(missingRight ?? { error: 'You do not have permission to perform this action' }) }, 403)
     }
     // Refuse BEFORE any status flip: if the caller cannot replay the payload
     // itself (require_applied) and the Worker cannot either (no registered

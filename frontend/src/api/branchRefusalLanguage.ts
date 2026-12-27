@@ -52,6 +52,10 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   return_refund_khr_unavailable: 'return_refund_khr_unavailable',
   return_reopens_paid_sale_debt: 'return_reopens_paid_sale_debt',
   product_supplier_edit_required: 'product_supplier_edit_required',
+  product_supplier_view_required: 'product_supplier_view_required',
+  // Undo and Redo of a Conflicts decision without the right for it.
+  product_conflicts_access_required: 'product_conflicts_access_required',
+  zero_cost_rights_required: 'zero_cost_rights_required',
   // Return and supplier-return refusals (6.0.926 follow-up). The last three are the Worker's own sentence word for word; idempotency_conflict is shared by every request-id
   // refusal (about fifteen Worker sentences), so its pack text is one operator-language sentence for the whole class, not any one of them.
   idempotency_conflict: 'idempotency_conflict',

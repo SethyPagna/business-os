@@ -570,7 +570,7 @@ const COST_GATES = [
   { text: 'Submitting return cost overrides needs Edit product costs', how: 'input' },
   { text: 'Submitting cost changes needs Edit product costs', how: 'input' },
   { text: 'Changing the cost needs Edit product costs', how: 'input' },
-  { text: 'Confirming or reversing a $0 cost needs Edit product costs', how: 'input' },
+  { text: 'Confirming or reversing a $0 cost needs View product costs and Edit product costs', how: 'input' },
   { text: 'Recording supplier return costs and settlement needs Edit product costs', how: 'control', why: 'Shown as the Supplier returns control after Add (returns:supplier), which needs Edit and View product costs (owner, 17 Nov 2026).' },
   { text: 'Reviewing supplier return compensation and settlement needs View product costs', how: 'control', why: 'The same control: POST /returns/supplier.' },
   { text: 'Only an administrator can export an unredacted database backup', how: 'unmodelled', why: 'The Backup row has no action chips; its description says exporting and restoring need an administrator whatever the cost grants say (owner, 17 Nov 2026).' },
