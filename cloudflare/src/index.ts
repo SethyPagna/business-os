@@ -405,7 +405,7 @@ app.use('*', async (c, next) => {
   c.header('X-Frame-Options', 'SAMEORIGIN')
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin')
   c.header('Permissions-Policy', 'geolocation=(), microphone=(), camera=(self), payment=(), usb=()')
-  c.header('Strict-Transport-Security', 'max-age=15552000; includeSubDomains')
+  c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
 })
 // G38 P0: the public site never shows admin -- on the shop host only the
 // storefront's own API answers; staff endpoints and the live-update socket are

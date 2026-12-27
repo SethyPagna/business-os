@@ -220,6 +220,12 @@ app.use('/password-reset/*', requireJsonSameOriginCredentialPost)
 app.use('/oauth/start', requireJsonSameOriginCredentialPost)
 app.use('/device-status', requireJsonSameOriginCredentialPost)
 
+// The cookie of the new sign-in takes the place of the one this browser had. Nobody can sign that one out any more, so it ends
+// here. The new sign-in never fails because of it.
+async function endReplacedSignIn(c: Parameters<typeof revokeSession>[0]): Promise<void> {
+  try { await revokeSession(c) } catch (error) { console.warn('[auth] the replaced sign-in was not ended', error) }
+}
+
 app.post('/login', async (c) => {
   const body = await c.req.json<{ username: string; password: string; sessionDuration?: string; deviceName?: string; deviceId?: string; deviceTz?: string }>().catch(() => null)
   if (typeof body?.username !== 'string' || typeof body.password !== 'string' || !body.username || !body.password) {
@@ -507,6 +513,7 @@ app.post('/login', async (c) => {
     userAgent: c.req.header('user-agent'),
     ip: c.req.header('cf-connecting-ip') || undefined,
   })
+  await endReplacedSignIn(c)
   setSessionCookie(c, session.token, session.expiresAt)
 
   return c.json({
@@ -1003,6 +1010,7 @@ app.post('/otp/verify', async (c) => {
     userAgent: c.req.header('user-agent'),
     ip: c.req.header('cf-connecting-ip') || undefined,
   })
+  await endReplacedSignIn(c)
   setSessionCookie(c, session.token, session.expiresAt)
   // role_code/role_permissions ride along for the same self-sufficiency
   // reason POST /login returns them (see its comment): most accounts hold
@@ -1671,6 +1679,7 @@ app.get('/oauth/callback', async (c) => {
         const synced = await updateLocalUserGoogleIdentity(c.env, localUser.id, googleUser)
         await audit(c.env, synced.id, synced.username, 'login', 'user', synced.id, { method: 'google', email: googleUser.email, google_subject: googleSubject })
         const session = await createSession(c.env, synced.id, { sessionDuration: statePayload.sessionDuration || undefined, deviceName: statePayload.deviceName || 'Google OAuth', deviceId: oauthDeviceId, shopDeviceId: oauthShopDeviceId, userAgent: c.req.header('user-agent') || undefined, ip: c.req.header('cf-connecting-ip') || undefined })
+        await endReplacedSignIn(c)
         setSessionCookie(c, session.token, session.expiresAt)
         callbackPayload = { success: true, provider: 'google', user: { ...buildUserPayload(synced), must_change_password: (await accountMustChangePassword(c.env, synced.id)) ? 1 : 0 }, sessionExpiresAt: session.expiresAt, authMode: 'cookie', ...(requiresDeviceApproval(localUser) ? { deviceId: oauthDeviceId } : {}) }
       }

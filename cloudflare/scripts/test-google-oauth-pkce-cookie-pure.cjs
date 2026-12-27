@@ -60,6 +60,7 @@ let db
 let kv
 let sessionsCreated
 let sessionLengths
+let replaced = 0 // sign-ins of this browser ended because a new one took their place
 let googleCalls
 let googleSubject
 const sessionsByToken = { 'tok-cashier': { id: 2, username: 'cashier' } }
@@ -79,7 +80,7 @@ const authRoute = load('routes/auth.ts', {
   '../lib/auth': {
     createSession: async (_env, userId, options) => { sessionsCreated.push(userId); sessionLengths.push(options.sessionDuration); return { token: 't', expiresAt: new Date(Date.now() + 1e6).toISOString() } },
     setSessionCookie: () => {}, clearSessionCookie: () => {}, hasSessionCookie: () => false,
-    revokeSession: noop, revokeUserSessions: noop,
+    revokeSession: async () => { replaced += 1 }, revokeUserSessions: noop,
     getSessionUser: async (c) => sessionFromCookie(c),
     requireAuth: async (c, next) => {
       const user = sessionFromCookie(c)
@@ -152,6 +153,7 @@ function reset() {
   kv = new Map()
   sessionsCreated = []
   sessionLengths = []
+  replaced = 0
   googleCalls = []
   googleSubject = 'g-cashier'
   db.prepare(`INSERT INTO users(id,username,name,password,google_subject) VALUES
@@ -245,6 +247,7 @@ async function check(name, fn) {
     assert.deepEqual(sessionLengths, [undefined], 'a page from before sends no length: the default, as for a password')
     const chosen = await start('login', null, { sessionDuration: 'session' })
     await callback(chosen.state, { pkce: chosen.cookieValue })
+    assert.equal(replaced, 2)
     assert.deepEqual(sessionLengths, [undefined, 'session'], 'a Google sign-in lasts as long as this device chose')
     assertCleared(done.cleared)
   })
