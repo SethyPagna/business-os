@@ -1,6 +1,6 @@
 import type { Env } from '../index'
 import { getSystemJob, storeSystemJob } from './backup'
-import { pushBackupToDrive, recordDriveSyncError, stageLatestDriveBackupToR2 } from './googleDrive'
+import { pushBackupToDrive, recordDriveSyncError, stageLatestDriveBackupToR2, type DriveCopyChoiceNeeded } from './googleDrive'
 import { checkDriveSyncAuthorizer } from './driveSyncAuthority'
 
 export type DriveSyncQueueMessage = {
@@ -138,7 +138,8 @@ export async function runQueuedDriveSync(env: Env, jobId: string, lastTry = true
   await clearActiveJob(env, jobId)
 }
 
-export async function enqueueDriveRestoreStageJob(env: Env): Promise<Record<string, unknown>> {
+/** `fileId`: the copy a person chose after `drive_copy_choice_needed`; without it, the newest. */
+export async function enqueueDriveRestoreStageJob(env: Env, fileId = ''): Promise<Record<string, unknown>> {
   if (!env.BACKUP_QUEUE) throw new Error('Google Drive restore staging queue is not configured.')
   const activeId = await env.CACHE.get(ACTIVE_DRIVE_RESTORE_STAGE_JOB_KEY)
   if (activeId) {
@@ -154,6 +155,7 @@ export async function enqueueDriveRestoreStageJob(env: Env): Promise<Record<stri
     progress: 0,
     message: 'Google Drive restore staging queued',
     created_at: now,
+    ...(fileId ? { drive_file_id: fileId } : {}),
   })
   await env.CACHE.put(ACTIVE_DRIVE_RESTORE_STAGE_JOB_KEY, String(job.id), { expirationTtl: 60 * 60 })
   try {
@@ -183,7 +185,7 @@ export async function runQueuedDriveRestoreStage(env: Env, jobId: string): Promi
     started_at: existing.started_at || new Date().toISOString(),
   })
   try {
-    const result = await stageLatestDriveBackupToR2(env)
+    const result = await stageLatestDriveBackupToR2(env, { fileId: String(existing.drive_file_id || '') })
     const latest = await getSystemJob(env, jobId)
     if (latest?.status === 'cancelled') {
       await env.ASSETS.delete(result.backupKey)
@@ -202,6 +204,8 @@ export async function runQueuedDriveRestoreStage(env: Env, jobId: string): Promi
     await clearActiveRestoreStageJob(env, jobId)
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Google Drive restore staging failed.'
+    const choice = error as Partial<DriveCopyChoiceNeeded>
+    const needsPerson = choice.code === 'drive_copy_choice_needed'
     await storeSystemJob(env, {
       ...existing,
       status: 'failed',
@@ -209,7 +213,13 @@ export async function runQueuedDriveRestoreStage(env: Env, jobId: string): Promi
       message,
       error: message,
       finished_at: new Date().toISOString(),
+      ...(needsPerson ? { code: choice.code, files: choice.files } : {}),
     })
+    // Trying again would give the same answer, so the queue is not asked to.
+    if (needsPerson) {
+      await clearActiveRestoreStageJob(env, jobId)
+      return
+    }
     throw error
   }
 }

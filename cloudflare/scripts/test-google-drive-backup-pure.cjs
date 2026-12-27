@@ -160,7 +160,7 @@ global.fetch = async (url, init = {}) => {
     assert.match(query, /appProperties has \{ key='businessOsBackup' and value='true' \}/)
     const files = Array.from({ length: 12 }, (_, index) => ({
       id: `owned-${index}`,
-      appProperties: { businessOsBackup: 'true', status: 'finalized' },
+      appProperties: { businessOsBackup: 'true', status: 'finalized', shop: 'admin.example.com' },
     }))
     if (uploadCount) files.unshift({
       id: 'drive-file',
@@ -172,9 +172,11 @@ global.fetch = async (url, init = {}) => {
       ? { files: files.slice(5) }
       : { files: files.slice(0, 5), nextPageToken: 'page-2' })
   }
+  // owned-8 goes too once a later upload is one more copy on top of the listed ones.
   if (/\/drive\/v3\/files\/owned-(8|9|10|11)$/.test(value)) {
-    assert.strictEqual(init.method, 'DELETE')
-    return new Response(null, { status: 204 })
+    assert.strictEqual(init.method, 'PATCH', 'a pruned copy goes to the bin, it is not deleted')
+    assert.deepStrictEqual(JSON.parse(init.body), { trashed: true })
+    return Response.json({ id: value.split('/').pop() })
   }
   throw new Error(`Unexpected fetch: ${init.method || 'GET'} ${value}`)
 }
@@ -207,9 +209,9 @@ async function main() {
     assert.strictEqual(result.fileId, 'drive-file')
     assert.strictEqual(listedBackups, 1)
     assert.strictEqual(settings.get('drive_sync_last_backup_key'), '|root-folder|backups/cloudflare/final.json', 'a successful sync records which backup Drive now holds, and where (account | folder id)')
-    const deleted = calls.filter((call) => call.method === 'DELETE').map((call) => call.url)
-    assert.strictEqual(deleted.length, 3, 'the new copy plus twelve finalized app backups must prune to exactly ten')
-    assert.ok(deleted.every((url) => !url.includes('unrelated')))
+    const binned = calls.filter((call) => call.method === 'PATCH').map((call) => call.url)
+    assert.strictEqual(binned.length, 3, 'the new copy plus twelve finalized app backups must prune to exactly ten')
+    assert.ok(binned.every((url) => !url.includes('unrelated')))
     const repeated = await pushBackupToDrive(env)
     assert.strictEqual(repeated.success, true, repeated.error)
     assert.strictEqual(repeated.fileId, 'drive-file')

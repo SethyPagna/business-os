@@ -433,10 +433,12 @@ export async function pushBackupToDrive(env: Env): Promise<{ success: boolean; e
     const { backup, skippedStale } = driveMirrorChoice(backups, driveMirrorLimits(env))
     if (!backup) throw new Error('No finalized R2 backup is available to mirror yet.')
     const fileName = backup.name || `backup-${Date.now()}.json`
+    const mark = driveShopMark(env)
+    const ownKeys = new Set(backups.map((item) => item.key))
     const existingFiles = await listDriveBackups(token, folderId)
-    const existing = existingFiles.find((file) => file.appProperties?.backupKey === backup.key && file.appProperties?.status === 'finalized')
+    const existing = existingFiles.find((file) => file.appProperties?.backupKey === backup.key && file.appProperties?.status === 'finalized' && driveCopyShop(file, mark, ownKeys) === 'this')
     if (existing) {
-      await pruneDriveBackups(token, existingFiles, DRIVE_BACKUP_KEEP)
+      await pruneDriveBackups(token, existingFiles, DRIVE_BACKUP_KEEP, mark, ownKeys)
       await setSettings(env, [['drive_sync_last_synced_at', new Date().toISOString()], ['drive_sync_last_backup_key', driveSyncMarker(settings.drive_sync_account_email, folderId, backup.key)], ['drive_sync_last_error', driveStaleSkipMessage(skippedStale, backup)]])
       return { success: true, fileId: existing.id, fileName }
     }
@@ -456,6 +458,7 @@ export async function pushBackupToDrive(env: Env): Promise<{ success: boolean; e
         businessOsBackup: 'true',
         backupKey: backup.key,
         status: 'finalized',
+        ...(mark ? { shop: mark } : {}),
       },
     }
     const initRes = await fetch(`${DRIVE_UPLOAD_URL}?uploadType=resumable&fields=id,name,size,appProperties`, {
@@ -485,7 +488,7 @@ export async function pushBackupToDrive(env: Env): Promise<{ success: boolean; e
     if (!uploadRes.ok || !uploaded.id) throw new Error(typeof uploaded.error === 'string' ? uploaded.error : 'Google Drive upload failed.')
     if (uploaded.size && Number(uploaded.size) !== object.size) throw new Error('Google Drive upload size verification failed.')
 
-    await pruneDriveBackups(token, [{ id: uploaded.id, appProperties: metadata.appProperties }, ...existingFiles], DRIVE_BACKUP_KEEP)
+    await pruneDriveBackups(token, [{ id: uploaded.id, appProperties: metadata.appProperties }, ...existingFiles], DRIVE_BACKUP_KEEP, mark, ownKeys)
     await setSettings(env, [['drive_sync_last_synced_at', new Date().toISOString()], ['drive_sync_last_backup_key', driveSyncMarker(settings.drive_sync_account_email, folderId, backup.key)], ['drive_sync_last_error', driveStaleSkipMessage(skippedStale, backup)]])
     return { success: true, fileId: uploaded.id, fileName: driveFileName }
   } catch (error) {
@@ -635,11 +638,26 @@ type DriveBackupFile = {
   appProperties?: Record<string, string>
 }
 
+// Which shop a copy belongs to. Two shops may connect one Google account and so
+// share the folder. The staff address is the mark: every shop must set it,
+// releases keep it, no two shops have the same one and it is no secret.
+export function driveShopMark(env: Env): string {
+  // Drive takes 124 bytes for a property's name and value together.
+  try { return new URL(trim(env.BUSINESS_OS_ADMIN_URL)).hostname.slice(0, 120) } catch { return '' }
+}
+
+export type DriveCopyShop = 'this' | 'other' | 'unknown'
+
+// A copy made before the marks is ours while our own storage lists its backup.
+function driveCopyShop(file: DriveBackupFile, mark: string, ownKeys: ReadonlySet<string>): DriveCopyShop {
+  const marked = trim(file.appProperties?.shop)
+  if (marked) return marked === mark ? 'this' : 'other'
+  return ownKeys.has(trim(file.appProperties?.backupKey)) ? 'this' : 'unknown'
+}
+
 async function listDriveBackups(token: string, folderId: string): Promise<DriveBackupFile[]> {
-  // Only files created and tagged by this app are eligible. The old query
-  // listed every file in the configured folder and could delete unrelated
-  // user content after the retention index. Follow every result page so the
-  // "keep exactly seven" promise remains true even after a historic pile-up.
+  // Only files created and tagged by this app are eligible, never a person's
+  // own files in the folder. Every result page is followed.
   const files: DriveBackupFile[] = []
   let pageToken = ''
   do {
@@ -691,20 +709,25 @@ async function pruneDriveRestoreStages(env: Env, keep = DRIVE_STAGED_BACKUP_KEEP
   }
 }
 
-/**
- * Downloads only the newest finalized blob tagged by this OAuth app, streams
- * it into a non-retention R2 staging key, and validates the complete JSON
- * structure in parallel. It never writes D1 or invokes restore.
- */
-export async function stageLatestDriveBackupToR2(env: Env): Promise<DriveRestoreStageResult> {
-  const tokenResult = await getValidAccessToken(env)
-  if ('error' in tokenResult) throw new Error(tokenResult.error)
-  const settings = await getSettings(env, ['drive_sync_folder_id'])
-  const folderId = trim(settings.drive_sync_folder_id)
-  if (!folderId) throw new Error('No app-owned Google Drive backup folder is registered. Run Drive sync first.')
+export type DriveCopyChoice = { id: string; name: string; createdTime: string; size: number; shop: DriveCopyShop }
 
-  const files = await listDriveBackups(tokenResult.token, folderId)
-  const file = files.find((candidate) => {
+/** No copy was taken: a person picks one of `files` and asks again with its id. */
+export class DriveCopyChoiceNeeded extends Error {
+  readonly code = 'drive_copy_choice_needed'
+  readonly files: DriveCopyChoice[]
+  constructor(message: string, files: DriveCopyChoice[]) {
+    super(message)
+    this.files = files
+  }
+}
+
+// The newest copy is taken by itself only when it is this shop's and at least
+// this share of every older one: a new or emptied shop uploads a small backup
+// on top of the real ones.
+const DRIVE_MUCH_SMALLER_SHARE = 0.5
+
+function chooseDriveCopy(files: DriveBackupFile[], fileId: string, mark: string, ownKeys: ReadonlySet<string>): DriveBackupFile {
+  const copies = files.filter((candidate) => {
     const properties = candidate.appProperties || {}
     return properties.businessOsBackup === 'true'
       && properties.status === 'finalized'
@@ -712,7 +735,47 @@ export async function stageLatestDriveBackupToR2(env: Env): Promise<DriveRestore
       && !properties.backupKey?.startsWith(DRIVE_STAGED_BACKUP_PREFIX)
       && isDriveBackupFile(candidate)
   })
-  if (!file) throw new Error('No finalized app-owned Google Drive backup is available to stage.')
+  if (!copies.length) throw new Error('No finalized app-owned Google Drive backup is available to stage.')
+  if (fileId) {
+    const chosen = copies.find((candidate) => candidate.id === fileId)
+    if (!chosen) throw new Error('That copy is no longer in the Google Drive folder.')
+    return chosen
+  }
+  const [newest, ...older] = copies
+  const ours = driveCopyShop(newest, mark, ownKeys) === 'this'
+  // Compressed and plain copies of the same data differ many times in size.
+  const muchSmaller = older.some((candidate) => isGzipMime(candidate.mimeType) === isGzipMime(newest.mimeType)
+    && Number(newest.size || 0) < Number(candidate.size || 0) * DRIVE_MUCH_SMALLER_SHARE)
+  if (ours && !muchSmaller) return newest
+  const why = ours ? 'is much smaller than an older one' : 'is not marked as this shop\u2019s'
+  throw new DriveCopyChoiceNeeded(
+    `The newest copy in Google Drive (${trim(newest.name)}) ${why}, so nothing was prepared. Choose which copy to prepare.`,
+    copies.slice(0, 30).map((candidate) => ({
+      id: candidate.id,
+      name: trim(candidate.name),
+      createdTime: trim(candidate.createdTime),
+      size: Number(candidate.size || 0),
+      shop: driveCopyShop(candidate, mark, ownKeys),
+    })),
+  )
+}
+
+/**
+ * Downloads one finalized blob tagged by this OAuth app (the newest, or the one
+ * a person chose by `fileId`), streams it into a non-retention R2 staging key,
+ * and validates the complete JSON structure in parallel. It never writes D1 or
+ * invokes restore.
+ */
+export async function stageLatestDriveBackupToR2(env: Env, options: { fileId?: string } = {}): Promise<DriveRestoreStageResult> {
+  const tokenResult = await getValidAccessToken(env)
+  if ('error' in tokenResult) throw new Error(tokenResult.error)
+  const settings = await getSettings(env, ['drive_sync_folder_id'])
+  const folderId = trim(settings.drive_sync_folder_id)
+  if (!folderId) throw new Error('No app-owned Google Drive backup folder is registered. Run Drive sync first.')
+
+  const files = await listDriveBackups(tokenResult.token, folderId)
+  const ownKeys = new Set((await listCloudflareBackups(env)).map((item) => item.key))
+  const file = chooseDriveCopy(files, trim(options.fileId), driveShopMark(env), ownKeys)
 
   const size = Number(file.size || 0)
   if (!Number.isSafeInteger(size) || size <= 0 || size > DRIVE_STAGED_BACKUP_MAX_BYTES) {
@@ -810,10 +873,17 @@ export async function stageLatestDriveBackupToR2(env: Env): Promise<DriveRestore
   }
 }
 
-async function pruneDriveBackups(token: string, files: DriveBackupFile[], keep: number): Promise<void> {
-  const finalized = files.filter((file) => file.appProperties?.businessOsBackup === 'true' && file.appProperties?.status === 'finalized')
-  for (const file of finalized.slice(Math.max(0, keep))) {
-    const response = await fetch(`${DRIVE_FILES_URL}/${encodeURIComponent(file.id)}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
+// Only this shop's copies count and only they leave, to Drive's bin (kept
+// there for 30 days), never deleted outright.
+async function pruneDriveBackups(token: string, files: DriveBackupFile[], keep: number, mark: string, ownKeys: ReadonlySet<string>): Promise<void> {
+  const ours = files.filter((file) => file.appProperties?.businessOsBackup === 'true' && file.appProperties?.status === 'finalized'
+    && driveCopyShop(file, mark, ownKeys) === 'this')
+  for (const file of ours.slice(Math.max(0, keep))) {
+    const response = await fetch(`${DRIVE_FILES_URL}/${encodeURIComponent(file.id)}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trashed: true }),
+    })
     if (!response.ok && response.status !== 404) throw new Error(`Failed to prune Google Drive backup ${file.id}.`)
   }
 }
