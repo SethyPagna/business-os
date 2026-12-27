@@ -47,7 +47,7 @@ try {
     const surface = await mountPicker({ multiple: true }, asked)
     assert.equal(tiles(surface).length, 2)
     assert.match(tiles(surface)[0].querySelector('img')!.getAttribute('src')!, /_v\/w320\/photo-1/)
-    assert.match(surface.text(), /120 files/)
+    assert.match(surface.text(), /Files: 120/)
     assert.doesNotMatch(surface.text(), /use\(s\)/)
     assert.equal(buttons(surface, en.cancel).length, 0)
     await surface.click(surface.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === en.filters, 'Filters'))
@@ -69,7 +69,7 @@ try {
     await surface.click(surface.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === en.next, 'Next'))
     assert.equal(asked.at(-1)!.page, 2)
     await surface.click(tiles(surface)[0].querySelector('[data-file-tick]')!)
-    assert.match(surface.text(), /2 files selected/)
+    assert.match(surface.text(), /Selected: 2/)
     await surface.click(surface.button(en.use_selected_files))
     assert.deepEqual(chosen.map((asset) => asset.public_path), ['/uploads/photo-1.webp', '/uploads/nine.webp'])
   })
@@ -83,14 +83,14 @@ try {
 
   const provider = { id: 3, name: 'ចម្បង', provider: 'groq', provider_label: 'Groq', provider_type: 'chat', default_model: 'm-1', key_masked: '••••1234', priority: 1, requests_per_minute: 2, max_input_chars: 300, timeout_ms: 4000, last_status: 'ok' }
   const response = { id: 1, provider_name: 'Groq', model: 'm-1', question_text: 'សួរ', answer_text: 'ឆ្លើយ', surface: 'portal', actor_label: 'ដារា', created_at: '2026-12-20 03:00:00', profile: {}, candidate_products: [{ id: 1, name: 'ម្សៅ' }], recommendations: [{ product_id: 1, name: 'ម្សៅ', how_to_use: 'ព្រឹក', cautions: 'ភ្នែក', citations: [{ title: 'ប្រភព' }] }] }
-  async function mountKhmerPage(saved: unknown[][]) {
+  async function mountKhmerPage(saved: unknown[][], answers: unknown[] = [response]) {
     return mount({
       component: 'components/files/FilesPage.tsx', props: {}, app: app(km),
       doubles: {
         'api/fileTransport.ts': { getFiles: async () => ({ items: rows, total: 2 }) },
         'api/aiTransport.ts': {
           getAiProviders: async () => ({ items: [provider], providerMeta: { groq: { label: 'Groq', supportedTypes: ['chat'] } } }),
-          getAiResponses: async () => ({ items: [response] }),
+          getAiResponses: async () => ({ items: answers }),
           createAiProvider: async (...args: unknown[]) => { saved.push(args); return { success: true } },
         },
         'api/actionHistoryTransport.ts': { getActionHistory: async () => ({ items: [] }) },
@@ -136,6 +136,40 @@ try {
     await surface.click(surface.find((n) => n.tagName === 'BUTTON' && n.textContent === km.delete, 'bulk delete'))
     assert.match(surface.text(), /CONFIRM DELETE/)
     assert.equal(buttons(surface, km.cancel).length, 0)
+  })
+  await check('picker: the count of ticks has a Clear; the old tiles stay while a search waits and loads', async () => {
+    const asked: Array<Query & { at: number }> = []
+    const surface = await mount({
+      component: 'components/files/FilePickerModal.tsx', props: { open: true, multiple: true, onClose: () => {} }, app: app(en),
+      // A search never answers here, so what shows is what shows while it loads.
+      doubles: { 'api/fileTransport.ts': { getFiles: (query: Query) => { asked.push({ ...query, at: performance.now() }); return query.search ? new Promise(() => {}) : Promise.resolve({ items: rows, total: 120 }) } } },
+    })
+    await surface.click(tiles(surface)[0].querySelector('[data-file-tick]')!)
+    await surface.click(tiles(surface)[1].querySelector('[data-file-tick]')!)
+    assert.equal(surface.text().includes('Selected: 2'), true)
+    await surface.click(surface.button(en.clear))
+    assert.equal(surface.text().includes(en.no_files_selected), true)
+    const typedAt = performance.now()
+    await surface.type(surface.find((n) => n.getAttribute('aria-label') === en.search_files, 'search'), 'ph')
+    await surface.waitFor(() => asked.at(-1)!.search === 'ph', 'the request after the pause')
+    assert.equal(asked.at(-1)!.at - typedAt >= 240, true, 'the server is asked only after a pause')
+    assert.equal(tiles(surface).length, 2, 'the tiles stay while the search loads')
+  })
+
+  await check('AI answers say that only the first 80 show and how many of the considered products', async () => {
+    const many = Array.from({ length: 80 }, (_, index) => ({ ...response, id: index + 1, question_text: index ? `q${index}` : 'សួរ', candidate_products: Array.from({ length: 15 }, (_, n) => ({ id: n + 1, name: `p${n}` })) }))
+    const surface = await mountKhmerPage([], many)
+    await openTab(surface, km.files_ai_answers, 'សួរ')
+    assert.equal(surface.text().includes(km.files_first_n.replace('{count}', '80')), true)
+    await surface.click(surface.find((n) => n.tagName === 'BUTTON' && n.textContent.includes('សួរ'), 'the answer'))
+    assert.equal(surface.text().includes(km.search_results_shown.replace('{shown}', '12').replace('{total}', '15')), true)
+  })
+
+  await check('Khmer words: the unused mark and one word for the API key', async () => {
+    assert.equal(km.files_not_used, 'មិនទាន់ប្រើ')
+    const surface = await mountKhmerPage([])
+    await openTab(surface, km.files_ai_keys, 'ចម្បង')
+    assert.equal(/(^|[^ន])សោ/.test(readable(surface.body)), false)
   })
 } finally {
   await harness.close()

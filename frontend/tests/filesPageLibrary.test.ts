@@ -38,7 +38,13 @@ async function mountPage(options: { manage?: boolean; ai?: boolean; total?: numb
     component: 'components/files/FilesPage.tsx', props: {}, app,
     doubles: {
       'api/fileTransport.ts': {
-        getFiles: async (query: Query) => { asked.push(query); return { items: ROWS, total, physicalStorage: { totalBytes: 980 * 1024 * 1024, fileCount: total, countsByType: { image: 70, video: 4, document: 0, file: 0 } } } },
+        getFiles: async (query: Query) => {
+          asked.push(query)
+          // The "use another image" list asks for 12; a search for the old name no longer finds the renamed file.
+          if (query.pageSize === 12) return { items: Array.from({ length: 12 }, (_, index) => asset(index + 1)), total: 30 }
+          const items = query.search ? ROWS.slice(1) : ROWS
+          return { items, total, physicalStorage: { totalBytes: 980 * 1024 * 1024, fileCount: total, countsByType: { image: 70, video: 4, document: 0, file: 0 } } }
+        },
         getFileUsage: async () => ({ covers: [{ id: 5, name: 'Rose Serum' }], gallery: [], avatars: [], promotions: [], settings: [] }),
         renameFileAsset: async (...args: unknown[]) => { renamed.push(args); return { success: true } },
       },
@@ -144,9 +150,49 @@ try {
 
   await check('the count and the range are each written once', async () => {
     const { surface } = await mountPage()
-    assert.match(surface.text(), /74 files/)
+    assert.match(surface.text(), /Files: 74/)
     assert.match(surface.text(), /980\.00 MB/)
     assert.doesNotMatch(surface.text(), /Selected|Physical storage|stored files/i)
+  })
+  const searchBox = (surface: MountedSurface) => surface.find((n) => n.getAttribute('id') === 'library-search', 'search')
+  const rowGone = async (surface: MountedSurface, asked: Query[]) => {
+    await surface.type(searchBox(surface), 'photo-1')
+    await surface.waitFor(() => asked.at(-1)!.search === 'photo-1', 'the search')
+    await surface.settle()
+  }
+
+  await check('a name being typed on a tile is kept when a new list no longer holds the file', async () => {
+    const { surface, asked, renamed } = await mountPage()
+    await surface.click(tiles(surface)[0].querySelector('[data-file-menu]')!)
+    await surface.waitFor(() => surface.findAll((n) => n.tagName === 'BUTTON' && n.textContent === pack.rename).length > 0, 'the menu')
+    await surface.click(surface.button(pack.rename))
+    const field = () => surface.find((n) => n.tagName === 'INPUT' && n.getAttribute('aria-label') === pack.rename_file, 'the name field')
+    await surface.type(field(), 'half typed')
+    await rowGone(surface, asked)
+    await surface.call(field(), 'onKeyDown', [{ key: 'Enter', preventDefault() {} }])
+    assert.deepEqual(renamed, [[1, 'half typed']])
+  })
+
+  await check('the details window stays, with the new name, when the renamed file leaves the list', async () => {
+    const { surface, asked } = await mountPage()
+    await surface.click(tiles(surface)[0].querySelector('[data-file-open]')!)
+    await surface.waitFor(() => surface.text().includes('Rose Serum'), 'the usage')
+    await rowGone(surface, asked)
+    assert.equal(surface.text().includes('Rose Serum'), true, 'the window is still open')
+    await surface.click(surface.button(pack.rename))
+    const field = surface.find((n) => n.tagName === 'INPUT' && n.getAttribute('aria-label') === pack.rename_file, 'the name field')
+    await surface.type(field, 'quite new')
+    await surface.call(field, 'onKeyDown', [{ key: 'Enter', preventDefault() {} }])
+    await surface.settle()
+    assert.equal(surface.text().includes('quite new'), true)
+  })
+
+  await check('"Use another image" says how many of the images it offers', async () => {
+    const { surface } = await mountPage()
+    await surface.click(tiles(surface)[0].querySelector('[data-file-open]')!)
+    await surface.waitFor(() => surface.text().includes('Rose Serum'), 'the usage')
+    await surface.click(surface.button(/Use another image/))
+    await surface.waitFor(() => /11 of 29/.test(surface.text()), 'the count of offered images')
   })
 } finally {
   await harness.close()

@@ -55,6 +55,7 @@ type FilesResponsesTabProps = {
   loadResponses: () => void
   loadingResponses: boolean
   responses: AiResponseEntry[]
+  limit: number
   expandedResponseId: AiResponseEntry['id'] | null
   setExpandedResponseId: (updater: (current: AiResponseEntry['id'] | null) => AiResponseEntry['id'] | null) => void
   formatDateTime: (value: AiResponseEntry['created_at']) => string
@@ -65,6 +66,7 @@ export default function FilesResponsesTab({
   loadResponses,
   loadingResponses,
   responses,
+  limit,
   expandedResponseId,
   setExpandedResponseId,
   formatDateTime,
@@ -85,6 +87,7 @@ export default function FilesResponsesTab({
       <div className="mt-4 space-y-3">
         {loadingResponses ? <div className="rounded-2xl border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-slate-400">{tr('loading', 'Loading...', 'កំពុងផ្ទុក...')}</div> : null}
         {!loadingResponses && !responses.length ? <div className="rounded-2xl border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-slate-500">{tr('files_no_answers', 'No AI answers yet.', 'មិនទាន់មានចម្លើយ AI ទេ។')}</div> : null}
+        {!loadingResponses && responses.length >= limit ? <div className="text-xs text-slate-500">{tr('files_first_n', 'First {count}', '{count} ដំបូង').replace('{count}', String(limit))}</div> : null}
         {responses.map((entry) => {
           const expanded = expandedResponseId === entry.id
           return (
@@ -129,6 +132,7 @@ export default function FilesResponsesTab({
                     </div>
                     <div className="rounded-2xl border border-slate-200 bg-white p-4">
                       <div className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">{tr('files_products_considered', 'Products considered', 'ផលិតផលដែលបានពិចារណា')}</div>
+                      {(entry.candidate_products || []).length > 12 ? <div className="mt-1 text-xs text-slate-500">{tr('search_results_shown', '{shown} of {total}', '{shown} នៃ {total}').replace('{shown}', '12').replace('{total}', String((entry.candidate_products || []).length))}</div> : null}
                       <div className="mt-3 space-y-2">
                         {(entry.candidate_products || []).slice(0, 12).map((product) => (
                           <div key={product.id} className="rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-700">

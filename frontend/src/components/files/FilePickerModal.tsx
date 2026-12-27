@@ -28,6 +28,7 @@ import FilterMenu from '../shared/FilterMenu'
 import LazyPortalMenu from '../shared/LazyPortalMenu'
 import FileTile, { FileTileSkeleton, TILE_CONTROL_CLASS, TILE_CORNER_CLASS, fileUrl } from './FileTile.tsx'
 import { picksParam, togglePick } from '../../utils/filterPicks.ts'
+import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
 
 const FILE_PICKER_LOAD_TIMEOUT_MS = 8000
 const FILE_PICKER_DELETE_TIMEOUT_MS = 12000
@@ -113,7 +114,8 @@ export default function FilePickerModal({
   const [page, setPage] = useState(1)
   const [totalFiles, setTotalFiles] = useState(0)
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
-  const [search, setSearch] = useState('')
+  const [searchText, setSearchText] = useState('')
+  const search = useDebouncedValue(searchText, 250)
   const [uploading, setUploading] = useState(false)
   const [deletingAssetId, setDeletingAssetId] = useState<string | number | null>(null)
   const [selectedPaths, setSelectedPaths] = useState<string[]>([])
@@ -366,7 +368,7 @@ export default function FilePickerModal({
     <Modal title={title} onClose={onClose} wide layer={layer} unsavedChanges="read-only">
       <div className="space-y-2">
         <div className="flex min-w-0 items-center gap-1.5">
-          <input className="input h-10 min-w-0 flex-1 text-sm" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={tr('search_files', 'Search files')} aria-label={tr('search_files', 'Search files')} />
+          <input className="input h-10 min-w-0 flex-1 text-sm" value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder={tr('search_files', 'Search files')} aria-label={tr('search_files', 'Search files')} />
           {fixedType === 'all' ? (
             <FilterMenu
               label={tr('filters', 'Filters')}
@@ -393,22 +395,23 @@ export default function FilePickerModal({
         </div>
 
         <div className="flex min-h-10 flex-wrap items-center justify-between gap-2">
-          <span className="whitespace-nowrap text-xs text-slate-500">{loading ? '' : tr('files_count', '{count} files').replace('{count}', totalFiles.toLocaleString())}</span>
-          {!loading ? <TopPager>{pager}</TopPager> : null}
+          <span className="whitespace-nowrap text-xs text-slate-500">{loading && !files.length ? '' : tr('files_count', 'Files: {count}').replace('{count}', totalFiles.toLocaleString())}</span>
+          {!loading || files.length ? <TopPager>{pager}</TopPager> : null}
         </div>
-        {loading ? (
+        {loading && !files.length ? (
           <div className={PICKER_GRID_CLASS} aria-hidden="true">
             {Array.from({ length: 10 }).map((_, index) => <FileTileSkeleton key={`picker-skeleton-${index}`} />)}
           </div>
         ) : null}
         {!loading && !files.length ? <div className="rounded-2xl border border-dashed border-slate-200 px-4 py-10 text-center text-sm text-slate-500">{tr('no_files_yet', 'No files yet.')}</div> : null}
-        {!loading && files.length ? <div className={PICKER_GRID_CLASS}>{files.map(renderTile)}</div> : null}
-        {!loading ? <div className="mt-3 flex justify-center">{pager}</div> : null}
+        {files.length ? <div className={PICKER_GRID_CLASS}>{files.map(renderTile)}</div> : null}
+        {!loading || files.length ? <div className="mt-3 flex justify-center">{pager}</div> : null}
 
         {multiple ? (
           <div className="flex flex-col gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="text-sm text-slate-500">
-              {selectedAssets.length ? tr('files_selected_count', '{count} files selected').replace('{count}', String(selectedAssets.length)) : tr('no_files_selected', 'No files selected')}
+            <div className="flex min-h-10 items-center gap-2 text-sm text-slate-500">
+              {selectedAssets.length ? tr('files_selected_count', 'Selected: {count}').replace('{count}', String(selectedAssets.length)) : tr('no_files_selected', 'No files selected')}
+              {selectedPaths.length ? <button type="button" className="btn-secondary h-10 text-sm" onClick={() => setSelectedPaths([])}>{tr('clear', 'Clear')}</button> : null}
             </div>
             <div className="flex flex-wrap justify-end gap-2">
               <button

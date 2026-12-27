@@ -489,10 +489,10 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
         label: tr('expense_categories', 'Categories'),
         value: String(byCategory.length),
         hint: tr('expense_categories_hint', 'Saved expense labels in this range, grouped without changing their source wording.'),
-        details: byCategory.slice(0, 12).map((row) => ({
+        details: [...byCategory.slice(0, 12).map((row) => ({
           label: row.label || tr('unlabeled', 'Unlabeled'),
           value: `${Number(row.count) || 0} · ${fmtMoney(Number(row.amount_usd) || 0, Number(row.amount_khr) || 0)}`,
-        })),
+        })), ...(byCategory.length > 12 ? [{ label: tr('search_results_shown', '{shown} of {total}').replace('{shown}', '12').replace('{total}', String(byCategory.length)), value: '' }] : [])],
       },
       // Three figures, each named for what it is and equal to one counterpart: Recorded expenses = the Reports overview expenses line,
       // Courier cost = what the reports add for delivery the shop paid, Total = the Telegram report's Expenses. Shown only when the viewer may read

@@ -171,7 +171,7 @@ export default function FilesProvidersTab({
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{tr('files_ai_keys', 'AI keys', 'កូនសោ AI')}</h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{tr('files_keys_hint', 'A saved key is shown hidden. Test it before use.', 'សោដែលរក្សាទុកត្រូវបានលាក់។ សូមសាកមុនប្រើ។')}</p>
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{tr('files_keys_hint', 'A saved key is shown hidden. Test it before use.', 'កូនសោដែលរក្សាទុកត្រូវបានលាក់។ សូមសាកមុនប្រើ។')}</p>
           </div>
           <button type="button" className="btn-secondary shrink-0 whitespace-nowrap text-sm" onClick={loadProviders}>
             <RefreshCw className="mr-2 inline h-4 w-4" />
@@ -289,7 +289,7 @@ export default function FilesProvidersTab({
           <div>
             <label htmlFor="provider-form-api-key" className="block text-sm font-medium text-slate-700">{providerText.apiKey}<RequiredMark show={!providerForm.id} /></label>
             <input id="provider-form-api-key" name="provider_form_api_key" className={`input mt-1 ${missing.apiKey ? INVALID_INPUT_CLASS : ''}`} aria-required={!providerForm.id || undefined} aria-invalid={missing.apiKey || undefined} value={providerForm.api_key} onChange={(event) => setProviderForm((current) => ({ ...current, api_key: event.target.value }))} placeholder={providerForm.id ? tr('files_keep_key', 'Leave blank to keep the current key', 'ទុកទទេ ដើម្បីរក្សាសោបច្ចុប្បន្ន') : tr('files_paste_key', 'Paste API key', 'បិទភ្ជាប់សោ API')} />
-            {missing.apiKey ? <p className="ui-error-field mt-1">{tr('files_need_key', 'Enter the API key.', 'សូមបញ្ចូលសោ API។')}</p> : null}
+            {missing.apiKey ? <p className="ui-error-field mt-1">{tr('files_need_key', 'Enter the API key.', 'សូមបញ្ចូលកូនសោ API។')}</p> : null}
             <p className="mt-1 text-xs text-slate-500">{providerText.apiKeyHint}</p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">

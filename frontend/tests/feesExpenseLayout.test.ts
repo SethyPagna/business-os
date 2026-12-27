@@ -521,3 +521,32 @@ console.log('PASS expense grouping, detail actions, guarded delete/cancel and ac
   }
   console.log('PASS delete question date and sale links mounted')
 }
+
+// The Categories card lists 12; the line under them says how many there are.
+{
+  const harness = await createHarness()
+  const app = {
+    page: 'sales', t: (key: string) => (key === 'search_results_shown' ? '{shown} of {total}' : key), language: 'en', notify: () => {}, user: { id: 7 }, displayCurrency: 'usd',
+    fmtUSD: (value: unknown) => `$${value}`, fmtKHR: (value: unknown) => `${value}R`, khrToUsd: () => 0, usdToKhr: () => 0,
+    can: () => true, getPermissionTier: () => 'full',
+  }
+  const byCategory = Array.from({ length: 14 }, (_, index) => ({ label: `kind ${index}`, fee_type: 'expense', count: 1, amount_usd: 1, amount_khr: 0 }))
+  try {
+    const surface = await harness.mount({
+      component: 'components/fees/FeesPage.tsx', app,
+      doubles: {
+        'api/feesTransport.ts': { getFees: async () => ({ fees: [], total: 0, limit: 20, offset: 0, summary: [] }), getFeesReport: async () => ({ totals: { count: 14, amount_usd: 14, amount_khr: 0 }, days: [], by_type: [], by_category: byCategory }), getFeeTypes: async () => ({ types: [] }) },
+        'api/branchTransport.ts': { getBranches: async () => [] },
+      },
+    })
+    await surface.settle()
+    await surface.click(surface.find((n) => n.tagName === 'BUTTON' && n.textContent === 'Stats' || n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'Stats', 'Stats'))
+    const card = surface.find((n) => n.tagName === 'BUTTON' && n.textContent.includes('Categories'), 'the Categories card')
+    await surface.click(card)
+    assert.equal(surface.text().includes('12 of 14'), true, 'the card says that two more are not listed')
+    await surface.unmount()
+  } finally {
+    await harness.close()
+  }
+  console.log('PASS categories card says how many')
+}

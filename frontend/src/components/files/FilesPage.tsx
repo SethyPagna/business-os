@@ -73,6 +73,7 @@ const FilesResponsesTab = lazyRetry(loadFilesResponsesTab as () => Promise<{ def
 const FILES_LIBRARY_LOAD_TIMEOUT_MS = 10000
 const AI_PROVIDERS_LOAD_TIMEOUT_MS = 8000
 const AI_RESPONSES_LOAD_TIMEOUT_MS = 8000
+const AI_RESPONSES_LIMIT = 80
 const AI_PROVIDER_MUTATION_TIMEOUT_MS = 12000
 const AI_PROVIDER_TEST_TIMEOUT_MS = 30000
 const FILES_ASSET_DELETE_TIMEOUT_MS = 12000
@@ -343,6 +344,7 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
   const [rewireOpen, setRewireOpen] = useState(false)
   const [rewireSearch, setRewireSearch] = useState('')
   const [rewireCandidates, setRewireCandidates] = useState<FileAsset[]>([])
+  const [rewireTotal, setRewireTotal] = useState(0)
   const [rewireTargetId, setRewireTargetId] = useState<string | number | null>(null)
   const [rewiring, setRewiring] = useState(false)
 
@@ -370,13 +372,17 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
         // physical rows only, minus this asset itself -- a rewire targets a
         // FILE, and offering the same file is a no-op the server refuses
         const seen = new Set<string>()
-        setRewireCandidates((items as FileAsset[]).filter((row) => {
+        const others = (items as FileAsset[]).filter((row) => {
           if (String(row.id) === String(asset.id)) return false
           if (seen.has(String(row.id))) return false
           seen.add(String(row.id))
           return true
-        }))
-      } catch { if (!cancelled) setRewireCandidates([]) }
+        })
+        // The server's total counts this file too when it matches what was typed.
+        const countsItself = asset.media_type === 'image' && String(asset.original_name || '').toLowerCase().includes(rewireSearch.trim().toLowerCase())
+        setRewireCandidates(others)
+        setRewireTotal((Number((response as { total?: unknown })?.total) || 0) - (countsItself ? 1 : 0))
+      } catch { if (!cancelled) { setRewireCandidates([]); setRewireTotal(0) } }
     }, 250)
     return () => { cancelled = true; window.clearTimeout(timer) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -445,7 +451,7 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
           ) : !usage ? (
             <div className="text-xs text-slate-400">{tr('loading', 'Loading...', 'កំពុងផ្ទុក...')}</div>
           ) : referenceCount === 0 && promotionReferences.length === 0 && usage.settings.length === 0 ? (
-            <div className="text-xs text-slate-400">{tr('files_not_used', 'Not used', 'មិនប្រើ')}</div>
+            <div className="text-xs text-slate-400">{tr('files_not_used', 'Not used', 'មិនទាន់ប្រើ')}</div>
           ) : (
             <div className="space-y-2">
               {usage.covers.length > 0 ? (
@@ -540,6 +546,9 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
                     <div className="col-span-full py-4 text-center text-xs text-slate-400">{tr('files_no_other_images', 'No other images.', 'គ្មានរូបភាពផ្សេងទេ។')}</div>
                   ) : null}
                 </div>
+                {rewireTotal > rewireCandidates.length ? (
+                  <div className="text-xs text-slate-500 dark:text-slate-400">{tr('search_results_shown', '{shown} of {total}', '{shown} នៃ {total}').replace('{shown}', String(rewireCandidates.length)).replace('{total}', rewireTotal.toLocaleString('en-US'))}</div>
+                ) : null}
                 <div className="flex gap-2">
                   <button type="button" className="btn-secondary flex-1 text-xs" onClick={() => { setRewireOpen(false); setRewireTargetId(null) }}>{tr('cancel', 'Cancel', 'បោះបង់')}</button>
                   <button
@@ -738,8 +747,8 @@ export default function FilesPage() {
     type: tr('type', 'Type', 'ប្រភេទ'),
     accountEmail: tr('account_email', 'Account email', 'អ៊ីមែលគណនី'),
     projectWorkspace: tr('project_workspace', 'Project / workspace', 'គម្រោង / កន្លែងការងារ'),
-    apiKey: tr('api_key', 'API key', 'សោ API'),
-    apiKeyHint: tr('api_key_hint', 'Keys are encrypted before they are stored and only shown later in masked form.', 'សោត្រូវបានអ៊ិនគ្រីបមុនពេលរក្សាទុក ហើយពេលក្រោយនឹងបង្ហាញតែជាទម្រង់លាក់ប៉ុណ្ណោះ។'),
+    apiKey: tr('api_key', 'API key', 'កូនសោ API'),
+    apiKeyHint: tr('api_key_hint', 'Keys are encrypted before they are stored and only shown later in masked form.', 'កូនសោត្រូវបានអ៊ិនគ្រីបមុនពេលរក្សាទុក ហើយពេលក្រោយនឹងបង្ហាញតែជាទម្រង់លាក់ប៉ុណ្ណោះ។'),
     defaultModel: tr('default_model', 'Default model', 'ម៉ូឌែលលំនាំដើម'),
     endpointOverride: tr('files_endpoint', 'Other API address', 'អាសយដ្ឋាន API ផ្សេង'),
     priority: tr('priority', 'Priority', 'អាទិភាព'),
@@ -776,7 +785,14 @@ export default function FilesPage() {
     () => selectedAssets.filter((asset) => asset?.canDelete),
     [selectedAssets],
   )
-  const previewAsset = previewKey ? files.find((asset) => logicalAssetKey(asset) === previewKey) || null : null
+  // The file whose details are open, or whose name is being typed, stays when a new list no longer holds it.
+  const openRowRef = useRef<FileAsset | null>(null)
+  const isOpenRow = (asset: FileAsset) => (previewKey ? logicalAssetKey(asset) === previewKey : asset.id === renamingAssetId)
+  const listedOpenRow = previewKey || renamingAssetId != null ? files.find(isOpenRow) : undefined
+  if (listedOpenRow) openRowRef.current = listedOpenRow
+  const openRow = listedOpenRow || (openRowRef.current && isOpenRow(openRowRef.current) ? openRowRef.current : null)
+  const previewAsset = previewKey ? openRow : null
+  const shownFiles = !previewKey && openRow && !listedOpenRow ? [openRow, ...files] : files
 
   const buildProviderPayload = useCallback((provider: Partial<AiProvider> = {}, overrides: Partial<ProviderFormState> & { supported_models?: string[] } = {}): ProviderPayload => ({
     name: String(overrides.name ?? provider.name ?? '').trim(),
@@ -966,7 +982,7 @@ export default function FilesPage() {
     const requestId = beginTrackedRequest(responseLoadRequestRef)
     setLoadingResponses(true)
     try {
-      const result = await withLoaderTimeout(() => filesApi.getAiResponses(80), label, AI_RESPONSES_LOAD_TIMEOUT_MS)
+      const result = await withLoaderTimeout(() => filesApi.getAiResponses(AI_RESPONSES_LIMIT), label, AI_RESPONSES_LOAD_TIMEOUT_MS)
       if (!isTrackedRequestCurrent(responseLoadRequestRef, requestId)) return null
       setResponses(Array.isArray(result?.items) ? result.items : [])
       return result
@@ -1126,6 +1142,7 @@ export default function FilesPage() {
       setDeleteConfirmAsset(null)
       setDeleteConfirmText('')
       setDeleteUnlockChecked(false)
+      openRowRef.current = null
       await loadFiles({ refreshMeta: true })
     } catch (error) {
       const refusal = error as { status?: number; forceable?: boolean; usage?: FileAsset['usage'] | null }
@@ -1194,6 +1211,7 @@ export default function FilesPage() {
       notify(tr('file_renamed', 'File renamed'), 'success')
       setRenamingAssetId(null)
       setRenameDraft('')
+      if (openRowRef.current?.id === asset.id) openRowRef.current = { ...openRowRef.current, original_name: nextName }
       await loadFiles({ refreshMeta: true })
     } catch (error) {
       notify(getErrorMessage(error, tr('files_rename_failed', 'Rename failed', 'ប្តូរឈ្មោះមិនបានសម្រេច')), 'error')
@@ -1273,7 +1291,7 @@ export default function FilesPage() {
             )}
           />
         )}
-        badge={asset.usageCount ? null : tr('files_not_used', 'Not used', 'មិនប្រើ')}
+        badge={asset.usageCount ? null : tr('files_not_used', 'Not used', 'មិនទាន់ប្រើ')}
         nameField={renamable && !previewKey && renamingAssetId === asset.id ? renameInput(asset) : null}
       />
     )
@@ -1348,6 +1366,7 @@ export default function FilesPage() {
       setSelectedAssetIds(new Set())
       setBulkDeleteConfirmOpen(false)
       setBulkDeleteConfirmText('')
+      openRowRef.current = null
       await loadFiles({ refreshMeta: true })
     } catch (error) {
       notify(getErrorMessage(error, tr('files_delete_failed', 'Delete failed', 'លុបមិនបានសម្រេច')), 'error')
@@ -1682,7 +1701,7 @@ export default function FilesPage() {
                   <>
                     {totalFiles ? (
                       <span data-files-count="" className={`whitespace-nowrap text-xs text-slate-500 xl:inline ${totalPages > 1 ? 'hidden' : 'inline md:hidden'}`}>
-                        {tr('files_count', '{count} files', 'ឯកសារ {count}').replace('{count}', totalFiles.toLocaleString())}
+                        {tr('files_count', 'Files: {count}', 'ឯកសារ៖ {count}').replace('{count}', totalFiles.toLocaleString())}
                         {physicalStorage ? ` · ${formatFileSize(physicalStorage.totalBytes)}` : ''}
                       </span>
                     ) : null}
@@ -1693,18 +1712,18 @@ export default function FilesPage() {
             </div>
           </div>
 
-          {loadingFiles && !files.length ? (
+          {loadingFiles && !shownFiles.length ? (
             <div className={FILE_GRID_CLASS} aria-hidden="true">
               {Array.from({ length: 14 }).map((_, index) => (
                 <FileTileSkeleton key={`files-skeleton-${index}`} />
               ))}
             </div>
           ) : null}
-          {!loadingFiles && !files.length ? <div className="card px-4 py-10 text-center text-sm text-slate-500">{tr('no_files_yet', 'No files yet.')}</div> : null}
+          {!loadingFiles && !shownFiles.length ? <div className="card px-4 py-10 text-center text-sm text-slate-500">{tr('no_files_yet', 'No files yet.')}</div> : null}
 
-          {files.length ? (
+          {shownFiles.length ? (
             <div className={FILE_GRID_CLASS}>
-              {files.map(renderTile)}
+              {shownFiles.map(renderTile)}
             </div>
           ) : null}
           {!loadingFiles ? <div className="flex justify-center">{pager}</div> : null}
@@ -1740,6 +1759,7 @@ export default function FilesPage() {
       {activeTab === 'responses' ? (
         <Suspense fallback={<section className="card p-4 text-sm text-slate-500 sm:p-5">{tr('loading', 'Loading...', 'កំពុងផ្ទុក...')}</section>}>
           <FilesResponsesTab
+            limit={AI_RESPONSES_LIMIT}
             tr={tr}
             loadResponses={loadResponses}
             loadingResponses={loadingResponses}
