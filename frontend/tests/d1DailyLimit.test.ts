@@ -72,6 +72,7 @@ async function onPage(run: (page: Page) => Promise<void>): Promise<void> {
     __resetApiHealthForTests(); cacheClearAll(); setSyncServerUrl('')
   }
 }
+const later = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms) })
 const tick = async () => { for (let i = 0; i < 4; i++) await new Promise<void>((resolve) => setImmediate(resolve)) }
 const limitEvents = (page: Page) => page.events.filter((event) => event.type === D1_DAILY_LIMIT_EVENT).map((event) => event.detail.active)
 
@@ -178,6 +179,13 @@ for (const [code, sentence] of REFUSALS) {
     assert.equal(error?.message, sentence)
     assert.equal(error.messageKey, code)
     assert.equal(error.transientGateway, false)
+    if (code === 'database_unreachable') {
+      await Promise.all(['/api/products', '/api/returns'].map((url) => apiFetch('GET', url, undefined, 2000).catch(() => {})))
+      assert.deepEqual(limitEvents(page), [], 'reads lost at the same moment are not an outage yet')
+      page.urls.length = 0
+      await later(3_400)
+      assert.deepEqual(page.urls, ['/api/branches'], 'the page asks once more by itself')
+    }
     assert.deepEqual(limitEvents(page), [true])
     assert.equal(page.events.find((event) => event.type === D1_DAILY_LIMIT_EVENT)?.detail.code, code)
     assert.equal(page.urls.includes('/health'), false, 'the server answered: no /health probe')
@@ -193,6 +201,22 @@ for (const [code, sentence] of REFUSALS) {
     assert.doesNotMatch(KM[code], /[A-Za-z]/)
   })
 }
+
+await runTest('a database that answers again within three seconds never shows the bar, and nothing more is asked', () => onPage(async (page) => {
+  const lost = () => ({ status: 503, body: { success: false, code: 'database_unreachable', error: 'Worker words' } })
+  const works = () => ({ status: 200, body: { ok: true } })
+  for (let round = 0; round < 2; round += 1) {
+    page.answer = lost
+    await apiFetch('GET', '/api/sales', undefined, 2000).catch(() => {})
+    page.answer = works
+    await apiFetch('GET', '/api/products', undefined, 2000)
+    await later(2_000)
+  }
+  assert.deepEqual(page.urls, ['/api/sales', '/api/products', '/api/sales', '/api/products'], 'one second lost here and there is no reason to ask more')
+  await later(1_400)
+  assert.equal(page.urls.length, 4)
+  assert.deepEqual(limitEvents(page), [])
+}))
 
 await runTest('the banner sentence is in both packs word for word, Khmer is short and has no English', () => {
   assert.equal(EN.d1_daily_limit_banner, D1_DAILY_LIMIT_MESSAGE)

@@ -2035,7 +2035,7 @@ export function formatSystemAlarm(shopLabel: string, alarm: SystemAlarm): string
     ].join('\n')
   }
   return [
-    `⛔ ${bi('The database stopped. The shop cannot save.','មូលដ្ឋានទិន្នន័យបានឈប់។ ហាងមិនអាចរក្សាទុកបានទេ។')}`,
+    `⛔ ${bi('The database stopped. The shop cannot save.', 'មូលដ្ឋានទិន្នន័យបានឈប់។ ហាងមិនអាចរក្សាទុកបានទេ។')}`,
     shop,
     alarm.daily
       ? bi("Today's limit is used up. It works again at 07:00.", 'ដែនកំណត់ថ្ងៃនេះអស់ហើយ។ វាដំណើរការវិញនៅម៉ោង 07:00។')

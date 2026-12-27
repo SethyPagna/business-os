@@ -507,6 +507,9 @@ export type DatabaseRefusalCode = keyof typeof DATABASE_REFUSALS
 const D1_LIMIT_RECHECK_MS = 60_000
 let _databaseRefusal: DatabaseRefusalCode | null = null
 let _d1LimitRecheck: ReturnType<typeof setTimeout> | null = null
+// One dropped connection is not an outage: the page asks again after three seconds, and only when that fails too the bar says so.
+const UNANSWERED_PATIENCE_MS = 3_000
+let _unansweredSince = 0
 
 export function getDatabaseRefusal(): DatabaseRefusalCode | null {
   return _databaseRefusal
@@ -525,6 +528,10 @@ function noteDatabaseRefusal(error: ApiRuntimeError, code: DatabaseRefusalCode):
   error.transientGateway = false
   error.message = DATABASE_REFUSALS[code].message
   error.messageKey = DATABASE_REFUSALS[code].key
+  if (code === 'database_unreachable' && !_databaseRefusal) {
+    if (!_unansweredSince) { _unansweredSince = Date.now(); scheduleD1LimitRecheck(UNANSWERED_PATIENCE_MS + 100) }
+    if (Date.now() - _unansweredSince < UNANSWERED_PATIENCE_MS) return
+  }
   setDatabaseRefusal(code)
 }
 
@@ -533,18 +540,23 @@ function setDatabaseRefusal(code: DatabaseRefusalCode | null): void {
   _databaseRefusal = code
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(D1_DAILY_LIMIT_EVENT, { detail: { active: !!code, code } }))
   if (code) scheduleD1LimitRecheck()
-  else if (_d1LimitRecheck) { clearTimeout(_d1LimitRecheck); _d1LimitRecheck = null }
 }
 
-function scheduleD1LimitRecheck(): void {
+function noteDatabaseAnswer(): void {
+  _unansweredSince = 0
+  if (_d1LimitRecheck) { clearTimeout(_d1LimitRecheck); _d1LimitRecheck = null }
+  setDatabaseRefusal(null)
+}
+
+function scheduleD1LimitRecheck(delayMs = D1_LIMIT_RECHECK_MS): void {
   if (_d1LimitRecheck) return
   _d1LimitRecheck = setTimeout(() => {
     _d1LimitRecheck = null
-    if (!_databaseRefusal) return
+    if (!_databaseRefusal && !_unansweredSince) return
     const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden'
     const probe = visible ? apiFetch('GET', '/api/branches', undefined, 8000).catch(() => {}) : Promise.resolve()
     void probe.then(() => { if (_databaseRefusal) scheduleD1LimitRecheck() })
-  }, D1_LIMIT_RECHECK_MS)
+  }, delayMs)
 }
 
 // Nothing is sent: the database refuses every query until the day turns over.
@@ -1079,6 +1091,7 @@ export function __resetApiHealthForTests(): void {
   _healthInitialTimer = null
   _healthProbeInFlight = null
   _databaseRefusal = null
+  _unansweredSince = 0
   if (_d1LimitRecheck) clearTimeout(_d1LimitRecheck)
   _d1LimitRecheck = null
   _lastHealthProbeResult = null
@@ -1299,7 +1312,7 @@ async function apiFetchOnce(method: unknown, path: string, body?: unknown, timeo
       throw apiError || new Error(msg || `HTTP ${res.status}`)
     }
     // Any API answer proves the database is serving again.
-    if (_databaseRefusal && path.startsWith('/api/')) setDatabaseRefusal(null)
+    if ((_databaseRefusal || _unansweredSince) && path.startsWith('/api/')) noteDatabaseAnswer()
     const result = await res.json()
     if (isMutation) invalidateAfterMutation(path)
     if (establishesActor) {
