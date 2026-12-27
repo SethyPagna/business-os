@@ -1,6 +1,9 @@
 'use strict'
 // Rows read and D1 calls of the counts reads on the read-budget seed (Free, its second branch switched on, 500 closed counts, 200 closed tasks, open counts and open tasks).
-// Ceilings are the figures measured on 27 Dec 2026. Every request that asks for one value read the same before several choices existed (base 859a60e4e).
+// The history is dated back from the last midnight in Cambodia, not from "now": it lies the same way over the day boundaries whenever the test runs.
+// Ceilings were measured on 28 Dec 2026. Every request that asks for one value read the same before several choices existed (base 859a60e4e). Release 45 then added
+// 4 rows to every sessions, list and overlay request (its schema read now holds the four indexes of migration 0339), and to a list filtered by stock one settings read
+// (1 call, 3 rows).
 //
 // Run: node scripts/test-inventory-check-read-cost-native.cjs
 const { bootWorld, runShape } = require('./read-budget/world.cjs')
@@ -9,18 +12,19 @@ const HISTORY = 500
 
 async function history(world) {
   const run = (sql, ...values) => world.db.prepare(sql).bind(...values).run()
+  const midnight = new Date(`${world.ctx.today}T00:00:00+07:00`).toISOString()
   await run(`WITH RECURSIVE n(k) AS (SELECT 1 UNION ALL SELECT k+1 FROM n WHERE k<${HISTORY})
     INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at)
-    SELECT 'h'||printf('%05d',k),?,1+(k%4=0),901,'Count '||k,'closed',1,'{"membership":"submission"}',strftime('%Y-%m-%dT%H:%M:%fZ','now','-'||(k*2)||' hours'),strftime('%Y-%m-%dT%H:%M:%fZ','now','-'||(k*2)||' hours'),
-      strftime('%Y-%m-%dT%H:%M:%fZ','now','-'||(k*2)||' hours') FROM n`, world.orgId)
+    SELECT 'h'||printf('%05d',k),?1,1+(k%4=0),901,'Count '||k,'closed',1,'{"membership":"submission"}',strftime('%Y-%m-%dT%H:%M:%fZ',?2,'-'||(k*2)||' hours'),strftime('%Y-%m-%dT%H:%M:%fZ',?2,'-'||(k*2)||' hours'),
+      strftime('%Y-%m-%dT%H:%M:%fZ',?2,'-'||(k*2)||' hours') FROM n`, world.orgId, midnight)
   await run(`WITH RECURSIVE l(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM l WHERE i<2)
     INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,updated_by,updated_at)
     SELECT s.id,1000+((CAST(substr(s.id,2) AS INTEGER)*7+l.i*131)%900),s.branch_id,'{}',5,'{}','done',5,901,s.updated_at FROM inventory_check_sessions s JOIN l WHERE s.id LIKE 'h%'`)
   // 200 closed tasks, so the closed pages and their filters have a history to walk.
   await run(`WITH RECURSIVE n(k) AS (SELECT 1 UNION ALL SELECT k+1 FROM n WHERE k<200)
     INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at)
-    SELECT 't'||printf('%05d',k),?,1+(k%4=0),901,'Task '||k,'closed',1,'{"membership":"task","products":3,"selection":{"kind":"ids"}}',strftime('%Y-%m-%dT%H:%M:%fZ','now','-'||(k*12)||' hours'),strftime('%Y-%m-%dT%H:%M:%fZ','now','-'||(k*12)||' hours'),
-      strftime('%Y-%m-%dT%H:%M:%fZ','now','-'||(k*12-1)||' hours') FROM n`, world.orgId)
+    SELECT 't'||printf('%05d',k),?1,1+(k%4=0),901,'Task '||k,'closed',1,'{"membership":"task","products":3,"selection":{"kind":"ids"}}',strftime('%Y-%m-%dT%H:%M:%fZ',?2,'-'||(k*12)||' hours'),strftime('%Y-%m-%dT%H:%M:%fZ',?2,'-'||(k*12)||' hours'),
+      strftime('%Y-%m-%dT%H:%M:%fZ',?2,'-'||(k*12-1)||' hours') FROM n`, world.orgId, midnight)
   await run(`WITH RECURSIVE l(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM l WHERE i<2)
     INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json)
     SELECT s.id,1000+((CAST(substr(s.id,2) AS INTEGER)*7+l.i*131)%900),s.branch_id,'{}',NULL,'{}' FROM inventory_check_sessions s JOIN l WHERE s.id LIKE 't%' AND length(s.id)=6`)
@@ -38,29 +42,29 @@ async function history(world) {
 const api = '/api/inventory-checks'
 // [name, request, rows read, D1 calls, statements]
 const CASES = [
-  ['ses1', '/sessions?branchId=1&page=1&pageSize=20', 2153, 10, 11],
-  ['sesAll', '/sessions?page=1&pageSize=20', 2211, 10, 11],
-  ['out1', '/sessions?view=outside&branchId=1&page=1&pageSize=20', 2968, 10, 12],
-  ['outAll', '/sessions?view=outside&page=1&pageSize=20', 3096, 10, 12],
-  ['out2', '/sessions?view=outside&branchId=1,2&page=1&pageSize=20', 3102, 10, 12],
+  ['ses1', '/sessions?branchId=1&page=1&pageSize=20', 2157, 10, 11],
+  ['sesAll', '/sessions?page=1&pageSize=20', 2215, 10, 11],
+  ['out1', '/sessions?view=outside&branchId=1&page=1&pageSize=20', 2972, 10, 12],
+  ['outAll', '/sessions?view=outside&page=1&pageSize=20', 3100, 10, 12],
+  ['out2', '/sessions?view=outside&branchId=1,2&page=1&pageSize=20', 3106, 10, 12],
   ['tasks1', '/tasks?branchId=1', 163, 7, 7],
   ['tasks2', '/tasks?branchId=1,2', 300, 9, 9],
-  ['tasks1from', '/tasks?branchId=1&startDate=2026-12-01', 165, 7, 7],
+  ['tasks1from', '/tasks?branchId=1&startDate={since}', 164, 7, 7],
   ['tasks1mine', '/tasks?branchId=1&mine=1', 163, 7, 7],
-  ['tasks2both', '/tasks?branchId=1,2&startDate=2026-12-01&mine=1', 302, 9, 9],
-  ['list1', '/list?branchId=1&page=1&pageSize=50', 59317, 21, 23],
-  ['listAll', '/list?page=1&pageSize=50', 40113, 17, 17],
-  ['list2br', '/list?branchId=1,2&page=1&pageSize=50', 63120, 20, 25],
-  ['stock1', '/list?branchId=1&stockState=low_stock&page=1&pageSize=50', 38481, 21, 23],
-  ['stock2', '/list?branchId=1&stockState=low_stock,out_of_stock&page=1&pageSize=50', 56292, 21, 23],
-  ['check1', '/list?branchId=1&checkState=issue&page=1&pageSize=50', 28868, 21, 23],
-  ['check2', '/list?branchId=1&checkState=ok,issue&page=1&pageSize=50', 36386, 21, 23],
-  ['unchecked', '/list?branchId=1&checkState=not_checked&page=1&pageSize=50', 67007, 21, 23],
-  ['last1', '/list?branchId=1&groupBy=checked&page=1&pageSize=50', 94245, 22, 24],
-  ['last2br', '/list?branchId=1,2&groupBy=checked&page=1&pageSize=50', 107675, 21, 26],
-  ['all2', '/list?branchId=1,2&checkState=ok,issue&stockState=low_stock,out_of_stock&page=1&pageSize=50', 48203, 20, 25],
-  ['over1', '/overlay?branchId=1&ids=1001,1002,1003,1031,1032&lots=0', 20187, 11, 17],
-  ['over2', '/overlay?branchId=1,2&ids=1001,1002,1003,1031,1032&lots=0', 24037, 10, 19],
+  ['tasks2both', '/tasks?branchId=1,2&startDate={since}&mine=1', 301, 9, 9],
+  ['list1', '/list?branchId=1&page=1&pageSize=50', 59321, 21, 23],
+  ['listAll', '/list?page=1&pageSize=50', 40117, 17, 17],
+  ['list2br', '/list?branchId=1,2&page=1&pageSize=50', 63124, 20, 25],
+  ['stock1', '/list?branchId=1&stockState=low_stock&page=1&pageSize=50', 38488, 22, 24],
+  ['stock2', '/list?branchId=1&stockState=low_stock,out_of_stock&page=1&pageSize=50', 56299, 22, 24],
+  ['check1', '/list?branchId=1&checkState=issue&page=1&pageSize=50', 28872, 21, 23],
+  ['check2', '/list?branchId=1&checkState=ok,issue&page=1&pageSize=50', 36390, 21, 23],
+  ['unchecked', '/list?branchId=1&checkState=not_checked&page=1&pageSize=50', 67011, 21, 23],
+  ['last1', '/list?branchId=1&groupBy=checked&page=1&pageSize=50', 94250, 22, 24],
+  ['last2br', '/list?branchId=1,2&groupBy=checked&page=1&pageSize=50', 107680, 21, 26],
+  ['all2', '/list?branchId=1,2&checkState=ok,issue&stockState=low_stock,out_of_stock&page=1&pageSize=50', 48210, 21, 26],
+  ['over1', '/overlay?branchId=1&ids=1001,1002,1003,1031,1032&lots=0', 20191, 11, 17],
+  ['over2', '/overlay?branchId=1,2&ids=1001,1002,1003,1031,1032&lots=0', 24041, 10, 19],
   ['sales1', '/sales-figures?branchId=1&days=30&ids=1001,1002,1003,1004,1005', 153, 7, 7],
   ['sales2', '/sales-figures?branchId=1,2&days=30&ids=1001,1002,1003,1004,1005', 184, 8, 8],
 ]
@@ -70,11 +74,12 @@ const FREE_QUERIES = 50
 ;(async () => {
   const world = await bootWorld({ tier: 'free', switches: { ic_wired: 'on', ic_fix_stock: 'on', ic_lot_counts: 'on', ic_simple: 'on' } })
   const over = []
+  const since = new Date(Date.parse(world.ctx.today) - 26 * 86400e3).toISOString().slice(0, 10)
   try {
     await world.db.prepare("UPDATE branches SET name='Second Store',is_active=1,successor_branch_id=NULL WHERE id=2").run()
     await history(world)
     for (const [key, url, rows, calls, statements] of CASES) {
-      const out = await runShape(world, { method: 'GET', url: api + url }, { cold: true })
+      const out = await runShape(world, { method: 'GET', url: api + url.replace('{since}', since) }, { cold: true })
       const line = `${key} ${out.status} ${out.rowsRead}r/${out.calls}c/${out.statements}s (ceiling ${rows}r/${calls}c/${statements}s)`
       console.log(line)
       if (out.status !== 200 || !out.rowsRead || out.rowsRead > rows || out.calls > calls || out.statements > statements || out.statements > FREE_QUERIES) over.push(line)
