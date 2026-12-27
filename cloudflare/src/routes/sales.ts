@@ -2332,15 +2332,17 @@ app.post('/:id/line-receipt/:kind', async (c) => {
 const savedMeanwhile = (kind: 'add_items' | 'amendment'): MiddlewareHandler<{ Bindings: Env; Variables: { user: SessionUser } }> => async (c, next) => {
   await next()
   if (c.req.method !== 'POST' || ![400, 404, 409].includes(c.res.status)) return
-  const body = await c.req.json<Record<string, unknown>>().catch(() => null)
-  const requestId = normalizeClientRequestId(body?.client_request_id)
-  if (!body || !requestId) return
-  const saved = await getDb(c.env).prepare('SELECT request_digest,response_json FROM sale_mutation_receipts WHERE actor_id=@actor AND mutation_kind=@kind AND request_id=@request')
-    .get<{ request_digest: string; response_json: string }>({ actor: c.get('user').id, kind, request: requestId }).catch(() => null)
-  if (!saved || saved.request_digest !== await saleMutationDigest(saleLineReceiptCanonical(Number(c.req.param('id')), kind, body))) return
-  const answer = c.json(storedMutationResponse(saved.response_json))
-  c.res = undefined // or the refusal's headers would be merged in
-  c.res = answer
+  try {
+    const body = await c.req.json<Record<string, unknown>>()
+    const requestId = normalizeClientRequestId(body?.client_request_id)
+    if (!requestId) return
+    const saved = await getDb(c.env).prepare('SELECT request_digest,response_json FROM sale_mutation_receipts WHERE actor_id=@actor AND mutation_kind=@kind AND request_id=@request')
+      .get<{ request_digest: string; response_json: string }>({ actor: c.get('user').id, kind, request: requestId })
+    if (!saved || saved.request_digest !== await saleMutationDigest(saleLineReceiptCanonical(Number(c.req.param('id')), kind, body))) return
+    const answer = c.json(storedMutationResponse(saved.response_json))
+    c.res = undefined // or the refusal's headers would be merged in
+    c.res = answer
+  } catch { /* the refusal stands: a failed look never turns it into another error */ }
 }
 app.use('/:id/items', savedMeanwhile('add_items'))
 app.use('/:id/amendments', savedMeanwhile('amendment'))
