@@ -46,8 +46,21 @@ export function normalizeStockAction(input: { stock_action?: unknown; return_to_
   return input.return_to_stock !== false ? 'restock' : 'none'
 }
 
-export function stockActionOption(action: ReturnStockAction): StockActionOption {
+// Restock of a line sold from damaged stock: the server puts the units back into that held stock, never on the shelf.
+const BACK_TO_DAMAGED_OPTION: StockActionOption = { value: 'restock', labelKey: 'stock_action_back_to_damaged', labelEn: 'Back to damaged stock', descKey: 'stock_action_back_to_damaged_desc', descEn: 'Back to the damaged stock it was sold from' }
+
+export function stockActionOption(action: ReturnStockAction, soldFromDamaged = false): StockActionOption {
+  if (soldFromDamaged && action === 'restock') return BACK_TO_DAMAGED_OPTION
   return STOCK_ACTION_OPTIONS.find((option) => option.value === action) || STOCK_ACTION_OPTIONS[2]
+}
+
+export function stockActionOptions(soldFromDamaged: boolean): StockActionOption[] {
+  return STOCK_ACTION_OPTIONS.map((option) => stockActionOption(option.value, soldFromDamaged))
+}
+
+// Mirror of the backend kernel's wentBackToDamagedStock: how a RECORDED return line says it.
+export function wentBackToDamagedStock(row: { stock_action?: unknown; return_to_stock?: unknown }): boolean {
+  return String(row.stock_action ?? '').trim().toLowerCase() === 'restock' && row.return_to_stock != null && Number(row.return_to_stock) === 0
 }
 
 // Mirror of the backend kernel's planReturnLot verdict, for the ONE thing

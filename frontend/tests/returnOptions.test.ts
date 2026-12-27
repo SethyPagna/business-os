@@ -5,7 +5,7 @@ import './returnMoneyV1Transport.test.ts'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import {
-  STOCK_ACTION_OPTIONS, normalizeStockAction, stockActionOption,
+  STOCK_ACTION_OPTIONS, normalizeStockAction, stockActionOption, stockActionOptions, wentBackToDamagedStock,
   returnLineNeedsLotPick, formatBatchDate, describeBatchOption,
 } from '../src/components/returns/helpers/returnOptions.ts'
 import {
@@ -14,6 +14,10 @@ import {
   resolveReturnReasonPresets,
   type ReturnReasonPresets,
 } from '../src/components/returns/helpers/returnReasonPresets.ts'
+
+// The Worker's own rule, compiled from its source: the page must read a recorded line the way the Worker reverses it.
+const workerRule = /export function wentBackToDamagedStock[\s\S]*?\n\}/.exec(readFileSync(new URL('../../cloudflare/src/lib/returnsStock.ts', import.meta.url), 'utf8'))?.[0] ?? ''
+const workerWentBackToDamagedStock = new Function(`${ts.transpileModule(workerRule.replace('export ', ''), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}; return wentBackToDamagedStock`)() as (row: unknown) => boolean
 
 let failed = 0
 
@@ -44,6 +48,28 @@ runTest('K2: the chooser offers exactly the three stock actions', () => {
   assert.equal(stockActionOption('damaged').value, 'damaged')
   // unknown input falls back to the no-stock-change option, never a crash
   assert.equal(stockActionOption('mystery' as never).value, 'none')
+})
+
+runTest('a line sold from damaged stock says where Restock puts it, on every return window', () => {
+  assert.deepEqual(stockActionOptions(true).map((option) => [option.value, option.labelKey]),
+    [['restock', 'stock_action_back_to_damaged'], ['damaged', 'stock_action_damaged'], ['none', 'stock_action_none']])
+  assert.deepEqual(stockActionOptions(false), STOCK_ACTION_OPTIONS)
+  assert.equal(stockActionOption('restock', true).labelEn, 'Back to damaged stock')
+  assert.equal(stockActionOption('damaged', true).labelKey, 'stock_action_damaged')
+  // A recorded line: the page reads the same mark the Worker writes and reverses by.
+  for (const row of [{ stock_action: 'restock', return_to_stock: 0 }, { stock_action: 'Restock', return_to_stock: false }, { stock_action: 'restock', return_to_stock: 1 }, { stock_action: 'restock' },
+    { stock_action: 'restock', return_to_stock: null }, { stock_action: 'none', return_to_stock: 0 }, { stock_action: 'damaged', return_to_stock: 0 }, {}]) {
+    assert.equal(wentBackToDamagedStock(row), workerWentBackToDamagedStock(row), JSON.stringify(row))
+  }
+  assert.equal(wentBackToDamagedStock({ stock_action: 'restock', return_to_stock: 0 }), true)
+  assert.equal(wentBackToDamagedStock({ stock_action: 'restock', return_to_stock: 1 }), false)
+  const source = (name: string) => readFileSync(new URL(`../src/components/returns/${name}`, import.meta.url), 'utf8')
+  const create = source('NewReturnModal.tsx')
+  // It asks for no received date, and shows none, on such a line.
+  assert.match(create, /const lotKnown = [^\n]*\|\| soldFromDamaged\(item\)/)
+  assert.match(create, /item\.stock_action === 'restock' && !soldFromDamaged\(item\) && \(/)
+  assert.match(source('ReturnDetailModal.tsx'), /stockActionOption\([^\n]*wentBackToDamagedStock\(item\)\)/)
+  assert.match(source('EditReturnModal.tsx'), /stockActionOptions\(wentBackToDamagedStock\(existingItems\[idx\]/)
 })
 
 runTest('a returned line needs a lot pick exactly when nothing else can name one', () => {
@@ -281,7 +307,7 @@ runTest('a replacement is recorded as an ordinary sale, not a settlement', () =>
 
 runTest('K2: NewReturnModal wires the chooser and Replace', () => {
   // the ONE chooser renders per item and writes stock_action (boolean kept in step)
-  assert.match(newReturnSource, /STOCK_ACTION_OPTIONS\.map\(\(option\)/)
+  assert.match(newReturnSource, /stockActionOptions\(soldFromDamaged\(item\)\)\.map\(\(option\)/)
   assert.match(newReturnSource, /const updateItemAction = \(idx: number, action: ReturnStockAction\)/)
   assert.match(newReturnSource, /stock_action: action, return_to_stock: action === 'restock'/)
   // Replace: full catalog name/SKU/barcode search, NEVER a scan auto-pick,
@@ -300,7 +326,7 @@ runTest('K2: NewReturnModal wires the chooser and Replace', () => {
 
 runTest('K2: EditReturnModal edits with the same chooser and sends stock_action', () => {
   assert.match(editReturnSource, /normalizeStockAction\(item as/)
-  assert.match(editReturnSource, /STOCK_ACTION_OPTIONS\.map\(\(option\)/)
+  assert.match(editReturnSource, /stockActionOptions\(wentBackToDamagedStock\(existingItems\[idx\] \?\? \{\}\)\)\.map\(\(option\)/)
   assert.match(editReturnSource, /stock_action:\s+it\.stock_action \|\| 'restock'/)
 })
 

@@ -36,9 +36,11 @@ async function createDamagedLineShop(options = {}) {
     for (const row of world.rows(`SELECT bs.product_id AS p,bs.branch_id AS b,bs.quantity AS stock,COALESCE((SELECT SUM(x.quantity) FROM branch_batch_stock x JOIN product_batches pb ON pb.id=x.batch_id
       WHERE pb.variant_product_id=bs.product_id AND x.branch_id=bs.branch_id),0) AS dated FROM branch_stock bs`)) assert.equal(row.stock, row.dated, `${at}: product ${row.p} at branch ${row.b}: stock equals its received dates`)
     for (const row of world.rows('SELECT p.id,p.stock_quantity AS total,(SELECT COALESCE(SUM(quantity),0) FROM branch_stock WHERE product_id=p.id) AS branches FROM products p')) assert.equal(row.total, row.branches, `${at}: product ${row.id}: total equals its branches`)
-    const held = world.row(`SELECT dl.quantity-dl.quantity_remaining AS out,COALESCE((SELECT SUM(si.quantity-COALESCE((SELECT SUM(ri.quantity) FROM return_items ri JOIN returns r ON r.id=ri.return_id
-        WHERE ri.sale_item_id=si.id AND COALESCE(r.status,'completed')<>'cancelled' AND ri.stock_action='restock'),0))
-      FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE si.damaged_lot_id=dl.id AND s.sale_status<>'cancelled'),0) AS sold FROM damaged_stock_lots dl WHERE dl.id=?`, TORN)
+    // Out of the lot: what live sales hold, less what a return put back into it; of a cancelled sale only what a return took elsewhere.
+    const returned = (back) => `COALESCE((SELECT SUM(ri.quantity) FROM return_items ri JOIN returns r ON r.id=ri.return_id
+        WHERE ri.sale_item_id=si.id AND COALESCE(r.status,'completed')<>'cancelled' AND (ri.stock_action='restock' AND ri.return_to_stock=0)=${back}),0)`
+    const held = world.row(`SELECT dl.quantity-dl.quantity_remaining AS out,COALESCE((SELECT SUM(CASE WHEN s.sale_status='cancelled' THEN ${returned(0)} ELSE si.quantity-${returned(1)} END)
+      FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE si.damaged_lot_id=dl.id),0) AS sold FROM damaged_stock_lots dl WHERE dl.id=?`, TORN)
     if (held) assert.equal(held.out, held.sold, `${at}: the torn units that are out are the ones live sales hold`)
     const wrongLine = world.row(`SELECT si.id FROM sale_items si JOIN sale_item_batch_allocations a ON a.sale_item_id=si.id WHERE si.damaged_lot_id IS NOT NULL LIMIT 1`)
     assert.equal(wrongLine, undefined, `${at}: a line sold from damaged stock names no received date of the shelf`)

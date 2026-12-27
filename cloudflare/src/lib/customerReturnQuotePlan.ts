@@ -54,7 +54,7 @@ export const CUSTOMER_RETURN_QUOTE_LINE_COLUMNS = [
   'id', 'sale_id', 'product_id', 'quantity', 'total_usd', 'total_khr', 'base_price_usd', 'base_price_khr', 'applied_price_usd',
   'applied_price_khr', 'product_discount_usd', 'product_discount_khr', 'product_discount_type', 'product_discount_label',
   'manual_discount_usd', 'manual_discount_khr', 'manual_discount_type', 'manual_discount_value', 'price_mode', 'pricing_snapshot_json',
-  'product_name', 'branch_id', 'cost_price_usd', 'cost_price_khr', 'batch_id', 'batch_label', 'batch_expiry_date',
+  'product_name', 'branch_id', 'cost_price_usd', 'cost_price_khr', 'batch_id', 'batch_label', 'batch_expiry_date', 'damaged_lot_id',
 ] as const
 
 export async function readCustomerReturnQuoteRows(

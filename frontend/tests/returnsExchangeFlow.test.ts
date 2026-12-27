@@ -152,7 +152,7 @@ console.log('PASS damaged is a tag beside the name on every returns surface, nev
 // ---------------------------------------------------------------------------
 // The chooser lives only on the returns surface, which is itself gated on the
 // 'returns' permission...
-assert.match(newReturn, /STOCK_ACTION_OPTIONS\.map/, 'the restock/damaged chooser lives on the internal returns surface')
+assert.match(newReturn, /stockActionOptions\(soldFromDamaged\(item\)\)\.map/, 'the restock/damaged chooser lives on the internal returns surface')
 assert.match(salesHub, /const canReturns = can\('returns', 'view'\)/, "the Returns hub must use the shared action-aware returns:view decision")
 assert.match(salesHub, /\{section === 'returns' && canReturns \? <ReturnsSection embedded \/>/, 'the internal Returns surface must not render when that effective view grant is absent')
 // ...and nothing about it reaches anything the customer is handed. This is a
@@ -174,6 +174,7 @@ console.log('PASS the restock/damaged choice is internal only and reaches no cus
 // ---------------------------------------------------------------------------
 const ADDED = [
   'stock_action_restock', 'stock_action_restock_desc',
+  'stock_action_back_to_damaged', 'stock_action_back_to_damaged_desc',
   'stock_action_damaged', 'stock_action_damaged_desc',
   'stock_action_none', 'stock_action_none_desc',
   'receipt_matches', 'no_receipts_found', 'receipt_pick_one',

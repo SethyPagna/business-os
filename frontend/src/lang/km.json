@@ -795,6 +795,8 @@
   "stock_action_damaged_remove_hint_short": "បំផ្លាញភ្លាមៗ (កត់ត្រាជាការខាតបង់)",
   "stock_action_restock": "បញ្ចូលស្តុកវិញ",
   "stock_action_restock_desc": "ត្រឡប់ចូលស្តុកអាចលក់បាន (ថ្ងៃចូលដដែល បើដឹង)",
+  "stock_action_back_to_damaged": "ត្រឡប់ចូលស្តុកខូចខាត",
+  "stock_action_back_to_damaged_desc": "ត្រឡប់ចូលស្តុកខូចខាតដើម ដែលវាត្រូវបានលក់ចេញ",
   "stock_action_damaged": "ខូចខាត",
   "stock_action_damaged_desc": "តាមដានជាស្តុកខូចខាត មិនអាចលក់បាន",
   "stock_action_none": "មិនបញ្ចូលស្តុកវិញ",

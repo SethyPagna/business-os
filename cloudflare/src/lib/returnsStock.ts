@@ -51,6 +51,14 @@ export function normalizeStockAction(input: { stock_action?: unknown; return_to_
   return input.return_to_stock !== false ? 'restock' : 'none'
 }
 
+// Restock of a line that was SOLD from damaged stock (sale_items.damaged_lot_id) puts the units back into that same held
+// lot (saleTransitions.ts soldDamagedLotStatements), never onto the shelf. The recorded line says so with stock_action
+// 'restock' and return_to_stock 0. A line recorded before this rule carries return_to_stock 1: its units went onto the
+// shelf, and that is where an edit or a cancel of that return takes them from.
+export function wentBackToDamagedStock(row: { stock_action?: unknown; return_to_stock?: unknown }): boolean {
+  return String(row.stock_action ?? '').trim().toLowerCase() === 'restock' && row.return_to_stock != null && Number(row.return_to_stock) === 0
+}
+
 // P4-3. Owner: "if restock as damaged etc... Don't we have the remove tag
 // rule for returns. that should be consistent." A returned line marked
 // 'damaged' now carries the SAME two-way choice the remove-stock flow's

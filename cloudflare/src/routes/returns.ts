@@ -27,7 +27,7 @@ import {
   normalizeStockAction, resolveRefundUnitPrice, matchRefundSaleLine, recordedSoldLinesForReplacement, RefundSaleLineError, type RefundSaleLine, planReturnLot, ReturnLotRequiredError,
   reverseDamagedLots, planReplacementStock, listOpenDamagedLots,
   ConsumedDamagedStockError, DAMAGE_IN_MOVEMENT, DAMAGE_REVERSAL_MOVEMENT,
-  REPLACEMENT_OUT_MOVEMENT, resolveDamagedReturnChoice, planDamagedReturnLine,
+  REPLACEMENT_OUT_MOVEMENT, resolveDamagedReturnChoice, planDamagedReturnLine, wentBackToDamagedStock,
 } from '../lib/returnsStock'
 import { uniqueBusinessDateTimeNumber } from '../lib/receiptNumber'
 import { computeSaleTotals } from '../lib/saleTotals'
@@ -71,7 +71,9 @@ import {
 } from '../lib/returnCreateAction'
 // RET-B F4: units an imported sale's row says already came back
 // (sale_items.returned_quantity) count as returned in every capacity read.
-import { importedReturnedQuantity, importedReturnedQuantitySql, importedReturnLines } from '../lib/saleTransitions'
+import {
+  DAMAGED_STOCK_NO_ROOM, importedReturnedQuantity, importedReturnedQuantitySql, importedReturnLines, soldDamagedLotRefusal, soldDamagedLotStatements,
+} from '../lib/saleTransitions'
 import type { CustomerReturnQuoteV1 } from '../lib/customerReturnEntitlement'
 import { SaleMoneyContractError } from '../lib/saleMoneyPrecision'
 import { createExchangeReturnV1 } from '../lib/returnExchangeCreate'
@@ -398,6 +400,8 @@ type SaleLineInfo = {
   batch_expiry_date: string | null
   applied_price_usd: number | null
   applied_price_khr: number | null
+  /** The held lot the units were sold from, when the line was sold from damaged stock. */
+  damaged_lot_id: number | null
 }
 
 async function fetchSaleItemBatchInfo(
@@ -409,7 +413,7 @@ async function fetchSaleItemBatchInfo(
   if (!ids.length) return map
   // Chunked for D1's 100-bound-parameter ceiling (see lib/sqlBinding.ts).
   const rows = await selectInChunks(ids, 0, (chunk) => db
-    .prepare(`SELECT id, batch_id, batch_label, batch_expiry_date, applied_price_usd, applied_price_khr FROM sale_items WHERE id IN (${chunk.map(() => '?').join(',')})`)
+    .prepare(`SELECT id, batch_id, batch_label, batch_expiry_date, applied_price_usd, applied_price_khr, damaged_lot_id FROM sale_items WHERE id IN (${chunk.map(() => '?').join(',')})`)
     .all<{ id: number } & SaleLineInfo>(chunk))
   for (const row of rows) {
     map.set(row.id, {
@@ -418,6 +422,7 @@ async function fetchSaleItemBatchInfo(
       batch_expiry_date: row.batch_expiry_date ?? null,
       applied_price_usd: row.applied_price_usd ?? null,
       applied_price_khr: row.applied_price_khr ?? null,
+      damaged_lot_id: row.damaged_lot_id ?? null,
     })
   }
   return map
@@ -446,6 +451,16 @@ async function fetchSaleItemAllocations(
     map.set(Number(row.sale_item_id), list)
   }
   return map
+}
+
+function damagedLotsToRefill(items: ReadonlyArray<{ sale_item_id?: number | null; stock_action?: unknown; return_to_stock?: unknown }>, sold: ReadonlyMap<number, SaleLineInfo>): Array<number | null> {
+  return items.map((item) => normalizeStockAction(item) === 'restock' ? sold.get(Number(item.sale_item_id))?.damaged_lot_id ?? null : null)
+}
+
+// A line sold from damaged stock that also names a received date was raised from the shelf by an older version: which of
+// its units came back cannot be told, so Restock is refused and the person chooses Damaged.
+function namesShelfStockToo(items: ReadonlyArray<{ sale_item_id?: number | null }>, damagedLots: ReadonlyArray<number | null>, allocations: ReadonlyMap<number, unknown[]>): boolean {
+  return items.some((item, index) => damagedLots[index] != null && allocations.has(Number(item.sale_item_id)))
 }
 
 // The lot(s) a sellable restock actually put stock into, per return_item.
@@ -1891,8 +1906,12 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
       batch_expiry_date: line.batch_expiry_date == null ? null : String(line.batch_expiry_date),
       applied_price_usd: line.applied_price_usd == null ? null : Number(line.applied_price_usd),
       applied_price_khr: line.applied_price_khr == null ? null : Number(line.applied_price_khr),
+      damaged_lot_id: line.damaged_lot_id == null ? null : Number(line.damaged_lot_id),
     }])) : await fetchSaleItemBatchInfo(db, returnSaleItemIds)
   const saleItemAllocations = await fetchSaleItemAllocations(db, returnSaleItemIds)
+  // Per returned line, the held lot its units go back into (returnsStock.ts wentBackToDamagedStock); null for every other line.
+  const backToDamagedLot = damagedLotsToRefill(returnItems, saleItemBatchInfo)
+  if (namesShelfStockToo(returnItems, backToDamagedLot, saleItemAllocations)) return c.json(DAMAGED_STOCK_NO_ROOM, 409)
   const v1QuoteBySaleItem = new Map(customerReturnV1Plan?.quote.items.map(item => [item.sale_item_id, item]) || [])
   // A return against a sale is priced from that sale's own lines, matched the
   // same way the quantity cap matched them: by sale_item_id, else by product_id.
@@ -1979,11 +1998,11 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
   }
 
   const returnLotPlans: Array<{ splits: Array<{ batchId: number; quantity: number }>; plainQuantity: number }> = []
-  for (const item of returnItems) {
+  for (const [index, item] of returnItems.entries()) {
     const quantity = Number(item.quantity)
     const productId = Number(item.product_id)
     const itemBranchId = Number(item.branch_id || branchId)
-    if (normalizeStockAction(item) !== 'restock' || !productId || !itemBranchId) {
+    if (normalizeStockAction(item) !== 'restock' || backToDamagedLot[index] != null || !productId || !itemBranchId) {
       returnLotPlans.push({ splits: [], plainQuantity: 0 })
       continue
     }
@@ -2166,7 +2185,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     batchDeltas.set(key, current)
   }
   for (const [index, item] of returnItems.entries()) {
-    if (normalizeStockAction(item) !== 'restock' || !item.product_id || !(item.branch_id || branchId)) continue
+    if (normalizeStockAction(item) !== 'restock' || backToDamagedLot[index] != null || !item.product_id || !(item.branch_id || branchId)) continue
     const productId = Number(item.product_id); const lineBranchId = Number(item.branch_id || branchId); const quantity = Number(item.quantity)
     addBranchDelta(productId, lineBranchId, quantity)
     for (const split of returnLotPlans[index].splits) addBatchDelta(split.batchId, productId, lineBranchId, split.quantity)
@@ -2365,7 +2384,19 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     const fallbackParams = fallbackReceive ? { returnBatchKey: fallbackReceive.batchKey } : {}
     const fallbackBatchSql = '(SELECT id FROM product_batches WHERE variant_product_id=@product_id AND batch_key=@returnBatchKey)'
     const recordedBatchSql = fallbackReceive && !plan.splits.length ? fallbackBatchSql : '@batch_id'
-    if (stockAction === 'restock' && productId && itemBranchId) {
+    const heldLotId = backToDamagedLot[index]
+    const toShelf = stockAction === 'restock' && heldLotId == null
+    const lineRedirect = itemEffects[index]?.redirected ? itemEffects[index] : null
+    const backReason = `Return: ${reason}${lineRedirect ? ` (sale at ${addressedLabel(lineRedirect)})` : ''}`
+    if (heldLotId != null && productId && itemBranchId) {
+      statements.push(...soldDamagedLotStatements({
+        lotId: heldLotId, productId, productName, branchId: itemBranchId, quantity, reason: backReason,
+        reference: { sql: returnIdExpression, params: { returnClientRequestId: clientRequestId } }, userId: authenticatedActorId, userName: actorSnapshot(user),
+        ...(lineRedirect ? { effect: { branchName: lineRedirect.effectName, addressedName: addressedLabel(lineRedirect) } } : {}),
+      }) as Array<{ sql: string; params: Record<string, unknown> }>)
+      movementCount += 1
+    }
+    if (toShelf && productId && itemBranchId) {
       for (const split of plan.splits) {
         const receive = planReceiveBatchStock({ productId, branchId: itemBranchId, quantity: split.quantity, batchId: split.batchId })
         statements.push(...receive.statements.map((statement) => ({ sql: statement.sql, params: statement.params as Record<string, unknown> })))
@@ -2408,7 +2439,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
         total_usd: exactRefund?.total_usd ?? Number((refund.unitUsd * quantity).toFixed(2)),
         total_khr: exactRefund?.total_khr ?? Math.round(refund.unitKhr * quantity),
         refund_snapshot_json: exactRefund?.refund_snapshot_json ?? null,
-        return_to_stock: stockAction === 'restock' ? 1 : 0, stock_action: stockAction,
+        return_to_stock: toShelf ? 1 : 0, stock_action: stockAction,
         branch_id: itemBranchId, batch_id: recordedBatchId, ...fallbackParams,
       },
     })
@@ -2431,10 +2462,10 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
       })
       returnAllocationCount += 1
     }
-    if (stockAction === 'restock' && productId && itemBranchId) {
+    if (toShelf && productId && itemBranchId) {
       // Stock that went to the successor of the branch the sale was made at: the movement names the branch it
       // really landed on and the label it was addressed to (the sale itself is never relabelled).
-      const redirect = itemEffects[index]?.redirected ? itemEffects[index] : null
+      const redirect = lineRedirect
       statements.push({
         sql: `INSERT INTO inventory_movements(product_id,product_name,branch_id${redirect ? ',branch_name,addressed_branch_name' : ''},movement_type,quantity,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,batch_id)
           VALUES(@product_id,@product_name,@branch_id${redirect ? ',@branch_name,@addressed_branch_name' : ''},'return',@quantity,@unit_cost_usd,@unit_cost_khr,ROUND(@unit_cost_usd*ABS(@quantity),4),ROUND(@unit_cost_khr*ABS(@quantity),4),@reason,${returnIdExpression},@user_id,@user_name,${recordedBatchSql})`,
@@ -2442,7 +2473,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
           returnClientRequestId: clientRequestId, product_id: productId, product_name: productName, branch_id: itemBranchId,
           ...(redirect ? { branch_name: redirect.effectName, addressed_branch_name: addressedLabel(redirect) } : {}),
           quantity, unit_cost_usd: unitCostUsd, unit_cost_khr: unitCostKhr,
-          reason: `Return: ${reason}${redirect ? ` (sale at ${addressedLabel(redirect)})` : ''}`, user_id: authenticatedActorId, user_name: actorSnapshot(user), batch_id: recordedBatchId, ...fallbackParams,
+          reason: backReason, user_id: authenticatedActorId, user_name: actorSnapshot(user), batch_id: recordedBatchId, ...fallbackParams,
         },
       })
       movementCount += 1
@@ -2623,7 +2654,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
   }))
   statements.push({ sql: 'DELETE FROM return_create_guards WHERE operation_id=@operationId', params: { operationId } })
 
-  const hasStockWrite = touchedProducts.size > 0 || returnItems.some(item => normalizeStockAction(item) === 'damaged')
+  const hasStockWrite = touchedProducts.size > 0 || backToDamagedLot.some(lot => lot != null) || returnItems.some(item => normalizeStockAction(item) === 'damaged')
   const transactionStatementCount = callCounting ? 1 : hasStockWrite ? stockTransactionStatementCount(statements.length) : statements.length + 1
   try {
     assertReturnCreatePlanBounds(statements, canonicalIntent, eventBytes)
@@ -2659,6 +2690,8 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
         }
         return c.json({ error: 'client_request_id was already used for different return data.', code: 'idempotency_conflict' }, 409)
       }
+      const damagedRefusal = soldDamagedLotRefusal(error)
+      if (damagedRefusal) return c.json(damagedRefusal, 409)
       const transactionRefusal = stockTransactionRefusal(error)
       if (transactionRefusal) return c.json(transactionRefusal, 503)
       return c.json({ error: 'The sale or stock changed while this return was being recorded. Reload and try again.', code: 'write_conflict', action: 'reload_required' }, 409)
@@ -3306,7 +3339,7 @@ app.patch('/:id', async (c) => {
   const editEffectByBranch = new Map<number, BranchEffect>()
   try {
     for (const item of existingItems) {
-      existingLineEffects.push(item.return_to_stock && item.product_id && item.branch_id ? editResolver.effect(item.branch_id) : null)
+      existingLineEffects.push((item.return_to_stock || wentBackToDamagedStock(item)) && item.product_id && item.branch_id ? editResolver.effect(item.branch_id) : null)
     }
     newItems = newItems.map((item) => {
       const recorded = Number(item.branch_id || existing.branch_id) || null
@@ -3360,8 +3393,11 @@ app.patch('/:id', async (c) => {
   // refused having touched nothing -- the Part-77 discipline the settlement
   // gate used to hold this slot for.
   const editSaleItemIds = newItems.map((i) => i.sale_item_id).filter((sid): sid is number => Number.isFinite(sid) && Number(sid) > 0)
-  const saleItemBatchInfoForEdit = await fetchSaleItemBatchInfo(db, editSaleItemIds)
+  // The lines being replaced are read too: one whose units went back into their held lot is taken out of it again below.
+  const saleItemBatchInfoForEdit = await fetchSaleItemBatchInfo(db, [...editSaleItemIds, ...existingItems.filter(wentBackToDamagedStock).map((item) => Number(item.sale_item_id))])
   const saleItemAllocationsForEdit = await fetchSaleItemAllocations(db, editSaleItemIds)
+  const editBackToDamagedLot = damagedLotsToRefill(newItems, saleItemBatchInfoForEdit)
+  if (namesShelfStockToo(newItems, editBackToDamagedLot, saleItemAllocationsForEdit)) return c.json(DAMAGED_STOCK_NO_ROOM, 409)
 
   // The refund per line: the ORIGINAL sale line's price, always -- an edit is
   // not a chance to restate what the customer paid. A manual return (no sale
@@ -3413,11 +3449,11 @@ app.patch('/:id', async (c) => {
   }
 
   const editLotPlans: Array<{ splits: Array<{ batchId: number; quantity: number }>; plainQuantity: number }> = []
-  for (const item of newItems) {
+  for (const [index, item] of newItems.entries()) {
     const quantity = Number(item.quantity) || 0
     const productId = Number(item.product_id) || 0
     const itemBranchId = item.branch_id || existing.branch_id || null
-    if (normalizeStockAction(item) !== 'restock' || !productId || !itemBranchId) {
+    if (normalizeStockAction(item) !== 'restock' || editBackToDamagedLot[index] != null || !productId || !itemBranchId) {
       editLotPlans.push({ splits: [], plainQuantity: 0 })
       continue
     }
@@ -3492,6 +3528,7 @@ app.patch('/:id', async (c) => {
 
   const statements: Array<{ sql: string; params: Record<string, unknown> }> = []
   const touchedProductIds = new Set<number>()
+  let movedDamagedLot = false
   const receiptId = crypto.randomUUID()
   const mutationStamp = new Date().toISOString()
   const fixedResponse = { id: returnId, updated_at: mutationStamp }
@@ -3574,11 +3611,21 @@ app.patch('/:id', async (c) => {
     reversalSurvivors.set(effect.effectBranchId, merged)
   }
   for (const [itemIndex, item] of existingItems.entries()) {
-    if (!item.return_to_stock || !item.product_id || !item.branch_id) continue
-    touchedProductIds.add(item.product_id)
+    const refilledLotId = wentBackToDamagedStock(item) ? saleItemBatchInfoForEdit.get(Number(item.sale_item_id))?.damaged_lot_id ?? null : null
+    if (!(item.return_to_stock || refilledLotId != null) || !item.product_id || !item.branch_id) continue
     const productId = item.product_id
     const reversalEffect = existingLineEffects[itemIndex]?.redirected ? existingLineEffects[itemIndex] : null
     const branchIdForItem = reversalEffect ? reversalEffect.effectBranchId : item.branch_id
+    if (refilledLotId != null) {
+      movedDamagedLot = true
+      statements.push(...soldDamagedLotStatements({
+        lotId: refilledLotId, productId, productName: item.product_name, branchId: branchIdForItem, quantity: -(Number(item.quantity) || 0), reversesReturn: true,
+        reason: `Return #${existing.return_number} updated - reversing previous restock`, reference: id, userId: user?.id ?? null, userName: actorSnapshot(user),
+        ...(reversalEffect ? { effect: { branchName: reversalEffect.effectName, addressedName: editAddressedLabel(reversalEffect) } } : {}),
+      }) as Array<{ sql: string; params: Record<string, unknown> }>)
+      continue
+    }
+    touchedProductIds.add(productId)
     const survivorOf = (batchId: number): number => reversalEffect ? reversalSurvivors.get(reversalEffect.effectBranchId)?.get(Number(batchId)) ?? batchId : batchId
     let plainRemainder = Number(item.quantity) || 0
     // 0084: which lots this reversal actually drew from -- the movement row
@@ -3655,7 +3702,8 @@ app.patch('/:id', async (c) => {
     const totalUsd = Number((refundUnitUsd * quantity).toFixed(2))
     const totalKhr = Math.round(refundUnitKhr * quantity)
     const stockAction = normalizeStockAction(item)
-    const returnToStock = stockAction === 'restock'
+    const heldLotId = editBackToDamagedLot[itemIndex]
+    const returnToStock = stockAction === 'restock' && heldLotId == null
     const itemBranchId = item.branch_id || existing.branch_id || null
     totalRefundUsd += totalUsd
     totalRefundKhr += totalKhr
@@ -3671,6 +3719,15 @@ app.patch('/:id', async (c) => {
     const fallbackParams = fallbackReceive ? { returnBatchKey: fallbackReceive.batchKey } : {}
     const fallbackBatchSql = '(SELECT id FROM product_batches WHERE variant_product_id=@product_id AND batch_key=@returnBatchKey)'
     const recordedBatchSql = fallbackReceive && !plan.splits.length ? fallbackBatchSql : '@batch_id'
+    if (heldLotId != null && item.product_id && itemBranchId) {
+      const label = editLabelFor(Number(itemBranchId) || null)
+      movedDamagedLot = true
+      statements.push(...soldDamagedLotStatements({
+        lotId: heldLotId, productId: item.product_id, productName: item.product_name || null, branchId: itemBranchId, quantity,
+        reason: `Return #${existing.return_number} updated: ${body.reason || existing.reason}`, reference: id, userId: user?.id ?? null, userName: actorSnapshot(user),
+        ...(label ? { effect: label } : {}),
+      }) as Array<{ sql: string; params: Record<string, unknown> }>)
+    }
     if (returnToStock && item.product_id && itemBranchId) {
       // The lots were decided above, before any write: the sale's own lots
       // (last-drawn first), the operator's pick, or a refusal. Nothing here
@@ -3898,7 +3955,7 @@ app.patch('/:id', async (c) => {
       requestJson, responseJson: JSON.stringify(fixedResponse), occurredAt: mutationStamp,
     },
   })
-  const hasStockWrite = touchedProductIds.size > 0 || editReversedDamaged.length > 0 || newItems.some(item => normalizeStockAction(item) === 'damaged')
+  const hasStockWrite = touchedProductIds.size > 0 || movedDamagedLot || editReversedDamaged.length > 0 || newItems.some(item => normalizeStockAction(item) === 'damaged')
   assertSaleRecordBatchBounds(hasStockWrite ? stockTransactionStatementCount(statements.length) : statements.length, canonicalIntent, eventBytes)
 
   if (hasStockWrite) await executeStockTransaction(db, statements, 'retry')
@@ -3922,6 +3979,8 @@ app.patch('/:id', async (c) => {
       }
       return c.json({ error: 'client_request_id was already used with different return edit data.', code: 'idempotency_conflict' }, 409)
     }
+    const damagedRefusal = soldDamagedLotRefusal(error)
+    if (damagedRefusal) return c.json(damagedRefusal, 409)
     if (error instanceof SaleRecordEventError) {
       return c.json({ error: error.message, code: 'return_edit_too_large' }, 400)
     }

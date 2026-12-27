@@ -18,7 +18,8 @@ import { canSetSalePrice, firstDisallowedReplacementPrice, RETURN_REPLACEMENT_PR
 import {
   assertReturnCreateCapacity, ReturnCapacityError, type ReturnCapacityParams,
 } from './returnCreateAction'
-import { importedReturnLines } from './saleTransitions'
+import { importedReturnLines, soldDamagedLotRefusal, soldDamagedLotStatements } from './saleTransitions'
+import { wentBackToDamagedStock } from './returnsStock'
 import {
   carriesRetiredReturnLabel, planReturnMoney, readSalesReturnMoney, saleReturnMoney, saleReturnMoneySql, type SaleReturnMoney, RETURN_REOPENS_PAID_SALE_DEBT, RETURN_REOPENS_PAID_SALE_DEBT_ERROR, ReturnMoneyError,
   saleReturnRecordWord, saleReturnStateSql, saleReturnTagStatement,
@@ -82,6 +83,8 @@ type ReturnItem = Row & {
   cost_price_khr: number | null
   return_to_stock: number | null
   stock_action: string | null
+  /** Set only on a line whose units went back into the held lot they were sold from. */
+  sold_damaged_lot_id: number | null
 }
 
 type Allocation = {
@@ -136,6 +139,8 @@ type StockDelta = {
   // really moved at, and the label the return was made under.
   branchName?: string | null
   addressed?: string | null
+  // damagedLotId is the held lot the line was SOLD from (returnsStock.ts wentBackToDamagedStock), not one this return made.
+  soldFrom?: true
 }
 
 type Member = {
@@ -190,6 +195,12 @@ export class ReturnBulkError extends Error {
 
 function fail(message: string, status: 400 | 403 | 409 = 409, code?: string, params?: ReturnCapacityParams, extra?: Record<string, unknown>): never {
   throw new ReturnBulkError(message, status, code, params, extra)
+}
+
+// Units that went back into the held lot they were sold from, and that lot can no longer give or take them: its own sentence.
+function refuseDamagedStock(error: unknown): void {
+  const refusal = soldDamagedLotRefusal(error)
+  if (refusal) fail(refusal.error, 409, refusal.code)
 }
 
 function normalize(value: unknown, fallback = ''): string {
@@ -334,7 +345,7 @@ function stockStatements(members: readonly Member[], direction: 1 | -1, user: Se
   }
   const positive = new Set<number>()
   for (const row of plain) if (row.q > 0) positive.add(row.product)
-  for (const lot of lots) if (lot.quantity > 0) positive.add(Number(lot.delta.productId))
+  for (const lot of lots) if (lot.quantity > 0 && !lot.delta.soldFrom) positive.add(Number(lot.delta.productId))
   const out: Statement[] = []
   if (positive.size) out.push(productStockGuardStatement([...positive], 'active'))
   if (plain.length) {
@@ -399,6 +410,14 @@ function stockStatements(members: readonly Member[], direction: 1 | -1, user: Se
     })
   }
   for (const { member, delta, quantity } of lots) {
+    if (delta.soldFrom) {
+      out.push(...soldDamagedLotStatements({
+        lotId: Number(delta.damagedLotId), productId: delta.productId, productName: delta.productName, branchId: delta.branchId, quantity, reversesReturn: true,
+        reason: `${direction > 0 ? 'Apply' : 'Undo'} grouped return status`, reference: member.id, userId: user.id ?? null, userName: actorSnapshot(user),
+        ...(delta.addressed ? { effect: { branchName: delta.branchName ?? null, addressedName: delta.addressed } } : {}),
+      }) as Statement[])
+      continue
+    }
     const params = { product: delta.productId, branch: delta.branchId, batch: delta.batchId, lot: delta.damagedLotId, quantity, stamp }
     out.push(guard('EXISTS(SELECT 1 FROM damaged_stock_lots WHERE id=@lot AND return_id=@returnId AND product_id=@product AND branch_id IS @branch AND (batch_id IS NULL OR EXISTS(SELECT 1 FROM product_batches WHERE id=damaged_stock_lots.batch_id AND variant_product_id=@product)) AND quantity_remaining+@quantity BETWEEN 0 AND quantity)', { ...params, returnId: member.id }))
     out.push({ sql: 'UPDATE damaged_stock_lots SET quantity_remaining=quantity_remaining+@quantity, updated_at=@stamp WHERE id=@lot', params })
@@ -1170,7 +1189,8 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
   })
   const matchingIds = [...requestedMatching, ...linkedIds]
   if (returns.some((row) => matchingIds.includes(Number(row.id)) && row.movement_fingerprint === null)) fail(`A matching return exceeds ${RETURN_BULK_MOVEMENT_LIMIT} stock movements.`, 400)
-  const items = await rowsForIds<ReturnItem>(db, matchingIds, (marks) => `SELECT ri.* FROM return_items ri WHERE ri.return_id IN (${marks}) ORDER BY ri.id LIMIT 301`)
+  const items = await rowsForIds<ReturnItem>(db, matchingIds, (marks) => `SELECT ri.*,CASE WHEN ri.return_to_stock=0 AND ri.stock_action='restock' THEN (SELECT damaged_lot_id FROM sale_items WHERE id=ri.sale_item_id) END AS sold_damaged_lot_id
+    FROM return_items ri WHERE ri.return_id IN (${marks}) ORDER BY ri.id LIMIT 301`)
   if (items.length > 300) fail('Select fewer return lines (maximum 300).', 400)
   const allocations = await rowsForIds<Allocation>(db, matchingIds, (marks) => `SELECT a.* FROM return_item_batch_allocations a JOIN return_items ri ON ri.id=a.return_item_id WHERE ri.return_id IN (${marks}) ORDER BY a.id LIMIT 401`)
   if (allocations.length > 400) fail('Select fewer received-date allocations to return (maximum 400).', 400)
@@ -1316,7 +1336,9 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
           continue
         }
         const ownAllocations = allocations.filter((allocation) => allocation.return_item_id === item.id)
-        if (ownAllocations.length) {
+        if (scope === 'customer' && item.sold_damaged_lot_id && wentBackToDamagedStock(item)) {
+          member.stock.push({ productId, productName: item.product_name, branchId, batchId: null, damagedLotId: Number(item.sold_damaged_lot_id), soldFrom: true, quantity: cancelling ? -quantity : quantity, costUsd: null, costKhr: null, movementType: '' })
+        } else if (ownAllocations.length) {
           const allocated = ownAllocations.reduce((sum, allocation) => sum + Number(allocation.quantity || 0), 0)
           if (Math.abs(allocated - quantity) > 0.000001) fail(`Return ${expected.id} has incomplete received-date provenance.`, 400)
           for (const allocation of ownAllocations) {
@@ -1513,6 +1535,7 @@ export async function applyReturnBulkActionOutcome(env: Env, user: SessionUser, 
 
     if (activeGuard) throw activeGuard
 
+    refuseDamagedStock(error)
     if (/constraint/i.test(String(error))) fail('A return or its stock changed. Nothing in the group was applied.')
     throw error
   }
@@ -1573,6 +1596,7 @@ export async function replayReturnBulkAction(env: Env, user: SessionUser, direct
 
     if (activeGuard) throw activeGuard
 
+    refuseDamagedStock(error)
     if (/constraint/i.test(String(error))) fail('A return, its stock, or this replay changed. Nothing in the group was applied.')
     throw error
   }

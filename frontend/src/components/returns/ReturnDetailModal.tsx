@@ -11,7 +11,7 @@ import Modal from '../shared/Modal.tsx'
 import RecordsEntryButton from '../shared/RecordsEntryButton.tsx'
 import { DetailRow, DetailRowGroup, MoneyRow } from '../shared/DetailRows.tsx'
 import { getReturn as fetchReturnDetail, getReturnRecords as fetchReturnRecords } from '../../api/returnsReadTransport.ts'
-import { normalizeStockAction, stockActionOption } from './helpers/returnOptions.ts'
+import { normalizeStockAction, stockActionOption, wentBackToDamagedStock } from './helpers/returnOptions.ts'
 import StockActionIcon from './StockActionIcon.tsx'
 
 import { customerDisplayName } from '../../utils/customerIdentity.ts'
@@ -305,7 +305,7 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
                         ) : null}
                       </div>
                       {!isSupplier ? (() => {
-                        const option = stockActionOption(normalizeStockAction({ stock_action: item.stock_action, return_to_stock: item.return_to_stock !== 0 && item.return_to_stock !== false }))
+                        const option = stockActionOption(normalizeStockAction({ stock_action: item.stock_action, return_to_stock: item.return_to_stock !== 0 && item.return_to_stock !== false }), wentBackToDamagedStock(item))
                         return <div className="flex items-center gap-1 text-[11px] text-gray-400"><StockActionIcon action={option.value} /> {tr(option.labelKey, option.labelEn)}</div>
                       })() : null}
                     </td>
