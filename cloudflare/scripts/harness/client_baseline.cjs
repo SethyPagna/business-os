@@ -86,12 +86,13 @@ const REFUSE_FILLED_SHOP_SQL = "INSERT INTO system_flags (key, value) SELECT 'se
 
 /**
  * What differs between the saved rows of `SELECT key, value FROM system_flags` and the rows a new shop is set up with
- * (SEED_ROWS and NEW_SHOP_SWITCHES), as short sentences; none means they agree. Only set_at is not compared. Other keys
- * are left alone: the migrations after the baseline write their own.
+ * (SEED_ROWS and NEW_SHOP_SWITCHES), as short sentences; none means they agree. Only set_at is not compared. Any other
+ * key is reported: the check runs before the migrations after the baseline write their own, so it means a used database.
  */
 function newShopFlagDifferences(rows) {
   const stored = new Map(rows.map((r) => [r.key, r.value]))
-  const out = []
+  const known = new Set([...SEED_ROWS.map((r) => r.key), 'read_switches'])
+  const out = [...stored.keys()].filter((key) => !known.has(key)).sort().map((key) => `${key} is extra`)
   for (const seed of SEED_ROWS) {
     if (!stored.has(seed.key)) out.push(`${seed.key} is missing`)
     else if (stored.get(seed.key) !== seed.value) out.push(`${seed.key} differs`)

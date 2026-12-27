@@ -292,6 +292,7 @@ Target database: ${database}   config: ${config}${notices.map((n) => `\n${n}`).j
 2. WRITE  stamp the ledger with ${names.length} migration names (${names[0]} .. ${names[names.length - 1]}) and store the new shop's read switches:
    node ops/scripts/client/provision-database.mjs --emit-stamp-sql > <tmp>/stamp-${String(through).padStart(4, '0')}.sql
    ${w} --file <tmp>/stamp-${String(through).padStart(4, '0')}.sql
+   If this ends with UNIQUE constraint failed: system_flags.key, the database is not new; stop, nothing was written.
 
 3. READ   the schema fingerprint must match the baseline (expect MATCH):
    ${w} --json --command "${base.SCHEMA_SELECT_SQL.replace(/"/g, '\\"')}" > <tmp>/schema.json
@@ -300,9 +301,9 @@ Target database: ${database}   config: ${config}${notices.map((n) => `\n${n}`).j
 4. READ   the seed rows and read switches, before the first account or branch is made (expect MATCH):
    ${w} --json --command "SELECT key, value FROM system_flags ORDER BY key" > <tmp>/flags.json
    node ops/scripts/client/provision-database.mjs --verify-flags-json <tmp>/flags.json
-   If it says read_switches is missing, run step 5 and then this step again; for any other difference stop and do not use this database.
+   Run step 5 and then this step again only when the one difference is: read_switches is missing. If the read failed, run this step again; for anything else stop and do not use this database.
 
-5. WRITE  only when step 4 says read_switches is missing: write that row alone. It refuses a filled shop and never overwrites a row.
+5. WRITE  only when step 4's one difference is that read_switches is missing: write that row alone. It refuses a filled shop and never overwrites a row.
    node ops/scripts/client/provision-database.mjs --emit-switches-sql > <tmp>/switches.sql
    ${w} --file <tmp>/switches.sql
    The file holds:
@@ -341,8 +342,13 @@ function verifySchemaJson(file) {
 }
 
 function verifyFlagsJson(file) {
-  const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
-  const rows = (Array.isArray(parsed) ? parsed : [parsed]).flatMap((entry) => entry.results || [])
+  let rows = []
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    rows = (Array.isArray(parsed) ? parsed : [parsed]).flatMap((entry) => entry.results || []).filter((r) => typeof r.key === 'string')
+  } catch { /* a missing, empty or unreadable file is a failed read */ }
+  // Never "a row is missing" here: that sentence sends the reader to write one.
+  if (!rows.length) die('the read failed: no rows')
   const differences = base.newShopFlagDifferences(rows)
   if (!differences.length) {
     console.log('MATCH the seed rows and read switches are those of a new shop')

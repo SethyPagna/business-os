@@ -125,12 +125,27 @@ For a real D1 database the same script prints the plan and runs nothing:
 node ops/scripts/client/provision-database.mjs --remote --database <name> --config <wrangler.toml>
 node ops/scripts/client/provision-database.mjs --emit-stamp-sql          # the stamp as SQL
 node ops/scripts/client/provision-database.mjs --verify-schema-json <f>  # compares a saved read-only export
+node ops/scripts/client/provision-database.mjs --verify-flags-json <f>   # compares the saved system_flags rows
+node ops/scripts/client/provision-database.mjs --emit-switches-sql       # the read switches row alone
 ```
+
+**What the stamp file refuses.** Its first statement fails in a database that holds a branch, an account or a
+product, so the file writes nothing into a shop in use. The error reads `UNIQUE constraint failed: system_flags.key`:
+the database is not new, stop.
+
+**The flags check.** Before the first account or branch exists, and before the later migrations, save
+`SELECT key, value FROM system_flags` and run `--verify-flags-json`. It says MATCH only for exactly the three seed
+rows and the read switches of a new shop (the time they were set is not compared). A missing, different or extra key
+is a MISMATCH, and a failed or empty read says so.
+
+**Repairing a missing row.** Only when the one difference is `read_switches is missing` (the upload lost the file's
+last line): send the output of `--emit-switches-sql` as a file, then run the check again. It refuses a filled shop
+like the stamp file and never overwrites a row. For any other difference, do not use the database.
 
 `--config` must name the client's own wrangler file: without it wrangler uses the folder's config, which points at a different account and database.
 A relative path is read from the `cloudflare/` directory, where the D1 commands run. In the stamp and schema steps,
 write `<tmp>` as an absolute path.
-Run the two lines that use `>` in Git Bash or PowerShell 7: Windows PowerShell 5.1 writes such a file as UTF-16, which the next command cannot read.
+Run every line that uses `>` in Git Bash or PowerShell 7: Windows PowerShell 5.1 writes such a file as UTF-16, which the next command cannot read.
 
 The script prints no command, and exits 1, when:
 

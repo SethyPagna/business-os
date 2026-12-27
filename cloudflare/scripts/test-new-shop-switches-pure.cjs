@@ -238,10 +238,14 @@ async function main() {
       'no stock_schema_epoch key, no ledger': `${branch} DELETE FROM system_flags WHERE key IN ('stock_schema_epoch', 'read_switches'); DROP TABLE d1_migrations;`,
       // Nothing for the first line to see: the ledger's and the row's own keys are what refuse here.
       'set up, a switch flipped, nothing entered yet': setFlags,
-    }).map(([label, sql], index) => {
+      'only a product, no ledger': (db) => {
+        require('./harness/seed-stock-fixture.cjs').seedStockFixture(db, () => db.exec("INSERT INTO products (name) VALUES ('Probe Product')"))
+        db.exec("DROP TABLE d1_migrations; DELETE FROM system_flags WHERE key = 'read_switches';")
+      },
+    }).map(([label, fill], index) => {
       const file = provisioned(`sent-${index}-${Math.random().toString(36).slice(2, 8)}.sqlite`)
       const db = new Database(file)
-      try { db.exec(sql) } finally { db.close() }
+      try { if (typeof fill === 'function') fill(db); else db.exec(fill) } finally { db.close() }
       return { label, file }
     })
   }
@@ -279,6 +283,9 @@ async function main() {
     assert.deepEqual(notRefused(overwriting), ['set up, a switch flipped, nothing entered yet'])
     assert.match(lines[0], /setup_refused_shop_not_empty/, 'the refusal is the first statement')
     assert.ok(notRefused(lines.slice(1).join('\n')).includes('the same without a ledger'))
+    const productsUnseen = lines[0].replace(' OR EXISTS (SELECT 1 FROM products)', '')
+    assert.notEqual(productsUnseen, lines[0])
+    assert.deepEqual(notRefused([productsUnseen, ...lines.slice(1)].join('\n')), ['only a product, no ledger'])
   })
 
   const verifyFlags = (db) => {
@@ -315,6 +322,29 @@ async function main() {
       assert.match(verifyFlags(db).stderr, /stock_schema_epoch is missing/)
     } finally { db.close() }
     assert.deepEqual(notRefused(run('--emit-switches-sql').stdout), [], 'the row alone refuses a filled shop too')
+  })
+
+  await check('the flags check reports every key a new shop does not have', () => {
+    const db = new Database(provisioned('used.sqlite'))
+    try {
+      assert.equal(verifyFlags(db).status, 0)
+      db.exec("INSERT INTO system_flags (key, value) VALUES ('data_epoch', 'x'), ('maintenance', '{}')")
+      const used = verifyFlags(db)
+      assert.equal(used.status, 1, used.stdout)
+      assert.equal(used.stdout, '')
+      assert.deepEqual(used.stderr.trim().split('\n'), ['MISMATCH', 'data_epoch is extra', 'maintenance is extra'])
+    } finally { db.close() }
+  })
+
+  await check('a failed or empty read says so and nothing else', () => {
+    const saved = path.join(tmp, 'unread.json')
+    for (const text of ['[{"results":[],"success":true}]', '{"error":{"text":"request failed"}}', '', 'x not json', '[{"results":[{"name":"branches"}]}]']) {
+      fs.writeFileSync(saved, text)
+      const result = run('--verify-flags-json', saved)
+      assert.equal(result.status, 1, text)
+      assert.equal(result.stdout, '', text)
+      assert.equal(result.stderr.trim(), 'the read failed: no rows', text)
+    }
   })
 
   await check('the local way refuses a database with rows still in its write-ahead log, without touching a byte', () => {
