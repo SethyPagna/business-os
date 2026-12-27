@@ -115,7 +115,7 @@ await runTest('T-S3: savePortalDraft answers { ok: true } only after a landed wr
   assert.ok(successAt > save.indexOf('settleSavedEdits('), 'success is answered after the write settled')
   const refusals = returns.filter((value) => value !== '{ ok: true }')
   for (const value of refusals) {
-    assert.match(value, /^(?:refuseSave\(|joinAccountsChangedElsewhere\(|\{ ok: false\b)/, `every early exit answers false: "return ${value}"`)
+    assert.match(value, /^(?:refuseSave\(|refuseReplacing\(|joinAccountsChangedElsewhere\(|\{ ok: false\b)/, `every early exit answers false: "return ${value}"`)
   }
   assert.match(page, /function joinAccountsChangedElsewhere\([^\n]*\{\n(?: {4}(?!return)[^\n]*\n)+ {4}return refuseSave\(/, 'joining two lists saves nothing, so it answers false too')
   const catchBlock = save.slice(save.lastIndexOf('} catch (error) {'))

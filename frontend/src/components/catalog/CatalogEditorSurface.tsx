@@ -34,6 +34,7 @@ import {
   editorFieldTarget,
   landingEditorSection,
   readStoredEditorSection,
+  sectionIdForKey,
   sectionTabId,
   writeStoredEditorSection,
   type EditorSection,
@@ -530,9 +531,9 @@ function CatalogEditorSurfaceContent() {
   useEffect(() => {
     if (!saveFailure) return
     const target = editorFieldTarget(saveFailure.field, { promo: promoItems.map((item) => item.id), about: aboutBlocks.map((block) => block.id) })
-    if (!target) return
-    setActiveEditorSection(target.section)
-    setFocusRequest(target.elementId)
+    const section = target?.section ?? sectionIdForKey(saveFailure.field)
+    if (section) setActiveEditorSection(section)
+    if (target) setFocusRequest(target.elementId)
   }, [saveFailure])
   useEffect(() => {
     if (!focusRequest) return

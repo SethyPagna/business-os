@@ -120,6 +120,34 @@ await runTest('another device saved while an edit was open here: a Save writes o
   assert.deepEqual(m.keepEditedValues(theirs, mine, edited), { ...theirs, customer_portal_faq_title: 'Common questions' }, 'and the form shows their question')
 })
 
+await runTest('T-S13: a value typed back to the loaded one is no change; the accounts are compared as the editor lists them', () => {
+  const m = need()
+  const loaded = { business_name: 'Leang', customer_portal_show_faq: true, customer_portal_facebook: 'https://www.facebook.com/leang', customer_portal_show_facebook: true, customer_portal_social_accounts: '' }
+  assert.equal(m.isLoadedValue('business_name', 'Leang', loaded), true)
+  assert.equal(m.isLoadedValue('business_name', 'Leang ', loaded), false)
+  assert.equal(m.isLoadedValue('customer_portal_show_faq', false, loaded), false)
+  const list = (name: string) => JSON.stringify({ rev: 0, items: [{ id: 'page-facebook', use: 'page', app: 'facebook', name, link: 'https://www.facebook.com/leang' }, { id: 'chat-messenger', use: 'chat', app: 'messenger', name: '', link: 'https://m.me/leang' }] })
+  assert.equal(m.isLoadedValue('customer_portal_social_accounts', list(''), loaded), true, 'a shop with the older fields only: the same accounts as a list')
+  assert.equal(m.isLoadedValue('customer_portal_social_accounts', list('Main'), loaded), false)
+  assert.deepEqual([...m.unmarkEdited(new Set(['a', 'b']), 'a')], ['b'])
+  const page = code(read('../src/components/catalog/CatalogPage.tsx'))
+  assert.match(page, /if \(!editorSaving && isLoadedValue\(key, value, loaded\)\) \{\s*openedValuesRef\.current\.delete\(key\)\s*replaceEditedKeys\(unmarkEdited\(editedKeysRef\.current, key\)\)/)
+})
+
+await runTest('another device changed the very setting edited here: the first Save says so, the next one keeps mine', () => {
+  const m = need()
+  const edited = new Set(['customer_portal_faq_items', 'business_name'])
+  const opened = new Map<string, unknown>([['customer_portal_faq_items', '[1]'], ['business_name', 'Leang']])
+  const mine = { customer_portal_faq_items: '[1,"mine"]', business_name: 'Leang Cosmetics' }
+  const loaded = { customer_portal_faq_items: '[1,"theirs"]', business_name: 'Leang' }
+  assert.deepEqual(m.changedElsewhere(edited, opened, loaded, mine), ['customer_portal_faq_items'])
+  assert.deepEqual(m.changedElsewhere(edited, new Map([...opened, ['customer_portal_faq_items', '[1,"theirs"]']]), loaded, mine), [], 'said once')
+  assert.deepEqual(m.changedElsewhere(edited, opened, { ...loaded, customer_portal_faq_items: '[1,"mine"]' }, mine), [], 'the same change on both sides replaces nothing')
+  const save = between(code(read('../src/components/catalog/CatalogPage.tsx')), 'async function savePortalDraft(', '\n  async function ')
+  const guard = save.indexOf('changedElsewhere(editedKeysRef.current, openedValuesRef.current, loaded,')
+  assert.ok(guard > 0 && guard < save.indexOf('setEditorSaving(true)'), 'asked before anything is sent')
+})
+
 await runTest('T-D3: a change typed while the Save was in flight stays an unsaved edit', () => {
   const m = need()
   const edited = m.settleSavedEdits(new Set(['business_name']), { business_name: 'A' }, { business_name: 'AB' })

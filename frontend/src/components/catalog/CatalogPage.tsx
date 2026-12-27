@@ -75,13 +75,16 @@ import {
   settlePrivateAiSave,
 } from './portalPrivateAi.ts'
 import {
+  changedElsewhere,
   discardEditorDraft,
   findUnsafeLink,
   isAboutImageRefusal,
   isEditedSetting,
+  isLoadedValue,
   keepEditedValues,
   markEdited,
   overlayStaffSettings,
+  unmarkEdited,
   readStaffSettings,
   replaceDraftValues,
   settleSavedEdits,
@@ -1253,6 +1256,8 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
   // The accounts as they were before the first unsaved edit. Not staffSettingsRef: another device's save refreshes that one under an open draft,
   // and joining from it would take the other person's changes for my removals.
   const accountsOpenedRef = useRef<readonly SocialAccount[]>([])
+  // The same for every other edited setting, by key.
+  const openedValuesRef = useRef(new Map<string, unknown>())
   const editorBaselineLoadedRef = useRef(false)
   // A state copy of the ref, so the bar re-renders (and says why Save waits) when the settings read lands.
   const [editorBaselineLoaded, setEditorBaselineLoaded] = useState(false)
@@ -1648,6 +1653,8 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
     if (!aliveRef.current || !isTrackedRequestCurrent(privateAiReadRef, readId)) return
     const staffSettings = readStaffSettings(settings)
     if (staffSettings) {
+      // The first read replaces the website's stand-in values; that is no change by someone else.
+      if (!staffSettingsRef.current) openedValuesRef.current.clear()
       staffSettingsRef.current = staffSettings
       setEditorDraft((current) => overlayStaffSettings(current, staffSettings, editedKeysRef.current))
       editorBaselineLoadedRef.current = true
@@ -2185,9 +2192,19 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
     if (next !== editedKeysRef.current) replaceEditedKeys(next)
   }
 
+  function loadedValues(): EditorDraft {
+    return { ...overlayStaffSettings(buildDraft(config), staffSettingsRef.current), ...privateAi.values }
+  }
+
   function setDraft(key: string, value: unknown) {
+    const loaded = loadedValues()
     if (key === SOCIAL_ACCOUNTS_KEY && !editedKeysRef.current.has(key)) accountsOpenedRef.current = editorAccounts(editorDraft).items
-    markDraftEdited(key)
+    if (key !== SOCIAL_ACCOUNTS_KEY && !openedValuesRef.current.has(key)) openedValuesRef.current.set(key, loaded[key])
+    // Typed back to the loaded value: no change. Not during a Save, which is about to make another value the stored one.
+    if (!editorSaving && isLoadedValue(key, value, loaded)) {
+      openedValuesRef.current.delete(key)
+      replaceEditedKeys(unmarkEdited(editedKeysRef.current, key))
+    } else markDraftEdited(key)
     if (saveFailure?.field === key || (key === SOCIAL_ACCOUNTS_KEY && isAccountField(saveFailure?.field))) setSaveFailure(null)
     if (isPrivateAiKey(key)) {
       setPrivateAi((current) => editPrivateAi(current, key, value))
@@ -2543,6 +2560,9 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
     return { ok: false, messageKey, field }
   }
 
+  // Another device saved another value for a setting edited here. Saving again replaces it; never without saying so first.
+  const refuseReplacing = (key?: string): PortalSaveResult => refuseSave('portalSettingsConflict', 'Another device changed the same setting. Save again to keep yours.', key)
+
   // Nothing was saved: the list keeps both people's changes, still unsaved, and the person looks before saving again.
   function joinAccountsChangedElsewhere(storedList: unknown): PortalSaveResult {
     const joined = joinStoredAccounts(accountsOpenedRef.current, editorFormRef.current, storedList)
@@ -2560,6 +2580,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
     for (const target of [...mediaUploadPreviewUrlsRef.current.keys()]) clearPortalUploadPreview(target)
     setMediaUploadStates({})
     replaceEditedKeys(discarded.editedKeys)
+    openedValuesRef.current.clear()
     setEditorDraft(discarded.draft)
     setPrivateAi(discarded.privateAi)
     setRefusedAboutImage(null)
@@ -2578,6 +2599,12 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
       }
       if (canEditConfig && privateAiBlocksSave(privateAi)) {
         return refuseSave('portalSettingsLoading', 'Wait for the website settings to finish loading before saving.')
+      }
+      const loaded = loadedValues()
+      const replaced = changedElsewhere(editedKeysRef.current, openedValuesRef.current, loaded, { ...editorDraft, ...privateAiFormValues(privateAi) })
+      if (replaced.length) {
+        for (const key of replaced) openedValuesRef.current.set(key, loaded[key])
+        return refuseReplacing(replaced[0])
       }
       const normalizedPath = normalizePortalPath(editorDraft.customer_portal_path || '/')
       if (isReservedPortalPath(normalizedPath)) {
@@ -2679,14 +2706,9 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
 
       setEditorSaving(true)
       const sentDraft: EditorDraft = { ...editorDraft, ...privateAiFormValues(privateAi) }
-      // `config` is the last state actually confirmed from the server
-      // (before this save's edits are applied) -- `buildDraft(config)`
-      // reuses the exact same flat-key transform this save's payload below
-      // is built from, so it's a true pre-edit baseline in the same shape.
-      // Passed through so a write-conflict retry can verify no field this
-      // save touches was ACTUALLY changed by someone else before silently
-      // resubmitting -- see settingsTransport.ts's saveSettingsOnce.
-      const baselineSettings = buildDraft(config)
+      // What the server held when this editor last read it: after a write conflict the transport sends again by itself only when nobody changed one
+      // of these settings since (settingsTransport.ts, saveSettingsOnce).
+      const baselineSettings = loaded
       // Per-area enforcement (Part 557 slice 8): only send keys THIS user may
       // write. A posts-only editor cannot persist FAQ/About/config even though
       // the draft object below is built whole; the backend independently
@@ -2792,7 +2814,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
       const result = await saveSettings(savePayload, { baselineSettings, clearKeys }) as LegacyCatalogRecord
       if (result?.code === SOCIAL_ACCOUNTS_CHANGED) return joinAccountsChangedElsewhere(result.currentSettings?.[SOCIAL_ACCOUNTS_KEY])
       if (result?.conflict) {
-        return refuseSave('portalSettingsConflict', 'Website settings changed on another device while you were editing. Your changes here are still safe — just click Save again to apply them.')
+        return refuseReplacing(Object.keys(savePayload).find((key) => String(result.currentSettings?.[key] ?? '') !== String(loaded[key] ?? '')))
       }
       // saveSettings does not throw on a failed write: it shows its own error
       // and answers { success: false }. Everything below marks the draft as
@@ -2807,6 +2829,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
       const savedAccounts = accountsChange
         ? accountsAfterSave(accountsChange.list, staffSettingsRef.current?.[SOCIAL_ACCOUNTS_KEY], sentDraft[SOCIAL_ACCOUNTS_KEY], editorFormRef.current)
         : null
+      openedValuesRef.current.clear()
       if (accountsChange) accountsOpenedRef.current = accountsChange.list.items
       staffSettingsRef.current = { ...staffSettingsRef.current, ...savePayload, ...savedAccounts?.staff }
       setRefusedAboutImage(null)

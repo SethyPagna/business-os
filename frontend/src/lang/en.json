@@ -4140,7 +4140,7 @@
   "portalMembershipSettings": "Membership settings",
   "portalPromotionsViewProduct": "Go to",
   "portalPublishing": "Publishing",
-  "portalSettingsConflict": "Website settings changed on another device while you were editing. Your changes here are still safe — just click Save again to apply them.",
+  "portalSettingsConflict": "Another device changed the same setting. Save again to keep yours.",
   "portalSettingsLoading": "Wait for the website settings to finish loading before saving.",
   "portalSubmissionSettings": "Submission settings",
   "portalTheme": "Website theme",

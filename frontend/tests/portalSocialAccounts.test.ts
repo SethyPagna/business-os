@@ -298,8 +298,8 @@ check('the stored list is gone (an older backup came back): the editor keeps its
 })
 
 check('the page joins from the list its first edit started from, not from settings another device\'s save refreshed meanwhile', () => {
-  const source = fs.readFileSync(path.join(SRC, 'components', 'catalog', 'CatalogPage.tsx'), 'utf8')
-  assert.match(source, /if \(key === SOCIAL_ACCOUNTS_KEY && !editedKeysRef\.current\.has\(key\)\) accountsOpenedRef\.current = editorAccounts\(editorDraft\)\.items\s+markDraftEdited\(key\)/)
+  const source = fs.readFileSync(path.join(SRC, 'components', 'catalog', 'CatalogPage.tsx'), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(source, /if \(key === SOCIAL_ACCOUNTS_KEY && !editedKeysRef\.current\.has\(key\)\) accountsOpenedRef\.current = editorAccounts\(editorDraft\)\.items\n[\s\S]{0,500}?markDraftEdited\(key\)/)
   assert.match(source, /joinStoredAccounts\(accountsOpenedRef\.current, editorFormRef\.current, storedList\)\s+accountsOpenedRef\.current = joined\.stored/)
   assert.match(source, /if \(accountsChange\) accountsOpenedRef\.current = accountsChange\.list\.items/)
   const theirs = [{ ...three[0], name: 'Theirs' }, { ...three[1], hidden: true as const }, three[2], three[3], page('new', 'tiktok', '@theirs')]

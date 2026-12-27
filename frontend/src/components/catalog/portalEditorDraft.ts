@@ -1,7 +1,7 @@
 import type { PrivateAiState } from './portalPrivateAi.ts'
 import { safeLinkUrl } from '../../utils/safeLinkUrl.ts'
 import { SOCIAL_ACCOUNTS_KEY } from './portalSocialAccounts.ts'
-import { isSocialAccountSetting, loadedAccountsText } from './portalSocialAccountsDraft.ts'
+import { editorAccounts, isSocialAccountSetting, loadedAccountsText } from './portalSocialAccountsDraft.ts'
 
 export type EditorDraft = Record<string, unknown>
 export type StaffSettings = Record<string, unknown>
@@ -49,6 +49,26 @@ export function isEditedSetting(key: string, edited: EditedKeys): boolean {
 export function markEdited(edited: EditedKeys, key: string): EditedKeys {
   if (edited.has(key)) return edited
   return new Set([...edited, key])
+}
+
+export function unmarkEdited(edited: EditedKeys, key: string): EditedKeys {
+  return edited.has(key) ? new Set([...edited].filter((entry) => entry !== key)) : edited
+}
+
+const sameSetting = (a: unknown, b: unknown): boolean => String(a ?? '') === String(b ?? '')
+
+/** A value typed back to what was loaded is no change. */
+export function isLoadedValue(key: string, value: unknown, loaded: EditorDraft): boolean {
+  if (key !== SOCIAL_ACCOUNTS_KEY) return sameSetting(value, loaded[key])
+  return JSON.stringify(editorAccounts({ ...loaded, [key]: value }).items) === JSON.stringify(editorAccounts(loaded).items)
+}
+
+/**
+ * The settings edited here that another device changed since the first edit (`opened`): a Save would replace the other person's value unseen.
+ * The accounts are not among them: two changed lists are joined (joinStoredAccounts).
+ */
+export function changedElsewhere(edited: EditedKeys, opened: ReadonlyMap<string, unknown>, loaded: EditorDraft, draft: EditorDraft): string[] {
+  return [...edited].filter((key) => opened.has(key) && !sameSetting(opened.get(key), loaded[key]) && !sameSetting(loaded[key], draft[key]))
 }
 
 export function settleSavedEdits(edited: EditedKeys, sentDraft: EditorDraft, draftNow: EditorDraft): EditedKeys {
