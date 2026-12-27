@@ -1,6 +1,6 @@
 {
- "version": 14,
- "aggregate": "7d2b446199884b0dfd1b",
+ "version": 15,
+ "aggregate": "0d869d2ebf44a2c77d0c",
  "history": [
   {
    "version": 1,
@@ -57,6 +57,10 @@
   {
    "version": 14,
    "aggregate": "7d2b446199884b0dfd1b"
+  },
+  {
+   "version": 15,
+   "aggregate": "0d869d2ebf44a2c77d0c"
   }
  ],
  "files": {
@@ -149,6 +153,15 @@
     "function actualKhrMinorUnits": "bedfe65b7bce078fedb9",
     "function actualKhrValue": "6bd026f16a9a72a6978e",
     "function exactDecimalRatio": "23c4e3e44197a1b5d4a4"
+   }
+  },
+  "src/lib/liveRules.ts": {
+   "imports": "e3b0c44298fc1c149afb",
+   "decls": {
+    "const MAX_LIVE_RULES": "51b0416d7437f6fffe60",
+    "const LIVE_RULE_SQL": "4d612bd4f7f319fc8243",
+    "const LIVE_RULES_SQL": "364e9e159e99d82637d2",
+    "const rulesSince": "f9f0f84ba9211bbaea0a"
    }
   },
   "src/lib/moneyPrecision.ts": {
@@ -360,7 +373,7 @@
    }
   },
   "src/lib/saleItemPricing.ts": {
-   "imports": "3e3fdd21c462a5b38554",
+   "imports": "a5bc657848c962cd6f2e",
    "decls": {
     "const SALE_ITEM_PRICING_VERSION": "ac42c10e5d28a59b89e4",
     "const MAX_PRICING_LINES": "589ea63ea5ab15acbcdd",
@@ -388,12 +401,12 @@
     "function capturedDisplayPriceMode": "7b9f0feb2893cf1c2149",
     "function validateCapturedSaleBasket": "e1e261ba525a0dc9becd",
     "function materializeCapturedPricingRow": "c1d91da160c81c206db9",
-    "function pricingSourceGuard": "60c3942e94a783239e64",
+    "function pricingSourceGuard": "57f92804df14f6e8a3b5",
     "function anyOf": "29a22a9c8fa8e2b934d0",
     "function capturedRowsConflict": "a3594cc221ea8e8527f3",
     "const SALE_STOCK_CHANGED_ERROR": "95c597553b956f8294d3",
     "const SALE_STOCK_CHANGED_CODE": "68ff207dec845097ce47",
-    "function classifyPricingSourceConflict": "db13d4f7dedc4a6b796a",
+    "function classifyPricingSourceConflict": "00d0e5ceb50ff9f25774",
     "function pricingRowsStatement": "6f646bcef3c0f3232670",
     "function pricingRowsStatements": "4b66c064bc07fe31af35",
     "function projectPricingRows": "eaed975498ceb335725c",
@@ -788,7 +801,7 @@
    "imports": "ddbb1aad1044e3da0b79",
    "decls": {
     "const SALES_DAILY_SWITCH": "20bc7a43ec6fa430f24a",
-    "const SALES_DAILY_KERNEL_VERSION": "f004e7d5bb44e56a8b75",
+    "const SALES_DAILY_KERNEL_VERSION": "1234e1a3e58daacd2604",
     "const SALES_DAILY_PAYLOAD_VERSION": "054cea0f7338ae2977dc",
     "const SALES_DAILY_COVERAGE_KEY": "86f292c8431c54431371",
     "const SALES_DAILY_QUARANTINE_KEY": "f0c5320628edd96f8d89",

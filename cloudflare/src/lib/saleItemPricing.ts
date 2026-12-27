@@ -1,6 +1,7 @@
 import { divideMoney4, multiplyMoney4, percentageMoney4, roundMoney4, sellingPriceCeilCent, subtractMoney4, sumMoney4 } from './moneyPrecision'
 import { explicitWindowBound, legacyWindowBound } from './businessDateWindow'
 import { evaluateCartPromotionAdjustments, type PromotionRule } from './promotionRules'
+import { LIVE_RULE_SQL } from './liveRules'
 
 /** Pure server-owned capture evaluator. Routes must supply authorized captured
  * rows and guard those rows/rule membership in their mutation transaction.
@@ -371,15 +372,16 @@ export function materializeCapturedPricingRow(row: Record<string,unknown>, pool:
 
 /** Guard the exact authorized SELECT * capture, including newly inserted active
  * rules. Execute in the same batch BEFORE any sale/stock/audit mutation. The
- * caller must read all active rules (not just the winner or currently in-window
- * rules); omission would make a newly applicable discount invisible. */
-export function pricingSourceGuard(products: readonly Record<string,unknown>[], activeRules: readonly Record<string,unknown>[]): {sql:string;params:Record<string,unknown>} {
+ * caller must read all live rules (LIVE_RULES_SQL, not just the winner or currently
+ * in-window rules); omission would make a newly applicable discount invisible.
+ * `since` is the value that read was given; '' counts every switched-on rule. */
+export function pricingSourceGuard(products: readonly Record<string,unknown>[], activeRules: readonly Record<string,unknown>[], since = ''): {sql:string;params:Record<string,unknown>} {
   if (!products.length || products.length > MAX_PRICING_LINES || activeRules.length > MAX_PRICING_RULES) invalid()
   if (activeRules.some(row => row.is_active !== 1)) invalid()
   const productConflict=capturedRowsConflict(products,'products','pricing_products'), ruleConflict=capturedRowsConflict(activeRules,'promotion_rules','pricing_rules')
-  const params={pricing_products:JSON.stringify(products),pricing_rules:JSON.stringify(activeRules),pricing_rule_count:activeRules.length}
+  const params={pricing_products:JSON.stringify(products),pricing_rules:JSON.stringify(activeRules),pricing_rule_count:activeRules.length,rules_since:since}
   if (new TextEncoder().encode(params.pricing_products+params.pricing_rules).length>512_000) invalid()
-  return {sql:`SELECT CASE WHEN ${productConflict} OR ${ruleConflict} OR (SELECT COUNT(*) FROM promotion_rules WHERE is_active=1)<>@pricing_rule_count THEN json_extract('sale_pricing_source_conflict','$') ELSE 1 END`,params}
+  return {sql:`SELECT CASE WHEN ${productConflict} OR ${ruleConflict} OR (SELECT COUNT(*) FROM promotion_rules WHERE ${LIVE_RULE_SQL})<>@pricing_rule_count THEN json_extract('sale_pricing_source_conflict','$') ELSE 1 END`,params}
 }
 
 // D1 limits expression depth to 100. Keep every captured column comparison but balance the boolean AST instead of growing a
@@ -414,16 +416,16 @@ export const SALE_STOCK_CHANGED_CODE = 'sale_stock_changed'
  * active rules differ, 'stock' when only the other columns differ, null when nothing differs any more (the abort came from
  * another guard of the batch). One statement, so a refused sale costs the D1 budget it always did. */
 export async function classifyPricingSourceConflict(
-  db: { prepare(sql: string): { get(params?: Record<string,unknown>): Promise<unknown> } }, products: readonly Record<string,unknown>[], activeRules: readonly Record<string,unknown>[],
+  db: { prepare(sql: string): { get(params?: Record<string,unknown>): Promise<unknown> } }, products: readonly Record<string,unknown>[], activeRules: readonly Record<string,unknown>[], since = '',
 ): Promise<'pricing' | 'stock' | null> {
   try {
     // The pricing column names, with the stored values: a captured date bound is rewritten and would always differ.
     const priced=products.map(row=>Object.fromEntries(Object.keys(capturePricingProduct(row)).map(field=>[field,row[field]])))
     const row=await db.prepare(`SELECT CASE
         WHEN ${capturedRowsConflict(priced,'products','pricing_columns')} OR ${capturedRowsConflict(activeRules,'promotion_rules','pricing_rules')}
-          OR (SELECT COUNT(*) FROM promotion_rules WHERE is_active=1)<>@pricing_rule_count THEN 'pricing'
+          OR (SELECT COUNT(*) FROM promotion_rules WHERE ${LIVE_RULE_SQL})<>@pricing_rule_count THEN 'pricing'
         WHEN ${capturedRowsConflict(products,'products','pricing_products')} THEN 'stock'
-        ELSE 'none' END AS verdict`).get({pricing_columns:JSON.stringify(priced),pricing_products:JSON.stringify(products),pricing_rules:JSON.stringify(activeRules),pricing_rule_count:activeRules.length}) as {verdict?: string} | null
+        ELSE 'none' END AS verdict`).get({pricing_columns:JSON.stringify(priced),pricing_products:JSON.stringify(products),pricing_rules:JSON.stringify(activeRules),pricing_rule_count:activeRules.length,rules_since:since}) as {verdict?: string} | null
     return row?.verdict==='pricing' ? 'pricing' : row?.verdict==='stock' ? 'stock' : null
   } catch { return null }
 }

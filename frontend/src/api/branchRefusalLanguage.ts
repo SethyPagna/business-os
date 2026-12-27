@@ -38,6 +38,7 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   stock_request_in_flight: 'request_still_saving',
   product_create_outcome_unknown: 'product_save_result_unknown',
   date_window_reversed: 'date_window_reversed',
+  promotion_rule_limit: 'promotion_rule_limit',
   repair_integrity_restore_permission_required: 'repair_integrity_restore_permission_required',
   product_status_unsupported: 'product_status_unsupported',
   product_replacement_incomplete: 'product_replacement_incomplete',

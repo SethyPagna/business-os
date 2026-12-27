@@ -4379,6 +4379,7 @@
   "promo_rule_deleted": "Promotion deleted.",
   "promo_rule_invalid": "Invalid rule",
   "promo_rule_saved": "Promotion saved.",
+  "promotion_rule_limit": "There are already 100 promotions switched on. Switch off or delete one first.",
   "promo_rule_type": "Rule type",
   "promo_rules_section": "Promotion rules",
   "promo_rules_section_sub": "Buy-more deals, % off and fixed savings across products, a category or a brand. POS and the storefront price with the same rules.",
