@@ -230,7 +230,18 @@ export function applierAlsoActionDenied(user: SessionUser, applier: { permission
 // ever soft-deleted, so its id is stable across the whole undo/redo cycle.
 // ---------------------------------------------------------------------------
 
+// The two transfer-record guards a merge and its Undo lift inside their own batch and put straight back (0151/0168).
+export const TRANSFER_BATCH_IDENTITY_TRIGGER_SQL = `CREATE TRIGGER transfer_batch_identity_update BEFORE UPDATE OF id,variant_product_id ON product_batches
+WHEN (NEW.id IS NOT OLD.id OR NEW.variant_product_id IS NOT OLD.variant_product_id)
+ AND EXISTS(SELECT 1 FROM transfer_operation_members m,json_each(m.allocations_json) a
+   WHERE json_extract(a.value,'$.source_batch_id')=OLD.id OR json_extract(a.value,'$.destination_batch_id')=OLD.id)
+BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`
+export const TRANSFER_MEMBERS_IMMUTABLE_TRIGGER_SQL = `CREATE TRIGGER transfer_members_immutable_update BEFORE UPDATE ON transfer_operation_members
+BEGIN SELECT RAISE(ABORT,'transfer provenance is immutable'); END`
+
 export interface MergeReversal {
+  /** Which transfer record sides named the discarded product before the merge; Undo writes exactly those back. */
+  transferMembers?: Array<{ receiptId: number; ordinal: number; source: boolean; destination: boolean }>
   keeperId: number
   keeperName: string | null
   dupId: number
@@ -2422,6 +2433,18 @@ async function buildMergeReversalStatements(env: Env, r: MergeReversal, canChang
     stmts.push({ sql: 'UPDATE products SET name = @name, barcode = @barcode WHERE id = @dupId', params: { dupId, name: r.editedFrom.name, barcode: r.editedFrom.barcode } })
   }
   stmts.push(mergeKeeperRestoreStatement(r, canChangeProductImages))
+  if (r.transferMembers?.length) {
+    stmts.push({ sql: 'DROP TRIGGER IF EXISTS transfer_members_immutable_update' })
+    for (const side of ['source', 'destination'] as const) {
+      const rows = r.transferMembers.filter((member) => member[side]).map((member) => [member.receiptId, member.ordinal])
+      if (rows.length) stmts.push({
+        sql: `UPDATE transfer_operation_members SET ${side}_product_id = @dupId WHERE ${side}_product_id = @keeperId
+              AND EXISTS(SELECT 1 FROM json_each(@rows) j WHERE json_extract(j.value,'$[0]') = receipt_id AND json_extract(j.value,'$[1]') = ordinal)`,
+        params: { dupId, keeperId, rows: JSON.stringify(rows) },
+      })
+    }
+    stmts.push({ sql: TRANSFER_MEMBERS_IMMUTABLE_TRIGGER_SQL })
+  }
   if (r.keeperPricingBefore) {
     // Cost is restored only when the snapshot recorded it. A pre-Sep-4-2026
     // snapshot has no cost_price_* in its payload, and writing `|| 0` for a
@@ -2599,12 +2622,19 @@ async function buildMergeReversalStatements(env: Env, r: MergeReversal, canChang
   // 6. product_batches: point the re-pointed batches back at the dup with their
   //    original number; reactivate each folded batch, re-insert its per-branch
   //    stock, and restore the keeper batch's stock for the folded branches.
+  // A date that was ever transferred may not change its product; the guard is lifted only when one of these was.
+  const movedBack = (r.repointedBatches || []).map((b) => Number(b.id))
+  const transferred = movedBack.length ? await db.prepare(`SELECT 1 AS found FROM transfer_operation_members m, json_each(m.allocations_json) a
+    WHERE json_extract(a.value,'$.source_batch_id') IN (SELECT value FROM json_each(?)) OR json_extract(a.value,'$.destination_batch_id') IN (SELECT value FROM json_each(?)) LIMIT 1`)
+    .get<{ found: number }>([JSON.stringify(movedBack), JSON.stringify(movedBack)]) : null
+  if (transferred) stmts.push({ sql: 'DROP TRIGGER IF EXISTS transfer_batch_identity_update' })
   for (const b of (r.repointedBatches || [])) {
     stmts.push({ sql: 'UPDATE product_batches SET variant_product_id = @dupId, batch_number = @num, updated_at = CURRENT_TIMESTAMP WHERE id = @id', params: { dupId, num: b.batchNumber == null ? null : Number(b.batchNumber), id: Number(b.id) } })
     if (typeof b.batchKeyBefore === 'string' && b.batchKeyBefore) {
       stmts.push({ sql: 'UPDATE product_batches SET batch_key = @key WHERE id = @id AND variant_product_id = @dupId', params: { key: b.batchKeyBefore, id: Number(b.id), dupId } })
     }
   }
+  if (transferred) stmts.push({ sql: TRANSFER_BATCH_IDENTITY_TRIGGER_SQL })
   // The kept lot's own cost, expiry and activity before the fold, once per kept lot, written AFTER every folded lot's stock is back:
   // a kept lot that was archived goes back to archived only once nothing sits on it (the 0154 stock trigger refuses stock on an
   // inactive lot), and with several discarded lots folded into one kept lot the first restore would otherwise run while a later

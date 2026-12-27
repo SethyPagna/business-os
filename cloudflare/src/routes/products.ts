@@ -47,7 +47,7 @@ import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGr
 import { lotRemainingSql } from '../lib/lotRemaining'
 import { compareCosts, normalizeProductGroupName } from '../lib/productDetailRule'
 import type { CostVerdict, MergedCostOutlier } from '../lib/productDetailRule'
-import { captureProductMergeGroupGraph, productMergeGroupGraphGuard, type AtomicMergeGraphReceipt, prepareAtomicMergeGraphReceipt, buildAtomicMergeHistoryStatements, closeStockSessionsStatements, readOpenStockSessions, finalizeAtomicMergeHistory, mergeStateFingerprint, PRODUCT_MERGE_GROUP_ACTION_KIND, PRODUCT_MERGE_GROUP_CHILD_KIND, productMergeGroupPrefixFingerprint, registerMergeFold, registerProductMergeGroupRedo, recordSupplierBackfillSnapshot, MERGE_REPARENT_TABLES, type AtomicMergeKnownIds, type AtomicMergeStatement, type MergeReversal, type MergeStockDisposition, type ProductMergeKeeperChoice } from '../lib/undoAppliers'
+import { captureProductMergeGroupGraph, productMergeGroupGraphGuard, type AtomicMergeGraphReceipt, prepareAtomicMergeGraphReceipt, buildAtomicMergeHistoryStatements, closeStockSessionsStatements, readOpenStockSessions, finalizeAtomicMergeHistory, mergeStateFingerprint, PRODUCT_MERGE_GROUP_ACTION_KIND, PRODUCT_MERGE_GROUP_CHILD_KIND, productMergeGroupPrefixFingerprint, registerMergeFold, registerProductMergeGroupRedo, recordSupplierBackfillSnapshot, MERGE_REPARENT_TABLES, TRANSFER_BATCH_IDENTITY_TRIGGER_SQL, TRANSFER_MEMBERS_IMMUTABLE_TRIGGER_SQL, type AtomicMergeKnownIds, type AtomicMergeStatement, type MergeReversal, type MergeStockDisposition, type ProductMergeKeeperChoice } from '../lib/undoAppliers'
 import { INVALID_RESOLVE_CHOICES_CODE, KEEPER_CHOICE_BEFORE_SQL, MERGE_APPLIED_PROBE_SQL, ProductResolveChoiceError, RESOLVE_EDIT_PERMISSION_CODE, keeperChoiceBefore, keeperChoiceStatements, mergeFailedBody, parseProductResolveChoices, resolveChoicesTypeValues, resolveChoiceValues, type ProductResolveChoices, type ResolveChoiceValues } from '../lib/productResolveChoices'
 import { createProductMergeClusterPlan, isMergePriceEditError, MERGE_COST_FIELDS, MERGE_PRICE_EDIT_CODE, MERGE_PRICE_EDIT_MESSAGE, MERGE_PRICE_FIELDS, mergePriceEditError, mergePriceOverrides, parseProductMergeClusterPlan, productMergeCaseKey, productMergeCasAssertion, productMergeNumericError, productMergeSourceUnmovedAssertion, MERGE_CONFLICT_RETRY, MERGE_REMOVE_STOCK_CODE, MERGE_REMOVE_STOCK_MESSAGE, productMergePlanKeeperMatches, productMergePlanSourceMemberMatches, resolveProductMergeClusterPlanEconomics, resolveProductMergeEconomics, type ProductMergeClusterPlan, type ProductMergeEconomics, type ProductMergeNumericIssue } from '../lib/productMerge'
 import { sendTelegramEvent } from '../lib/telegram'
@@ -4719,6 +4719,8 @@ export async function foldDuplicateProductInto(
     JOIN transfer_operation_receipts r ON r.id = m.receipt_id
     WHERE m.source_product_id IN (@keeper,@duplicate) OR m.destination_product_id IN (@keeper,@duplicate)
   `).all<{ receipt_id: number; ordinal: number; source_product_id: number; destination_product_id: number; replay_state: string }>({ keeper: canonical.id, duplicate: dup.id })
+  const transferredSides = transferMemberRows.filter((row) => row.source_product_id === dup.id || row.destination_product_id === dup.id)
+    .map((row) => ({ receiptId: row.receipt_id, ordinal: row.ordinal, source: row.source_product_id === dup.id, destination: row.destination_product_id === dup.id }))
   if (transferMemberRows.some((row) => String(row.replay_state) !== 'applied')) {
     throw new Error('merge_state_conflict: Product has a reversed transfer pending reconciliation and cannot be merged yet.')
   }
@@ -5015,10 +5017,7 @@ export async function foldDuplicateProductInto(
     statements.push({ sql: 'DROP TRIGGER IF EXISTS transfer_members_immutable_update' })
     statements.push({ sql: 'UPDATE transfer_operation_members SET source_product_id = @canonicalId WHERE source_product_id = @dupId', params: { canonicalId, dupId: dup.id } })
     statements.push({ sql: 'UPDATE transfer_operation_members SET destination_product_id = @canonicalId WHERE destination_product_id = @dupId', params: { canonicalId, dupId: dup.id } })
-    statements.push({
-      sql: `CREATE TRIGGER transfer_members_immutable_update BEFORE UPDATE ON transfer_operation_members
-BEGIN SELECT RAISE(ABORT,'transfer provenance is immutable'); END`,
-    })
+    statements.push({ sql: TRANSFER_MEMBERS_IMMUTABLE_TRIGGER_SQL })
   }
   statements.push({
     sql: `UPDATE products
@@ -5226,13 +5225,7 @@ BEGIN SELECT RAISE(ABORT,'transfer provenance is immutable'); END`,
       if (batchIsTransferEvidenced) {
         statements.push({ sql: 'DROP TRIGGER IF EXISTS transfer_batch_identity_update' })
         statements.push(repointLotsStatement(canonicalId, [{ id: batchRow.id, number: nextCanonicalBatchNumber, key: batchKeyOnKeeper }]))
-        statements.push({
-          sql: `CREATE TRIGGER transfer_batch_identity_update BEFORE UPDATE OF id,variant_product_id ON product_batches
-WHEN (NEW.id IS NOT OLD.id OR NEW.variant_product_id IS NOT OLD.variant_product_id)
- AND EXISTS(SELECT 1 FROM transfer_operation_members m,json_each(m.allocations_json) a
-   WHERE json_extract(a.value,'$.source_batch_id')=OLD.id OR json_extract(a.value,'$.destination_batch_id')=OLD.id)
-BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
-        })
+        statements.push({ sql: TRANSFER_BATCH_IDENTITY_TRIGGER_SQL })
       } else {
         lotsToRepoint.push({ id: batchRow.id, number: nextCanonicalBatchNumber, key: batchKeyOnKeeper })
       }
@@ -5440,6 +5433,7 @@ BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
     dupImagesBefore: dupImageRows.map((r) => ({ image_path: String(r.image_path), sort_order: r.sort_order == null ? null : Number(r.sort_order) })),
     imagesMovedToKeeper: imagesMovedPaths,
     repointedBatches,
+    ...(transferredSides.length ? { transferMembers: transferredSides } : {}),
     foldedBatches,
     writtenOffBatches,
     reparentedSaleItemIds,
