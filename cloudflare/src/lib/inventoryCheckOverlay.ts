@@ -55,8 +55,16 @@ export const LAST_CHANGE_SQL = `WITH newest AS (
           ORDER BY julianday(recent.created_at) DESC LIMIT 1) AS last_at
   FROM newest WHERE newest.day IS NOT NULL`
 
-type CountRow = { product_id: number; state: string; counted_quantity: number | null; baseline_quantity: number | null; reason: string | null; updated_by: number | null; updated_at: string | null
+// Several chosen branches (for looking only): the same statements over @branchIds. Each row also says its branch, and a product shows the LATEST count among them.
+const acrossBranches = (sql: string): string => sql.replaceAll('@branchId', 'chosen.value').replace('FROM json_each(@ids) wanted', 'FROM json_each(@ids) wanted CROSS JOIN json_each(@branchIds) chosen')
+const COUNT_ENTRIES_ACROSS_SQL = acrossBranches(COUNT_ENTRIES_SQL).replace('SELECT i.product_id AS product_id,', 'SELECT i.branch_id AS branch_id, i.product_id AS product_id,')
+const LOT_LINES_ACROSS_SQL = acrossBranches(LOT_LINES_SQL).replace('SELECT l.product_id AS product_id,', 'SELECT l.branch_id AS branch_id, l.product_id AS product_id,')
+const PENDING_LINES_ACROSS_SQL = PENDING_LINES_SQL.replace('i.branch_id = @branchId', 'i.branch_id IN (SELECT value FROM json_each(@branchIds))')
+
+type CountRow = { product_id: number; branch_id?: number; state: string; counted_quantity: number | null; baseline_quantity: number | null; reason: string | null; updated_by: number | null; updated_at: string | null
   session_id: string; revision: number; created_by: number; by_name: string | null; approval_state: string | null; before_quantity: number | null }
+type LotRow = { product_id: number; branch_id?: number; batch_id: number; scope: string; counted_quantity: number; seen_quantity: number | null }
+const countedLater = (a: CountRow, b: CountRow): boolean => (a.updated_at ?? '') === (b.updated_at ?? '') ? a.session_id > b.session_id : (a.updated_at ?? '') > (b.updated_at ?? '')
 
 export type OverlayEntry = {
   product_id: number
@@ -67,6 +75,8 @@ export type OverlayEntry = {
     approval: 'waiting' | 'approved' | null
     /** The stock recorded when the count was made (of the count a Set closed or reopened, when the latest record is a Set's); stock viewers only. */
     before_quantity?: number; note: string | null; by?: string; at: string | null; session_id: string; revision: number
+    /** With several chosen branches: the branch this latest count was made at. */
+    branch_id?: number
     /** ic_lot_counts: what was typed per received date in that session (batch_id 0 = the branch total). */
     lots?: Array<{ batch_id: number; scope: 'lot' | 'branch'; counted: number; seen?: number }> }
   pending?: true
@@ -83,19 +93,20 @@ export function parseOverlayIds(raw: string | undefined, env: Env): number[] {
   return ids.map(Number)
 }
 
-export async function readInventoryOverlay(env: Env, user: SessionUser, request: { branchId: number; ids: number[]; pendingAvailable: boolean; lotLines?: boolean; populationToken?: { token?: string | null } }): Promise<OverlayEntry[]> {
+export async function readInventoryOverlay(env: Env, user: SessionUser, request: { branchId: number | readonly number[]; ids: number[]; pendingAvailable: boolean; lotLines?: boolean; populationToken?: { token?: string | null } }): Promise<OverlayEntry[]> {
   const access = getInventoryCheckAccess(user)
   if (!access.canView) throw new InventoryCheckQueryError(403, 'inventory_check_view_required', '')
-  const { branchId, ids } = request
+  const { ids } = request
   if (!ids.length) return []
   const organization = user.organization_id ?? null
-  const params = { ids: JSON.stringify(ids), branchId, organization }
+  const branches = ([] as number[]).concat(request.branchId), several = branches.length > 1
+  const params = { ids: JSON.stringify(ids), ...(several ? { branchIds: JSON.stringify(branches) } : { branchId: branches[0] }), organization }
   const withPending = request.pendingAvailable && access.fields.stock
   const statements = [
-    { sql: COUNT_ENTRIES_SQL, params },
-    ...(withPending ? [{ sql: PENDING_LINES_SQL, params }] : []),
+    { sql: several ? COUNT_ENTRIES_ACROSS_SQL : COUNT_ENTRIES_SQL, params },
+    ...(withPending ? [{ sql: several ? PENDING_LINES_ACROSS_SQL : PENDING_LINES_SQL, params }] : []),
     { sql: LAST_CHANGE_SQL, params: { ids: params.ids, lastChangeRows: getPlanLimits(env).inventoryLastChangeMaxRows } },
-    ...(request.lotLines ? [{ sql: LOT_LINES_SQL, params }] : []),
+    ...(request.lotLines ? [{ sql: several ? LOT_LINES_ACROSS_SQL : LOT_LINES_SQL, params }] : []),
   ]
   // The membership token of the status counts rides this batch (last), so a warm open is one call; a database without its table (0317) answers the batch without it and the counts are computed uncached.
   const slot = request.populationToken
@@ -109,11 +120,16 @@ export async function readInventoryOverlay(env: Env, user: SessionUser, request:
   const pending = new Map(withPending ? ((results[1]?.results ?? []) as Array<{ product_id: number; session_id: string }>).map((row): [number, string] => [Number(row.product_id), String(row.session_id)]) : [])
   const lastRows = (results[withPending ? 2 : 1]?.results ?? []) as Array<{ product_id: number; last_at: string | null }>
   const lastChange = new Map(lastRows.map((row) => [Number(row.product_id), row.last_at ?? null]))
-  const linesOf = new Map<number, Array<{ product_id: number; batch_id: number; scope: string; counted_quantity: number; seen_quantity: number | null }>>()
-  if (request.lotLines) for (const line of (results[withPending ? 3 : 2]?.results ?? []) as Array<{ product_id: number; batch_id: number; scope: string; counted_quantity: number; seen_quantity: number | null }>) {
+  const counts = new Map<number, CountRow>()
+  for (const row of rows) {
+    const held = counts.get(Number(row.product_id))
+    if (!held || countedLater(row, held)) counts.set(Number(row.product_id), row)
+  }
+  const linesOf = new Map<number, LotRow[]>()
+  if (request.lotLines) for (const line of (results[withPending ? 3 : 2]?.results ?? []) as LotRow[]) {
+    if (several && line.branch_id !== counts.get(Number(line.product_id))?.branch_id) continue
     const list = linesOf.get(Number(line.product_id)) ?? []; list.push(line); linesOf.set(Number(line.product_id), list)
   }
-  const counts = new Map(rows.map((row) => [Number(row.product_id), row]))
   const viewer = { ...user, tokenHash: '' }
   return ids.map((id): OverlayEntry => {
     const row = counts.get(id)
@@ -129,7 +145,7 @@ export async function readInventoryOverlay(env: Env, user: SessionUser, request:
         // The dates are counts, so they follow the counted figure's rule; the seen figure of each is stock.
         ...(linesOf.get(id)?.length && row.counted_quantity != null && (access.fields.stock || Number(row.created_by) === user.id)
           ? { lots: linesOf.get(id)!.map((line) => ({ batch_id: Number(line.batch_id), scope: line.scope === 'branch' ? 'branch' as const : 'lot' as const, counted: Number(line.counted_quantity),
-            ...(access.fields.stock && line.seen_quantity != null ? { seen: Number(line.seen_quantity) } : {}) })) } : {}) }
+            ...(access.fields.stock && line.seen_quantity != null ? { seen: Number(line.seen_quantity) } : {}) })) } : {}), ...(several ? { branch_id: Number(row.branch_id) } : {}) }
     }
     if (pending.has(id)) { entry.pending = true; entry.pending_session_id = pending.get(id) }
     return entry

@@ -7,7 +7,7 @@ import { cacheIdentity, cachedJsonResponse, getVersionWithFallback, isUnsafeVers
 import { unsafeVersionToken } from './cacheKey'
 import { getDb } from './db'
 import { PRODUCT_LIST_MAX_PAGE_SIZE } from './familyPagination'
-import { getInventoryCheckAccess, InventoryCheckQueryError, validateInventoryCheckQuery, type InventoryCheckAccess } from './inventoryCheckAccess'
+import { getInventoryCheckAccess, InventoryCheckQueryError, pickedBranchIds, pickedChoices, validateInventoryCheckQuery, type InventoryCheckAccess } from './inventoryCheckAccess'
 import { InventoryCheckSessionError, waitingLineSql } from './inventoryCheckSessions'
 import { setRecordVisibleSql } from './inventoryCheckSetRecord'
 import { getPlanLimits } from './planTier'
@@ -38,8 +38,10 @@ const invalid = (parameter: string): never => { throw new InventoryCheckQueryErr
 
 export type InventoryListPlan = {
   access: InventoryCheckAccess
-  branchId: number | null
-  checkState: ListCheckState | null
+  /** The chosen branches, ascending; none means all of them. */
+  branchIds: number[]
+  /** The chosen check states, comma joined in the order of LIST_CHECK_STATES: a row holding any one of them is in. */
+  checkState: string | null
   /** groupBy=checked|category (sortBy=checked is the old spelling of groupBy=checked): the families are ranked by the grouping and every row carries its group_key. */
   grouping: InventoryCheckGrouping | null
   /** The query Products would send for this scope. */
@@ -69,7 +71,15 @@ export function planInventoryList(user: PermissionUser, raw: Record<string, stri
   // sortBy=checked is the spelling older open tabs send for the date order: it is groupBy=checked, and its direction is ignored (newest first, "Never checked" last).
   const sortWord = rawSortBy?.trim() || ''
   if (sortWord === 'checked') delete rest.sortDirection
+  // Several stock states are checked here, not by the shared validator, which takes one (a single value goes through it as before).
+  const stockList = rest.stockState?.includes(',') ? pickedChoices(rest.stockState) : null
+  if (stockList) {
+    if (Object.hasOwn(rest, 'stock_state')) invalid('stockState')
+    delete rest.stockState
+  }
   const validated = validateInventoryCheckQuery(rest, access, true, { checkedOn: true })
+  if (stockList?.length && !access.fields.stock) throw new InventoryCheckQueryError(403, 'inventory_check_field_hidden', 'stockState')
+  if (stockList?.some((word) => !Object.hasOwn(STOCK_STATES, word))) invalid('stockState')
   const sortBy = sortWord || 'created'
   if (sortBy !== 'created' && sortBy !== 'name' && sortBy !== 'checked') invalid('sortBy')
   if (validated.groupBy && sortWord && sortWord !== 'checked') invalid('sortBy')
@@ -80,21 +90,22 @@ export function planInventoryList(user: PermissionUser, raw: Record<string, stri
   // itself sends none while a search is typed, and grouping returns when the search is cleared.
   const grouping: InventoryCheckGrouping | null = validated.query ? null : requestedGrouping
   const direction = validated.sortDirection ?? (sortBy === 'name' ? 'asc' : 'desc')
-  const branchId = validated.branchId && validated.branchId.toLowerCase() !== 'all' ? integer(validated.branchId, 0, Number.MAX_SAFE_INTEGER, 'branchId') : null
-  const checkWord = rawCheckState?.trim() || ''
-  if (checkWord && !(LIST_CHECK_STATES as readonly string[]).includes(checkWord)) invalid('checkState')
-  const checkState = (checkWord || null) as ListCheckState | null
-  if (checkState && branchId === null) invalid('branchId')
+  const branchIds = pickedBranchIds(validated.branchId)
+  const checkWords = pickedChoices(rawCheckState)
+  if (checkWords.some((word) => !(LIST_CHECK_STATES as readonly string[]).includes(word))) invalid('checkState')
+  const checkState = LIST_CHECK_STATES.filter((word) => checkWords.includes(word)).join(',') || null
+  if (checkState && !branchIds.length) invalid('branchId')
   const checkedOn = validated.checkedOn ?? null
-  if (checkedOn && branchId === null) invalid('branchId')
+  if (checkedOn && !branchIds.length) invalid('branchId')
   // 'pending' while ic_fix_stock is OFF (or the viewer may not see stock) is a valid choice with nothing in it: an empty page, never a 400 that a tab would repeat.
 
   const productsQuery: Record<string, string> = { searchMode: 'smart', sort: grouping ? 'name_asc' : `${sortBy === 'checked' ? 'created' : sortBy}_${direction}`, include: LIST_INCLUDE }
   const page = integer(validated.page, 1, 100000, 'page'), pageSize = integer(validated.pageSize, DEFAULT_PAGE_SIZE, LIST_MAX_PAGE_SIZE, 'pageSize')
   productsQuery.page = String(page); productsQuery.pageSize = String(pageSize)
-  if (branchId !== null) productsQuery.branchId = String(branchId)
-  const stockWord = validated.stockState && validated.stockState !== 'all' ? STOCK_STATES[validated.stockState] : undefined
-  if (stockWord) productsQuery.stockState = stockWord
+  if (branchIds.length) productsQuery.branchId = branchIds.join(',')
+  const stockChoices = stockList ?? [validated.stockState ?? '']
+  const stockWords = Object.keys(STOCK_STATES).filter((choice) => stockChoices.includes(choice)).map((choice) => STOCK_STATES[choice])
+  if (stockWords.length) productsQuery.stockState = stockWords.join(',')
   for (const field of ['brand', 'category'] as const) if (validated[field] && validated[field].toLowerCase() !== 'all') productsQuery[field] = validated[field]
 
   let codeLookup: string | null = null
@@ -112,7 +123,7 @@ export function planInventoryList(user: PermissionUser, raw: Record<string, stri
     productsQuery.ids = ids.join(','); productsQuery.page = '1'; productsQuery.pageSize = String(ids.length)
   }
   const filtered = Boolean(productsQuery.query || productsQuery.brand || productsQuery.category || productsQuery.stockState || productsQuery.ids || checkState || checkedOn)
-  return { access, branchId, checkState, checkedOn, grouping, productsQuery, codeLookup, filtered, wantSummary: validated.summary !== '0' }
+  return { access, branchIds, checkState, checkedOn, grouping, productsQuery, codeLookup, filtered, wantSummary: validated.summary !== '0' }
 }
 
 /** The request the shared cache key is built from: the canonical Products URL. Host and scheme never count; only the path and the sorted parameters do. */
@@ -147,6 +158,17 @@ const PENDING_ITEMS_SQL = `SELECT i.product_id AS product_id FROM inventory_chec
 /** The inventory_checks cache version: every Inventory Check writer moves it (awaited), so the sets below and every restricted list key on it. */
 export const inventoryChecksVersion = (env: Env): Promise<string> => getVersionWithFallback(env, 'inventory_checks')
 
+type LatestRow = { product_id: number; state: string; day: string | null; approval_state: string | null }
+
+/** The sets of one branch out of the rows of LATEST_ITEMS_SQL and PENDING_ITEMS_SQL. */
+function setsOf(latest: LatestRow[], pending: Array<{ product_id: number }>, limit: number): CheckStateSets {
+  if (latest.length > limit || pending.length > limit) return { ok: [], issue: [], pending: [], waiting: [], days: [], tooLarge: true }
+  const byDay = new Map<string, number[]>()
+  for (const row of latest) if (row.day) byDay.set(row.day, [...byDay.get(row.day) ?? [], Number(row.product_id)])
+  return { ok: latest.filter((row) => row.state === 'done').map((row) => Number(row.product_id)), issue: latest.filter((row) => row.state === 'issue').map((row) => Number(row.product_id)),
+    pending: pending.map((row) => Number(row.product_id)), waiting: latest.filter((row) => row.approval_state === 'waiting').map((row) => Number(row.product_id)), days: [...byDay.entries()].sort((a, b) => a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0).map(([day, ids]) => ({ day, ids })), tooLarge: false }
+}
+
 export async function readCheckStateSets(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>, branchId: number, withPending: boolean, knownVersion?: string): Promise<{ sets: CheckStateSets; version: string }> {
   const user = c.get('user'), env = c.env, db = getDb(env)
   const limit = getPlanLimits(env).inventoryCheckFilterMaxIds
@@ -154,13 +176,27 @@ export async function readCheckStateSets(c: Context<{ Bindings: Env; Variables: 
   const organization = user.organization_id ?? null
   const sets = await cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-state?branchId=${branchId}&pending=${withPending ? 1 : 0}&order=3`, { method: 'GET' }), c.executionCtx,
     `ic:${version}`, getPlanLimits(env).productListCacheSeconds, async (): Promise<CheckStateSets> => {
-      const latest = await db.prepare(LATEST_ITEMS_SQL).all<{ product_id: number; state: string; day: string | null; approval_state: string | null }>({ organization, branchId, limit: limit + 1 })
+      const latest = await db.prepare(LATEST_ITEMS_SQL).all<LatestRow>({ organization, branchId, limit: limit + 1 })
       const pending = withPending ? await db.prepare(PENDING_ITEMS_SQL).all<{ product_id: number }>({ organization, branchId, limit: limit + 1 }) : []
-      if (latest.length > limit || pending.length > limit) return { ok: [], issue: [], pending: [], waiting: [], days: [], tooLarge: true }
-      const byDay = new Map<string, number[]>()
-      for (const row of latest) if (row.day) byDay.set(row.day, [...byDay.get(row.day) ?? [], Number(row.product_id)])
-      return { ok: latest.filter((row) => row.state === 'done').map((row) => Number(row.product_id)), issue: latest.filter((row) => row.state === 'issue').map((row) => Number(row.product_id)),
-        pending: pending.map((row) => Number(row.product_id)), waiting: latest.filter((row) => row.approval_state === 'waiting').map((row) => Number(row.product_id)), days: [...byDay.entries()].sort((a, b) => a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0).map(([day, ids]) => ({ day, ids })), tooLarge: false }
+      return setsOf(latest, pending, limit)
+    }, cacheIdentity(c))
+  return { sets, version }
+}
+
+/** The sets of each chosen branch, in the order given. One branch is the entry above; several are read in ONE batch and cached together. */
+export async function readBranchCheckStateSets(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>, branchIds: readonly number[], withPending: boolean, knownVersion?: string): Promise<{ sets: CheckStateSets[]; version: string }> {
+  if (branchIds.length === 1) {
+    const one = await readCheckStateSets(c, branchIds[0], withPending, knownVersion)
+    return { sets: [one.sets], version: one.version }
+  }
+  const env = c.env, limit = getPlanLimits(env).inventoryCheckFilterMaxIds
+  const version = knownVersion ?? await inventoryChecksVersion(env)
+  const organization = c.get('user').organization_id ?? null
+  const sets = await cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-states?branchIds=${branchIds.join('-')}&pending=${withPending ? 1 : 0}&order=1`, { method: 'GET' }), c.executionCtx,
+    `ic:${version}`, getPlanLimits(env).productListCacheSeconds, async (): Promise<CheckStateSets[]> => {
+      const each = withPending ? [LATEST_ITEMS_SQL, PENDING_ITEMS_SQL] : [LATEST_ITEMS_SQL]
+      const results = await getDb(env).batch(branchIds.flatMap((branchId) => each.map((sql) => ({ sql, params: { organization, branchId, limit: limit + 1 } }))))
+      return branchIds.map((_, at) => setsOf((results[at * each.length]?.results ?? []) as LatestRow[], withPending ? (results[at * each.length + 1]?.results ?? []) as Array<{ product_id: number }> : [], limit))
     }, cacheIdentity(c))
   return { sets, version }
 }
@@ -246,33 +282,57 @@ async function readPopulation(c: Ctx, token: string, ids: readonly number[]): Pr
   return { total, inList: fresh.inList }
 }
 
+/** Several branches: the sums of exactly those branches' figures, so a product is counted once at each of them, in the total too. */
+function summedSummaries(parts: CheckSummary[]): CheckSummary {
+  if (parts.length === 1) return parts[0]
+  const figures = parts.filter((part): part is Exclude<CheckSummary, { tooLarge: true }> => !('tooLarge' in part))
+  if (figures.length !== parts.length) return { tooLarge: true }
+  const sum = (key: 'ok' | 'issue' | 'pending' | 'waiting' | 'not_checked' | 'total') => figures.reduce((all, part) => all + (part[key] ?? 0), 0)
+  const days = new Map<string, number>()
+  for (const part of figures) for (const entry of part.days) days.set(entry.day, (days.get(entry.day) ?? 0) + entry.count)
+  return { ok: sum('ok'), issue: sum('issue'), ...(figures[0].pending === undefined ? {} : { pending: sum('pending') }), waiting: sum('waiting'), not_checked: sum('not_checked'), total: sum('total'),
+    days: [...days.entries()].sort((a, b) => a[0] < b[0] ? 1 : -1).map(([day, count]) => ({ day, count })) }
+}
+
 /**
- * The summary of a branch, cached on the inventory_checks version AND the membership token (a product entering or leaving the population moves the second, whoever wrote it), so a warm open is the
+ * The summary of the chosen branches, cached on the inventory_checks version AND the membership token (a product entering or leaving the population moves the second, whoever wrote it), so a warm open is the
  * token read (one statement, one row) and cache hits. `loaded` is the sets a caller already read (the same cached entry), so a restricted list does not read them twice.
  */
-export async function readCheckSummary(c: Ctx, branchId: number, withPending: boolean, loaded?: { sets: CheckStateSets; version: string }, readToken?: string | null): Promise<CheckSummary> {
+export async function readCheckSummary(c: Ctx, branchIds: readonly number[], withPending: boolean, loaded?: { sets: CheckStateSets[]; version: string }, readToken?: string | null): Promise<CheckSummary> {
   const env = c.env
   // readToken: the token a caller already read in a batch of its own (null: it read none, so the key is unsafe); undefined: read it here.
   const [version, token] = await Promise.all([loaded ? Promise.resolve(loaded.version) : inventoryChecksVersion(env), readToken === undefined ? readPopulationToken(env) : Promise.resolve(readToken ?? unsafeVersionToken())])
-  return cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-summary?branchId=${branchId}&pending=${withPending ? 1 : 0}&order=3`, { method: 'GET' }), c.executionCtx,
+  return cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-summary?branchId=${branchIds.join('-')}&pending=${withPending ? 1 : 0}&order=3`, { method: 'GET' }), c.executionCtx,
     `icp:${version}:${token}`, getPlanLimits(env).productListCacheSeconds, async (): Promise<CheckSummary> => {
-      const { sets } = loaded ?? await readCheckStateSets(c, branchId, withPending, version)
-      if (sets.tooLarge) return { tooLarge: true }
-      return summaryFromSets(sets, withPending, await readPopulation(c, token, [...new Set([...sets.ok, ...sets.issue, ...sets.pending])]))
+      const { sets } = loaded ?? await readBranchCheckStateSets(c, branchIds, withPending, version)
+      if (sets.some((one) => one.tooLarge)) return { tooLarge: true }
+      const population = await readPopulation(c, token, [...new Set(sets.flatMap((one) => [...one.ok, ...one.issue, ...one.pending]))])
+      return summedSummaries(sets.map((one) => summaryFromSets(one, withPending, population)))
     }, cacheIdentity(c))
 }
 
 /**
- * The restriction a check state and/or a check day put on the Products cohort: the ids to keep, or the checked ids to leave out. A day keeps the products whose LATEST count was on it; with a state it
- * is the products in both (`not_checked` and a day cannot both hold: nothing).
+ * The restriction the check states and/or a check day put on the Products cohort: the ids to keep, or the checked ids to leave out. A row is in when at ANY chosen branch it holds ANY of the states. A day keeps
+ * the products whose LATEST count at that branch was on it; with a state it is the products in both (`not_checked` and a day cannot both hold: nothing from it).
  */
-export function checkStateRestriction(state: ListCheckState | null, sets: CheckStateSets, day: string | null = null): { restrictIdsJson?: string; excludeIdsJson?: string } {
-  if (sets.tooLarge) throw new InventoryCheckFilterTooLargeError()
-  const onDay = day === null ? null : new Set(sets.days.find((entry) => entry.day === day)?.ids ?? [])
-  if (state === null) return { restrictIdsJson: JSON.stringify(onDay ? [...onDay] : []) }
-  if (state === 'not_checked') return onDay ? { restrictIdsJson: '[]' } : { excludeIdsJson: JSON.stringify([...new Set([...sets.ok, ...sets.issue])]) }
-  const ids = state === 'ok' ? sets.ok : state === 'issue' ? sets.issue : state === 'waiting' ? sets.waiting : sets.pending
-  return { restrictIdsJson: JSON.stringify(onDay ? ids.filter((id) => onDay.has(id)) : ids) }
+export function checkStateRestriction(state: string | null, sets: CheckStateSets | readonly CheckStateSets[], day: string | null = null): { restrictIdsJson?: string; excludeIdsJson?: string } {
+  const branches = ([] as CheckStateSets[]).concat(sets)
+  if (branches.some((one) => one.tooLarge)) throw new InventoryCheckFilterTooLargeError()
+  const states = state === null ? [] : state.split(',') as ListCheckState[]
+  const named = states.filter((word): word is Exclude<ListCheckState, 'not_checked'> => word !== 'not_checked')
+  /** The rows of one branch that are asked for by a state they hold (with no state asked, every row counted on the day). */
+  const held = (one: CheckStateSets): number[] => {
+    const onDay = day === null ? null : new Set(one.days.find((entry) => entry.day === day)?.ids ?? [])
+    if (state === null) return [...onDay ?? []]
+    const ids = named.flatMap((word) => one[word])
+    return onDay ? ids.filter((id) => onDay.has(id)) : ids
+  }
+  if (states.includes('not_checked') && day === null) {
+    // Named by what to leave out: the rows that at EVERY chosen branch are checked and hold none of the other states asked for.
+    const left = branches.map((one) => { const kept = new Set(held(one)); return [...new Set([...one.ok, ...one.issue])].filter((id) => !kept.has(id)) })
+    return { excludeIdsJson: JSON.stringify(left.reduce((all, ids) => { const also = new Set(ids); return all.filter((id) => also.has(id)) })) }
+  }
+  return { restrictIdsJson: JSON.stringify([...new Set(branches.flatMap(held))]) }
 }
 
 // ---- projection ------------------------------------------------------------------------------------------------------------------------------------------------------

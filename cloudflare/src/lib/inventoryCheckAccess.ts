@@ -105,6 +105,22 @@ export class InventoryCheckQueryError extends Error {
   }
 }
 
+// Several choices are for LOOKING only (the list, its overlay and its sales columns). Every writer takes exactly one branch.
+export const INVENTORY_CHECK_MAX_BRANCHES = 20
+
+/** The choices of a comma list, each once; none when it names nothing or one of them is "all". */
+export function pickedChoices(value: string | undefined): string[] {
+  const words = (value ?? '').split(',').map((word) => word.trim()).filter(Boolean)
+  return words.some((word) => word.toLowerCase() === 'all') ? [] : [...new Set(words)]
+}
+
+/** branchId as one id or several, ascending; none means no restriction. */
+export function pickedBranchIds(value: string | undefined): number[] {
+  const invalid = (): never => { throw new InventoryCheckQueryError(400, 'inventory_check_invalid_query', 'branchId') }
+  const ids = [...new Set(pickedChoices(value).map((word) => /^\d+$/.test(word) && Number.isSafeInteger(Number(word)) && Number(word) > 0 ? Number(word) : invalid()))]
+  return ids.length > INVENTORY_CHECK_MAX_BRANCHES ? invalid() : ids.sort((a, b) => a - b)
+}
+
 const QUERY_ALIASES: Record<string, string> = {
   q: 'query', search: 'query', branch_id: 'branchId', stock_state: 'stockState', group_state: 'groupState',
   page_size: 'pageSize', sort_by: 'sortBy', sort_direction: 'sortDirection', search_fields: 'searchFields',
