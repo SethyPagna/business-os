@@ -19,7 +19,6 @@ import { captureActorReadScope, isActorReadScopeCurrent, subscribeCatalogueChang
 import {
   SEARCH_CORE_VERSION,
   SEARCH_TIER_EXACT_CODE,
-  SEARCH_TIER_NAME_PREFIX,
   createSearchIndexBuilder,
   searchTermIndex,
   type SearchOptions,
@@ -41,8 +40,6 @@ const SYNC_REVALIDATE_DELAY_MS = 1_500
 const BUILD_SLICE_MS = 8
 // Hydration sends at most this many ranked ids (the Worker's RANKED_ID_LIMIT).
 export const RANKED_ID_LIMIT = 1500
-// A broad search sends every exact match and every name that starts with the text, and at least this many of the best matches: the server reads each id it is sent, on every pause in the typing.
-export const BROAD_ID_COUNT = 300
 
 type IndexRow = [number, string, string, string, string, string]
 
@@ -302,10 +299,7 @@ export function searchProductIndex(query: string, options: SearchOptions = {}): 
     return null
   }
   if (Date.now() - state.checkedAt > revalidateMs()) void ensureProductSearchIndex()
-  const result = searchTermIndex(state.index, query, options)
-  if (!result.broad) return result
-  const leading = result.hits.findIndex((hit) => hit.tier > SEARCH_TIER_NAME_PREFIX)
-  return { ...result, hits: result.hits.slice(0, Math.max(BROAD_ID_COUNT, leading < 0 ? result.hits.length : leading)) }
+  return searchTermIndex(state.index, query, options)
 }
 
 /**
@@ -380,13 +374,15 @@ export function canSearchProductText(query: string): boolean {
  * What a picker sends for typed text: the ranked ids when the index is ready
  * and found something, otherwise the text itself for the server search (an
  * index that is still loading, or a product created elsewhere seconds ago
- * that no revalidation has brought in yet).
+ * that no revalidation has brought in yet). A text that fits more products
+ * than one request can name goes as text too: a part of the ids would lose
+ * products as soon as the server adds a brand, a category or a branch.
  */
 export function productSearchRequest(query: string, options: SearchOptions = {}): { params: Record<string, string>; result: SearchResult | null } {
   const text = String(query || '').trim()
   if (!text) return { params: {}, result: null }
   const result = searchProductIndex(text, options)
-  if (!result || !result.total) return { params: { query: text }, result }
+  if (!result || !result.total || result.broad) return { params: { query: text }, result }
   return { params: rankedIdParams(result), result }
 }
 

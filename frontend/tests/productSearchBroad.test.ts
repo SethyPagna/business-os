@@ -1,9 +1,9 @@
 // A word that very many products share must not hide them. Above 1,500 matches the search kept only the names that START with the word: of 1,505 products with "serum" in the name the till listed 5 and
-// counted 5. Every match is found and counted now; a list that is already on the page shows them all, and a request to the server carries the best of them with the true number beside it.
+// counted 5. Every match is found and counted now, a list that is already on the page shows them all, and the server is sent the text itself: it knows the filters of the page, so it finds and counts all.
 //
 // Run: node tests/productSearchBroad.test.ts
 import assert from 'node:assert/strict'
-import { __productSearchIndexTest, BROAD_ID_COUNT, ensureProductSearchIndex, productSearchRequest, RANKED_ID_LIMIT, searchProductIndex } from '../src/api/productSearchIndex.ts'
+import { __productSearchIndexTest, ensureProductSearchIndex, productSearchRequest, RANKED_ID_LIMIT, searchProductIndex } from '../src/api/productSearchIndex.ts'
 import { createRowSearch } from '../src/utils/rowSearch.ts'
 
 const PAGE_IDS = 2000
@@ -33,19 +33,25 @@ for (const [inside, leading] of [[1494, 5], [1496, 5], [1500, 1], [1500, 5], [40
   assert.ok(result)
   assert.equal(result.total, all, `${all} products carry the word`)
   assert.equal(result.broad, all > 1500)
-  const expected = all > 1500 ? Math.max(BROAD_ID_COUNT, leading) : all
-  assert.equal(result.hits.length, expected, `${all}: ${expected} are handed on`)
-  assert.equal(new Set(result.hits.map((hit) => hit.id)).size, expected)
+  assert.equal(new Set(result.hits.map((hit) => hit.id)).size, all, 'each once')
   assert.ok(result.hits.slice(0, leading).every((hit) => hit.id > inside), 'names that start with the word come first')
   const sent = productSearchRequest('serum').params
-  assert.equal(sent.rankIds.split(',').length, Math.min(expected, RANKED_ID_LIMIT))
-  assert.equal(sent.rankTiers.length, sent.rankIds.split(',').length)
+  if (all > RANKED_ID_LIMIT) assert.deepEqual(sent, { query: 'serum' }, 'too many to name: the text')
+  else assert.deepEqual([sent.rankIds.split(',').length, sent.rankTiers.length, sent.query], [all, all, undefined])
   const wanted = rows[inside - 1]
   assert.deepEqual(searchProductIndex(wanted.name)?.hits[0].id, wanted.id, 'a second word finds any of them')
   assert.equal(searchProductIndex(wanted.barcode)?.hits[0].id, wanted.id)
   const loaded = createRowSearch(rows, (row) => row)
   assert.equal(loaded('serum').length, all, 'a list that is already loaded shows every match')
 }
+
+// A comma asks for either: the product the second part names is not lost beside a word that fits thousands.
+await open(catalogue(1600, 0))
+for (const text of ['serum, 8870000000001', 'serum, hand']) {
+  assert.equal(searchProductIndex(text, { mode: 'OR' })?.total, 1601)
+  assert.deepEqual(productSearchRequest(text, { mode: 'OR' }).params, { query: text })
+}
+assert.equal(productSearchRequest('8870000000001').params.rankIds, '1601', 'a full barcode is one product')
 
 await open(catalogue(20000, 0))
 const started = performance.now()
