@@ -119,6 +119,8 @@ function makeDb(settings) {
     INSERT INTO returns VALUES (8, 'RET-0008', 'cancelled', 'customer', '20261021-090000', 'Mony', NULL, 1, 4, 16000, NULL, 3, 'USD');
     INSERT INTO returns VALUES (9, 'RET-0009', 'cancelled', 'customer', '20261021-091500', 'Mony', NULL, 1, 4, 16000, NULL, 3, 'KHR');
     INSERT INTO returns VALUES (10, 'RET-0010', 'cancelled', 'customer', '20261021-093000', 'Mony', NULL, 1, 4, 16000, NULL, 4, 'USD');
+    ALTER TABLE returns ADD COLUMN refund_payments TEXT; ALTER TABLE returns ADD COLUMN refund_rate REAL;
+    ALTER TABLE returns ADD COLUMN refund_cash_usd REAL; ALTER TABLE returns ADD COLUMN refund_cash_khr REAL;
     INSERT INTO products VALUES (1, 9);
     INSERT INTO branch_stock VALUES (1, 1, 1, 9);
     INSERT INTO return_items VALUES (1, 6, 1, 1, NULL, 'Face cream', 1, 4, 'restock');

@@ -72,11 +72,14 @@ function sell(version, payments, { cashier = 7, id = 1, total = 25 } = {}) {
   })
 }
 let returned = 0
-/** One return: its value in dollars, less what only lowered a debt; paid in dollars, or in whole riel notes. */
-function refund(day, usd, { riel = false, owed = 0, cashier = 7, branch = 1, status = 'completed', sale = 1 } = {}) {
+/** One return: its value in dollars, less what only lowered a debt; paid in dollars, or in whole riel notes; or by the methods it names, [method, dollars, riel]. */
+function refund(day, usd, { riel = false, owed = 0, cashier = 7, branch = 1, status = 'completed', sale = 1, parts } = {}) {
   returned += 1
-  sql.prepare(`INSERT INTO returns(id,sale_id,return_number,branch_id,cashier_id,status,return_scope,created_at,total_refund_usd,total_refund_khr,owed_reduction_usd,refund_currency,exchange_rate)
-    VALUES(?,?,?,?,?,?,'customer',?,?,?,?,?,4100)`).run(returned, sale, `RET-${returned}`, branch, cashier, status, at(day, 10), usd, usd * 4100, owed, riel ? 'KHR' : 'USD')
+  const cashOf = (column) => parts.reduce((sum, part) => sum + (part[0] === 'Cash' ? part[column] : 0), 0)
+  const named = parts ? [JSON.stringify(parts.map(([method, amount_usd, amount_khr]) => ({ method, amount_usd, amount_khr, cash: method === 'Cash' ? 1 : 0 }))), 4100, cashOf(1), cashOf(2)] : [null, null, null, null]
+  sql.prepare(`INSERT INTO returns(id,sale_id,return_number,branch_id,cashier_id,status,return_scope,created_at,total_refund_usd,total_refund_khr,owed_reduction_usd,refund_currency,exchange_rate,
+      refund_payments,refund_rate,refund_cash_usd,refund_cash_khr)
+    VALUES(?,?,?,?,?,?,'customer',?,?,?,?,?,4100,?,?,?,?)`).run(returned, sale, `RET-${returned}`, branch, cashier, status, at(day, 10), usd, usd * 4100, owed, riel ? 'KHR' : 'USD', ...named)
 }
 const cancel = (id = 1) => sql.prepare("UPDATE sales SET status_before_cancel=sale_status, sale_status='cancelled', cancelled_at=datetime('now') WHERE id=?").run(id)
 const bringBack = (id = 1) => sql.prepare('UPDATE sales SET sale_status=status_before_cancel, status_before_cancel=NULL, cancelled_at=NULL WHERE id=?').run(id)
@@ -127,6 +130,15 @@ const TABLE = [
   ['10 cash | 15 cash, 1 back, cancel (version 1)', [pay([cash(10)]), pay([cash(15)], { day: 2 })], [[2, H]], [[10, 0], [-10, 0]], [1]],
   ['10 cash | 61,500 riel, 1 back in riel, cancel (version 1)', [pay([cash(10)]), pay([cash(0, 61500)], { day: 2 })], [[2, H, { riel: true }]], [[10, 0], [0, -40900]], [1]],
   ['61,500 riel | 10 cash, 1 back in dollars, cancel (version 1)', [pay([cash(0, 61500)]), pay([cash(10)], { day: 2 })], [[2, H]], [[0, 51300], [-12.5, 0]], [1]],
+  // The refund names its methods: only cash leaves a drawer, and the cancel hands the sale's money back the way it came in.
+  ['25 cash, 1 back by ABA, cancel', CASH, [[1, H, { parts: [['ABA', 12.5, 0]] }]], [[12.5, 0], [0, 0]]],
+  ['25 cash | 1 back by ABA, cancel', CASH, [[2, H, { parts: [['ABA', 12.5, 0]] }]], [[12.5, 0], [0, 0]]],
+  ['25 cash | 1 back by 10 ABA and 10,200 riel, cancel', CASH, [[2, H, { parts: [['ABA', 10, 0], ['Cash', 0, 10200]] }]], [[12.5, 0], [0, -10200]]],
+  ['ABA 25, 1 back by ABA, cancel', [pay([['ABA', 25, 0]])], [[1, H, { parts: [['ABA', 12.5, 0]] }]], [[0, 0], [0, 0]]],
+  ['10 cash + 15 ABA, both back by ABA, cancel', MIXED, [[1, 25, { parts: [['ABA', 25, 0]] }]], [[10, 0], [0, 0]]],
+  ['10 cash + 15 ABA, 1 back by ABA, 1 back in cash without a method, cancel', MIXED, [[1, H, { parts: [['ABA', 12.5, 0]] }], [1, H]], [[-2.5, 0], [0, 0]]],
+  ['10 cash | 15 ABA, 1 back by ABA, cancel (version 1)', [pay([cash(10)]), pay([['ABA', 15, 0]], { day: 2 })], [[2, H, { parts: [['ABA', 12.5, 0]] }]], [[0, 0], [0, 0]], [1]],
+  ['part paid 10, both back (15 debt, 10 ABA), cancel', [pay([cash(10)])], [[1, 25, { owed: 15, parts: [['ABA', 10, 0]] }]], [[10, 0], [0, 0]]],
   // The unit is exchanged: the replacement sale takes the refund as cash of its own, less the change given or with the cash added.
   ['exchange for 4.75, first sale cancelled', CASH, [[1, H]], [[4.75, 0], [0, 0]], BOTH, (version) => sell(version, [pay([cash(12.5)], { change: [7.75, 0] })], { id: 2, total: 4.75 })],
   ['exchange for 21.99, first sale cancelled', CASH, [[1, H]], [[21.99, 0], [0, 0]], BOTH, (version) => sell(version, [pay([cash(12.5), cash(9.49)])], { id: 2, total: 21.99 })],
@@ -280,7 +292,10 @@ const TABLE = [
       const open = await read(); cancel(); const cancelled = await read()
       assert.notEqual(cancelled, open)
       sql.exec("UPDATE returns SET total_refund_usd = 10")
-      assert.notEqual(await read(), cancelled, 'a refund paid in another shift decides what this drawer keeps')
+      const lowered = await read()
+      assert.notEqual(lowered, cancelled, 'a refund paid in another shift decides what this drawer keeps')
+      sql.exec(`UPDATE returns SET refund_payments='[{"method":"ABA","amount_usd":10,"amount_khr":0,"cash":0}]',refund_rate=4100,refund_cash_usd=0,refund_cash_khr=0`)
+      assert.notEqual(await read(), lowered, 'and so does its method')
     }
   })
 
