@@ -14,6 +14,7 @@ import { getImportFencedDb, isImportMaintenanceFenceError } from '../lib/importM
 import { INTRA_FAMILY_NAME_BARCODE_SQL, PRODUCT_LIST_MAX_PAGE_SIZE, pageFamiliesByKeys, paginateProductFamilies, paginateRankedIdFamilies, rankProductFamilies, typedOrderDrivenRead, typedOrderEligible, type FamilyGroupTotals, type FamilyPaginationOptions } from '../lib/familyPagination'
 import { groupingPlan, type InventoryCheckGrouping } from '../lib/inventoryCheckGrouping'
 import { nextPromotionEdge, readPromotionEdge, readRankedScope, type RankedScope } from '../lib/rankedScope'
+import { listOrderRequest, readNewestProduct, readStoredListOrder, storedListOrder, type ListOrderRead } from '../lib/productListOrder'
 import { loadLowStockConfig, lowStockThresholdSql, type LowStockConfig } from '../lib/lowStockSettings'
 import { ImageOnlyQueryError, parseImageOnlyQuery, pushReceivedWindow, type ImageOnlyGrants, type ImageOnlyReceivedWindow } from '../lib/productImageOnlyQuery'
 import { cachedJsonResponse, getVersionWithFallback, getVersionsWithFallback, bumpVersion, bumpVersions } from '../lib/cache'
@@ -753,6 +754,8 @@ async function attachImageGallery(env: Env, products: Array<Record<string, unkno
 
 type ProductSearchOptions = {
   useSearchIndex?: boolean
+  /** The low-stock line the caller's cache key carries; absent: read here. */
+  lowStock?: LowStockConfig | null
   // SERVER-ONLY (Inventory Check, INV-A S4a): the id set a check-state filter restricts the cohort to, or the checked set it leaves out. One json_each parameter
   // each; never read from the query string, so a client cannot send either. Both are absent for every other reader, so no statement of theirs changes.
   restrictIdsJson?: string
@@ -1016,12 +1019,14 @@ function productSearchMembershipReadsStock(query: Record<string, string>): boole
 
 // The page cache's version token and any further namespaces the caller keys on, read together (getVersionsWithFallback: the same tokens one at a time gave, and at most one D1 read for
 // the namespaces KV does not hold instead of one each). `extra` comes back in order.
-async function productSearchCacheVersions(env: Env, query: Record<string, string>, extra: readonly string[] = []): Promise<{ version: string; extra: string[] }> {
+async function productSearchCacheVersions(env: Env, query: Record<string, string>, extra: readonly string[] = []): Promise<{ version: string; extra: string[]; line: LowStockConfig | null }> {
   const readsStock = productSearchMembershipReadsStock(query)
   const names = ['products', ...(readsStock ? ['stock'] : []), ...extra]
+  // A list filtered by stock is kept for the low-stock line it was filtered with (a setting, remembered for a few seconds per isolate): another line is another list. The caller filters with the `line` it gets here, never with a second read of it.
+  const line = readsStock ? await loadLowStockConfig(env) : null
   // One namespace is the plain read (a single-row statement); several share one statement.
   const tokens = names.length === 1 ? [await getVersionWithFallback(env, 'products')] : await getVersionsWithFallback(env, names)
-  return { version: readsStock ? `${tokens[0]}:stock:${tokens[1]}` : tokens[0], extra: tokens.slice(readsStock ? 2 : 1) }
+  return { version: line ? `${tokens[0]}:stock:${tokens[1]}:line:${line.enabled ? 1 : 0}:${line.mode}:${line.threshold}` : tokens[0], extra: tokens.slice(readsStock ? 2 : 1), line }
 }
 
 async function productSearchCacheVersion(env: Env, query: Record<string, string>): Promise<string> {
@@ -1077,11 +1082,40 @@ async function paginateRankedFamilies(opts: FamilyPaginationOptions, scope: Rank
     })
     return { items, total: window.total, totalPages: Math.max(1, Math.ceil(window.total / pageSize)), groups: groups.filter((group) => group.last >= offset + 1 && group.first <= offset + pageSize) }
   }
-  const ranked = await readRankedScope(scope, async () => {
-    const [ranking, edgeAt] = await Promise.all([rankProductFamilies(opts), readPromotionEdge(scope, () => nextPromotionEdge(opts.db, new Date()))])
-    return { keys: ranking.keys, total: ranking.total, edgeAt }
-  })
-  const items = await pageFamiliesByKeys<Record<string, unknown>>(opts, ranked.keys.slice(offset, offset + pageSize))
+  // products_list_walk: an unfiltered list is ordered by a walk of idx_products_list_order instead of sorting every product. The same families, order and total; a read the walk does not
+  // answer, or a walk that fails (a database without the index), is ranked by the statement.
+  const listRead: ListOrderRead = { db: opts.db, params: opts.params, whereSql: opts.whereSql, joinSql: opts.joinSql, familyOrderSql: opts.familyOrderSql, promotedRankSql: opts.promotedRankSql,
+    other: Boolean(opts.candidateSql || opts.rankCteSql || opts.matchRankSql || opts.matchTierSql || opts.familySortValueSql || opts.familyNumericSortSql) }
+  const listOrder = scope.listWalk ? storedListOrder(listRead) : null
+  if (scope.storedOnly && !listOrder) return paginateProductFamilies<Record<string, unknown>>(opts)
+  const rank = async () => {
+    const walked = listOrder ? await readStoredListOrder(listRead).catch((error: unknown) => {
+      console.error('[products] list order by index failed, using the default statement', error instanceof Error ? error.message.slice(0, 200) : 'non-error throw')
+      return null
+    }) : null
+    // The newest product is read before the ranking, so one added in between is noticed, not hidden.
+    return walked ?? { newest: listOrder ? await readNewestProduct(opts.db) : undefined, ...await rankProductFamilies(opts) }
+  }
+  const kept = listOrder ? { ...scope, request: listOrderRequest(listOrder, listRead) } : scope
+  let produced = false
+  const produce = async () => {
+    produced = true
+    const [ranking, edgeAt] = await Promise.all([rank(), readPromotionEdge(scope, () => nextPromotionEdge(opts.db, new Date()))])
+    return { keys: ranking.keys, total: ranking.total, edgeAt, ...(ranking.newest === undefined ? {} : { newest: ranking.newest }) }
+  }
+  let ranked = await readRankedScope(kept, produce)
+  const pageKeys = () => ranked.keys.slice(offset, offset + pageSize)
+  let items: Array<Record<string, unknown>>
+  if (!listOrder || produced) items = await pageFamiliesByKeys<Record<string, unknown>>(opts, pageKeys())
+  else {
+    // A kept order proves itself on every use: a product added since, or a family of this page that is no longer there, and it is read again.
+    const [rows, newest] = await Promise.all([pageFamiliesByKeys<Record<string, unknown>>(opts, pageKeys(), true), readNewestProduct(opts.db)])
+    if (newest === ranked.newest && new Set(rows.map((row) => row.__family_root_id)).size === pageKeys().length) items = rows.map(({ __family_root_id, ...row }) => row)
+    else {
+      ranked = await readRankedScope({ ...kept, renew: true }, produce)
+      items = await pageFamiliesByKeys<Record<string, unknown>>(opts, pageKeys())
+    }
+  }
   return { items, total: ranked.total, totalPages: Math.max(1, Math.ceil(ranked.total / pageSize)) }
 }
 
@@ -1111,7 +1145,7 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
   // other (neither's SQL depends on the other's result), so they go out as
   // one Promise.all instead of two sequential awaits.
   const [lowStockConfig, promotionRules] = await Promise.all([
-    loadLowStockConfig(env),
+    options.lowStock ?? loadLowStockConfig(env),
     // G1: promoted/discounted products occupy the block ABOVE the
     // alphabetical run (Products page and POS both read this endpoint, so
     // one ordering rule serves both). Which rules are live is decided by
@@ -1597,7 +1631,7 @@ async function searchProductsWithIndexFallback(env: Env, query: Record<string, s
 
 // The Inventory Check twin: the same index-unavailable fallback with the server-only id restriction. Separate so the shared reader's source (pinned by
 // test-worker-perf-2-round-trips-pure.cjs) stays untouched.
-async function searchRestrictedProductsWithIndexFallback(env: Env, query: Record<string, string>, restriction: Pick<ProductSearchOptions, 'restrictIdsJson' | 'excludeIdsJson' | 'leafOnly' | 'ranked' | 'grouping'>) {
+async function searchRestrictedProductsWithIndexFallback(env: Env, query: Record<string, string>, restriction: Pick<ProductSearchOptions, 'restrictIdsJson' | 'excludeIdsJson' | 'leafOnly' | 'ranked' | 'grouping' | 'lowStock'>) {
   try {
     return await searchProductsPayload(env, query, restriction)
   } catch (error) {
@@ -1711,6 +1745,8 @@ export type ProductSearchListOptions = {
   leafOnly?: boolean
   /** The caller wants the ids of one page in no order (a filter being issued): never the shared ranking of the whole scope, whatever catalog_ranked_scope says. */
   idsOnly?: boolean
+  /** See RankedScope.storedOnly. */
+  storedOnly?: boolean
   setKey?: string
   setVersion?: string
   /** Inventory Check groupBy: rank by the grouping (see ProductSearchOptions.grouping). The key gains the grouping; the ranked scope is used whatever catalog_ranked_scope says. */
@@ -1748,21 +1784,28 @@ export async function readProductSearchList(c: Context<{ Bindings: Env; Variable
   // (The Inventory Check lists read the shared ranking and keep it.)
   // A grouped list (Inventory Check groupBy) always takes this path: its order ignores promotions, so its entry is keyed on the products (and stock) version and the inventory_checks version alone.
   if (options.grouping || (!options.idsOnly && !(!restricted && isTypedSearch(query)) && await readSwitch(c.env, 'catalog_ranked_scope'))) {
-    let versions: string, edgeVersions: string
+    let versions: string, edgeVersions: string, lowStock: LowStockConfig | null = null
     try {
       if (options.grouping) {
-        const { version: baseVersion } = await productSearchCacheVersions(c.env, query)
+        const { version: baseVersion, line } = await productSearchCacheVersions(c.env, query)
+        lowStock = line
         edgeVersions = baseVersion
         versions = `${baseVersion}:icg:${options.setVersion ?? ''}`
       } else {
-        const { version: baseVersion, extra: [promotions] } = await productSearchCacheVersions(c.env, query, ['promotions'])
+        const { version: baseVersion, extra: [promotions], line } = await productSearchCacheVersions(c.env, query, ['promotions'])
+        lowStock = line
         edgeVersions = `${baseVersion}:promo:${promotions}`
         versions = restricted ? `${baseVersion}:ic:${options.setVersion ?? ''}:promo:${promotions}` : edgeVersions
       }
     } catch { versions = edgeVersions = unsafeVersionToken() }
     const limits = getPlanLimits(c.env)
-    const rankedPayload = await searchRestrictedProductsWithIndexFallback(c.env, query, { restrictIdsJson: options.restrictIdsJson, excludeIdsJson: options.excludeIdsJson, leafOnly: options.leafOnly, grouping: options.grouping,
-      ranked: { ctx: c.executionCtx, request: keyRequest, versions, edgeVersions, identity: cacheIdentity(c), ttlSeconds: limits.productListCacheSeconds } })
+    // ranking_hour: the Products ranking is kept an hour instead of the plan's figure. Only the order is kept (prices and stock are read by key), and every writer of
+    // what the order or a filter reads moves the products or promotions version (scripts/test-products-r1-switches-pure.cjs).
+    // A stock or issue filter keeps the plan's figure (its membership moves with more writers), and a promotion boundary still ends the entry (lib/rankedScope.ts).
+    const anHour = !options.grouping && !restricted && !productSearchMembershipReadsStock(query) && await readSwitch(c.env, 'ranking_hour')
+    const ttlSeconds = anHour ? Math.max(3_600, limits.productListCacheSeconds) : limits.productListCacheSeconds
+    const rankedPayload = await searchRestrictedProductsWithIndexFallback(c.env, query, { restrictIdsJson: options.restrictIdsJson, excludeIdsJson: options.excludeIdsJson, leafOnly: options.leafOnly, grouping: options.grouping, lowStock,
+      ranked: { ctx: c.executionCtx, request: keyRequest, versions, edgeVersions, identity: cacheIdentity(c), ttlSeconds, listWalk: await readSwitch(c.env, 'products_list_walk'), storedOnly: options.storedOnly } })
     const [taggedRanked, lotsRanked] = await Promise.all([attachFoldedTaggedLots(c.env, user, include, rankedPayload, options.taggedLotsAdmitted === true), attachLotRows(c.env, user, include, rankedPayload, options.lotsAdmitted === true)])
     return lotsRanked === rankedPayload ? taggedRanked : { ...taggedRanked, items: lotsRanked.items }
   }
@@ -1908,6 +1951,17 @@ app.get('/', async (c) => {
   return c.json(items)
 })
 
+// The till's first list. With products_list_walk (and the ranked scope it needs) the unfiltered list uses the shared list order as GET /search does; no attachment is added, so the body is the one
+// this endpoint always gave. A filtered list, a typed search, and every list with the switch off are ranked for this request alone as before.
+async function readBootstrapList(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>, query: Record<string, string>) {
+  const shared = !isTypedSearch(query) && await readSwitch(c.env, 'products_list_walk') && await readSwitch(c.env, 'catalog_ranked_scope')
+  if (!shared) return searchProductsWithIndexFallback(c.env, query)
+  const url = new URL(c.req.url)
+  url.pathname = url.pathname.replace(/\/bootstrap\/?$/, '/search')
+  url.searchParams.delete('metadata')
+  return readProductSearchList(c, query, { include: new Set(), storedOnly: true, keyRequest: new Request(url.toString(), { method: 'GET' }) })
+}
+
 app.get('/bootstrap', async (c) => {
   const query = c.req.query()
   const user = c.get('user')
@@ -1949,7 +2003,7 @@ app.get('/bootstrap', async (c) => {
   // filter had nothing to populate from. Added the same active-branches
   // query routes/branches.ts's list endpoint uses.
   const [products, filters, branchRows] = await Promise.all([
-    searchProductsWithIndexFallback(c.env, query),
+    readBootstrapList(c, query),
     includeFilterMetadata ? loadProductFilters(c.env, query) : Promise.resolve(null),
     // POS only consumes these four fields. Keeping this bootstrap projection
     // narrow avoids shipping location/phone/manager/notes/timestamps on every
@@ -2518,11 +2572,11 @@ async function findBulkPriceReceipt(db: ReturnType<typeof getDb>, actorId: numbe
     AND CASE WHEN json_valid(details) THEN json_extract(details, '$.client_request_id') END = @requestId ORDER BY id LIMIT 1`)
     .get<{ details: string | null }>({ actorId, requestId })
   if (!row) return null
-  const receipt = JSON.parse(String(row.details || '{}')) as { request?: unknown; rowsTouched?: unknown; claim_nonce?: unknown }
+  const receipt = JSON.parse(String(row.details || '{}')) as { request?: unknown; rowsTouched?: unknown; claim_nonce?: unknown; skippedNoUsd?: unknown }
   if (typeof receipt.request !== 'string' || !Number.isSafeInteger(receipt.rowsTouched) || Number(receipt.rowsTouched) < 0) {
     throw new Error('Catalog price receipt has no confirmed result')
   }
-  return { request: receipt.request, changed: Number(receipt.rowsTouched), nonce: receipt.claim_nonce }
+  return { request: receipt.request, changed: Number(receipt.rowsTouched), skipped: Number(receipt.skippedNoUsd) || 0, nonce: receipt.claim_nonce }
 }
 app.post('/bulk-price-adjust', async (c) => {
   const user = c.get('user')
@@ -2562,9 +2616,9 @@ app.post('/bulk-price-adjust', async (c) => {
   }
   const canonicalRequest = JSON.stringify({ direction, amount, fields, skip_zero: skipZero })
   const actorIdForReceipt = Number(user?.id ?? 0)
-  const receiptResponse = (receipt: { request: string; changed: number }, replayed: boolean) => receipt.request !== canonicalRequest
+  const receiptResponse = (receipt: { request: string; changed: number; skipped: number }, replayed: boolean) => receipt.request !== canonicalRequest
     ? c.json({ error: 'client_request_id was already used with a different price adjustment.', code: 'idempotency_conflict' }, 409)
-    : c.json({ success: true, replayed, changed: receipt.changed })
+    : c.json({ success: true, replayed, changed: receipt.changed, ...(receipt.skipped ? { skipped: receipt.skipped, skipped_reason: 'no_usd_price' } : {}) })
   const outcomeUnknown = () => c.json({ error: 'The price adjustment outcome is not confirmed. Retry the original request without changing it.', code: 'bulk_price_outcome_unknown' }, 503)
   if (!body.preview) {
     try {
@@ -2583,14 +2637,40 @@ app.post('/bulk-price-adjust', async (c) => {
   // A cost is different: an unknown (NULL) cost has nothing to adjust and stays
   // unknown, and a recorded $0 is a real cost that skip_zero (about unset
   // prices) does not hide.
-  const fieldCondition = (field: string) => field.startsWith('cost_price_')
+  const baseCondition = (field: string) => field.startsWith('cost_price_')
     ? (direction === 'decrease' ? `${field} > 0` : `${field} IS NOT NULL`)
     : (direction === 'decrease' || skipZero) ? `COALESCE(${field}, 0) > 0` : '1=1'
+  // A riel price with no dollar price would sell for $0: a riel change leaves such a product out, and says how many.
+  // (An increase that gives the dollar price in the same request leaves it priced, so nothing is left out.)
+  const dollarTwin = (field: string) => {
+    if (field.startsWith('cost_price_') || !field.endsWith('_khr')) return ''
+    const twin = field.replace('_khr', '_usd')
+    return fields.includes(twin) && direction === 'increase' && !skipZero ? '' : twin
+  }
+  const fieldCondition = (field: string) => {
+    const twin = dollarTwin(field)
+    return twin ? `(${baseCondition(field)}) AND COALESCE(${twin}, 0) > 0` : baseCondition(field)
+  }
+  const noDollar = fields.filter((field) => dollarTwin(field)).map((field) => `((${baseCondition(field)}) AND COALESCE(${dollarTwin(field)}, 0) <= 0)`).join(' OR ')
+  const skippedNoUsd = noDollar
+    ? Number((await db.prepare(`SELECT COUNT(*) AS n FROM products WHERE is_active = 1 AND (${noDollar}) AND NOT (${fields.map((field) => `(${fieldCondition(field)})`).join(' OR ')})`).get<{ n: number }>())?.n || 0)
+    : 0
+  const skipNote = (skipped: number) => (skipped ? { skipped, skipped_reason: 'no_usd_price' } : {})
+
+  // A cut never takes a price down to 0: the whole catalogue keeps no list of old prices and there is no Undo.
+  const toZero = direction === 'decrease'
+    ? fields.filter((field) => !field.startsWith('cost_price_'))
+      .map((field) => `((${fieldCondition(field)}) AND COALESCE(${field}, 0) > 0 AND ROUND(${field} + @delta, ${field.endsWith('_khr') ? 0 : 2}) <= 0)`).join(' OR ')
+    : ''
+  if (toZero) {
+    const zero = await db.prepare(`SELECT COUNT(*) AS n FROM products WHERE is_active = 1 AND (${toZero})`).get<{ n: number }>({ delta })
+    if (zero?.n) return c.json({ error: `${zero.n} products would get a price of 0. Use a smaller amount. ផលិតផល ${zero.n} នឹងមានតម្លៃ 0។ សូមប្រើចំនួនតូចជាងនេះ។`, code: 'bulk_price_would_zero', count: zero.n }, 400)
+  }
 
   if (body.preview) {
     const where = fields.map((field) => `(${fieldCondition(field)})`).join(' OR ')
     const row = await db.prepare(`SELECT COUNT(*) AS n FROM products WHERE is_active = 1 AND (${where})`).get<{ n: number }>()
-    return c.json({ count: row?.n || 0 })
+    return c.json({ count: row?.n || 0, ...skipNote(skippedNoUsd) })
   }
 
   // A cost is stored to 4 places, nearest, half away from zero (owner rule; the adjust cut it to 2 and a riel cost to 0): the nudge form of the
@@ -2639,13 +2719,15 @@ app.post('/bulk-price-adjust', async (c) => {
   // Capture the original result and audit preimage inside the same transaction as the claim and every price/cost write.
   const claim = buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'update', 'product', 'bulk-price-adjust', {
     scope: 'all', direction, amount, fields, skipZero, kind: 'product.bulk-price-adjust', version: 1,
-    client_request_id: requestId, request: canonicalRequest, claim_nonce: claimNonce,
+    client_request_id: requestId, request: canonicalRequest, claim_nonce: claimNonce, skippedNoUsd,
   })
   claim.sql = claim.sql.replace('@details, @table_name', `json_set(@details, '$.rowsTouched', ${touchedSql}), @table_name`)
     .replace('@old_value, @new_value', `json_set(${totalsSql}, '$.rows_touched', 0), NULL`)
   claim.sql += ` WHERE NOT EXISTS (SELECT 1 FROM audit_logs prior WHERE prior.entity = 'product' AND prior.entity_id = 'bulk-price-adjust'
     AND prior.user_id = @user_id AND CASE WHEN json_valid(prior.details) THEN json_extract(prior.details, '$.client_request_id') END = @priorRequestId)`
   claim.params.priorRequestId = requestId
+  // A price lowered between the question above and this batch would still reach 0: then nothing is claimed or written.
+  if (toZero) { claim.sql += ` AND NOT EXISTS (SELECT 1 FROM products WHERE is_active = 1 AND (${toZero}))`; claim.params.delta = delta }
   statements.unshift(claim, ...(costConfirmation?.before ?? []))
   statements.push(...(costConfirmation?.after ?? []))
   statements.push({
@@ -3283,6 +3365,10 @@ app.put('/:id', async (c) => {
           // update (not a locked-price plan write) applies fine without it.
           delete rest[PRODUCT_MONEY_PLAN]
           delete rest[PRODUCT_MONEY_VERSION]
+          // The merge is already written: a riel price with no dollar price is left behind, never refused from here.
+          for (const kind of ['selling', 'wholesale']) {
+            if (Number(rest[`${kind}_price_khr`]) > 0 && !(Number(rest[`${kind}_price_usd`]) > 0)) { delete rest[`${kind}_price_usd`]; delete rest[`${kind}_price_khr`] }
+          }
           if (Object.keys(rest).length) {
             // A fresh survivor preimage guards the override after the existing
             // identity fold. Entry, baseline and catalog money commit together.
@@ -10915,7 +11001,7 @@ app.post('/zero-quantity-delete', async (c) => {
     statements.push({
       sql: 'UPDATE products SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = @id',
       params: { id },
-    }, buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'zero_quantity_delete', 'product', id, { productName: row.name ?? null }))
+    }, buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'zero_quantity_delete', 'product', String(id), { productName: row.name ?? null }))
     deletedIds.push(id)
   }
 

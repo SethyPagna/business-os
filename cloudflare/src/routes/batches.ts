@@ -4,7 +4,7 @@ import { Hono, type Context } from 'hono'
 import { acquisitionCostResponses, canEditAcquisitionCosts, dropUnseenBlankSupplier, hasAcquisitionCostInput } from '../lib/acquisitionCostAccess'
 import { getDb } from '../lib/db'
 import { requireAuth, type SessionUser } from '../lib/auth'
-import { audit, changedFields } from '../lib/audit'
+import { audit, buildAuditStatement, changedFields } from '../lib/audit'
 import { PRODUCT_SUPPLIER_REFUSAL, lotSupplierChanged } from '../lib/productSupplierGate'
 import { hasPermission, getActionTier, getPermissionTier, isActionBlocked } from '../lib/permissions'
 import { broadcast } from '../durable-objects/broadcastHub'
@@ -364,6 +364,7 @@ async function runReceiveBatchActionKernel(c: BatchesContext, body: ReceiveBody,
       receivedDate: body.received_date || null,
       batchId: explicitBatchId,
       notes: body.notes || null,
+      noteActor: { id: user?.id ?? null, name: actorSnapshot(user) },
       supplierId: Number.isFinite(Number(body.supplier_id)) && Number(body.supplier_id) > 0 ? Number(body.supplier_id) : null,
       supplierName: body.supplier_name || null,
       unitCostUsd,
@@ -482,7 +483,8 @@ app.patch('/:id', async (c) => {
   if (!canEditAcquisitionCosts(user) && Object.prototype.hasOwnProperty.call(body, 'unit_cost_usd')) {
     return c.json({ error: 'Changing stored receipt costs needs Edit product costs.', code: 'product_cost_edit_required' }, 403)
   }
-  const existing = await db.prepare('SELECT id, variant_product_id, updated_at, supplier_id, supplier_name FROM product_batches WHERE id = ?').get<{ id: number; variant_product_id: number; updated_at: string | null; supplier_id: number | null; supplier_name: string | null }>([id])
+  const existing = await db.prepare(`SELECT id, variant_product_id, updated_at, supplier_id, supplier_name, expiry_date, notes, is_active, received_at, lot_code,
+    payment_status, credit_due_date, unit_cost_usd FROM product_batches WHERE id = ?`).get<{ id: number; variant_product_id: number; updated_at: string | null; supplier_id: number | null; supplier_name: string | null }>([id])
   if (!existing) return c.json({ error: 'Received date not found' }, 404)
   // Owner, 19 Oct 2026: re-attributing a received lot to another supplier is a supplier change (as the backfill route is).
   // The editor posts the stored supplier back on every save; only a different one is refused.
@@ -577,8 +579,14 @@ app.patch('/:id', async (c) => {
   // movements, sale/return snapshots and allocation prices are never edited.
   const recompute = catalogCostRecomputeStatement(existing.variant_product_id)
   const affectsCatalogCost = bodyExtra.unit_cost_usd !== undefined || body.is_active !== undefined
+  // The replaced note, date and price stay in this received date's history, in the same save. It is written only after a real change (a refused
+  // switch-off changes nothing), so changes() is 1 after it exactly when it was 1 before it, and the recompute below still sees the same answer.
+  const { id: _id, ...written } = params
+  const history = buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'batch_update', 'product_batch', id, body,
+    changedFields(existing, written, { keys: Object.keys(written) }), { onlyAfterChange: true })
   const updateStatements = [
     { sql: updateSql, params },
+    history,
     ...(affectsCatalogCost ? [{ ...recompute, sql: `${recompute.sql} AND changes() > 0` }] : []),
   ]
   const results = affectsCatalogCost || body.received_at !== undefined
@@ -587,11 +595,9 @@ app.patch('/:id', async (c) => {
   if (deactivating && Number(results[0]?.meta?.changes ?? 0) === 0) {
     return c.json({ error: activeBatchStockError(await positiveBatchStock(db, id)) }, 400)
   }
-  // Perf-2: `{ success: true }` reads nothing audit() writes -- defer it
-  // into the same waitUntil the broadcast already used. The bump is awaited first (W3 Slice A).
+  // The bump is awaited before the broadcast (W3 Slice A).
   await bumpVersion(c.env, 'products')
   c.executionCtx.waitUntil(Promise.all([
-    audit(c.env, user?.id ?? null, actorSnapshot(user), 'batch_update', 'product_batch', id, body),
     broadcast(c.env, 'products', { action: 'update', id: existing.variant_product_id }),
     broadcast(c.env, 'inventory', { type: 'batch_updated', batchId: id }),
   ]))

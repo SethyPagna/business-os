@@ -18,8 +18,13 @@
 // agrees with how customers.phone was already migrated (0087 backfills
 // customers.phone_normalized with the SQL equivalent of this).
 
+/** ០-៩, as a Khmer keyboard types them, read as 0-9. */
+export function foldPhoneDigits(value: string): string {
+  return value.replace(/[\u17e0-\u17e9]/g, (digit) => String(digit.charCodeAt(0) - 0x17e0))
+}
+
 export function canonicalizePhone(value: unknown): string | null {
-  const raw = String(value ?? '').trim()
+  const raw = foldPhoneDigits(String(value ?? '')).trim()
   if (!raw) return null
   // Digits only — drops spaces, dashes, parens, dots, and any leading '+'.
   const digits = raw.replace(/\D/g, '')

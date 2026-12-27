@@ -143,7 +143,7 @@ export default function CartItem({
   // chip is kept separate from `price_mode` so it stays visible (just
   // unhighlighted) after the marker is switched off, and it uses the shared
   // wholesale_price key so it matches the POS grid/detail sheet.
-  const hasWholesalePrice = Number(item.wholesale_price_usd || 0) > 0 || Number(item.wholesale_price_khr || 0) > 0
+  const hasWholesalePrice = Number(item.wholesale_price_usd || 0) > 0
   const wholesaleTagActive = (item.display_price_mode ?? item.price_mode) === 'wholesale'
   // Capped to the SAME 40 characters as the receipt and sale detail (see
   // promotionLabelText in utils/saleItemNameLayout) -- a merchant's own

@@ -40,6 +40,9 @@ function hasLeadingPlus(value: string): boolean {
   return firstDigitIndex < 0 || plusIndex < firstDigitIndex
 }
 
+/** ០-៩, as a Khmer keyboard types them, read as 0-9 (the Worker's lib/phone.ts does the same). */
+const foldKhmerDigits = (text: string): string => text.replace(/[\u17e0-\u17e9]/g, (digit) => String(digit.charCodeAt(0) - 0x17e0))
+
 function groupEveryThree(digits: string): string {
   return digits.match(/.{1,3}/g)?.join(' ') || ''
 }
@@ -58,7 +61,7 @@ function formatCambodianNational(digits: string): string {
  * other international numbers remain untruncated and are grouped progressively.
  */
 export function formatPhoneInputValue(value: unknown): string {
-  const raw = String(value ?? '')
+  const raw = foldKhmerDigits(String(value ?? ''))
   // A number this account may not see arrives as 012 *** 678. Re-grouping its digits would drop the asterisks and hand the
   // Worker a different, shorter number it could no longer tell from one typed by hand (P2.8, 6.0.1046).
   if (raw.includes('*')) return raw
@@ -81,7 +84,7 @@ export function formatPhoneInputValue(value: unknown): string {
 }
 
 function digitCountBefore(value: string, position: number): number {
-  return (value.slice(0, Math.max(0, position)).match(/\d/g) || []).length
+  return (foldKhmerDigits(value.slice(0, Math.max(0, position))).match(/\d/g) || []).length
 }
 
 function positionAfterDigits(value: string, digitCount: number, includePlus: boolean): number {

@@ -121,6 +121,24 @@ const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, 
   damaged_stock_short: ['lib/saleTransitions.ts', 'damaged_stock_short', 409],
   damaged_stock_no_room: ['lib/saleTransitions.ts', 'damaged_stock_no_room', 409],
 }
+// Units of a removed product that cannot bring it back: the sentence names the products, in both languages, from the refusal's params.
+const NAMING_CODES = ['removed_product_merged', 'removed_product_twin']
+await runTest('a removed product that cannot come back is refused by name in both languages', async () => {
+  const source = read(WORKER, 'lib', 'removedProducts.ts')
+  for (const code of NAMING_CODES) {
+    assert.ok(/[ក-៿]/.test(KM[code]) && KM[code].startsWith('{names} '), code + ' is a real pair')
+    const names = 'Clay Mask, Price $& Tint'
+    assert.ok(source.includes(EN[code].replace('{names} ', '')), code + ': the English pack text is the Worker sentence')
+    const english = EN[code].replace('{names}', () => names)
+    uiLanguage = 'km'; packServed = KM
+    const error = Object.assign(refusal(code, english, 409), { params: { names } })
+    await lang.restateBranchRefusal(error)
+    assert.equal(error.message, KM[code].replace('{names}', () => names))
+    assert.equal(localizeBranchRuleError(error, key => KM[key]), error.message, 'a t() surface keeps the filled sentence')
+    uiLanguage = 'en'
+    assert.equal((await lang.restateBranchRefusal(Object.assign(refusal(code, english, 409), { params: { names } }))).message, english)
+  }
+})
 // idempotency_conflict is the one restated code that is NOT one Worker sentence: about fifteen sentences across sales, returns, expenses,
 // transfers and stock carry it, so its pack text is a single operator-language sentence for the class (checked below).
 // return_export_range_invalid / return_export_ids_invalid: the Worker words each refusal differently (six range sentences, one ids sentence with the limit in it), so the pack carries one operator-language sentence per code.
@@ -289,7 +307,8 @@ await runTest('money_precision_review_needed: six Worker sites, one accurate cla
 })
 
 await runTest('the restated codes match the Worker refusals and their language pack keys', () => {
-  assert.deepEqual(Object.keys(lang.RESTATED_REFUSAL_KEYS).sort(), [...CODES, ...Object.keys(STOCK_ALIASES), ...Object.keys(FORM_ALIASES)].sort())
+  assert.deepEqual(Object.keys(lang.RESTATED_REFUSAL_KEYS).sort(), [...CODES, ...NAMING_CODES, ...Object.keys(STOCK_ALIASES), ...Object.keys(FORM_ALIASES)].sort())
+  for (const code of NAMING_CODES) assert.equal(BRANCH_RULE_CODE_KEYS[code], undefined, `${code}: t() alone would show {names}, so only api/http.ts restates it`)
   for (const code of CODES) {
     assert.equal(lang.RESTATED_REFUSAL_KEYS[code], code)
     assert.ok(EN[code] && KM[code] && EN[code] !== KM[code] && /[ក-៿]/.test(KM[code]), `${code} is a real pair`)

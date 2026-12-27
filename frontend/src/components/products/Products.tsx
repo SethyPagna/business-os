@@ -2004,10 +2004,14 @@ function ProductsFullEditor() {
   const searchIndexGeneration = useProductSearchIndex(isActive)
   const searchTooShort = isProductSearchTooShort(cleanedSearchQuery)
   const lastSearchParamsKeyRef = useRef('{}')
+  // The metrics label of the text search; kept out of the key so the index finishing its load sends nothing again.
+  const searchLabelRef = useRef<Record<string, string>>({})
   const productSearchParamsKey = useMemo(
     () => {
       if (isProductSearchTooShort(cleanedSearchQuery)) return lastSearchParamsKeyRef.current
-      const key = JSON.stringify(productSearchRequest(cleanedSearchQuery, { mode: searchMode }).params)
+      const request = productSearchRequest(cleanedSearchQuery, { mode: searchMode })
+      searchLabelRef.current = request.label
+      const key = JSON.stringify(request.params)
       lastSearchParamsKeyRef.current = key
       return key
     },
@@ -2060,6 +2064,7 @@ function ProductsFullEditor() {
           page: productPage,
           pageSize: productPageSize,
           ...(JSON.parse(productSearchParamsKey) as Record<string, string>),
+          ...searchLabelRef.current,
           searchMode,
           // No searchFields override here (was hard-coded to 'name', which
           // forced the server into a name-only LIKE clause and silently
@@ -2564,7 +2569,9 @@ function ProductsFullEditor() {
     }
   }
 
-  const handleSaveWithGallery = async (form: ProductRecord) => {
+  const handleSaveWithGallery = async (form: ProductRecord, opened?: ProductRecord | null) => {
+    const { keepNewerUntouched } = await loadProductWriteHelpers()
+    form = keepNewerUntouched(form, opened, selected)
     const revision = productSaveAuthorityRef.current.revision
     const formRevision = productSaveFormRef.current.revision
     const assertAuthority = captureProductWriteGuard(() => {
@@ -4319,7 +4326,7 @@ function ProductsFullEditor() {
       fetchProductsByIds: (ids) => fetchProductsByIds(ids),
       buildPayload: (snapshot) => buildProductWritePayload(snapshot as ProductRecord) as Promise<Record<string, unknown>>,
       // Undo/redo writes the snapshot's fields over the version just read.
-      updateProduct: (productId, payload) => runProductWriteMutation(() => productApi.updateProduct(productId, payload), 'Restore product'),
+      updateProduct: (productId, payload) => runProductWriteMutation(() => productApi.updateProduct(productId, { ...payload, restore_prices: true }), 'Restore product'),
     })
     await load(true)
   }, [buildProductWritePayload, fetchProductsByIds, load, runProductWriteMutation])
@@ -4669,7 +4676,10 @@ function ProductsFullEditor() {
       const { bulkPriceAdjustAllProducts } = await import('../../api/productWriteTransport.ts')
       assertActorReadScope(scope, false)
       // An uncertain apply keeps its exact request and original review count. A fresh preview could hide a committed decrease.
-      const count = pending?.count ?? (Number((await bulkPriceAdjustAllProducts({ ...payload, preview: true }))?.count) || 0)
+      const preview = pending ? null : await bulkPriceAdjustAllProducts({ ...payload, preview: true })
+      const count = pending?.count ?? (Number(preview?.count) || 0)
+      // Products with no dollar price are left out of a riel change (the server counts them).
+      const leftOut = Number(preview?.skipped) || 0
       assertActorReadScope(scope, false)
       if (count === 0) {
         notify(tr('bulk_price_no_change', 'Nothing to change with those settings'), 'warning')
@@ -4684,6 +4694,7 @@ function ProductsFullEditor() {
           { label: tr('products', 'Products'), value: count },
           { label: tr('bulk_price_change', 'Change'), value: `${verb} ${currency === 'khr' ? `${amount.toLocaleString('en-US')}${khrSymbol}` : `${usdSymbol}${amount.toLocaleString('en-US')}`}` },
           { label: tr('bulk_price_fields', 'Prices'), value: fields.map(bulkFieldLabel).join(', ') },
+          ...(leftOut ? [{ label: tr('bulk_price_skipped_no_usd', 'Left out: no dollar price'), value: leftOut }] : []),
         ],
         confirmLabel: verb,
         danger: true,
@@ -4712,6 +4723,7 @@ function ProductsFullEditor() {
     if (!selectedVisibleIds.length || bulkActionBusy) return
     const {
       buildProductBulkPriceAdjustments,
+      countPricesCutToZero,
       canonicalProductBulkUpdates,
       buildProductBulkUpdatePayload,
     } = await loadProductWriteHelpers()
@@ -4733,12 +4745,18 @@ function ProductsFullEditor() {
       .map((id) => productsById.get(Number(id)))
       .filter(Boolean) as ProductRecord[]
 
-    const adjustments = buildProductBulkPriceAdjustments(selected, {
-      direction: bulkEditForm.adjust_direction === 'decrease' ? 'decrease' : 'increase',
+    const adjustment = {
+      direction: bulkEditForm.adjust_direction === 'decrease' ? 'decrease' as const : 'increase' as const,
       amount: bulkEditForm.adjust_amount,
       fields: fields as never,
       skipZeroPriced: !!bulkEditForm.adjust_skip_zero,
-    }).map(entry => ({ ...entry, updates: canonicalProductBulkUpdates(entry.updates) }))
+    }
+    const cutToZero = countPricesCutToZero(selected, adjustment)
+    if (cutToZero) {
+      notify(tr('bulk_price_would_zero', '{count} products would get a price of 0. Use a smaller amount.').replace('{count}', String(cutToZero)), 'error')
+      return
+    }
+    const adjustments = buildProductBulkPriceAdjustments(selected, adjustment).map(entry => ({ ...entry, updates: canonicalProductBulkUpdates(entry.updates) }))
 
     if (!adjustments.length) {
       notify(tr('bulk_price_no_change', 'Nothing to change with those settings'), 'warning')
@@ -5956,7 +5974,7 @@ function ProductsFullEditor() {
               name: String(product.name || ''),
             }))}
             initialTab={formInitialTab}
-            onSave={(payload) => handleSaveWithGallery((payload || {}) as unknown as ProductRecord)}
+            onSave={(payload, opened) => handleSaveWithGallery((payload || {}) as unknown as ProductRecord, opened as unknown as ProductRecord | null)}
             onClose={()=>{setModal(null);setSelected(null);setFormInitialTab('basic')}}
             // S4-20: minimizing is silent otherwise -- the form just
             // vanishes, which reads as lost work. Say where it went.

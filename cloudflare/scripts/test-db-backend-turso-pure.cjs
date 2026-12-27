@@ -1,5 +1,5 @@
 // With Turso selected, nothing reaches the D1 binding (scripts/harness/db_backend_world.cjs: env.DB is poisoned, the fake
-// Hrana server answers the global fetch over the same seeded data). Nothing here has met a real Turso.
+// Hrana server answers the global fetch over the same seeded data).
 //
 // Checks, and the wrong implementation each rejects:
 //  1. The route set, the queue consumer, a cron tick and the upload Durable Object finish through Turso; the D1 binding is never
@@ -40,6 +40,8 @@ async function entryPoints(sources) {
   const world = await bootBackendWorld({ backend: 'turso', sources })
   try {
     const answers = await routeSet(world)
+    const doctor = await world.send('GET', '/api/system/integration-doctor')
+    assert.ok(doctor.status === 200 && doctor.text.includes('The database is reachable.') && !doctor.text.includes('D1'), `the integration check names no other database: ${doctor.status} ${doctor.text.slice(0, 300)}`)
     const before = world.server.stats.pipelines
     await world.cron('*/5 * * * *')
     assert.ok(world.server.stats.pipelines > before, 'the cron tick read Turso')

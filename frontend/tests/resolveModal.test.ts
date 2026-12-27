@@ -387,7 +387,7 @@ await run('PASS resolve modal: loading, one close, dirty guard, blockers, remove
     srOnly: ['Before:', 'After:', 'Before:', 'Empty', 'After:'],
     warnings: ['Stock-in #12 is finalized first'],
     note: true,
-    buttons: ['Close', 'Resolve', 'Back'],
+    buttons: ['Resolve', 'Back'],
   }, 'the confirm shows before -> after, every required row (D1), the warnings and the undo note')
   await click(`__ui.button(__ui.confirm(), 'Back')`)
   await until('back to the grid', `!__ui.confirm() && !__ui.primary().disabled`)

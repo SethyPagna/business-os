@@ -120,6 +120,8 @@ check('drawer SQL and its JS twin agree: legacy dollars, split dollars, split ri
   ]
   const insert = db.prepare('INSERT INTO returns VALUES (?,?,?,?,?,?)')
   for (const row of rows) insert.run(...row)
+  db.exec(`ALTER TABLE returns ADD COLUMN refund_payments TEXT; ALTER TABLE returns ADD COLUMN refund_rate REAL;
+    ALTER TABLE returns ADD COLUMN refund_cash_usd REAL; ALTER TABLE returns ADD COLUMN refund_cash_khr REAL`)
   const read = db.prepare(`SELECT id, total_refund_usd, total_refund_khr, owed_reduction_usd, refund_currency,
       ${shift.refundDrawerUsdSql('returns')} AS usd, ${shift.refundDrawerKhrSql('returns')} AS khr,
       ${split.returnDebtLoweredSql('returns')} AS lowered FROM returns ORDER BY id`).all()
@@ -130,6 +132,13 @@ check('drawer SQL and its JS twin agree: legacy dollars, split dollars, split ri
     const twin = split.refundCashOut(row)
     assert.deepEqual([twin.usd, twin.khr], [Number(Number(row.usd).toFixed(4)), row.khr], `JS twin of row ${row.id}`)
   }
+  // A return that names its methods (0345) says itself what was cash; the older columns, still written for a rollback, no longer decide it.
+  db.exec(`INSERT INTO returns(id,total_refund_usd,total_refund_khr,refund_currency,sale_id,refund_payments,refund_rate,refund_cash_usd,refund_cash_khr) VALUES
+    (21,12.5,51250,'USD',2,'[{"method":"ABA","amount_usd":12.5,"amount_khr":0,"cash":0}]',4100,0,0),
+    (22,12.5,51250,'USD',2,'[{"method":"ABA","amount_usd":10,"amount_khr":0,"cash":0},{"method":"Cash","amount_usd":0,"amount_khr":10200,"cash":1}]',4100,0,10200),
+    (23,12.5,51250,'KHR',2,'[{"method":"ABA","amount_usd":0,"amount_khr":51250,"cash":0}]',4100,0,0)`)
+  const named = db.prepare(`SELECT id, ${shift.refundDrawerUsdSql('returns')} AS usd, ${shift.refundDrawerKhrSql('returns')} AS khr FROM returns WHERE id > 20 ORDER BY id`).all()
+  assert.deepEqual(named.map((row) => [row.id, row.usd, row.khr]), [[21, 0, 0], [22, 0, 10200], [23, 0, 0]], 'only the cash parts leave the drawer')
   db.close()
 })
 

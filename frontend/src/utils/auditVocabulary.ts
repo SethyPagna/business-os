@@ -68,6 +68,9 @@ export const AUDIT_ACTION_LABELS: Record<string, [string, string]> = {
   read_switch_set: ['read_switch_changed', 'Switch updated'],
   // 6.0.2085: an administrator's rebuild of a range of the stored daily sales totals (POST /api/system/sales-daily/rebuild) writes this action under the 'system' entity.
   sales_daily_rebuild: ['sales_daily_rebuilt', 'Daily sales totals rebuilt'],
+  // A return or a cancelled sale brought a removed product back; taking its units away again removed it again.
+  product_removal_undo: ['audit_product_back', 'Product back on the list'],
+  product_removal_redo: ['audit_product_removed_again', 'Product removed again'],
 }
 
 /**
@@ -114,6 +117,7 @@ export const AUDIT_ENTITY_LABELS: Record<string, [string, string]> = {
   backup: ['backup', 'Backup'],
   read_switch: ['read_switches_title', 'Read switches'],
   note: ['note', 'Note'],
+  portal_submission: ['customer_photo', 'Customer photo'],
   file: ['files', 'Library'],
   audit_log: ['audit_log', 'Audit Log'],
   system: ['system', 'System'],

@@ -33,7 +33,7 @@
 //   routes/inventory.ts's disclosure comment.
 import type { D1Compat } from './db'
 import { receivingBranchAssertion } from './receivingBranch'
-import { dateToBatchCode, normalizeTypedDate } from './batchCode'
+import { dateToBatchCode, isStorableDate, normalizeTypedDate } from './batchCode'
 import { businessToday } from './businessDateWindow'
 import { addMoney4, multiplyMoney4, nullableMoney4, roundMoney4, sellingPriceCeilCent } from './moneyPrecision'
 import { buildInClause, selectInChunks } from './sqlBinding'
@@ -208,6 +208,8 @@ export type ReceiveBatchPlanInput = {
   expiryDate?: string | null
   receivedDate?: string | null
   notes?: string | null
+  /** Who gives `notes`: named in the history row of a note this delivery replaces. */
+  noteActor?: { id: number | null; name: string | null }
   batchId?: number | null
   supplierId?: number | null
   supplierName?: string | null
@@ -385,6 +387,18 @@ export function planReceiveBatchStock(input: ReceiveBatchPlanInput): ReceiveBatc
   const batchIdSql = explicitBatch
     ? '@batchId'
     : `(SELECT id FROM product_batches WHERE variant_product_id = ${productIdSql} AND batch_key = @batchKey)`
+  // The note this delivery replaces stays in the received date's history, read in the same save just before it is overwritten.
+  // Only sent when there is a new note and the received date can already exist: a new one costs nothing extra.
+  const mayReplaceNote = params.notesProvided === 1 && (explicitBatch || !input.receiptLotTarget || input.receiptLotTarget.existingBatchId != null)
+  const replacedNote: StockWriteStatement[] = !mayReplaceNote ? [] : [{
+    sql: `INSERT INTO audit_logs(user_id,user_name,action,entity,entity_id,details,table_name,record_id,old_value,new_value)
+      SELECT @noteActorId,@noteActorName,'batch_update','product_batch',CAST(lot.id AS TEXT),
+        json_object('source','receipt','product_id',lot.variant_product_id,'lot_code',lot.lot_code),
+        'product_batch',CAST(lot.id AS TEXT),json_object('notes',lot.notes),json_object('notes',@notes)
+      FROM product_batches lot WHERE lot.variant_product_id=${productIdSql} AND ${explicitBatch ? 'lot.id=@batchId' : 'lot.batch_key=@batchKey'}
+        AND TRIM(COALESCE(lot.notes,''))<>'' AND lot.notes IS NOT @notes`,
+    params: { ...params, noteActorId: input.noteActor?.id ?? null, noteActorName: input.noteActor?.name ?? null },
+  }]
   return {
     productIdSql,
     batchIdSql,
@@ -424,6 +438,7 @@ export function planReceiveBatchStock(input: ReceiveBatchPlanInput): ReceiveBatc
           ) END`,
         params,
       }]),
+      ...replacedNote,
       metadata,
       {
         sql: `INSERT INTO branch_batch_stock (batch_id, branch_id, quantity)
@@ -662,6 +677,7 @@ export async function receiveBatchStock(db: D1Compat, input: {
   // month-first read here would contradict the screen that produced it.
   receivedDate?: string | null
   notes?: string | null
+  noteActor?: ReceiveBatchPlanInput['noteActor']
   // Explicit existing batch chosen by the person (Inventory's add-stock
   // batch picker) -- when given, this always wins over date matching;
   // must actually belong to productId (see validation below) so a caller
@@ -702,6 +718,7 @@ export async function receiveBatchStock(db: D1Compat, input: {
   const receivedAt = normalizeTypedDate(input.receivedDate) || businessToday()
   // Goods that have arrived are never dated ahead (one day for a fast clock). Imports and a replayed receipt do not pass here.
   if (!input.historicalReceiptReplay && input.batchId == null && Date.parse(receivedAt) - Date.parse(businessToday()) > 86_400_000) throw new Error('The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។')
+  if (!input.historicalReceiptReplay && input.expiryDate && !isStorableDate(input.expiryDate)) throw new Error('The expiry date cannot be read. មិនអាចអានកាលបរិច្ឆេទផុតកំណត់បានទេ។')
   let receiptLotTarget: ReceiptLotTarget | undefined
   if (input.historicalReceiptReplay && input.batchId == null) throw new Error('Historical receipt replay requires its recorded batch')
   if (!input.provenanceKey && !input.historicalReceiptReplay) receiptLotTarget = await prepareReceiptLotTarget(db, input)

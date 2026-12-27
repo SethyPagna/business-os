@@ -1,4 +1,5 @@
-import { executeStockTransaction, stockTransactionStatementCount } from './stockTransaction'
+import { stockTransactionStatementCount } from './stockTransaction'
+import { executeGoodsMove, goodsOrigins, productListVersions, strandedDateRefusal, type GoodsOrigin, type ProductNotes } from './removedProducts'
 import { productStockGuardStatement, productStockGuardError } from './productStockGuard'
 import { getDb, type D1Compat } from './db';
 import type { Env } from '../index';
@@ -237,6 +238,14 @@ async function rowsIn<T>(db: D1Compat, ids: number[], sql: (marks: string) => st
         throw new SaleBulkError('Selection exceeds the single-query bound.', 400);
     return db.prepare(sql(ids.map(() => '?').join(','))).all<T>(ids);
 }
+/** What these sales give back to the shelf and the held lots, and what they take. */
+function goodsMoved(members: readonly Member[], sign: 1 | -1): { back: GoodsOrigin[]; away: GoodsOrigin[] } {
+    const sides = members.map(member => goodsOrigins(`sale:${member.id}`, member.receipt, [
+        ...member.stock.map(move => ({ product: move.product, date: move.batch, quantity: move.quantity * sign })),
+        ...member.batches.map(move => ({ product: move.product, date: move.batch, quantity: move.quantity * sign })),
+    ]));
+    return { back: sides.flatMap(side => side.back), away: sides.flatMap(side => side.away) };
+}
 function scalar(row: Row): Row { return Object.fromEntries(fields.map(k => [k, row[k] ?? null])); }
 function bounded(statements: StockStatement[], snapshot: Snapshot, eventsBytes = 0) {
     try {
@@ -356,9 +365,11 @@ function auditStatement(user: SessionUser, operationId: string, direction: strin
     return { sql: 'INSERT INTO audit_logs(user_id,user_name,action,entity,entity_id,details,table_name,record_id,new_value) VALUES(@uid,@name,@action,\'sale\',@id,@details,\'sales\',@id,@details)', params: { uid: user.id, name: actorSnapshot(user), action: direction, id: operationId, details: JSON.stringify({ kind: BULK_STATUS_KIND, count }) } };
 }
 // W3 Slice A: a route awaits the bump before its response and hands the announce to waitUntil, in that order. notifyBulkStatus keeps both for the History replay.
-export async function bumpBulkStatus(env: Env) {
-    await bumpVersions(env, ['sales', 'stock']);
+export async function bumpBulkStatus(env: Env, moved: ProductNotes = {}) {
+    await bumpVersions(env, ['sales', 'stock', ...productListVersions(moved)]);
 }
+/** A stored answer does not say whether a removed product came back, so the kept product lists go to be sure. */
+const listsAfterLostAnswer = (env: Env) => bumpVersions(env, ['products']);
 export async function announceBulkStatus(env: Env) {
     await Promise.allSettled((['sales', 'products', 'inventory', 'returns', 'fees'] as const).map(channel => broadcast(env, channel, { action: 'update' })));
 }
@@ -378,6 +389,7 @@ export async function applySaleBulkStatus(env: Env, user: SessionUser, raw: Row,
     if (previous) {
         if (previous.request_json !== canonical)
             fail('Request id was already used with different data.');
+        await listsAfterLostAnswer(env);
         return JSON.parse(String(previous.receipt_json));
     }
     // A lost fee is paid out of the drawer: its riel is whole 100-riel notes (owner, 27 Oct 2026). Asked after the receipt
@@ -633,27 +645,32 @@ export async function applySaleBulkStatus(env: Env, user: SessionUser, raw: Row,
     statements.push(auditStatement(user, operationId, 'sale_status_bulk', changedIds.length), { sql: 'DELETE FROM sale_bulk_guards', params: {} });
     bounded(statements, snapshot, recordEvents?.eventsBytes || 0);
     try {
-        const results = await (members.some(member => member.stock.length > 0) ? executeStockTransaction(db, statements, 'retry') : db.batch(statements));
+        const { results, notes } = members.some(member => member.stock.length > 0)
+            ? await executeGoodsMove(db, statements, { user, policy: 'retry', ...goodsMoved(members, 1) }) : { results: await db.batch(statements), notes: {} };
         announceStockTaken(members);
-        return { ...receipt, actionHistoryId: Number(results[historyStatementIndex].meta.last_row_id) };
+        return { ...receipt, actionHistoryId: Number(results[historyStatementIndex].meta.last_row_id), ...notes };
     }
     catch (error) {
         const retry = await db.prepare('SELECT request_json,receipt_json FROM sale_bulk_operations WHERE actor_id=@actor AND request_id=@request').get<Row>({ actor: user.id, request: request.client_request_id });
         if (retry?.request_json === canonical) {
             // Committed, only the answer was lost: the alert may never have run, and its claim keys make a second run safe.
             announceStockTaken(members);
+            await listsAfterLostAnswer(env);
             return JSON.parse(String(retry.receipt_json));
         }
         const activeGuard = productStockGuardError(error)
 
         if (activeGuard) throw activeGuard
         refuseDamagedStock(error);
-        if (/constraint/i.test(String(error)))
+        if (/constraint/i.test(String(error))) {
+            const stranded = await strandedDateRefusal(db, goodsMoved(members, 1).back);
+            if (stranded) throw stranded;
             fail('Sale or stock changed. The entire group was rejected; refresh before retrying.');
+        }
         throw error;
     }
 }
-export async function replaySaleBulkStatus(env: Env, user: SessionUser, direction: 'undo' | 'redo', historyId: number, generation: unknown, payload: Row) {
+export async function replaySaleBulkStatus(env: Env, user: SessionUser, direction: 'undo' | 'redo', historyId: number, generation: unknown, payload: Row): Promise<ProductNotes> {
     permission(user);
     if (!Number.isSafeInteger(generation) || Number(generation) < 0)
         fail('Refresh history before replaying this group.');
@@ -698,7 +715,10 @@ export async function replaySaleBulkStatus(env: Env, user: SessionUser, directio
     statements.push(auditStatement(user, String(op.id), `action_${direction}`, moved.length), { sql: 'DELETE FROM sale_bulk_guards', params: {} });
     bounded(statements, snapshot, recordEvents?.eventsBytes || 0);
     try {
-        await (snapshot.members.some(member => member.stock.length > 0) ? executeStockTransaction(db, statements, 'retry') : db.batch(statements));
+        if (snapshot.members.some(member => member.stock.length > 0))
+            return (await executeGoodsMove(db, statements, { user, policy: 'retry', ...goodsMoved(snapshot.members, sign) })).notes;
+        await db.batch(statements);
+        return {};
     }
     catch (error) {
         const activeGuard = productStockGuardError(error)

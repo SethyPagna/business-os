@@ -1,7 +1,8 @@
 // The current-password step-up dialog (useConfirmDialog.askForPassword) must never trap staff:
 //   - a wrong password keeps the dialog open, shows the refusal inline, clears the field and puts focus back on it;
 //   - the rate limit (429) shows its text and keeps Cancel available;
-//   - success closes it; Cancel / Escape close it (a way out) and answer false.
+//   - success closes it; Cancel closes it (a way out) and answers false. Escape and a tap outside call the same
+//     onClose from Modal (questionsAnswerCancel.test.ts).
 // The real hook is transpiled and driven against a tiny hooks runtime (no DOM in this suite), with ConfirmDialog
 // replaced by a component that just records the props the hook gave it.
 import assert from 'node:assert/strict'
@@ -24,7 +25,6 @@ const react = {
   useState: (initial: unknown) => { const i = cursor++; if (!(i in slots)) slots[i] = initial; return [slots[i], (v: unknown) => { slots[i] = typeof v === 'function' ? (v as any)(slots[i]) : v; rerender() }] },
   useRef: (initial: unknown) => { const i = cursor++; if (!(i in slots)) slots[i] = { current: initial }; return slots[i] },
   useCallback: (fn: unknown) => fn,
-  // Effects run for real: the hook's Escape handler is registered through useEffect and must be driven by a key event.
   useEffect: (fn: () => unknown, deps?: unknown[]) => {
     const i = cursor++; const prev = slots[i] as { deps?: unknown[]; cleanup: () => void } | undefined
     if (prev && deps && prev.deps && deps.every((d, k) => Object.is(d, prev.deps![k]))) return
@@ -60,6 +60,7 @@ const stubs: Record<string, unknown> = {
   '../../app/AppContextCore.tsx': { useApp: () => ({ t: (key: string) => key }) },
   './ConfirmDialog': { __esModule: true, default: DialogStub },
   './Sentences.tsx': { __esModule: true, default: SentencesStub },
+  './fieldMarks.tsx': { RequiredMark: () => null },
 }
 new Function('exports', 'require', 'module', outputText)(loaded.exports, (id: string) => (id in stubs ? stubs[id] : require(id)), loaded)
 
@@ -164,7 +165,7 @@ await runTest('the window under a question never hears its Escape, whichever nod
   }
 })
 
-await runTest('while an attempt is in flight Escape and the X do nothing, and the dialog still resolves true when the write commits', async () => {
+await runTest('while an attempt is in flight Cancel, Escape and a tap outside do nothing, and the dialog still resolves true when the write commits', async () => {
   render()
   let release: (v: string | null) => void = () => {}
   let committed = false
@@ -174,9 +175,9 @@ await runTest('while an attempt is in flight Escape and the X do nothing, and th
   type('right-one')
   dialog()!.props.onConfirm()
   assert.equal(dialog()!.props.working, true, 'attempt is in flight')
-  pressEscape()
+  dialog()!.props.onClose()
   await new Promise((r) => setTimeout(r, 5))
-  assert.equal(settledEarly, undefined, 'Escape must not answer cancelled while the write can still commit')
+  assert.equal(settledEarly, undefined, 'nothing may answer cancelled while the write can still commit')
   assert.ok(dialog(), 'still open')
   // A second submit in the same tick (Enter then click) must not start another attempt.
   dialog()!.props.onConfirm()
@@ -199,7 +200,7 @@ await runTest('a second submit before the first attempt settles runs the attempt
   assert.equal(calls, 1)
 })
 
-await runTest('the dialog hands the working flag to the Modal as closeDisabled (source pin; the Modal disables the X on it)', async () => {
+await runTest('the dialog hands the working flag to the Modal as closeDisabled (source pin; the Modal refuses every dismissal on it)', async () => {
   const dialogSource = fs.readFileSync(new URL('../src/components/shared/ConfirmDialog.tsx', import.meta.url), 'utf8')
   assert.match(dialogSource, /closeDisabled=\{working\}/)
 })

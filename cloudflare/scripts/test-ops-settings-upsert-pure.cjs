@@ -722,6 +722,13 @@ async function main() {
     assert.ok(result.report.problems.includes('readback-value-mismatch'), 'the read-back shows nothing landed')
     assert.deepStrictEqual(snapshot(dbO, mod.TIMESTAMP), before)
     assert.ok(result.lines.some(([t, v]) => t === 'cloudflare error code: {code}' && v.code === 7500))
+    // Turso: a write that may have been saved is called unknown, read back and never sent again.
+    reset(dbO, fx)
+    const lost = fakeD1(guard, dbO, { beforeWrite: () => ({ code: 1, stdout: '', stderr: '', timedOut: false, unknown: true }) })
+    const maybe = await mod.runTask({ apply: true, rawInput: fx.input, allowList: ALLOW, d1: lost.d1, context: CONTEXT })
+    const said = maybe.lines.map(([template, values]) => common.formatPublic(template, values))
+    assert.ok(!maybe.ok && said.includes('write: UNKNOWN') && said.includes('whether it was saved is unknown; read the ledger first'), said.join(' | '))
+    assert.strictEqual(lost.calls.length, 3, 'read, one write, read back')
     // A statement D1 itself rejects rolls the whole request back.
     reset(dbO, fx)
     dbO.db.exec('CREATE TRIGGER ops_test_refuse BEFORE INSERT ON audit_logs BEGIN SELECT RAISE(ABORT, \'refused\'); END')

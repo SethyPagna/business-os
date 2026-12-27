@@ -21,6 +21,7 @@ export const DEFAULT_RECEIPT_TEMPLATE: NormalizedReceiptTemplate = {
   show_phone: true,
   show_email: false,
   show_tax_id: true,
+  show_license_number: true,
   show_receipt_number: true,
   show_date: true,
   show_cashier: true,

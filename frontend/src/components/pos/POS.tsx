@@ -59,7 +59,7 @@ import {
   buildVariantChildrenByParentId,
   buildVisibleProductCards,
   getVariantChoices as getVariantChoicesForProduct,
-  resolveCartPriceValues,
+  resolveCartPriceValues, addsNothingForWantOfDollars,
   getCartLineId,
   findMatchingCartLineIndex,
   applyManualDiscount,
@@ -1399,10 +1399,14 @@ export default function POS() {
   const searchIndexGeneration = useProductSearchIndex(isActive)
   const searchTooShort = isProductSearchTooShort(debouncedProductSearch)
   const lastSearchParamsKeyRef = useRef('{}')
+  // The metrics label of the text search; kept out of the key so the index finishing its load sends nothing again.
+  const searchLabelRef = useRef<Record<string, string>>({})
   const productSearchParamsKey = useMemo(
     () => {
       if (isProductSearchTooShort(debouncedProductSearch)) return lastSearchParamsKeyRef.current
-      const key = JSON.stringify(productSearchRequest(debouncedProductSearch, { mode: searchMode }).params)
+      const request = productSearchRequest(debouncedProductSearch, { mode: searchMode })
+      searchLabelRef.current = request.label
+      const key = JSON.stringify(request.params)
       lastSearchParamsKeyRef.current = key
       return key
     },
@@ -1532,6 +1536,7 @@ export default function POS() {
           page: productPage,
           pageSize: productPageSize,
           ...(JSON.parse(productSearchParamsKey) as Record<string, string>),
+          ...searchLabelRef.current,
           searchMode,
           category: categoryFilter === 'all' ? '' : categoryFilter,
           brand: brandFilter === 'all' ? '' : brandFilter,
@@ -2793,6 +2798,8 @@ export default function POS() {
         } : {}),
       } as CartLineRecord]
     }
+    // Said only when the line went in and it really adds nothing.
+    if (addsNothingForWantOfDollars(product, priceValues.applied_price_usd)) notify(t('pos_no_usd_price'), 'warning')
     patchActive({ cart: newCart, money_precision_version: version })
     // Clear + refocus the search only on desktop -- both exist for the
     // barcode-scanner workflow (scan -> item added -> search cleared ->

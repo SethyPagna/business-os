@@ -18,7 +18,7 @@ const PORTAL_FAQ_KEYS = new Set(['customer_portal_faq_items', 'customer_portal_f
 const PORTAL_ABOUT_KEYS = new Set(['customer_portal_about_title', 'customer_portal_about_content', 'customer_portal_about_blocks', 'customer_portal_show_about', 'customer_portal_about_image', 'customer_portal_about_image_alt'])
 const BUSINESS_IDENTITY_KEYS = new Set([
   'business_name', 'business_legal_name', 'business_registration_number',
-  'business_phone', 'business_address', 'business_email', 'tax_id', 'business_website',
+  'business_phone', 'business_address', 'business_email', 'tax_id', 'license_number', 'business_website',
   'ui_app_favicon_image', 'ui_app_favicon_fit', 'ui_app_favicon_zoom', 'ui_app_favicon_position_x', 'ui_app_favicon_position_y',
 ])
 

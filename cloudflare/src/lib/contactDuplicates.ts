@@ -1,6 +1,6 @@
 import type { D1Compat } from './db'
 import { parseAllStoredContactOptions, parseStoredContactOptions, serializeContactOptions, type ContactOptionMode } from './contactOptions'
-import { canonicalizePhone } from './phone'
+import { canonicalizePhone, foldPhoneDigits } from './phone'
 import { buildInClause, chunkForBinding } from './sqlBinding'
 
 // Duplicate detection for customers/suppliers/delivery_contacts, backing
@@ -274,15 +274,17 @@ export function normalizePhone(value: unknown): string | null {
 // Anything else (dual numbers, foreign, partials, garbage) is preserved
 // exactly as typed, the migration's "preserved as-is" rule.
 export function formatPhoneP8(value: unknown): string {
-  const raw = String(value ?? '').trim()
-  if (!raw) return raw
+  const typed = String(value ?? '').trim()
+  if (!typed) return typed
+  // A number is stored in 0-9; anything that is not a plain number stays as typed.
+  const raw = foldPhoneDigits(typed)
   if (/^0\d{2} \d{3} \d{3,4}$/.test(raw)) return raw
   const digits = raw.replace(/\D/g, '')
   // Reject mixed content: if stripping separators dropped anything beyond
   // spaces/dashes/dots/parens/plus, this isn't a plain phone -- preserve.
-  if (raw.replace(/[\d\s().+-]/g, '') !== '') return raw
+  if (raw.replace(/[\d\s().+-]/g, '') !== '') return typed
   const national = /^855\d{8,9}$/.test(digits) ? `0${digits.slice(3)}` : digits
-  if (!/^0\d{8,9}$/.test(national)) return raw
+  if (!/^0\d{8,9}$/.test(national)) return typed
   return `${national.slice(0, 3)} ${national.slice(3, 6)} ${national.slice(6)}`
 }
 

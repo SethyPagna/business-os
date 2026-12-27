@@ -223,6 +223,7 @@ export function TaggedStockActionModal({ action, tr, notify, onClose, onDone }: 
       title={`${title} — ${tag}`}
       onClose={onClose}
       size="sm"
+      closeDisabled={saving}
       // Only the typed reason can be lost, and it cannot outlive this dialog.
       unsavedChanges={{ dirty: reason.trim().length > 0 }}
     >
@@ -250,9 +251,6 @@ export function TaggedStockActionModal({ action, tr, notify, onClose, onDone }: 
           {tr('stock_tagged_excluded_hint', 'Held stock: counted here but never in the group stock total, and never offered to a sale.', 'ស្តុករក្សាទុក៖ រាប់នៅទីនេះ ប៉ុន្តែមិនរាប់ក្នុងស្តុកសរុបរបស់ក្រុម និងមិនអាចលក់បានទេ។')}
         </p>
         <div className="flex justify-end gap-2">
-          <button type="button" className="btn-secondary px-3 text-xs" disabled={saving} onClick={onClose}>
-            {tr('cancel', 'Cancel')}
-          </button>
           <button
             type="button"
             className={`${kind === 'dispose' ? 'btn-danger' : 'btn-primary'} px-3 text-xs`}
