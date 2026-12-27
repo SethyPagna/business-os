@@ -85,6 +85,7 @@ export default function StatsStrip({
   layout = 'wrap',
   rangeDisabled = false,
   summary,
+  cardsControl,
   className = '',
 }: {
   cards: StatCardDef[]
@@ -116,6 +117,8 @@ export default function StatsStrip({
    * outside button stats" (user, Aug 31): the key figure stays on screen
    * without opening the fold. */
   summary?: ReactNode
+  /** A control that changes what the cards show; above them, so only while the strip is open. */
+  cardsControl?: ReactNode
   className?: string
 }) {
   const tr = (key: string, fallback: string): string => {
@@ -168,6 +171,7 @@ export default function StatsStrip({
       )}
       {summary ? <div className="mt-1 min-w-0 truncate text-[11px] text-gray-500 dark:text-gray-400">{summary}</div> : null}
 
+      {statsOpen && cardsControl ? <div className="mt-1.5 flex justify-end">{cardsControl}</div> : null}
       {statsOpen ? (
         // ONE cards row for every card count. Each card is sized to its own
         // content (2-up on phones via w-[calc(50%-…)], ~10rem from sm up),

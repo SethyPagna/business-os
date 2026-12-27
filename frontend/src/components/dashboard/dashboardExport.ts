@@ -96,6 +96,7 @@ export interface DashboardExportContext {
   topMode: string
   translateOr: (key: string, fallback: string) => string
   profitLabel: string
+  profitLines: Array<{ key: string; color: string; label: string; dash?: string }>
 }
 
 // Report figures are displayed money: the nearest cent (owner, 24 Sep 2026), not the selling-price round-up.
@@ -146,6 +147,10 @@ function buildDashboardKpiRows(ctx: DashboardExportContext): Row[] {
     ...(typeof ctx.summary?.stock_value_usd === 'number' ? [{ Section: 'KPI', Metric: 'Stock Value (USD)', Value: priceCsv(ctx.summary.stock_value_usd), Period: 'current inventory' }] : []),
     ...(hasCost ? [{ Section: 'KPI', Metric: 'COGS (USD)', Value: priceCsv(metricTotals.cost_usd), Period: ctx.rangeLabel }] : []),
     // L4: a cost viewer's profit arrives on goods alone (revenue - cost), and is named so.
+    ...(typeof metricTotals.removal_loss_usd === 'number' ? ([
+      ['Broken (USD)', metricTotals.removal_loss_broken_usd], ['Lost (USD)', metricTotals.removal_loss_lost_usd], ['Loss, not sorted (USD)', metricTotals.removal_loss_unsorted_usd],
+      ['Losses, stock removed (USD)', metricTotals.removal_loss_usd], ['Revenue incl. losses (USD)', metricTotals.revenue_after_losses_usd], ['Profit incl. losses (USD)', metricTotals.profit_after_losses_usd],
+    ] as const).filter(([, value]) => typeof value === 'number').map(([Metric, value]) => ({ Section: 'KPI', Metric, Value: priceCsv(value), Period: ctx.rangeLabel })) : []),
     ...(hasProfit ? [{ Section: 'KPI', Metric: (metricTotals as Record<string, unknown>).profit_excludes_delivery === true ? 'Est. Profit excl. delivery (USD)' : 'Est. Profit (USD)', Value: priceCsv(metricTotals.profit_usd), Period: ctx.rangeLabel }] : []),
     ...(typeof metricTotals.profit_without_not_paid_usd === 'number' ? [{ Section: 'KPI', Metric: 'Est. Profit paid only (USD)', Value: priceCsv(metricTotals.profit_without_not_paid_usd), Period: ctx.rangeLabel }] : []),
     { Section: 'KPI', Metric: 'Transactions', Value: metricTotals.tx_count || 0, Period: ctx.rangeLabel },
@@ -213,6 +218,17 @@ function buildDashboardManifestEntries(ctx: DashboardExportContext): Row[] {
   ]
 }
 
+/** Stock losses of a period, at cost; no columns for a person who may not see them. */
+function lossColumns(d: Row, money: (value: unknown) => unknown): Row {
+  if (typeof d.removal_loss_usd !== 'number') return {}
+  const after = (value: unknown) => money((Number(value) || 0) - Number(d.removal_loss_usd))
+  return {
+    Broken_USD: money(d.removal_loss_broken_usd), Lost_USD: money(d.removal_loss_lost_usd), Loss_Not_Sorted_USD: money(d.removal_loss_unsorted_usd), Losses_USD: money(d.removal_loss_usd),
+    Revenue_Incl_Losses_USD: after(d.revenue_usd),
+    ...(typeof d.profit_usd === 'number' ? { Profit_Incl_Losses_USD: after(d.profit_usd) } : {}),
+  }
+}
+
 function buildDashboardSalesRows(ctx: DashboardExportContext): Row[] {
   return (ctx.analytics?.periodData || []).map((d) => ({
     Period: d.date || d.period || '',
@@ -224,6 +240,7 @@ function buildDashboardSalesRows(ctx: DashboardExportContext): Row[] {
     Revenue_USD: splitCsv(d.revenue_usd),
     ...(typeof d.cost_usd === 'number' ? { COGS_USD: splitCsv(d.cost_usd) } : {}),
     ...(typeof d.profit_usd === 'number' ? { Profit_USD: splitCsv(d.profit_usd) } : {}),
+    ...lossColumns(d, splitCsv),
     Tx: d.count || 0,
   }))
 }
@@ -365,6 +382,7 @@ export function exportDashboardSalesChart(ctx: DashboardExportContext): void {
     Revenue_USD: d.revenue_usd || 0,
     ...(typeof d.cost_usd === 'number' ? { COGS_USD: d.cost_usd } : {}),
     ...(typeof d.profit_usd === 'number' ? { Profit_USD: d.profit_usd } : {}),
+    ...lossColumns(d, (value) => Math.round((Number(value) || 0) * 10_000) / 10_000),
     Tx: d.count || 0,
   }))
   downloadXLSX(`dashboard-sales-${ctx.exportStamp}.xlsx`, rows)
@@ -452,11 +470,7 @@ export async function exportDashboardPackage(ctx: DashboardExportContext): Promi
         subtitle: 'Visible period comparison',
         props: {
           data: ctx.chartData,
-          lines: [
-            { key: 'revenue_usd', color: '#2563eb', label: ctx.translateOr('revenue', 'Revenue') || 'Revenue' },
-            { key: 'cost_usd', color: '#dc2626', label: ctx.translateOr('cogs', 'COGS') || 'COGS' },
-            { key: 'profit_usd', color: '#16a34a', label: ctx.profitLabel },
-          ],
+          lines: ctx.profitLines,
         },
       }] : []),
       {

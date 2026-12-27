@@ -9,6 +9,8 @@ interface LineDefinition {
   key: string
   label?: string
   color?: string
+  /** SVG dash pattern: a sum is drawn dashed over the lines it is made of. */
+  dash?: string
 }
 
 interface LineChartProps {
@@ -207,7 +209,7 @@ export default function LineChart({ data, lines }: LineChartProps) {
                   <polygon points={areaPoints} fill={`url(#line-area-${line.key})`} />
                 </>
               ) : null}
-              <polyline points={pts} fill="none" stroke={color} strokeWidth={isCompact ? 2.8 : 3} strokeLinejoin="round" strokeLinecap="round" />
+              <polyline points={pts} fill="none" stroke={color} strokeDasharray={line.dash} strokeWidth={isCompact ? 2.8 : 3} strokeLinejoin="round" strokeLinecap="round" />
               {chartData.length <= 31 && chartData.map((datum, index) => {
                 const value = Number(datum[line.key]) || 0
                 const isHovered = tooltip?.idx === index

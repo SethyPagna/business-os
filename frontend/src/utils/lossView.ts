@@ -1,0 +1,175 @@
+import { useSyncExternalStore } from 'react'
+
+// Stock that left without a sale, at cost: broken, lost, or an old removal nobody sorted (owner, 27 Dec 2026).
+// Dashboard, Reports and Sales share one choice, "Include losses": revenue and profit as sold, or with the losses taken off. It is kept on the device.
+// The server sends the figures only to a person who may see cost; without them there is no loss, no switch and no other label anywhere.
+
+type Row = Record<string, unknown>
+type Translate = (key: string, fallback: string, khmerFallback?: string) => string
+
+export const INCLUDE_LOSSES_STORAGE_KEY = 'bos:ui:include-losses'
+const CHANGED = 'bos:include-losses'
+let chosen: boolean | null = null
+
+export function readIncludeLosses(): boolean {
+  if (chosen !== null) return chosen
+  try {
+    return window.localStorage.getItem(INCLUDE_LOSSES_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function writeIncludeLosses(include: boolean): void {
+  chosen = include
+  try {
+    window.localStorage.setItem(INCLUDE_LOSSES_STORAGE_KEY, include ? '1' : '0')
+  } catch {
+    // Storage is blocked: the choice holds until the page is closed.
+  }
+  window.dispatchEvent(new Event(CHANGED))
+}
+
+function subscribe(notify: () => void): () => void {
+  const fromOtherTab = (event: StorageEvent) => {
+    if (event.key !== INCLUDE_LOSSES_STORAGE_KEY && event.key !== null) return
+    chosen = null
+    notify()
+  }
+  window.addEventListener(CHANGED, notify)
+  window.addEventListener('storage', fromOtherTab)
+  return () => {
+    window.removeEventListener(CHANGED, notify)
+    window.removeEventListener('storage', fromOtherTab)
+  }
+}
+
+export function useIncludeLosses(): boolean {
+  return useSyncExternalStore(subscribe, readIncludeLosses, () => false)
+}
+
+export interface LossFigures {
+  usd: number
+  brokenUsd: number
+  lostUsd: number
+  unsortedUsd: number
+  qty: number
+  brokenQty: number
+  lostQty: number
+  unsortedQty: number
+  /** Removed rows without a recorded cost: not in the money. */
+  unvalued: number
+}
+
+const amount = (value: unknown): number => Number(value) || 0
+
+/** null when the server sent no loss figures: not allowed, or not known for this range. Never a made-up 0. An older server sends the sum alone: not sorted. */
+export function lossFiguresOf(totals: unknown): LossFigures | null {
+  const row = totals as Row | null | undefined
+  if (typeof row?.removal_loss_usd !== 'number') return null
+  const usd = row.removal_loss_usd, qty = amount(row.removal_loss_qty)
+  const sorted = typeof row.removal_loss_broken_usd === 'number'
+  return {
+    usd, qty,
+    brokenUsd: amount(row.removal_loss_broken_usd), lostUsd: amount(row.removal_loss_lost_usd), unsortedUsd: sorted ? amount(row.removal_loss_unsorted_usd) : usd,
+    brokenQty: amount(row.removal_loss_broken_qty), lostQty: amount(row.removal_loss_lost_qty), unsortedQty: sorted ? amount(row.removal_loss_unsorted_qty) : qty,
+    unvalued: amount(row.removal_loss_unvalued_rows),
+  }
+}
+
+export function lossLabels(tr: Translate) {
+  return {
+    include: tr('include_losses', 'Include losses', 'រួមខាតបង់'),
+    broken: tr('loss_broken', 'Broken', 'ខូច'),
+    lost: tr('loss_lost', 'Lost', 'បាត់'),
+    unsorted: tr('loss_unsorted', 'Loss, not sorted', 'ខាតបង់ មិនទាន់ចាត់ប្រភេទ'),
+    losses: tr('rpt_removal_loss', 'Losses (stock removed)', 'ខាតបង់ (ស្តុកដកចេញ)'),
+    revenue: tr('rpt_revenue_after_losses', 'Revenue incl. losses', 'ចំណូលរួមខាតបង់'),
+    profit: tr('rpt_profit_after_losses', 'Profit incl. losses', 'ចំណេញរួមខាតបង់'),
+  }
+}
+
+/** Broken and Lost always; "not sorted" only while an old removal still waits for its group. */
+export function lossGroupRows(losses: LossFigures, tr: Translate): Array<{ key: string; label: string; usd: number; qty: number }> {
+  const label = lossLabels(tr)
+  return [
+    { key: 'broken', label: label.broken, usd: losses.brokenUsd, qty: losses.brokenQty },
+    { key: 'lost', label: label.lost, usd: losses.lostUsd, qty: losses.lostQty },
+    ...(losses.unsortedUsd || losses.unsortedQty ? [{ key: 'unsorted', label: label.unsorted, usd: losses.unsortedUsd, qty: losses.unsortedQty }] : []),
+  ]
+}
+
+/** The Losses card of Dashboard and Sales. */
+export function lossCard(losses: LossFigures, incl: { revenueUsd: number; profitUsd: number }, tr: Translate, fmtUsd: (value: number) => string) {
+  const label = lossLabels(tr), groups = lossGroupRows(losses, tr)
+  const units = (qty: number) => tr('loss_units', '{count} units', '{count} ឯកតា').replace('{count}', String(qty))
+  const unvalued = losses.unvalued ? tr('rpt_note_removal_unvalued', '{count} removed row(s) had no recorded cost').replace('{count}', String(losses.unvalued)) : ''
+  return {
+    label: label.losses,
+    value: fmtUsd(losses.usd),
+    sub: groups.map((group) => `${group.label} ${fmtUsd(group.usd)}`).join(' | '),
+    details: [
+      ...groups.map((group) => ({ label: group.label, value: `${fmtUsd(group.usd)} · ${units(group.qty)}` })),
+      { label: label.losses, value: `${fmtUsd(losses.usd)} · ${units(losses.qty)}${unvalued ? ` (${unvalued})` : ''}` },
+      { label: label.revenue, value: fmtUsd(incl.revenueUsd) },
+      { label: label.profit, value: fmtUsd(incl.profitUsd) },
+    ],
+  }
+}
+
+export interface LossChartFields {
+  shown_revenue_usd?: number
+  shown_profit_usd?: number
+  removal_loss_usd?: number
+  removal_loss_broken_usd?: number
+  removal_loss_lost_usd?: number
+  removal_loss_unsorted_usd?: number
+}
+
+const EMPTY_PERIOD = { count: 0, tx_count: 0, revenue_usd: 0, gross_sales_usd: 0, refund_usd: 0, cost_usd: 0, profit_usd: 0 }
+
+/**
+ * The rows of the graph with their losses. A period with a removal and no sale gets a row of its own; every other row keeps its figures.
+ * shown_revenue_usd and shown_profit_usd are what the lines draw: as sold, or with the losses of that period taken off.
+ */
+export function chartRowsWithLosses<T extends { period?: string }>(rows: T[], periods: unknown, include: boolean): Array<T & LossChartFields> {
+  const list = Array.isArray(periods) ? (periods as Row[]).filter((row) => row && typeof row.period === 'string') : null
+  if (!list) return rows
+  const losses = new Map(list.map((row) => [row.period as string, lossFiguresOf(row)]))
+  const known = new Set(rows.map((row) => row.period))
+  const alone = [...losses.keys()].filter((period) => !known.has(period)).map((period) => ({ ...EMPTY_PERIOD, period, date: period }) as unknown as T)
+  return [...rows, ...alone].sort((a, b) => String(a.period ?? '').localeCompare(String(b.period ?? ''))).map((row) => {
+    const loss = losses.get(String(row.period ?? '')) ?? null
+    const taken = include ? loss?.usd ?? 0 : 0
+    const { revenue_usd: revenue, profit_usd: profit } = row as Row
+    return {
+      ...row,
+      removal_loss_usd: loss?.usd ?? 0,
+      removal_loss_broken_usd: loss?.brokenUsd ?? 0,
+      removal_loss_lost_usd: loss?.lostUsd ?? 0,
+      removal_loss_unsorted_usd: loss?.unsortedUsd ?? 0,
+      shown_revenue_usd: amount(revenue) - taken,
+      ...(typeof profit === 'number' ? { shown_profit_usd: profit - taken } : {}),
+    }
+  })
+}
+
+export interface LossChartLine { key: string; color: string; label: string; dash?: string }
+
+/** The lines of the profit graph, for the screen, its legend and the export. Broken, Lost and their sum are drawn with the switch off or on. */
+export function profitChartLines(
+  rows: LossChartFields[], include: boolean, labels: { revenue: string; cogs: string; profit: string }, tr: Translate,
+): LossChartLine[] {
+  const seesLosses = rows.some((row) => typeof row.removal_loss_usd === 'number'), label = lossLabels(tr), taken = seesLosses && include
+  return [
+    { key: seesLosses ? 'shown_revenue_usd' : 'revenue_usd', color: '#2563eb', label: taken ? label.revenue : labels.revenue },
+    { key: 'cost_usd', color: '#64748b', label: labels.cogs },
+    { key: seesLosses ? 'shown_profit_usd' : 'profit_usd', color: '#16a34a', label: taken ? label.profit : labels.profit },
+    ...(seesLosses ? [
+      { key: 'removal_loss_broken_usd', color: '#d97706', label: label.broken },
+      { key: 'removal_loss_lost_usd', color: '#7c3aed', label: label.lost },
+      ...(rows.some((row) => row.removal_loss_unsorted_usd) ? [{ key: 'removal_loss_unsorted_usd', color: '#be185d', label: label.unsorted }] : []),
+      { key: 'removal_loss_usd', color: '#dc2626', label: label.losses, dash: '6 4' },
+    ] : []),
+  ]
+}
