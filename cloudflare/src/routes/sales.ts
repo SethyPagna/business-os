@@ -2,6 +2,7 @@ import { executeStockTransaction, stockTransactionStatementCount } from '../lib/
 import { loyaltyAccrualSql, loyaltyPointsEnabled as isLoyaltyEnabled } from '../lib/loyaltyEligibility'
 import { checkPointsDiscount } from '../lib/pointsRedemptionRule'
 import { productStockGuardAnswer, productStockGuardError } from '../lib/productStockGuard'
+import { executeGoodsMove, goodsOrigins, movementsIn, strandedDateRefusal, type ProductNotes } from '../lib/removedProducts'
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { acquisitionCostResponses, canViewAcquisitionCosts } from '../lib/acquisitionCostAccess'
 import { broadcast } from '../durable-objects/broadcastHub'
@@ -3108,8 +3109,11 @@ app.patch('/:id/status', async (c) => {
       saleId: Number(id), before: oldStatus, after: writtenStatus, response: directStatusResponse,
     }, settlementEventBytes + statusEventBytes, SALE_STATUS_BATCH_MAX_STATEMENTS)
   }
+  const goods = goodsOrigins(`sale:${Number(id)}`, sale.receipt_number || null, movementsIn(statements))
+  let productNotes: ProductNotes = {}
   try {
-    const results = await (writesStock ? executeStockTransaction(db, statements, 'retry') : db.batch(statements))
+    const { results, notes } = writesStock ? await executeGoodsMove(db, statements, { user, policy: 'retry', ...goods }) : { results: await db.batch(statements), notes: {} }
+    productNotes = notes
     if (settlementResponse && settlementHistoryIndex >= 0) {
       settlementResponse.actionHistoryId = Number(results[settlementHistoryIndex]?.meta?.last_row_id || 0)
     }
@@ -3136,9 +3140,12 @@ app.patch('/:id/status', async (c) => {
       }
     }
     const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+    if (stockGuard) return c.json(productStockGuardAnswer(stockGuard), 409)
     const damagedRefusal = soldDamagedLotRefusal(error)
     if (damagedRefusal) return c.json(damagedRefusal, 409)
+    const soldDates = (regularItems as Array<SaleItemRow & { allocations?: SaleItemAllocation[] }>).flatMap((item) => [Number(item.batch_id), ...(item.allocations ?? []).map((row) => row.batch_id)])
+    const stranded = /constraint/i.test(message) ? await strandedDateRefusal(db, goods.back.map((origin) => ({ ...origin, dates: soldDates }))) : null
+    if (stranded) return c.json(productStockGuardAnswer(stranded), 409)
     if (/guard_value/i.test(message)) {
       return c.json({ error: 'This sale changed while the status update was being prepared. Refresh and try again.', code: 'write_conflict' }, 409)
     }
@@ -3222,7 +3229,7 @@ app.patch('/:id/status', async (c) => {
   // S4-2: echo the skip back so the client can badge the sale immediately
   // (and so a scripted caller can assert the flag actually took effect).
   const statusPayload = skipStock ? { ...payload, stock_skipped: 1 } : payload
-  return c.json(statusPayload)
+  return c.json({ ...statusPayload, ...productNotes })
 })
 
 // PATCH /api/sales/:id/customer -- attach/detach a customer or membership on
