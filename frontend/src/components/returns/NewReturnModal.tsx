@@ -415,6 +415,8 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
   // dismissing the list (Escape, or a pick) does not also throw away rows the
   // operator may want back on the next keystroke.
   const [suggestions, setSuggestions] = useState<ReceiptSuggestion[]>([])
+  // The typed text the list on screen answers: Enter must not open a receipt found for what was typed before.
+  const suggestionsForRef = useRef('')
   const [suggestOpen, setSuggestOpen] = useState(false)
   const [suggestLoading, setSuggestLoading] = useState(false)
   const [suggestIndex, setSuggestIndex] = useState(-1)
@@ -485,6 +487,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
             RECEIPT_SUGGEST_TIMEOUT_MS,
           )
           if (!isTrackedRequestCurrent(suggestRequestRef, requestId)) return
+          suggestionsForRef.current = query
           setSuggestions(rows)
           setSuggestOpen(true)
           setSuggestIndex(rows.length > 0 ? 0 : -1)
@@ -748,15 +751,16 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
   const handleSearch = async () => {
     const query = searchQuery.trim()
     if (!query) return
-    if (suggestIndex >= 0 && suggestions[suggestIndex]) {
-      await openSaleForReturn(suggestions[suggestIndex].id)
+    const listed = suggestionsForRef.current === query ? suggestions : []
+    if (suggestIndex >= 0 && listed[suggestIndex]) {
+      await openSaleForReturn(listed[suggestIndex].id)
       return
     }
-    if (suggestions.length === 1) {
-      await openSaleForReturn(suggestions[0].id)
+    if (listed.length === 1) {
+      await openSaleForReturn(listed[0].id)
       return
     }
-    if (suggestions.length > 1) {
+    if (listed.length > 1) {
       setSuggestOpen(true)
       notify(T('receipt_pick_one', 'Several receipts match. Pick the one you mean from the list.'), 'info')
       return
@@ -768,6 +772,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
         'Receipt lookup',
         RECEIPT_SUGGEST_TIMEOUT_MS,
       )
+      suggestionsForRef.current = query
       setSuggestions(rows)
       setSuggestIndex(rows.length > 0 ? 0 : -1)
       if (rows.length === 1) {

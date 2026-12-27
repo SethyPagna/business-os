@@ -2587,6 +2587,16 @@ app.post('/bulk-price-adjust', async (c) => {
     ? (direction === 'decrease' ? `${field} > 0` : `${field} IS NOT NULL`)
     : (direction === 'decrease' || skipZero) ? `COALESCE(${field}, 0) > 0` : '1=1'
 
+  // A cut never takes a price down to 0: the whole catalogue keeps no list of old prices and there is no Undo.
+  const toZero = direction === 'decrease'
+    ? fields.filter((field) => !field.startsWith('cost_price_'))
+      .map((field) => `(COALESCE(${field}, 0) > 0 AND ROUND(${field} + @delta, ${field.endsWith('_khr') ? 0 : 2}) <= 0)`).join(' OR ')
+    : ''
+  if (toZero) {
+    const zero = await db.prepare(`SELECT COUNT(*) AS n FROM products WHERE is_active = 1 AND (${toZero})`).get<{ n: number }>({ delta })
+    if (zero?.n) return c.json({ error: `${zero.n} products would get a price of 0. Use a smaller amount. ផលិតផល ${zero.n} នឹងមានតម្លៃ 0។ សូមប្រើចំនួនតូចជាងនេះ។`, code: 'bulk_price_would_zero', count: zero.n }, 400)
+  }
+
   if (body.preview) {
     const where = fields.map((field) => `(${fieldCondition(field)})`).join(' OR ')
     const row = await db.prepare(`SELECT COUNT(*) AS n FROM products WHERE is_active = 1 AND (${where})`).get<{ n: number }>()
@@ -2646,6 +2656,8 @@ app.post('/bulk-price-adjust', async (c) => {
   claim.sql += ` WHERE NOT EXISTS (SELECT 1 FROM audit_logs prior WHERE prior.entity = 'product' AND prior.entity_id = 'bulk-price-adjust'
     AND prior.user_id = @user_id AND CASE WHEN json_valid(prior.details) THEN json_extract(prior.details, '$.client_request_id') END = @priorRequestId)`
   claim.params.priorRequestId = requestId
+  // A price lowered between the question above and this batch would still reach 0: then nothing is claimed or written.
+  if (toZero) { claim.sql += ` AND NOT EXISTS (SELECT 1 FROM products WHERE is_active = 1 AND (${toZero}))`; claim.params.delta = delta }
   statements.unshift(claim, ...(costConfirmation?.before ?? []))
   statements.push(...(costConfirmation?.after ?? []))
   statements.push({
