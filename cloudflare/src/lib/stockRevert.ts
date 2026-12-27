@@ -30,7 +30,6 @@ import { multiplyMoney4 } from './moneyPrecision'
 import { MOVEMENT_RETURN_REFERENCE_TYPES, movementReferenceKindSql } from './movementReference'
 import { STOCK_RECEIPT_MOVEMENT_TYPES, isStockInEditReference, stockInEditRange } from './stockInSessionsQuery'
 import { STOCK_CONDITION_TAGS, isDamagedLotReference, taggedReasonText } from './stockCondition'
-import { DATED_STOCK_COUNT_REASON } from './datedStockCountImport'
 import { FREE_GOODS_REASON_NOTE } from './stockReceiptGate'
 import { findConsumingBlocker, type StockRefusalDetails } from './stockRefusalBlocker'
 import { addressedStatements, landingLotId, requestBranchEffect, type RedirectTarget } from './branchRedirectWrite'
@@ -304,7 +303,7 @@ const LOTS_NOT_RECORDED_REFUSAL = 'Cannot revert: this removal did not record wh
 
 // Byte-identical to datedStockCountImport.ts's DATED_STOCK_COUNT_REASON, duplicated so this module imports nothing new
 // (pinned by test-ops-branch-exceeds-lots-pure.cjs).
-const DATED_STOCK_COUNT_REASON = 'Dated stock count import'
+export const DATED_STOCK_COUNT_REASON = 'Dated stock count import'
 
 // A dated count stamps every movement it writes at midnight of its count day (datedStockCountApply.ts, `${date} 00:00:00`), so the
 // reason text alone is not enough: /adjust and the CSV import take a free-text reason, and an old removal typed with this exact text

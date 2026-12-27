@@ -55,6 +55,8 @@ import { sellingPriceCeilCent } from './moneyPrecision'
 import type { D1Compat } from './db'
 import type { ResolvedDatedCountRow, UnresolvedDatedCountRow } from './datedStockCountResolve'
 import { validateCanonicalImportBranchIds, withCanonicalImportBranchWriteGuard } from './importBranchAuthority'
+export { refusedRowNumbers } from './importNumbers'
+export { PRODUCT_DISCOUNT_PRICE_REFUSAL } from './productDiscountGate'
 
 export type DatedCountDecisionAction = 'create_new' | 'link_variant' | 'create_child' | 'skip'
 
