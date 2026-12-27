@@ -75,7 +75,8 @@ const itemsOf = (r) => (r.json && r.json.items) || []
 const body = (r) => JSON.stringify(r.json)
 
 // What Products sends for a scope, and the Inventory Check parameters that mean the same thing.
-const PRODUCTS_BASE = (page, size, sort, extra = '') => `/api/products/search?page=${page}&pageSize=${size}&searchMode=smart&sort=${sort}&include=branch_stock,images,batches,tagged_lots${extra}`
+// Spelled as the page sends it (URLSearchParams writes a comma as %2C): the key of a kept answer keeps the spelling (6.0.3992).
+const PRODUCTS_BASE = (page, size, sort, extra = '') => `/api/products/search?${new URLSearchParams(`page=${page}&pageSize=${size}&searchMode=smart&sort=${sort}&include=branch_stock,images,batches,tagged_lots${extra}`)}`
 const SCOPES = [
   ['default', '', PRODUCTS_BASE(1, 50, 'created_desc')],
   ['step', 'page=2&pageSize=5', PRODUCTS_BASE(2, 5, 'created_desc')],
@@ -113,7 +114,7 @@ const FIELDS = {
 }
 const PAGE = { admin: true, checker: true, stockOnly: false, receivedOnly: false, blind: false }
 // The same Products URL with the lots token in its include parameter (not in its key).
-const withLots = (url) => url.replace("include=branch_stock,images,batches,tagged_lots", "include=branch_stock,images,batches,tagged_lots,lots")
+const withLots = (url) => url.replace('%2Ctagged_lots', '%2Ctagged_lots%2Clots')
 const ledger = /recorded_ordinary_quantity|ordinary_totals|stock_schema_epoch|inventoryBranchId|inventoryProductIds|stock_diagnostics/
 
 ;(async () => {
