@@ -275,7 +275,7 @@ import {
 } from '../lib/productWrites'
 import { actorSnapshot, actorId } from '../lib/actorSnapshot'
 import { branchRedirectTarget } from '../lib/branchRedirectWrite'
-import { createProductWithInitialStock, productCreateDestination, productCreateErrorResponse, prepareProductMoneyWrite, readProductMoneyPlan, ProductMoneyWriteError, PRODUCT_MONEY_PLAN, PRODUCT_MONEY_VERSION } from '../lib/productWrites'
+import { createProductWithInitialStock, productCreateDestination, productCreateErrorResponse, prepareProductMoneyWrite, readProductMoneyPlan, ProductMoneyWriteError, PRODUCT_MONEY_PLAN, PRODUCT_MONEY_VERSION, keepProductEditChanges, productFieldClashes, productClashSentence, keepRestorableProductFields, seenFromOwnLastEdit, type ProductFieldChange } from '../lib/productWrites'
 export {
   PRODUCT_SKIP_KEYS, nowIso, tableColumns, clampNegativeStockQuantity,
   cleanPayload, insertRow, updateRow, syncProductImageGallery, defaultBranchId,
@@ -3067,13 +3067,16 @@ async function identityFoldRefusal(
 // Everything a product edit may carry: what the editor, the bulk editor, Undo/Redo, the image-only view and Promotions
 // send and edit, then the request's own control keys (never written to the row). Anything else in the body -- the rest of
 // the row a form re-sends, a figure, a stamp, a search or status column -- is ignored.
+const PRODUCT_EDIT_CONTROL_KEYS = new Set([
+  'expectedUpdatedAt', 'expected_updated_at', 'updated_at', 'updatedAt', 'client_request_id', 'device_name', 'device_tz', 'client_time', 'userId', 'userName', '__rename_scope',
+])
 const PRODUCT_UPDATE_FIELDS = new Set([
   'name', 'sku', 'barcode', 'category', 'categories', 'brand', 'brands', 'unit', 'description', 'tag_label', 'supplier', 'custom_fields',
   'selling_price_usd', 'selling_price_khr', 'wholesale_price_usd', 'wholesale_price_khr',
   'cost_price_usd', 'cost_price_khr', 'purchase_price_usd', 'purchase_price_khr',
   'discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_label', 'discount_badge_color', 'discount_starts_at', 'discount_ends_at',
   'low_stock_threshold', 'out_of_stock_threshold', 'expiry_date', 'expiry_alert_days', 'image_path', 'image_gallery', 'is_group', 'parent_id',
-  'expectedUpdatedAt', 'expected_updated_at', 'updated_at', 'updatedAt', 'client_request_id', 'device_name', 'device_tz', 'client_time', 'userId', 'userName', '__rename_scope',
+  ...PRODUCT_EDIT_CONTROL_KEYS,
   // Server-owned: a client that sends either is refused by prepareProductMoneyWrite.
   PRODUCT_MONEY_VERSION, PRODUCT_MONEY_PLAN,
 ])
@@ -3100,6 +3103,11 @@ app.put('/:id', async (c) => {
   if (getActionTier(user, 'products', 'edit') === 'none' && !isImageOnlyEdit) {
     return c.json({ error: 'You do not have permission to perform this action' }, 403)
   }
+  // The values the person saw when they opened the product (see keepProductEditChanges). Absent from an older page.
+  const seen = body.seen && typeof body.seen === 'object' && !Array.isArray(body.seen) ? body.seen as Record<string, unknown> : null
+  // Undo / Redo (keepRestorableProductFields). An older page's has no `seen`; only it sends is_group or parent_id.
+  const olderRestore = !seen && ('is_group' in body || 'parent_id' in body)
+  const restoring = body.restore === true || olderRestore
   // After the gates above, which judge the body as sent.
   for (const key of Object.keys(body)) if (!PRODUCT_UPDATE_FIELDS.has(key)) delete body[key]
   // RET-B F2: an edit never writes stock (lib/productWrites.ts
@@ -3133,7 +3141,36 @@ app.put('/:id', async (c) => {
     if (refusal) return c.json({ success: false, code: refusal.code, error: refusal.message }, 409)
     throw error
   }
-  const expectedProductUpdatedAt = getExpectedUpdatedAt(body)
+  // With `seen` the edit is judged field by field and the row's time stamp is not asked: every sale moves it.
+  // Hidden figures are named, never sent back.
+  const unseenValues = (changes: ProductFieldChange[]) => changes.map((change) => (
+    (!canViewAcquisitionCosts(user) && /cost|purchase/.test(change.field)) || (!canViewSupplier(user) && change.field === 'supplier') ? { field: change.field } as ProductFieldChange : change))
+  let kept: ProductFieldChange[] = []
+  let stillHeld: Record<string, unknown> | null = null
+  if (restoring) {
+    const wrote = seen ?? await seenFromOwnLastEdit(c.env, Number(id), user.id, body)
+    const restored = await keepRestorableProductFields(c.env, Number(id), body, wrote)
+    kept = unseenValues(restored.kept)
+    stillHeld = restored.stored
+    body.seen = Object.fromEntries(Object.keys(restored.stored).map((field) => [field, wrote[field]]))
+    // Nothing left to put back: answered here, so no right is asked and nothing is written.
+    if (![...PRODUCT_UPDATE_FIELDS].some((field) => !PRODUCT_EDIT_CONTROL_KEYS.has(field) && Object.prototype.hasOwnProperty.call(body, field))) {
+      const item = await getDb(c.env).prepare('SELECT * FROM products WHERE id = @id').get<Record<string, unknown>>({ id })
+      if (!item) return c.json({ error: 'Product not found or unchanged' }, 404)
+      return c.json({ item: normalProductRow(item), success: true, unchanged: true, kept })
+    }
+  } else if (seen) {
+    keepProductEditChanges(body, seen)
+    const judged = await productFieldClashes(c.env, Number(id), body, body.seen as Record<string, unknown>)
+    const clashes = unseenValues(judged.clashes)
+    if (clashes.length) {
+      const current = await getDb(c.env).prepare('SELECT id, name, barcode, updated_at FROM products WHERE id = @id').get<Record<string, unknown>>({ id })
+      return c.json({ success: false, code: 'write_conflict', conflict: true, entity: 'product', error: `Somebody else changed: ${productClashSentence(clashes)}. Nothing was saved.`,
+        changed: clashes, current, actualUpdatedAt: current?.updated_at ?? null }, 409)
+    }
+    stillHeld = judged.stored
+  }
+  const expectedProductUpdatedAt = seen || restoring ? null : getExpectedUpdatedAt(body)
   if (expectedProductUpdatedAt) {
     const currentForConflict = await getDb(c.env)
       .prepare('SELECT id, name, barcode, updated_at FROM products WHERE id = @id')
@@ -3401,7 +3438,7 @@ app.put('/:id', async (c) => {
     if (pendingId != null) {
       // A group rename carried above is already written: queueing the rest of the edit must not hide it.
       if (renamedProductIds.length) await bumpVersion(c.env, 'products')
-      return c.json({ success: true, pending: true, pendingActionId: pendingId }, 202)
+      return c.json({ success: true, pending: true, pendingActionId: pendingId, ...(restoring ? { kept } : {}) }, 202)
     }
   }
 
@@ -3435,6 +3472,7 @@ app.put('/:id', async (c) => {
       .prepare(`SELECT ${productAuditColumns.map((column) => `"${column}"`).join(', ')} FROM products WHERE id = @id`)
       .get<Record<string, unknown>>({ id })
     : null
+  if (stillHeld) body.guard = stillHeld
   try { await updateRow(c.env, 'products', id, body, { id: actorId(user), name: actorSnapshot(user) }) } catch (error) {
     const stockError = productStockGuardError(error)
     if (stockError) return c.json({ success: false, code: stockError.code, error: stockError.message }, 409)
@@ -3500,7 +3538,7 @@ app.put('/:id', async (c) => {
   }
   await bumpVersion(c.env, 'products')
   c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update', id }))
-  return c.json({ item: isImageOnlyEdit ? restrictToImageOnlyFields(item as Record<string, unknown>, getMergedPermissions(user)) : normalProductRow(item as Record<string, unknown>), success: true })
+  return c.json({ item: isImageOnlyEdit ? restrictToImageOnlyFields(item as Record<string, unknown>, getMergedPermissions(user)) : normalProductRow(item as Record<string, unknown>), success: true, ...(restoring ? { kept } : {}) })
 })
 
 app.delete('/:id', async (c) => {

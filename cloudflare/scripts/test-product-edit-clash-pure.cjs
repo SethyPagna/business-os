@@ -1,0 +1,110 @@
+// A product edit is judged by the fields the person saw and is changing, not by the row's time stamp, on the REAL routes
+// over every migration: a sale while the form is open, another person's change while it is open, approval after a sale,
+// approval after a price change.
+// Run: node scripts/test-product-edit-clash-pure.cjs
+const assert = require('node:assert/strict')
+const { createProductsRouteHarness } = require('./harness/load_products_route.cjs')
+const { seedStockFixture } = require('./harness/seed-stock-fixture.cjs')
+
+const owner = { id: 1, username: 'owner', name: 'Owner', permissions: '{"all":true}' }
+let h
+h = createProductsRouteHarness({ user: owner, overrides: { '../lib/reviewGate': { maybeQueueForReview: (...args) => h.load('lib/reviewGate.ts').maybeQueueForReview(...args) } } })
+const raw = h.raw
+const reviews = h.load('routes/reviewQueue.ts').default
+const run = (sql) => raw.prepare(sql).run({})
+const DB = { prepare: (sql) => raw.prepare(sql), batch: (items) => raw.batch(items.map((item) => ({ sql: item.sql, params: item._params ?? item.params }))) }
+const send = async (app, method, path, body) => {
+  const res = await app.request(`http://local${path}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, { DB }, { waitUntil: () => {}, passThroughOnException: () => {} })
+  return { status: res.status, json: await res.json() }
+}
+const row = (id) => raw.prepare('SELECT * FROM products WHERE id=@id').get({ id })
+let sales = 0
+const sell = (id) => seedStockFixture(raw, () => run(`UPDATE products SET stock_quantity=stock_quantity-1, updated_at='2026-12-27 10:00:0${++sales}' WHERE id=${id}`))
+const otherPerson = (id, set) => seedStockFixture(raw, () => run(`UPDATE products SET ${set}, updated_at='2026-12-27 11:00:00' WHERE id=${id}`))
+function product(id) {
+  seedStockFixture(raw, () => run(`INSERT INTO products(id,name,name_key,barcode,unit,description,category,stock_quantity,selling_price_usd,selling_price_khr,cost_price_usd,cost_price_khr,updated_at)
+    VALUES(${id},'Tea ${id}','tea ${id}','${id}','pcs','Green','Drinks',9,2,8000,1,4000,'2026-12-27 09:00:00')`))
+  return row(id)
+}
+// What the editor sends: the whole row it opened, the person's edits on top, and what it saw.
+const form = (opened, edits) => ({ ...opened, ...edits, expectedUpdatedAt: opened.updated_at, seen: { ...opened } })
+
+;(async () => {
+  // ---- a sale while the form is open ----
+  let opened = product(1)
+  sell(1)
+  let res = await send(h.app, 'PUT', '/1', form(opened, { description: 'Black', selling_price_usd: 3 }))
+  assert.equal(res.status, 200, JSON.stringify(res.json))
+  assert.deepEqual([row(1).description, row(1).selling_price_usd, row(1).stock_quantity], ['Black', 3, 8])
+
+  // ---- another person changes the price while the form is open ----
+  opened = product(2)
+  otherPerson(2, 'selling_price_usd=5')
+  res = await send(h.app, 'PUT', '/2', form(opened, { selling_price_usd: 3, description: 'Black' }))
+  assert.equal(res.status, 409)
+  assert.equal(res.json.code, 'write_conflict')
+  assert.deepEqual(res.json.changed, [{ field: 'selling_price_usd', from: 2, to: 5 }])
+  assert.match(res.json.error, /selling price \(USD\) from "2" to "5"/)
+  assert.deepEqual([row(2).selling_price_usd, row(2).description], [5, 'Green'], 'nothing was saved')
+  // The same press again is refused again: the old form never wins by being sent twice.
+  assert.equal((await send(h.app, 'PUT', '/2', form(opened, { selling_price_usd: 3 }))).status, 409)
+  // A field the person did not change keeps the other person's value.
+  res = await send(h.app, 'PUT', '/2', form(opened, { description: 'Black' }))
+  assert.equal(res.status, 200, JSON.stringify(res.json))
+  assert.deepEqual([row(2).selling_price_usd, row(2).description], [5, 'Black'])
+  // A clash in a detail is named too.
+  opened = product(3)
+  otherPerson(3, "description='Theirs'")
+  res = await send(h.app, 'PUT', '/3', form(opened, { description: 'Mine' }))
+  assert.deepEqual(res.json.changed, [{ field: 'description', from: 'Green', to: 'Theirs' }])
+
+  // An older page sends no `seen`: the stamp check stays.
+  opened = product(4)
+  sell(4)
+  res = await send(h.app, 'PUT', '/4', { description: 'Black', expectedUpdatedAt: opened.updated_at })
+  assert.equal(res.status, 409)
+
+  // ---- approval after a sale, and after a price change ----
+  const reviewer = { id: 2, username: 'staff', name: 'Staff', permissions: JSON.stringify({ products: 'review', product_cost_view: true, product_cost_edit: true }) }
+  const queue = async (id, edits, withSeen) => {
+    const before = row(id)
+    h.setUser(reviewer)
+    const body = withSeen ? form(before, edits) : { ...edits, expectedUpdatedAt: before.updated_at }
+    const queued = await send(h.app, 'PUT', `/${id}`, body)
+    h.setUser(owner)
+    assert.equal(queued.status, 202, JSON.stringify(queued.json))
+    return queued.json.pendingActionId
+  }
+  const approve = (pending) => send(reviews, 'POST', `/${pending}/approve`, {})
+  for (const [id, withSeen] of [[5, true], [6, false]]) {
+    product(id)
+    const pending = await queue(id, { selling_price_usd: 3, description: 'Black' }, withSeen)
+    sell(id)
+    res = await approve(pending)
+    assert.equal(res.status, 200, JSON.stringify(res.json))
+    assert.deepEqual([row(id).selling_price_usd, row(id).description, row(id).stock_quantity], [3, 'Black', 8])
+  }
+  product(7)
+  let pending = await queue(7, { selling_price_usd: 3 }, true)
+  otherPerson(7, 'selling_price_usd=5')
+  res = await approve(pending)
+  assert.equal(res.status, 409)
+  assert.equal(res.json.code, 'product_money_state_conflict')
+  assert.match(res.json.error, /selling price \(USD\) from "2" to "5"/)
+  assert.equal(row(7).selling_price_usd, 5)
+  product(8)
+  pending = await queue(8, { description: 'Mine' }, true)
+  otherPerson(8, "description='Theirs'")
+  res = await approve(pending)
+  assert.equal(res.status, 409)
+  assert.match(res.json.error, /description from "Green" to "Theirs"/)
+  assert.equal(row(8).description, 'Theirs')
+  product(9)
+  pending = await queue(9, { cost_price_usd: 2 }, true)
+  otherPerson(9, 'cost_price_usd=7')
+  res = await approve(pending)
+  assert.equal(res.status, 409)
+  assert.match(res.json.error, /cost price \(USD\)/)
+  assert.doesNotMatch(res.json.error, /"7"/, 'a cost is named, never printed')
+  console.log('PASS product edit clashes are judged by field')
+})().catch((error) => { console.error(error); process.exit(1) })

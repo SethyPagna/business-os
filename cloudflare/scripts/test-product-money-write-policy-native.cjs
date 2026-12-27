@@ -176,10 +176,11 @@ function seed(name = 'Existing') {
   assert.equal(row(nullable).cost_price_khr, null)
   const directRace = seed('Direct race')
   const directBefore = row(directRace)
-  beforeProductUpdate = () => seedFixture(raw, () => raw.prepare("UPDATE products SET updated_at='concurrent revision' WHERE id=?").run(directRace))
+  // A price changed between the read and the write refuses; a moved stamp alone (a sale) would not.
+  beforeProductUpdate = () => seedFixture(raw, () => raw.prepare("UPDATE products SET selling_price_usd=8, updated_at='concurrent revision' WHERE id=?").run(directRace))
   const directConflict = await request(products, 'PUT', `/${directRace}`, { cost_price_usd: 4, description: 'must not apply' })
   assert.equal(directConflict.body.code, 'product_money_state_conflict')
-  assert.deepEqual({ ...row(directRace) }, { ...directBefore, updated_at: 'concurrent revision' }, 'whole direct UPDATE is rejected, not only its cost column')
+  assert.deepEqual({ ...row(directRace) }, { ...directBefore, selling_price_usd: 8, updated_at: 'concurrent revision' },'whole direct UPDATE is rejected, not only its cost column')
   for (const body of [{ cost_price_usd: -.00004 }, { cost_price_usd: '-0.00004' }, { purchase_price_usd: -.00004 }, { purchase_price_khr: '-0.00004' }, { product_money_policy_version: 0 }, { product_money_policy_version: 2 }, { _product_money_write_plan: {} }]) {
     const before = row(id)
     assert.equal((await request(products, 'PUT', `/${id}`, body)).status, 400)

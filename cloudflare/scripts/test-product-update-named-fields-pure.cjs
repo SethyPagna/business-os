@@ -53,7 +53,8 @@ const put = async (body) => {
     discount_badge_color: '#112233', discount_starts_at: '2026-12-01', discount_ends_at: '2026-12-31',
     low_stock_threshold: 4, out_of_stock_threshold: 1, expiry_date: '2027-01-01', expiry_alert_days: 20,
   }
-  await put({ ...row(), ...edited, userId: 1, userName: 'Owner', expectedUpdatedAt: row().updated_at, client_request_id: 'edit-request-1' })
+  const { sku: _sku, parent_id: _parent, is_group: _group, ...formRow } = row() // ProductForm strips these three
+  await put({ ...formRow, ...edited,userId: 1, userName: 'Owner', expectedUpdatedAt: row().updated_at, client_request_id: 'edit-request-1' })
   const saved = row()
   for (const [column, value] of Object.entries(edited)) assert.equal(saved[column], value, column)
   assert.equal(saved.created_at, '2026-01-01 00:00:00')
@@ -61,13 +62,13 @@ const put = async (body) => {
   assert.equal(saved.client_request_id, 'original-request', 'the request id of an edit is not stored on the row')
   assert.equal(saved.name_normalized, 'tea two', 'search columns follow the name')
 
-  // ---- the bulk editor, Promotions, Undo/Redo, the image-only view ----
+  // ---- the bulk editor, Promotions, other named fields, the image-only view (Undo/Redo: test-product-undo-restore-pure) ----
   await put({ category: 'Bulk', unit: 'pcs', supplier: 'Mill', brand: 'Bulk Brand', low_stock_threshold: 9, updated_at: row().updated_at, expectedUpdatedAt: row().updated_at, userId: 1, userName: 'Owner' })
   assert.deepEqual(['category', 'unit', 'brand', 'low_stock_threshold'].map((c) => row()[c]), ['Bulk', 'pcs', 'Bulk Brand', 9])
   await put({ expectedUpdatedAt: row().updated_at, discount_enabled: 0, discount_type: 'fixed', discount_percent: 0, discount_amount_usd: 1, discount_amount_khr: 4000, discount_label: '', discount_badge_color: '#000000', discount_starts_at: null, discount_ends_at: null })
   assert.deepEqual(['discount_type', 'discount_amount_usd', 'discount_badge_color'].map((c) => row()[c]), ['fixed', 1, '#000000'])
-  await put({ sku: 'S2', custom_fields: '{"a":1}', purchase_price_usd: 2, cost_price_usd: 2, is_group: 0, parent_id: 55, image_gallery: [], image_path: null, userId: 1, userName: 'Owner' })
-  assert.deepEqual(['sku', 'custom_fields', 'cost_price_usd', 'purchase_price_usd', 'parent_id'].map((c) => row()[c]), ['S2', '{"a":1}', 2, 2, 55])
+  await put({ sku: 'S2', custom_fields: '{"a":1}', purchase_price_usd: 2, cost_price_usd: 2, image_gallery: [], image_path: null, userId: 1, userName: 'Owner' })
+  assert.deepEqual(['sku', 'custom_fields', 'cost_price_usd', 'purchase_price_usd'].map((c) => row()[c]), ['S2', '{"a":1}', 2, 2])
   run("UPDATE products SET image_path='/uploads/a.jpg' WHERE id=100")
   await put({ image_path: null })
   assert.ok(!row().image_path)
@@ -78,7 +79,8 @@ const put = async (body) => {
   // ---- every field the editor's form holds is named ----
   const read = (file) => fs.readFileSync(path.join(__dirname, '..', '..', file), 'utf8')
   const route = read('cloudflare/src/routes/products.ts')
-  const named = new Set([...route.match(/const PRODUCT_UPDATE_FIELDS = new Set\(\[([\s\S]*?)\n\]\)/)[1].replace(/\/\/.*$/gm, '').matchAll(/'([A-Za-z_]+)'/g)].map((m) => m[1]))
+  const listed = (name) => [...route.match(new RegExp(`const ${name} = new Set\\(\\[([\\s\\S]*?)\\n\\]\\)`))[1].replace(/\/\/.*$/gm, '').matchAll(/'([A-Za-z_]+)'/g)].map((m) => m[1])
+  const named = new Set([...listed('PRODUCT_EDIT_CONTROL_KEYS'), ...listed('PRODUCT_UPDATE_FIELDS')])
   const form = read('frontend/src/components/products/forms/ProductForm.tsx').match(/interface ProductFormState[^{]*\{([\s\S]*?)\r?\n\}/)[1]
   const notWritten = new Set(['stock_quantity', 'received_date', 'branch_stock', 'branch_id'])
   for (const [, field] of form.matchAll(/^ {2}(\w+)\?:/gm)) assert.ok(named.has(field) || notWritten.has(field), `ProductForm field ${field} is named`)

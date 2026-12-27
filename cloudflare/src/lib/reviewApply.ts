@@ -24,7 +24,7 @@ import { ordinaryBusinessMaintenanceGuard } from './businessMaintenanceGuard'
 import { audit, buildAuditStatement, changedFields } from './audit'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions } from './cache'
-import { createProductWithInitialStock, productCreateDestination, updateRow, syncProductImageGallery, readProductMoneyPlan, foldBarcodeInput, PRODUCT_MONEY_VERSION, PRODUCT_SKIP_KEYS, IMAGE_ONLY_METADATA_KEYS } from './productWrites'
+import { createProductWithInitialStock, productCreateDestination, updateRow, syncProductImageGallery, readProductMoneyPlan, foldBarcodeInput, PRODUCT_MONEY_VERSION, PRODUCT_SKIP_KEYS, IMAGE_ONLY_METADATA_KEYS, ProductMoneyWriteError, queuedProductEditClashes, productClashSentence } from './productWrites'
 import { foldCreateIntoExisting, foldCreateWithStockInWrite, type FoldDuplicate } from './createFold'
 import type { RedirectTarget } from './branchRedirectWrite'
 import { branchUpdateStatements, assertBranchExpectedState, BranchEditConflictError, isBranchEditGuardError, BranchApprovalReceiptError } from './branchWrites'
@@ -575,6 +575,9 @@ registerApplier('products', 'update', 'product', async (env, row, reviewer, wait
     ? await getDb(env).prepare('SELECT cost_price_usd, cost_price_khr, updated_at FROM products WHERE id = @id')
       .get<{ cost_price_usd: number | null; cost_price_khr: number | null; updated_at: string | null }>({ id })
     : null
+  // Say which field somebody else changed since the request was made (updateRow's own guard stays the atomic backstop).
+  const clashes = await queuedProductEditClashes(env, Number(id), body)
+  if (clashes.length) throw new ProductMoneyWriteError('product_money_state_conflict', `Changed since this edit was requested: ${productClashSentence(clashes)}. Reject it and submit a new edit.`)
   const changes = await updateRow(env, 'products', id, body, plannedMoney ? costActor : undefined,
     legacyCostBefore ? { before: legacyCostBefore, actor: costActor } : undefined)
   const appliedGroupRename = readProductMoneyPlan(body)?.group_rename
