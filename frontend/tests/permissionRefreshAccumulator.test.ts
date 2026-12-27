@@ -152,6 +152,8 @@ async function runExtractedHandlerCounts(events: Array<{ channel: string; reason
     handleUnauthorizedSession: async () => { counts.unauthorized += 1 },
     getStoredUserPayload: () => ({ id: 'me' }),
     loadSettings: async () => { counts.loadSettingsCalls += 1 },
+    settingsNews: { current: 0 },
+    setSettingsOwed: () => { counts.loadSettingsCalls += 1 }, // asks the server for them
     setSyncChannel: () => {},
   }
   vm.createContext(context)
