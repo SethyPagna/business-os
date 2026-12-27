@@ -34,7 +34,7 @@ import { parseReportExport, readRecordExport, recordExportTotals, reportExportSt
 import { localRangeClockError, isLocalRangeClock, localDateAtOrAfter, localDateAtOrBefore, localDateExpr } from '../lib/businessDateWindow'
 import { costViewProfit } from '../lib/reportProfitView'
 import { phoneSearchAccessOf } from '../lib/phoneAccess'
-import { salesOfMatchingCustomers } from '../lib/salesCustomerSearch'
+import { labelWithPresentCustomerNames, salesOfMatchingCustomers } from '../lib/salesCustomerSearch'
 import { customerLookupColumnSql, restrictedColumnSql, salesReportSearchMatcher, type PhoneSearchAccess } from '../lib/phoneSearchGuard'
 import { refundDrawerKhrSql, refundDrawerUsdSql } from '../lib/shiftReconciliation'
 import type { Env } from '../index'
@@ -575,6 +575,7 @@ app.get('/grouped', async (c) => {
     totalGroups = rows.length
   } else if ((SALES_GROUP_KEYS as readonly string[]).includes(by)) {
     const report = await getSalesGroupedReport(c.env, f, by as SalesGroupKey, limit)
+    if (by === 'customer') await labelWithPresentCustomerNames(getDb(c.env), report.rows)
     rows = report.rows.map((r) => gateTotals(r as unknown as Record<string, unknown>, isAdmin, canViewAcquisitionCosts(user), BUCKET_MONEY_PLACES, canViewCourierCost(user)))
     totalGroups = report.total_groups
     totals = gateTotals(report.totals as unknown as Record<string, unknown>, isAdmin, canViewAcquisitionCosts(user), BUCKET_MONEY_PLACES, canViewCourierCost(user))

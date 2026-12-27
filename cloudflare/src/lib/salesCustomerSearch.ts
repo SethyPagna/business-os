@@ -9,6 +9,16 @@ export function buildSalesCustomerMatchClause(rawSearch: unknown): ContactMatchC
   return buildContactMatchClause('customers', rawSearch, 'picker')
 }
 
+/** Puts the customer's present name on each row of the sales-by-customer report (row key "id:<customer id>"): a sale keeps the name it was made with. */
+export async function labelWithPresentCustomerNames(db: Pick<ReturnType<typeof getDb>, 'prepare'>, rows: Array<{ key: string; label: string }>): Promise<void> {
+  const ids = rows.flatMap((row) => (row.key.startsWith('id:') ? [Number(row.key.slice(3))] : []))
+  if (!ids.length) return
+  const present = await db.prepare(`SELECT 'id:' || id AS key, trim(name) AS name FROM customers WHERE id IN (SELECT value FROM json_each(@ids)) AND trim(COALESCE(name, '')) <> ''`)
+    .all<{ key: string; name: string }>({ ids: JSON.stringify(ids) })
+  const names = new Map(present.map((row) => [row.key, row.name]))
+  for (const row of rows) row.label = names.get(row.key) ?? row.label
+}
+
 /** The sales whose customer's present name or phone matches as salesReportSearchMatcher matches the ones on the sale. `search` is trimmed and lower-cased. */
 export async function salesOfMatchingCustomers(db: Pick<ReturnType<typeof getDb>, 'prepare'>, search: string): Promise<ReadonlySet<number>> {
   if (!search) return new Set()
