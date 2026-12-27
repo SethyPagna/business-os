@@ -83,7 +83,7 @@ const workDir = mkdtempSync(join(tmpdir(), 'bos-permission-flow-'))
 
 const server = await createServer({
   root, logLevel: 'error',
-  cacheDir: join(tmpdir(), 'business-os-scanner-live-camera-vite'),
+  cacheDir: join(tmpdir(), 'business-os-scanner-permission-flow-vite'),
   optimizeDeps: { include: ['react', 'react-dom/client', ...ZXING_DEEP_IMPORTS] },
   server: { host: '127.0.0.1', port: 0, fs: { allow: [root, realpathSync(join(root, 'node_modules'))] } },
   plugins: [{

@@ -22,6 +22,7 @@ import {
   getSyncToken,
 } from './httpState.ts'
 import { recordServerSignals } from './serverSignals.ts'
+import { announceProductNotes } from './productNotes.ts'
 import { invalidationsForChannelFamily, invalidationsForWritePath } from './writeInvalidation.ts'
 import { noteOwnWriteForBell } from './bellFreshness.ts'
 import { epochEchoCount } from './dataEpoch.ts'
@@ -1287,7 +1288,7 @@ async function apiFetchOnce(method: unknown, path: string, body?: unknown, timeo
     // Any API answer proves D1 is serving again.
     if (_d1LimitActive && path.startsWith('/api/')) setD1DailyLimit(false)
     const result = await res.json()
-    if (isMutation) invalidateAfterMutation(path)
+    if (isMutation) { invalidateAfterMutation(path); announceProductNotes(result) }
     if (establishesActor) {
       cookieUser = result?.user && typeof result.user === 'object' ? result.user : undefined
       ownerReconciliation = !!cookieUser

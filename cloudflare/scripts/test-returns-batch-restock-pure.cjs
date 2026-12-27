@@ -362,6 +362,19 @@ function seed() {
   seedRows(rawDb,()=>rawDb.prepare("INSERT INTO sales (id, branch_id) VALUES (1, 1)").run())
 }
 
+/** A return recorded without a sale, as only older versions could: made on sale line `line`, then taken off the sale. */
+async function oldReturnWithoutSale(line, reason, quantity) {
+  seedRows(rawDb,()=>rawDb.prepare('INSERT INTO sale_items (id, sale_id, product_id, quantity, branch_id) VALUES (?, 1, 1, ?, 1)').run([line, quantity]))
+  const created = await req('POST', '/', { sale_id: 1, reason, branch_id: 1, items: [{ sale_item_id: line, product_id: 1, quantity, return_to_stock: true, branch_id: 1 }] })
+  assert.strictEqual(created.status, 200, JSON.stringify(created.json))
+  seedRows(rawDb,()=>{
+    rawDb.prepare('UPDATE return_items SET sale_item_id=NULL WHERE return_id=?').run([created.json.id])
+    rawDb.prepare('UPDATE return_item_batch_allocations SET sale_item_id=NULL WHERE return_item_id IN (SELECT id FROM return_items WHERE return_id=?)').run([created.json.id])
+    rawDb.prepare('UPDATE returns SET sale_id=NULL WHERE id=?').run([created.json.id])
+  })
+  return created
+}
+
 function seedReplacementStock() {
   seedRows(rawDb,()=>rawDb.prepare('INSERT INTO branch_stock (product_id, branch_id, quantity) VALUES (2, 1, 10)').run())
   seedRows(rawDb,()=>rawDb.prepare('UPDATE products SET stock_quantity = 10 WHERE id = 2').run())
@@ -381,10 +394,26 @@ function seedReplacementStock() {
 // even though nothing here calls it.
 const fakeExecutionCtx = { waitUntil: (p) => { p?.catch?.(() => {}) }, passThroughOnException: () => {} }
 
+// A return belongs to a sale. A case that does not care which one gets its items sold on sale 1, at the price and in the number it returns; the same request again names the same lines.
+const soldFor = new Map()
+function onSaleOne(body) {
+  if ('sale_id' in body || !Array.isArray(body.items)) return body
+  const known = soldFor.get(body.client_request_id)
+  if (known && rawDb.prepare('SELECT 1 FROM sale_items WHERE id=?').get([known[0]])) return { ...body, sale_id: 1, items: body.items.map((item, index) => ({ sale_item_id: known[index], ...item })) }
+  const lines = body.items.map((item) => {
+    let id
+    seedRows(rawDb,()=>{ id = Number(rawDb.prepare(`INSERT INTO sale_items(sale_id,product_id,product_name,quantity,branch_id,applied_price_usd,applied_price_khr,cost_price_usd,cost_price_khr) VALUES(1,?,?,?,?,?,?,?,?)`)
+      .run([item.product_id, item.product_name ?? null, item.quantity, item.branch_id ?? null, item.applied_price_usd ?? null, item.applied_price_khr ?? null, item.cost_price_usd ?? null, item.cost_price_khr ?? null]).lastInsertRowid) })
+    return id
+  })
+  soldFor.set(body.client_request_id, lines)
+  return { ...body, sale_id: 1, items: body.items.map((item, index) => ({ sale_item_id: lines[index], ...item })) }
+}
+
 async function req(method, url, body) {
   let requestBody = body
   if (method === 'POST' && url === '/' && body && typeof body === 'object') {
-    requestBody = { client_request_id: body.client_request_id || `return-create-${crypto.randomUUID()}`, ...body }
+    requestBody = onSaleOne({ client_request_id: body.client_request_id || `return-create-${crypto.randomUUID()}`, ...body })
   }
   if (method === 'PATCH' && /^\/\d+$/.test(url) && body && typeof body === 'object') {
     const returnId = Number(url.slice(1))
@@ -710,9 +739,11 @@ async function main() {
 
   await check('return with no resolvable batch creates a dated return receipt lot', async () => {
     seed()
+    seedRows(rawDb,()=>rawDb.prepare('INSERT INTO sale_items (id, sale_id, product_id, quantity, branch_id) VALUES (1, 1, 1, 4, 1)').run())
     const { status, json } = await req('POST', '/', {
-      items: [{ product_id: 1, quantity: 4, return_to_stock: true, applied_price_usd: 10, branch_id: 1 }],
-      reason: 'Manual return, no sale on file',
+      sale_id: 1,
+      items: [{ sale_item_id: 1, product_id: 1, quantity: 4, return_to_stock: true, applied_price_usd: 10, branch_id: 1 }],
+      reason: 'Sold before received dates were kept',
     })
     assert.strictEqual(status, 200, JSON.stringify(json))
     const aggregateQty = rawDb.prepare('SELECT quantity FROM branch_stock WHERE product_id = 1 AND branch_id = 1').get().quantity
@@ -917,7 +948,7 @@ async function main() {
 
   await check('older unprepared return edits are refused with a refresh action and no mutation', async () => {
     seed()
-    const created = await req('POST', '/', { reason: 'Original', items: [{ product_id: 1, quantity: 1, return_to_stock: true, branch_id: 1 }] })
+    const created = await oldReturnWithoutSale(1, 'Original', 1)
     const before = rawDb.prepare('SELECT reason,updated_at FROM returns WHERE id=@id').get({ id: created.json.id })
     const missingId = await reqExact('PATCH', `/${created.json.id}`, { expected_updated_at: before.updated_at, reason: 'Rejected' })
     assert.strictEqual(missingId.status, 400)
@@ -938,11 +969,7 @@ async function main() {
 
   await check('status-unchanged and no-parent edits persist receipts without inventing sale events', async () => {
     seed()
-    const created = await req('POST', '/', {
-      reason: 'Manual no-parent return', branch_id: 1,
-      items: [{ product_id: 1, product_name: 'Widget', quantity: 2, return_to_stock: true }],
-    })
-    assert.strictEqual(created.status, 200, JSON.stringify(created.json))
+    const created = await oldReturnWithoutSale(1, 'Manual no-parent return', 2)
     const edited = await req('PATCH', `/${created.json.id}`, {
       client_request_id: 'return-edit-no-parent', reason: 'Manual edited',
       items: [{ product_id: 1, product_name: 'Widget', quantity: 1, return_to_stock: true }],
@@ -967,8 +994,8 @@ async function main() {
 
   await check('one request id is actor-scoped, target-bound, and safe under an interposed duplicate', async () => {
     seed()
-    const first = await req('POST', '/', { reason: 'First', items: [{ product_id: 1, quantity: 2, return_to_stock: true, branch_id: 1 }] })
-    const second = await req('POST', '/', { reason: 'Second', items: [{ product_id: 1, quantity: 1, return_to_stock: true, branch_id: 1 }] })
+    const first = await oldReturnWithoutSale(1, 'First', 2)
+    const second = await oldReturnWithoutSale(2, 'Second', 1)
     const stamp = rawDb.prepare('SELECT updated_at FROM returns WHERE id=@id').get({ id: first.json.id }).updated_at
     const frozen = {
       client_request_id: 'return-edit-shared-request', expected_updated_at: stamp, reason: 'Winner',
@@ -996,7 +1023,7 @@ async function main() {
 
   await check('receipt or event constraint failure rolls back the edit and leaves no scratch guards', async () => {
     seed()
-    const manual = await req('POST', '/', { reason: 'Original', items: [{ product_id: 1, quantity: 2, return_to_stock: true, branch_id: 1 }] })
+    const manual = await oldReturnWithoutSale(1, 'Original', 2)
     const manualBefore = rawDb.prepare('SELECT reason,updated_at FROM returns WHERE id=@id').get({ id: manual.json.id })
     const itemBefore = rawDb.prepare('SELECT quantity FROM return_items WHERE return_id=@id').get({ id: manual.json.id }).quantity
     corruptNextReturnReceipt = true
@@ -1467,11 +1494,10 @@ async function main() {
     }
   })
 
-  await check('replacement sale rejects missing, Warehouse, and mixed branch identities before writes', async () => {
+  await check('replacement sale rejects unknown, Warehouse, and mixed branch identities before writes', async () => {
     for (const replacement of [
       { product_id: 2, quantity: 1, branch_id: 999, applied_price_usd: 10 },
       { product_id: 2, quantity: 1, branch_id: 2, applied_price_usd: 10 },
-      { product_id: 2, quantity: 1, applied_price_usd: 10 },
     ]) {
       seed()
       const beforeSales = rawDb.prepare('SELECT COUNT(*) n FROM sales').get().n
@@ -1480,7 +1506,7 @@ async function main() {
         replacement_items: [replacement],
         reason: 'Rejected replacement branch',
       })
-      assert.strictEqual(status, 400, JSON.stringify(json))
+      assert.strictEqual(status, 400, `${JSON.stringify(replacement)} ${JSON.stringify(json)}`)
       assert.match(String(json?.error || ''), /Sales can only be recorded at a selling branch/)
       assert.strictEqual(rawDb.prepare('SELECT COUNT(*) n FROM sales').get().n, beforeSales)
       assert.strictEqual(rawDb.prepare('SELECT COUNT(*) n FROM returns').get().n, 0)
@@ -2108,10 +2134,10 @@ async function main() {
     assert.strictEqual(legacy.json.code, 'client_request_id_required')
     assert.strictEqual(legacy.json.action, 'refresh_required')
     assert.strictEqual(rawDb.prepare('SELECT COUNT(*) n FROM returns').get().n, 0)
-    const payload = {
+    const payload = onSaleOne({
       client_request_id: 'return-create-frozen-response', return_number: 'RET-FROZEN',
       reason: 'Original intent', items: [{ product_id: 1, quantity: 1, stock_action: 'none', branch_id: 1 }],
-    }
+    })
     const first = await reqExact('POST', '/', payload)
     assert.strictEqual(first.status, 200, JSON.stringify(first.json))
     seedRows(rawDb,()=>rawDb.prepare("UPDATE products SET name='Changed after commit' WHERE id=1").run())
@@ -2159,7 +2185,7 @@ async function main() {
     assert.strictEqual(returnWord(1), 'returned')
   })
 
-  await check('status-unchanged and manual creates keep receipts without inventing sale events', async () => {
+  await check('a create that leaves the status as it was keeps its receipt without inventing a sale event; one without a sale is refused', async () => {
     seed()
     seedRows(rawDb,()=>rawDb.prepare("INSERT INTO sale_items(id,sale_id,product_id,product_name,quantity) VALUES(1,1,1,'Widget',3)").run())
     const first = await reqExact('POST', '/', {
@@ -2178,8 +2204,8 @@ async function main() {
       client_request_id: 'return-create-manual', return_number: 'RET-MANUAL', reason: 'Manual',
       items: [{ product_id: 1, quantity: 1, stock_action: 'none', branch_id: 1 }],
     })
-    assert.strictEqual(manual.status, 200, JSON.stringify(manual.json))
-    assert.strictEqual(rawDb.prepare("SELECT COUNT(*) n FROM return_create_receipts WHERE request_id='return-create-manual'").get().n, 1)
+    assert.deepStrictEqual([manual.status, manual.json.code], [400, 'return_sale_required'])
+    assert.strictEqual(rawDb.prepare("SELECT COUNT(*) n FROM return_create_receipts WHERE request_id='return-create-manual'").get().n, 0)
   })
 
   await check('event or receipt constraint failure rolls the entire create back with zero guards', async () => {
@@ -2199,8 +2225,8 @@ async function main() {
 
     corruptNextReturnCreateReceipt = true
     const badReceipt = await reqExact('POST', '/', {
-      client_request_id: 'return-create-bad-receipt', return_number: 'RET-BAD-RECEIPT', reason: 'Bad receipt',
-      items: [{ product_id: 1, quantity: 1, stock_action: 'none', branch_id: 1 }],
+      client_request_id: 'return-create-bad-receipt', return_number: 'RET-BAD-RECEIPT', sale_id: 1, reason: 'Bad receipt',
+      items: [{ sale_item_id: 1, product_id: 1, quantity: 1, stock_action: 'none', branch_id: 1 }],
     })
     assert.strictEqual(badReceipt.status, 409, JSON.stringify(badReceipt.json))
     assert.strictEqual(rawDb.prepare('SELECT COUNT(*) n FROM returns').get().n, 0)

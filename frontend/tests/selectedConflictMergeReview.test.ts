@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import react from '@vitejs/plugin-react'
-import { createServer } from 'vite'
+import { createServer } from './viteTestServer.ts'
 
 const group = { group_key: 'group-1', member_ids: [1, 2], blocked: null }
 const choice = { 'group-1': { keeper_id: 1 } }
