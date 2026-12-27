@@ -306,7 +306,7 @@ function parseRequest(rawValue: unknown, maxImages: number): StockSessionRequest
     const branchId = integer(expanded('branch_id'), 'branch_id') as number
     const quantity = finite(line.quantity, 'quantity', false) as number
     const receivedDate = date(expanded('received_date'), 'received_date', false) as string
-    if (receivedDate > new Date(Date.parse(businessToday()) + 86_400_000).toISOString().slice(0, 10)) fail('The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។', 400, 'date_in_future')
+    if (Date.parse(receivedDate) - Date.parse(businessToday()) > 86_400_000) fail('The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។', 400, 'date_in_future')
     const payment = expanded('payment_status')
     if (payment != null && payment !== '' && payment !== 'paid' && payment !== 'credit') fail('payment_status must be paid or credit.', 400, 'invalid_request')
     const paymentStatus = payment === 'paid' || payment === 'credit' ? payment : null

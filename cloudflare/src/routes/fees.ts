@@ -171,7 +171,7 @@ const FEE_RIEL_CASH_REFUSAL = { error: 'Riel paid in cash must be whole 100 riel
 
 // An expense has been paid, so its date is never ahead: one day is allowed for a device whose clock runs fast.
 const FEE_FUTURE_DATE_REFUSAL = { error: 'The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។', code: 'date_in_future' }
-const feeDateAhead = (date: string): boolean => date > new Date(Date.parse(businessToday()) + 86_400_000).toISOString().slice(0, 10)
+const feeDateAhead = (date: string): boolean => Date.parse(date) - Date.parse(businessToday()) > 86_400_000
 
 function feeMoneyVersion(body: Record<string, unknown>): 1 | undefined {
   if (!Object.prototype.hasOwnProperty.call(body, 'fee_money_version')) return undefined
