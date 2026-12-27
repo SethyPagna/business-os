@@ -494,6 +494,22 @@ const STEPS = {
     else if (done(answer)) for (const lot of counted) { const have = now.get(lot.batchId) ?? 0; move(books, product.id, branch, Math.max(0, have + lot.counted - lot.seen) - have) }
     return answer
   },
+  /** A line of a delivery is corrected: how many came, at what cost, on which day. */
+  async editDelivery(shop, books, r) {
+    const { world } = shop
+    const roots = world.rows("SELECT * FROM inventory_movements WHERE movement_type='add' AND COALESCE(reference_id,'') NOT LIKE '%:%' ORDER BY id DESC LIMIT 8"); if (!roots.length) return null
+    const root = r.pick(roots)
+    const parts = [root, ...world.rows('SELECT * FROM inventory_movements WHERE reference_id>=? AND reference_id<? ORDER BY id', `stock-in-edit:${root.id}:`, `stock-in-edit:${root.id};`)]
+    const units = parts.reduce((sum, part) => sum + effect({ type: part.movement_type, quantity: part.quantity, reference: part.reference_id })[0], 0)
+    const batch = parts.filter((part) => effect({ type: part.movement_type, quantity: part.quantity, reference: part.reference_id })[0] > 0).at(-1)?.batch_id ?? root.batch_id
+    const quantity = r.chance(0.3) ? units : r.int(0, units + 5)
+    const answer = await shop.call('POST', `/api/inventory/stock-in-lines/${root.id}/edit`, {
+      client_request_id: shop.key('line-edit'), quantity, expected_quantity: units, expected_batch_id: batch, expected_batch_revision: Number(world.row("SELECT revision AS n FROM stock_session_revisions WHERE entity_type='batch' AND entity_key=?", String(batch))?.n ?? 0),
+      ...(r.chance(0.3) ? { unit_cost_usd: r.pick([1.1, 2.3456, 7]) } : {}), ...(r.chance(0.35) ? { received_date: r.pick(['2026-09-01', '2026-10-01', '2026-11-20']) } : {}),
+    })
+    if (done(answer) && !answer.json?.unchanged) move(books, root.product_id, root.branch_id, quantity - units)
+    return answer
+  },
   /** A file, one row per product and branch; now and then it is stopped part way and started again with Retry. */
   async file(shop, books, r) {
     const kind = r.pick(['add', 'add', 'remove', 'set', 'set', 'prices', 'new', 'direct', 'direct', 'reconcile', 'day'])
@@ -596,7 +612,7 @@ async function lookAgain(shop) {
 const WEIGHTS = { sell: 9, pay: 3, cancel: 4, bringBack: 3, addItems: 3, edit: 7, returnPart: 5, exchange: 2, returnStatus: 4, transfer: 4, addStock: 3, removeStock: 2, setStock: 3, clearStock: 1, stockIn: 2, transferBulk: 2, bulkStatus: 3, count: 2, expense: 1, revertMovement: 2, undo: 6, redo: 3, twice: 3, together: 3, look: 3 }
 const WHEEL = Object.entries(WEIGHTS).flatMap(([kind, weight]) => Array(weight).fill(kind))
 // The first steps sell, so the rest of the walk has something to work on.
-const makeWalk = (seed, length, { files = false, shifts = false, late = false } = {}) => { const r = random(seed), wheel = [...WHEEL, ...Array(files ? 24 : 0).fill('file'), ...Array(shifts ? 6 : 0).fill('shift'), ...Array(late ? 14 : 0).fill('late')]; return Array.from({ length }, (_, i) => ({ kind: i < 3 ? 'sell' : r.pick(wheel), seed: r.int(1, 2 ** 31 - 1) })) }
+const makeWalk = (seed, length, { files = false, shifts = false, late = false } = {}) => { const r = random(seed), wheel = [...WHEEL, ...Array(files ? 24 : 0).fill('file'), ...Array(shifts ? 6 : 0).fill('shift'), ...Array(late ? 14 : 0).fill('late'), ...Array(late ? 5 : 0).fill('editDelivery')]; return Array.from({ length }, (_, i) => ({ kind: i < 3 ? 'sell' : r.pick(wheel), seed: r.int(1, 2 ** 31 - 1) })) }
 // Every speed-up that is only a faster way to the same answer; each walk has some of them on.
 const SWITCHES = ['report_atomic', 'report_atomic_long', 'call_counting', 'expense_reads', 'ic_simple', 'ic_fix_stock', 'ic_wired', 'ic_lot_counts', 'catalog_ranked_scope', 'products_parent_seek', 'ledger_keyset', 'stock_bump_narrow', 'products_typed_order_js', 'inventory_seek', 'ledger_filter_sets']
 const COUNTING = ['ic_simple', 'ic_fix_stock', 'ic_wired', 'ic_lot_counts']
