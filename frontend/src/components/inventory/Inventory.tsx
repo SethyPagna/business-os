@@ -2431,7 +2431,7 @@ ${inventoryFeesFormulaText}`,
               id="inventory-search"
               inputRef={searchInputRef}
               name="inventory_search"
-              ariaLabel="Inventory search"
+              ariaLabel={t('search_products') || 'Search products…'}
               value={search}
               onChange={handleSearchChange}
               placeholder={tab === 'rfid'

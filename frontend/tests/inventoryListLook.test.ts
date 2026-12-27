@@ -17,4 +17,7 @@ for (const name of ['InventoryProductsSurface.tsx', 'InventoryMovementsSurface.t
 const page = source('Inventory.tsx')
 assert.equal(page.match(/branches\.length > 0 /g), null, 'a branch choice only when there is more than one branch')
 
+assert.ok(!/>Activity<|>Activity<\/th>/.test(source('InventoryMovementsSurface.tsx')), 'the movements heading is said in the viewer\'s language')
+assert.ok(!page.includes('ariaLabel="Inventory search"'), 'and so is the search box name')
+
 console.log('inventoryListLook passed: shared heading, price before cost, branch choice only for several branches')

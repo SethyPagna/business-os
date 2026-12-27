@@ -588,7 +588,7 @@ export default function InventoryMovementsSurface({
                       </th>
                     ) : null}
                     <th className="whitespace-nowrap px-3 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{t('time') || 'Time'}</th>
-                    <th className="px-3 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">Activity</th>
+                    <th className="px-3 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{t('activity') || 'Activity'}</th>
                     <th className="px-3 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{t('title') || 'Title'}</th>
                     <th className="px-3 py-2 text-right font-semibold text-gray-600 dark:text-gray-400">{t('quantity')}</th>
                     {canViewCosts ? <th className="px-3 py-2 text-right font-semibold text-gray-600 dark:text-gray-400">{t('total')}</th> : null}
