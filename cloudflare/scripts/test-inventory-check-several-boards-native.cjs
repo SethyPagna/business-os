@@ -99,10 +99,33 @@ async function anApprovedCountMovesItsBoard() {
   assert.equal((await board(w, 'branchId=2')).version, other)
 }
 
+/** A new open count and a decision on a waiting stock approval change what another person's Tasks page lists, so they move that branch's board too. */
+async function aNewCountOrAStockDecisionMovesItsBoard() {
+  const { w } = await seeded()
+  const version = async (branch) => (await board(w, `branchId=${branch}`)).version
+  const other = await version(2)
+  let before = await version(1)
+  await openCount(w, 'emp1', 1, 110)
+  assert.notEqual(await version(1), before, 'a new open count')
+  const rejected = await submit(w, 'emp1', 1, 111, 2)
+  before = await version(1)
+  ok(await ic(w, 'admin', 'POST', `/sessions/${rejected}/approval`, { requestId: w.rid('dec'), decision: 'reject', note: 'Count again' }))
+  assert.notEqual(await version(1), before, 'a rejected approval')
+  const approved = await submit(w, 'emp1', 1, 112, 2)
+  before = await version(1)
+  assert.equal(ok(await ic(w, 'admin', 'POST', `/sessions/${approved}/approval`, { requestId: w.rid('dec'), decision: 'approve' })).done, true)
+  assert.notEqual(await version(1), before, 'an applied approval')
+  const byLine = await submit(w, 'emp1', 1, 113, 2)
+  before = await version(1)
+  assert.equal(ok(await ic(w, 'admin', 'POST', `/sessions/${byLine}/approval/lines`, { requestId: w.rid('dec'), productId: 113, action: 'reject', note: 'Count again' })).done, true)
+  assert.notEqual(await version(1), before, 'the last line rejected')
+  assert.equal(await version(2), other, 'the other branch is not moved')
+}
+
 async function main() {
   const failures = []
   const only = process.argv.slice(2)
-  for (const run of [severalBoards, countsAcrossBranches, refusals, anApprovedCountMovesItsBoard].filter((one) => !only.length || only.includes(one.name))) {
+  for (const run of [severalBoards, countsAcrossBranches, refusals, anApprovedCountMovesItsBoard, aNewCountOrAStockDecisionMovesItsBoard].filter((one) => !only.length || only.includes(one.name))) {
     const started = Date.now()
     try { await run(); console.log(`PASS ${run.name} (${Math.round((Date.now() - started) / 1000)} s)`) } catch (error) { failures.push(run.name); console.log(`FAIL ${run.name}\n     ${String(error && error.stack || error).split('\n').slice(0, 8).join('\n     ')}`) }
   }

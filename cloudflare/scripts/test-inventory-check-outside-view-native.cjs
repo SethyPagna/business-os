@@ -1,7 +1,7 @@
 'use strict'
 // GET /api/inventory-checks/sessions?view=outside: the counts no task row stands for, for the Tasks page. The real routes and migrations in memory.
 //   active = open counts, and counts waiting for approval (the waiting rule of ?approval=pending); waiting first, then open, newest updated first; capped at 100 with activeMore
-//   done   = every other count outside a task (a submission of a closed task is that task's history); paged, newest updated first
+//   done   = every other count outside a task, those made for a closed task included (no task row leads to them); paged, newest updated first
 // Task rows, pickups and the counts of an open task are in neither. Without `view` the list answers as it always did.
 //
 // Run: node scripts/test-inventory-check-outside-view-native.cjs
@@ -67,8 +67,8 @@ async function fixStockGroups() {
   // With ic_fix_stock on, waiting is a pending stock approval (only a count that differs has one): the same rule as ?approval=pending.
   assert.deepEqual(named(s, answer.active), ['differs', 'inHandClosedTask', 'open'])
   assert.equal(answer.activeMore, false)
-  assert.deepEqual(named(s, answer.items), ['approved', 'handClosed', 'matches'])
-  assert.equal(answer.total, 3)
+  assert.deepEqual(named(s, answer.items), ['approved', 'handClosed', 'matches', 'inApprovedTask'])
+  assert.equal(answer.total, 4)
   const pending = ok(await ic(w, 'admin', 'GET', '/sessions?approval=pending&pageSize=100')).items.map((item) => item.id)
   assert.deepEqual(answer.active.filter((item) => item.status === 'closed').map((item) => item.id), pending.filter((id) => id !== s.inOpenTask), 'waiting here = ?approval=pending without the counts of an open task')
 }
@@ -79,15 +79,15 @@ async function personApprovalGroups() {
   assert.equal(answer.count_approval, true)
   assert.equal('approvals' in answer, false)
   assert.deepEqual(named(s, answer.active), ['handClosed', 'matches', 'differs', 'inHandClosedTask', 'open'], 'waiting newest first, then open')
-  assert.deepEqual(named(s, answer.items), ['approved'])
-  assert.equal(answer.total, 1)
+  assert.deepEqual(named(s, answer.items), ['approved', 'inApprovedTask'])
+  assert.equal(answer.total, 2)
   const pending = ok(await ic(w, 'approver', 'GET', '/sessions?approval=pending&pageSize=100')).items.map((item) => item.id)
   assert.deepEqual(answer.active.filter((item) => item.status === 'closed').map((item) => item.id), pending)
-  // A count approved later moves to done; a submission of a closed task, once approved, is that task's history.
+  // A count approved later moves to done, one made for a closed task too.
   await approveCount(w, 'admin', s.inHandClosedTask); await approveCount(w, 'admin', s.differs)
   const after = await view(w, 'approver')
   assert.deepEqual(named(s, after.active), ['handClosed', 'matches', 'open'])
-  assert.deepEqual(named(s, after.items).sort(), ['approved', 'differs'])
+  assert.deepEqual(named(s, after.items).sort(), ['approved', 'differs', 'inApprovedTask', 'inHandClosedTask'])
 }
 
 /** A viewer without the stock field is shown no approval: waiting is the count's own state, the same chip the row carries. A viewer with stock and no approve right still gets the stock rule. */
@@ -98,7 +98,7 @@ async function viewersWithoutApprovals() {
     assert.equal(answer.count_approval, who === 'blindApprover' ? true : undefined, who)
     assert.equal('approvals' in answer, false, who)
     assert.deepEqual(named(s, answer.active), ['handClosed', 'matches', 'differs', 'inHandClosedTask', 'open'], who)
-    assert.deepEqual(named(s, answer.items), ['approved'], who)
+    assert.deepEqual(named(s, answer.items), ['approved', 'inApprovedTask'], who)
     for (const item of answer.active.filter((entry) => entry.status === 'closed')) assert.equal(item.review.state, 'waiting', who)
     assert.equal(answer.active.some((item) => 'approval' in item), false, who)
   }
@@ -136,13 +136,29 @@ async function filtersAndPaging() {
   const mine = await view(w, 'emp2', '&mine=1')
   assert.deepEqual(named(s, mine.active), ['far', 'open']); assert.deepEqual(named(s, mine.items), ['approved', 'matches']); assert.equal(mine.total, 2)
   const first = await view(w, 'admin', '&pageSize=2&page=1'), second = await view(w, 'admin', '&pageSize=2&page=2')
-  assert.deepEqual(named(s, first.items), ['approved', 'handClosed']); assert.deepEqual(named(s, second.items), ['matches'])
-  assert.deepEqual([first.total, first.page, first.pageSize, second.page], [3, 1, 2, 2])
+  assert.deepEqual(named(s, first.items), ['approved', 'handClosed']); assert.deepEqual(named(s, second.items), ['matches', 'inApprovedTask'])
+  assert.deepEqual([first.total, first.page, first.pageSize, second.page], [4, 1, 2, 2])
   assert.equal(first.active.length, 4, 'the active group is not paged')
   assert.deepEqual(named(s, second.active), named(s, first.active))
   // Business days are on started_at, as in the normal list.
   assert.deepEqual([(await view(w, 'admin', '&startDate=2099-01-01')).active.length, (await view(w, 'admin', '&startDate=2099-01-01')).total], [0, 0])
-  assert.equal((await view(w, 'admin', '&endDate=2099-01-01')).total, 3)
+  assert.equal((await view(w, 'admin', '&endDate=2099-01-01')).total, 4)
+}
+
+/** A finished count made for a task stays under the task while it is open, and is listed once the task is closed, also when it was sent after the close. */
+async function countsOfClosedTasks() {
+  const w = world()
+  const s = {}
+  s.task = await task(w, [100, 101])
+  s.first = await submit(w, 'emp1', [line(w, 100)], { taskId: s.task })
+  assert.deepEqual([(await view(w, 'admin')).total, (await view(w, 'admin')).active.length], [0, 0], 'an open task holds its counts')
+  await close(w, 'admin', s.task, w.row('SELECT revision FROM inventory_check_sessions WHERE id=?', s.task).revision)
+  s.late = await submit(w, 'emp1', [line(w, 101)], { taskId: s.task })
+  stampOrder(w, [s.task, s.first, s.late])
+  const answer = await view(w, 'admin')
+  assert.deepEqual([named(s, answer.items), answer.total], [['late', 'first'], 2])
+  const second = await view(w, 'admin', '&pageSize=1&page=2')
+  assert.deepEqual([named(s, second.items), second.total], [['first'], 2])
 }
 
 async function capAndActiveMore() {
@@ -196,7 +212,7 @@ async function noReadPerRow() {
 async function main() {
   const failures = []
   const only = process.argv.slice(2)
-  for (const run of [fixStockGroups, sameShapeAsTheNormalList, personApprovalGroups, viewersWithoutApprovals, parameters, organizations, filtersAndPaging, capAndActiveMore, noReadPerRow].filter((one) => !only.length || only.includes(one.name))) {
+  for (const run of [fixStockGroups, sameShapeAsTheNormalList, personApprovalGroups, viewersWithoutApprovals, parameters, organizations, filtersAndPaging, capAndActiveMore, noReadPerRow, countsOfClosedTasks].filter((one) => !only.length || only.includes(one.name))) {
     const started = Date.now()
     try { await run(); console.log(`PASS ${run.name} (${Math.round((Date.now() - started) / 1000)} s)`) } catch (error) { failures.push(run.name); console.log(`FAIL ${run.name}\n     ${String(error && error.stack || error).split('\n').slice(0, 8).join('\n     ')}`) }
   }

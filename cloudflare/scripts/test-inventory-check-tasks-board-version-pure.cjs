@@ -28,15 +28,15 @@ const handlers = (() => {
 
 // EVERY writer of the route and whether it moves the branch's board. `moves: true` writers call boardWrites(c) before the writer and boardBranch(c, answer) after it.
 const WRITERS = [
-  { method: 'post', path: '/sessions', moves: false, why: 'a new OPEN count session holds no final count' },
+  { method: 'post', path: '/sessions', moves: true, why: 'no task figure moves, but the Tasks page lists the open count beside the board and re-reads on its version' },
   { method: 'post', path: '/tasks', moves: true, why: 'a task issued: a new row of the board' },
   { method: 'post', path: '/tasks/:id/pickup', moves: true, why: 'the board shows who has the task' },
   { method: 'post', path: '/tasks/:id/approve', moves: true, why: 'an approval closes the task: its row changes state' },
   { method: 'post', path: '/tasks/:id/release', moves: true, why: 'the board shows who has the task' },
   { method: 'post', path: '/submissions', moves: true, why: 'a final count appears (and the waiting mark it carries)' },
   { method: 'post', path: '/sessions/:id/approve', moves: true, why: 'no task figure moves, but the Tasks page lists the counts beside the board and re-reads on its version' },
-  { method: 'post', path: '/sessions/:id/approval', moves: false, why: 'an approval decision flips issue to done without touching the time; both states count' },
-  { method: 'post', path: '/sessions/:id/approval/lines', moves: false, why: 'a line decision, the same' },
+  { method: 'post', path: '/sessions/:id/approval', moves: true, why: 'the decision that ends an approval changes the state the Tasks page lists for the count' },
+  { method: 'post', path: '/sessions/:id/approval/lines', moves: true, why: 'the line decision that ends an approval, the same' },
   { method: 'patch', path: '/sessions/:id/items/:productId', moves: false, why: 'an observation: an open session count is not final' },
   { method: 'patch', path: '/sessions/:id', moves: true, why: 'close of a count session (counts become final, tasks auto-close) or of a task (hand close), and the resume that takes counts back and reopens tasks' },
 ]
@@ -46,7 +46,7 @@ check('every writer route of Inventory Check is in the table, and the table has 
   assert.deepEqual(found, WRITERS.map((w) => `${w.method} ${w.path}`).sort())
 })
 
-check('a writer that can change the board calls boardWrites(c) and boardBranch(c, answer); one that cannot calls neither (observation, approvals, a new open session)', () => {
+check('a writer that changes what the Tasks page shows calls boardWrites(c) and boardBranch(c, answer); one that does not calls neither (an observation)', () => {
   for (const w of WRITERS) {
     const handler = handlers.find((h) => h.method === w.method && h.path === w.path)
     assert.ok(handler, `${w.method} ${w.path}`)

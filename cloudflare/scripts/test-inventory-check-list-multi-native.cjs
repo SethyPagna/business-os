@@ -1,7 +1,7 @@
 'use strict'
 // The wired Inventory Check list takes several branches, several stock states and several check states, for LOOKING only. Real routes and migrations in memory.
 //   stock state: the sum over exactly the chosen branches; several states = a row matching any one
-//   check state: a row matching any one state at any chosen branch; the status figures are the sums of the chosen branches' figures
+//   check state: a row matching any one state at any chosen branch; each status figure counts the products its chip lists
 //   nothing that writes takes more than one branch
 //
 // Run: node scripts/test-inventory-check-list-multi-native.cjs
@@ -106,13 +106,20 @@ async function checkStatesAcrossBranches() {
   assert.deepEqual(some(await idsOf(w, 'branchId=1,2&checkedOn=2026-12-02&checkState=issue')), [107])
 }
 
-async function figuresAreSums() {
+/** Several branches: every status figure counts products, as its chip lists them, so none exceeds the number of products. */
+async function figuresCountProducts() {
   const w = await checkedWorld()
+  // 110 matches at both branches: one product, listed once, so counted once.
+  await submit(w, 1, [line(w, 110, 1)]); await submit(w, 2, [line(w, 110, 2)])
+  w.raw.prepare("UPDATE inventory_check_items SET updated_at='2026-12-02T00:00:00.000Z' WHERE product_id=110").run()
   const summary = async (branchId) => (await list(w, `branchId=${branchId}`)).summary
-  const one = await summary('1'), two = await summary('2'), both = await summary('1,2')
-  for (const key of ['ok', 'issue', 'pending', 'waiting', 'not_checked', 'total']) assert.equal(both[key], one[key] + two[key], key)
-  assert.ok(both.issue === 2 && both.ok === 2 && both.total === 2 * one.total, JSON.stringify(both))
-  assert.deepEqual(both.days, [{ day: '2026-12-02', count: 2 }, { day: '2026-12-01', count: 2 }])
+  const one = await summary('1'), both = await summary('1,2')
+  const rows = async (query) => (await idsOf(w, `branchId=1,2&${query}`)).filter((id) => id !== FAMILY.header).length
+  assert.equal(both.total, one.total, 'the total is the products, not the branches times the products')
+  for (const state of ['ok', 'issue', 'pending', 'waiting', 'not_checked']) assert.equal(both[state], await rows(`checkState=${state}`), `${state}: the figure is what the chip lists`)
+  assert.deepEqual([both.ok, both.issue, both.not_checked], [3, 2, one.total - 2], JSON.stringify(both))
+  assert.deepEqual(both.days, [{ day: '2026-12-02', count: 3 }, { day: '2026-12-01', count: 2 }])
+  for (const { day, count } of both.days) assert.equal(count, await rows(`checkedOn=${day}`), day)
   assert.equal((await list(w, 'stockState=out_of_stock')).summary, undefined, 'all branches: no status figures, as before')
   assert.equal((await ic(w, 'admin', 'GET', '/list?checkState=issue')).json.code, 'inventory_check_invalid_query', 'a check state still needs its branches named')
 
@@ -191,7 +198,7 @@ async function refusals() {
 async function main() {
   const failures = []
   const only = process.argv.slice(2)
-  for (const run of [stockStatesAtOneBranch, stockStatesAcrossBranches, checkStatesAtOneBranch, checkStatesAcrossBranches, figuresAreSums, salesColumnsAreSums, writingTakesOneBranch, issueBySeveralChoices, refusals].filter((one) => !only.length || only.includes(one.name))) {
+  for (const run of [stockStatesAtOneBranch, stockStatesAcrossBranches, checkStatesAtOneBranch, checkStatesAcrossBranches, figuresCountProducts, salesColumnsAreSums, writingTakesOneBranch, issueBySeveralChoices, refusals].filter((one) => !only.length || only.includes(one.name))) {
     const started = Date.now()
     try { await run(); console.log(`PASS ${run.name} (${Math.round((Date.now() - started) / 1000)} s)`) } catch (error) { failures.push(run.name); console.log(`FAIL ${run.name}\n     ${String(error && error.stack || error).split('\n').slice(0, 8).join('\n     ')}`) }
   }
