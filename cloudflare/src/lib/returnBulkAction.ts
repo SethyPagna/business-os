@@ -21,8 +21,10 @@ import {
 } from './returnCreateAction'
 import { DAMAGED_STOCK_NO_ROOM, datesStillOut, importedReturnLines, soldDamagedLotRefusal, soldDamagedLotStatements, soldDateColumnsSql, type SoldDateRow } from './saleTransitions'
 import { wentBackToDamagedStock, type ReturnLotSplit } from './returnsStock'
+import { type RefundColumns, REFUND_COLUMNS, RefundPartsError, requestedRefund, storedRefund } from './refundParts'
+import { refundPaymentsKey, type RefundPartInput, ReturnExchangeError } from './returnExchangeIntent'
 import {
-  carriesRetiredReturnLabel, planReturnMoney, readSalesReturnMoney, saleReturnMoney, saleReturnMoneySql, type SaleReturnMoney, RETURN_REOPENS_PAID_SALE_DEBT, RETURN_REOPENS_PAID_SALE_DEBT_ERROR, ReturnMoneyError,
+  carriesRetiredReturnLabel, planReturnMoney, readSalesReturnMoney, refundCashUsd, saleReturnMoney, saleReturnMoneySql, type SaleReturnMoney, RETURN_REOPENS_PAID_SALE_DEBT, RETURN_REOPENS_PAID_SALE_DEBT_ERROR, ReturnMoneyError,
   saleReturnRecordWord, saleReturnStateSql, saleReturnTagStatement,
 } from './returnRefundSplit'
 import { paymentCoversSaleTotal, saleStoredState, type SaleReturnState } from './saleStatusResolution'
@@ -61,6 +63,8 @@ type BulkRequest = {
     // Cancelling a return that has replacement units still with the customer (6.0.958): the returns the till made to take those units back,
     // [] when the replacement stays. Sorted and unique. Absent on every other request.
     replacement?: ReplacementChoice
+    // Bringing a return back that now pays back another amount (planStatusMoney): how it is paid. Absent on every other request.
+    refund_payments?: RefundPartInput[]
   }>
   // A check that writes nothing (6.0.964): the cancel is planned, validated and sized exactly as it would be applied, then answered without a write.
   dry_run?: true
@@ -181,7 +185,8 @@ type Member = {
 
 type SaleCreditState = { payment_method: string | null; payment_details: string | null; amount_paid_usd: number; amount_paid_khr: number; sale_status: string }
 
-type ReturnMoneyState = { owed_reduction_usd: number; refund_currency: string | null }
+// refund: how it was paid back, on both sides and only where that changes (null = no methods named). Absent on snapshots from before 6.0.4267.
+type ReturnMoneyState = { owed_reduction_usd: number; refund_currency: string | null; refund?: RefundColumns | null }
 // before/after: the sale's Records status word on each side (saleReturnRecordWord:
 // the return tag, else the payment state). payment*: written by 6.0.884 only,
 // when a return still moved the payment state; read for Records, never replayed.
@@ -305,7 +310,7 @@ function parseRequest(raw: Row): BulkRequest {
     const item = candidate as Row
     const keys = Object.keys(item || {})
     const id = Number(item?.id)
-    if (!item || typeof item !== 'object' || keys.some((key) => !['id', 'expected_status', 'expected_method', 'expected_updated_at', 'replacement'].includes(key))
+    if (!item || typeof item !== 'object' || keys.some((key) => !['id', 'expected_status', 'expected_method', 'expected_updated_at', 'replacement', 'refund_payments'].includes(key))
       || !Number.isSafeInteger(id) || id <= 0 || ids.has(id)
       || typeof item.expected_status !== 'string' || typeof item.expected_method !== 'string'
       || !(typeof item.expected_updated_at === 'string' || item.expected_updated_at === null)) {
@@ -313,12 +318,19 @@ function parseRequest(raw: Row): BulkRequest {
     }
     ids.add(id)
     const replacement = parseReplacementChoice(item.replacement, field, target, dryRun)
+    if (item.refund_payments !== undefined && !(field === 'status' && target === 'completed')) fail('Refund methods only apply when a return is brought back.', 400, 'return_refund_parts_invalid')
+    let refund: ReturnType<typeof refundPaymentsKey>
+    try { refund = refundPaymentsKey(item) } catch (error) {
+      if (error instanceof ReturnExchangeError) fail(error.message, 400, error.code)
+      throw error
+    }
     return {
       id,
       expected_status: normalize(item.expected_status, 'completed'),
       expected_method: normalize(item.expected_method),
       expected_updated_at: item.expected_updated_at as string | null,
       ...(replacement ? { replacement } : {}),
+      ...refund,
     }
   }).sort((left, right) => left.id - right.id)
   return { client_request_id: raw.client_request_id, field, source, target, items, ...(dryRun ? { dry_run: true as const } : {}) }
@@ -565,16 +577,18 @@ function memberGroupStatements(members: readonly Member[], direction: 1 | -1, us
       WHERE id IN (SELECT ${j('item')} FROM json_each(@dates) x)`, params })
   }
   out.push(...creditStatements(written, direction, stamp))
-  type ReturnRow = { id: number; full: 0 | 1; status?: string; returnType?: string; settlement?: string; money: 0 | 1; owed: number | null; currency: string | null }
+  type ReturnRow = { id: number; full: 0 | 1; status?: string; returnType?: string; settlement?: string; money: 0 | 1; owed: number | null; currency: string | null; parts?: 1 } & Partial<RefundColumns>
   const rows = members.filter((member) => member.changed).flatMap((member): ReturnRow[] => {
     if (applying && member.linked) {
       return member.money ? [{ id: member.id, full: 0, money: 1, owed: member.money.after.owed_reduction_usd, currency: member.money.after.refund_currency }] : []
     }
     const target = direction > 0 ? member.after : member.before
     const money = member.money ? (direction > 0 ? member.money.after : member.money.before) : null
-    return [{ id: member.id, full: 1, status: target.status, returnType: target.return_type, settlement: target.supplier_settlement, money: money ? 1 : 0, owed: money?.owed_reduction_usd ?? null, currency: money?.refund_currency ?? null }]
+    return [{ id: member.id, full: 1, status: target.status, returnType: target.return_type, settlement: target.supplier_settlement, money: money ? 1 : 0, owed: money?.owed_reduction_usd ?? null, currency: money?.refund_currency ?? null,
+      ...(money?.refund !== undefined ? { parts: 1 as const, ...money.refund } : {}) }]
   })
   if (rows.length) {
+    const withParts = rows.some((row) => row.parts)
     const pick = (path: string) => `(SELECT json_extract(u.value,'$.${path}') FROM json_each(@rows) u WHERE json_extract(u.value,'$.id')=returns.id)`
     out.push({
       sql: `UPDATE returns SET
@@ -582,7 +596,8 @@ function memberGroupStatements(members: readonly Member[], direction: 1 | -1, us
           return_type=CASE WHEN ${pick('full')}=1 THEN ${pick('returnType')} ELSE return_type END,
           supplier_settlement=CASE WHEN ${pick('full')}=1 THEN ${pick('settlement')} ELSE supplier_settlement END,
           owed_reduction_usd=CASE WHEN ${pick('money')}=1 THEN ${pick('owed')} ELSE owed_reduction_usd END,
-          refund_currency=CASE WHEN ${pick('money')}=1 THEN ${pick('currency')} ELSE refund_currency END,
+          refund_currency=CASE WHEN ${pick('money')}=1 THEN ${pick('currency')} ELSE refund_currency END,${withParts
+            ? REFUND_COLUMNS.map((column) => `\n          ${column}=CASE WHEN ${pick('parts')}=1 THEN ${pick(column)} ELSE ${column} END,`).join('') : ''}
           updated_at=@stamp
         WHERE id IN (SELECT json_extract(u.value,'$.id') FROM json_each(@rows) u)`,
       params: { rows: JSON.stringify(rows), stamp },
@@ -622,19 +637,25 @@ function mergeGuards(statements: readonly Statement[]): Statement[] {
  * splits its refund again into debt lowered and cash (lib/returnRefundSplit.ts
  * planReturnMoney) and sets member.money. A return never moves the payment
  * state (owner, 20 Oct 2026), so a change that would leave a paid sale owing
- * again is refused instead.
+ * again is refused instead. A return that comes back as it was keeps the
+ * methods it names; one that now pays back another amount is refused with that
+ * amount until the request says how it is paid (owner, 27 Dec 2026).
  */
-async function planStatusMoney(db: D1Compat, members: Member[]): Promise<void> {
+async function planStatusMoney(db: D1Compat, members: Member[], rows: readonly Row[], request: BulkRequest): Promise<void> {
+  const settings = request.items.some(item => item.refund_payments)
+    ? await db.prepare("SELECT (SELECT value FROM settings WHERE key='pos_payment_methods') AS methods,(SELECT value FROM settings WHERE key='pos_payment_method_kinds') AS kinds").get<{ methods: string | null; kinds: string | null }>()
+    : undefined
+  const asked: Array<{ id: number; return_number: string; due_usd: number; was_usd: number; exchange_rate: number }> = []
   const touched = members.filter(member => member.changed && member.updateSale && member.saleId && member.scope === 'customer' && !member.linked)
   for (const [saleId, money] of await readSalesReturnMoney(db, [...new Set(touched.map(member => member.saleId!))])) {
     const own = touched.filter(member => member.saleId === saleId)
     const status = new Map(own.map(member => [member.id, member.after.status]))
     const restored = own.filter(member => member.after.status === 'completed').map(member => member.id).sort((a, b) => a - b)
-    const rows = money.returns.map(row => ({ id: Number(row.id), active: (status.get(Number(row.id)) ?? row.status) !== 'cancelled',
+    const returns = money.returns.map(row => ({ id: Number(row.id), active: (status.get(Number(row.id)) ?? row.status) !== 'cancelled',
       refundUsd: row.total_refund_usd, owedReductionUsd: row.owed_reduction_usd,
       currency: restored.includes(Number(row.id)) ? row.refund_currency ?? 'USD' : row.refund_currency }))
     let plan: ReturnType<typeof planReturnMoney>
-    try { plan = planReturnMoney({ sale: money.sale, returns: rows, recompute: restored }) } catch (error) {
+    try { plan = planReturnMoney({ sale: money.sale, returns, recompute: restored }) } catch (error) {
       if (error instanceof ReturnMoneyError) fail(error.message, 409, error.code)
       throw error
     }
@@ -643,12 +664,27 @@ async function planStatusMoney(db: D1Compat, members: Member[]): Promise<void> {
       const stored = money.returns.find(row => Number(row.id) === id)
       if (!stored || !plan.owedReductionUsd.has(id)) continue
       const currency = stored.refund_currency == null ? null : String(stored.refund_currency)
+      const lowered = { before: Number(stored.owed_reduction_usd) || 0, after: plan.owedReductionUsd.get(id)! }
+      const due = refundCashUsd(stored.total_refund_usd, lowered.after), was = refundCashUsd(stored.total_refund_usd, lowered.before)
+      const row = rows.find(candidate => Number(candidate.id) === id) ?? {}
+      const rate = Number(row.exchange_rate) > 0 ? Number(row.exchange_rate) : Number(money.sale.exchange_rate)
+      let refund: ReturnType<typeof requestedRefund> = null
+      try {
+        refund = requestedRefund(request.items.find(item => item.id === id) ?? {}, { dueUsd: due, rate, methods: settings?.methods, kinds: settings?.kinds })
+      } catch (error) {
+        if (error instanceof RefundPartsError) fail(error.message, 400, error.code, undefined, { params: error.params })
+        throw error
+      }
+      if (!refund && due !== was) asked.push({ id, return_number: String(row.return_number || `#${id}`), due_usd: due, was_usd: was, exchange_rate: rate })
       own.find(member => member.id === id)!.money = {
-        before: { owed_reduction_usd: Number(stored.owed_reduction_usd) || 0, refund_currency: currency },
-        after: { owed_reduction_usd: plan.owedReductionUsd.get(id)!, refund_currency: currency ?? 'USD' },
+        before: { owed_reduction_usd: lowered.before, refund_currency: currency, ...(refund ? { refund: storedRefund(row) } : {}) },
+        after: { owed_reduction_usd: lowered.after, refund_currency: refund?.currency ?? currency ?? 'USD', ...(refund ? { refund: refund.columns } : {}) },
       }
     }
   }
+  if (!asked.length) return
+  const names = asked.map(row => `${row.return_number}: $${row.due_usd.toFixed(2)} (before: $${row.was_usd.toFixed(2)})`).join(', ')
+  fail(`Bringing this back changes what is paid back. ${names}. Say how it is paid.`, 409, 'return_refund_amount_changed', undefined, { params: { returns: names }, refunds: asked })
 }
 
 function auditStatement(user: SessionUser, operationId: string, action: string, count: number): Statement {
@@ -1231,7 +1267,7 @@ function reactivatedIds(members: Member[], toward: 'before' | 'after', applying:
     && member[toward].status === 'completed' && member[from].status === 'cancelled').map((member) => member.id)
 }
 
-async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: number | null = null, user?: SessionUser): Promise<{ members: Member[]; guards: Statement[]; replacement: Map<number, ReplacementInfo>; memberGuards: Map<number, Statement> }> {
+async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: number | null = null, user?: SessionUser): Promise<{ members: Member[]; guards: Statement[]; replacement: Map<number, ReplacementInfo>; memberGuards: Map<number, Statement>; returns: Row[] }> {
   const request = await withFoundTakeBacks(db, sent)
   const ids = request.items.map((item) => item.id)
   // The returns the till made to take replacement units back are read, guarded and stocked together with the selected ones.
@@ -1467,7 +1503,7 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
   }
   const effectGuards = resolver.guards()
   if (effectGuards.length) guards.push(guard(branchEffectGuardPredicate('@effects'), { effects: JSON.stringify(effectGuards) }))
-  return { members, guards, replacement, memberGuards }
+  return { members, guards, replacement, memberGuards, returns }
 }
 
 // A route awaits the bump before its response and hands the announce to waitUntil afterwards (W3 Slice A); notifyReturnBulkAction keeps both for the History replay.
@@ -1539,7 +1575,7 @@ export async function applyReturnBulkActionOutcome(env: Env, user: SessionUser, 
     if (previous.request_json !== canonical) fail('Request id was already used with different data.')
     return { receipt: JSON.parse(String(previous.receipt_json)) as Row, wrote: false }
   }
-  const { members, guards, replacement, memberGuards } = await buildMembers(db, request, redirectTarget, user)
+  const { members, guards, replacement, memberGuards, returns } = await buildMembers(db, request, redirectTarget, user)
   if (request.field === 'status') await refuseReactivationAfterReprice(db, reactivatedIds(members, 'after', true))
   // What the operator selected is what the receipt, the counts and the Telegram alert speak of; the linked replacement returns ride in the snapshot.
   const selected = members.filter((member) => !member.linked)
@@ -1547,7 +1583,7 @@ export async function applyReturnBulkActionOutcome(env: Env, user: SessionUser, 
   const operationId = crypto.randomUUID()
   const stamp = new Date().toISOString()
   const saleRows = request.field === 'status' ? await saleTagRows(db, selected, 'after') : []
-  if (request.field === 'status') await planStatusMoney(db, members)
+  if (request.field === 'status') await planStatusMoney(db, members, returns, request)
   const creditEvents = await planCreditReversals(request, members, replacement)
   for (const member of members) {
     if (!member.credit) continue

@@ -48,7 +48,7 @@ import {
   planReturnMoney, readSalesReturnMoney, refundCashOut, refundCashUsd, RETURN_REOPENS_PAID_SALE_DEBT, RETURN_REOPENS_PAID_SALE_DEBT_ERROR,
   ReturnMoneyError, saleReturnMoney, saleReturnMoneySql, saleReturnTagWrite,
 } from '../lib/returnRefundSplit'
-import { type CheckedRefund, refundColumnList, refundHeldSql, RefundPartsError, refundValueList, requestedRefund } from '../lib/refundParts'
+import { type CheckedRefund, REFUND_COLUMNS, refundColumnList, refundHeldSql, RefundPartsError, refundValueList, requestedRefund, storedRefund } from '../lib/refundParts'
 import type { SaleReturnState } from '../lib/saleStatusResolution'
 import { refundDrawerKhrSql, refundDrawerUsdSql } from '../lib/shiftReconciliation'
 // A replacement line is an ordinary sale line, so the warehouse may not
@@ -83,7 +83,7 @@ import { SaleMoneyContractError } from '../lib/saleMoneyPrecision'
 import { createExchangeReturnV1 } from '../lib/returnExchangeCreate'
 import { branchCashShiftColumnsSql, cashShiftRefusal, pickCashShiftProbe, replacementCashTaken } from '../lib/shiftCurrentProbe'
 import { recordStockCrossings } from '../lib/stockCrossingAlert'
-import { RETURN_EXCHANGE_MAX_LINES, ReturnExchangeError, type ExchangeLineIntent } from '../lib/returnExchangeIntent'
+import { refundPaymentsKey, RETURN_EXCHANGE_MAX_LINES, ReturnExchangeError, type ExchangeLineIntent } from '../lib/returnExchangeIntent'
 import { priceAndQuoteExchange } from '../lib/returnExchangeQuote'
 import type { ExchangeCatalogProduct } from '../lib/returnExchangeContext'
 import {
@@ -286,6 +286,7 @@ function canonicalReturnEditIntent(returnId: number, expectedUpdatedAt: string, 
     total_refund_usd: returnEditIntentField(body, 'total_refund_usd'),
     total_refund_khr: returnEditIntentField(body, 'total_refund_khr'),
     branch_id: returnEditIntentField(body, 'branch_id'),
+    ...refundPaymentsKey(body),
   }
 }
 
@@ -3218,6 +3219,7 @@ app.patch('/:id', async (c) => {
   } catch (error) {
     const stockGuard = productStockGuardError(error)
     if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+    if (error instanceof ReturnExchangeError) return c.json({ error: error.message, code: error.code }, error.statusCode)
     return c.json({ error: (error as Error).message }, 400)
   }
   const requestJson = JSON.stringify(canonicalIntent)
@@ -3869,7 +3871,24 @@ app.patch('/:id', async (c) => {
       throw error
     }
   }
-  if (editRefundCurrency === 'KHR' && refundCashUsd(Number(totalRefundUsd.toFixed(2)), editOwedReductionUsd) > 0 && !(Math.round(totalRefundKhr) > 0)) {
+  // How the edited refund is paid back. A return that names its methods and would now pay back another amount names them again; one that names none stays as it was.
+  const editDue = { due_usd: refundCashUsd(Number(totalRefundUsd.toFixed(2)), editOwedReductionUsd), was_usd: refundCashUsd(existing.total_refund_usd, Number(existing.owed_reduction_usd) || 0) }
+  const editRefundRate = Number(existing.exchange_rate) > 0 ? Number(existing.exchange_rate) : SCHEMA_DEFAULT_EXCHANGE_RATE
+  let editRefund: CheckedRefund | null = null
+  if (canonicalIntent.refund_payments !== undefined) {
+    const methods = await db.prepare("SELECT (SELECT value FROM settings WHERE key='pos_payment_methods') AS methods,(SELECT value FROM settings WHERE key='pos_payment_method_kinds') AS kinds").get<{ methods: string | null; kinds: string | null }>()
+    try {
+      editRefund = requestedRefund(canonicalIntent, { dueUsd: editDue.due_usd, rate: editRefundRate, methods: methods?.methods, kinds: methods?.kinds })
+    } catch (error) {
+      if (error instanceof RefundPartsError) return c.json({ error: error.message, code: error.code, params: error.params }, 400)
+      throw error
+    }
+  } else if (storedRefund(existing) && editDue.due_usd !== editDue.was_usd) {
+    const name = `${String(existing.return_number || `#${returnId}`)}: $${editDue.due_usd.toFixed(2)} (before: $${editDue.was_usd.toFixed(2)})`
+    return c.json({ error: `This edit changes what is paid back. ${name}. Say how it is paid.`, code: 'return_refund_amount_changed', params: { returns: name },
+      refunds: [{ id: returnId, return_number: existing.return_number ?? null, ...editDue, exchange_rate: editRefundRate }] }, 409)
+  }
+  if (!editRefund && editRefundCurrency === 'KHR' && editDue.due_usd > 0 && !(Math.round(totalRefundKhr) > 0)) {
     return c.json({ error: 'This return has no riel price to refund in riel. Refund it in dollars.', code: 'return_refund_khr_unavailable' }, 400)
   }
 
@@ -3886,14 +3905,15 @@ app.patch('/:id', async (c) => {
     total_refund_usd: Number(totalRefundUsd.toFixed(2)),
     total_refund_khr: Math.round(totalRefundKhr),
     owed_reduction_usd: editOwedReductionUsd,
-    refund_currency: editRefundCurrency,
+    refund_currency: editRefund?.currency ?? editRefundCurrency,
+    ...editRefund?.columns,
     branch_id: body.branch_id || existing.branch_id,
     branch_name: branchName,
   }
   statements.push({
     sql: `UPDATE returns SET reason=@reason, return_type=@return_type, notes=@notes,
           total_refund_usd=@total_refund_usd, total_refund_khr=@total_refund_khr,
-          owed_reduction_usd=@owed_reduction_usd, refund_currency=@refund_currency,
+          owed_reduction_usd=@owed_reduction_usd, refund_currency=@refund_currency,${editRefund ? REFUND_COLUMNS.map((column) => ` ${column}=@${column},`).join('') : ''}
           branch_id=@branch_id, branch_name=@branch_name, updated_at=@updated_at WHERE id=@id`,
     params: {
       ...returnUpdateValues,
