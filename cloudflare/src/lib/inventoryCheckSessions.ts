@@ -456,7 +456,7 @@ export async function listInventoryCheckSessions(db: D1Compat, principal: Invent
 }
 /**
  * `view=outside`: the counts no task row stands for, for the Tasks page. Task and pickup rows are left out, and so is every count of an open task. Three statements, one batch:
- *   the number of finished ones; the ACTIVE ones (open, or waiting by the rule of ?approval=pending; waiting first); a page of the finished ones (a finished count of a closed task is that task's history).
+ *   the number of finished ones; the ACTIVE ones (open, or waiting by the rule of ?approval=pending; waiting first); a page of the finished ones, those made for a closed task included (no task row leads to them).
  */
 function outsideCountStatements(showsApprovals: boolean, severalBranches: boolean): string[] {
   const waiting = showsApprovals
@@ -466,7 +466,7 @@ function outsideCountStatements(showsApprovals: boolean, severalBranches: boolea
   const outside = `s.organization_id IS @organization AND ${atBranch} AND COALESCE(json_extract(s.scope_json,'$.membership'),'') NOT IN ('${TASK_MEMBERSHIP}','${PICKUP_MEMBERSHIP}')
     AND (@mine=0 OR s.created_by=@actorId) AND (@startDate IS NULL OR ${localDateExpr('s.started_at')}>=@startDate) AND (@endDate IS NULL OR ${localDateExpr('s.started_at')}<=@endDate)
     AND NOT EXISTS(SELECT 1 FROM inventory_check_sessions o WHERE o.id=json_extract(s.scope_json,'$.task') AND o.organization_id IS @organization AND o.status='open')`
-  const done = `${outside} AND s.status='closed' AND NOT (${waiting}) AND json_extract(s.scope_json,'$.task') IS NULL`
+  const done = `${outside} AND s.status='closed' AND NOT (${waiting})`
   // With pending approvals as the waiting rule, both kinds of active row are found by an index, so this statement does not grow with the history.
   const active = showsApprovals
     ? `s.id IN (SELECT o.id FROM inventory_check_sessions o INDEXED BY inventory_check_sessions_open_task WHERE o.organization_id IS @organization AND o.status='open'
