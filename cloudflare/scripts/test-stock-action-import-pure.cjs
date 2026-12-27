@@ -48,6 +48,7 @@ const subject = loadCompiled('stockActionImport.ts', {
   './searchMatch': loadCompiled('searchMatch.ts', {}), // the barcode fold (lane 6.0.938)
   './batchCode': batchCode,
   './importNumbers': importNumbers,
+  './importQuantities': loadCompiled('importQuantities.ts', {}),
   './stockActionResolver': resolver,
   './productDetailRule': productDetailRule,
 })
@@ -77,8 +78,12 @@ assert.strictEqual(precisionRows[0].costPriceUsd, 1.23)
 
 const direct = subject.resolveUnifiedStockImportRows([
   { _rowNumber: 2, name: 'Serum', barcode: 'ABC', shop: '2', warehouse: '0', date: '08/27/2026', action: 'add' },
-  { _rowNumber: 3, name: 'Serum', barcode: 'ABC', shop: '0', warehouse: '2', date: '08/27/2026', action: 'sale1' },
+  { _rowNumber: 3, name: 'Serum', barcode: 'ABC', shop: '2', warehouse: '0', date: '08/27/2026', action: 'sale1' },
+  { _rowNumber: 4, name: 'Serum', barcode: 'ABC', shop: '0', warehouse: '2', date: '08/27/2026', action: 'sale1' },
 ], 'direct', products, branches, current)
+// The Warehouse does not sell: said with the row, before anything is written.
+assert.deepStrictEqual([direct[2].plan, direct[2].errors, direct[2].refusedAlone],
+  [null, ['Warehouse does not sell, so a drop there cannot be written as a sale. To lower its stock use Inventory, Import, Set exact count.'], true])
 assert.strictEqual(direct[0].plan.kind, 'add')
 assert.deepStrictEqual(direct[0].plan.branchActions, [{ branchId: 1, direction: 'add', quantity: 2 }, { branchId: 2, direction: 'none', quantity: 0 }])
 assert.strictEqual(direct[1].plan.kind, 'sale')
@@ -99,14 +104,20 @@ assert.strictEqual(freeGoodsRows[2].freeGoods, false)
 
 const reconcile = subject.resolveUnifiedStockImportRows([
   { name: 'Serum', barcode: 'ABC', shop: '10', warehouse: '1', date: '2026-08-27', action: '' },
+  { name: 'Serum', barcode: 'ABC', shop: '12', warehouse: '0', date: '2026-08-28', action: 'sale' },
 ], 'reconcile', products, branches, current)
-assert.deepStrictEqual(reconcile[0].plan.branchActions, [{ branchId: 1, direction: 'add', quantity: 2 }, { branchId: 2, direction: 'sale', quantity: 3 }])
-assert.ok(reconcile[0].conflicts.some((message) => /both adds and sells/.test(message)))
+// Up at one branch, down at the other: a delivery and a correction, written together (owner, 27 Dec 2026: a count is no sale).
+assert.deepStrictEqual([reconcile[0].plan.kind, reconcile[0].plan.saleGroupKey, reconcile[0].plan.branchActions.map((step) => [step.direction, step.quantity]), reconcile[0].errors],
+  ['add', null, [['add', 2], ['lower', 3]], []])
+// With the word sale the two need two writers, so the row is refused whole. It is judged after the row before it (10 and 1).
+assert.deepStrictEqual([reconcile[1].plan, reconcile[1].errors, reconcile[1].refusedAlone],
+  [null, ['One branch goes up and the other goes down. Put each branch on its own row.'], true])
 
 const created = subject.resolveUnifiedStockImportRows([
   { name: 'New Product', barcode: 'NEW', shop: '3', date: '08/27/2026', action: '' },
 ], 'direct', products, [{ id: 2, name: 'Warehouse' }], current)[0]
-assert.strictEqual(created.plan.kind, 'create')
+// The Shop column names no active branch here: no product is made without its stock.
+assert.deepStrictEqual([created.plan, created.errors], [null, ['Branch "Shop" must uniquely match an existing active Shop or Warehouse.']])
 assert.deepStrictEqual(created.branchRefs, [{ slot: 'shop', branchId: -1, branchName: 'Shop', pending: true, value: 3 }])
 
 const variants = [
@@ -239,6 +250,8 @@ const catalog = loadCompiled('stockActionCatalog.ts', {
   './searchMatch': searchMatch,
   './productIdentity': productIdentity,
   './stockActionImport': subject,
+  './importRowsWritten': {},
+  './stockSheetWritten': { sheetRowContents: () => [] }, // no row of this test was written before
 })
 
 const seenSql = []

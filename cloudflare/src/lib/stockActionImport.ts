@@ -3,7 +3,8 @@
 // targeted catalog/branch/stock rows needed for one bounded window.
 
 import { dateToBatchCode, normalizeToIsoDate } from './batchCode'
-import { parseImportNumericValue, parseImportCost, normalizeImportSellingPrice } from './importNumbers'
+import { parseImportCost, normalizeImportSellingPrice } from './importNumbers'
+import { importQuantityRefusal, readImportQuantity } from './importQuantities'
 import { indexCanonicalImportBranches, resolveImportBranchRequest, type CanonicalImportBranchRow, type ImportBranchRequestOptions } from './importBranchAuthority'
 // The ONE fold. Imported from the rule module both packages carry verbatim, so
 // this path cannot reach a different verdict from the create/edit guard, the
@@ -11,6 +12,7 @@ import { indexCanonicalImportBranches, resolveImportBranchRequest, type Canonica
 import { identityBarcodeKey, identityBarcodeClassKey, barcodeIdentityMatches } from './productDetailRule'
 import { foldNativeDigits } from './searchMatch'
 import {
+  isKnownStockAction,
   resolveStockActions,
   type StockActionMode,
   type StockActionPlan,
@@ -93,6 +95,10 @@ export interface UnifiedStockResolvedRow {
   plan: StockActionPlan | null
   conflicts: string[]
   errors: string[]
+  /** Refused for what the row itself asks: the day's other sales go on without it. */
+  refusedAlone?: true
+  /** Branches of this row that are left out because another import wrote what it says (importRowsWritten.ts). */
+  knownBranches?: number[]
 }
 
 function text(value: unknown): string {
@@ -111,24 +117,16 @@ function parseFreeGoodsFlag(value: unknown): boolean {
   return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'y'
 }
 
-function optionalNumber(value: unknown, field: string): { value: number | null; error: string | null } {
-  if (!text(value)) return { value: null, error: null }
-  try {
-    const parsed = parseImportNumericValue(value, 0, { strict: true, field })
-    return { value: parsed, error: null }
-  } catch (error) {
-    return { value: null, error: error instanceof Error ? error.message : `Invalid ${field}` }
-  }
+function optionalQuantity(value: unknown): { value: number | null; error: string | null } {
+  const cell = readImportQuantity(value)
+  return cell.kind === 'refused' ? { value: null, error: importQuantityRefusal(cell).message }
+    : { value: cell.kind === 'number' ? cell.value : null, error: null }
 }
 
 function optionalMoney(value: unknown, field: string, selling = false): { value: number | null; error: string | null } {
-  if (!selling) {
-    const cost = parseImportCost(value)
-    return cost === 'invalid' ? { value: null, error: `Invalid ${field}` } : { value: cost, error: null }
-  }
-  if (!text(value)) return { value: null, error: null }
-  const parsed = optionalNumber(value, field)
-  return parsed.error ? parsed : { value: normalizeImportSellingPrice(parsed.value), error: null }
+  const money = parseImportCost(value)
+  if (money === 'invalid') return { value: null, error: `Invalid ${field}` }
+  return { value: money !== null && selling ? normalizeImportSellingPrice(value) : money, error: null }
 }
 
 export function getUnifiedStockMode(policyJson: string | null | undefined): StockActionMode {
@@ -209,6 +207,8 @@ export function resolveUnifiedStockImportRows(
   currentStock: UnifiedStockCurrent[],
   // The landing branch the operator confirmed for a column addressed to a retired branch (CUTOVER-LR).
   branchOptions: ImportBranchRequestOptions = {},
+  // `${row}:${branch}` of what an earlier run of this import wrote.
+  written: ReadonlySet<string> = new Set(),
 ): UnifiedStockResolvedRow[] {
   const branchIndex = indexCanonicalImportBranches(branches)
   const branchForSlot = (slot: 'shop' | 'warehouse' | 'store') => resolveImportBranchRequest(branchIndex, slot, branchOptions)
@@ -233,9 +233,9 @@ export function resolveUnifiedStockImportRows(
     // client-side mirror of the same ruling.
     const date = normalizeToIsoDate(text(raw.date), 'month-first') || ''
     const action = text(raw.action)
-    const shop = optionalNumber(raw.shop, 'shop quantity')
-    const warehouse = optionalNumber(raw.warehouse, 'warehouse quantity')
-    const store = optionalNumber(raw.store, 'store quantity')
+    const shop = optionalQuantity(raw.shop)
+    const warehouse = optionalQuantity(raw.warehouse)
+    const store = optionalQuantity(raw.store)
     const selling = optionalMoney(raw.selling_price, 'selling price', true)
     // Wholesale price -- the sheet column renamed from vip_price by migration
     // 0111. The legacy vip_price / special_price spellings still resolve here:
@@ -248,9 +248,10 @@ export function resolveUnifiedStockImportRows(
     const wholesale = optionalMoney(raw.wholesale_price ?? raw.vip_price ?? raw.special_price, 'Wholesale price', true)
     const cost = optionalMoney(raw.cost_price, 'cost price')
     const errors = [shop.error, warehouse.error, store.error, selling.error, wholesale.error, cost.error].filter((value): value is string => !!value)
+    if (mode === 'direct' && !isKnownStockAction(action)) errors.push(`The action "${action}" is not known. Write add or sale, or leave it empty.`)
     if (!name && !barcode) errors.push('Name or barcode is required.')
     if (!date) errors.push('Date must be mm/dd/yyyy (month first, as this column has always been) or yyyy-mm-dd.')
-    if (shop.value == null && warehouse.value == null && store.value == null) errors.push('Enter a shop, warehouse or store quantity.')
+    if (![shop, warehouse, store].some((cell) => cell.value != null || cell.error)) errors.push('Enter a shop, warehouse or store quantity.')
 
     const batchLabel = text(raw.batch)
     const effectiveBatchLabel = batchLabel || (date ? String(dateToBatchCode(date)) : '')
@@ -354,7 +355,19 @@ export function resolveUnifiedStockImportRows(
     })
   })
 
-  const resolution = resolveStockActions(stockRows, current, mode, (row) => provisional.find((item) => item.rowNumber === row.rowNumber)?.identityKey || `row:${row.rowNumber}`)
+  const provisionalByRow = new Map(provisional.map((row) => [row.rowNumber, row]))
+  const refusalOf = (plan: StockActionPlan, refs: UnifiedStockResolvedRow['branchRefs']): string | null => {
+    const nameOf = (branchId: number) => String(branches.find((entry) => Number(entry.id) === branchId)?.name ?? '').trim()
+    if (plan.contradicts) return `Row ${plan.contradicts.rowNumber} already counts this product at ${nameOf(plan.contradicts.branchId)}. Keep one count per product and branch.`
+    return unknownBranchRefusal(plan, refs) ?? planRefusal(plan, (branchId) => {
+      const branch = branches.find((entry) => Number(entry.id) === branchId)
+      return branch && !(branchIndex.byRole.get('shop') ?? []).includes(branch) ? nameOf(branchId) : null
+    })
+  }
+  const resolution = resolveStockActions(stockRows, current, mode, (row) => provisionalByRow.get(row.rowNumber)?.identityKey || `row:${row.rowNumber}`, (row, plan) => {
+    const read = provisionalByRow.get(row.rowNumber)
+    return Boolean(read) && !read!.errors.length && !(read!.productId == null && read!.conflicts.length > 0) && !refusalOf(plan, read!.branchRefs)
+  }, (row, branchId) => written.has(`${row.rowNumber}:${branchId}`))
   const planByRow = new Map(resolution.plans.map((plan) => [plan.rowNumber, plan]))
   return provisional.map((row) => {
     // An ambiguous catalog identity is reviewable, but never actionable.
@@ -363,6 +376,23 @@ export function resolveUnifiedStockImportRows(
     // can provide the exact product; until then apply must have no plan.
     const unresolvedIdentity = row.productId == null && row.conflicts.length > 0
     const plan = row.errors.length || unresolvedIdentity ? null : planByRow.get(row.rowNumber) || null
+    const refusal = plan ? refusalOf(plan, row.branchRefs) : null
+    if (refusal) return { ...row, plan: null, errors: [refusal], refusedAlone: true }
     return { ...row, plan, conflicts: [...row.conflicts, ...(plan?.conflicts || [])] }
   })
+}
+
+/** A column that names no one active branch: nothing can be written there, and a new product must not be made without its stock. */
+function unknownBranchRefusal(plan: StockActionPlan, refs: UnifiedStockResolvedRow['branchRefs']): string | null {
+  const moved = new Set(plan.branchActions.filter((step) => step.quantity > 0).map((step) => step.branchId))
+  const unknown = refs.find((ref) => ref.pending && moved.has(ref.branchId))
+  return unknown ? `Branch "${unknown.branchName}" must uniquely match an existing active Shop or Warehouse.` : null
+}
+
+/** A row is written whole or not at all. A rise is a delivery and a typed sale is part of the day's receipt: two writers, so no row may hold both. */
+function planRefusal(plan: StockActionPlan, nameIfNotSelling: (branchId: number) => string | null): string | null {
+  const steps = (direction: 'add' | 'sale') => plan.branchActions.filter((step) => step.direction === direction && step.quantity > 0)
+  if (steps('add').length && steps('sale').length) return 'One branch goes up and the other goes down. Put each branch on its own row.'
+  const closed = steps('sale').map((step) => nameIfNotSelling(step.branchId)).find(Boolean)
+  return closed ? `${closed} does not sell, so a drop there cannot be written as a sale. To lower its stock use Inventory, Import, Set exact count.` : null
 }

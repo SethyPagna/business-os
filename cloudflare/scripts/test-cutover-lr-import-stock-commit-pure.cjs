@@ -98,6 +98,12 @@ const ledger = (raw) => ({
   commits: raw.prepare('SELECT COUNT(*) n FROM import_stock_action_commits').get().n,
   sales: raw.prepare('SELECT COUNT(*) n FROM sales').get().n,
 })
+// Every column a sale writes, but the moment of writing and what changed on purpose since the old writer: the shop's rate and
+// the riel amounts (27 Dec 2026, test-exact-import-sheet-sales.cjs), the loyalty mark, and a riel cost that is unknown and not 0.
+const CHANGED_ON_PURPOSE = /^(updated_at|exchange_rate|loyalty_accrual|(sub)?total_khr|(applied|base)_price_khr|(unit|total)_cost_khr)$/
+const saleRows = (raw) => Object.fromEntries(Object.entries({ sales: 'sales', items: 'sale_items', allocations: 'sale_item_batch_allocations', movements: "inventory_movements WHERE movement_type='sale'" })
+  .map(([name, from]) => [name, raw.prepare(`SELECT * FROM ${from} ORDER BY 1`).all().map((row) => Object.fromEntries(Object.entries(row)
+    .filter(([column]) => !CHANGED_ON_PURPOSE.test(column) && !(name === 'allocations' && column === 'created_at'))))]))
 const add = (overrides = {}) => ({
   jobId: 'job-1', rowNumber: 2, productId: 10, productName: 'Serum', branchId: 1, branchName: 'LC Store', quantity: 3,
   date: '2026-09-02', sellingPriceUsd: 12, costPriceUsd: 4, sheetCostPriceUsd: 4, supplierName: 'Acme', ...overrides,
@@ -132,18 +138,22 @@ async function main() {
     assert.deepEqual(ledger(w.raw), before)
   })
 
-  await check('before the cutover: the add batch is the old batch plus exactly the landing guard; the sale batch is byte-identical', async () => {
+  await check('before the cutover: the add batch is the old batch plus exactly the landing guard; the sale leaves the rows the old writer left', async () => {
     const results = []
     for (const subject of [fresh, old]) {
       const w = world('before')
       await subject.applyUnifiedStockAdd(w.db, add({ branchId: 2, branchName: 'Shop', addressedBranchName: null }))
-      await subject.applyUnifiedStockSale(w.db, sale({ branchId: 2, branchName: 'Shop' }))
-      results.push({ capture: w.capture, ledger: ledger(w.raw) })
+      // Two lines of one product, the second one across two received dates.
+      const [line] = sale({ branchId: 2, branchName: 'Shop' }).lines
+      await subject.applyUnifiedStockSale(w.db, { ...sale(), lines: [line, { ...line, rowNumber: 4, sellingPriceUsd: 11.5 }] })
+      results.push({ capture: w.capture, ledger: ledger(w.raw), sale: saleRows(w.raw) })
     }
     const [now, then] = results
     assert.deepEqual(now.ledger, then.ledger, 'identical rows')
-    const [addNow, saleNow] = now.capture
-    const [addThen, saleThen] = then.capture
+    assert.deepEqual([now.sale.items.length, now.sale.allocations.length, now.capture[1].length < then.capture[1].length], [2, 3, true])
+    assert.deepEqual(now.sale, then.sale, 'the receipt, its lines, their received dates and the movements')
+    const [addNow] = now.capture
+    const [addThen] = then.capture
     const guards = addNow.filter((text) => /landing_branch_guard/.test(text))
     assert.equal(guards.length, 1)
     assert.equal(addNow.filter(text => /product_has_stock/.test(text)).length, 1, 'one product admission guard')
@@ -161,15 +171,6 @@ async function main() {
       })
     }
     sameButS5(addNow.filter((text) => !/landing_branch_guard|product_has_stock/.test(text)), addThen, 'add: otherwise identical')
-    const normalizeLoyalty = text => {
-      const item = JSON.parse(text)
-      if(/INSERT INTO sales \(/.test(item.sql)){
-        item.sql=item.sql.replace('loyalty_accrual, sale_status, notes, items','sale_status, notes, items')
-          .replace(/CASE WHEN \(lower\(trim\(COALESCE\(\(SELECT value FROM settings WHERE key = 'loyalty_points_enabled'\), ''\)\)\) IN \('1','true','yes','on'\)\) AND \(1\) = 1 THEN 1 ELSE 0 END, /,'')
-      }
-      return JSON.stringify(item)
-    }
-    sameButS5(saleNow.map(normalizeLoyalty), saleThen, 'sale: only reviewed cost and loyalty changes')
   })
 
   await check('a column redirected from Old Shop onto LC Store: the add movement is labelled; Old Shop re-enabled before the write aborts it', async () => {

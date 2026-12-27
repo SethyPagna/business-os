@@ -84,7 +84,7 @@ async function main() {
     const db = await mf.getD1Database('DB')
     const staging = await mf.getD1Database('IMPORT_DB')
     await db.prepare('CREATE TABLE system_flags(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT)').run()
-    await db.prepare(`CREATE TABLE import_jobs(id TEXT PRIMARY KEY,status TEXT,cancel_requested INTEGER DEFAULT 0,
+    await db.prepare(`CREATE TABLE import_jobs(id TEXT PRIMARY KEY,type TEXT,status TEXT,cancel_requested INTEGER DEFAULT 0,
       started_at TEXT,lease_token TEXT,lease_expires_at TEXT,updated_at TEXT)`).run()
     await db.prepare(`CREATE TABLE bulk_delete_jobs(id TEXT PRIMARY KEY,entity_type TEXT,status TEXT,reason TEXT,
       ids_json TEXT,total_count INTEGER,processed_count INTEGER DEFAULT 0,failed_count INTEGER DEFAULT 0,

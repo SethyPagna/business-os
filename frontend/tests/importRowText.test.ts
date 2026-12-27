@@ -71,6 +71,37 @@ assert.equal(importRowMessageText(barcodeEnglish, english), barcodeEnglish)
 assert.equal(importRowMessageText(`Name or barcode is required. Barcode {count} matches 2 products; add the product name so the right row is chosen.`, translate),
   `${km.stock_import_name_or_barcode_required} ${fill(km.stock_import_barcode_matches_several, { barcode: '{count}', count: 2 })}`)
 assert.equal(importRowMessageText('Date must be mm/dd/yyyy (month first, as this column has always been) or yyyy-mm-dd.', translate), km.stock_import_date_invalid)
+// What the writers of a day of sales and of a sales file refuse; the same sentences are in their source.
+const writer = ['stockActionCommit', 'salesImportPresent', 'importRowsWritten'].map((name) => fs.readFileSync(new URL(`../../cloudflare/src/lib/${name}.ts`, import.meta.url), 'utf8')).join('\n')
+for (const [code, inSource] of [['sales_import_receipt_present', ' is already in the shop.'], ['sales_import_receipt_differs', ' is already in the shop with other content. Nothing was written. If it is another sale, change its number in the file, for example add the month.']] as const) {
+  const [params, sentence] = [{ receipt: '20261105-100000' }, fill(en[code], { receipt: '20261105-100000' })]
+  assert.ok(writer.includes(`'${code}'`) && writer.includes(`\${receipt}${inSource}\``) && sentence.endsWith(inSource), code)
+  assert.equal(importRowMessageText(sentence, translate, code, params), fill(km[code], params))
+}
+for (const [key, values, inSource] of [
+  ['stock_import_row_short', { row: 5 }, 'takes out more than is in stock. This action was not written.'],
+  ['stock_import_row_date_unknown', { row: 5 }, ': this received date was not found.'],
+  ['sales_import_receipt_arrived', { receipt: '20261105-100000' }, ' came into the shop while this file was applied. Nothing was written for it. Import the file again.'],
+  ['stock_import_row_after_refused', { row: 5 },' counts the same product earlier and was not written, so this count was not written either.'],
+  ['stock_import_numbered_sale_full', { count: 8 }, 'products. Use one more number for the rest.'],
+  ['stock_import_day_full', { count: 700, limit: 600 }, 'for one day. Put the rest in another file.'],
+] as const) {
+  const sentence = fill(en[key], values)
+  assert.ok(writer.includes(inSource) && sentence.endsWith(inSource), key)
+  assert.deepEqual([importRowMessageText(sentence, english), importRowMessageText(sentence, translate)], [sentence, fill(km[key], values)], key)
+}
+for (const [code, params] of [
+  ['sales_import_sale_present', { receipt: '20261105-100000' }], ['sales_import_number_on_two_dates', { receipt: '1', row: 3 }], ['sales_import_line_without_receipt', { row: 2 }],
+  ['sales_import_line_with_own_date', { row: 3, receipt: 'B1' }], ['import_row_written_before', { date: '2026-12-27 21:00', person: 'Dara' }],
+] as const) {
+  assert.ok(writer.includes(`'${code}'`) && writer.includes(en[code].replace(/\{(\w+)\}/g, (_token: string, name: string) => `\${${name}}`)), code)
+  assert.equal(importRowMessageText(fill(en[code], params), translate, code, params), fill(km[code], params))
+}
+// A file with too many rows is refused as a whole; the job's own reason, which the tracker shows in the person's language.
+const engine = fs.readFileSync(new URL('../../cloudflare/src/lib/importEngine.ts', import.meta.url), 'utf8')
+const tooLong = engine.match(/const IMPORT_FILE_TOO_LONG = '([^']+)'/)?.[1] ?? ''
+assert.deepEqual([importRowMessageText(tooLong, english), importRowMessageText(tooLong, translate)], [tooLong, km.import_file_too_long.replaceAll('{limit}', '25,000')])
+assert.match(fs.readFileSync(new URL('../src/components/shared/BackgroundImportTracker.tsx', import.meta.url), 'utf8'), /const lastError = importRowMessageText\(String\(job\.last_error \|\| ''\)\.trim\(\), /)
 // The numeric-parse sentences carry a per-field name from the shared parser and stay as the Worker wrote them.
 assert.equal(importRowMessageText('Invalid shop quantity', translate), 'Invalid shop quantity')
 console.log('PASS unified stock import row sentences restated in Khmer in place; the English UI and unknown sentences are unchanged')
