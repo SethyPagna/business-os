@@ -3191,8 +3191,9 @@ app.put('/:id', async (c) => {
   // without an id (the edit form strips both; a whole stored row sent back carries its id).
   const olderRestore = !seen && 'is_group' in body && 'parent_id' in body && !('id' in body)
   const restoring = body.restore === true || olderRestore
-  // Only an Undo or Redo by a person who may change prices may put back a riel price that has no dollar price.
-  const restorePrices = restoring && body.restore_prices === true && getActionTier(user, 'products', 'price') !== 'none'
+  // Only an Undo or Redo may put back a riel price that has no dollar price. A person who may not change prices keeps
+  // the flag, so that the price gate below answers them (403) and nothing is written.
+  const restorePrices = body.restore_prices === true && (restoring || getActionTier(user, 'products', 'price') === 'none')
   // After the gates above, which judge the body as sent.
   for (const key of Object.keys(body)) if (!PRODUCT_UPDATE_FIELDS.has(key)) delete body[key]
   if (restorePrices) body.restore_prices = true
