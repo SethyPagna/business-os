@@ -38,6 +38,7 @@ import { getDashboardSaleLabel, getDashboardSaleTone } from './dashboardSaleStat
 import { finishDashboardStockAlertRequest, invalidateDashboardStockAlertRequest } from './dashboardStockAlertRequests.ts'
 import { dashboardRangeQuery, dashboardRangeLabel, type DashboardRangeQuery } from './dashboardRange.ts'
 import { stockAsOfText } from './stockAsOf.ts'
+import { chartPeriods } from './chartPeriods.ts'
 import { chartRowsWithLosses, lossCard, lossFiguresOf, lossLabels, profitChartLines, useIncludeLosses } from '../../utils/lossView.ts'
 import IncludeLossesSwitch from '../shared/IncludeLossesSwitch.tsx'
 import { showsBranchComparison } from '../../utils/branchScope.ts'
@@ -306,7 +307,6 @@ function getErrorMessage(error: unknown, fallback: string): string {
 }
 
 const DASHBOARD_FILTER_STORAGE_PREFIX = 'bos_dashboard_filters:'
-const DASHBOARD_CHART_POINT_LIMIT = 180
 const DASHBOARD_SUMMARY_TIMEOUT_MS = 30000
 const DASHBOARD_ANALYTICS_TIMEOUT_MS = 30000
 const DASHBOARD_STARTUP_TIMEOUT_MS = 30000
@@ -480,17 +480,6 @@ function readDashboardFilterPrefs(storageKey: string): DashboardFilterPrefs {
   } catch {
     return todayDashboardFilterPrefs()
   }
-}
-
-function downsampleChartRows(rows: DashboardPeriodRow[] = [], limit = DASHBOARD_CHART_POINT_LIMIT): DashboardPeriodRow[] {
-  const list = Array.isArray(rows) ? rows.filter(Boolean) : []
-  if (list.length <= limit) return list
-  const step = Math.ceil(list.length / limit)
-  const sampled: DashboardPeriodRow[] = []
-  for (let index = 0; index < list.length; index += 1) {
-    if (index === 0 || index === list.length - 1 || index % step === 0) sampled.push(list[index])
-  }
-  return sampled
 }
 
 function normalizeDashboardRangeId(rangeId: unknown): DashboardRangeId | null {
@@ -1525,7 +1514,7 @@ export default function Dashboard() {
     () => chartRowsWithLosses((analytics?.periodData || []).map((row) => normalizeDashboardGrossMetrics(row) as DashboardPeriodRow), aSeesCost ? analytics?.lossPeriods : null, includeLosses),
     [aSeesCost, analytics?.lossPeriods, analytics?.periodData, includeLosses],
   )
-  const chartRenderData = useMemo(() => downsampleChartRows(chartData), [chartData])
+  const chartRenderData = useMemo(() => chartPeriods(chartData), [chartData])
   const topList   = topMode === 'qty' ? (analytics?.topProductsQty || []) : (analytics?.topProducts || [])
   const dashboardBusyHours = useMemo(() => computeDashboardBusyHours(analytics), [analytics])
   const revenueFlowLabel = translateOr('revenue_flow', 'Revenue Flow')

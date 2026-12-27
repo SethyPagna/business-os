@@ -162,7 +162,7 @@ export default function LineChart({ data, lines }: LineChartProps) {
           className="pointer-events-none absolute z-20 whitespace-nowrap rounded-xl bg-gray-900 px-3 py-2 text-sm text-white shadow-xl"
           style={{ left: tooltip.x, top: tooltip.y, transform: 'translate(-50%, -110%)' }}
         >
-          <div className="mb-1 font-bold">{String(tooltip.data.period || '')}</div>
+          <div className="mb-1 font-bold">{String(tooltip.data.period_label || tooltip.data.period || '')}</div>
           {safeLines.map((line, index) => (
             <div key={line.key} className="flex items-center gap-1.5">
               <div className="h-2.5 w-2.5 flex-shrink-0 rounded-full" style={{ background: line.color || CHART_COLORS[index] }} />
