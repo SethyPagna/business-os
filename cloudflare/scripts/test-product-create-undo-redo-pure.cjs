@@ -61,4 +61,11 @@ async function roundTrip(user, label) {
 ;(async () => {
   await roundTrip(null, 'administrator')
   await roundTrip(STAFF, 'staff without cost or supplier rights')
+  // Created with stock: the route would refuse the removal, so the entry says so instead of offering it.
+  const { entry, state } = createdProduct(null, { stock: 5 })
+  const before = state()
+  assert.equal(entry.undoRefused, true)
+  await assert.rejects(async () => entry.undo(), /with stock cannot be removed/)
+  assert.deepEqual(state(), before)
+  console.log('PASS a product created with stock: Undo says why and changes nothing')
 })().catch((error) => { console.error(error); process.exit(1) })

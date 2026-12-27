@@ -4397,9 +4397,13 @@ function ProductsFullEditor() {
     if (!activeCreatedProductId) return false
     // The removal Undo made. Redo restores that very record: a copy rebuilt here lacks what this person may not see.
     let removal: { historyId: number; generation: number; pending: boolean } = { historyId: 0, generation: 0, pending: false }
+    // A product that holds stock cannot be removed: Undo is shown, and says why.
+    const holdsStock = snapshotHoldsStock(baseSnapshot)
     actionHistory.pushAction({
       label: label || `Add product ${baseSnapshot?.name || ''}`.trim(),
+      undoRefused: holdsStock,
       undo: async () => {
+        if (holdsStock) throw new Error(tr('product_has_stock', 'Products with stock cannot be removed. Stock can only be added to products that have not been removed.'))
         const reason = tr('product_create_undo_reason', 'Undo new product')
         const result = await runProductDeleteMutation(() => productApi.deleteProduct(activeCreatedProductId, reason), 'Undo product creation')
         if (result?.success === false) throw new Error(result.error || 'Failed to undo product creation')
@@ -4407,10 +4411,7 @@ function ProductsFullEditor() {
         if (removal.pending) notify(tr('reason_submitted_for_review', 'Submitted for review -- changes will appear once approved.'))
         await load(true)
       },
-      // F2: a product created with stock is removed with stock by its Undo;
-      // Redo would re-create it with that old figure, so it is refused.
-      redoRefused: snapshotHoldsStock(baseSnapshot),
-      redo: snapshotHoldsStock(baseSnapshot) ? () => refuseStockUndo('removed_with_stock') : async () => {
+      redo: async () => {
         if (removal.pending) throw new Error(tr('product_redo_waiting_review', 'The removal is still waiting for review.'))
         if (removal.historyId) {
           const result = await productApi.undoRemoval(removal.historyId, removal.generation)
@@ -4423,7 +4424,7 @@ function ProductsFullEditor() {
       },
     })
     return true
-  }, [actionHistory, load, notify, refuseStockUndo, restoreDeletedProducts, runProductDeleteMutation, tr])
+  }, [actionHistory, load, notify, restoreDeletedProducts, runProductDeleteMutation, tr])
 
   const handleVariantDone = useCallback(async (payload: { createdProductId?: EntityId; snapshot?: ProductRecord } = {}) => {
     setVariantModal(null)
