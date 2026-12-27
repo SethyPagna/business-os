@@ -8621,5 +8621,7 @@
   "otp_disable_failed": "2FA was not turned off.",
   "otp_recovery_hint": "Needs another signed-in admin, that admin's password and the confirmation words. The account is signed out everywhere.",
   "otp_disable_password_hint": "Enter your current password to turn off 2FA.",
-  "otp_2fa_reset_failed": "2FA was not reset."
+  "otp_2fa_reset_failed": "2FA was not reset.",
+  "rate_invalid": "Use a whole number above 0.",
+  "rate_jump_question": "{from} to {to}?"
 }

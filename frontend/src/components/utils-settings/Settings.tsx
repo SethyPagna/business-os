@@ -39,6 +39,8 @@ import { ACCOUNT_NAV_IDS, DEFAULT_MOBILE_PINNED, NAV_ITEMS, orderNavItems, parse
 import SectionSwitcher from '../shared/SectionSwitcher'
 import ConfirmDialog from '../shared/ConfirmDialog.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
+import { INVALID_INPUT_CLASS } from '../shared/fieldMarks.tsx'
+import { RATE_KEYS, rateJumps, rateValid } from '../../utils/exchangeRate.ts'
 import LoadingWatchdog from '../shared/LoadingWatchdog'
 import AppSelect from '../shared/AppSelect.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
@@ -808,13 +810,15 @@ export default function Settings() {
     setValue('default_landing_page', '')
   }
 
+  const [refusedRates, setRefusedRates] = useState<string[]>([])
   const field = (key: string, label: string, type = 'text', placeholder = '') => (
     <div>
       <label htmlFor={`settings-${key}`} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{label}</label>
       <input
         id={`settings-${key}`}
         name={key}
-        className="input"
+        className={`input ${refusedRates.includes(key) ? INVALID_INPUT_CLASS : ''}`}
+        aria-invalid={refusedRates.includes(key) || undefined}
         type={type}
         autoComplete={
           key === 'business_name' ? 'organization' :
@@ -826,8 +830,9 @@ export default function Settings() {
         }
         placeholder={placeholder}
         value={form[key] || ''}
-        onChange={(event) => setValue(key, event.target.value)}
+        onChange={(event) => { setValue(key, event.target.value); setRefusedRates((current) => current.filter((entry) => entry !== key)) }}
       />
+      {refusedRates.includes(key) ? <p role="alert" className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">{t('rate_invalid')}</p> : null}
     </div>
   )
 
@@ -1070,6 +1075,16 @@ export default function Settings() {
     // Only the fields the person changed leave the page.
     const { changed } = diffSettings(sanitizedForm, loadedSnapshotRef.current)
     try {
+      const refused = RATE_KEYS.filter((key) => key in changed && !rateValid(key, (changed as Record<string, unknown>)[key]))
+      setRefusedRates(refused)
+      if (refused.length) {
+        notify(t('rate_invalid'), 'error')
+        return
+      }
+      for (const jump of rateJumps(changed as Record<string, unknown>, loadedSnapshotRef.current as Record<string, unknown>)) {
+        const question = t('rate_jump_question').replace('{from}', jump.from.toLocaleString('en-US')).replace('{to}', jump.to.toLocaleString('en-US'))
+        if (!await askToConfirm({ title: question, confirmLabel: t('save') })) return
+      }
       const result = await saveSettings(changed, {
         reason: 'settings-saved',
         source: 'settings:form-save',
