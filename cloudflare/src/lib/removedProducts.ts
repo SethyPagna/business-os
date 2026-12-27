@@ -47,8 +47,11 @@ export const movementsIn = (statements: readonly Statement[]) => statements.filt
 /** What the answer tells the person, by name. Empty when no removed product was touched. */
 export type ProductNotes = { products_back?: string[]; products_removed_again?: string[]; products_kept?: string[] }
 
-/** The kept product lists have to go when a product came back or went again; any other write of the same kind leaves them (lib/cache.ts bumpVersions). */
-export const productListVersions = (notes: ProductNotes): string[] => (notes.products_back?.length || notes.products_removed_again?.length ? ['products'] : [])
+/**
+ * The kept product lists have to go when a product came back or went again; any other write of the same kind leaves them (lib/cache.ts bumpVersions).
+ * Without notes: a stored answer, which does not say it. Then they go to be sure.
+ */
+export const productListVersions = (notes?: ProductNotes): string[] => (!notes || notes.products_back?.length || notes.products_removed_again?.length ? ['products'] : [])
 
 export const REMOVED_PRODUCT_MERGED = 'removed_product_merged'
 export const REMOVED_PRODUCT_TWIN = 'removed_product_twin'
