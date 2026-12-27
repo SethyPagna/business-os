@@ -196,12 +196,13 @@ async function main() {
     assert.ok(captured(one) <= n, `${captured(one)} bytes in a sale, ${n} counted`)
   }
 
-  // With the most rules the limit lets through, a basket of 100 lines still has room: measured on the text a sale really stores.
-  const product = (id) => ({ id, category: 'ផលិតផលថែរក្សាស្បែក', categories: 'ផលិតផលថែរក្សាស្បែក', brand: 'Some By Mi', brands: 'Some By Mi', selling_price_usd: 12.34, selling_price_khr: 50600, wholesale_price_usd: 10.11, discount_enabled: 0, discount_type: 'percent',
-    discount_percent: 0, discount_amount_usd: 0, discount_amount_khr: 0, discount_starts_at: null, discount_ends_at: null, discount_label: null, discount_badge_color: null })
+  // With the most rules the limit lets through, a basket of 100 lines still has room, and one of 90 when every product carries a discount and a Khmer label of its own: measured on the text a sale really stores.
+  const OWN_DISCOUNT = { discount_enabled: 1, discount_percent: 15, discount_starts_at: '2026-12-01T00:00:00.000Z', discount_ends_at: '2099-12-31T23:59:59.000Z', discount_label: 'បញ្ចុះតម្លៃពិសេសចុងឆ្នាំ', discount_badge_color: '#e11d48' }
+  const product = (id, extra = {}) => ({ id, category: 'ផលិតផលថែរក្សាស្បែក', categories: 'ផលិតផលថែរក្សាស្បែក', brand: 'Some By Mi', brands: 'Some By Mi', selling_price_usd: 12.34, selling_price_khr: 50600, wholesale_price_usd: 10.11, discount_enabled: 0, discount_type: 'percent',
+    discount_percent: 0, discount_amount_usd: 0, discount_amount_khr: 0, discount_starts_at: null, discount_ends_at: null, discount_label: null, discount_badge_color: null, ...extra })
   const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
-  const basket = (rules, count) => {
-    const lines = ids(50_000, count).map((id) => ({ line_key: uuid(id), source: 'promotion', product: pricing.capturePricingProduct(product(id)), selling_price_input_usd: null, manual: { type: 'none', value: 0 } }))
+  const basket = (rules, count, extra) => {
+    const lines = ids(50_000, count).map((id) => ({ line_key: uuid(id), source: 'promotion', product: pricing.capturePricingProduct(product(id, extra)), selling_price_input_usd: null, manual: { type: 'none', value: 0 } }))
     const pool = { version: 1, pool_key: uuid(1), evaluation_time: new Date().toISOString(), exchange_rate: 4100, rules: rules.map((one) => pricing.capturePricingRule(normalizePromotionRule(one, 1))), lines }
     const quantities = Object.fromEntries(lines.map((line) => [line.line_key, 1])), amounts = pricing.evaluateCapturedPricingPool(pool, quantities)
     const allocation = { version: 1, lines: lines.map((line) => ({ line_key: line.line_key, amount: amounts.get(line.line_key).total_usd })), discount_usd: 0, membership_discount_usd: 0, tax_usd: 0 }
@@ -224,9 +225,9 @@ async function main() {
     'the longest Khmer titles': fill(() => ({ title: 'ប្រូម៉ូសិន'.repeat(12), scope_type: 'category', category: 'ផលិតផលថែរក្សាស្បែក' })),
   }
   for (const [label, rules] of Object.entries(SETS)) {
-    const bytes = basket(rules, 100)
-    assert.ok(rules.length >= 30 && bytes <= pricing.MAX_PRICING_SNAPSHOT_BYTES, `${label}: ${bytes}`)
-    console.log(`ok  ${label}: ${rules.length} rules at the limit, a basket of 100 lines takes ${bytes} of ${pricing.MAX_PRICING_SNAPSHOT_BYTES} bytes`)
+    const bytes = basket(rules, 100), worst = basket(rules, 90, OWN_DISCOUNT)
+    assert.ok(rules.length >= 30 && Math.max(bytes, worst) <= pricing.MAX_PRICING_SNAPSHOT_BYTES, `${label}: ${bytes}, ${worst}`)
+    console.log(`ok  ${label}: ${rules.length} rules at the limit, a basket of 100 lines takes ${bytes}, one of 90 with own discounts ${worst}, of ${pricing.MAX_PRICING_SNAPSHOT_BYTES} bytes`)
   }
   console.log('PASS test-promotion-rule-limit-pure')
 }

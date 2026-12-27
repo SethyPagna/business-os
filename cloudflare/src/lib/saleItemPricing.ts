@@ -10,22 +10,6 @@ export const MAX_PRICING_LINES = 200
 export const MAX_PRICING_RULES = 100
 export const MAX_PRICING_UNITS = 10_000
 export const MAX_PRICING_SNAPSHOT_BYTES = 128_000
-/** All live rules together. They are part of every sale's capture, so without a limit of their own they fill the 128,000 bytes and large baskets are refused; with it a basket of 100 lines has room. */
-export const MAX_PRICING_RULES_BYTES = 50_000
-/** What one rule adds to a capture: its texts and product list as they are written there, and never more than this for everything else. `of` names a value of the rule: a column, or a bound value. */
-export const ruleBytesSql = (of: (name: string) => string): string =>
-  `(430+${['title', 'category', 'brand'].map((name) => `length(CAST(json_quote(COALESCE(${of(name)},'')) AS BLOB))`).join('+')}+length(CAST(COALESCE(${of('product_ids')},'') AS BLOB)))`
-
-// Which promotion rules can still price a sale. A rule that has ended stays switched on (the page shows it as Ended), so counting every switched-on rule let the promotions of past years fill the limit,
-// and the rule past the limit stopped every sale.
-//
-// Ended is judged here by the day alone, two days late, so no clock on earth can still have the rule open; lib/promotionRules.ts decides the exact minute. Only a plain date, as the form stores it, can
-// count as ended: any other text may never close the rule there.
-export const LIVE_RULE_SQL = 'is_active=1 AND (ends_at IS NULL OR date(ends_at) IS NOT ends_at OR ends_at>=@rules_since)'
-/** One row past the limit, so a reader can tell a full list from one that was cut. */
-export const LIVE_RULES_SQL = `SELECT * FROM promotion_rules WHERE ${LIVE_RULE_SQL} ORDER BY id LIMIT ${MAX_PRICING_RULES + 1}`
-/** The value of @rules_since. A sale takes it once and gives the same one to its read and to its guard. */
-export const liveRulesSince = (now: number = Date.now()): string => new Date(now - 2 * 86_400_000).toISOString().slice(0, 10)
 
 export type PricingSource = 'selling' | 'wholesale' | 'promotion' | 'manual'
 export type ManualPricing = { type: 'none' | 'fixed' | 'percent'; value: number }
@@ -398,6 +382,23 @@ export function pricingSourceGuard(products: readonly Record<string,unknown>[], 
   if (new TextEncoder().encode(params.pricing_products+params.pricing_rules).length>512_000) invalid()
   return {sql:`SELECT CASE WHEN ${productConflict} OR ${ruleConflict} OR (SELECT COUNT(*) FROM promotion_rules WHERE ${LIVE_RULE_SQL})<>@pricing_rule_count THEN json_extract('sale_pricing_source_conflict','$') ELSE 1 END`,params}
 }
+
+/** All live rules together. They are part of every sale's capture, so without a limit of their own they fill the 128,000 bytes and large baskets are refused; with it a basket of 100 lines has room (90 when every product has a discount, a Khmer category and a Khmer label of its own). */
+export const MAX_PRICING_RULES_BYTES = 50_000
+/** What one rule adds to a capture: its texts and product list as they are written there, and never more than this for everything else. `of` names a value of the rule: a column, or a bound value. */
+export const ruleBytesSql = (of: (name: string) => string): string =>
+  `(430+${['title', 'category', 'brand'].map((name) => `length(CAST(json_quote(COALESCE(${of(name)},'')) AS BLOB))`).join('+')}+length(CAST(COALESCE(${of('product_ids')},'') AS BLOB)))`
+
+// Which promotion rules can still price a sale. A rule that has ended stays switched on (the page shows it as Ended), so counting every switched-on rule let the promotions of past years fill the limit,
+// and the rule past the limit stopped every sale.
+//
+// Ended is judged here by the day alone, two days late, so no clock on earth can still have the rule open; lib/promotionRules.ts decides the exact minute. Only a plain date, as the form stores it, can
+// count as ended: any other text may never close the rule there.
+export const LIVE_RULE_SQL = 'is_active=1 AND (ends_at IS NULL OR date(ends_at) IS NOT ends_at OR ends_at>=@rules_since)'
+/** One row past the limit, so a reader can tell a full list from one that was cut. */
+export const LIVE_RULES_SQL = `SELECT * FROM promotion_rules WHERE ${LIVE_RULE_SQL} ORDER BY id LIMIT ${MAX_PRICING_RULES + 1}`
+/** The value of @rules_since. A sale takes it once and gives the same one to its read and to its guard. */
+export const liveRulesSince = (now: number = Date.now()): string => new Date(now - 2 * 86_400_000).toISOString().slice(0, 10)
 
 // D1 limits expression depth to 100. Keep every captured column comparison but balance the boolean AST instead of growing a
 // left-deep OR chain.
