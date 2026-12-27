@@ -117,6 +117,9 @@ const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, 
   sale_units_remove_required: ['routes/sales.ts', 'sale_units_remove_required', 400],
   sale_replacement_required: ['routes/sales.ts', 'sale_replacement_required', 400],
   sale_replacement_qty_required: ['routes/sales.ts', 'sale_replacement_qty_required', 400],
+  // A sale line sold from damaged stock whose lot cannot give more, or can no longer take its units back.
+  damaged_stock_short: ['lib/saleTransitions.ts', 'damaged_stock_short', 409],
+  damaged_stock_no_room: ['lib/saleTransitions.ts', 'damaged_stock_no_room', 409],
 }
 // idempotency_conflict is the one restated code that is NOT one Worker sentence: about fifteen sentences across sales, returns, expenses,
 // transfers and stock carry it, so its pack text is a single operator-language sentence for the class (checked below).

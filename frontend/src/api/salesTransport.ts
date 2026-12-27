@@ -180,7 +180,8 @@ export async function prepareSaleStatusRequest(
   const payload = ensureClientRequestId({
     ...getDevicePayload(),
     sale_status: saleStatus,
-    notes,
+    // An empty note box is not an instruction: the sale keeps the note it has.
+    ...(String(notes ?? '').trim() ? { notes } : {}),
     ...(extra || {}),
   }, 'sale-status')
   return payload as PreparedSaleStatusRequest
