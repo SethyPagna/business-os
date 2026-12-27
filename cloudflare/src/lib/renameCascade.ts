@@ -93,6 +93,16 @@ function replaceMultiMembers(value: unknown, fromKeys: Set<string>, to: string |
   return next.join('||')
 }
 
+// Names are matched in JavaScript: SQLite's lower() changes A to Z only, so it never matched "LANCÔME". The writes then
+// name the exact stored spellings.
+async function storedSpellings(db: D1Compat, table: 'products' | 'product_batches' | 'supplier_invoices', column: string, keys: Set<string>): Promise<string> {
+  const rows = await db.prepare(`SELECT DISTINCT ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL AND ${column} <> ''`)
+    .all<{ value: string }>()
+  return JSON.stringify((rows || []).map((row) => row.value).filter((value) => keys.has(lower(value))))
+}
+
+const among = (column: string) => `${column} IN (SELECT value FROM json_each(@spellings))`
+
 function normalizedKeys(values: string[]): string[] {
   return [...new Set(values.map(lower).filter(Boolean))]
 }
@@ -134,15 +144,12 @@ export async function buildLiveLookupMutationPlan(
   const keys = normalizedKeys(fromValues)
   if (!keys.length) return { statements: [], products: 0 }
   const primary = kind
-  const keysJson = JSON.stringify(keys)
-  const primaryRows = await db.prepare(
-    `SELECT id FROM products WHERE lower(trim(COALESCE(${primary}, ''))) IN (SELECT value FROM json_each(@keysJson))`,
-  ).all<{ id: number }>({ keysJson })
+  const spellings = await storedSpellings(db, 'products', primary, new Set(keys))
+  const primaryRows = await db.prepare(`SELECT id FROM products WHERE ${among(primary)}`).all<{ id: number }>({ spellings })
   const touched = new Set((primaryRows || []).map((row) => Number(row.id)))
   const statements: RenameBatchStatement[] = [{
-    sql: `UPDATE products SET ${primary} = ${to ? '@to' : 'NULL'}, updated_at = @now
-          WHERE lower(trim(COALESCE(${primary}, ''))) IN (SELECT value FROM json_each(@keysJson))`,
-    params: { to, now: nowIso, keysJson },
+    sql: `UPDATE products SET ${primary} = ${to ? '@to' : 'NULL'}, updated_at = @now WHERE ${among(primary)}`,
+    params: { to, now: nowIso, spellings },
   }]
 
   if (kind === 'category' || kind === 'brand') {
@@ -241,12 +248,15 @@ export async function buildBrandLibraryMutationPlan(
 async function countMultiMembers(db: D1Compat, column: 'categories' | 'brands', primary: 'category' | 'brand', from: string): Promise<number> {
   // Secondary membership only -- rows counted under the primary column
   // already are excluded so the two impact numbers add, not overlap.
-  const row = await db.prepare(`
-    SELECT COUNT(*) AS n FROM products p
-    WHERE ('||' || lower(COALESCE(p.${column}, '')) || '||') LIKE '%||' || @fromEsc || '||%' ESCAPE '\\'
-      AND lower(trim(COALESCE(p.${primary}, ''))) <> @from
-  `).get<{ n: number }>({ from: lower(from), fromEsc: lower(from).replace(/[%_]/g, (m) => `\\${m}`) })
-  return Number(row?.n || 0)
+  const rows = await db.prepare(`SELECT ${column} AS value, ${primary} AS first FROM products WHERE trim(COALESCE(${column}, '')) != ''`)
+    .all<{ value: string; first: string | null }>()
+  const key = lower(from)
+  return (rows || []).filter((row) => lower(row.first) !== key && splitMulti(row.value).some((member) => lower(member) === key)).length
+}
+
+async function countNamed(db: D1Compat, table: 'products' | 'product_batches', column: string, name: string): Promise<number> {
+  const spellings = await storedSpellings(db, table, column, new Set([lower(name)]))
+  return Number((await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${among(column)}`).get<{ n: number }>({ spellings }))?.n || 0)
 }
 
 export async function computeRenameImpact(db: D1Compat, kind: RenameKind, from: string, to: string): Promise<RenameImpact> {
@@ -256,31 +266,20 @@ export async function computeRenameImpact(db: D1Compat, kind: RenameKind, from: 
     target_exists: false,
     historical_snapshots_preserved: ['audit_logs', 'action payloads'],
   }
-  const params = { from: lower(from), to: lower(to) }
   if (kind === 'category' || kind === 'brand') {
     const primary = kind
     const multi = kind === 'category' ? 'categories' : 'brands'
-    impact.products_primary = Number((await db.prepare(
-      `SELECT COUNT(*) AS n FROM products p WHERE lower(trim(COALESCE(p.${primary}, ''))) = @from`,
-    ).get<{ n: number }>(params))?.n || 0)
+    impact.products_primary = await countNamed(db, 'products', primary, from)
     impact.products_secondary = await countMultiMembers(db, multi as 'categories' | 'brands', primary, from)
-    impact.target_exists = Boolean(await db.prepare(
-      `SELECT 1 AS x FROM products p WHERE lower(trim(COALESCE(p.${primary}, ''))) = @to LIMIT 1`,
-    ).get(params))
+    impact.target_exists = (await countNamed(db, 'products', primary, to)) > 0
   } else if (kind === 'unit') {
-    impact.products_primary = Number((await db.prepare(
-      `SELECT COUNT(*) AS n FROM products p WHERE lower(trim(COALESCE(p.unit, ''))) = @from`,
-    ).get<{ n: number }>(params))?.n || 0)
-    impact.target_exists = Boolean(await db.prepare(
-      `SELECT 1 AS x FROM units WHERE lower(trim(name)) = @to LIMIT 1`,
-    ).get(params))
+    impact.products_primary = await countNamed(db, 'products', 'unit', from)
+    // A unit products use counts as existing whether or not the list holds it, as for a category.
+    const listed = await db.prepare('SELECT name FROM units').all<{ name: string }>()
+    impact.target_exists = (listed || []).some((row) => lower(row.name) === lower(to)) || (await countNamed(db, 'products', 'unit', to)) > 0
   } else if (kind === 'supplier') {
-    impact.products_primary = Number((await db.prepare(
-      `SELECT COUNT(*) AS n FROM products p WHERE lower(trim(COALESCE(p.supplier, ''))) = @from`,
-    ).get<{ n: number }>(params))?.n || 0)
-    impact.batches = Number((await db.prepare(
-      `SELECT COUNT(*) AS n FROM product_batches pb WHERE lower(trim(COALESCE(pb.supplier_name, ''))) = @from`,
-    ).get<{ n: number }>(params))?.n || 0)
+    impact.products_primary = await countNamed(db, 'products', 'supplier', from)
+    impact.batches = await countNamed(db, 'product_batches', 'supplier_name', from)
     // The rule the save uses. The record being renamed can match its own new name (a hidden character taken out), so one
     // row still carrying the old name is set aside.
     const taken = await db.prepare(
@@ -289,11 +288,13 @@ export async function computeRenameImpact(db: D1Compat, kind: RenameKind, from: 
     const self = taken.some((row) => String(row.name).trim().toLowerCase() === from.trim().toLowerCase()) ? 1 : 0
     impact.target_exists = taken.length > self
   } else {
+    // name_key is made by SQLite (lower(trim(name))), so the asked name is folded the same way, not by JavaScript.
+    const params = { from, to }
     impact.group_rows = Number((await db.prepare(
-      `SELECT COUNT(*) AS n FROM products p WHERE p.name_key = @from AND p.is_active = 1`,
+      `SELECT COUNT(*) AS n FROM products p WHERE p.name_key = lower(trim(@from)) AND p.is_active = 1`,
     ).get<{ n: number }>(params))?.n || 0)
     impact.target_exists = Boolean(await db.prepare(
-      `SELECT 1 AS x FROM products p WHERE p.name_key = @to AND p.is_active = 1 LIMIT 1`,
+      `SELECT 1 AS x FROM products p WHERE p.name_key = lower(trim(@to)) AND p.is_active = 1 LIMIT 1`,
     ).get(params))
   }
   return impact
@@ -308,7 +309,7 @@ export async function applyRenameCarry(
   to: string,
   nowIso: string,
 ): Promise<{ products: number; batches: number }> {
-  const params = { from: lower(from), to, now: nowIso }
+  const params = { from, to, now: nowIso }
   let products = 0
   let batches = 0
   if (kind === 'category' || kind === 'brand' || kind === 'unit') {
@@ -316,21 +317,18 @@ export async function applyRenameCarry(
     if (plan.statements.length) await db.batch(plan.statements)
     products += plan.products
   } else if (kind === 'supplier') {
-    const productResult = await db.prepare(
-      `UPDATE products SET supplier = @to, updated_at = @now WHERE lower(trim(COALESCE(supplier, ''))) = @from`,
-    ).run(params)
+    const keys = new Set([lower(from)])
+    const productResult = await db.prepare(`UPDATE products SET supplier = @to, updated_at = @now WHERE ${among('supplier')}`)
+      .run({ to, now: nowIso, spellings: await storedSpellings(db, 'products', 'supplier', keys) })
     products += changesOf(productResult)
-    const batchResult = await db.prepare(
-      `UPDATE product_batches SET supplier_name = @to WHERE lower(trim(COALESCE(supplier_name, ''))) = @from`,
-    ).run(params)
+    const batchResult = await db.prepare(`UPDATE product_batches SET supplier_name = @to WHERE ${among('supplier_name')}`)
+      .run({ to, spellings: await storedSpellings(db, 'product_batches', 'supplier_name', keys) })
     batches += changesOf(batchResult)
     // Imported AP rows can be name-only (supplier_id NULL). Exact normalized
     // equality is deliberate: no LIKE/fuzzy rewrite is safe for finance.
     try {
-      await db.prepare(
-        `UPDATE supplier_invoices SET supplier_name = @to
-         WHERE supplier_id IS NULL AND lower(trim(COALESCE(supplier_name, ''))) = @from`,
-      ).run(params)
+      await db.prepare(`UPDATE supplier_invoices SET supplier_name = @to WHERE supplier_id IS NULL AND ${among('supplier_name')}`)
+        .run({ to, spellings: await storedSpellings(db, 'supplier_invoices', 'supplier_name', keys) })
     } catch {
       // supplier_invoices was introduced by a later migration; old local test
       // databases may not have it. Production databases do.
@@ -341,7 +339,7 @@ export async function applyRenameCarry(
     // was the bug: renaming one row silently split it from its siblings).
     // name_key follows via migration 0010's trigger.
     const groupResult = await db.prepare(
-      `UPDATE products SET name = @to, updated_at = @now WHERE name_key = @from AND is_active = 1`,
+      `UPDATE products SET name = @to, updated_at = @now WHERE name_key = lower(trim(@from)) AND is_active = 1`,
     ).run(params)
     products += changesOf(groupResult)
   }
@@ -358,14 +356,10 @@ export async function removeLiveLookupValue(
   nowIso: string,
 ): Promise<{ products: number }> {
   if (kind === 'supplier') {
-    const from = lower(value)
-    if (!from) return { products: 0 }
-    const rows = await db.prepare(
-      `SELECT id FROM products WHERE lower(trim(COALESCE(supplier, ''))) = @from`,
-    ).all<{ id: number }>({ from })
-    await db.prepare(
-      `UPDATE products SET supplier = NULL, updated_at = @now WHERE lower(trim(COALESCE(supplier, ''))) = @from`,
-    ).run({ from, now: nowIso })
+    if (!lower(value)) return { products: 0 }
+    const spellings = await storedSpellings(db, 'products', 'supplier', new Set([lower(value)]))
+    const rows = await db.prepare(`SELECT id FROM products WHERE ${among('supplier')}`).all<{ id: number }>({ spellings })
+    await db.prepare(`UPDATE products SET supplier = NULL, updated_at = @now WHERE ${among('supplier')}`).run({ spellings, now: nowIso })
     return { products: (rows || []).length }
   }
   const plan = await buildLiveLookupMutationPlan(db, kind, [value], null, nowIso)
