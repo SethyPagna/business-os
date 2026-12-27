@@ -126,7 +126,8 @@ for (const language of ['en', 'km'] as const) {
   world.calls.length = 0
   await cold.click(retry)
   assert.equal(world.count('branches'), 1, `${language}: Retry reads the branch list again`)
-  assert.ok(cold.text().includes(text.inventory_check_count_blocked_branch) && cold.text().includes('Second'), `${language}: and the branches to choose from are there`)
+  assert.equal(cold.findAll(node => node.getAttribute('data-branch-pick') === 'chip').length, 1, `${language}: and the branches to choose from are there`)
+  assert.equal(String(world.ofRoute('tasks').at(-1)?.params.branchId), '1,2', `${language}: the board of all branches is read (A240)`)
   assert.ok(!cold.text().includes(text.inventory_check_load_failed), `${language}: the failed line is gone`)
   world.branches.pop()
   await cold.unmount()
