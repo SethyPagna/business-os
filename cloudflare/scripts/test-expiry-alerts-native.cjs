@@ -7,11 +7,11 @@ const assert = require('node:assert/strict')
 const { bootWorld } = require('./read-budget/world.cjs')
 
 const MAX_ROWS = 20000
-const day = (offset) => new Date(Date.now() + 7 * 3600e3 + offset * 86400e3).toISOString().slice(0, 10)
-const today = day(0)
 
 async function main() {
   const world = await bootWorld({ tier: 'paid' })
+  const today = world.ctx.anchorDate
+  const day = (offset) => new Date(Date.parse(`${today}T00:00:00Z`) + offset * 86400e3).toISOString().slice(0, 10)
   try {
     const ask = async (url) => { const r = await world.send('GET', url); assert.equal(r.status, 200, `${url} ${r.text.slice(0, 200)}`); return r }
     const bell = async () => (await ask('/api/notifications/summary?fresh=1')).json.sections.find((section) => section.id === 'expiry')

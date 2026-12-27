@@ -383,9 +383,10 @@ async function buildInventorySection(env: Env, config: LowStockConfig, itemLimit
 }
 
 const EXPIRY_ITEMS = 50
+const EXPIRY_FULL_ITEMS = 5000
 
-async function buildExpirySection(env: Env, days: number): Promise<NotificationSection | null> {
-  const { rows, total, expired: expiredCount } = await readExpiringProducts(getDb(env), { days }, EXPIRY_ITEMS)
+async function buildExpirySection(env: Env, days: number, itemLimit: number): Promise<NotificationSection | null> {
+  const { rows, total, expired: expiredCount } = await readExpiringProducts(getDb(env), { days }, itemLimit)
   if (!rows.length) return null
 
   const items: NotificationItem[] = rows.map((product) => {
@@ -914,7 +915,7 @@ app.get('/summary', async (c) => {
   }
   if (preferences.expiryEnabled && hasPermission(user, 'products')) {
     tasks.push(cachedSection('expiry', ['products', 'stock'], String(preferences.expiryDays),
-      () => buildExpirySection(c.env, preferences.expiryDays), { ttlOnly: true }))
+      () => buildExpirySection(c.env, preferences.expiryDays, EXPIRY_ITEMS), { ttlOnly: true }))
   }
   // The section lists receipt numbers and totals, so it follows the sales READ rule (reports.ts, sales.ts canReadSales):
   // a view-only user sees it, a full user whose sales:view was switched off does not.
@@ -983,20 +984,26 @@ app.get('/summary', async (c) => {
   })
 })
 
-// The full inventory list behind the panel's "show all". Not part of /summary so
+// The full inventory or expiry list behind the panel's "show all". Not part of /summary so
 // the poll that runs on every sync broadcast and tab focus stays small; the panel
 // asks for this once, on request, and keeps re-asking only while it stays expanded.
 app.get('/summary/items', async (c) => {
   const user = c.get('user')
-  if (String(c.req.query('section') || '') !== 'inventory') return c.json({ error: 'Unknown notification section' }, 404)
-  if (!hasPermission(user, 'inventory')) return c.json({ error: 'Forbidden' }, 403)
-  const { inventoryEnabled } = await loadPreferences(c.env)
-  if (!inventoryEnabled) return c.json({ id: 'inventory', count: 0, items: [] })
-  const lowStockConfig = await loadLowStockConfig(c.env)
+  const id = String(c.req.query('section') || '')
+  if (id !== 'inventory' && id !== 'expiry') return c.json({ error: 'Unknown notification section' }, 404)
+  if (!hasPermission(user, id === 'inventory' ? 'inventory' : 'products')) return c.json({ error: 'Forbidden' }, 403)
+  const { inventoryEnabled, expiryEnabled, expiryDays } = await loadPreferences(c.env)
+  if (!(id === 'inventory' ? inventoryEnabled : expiryEnabled)) return c.json({ id, count: 0, items: [] })
   const cachedSection = sectionCacheFor(c, user)
-  const section = await cachedSection('inventory-full', ['products', 'stock'], lowStockCacheInput(lowStockConfig),
-    () => buildInventorySection(c.env, lowStockConfig, INVENTORY_FULL_ITEMS), { ttlOnly: true })
-  return c.json({ id: 'inventory', count: section?.count ?? 0, items: section?.items ?? [], generatedAt: cachedSection.oldestComputedAt() ?? new Date().toISOString() })
+  let section: NotificationSection | null
+  if (id === 'inventory') {
+    const lowStockConfig = await loadLowStockConfig(c.env)
+    section = await cachedSection('inventory-full', ['products', 'stock'], lowStockCacheInput(lowStockConfig),
+      () => buildInventorySection(c.env, lowStockConfig, INVENTORY_FULL_ITEMS), { ttlOnly: true })
+  } else {
+    section = await cachedSection('expiry-full', ['products', 'stock'], String(expiryDays), () => buildExpirySection(c.env, expiryDays, EXPIRY_FULL_ITEMS), { ttlOnly: true })
+  }
+  return c.json({ id, count: section?.count ?? 0, items: section?.items ?? [], generatedAt: cachedSection.oldestComputedAt() ?? new Date().toISOString() })
 })
 
 export default app

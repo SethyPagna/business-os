@@ -5,7 +5,7 @@
 //   3. Nothing is hidden: with a short list the totals still count every product; a product is listed once.
 //   4. Days left are whole days of the shop's date: today 0, tomorrow 1, yesterday -1, at any hour.
 //   5. Plan: received dates outside the window are not read.
-//   6. Controls: eight plausible wrong versions, each caught by 2.
+//   6. Controls: eleven plausible wrong versions, each caught by 2.
 //
 // Run: node scripts/test-expiry-alerts-pure.cjs
 'use strict'
@@ -22,39 +22,52 @@ const pick = (list) => list[Math.floor(rnd() * list.length)]
 
 const world = openDb(loadAll())
 // Stock on a product that is not active cannot be made through the app; the alerts must still show one that exists, so the rows are written without the guards.
-for (const { name } of world.db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name IN ('products','product_batches','branch_batch_stock','branch_stock')").all()) world.db.exec(`DROP TRIGGER "${name}"`)
+for (const { name } of world.db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name IN ('products','product_batches','branch_batch_stock','branch_stock','damaged_stock_lots')").all()) world.db.exec(`DROP TRIGGER "${name}"`)
 const today = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10)
 const day = (offset) => new Date(Date.parse(`${today()}T00:00:00Z`) + offset * 86400e3).toISOString().slice(0, 10)
 const product = world.db.prepare('INSERT INTO products (id, name, category, unit, is_active, stock_quantity, expiry_date, expiry_alert_days) VALUES (?,?,?,?,?,?,?,?)')
 const lot = world.db.prepare("INSERT INTO product_batches (id, variant_product_id, batch_key, received_at, expiry_date, is_active) VALUES (?,?,?,'2026-10-01',?,1)")
 const stock = world.db.prepare('INSERT INTO branch_batch_stock (batch_id, branch_id, quantity) VALUES (?,?,?)')
-const clear = () => world.db.exec('DELETE FROM branch_batch_stock; DELETE FROM product_batches; DELETE FROM products')
+const branchStock = world.db.prepare('INSERT INTO branch_stock (product_id, branch_id, quantity) VALUES (?,1,?)')
+const clear = () => world.db.exec('DELETE FROM branch_stock; DELETE FROM branch_batch_stock; DELETE FROM product_batches; DELETE FROM products')
 
 const OFFSETS = [-400, -31, -2, -1, 0, 1, 2, 6, 7, 8, 29, 30, 31, 45, 59, 60, 61, 89, 90, 91, 400]
 function fill(products) {
   clear()
   let batch = 0
   for (let id = 1; id <= products; id += 1) {
-    const active = rnd() < 0.8 ? 1 : pick([0, null, 2, -1]), ownStock = pick([0, 0, 3])
+    const active = rnd() < 0.8 ? 1 : pick([0, null, 2, -1]), ownStock = pick([0, 0, 3, -2, 'lots', 'lots', 'lots', 'more'])
     const own = rnd() < 0.5 ? null : pick(['', 'not a date', `${day(pick(OFFSETS))} 13:45:00`, day(pick(OFFSETS)), day(pick(OFFSETS)), day(pick(OFFSETS))])
-    product.run(id, pick(['Rose', 'rose', 'ក្រែម', 'សាប៊ូ', 'Zinc', null].filter((name) => name !== null)) + (id % 3 ? '' : ` ${id}`), pick(['Face', null]), 'pcs', active, ownStock, own, pick([null, null, 30, 30, 7, 0, 1.5, 60, 90, -5, 'abc']))
+    product.run(id, pick(['Rose', 'rose', 'ក្រែម', 'សាប៊ូ', 'Zinc', null].filter((name) => name !== null)) + (id % 3 ? '' : ` ${id}`), pick(['Face', null]), 'pcs', active, typeof ownStock === 'number' ? ownStock : 0, own, pick([null, null, 30, 30, 7, 0, 1.5, 60, 90, -5, 'abc']))
+    // A date typed or corrected on the product form, beside pieces that all carry another date.
+    if (own && rnd() < 0.25) { batch += 1; lot.run(batch, id, `k${batch}`, day(pick([-2, 6, 400]))); stock.run(batch, 1, 3); world.db.prepare('UPDATE products SET stock_quantity = 3 WHERE id = ?').run(id); continue }
+    if (rnd() < 0.15) branchStock.run(id, pick([0, 2]))
+    let pieces = 0
+    // Now and then the product's date is the one of its first received date, which is sold out.
+    if (own && rnd() < 0.3) { batch += 1; lot.run(batch, id, `k${batch}`, own); stock.run(batch, 1, 0) }
     for (let lots = pick([0, 0, 1, 1, 2, 3, 5]); lots > 0; lots -= 1) {
       batch += 1
-      lot.run(batch, id, `k${batch}`, rnd() < 0.3 ? null : pick(['', '2029', 'soon', 'now', '15/01/2027', `${day(pick(OFFSETS))}T09:00:00`, day(pick(OFFSETS)), day(pick(OFFSETS)), day(pick(OFFSETS)), day(pick(OFFSETS))]))
-      for (const branch of [1, 2]) if (rnd() < 0.6) stock.run(batch, branch, pick([0, 0, 1, 4.5]))
+      lot.run(batch, id, `k${batch}`, rnd() < 0.3 ? null : pick(['', '2029', 'soon', 'now', '15/01/2027', '2026-19-39', own, own, `${day(pick(OFFSETS))}T09:00:00`, day(pick(OFFSETS)), day(pick(OFFSETS)), day(pick(OFFSETS)), day(pick(OFFSETS))]))
+      for (const branch of [1, 2]) if (rnd() < 0.6) { const quantity = pick([0, 0, 1, 4.5]); pieces += quantity; stock.run(batch, branch, quantity) }
     }
+    // The usual product: its stock is the pieces of its received dates, or a few more without one.
+    if (typeof ownStock === 'string') world.db.prepare('UPDATE products SET stock_quantity = ? WHERE id = ?').run(pieces + (ownStock === 'more' ? 2 : 0), id)
   }
 }
 
 // The rule in plain steps, from every row.
-const readable = (text) => (typeof text === 'string' && /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : null)
+const readable = (text) => (typeof text === 'string' && /^\d{4}-\d{2}-\d{2}/.test(text) && !Number.isNaN(Date.parse(text.slice(0, 10))) ? text.slice(0, 10) : null)
 function truth(window) {
-  const products = world.db.prepare('SELECT * FROM products').all(), lots = world.db.prepare('SELECT * FROM product_batches').all(), held = world.db.prepare('SELECT * FROM branch_batch_stock').all()
+  const products = world.db.prepare('SELECT * FROM products').all(), lots = world.db.prepare('SELECT * FROM product_batches').all(), held = world.db.prepare('SELECT * FROM branch_batch_stock').all(), branches = world.db.prepare('SELECT * FROM branch_stock').all()
   const now = today(), flagged = []
   for (const p of products) {
-    const stocked = lots.filter((l) => l.variant_product_id === p.id && held.some((h) => h.batch_id === l.id && h.quantity > 0))
-    const own = readable(p.expiry_date)
-    const dates = stocked.length ? stocked.map((l) => readable(l.expiry_date) ?? own) : p.stock_quantity ? [own] : []
+    const dated = lots.filter((l) => l.variant_product_id === p.id && readable(l.expiry_date))
+    const piecesOf = (l) => held.filter((h) => h.batch_id === l.id && h.quantity > 0).reduce((sum, h) => sum + h.quantity, 0)
+    const dates = dated.filter((l) => piecesOf(l) > 0).map((l) => readable(l.expiry_date)), own = readable(p.expiry_date)
+    const undated = p.stock_quantity - dated.reduce((sum, l) => sum + piecesOf(l), 0)
+    // The product's own date: for the pieces without one, or because it is nobody else's (typed or corrected on the form).
+    const goods = p.stock_quantity > 0 || branches.some((b) => b.product_id === p.id && b.quantity > 0) || lots.some((l) => l.variant_product_id === p.id && piecesOf(l) > 0)
+    if (own && goods && (undated > 0 || !dated.some((l) => readable(l.expiry_date) === own))) dates.push(own)
     const first = dates.filter(Boolean).sort()[0]
     if (!first) continue
     const ahead = window === 'product' ? (p.expiry_alert_days === null ? 30 : p.expiry_alert_days) : window.days
@@ -113,11 +126,18 @@ async function main() {
   }
   world.db.exec('UPDATE branch_batch_stock SET quantity = 0')
   assert.equal((await lib.readExpiringProducts(db, { days: 30 }, 10)).total, 0, 'sold out: nothing left to warn about')
-  // An old date of the product's own, and fresh stock: nothing while the fresh pieces are there, and nothing on the day the last one is sold.
-  world.db.exec(`UPDATE products SET expiry_date = '${day(-200)}'; UPDATE product_batches SET expiry_date = '${day(300)}'; UPDATE branch_batch_stock SET quantity = 5`)
-  assert.equal((await lib.readExpiringProducts(db, { days: 30 }, 10)).total, 0, 'every piece carries its own later date')
-  world.db.exec('UPDATE branch_batch_stock SET quantity = 0; UPDATE products SET stock_quantity = 0')
-  assert.equal((await lib.readExpiringProducts(db, { days: 30 }, 10)).total, 0, 'the last piece sold: the old date does not come up')
+  // Add stock writes the first expiry on the product too. Once that received date is sold out, its old date says nothing about the fresh pieces, nor on the day the last one is sold.
+  const total = async () => (await lib.readExpiringProducts(db, { days: 30 }, 10)).total
+  world.db.exec(`UPDATE products SET expiry_date = '${day(-200)}'; UPDATE product_batches SET expiry_date = '${day(-200)}'`)
+  lot.run(2, 1, 'b', day(300)); stock.run(2, 1, 5)
+  assert.equal(await total(), 0, 'every piece carries its own later date, and the old one is of a sold-out received date')
+  world.db.exec('UPDATE products SET stock_quantity = 6')
+  assert.equal(await total(), 1, 'a sixth piece without a received date goes by the date of the product')
+  // A date corrected on the product form is saved on the product only: it counts at once.
+  world.db.exec(`UPDATE products SET stock_quantity = 5, expiry_date = '${day(4)}'`)
+  assert.equal(await total(), 1, 'a date nobody else carries was typed for these pieces')
+  world.db.exec(`UPDATE products SET expiry_date = '${day(-200)}', stock_quantity = 0; UPDATE branch_batch_stock SET quantity = 0; INSERT INTO damaged_stock_lots (product_id, branch_id, quantity, quantity_remaining) VALUES (1, 1, 1, 1)`)
+  assert.equal(await total(), 0, 'the last piece sold, one broken piece kept: the old date does not come up')
   world.db.exec('UPDATE products SET stock_quantity = 1')
   assert.equal((await lib.readExpiringProducts(db, { days: 30 }, 10)).expired, 1, 'a piece without a received date goes by the date of the product')
   console.log('ok  an expiry typed on Add stock is in both lists while that stock lasts')
@@ -125,7 +145,7 @@ async function main() {
   // 2 and 3. the oracle
   const answer = await differences(lib, 60, 11)
   assert.equal(answer.differing, 0, `${answer.differing} of ${answer.compared} answers differ`)
-  assert.ok(answer.listed > 1500, `the stock has alerts (${answer.listed})`)
+  assert.ok(answer.listed > 1000, `the stock has alerts (${answer.listed})`)
   console.log(`ok  ${answer.compared} answers equal the plain walk (${answer.listed} alerts)`)
 
   // 4. whole days
@@ -150,18 +170,21 @@ async function main() {
 
   // 6. controls
   const CONTROLS = {
-    'received dates without stock count': ['s.quantity > 0)', 's.quantity >= 0)'],
-    'the product date is never read when stock has dates': ['THEN 1 ELSE 0 END) FROM product_batches', 'THEN 1 ELSE 1 END) FROM product_batches'],
-    'the product date always counts': ['} = 0`', '} >= 0`'],
-    'a sold-out product is listed': ['THEN 0 ELSE 1 END)`', 'THEN 0 ELSE 0 END)`'],
+    'received dates without stock count': ['s.batch_id = pb.id AND s.quantity > 0)', 's.batch_id = pb.id AND s.quantity >= 0)'],
+    'pieces without a date are forgotten': ['p.stock_quantity > ${DATED_PIECES} + 0.0001', '1 = 0'],
+    'a date typed on the product is ignored': ['OR NOT EXISTS (SELECT 1 FROM product_batches pb WHERE', 'OR 0 AND EXISTS (SELECT 1 FROM product_batches pb WHERE'],
+    'the product date always counts': ['OR NOT EXISTS (SELECT 1 FROM product_batches pb WHERE', 'OR 1 OR EXISTS (SELECT 1 FROM product_batches pb WHERE'],
+    'a sold-out product is listed': ['${HAS_GOODS} AND', '1 AND'],
+    'a total that is behind hides the product': ['OR EXISTS (SELECT 1 FROM branch_stock s', 'OR 0 AND EXISTS (SELECT 1 FROM branch_stock s'],
+    'an impossible date is a date': ['${LOT_HAS_DAY} AND date(${LOT_DAY}) IS NOT NULL', '${LOT_HAS_DAY}'],
     'a long window is forgotten': ['p.expiry_alert_days > ${USUAL_DAYS}', 'p.expiry_alert_days > 100000'],
     'a short window is forgotten': ['WHERE first.day <= ${until}', 'WHERE first.day <= ${usual}'],
     'the latest date is shown': ['MIN(day) AS day', 'MAX(day) AS day'],
     'the last day is not in the window': ['`${LOT_DAY} <= ${usual}`', '`${LOT_DAY} < ${usual}`'],
-    'an unreadable date is a date': ["pb.expiry_date GLOB '[12][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]*'", 'pb.expiry_date IS NOT NULL'],
+    'an unreadable date is a date': ['var LOT_HAS_DAY = `pb.expiry_date ${DAY_PATTERN}`', 'var LOT_HAS_DAY = `pb.expiry_date IS NOT NULL`'],
   }
   for (const [label, edit] of Object.entries(CONTROLS)) {
-    const wrong = await differences(await load(edit), 14, 11)
+    const wrong = await differences(await load(edit), 40, 11)
     assert.ok(wrong.differing > 0, `control not caught: ${label}`)
     console.log(`ok  control caught: ${label} (${wrong.differing} of ${wrong.compared})`)
   }

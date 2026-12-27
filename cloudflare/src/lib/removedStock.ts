@@ -18,16 +18,25 @@ export const REMOVED_WITH_STOCK_SQL = `SELECT p.id FROM products p WHERE ${remov
 
 const idsOf = (text: string | null): string | null => (text !== null && /^\[(\d+(,\d+)*)?\]$/.test(text) ? text : null)
 
-/** The ids as JSON for @removed, or null when the statement must ask every removed product. */
-export async function removedProductsWithStock(env: Env): Promise<string | null> {
+async function lookUp(env: Env): Promise<string | null> {
   const epoch = await readDataEpoch(env)
   if (!epoch) return null
   const key = `removed-with-stock:v1:${epoch}`
-  const kept = idsOf(await env.CACHE.get(key).catch(() => null))
+  const kept = idsOf(await env.CACHE.get(key))
   if (kept !== null) return kept
   const rows = await getDb(env).prepare(REMOVED_WITH_STOCK_SQL).all<{ id: number }>()
   if (rows.length > MOST_IDS) return null
   const found = JSON.stringify(rows.map((row) => Number(row.id)))
-  await env.CACHE.put(key, found, { expirationTtl: KEEP_SECONDS }).catch((error: unknown) => console.warn('[removed-stock] not kept', error instanceof Error ? error.message.slice(0, 200) : 'non-error throw'))
+  await env.CACHE.put(key, found, { expirationTtl: KEEP_SECONDS })
   return found
+}
+
+/** The ids as JSON for @removed, or null when the statement must ask every removed product: also when the list cannot be read or kept, so a fault here costs rows and never the bell. */
+export async function removedProductsWithStock(env: Env): Promise<string | null> {
+  try {
+    return await lookUp(env)
+  } catch (error) {
+    console.warn('[removed-stock] every removed product is asked', error instanceof Error ? error.message.slice(0, 200) : 'non-error throw')
+    return null
+  }
 }
