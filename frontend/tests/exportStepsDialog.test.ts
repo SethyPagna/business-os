@@ -200,7 +200,7 @@ test('PDF: the print page gets the right to ask again; more rows than a phone ca
   await first.surface.click(first.surface.button(/^File/)); await first.surface.click(first.surface.button(/^PDF/, panel(first.surface)))
   await first.surface.click(first.surface.button(/^Check/)); await first.surface.click(first.surface.button('Export'))
   assert.equal(printed.length, 1)
-  assert.match(String(printed[0].subtitle), /2 records/)
+  assert.ok(String(printed[0].subtitle).endsWith('2 records'), String(printed[0].subtitle))
   assert.equal(first.closed(), 1)
   shown.splice(shown.indexOf(first.surface), 1); await first.surface.unmount()
   assert.equal(ask(), true, 'still allowed after the window has closed')
