@@ -169,17 +169,20 @@ function setsOf(latest: LatestRow[], pending: Array<{ product_id: number }>, lim
     pending: pending.map((row) => Number(row.product_id)), waiting: latest.filter((row) => row.approval_state === 'waiting').map((row) => Number(row.product_id)), days: [...byDay.entries()].sort((a, b) => a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0).map(([day, ids]) => ({ day, ids })), tooLarge: false }
 }
 
+/** Check-state sets (product ids and days, nothing of a contact), cached under their address on the inventory_checks version. */
+const cachedSets = <T>(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>, address: string, version: string, produce: () => Promise<T>): Promise<T> =>
+  cachedJsonResponse(new Request(`https://ic.invalid/__bos/${address}`, { method: 'GET' }), c.executionCtx, `ic:${version}`, getPlanLimits(c.env).productListCacheSeconds, produce, cacheIdentity(c))
+
 export async function readCheckStateSets(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>, branchId: number, withPending: boolean, knownVersion?: string): Promise<{ sets: CheckStateSets; version: string }> {
   const user = c.get('user'), env = c.env, db = getDb(env)
   const limit = getPlanLimits(env).inventoryCheckFilterMaxIds
   const version = knownVersion ?? await inventoryChecksVersion(env)
   const organization = user.organization_id ?? null
-  const sets = await cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-state?branchId=${branchId}&pending=${withPending ? 1 : 0}&order=3`, { method: 'GET' }), c.executionCtx,
-    `ic:${version}`, getPlanLimits(env).productListCacheSeconds, async (): Promise<CheckStateSets> => {
-      const latest = await db.prepare(LATEST_ITEMS_SQL).all<LatestRow>({ organization, branchId, limit: limit + 1 })
-      const pending = withPending ? await db.prepare(PENDING_ITEMS_SQL).all<{ product_id: number }>({ organization, branchId, limit: limit + 1 }) : []
-      return setsOf(latest, pending, limit)
-    }, cacheIdentity(c))
+  const sets = await cachedSets(c, `ic-state?branchId=${branchId}&pending=${withPending ? 1 : 0}&order=3`, version, async (): Promise<CheckStateSets> => {
+    const latest = await db.prepare(LATEST_ITEMS_SQL).all<LatestRow>({ organization, branchId, limit: limit + 1 })
+    const pending = withPending ? await db.prepare(PENDING_ITEMS_SQL).all<{ product_id: number }>({ organization, branchId, limit: limit + 1 }) : []
+    return setsOf(latest, pending, limit)
+  })
   return { sets, version }
 }
 
@@ -192,12 +195,11 @@ export async function readBranchCheckStateSets(c: Context<{ Bindings: Env; Varia
   const env = c.env, limit = getPlanLimits(env).inventoryCheckFilterMaxIds
   const version = knownVersion ?? await inventoryChecksVersion(env)
   const organization = c.get('user').organization_id ?? null
-  const sets = await cachedJsonResponse(new Request(`https://ic.invalid/__bos/ic-states?branchIds=${branchIds.join('-')}&pending=${withPending ? 1 : 0}&order=1`, { method: 'GET' }), c.executionCtx,
-    `ic:${version}`, getPlanLimits(env).productListCacheSeconds, async (): Promise<CheckStateSets[]> => {
-      const each = withPending ? [LATEST_ITEMS_SQL, PENDING_ITEMS_SQL] : [LATEST_ITEMS_SQL]
-      const results = await getDb(env).batch(branchIds.flatMap((branchId) => each.map((sql) => ({ sql, params: { organization, branchId, limit: limit + 1 } }))))
-      return branchIds.map((_, at) => setsOf((results[at * each.length]?.results ?? []) as LatestRow[], withPending ? (results[at * each.length + 1]?.results ?? []) as Array<{ product_id: number }> : [], limit))
-    }, cacheIdentity(c))
+  const sets = await cachedSets(c, `ic-states?branchIds=${branchIds.join('-')}&pending=${withPending ? 1 : 0}&order=1`, version, async (): Promise<CheckStateSets[]> => {
+    const each = withPending ? [LATEST_ITEMS_SQL, PENDING_ITEMS_SQL] : [LATEST_ITEMS_SQL]
+    const results = await getDb(env).batch(branchIds.flatMap((branchId) => each.map((sql) => ({ sql, params: { organization, branchId, limit: limit + 1 } }))))
+    return branchIds.map((_, at) => setsOf((results[at * each.length]?.results ?? []) as LatestRow[], withPending ? (results[at * each.length + 1]?.results ?? []) as Array<{ product_id: number }> : [], limit))
+  })
   return { sets, version }
 }
 
