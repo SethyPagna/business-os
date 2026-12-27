@@ -169,6 +169,10 @@ function toNumber(value: unknown, fallback = 0): number {
 // that have not reached the server yet. It is not a fresh-input admission proof.
 const FEE_RIEL_CASH_REFUSAL = { error: 'Riel paid in cash must be whole 100 riel notes.', code: RIEL_CASH_NOT_HUNDREDS }
 
+// An expense has been paid, so its date is never ahead: one day is allowed for a device whose clock runs fast.
+const FEE_FUTURE_DATE_REFUSAL = { error: 'The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។', code: 'date_in_future' }
+const feeDateAhead = (date: string): boolean => date > new Date(Date.parse(businessToday()) + 86_400_000).toISOString().slice(0, 10)
+
 function feeMoneyVersion(body: Record<string, unknown>): 1 | undefined {
   if (!Object.prototype.hasOwnProperty.call(body, 'fee_money_version')) return undefined
   if (body.fee_money_version !== 1) throw new Error('invalid_fee_money_version')
@@ -684,6 +688,7 @@ app.post('/', async (c) => {
     return c.json({ error: 'Invalid expense money or policy version.', code: 'invalid_fee_money' }, 400)
   }
   const feeDate = normalizeDate(body.fee_date ?? body.feeDate)
+  if (feeDateAhead(feeDate)) return c.json(FEE_FUTURE_DATE_REFUSAL, 400)
   const requestedSaleId = optionalPositiveId(body.sale_id)
   const requestedBranchId = optionalPositiveId(body.branch_id)
   // Preserve an explicit snake_case null from the normal frontend. Using
@@ -868,6 +873,8 @@ app.put('/:id', async (c) => {
   // Only a riel amount this edit changes is asked; one stored before the rule is kept as it is.
   if (amountKhr !== Number(existing.amount_khr) && !rielCashAmountValid(amountKhr)) return c.json(FEE_RIEL_CASH_REFUSAL, 400)
   const feeDate = body.fee_date !== undefined || body.feeDate !== undefined ? normalizeDate(body.fee_date ?? body.feeDate) : existing.fee_date
+  // A date stored before the rule is kept as it is: only a changed one is asked.
+  if (feeDate !== existing.fee_date && feeDateAhead(feeDate)) return c.json(FEE_FUTURE_DATE_REFUSAL, 400)
   let saleId: number | null
   let branchId: number
   let editRedirect: FeeLink['redirect']
