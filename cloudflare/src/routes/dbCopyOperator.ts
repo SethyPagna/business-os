@@ -4,7 +4,7 @@
 // backup_restore. Answers carry ids, table names, counts and fixed codes only.
 //
 //   begin   lock writing on the database in use, start the job, queue it. Refused while a shift is open (shift_open) or
-//           another user was seen lately (people_active), with the number and no name; there is no way to force it
+//           anybody was seen lately (people_active), the acting user too, with the number and no name; no way to force it
 //   status  where the job is
 //   resume  queue an interrupted job again
 //   verify  compare everything again
@@ -60,14 +60,14 @@ async function queueJob(env: Env, job: CopyJob): Promise<void> {
 /** Added to the touch interval: a session is written as seen only once per interval (lib/auth.ts). */
 const QUIET_SECONDS = 10 * 60
 
-/** The short move starts only while the shop is closed and nobody but the acting user is signed in and active. */
-async function shopInUse(env: Env, actorId: number): Promise<Outcome | null> {
+/** The short move starts only while the shop is closed and nobody is signed in and active. */
+async function shopInUse(env: Env): Promise<Outcome | null> {
   const db = getDb(env)
   const open = await db.prepare('SELECT COUNT(*) AS n FROM shift_sessions WHERE closed_at IS NULL AND cancelled_at IS NULL').get<{ n: number }>()
   if (open?.n) return refused('shift_open', { count: open.n })
   const seen = await db.prepare(`SELECT COUNT(DISTINCT user_id) AS n FROM user_sessions
-    WHERE revoked_at IS NULL AND expires_at > @now AND user_id <> @actor AND datetime(last_seen_at) >= datetime(@now, @window)`)
-    .get<{ n: number }>({ now: new Date().toISOString(), actor: actorId, window: `-${getPlanLimits(env).sessionTouchIntervalSeconds + QUIET_SECONDS} seconds` })
+    WHERE revoked_at IS NULL AND expires_at > @now AND datetime(last_seen_at) >= datetime(@now, @window)`)
+    .get<{ n: number }>({ now: new Date().toISOString(), window: `-${getPlanLimits(env).sessionTouchIntervalSeconds + QUIET_SECONDS} seconds` })
   return seen?.n ? refused('people_active', { count: seen.n }) : null
 }
 
@@ -79,12 +79,18 @@ async function begin(env: Env, body: Record<string, unknown>): Promise<Outcome> 
   if (held) return held.mode === 'database-move' ? { status: 409, body: { ok: false, code: 'refused', refusal: 'move_already_started', jobId: held.jobId } } : refused('maintenance_active')
   if (!env.BACKUP_QUEUE) return refused('queue_missing')
   const ends = copyEnds(env, direction)
-  const busy = await shopInUse(env, actor.id)
+  const busy = await shopInUse(env)
   if (busy) return busy
   const jobId = crypto.randomUUID()
   await beginDatabaseMove(env, { jobId, direction, startedBy: actor.username })
   let job: CopyJob
   try {
+    // Looked at again under the lock: a shift can be opened, or a till come back, between the first look and the lock.
+    const since = await shopInUse(env)
+    if (since) {
+      await endDatabaseMove(env, jobId)
+      return since
+    }
     // Before the job exists, so the copy includes the row.
     await audit(env, actor.id, actor.username, 'database_move_begin', 'system', jobId, { direction })
     job = await createCopyJob(ends, { jobId, pageRows: body.pageRows, searchTerms: body.searchTerms })

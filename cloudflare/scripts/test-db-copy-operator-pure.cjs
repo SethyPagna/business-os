@@ -36,7 +36,12 @@ async function boot(env = {}) {
   })
   world.data.exec("UPDATE users SET must_change_password = 0 WHERE username = 'admin'")
   world.actorId = world.data.prepare("SELECT id FROM users WHERE username = 'admin'").get().id
+  // A start is asked for while nobody is working: every session is left idle first, unless a test is about who is not.
+  world.leaveIdle = () => {
+    for (const db of [world.data, world.server.db]) if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'user_sessions'").get()) db.exec("UPDATE user_sessions SET last_seen_at = '2026-01-01 00:00:00'")
+  }
   world.operator = async (action, body, token = OPERATOR) => {
+    if (action === 'begin' && !world.staysSignedIn) world.leaveIdle()
     const response = await world.request(new Request(`${ORIGIN}/api/internal/database-copy/${action}`, {
       method: 'POST', headers: { 'content-type': 'application/json', ...(token === null ? {} : { 'x-database-copy-token': token }) }, body: JSON.stringify(body ?? {}),
     }))
@@ -200,6 +205,8 @@ async function move() {
 /** The short move starts only while the shop is closed and nobody else is signed in, as seen at that moment. */
 async function inUse() {
   const world = await boot()
+  world.staysSignedIn = true
+  world.leaveIdle()
   world.data.exec("INSERT INTO users(username, name, password, is_active, permissions, organization_id, must_change_password) SELECT 'till', 'Till Person', password, 1, '{}', organization_id, 0 FROM users WHERE username = 'admin'")
   const till = world.data.prepare("SELECT id FROM users WHERE username = 'till'").get().id
   // Ages are in seconds. The touch interval is 15 minutes, so a till that is busy can look up to 15 + 10 minutes idle.
@@ -213,7 +220,8 @@ async function inUse() {
   const attempt = async (direction = 'to-turso') => {
     world.log.length = 0
     const answer = await world.operator('begin', { direction, actorId: world.actorId })
-    assert.ok(reads().length >= 1 && reads().length <= 2, `${reads().length} statements`)
+    // Two for the look before the lock, two more for the look under it.
+    assert.ok(reads().length >= 1 && reads().length <= 4, `${reads().length} statements`)
     return answer
   }
   const refusedWith = async (code, count, label) => {
@@ -235,6 +243,14 @@ async function inUse() {
   forget()
   console.log('PASS a till seen lately stops the start, with the number of people and no name')
 
+  // No exception for the one who is named: the account may be selling on a till.
+  session(world.actorId, 1)
+  await refusedWith('people_active', 1, 'the acting user')
+  session(till, 60)
+  await refusedWith('people_active', 2, 'the acting user and a till')
+  world.data.exec("DELETE FROM user_sessions WHERE token_hash LIKE 'hash-%'")
+  console.log('PASS the acting user signs out like everybody else')
+
   world.data.prepare("INSERT INTO shift_sessions(shift_code, user_id, business_date, opened_at) VALUES ('S-1', ?, '2026-12-27', '2026-12-27T02:00:00.000Z')").run(till)
   await refusedWith('shift_open', 1, 'an open shift')
   world.data.exec("UPDATE shift_sessions SET closed_at = '2026-12-27T11:00:00.000Z', closing_counted_usd = 0, closing_counted_khr = 0")
@@ -243,15 +259,15 @@ async function inUse() {
   session(till, EDGE + 60)
   session(till, 60, { expires: '2020-01-01T00:00:00.000Z' })
   session(till, 60, { revoked: '2026-12-27 01:00:00' })
-  session(world.actorId, 1)
+  session(world.actorId, 1, { revoked: '2026-12-27 01:00:00' })
   const begun = await attempt()
   assert.equal(begun.status, 200, JSON.stringify(begun.json))
-  assert.equal(reads().length, 2, 'control: the two looks are what was counted')
+  assert.equal(reads().length, 4, 'control: the two looks, before the lock and under it, are what was counted')
   world.log.length = 0
   await world.operator('status', { jobId: begun.json.jobId })
   await drain(world)
   assert.equal(reads().length, 0, 'asked only at begin')
-  console.log('PASS an idle, expired or revoked session, the acting user and a closed shift do not stop it')
+  console.log('PASS an idle, expired or signed-out session and a closed shift do not stop it')
 
   // The way back asks the database in use, which is then Turso.
   const onD1 = world.env
@@ -266,6 +282,57 @@ async function inUse() {
   assert.ok(!JSON.stringify(answers).includes('Till Person'), 'no name in any answer')
   world.close()
   console.log('PASS the way back is refused the same way, from the database in use')
+}
+
+/** A shift opened, or a till that comes back, after the first look and before the lock: the lock is given back. */
+async function inUseSinceTheFirstLook() {
+  const lockStatement = /^\s*INSERT INTO system_flags \(key, value, updated_at\)\s+SELECT \?, \?, CURRENT_TIMESTAMP/
+  const cases = [
+    ['shift_open', (world, till) => world.data.prepare("INSERT INTO shift_sessions(shift_code, user_id, business_date, opened_at) VALUES ('S-late', ?, '2026-12-27', '2026-12-27T02:00:00.000Z')").run(till)],
+    ['people_active', (world, till) => world.data.prepare("INSERT INTO user_sessions(user_id, token_hash, expires_at, last_seen_at) VALUES (?, 'late-till', '2099-01-01T00:00:00.000Z', datetime('now'))").run(till)],
+  ]
+  /** The D1 binding with `before` run as the lock is about to be written, and `looks` as each shift count is. */
+  const watched = (db, before, looks = () => {}) => ({ ...db, prepare: (sql) => {
+    if (lockStatement.test(sql)) before()
+    if (/^SELECT COUNT\(\*\) AS n FROM shift_sessions/.test(sql)) looks()
+    return db.prepare(sql)
+  } })
+  const tillOf = (world) => {
+    world.data.exec("INSERT INTO users(username, name, password, is_active, permissions, organization_id, must_change_password) SELECT 'till', 'Till Person', password, 1, '{}', organization_id, 0 FROM users WHERE username = 'admin'")
+    return world.data.prepare("SELECT id FROM users WHERE username = 'till'").get().id
+  }
+  const nothingLeft = async (world, label) => {
+    assert.equal(world.lockOf(world.data), undefined, `${label}: the lock is given back`)
+    assert.equal(world.server.stats.pipelines > 0 ? world.server.db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = '_copy_job'").get().n : 0, 0, `${label}: no job`)
+    assert.equal(world.queued.filter((message) => message.body.kind === 'database-copy').length, 0, `${label}: nothing queued`)
+    assert.equal(world.data.prepare("SELECT count(*) AS n FROM audit_logs WHERE action = 'database_move_begin'").get().n, 0, `${label}: nothing begun`)
+    assert.ok((await write(world, `after-${label}`)).status < 300, `${label}: the shop writes`)
+  }
+
+  for (const [code, happens] of cases) {
+    const world = await boot()
+    const till = tillOf(world)
+    const real = world.env.DB
+    let happened = 0
+    world.env = { ...world.env, DB: watched(real, () => { if (!happened++) happens(world, till) }) }
+    const answer = await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })
+    assert.equal(happened, 1, `control: ${code} came between the first look and the lock`)
+    assert.deepEqual([answer.status, answer.json], [409, { ok: false, code: 'refused', refusal: code, count: 1 }])
+    await nothingLeft(world, code)
+    world.close()
+  }
+
+  // The second look cannot be read: the lock does not stay behind.
+  const world = await boot()
+  const real = world.env.DB
+  let locked = false
+  world.env = { ...world.env, DB: watched(real, () => { locked = true }, () => { if (locked) throw new Error('D1 is gone') }) }
+  const answer = await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })
+  assert.deepEqual([locked, answer.status], [true, 500])
+  world.env = { ...world.env, DB: real }
+  await nothingLeft(world, 'unreadable')
+  world.close()
+  console.log('PASS a shift or a till between the first look and the lock is refused and the lock given back, also when the second look fails')
 }
 
 async function aborted() {
@@ -564,7 +631,7 @@ async function secrets() {
 }
 
 ;(async () => {
-  const all = [guard, move, inUse, aborted, abortedWhileUnreachable, abortAfterGoLive, forbiddenMoves, unlockCutOff, abortDuringUnlock, cronStepFromBeforeTheLock, outage, gates, secrets]
+  const all = [guard, move, inUse, inUseSinceTheFirstLook, aborted,abortedWhileUnreachable, abortAfterGoLive, forbiddenMoves, unlockCutOff, abortDuringUnlock, cronStepFromBeforeTheLock, outage, gates, secrets]
   // Names as arguments run those alone, so that a busy laptop can take the file in parts.
   const named = process.argv.slice(2)
   for (const check of all) if (!named.length || named.includes(check.name)) await check()
