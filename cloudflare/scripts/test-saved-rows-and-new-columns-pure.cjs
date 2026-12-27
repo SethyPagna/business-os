@@ -22,12 +22,24 @@ const WHOLE_ROW_TABLES = [
   'promotion_rules', 'promotions', 'return_item_batch_allocations', 'return_items', 'return_replacement_items', 'rfid_events', 'rfid_session_items', 'rfid_tags',
   'sale_item_batch_allocations', 'sale_items', 'stock_session_members', 'stock_transfers',
 ]
-// Columns added to these tables after migration 0337, each a decision:
-//   'described'  says something about a row; no undo or redo reads or writes it. Nothing more to do.
+// Every column added to these tables since records began to keep whole rows (5 Sep 2026, when 0118 was the newest migration), each a decision:
+//   'described'  says something about a row; no undo or redo writes it, so it keeps its value. Nothing more to do.
 //   'state'      a later action sets it and an undo must not run over it: list it in RECEIPT_STATE_COLUMNS (lib/undoAppliers.ts) and test the refusal.
 // A column an undo has to put back needs more than this list: teach the undo, with a test of a record saved before the column.
-const REVIEWED_THROUGH = 337
-const DECIDED = {}
+// 0180 is the second start: by then the tables created after 0118 were there.
+const STARTS = [118, 180]
+const DECIDED = {
+  'damaged_stock_lots.condition_tag': 'described', 'damaged_stock_lots.source': 'described', 'damaged_stock_lots.unit_cost_usd': 'described',
+  'inventory_movements.free_quantity': 'described', 'inventory_movements.addressed_branch_name': 'described',
+  'product_batches.received_branch_name': 'described', 'product_batches.merge_deactivated_at': 'state',
+  'product_cost_entries.previous_cost_usd': 'described',
+  // Whatever sets or clears this key also changes a column the saved rows know (updated_at, stock, lots or movements), so a later review still stops the undo.
+  'products.cost_review_key': 'described',
+  'return_items.refund_snapshot_json': 'described', 'sale_items.pricing_snapshot_json': 'described', 'sale_items.added_operation_id': 'described',
+  'stock_session_members.branch_name': 'described',
+  'stock_transfers.receipt_id': 'described', 'stock_transfers.member_ordinal': 'described', 'stock_transfers.generation': 'described',
+  'stock_transfers.from_branch_name': 'described', 'stock_transfers.to_branch_name': 'described',
+}
 
 const all = (db, sql) => db.prepare(sql).all().map((row) => ({ ...row }))
 const columnsOf = (db, table) => all(db, `SELECT name FROM pragma_table_info('${table}')`).map((row) => row.name)
@@ -84,9 +96,12 @@ async function main() {
     assert.deepEqual([...new Set([...merge, ...tables])].sort(), WHOLE_ROW_TABLES, 'a new table here also belongs into this list')
   })
 
-  await check('every column added to them since migration 0337 was decided on', () => {
-    const then = openDb(loadAll({ through: REVIEWED_THROUGH })).db, now = openDb(loadAll()).db
-    const added = WHOLE_ROW_TABLES.flatMap((table) => { const known = columnsOf(then, table); return columnsOf(now, table).filter((column) => !known.includes(column)).map((column) => `${table}.${column}`) })
+  await check('every column added to them since then was decided on', () => {
+    const now = openDb(loadAll()).db
+    const added = [...new Set(STARTS.flatMap((through) => {
+      const then = openDb(loadAll({ through })).db
+      return WHOLE_ROW_TABLES.flatMap((table) => { const known = columnsOf(then, table); return known.length ? columnsOf(now, table).filter((column) => !known.includes(column)).map((column) => `${table}.${column}`) : [] })
+    }))]
     const undecided = added.filter((name) => !Object.hasOwn(DECIDED, name))
     assert.deepEqual(undecided, [], `Undo records saved before this release keep whole rows without ${undecided.join(', ')}. Decide in DECIDED (top of this file) what each one is.`)
     assert.deepEqual(Object.keys(DECIDED).filter((name) => !added.includes(name)), [], 'a decision about a column that does not exist')
