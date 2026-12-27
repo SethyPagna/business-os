@@ -296,27 +296,29 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
   pass('an edit that changes what is paid back says how it is paid; every other edit leaves the methods alone')
 
   // A return from before keeps the rate of its own day. The customer paid at the rate of the sale: 12.50 are 51,250 riel, not the 50,000 of that return.
-  for (const [saleRate, right, wrong, at] of [[RATE, 51200, 50000, 'the rate of the sale'], [null, 50000, 51200, 'a sale without a rate: the rate of the return']]) {
+  for (const [saleRate, ownRate, right, wrong, at] of [[RATE, 4000, 51200, 50000, 'the rate of the sale'], [null, 4000, 50000, 51200, 'a sale without a rate: the rate of the return'],
+    [null, null, 51200, 50000, 'neither has a rate: 4,100'], [0, 0, 51200, 50000, 'both rates 0: 4,100']]) {
+    const used = saleRate || ownRate || 4100
     await world.run(async () => {
       const sale = await sell(SERUM, 4)
       const id = shop.ok(await giveBack(sale, 1), 'return').id
-      world.exec(`UPDATE returns SET exchange_rate=4000 WHERE id=${id}; UPDATE sales SET exchange_rate=${saleRate} WHERE id=${sale}`)
+      world.exec(`UPDATE returns SET exchange_rate=${ownRate} WHERE id=${id}; UPDATE sales SET exchange_rate=${saleRate} WHERE id=${sale}`)
       shop.ok(await shop.returnStatus(id, 'completed', 'cancelled'), 'cancel')
-      says(await restore(id, { [id]: [cash(0, wrong)] }), 'return_refund_parts_total', `brought back, ${at}`)
+      assert.equal(says(await restore(id, { [id]: [cash(0, wrong)] }), 'return_refund_parts_total', `brought back, ${at}`).exchange_rate, used, at)
       shop.ok(await restore(id, { [id]: [cash(0, right)] }), `brought back, ${at}`)
-      assert.deepEqual([row(id).refund_rate, row(id).refund_cash_khr, row(id).exchange_rate], [saleRate ?? 4000, right, 4000], `brought back, ${at}`)
+      assert.deepEqual([row(id).refund_rate, row(id).refund_cash_khr, row(id).exchange_rate], [used, right, ownRate], `brought back, ${at}`)
     })
     await world.run(async () => {
       const sale = await sell(SERUM, 4)
       const line = shop.saleItems(sale)[0].id
       const id = shop.ok(await giveBack(sale, 1), 'return').id
       world.exec(`UPDATE sales SET money_precision_version=0,calculated_total_usd=NULL,rounding_adjustment_usd=0,exchange_rate=${saleRate} WHERE id=${sale};
-        UPDATE returns SET money_precision_version=0,calculated_refund_usd=NULL,rounding_adjustment_usd=0,exchange_rate=4000 WHERE id=${id}`)
+        UPDATE returns SET money_precision_version=0,calculated_refund_usd=NULL,rounding_adjustment_usd=0,exchange_rate=${ownRate} WHERE id=${id}`)
       const edit = (refund) => shop.call('PATCH', `/api/returns/${id}`, { client_request_id: shop.key('edit'), expected_updated_at: row(id).updated_at, reason: 'Exact walk', refund_payments: refund,
         items: [{ sale_item_id: line, product_id: SERUM, quantity: 1, applied_price_usd: 12.5, applied_price_khr: 51250, stock_action: 'restock', branch_id: SHOP }] })
       says(await edit([cash(0, wrong)]), 'return_refund_parts_total', `edited, ${at}`)
       shop.ok(await edit([cash(0, right)]), `edited, ${at}`)
-      assert.deepEqual([row(id).refund_rate, row(id).refund_cash_khr], [saleRate ?? 4000, right], `edited, ${at}`)
+      assert.deepEqual([row(id).refund_rate, row(id).refund_cash_khr], [used, right], `edited, ${at}`)
     })
   }
   pass('bringing back and editing an old return count riel at the rate of the sale, not at the rate that return was written with')

@@ -293,6 +293,7 @@ const returnsRouteOverrides = {
   // and its report sums drawer cash with the shift kernel's own SQL.
   '../lib/returnRefundSplit': bundledKernel('lib/returnRefundSplit.ts'),
   '../lib/shiftReconciliation': bundledKernel('lib/shiftReconciliation.ts'),
+  '../lib/salesAnalytics': bundledKernel('lib/salesAnalytics.ts'),
   '../lib/customerReturnEntitlement': customerReturnEntitlementKernel,
   '../lib/productMergeLineage': productMergeLineageKernel,
   '../lib/saleMoneyPrecision': saleMoneyPrecisionKernel,

@@ -166,6 +166,8 @@ interface ReturnRow extends Record<string, unknown> {
   supplier_compensation_khr?: number | string | null
   supplier_loss_khr?: number | string | null
   status?: string | null
+  /** 1 when the sale it belongs to was cancelled: listed, but in no total. */
+  sale_cancelled?: number | boolean | null
   branch_id?: number | string | null
   items?: ReturnItem[] | null
 }
@@ -340,7 +342,7 @@ function exportReturnRows(rows: ReturnRow[] = [], tr: TranslateFn, canViewCosts 
     Replacement_Receipt: ret.replacement_receipt_number || '',
     Replacement_USD: ret.replacement_total_usd ?? '',
     ...(canViewCosts ? { Compensation_USD: ret.supplier_compensation_usd ?? '', Business_Loss_USD: ret.supplier_loss_usd ?? '', Compensation_KHR: ret.supplier_compensation_khr ?? '', Business_Loss_KHR: ret.supplier_loss_khr ?? '' } : {}),
-    Status: ret.status || 'completed',
+    Status: Number(ret.sale_cancelled) ? `${ret.status || 'completed'} · ${tr('record_kind_cancelled', 'Sale cancelled')}` : ret.status || 'completed',
   }))
 }
 
@@ -562,11 +564,11 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
     startTime: stripRange.startTime, endTime: stripRange.endTime,
   }), [stripRange.startDate, stripRange.endDate, stripRange.startTime, stripRange.endTime])
 
-  // A return "counts" toward the refund figures only if it isn't cancelled:
-  // the list GET returns cancelled returns too, but every refund total (strip
+  // A return "counts" toward the refund figures only if neither it nor its sale
+  // is cancelled: the list GET returns those too, but every refund total (strip
   // + report) excludes them, so the day-group counts must exclude them as well
   // to reconcile (user, Aug 31: "count only what the money counts").
-  const isCountedReturn = useCallback((ret: ReturnRow) => String((ret as { status?: string })?.status || 'completed') !== 'cancelled', [])
+  const isCountedReturn = useCallback((ret: ReturnRow) => String((ret as { status?: string })?.status || 'completed') !== 'cancelled' && !Number(ret?.sale_cancelled), [])
 
   const clearLoadWatchdog = useCallback(() => {
     if (loadWatchdogRef.current != null) {
@@ -726,7 +728,8 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
   useEffect(() => { void loadStatsStrip() }, [loadStatsStrip])
   useEffect(() => {
     if (!isActive || !syncChannel?.channel) return
-    if (syncChannel.channel === 'returns') void loadStatsStrip()
+    // A cancelled sale takes its returns out of the totals, so a sale change counts too.
+    if (syncChannel.channel === 'returns' || syncChannel.channel === 'sales') void loadStatsStrip()
   }, [isActive, loadStatsStrip, syncChannel?.channel, syncChannel?.ts])
 
   const stripCards = useMemo<StatCardDef[]>(() => {
@@ -779,7 +782,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         key: 'returns',
         label: tr('returns', 'Returns'),
         value: String(count),
-        hint: tr('stats_returns_count_hint', 'Customer returns created in the range (cancelled excluded). The breakdown shows what happened to the goods: restocked, written off, or refund-only.'),
+        hint: tr('stats_returns_count_hint', 'Customer returns created in the range (cancelled returns and cancelled sales excluded). The breakdown shows what happened to the goods: restocked, written off, or refund-only.'),
         details: byType.map((row) => ({
           label: typeLabel(String(row.return_type || '')),
           value: `${Number(row.count) || 0} · ${fmtUSD(Number(row.refund_usd) || 0)}`,
@@ -790,7 +793,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         label: tr('total_refunded', 'Total Refunded'),
         value: fmtUSD(Number(totals.refund_usd) || 0),
         tone: (Number(totals.refund_usd) || 0) > 0 ? 'warn' : undefined,
-        hint: tr('stats_total_refunded_hint', 'Money paid back to customers across the range, broken down by return reason.'),
+        hint: tr('stats_total_refunded_hint', 'Money paid back to customers across the range (cancelled sales excluded), broken down by return reason.'),
         details: byReason.map((row) => ({
           label: String(row.reason || '—'),
           value: `${Number(row.count) || 0} · ${fmtUSD(Number(row.refund_usd) || 0)}`,
@@ -1878,7 +1881,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
             ret={detailRet}
             onClose={closeReturnDetail}
             onMinimize={() => minimizeReturnDetail(detailRet)}
-            onEdit={canEditReturn && normalizeScope(detailRet.return_scope) === CUSTOMER_SCOPE && isCountedReturn(detailRet) ? () => handleOpenEdit(detailRet) : undefined}
+            onEdit={canEditReturn && normalizeScope(detailRet.return_scope) === CUSTOMER_SCOPE && (detailRet.status || 'completed') !== 'cancelled' ? () => handleOpenEdit(detailRet) : undefined}
             onOpenRecords={() => setRecordsRet(detailRet)}
             fmtUSD={fmtUSD}
             fmtKHR={fmtKHR}
