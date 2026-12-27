@@ -7770,6 +7770,7 @@
   "sale_line_no_answer": "No answer. Check the connection and try again.",
   "sale_line_wait": "It can still be saved. Discard it in {n} min.",
   "sale_line_not_saved": "The earlier change to this sale was not saved.",
+  "sale_line_discarded": "Discarded. Check the sale.",
   "sale_line_unreadable": "An earlier change to this sale can't be read. Check the sale, then discard it.",
   "sale_line_price_changed": "The price changed. Choose the item again.",
   "pos_rate_not_read": "The new exchange rate could not be read yet. Check the connection, then press Review prices again.",

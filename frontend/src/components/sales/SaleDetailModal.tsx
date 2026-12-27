@@ -1061,7 +1061,12 @@ export default function SaleDetailModal({
         setLineReviewConfirm(null)
         setAmendConfirm(null)
         setAddConfirmOpen(false)
-        if (!outcome.result) notify?.(t('sale_line_not_saved'), 'info')
+        if (!outcome.result) notify?.(t(outcome.unclear ? 'sale_line_discarded' : 'sale_line_not_saved'), 'info')
+        if (outcome.unclear) {
+          // It may have been saved: show the sale as the server has it now.
+          void onRefreshLineReview?.()
+          window.dispatchEvent(new CustomEvent('sync:update', { detail: { channel: 'sales' } }))
+        }
         return outcome.result ?? false
       }
       setLineRecoveryError(outcome.waitMs ? t('sale_line_wait').replace('{n}', String(Math.ceil(outcome.waitMs / 60_000))) : '')

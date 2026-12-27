@@ -3096,7 +3096,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
             key={`${statusSecurityScope}:${detailSale.id}`}
             sale={detailSale}
             lineRefreshRequired={lineRefreshGate?.security === statusSecurityScope && lineRefreshGate.saleId === Number(detailSale.id) && !mutationVersionAtLeast(detailSale.updated_at, lineRefreshGate.version)}
-            onRefreshLineReview={() => lineRefreshGate && refreshCommittedLineSale(lineRefreshGate.saleId, lineRefreshGate.version, lineRefreshGate.security)}
+            onRefreshLineReview={() => refreshCommittedLineSale(Number(detailSale.id), lineRefreshGate?.saleId === Number(detailSale.id) ? lineRefreshGate.version : '', statusSecurityScope)}
             pendingStatus={!directStatusSaving && activePendingDirectStatus?.entityId === String(detailSale.id)}
             statusRecoveryOwner={isActive && activePendingDirectStatus && pendingStatusProblemRef.current ? { actorId: activePendingDirectStatus.actorId, requestId: activePendingDirectStatus.body.client_request_id, problem: pendingStatusProblemRef.current } : null}
             onRetryStatus={canChangeSaleStatus ? retryPendingDirectStatusRequest : undefined}

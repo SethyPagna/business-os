@@ -44,7 +44,7 @@ type Receipt = { committed: boolean; response?: Record<string, unknown> }
 /** One open sale window: `answer` is what the server says to the change, `receipt` what it says when asked whether the change was saved. */
 function windowFor(options: { answer?: () => unknown; receipt?: () => Receipt | Promise<Receipt>; storage?: MemoryStorage; mayAdd?: boolean; mayAmend?: boolean } = {}) {
   const storage = options.storage || new MemoryStorage()
-  const state = { clock: start, pending: null as unknown, note: '', sends: [] as unknown[], receiptReads: 0, notices: [] as string[], asked: 0, headerReview: null as unknown, unreadable: null as unknown }
+  const state = { clock: start, pending: null as unknown, note: '', sends: [] as unknown[], receiptReads: 0, notices: [] as string[], asked: 0, reloads: 0, events: 0, headerReview: null as unknown, unreadable: null as unknown }
   const answer = async (body: unknown) => { state.sends.push(body); const said = await (options.answer || (() => ({ ok: true })))(); return said }
   const handlerEnv = {
     statusSecurityRef: { current: 's' }, aliveRef: { current: true }, canAmendSales: true, canAddSaleItems: true, notify: () => {},
@@ -61,7 +61,7 @@ function windowFor(options: { answer?: () => unknown; receipt?: () => Receipt | 
     setLineRecoveryBusy: () => {}, setPendingLineMutation: (value: unknown) => { state.pending = value }, setLineRecoveryError: (value: string) => { state.note = value },
     runSaleLineMutation: (run: Parameters<typeof runSaleLineMutation>[0]) => runSaleLineMutation({ ...run, now: () => state.clock }),
     getSaleLineReceipt: async () => { state.receiptReads += 1; return (options.receipt || (() => ({ committed: false })))() },
-    window: { localStorage: storage, dispatchEvent: () => {} }, CustomEvent: class {}, moneyCapability: { assertReady: () => {} },
+    window: { localStorage: storage, dispatchEvent: () => { state.events += 1 } }, CustomEvent: class {}, onRefreshLineReview: () => { state.reloads += 1 }, moneyCapability: { assertReady: () => {} },
     notify: (text: string) => { state.notices.push(text) }, t: (key: string) => key, setLineDiscardConfirm: () => { state.asked += 1 },
     compareSaleHeaderQuote: () => 'match', headerQuote: () => ({}), setLineHeaderConflict: (value: unknown) => { state.headerReview = value }, setLineReviewConfirm: () => {}, setAmendConfirm: () => {}, setAddConfirmOpen: () => {},
     onAddItems: options.mayAdd === false ? undefined : actual(sales, 'handleAddSaleItems', handlerEnv), onAmend: options.mayAmend === false ? undefined : actual(sales, 'handleAmendSale', handlerEnv),
@@ -315,8 +315,20 @@ console.log(`PASS ${RELEASED.length} refusals given before any write leave the w
   await broken.run('sale-add-items', undefined, false, 'settled')
   assert.equal(broken.state.asked, 1)
   assert.ok(broken.saved(), 'kept until the person answers')
+  assert.deepEqual([broken.state.notices, broken.state.reloads], [[], 0])
   await broken.run('sale-add-items', undefined, false, 'any')
   assert.equal(broken.saved(), null)
+  // It may well have been saved: the page must not say that it was not, and it shows the sale as the server has it now.
+  assert.deepEqual([broken.state.notices, broken.state.reloads], [['sale_line_discarded'], 1], 'nobody knows whether it was saved')
+  assert.equal(broken.state.events, 1, 'and the list is read again')
+  // Asked in the same way, but the server can say by now: then it says so.
+  const known = windowFor({ answer: refuse({ code: 'loader_timeout' }) })
+  await known.run('sale-add-items', addBody('known')).catch(() => {})
+  known.state.clock += SALE_LINE_IN_FLIGHT_BOUND_MS
+  await known.run('sale-add-items', undefined, false, 'any')
+  assert.deepEqual([known.saved(), known.state.notices, known.state.reloads], [null, ['sale_line_not_saved'], 0], 'a receipt that says "not saved" is told as it is')
+  for (const pack of ['en', 'km']) assert.ok(JSON.parse(fs.readFileSync(new URL(`../src/lang/${pack}.json`, import.meta.url), 'utf8')).sale_line_discarded, pack)
+  assert.match(sales, /onRefreshLineReview=\{\(\) => refreshCommittedLineSale\(Number\(detailSale\.id\), /, 'the open sale is read again also when no newer version is known')
   console.log('PASS an unreadable record starts no second change; a receipt that cannot be built ends in a question')
 }
 {

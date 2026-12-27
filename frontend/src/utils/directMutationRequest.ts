@@ -476,7 +476,7 @@ export async function runSaleLineMutation<T>(options: {
       if (waitMs > 0) return { committed: false, waitMs, body: admitted.body }
       if (!receipt && options.discard !== 'any') return { committed: false, unclear: true, body: admitted.body }
       const released = await settleUnsaved(admitted.stamp, drop)
-      return { committed: false, ...(released ? { released } : { waitMs: SALE_LINE_IN_FLIGHT_BOUND_MS }), body: admitted.body }
+      return { committed: false, ...(released ? { released, unclear: !receipt } : { waitMs: SALE_LINE_IN_FLIGHT_BOUND_MS }), body: admitted.body }
     }
     if (options.readOnly) return { committed: false, body: admitted.body }
   }
