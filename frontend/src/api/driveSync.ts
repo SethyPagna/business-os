@@ -91,10 +91,11 @@ export function queueGoogleDriveSyncNow(): Promise<unknown> {
   )
 }
 
-export function queueGoogleDriveRestoreStage(): Promise<unknown> {
+/** `fileId`: the copy a person chose; without it the server takes the newest, or answers with the copies to choose from. */
+export function queueGoogleDriveRestoreStage(fileId = ''): Promise<unknown> {
   return route(
     'system:driveRestoreStage:queue',
-    () => apiFetch('POST', '/api/system/drive-sync/restore-stage/jobs', {}, SYNC.REQUEST_TIMEOUT_MS),
+    () => apiFetch('POST', '/api/system/drive-sync/restore-stage/jobs', fileId ? { fileId } : {}, SYNC.REQUEST_TIMEOUT_MS),
     null,
     true,
   )

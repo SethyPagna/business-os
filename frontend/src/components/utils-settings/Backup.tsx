@@ -36,6 +36,7 @@ import ActionHistoryBar from '../shared/ActionHistoryBar'
 import SectionSwitcher from '../shared/SectionSwitcher'
 import { resolveBackupSection } from '../../utils/productPlan.ts'
 import LoadingWatchdog from '../shared/LoadingWatchdog'
+import DriveCopyChoice, { driveCopiesToChoose, type DriveCopy } from './DriveCopyChoice.tsx'
 import { BACKUP_RESTORE_UI_TIMEOUT_MS, clearBackupMaintenance, getBackupMaintenance, isRestoreAuditNotRecordedError, isRestoreAuditNotRecordedState, type RestoreMaintenanceState } from '../../api/systemJobs.ts'
 
 type TranslateFn = (key: string) => string
@@ -131,6 +132,8 @@ interface BackupJob {
   metrics?: BackupJobMetrics
   result?: BackupJobResult
   cancellable?: boolean
+  code?: string
+  files?: DriveCopy[]
 }
 
 interface QueuedJobResponse {
@@ -200,7 +203,7 @@ interface BackupApi {
   saveGoogleDriveSyncPreferences?(payload: Record<string, unknown>): Promise<{ item?: DriveSyncStatus }>
   startGoogleDriveSyncOauth?(payload: Record<string, unknown>): Promise<{ url?: string }>
   queueGoogleDriveSyncNow?(): Promise<QueuedJobResponse>
-  queueGoogleDriveRestoreStage?(): Promise<QueuedJobResponse>
+  queueGoogleDriveRestoreStage?(fileId?: string): Promise<QueuedJobResponse>
   disconnectGoogleDriveSync?(): Promise<unknown>
   forgetGoogleDriveSyncCredentials?(payload: { confirm: boolean }): Promise<unknown>
   queueBackupFolderExport?(destinationDir: string): Promise<QueuedJobResponse>
@@ -1429,13 +1432,13 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
     }
   }
 
-  const stageLatestForRestore = async () => {
+  const stageForRestore = async (fileId = '') => {
     if (!canRestore) return notify(copy('no_permission', 'No permission'), 'error')
     if (!beginAction('stage-restore')) return
     try {
       await yieldToBrowser()
       const queued = await withLoaderTimeout(
-        () => getBackupApi().queueGoogleDriveRestoreStage?.(),
+        () => getBackupApi().queueGoogleDriveRestoreStage?.(fileId),
         'Queue Google Drive restore staging',
         DRIVE_SYNC_QUEUE_TIMEOUT_MS,
       )
@@ -1457,7 +1460,8 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
             notify(copy('drive_restore_stage_complete', 'Drive backup staged and validated'), 'success')
             onRestoreStaged?.(backupKey)
           },
-          onError: (error) => {
+          onError: (error, job) => {
+            if (driveCopiesToChoose(job || null)) return notify(copy('drive_copy_choose', 'Choose a copy to prepare'), 'info')
             notify(`${copy('drive_restore_stage_failed', 'Drive restore staging failed')}: ${getErrorMessage(error, copy('unknown_error', 'Unknown error'))}`, 'error')
           },
         })
@@ -1535,6 +1539,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
     }
   }
 
+  const copiesToChoose = driveCopiesToChoose(activeJob)
   const activeDriveJobRunning = ['queued', 'running', 'cancelling'].includes(String(activeJob?.status || '').toLowerCase())
 
   if (status?.configured === false) {
@@ -1733,7 +1738,11 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
         details={busy ? `Google Drive action: ${busy}` : ''}
       />
 
-      <JobProgressCard job={activeJob} copy={copy} onClear={() => setActiveJob(null)} onCancel={cancelActiveJob} />
+      {canRestore && copiesToChoose ? (
+        <DriveCopyChoice copies={copiesToChoose} copy={copy} disabled={!!busy} onChoose={(fileId) => { void stageForRestore(fileId) }} onClose={() => setActiveJob(null)} />
+      ) : (
+        <JobProgressCard job={activeJob} copy={copy} onClear={() => setActiveJob(null)} onCancel={cancelActiveJob} />
+      )}
 
       <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
         {canControl ? (
@@ -1752,7 +1761,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
           {busy === 'sync' ? copy('syncing', 'Syncing...') : copy('drive_sync_sync_now', 'Sync now')}
         </PathActionButton>
         {canRestore ? (
-          <PathActionButton data-testid="backup-drive-stage-restore" onClick={stageLatestForRestore} disabled={!!busy || activeDriveJobRunning || !status?.connected}>
+          <PathActionButton data-testid="backup-drive-stage-restore" onClick={() => { void stageForRestore() }} disabled={!!busy || activeDriveJobRunning || !status?.connected}>
             <ArchiveRestore className="h-4 w-4" />
             {busy === 'stage-restore' ? copy('working', 'Working...') : copy('drive_restore_stage', 'Stage latest for restore')}
           </PathActionButton>

@@ -232,6 +232,24 @@ async function main() {
     assert.equal(JSON.parse(rows[0].details).via, 'forget-credentials')
   })
 
+  await check('the Drive copy an administrator chose goes into the job and the history; anything that is no file id is refused', async () => {
+    const queue = env.BACKUP_QUEUE
+    env.BACKUP_QUEUE = { send: async () => {} }
+    try {
+      for (const fileId of ["x' or name contains 'a", '../backups', 'a'.repeat(201)]) {
+        clearAudit()
+        const refused = await call(compat, 'POST', '/system/drive-sync/restore-stage/jobs', { fileId }, USERS.admin)
+        assert.deepEqual([refused.status, refused.body.code, auditRows().length], [400, 'drive_copy_invalid', 0])
+      }
+      const res = await call(compat, 'POST', '/system/drive-sync/restore-stage/jobs', { fileId: ' 1AbC_d-9 ' }, USERS.admin)
+      assert.equal(res.status, 202)
+      assert.equal(res.body.item.drive_file_id, '1AbC_d-9')
+      const rows = auditRows()
+      assert.equal(rows.length, 1)
+      assert.equal(JSON.parse(rows[0].details).drive_file_id, '1AbC_d-9')
+    } finally { env.BACKUP_QUEUE = queue }
+  })
+
   await check('a refused Drive disconnect (no drive_credentials grant) writes no disconnect row', async () => {
     clearAudit()
     const res = await call(compat, 'POST', '/system/drive-sync/disconnect', {}, USERS.restoreNotAdmin)
