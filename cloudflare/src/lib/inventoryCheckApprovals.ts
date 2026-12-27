@@ -4,13 +4,15 @@ import { getActionTier } from './permissions'
 import { actorSnapshot } from './actorSnapshot'
 import { APPROVAL_CLAIM_LOST } from './stockMutationReceipt'
 import {
-  APPROVAL_DETAIL_COLUMNS, InventoryCheckSessionError, appliedLines, approvalBaselines, approvalsReady, authorityGuard, countDiffersSql, currentInventoryCheckActor, eventStatement, guard, inventoryCheckDigest,
-  lineDecisions, lineSetIds, object, projectApproval, requestId as requestIdOf, REPLACED_NOTE, schemaReady, sessionRow, supersededLines,
+  APPROVAL_DETAIL_COLUMNS, DEFAULT_COUNT_NOTE, InventoryCheckSessionError, appliedLines, approvalBaselines, approvalsReady, authorityGuard, countDiffersSql, currentInventoryCheckActor, eventStatement, guard, inventoryCheckDigest,
+  lineDecisions, lineSetIds, movementMarkOf, object, projectApproval, requestId as requestIdOf, REPLACED_NOTE, schemaReady, sessionRow, supersededLines,
   type Actor, type ApprovalAppliedLine, type ApprovalLineDecision, type ApprovalRow, type InventoryCheckPrincipal, type Statement,
 } from './inventoryCheckSessions'
 import { checkLineShape, parseLineDecisionInput } from './inventoryCheckLineInput'
 import { datesCannotTellSql, newestLotStatement } from './inventoryCheckLots'
 import { appliedUnits, plansOf, productOf, productsInFlight, type Plan } from './inventoryCheckPlan'
+import { DATED_STOCK_COUNT_REASON } from './datedStockCountImport'
+import { STOCK_IN_EDIT_REFERENCE_PREFIX } from './stockInSessionsQuery'
 import type { StockInCommitLine, StockInCommitLineResult } from '../routes/stockInCommit'
 
 /*
@@ -253,7 +255,7 @@ export async function decideInventoryCheckApproval(db: D1Compat, principal: Inve
     await record(db, actor, [
       guard(`EXISTS(SELECT 1 FROM inventory_check_approvals WHERE session_id=@id AND status='pending' AND ${UNCHANGED} AND applying_request_id IS NULL)`, 'inventory_check_conflict', base),
       decidedUpdate('rejected', base), guard('changes()=1', 'inventory_check_conflict', {}),
-      { sql: 'UPDATE inventory_check_sessions SET updated_at=@now WHERE id=@id', params: base },
+      countRow('rejected', base),
       eventStatement(actor, { sessionId, action: 'observe', key, hash, before: { approval: 'pending', lines: row.lines }, after: { approval: 'rejected', lines: row.lines }, result: { sessionRevision: session.revision }, now }),
     ])
     await announce(onDecided, { decision, sessionId, note })
@@ -261,7 +263,7 @@ export async function decideInventoryCheckApproval(db: D1Compat, principal: Inve
   }
 
   const stored = plansOf(row.plan_json)
-  const count = { sessionId, submittedAt: row.submitted_at }
+  const count = { sessionId, submittedAt: row.submitted_at, movement: movementMarkOf(row.baselines_json) }
   const baselines = approvalBaselines(row.baselines_json)
   if (decision === 'close') return await closeApproval(db, actor, session, row, base, { remaining, applied, held, stored, count, baselines, limits, onDecided, decisions, rejectedCount })
 
@@ -344,9 +346,9 @@ export async function decideInventoryCheckApproval(db: D1Compat, principal: Inve
     guard(`EXISTS(SELECT 1 FROM inventory_check_approvals WHERE session_id=@id AND status='pending' AND ${UNCHANGED} AND plan_json=@planBefore AND ${claimMine})`, 'inventory_check_conflict', next),
   ]
   statements.push(...await landingStatements(actor, sessionId, session.revision, base, folded.completed, stockKey, facts.modified))
-  statements.push({ sql: 'UPDATE inventory_check_sessions SET updated_at=@now WHERE id=@id', params: base })
   // Nothing applied but a line the approver rejected: the approver ended it, so it is a rejection by a person (not "replaced"), whatever the other lines were.
   const rejectedEnd = finish && !replacedOnly && Object.keys(folded.lines).length === 0
+  statements.push(countRow(!finish ? null : replacedOnly || rejectedEnd ? 'rejected' : 'approved', base))
   if (finish) {
     const hash = await inventoryCheckDigest(JSON.stringify({ action: 'approval', id: sessionId, decision, note }))
     const ending = replacedOnly ? replacedUpdate({ ...next, key: stockKey }) : rejectedEnd ? linesRejectedUpdate({ ...next, key: stockKey }, !!row.applying_request_id) : decidedUpdate('approved', { ...next, key: stockKey })
@@ -392,7 +394,7 @@ const openUnits = (remaining: ItemFacts[], facts: Facts, held: Record<string, Un
  * still running refuses the takeover for now, and everything else is planned afresh by the repeat, under the new approver's own request id.
  */
 async function takeOver(db: D1Compat, actor: Actor, session: { branch_id: number; revision: number }, row: EngineRow, base: Record<string, unknown>,
-  context: { why: string; remaining: ItemFacts[]; applied: Record<string, AppliedLine>; held: Record<string, UnitEntry>; stored: Record<string, Plan>; count: { sessionId: string; submittedAt: string }; baselines: Record<string, number>; decisions: Record<string, ApprovalLineDecision> }) {
+  context: { why: string; remaining: ItemFacts[]; applied: Record<string, AppliedLine>; held: Record<string, UnitEntry>; stored: Record<string, Plan>; count: CountStamp; baselines: Record<string, number>; decisions: Record<string, ApprovalLineDecision> }) {
   const sessionId = base.id as string, key = base.key as string, now = base.now as string, oldKey = row.applying_request_id as string
   const facts = await readFacts(db, session.branch_id, context.count, context.remaining, context.baselines, false, context.decisions)
   const { landed, unseen } = await reconcile(db, row, openUnits(context.remaining, facts, context.held), context.stored, now)
@@ -420,7 +422,7 @@ async function takeOver(db: D1Compat, actor: Actor, session: { branch_id: number
  * A product part-applied (some of its received dates landed) is recorded with what landed, marked partial.
  */
 async function closeApproval(db: D1Compat, actor: Actor, session: { branch_id: number; revision: number }, row: EngineRow, base: Record<string, unknown>,
-  context: { remaining: ItemFacts[]; applied: Record<string, AppliedLine>; held: Record<string, UnitEntry>; stored: Record<string, Plan>; count: { sessionId: string; submittedAt: string }; baselines: Record<string, number>; limits: ApprovalLimits; onDecided?: ApprovalDecided;
+  context: { remaining: ItemFacts[]; applied: Record<string, AppliedLine>; held: Record<string, UnitEntry>; stored: Record<string, Plan>; count: CountStamp; baselines: Record<string, number>; limits: ApprovalLimits; onDecided?: ApprovalDecided;
     decisions: Record<string, ApprovalLineDecision>; rejectedCount: number }) {
   const sessionId = base.id as string, key = base.key as string, now = base.now as string, note = base.note as string | null
   // Another approver closes under a claim only once its approver is gone, as for a takeover; the claimer himself may always close.
@@ -448,7 +450,7 @@ async function closeApproval(db: D1Compat, actor: Actor, session: { branch_id: n
   await record(db, actor, [
     guard(`EXISTS(SELECT 1 FROM inventory_check_approvals WHERE ${claimed}) AND ${NO_UNSEEN_WRITE_SQL}`, 'inventory_check_conflict', params),
     ...await landingStatements(actor, sessionId, session.revision, base, folded.completed, row.applying_request_id as string, facts.modified),
-    { sql: 'UPDATE inventory_check_sessions SET updated_at=@now WHERE id=@id', params: base },
+    countRow(status, base),
     { sql: `UPDATE inventory_check_approvals SET status='${status}',decided_by=@deciderId,decided_by_name=@deciderName,decided_at=@now,decision_note=@decisionNote,decision_request_id=@key,
       applied_json=@newApplied,plan_json='{}',closed_json=@closed WHERE ${claimed}`, params },
     guard('changes()=1', 'inventory_check_conflict', {}),
@@ -476,7 +478,7 @@ const REFUSAL_ORDER = ['inventory_check_product_retired', 'inventory_check_basel
  * The received dates of the products still to apply, from the count's own lines (one statement), and, when `plan` is asked for, what happened to those products since the count and the newest
  * received date holding stock for a branch-total line, in the same call. Never the stock ledger: the figures a line is applied from are the count's own seen and counted figures.
  */
-async function readFacts(db: D1Compat, branchId: number, count: { sessionId: string; submittedAt: string }, products: ItemFacts[], baselines: Record<string, number>, plan: boolean, decisions: Record<string, ApprovalLineDecision> = {}): Promise<Facts> {
+async function readFacts(db: D1Compat, branchId: number, count: CountStamp, products: ItemFacts[], baselines: Record<string, number>, plan: boolean, decisions: Record<string, ApprovalLineDecision> = {}): Promise<Facts> {
   const ids = products.map(item => item.product_id)
   // The lines table is asked for in the same call as everything else, with no probe of its own (a probe reads the whole schema on a cold isolate); a database without migration 0294 answers
   // "no such table" and the same read is made without it (every count there is an older, product-level one).
@@ -544,35 +546,60 @@ function planProducts(facts: Facts, products: ItemFacts[]): { plans: Map<string,
   return { plans, refused: refused.sort((a, b) => rank(a.code) - rank(b.code) || a.productId - b.productId) }
 }
 
+/** When a count was submitted: the time, and the newest stock movement there was then (null for a count submitted before that was kept). */
+type CountStamp = { sessionId: string; submittedAt: string; movement: number | null }
+
+/**
+ * The movements (of `m`) that are ordinary business. The approval keeps them: it applies what the count found on top of the stock they left. EVERY OTHER movement is a
+ * correction of the records, which may already hold what the count found, so its product is refused. A new writer of stock is therefore a correction until it is named here.
+ *  - sales and their reversals, returns to and from, exchanges, transfers; and the movements of held (broken, damaged) units, which leave ordinary stock alone.
+ *  - `add` is a receipt unless it reverts a movement, edits a received line, redoes a stock-in session, Sets a figure by hand or comes from a dated count file.
+ *  - `in` is a receipt only as the inventory file's Add writes it, with what the goods cost; a Set by file, a Restore of held units and a products file are not.
+ *  - `damage_out` takes from held units when negative; positive it moves ordinary units to held, a correction unless they are the goods the `add` just before it received.
+ */
+const ORDINARY_MOVEMENT_SQL = `(COALESCE(m.movement_type,'') IN ('sale','return','return_reversal','supplier_return','replacement_out','transfer_in','transfer_out','damage_in','damage_reversal','write_off')
+        OR (m.movement_type='add' AND COALESCE(m.reference_id,'') NOT LIKE 'revert:%' AND COALESCE(m.reference_id,'') NOT LIKE '${STOCK_IN_EDIT_REFERENCE_PREFIX}%'
+          AND COALESCE(m.reason,'') NOT LIKE '%(Set to %)%' AND COALESCE(m.reason,'') NOT LIKE 'Stock session % redo generation %' AND COALESCE(m.reason,'')<>'${DATED_STOCK_COUNT_REASON}'
+          AND NOT EXISTS(SELECT 1 FROM dated_stock_count_batch_actions d WHERE d.movement_id=m.id))
+        OR (m.movement_type='in' AND m.unit_cost_usd IS NOT NULL AND m.reference_id IS NULL)
+        OR (m.movement_type='damage_out' AND (COALESCE(m.quantity,0)<0 OR EXISTS(SELECT 1 FROM inventory_movements r WHERE r.id=m.id-1 AND r.movement_type='add'
+          AND r.product_id=m.product_id AND r.branch_id=m.branch_id AND r.quantity=m.quantity AND r.reference_id IS m.reference_id AND julianday(m.created_at)-julianday(r.created_at)<0.00005))))`
+
+/** A stock sheet run as "the number is the total count" writes its difference as a sale or an add, but it states a figure: a correction. The job id is in the movement's reason. */
+const COUNT_SHEET_MOVEMENT_SQL = `(m.reason LIKE 'Unified stock import %' AND EXISTS(SELECT 1 FROM import_jobs j WHERE j.id=substr(m.reason,22,instr(substr(m.reason,22),',')-1)
+          AND CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.stock_action_mode') END='reconcile'))`
+
 /**
  * What happened to these products since the count was submitted, in one statement.
  *  - superseded: another approval of this branch has applied the product since. The two counts are measured from the same stock, so applying both would apply one shortage
  *    twice; the later one is refused. A newer count normally replaces a waiting older line before it can be applied (queue-first), so this covers data from before that rule and races.
  *    Only an approval decided or last claimed after the count can have applied anything since it (an applied line is stamped no later than that), which the index bounds.
- *  - adjusted: a person set the stock by hand (a Set, an adjustment or a removal outside this approval). Such a correction may already contain the shortage the count found, and
- *    stacking the count on top of it would apply it twice, so the line is refused instead. Sales, goods received and adds keep the variance model.
- *    This approval's own writes are told by their reason and are not counted.
+ *  - adjusted: the stock was moved by something other than ordinary business (ORDINARY_MOVEMENT_SQL): a Set, a removal, an import file that states a figure, held units
+ *    put away or back, a revert or an Undo, whoever made it. It may already contain what the count found, and stacking the count on top of it would apply it twice,
+ *    so the line is refused. An approval's own writes are told by their reason and are not counted.
+ *    "Since the count" is by movement id, over every movement after the count's mark; a count with no mark is read by time, from the product's index.
  *  - total_only (a count typed by date): the dates were not the whole product. They do not add up to the branch now, or a date that already existed at the count is stocked and was not counted
  *    (more dates than one count carries, or a count made before every date had to be named). A date received since keeps the variance model.
  */
-const sinceCountStatement = (branchId: number, productIds: number[], count: { sessionId: string; submittedAt: string }, dated: boolean): Statement => ({
+const sinceCountStatement = (branchId: number, productIds: number[], count: CountStamp, dated: boolean): Statement => ({
   sql: `SELECT 'retired' AS kind,id AS product_id FROM products WHERE id IN (SELECT value FROM json_each(@ids)) AND +is_active=0
     UNION
     SELECT 'superseded',CAST(j.key AS INTEGER) FROM inventory_check_approvals a, json_each(a.applied_json,'$.lines') j
       WHERE a.branch_id=@branchId AND COALESCE(a.decided_at,a.applying_at)>@submittedAt AND a.session_id<>@sessionId AND CAST(j.key AS INTEGER) IN (SELECT value FROM json_each(@ids)) AND json_extract(j.value,'$.at')>@submittedAt
     UNION
-    SELECT 'adjusted',product_id FROM inventory_movements INDEXED BY idx_inventory_movements_product_created_pg WHERE branch_id=@branchId AND product_id IN (SELECT value FROM json_each(@ids))
-      AND (movement_type IN ('set','adjustment','remove') OR (movement_type='add' AND COALESCE(reason,'') LIKE '%(Set to %)')) AND COALESCE(reason,'') NOT LIKE 'Inventory check approved:%'
-      AND created_at>=date(@submittedFrom,'-1 day') AND julianday(created_at)>=julianday(@submittedFrom)${dated ? `
+    SELECT 'adjusted',m.product_id FROM inventory_movements AS m ${count.movement === null ? 'INDEXED BY idx_inventory_movements_product_created_pg' : 'NOT INDEXED'}
+      WHERE ${count.movement === null ? `m.created_at>=date(@submittedFrom,'-1 day') AND julianday(m.created_at)>=julianday(@submittedFrom)` : 'm.id>@movement'}
+      AND m.branch_id=@branchId AND m.product_id IN (SELECT value FROM json_each(@ids))
+      AND COALESCE(m.reason,'') NOT LIKE 'Inventory check approved:%' AND (NOT ${ORDINARY_MOVEMENT_SQL} OR ${COUNT_SHEET_MOVEMENT_SQL})${dated ? `
     UNION
     SELECT 'total_only',p.value FROM json_each(@ids) p
       WHERE EXISTS(SELECT 1 FROM inventory_check_lot_lines l WHERE l.session_id=@sessionId AND l.product_id=p.value AND l.scope='lot')
         AND ${datesCannotTellSql('p.value', `COALESCE(SUM(bbs.quantity>0 AND COALESCE(julianday(pb.created_at),0)<julianday(@submittedFrom)
           AND pb.id NOT IN (SELECT n.batch_id FROM inventory_check_lot_lines n WHERE n.session_id=@sessionId AND n.product_id=p.value)),0)>0`)}` : ''}
     ORDER BY 1,2`,
-  // Movements are stamped to the second and the count to the millisecond: comparing from the start of the count's second never misses a correction made right after it (a false refusal is safe, a missed one applies a shortage twice).
-  // created_at mixes ISO and space forms, so julianday() decides; the plain comparison with the day before is only the floor that lets the (product, created_at) index skip the product's whole history. The index is NAMED: left to choose, the planner walked every movement of the branch since that day (+96 rows a day in the read-budget world, 4x the rows of the whole step).
-  params: { branchId, sessionId: count.sessionId, submittedAt: count.submittedAt, submittedFrom: count.submittedAt.slice(0, 19).replace('T', ' '), ids: JSON.stringify(productIds), ...(dated ? { eps: EPSILON } : {}) } })
+  // By id: NOT INDEXED keeps the planner on the primary key range, so the rows read are the movements since the count, never a product's or the branch's history.
+  // By time (no mark): movements are stamped to the second and the count to the millisecond, so comparing from the start of the count's second never misses a correction made right after it. created_at mixes ISO and space forms, so julianday() decides; the plain comparison with the day before is only the floor that lets the (product, created_at) index skip the product's whole history. The index is NAMED: left to choose, the planner walked every movement of the branch since that day.
+  params: { branchId, sessionId: count.sessionId, submittedAt: count.submittedAt, submittedFrom: count.submittedAt.slice(0, 19).replace('T', ' '), ids: JSON.stringify(productIds), movement: count.movement, ...(dated ? { eps: EPSILON } : {}) } })
 
 /**
  * The stock writers refused every line of this request. If none of them holds a receipt, nothing was written, so a claim made only for this request is
@@ -596,6 +623,19 @@ function stockLine(entry: Open, stockKey: string, branchId: number, sessionId: s
   return { key: unit.key, wire: 'adjust', body: { type: 'set', setScope: plan.scope, productId: unit.productId, branchId, batchId: plan.lot, variance: { counted: plan.counted, seen: plan.seen },
     // A line the approver modified says so, with both figures (the counter's and the approver's); the prefix is what every reader of "this approval's own writes" tells them by.
     reason: plan.was !== undefined ? `Inventory check approved: modified to ${plan.counted} (counted ${plan.was})` : `Inventory check approved: counted ${plan.counted}`, client_request_id: stockId(stockKey, unit.key), approvalClaim: { sessionId, key: stockKey } } }
+}
+
+/**
+ * The count's own row, in the write that records what its approval did. The count check never decides a count that has an approval, and a viewer who is shown no approvals reads
+ * only this row, so a finished approval ends the count's wait: approved by its decider, or (rejected, replaced) waiting no longer. `ends` null: the approval goes on, and the
+ * count keeps waiting. A count that is not waiting keeps what it says.
+ */
+const countRow = (ends: 'approved' | 'rejected' | null, params: Record<string, unknown>): Statement => {
+  const columns = ends === 'approved' ? [['approval_state', "'approved'"], ['approved_by', '@actorId'], ['approved_by_name', '@actorName'], ['approved_at', '@now']]
+    : ends === 'rejected' ? [['approval_state', 'NULL'], ['waiting_at', 'NULL']] : []
+  // Every right-hand side reads the row as it was before this statement.
+  const decided = columns.map(([column, value]) => `,${column}=CASE WHEN approval_state IS 'waiting' THEN ${value} ELSE ${column} END`).join('')
+  return { sql: `UPDATE inventory_check_sessions SET updated_at=@now${ends ? `,revision=revision+(approval_state IS 'waiting')${decided}` : ''} WHERE id=@id`, params }
 }
 
 /** An approval whose every line a newer count replaced: rejected by no person (the system decided), with the sentence that says why; a claimed row may only be rejected with closed_json set. */
@@ -717,7 +757,7 @@ export async function decideInventoryCheckLine(db: D1Compat, principal: Inventor
     // A figure that equals what the counter saw on every date applies nothing: the approver rejects the line instead.
     if (!effective.some(entry => Math.abs(entry.counted - (entry.seen as number)) > EPSILON)) fail(409, 'inventory_check_modify_matches_seen', { productIds: [productId] })
     // The counter's own reason stands; without one the person changing the figure says why.
-    if (parsed.asksReasons && !parsed.note && (!line.reason || line.reason === 'Count differs from stock')) fail(400, 'inventory_check_reason_required')
+    if (!parsed.note && (!line.reason || line.reason === DEFAULT_COUNT_NOTE)) fail(400, 'inventory_check_reason_required')
     figure = effective.reduce((sum, entry) => sum + entry.counted, 0)
   }
   const nextDecisions = { ...decisions }
@@ -738,7 +778,7 @@ export async function decideInventoryCheckLine(db: D1Compat, principal: Inventor
     guard(`EXISTS(SELECT 1 FROM inventory_check_approvals WHERE ${unchanged})`, 'inventory_check_conflict', params),
     { sql: `UPDATE inventory_check_approvals SET line_decisions_json=@newDecisions${ends ? `,status='${status}',decided_by=@actorId,decided_by_name=@actorName,decided_at=@now,decision_note=@note,decision_request_id=@key,plan_json='{}'${idleClaim ? `,closed_json='{"lines":{}}'` : ''}` : ''} WHERE ${unchanged}`, params },
     guard('changes()=1', 'inventory_check_conflict', {}),
-    { sql: 'UPDATE inventory_check_sessions SET updated_at=@now WHERE id=@id', params },
+    countRow(ends ? status : null, params),
     eventStatement(actor, { sessionId, productId, action: 'observe', key, hash,
       before: { approval: lineState(current), counted_quantity: line.counted_quantity },
       after: { approval: lineState(decided), counted_quantity: figure ?? line.counted_quantity, ...(parsed.note ? { reason: parsed.note } : {}) },

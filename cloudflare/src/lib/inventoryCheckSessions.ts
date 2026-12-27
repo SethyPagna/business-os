@@ -1,9 +1,9 @@
 import type { D1Compat } from './db'
 import type { SessionUser } from './auth'
 import { resolveLowStockConfig, type LowStockConfig } from './lowStockSettings'
-import { canApproveInventoryCounts, canApproveInventoryCountTasks, ownCountBars, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, projectInventoryCheckProduct, validateInventoryCheckQuery } from './inventoryCheckAccess'
+import { canApproveInventoryCounts, canApproveInventoryCountTasks, ownCountBars, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, INVENTORY_CHECK_MAX_BOARD_BRANCHES, pickedBranchIds, projectInventoryCheckProduct, validateInventoryCheckQuery } from './inventoryCheckAccess'
 import { unitsForViewer } from './countSpread'
-import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, newerCountSql, readSessionCountedUnits, type StockUnit, closedTaskIds, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, readTaskLeftToCount, reopenedTaskIds, TASK_COUNTABLE_SQL, taskItemCountableSql, taskLeftSql, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy, taskCountedByActorSql } from './inventoryCheckTasks'
+import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, newerCountSql, readSessionCountedUnits, type StockUnit, closedTaskIds, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, readTaskLeftToCount, reopenedTaskIds, TASK_COUNTABLE_SQL, taskItemCountableSql, taskLeftSql, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy, taskCountedByActorSql, type TaskBoardFilter } from './inventoryCheckTasks'
 import { buildInventoryCheckStockQuery, readInventoryCheckStock, resetInventoryCheckStockSchemaMemo, type InventoryCheckStockRow } from './inventoryCheckStock'
 import { buildInventoryCheckProductMembershipQuery } from './inventoryCheckProducts'
 import { hasPermission, isAdminControlUser } from './permissions'
@@ -341,6 +341,12 @@ async function sessionApproval(db: D1Compat, actor: Actor, id: string, options: 
   const row = (await approvalRows(db, actor, [id], true))[0]
   return row ? { approval: projectApproval(actor, row, true) } : {}
 }
+/** Which of these counts have a stock approval, in any state. Only the fact leaves the database, so it may be asked for a viewer who is shown no approvals. */
+async function withStockApproval(db: D1Compat, organization: number | null, ids: string[]): Promise<Set<string>> {
+  if (!await approvalsAvailable(db)) return new Set()
+  const rows = await db.prepare('SELECT session_id FROM inventory_check_approvals WHERE organization_id IS @organization AND session_id IN (SELECT value FROM json_each(@ids))').all<{ session_id: string }>({ organization, ids: JSON.stringify(ids) })
+  return new Set(rows.map((row) => row.session_id))
+}
 /** The review of a submitted count as a viewer sees it (never for a task or a pickup, nor a count stored before the rule). `another`: whether another approver exists, read only for a holder who made this count. */
 async function countReview(actor: Actor, row: SessionRow, taskOpen: boolean, another: () => Promise<boolean>): Promise<InventoryCheckCountReview | undefined> {
   const state = row.approval_state
@@ -380,7 +386,8 @@ export async function getInventoryCheckSession(db: D1Compat, principal: Inventor
   const owner = reviewing ? parse(session.scope_json).task : null
   const taskOpen = session.approval_state === 'waiting' && typeof owner === 'string'
     && (await db.prepare(`SELECT 1 AS open FROM inventory_check_sessions WHERE id=@task AND organization_id IS @organization AND status='open'`).get<{ open: number }>({ task: owner, organization: session.organization_id })) != null
-  const review = await countReview(actor, session, taskOpen, () => anotherTaskApproverExists(db, actor))
+  const found = await countReview(actor, session, taskOpen, () => anotherTaskApproverExists(db, actor))
+  const review = found?.can_approve && ('approval' in approval || (await withStockApproval(db, session.organization_id, [session.id])).size) ? { ...found, can_approve: false } : found
   return { item: await projectSession(db, actor, session), items: items.map(item => ({ ...projectObservation(actor, item, ownSession, byId.get(item.product_id)), ...(linesOf.has(item.product_id) ? { lot_lines: linesOf.get(item.product_id) } : {}) })), ...approval, ...(review ? { review } : {}) }
 }
 /** The units of one submitted count for the Set that follows its approval: the products still at this count's figure (no newer count) whose figure differs from stock now. Null for a viewer who does not see stock. */
@@ -406,12 +413,28 @@ function sessionListFilters(query: Record<string, string>) {
   if (startDate && endDate && startDate > endDate) fail(400, 'inventory_check_invalid_filter')
   return { status, mine, startDate, endDate }
 }
+/** The filters of the task board: the list's own three, refused the same way; null when none narrows it (the board is then read and cached as it always was). */
+export function taskBoardFilter(query: { mine?: string; startDate?: string; endDate?: string }): TaskBoardFilter | null {
+  const { mine, startDate, endDate } = sessionListFilters({ mine: query.mine ?? '', startDate: query.startDate ?? '', endDate: query.endDate ?? '' })
+  return mine || startDate || endDate ? { mine: mine === 1, startDate, endDate } : null
+}
+const SESSION_LIST_MAX_PAGE_SIZE = 100
+type SessionListRow = SessionRow & { branch_name: string | null; creator_username: string | null; item_total: number; item_unstarted: number; item_done: number; item_issue: number }
+/** The rows of the sessions `pageSql` picks, each with its branch, its creator and its progress. */
+const sessionRowsSql = (pageSql: string, order = 'page.updated_at DESC,page.id DESC') => `WITH page AS (${pageSql})
+      SELECT page.*,b.name AS branch_name,u.username AS creator_username,COUNT(i.product_id) AS item_total,SUM(i.state='unstarted') AS item_unstarted,SUM(i.state='done') AS item_done,SUM(i.state='issue') AS item_issue
+      FROM page LEFT JOIN inventory_check_items i ON i.session_id=page.id LEFT JOIN branches b ON b.id=page.branch_id LEFT JOIN users u ON u.id=page.created_by
+      GROUP BY page.id ORDER BY ${order}`
 /** `tasks`: the open and recent tasks of a branch (the cached Tasks board), so a pickup row can carry the progress of its task without a read of its own. */
 export async function listInventoryCheckSessions(db: D1Compat, principal: InventoryCheckPrincipal, query: Record<string, string>, options: { approvals?: boolean; tasks?: (branchId: number) => Promise<Map<string, InventoryCheckPickupTask>> } = {}) {
   let actor = await currentInventoryCheckActor(db, principal); await schemaReady(db)
-  const page = pageNumber(query.page, 1, 100000), pageSize = pageNumber(query.pageSize, 20, 100)
-  const branchId = query.branchId ? positive(Number(query.branchId)) : null
+  const page = pageNumber(query.page, 1, 100000), pageSize = pageNumber(query.pageSize, 20, SESSION_LIST_MAX_PAGE_SIZE)
+  // The view of the counts outside a task may name several branches (looking only); the list without a view takes one.
+  const branches = query.view === 'outside' && query.branchId?.includes(',') ? pickedBranchIds(query.branchId, INVENTORY_CHECK_MAX_BOARD_BRANCHES) : null
+  const branchId = branches ? branches.length === 1 ? branches[0] : null : query.branchId ? positive(Number(query.branchId)) : null
   const filters = sessionListFilters(query)
+  const outsideView = query.view == null || query.view === '' ? false : query.view === 'outside' ? true : fail(400, 'inventory_check_invalid_filter')
+  if (outsideView && (filters.status !== null || query.approval)) fail(400, 'inventory_check_invalid_filter')
   // "Waiting for approval" (ic_fix_stock): only for a viewer who is shown approvals, and only that value.
   const showsApprovals = options.approvals === true && getInventoryCheckAccess(actor).fields.stock
   // The same filter, with ic_fix_stock off, is the counts that wait for a person's approval (owner, 10 Dec 2026), shown to anyone who may approve.
@@ -420,30 +443,68 @@ export async function listInventoryCheckSessions(db: D1Compat, principal: Invent
   const organization = actor.organization_id
   // Filters run before LIMIT so the page total counts every matching session. started_at is a UTC instant; the day filter is the Cambodia business day.
   const params = { organization, branchId, ...filters, actorId: actor.id, limit: pageSize, offset: (page-1)*pageSize }
+  const flags = showsApprovals ? { approvals: true } : mayReview ? { count_approval: true } : {}
+  if (outsideView) {
+    const several = branches !== null && branches.length > 1
+    const [count, activeRows, doneRows] = await db.batch(outsideCountStatements(showsApprovals, several).map((sql) => ({ sql, params: { ...params, ...(several ? { branchIds: JSON.stringify(branches) } : {}), activeLimit: SESSION_LIST_MAX_PAGE_SIZE + 1 } })))
+    actor = await currentInventoryCheckActor(db, principal)
+    if (actor.organization_id !== organization) fail(403, 'inventory_check_authority_changed')
+    const found = (activeRows.results || []) as SessionListRow[], shown = found.slice(0, SESSION_LIST_MAX_PAGE_SIZE)
+    const listed = await sessionListItems(db, actor, organization, [...shown, ...(doneRows.results || []) as SessionListRow[]], showsApprovals, options.tasks)
+    return { items: listed.slice(shown.length), page, pageSize, total: Number((count.results?.[0] as { total: number })?.total || 0), ...flags,
+      view: 'outside' as const, active: listed.slice(0, shown.length), activeMore: found.length > SESSION_LIST_MAX_PAGE_SIZE, ...(several ? { branchIds: branches } : {}) }
+  }
   const where = `organization_id IS @organization AND (@branchId IS NULL OR branch_id=@branchId) AND (@status IS NULL OR status=@status)
     AND json_extract(scope_json, '$.membership') IS NOT 'task' AND (@mine=0 OR created_by=@actorId) AND (@startDate IS NULL OR ${localDateExpr('started_at')}>=@startDate) AND (@endDate IS NULL OR ${localDateExpr('started_at')}<=@endDate)${waiting
       ? showsApprovals ? " AND EXISTS(SELECT 1 FROM inventory_check_approvals a WHERE a.session_id=inventory_check_sessions.id AND a.status='pending' AND a.organization_id IS @organization)"
         : " AND approval_state='waiting' AND NOT EXISTS(SELECT 1 FROM inventory_check_sessions o WHERE o.id=json_extract(inventory_check_sessions.scope_json,'$.task') AND o.organization_id IS @organization AND o.status='open')" : ''}`
   const [count, rows] = await db.batch([{ sql: `SELECT COUNT(*) AS total FROM inventory_check_sessions WHERE ${where}`, params },
-    { sql: `WITH page AS (SELECT * FROM inventory_check_sessions WHERE ${where} ORDER BY updated_at DESC,id DESC LIMIT @limit OFFSET @offset)
-      SELECT page.*,b.name AS branch_name,u.username AS creator_username,COUNT(i.product_id) AS item_total,SUM(i.state='unstarted') AS item_unstarted,SUM(i.state='done') AS item_done,SUM(i.state='issue') AS item_issue
-      FROM page LEFT JOIN inventory_check_items i ON i.session_id=page.id LEFT JOIN branches b ON b.id=page.branch_id LEFT JOIN users u ON u.id=page.created_by
-      GROUP BY page.id ORDER BY page.updated_at DESC,page.id DESC`, params }])
+    { sql: sessionRowsSql(`SELECT * FROM inventory_check_sessions WHERE ${where} ORDER BY updated_at DESC,id DESC LIMIT @limit OFFSET @offset`), params }])
   actor = await currentInventoryCheckActor(db, principal)
   if (actor.organization_id !== organization) fail(403, 'inventory_check_authority_changed')
+  const items = await sessionListItems(db, actor, organization, (rows.results || []) as SessionListRow[], showsApprovals, options.tasks)
+  // `approvals` tells the page this viewer is shown approvals, so it may offer the "Waiting for approval" filter.
+  return { items, page, pageSize, total: Number((count.results?.[0] as { total: number })?.total || 0), ...flags }
+}
+/**
+ * `view=outside`: the counts no task row stands for, for the Tasks page. Task and pickup rows are left out, and so is every count of an open task. Three statements, one batch:
+ *   the number of finished ones; the ACTIVE ones (open, or waiting by the rule of ?approval=pending; waiting first); a page of the finished ones, those made for a closed task included (no task row leads to them).
+ */
+function outsideCountStatements(showsApprovals: boolean, severalBranches: boolean): string[] {
+  const waiting = showsApprovals
+    ? "EXISTS(SELECT 1 FROM inventory_check_approvals a WHERE a.session_id=s.id AND a.status='pending' AND a.organization_id IS @organization)"
+    : "s.approval_state IS 'waiting'"
+  const atBranch = severalBranches ? 's.branch_id IN (SELECT value FROM json_each(@branchIds))' : '(@branchId IS NULL OR s.branch_id=@branchId)'
+  const outside = `s.organization_id IS @organization AND ${atBranch} AND COALESCE(json_extract(s.scope_json,'$.membership'),'') NOT IN ('${TASK_MEMBERSHIP}','${PICKUP_MEMBERSHIP}')
+    AND (@mine=0 OR s.created_by=@actorId) AND (@startDate IS NULL OR ${localDateExpr('s.started_at')}>=@startDate) AND (@endDate IS NULL OR ${localDateExpr('s.started_at')}<=@endDate)
+    AND NOT EXISTS(SELECT 1 FROM inventory_check_sessions o WHERE o.id=json_extract(s.scope_json,'$.task') AND o.organization_id IS @organization AND o.status='open')`
+  const done = `${outside} AND s.status='closed' AND NOT (${waiting})`
+  // With pending approvals as the waiting rule, both kinds of active row are found by an index, so this statement does not grow with the history.
+  const active = showsApprovals
+    ? `s.id IN (SELECT o.id FROM inventory_check_sessions o INDEXED BY inventory_check_sessions_open_task WHERE o.organization_id IS @organization AND o.status='open'
+      UNION SELECT a.session_id FROM inventory_check_approvals a WHERE a.organization_id IS @organization AND a.status='pending') AND ${outside}`
+    : `${outside} AND (s.status='open' OR ${waiting})`
+  return [
+    `SELECT COUNT(*) AS total FROM inventory_check_sessions s WHERE ${done}`,
+    sessionRowsSql(`SELECT s.*,CASE WHEN ${waiting} THEN 0 ELSE 1 END AS outside_rank FROM inventory_check_sessions s WHERE ${active} ORDER BY outside_rank,s.updated_at DESC,s.id DESC LIMIT @activeLimit`,
+      'page.outside_rank,page.updated_at DESC,page.id DESC'),
+    sessionRowsSql(`SELECT s.* FROM inventory_check_sessions s WHERE ${done} ORDER BY s.updated_at DESC,s.id DESC LIMIT @limit OFFSET @offset`),
+  ]
+}
+/** What a list row says, the same in every view: the session as this viewer may see it, its task, its count check and its approval. Reads are by the whole set of rows, never one per row. */
+async function sessionListItems(db: D1Compat, actor: Actor, organization: number | null, rows: SessionListRow[], showsApprovals: boolean, tasks?: (branchId: number) => Promise<Map<string, InventoryCheckPickupTask>>): Promise<InventoryCheckSessionListItem[]> {
   const items: InventoryCheckSessionListItem[] = []
-  for (const raw of rows.results || []) {
-    const row = raw as SessionRow & { branch_name: string | null; creator_username: string | null; item_total: number; item_unstarted: number; item_done: number; item_issue: number }
+  for (const row of rows) {
     const session = await projectSession(db, actor, row, { total: Number(row.item_total), unstarted: Number(row.item_unstarted), done: Number(row.item_done), issue: Number(row.item_issue) })
     items.push({ ...session, branch_name: row.branch_name ?? null, ...(canSeeStaffIdentity(actor, row.created_by) ? { creator_name: row.creator_username ?? null } : {}) })
   }
   // A pickup stands for its task: it carries the task's title and progress (the done rule), read once per branch from the cached board.
-  if (options.tasks) {
+  if (tasks) {
     const boards = new Map<number, Map<string, InventoryCheckPickupTask>>()
     for (const item of items) {
       const taskId = item.scope.membership === PICKUP_MEMBERSHIP && typeof item.scope.task === 'string' ? item.scope.task : null
       if (!taskId) continue
-      if (!boards.has(item.branch_id)) boards.set(item.branch_id, await options.tasks(item.branch_id))
+      if (!boards.has(item.branch_id)) boards.set(item.branch_id, await tasks(item.branch_id))
       const task = boards.get(item.branch_id)?.get(taskId)
       if (task) item.task = { ...task, task_no: null }
     }
@@ -463,8 +524,8 @@ export async function listInventoryCheckSessions(db: D1Compat, principal: Invent
   }
   // A submitted count's approval (owner, 10 Dec 2026): a count that belongs to an open task shows the task's state instead (task_open), so there is never a second waiting chip.
   let another: Promise<boolean> | undefined
-  for (const [index, raw] of (rows.results || []).entries()) {
-    const row = raw as SessionRow, task = parse(row.scope_json).task
+  for (const [index, row] of rows.entries()) {
+    const task = parse(row.scope_json).task
     const review = await countReview(actor, row, typeof task === 'string' && openTasks.has(task), () => another ??= anotherTaskApproverExists(db, actor))
     if (review) items[index].review = review
   }
@@ -472,8 +533,13 @@ export async function listInventoryCheckSessions(db: D1Compat, principal: Invent
     const byId = new Map((await approvalRows(db, actor, items.map(item => item.id))).map(row => [row.session_id, row]))
     for (const item of items) { const row = byId.get(item.id); if (row) item.approval = projectApproval(actor, row) }
   }
-  // `approvals` tells the page this viewer is shown approvals, so it may offer the "Waiting for approval" filter.
-  return { items, page, pageSize, total: Number((count.results?.[0] as { total: number })?.total || 0), ...(showsApprovals ? { approvals: true } : mayReview ? { count_approval: true } : {}) }
+  // A count with a stock approval is approved there, so the count check is not offered on it. An approver who is shown no approvals learns only that.
+  const offered = items.filter((item) => item.review?.can_approve)
+  if (offered.length) {
+    const held = showsApprovals ? new Set(offered.filter((item) => item.approval).map((item) => item.id)) : await withStockApproval(db, organization, offered.map((item) => item.id))
+    for (const item of offered) if (held.has(item.id)) item.review = { ...item.review as InventoryCheckCountReview, can_approve: false }
+  }
+  return items
 }
 function pageNumber(value: unknown, fallback: number, max: number): number {
   if (value == null || value === '') return fallback
@@ -696,7 +762,7 @@ const BEING_APPLIED_SQL = `FROM inventory_check_approvals a JOIN inventory_check
  * superseded in the same atomic commit that records the new one; the new count then queues itself if it differs from stock, or is Done if it equals it. An approval left
  * with nothing to apply and nothing applied is rejected there too. A line that is being applied right now (its stock figures are planned) is never replaced: the whole
  * submission is refused, whatever the figures say, so a refusal tells nobody what the stock holds; the guard sits ahead of the replacement in the same batch, so the two never race.
- * Four statements however many approvals are touched, and the same four for every submission (a commit that raced another still replaces what that one queued).
+ * Five statements however many approvals are touched, and the same five for every submission (a commit that raced another still replaces what that one queued).
  */
 /**
  * The audit events of the older lines a submission replaced. Only approvals this very commit touched can hold the new session, and they are few: the ones still waiting (the queue) and the ones this
@@ -733,13 +799,13 @@ function supersedeStatements(params: Record<string, unknown>): Statement[] {
             AND json_extract(${A}.line_decisions_json,'$."'||j.key||'".decision') IS NOT 'reject') END
       RETURNING session_id,decided_by,decided_by_name,line_decisions_json`, params: { ...params, replacedNote: REPLACED_NOTE } },
     { sql: SUPERSEDE_EVENTS_SQL, params },
+    // A count whose approval this commit just ended waits no longer: the count check never decides a count that has an approval.
+    { sql: `UPDATE inventory_check_sessions SET approval_state=NULL,waiting_at=NULL,revision=revision+1,updated_at=@now WHERE approval_state='waiting'
+      AND id IN (SELECT session_id FROM ${A} WHERE branch_id=@branchId AND COALESCE(decided_at,applying_at)=@now AND status='rejected' AND organization_id IS @organization)`, params },
   ]
 }
-/** A differing count with no typed note carries this sentence; the page shows its own translation in its place. */
+/** The sentence recorded by itself before a differing count needed a typed reason (24 Dec 2026): old rows still carry it, it is no reason, and the page shows its own translation in its place. */
 export const DEFAULT_COUNT_NOTE = 'Count differs from stock'
-// Lenient for ONE release (lead, 26 Dec): a page without `reasons: 1` has no Reason field, so its differing count is recorded with the sentence above, as before.
-// Release 40 is the first whose page sends the mark; release 41 drops this and asks every request.
-const asksForReasons = (body: Record<string, unknown>): boolean => body.reasons === 1
 /** What a submission told about the approvals it ended: the ones the system ended (every line replaced, no person involved) and the ones a PERSON's rejected lines ended (decided by that approver). */
 export type ReplacedApprovals = { sessionIds: string[]; byPerson?: Array<{ sessionId: string; by: string; rejectedLines: number }> }
 async function announceReplaced(announce: ((replaced: ReplacedApprovals) => Promise<void>) | undefined, rows: unknown[] | undefined): Promise<void> {
@@ -800,6 +866,19 @@ function reopenedBy(saved: { replayed: boolean; results?: D1Result[] }, statemen
   return [part.closed, part.waiting].flatMap((statement) => { const at = statements.indexOf(statement); return at >= 0 ? reopenedTaskIds(saved.results?.[at + 1]) : [] })
 }
 
+/**
+ * A submission's approval also keeps the newest stock movement there was when it was counted (read in the batch that records the count), beside the seen figures and not
+ * among them (approvalBaselines keeps numbers only). The approval tells what moved since the count by movement id: a movement's time can be typed, or stamped at midnight.
+ */
+const withMovementMarkSql = (baselines: string): string => `json_set(${baselines},'$.since',json_object('movement',(SELECT COALESCE(MAX(id),0) FROM inventory_movements)))`
+/** The mark above, or null for a count submitted before it was kept. */
+export function movementMarkOf(baselinesJson: string | undefined): number | null {
+  try {
+    const mark = (JSON.parse(baselinesJson ?? '{}') as { since?: { movement?: unknown } } | null)?.since?.movement
+    return typeof mark === 'number' && Number.isSafeInteger(mark) && mark >= 0 ? mark : null
+  } catch { return null }
+}
+
 type SubmissionLine = { productId: number; counted: number; seen: number | null; checked: boolean; note: string | null }
 export function submissionQuantity(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1_000_000_000 ? value : fail(400, 'inventory_check_invalid_quantity')
@@ -853,7 +932,7 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
     const matched = access.fields.stock && quantity !== null && Math.abs(quantity - line.counted) <= COUNT_EPSILON
     const state: 'done' | 'issue' = !access.fields.stock || matched ? 'done' : 'issue'
     // Without the stock field nobody is asked (that would tell them it differs). Their line is Done, and a Done line holds no reason (CHECK, migration 0259).
-    return { line, baseline, matched, state, reason: state === 'issue' ? line.note ?? (asksForReasons(body) ? null : DEFAULT_COUNT_NOTE) : null }
+    return { line, baseline, matched, state, reason: state === 'issue' ? line.note : null }
   })
   // The figure the counter saw is checked against the stock of now by the server, never trusted: a count that differs is measured from that stock, so a screen that is
   // out of date (or a made-up figure) is a recount. Only a viewer who sees stock has a screen to be out of date; for everyone else the figure means nothing and is ignored.
@@ -909,7 +988,7 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
         json_object('state',json_extract(value,'$.state'),'counted_quantity',json_extract(value,'$.counted'),'reason',json_extract(value,'$.reason'),'revision',1),
         json_object('sessionRevision',0,'itemRevision',1),@now FROM json_each(@members)`, params },
     ...(differing > 0 ? [{ sql: `INSERT INTO inventory_check_approvals(session_id,organization_id,branch_id,status,lines,submitted_by,submitted_at,baselines_json,line_set_json)
-      VALUES(@id,@organization,@branchId,'pending',@differing,@actorId,@now,@seenJson,@lineSet)`, params: { ...params, differing, seenJson, lineSet } }] : []),
+      VALUES(@id,@organization,@branchId,'pending',@differing,@actorId,@now,${withMovementMarkSql('@seenJson')},@lineSet)`, params: { ...params, differing, seenJson, lineSet } }] : []),
   ]
   const taskPart = autoClosePart(actor, { src: id, task, members: params.members, branchId, key, hash, now })
   statements.push(...taskPart.statements)
@@ -1035,7 +1114,7 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
     // Every typed date must equal what it showed: a shortage on one date and a surplus on another (sums equal) is still two wrong figures.
     const matched = seen !== null && Math.abs(seen - counted) <= COUNT_EPSILON && line.lots.every(lot => lot.seen !== null && Math.abs(lot.seen - lot.counted) <= COUNT_EPSILON)
     const state: 'done' | 'issue' = !sighted || matched ? 'done' : 'issue'
-    return { line, counted, seen, matched, state, reason: state === 'issue' ? line.note ?? (asksForReasons(body) ? null : DEFAULT_COUNT_NOTE) : null }
+    return { line, counted, seen, matched, state, reason: state === 'issue' ? line.note : null }
   })
   const stale = resolved.filter(item => item.line.checked && !item.matched).map(item => item.line.productId)
   if (stale.length) fail(409, 'inventory_check_stock_changed', { productIds: stale })
@@ -1094,7 +1173,7 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
   // The approval exists only when a count differs (judged from the stored figures, so a blind count is reviewed too); it carries the per-product seen totals.
   const approvalAt = statements.length
   if (options.approvals) statements.push({ sql: `INSERT INTO inventory_check_approvals(session_id,organization_id,branch_id,status,lines,submitted_by,submitted_at,baselines_json,line_set_json)
-    SELECT @id,@organization,@branchId,'pending',d.n,@actorId,@now,(SELECT json_group_object(CAST(i.product_id AS TEXT),i.baseline_quantity) FROM inventory_check_items i WHERE i.session_id=@id AND i.baseline_quantity IS NOT NULL),d.line_set
+    SELECT @id,@organization,@branchId,'pending',d.n,@actorId,@now,${withMovementMarkSql('(SELECT json_group_object(CAST(i.product_id AS TEXT),i.baseline_quantity) FROM inventory_check_items i WHERE i.session_id=@id AND i.baseline_quantity IS NOT NULL)')},d.line_set
     FROM (SELECT COUNT(*) AS n,json_group_object(CAST(i.product_id AS TEXT),1) AS line_set FROM inventory_check_items i WHERE i.session_id=@id AND ${countDiffersSql('i', '@eps')}) d WHERE d.n>0 RETURNING session_id`, params })
   const taskPart = autoClosePart(actor, { src: id, task, members: params.members, branchId, key, hash, now })
   statements.push(...taskPart.statements)
@@ -1424,6 +1503,8 @@ export async function approveInventoryCheckTask(db: D1Compat, principal: Invento
   const now = new Date().toISOString(), name = actorSnapshot(actor)
   const params = { id: taskId, task: taskId, sessionId: taskId, org: actor.organization_id, actorId: actor.id, actorName: name, key, hash, now, seenAt,
     before: JSON.stringify({ status: 'open', revision: task.revision, approval_state: 'waiting' }), after: JSON.stringify({ status: 'closed', revision: task.revision + 1, approved: 1 }), result: JSON.stringify({ sessionRevision: task.revision + 1 }) }
+  // A count with a stock approval is decided there: it is not approved with its task and waits for that decision.
+  const noStockApproval = await approvalsAvailable(db) ? ' AND NOT EXISTS(SELECT 1 FROM inventory_check_approvals a WHERE a.session_id=inventory_check_sessions.id AND a.organization_id IS @org)' : ''
   const statements: Statement[] = [
     guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND ${kindOf('inventory_check_sessions')}='${TASK_MEMBERSHIP}' AND status='open' AND (approval_state='waiting' OR approval_state IS NULL) AND NOT ${taskLeftSql('inventory_check_sessions')})`, 'inventory_check_task_incomplete', params),
     guard(`@seenAt IS NULL OR NOT EXISTS(SELECT 1 FROM inventory_check_sessions INDEXED BY inventory_check_sessions_kind_task WHERE organization_id IS @org AND ${kindOf('inventory_check_sessions')}='submission' AND ${taskOf('inventory_check_sessions')}=@task
@@ -1435,7 +1516,7 @@ export async function approveInventoryCheckTask(db: D1Compat, principal: Invento
     guard('changes()=1', 'inventory_check_task_not_waiting', {}),
     // The task's own submissions wait too (born waiting); this approval is theirs: same approver, same moment. A count made outside the task is not named by it and keeps waiting.
     { sql: `UPDATE inventory_check_sessions INDEXED BY inventory_check_sessions_kind_task SET approval_state='approved',approved_by=@actorId,approved_by_name=@actorName,approved_at=@now,revision=revision+1,updated_at=@now
-      WHERE organization_id IS @org AND ${kindOf('inventory_check_sessions')}='submission' AND ${taskOf('inventory_check_sessions')}=@task AND approval_state='waiting'`, params },
+      WHERE organization_id IS @org AND ${kindOf('inventory_check_sessions')}='submission' AND ${taskOf('inventory_check_sessions')}=@task AND approval_state='waiting'${noStockApproval}`, params },
   ]
   const saved = await commit(db, principal, actor, statements, key, hash)
   return { item: { id: taskId, branch_id: task.branch_id }, receipt: receiptResponse(saved.event, saved.replayed), approved: true as const, ...(saved.replayed ? { replayed: true } : {}) }
@@ -1461,8 +1542,10 @@ export async function approveInventoryCheckCount(db: D1Compat, principal: Invent
   const task = parse(session.scope_json).task
   const now = new Date().toISOString(), name = actorSnapshot(actor)
   const params = { id: sessionId, org: actor.organization_id, task: typeof task === 'string' ? task : null, actorId: actor.id, actorName: name, key, hash, now, rev: session.revision, expected: expectedRevision }
+  // A count with a stock approval, in any state, is decided there: marked approved beside it, the two would say different things.
+  const noStockApproval = await approvalsAvailable(db) ? ' AND NOT EXISTS(SELECT 1 FROM inventory_check_approvals a WHERE a.session_id=@id AND a.organization_id IS @org)' : ''
   const statements: Statement[] = [
-    guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND status='closed' AND approval_state='waiting')`, 'inventory_check_count_not_waiting', params),
+    guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND status='closed' AND approval_state='waiting')${noStockApproval}`, 'inventory_check_count_not_waiting', params),
     guard(`@expected IS NULL OR EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND revision=@expected)`, 'inventory_check_count_changed', params),
     guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND status='closed' AND approval_state='waiting' AND revision=@rev)`, 'inventory_check_count_not_waiting', params),
     guard(`NOT EXISTS(SELECT 1 FROM inventory_check_sessions t WHERE t.id=@task AND t.organization_id IS @org AND t.status='open')`, 'inventory_check_task_open', params),

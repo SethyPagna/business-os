@@ -328,11 +328,8 @@ export default function InventoryProductsSurface({
       {statsError ? <p role="alert" className="ui-error-field"><Sentences text={statsError} /></p> : null}
       <div className="flex justify-center"><TopPager>{pager}</TopPager></div>
       <div className="card hidden max-w-full overflow-x-auto md:block">
-        <table className="w-full border-collapse text-xs" style={{ minWidth: `${inventoryTableMinWidthRem(columns)}rem` }}>
-          {/* Header weight and the red/green column tints match
-              ProductsListSurface / SalesListSurface exactly -- this table used
-              to be the one dense list with unweighted, uncoloured headers. */}
-          <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
+        <table className="table-bordered w-full text-xs" style={{ minWidth: `${inventoryTableMinWidthRem(columns)}rem` }}>
+          <thead>
             <tr>
               <th className="px-3 py-1.5 text-left">{t('product') || 'Product'}</th>
               {columns.map((column) => <th key={column.key} className={`${HEADER_TONE[column.tone || 'none']} px-3 py-1.5 ${column.align === 'right' ? 'text-right' : 'text-left'}`}>{t(column.label) || column.fallback}</th>)}

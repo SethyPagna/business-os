@@ -64,10 +64,14 @@ async function main() {
     assert.equal(again.version, first.version, 'the answer carries the version of the key')
     assert.match(again.version, /^k2?:/, 'a cache version token, from the namespace the key holds')
     const made = await k.ic('emp1', 'POST', '/sessions', { branchId: 1, requestId: k.w.rid('s'), productIds: [100, 101], scope: { membership: 'visible_page' } }); assert.equal(made.status, 201)
+    // A new open count is listed on the Tasks page, so it moves the board once; what is typed into it does not.
+    const opened = await k.board()
+    assert.equal(k.boardRuns(), runs + 1, 'a new open count moves the board')
+    assert.notEqual(opened.version, first.version)
     const o = await k.ic('emp1', 'PATCH', `/sessions/${made.json.item.id}/items/100`, { expectedRevision: 0, expectedSessionRevision: 0, requestId: k.w.rid('o'), state: 'done', countedQuantity: 10 }); assert.equal(o.status, 200, JSON.stringify(o.json))
     const after = await k.board()
-    assert.equal(k.boardRuns(), runs, 'an observation (an open session count is not final) did not move the board: still warm')
-    assert.equal(after.version, first.version)
+    assert.equal(k.boardRuns(), runs + 1, 'an observation (an open session count is not final) did not move the board: still warm')
+    assert.equal(after.version, opened.version)
   })
 
   await check('P2.4: a submission at branch 1 moves branch 1 (cold, the new figure at once) and leaves branch 2 warm', async () => {
