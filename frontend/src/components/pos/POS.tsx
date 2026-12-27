@@ -118,7 +118,7 @@ import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
 import { saleSubmitRefusalText } from '../../api/saleSubmitErrors.ts'
 import { cashShiftRefusalOutcome, saleRefusalReleaseKind } from './cashShiftRefusalRelease.ts'
 import { changeWasTyped, typedChangeAmounts, typedChangeProblem } from './posActualChange.ts'
-import { customerIsGone, typedCustomerPatch, withoutGoneCustomer } from './posOrderCustomer.ts'
+import { customerIsGone, customerSetAside, typedCustomerPatch, withoutGoneCustomer, type SetAsideCustomer } from './posOrderCustomer.ts'
 import { newSaleRequestId, ordersFromOtherTab, type OtherTabNews } from './posOrderTabs.ts'
 import { contactDisplayAddress, deliveryDisplayAddress } from '../contacts/contactOptionUtils.ts'
 import { filterSelectableCustomerRows, isAnonymousCustomerIdentity, isSelectableCustomerIdentity } from '../../utils/customerIdentity.ts'
@@ -2042,13 +2042,15 @@ export default function POS() {
     setCustomerSuggestions(authoritativePosCustomerSuggestions(customers, customerResultsQuery, active?.customerSearch || ''))
   }, [active?.customerSearch, customerResultsQuery, customers])
 
+  const customerAsideRef = useRef<SetAsideCustomer | null>(null)
   const changeCustomerSearch = (value: string): void => {
     // Invalidate before the debounce starts the next request. Otherwise the
     // preceding query's row remains selectable during the debounce/network gap.
     invalidateTrackedRequest(customerRequestRef)
     setCustomerResultsQuery('')
     setCustomerSuggestions([])
-    const patch = typedCustomerPatch(active, value)
+    customerAsideRef.current = customerSetAside(active, value, customerAsideRef.current)
+    const patch = typedCustomerPatch(active, value, customerAsideRef.current)
     patchActive(patch as Partial<PosOrder>)
     if (patch.customer && patch.customer.id == null) { setShowOptionPicker(false); setCustomerOptionsList([]) }
     setShowCustomerDrop(true)
@@ -3382,10 +3384,11 @@ export default function POS() {
   }
 
   useEffect(() => {
-    if (membershipRedeemUnits > maxMembershipUnits) {
+    // Before the member's points have been read there is no limit to hold the discount to.
+    if (membershipInfo && membershipRedeemUnits > maxMembershipUnits) {
       handleMembershipUnits(String(maxMembershipUnits))
     }
-  }, [membershipRedeemUnits, maxMembershipUnits]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [membershipInfo, membershipRedeemUnits, maxMembershipUnits]) // eslint-disable-line react-hooks/exhaustive-deps
 
 // Checkout
   const openStatusPicker = () => {
