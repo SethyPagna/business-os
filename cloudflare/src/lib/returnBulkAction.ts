@@ -727,14 +727,14 @@ function permission(user: SessionUser): void {
 /**
  * Every customer return of these sales, with the lines of the ones that stand and of the ones being changed. Plain rows found by the sale: a long history
  * is neither refused nor read in full, and no figure passes through JSON built in SQL (from SQLite 3.54 a subquery hands that on as text). A write to any of
- * these rows moves the sale's revision, which the caller's guards hold.
+ * these rows moves the sale's revision, which the caller's guards hold. The + keeps the scope out of the index choice: its index is every customer return.
  */
 async function returnsOfSales(db: D1Compat, saleIds: string, changedIds: string): Promise<{ returns: Row[]; items: Row[] }> {
   const rows = await db.prepare(`SELECT r.id,r.sale_id,r.status,r.money_precision_version,r.calculated_refund_usd,r.rounding_adjustment_usd,r.total_refund_usd,r.total_refund_khr,
       ri.id AS item_id,ri.sale_item_id,ri.product_id,ri.quantity,ri.total_usd,ri.refund_snapshot_json
     FROM returns r LEFT JOIN return_items ri ON ri.return_id=r.id
       AND (COALESCE(r.status,'completed')<>'cancelled' OR r.id IN (SELECT CAST(value AS INTEGER) FROM json_each(@changedIds)))
-    WHERE r.sale_id IN (SELECT CAST(value AS INTEGER) FROM json_each(@saleIds)) AND COALESCE(r.return_scope,'customer')='customer'
+    WHERE r.sale_id IN (SELECT CAST(value AS INTEGER) FROM json_each(@saleIds)) AND +COALESCE(r.return_scope,'customer')='customer'
     ORDER BY r.id,ri.id`).all<Row>({ saleIds, changedIds })
   const returns = new Map<number, Row>()
   for (const row of rows) if (!returns.has(Number(row.id))) returns.set(Number(row.id), row)
