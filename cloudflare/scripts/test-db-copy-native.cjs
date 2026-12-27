@@ -8,7 +8,8 @@
 // COPY_SEED=read-budget seeds the read-budget catalogue padded to the shop's real size (for measuring), and also times the
 // figure comparison alone. One run would be too long there, so COPY_PART takes a part: `figures` compares two databases
 // seeded alike without copying, `out` stops after the copy to Turso, `back` runs the way back alone from a stand-in seeded
-// directly. COPY_KEEP=<folder> keeps the first D1 between runs, so it is seeded once.
+// directly. COPY_KEEP=<folder> keeps the first D1 between runs, so it is seeded once. With `back` it keeps both databases
+// of the way back: the run stops after COPY_MINUTES of steps, says "not finished", and the next one goes on with the job.
 // Run: node scripts/test-db-copy-native.cjs
 const assert = require('node:assert/strict')
 const crypto = require('node:crypto')
@@ -16,14 +17,27 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { Miniflare, Log, LogLevel, Response: MiniflareResponse } = require('miniflare')
 const { unstable_splitSqlQuery: split } = require('wrangler')
+
+const LARGE = process.env.COPY_SEED === 'read-budget'
+const PART = process.env.COPY_PART
+const KEEP = process.env.COPY_KEEP && path.resolve(process.env.COPY_KEEP)
+/** The way back taken over several runs: the stand-in Turso must outlive one, so its database is a file. */
+const IN_PARTS = PART === 'back' && Boolean(KEEP)
+
+const sqlite = require('node:sqlite')
+const InMemory = sqlite.DatabaseSync
+if (IN_PARTS) {
+  fs.mkdirSync(KEEP, { recursive: true })
+  sqlite.DatabaseSync = class extends InMemory { constructor(file, options) { super(file === ':memory:' ? path.join(KEEP, 'turso.sqlite') : file, options) } }
+}
+// Takes the class as it is now: only the stand-in's database is the file.
 const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
+sqlite.DatabaseSync = InMemory
 const { d1Over } = require('./harness/db_backend_world.cjs')
 const { ROOT, loadDbCopy } = require('./harness/db_copy_load.cjs')
 const { TOKEN, TURSO_URL, SEARCH_TERMS, KHMER, SHOP_SEED } = require('./harness/db_copy_world.cjs')
 const { sizeSeed } = require('./harness/db_copy_size.cjs')
 
-const LARGE = process.env.COPY_SEED === 'read-budget'
-const PART = process.env.COPY_PART
 const SHOP_SQL = new Set(loadDbCopy().SHOP_FIGURES.map((figure) => figure.sql))
 
 // D1 is metered inside the Worker, where its row counts arrive: rows read and written and the time D1 says each call took,
@@ -145,7 +159,10 @@ async function seed(db) {
 // Khmer for "test customer".
 const CUSTOMER = 'អតិថិជន សាកល្បង'
 
-/** What a day brings on the new database: a new customer, a sale of three lines with its stock, a payment, a cancelled sale, a changed price. */
+/**
+ * What a day brings on the new database: a new customer, a sale of three lines with its stock, a payment, a cancelled sale, a
+ * changed price, a riel return, a shift, a later payment on an unpaid sale, a stock session, an undone action, deleted rows.
+ */
 const A_DAY = [
   `INSERT INTO customers(id, name, phone) VALUES (990777, '${CUSTOMER}', '012990777')`,
   "INSERT INTO sales(id, receipt_number, branch_id, customer_id, sale_status, total_usd, total_khr, amount_paid_usd, amount_paid_khr, created_at) VALUES (990800, 'C-0800', 990001, 990777, 'completed', 33.3, 133200, 33.3, 133200, '2026-03-20 03:00:00')",
@@ -156,8 +173,24 @@ const A_DAY = [
   "INSERT INTO sale_payment_events(id, event_id, sale_id, direction, origin, payment_method, payment_details, amount_paid_usd, amount_paid_khr, exchange_rate, received_at) VALUES (990801, 'copy-pay-day', 990800, 'in', 'checkout', 'cash', '[]', 33.3, 133200, 4000, '2026-03-20 03:00:00')",
   "UPDATE sales SET sale_status = 'cancelled', status_before_cancel = 'completed', cancel_reason = 'made up', cancelled_at = '2026-03-20 04:00:00' WHERE id = 990004",
   'UPDATE products SET selling_price_usd = 9.75 WHERE id = 991001',
+  "INSERT INTO returns(id, return_number, sale_id, branch_id, return_scope, total_refund_usd, total_refund_khr, refund_currency, created_at) VALUES (990900, 'R-0900', 990800, 990001, 'customer', 10.1, 40400, 'KHR', '2026-03-20 05:00:00')",
+  'INSERT INTO return_items(id, return_id, sale_item_id, product_id, quantity, total_usd, total_khr) VALUES (990900, 990900, 990801, 991001, 1, 10.1, 40400)',
+  "INSERT INTO shift_sessions(id, shift_code, user_id, branch_id, business_date, opened_at, opening_float_usd, opening_float_khr) VALUES (990900, 'S-20260320-0900', 990101, 990001, '2026-03-20', '2026-03-20T02:00:00.000Z', 20, 40000)",
+  "UPDATE shift_sessions SET closed_at = '2026-03-20T11:00:00.000Z', closing_counted_usd = 53.3, closing_counted_khr = 173200 WHERE id = 990900",
+  "INSERT INTO sale_payment_events(id, event_id, sale_id, direction, origin, payment_method, payment_details, amount_paid_usd, amount_paid_khr, exchange_rate, received_at) VALUES (990900, 'copy-pay-late', 990002, 'in', 'collect', 'cash', '[]', 0, 40000, 4000, '2026-03-20 06:00:00')",
+  'UPDATE sales SET amount_paid_khr = 40000 WHERE id = 990002',
+  "INSERT INTO inventory_movements(id, product_id, branch_id, movement_type, quantity) VALUES (990900, 991001, 990001, 'stock_in', 6)",
+  'UPDATE branch_stock SET quantity = quantity + 6 WHERE branch_id = 990001 AND product_id = 991001',
+  'UPDATE branch_batch_stock SET quantity = quantity + 6 WHERE branch_id = 990001 AND batch_id = 990001',
+  "INSERT INTO stock_session_operations(id, actor_id, request_id, mode, request_json) VALUES ('day-session', 990101, 'day-request', 'stock_in', '{}')",
+  "INSERT INTO stock_session_members(operation_id, line_id, command_kind, product_id, branch_id, batch_id, movement_id, quantity, unit_cost_usd) VALUES ('day-session', '1', 'receive', 991001, 990001, 990001, 990900, 6, 1.25)",
+  "INSERT INTO action_history(id, entity, label, status) VALUES (990900, 'product', 'made up, then undone', 'undone')",
+  "INSERT INTO customers(id, name, phone) VALUES (990999, 'gone again', '012990999')",
+  'DELETE FROM customers WHERE id = 990999',
+  'DELETE FROM fees WHERE id = 990002',
 ]
-const WRITTEN = ['customers', 'sales', 'sale_items', 'inventory_movements', 'branch_stock', 'branch_batch_stock', 'sale_payment_events', 'products']
+const WRITTEN = ['customers', 'sales', 'sale_items', 'inventory_movements', 'branch_stock', 'branch_batch_stock', 'sale_payment_events', 'products',
+  'returns', 'return_items', 'shift_sessions', 'stock_session_operations', 'stock_session_members', 'action_history', 'fees']
 
 /** A fingerprint of every row of every copied table, by a statement of the test's own: whole numbers as text, texts and blobs as bytes. */
 async function contents(db, tables) {
@@ -206,35 +239,58 @@ async function ask(mf, direction, jobId, body) {
   return answer
 }
 
-async function run(mf, direction, jobId) {
+/** What a job has cost so far; a job taken over several runs carries it from one to the next. */
+const nothingYet = () => ({ total: { figures: {}, rest: {} }, steps: 0, wall: 0, figureWall: 0, turso: {}, runs: 0 })
+
+/** Runs the job to "verified", or until `until` comes first: then it answers null and `spent` holds the cost so far. */
+async function run(mf, direction, jobId, { spent = nothingYet(), until = Infinity } = {}) {
   // The largest page when measuring, so that one direction fits in one run.
   await ask(mf, direction, jobId, { action: 'create', searchTerms: SEARCH_TERMS, pageRows: LARGE ? 500 : undefined })
   const started = Date.now()
   const before = { ...turso }
-  const total = { figures: {}, rest: {} }
   let outcome = 'more'
-  let steps = 0
-  let figureWall = 0
-  while (outcome === 'more') {
+  while (outcome === 'more' && Date.now() < until) {
     const at = Date.now()
     // Small shares when measuring, so that few steps hold both row checks and figures.
     const answer = await ask(mf, direction, jobId, { action: 'step', budget: LARGE ? 100 : 500 })
     outcome = answer.outcome
-    for (const part of ['figures', 'rest']) sumInto(total[part], answer.meter[part])
-    if (answer.meter.figures.calls) figureWall += Date.now() - at
-    steps += 1
-    assert.ok(steps < 40000, 'the job never finished')
+    for (const part of ['figures', 'rest']) sumInto(spent.total[part], answer.meter[part])
+    if (answer.meter.figures.calls) spent.figureWall += Date.now() - at
+    spent.steps += 1
+    assert.ok(spent.steps < 40000, 'the job never finished')
   }
-  const wall = Date.now() - started
+  spent.wall += Date.now() - started
+  spent.runs += 1
+  sumInto(spent.turso, took(before))
   const { job } = await ask(mf, direction, jobId, { action: 'job' })
-  assert.equal(outcome, 'verified', `${direction}: ${JSON.stringify(job.failure)}`)
   const rows = Object.values(job.tables).filter((t) => t.cls === 'copy').reduce((sum, t) => sum + t.rows, 0)
-  console.log(`PASS ${direction}: verified in ${steps} steps, ${seconds(wall)} s; ${job.figures.length} figures equal; warnings ${JSON.stringify(job.warnings)}`)
+  if (outcome === 'more') {
+    console.log(`not finished: ${direction} is in phase ${job.phase} after run ${spent.runs}, ${spent.steps} steps, ${seconds(spent.wall)} s; ${rows} rows copied`)
+    return null
+  }
+  assert.equal(outcome, 'verified', `${direction}: ${JSON.stringify(job.failure)}`)
+  console.log(`PASS ${direction}: verified in ${spent.steps} steps over ${spent.runs} runs, ${seconds(spent.wall)} s; ${job.figures.length} figures equal; page ${job.pageRows} rows; warnings ${JSON.stringify(job.warnings)}`)
   console.log(`  rows copied ${rows}`)
-  for (const [label, part] of [['copy and row check', total.rest], ['figures', total.figures]]) console.log(`  D1, ${label}: ${part.calls} calls, ${part.rowsRead} rows read, ${part.rowsWritten} rows written, ${seconds(part.ms)} s in the database`)
-  const fake = took(before)
+  for (const [label, part] of [['copy and row check', spent.total.rest], ['figures', spent.total.figures]]) console.log(`  D1, ${label}: ${part.calls} calls, ${part.rowsRead} rows read, ${part.rowsWritten} rows written, ${seconds(part.ms)} s in the database`)
+  const fake = spent.turso
   console.log(`  Turso stand-in, whole job: ${fake.requests} requests, ${fake.statements} statements, ${fake.returned} rows returned, ${fake.written} rows written, ${seconds(fake.ms)} s answering`)
-  console.log(`  of which figures: ${fake.figureRequests} Turso requests, ${seconds(fake.figureMs)} s answering; ${seconds(figureWall)} s of the job's ${seconds(wall)} s in steps that held figures`)
+  console.log(`  of which figures: ${fake.figureRequests} Turso requests, ${seconds(fake.figureMs)} s answering; ${seconds(spent.figureWall)} s of the job's ${seconds(spent.wall)} s in steps that held figures`)
+  return job
+}
+
+/** The way back over several runs: the same job in the same two database files, until it says verified. */
+async function backInParts(mf, fresh, onTurso, prepare) {
+  const began = Date.now() - process.uptime() * 1000
+  const minutes = Number(process.env.COPY_MINUTES) || 8
+  const kept = path.join(KEEP, 'spent.json')
+  const has = async (db, name) => (await db.prepare('SELECT count(*) AS n FROM sqlite_master WHERE name = ?').bind(name).all()).results[0].n > 0
+  await prepare(onTurso, 'Turso stand-in')
+  if (!(await onTurso.prepare("SELECT count(*) AS n FROM system_flags WHERE key = 'maintenance'").all()).results[0].n) await lock(onTurso, 'native-job-2')
+  if (!await has(fresh, '_copy_job')) await deferredForeignKeys(fresh)
+  const spent = fs.existsSync(kept) ? JSON.parse(fs.readFileSync(kept, 'utf8')) : nothingYet()
+  // The steps get their minutes, and the whole run stays within one more, so that the lock is not held long.
+  const job = await run(mf, 'to-d1', 'native-job-2', { spent, until: Math.min(Date.now() + minutes * 60_000, began + (minutes + 1) * 60_000) })
+  fs.writeFileSync(kept, JSON.stringify(spent))
   return job
 }
 
@@ -267,7 +323,7 @@ async function main() {
   const server = createFakeHranaServer({ token: TOKEN })
   const mf = new Miniflare({ modules: true, script: await bundle(), compatibilityDate: '2026-07-01', compatibilityFlags: ['nodejs_compat'],
     d1Databases: { DB: 'copy-old', FRESH: 'copy-fresh' }, bindings: { TURSO_DB_URL: TURSO_URL, TURSO_AUTH_TOKEN: TOKEN }, log: new Log(LogLevel.ERROR),
-    ...(process.env.COPY_KEEP ? { d1Persist: path.resolve(process.env.COPY_KEEP) } : {}),
+    ...(KEEP ? { d1Persist: KEEP } : {}),
     outboundService: async (request) => {
       if (!request.url.startsWith('https://fake-database-fake-org.turso.io/')) return new MiniflareResponse('External network refused', { status: 503 })
       const body = await request.text()
@@ -285,7 +341,8 @@ async function main() {
   try {
     const old = await mf.getD1Database('DB')
     const fresh = await mf.getD1Database('FRESH')
-    await deferredForeignKeys(fresh)
+    if (!IN_PARTS) await deferredForeignKeys(fresh)
+    if (IN_PARTS) server.db.exec('PRAGMA synchronous = OFF')
     const onTurso = d1Over(server.db)
     const prepare = async (db, label) => {
       const setup = Date.now()
@@ -297,6 +354,7 @@ async function main() {
       }
       console.log(`  ${label} ready in ${Math.round((Date.now() - setup) / 1000)} s`)
     }
+    if (IN_PARTS) return void await backInParts(mf, fresh, onTurso, prepare)
     const first = PART === 'back' ? onTurso : old
     await prepare(first, PART === 'back' ? 'Turso stand-in' : 'old database')
     if (PART === 'figures') {
@@ -319,7 +377,8 @@ async function main() {
     console.log('table: rows / rows read by the copy and the row check')
     for (const [name, t] of read.slice(0, LARGE ? 40 : 8)) console.log(`  ${name}: ${t.rows} / ${t.rowsRead}`)
     // The copy reads a row twice (its size, which bounds the answer, then its values); the check reads its values once.
-    // Where rows are long, a table's first look at sizes reads more of them than the page then takes: at most one page more.
+    // A table's first look asks a whole page of sizes, more than long rows let a page take: one page over at most, while its
+    // rows are about as long as each other.
     for (const [name, t] of read) assert.ok(t.rowsRead <= 3 * t.rows + (LARGE ? 500 : 0), `${name}: ${t.rowsRead} rows read for ${t.rows} rows`)
     assert.equal(server.db.prepare("SELECT CAST(value AS TEXT) AS v FROM settings WHERE key='copy_int64'").get().v, '9223372036854775807')
     assert.equal(server.db.prepare("SELECT hex(value) AS h FROM settings WHERE key='copy_nul'").get().h, '610062')
@@ -346,9 +405,15 @@ async function main() {
     assert.equal((await one("SELECT amount_paid_usd AS paid FROM sale_payment_events WHERE event_id = 'copy-pay-day'")).paid, 33.3)
     assert.equal((await one('SELECT sale_status AS s FROM sales WHERE id = 990004')).s, 'cancelled')
     assert.equal((await one('SELECT selling_price_usd AS p FROM products WHERE id = 991001')).p, 9.75)
+    assert.equal((await one('SELECT total_refund_khr AS r FROM returns WHERE id = 990900')).r, 40400)
+    assert.equal((await one('SELECT closing_counted_khr AS k FROM shift_sessions WHERE id = 990900')).k, 173200)
+    assert.equal((await one("SELECT quantity AS q FROM stock_session_members WHERE operation_id = 'day-session'")).q, 6)
+    assert.equal((await one('SELECT (SELECT count(*) FROM customers WHERE id = 990999) + (SELECT count(*) FROM fees WHERE id = 990002) AS n')).n, 0, 'the deleted rows stay deleted')
     assert.deepEqual(await one("SELECT hex(value) AS h, (SELECT CAST(value AS TEXT) FROM settings WHERE key='copy_int64') AS big FROM settings WHERE key='copy_nul'"), { h: '610062', big: '9223372036854775807' })
     assert.deepEqual(differing(asLeft, await contents(old, copiedTables)), [], 'the first D1 is as it was left')
-    console.log('PASS the way back carries the day: a new customer, a sale of three lines, a payment, a cancellation, a price; the first D1 is unchanged')
+    // A start is refused over a table the plan would leave behind: neither D1's own tables nor a copied database's are one.
+    for (const db of [old, onTurso]) assert.deepEqual(loadDbCopy().tablesNotPlanned((await db.prepare('SELECT type, name, tbl_name, sql FROM sqlite_master').all()).results), [])
+    console.log('PASS the way back carries the day: a customer, sales, payments, a cancellation, a price, a return, a shift, a stock session, an undo, deleted rows; the first D1 is unchanged')
   } finally {
     await mf.dispose()
     server.close()
