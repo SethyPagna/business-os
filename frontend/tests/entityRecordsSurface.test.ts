@@ -62,7 +62,7 @@ test('BOTH product detail panes carry Field history, on the same terms', () => {
   }
   assert.match(inventory, /data-product-stock-records=""/)
   // Khmer subscripts clip in a Latin line box.
-  assert.match(inventory, /leading-relaxed[^]{0,80}stock_records/)
+  assert.match(inventory, /leading-relaxed[^]{0,80}'stock_records'/)
   assert.match(inventory, /<StockRecordsFloat/)
   assert.match(products, /audit=\{canReadFieldHistory\}/)
   const records = read('../src/components/products/surfaces/ProductDetailStockRecords.tsx')
