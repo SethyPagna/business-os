@@ -3258,7 +3258,7 @@ assert.match(
 )
 assert.match(
   filesPage,
-  /withLoaderTimeout\(\(\) => filesApi\.getAiResponses\(80\), label, AI_RESPONSES_LOAD_TIMEOUT_MS\)/,
+  /withLoaderTimeout\(\(\) => filesApi\.getAiResponses\(AI_RESPONSES_LIMIT\), label, AI_RESPONSES_LOAD_TIMEOUT_MS\)/,
   'AI response reads should timeout slow response requests',
 )
 assert.doesNotMatch(
