@@ -4,10 +4,10 @@
 //
 // Everything is counted per network (an IPv4 address, an IPv6 /64), and each kind of try on its own, so that nothing the public does on the shop's address reaches the staff:
 //   staff sign-in      the tries of all tills, which share one address
-//   sign-in page       what that page reads before anyone has signed in
+//   sign-in page       what that page reads before anyone has signed in; asked with a session cookie it is counted apart, because the cookie may be made up and these answers read before it is checked
 //   customer sign-in   the website's own accounts
 //   website            its pages, whatever cookie they carry
-// Staff work that carries a session is never counted here: selling is not slowed by a neighbour, a visitor or an attacker on the same address. A phone network puts many visitors behind one address,
+// Every other call that carries a session is never counted here (a staff call to the website's own addresses is): selling is not slowed by a neighbour, a visitor or an attacker on the same address. A phone network puts many visitors behind one address,
 // so the website limit is far above what people do and only stops a program.
 //
 // The limits themselves are in wrangler.toml ([[ratelimits]]). A binding that is absent, or fails, admits: these are guards, not dependencies.
@@ -17,7 +17,7 @@ import type { Env } from '../index'
 import { getClientNetworkKey } from './rateLimit'
 
 export type EdgeLimitEnv = { SIGN_IN_LIMITER?: RateLimit; WEBSITE_LIMITER?: RateLimit }
-type PublicTry = 'staff-sign-in' | 'customer-sign-in' | 'sign-in-page' | 'website'
+type PublicTry = 'staff-sign-in' | 'customer-sign-in' | 'sign-in-page' | 'sign-in-page-with-cookie' | 'website'
 
 const STAFF_SESSION_COOKIE = 'bos_session' // lib/auth.ts SESSION_COOKIE_NAME; pinned by scripts/test-edge-limit-pure.cjs
 
@@ -28,7 +28,7 @@ const SIGN_IN_PATHS = new Map<string, PublicTry>([
 ])
 const SIGN_IN_PAGE = /^\/api\/(auth|organizations)(\/|$)/
 
-// A made-up session cookie passes here and costs one index seek in the session table, then a refusal; the website is counted whatever cookie it carries.
+// A made-up session cookie passes for the staff's own addresses: one index seek in the session table, then a refusal.
 /** What a request counts as, or null when it is not a stranger's: staff work with a session, a preflight, a page file. */
 export function publicTryOf(method: string, path: string, staffSession: boolean): PublicTry | null {
   if (method === 'OPTIONS') return null
@@ -37,7 +37,8 @@ export function publicTryOf(method: string, path: string, staffSession: boolean)
   if (signIn) return signIn
   if (!at.startsWith('/api/')) return null
   if (at.startsWith('/api/portal/')) return 'website'
-  return staffSession ? null : SIGN_IN_PAGE.test(at) ? 'sign-in-page' : 'website'
+  if (SIGN_IN_PAGE.test(at)) return staffSession ? 'sign-in-page-with-cookie' : 'sign-in-page'
+  return staffSession ? null : 'website'
 }
 
 const SIGN_IN_REFUSAL = { error: 'Too many login attempts from this network. Please try again later.', code: 'login_rate_limited_network' }

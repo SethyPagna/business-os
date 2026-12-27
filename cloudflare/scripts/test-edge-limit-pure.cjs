@@ -62,16 +62,17 @@ async function main() {
   }
 
   // 1. floods
-  for (const [method, url, name, code] of [['POST', '/api/auth/login', 'SIGN_IN_LIMITER', 'login_rate_limited_network'], ['GET', '/api/portal/catalog/products/search?q=a', 'WEBSITE_LIMITER', 'request_rate_limited'], ['GET', '/api/products/search', 'WEBSITE_LIMITER', 'request_rate_limited']]) {
+  for (const [method, url, name, code, cookie] of [['POST', '/api/auth/login', 'SIGN_IN_LIMITER', 'login_rate_limited_network'], ['GET', '/api/portal/catalog/products/search?q=a', 'WEBSITE_LIMITER', 'request_rate_limited'], ['GET', '/api/products/search', 'WEBSITE_LIMITER', 'request_rate_limited'],
+    ['GET', '/api/auth/bootstrap', 'WEBSITE_LIMITER', 'request_rate_limited', 'bos_session=made-up'], ['GET', '/api/organizations/bootstrap', 'WEBSITE_LIMITER', 'request_rate_limited', 'bos_session=made-up']]) {
     const { calls, send } = world()
     const limit = limits[name].limit
     let refused = 0, last
-    for (let i = 0; i < limit + 500; i += 1) { const r = await send(method, url); if (r.status === 429) { refused += 1; last = r } }
+    for (let i = 0; i < limit + 500; i += 1) { const r = await send(method, url, { cookie }); if (r.status === 429) { refused += 1; last = r } }
     assert.equal(refused, 500, `${url}: everything above ${limit} is refused`)
     assert.equal(calls.database, limit, `${url}: a refused request reaches nothing behind the limiter`)
     assert.equal(last.headers.get('Retry-After'), '60')
     assert.equal((await last.json()).code, code)
-    assert.equal((await send(method, url, { ip: '198.51.100.9' })).status, 200, 'another network is not touched')
+    assert.equal((await send(method, url, { cookie, ip: '198.51.100.9' })).status, 200, 'another network is not touched')
   }
   console.log('ok  a flood is refused before the database; another network is not touched')
 
@@ -118,20 +119,20 @@ async function main() {
     [...source(file).matchAll(/^app\.post\('([^']+)', (async \(c|\(c|requireAuth)/gm)].filter((m) => m[2] !== 'requireAuth').map((m) => (file.includes('portal') ? '/api/portal' : prefix) + m[1])
       .filter((route) => route.startsWith(prefix)))
   assert.ok(posts.length >= 10, `public POST routes found: ${posts.length}`)
-  for (const route of posts) assert.equal(lib.publicTryOf('POST', route, true), PASSIVE.has(route) ? (route.startsWith('/api/portal/') ? 'website' : null) : route.startsWith('/api/portal/') ? 'customer-sign-in' : 'staff-sign-in', `${route} is counted as a sign-in, or is on this test's list of routes that try nothing`)
+  for (const route of posts) assert.equal(lib.publicTryOf('POST', route, true), PASSIVE.has(route) ? (route.startsWith('/api/portal/') ? 'website' : 'sign-in-page-with-cookie') : route.startsWith('/api/portal/') ? 'customer-sign-in' : 'staff-sign-in', `${route} is counted as a sign-in, or is on this test's list of routes that try nothing`)
   console.log(`ok  the ${posts.length - PASSIVE.size} public routes that try a password, a code or an account are counted`)
 
   // 5. kinds apart, 6. shops apart
   const KINDS = {
     website: ['GET', '/api/portal/bootstrap', 'WEBSITE_LIMITER'], 'customer sign-in': ['POST', '/api/portal/auth/signin', 'SIGN_IN_LIMITER'],
-    'staff sign-in': ['POST', '/api/auth/login', 'SIGN_IN_LIMITER'], 'sign-in page': ['GET', '/api/organizations/bootstrap', 'WEBSITE_LIMITER'],
+    'staff sign-in': ['POST', '/api/auth/login', 'SIGN_IN_LIMITER'], 'sign-in page': ['GET', '/api/organizations/bootstrap', 'WEBSITE_LIMITER'], 'a till that opens': ['GET', '/api/auth/bootstrap', 'WEBSITE_LIMITER', 'bos_session=till'],
   }
   const PAGE = [['GET', '/api/organizations/search?q=a'], ['GET', '/api/auth/bootstrap'], ['GET', '/api/auth/verification-capabilities'], ['POST', '/api/auth/device-status'], ['GET', '/api/auth/oauth/callback?code=x']]
-  for (const [used, [method, url, name]] of Object.entries(KINDS)) {
+  for (const [used, [method, url, name, cookie]] of Object.entries(KINDS)) {
     const { send } = world()
-    for (let i = 0; i < limits[name].limit; i += 1) assert.equal((await send(method, url)).status, 200)
-    assert.equal((await send(method, url)).status, 429, `${used} is used up`)
-    for (const [other, [otherMethod, otherUrl]] of Object.entries(KINDS)) if (other !== used) assert.equal((await send(otherMethod, otherUrl)).status, 200, `${used} used up: ${other} goes on`)
+    for (let i = 0; i < limits[name].limit; i += 1) assert.equal((await send(method, url, { cookie })).status, 200)
+    assert.equal((await send(method, url, { cookie })).status, 429, `${used} is used up`)
+    for (const [other, [otherMethod, otherUrl, , otherCookie]] of Object.entries(KINDS)) if (other !== used) assert.equal((await send(otherMethod, otherUrl, { cookie: otherCookie })).status, 200, `${used} used up: ${other} goes on`)
     for (const [pageMethod, pageUrl] of PAGE) assert.equal((await send(pageMethod, pageUrl)).status, used === 'sign-in page' ? 429 : 200, `${used} used up: ${pageUrl}`)
     assert.equal((await send(method, `https://other-shop.example.test${url}`)).status, 200, 'another shop counts on its own')
   }
