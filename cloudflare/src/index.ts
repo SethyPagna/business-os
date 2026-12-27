@@ -67,7 +67,7 @@ import { reapStalledImportJobs } from './routes/importJobs'
 import { ReportMoneyPrecisionError, reportMoneyHttpError } from './lib/reportMoneyPrecision'
 import { productStockGuardError } from './lib/productStockGuard'
 import { ADMIN_DOCUMENT_REWRITES, APP_DOCUMENT_ROUTES, shouldRewriteAdminDocument } from './lib/adminDocumentIdentity'
-import { documentAssetRequest, documentRewrites, identityTag, isAppPageRequest, MANIFEST_ROUTES, resolveClientIdentity, shopOriginFrom, shouldRewriteAppDocument, withIdentityTag, type DocumentElementRewrite } from './lib/documentIdentity'
+import { documentAssetRequest, documentRewrites, identityTag, isAppPageRequest, isMissingFileRequest, MANIFEST_ROUTES, resolveClientIdentity, shopOriginFrom, shouldRewriteAppDocument, withIdentityTag, type DocumentElementRewrite } from './lib/documentIdentity'
 import { robotsTxt, sitemapXml } from './lib/publicSeo'
 import { broadcastHubStub } from './durable-objects/broadcastHub'
 import { originGuard } from './lib/originGuard'
@@ -406,6 +406,8 @@ app.use('/api/*', originGuard) // F4: refuse cross-site writes before any body, 
 const APP_DOCUMENT_CACHE_CONTROL = 'public, max-age=0, must-revalidate'
 
 async function serveAppDocument(c: Context<{ Bindings: Env }>): Promise<Response> {
+  // A listed route takes a whole subtree (/admin/*), so /admin/.env arrives here.
+  if (isMissingFileRequest(c.req.path)) return c.text('Not found', 404, { 'Cache-Control': 'no-store' })
   const assets = c.env.STATIC_ASSETS
   // Only reachable if run_worker_first routes a document here on a deployment
   // whose [assets] block has no binding; say so instead of serving a 404 page.
@@ -551,9 +553,11 @@ app.on(['GET', 'HEAD'], '/sitemap.xml', (c) => {
 })
 
 // A typed or mistyped address: no route above, no asset file. With
-// not_found_handling "none" the asset layer sends it here, and only a page
-// request gets the app document (lib/documentRoutes.ts); the rest stays a 404.
+// not_found_handling "none" the asset layer sends it here. A name with a file
+// ending is 404 at once; of the rest, only a page request gets the app document
+// (lib/documentRoutes.ts). No database on any of these roads.
 app.on(['GET', 'HEAD'], '*', async (c, next) => {
+  if (isMissingFileRequest(c.req.path)) return c.text('Not found', 404, { 'Cache-Control': 'no-store' })
   const page = isAppPageRequest({
     method: c.req.method,
     path: c.req.path,
