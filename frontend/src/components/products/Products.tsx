@@ -2730,7 +2730,9 @@ function ProductsFullEditor() {
             const { carriedRenameSnapshots } = await loadProductWriteHelpers()
             const others = carried ? carriedRenameSnapshots(renamedRows, targetProductId, latestProductSnapshot.name) : { before: [], after: [] }
             const only = (productId: number) => productId === targetProductId ? sent() : ['name']
-            if (others) actionHistory.pushAction({
+            // "Rename the brand everywhere" has its own History record; undoing this product alone would leave it unable to.
+            const brandCarried = (payload as ProductRecord).__brand_scope === 'all' && !renamedAlone
+            if (others && !brandCarried) actionHistory.pushAction({
               label: `Edit product ${previousSnapshot.name || latestProductSnapshot.name || ''}`.trim(),
               undoRefused: undoBlocked,
               undo: undoBlocked ? () => { throw new Error(tr('contact_undo_phone_hidden', UNDO_HIDDEN_VALUE_FALLBACK)) } : () => restoreProductSnapshots([previousSnapshot, ...others.before], [latestProductSnapshot, ...others.after], only),
