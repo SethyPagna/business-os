@@ -180,6 +180,7 @@ assert.deepEqual(writeRoutes, [
   'POST \'/customers/link-conflicts/relink\'',
   'POST \'/customers/link-conflicts/resolve-missing\'',
   'POST \'/customers/link-conflicts/undismiss\'',
+  'POST \'/suppliers/attribute-lots\'',
   'POST `${config.path}/:id/portal-reset`',
   'POST `${config.path}/bulk-delete-jobs/:id/cancel`',
   'POST `${config.path}/bulk-delete-jobs`',
@@ -190,6 +191,11 @@ assert.deepEqual(writeRoutes, [
   'POST config.path',
   'PUT `${config.path}/:id`',
 ].sort(), 'the set of contact write routes changed -- decide its gate, then update this list')
+// Setting a supplier on received dates is a product edit, not a contact one: full edit, the supplier action and sight of suppliers.
+const attribute = routeHead('app.post(\'/suppliers/attribute-lots\'')
+assert.match(attribute, /getActionTier\(user, 'products', 'edit'\) !== 'full'[^\n]*403/)
+assert.match(attribute, /!canViewSupplier\(user\)[^\n]*403/)
+assert.match(attribute, /getActionTier\(user, 'products', 'supplier'\) === 'none'[^\n]*403/)
 // Import: the route needs Add or Edit, and the apply refuses each row it may not write (cloudflare test-contact-import-add-edit-pure.cjs drives the engine).
 const importJobs = read('../../cloudflare/src/routes/importJobs.ts')
 assert.match(importJobs, /overrideSection === 'contacts' && isActionBlocked\(user, 'contacts', 'add'\) && isActionBlocked\(user, 'contacts', 'edit'\)/, 'the import route refuses a role with neither Add nor Edit')

@@ -107,23 +107,32 @@ export function useStockInInvoiceReport(input: Input) {
     return () => { alive.current = false; scopeRef.current.lineRequests.clear() }
   }, [])
 
-  useEffect(() => {
-    let cancelled = false
-    if (!current()) return
+  // An open invoice takes the new figures of its group, and closes when the group is no longer listed.
+  const readReport = (stale: () => boolean) => {
     getStockInInvoiceReport({
       branch_id: branchId === 'all' ? '' : branchId,
       supplier: supplierKey === 'all' ? '' : supplierKey,
       from: fromDate, to: toDate, page, page_size: pageSize,
     }).then(result => {
-      if (cancelled || !current()) return
+      if (stale() || !current()) return
       const data = (result || {}) as ReportPayload
       const nextPage = clampPage(page, Number(data.total_invoices) || 0, pageSize)
       if (nextPage !== page) { setPage(nextPage); return }
-      update(previous => ({ ...previous, data, loading: false, error: '' }))
+      update(previous => {
+        const open = previous.detailGroup
+        const detailGroup = open ? data.invoices?.find(group => groupKeyOf(group) === groupKeyOf(open)) ?? null : null
+        return { ...previous, data, detailGroup, loading: false, error: '' }
+      })
     }).catch((error: unknown) => {
-      if (cancelled || !current()) return
+      if (stale() || !current()) return
       update(previous => ({ ...previous, loading: false, error: error instanceof Error ? error.message : errorText }))
     })
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    if (!current()) return
+    readReport(() => cancelled)
     return () => { cancelled = true }
     // The scope key includes every query and authority input; text changes
     // alone do not refetch or revoke the selected invoice.
@@ -168,5 +177,13 @@ export function useStockInInvoiceReport(input: Input) {
     update(previous => ({ ...previous, detailGroup: group }))
     if (!view.lineCache[groupKeyOf(group)]) loadLines(group, 1)
   }
-  return { ...view, loadLines, openGroup, closeGroup: () => update(previous => ({ ...previous, detailGroup: null })) }
+  /** After a write: the list, the totals and the open invoice are read again without closing it. */
+  const reload = () => {
+    if (!current()) return
+    const open = view.detailGroup
+    update(previous => ({ ...previous, lineCache: {} }))
+    if (open) loadLines(open, view.lineCache[groupKeyOf(open)]?.page || 1)
+    readReport(() => false)
+  }
+  return { ...view, loadLines, openGroup, reload, closeGroup: () => update(previous => ({ ...previous, detailGroup: null })) }
 }

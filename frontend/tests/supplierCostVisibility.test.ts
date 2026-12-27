@@ -76,6 +76,7 @@ function load(name: string, state: Record<string, unknown> = {}): any {
     if (id.includes('PaginationControls')) return { default: Pass, TopPager: Pass, DEFAULT_PAGE_SIZE: 25, clampPage: (page: number) => page }
     if (id.includes('filterPicks')) return { picksParam, togglePick }
     // The name choices live inside the closed Filters panel; they carry names only, never a cost.
+    if (id.includes('StockInSupplierSet')) return { mayAttributeLots: () => false, supplierMissing: () => false, useLotSupplier: () => ({ reset: () => {}, confirmDialog: null }), LotSupplierBar: () => null }
     if (id.includes('NamePickList')) return { nameFilterSection: () => null }
     if (id.includes('useContactColumns')) return { useContactColumns: () => ({ rowRef: null, tableClass: '', style: () => undefined, grip: () => null }) }
     return { default: Pass }

@@ -18,6 +18,7 @@ import InvoiceDetailFloat from './InvoiceDetailFloat.tsx'
 import CopyableId from '../shared/CopyableId.tsx'
 import { batchDisplayLabel } from '../../utils/batchLabel.ts'
 import { stockInInvoiceBranchNames, stockInReportBranchOptions } from '../../utils/stockInInvoiceBranches.ts'
+import { LotSupplierBar, mayAttributeLots, supplierMissing, useLotSupplier } from './StockInSupplierSet.tsx'
 
 type TranslateFn = (key: string) => string | undefined
 
@@ -43,8 +44,9 @@ type StockInInvoicesSectionProps = {
 }
 
 export default function StockInInvoicesSection({ t, leading, note }: StockInInvoicesSectionProps) {
-  const { user } = useApp() as { user: any }
+  const { user, notify } = useApp() as { user: any; notify: (message: string, tone?: string) => void }
   const canViewCosts = canViewAcquisitionCosts(user)
+  const maySetSupplier = mayAttributeLots(user)
   const tr = (key: string, fallback: string): string => t(key) || fallback
   const sizing = useContactColumns('contacts_stock_in')
   const head = (key: string, label: string, align = '') => (
@@ -61,11 +63,18 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
   const [refreshToken, setRefreshToken] = useState(0)
-  const { data, loading, error, lineCache, detailGroup, closeGroup, openGroup, loadLines } = useStockInInvoiceReport({
+  const { data, loading, error, lineCache, detailGroup, closeGroup, openGroup: openInvoice, loadLines, reload } = useStockInInvoiceReport({
     branchId: branchParam, supplierKey: supplierParam, fromDate, toDate, page, pageSize, refreshToken,
     actorKey: JSON.stringify(user ?? null), setPage,
     errorText: tr('stock_in_invoices_failed', 'Stock-in report not loaded'),
   })
+  const lotSupplier = useLotSupplier({ t, notify, onRead: reload })
+  const openGroup = (group: InvoiceGroup) => { lotSupplier.reset(); openInvoice(group) }
+  const setSupplierMark = (group: InvoiceGroup) => maySetSupplier && supplierMissing(group.supplier_key) ? (
+    <span data-set-supplier="" className="ml-2 inline-block whitespace-nowrap rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+      {tr('set_supplier', 'Set supplier')}
+    </span>
+  ) : null
 
   // The report is emptied while a new filter loads, but the Filters panel stays open for the next tick: the choice lists are kept
   // for the same account only.
@@ -247,7 +256,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                         <td className="whitespace-nowrap px-3 py-2 text-gray-800 dark:text-gray-100">
                           {group.received_day ? <time dateTime={group.received_day}>{fmtDateOnly(group.received_day)}</time> : tr('no_date_recorded', 'No date recorded')}
                         </td>
-                        <td className="px-3 py-2 text-gray-800 dark:text-gray-100">{supplierLabel(group)}</td>
+                        <td className="px-3 py-2 text-gray-800 dark:text-gray-100">{supplierLabel(group)}{setSupplierMark(group)}</td>
                         <td className="px-3 py-2 text-gray-500">{branchNames || tr('not_recorded', 'Not recorded')}</td>
                         <td className="px-3 py-2 text-right text-gray-500">{group.line_count}</td>
                         <td className="px-3 py-2 text-right text-gray-500">{qty(group.units_received)}</td>
@@ -282,7 +291,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                       <span className="whitespace-nowrap text-sm font-semibold tabular-nums text-gray-900 dark:text-white">
                         {group.received_day ? <time dateTime={group.received_day}>{fmtDateOnly(group.received_day)}</time> : tr('no_date_recorded', 'No date recorded')}
                       </span>
-                      <span className="min-w-0 flex-1 detail-scroll-text text-sm text-gray-700 dark:text-gray-200">{supplierLabel(group)}</span>
+                      <span className="min-w-0 flex-1 detail-scroll-text text-sm text-gray-700 dark:text-gray-200">{supplierLabel(group)}{setSupplierMark(group)}</span>
                       {branchNames ? <span className="text-[11px] text-gray-400">{branchNames}</span> : null}
                       {group.credit_lines > 0 ? (
                         <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">{tr('on_credit', 'Not Yet Paid')}: {group.credit_lines}</span>
@@ -311,11 +320,14 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
         const linesPager = linesState ? (
           <PaginationControls compact rangeAsPageSize page={linesState.page} pageSize={linesState.pageSize} pageSizeOptions={[LINE_PAGE_SIZE]} editablePageSizeInput={false} totalItems={linesState.total} label={tr('invoice_lines', 'Lines').toLowerCase()} t={t} onPageChange={(nextPage) => loadLines(detailGroup, nextPage)} />
         ) : null
+        const settable = maySetSupplier && supplierMissing(detailGroup.supplier_key)
+        const lineIds = linesState ? linesState.lines.map((line) => line.id) : []
         return (
           <InvoiceDetailFloat
             t={t}
             wide
             onClose={closeGroup}
+            dirty={settable ? lotSupplier.dirty : undefined}
             title={`${tr('invoice_details', 'Invoice details')} -- ${supplierLabel(detailGroup)}`}
             idLabel={tr('received_date', 'Received date')}
             idValue={detailGroup.received_day ? fmtDateOnly(detailGroup.received_day) : tr('no_date_recorded', 'No date recorded')}
@@ -354,10 +366,12 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                         <TopPager>{linesPager}</TopPager>
                       </div>
                     ) : null}
+                    {settable ? <LotSupplierBar state={lotSupplier} t={t} lineIds={lineIds} /> : null}
                     <div data-invoice-ledger-scroll className="max-w-full overflow-x-auto overscroll-x-contain">
                       <table className="list-table w-full min-w-[860px] text-left text-xs tabular-nums">
                         <thead>
                           <tr>
+                            {settable ? <th className="w-10 px-3 py-2"><span className="sr-only">{tr('select', 'Select')}</span></th> : null}
                             <th className="px-3 py-2">{tr('product', 'Product')}</th>
                             <th className="px-3 py-2">{tr('barcode', 'Barcode')}</th>
                             <th className="px-3 py-2">{tr('batch', 'Received date')}</th>
@@ -373,6 +387,13 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                         <tbody>
                           {linesState.lines.map((line) => (
                             <tr key={line.id}>
+                              {settable ? (
+                                <td className="p-0">
+                                  <label className="flex min-h-10 min-w-10 cursor-pointer items-center justify-center">
+                                    <input data-lot-tick="" type="checkbox" className="h-4 w-4 rounded" aria-label={`${tr('select', 'Select')} ${line.product_name || ''}`} checked={lotSupplier.ticked(line.id)} onChange={() => lotSupplier.toggle(line.id)} />
+                                  </label>
+                                </td>
+                              ) : null}
                               <td className="px-3 py-2 leading-6 text-gray-800 dark:text-gray-100">{line.product_name || '--'}</td>
                               <td className="px-3 py-2 leading-6 text-gray-500">
                                 {line.barcode ? (
@@ -404,6 +425,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
           />
         )
       })() : null}
+      {lotSupplier.confirmDialog}
     </div>
   )
 }

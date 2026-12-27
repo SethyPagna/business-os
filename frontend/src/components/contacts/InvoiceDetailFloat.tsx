@@ -29,6 +29,8 @@ type InvoiceDetailFloatProps = {
   t: TranslateFn
   wide?: boolean
   layer?: 'default' | 'nested'
+  /** Set by a surface that takes input here: closing with work not saved asks first. */
+  dirty?: boolean
 }
 
 // P3-2: one float for every invoice row in Contacts (user: "i meant float when
@@ -43,11 +45,11 @@ type InvoiceDetailFloatProps = {
 //
 // One close affordance only: the shared Modal's header X. No footer Close.
 export default function InvoiceDetailFloat({
-  title, idLabel, idValue, badge, sections, onClose, t, wide = false, layer,
+  title, idLabel, idValue, badge, sections, onClose, t, wide = false, layer, dirty,
 }: InvoiceDetailFloatProps) {
   const tr = (key: string, fallback: string): string => t(key) || fallback
   return (
-    <Modal title={title} onClose={onClose} wide={wide} layer={layer} unsavedChanges="read-only">
+    <Modal title={title} onClose={onClose} wide={wide} layer={layer} unsavedChanges={dirty === undefined ? 'read-only' : { dirty }}>
       <div className="space-y-3">
         {idValue || badge ? (
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
