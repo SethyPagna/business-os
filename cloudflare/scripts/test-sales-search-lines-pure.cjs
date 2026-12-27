@@ -77,7 +77,7 @@ console.log(`ok  ${answer.compared} searches find the same sales in both forms (
 
   // 3. the plan
   const params = {}, where = world.buildSalesSearchWhere({ search: 'cream' }, params, OPEN, true)
-  const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT s.id FROM sales s WHERE ${where.replaceAll('c.membership_number', 'NULL')}`).all(params).map((row) => row.detail)
+  const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT s.id FROM sales s LEFT JOIN customers c ON c.id = s.customer_id WHERE ${where}`).all(params).map((row) => row.detail)
   assert.equal(plan.filter((step) => /sip/.test(step)).join(), 'SCAN sip', plan.join(' | '))
   assert.ok(plan.some((step) => /^LIST SUBQUERY/.test(step)) && plan.some((step) => /SEARCH sis USING INDEX lines_of_sale/.test(step)), plan.join(' | '))
   console.log('ok  the products are read once for a word, the lines through their sale')
