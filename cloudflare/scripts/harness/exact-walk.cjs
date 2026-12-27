@@ -4,7 +4,7 @@
 //
 // After every step the whole shop is recounted from the raw rows (`recount`) and compared with a second set of books kept here by the meaning of each action (`books`):
 // a sale of three takes three from the branch, a cancel brings back what is still out, an undo gives the exact start.
-const { SHOP, STORE, PRODUCTS, CUSTOMERS, COURIER } = require('./exact-shop.cjs')
+const { SHOP, STORE, TWINS, CUSTOMERS, COURIER } = require('./exact-shop.cjs')
 const { importQueue, addFiles } = require('./exact-files.cjs')
 
 function random(seed) {
@@ -78,7 +78,7 @@ const torn = (shop, product) => Number(shop.world.row('SELECT COALESCE(SUM(quant
 const shelf = (line) => (line.damaged_lot_id ? TORN : SHOP)
 function newBooks(shop) {
   const stock = new Map()
-  for (const p of PRODUCTS) { for (const b of [SHOP, STORE]) stock.set(`${p.id}:${b}`, shop.stock(p.id, b)); stock.set(`${p.id}:${TORN}`, torn(shop, p.id)) }
+  for (const p of shop.goods) { for (const b of [SHOP, STORE]) stock.set(`${p.id}:${b}`, shop.stock(p.id, b)); stock.set(`${p.id}:${TORN}`, torn(shop, p.id)) }
   return { stock, seedStock: new Map(stock), drawer: { usd: 0, khr: 0 }, cash: new Map(), notes: new Map(), undo: [], redo: [] }
 }
 /** What a product is, field by field; an empty text, no value and 0 are the same here. */
@@ -114,19 +114,30 @@ async function recount(shop, books, { drawer = false, revenue = false } = {}) {
   }
   const dated = new Map(world.rows(`SELECT pb.variant_product_id||':'||bbs.branch_id AS k,SUM(bbs.quantity) AS n FROM branch_batch_stock bbs JOIN product_batches pb ON pb.id=bbs.batch_id GROUP BY k`).map((r) => [r.k, r.n]))
   const signed = new Map()
-  for (const row of world.rows('SELECT product_id,branch_id,movement_type AS type,quantity,reference_id AS reference FROM inventory_movements')) {
-    const [good, damaged] = effect(row)
+  // The rows of an undone merge stay behind, and a redone one writes them a second time under the same number.
+  const standing = new Set(world.rows("SELECT json_extract(undo_payload,'$.operation_id') AS id FROM action_history WHERE status<>'redoable' AND json_extract(undo_payload,'$.applier')='product.merge'").map((row) => row.id))
+  const written = new Set()
+  for (const row of world.rows('SELECT product_id,branch_id,movement_type AS type,quantity,reference_id AS reference,reason FROM inventory_movements ORDER BY id')) {
+    // A merge hands the movements over and writes the units once more; its removal carries its sign in the figure.
+    const merge = !shop.allows('merge') && row.type === 'adjustment' ? /\[merge:([^\]]+)\]/.exec(row.reason ?? '') : null
+    if (merge && (row.quantity > 0 || !standing.has(merge[1]) || written.has(`${merge[1]}:${row.branch_id}`))) continue
+    if (merge) written.add(`${merge[1]}:${row.branch_id}`)
+    const [good, damaged] = !shop.allows('merge') && row.type === 'adjustment' && row.quantity < 0 ? [row.quantity, 0] : effect(row)
     for (const [key, units] of [[`${row.product_id}:${row.branch_id}`, good], [`${row.product_id}:${TORN}`, damaged]]) if (units) signed.set(key, (signed.get(key) ?? 0) + units)
   }
   for (const [key, expected] of books.stock) {
     const [product, branch] = key.split(':').map(Number)
-    if (key.endsWith(TORN)) { if (!near(torn(shop, product), expected)) fail('damaged shelf is what the actions mean', `product ${product}: ${torn(shop, product)}, the actions add up to ${expected}`); if (!near(expected, books.seedStock.get(key) + (signed.get(key) ?? 0))) fail('every change has a movement', `damaged shelf, product ${product}: ${expected}, start and movements give ${books.seedStock.get(key) + (signed.get(key) ?? 0)}`); continue }
+    if (key.endsWith(TORN)) { if (!near(torn(shop, product), expected)) fail('damaged shelf is what the actions mean', `product ${product}: ${torn(shop, product)}, the actions add up to ${expected}`); continue }
     const live = shop.stock(product, branch)
     if (!near(live, expected)) fail('stock is what the actions mean', `product ${product} branch ${branch}: ${live}, the actions add up to ${expected}`)
     if (!near(live, dated.get(key) ?? 0)) fail('branch equals its received dates', `product ${product} branch ${branch}: ${live} against ${dated.get(key) ?? 0} on received dates`)
-    const explained = books.seedStock.get(key) + (signed.get(key) ?? 0)
-    if (!near(live, explained)) fail('every change has a movement', `product ${product} branch ${branch}: ${live}, start and movements give ${explained}`)
   }
+  // A merge gives a product's movements to the one that is kept, so twins are added up together.
+  const root = (key) => { const [product, branch] = key.split(':'); return `${TWINS.find((p) => p.id === Number(product))?.of ?? product}:${branch}` }
+  const live = new Map(), explained = new Map()
+  const add = (map, key, units) => map.set(root(key), (map.get(root(key)) ?? 0) + units)
+  for (const [key, units] of books.stock) { add(live, key, units); add(explained, key, books.seedStock.get(key) + (signed.get(key) ?? 0)) }
+  for (const [key, units] of live) if (!near(units, explained.get(key))) fail('every change has a movement', `product ${key.replace(':', ' branch ')}: ${units}, start and movements give ${explained.get(key)}`)
   recountMoney(shop, books)
   for (const [id, note] of books.notes) if (String(shop.saleRow(id).notes ?? '') !== note) fail('a sale keeps its note', `sale ${id}: "${shop.saleRow(id).notes ?? ''}", the last typed note is "${note}"`)
   if (drawer) await recountDrawer(shop, books)
@@ -292,7 +303,8 @@ async function recountDrawer(shop, books) {
 // ---------------------------------------------------------------- the steps
 const someSale = (shop, r, where = '1=1') => { const rows = shop.world.rows(`SELECT * FROM sales WHERE ${where} ORDER BY id DESC LIMIT 12`); return rows.length ? r.pick(rows) : null }
 const basket = (shop, r, max = 3, damaged = false) => Array.from({ length: r.int(1, max) }, () => {
-  const product = r.pick(PRODUCTS)
+  if (shop.allows('dates') && r.chance(0.6)) { const have = shop.stock(103, SHOP); if (have > 6) return { product: 103, quantity: r.int(4, Math.min(14, have)) } } // small received dates: one line draws from several
+  const product = r.pick(shop.goods)
   if (damaged && r.chance(0.2)) { const held = shop.world.rows('SELECT * FROM damaged_stock_lots WHERE quantity_remaining>0 AND branch_id=1'); if (held.length) { const lot = r.pick(held); return { product: lot.product_id, quantity: r.int(1, lot.quantity_remaining), damaged: lot.id } } }
   const have = shop.stock(product.id, SHOP)
   const item = { product: product.id, quantity: r.chance(0.04) ? have + r.int(1, 3) : r.int(1, Math.max(1, Math.min(9, have))) }
@@ -409,7 +421,7 @@ const STEPS = {
     const sale = someSale(shop, r, "sale_status<>'cancelled'"); if (!sale) return null
     const open = stillOut(shop, sale.id).filter((line) => line.quantity - line.back > 0 && (shop.allows('torn') || !line.damaged_lot_id)); if (!open.length) return null
     const line = r.pick(open); const quantity = r.int(1, line.quantity - line.back)
-    const next = r.pick(PRODUCTS); const units = r.int(1, 4)
+    const next = r.pick(shop.goods); const units = r.int(1, 4)
     const answer = await shop.returnItems(sale.id, [{ item: line.id, quantity, action: 'restock' }], { replacements: [{ product: next.id, quantity: units, ...(r.chance(0.2) ? { price: r.pick([1, 5.5]) } : {}) }] })
     if (done(answer)) { move(books, line.product_id, shelf(line), quantity); move(books, next.id, SHOP, -units) }
     return answer
@@ -431,43 +443,44 @@ const STEPS = {
     return answer
   },
   async transfer(shop, books, r) {
-    const product = r.pick(PRODUCTS); const from = r.pick([SHOP, SHOP, STORE]); const to = from === SHOP ? STORE : SHOP
+    const product = r.pick(shop.goods); const from = r.pick([SHOP, SHOP, STORE]); const to = from === SHOP ? STORE : SHOP
     const lots = shop.lots(product.id, from); if (!lots.length) return null
     const lot = r.chance(0.5) ? r.pick(lots) : null
     const quantity = r.int(1, Math.min(12, lot ? lot.quantity : shop.stock(product.id, from)))
     const answer = await shop.transfer({ product: product.id, from, to, quantity, batch: lot?.batch, road: r.pick(['inventory', 'branches']) })
-    if (done(answer)) { move(books, product.id, from, -quantity); move(books, product.id, to, quantity) }
+    // A product entered twice lands on its twin at the other branch, and the answer says so.
+    if (done(answer)) { move(books, product.id, from, -quantity); move(books, answer.json.mergedIntoProductId ?? product.id, to, quantity) }
     return answer
   },
   async addStock(shop, books, r) {
-    const product = r.pick(PRODUCTS); const branch = r.pick([SHOP, STORE]); const quantity = r.int(1, 12)
+    const product = r.pick(shop.goods); const branch = r.pick([SHOP, STORE]); const quantity = r.int(1, 12)
     const answer = await shop.adjust({ productId: product.id, branchId: branch, type: 'add', quantity, receivedDate: r.pick(['2026-10-01', '2026-11-15', '2026-12-01']), unitCostUsd: r.pick([product.cost, 1.2345]), supplierName: 'Supplier One', paymentStatus: 'paid', ...(r.chance(0.2) ? { freeQuantity: 2 } : {}) })
     if (done(answer)) move(books, product.id, branch, quantity + (shop.last.body.freeQuantity || 0))
     return answer
   },
   async removeStock(shop, books, r) {
-    const product = r.pick(PRODUCTS); const branch = r.pick([SHOP, STORE]); const lots = shop.lots(product.id, branch); if (!lots.length) return null
+    const product = r.pick(shop.goods); const branch = r.pick([SHOP, STORE]); const lots = shop.lots(product.id, branch); if (!lots.length) return null
     const lot = r.chance(0.6) ? r.pick(lots) : null; const quantity = r.int(1, Math.min(8, lot ? lot.quantity : shop.stock(product.id, branch)))
     const answer = await shop.adjust({ productId: product.id, branchId: branch, type: 'remove', quantity, ...(lot ? { batchId: lot.batch } : {}), ...(r.chance(0.2) ? { conditionTag: 'broken' } : {}) })
     if (done(answer)) { move(books, product.id, branch, -quantity); if (shop.last.body.conditionTag) move(books, product.id, TORN, quantity) }
     return answer
   },
   async setStock(shop, books, r) {
-    const product = r.pick(PRODUCTS); const branch = r.pick([SHOP, STORE]); const lots = shop.lots(product.id, branch); if (!lots.length) return null
+    const product = r.pick(shop.goods); const branch = r.pick([SHOP, STORE]); const lots = shop.lots(product.id, branch); if (!lots.length) return null
     const lot = r.pick(lots); const target = r.chance(0.15) ? 0 : r.int(0, 30); const before = lot.quantity
     const answer = await shop.setLot(product.id, branch, lot.batch, target)
     if (done(answer)) move(books, product.id, branch, target - before)
     return answer
   },
   async clearStock(shop, books, r) {
-    const ids = [...new Set([r.pick(PRODUCTS).id, r.pick(PRODUCTS).id])]
+    const ids = [...new Set([r.pick(shop.goods).id, r.pick(shop.goods).id])]
     const before = ids.flatMap((id) => [SHOP, STORE].map((branch) => [id, branch, shop.stock(id, branch)]))
     const answer = await shop.clear(ids)
     if (done(answer)) for (const [id, branch, units] of before) move(books, id, branch, -units)
     return answer
   },
   async stockIn(shop, books, r) {
-    const products = [...new Set([r.pick(PRODUCTS), r.pick(PRODUCTS), r.pick(PRODUCTS)])]
+    const products = [...new Set([r.pick(shop.goods), r.pick(shop.goods), r.pick(shop.goods)])]
     const lines = products.map((p) => ({ product: p.id, branch: r.pick([SHOP, STORE]), quantity: r.int(1, 9), date: r.pick(['2026-09-01', '2026-10-01', '2026-12-05']), cost: r.pick([p.cost, 2.3456]) }))
     const answer = await shop.stockIn(lines)
     if (done(answer)) for (const l of lines) move(books, l.product, l.branch, l.quantity)
@@ -475,10 +488,11 @@ const STEPS = {
   },
   async transferBulk(shop, books, r) {
     const from = r.pick([SHOP, STORE]); const to = from === SHOP ? STORE : SHOP
-    const items = [...new Set([r.pick(PRODUCTS), r.pick(PRODUCTS), r.pick(PRODUCTS)])].filter((p) => shop.stock(p.id, from) > 0).map((p) => ({ product: p.id, quantity: r.int(1, Math.min(9, shop.stock(p.id, from))) }))
+    const items = [...new Set([r.pick(shop.goods), r.pick(shop.goods), r.pick(shop.goods)])].filter((p) => shop.stock(p.id, from) > 0).map((p) => ({ product: p.id, quantity: r.int(1, Math.min(9, shop.stock(p.id, from))) }))
     if (!items.length) return null
     const answer = await shop.transferBulk({ from, to, items })
-    if (done(answer)) for (const i of items) { move(books, i.product, from, -i.quantity); move(books, i.product, to, i.quantity) }
+    const landed = new Map((answer.json?.merges ?? []).map((row) => [row.productId, row.mergedIntoProductId]))
+    if (done(answer)) for (const i of items) { move(books, i.product, from, -i.quantity); move(books, landed.get(i.product) ?? i.product, to, i.quantity) }
     return answer
   },
   async bulkStatus(shop, books, r) {
@@ -496,7 +510,7 @@ const STEPS = {
     return answer
   },
   async count(shop, books, r) {
-    const branch = r.pick([SHOP, STORE]); const product = r.pick(PRODUCTS); const lots = shop.lots(product.id, branch); if (!lots.length) return null
+    const branch = r.pick([SHOP, STORE]); const product = r.pick(shop.goods); const lots = shop.lots(product.id, branch); if (!lots.length) return null
     const counted = lots.map((lot) => ({ batchId: lot.batch, scope: 'lot', counted: r.chance(0.5) ? lot.quantity : r.int(0, lot.quantity + 5), seen: lot.quantity }))
     const sum = (field) => counted.reduce((n, lot) => n + lot[field], 0)
     const differs = counted.some((lot) => lot.counted !== lot.seen)
@@ -504,10 +518,19 @@ const STEPS = {
     if (!done(sent) || !differs) return sent
     // Something may be sold between the count and its approval: the approval moves the difference, never the old figure.
     if (branch === SHOP && r.chance(0.5) && shop.stock(product.id, SHOP) > 0) { const extra = await shop.sell({ items: [{ product: product.id, quantity: 1 }], status: 'awaiting_payment' }); if (done(extra)) move(books, product.id, SHOP, -1) }
+    books.begins = start(shop, books) // the sale is not part of what Undo takes back
     const now = new Map(shop.lots(product.id, branch).map((lot) => [lot.batch, lot.quantity]))
     const answer = await shop.approveCount(sent.json.item.id, [product.id])
     if (done(answer) && !shop.switches.includes('ic_lot_counts')) move(books, product.id, branch, Math.max(0, [...now.values()].reduce((a, b) => a + b, 0) + sum('counted') - sum('seen')) - [...now.values()].reduce((a, b) => a + b, 0))
     else if (done(answer)) for (const lot of counted) { const have = now.get(lot.batchId) ?? 0; move(books, product.id, branch, Math.max(0, have + lot.counted - lot.seen) - have) }
+    return answer
+  },
+  /** A product that was entered twice becomes one, with the stock of both or without the stock of the one that goes. */
+  async merge(shop, books, r) {
+    const pair = shop.goods.filter((p) => p.of); if (!pair.length) return null
+    const twin = r.pick(pair), [keep, gone] = r.chance(0.6) ? [twin.of, twin.id] : [twin.id, twin.of], remove = r.chance(0.25)
+    const answer = await shop.call('POST', '/api/products/possible-duplicates/merge', { keepId: keep, mergeId: gone, stock: remove ? 'write_off' : 'merge' })
+    if (done(answer)) for (const place of [SHOP, STORE, TORN]) { if (!remove || place === TORN) move(books, keep, place, books.stock.get(`${gone}:${place}`)); books.stock.set(`${gone}:${place}`, 0) }
     return answer
   },
   /** A line of a delivery is corrected: how many came, at what cost, on which day. */
@@ -529,7 +552,7 @@ const STEPS = {
   /** A file, one row per product and branch; now and then it is stopped part way and started again with Retry. */
   async file(shop, books, r) {
     const kind = r.pick(['add', 'add', 'remove', 'set', 'set', 'prices', 'new', 'direct', 'direct', 'reconcile', 'day', ...(shop.allows('rows') ? ['rows', 'rows', 'rows'] : []), ...(shop.allows('again') ? ['again', 'again', 'again'] : []), ...(shop.allows('long') ? ['long'] : [])])
-    const chosen = [...new Set(Array.from({ length: r.int(1, 4) }, () => r.pick(PRODUCTS)))]
+    const chosen = [...new Set(Array.from({ length: r.int(1, 4) }, () => r.pick(shop.goods)))]
     const rows = chosen.map((p) => { const branch = r.pick([SHOP, SHOP, STORE]); return { product: p.id, branch, have: shop.stock(p.id, branch), cost: r.pick([p.cost, 1.2345]) } })
     const options = r.chance(0.3) ? { stopAt: r.int(1, 3), whenStopped: async () => {
       // Half a file: whatever is saved by now must hang together, and Retry must bring the rest once.
@@ -554,9 +577,12 @@ const STEPS = {
       for (const row of rows) { if ((spoiled = spoil())) { row.quantity = spoiled.cell; continue } row.quantity = r.chance(0.15) ? 0 : r.int(0, 40); expected.push([row.product, row.branch, row.quantity - row.have]) }
       answer = await shop.stockFile('set', rows, options)
     } else if (kind === 'prices') {
+      const details = () => chosen.map((p) => JSON.stringify(shop.world.row('SELECT id,name,sku,barcode,category,brand,unit,supplier,low_stock_threshold FROM products WHERE id=?', p.id))).join(' ')
+      const had = details()
       // A price list that names a branch but gives no stock figure is still only a price list.
       const plain = shop.allows('cells') ? r.pick([[], ['branch'], ['stock_quantity', 'branch'], ['cost_price_usd', 'stock_quantity', 'branch']]) : []
       answer = await shop.productFile(['name', 'barcode', 'selling_price_usd', ...plain], chosen.map((p) => ({ name: p.name, barcode: `8850000${p.id}`, selling_price_usd: r.pick([p.usd, 1.99, 6.25]), stock_quantity: '', branch: 'Shop' })), options)
+      if (shop.allows('cells') && details() !== had) fail('a price list changes prices only', `was ${had} now ${details()}`)
     } else if (kind === 'new') {
       const tag = r.int(100000, 999999)
       const list = chosen.map((p, i) => ({ name: `New ${tag} ${i}`, sku: `N-${tag}-${i}`, barcode: `77${tag}${i}`, stock_quantity: r.int(1, 9), cost_price_usd: 1.5, selling_price_usd: 3.25, supplier: 'Supplier One', branch: 'Shop' }))
@@ -570,8 +596,11 @@ const STEPS = {
     } else if (kind === 'rows') {
       // A price list may name a product more than once, once per branch or by mistake. Without a stock figure it changes no stock.
       const head = ['name', 'barcode', 'selling_price_usd', ...r.pick([[], ['branch'], ['stock_quantity'], ['stock_quantity', 'branch']])]
-      const list = chosen.flatMap((p) => Array.from({ length: r.int(1, 3) }, () => ({ name: p.name, barcode: `8850000${p.id}`, selling_price_usd: r.pick([p.usd, 1.99, 6.25]), stock_quantity: '', branch: r.pick(['Shop', 'Warehouse']) })))
-      answer = await shop.pageFile(shop.csv(head, list), { mode: r.pick(['merge', 'fill_blank']), ...options })
+      // Somebody without the stock right may write figures there: they are refused or left out, never applied.
+      const as = r.chance(0.4) ? 'importer' : shop.as
+      const list = chosen.flatMap((p) => Array.from({ length: r.int(1, 3) }, () => ({ name: p.name, barcode: `8850000${p.id}`, selling_price_usd: r.pick([p.usd, 1.99, 6.25]), stock_quantity: as === 'importer' ? r.pick(['', 0, 9]) : '', branch: r.pick(['Shop', 'Warehouse']) })))
+      answer = await shop.pageFile(shop.csv(head, list), { mode: r.pick(['merge', 'fill_blank']), ...options, as })
+      shop.byImporter = as === 'importer'
     } else if (kind === 'again') {
       const before = details(shop), options2 = r.pick([{}, { branchId: SHOP }, { branchId: STORE }, { groups: ['basic', 'pricing', 'discount', 'supplier'] }])
       answer = await shop.pageFile(await shop.exported(options2), { mode: r.pick(['merge', 'fill_blank']), ...options })
@@ -590,10 +619,12 @@ const STEPS = {
       for (const row of rows) { if ((spoiled = spoil())) { row.count = spoiled.cell; continue } row.count = r.int(0, 40); expected.push([row.product, row.branch, row.count - row.have]) }
       answer = await shop.dayCount(rows)
     }
-    shop.fileKind = `${kind}${answer.stopped ? ' stopped' : ''}`
+    shop.fileKind = `${kind}${kind === 'rows' && shop.byImporter ? ' without the stock right' : ''}${answer.stopped ? ' stopped' : ''}`
     if (!done(answer)) return answer
     if (answer.job && !/^completed/.test(answer.job.status)) fail('a file ends', `${kind}: ${answer.text}`)
-    for (const [product, branch, units] of expected) move(books, product, branch, units)
+    // The sales of one day are one receipt; on the Free plan a receipt of several products does not fit one request, and its rows say so.
+    const large = new Set(!shop.allows('free') && answer.job?.failed_rows ? shop.jobRows(answer.id, 'apply').filter((row) => row.action === 'error' && /too large for the current plan/.test(row.message ?? '')).map((row) => row.data?.productId) : [])
+    for (const [product, branch, units] of expected) if (!(units < 0 && large.has(product))) move(books, product, branch, units)
     return answer
   },
   /** The shift is ended with a count and opened again. Its times are whole seconds, so each side waits for the next one. */
@@ -641,7 +672,7 @@ async function lookAgain(shop) {
 const WEIGHTS = { sell: 9, pay: 3, cancel: 4, bringBack: 3, addItems: 3, edit: 7, returnPart: 5, exchange: 2, returnStatus: 4, transfer: 4, addStock: 3, removeStock: 2, setStock: 3, clearStock: 1, stockIn: 2, transferBulk: 2, bulkStatus: 3, count: 2, expense: 1, revertMovement: 2, undo: 6, redo: 3, twice: 3, together: 3, look: 3 }
 const WHEEL = Object.entries(WEIGHTS).flatMap(([kind, weight]) => Array(weight).fill(kind))
 // The first steps sell, so the rest of the walk has something to work on.
-const makeWalk = (seed, length, { files = false, shifts = false, late = false } = {}) => { const r = random(seed), wheel = [...WHEEL, ...Array(files ? 24 : 0).fill('file'), ...Array(shifts ? 6 : 0).fill('shift'), ...Array(late ? 14 : 0).fill('late'), ...Array(late ? 5 : 0).fill('editDelivery')]; return Array.from({ length }, (_, i) => ({ kind: i < 3 ? 'sell' : r.pick(wheel), seed: r.int(1, 2 ** 31 - 1) })) }
+const makeWalk = (seed, length, { files = false, shifts = false, late = false, merges = false } = {}) => { const r = random(seed), wheel = [...WHEEL, ...Array(files ? 24 : 0).fill('file'), ...Array(shifts ? 6 : 0).fill('shift'), ...Array(merges ? 9 : 0).fill('merge'), ...Array(late ? 14 : 0).fill('late'), ...Array(late ? 5 : 0).fill('editDelivery')]; return Array.from({ length }, (_, i) => ({ kind: i < 3 ? 'sell' : r.pick(wheel), seed: r.int(1, 2 ** 31 - 1) })) }
 // Every speed-up that is only a faster way to the same answer; each walk has some of them on.
 const SWITCHES = ['report_atomic', 'report_atomic_long', 'call_counting', 'expense_reads', 'ic_simple', 'ic_fix_stock', 'ic_wired', 'ic_lot_counts', 'catalog_ranked_scope', 'products_parent_seek', 'ledger_keyset', 'stock_bump_narrow', 'products_typed_order_js', 'inventory_seek', 'ledger_filter_sets']
 const COUNTING = ['ic_simple', 'ic_fix_stock', 'ic_wired', 'ic_lot_counts']
@@ -652,6 +683,32 @@ function makeConditions(seed) {
   const some = r.pick(['all', 'none', 'some'])
   return { rate, changeRate: r.chance(0.3) ? r.pick([4000, 4050]) : rate, tax: r.chance(0.25), torn: r.chance(0.5), points: r.chance(0.4), plan: r.chance(0.25) ? 'free' : 'paid', switches: SWITCHES.filter((name) => COUNTING.includes(name) || some === 'all' || (some === 'some' && r.chance(0.5))) }
 }
+
+// ---------------------------------------------------------------- the received dates of returned units
+/** Per received date: what the shop has, what each sold line drew from it and what standing returns put back on it. */
+function datesPicture(shop) {
+  const { world } = shop, map = (sql) => new Map(world.rows(sql).map((row) => [row.k, Number(row.n)]))
+  const standing = "FROM return_item_batch_allocations a JOIN return_items ri ON ri.id=a.return_item_id JOIN returns r ON r.id=ri.return_id WHERE COALESCE(r.status,'completed')<>'cancelled' AND r.sale_id IS NOT NULL"
+  return {
+    lots: map(`SELECT batch_id AS k,quantity AS n FROM branch_batch_stock WHERE branch_id=${SHOP}`),
+    sold: map("SELECT sale_item_id||':'||batch_id AS k,SUM(quantity) AS n FROM sale_item_batch_allocations GROUP BY k"),
+    back: map(`SELECT COALESCE(a.sale_item_id,ri.sale_item_id)||':'||a.batch_id AS k,SUM(a.quantity) AS n ${standing} GROUP BY k`),
+    good: map(`SELECT a.batch_id AS k,SUM(a.quantity) AS n ${standing} AND ri.stock_action='restock' GROUP BY k`),
+  }
+}
+/** Units that come back go to the dates they were sold from, never more to one date than it gave. */
+function judgeDates(shop, kind, was, answer) {
+  const now = datesPicture(shop), changed = (name) => new Map([...new Set([...was[name].keys(), ...now[name].keys()])].map((key) => [key, (now[name].get(key) ?? 0) - (was[name].get(key) ?? 0)]))
+  for (const [key, units] of now.back) if (units > (now.sold.get(key) ?? 0) + 1e-9) { const [line, batch] = key.split(':'); fail('returned units go back to their received dates', `line ${line}: ${units} came back on received date ${batch}, ${now.sold.get(key) ?? 0} were sold from it`) }
+  const lots = changed('lots')
+  if (kind === 'returnPart') { const good = changed('good'); for (const [batch, units] of lots) if (!near(units, good.get(batch) ?? 0)) fail('returned units go back to their received dates', `received date ${batch} changed by ${units}, the return says ${good.get(batch) ?? 0}`) }
+  if (kind === 'cancel') {
+    const id = Number(answer.json?.id ?? 0), room = new Map()
+    for (const { id: line } of shop.saleItems(id)) for (const [key, units] of was.sold) if (key.startsWith(`${line}:`)) { const batch = Number(key.split(':')[1]); room.set(batch, (room.get(batch) ?? 0) + units - (was.back.get(key) ?? 0)) }
+    if (id) for (const [batch, units] of lots) if (units < -1e-9 || units > (room.get(batch) ?? 0) + 1e-9) fail('returned units go back to their received dates', `cancelling sale ${id} changed received date ${batch} by ${units}, ${room.get(batch) ?? 0} were still out from it`)
+  }
+}
+const start = (shop, books) => ({ photo: photograph(shop.world), stock: new Map(books.stock), notes: new Map(books.notes) })
 
 async function takeStep(shop, books, step, tally) {
   const r = random(step.seed)
@@ -665,11 +722,13 @@ async function takeStep(shop, books, step, tally) {
     const entry = stack.at(-1)
     if (!entry) return
     const answer = await shop.step(entry.history, step.kind)
-    if (answer.status >= 500) fail('the server answers', `${step.kind} ${answer.status} ${answer.text.slice(0, 300)}`)
+    if (answer.status >= 500 && (entry.kind !== 'merge' || shop.allows('merge'))) fail('the server answers', `${step.kind} ${answer.status} ${answer.text.slice(0, 300)}`)
     count(`${step.kind} ${done(answer) ? 'ok' : answer.json?.code ?? answer.status}`)
     if (!done(answer)) { const now = photograph(world, true); if (difference(entry.standing, now)) fail('a refusal changes nothing', `${step.kind} ${JSON.stringify(answer.json).slice(0, 200)} ${difference(entry.standing, now)}`); stack.length = 0; return }
     const target = step.kind === 'undo' ? entry.before : entry.after
     const now = photograph(world)
+    // A transfer onto the twin leaves its new received date behind, empty.
+    if (entry.kind.startsWith('transfer') && shop.goods.some((p) => p.of) && !shop.allows('merge')) now.batches = target.photo.batches
     const lost = difference(target.photo, now)
     if (lost) fail(step.kind === 'undo' ? 'undo gives the exact start' : 'redo gives the exact end', `${entry.kind} (${entry.label}): ${lost}`)
     books.stock = new Map(target.stock); books.notes = new Map(target.notes)
@@ -681,7 +740,7 @@ async function takeStep(shop, books, step, tally) {
     return
   }
 
-  const before = { photo: photograph(world), stock: new Map(books.stock), notes: new Map(books.notes) }
+  let before = start(shop, books)
   const standing = photograph(world, true)
   if (step.kind === 'twice') {
     // The same request sent again (a lost answer, a double tap): it may answer or refuse, it may not act a second time.
@@ -699,11 +758,13 @@ async function takeStep(shop, books, step, tally) {
     if (!entry) return
     const direction = shop.history(entry.history).status === 'redoable' ? 'redo' : 'undo'
     const answer = await shop.step(entry.history, direction)
-    if (answer.status >= 500) fail('the server answers', `late ${direction} ${answer.status} ${answer.text.slice(0, 300)}`)
+    if (answer.status >= 500 && (entry.kind !== 'merge' || shop.allows('merge'))) fail('the server answers', `late ${direction} ${answer.status} ${answer.text.slice(0, 300)}`)
     count(`late ${done(answer) ? 'ok' : 'refused'} ${direction} ${entry.kind}${done(answer) ? '' : ` ${answer.json?.code ?? String(answer.json?.error ?? '').slice(0, 50)}`}`)
     if (!done(answer)) { const changed = difference(standing, photograph(world, true)); if (changed) fail('a refusal changes nothing', `late ${direction} of ${entry.kind}: ${changed}`); return }
     for (const [id, was, is] of entry.notes) { const back = direction === 'undo' ? was : is; if (back === undefined) books.notes.delete(id); else books.notes.set(id, back) }
-    for (const [key, units] of entry.delta) books.stock.set(key, (books.stock.get(key) ?? 0) + (direction === 'undo' ? -units : units))
+    // The units of a product that has been merged since are with the product that was kept.
+    const holder = (key) => { const [product, place] = key.split(':'), twin = TWINS.find((p) => p.id === Number(product) || p.of === Number(product)); return !twin || entry.kind === 'merge' || world.row('SELECT is_active AS n FROM products WHERE id=?', Number(product)).n ? key : `${Number(product) === twin.id ? twin.of : twin.id}:${place}` }
+    for (const [was, units] of entry.delta) for (const key of [holder(was)]) books.stock.set(key, (books.stock.get(key) ?? 0) + (direction === 'undo' ? -units : units))
     shop.last = { ...shop.last, late: `${direction} of ${entry.kind} (${entry.label})` }
     books.undo.length = 0; books.redo.length = 0; books.lastDone = null
     return
@@ -719,22 +780,28 @@ async function takeStep(shop, books, step, tally) {
   }
 
   shop.last = null
+  const dates = shop.allows('dates') ? datesPicture(shop) : null
   const answer = await STEPS[step.kind](shop, books, r)
   if (!answer) { count(`${step.kind} nothing to do`); return }
   if (answer.status >= 500) fail('the server answers', `${step.kind}: ${answer.status} ${answer.text.slice(0, 400)} for ${JSON.stringify(shop.last?.body).slice(0, 400)}`)
   if (!done(answer)) {
+    if (step.kind === 'cancel' && shop.allows('merge')) fail('a sale can be cancelled', `${answer.status} ${answer.text.slice(0, 300)}`)
     count(`${step.kind} refused ${answer.json?.code ?? String(answer.json?.error ?? '').slice(0, 60)}`)
-    books.stock = before.stock; books.notes = before.notes
-    const changed = difference(standing, photograph(world, true))
+    const midway = books.begins; delete books.begins
+    books.stock = (midway ?? before).stock; books.notes = (midway ?? before).notes
+    const changed = midway ? difference(midway.photo, photograph(world)) : difference(standing, photograph(world, true))
     if (changed) fail('a refusal changes nothing', `${step.kind} ${JSON.stringify(answer.json).slice(0, 200)}: ${changed}`)
     return
   }
   count(`${step.kind} ok${step.kind === 'file' ? ` ${shop.fileKind}` : ''}`)
+  if (dates) judgeDates(shop, step.kind, dates, answer)
   books.lastDone = { ...shop.last, as: shop.as }
+  if (books.begins) { before = books.begins; delete books.begins }
   const history = shop.world.rows('SELECT id,label,reversible,status FROM action_history WHERE id>? ORDER BY id', historyBefore).at(-1)
   const nowCounted = photograph(world, true)
   books.redo.length = 0
-  const byHand = (step.kind === 'stockIn' && !shop.allows('stockin')) || (step.kind === 'addItems' && shop.tax && !shop.allows('tax'))
+  // An approval that landed in parts has one Undo for each part.
+  const byHand = answer.parts > 1 || (step.kind === 'stockIn' && !shop.allows('stockin')) || (step.kind === 'addItems' && shop.tax && !shop.allows('tax'))
   if (!byHand && history && history.reversible && history.status === 'undoable') books.undo = [{ kind: step.kind, label: history.label, history: history.id, before, after: { photo: photograph(world), stock: new Map(books.stock), notes: new Map(books.notes) }, standing: nowCounted }]
   else books.undo.length = 0
   if (!byHand && history && history.reversible) (books.log ??= []).push({ kind: step.kind, label: history.label, history: history.id, notes: [...books.notes].filter(([id, note]) => before.notes.get(id) !== note).map(([id, note]) => [id, before.notes.get(id), note]), delta: [...books.stock].map(([key, units]) => [key, units - (before.stock.get(key) ?? 0)]).filter(([, units]) => units) })
@@ -762,6 +829,7 @@ async function runWalk(shop, steps, tally = new Map(), conditions = {}) {
   const queue = importQueue()
   return shop.world.run(async () => {
     shop.configure(conditions)
+    if (conditions.merges) shop.addTwins()
     addFiles(shop, queue)
     shop.resetKeys()
     shop.as = 'admin'

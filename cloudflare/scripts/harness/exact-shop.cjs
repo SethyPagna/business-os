@@ -19,6 +19,32 @@ const CUSTOMERS = [{ id: 701, name: 'Member One', phone: '012000111', number: 'M
 const COURIER = { id: 711, name: 'Courier One', phone: '012000333', area: 'Phnom Penh' }
 const CLERK_RIGHTS = { pos: true, sales: true, returns: true, inventory: true, products: true, branches: true, contacts: true, fees: true, dashboard: true, inventory_checks: true }
 
+// Two products that were entered a second time: same name and barcode, other received dates, another price or cost.
+const TWINS = [
+  { id: 201, of: 101, name: 'Rose Serum', usd: 13, cost: 6, lots: [[2011, SHOP, '2026-08-01', 7, 6], [2011, STORE, '2026-08-01', 3, 6], [2012, SHOP, '2026-09-15', 8, 5.5], [2012, STORE, '2026-09-15', 4, 5.5]] },
+  { id: 202, of: 103, name: 'Clay Mask', usd: 3.68, cost: 1.3333, lots: [[2021, SHOP, '2026-09-20', 6, 1.3333], [2022, STORE, '2026-10-20', 9, 1.5]] },
+]
+
+function seedProduct(run, p, rate) {
+  const total = p.lots.reduce((sum, lot) => sum + lot[3], 0)
+  run(`INSERT INTO products(id,name,sku,barcode,category,unit,stock_quantity,selling_price_usd,selling_price_khr,wholesale_price_usd,cost_price_usd,cost_price_khr,is_active) VALUES(?,?,?,?,'Skin','pcs',?,?,?,?,?,?,1)`,
+    p.id, p.name, `SKU-${p.id}`, `8850000${p.of ?? p.id}`, total, p.usd, Math.round(p.usd * rate), p.wholesale ?? null, p.cost, Math.round(p.cost * rate))
+  const branches = new Map([[SHOP, 0], [STORE, 0]])
+  const seen = new Set()
+  let ordinal = 0
+  for (const [id, branch, received, units, unitCost] of p.lots) {
+    branches.set(branch, branches.get(branch) + units)
+    if (!seen.has(id)) {
+      seen.add(id); ordinal += 1
+      const all = p.lots.filter((lot) => lot[0] === id).reduce((sum, lot) => sum + lot[3], 0)
+      run(`INSERT INTO product_batches(id,variant_product_id,batch_key,lot_code,received_at,received_quantity,received_cost_usd,received_branch_id,unit_cost_usd,is_active,batch_number) VALUES(?,?,?,?,?,?,?,?,?,1,?)`,
+        id, p.id, `lot-${id}`, `LOT${id}`, received, all, Math.round(all * unitCost * 1e4) / 1e4, branch, unitCost, ordinal)
+    }
+    run('INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(?,?,?)', id, branch, units)
+  }
+  for (const [branch, units] of branches) run('INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(?,?,?)', p.id, branch, units)
+}
+
 async function createExactShop(options = {}) {
   const rate = options.rate ?? 4100
   const settings = {
@@ -27,29 +53,11 @@ async function createExactShop(options = {}) {
     shift_scope_mode: 'shop_wide', shift_admin_exempt: 'true', ...(options.settings || {}),
   }
   const world = await createExactWorld({
-    sourceEdits: options.sourceEdits, bindings: options.bindings, accounts: { clerk: { permissions: CLERK_RIGHTS }, nobody: { permissions: {} }, ...(options.accounts || {}) },
+    sourceEdits: options.sourceEdits, bindings: options.bindings, accounts: { clerk: { permissions: CLERK_RIGHTS }, nobody: { permissions: {} }, importer: { permissions: { ...CLERK_RIGHTS, 'inventory:adjust': false } }, ...(options.accounts || {}) },
     seed(w) {
       const run = (sql, ...v) => w.raw.prepare(sql).run(...v)
       for (const [key, value] of Object.entries(settings)) run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, value)
-      for (const p of PRODUCTS) {
-        const total = p.lots.reduce((sum, lot) => sum + lot[3], 0)
-        run(`INSERT INTO products(id,name,sku,barcode,category,unit,stock_quantity,selling_price_usd,selling_price_khr,wholesale_price_usd,cost_price_usd,cost_price_khr,is_active) VALUES(?,?,?,?,'Skin','pcs',?,?,?,?,?,?,1)`,
-          p.id, p.name, `SKU-${p.id}`, `8850000${p.id}`, total, p.usd, Math.round(p.usd * rate), p.wholesale ?? null, p.cost, Math.round(p.cost * rate))
-        const branches = new Map([[SHOP, 0], [STORE, 0]])
-        const seen = new Set()
-        let ordinal = 0
-        for (const [id, branch, received, units, unitCost] of p.lots) {
-          branches.set(branch, branches.get(branch) + units)
-          if (!seen.has(id)) {
-            seen.add(id); ordinal += 1
-            const all = p.lots.filter((lot) => lot[0] === id).reduce((sum, lot) => sum + lot[3], 0)
-            run(`INSERT INTO product_batches(id,variant_product_id,batch_key,lot_code,received_at,received_quantity,received_cost_usd,received_branch_id,unit_cost_usd,is_active,batch_number) VALUES(?,?,?,?,?,?,?,?,?,1,?)`,
-              id, p.id, `lot-${id}`, `LOT${id}`, received, all, Math.round(all * unitCost * 1e4) / 1e4, branch, unitCost, ordinal)
-          }
-          run('INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(?,?,?)', id, branch, units)
-        }
-        for (const [branch, units] of branches) run('INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(?,?,?)', p.id, branch, units)
-      }
+      for (const p of PRODUCTS) seedProduct(run, p, rate)
       for (const c of CUSTOMERS) run('INSERT INTO customers(id,name,phone,membership_number) VALUES(?,?,?,?)', c.id, c.name, c.phone, c.number)
       run('INSERT INTO delivery_contacts(id,name,phone,area) VALUES(?,?,?,?)', COURIER.id, COURIER.name, COURIER.phone, COURIER.area)
     },
@@ -58,12 +66,14 @@ async function createExactShop(options = {}) {
   const shop = { world, rate, settings, SHOP, STORE, PRODUCTS, CUSTOMERS, COURIER, as: 'admin', requests: 0, last: null }
   let sequence = 0
   shop.key = (tag = 'k') => `${tag}-${String(++sequence).padStart(6, '0')}`
+  /** Puts the twins into the shop of this run. */
+  shop.addTwins = () => { world.stockWrite(() => { for (const p of TWINS) seedProduct((sql, ...v) => world.raw.prepare(sql).run(...v), p, shop.rate) }); shop.goods = [...PRODUCTS, ...TWINS, ...TWINS] }
   /** Whether this run also walks a combination that is otherwise only walked by hand: `wide` is true for all of them, or a list of their names. */
   shop.allows = (name) => shop.wide === true || (Array.isArray(shop.wide) && shop.wide.includes(name))
   shop.resetKeys = () => { sequence = 0 }
   /** Shop settings for one run (call it inside world.run, before the first request). */
   shop.configure = ({ rate: runRate = rate, changeRate = runRate, tax = false, switches = [], torn = false, points = false, wide = false, plant } = {}) => {
-    Object.assign(shop, { rate: runRate, tax, switches, torn, points, wide })
+    Object.assign(shop, { goods: PRODUCTS, rate: runRate, tax, switches, torn, points, wide })
     if (torn) world.stockWrite(() => { for (const [id, product, units] of [[501, 105, 5], [502, 101, 3]]) world.exec(`INSERT INTO damaged_stock_lots(id,product_id,branch_id,quantity,quantity_remaining,reason) VALUES(${id},${product},${SHOP},${units},${units},'torn')`) })
     for (const [key, value] of [['exchange_rate', runRate], ['change_exchange_rate', changeRate], ['tax_enabled', tax ? 'true' : 'false']]) world.raw.prepare('UPDATE settings SET value=? WHERE key=?').run(String(value), key)
     if (points) for (const [key, value] of [['loyalty_points_enabled', 'true'], ['customer_portal_points_per_usd', '1'], ['customer_portal_redeem_points', '10'], ['customer_portal_redeem_value_usd', '1']]) world.raw.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value)
@@ -163,7 +173,12 @@ async function createExactShop(options = {}) {
   shop.bulkStatus = (ids, target, extra = {}, key = shop.key('bulkst')) => shop.call('POST', '/api/sales/bulk-status', { client_request_id: key, target_status: target, ...(target === 'cancelled' ? { cancel_reason: 'mistake' } : {}), ...extra,
     items: ids.map((id) => { const row = shop.saleRow(id); return { id, expected_status: row.sale_status, expected_updated_at: row.updated_at } }) })
   shop.count = (branch, lines, key = shop.key('count')) => shop.call('POST', '/api/inventory-checks/submissions', { branchId: branch, requestId: key, lines })
-  shop.approveCount = (id, productIds, key = shop.key('approve')) => shop.call('POST', `/api/inventory-checks/sessions/${id}/approval`, { decision: 'approve', productIds, requestId: key })
+  /** The approval of a long count lands in parts: the window asks again with the same request until nothing is left. */
+  shop.approveCount = async (id, productIds, key = shop.key('approve')) => {
+    let answer
+    for (let part = 0; part < 30; part += 1) { answer = await shop.call('POST', `/api/inventory-checks/sessions/${id}/approval`, { decision: 'approve', productIds, requestId: key }); answer.parts = part + 1; if (answer.status !== 200 || !answer.json?.approval?.applying) break }
+    return answer
+  }
   shop.expense = (body, key = shop.key('fee')) => shop.call('POST', '/api/fees', { client_request_id: key, fee_money_version: 1, fee_type: 'other', label: 'Walk', branch_id: SHOP, fee_date: new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10), amount_usd: 0, amount_khr: 0, ...body })
   shop.revertMovement = (id) => shop.call('POST', `/api/inventory/movements/${id}/revert`, { client_request_id: shop.key('rev'), reason: 'Exact walk' })
   shop.history = (id) => world.row('SELECT * FROM action_history WHERE id=?', id)
@@ -183,4 +198,4 @@ async function createExactShop(options = {}) {
   return shop
 }
 
-module.exports = { createExactShop, SHOP, STORE, PRODUCTS, CUSTOMERS, COURIER, CLERK_RIGHTS, assert }
+module.exports = { createExactShop, SHOP, STORE, PRODUCTS, TWINS, CUSTOMERS, COURIER, CLERK_RIGHTS, assert }

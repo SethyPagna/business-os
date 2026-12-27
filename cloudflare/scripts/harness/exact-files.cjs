@@ -103,7 +103,7 @@ function addFiles(shop, queue) {
   /** The count of today: rows: [{ product, branch, count }]. */
   shop.dayCount = async (rows, options = {}) => {
     const names = BRANCH()
-    const read = await shop.call('POST', '/api/inventory/dated-stock-count/resolve', { rows: rows.map((row, i) => ({ rowNumber: i + 1, date: today(), branchName: names.get(row.branch), sku: product(row.product).sku, count: row.count })) }, options)
+    const read = await shop.call('POST', '/api/inventory/dated-stock-count/resolve', { rows: rows.map((row, i) => ({ rowNumber: i + 1, date: today(), branchName: names.get(row.branch), sku: product(row.product).sku, barcode: product(row.product).barcode, productName: product(row.product).name, count: row.count })) }, options)
     if (read.status !== 200) return read
     return shop.call('POST', '/api/inventory/dated-stock-count/apply', { entries: read.json.resolved.map((row) => ({ date: row.date, productId: row.productId, branchId: row.branchId, count: row.count })) }, options)
   }

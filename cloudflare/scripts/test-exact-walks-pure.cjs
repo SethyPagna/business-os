@@ -4,7 +4,7 @@
 //
 //   node scripts/test-exact-walks-pure.cjs                                          the fixed seeds of the gate and the controls (under a minute)
 //   node scripts/test-exact-walks-pure.cjs --from=1000 --walks=500 --seconds=600     a long run by hand: other seeds, stops after the time given
-//   node scripts/test-exact-walks-pure.cjs --from=1000 --walks=1 --wide              also the combinations that are only walked by hand; --wide=torn,drawer,stockin,tax,points,sheet,cells,note,rows,again,long names them
+//   node scripts/test-exact-walks-pure.cjs --from=1000 --walks=1 --wide              also the combinations that are only walked by hand; --wide=torn,drawer,stockin,tax,points,sheet,cells,note,rows,again,long,merge,dates names them
 //   node scripts/test-exact-walks-pure.cjs --from=1000 --walks=50 --files            with files: stock to add, take off or set, prices, new products, the stock sheet, the count of a day
 //   node scripts/test-exact-walks-pure.cjs --from=1000 --walks=50 --shifts           the shift is ended and opened again on the way (slower: it waits for whole seconds)
 //   node scripts/test-exact-walks-pure.cjs --from=1000 --walks=50 --late             older actions are undone and done again after other things have happened
@@ -42,7 +42,7 @@ async function walks(shop) {
   let ran = 0
   for (let seed = FROM; seed < FROM + WALKS && (!SECONDS || Date.now() - started < SECONDS * 1000); seed += 1, ran += 1) {
     const files = Boolean(given.files) || (!byHand && seed % 7 === 3)
-    const steps = makeWalk(seed, LENGTH, { files, shifts: Boolean(given.shifts), late: Boolean(given.late) || (!byHand && seed % 7 === 5) }), conditions = { ...makeConditions(seed), files, ...(given.wide ? { wide: given.wide === true || given.wide.split(','), torn: true } : {}) }
+    const steps = makeWalk(seed, LENGTH, { files, shifts: Boolean(given.shifts), late: Boolean(given.late) || (!byHand && seed % 7 === 5), merges: Boolean(given.merges) }), conditions = { ...makeConditions(seed), files, merges: Boolean(given.merges), ...(given.wide ? { wide: given.wide === true || given.wide.split(','), torn: true } : {}) }
     const failure = await runWalk(shop, steps, tally, conditions)
     if (!failure) continue
     const first = !failures.some((other) => other.rule === failure.rule)
