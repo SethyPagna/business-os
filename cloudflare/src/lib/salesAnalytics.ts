@@ -714,6 +714,14 @@ export const CUSTOMER_REFUND_JOIN = `LEFT JOIN (
       WHERE COALESCE(status, 'completed') <> 'cancelled' AND COALESCE(return_scope, 'customer') = 'customer'
       GROUP BY sale_id
     ) rf ON rf.sale_id = `
+// A cancelled sale is out of every money figure, so the refunds paid on it are
+// too, and a count of returns counts only what the money counts (owner, 31 Aug
+// 2026). Every total of returns leaves these out; the lists keep the return and
+// mark it (`sale_cancelled`). The drawer is not a total of returns: what left
+// it stays counted there (lib/shiftReconciliation.ts shiftRefunds).
+export function returnSaleCancelledSql(returns: string): string {
+  return `EXISTS (SELECT 1 FROM sales returned_sale WHERE returned_sale.id = ${returns}.sale_id AND returned_sale.sale_status = 'cancelled')`
+}
 
 // Builds the shared WHERE clause + bound params for "active sales in this
 // date range (and optional branch)". `alias` lets callers use this against

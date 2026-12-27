@@ -2127,7 +2127,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         value: String(returnCount),
         sub: returnCount > 0 ? fmtUSD(refundUsd) : undefined,
         tone: returnCount > 0 ? ('warn' as const) : undefined,
-        hint: translateOr('stats_returns_hint', 'Customer returns created in the range (cancelled returns excluded). Refunds here are not subtracted from the Revenue card — Revenue matches the Dashboard for the same range.'),
+        hint: translateOr('stats_returns_hint', 'Customer returns created in the range (cancelled returns and cancelled sales excluded). Refunds here are not subtracted from the Revenue card — Revenue matches the Dashboard for the same range.'),
         details: [
           { label: t('returns') || 'Returns', value: String(returnCount) },
           { label: translateOr('stats_refunded_by_return_date', 'Refunded (by return date)'), value: fmtUSD(refundUsd), tone: returnCount > 0 ? ('crit' as const) : undefined },

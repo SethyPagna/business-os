@@ -15,7 +15,7 @@ CREATE TABLE sales(id INTEGER PRIMARY KEY, created_at TEXT, sale_status TEXT, br
 CREATE TABLE sale_items(id INTEGER PRIMARY KEY, sale_id INTEGER, cost_price_usd REAL, quantity REAL);
 CREATE TABLE returns(id INTEGER PRIMARY KEY, sale_id INTEGER, created_at TEXT, branch_id INTEGER, return_number TEXT,
  receipt_number TEXT, customer_id INTEGER, customer_name TEXT, return_scope TEXT DEFAULT 'customer', return_type TEXT, reason TEXT,
- status TEXT DEFAULT 'completed', total_refund_usd REAL DEFAULT 0, total_refund_khr REAL DEFAULT 0, owed_reduction_usd REAL NOT NULL DEFAULT 0, refund_currency TEXT);
+ status TEXT DEFAULT 'completed', total_refund_usd REAL DEFAULT 0, total_refund_khr REAL DEFAULT 0, owed_reduction_usd REAL NOT NULL DEFAULT 0, refund_currency TEXT, refund_payments TEXT, refund_rate REAL, refund_cash_usd REAL, refund_cash_khr REAL);
 CREATE TABLE return_items(id INTEGER PRIMARY KEY, return_id INTEGER, cost_price_usd REAL, quantity REAL, stock_action TEXT, return_to_stock INTEGER);
 CREATE TABLE fees(id INTEGER PRIMARY KEY, created_at TEXT, fee_date TEXT, branch_id INTEGER, sale_id INTEGER, fee_type TEXT,
  label TEXT, notes TEXT, amount_usd REAL DEFAULT 0, amount_khr REAL DEFAULT 0);
@@ -85,7 +85,7 @@ const reportsModule=load('routes/reports.ts',{
  }},
  '../lib/permissions':load('lib/permissions.ts'),
  // The returns overview sums drawer cash with the shift kernel's SQL (0260); load it once, with the fixture DB.
- '../lib/shiftReconciliation':load('lib/shiftReconciliation.ts',{'./db':{getDb:()=>db},'./salesAnalytics':analytics,
+ '../lib/shiftReconciliation':load('lib/shiftReconciliation.ts',{'./saleStatusResolution':require('./harness/sale_status_resolution.cjs'),'./db':{getDb:()=>db},'./salesAnalytics':analytics,
    './nativeSaleChange':nativeSaleChange,'./paymentMethodRegistry':load('lib/paymentMethodRegistry.ts')}),
 })
 const app=reportsModule.default
@@ -179,7 +179,7 @@ async function overview(query='',scope='all'){const res=await app.request('http:
  const lowStockStub = { ...lowStockRule, loadLowStockConfig: async () => lowStockRule.DEFAULT_LOW_STOCK_CONFIG }
 
  const registry=load('lib/paymentMethodRegistry.ts')
- const reconciliation=load('lib/shiftReconciliation.ts',{'./db':{getDb:()=>db},'./salesAnalytics':analytics,
+ const reconciliation=load('lib/shiftReconciliation.ts',{'./saleStatusResolution':require('./harness/sale_status_resolution.cjs'),'./db':{getDb:()=>db},'./salesAnalytics':analytics,
    './nativeSaleChange':nativeSaleChange,'./paymentMethodRegistry':registry})
  const telegram=load('lib/telegram.ts',{'./lowStockSettings':lowStockStub,'./db':{getDb:()=>db},'./businessDateWindow':dates,
    './salesAnalytics':analytics,'./saleTotals':saleTotals,'./nativeSaleChange':nativeSaleChange,

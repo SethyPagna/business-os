@@ -43,6 +43,13 @@ const ORDER_COLUMNS = /\b(?:name|name_key|is_active|parent_id|created_at|discoun
 const WRITE = /(?:UPDATE(?:\s+OR\s+\w+)?|INSERT(?:\s+OR\s+\w+)?\s+INTO|DELETE\s+FROM)\s+products\b[^`]{0,400}/g
 const BUMPS = /bumpVersions?\([^)]*['"]products['"]|bumpChange\(ctx, \['products'|['"]products['"][^\n]*Versions|Versions\.push\([^)]*['"]products['"]/
 
+// Every return raises one named list of versions; a call that hands the name over is read with what the list holds.
+const NAMED_LIST = 'lib/returnCacheVersions.ts'
+const announces = (read, file) => {
+  const list = /RETURN_WRITE_CACHE_NAMESPACES = (\[[^\]]*\])/.exec(read(NAMED_LIST))[1]
+  return BUMPS.test(read(file).replace(/(bumpVersions?\([^)]*?)RETURN_WRITE_CACHE_NAMESPACES/g, `$1${list}`))
+}
+
 /** A write that can move a product in the ranking or in or out of a filtered list; a stock or cost figure alone cannot (stock has its own version). */
 function movesRanking(statement) {
   if (/^(?:INSERT|DELETE)/.test(statement)) return true
@@ -60,6 +67,8 @@ const BY_CALLER = {
   'lib/contactMerge.ts': ['routes/contacts.ts'],
   'lib/datedStockCountDecisions.ts': ['routes/inventory.ts'],
   'lib/stockActionCommit.ts': ['lib/importEngine.ts'],
+  // A removed product comes back with its goods, or goes again. That the kept lists follow at once is run in test-removed-product-comes-back-pure.cjs.
+  'lib/removedProducts.ts': ['lib/returnBulkAction.ts', 'lib/returnExchangeCreate.ts', 'lib/saleBulkStatus.ts', 'routes/returns.ts', 'routes/sales.ts'],
 }
 
 // Its write is assembled from CATALOG_COST_WRITES: cost columns only.
@@ -75,10 +84,10 @@ function silentWriters(read) {
   const silent = []
   for (const file of files()) {
     const moving = [...read(file).matchAll(WRITE)].map((m) => m[0]).filter(movesRanking)
-    if (!moving.length || BUMPS.test(read(file)) || file === COST_ONLY) continue
+    if (!moving.length || announces(read, file) || file === COST_ONLY) continue
     const callers = BY_CALLER[file]
     if (!callers) { silent.push(`${file}: ${moving[0].slice(0, 80).replace(/\s+/g, ' ')}`); continue }
-    for (const caller of callers) if (!BUMPS.test(read(caller))) silent.push(`${caller} (writes through ${file})`)
+    for (const caller of callers) if (!announces(read, caller)) silent.push(`${caller} (writes through ${file})`)
   }
   return silent
 }
@@ -88,6 +97,9 @@ function writers() {
   assert.deepEqual(silentWriters(source), [])
   const stripped = (file) => (file === 'routes/lookups.ts' ? source(file).replace(/bumpVersions\(c\.env, \['products', /g, 'bumpVersions(c.env, [') : source(file))
   assert.ok(silentWriters(stripped).some((line) => line.startsWith('routes/lookups.ts (writes through lib/renameCascade.ts')), 'control: a caller that stops announcing is found')
+  const shorter = (file) => (file === NAMED_LIST ? source(file).replace("['products', ", '[') : source(file))
+  assert.deepEqual(silentWriters(shorter).map((line) => line.split(' ')[0]), ['lib/returnBulkAction.ts', 'lib/returnExchangeCreate.ts', 'routes/returns.ts'], 'control: the named list without products is found')
+  assert.deepEqual(files().filter((file) => file !== 'lib/removedProducts.ts' && /\bexecuteGoodsMove\(/.test(source(file))).sort(), BY_CALLER['lib/removedProducts.ts'], 'whoever moves goods through lib/removedProducts.ts is listed')
   for (const [file, callers] of Object.entries(BY_CALLER)) for (const caller of callers) assert.match(source(caller), new RegExp(`/${path.basename(file, '.ts')}'`), `${caller} still calls ${file}`)
   const rules = files().filter((file) => /(?:UPDATE|INSERT INTO|DELETE FROM)\s+promotion_rules\b/.test(source(file)))
   // The ranking's key holds both versions, so either one ends the stored order.

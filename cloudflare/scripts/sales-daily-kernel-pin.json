@@ -1,6 +1,6 @@
 {
  "version": 16,
- "aggregate": "35b568687f44c60b9192",
+ "aggregate": "aa1e360f8c22244e16ee",
  "history": [
   {
    "version": 1,
@@ -60,11 +60,11 @@
   },
   {
    "version": 15,
-   "aggregate": "dc53e89331c6436ae4fc"
+   "aggregate": "7a4964b21633138bd4bd"
   },
   {
    "version": 16,
-   "aggregate": "35b568687f44c60b9192"
+   "aggregate": "aa1e360f8c22244e16ee"
   }
  ],
  "files": {
@@ -513,6 +513,7 @@
     "function refundExcessExpr": "1b2e4ea617102fcab00f",
     "const RESTOCKED_RETURN_LINE": "b9d3e318662568bfe880",
     "const CUSTOMER_REFUND_JOIN": "43b9e26d6ddd7d1e808a",
+    "function returnSaleCancelledSql": "1fec5ec9c966a32c23de",
     "function whereActiveSales": "ea69351691383a32c151",
     "function removalLossWindowApplies": "dd4478a36748ffb9402e",
     "function whereRemovalMovements": "d5f95f917de72977852a",
@@ -708,8 +709,8 @@
     "function getProductSalesRanking": "79c11db645263e7ee17f",
     "function getBusinessSummaryPeriodRows": "69b2996d2562a784817d",
     "function getBusinessSummaryDayRows": "5b8c3e6ab5eb3342a197",
-    "ExportDeclaration #287": "4d271846e8df55814b4d",
-    "ExportDeclaration #288": "19aef09b15b02b2ac6ec"
+    "ExportDeclaration #288": "4d271846e8df55814b4d",
+    "ExportDeclaration #289": "19aef09b15b02b2ac6ec"
    }
   },
   "src/lib/salesDailyKernel.ts": {

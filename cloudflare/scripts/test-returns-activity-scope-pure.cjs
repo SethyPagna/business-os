@@ -39,6 +39,11 @@ const check = (label, cond) => { assert.ok(cond, label); passed++; console.log(`
 
 const compat = read('routes', 'compat.ts')
 
+// The shipped rule for a return whose sale was cancelled, lifted out of salesAnalytics.ts.
+const saleCancelledBody = read('lib', 'salesAnalytics.ts').match(/export function returnSaleCancelledSql\(returns: string\): string \{([\s\S]*?)\n\}/)
+if (!saleCancelledBody) throw new Error('returnSaleCancelledSql not found in lib/salesAnalytics.ts')
+const saleCancelledSql = new Function('returns', saleCancelledBody[1])
+
 // ---- 1. Lift the shipped query out of compat.ts ----------------------------
 function todayReturnsSql(source) {
   const marker = 'SELECT COUNT(*) AS count, COALESCE(SUM(total_refund_usd), 0) AS total_usd'
@@ -57,6 +62,7 @@ function todayReturnsSql(source) {
     .replace("${dashboardRangeClause('returns', range)}",
       win.localDateRangeClause('returns.created_at'))
     .replace("${saleBranchClause('returns')}", '')
+    .replace("${returnSaleCancelledSql('returns')}", saleCancelledSql('returns'))
     .trim()
 }
 const shipped = todayReturnsSql(compat)
@@ -64,12 +70,14 @@ check('the shipped dashboard-summary returns query scopes to CUSTOMER returns',
   /COALESCE\(return_scope, 'customer'\) = 'customer'/.test(shipped))
 
 const db = new Database(':memory:')
-db.exec('CREATE TABLE returns (id INTEGER PRIMARY KEY, created_at TEXT, status TEXT, return_scope TEXT, total_refund_usd REAL, branch_id INTEGER);')
-const ins = db.prepare('INSERT INTO returns (id, created_at, status, return_scope, total_refund_usd, branch_id) VALUES (?,?,?,?,?,?)')
-ins.run(1, '2026-08-10 05:00:00', 'completed', 'customer', 25, 1)   // a real customer refund
-ins.run(2, '2026-08-10 05:00:00', 'completed', 'supplier', 50, 1)   // goods back to a supplier -- no customer money
-ins.run(3, '2026-08-10 05:00:00', 'cancelled', 'customer', 10, 1)   // voided return
-ins.run(4, '2026-09-10 05:00:00', 'completed', 'customer', 99, 1)   // outside the window
+db.exec(`CREATE TABLE returns (id INTEGER PRIMARY KEY, created_at TEXT, status TEXT, return_scope TEXT, total_refund_usd REAL, branch_id INTEGER, sale_id INTEGER);
+  CREATE TABLE sales (id INTEGER PRIMARY KEY, sale_status TEXT); INSERT INTO sales VALUES (1, 'completed'), (2, 'cancelled');`)
+const ins = db.prepare('INSERT INTO returns (id, created_at, status, return_scope, total_refund_usd, branch_id, sale_id) VALUES (?,?,?,?,?,?,?)')
+ins.run(1, '2026-08-10 05:00:00', 'completed', 'customer', 25, 1, 1)      // a real customer refund
+ins.run(2, '2026-08-10 05:00:00', 'completed', 'supplier', 50, 1, null)   // goods back to a supplier -- no customer money
+ins.run(3, '2026-08-10 05:00:00', 'cancelled', 'customer', 10, 1, 1)      // voided return
+ins.run(4, '2026-09-10 05:00:00', 'completed', 'customer', 99, 1, 1)      // outside the window
+ins.run(5, '2026-08-10 05:00:00', 'completed', 'customer', 12.5, 1, 2)    // its sale was cancelled later
 const P = { startDate: '2026-08-01', endDate: '2026-08-31' }
 
 const got = db.prepare(shipped).get(P)
@@ -82,6 +90,9 @@ check('POSITIVE CONTROL: the scope line really is what changes the answer', preF
 const before = db.prepare(preFix).get(P)
 check(`POSITIVE CONTROL: without it the supplier return is counted as a customer refund (${before.count} x $${before.total_usd})`,
   before.count === 2 && before.total_usd === 75)
+const withCancelledSale = db.prepare(shipped.replace(`AND NOT ${saleCancelledSql('returns')}`, '')).get(P)
+check(`POSITIVE CONTROL: without the cancelled-sale line that refund is counted too (${withCancelledSale.count} x $${withCancelledSale.total_usd})`,
+  withCancelledSale.count === 2 && withCancelledSale.total_usd === 37.5)
 
 // ---- 2. Sweep every refund aggregate in the codebase -----------------------
 // A statement qualifies if it sums total_refund_usd out of `returns`. It

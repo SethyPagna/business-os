@@ -164,6 +164,7 @@ const returnsRoute = loadReal('routes/returns.ts', {
   // and its report sums drawer cash with the shift kernel's own SQL.
   '../lib/returnRefundSplit': bundledKernel('lib/returnRefundSplit.ts'),
   '../lib/shiftReconciliation': bundledKernel('lib/shiftReconciliation.ts'),
+  '../lib/salesAnalytics': bundledKernel('lib/salesAnalytics.ts'),
   // N21: the display-address kernel routes/returns.ts snapshots through, REAL
   // (it has no imports of its own; a stub would leave it undefined).
   '../lib/contactOptions': loadReal('lib/contactOptions.ts'),

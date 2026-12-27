@@ -20,6 +20,7 @@ import {
   getSalesOverviewBlocks,
   BUCKET_MONEY_PLACES,
   reportCustomerNameExpr,
+  returnSaleCancelledSql,
   getProductSalesReport,
   previousPeriodFilters,
   SALES_GROUP_KEYS,
@@ -487,8 +488,8 @@ app.get('/overview', async (c) => {
   // subtract this from a revenue, profit or collected figure -- doing so
   // takes refunds off twice, on mismatched bases, and can drive a period
   // below zero. The sale-basis reversal is SalesTotals.refund_usd.
-    const base = `COALESCE(return_scope, 'customer') = 'customer' AND COALESCE(status, 'completed') <> 'cancelled'`
-    // cash_refund_*: what left the drawers, riel as paid in riel (owner, 29 Sep 2026: a riel row).
+    const base = `COALESCE(return_scope, 'customer') = 'customer' AND COALESCE(status, 'completed') <> 'cancelled' AND NOT ${returnSaleCancelledSql('returns')}`
+    // cash_refund_*: the part of these refunds that left the drawers, riel as paid in riel (owner, 29 Sep 2026: a riel row).
     const money = `COUNT(*) AS count, ROUND(COALESCE(SUM(total_refund_usd), 0), 2) AS refund_usd, ROUND(COALESCE(SUM(total_refund_khr), 0), 0) AS refund_khr,
       ROUND(COALESCE(SUM(owed_reduction_usd), 0), 2) AS owed_reduction_usd, ROUND(COALESCE(SUM(${refundDrawerUsdSql('returns')}), 0), 2) AS cash_refund_usd,
       ROUND(COALESCE(SUM(${refundDrawerKhrSql('returns')}), 0), 0) AS cash_refund_khr`
@@ -716,7 +717,7 @@ for (const kind of ['sales', 'returns', 'expenses'] as const) {
     if (kind === 'returns') {
       select = `r.id, r.created_at AS cursor_at, r.created_at AS date, ${localDateExpr('r.created_at')} AS business_date,
         r.return_number, r.receipt_number AS sale_receipt_number, ${reportCustomerNameExpr('r.')} AS party, r.return_scope AS scope,
-        r.return_type AS type, r.reason, r.status, r.total_refund_usd AS refund_usd, r.total_refund_khr AS refund_khr`
+        r.return_type AS type, r.reason, r.status, r.total_refund_usd AS refund_usd, r.total_refund_khr AS refund_khr, ${returnSaleCancelledSql('r')} AS sale_cancelled`
     } else {
       select = `f.id, f.created_at AS cursor_at, f.created_at, f.fee_date AS date, f.fee_type AS type, f.label,
         ${branchHistoryNameSql('f.branch_name', 'b.name')} AS branch, s.receipt_number AS linked_sale_receipt_number, f.notes, f.amount_usd, f.amount_khr`
@@ -729,7 +730,7 @@ for (const kind of ['sales', 'returns', 'expenses'] as const) {
       const effective = { sql: clauses.join(' AND '), params: { ...params } }
       if (snapshotMaxId !== null) { clauses.push(`${alias}.id <= @exportMaximum`); params.exportMaximum = snapshotMaxId }
       const columns = kind === 'returns'
-        ? ['id', 'cursor_at', 'date', 'business_date', 'return_number', 'sale_receipt_number', 'party', 'scope', 'type', 'reason', 'status', 'refund_usd', 'refund_khr']
+        ? ['id', 'cursor_at', 'date', 'business_date', 'return_number', 'sale_receipt_number', 'party', 'scope', 'type', 'reason', 'status', 'refund_usd', 'refund_khr', 'sale_cancelled']
         : ['id', 'cursor_at', 'created_at', 'date', 'type', 'label', 'branch', 'linked_sale_receipt_number', 'notes', 'amount_usd', 'amount_khr']
       const rows = await readRecordExport(db, `SELECT ${select} FROM ${table} ${alias} ${joins} WHERE ${clauses.join(' AND ')} ORDER BY ${alias}.id`, params, columns)
       if (!rows) return c.json({ code: 'report_export_too_large', error: 'This export is too large. Narrow the report filters.' }, 413)
