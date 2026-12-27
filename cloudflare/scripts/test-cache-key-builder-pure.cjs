@@ -133,6 +133,25 @@ async function main() {
   const baseIdentity = () => cacheKey.cacheIdentity({ env, get: () => ({ organization_id: 1 }) })
   const keyOf = async (overrides = {}, url = 'https://admin.example.test/api/sales?a=1&b=2', version = 'sales:d2:4') => (await cacheKey.cacheKeyRequest(url, version, { ...baseIdentity(), ...overrides })).url
 
+  await check('C. two requests share a kept answer only when a handler reads them alike: repeated and respelled parameters, checked with the framework\'s own reader', () => {
+    const { getQueryParam, getQueryParams } = require('hono/utils/url')
+    const canonical = (query) => cacheKey.canonicalParams(new URL(`https://admin.example.test/api/sales?${query}`))
+    const readings = (query) => {
+      const url = new URL(`https://admin.example.test/api/sales?${query}`).href, read = (reader, name) => { const got = reader(url, name); return got === undefined ? null : got }
+      return JSON.stringify(['fields', 'page', 'q'].flatMap((name) => [read(getQueryParam, name), read(getQueryParams, name), read(getQueryParam)[name] ?? null, (read(getQueryParams)[name] ?? null)]))
+    }
+    const pieces = ['fields=names', 'fields=x', '%66ields=names', 'fields=', 'page=1', 'page=2', 'q=a%20b', 'q=a+b', 'q', '_v=9', 'fields=na%6Des']
+    const seen = new Map(); let shared = 0
+    for (const a of pieces) for (const b of ['', ...pieces]) for (const c of ['', ...pieces]) {
+      const query = [a, b, c].filter(Boolean).join('&'), key = canonical(query), reading = readings(query)
+      if (seen.has(key) && seen.get(key).query !== query) { shared += 1; assert.equal(reading, seen.get(key).reading, `${query} and ${seen.get(key).query} share a key but are read differently`) }
+      if (!seen.has(key)) seen.set(key, { query, reading })
+    }
+    assert.ok(shared > 100, 'different spellings of the same request still share')
+    assert.notEqual(canonical('fields=x&fields=names'), canonical('fields=names&fields=x'))
+    assert.equal(canonical('page=1&q=a&_v=1'), canonical('q=a&_v=2&page=1'))
+  })
+
   await check('C. each part of the key changes it: build, org, epoch, scope, params, versions, switch salt, time; the Host, the _v parameter and parameter order do not', async () => {
     const base = await keyOf()
     assert.equal(base, await keyOf({}, 'https://another-host.example.test/api/sales?b=2&_v=zzz&a=1'), 'Host, order and _v are not part of the key')
