@@ -1891,14 +1891,14 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
         <Modal title={`${tr('transfer_history', 'Transfer History')} · ${formatTransferReference(transferDetail.id)}`} onClose={() => setTransferDetail(null)} unsavedChanges="read-only">
           <div className="space-y-3 text-sm">
             <dl className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
-              {[
+              {([
                 [tr('product_name', 'Product'), productLink(transferDetail.product_name, () => setTransferDetail(null))],
                 [tr('route', 'Route'), `${historyField(transferDetail.from_name)} → ${historyField(transferDetail.to_name)}`],
                 [tr('quantity', 'Quantity'), String(transferDetail.quantity ?? '—')],
                 [tr('date', 'Date'), formatTransferDate(transferDetail.created_at)],
                 [tr('user', 'User'), historyActor(transferDetail.user_name)],
                 [tr('transfer_note', 'Note'), historyField(transferDetail.note)],
-              ].map(([label, value]) => (
+              ] as Array<[string, ReactNode]>).map(([label, value]) => (
                 <div key={label} className="flex items-start justify-between gap-3 px-3 py-2">
                   <dt className="text-xs text-slate-500 dark:text-slate-400">{label}</dt>
                   <dd className="text-right font-medium text-slate-900 dark:text-white">{value}</dd>

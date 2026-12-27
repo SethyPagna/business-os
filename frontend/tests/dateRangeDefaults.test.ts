@@ -453,7 +453,7 @@ for (const range of [preset('today'), preset('all')]) {
     assert.equal(evaluated.createdTo, undefined)
   }
   for (const params of requestArgs(read('branches/Branches.tsx'), 'getTransfers')) {
-    const evaluated = evaluate(params, { ...common, continuousRangeParams, branchDateRange: range, pageSize: 500 })
+    const evaluated = evaluate(params, { ...common, continuousRangeParams, picksParam, transferFromFilter: ['1', '2'], transferToFilter: [], branchDateRange: range, pageSize: 500 })
     checkWire(evaluated)
     assert.equal(evaluated.createdFrom, bounded ? '2026-09-10 17:00:00' : undefined)
     assert.equal(evaluated.createdTo, bounded ? '2026-09-11 17:00:00' : undefined)

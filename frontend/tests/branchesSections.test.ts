@@ -270,7 +270,7 @@ test('Escape answers no to the transfer question and leaves the transfer open', 
 })
 
 test('the branch form is closed by the window X, with no Cancel beside Save', async () => {
-  const surface = await harness.mount({ component: 'components/branches/BranchForm.tsx', props: { branch: store, onSave: async () => true, onClose: () => {} }, app: { t: (key: string) => en[key] ?? key, user: operator, notify: () => {} } })
+  const surface = await harness.mount({ component: 'components/branches/BranchForm.tsx', props: { branch: store, onSave: async () => true, onClose: () => {} }, app: { t: (key: string) => en[key] ?? key, user: operator, notify: () => {} }, doubles: {} })
   shown.push(surface)
   assert.equal(surface.findAll((node) => node.tagName === 'BUTTON' && node.textContent === en.cancel).length, 0)
   assert.ok(surface.findAll((node) => node.tagName === 'BUTTON' && node.getAttribute('type') === 'submit').length === 1)
