@@ -1,0 +1,261 @@
+// Several accounts of one app on the website: the one link rule, the stored list, and what a visitor's page receives.
+//
+// Wrong implementations this file catches:
+//   - the page's copy of the rule and the server's drift apart (the page accepts what the server refuses, or the reverse);
+//   - a script link, another site's link or a link with a hidden sign-in name in it passes as "Facebook";
+//   - an address people really paste (m.facebook.com, t.me/name, @name, a number with spaces) is refused or changes on a second save;
+//   - a hidden account is sent to visitors;
+//   - a page or a server from before the list shows nothing, or shows a hidden account;
+//   - an account typed into the older fields while an older version ran again disappears.
+//
+// Run: node scripts/test-portal-social-accounts-pure.cjs
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const ts = require('typescript')
+const portal = require('./harness/load_portal_route.cjs')
+
+const REPO = path.join(__dirname, '..', '..')
+const WORKER_COPY = path.join(REPO, 'cloudflare', 'src', 'lib', 'portalSocialAccounts.ts')
+const PAGE_COPY = path.join(REPO, 'frontend', 'src', 'components', 'catalog', 'portalSocialAccounts.ts')
+const read = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
+const mod = { exports: {} }
+new Function('exports', 'require', 'module', ts.transpileModule(read(WORKER_COPY), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(mod.exports, require, mod)
+const accounts = mod.exports
+const { cleanAccountLink, checkSocialAccounts, oldFieldsOf, withOldFieldAccounts, SOCIAL_ACCOUNTS_KEY } = accounts
+
+let passed = 0
+let failed = 0
+function check(name, fn) {
+  try {
+    fn()
+    passed += 1
+    console.log(`PASS ${name}`)
+  } catch (error) {
+    failed += 1
+    console.log(`FAIL ${name}: ${String(error && error.message).split(/\r?\n/).slice(0, 6).join(' | ')}`)
+  }
+}
+
+const publish = (settings) => portal.buildPublicPortalConfig(settings, { BUSINESS_OS_PUBLIC_URL: 'https://shop.example' })
+const item = (id, use, app, link, extra = {}) => ({ id, use, app, name: '', link, ...extra })
+const list = (items, rev = 1) => JSON.stringify({ rev, items })
+
+check('the page and the server read one and the same rule', () => {
+  assert.equal(read(PAGE_COPY), read(WORKER_COPY), 'copy cloudflare/src/lib/portalSocialAccounts.ts over the page\'s file (or the reverse)')
+})
+
+// what people paste -> the one link the website uses
+const UNDERSTOOD = [
+  ['page', 'facebook', 'leangcosmetics', 'https://www.facebook.com/leangcosmetics'],
+  ['page', 'facebook', '@leang.cosmetics', 'https://www.facebook.com/leang.cosmetics'],
+  ['page', 'facebook', 'facebook.com/leangcosmetics', 'https://www.facebook.com/leangcosmetics'],
+  ['page', 'facebook', 'https://m.facebook.com/leangcosmetics?mibextid=ZbWKwL', 'https://www.facebook.com/leangcosmetics'],
+  ['page', 'facebook', 'http://web.facebook.com/leangcosmetics/', 'https://www.facebook.com/leangcosmetics'],
+  ['page', 'facebook', 'fb.com/leangcosmetics', 'https://www.facebook.com/leangcosmetics'],
+  ['page', 'facebook', 'https://www.facebook.com/share/1EuXg47WiG/?mibextid=wwXIfr', 'https://www.facebook.com/share/1EuXg47WiG'],
+  ['page', 'facebook', 'https://www.facebook.com/profile.php?id=100063512345678&ref=x', 'https://www.facebook.com/profile.php?id=100063512345678'],
+  ['page', 'facebook', 'https://www.facebook.com/people/Leang-Shop/100063512345678', 'https://www.facebook.com/people/Leang-Shop/100063512345678'],
+  ['page', 'facebook', '\u200Ehttps://facebook.com/leang\u200E ', 'https://www.facebook.com/leang'],
+  ['page', 'instagram', '@leang.official', 'https://www.instagram.com/leang.official'],
+  ['page', 'instagram', 'https://instagram.com/leang.official?igsh=MWx1', 'https://www.instagram.com/leang.official'],
+  ['page', 'instagram', 'https://ig.me/m/leang.official', 'https://www.instagram.com/leang.official'],
+  ['chat', 'instagram', 'instagram.com/leang.official/', 'https://ig.me/m/leang.official'],
+  ['page', 'tiktok', '@leang_shop', 'https://www.tiktok.com/@leang_shop'],
+  ['page', 'tiktok', 'leang_shop', 'https://www.tiktok.com/@leang_shop'],
+  ['page', 'tiktok', 'https://www.tiktok.com/@leang_shop?_t=8abc&_r=1', 'https://www.tiktok.com/@leang_shop'],
+  ['page', 'tiktok', 'https://vt.tiktok.com/ZSabc123/', 'https://vt.tiktok.com/ZSabc123'],
+  ['page', 'telegram', 't.me/Leangcosmetic', 'https://t.me/Leangcosmetic'],
+  ['page', 'telegram', '@Leangcosmetic', 'https://t.me/Leangcosmetic'],
+  ['chat', 'telegram', 'https://t.me/Leangcosmetic?direct', 'https://t.me/Leangcosmetic?direct'],
+  ['chat', 'telegram', 'https://telegram.me/Leangcosmetic?utm_source=x', 'https://t.me/Leangcosmetic'],
+  ['page', 'telegram', 'https://t.me/s/leangnews', 'https://t.me/leangnews'],
+  ['page', 'telegram', 'https://t.me/+AbCdEf12345', 'https://t.me/+AbCdEf12345'],
+  ['page', 'telegram', 'https://t.me/joinchat/AbCdEf12345', 'https://t.me/joinchat/AbCdEf12345'],
+  ['page', 'telegram', 'https://leangcosmetic.t.me', 'https://t.me/leangcosmetic'],
+  ['chat', 'telegram', '012 345 678', 'https://t.me/+85512345678'],
+  ['chat', 'messenger', 'leanggirlactik', 'https://m.me/leanggirlactik'],
+  ['chat', 'messenger', 'https://www.messenger.com/t/leanggirlactik', 'https://m.me/leanggirlactik'],
+  ['chat', 'messenger', 'https://m.facebook.com/leanggirlactik', 'https://m.me/leanggirlactik'],
+  ['chat', 'messenger', 'facebook.com/messages/t/100063512345678', 'https://m.me/100063512345678'],
+  ['chat', 'whatsapp', '+855 12 345 678', 'https://wa.me/85512345678'],
+  ['chat', 'whatsapp', '012-345-678', 'https://wa.me/85512345678'],
+  ['chat', 'whatsapp', 'https://api.whatsapp.com/send?phone=85512345678&text=hi', 'https://wa.me/85512345678'],
+  ['chat', 'whatsapp', 'wa.me/85512345678', 'https://wa.me/85512345678'],
+  ['chat', 'whatsapp', 'https://wa.me/message/ABCDEF123456', 'https://wa.me/message/ABCDEF123456'],
+  ['chat', 'phone', '012 345 678', '012345678'],
+  ['chat', 'phone', '\u202A+855 12 345 678\u202C', '+85512345678'],
+  ['chat', 'phone', '(+855) 12-345-678', '+85512345678'],
+  ['chat', 'phone', '+855 (0)12 345 678', '+85512345678'],
+  ['chat', 'phone', '00855 12 345 678', '+85512345678'],
+  ['chat', 'phone', 'tel:+85512345678', '+85512345678'],
+  ['chat', 'phone', '\u17E0\u17E1\u17E2 \u17E3\u17E4\u17E5 \u17E6\u17E7\u17E8', '012345678'],
+  ['page', 'website', 'leang.example', 'https://leang.example'],
+  ['page', 'website', 'https://leang.example/shop?a=1', 'https://leang.example/shop?a=1'],
+  ['page', 'website', '//leang.example/shop', 'https://leang.example/shop'],
+]
+check('the address shapes people paste are understood', () => {
+  for (const [use, app, typed, link] of UNDERSTOOD) assert.deepEqual(cleanAccountLink(use, app, typed), { link }, `${use} ${app} ${JSON.stringify(typed)}`)
+})
+check('a cleaned link stays the same when it is cleaned again (a second save changes nothing)', () => {
+  for (const [use, app, , link] of UNDERSTOOD) assert.deepEqual(cleanAccountLink(use, app, link), { link }, `${app} ${link}`)
+})
+
+const REFUSED = [
+  ['page', 'facebook', 'javascript:alert(1)', 'link_https'],
+  ['page', 'website', 'JaVaScRiPt:alert(1)', 'link_https'],
+  ['page', 'website', 'java\tscript:alert(1)', 'link_app'],
+  ['page', 'website', 'data:text/html,<script>alert(1)</script>', 'link_https'],
+  ['page', 'website', 'vbscript:x', 'link_https'],
+  ['page', 'website', 'file:///etc/passwd', 'link_https'],
+  ['page', 'website', 'http://leang.example', 'link_https'],
+  ['page', 'website', 'mailto:a@b.example', 'link_https'],
+  ['page', 'website', 'https://user:pass@leang.example', 'link_app'],
+  ['page', 'website', 'https://localhost/x', 'link_app'],
+  ['page', 'website', 'leang', 'link_app'],
+  ['page', 'facebook', 'https://facebook.com@evil.example/leang', 'link_app'],
+  ['page', 'facebook', 'https://facebook.com.evil.example/leang', 'link_app'],
+  ['page', 'facebook', 'https://evilfacebook.com/leang', 'link_app'],
+  ['page', 'facebook', 'https://l.facebook.com/l.php?u=https%3A%2F%2Fevil.example', 'link_app'],
+  ['page', 'facebook', 'https://t.me/leang', 'link_app'],
+  ['page', 'facebook', 'Leang Cosmetics', 'link_app'],
+  ['page', 'facebook', 'https://facebook.com/', 'link_missing'],
+  ['page', 'facebook', 'https://www.facebook.com\\@evil.example', 'link_app'],
+  ['page', 'telegram', 'https://t.me/proxy?server=evil.example', 'link_app'],
+  ['page', 'telegram', 'tg://resolve?domain=leang', 'link_https'],
+  ['page', 'instagram', 'https://instagram.com/reel/abc', 'link_app'],
+  ['page', 'tiktok', 'https://www.tiktok.com/discover', 'link_app'],
+  ['chat', 'messenger', 'https://www.facebook.com/share/1EuXg47WiG', 'link_app'],
+  ['chat', 'whatsapp', 'https://chat.whatsapp.com/AbC123', 'link_app'],
+  ['chat', 'whatsapp', 'leang', 'phone'],
+  ['chat', 'phone', '012 345 678 / 098 765 432', 'phone'],
+  ['chat', 'phone', '012 345 678 098 765 432', 'phone'],
+  ['chat', 'phone', '12345', 'phone'],
+  ['chat', 'phone', 'call me', 'phone'],
+  ['chat', 'phone', '', 'link_missing'],
+  ['page', 'facebook', '   ', 'link_missing'],
+  ['page', 'facebook', null, 'link_missing'],
+  ['page', 'facebook', { href: 'x' }, 'shape'],
+  ['page', 'messenger', 'leang', 'shape'],
+  ['page', 'website', `https://leang.example/${'a'.repeat(600)}`, 'link_long'],
+]
+check('script links, other sites, disguised addresses and two numbers in one box are refused with their reason', () => {
+  for (const [use, app, typed, problem] of REFUSED) assert.deepEqual(cleanAccountLink(use, app, typed), { problem }, `${use} ${app} ${JSON.stringify(typed)}`)
+})
+
+check('whatever is typed, an accepted link is https on the app\'s own site, or a phone number', () => {
+  const sites = { facebook: /^(www\.facebook\.com|fb\.me)$/, messenger: /^m\.me$/, instagram: /^(www\.instagram\.com|ig\.me)$/, tiktok: /^(www|vm|vt)\.tiktok\.com$/, telegram: /^t\.me$/, whatsapp: /^wa\.me$/ }
+  const typed = [...UNDERSTOOD, ...REFUSED].map((row) => row[2])
+  let kept = 0
+  for (const [use, apps] of Object.entries(accounts.ACCOUNT_APPS)) for (const app of apps) for (const value of typed) {
+    const { link } = cleanAccountLink(use, app, value)
+    if (!link) continue
+    kept += 1
+    if (app === 'phone') { assert.match(link, /^\+?\d{6,15}$/); continue }
+    const url = new URL(link)
+    assert.equal(url.protocol, 'https:', link)
+    assert.equal(url.username + url.password, '', link)
+    if (sites[app]) assert.match(url.hostname, sites[app], `${app} ${JSON.stringify(value)} -> ${link}`)
+  }
+  assert.ok(kept > 100, `the control cases are accepted (${kept})`)
+})
+
+check('a list: many accounts of one app, names cleaned, nothing dropped or cut', () => {
+  const sent = Array.from({ length: 12 }, (_, i) => item(`f${i}`, 'page', 'facebook', `leangshop${i}`, { name: ` @Branch  ${i} ` }))
+  const result = checkSocialAccounts(sent)
+  assert.equal(result.ok, true)
+  assert.equal(result.items.length, 12)
+  assert.deepEqual(result.items[3], { id: 'f3', use: 'page', app: 'facebook', name: 'Branch 3', link: 'https://www.facebook.com/leangshop3' })
+  assert.equal(checkSocialAccounts([item('a', 'page', 'facebook', 'leang', { hidden: true })]).items[0].hidden, true)
+  assert.deepEqual(checkSocialAccounts([]), { ok: true, items: [] }, 'showing no account at all is a choice')
+})
+
+check('a list is refused as a whole, naming the account and the reason', () => {
+  const good = item('a', 'page', 'facebook', 'leang')
+  const refusals = [
+    [[good, item('b', 'page', 'telegram', 'javascript:1')], 'link_app', 1],
+    [[good, item('b', 'page', 'facebook', 'https://m.facebook.com/LEANG')], 'twice', 1],
+    [[item('p1', 'chat', 'phone', '012 345 678'), item('p2', 'chat', 'phone', '+855 12 345 678')], 'twice', 1],
+    [[good, item('b', 'page', 'facebook', 'leang2', { name: 'x'.repeat(61) })], 'name_long', 1],
+    [[good, item('a', 'page', 'facebook', 'leang2')], 'shape', 1],
+    [[item('a b', 'page', 'facebook', 'leang')], 'shape', 0],
+    [[item('a', 'page', 'myspace', 'leang')], 'shape', 0],
+    [[item('a', 'constructor', 'facebook', 'leang')], 'shape', 0],
+    [[null], 'shape', 0],
+    ['x', 'shape', -1],
+    [Array.from({ length: 41 }, (_, i) => item(`f${i}`, 'page', 'facebook', `leang${i}`)), 'too_many', -1],
+  ]
+  for (const [sent, problem, position] of refusals) assert.deepEqual(checkSocialAccounts(sent), { ok: false, problem, position })
+  assert.equal(checkSocialAccounts([good, item('b', 'chat', 'messenger', 'leang')]).ok, true, 'the same name as a page and as a chat is two accounts')
+  assert.equal(checkSocialAccounts([item('a', 'page', 'telegram', 'leangshop'), item('b', 'chat', 'telegram', 'leangshop')]).ok, true, 'one Telegram may be both')
+})
+
+const LIST = [
+  item('w', 'page', 'facebook', 'https://www.facebook.com/leangwholesale', { name: 'Wholesale', hidden: true }),
+  item('m', 'page', 'facebook', 'https://www.facebook.com/leang', { name: 'Main shop' }),
+  item('n', 'page', 'facebook', 'https://www.facebook.com/leangnew', { name: 'New shop' }),
+  item('t', 'page', 'tiktok', 'https://www.tiktok.com/@leang_shop'),
+  item('c', 'chat', 'telegram', 'https://t.me/Leangcosmetic', { name: 'Orders' }),
+  item('p', 'chat', 'phone', '+85512345678', { hidden: true }),
+]
+
+check('visitors receive the shown accounts in the owner\'s order, never a hidden one', () => {
+  const settings = { [SOCIAL_ACCOUNTS_KEY]: list(LIST), ...oldFieldsOf(LIST) }
+  const config = publish(settings)
+  assert.deepEqual(config.socialAccounts.map((account) => account.id), ['m', 'n', 't', 'c'])
+  assert.deepEqual(config.socialAccounts[0], { id: 'm', use: 'page', app: 'facebook', name: 'Main shop', link: 'https://www.facebook.com/leang' })
+  assert.equal(JSON.stringify(config).includes('leangwholesale'), false, 'a hidden page is not in the public answer')
+  assert.equal(JSON.stringify(config).includes('12345678'), false, 'nor is a hidden number, in the older fields either')
+})
+
+check('a page from before the list still shows the first shown account of each app', () => {
+  const config = publish({ [SOCIAL_ACCOUNTS_KEY]: list(LIST), ...oldFieldsOf(LIST), business_phone: '' })
+  assert.equal(config.links.facebook, 'https://www.facebook.com/leang')
+  assert.equal(config.linkLabels.facebook, 'Main shop')
+  assert.equal(config.showFacebook, true)
+  assert.equal(config.contactLinks.telegram, 'https://t.me/Leangcosmetic')
+  assert.deepEqual([config.links.instagram, config.showInstagram], ['', false])
+  assert.equal(config.showContactMessenger, false, 'a removed chat does not come back from the Facebook page (the older page would derive it)')
+  assert.equal(config.showContactPhone, false)
+})
+
+check('a server from before the list finds the same accounts in its own fields, the hidden one switched off', () => {
+  const rows = oldFieldsOf(LIST)
+  assert.equal(rows.customer_portal_facebook, 'https://www.facebook.com/leang')
+  assert.deepEqual([rows.customer_portal_contact_phone, rows.customer_portal_show_contact_phone], ['+85512345678', 'false'])
+  assert.equal(Object.keys(rows).length, 27, 'link, label and switch of the nine older accounts')
+  assert.equal(oldFieldsOf([item('g', 'chat', 'whatsapp', 'https://wa.me/message/ABC123')]).customer_portal_contact_whatsapp, '', 'an old page would read other digits out of this link')
+})
+
+check('an account typed into an older field while the older version ran again is kept beside the list', () => {
+  const rows = { ...oldFieldsOf(LIST), customer_portal_facebook: 'facebook.com/typedinbetween', customer_portal_facebook_label: 'In between' }
+  const config = publish({ [SOCIAL_ACCOUNTS_KEY]: list(LIST), ...rows })
+  assert.deepEqual(config.socialAccounts.filter((account) => account.app === 'facebook').map((account) => account.name), ['Main shop', 'New shop', 'In between'])
+  assert.equal(withOldFieldAccounts(LIST, (key) => oldFieldsOf(LIST)[key]).length, LIST.length, 'control: rows written by the list itself add nothing')
+  for (const shown of [LIST, [], [LIST[0]], LIST.map((account) => ({ ...account, hidden: true }))]) {
+    assert.equal(withOldFieldAccounts(shown, (key) => oldFieldsOf(shown)[key]).length, shown.length, 'for any list')
+  }
+})
+
+check('a shop that never saved a list receives exactly what it did before', () => {
+  const settings = { customer_portal_facebook: 'https://www.facebook.com/share/1EuXg47WiG', customer_portal_telegram: '@leang', customer_portal_show_instagram: 'false', business_phone: '012 345 678' }
+  const config = publish(settings)
+  assert.equal('socialAccounts' in config, false)
+  assert.deepEqual(config.links, { website: '', facebook: 'https://www.facebook.com/share/1EuXg47WiG', instagram: '', telegram: '@leang' })
+  assert.equal(config.showInstagram, false)
+  assert.equal(config.contactLinks.phone, '012 345 678')
+  assert.equal(config.contactLinkLabels.messenger, 'Messenger')
+  for (const broken of ['', '{not json', '[]', '{"items":5}', 'null']) assert.equal('socialAccounts' in publish({ ...settings, [SOCIAL_ACCOUNTS_KEY]: broken }), false, `an unreadable list falls back to the older fields: ${broken}`)
+})
+
+check('a script link stored before the server checked is not sent to visitors', () => {
+  for (const link of ['javascript:alert(1)', ' JavaScript:alert(1)', 'java\nscript:alert(1)', 'data:text/html,x', 'vbscript:x']) {
+    const config = publish({ customer_portal_facebook: link, customer_portal_contact_telegram: link })
+    assert.deepEqual([config.links.facebook, config.contactLinks.telegram], ['', ''], JSON.stringify(link))
+  }
+  const stored = publish({ [SOCIAL_ACCOUNTS_KEY]: list([item('x', 'page', 'website', 'javascript:alert(1)'), item('y', 'page', 'website', 'https://leang.example')]) })
+  assert.deepEqual(stored.socialAccounts.map((account) => account.id), ['y'])
+})
+
+console.log(`\n${passed} passed, ${failed} failed`)
+if (failed) process.exit(1)
