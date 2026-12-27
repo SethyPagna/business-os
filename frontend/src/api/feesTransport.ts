@@ -443,51 +443,48 @@ export function getFees(params: FeeListParams = {}): Promise<FeeListResult> {
   ) as Promise<FeeListResult>
 }
 
-// Fetch EVERY expense record matching the given filters (for CSV export),
-// paginating past the server's 500-row cap (routes/fees.ts clamps limit to
-// 500). Deliberate choices keep the result complete and correct:
-//   - It calls apiFetch directly rather than filling the interactive list's
-//     short-lived route cache with every export page. apiFetch's GET de-dupe
-//     key includes the offset in the path, so every page is distinct.
-//   - It asks for cursor paging (`cursor=start`). A Worker with the read
-//     switch `expense_reads` on answers with `next_cursor` and each page reads
-//     only its own rows; the export is then driven by that cursor, whose first
-//     page also fixes the rows the export covers, so a row created mid-export is
-//     in no page. A Worker with the switch off ignores the parameter and the
-//     export pages by `offset` as before.
-//   - `offset` (the rows gathered so far) rides on every request, cursor or not,
-//     so a switch turned off mid-export makes the next page an offset page that
-//     continues where the cursor stopped: no row twice, none skipped.
-//   - The offset loop is driven by the server's reported `total`, so it stops
-//     exactly when every matching row has been gathered and never truncates a
-//     real set. A page with no rows ends either loop, which guards against a
-//     malformed response spinning forever.
+// Fetch EVERY expense record matching the given filters (for the export), past the server's 500-row cap (routes/fees.ts clamps limit to
+// 500). It calls apiFetch directly so export pages never fill the list's short-lived cache; the offset in the path keeps each request distinct.
+//   - It asks for cursor paging (`cursor=start`). A Worker with the read switch `expense_reads` on answers with `next_cursor`, and its first page
+//     fixes the rows the export covers. A Worker with the switch off ignores the parameter and the export pages by `offset`.
+//   - `offset` (the rows gathered so far) rides on every request, so a switch turned off mid-export continues where the cursor stopped.
+// `total` is what the server counted in its first answer (none: NaN). `stopped` says the end was not reached cleanly: a page empty or short
+// before the total, a cursor handed out twice, or a row that came twice (with offset pages a row added meanwhile repeats one row and hides
+// another, and the counts still match).
 export async function getAllFeesForExport(
   params: Omit<FeeListParams, 'limit' | 'offset'> = {},
-  onProgress?: (loaded: number, total: number) => void,
-): Promise<FeeRecord[]> {
+  { signal, onProgress }: { signal?: AbortSignal; onProgress?: (loaded: number, total: number) => void } = {},
+): Promise<{ rows: FeeRecord[]; total: number; stopped: boolean }> {
   const PAGE = 500
   const all: FeeRecord[] = []
+  const held = new Set<string>()
+  const cursors = new Set<string>()
   let cursor: string | null = 'start'
-  let total = 0
+  let total = Number.NaN
   for (;;) {
+    signal?.throwIfAborted()
     const query = buildQueryString({ ...params, limit: PAGE, offset: all.length, ...(cursor ? { cursor } : {}) } as QueryParams)
     const result = (await apiFetch('GET', appendQuery('/api/fees', query))) as FeeListResult | null
+    signal?.throwIfAborted()
     const rows = Array.isArray(result?.fees) ? result!.fees : []
-    if (all.length === 0) total = Number(result?.total) || rows.length
+    if (all.length === 0) total = result?.total == null ? Number.NaN : Number(result.total)
     all.push(...rows)
-    onProgress?.(all.length, total)
-    if (rows.length === 0) break
+    // An expense id and a sale id are different numbers.
+    for (const fee of rows) held.add(`${fee.kind === 'sale_delivery' ? 's' : 'e'}${fee.id}`)
+    onProgress?.(all.length, Number.isFinite(total) ? total : 0)
+    if (held.size !== all.length) return { rows: all, total, stopped: true }
     if (result && result.next_cursor !== undefined) {
       // Served by cursor: the Worker says whether another page follows.
-      if (!result.next_cursor || result.next_cursor === cursor) break
+      if (!result.next_cursor) return { rows: all, total, stopped: false }
+      if (!rows.length || cursors.has(result.next_cursor)) return { rows: all, total, stopped: true }
+      cursors.add(result.next_cursor)
       cursor = result.next_cursor
       continue
     }
     cursor = null
-    if (rows.length < PAGE || all.length >= total) break // server ran out -- nothing more to page
+    if (rows.length === PAGE && !(all.length >= total)) continue
+    return { rows: all, total, stopped: all.length < total }
   }
-  return all
 }
 
 // Every label with its usage count and default type, most-used first (GET /api/fees/labels). FeeForm offers the active ones as

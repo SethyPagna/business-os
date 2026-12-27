@@ -14,6 +14,7 @@ import Receipt from 'lucide-react/dist/esm/icons/receipt.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import History from 'lucide-react/dist/esm/icons/history.js'
 import HandCoins from 'lucide-react/dist/esm/icons/hand-coins.js'
+import Download from 'lucide-react/dist/esm/icons/download.js'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
 import Tags from 'lucide-react/dist/esm/icons/tags.js'
 import { useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
@@ -60,12 +61,12 @@ import EntityLink from '../shared/EntityLink.tsx'
 import { catalogRefusalText, feeRefusalField } from './expenseCatalogErrors.ts'
 import StatsStrip, { type StatCardDef } from '../shared/StatsStrip.tsx'
 import ShiftHistoryModal from '../shifts/ShiftHistoryModal.tsx'
-import ExportMenu from '../shared/ExportMenu.tsx'
+import type { ExportSource } from '../shared/ExportStepsDialog.tsx'
+import type { ExportRequest } from '../../utils/exportSteps.ts'
 import SectionExportAction from '../shared/SectionExportAction.tsx'
 import { makeReportMoneyFormatter } from '../../utils/reportMoney.ts'
 import { todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker'
-import { fmtClock24, fmtDateOnly } from '../../utils/formatters.ts'
-import { columnsFromRows } from '../../utils/exportOptions.ts'
+import { fmtClock24, fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 import { branchHistoryLabel, showsBranchHistoryFilter } from '../../utils/branchScope.ts'
@@ -85,7 +86,7 @@ import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 import ColumnResizeHandle from '../shared/ColumnResizeHandle.tsx'
 import { useColumnWidths } from '../shared/useColumnWidths.ts'
 
-const ExportOptionsDialog = lazyRetry(() => import('../shared/ExportOptionsDialog'), 'fees-export-options')
+const ExportStepsDialog = lazyRetry(() => import('../shared/ExportStepsDialog.tsx'), 'fees-export-steps')
 const ExpenseLabelManagerModal = lazyRetry(() => import('./ExpenseLabelManagerModal'), 'expense-label-manager-modal')
 
 type TranslateFn = (key: string) => string | undefined
@@ -240,6 +241,13 @@ export function buildFeeExportRows(rows: FeeRecord[], feeTypeLabel: (type: strin
   }))
 }
 
+// The columns of the file, in order: the row's key, then the pack's word for it.
+const FEE_EXPORT_COLUMNS = [
+  ['date', 'date', 'Date'], ['type', 'type', 'Type'], ['label', 'fee_label', 'Label'], ['amount_usd', 'amount_usd', 'Amount (USD)'], ['amount_khr', 'amount_khr', 'Amount (KHR)'],
+  ['sale_receipt', 'receipt_id', 'Receipt ID'], ['branch', 'branch', 'Branch'], ['notes', 'notes', 'Notes'], ['created_by', 'recorded_by', 'Recorded By'],
+  ['created_at', 'created_at', 'Created At'], ['source', 'source', 'Source'],
+] as const
+
 // An expense id and a sale id are different numbers: a list row is keyed by both.
 export const feeRowKey = (fee: Pick<FeeRecord, 'id' | 'kind'>): string => `${fee.kind === 'sale_delivery' ? 's' : 'e'}${fee.id}`
 
@@ -314,17 +322,17 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
   const [selected, setSelected] = useState<FeeRecord | null>(null)
   const [feeFormLocked, setFeeFormLocked] = useState(false)
   const [deletingId, setDeletingId] = useState<number | null>(null)
-  const [exportDialog, setExportDialog] = useState<{ rows: Array<Record<string, unknown>>; baseName: string } | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
   const [showLabelManager, setShowLabelManager] = useState(false)
 
   const loadRequestRef = useRef(0)
   const deleteActionRef = useRef<Set<string>>(new Set())
-  const exportInFlightRef = useRef(false)
 
   useEffect(() => {
-    if (!canExportFee) setExportDialog(null)
     if (!canEditFee) setShowLabelManager(false)
-  }, [canEditFee, canExportFee])
+  }, [canEditFee])
+  // A window opened by one account, or with a right that is gone, closes.
+  useEffect(() => { setExportOpen(false) }, [canExportFee, user?.id])
 
   const load = useCallback(async (silent = false) => {
     const requestId = beginTrackedRequest(loadRequestRef)
@@ -545,44 +553,47 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
 
   const feeTypeLabel = useCallback((type: string): string => feeTypeDisplayName(type, t), [t])
 
-  const openFeeExport = useCallback(async (
-    scope: 'visible' | 'filtered' | 'all',
-  ): Promise<void> => {
-    if (!canExportFeeRef.current || exportInFlightRef.current) return
-    exportInFlightRef.current = true
-    try {
-      const sourceRows = scope === 'visible'
-        ? fees
-        : await getAllFeesForExport(scope === 'filtered' ? {
-          source: 'all',
-          search: search.trim() || undefined,
-          fee_type: typeParam,
-          ...feeRangeParams(stripRange),
-          branch_id: branchParam,
-        } : { source: 'all' })
-      // A fetch begun while allowed must not open an export result after the
-      // permission is revoked. The live ref also protects a stale menu callback.
-      if (!canExportFeeRef.current) return
-      if (!sourceRows.length) {
-        notify(tr('no_data_to_export', 'No data to export'), 'error')
-        return
+  const readExpenses = (filters: Parameters<typeof getAllFeesForExport>[0]) => async ({ range, signal, onProgress }: ExportRequest) => {
+    let bounds = {}
+    if (range) {
+      try {
+        bounds = feeRangeParams(range)
+      } catch {
+        throw new Error(tr('export_range_invalid', 'Check the dates and times.'))
       }
-      setExportDialog({
-        rows: buildFeeExportRows(sourceRows, feeTypeLabel, { recorded: tr('expense', 'Expense'), sale: tr('expense_courier_cost', 'Courier cost') }),
-        baseName: scope === 'all' ? 'expenses-all' : scope === 'filtered' ? 'expenses-filtered' : 'expenses-visible',
-      })
-    } catch (error) {
-      if (canExportFeeRef.current) notify(error instanceof Error ? error.message : String(error || ''), 'error')
-    } finally {
-      exportInFlightRef.current = false
     }
-  }, [branchParam, feeTypeLabel, fees, notify, search, stripRange.endDate, stripRange.startDate, stripRange.startTime, stripRange.endTime, tr, typeParam])
+    const answer = await getAllFeesForExport({ source: 'all', ...filters, ...bounds }, { signal, onProgress })
+    const recorded = tr('expense', 'Expense')
+    const rows = buildFeeExportRows(answer.rows, feeTypeLabel, { recorded, sale: tr('expense_courier_cost', 'Courier cost') }).map((row) => ({
+      ...row,
+      date: row.date ? fmtDateOnly(row.date as string) : '',
+      created_at: row.created_at ? fmtDateTime24(row.created_at as string) : '',
+      source: row.source ?? recorded,
+    }))
+    return { rows, total: answer.total, stopped: answer.stopped }
+  }
 
-  const exportItems = useMemo(() => ([
-    { label: tr('export_visible', 'Export visible page'), onClick: () => { void openFeeExport('visible') } },
-    { label: tr('export_filtered_time_range', 'Export all matching filters'), onClick: () => { void openFeeExport('filtered') } },
-    { label: tr('export_all', 'Export all expenses'), onClick: () => { void openFeeExport('all') } },
-  ]), [openFeeExport, tr])
+  const exportSources = (): ExportSource[] => {
+    const searched = search.trim()
+    const picked = [
+      searched ? `"${searched}"` : '',
+      typeFilter.map((value) => feeTypeDisplayName(value, t)).join(', '),
+      branchFilter.map((id) => branches.find((branch) => String(branch.id) === id)?.name || id).join(', '),
+    ].filter(Boolean)
+    return [
+      {
+        id: 'matching',
+        label: tr('export_all_matching', 'All matching'),
+        dated: true,
+        count: loading || loadError ? null : result.total,
+        detail: picked.join(' · '),
+        fileName: picked.length ? 'expenses-filtered' : 'expenses',
+        load: readExpenses({ search: searched || undefined, fee_type: typeParam, branch_id: branchParam }),
+      },
+      // No dates step: this choice holds every date, whatever the page shows.
+      { id: 'all', label: tr('expenses_all', 'All expenses'), fileName: 'expenses', fileRange: { startDate: '', endDate: '' }, load: readExpenses({}) },
+    ]
+  }
 
   const openAdd = () => { if (canAddFee) { setFeeFormLocked(false); setSelected(null); setModal('form') } }
   const openDetail = (fee: FeeRecord) => { setSelected(fee); setModal('detail') }
@@ -891,12 +902,16 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
         rangeActions={(
           <>
             {canExportFee ? <SectionExportAction>
-              <ExportMenu
-                label={tr('export', 'Export')}
-                items={exportItems}
-                iconOnly
-                triggerClassName={`${toolbarIconButtonClassName} !h-10 !min-h-10 !w-10 !rounded-full !border-0 !bg-transparent !p-0`}
-              />
+              <button
+                type="button"
+                className={`${toolbarIconButtonClassName} !h-10 !min-h-10 !w-10 !rounded-full !border-0 !bg-transparent !p-0`}
+                onClick={() => { if (canExportFeeRef.current) setExportOpen(true) }}
+                aria-haspopup="dialog"
+                aria-label={tr('export', 'Export')}
+                title={tr('export', 'Export')}
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+              </button>
             </SectionExportAction> : null}
             <ShiftHistoryModal
               label={<><History className="h-4 w-4" aria-hidden="true" /><span className="sr-only">{tr('shift_history', 'Shift history')}</span></>}
@@ -910,17 +925,21 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
         onRangeChange={setStripRange}
       />
 
-      {exportDialog && canExportFee ? (
+      {exportOpen && canExportFee ? (
         <Suspense fallback={null}>
-          <ExportOptionsDialog
+          <ExportStepsDialog
             title={tr('export_options_title', 'Export options')}
-            fileBaseName={exportDialog.baseName}
-            columns={columnsFromRows(exportDialog.rows)}
-            rows={exportDialog.rows}
+            fileBaseName="expenses"
+            sources={exportSources()}
+            columns={FEE_EXPORT_COLUMNS.map(([key, word, fallback]) => ({ key, label: tr(word, fallback) }))}
             rememberKey="expenses"
+            pageRange={stripRange}
+            showTime
+            continuous
+            canExport={() => canExportFeeRef.current}
             t={t}
             notify={notify}
-            onClose={() => setExportDialog(null)}
+            onClose={() => setExportOpen(false)}
           />
         </Suspense>
       ) : null}

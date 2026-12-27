@@ -45,7 +45,9 @@ for (const { file, visibleRows } of tabs) {
   assert.match(bulkBlock, /redo: async \(\) => \{\s*if \(!canBulkContactsRef\.current\) throw new Error/, `${file} bulk redo rechecks the current override`)
 
   assert.match(source, /const canExportContacts = can\('contacts', 'export'\)/, `${file} keeps export on its distinct action`)
-  assert.match(source, new RegExp(`${visibleRows}\\.map\\(`), `${file} export still uses visible rows rather than contact selection`)
+  // The file is every row the filters match, read from the server, not the rows on screen.
+  assert.equal(source.includes(`${visibleRows}.map(`), false, `${file} export does not stop at the rows on screen`)
+  assert.match(source, /getContactExport\('/, `${file} export reads every matching row`)
 }
 
 const modal = fs.readFileSync(new URL('../src/components/contacts/ContactImportModal.tsx', import.meta.url), 'utf8')

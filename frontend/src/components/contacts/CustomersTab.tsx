@@ -1,7 +1,8 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { consumeLongPressClick, createLongPressHandlers } from '../../utils/longPress.ts'
-import { columnsFromRows } from '../../utils/exportOptions.ts'
+import type { ExportSource } from '../shared/ExportStepsDialog.tsx'
+import type { ExportRequest } from '../../utils/exportSteps.ts'
 import type { ComponentProps } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
@@ -294,7 +295,13 @@ const ContactImportModal = lazyRetry(() => import('./ContactImportModal'), 'cust
 const CustomerGenderRestorationModal = lazyRetry(() => import('./CustomerGenderRestorationModal'), 'customers-gender-restoration')
 const CustomerFormModal = lazyRetry(() => import('./CustomerFormModal'), 'customers-form-modal')
 const CustomerPurchasesReportModal = lazyRetry(() => import('./CustomerPurchasesReportModal'), 'customers-purchases-report')
-const ExportOptionsDialog = lazyRetry(() => import('../shared/ExportOptionsDialog'), 'customers-export-options')
+const ExportStepsDialog = lazyRetry(() => import('../shared/ExportStepsDialog.tsx'), 'customers-export-steps')
+
+// The columns of the file, in order: the row's key, then the pack's word for it.
+const CUSTOMER_EXPORT_COLUMNS = [
+  ['Name', 'name', 'Name'], ['Membership_Number', 'membership_number', 'Membership number'], ['Phone', 'phone', 'Phone'], ['Email', 'email', 'Email'],
+  ['Gender', 'gender', 'Gender'], ['Options', 'contact_options_title', 'Contact options'], ['Notes', 'notes', 'Notes'], ['Created', 'col_added', 'Added'],
+] as const
 // Loaded on open like every other modal here: the field history is a rare
 // read, and its float pulls the shared change table with it.
 const EntityRecordsFloat = lazyRetry(() => import('../shared/EntityRecordsFloat.tsx'), 'customers-records-float')
@@ -343,6 +350,9 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
   // Client-side export gated by the modeled 'contacts:export' action, matching
   // the Suppliers/Delivery tabs and the Products precedent.
   const canExportContacts = can('contacts', 'export')
+  const canRef = useRef(can)
+  canRef.current = can
+  const mayExport = () => canRef.current('contacts', 'export')
   const canViewFinancialHistory = can('contacts', 'financial_history')
   // See the note on the records float at the bottom of this file.
   const canReadFieldHistory = getPermissionTier('audit_log') === 'full'
@@ -542,8 +552,8 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
     setSelectedIds((current) => current.size ? new Set<number>() : current)
     setModal((current) => current === 'import' ? null : current)
   }, [canImportContacts, setSelectedIds])
-  // H1+X5 (Part 402): exports go through the shared options dialog.
-  const [exportDialog, setExportDialog] = useState<{ rows: Array<Record<string, unknown>>; baseName: string } | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
+  useEffect(() => { setExportOpen(false) }, [canExportContacts, user?.id])
   // 11.1/11.2 (B6): in select mode a cell click toggles the row; out of it
   // the cell keeps opening the detail panel (long-press enters the mode).
   const handleContactCellClick = (customer: CustomerRow) => {
@@ -1058,6 +1068,68 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
     }
   }
 
+  const customerExportRows = (rows: CustomerRow[]) => rows.map((customer) => {
+    const gender = String(customer.gender || '').toLowerCase()
+    return {
+      Name: customer.name || '',
+      Membership_Number: customer.membership_number || '',
+      Phone: customer.phone || '',
+      Email: customer.email || '',
+      Gender: ['male', 'female', 'other'].includes(gender) ? tr(t, gender, gender) : customer.gender || '',
+      Options: parseContactOptions(customer.address).map((option) => `[${option.label || tr(t, 'option', 'Option')}] ${[option.name, option.phone, option.email, option.address].filter(Boolean).join(' | ')}`).join(' || '),
+      Notes: customer.notes || '',
+      Created: customer.created_at ? fmtDateTime24(customer.created_at) : '',
+    }
+  })
+
+  const readCustomerExport = async ({ signal, onProgress }: ExportRequest) => {
+    try {
+      const { sort, dir, ...filters } = customerFilters
+      const answer = await (await loadContactReadTransportModule()).getContactExport('customers', filters, { sort, dir }, { signal, onProgress })
+      return {
+        ...answer,
+        rows: customerExportRows(answer.rows as CustomerRow[]),
+        stillCurrent: () => {
+          if (answer.stillCurrent()) return true
+          notify(tr(t, 'export_stopped', 'Export stopped. No file was saved.'), 'error')
+          return false
+        },
+      }
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 'export_unavailable') throw new Error(tr(t, 'export_not_available', 'Export is not available yet.'))
+      if ((error as { name?: unknown } | null)?.name === 'AbortError') throw new Error('')
+      throw error
+    }
+  }
+
+  const exportSources = (): ExportSource[] => {
+    const searched = deferredSearch.trim()
+    const picked = [
+      searched ? `"${searched}"` : '',
+      genderPicks.map((value) => (value === 'unspecified' ? tr(t, 'no_gender', 'No gender') : tr(t, value, value))).join(', '),
+      yearFilter === 'all' ? '' : monthFilter === 'all' ? yearFilter : `${monthFilter.padStart(2, '0')}/${yearFilter}`,
+    ].filter(Boolean)
+    const ticked = customers.filter((customer) => selectedIds.has(Number(customer.id)))
+    return [
+      {
+        id: 'matching',
+        label: tr(t, 'export_all_matching', 'All matching'),
+        detail: picked.join(' · '),
+        count: refreshing || loadError || search !== deferredSearch ? null : customerTotal,
+        fileName: picked.length ? 'customers-filtered' : 'customers',
+        load: readCustomerExport,
+      },
+      // A ticked row this page does not hold cannot be written, so the file is refused rather than cut.
+      ...(selectedIds.size ? [{
+        id: 'selected',
+        label: tr(t, 'selected', 'Selected'),
+        count: ticked.length,
+        fileName: 'customers-selected',
+        load: async () => ({ rows: customerExportRows(ticked), total: selectedIds.size, stopped: ticked.length < selectedIds.size }),
+      }] : []),
+    ]
+  }
+
   const sectionChips: Array<{ key: CustomerSection; label: string; icon: typeof List }> = [
     { key: 'directory', label: tr(t, 'customer_directory', 'Directory'), icon: List },
     ...(canViewFinancialHistory ? [{ key: 'invoices' as const, label: tr(t, 'invoices', 'Invoices'), icon: Receipt }] : []),
@@ -1092,25 +1164,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
               label: tr(t, 'export', 'Export'),
               color: 'green',
               icon: <Upload className="h-4 w-4 shrink-0" />,
-              // H1+X5 (Part 402): opens the shared options dialog (column
-              // chooser + CSV/Excel/PDF) with the same readable rows the
-              // old direct xlsx download built.
-              onClick: () => {
-                const rows = visibleCustomers.map((customer) => {
-                  const options = parseContactOptions(customer.address)
-                  return {
-                    Name: customer.name || '',
-                    Membership_Number: customer.membership_number || '',
-                    Phone: customer.phone || '',
-                    Email: customer.email || '',
-                    Gender: customer.gender || '',
-                    Options: options.map((option) => `[${option.label || 'Option'}] ${[option.name, option.phone, option.email, option.address].filter(Boolean).join(' | ')}`).join(' || '),
-                    Notes: customer.notes || '',
-                    Created: customer.created_at || '',
-                  }
-                })
-                setExportDialog({ rows, baseName: 'customers' })
-              },
+              onClick: () => { if (mayExport()) setExportOpen(true) },
             }] : []),
           ] as PortalMenuItem[]),
   })
@@ -1500,17 +1554,18 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
           />
         </Suspense>
       ) : null}
-      {exportDialog ? (
+      {exportOpen && canExportContacts ? (
         <Suspense fallback={null}>
-          <ExportOptionsDialog
+          <ExportStepsDialog
             title={t('export_options_title') || 'Export options'}
-            fileBaseName={exportDialog.baseName}
-            columns={columnsFromRows(exportDialog.rows)}
-            rows={exportDialog.rows}
+            fileBaseName="customers"
+            sources={exportSources()}
+            columns={CUSTOMER_EXPORT_COLUMNS.map(([key, word, fallback]) => ({ key, label: tr(t, word, fallback) }))}
             rememberKey="contacts-customers"
+            canExport={mayExport}
             t={t}
             notify={notify}
-            onClose={() => setExportDialog(null)}
+            onClose={() => setExportOpen(false)}
           />
         </Suspense>
       ) : null}

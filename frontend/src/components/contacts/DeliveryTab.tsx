@@ -5,7 +5,8 @@ import { deliveryBulkDeleteMessage, isDeliveryHasSalesRefusal, localizeDeliveryH
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { contactWriteAccess, isContactFormAllowed } from './contactWriteAccess.ts'
 import { consumeLongPressClick, createLongPressHandlers } from '../../utils/longPress.ts'
-import { columnsFromRows } from '../../utils/exportOptions.ts'
+import type { ExportSource } from '../shared/ExportStepsDialog.tsx'
+import type { ExportRequest } from '../../utils/exportSteps.ts'
 import type { ComponentProps } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
@@ -59,7 +60,13 @@ import { undoNeedsHiddenValue } from '../../utils/hiddenValueUndo.ts'
 
 const ContactImportModal = lazyRetry(() => import('./ContactImportModal'), 'delivery-contact-import')
 const DeliveryContactReportModal = lazyRetry(() => import('./DeliveryContactReportModal'), 'delivery-contact-report')
-const ExportOptionsDialog = lazyRetry(() => import('../shared/ExportOptionsDialog'), 'delivery-export-options')
+const ExportStepsDialog = lazyRetry(() => import('../shared/ExportStepsDialog.tsx'), 'delivery-export-steps')
+
+// The columns of the file, in order: the row's key, then the pack's word for it.
+const DELIVERY_EXPORT_COLUMNS = [
+  ['Name', 'name', 'Name'], ['Phone', 'phone', 'Phone'], ['Area', 'area_zone', 'Area / Zone'], ['ContactOptions', 'contact_options_title', 'Contact options'],
+  ['Gender', 'gender', 'Gender'], ['Notes', 'notes', 'Notes'], ['Created', 'col_added', 'Added'],
+] as const
 // Loaded on open like every other modal here: the field history is a rare
 // read, and its float pulls the shared change table with it.
 const EntityRecordsFloat = lazyRetry(() => import('../shared/EntityRecordsFloat.tsx'), 'delivery-records-float')
@@ -537,6 +544,9 @@ function DeliveryTab({ t, notify, active = true, initialSearch, actionHost }: De
   // Client-side export gated by the modeled 'contacts:export' action, matching
   // the Customers/Suppliers tabs and the Products precedent.
   const canExportContacts = can('contacts', 'export')
+  const canRef = useRef(can)
+  canRef.current = can
+  const mayExport = () => canRef.current('contacts', 'export')
   const canViewFinancialHistory = can('contacts', 'financial_history')
 
   const { syncChannel } = useSync()
@@ -691,8 +701,8 @@ function DeliveryTab({ t, notify, active = true, initialSearch, actionHost }: De
     setSelectedIds((current) => current.size ? new Set<number>() : current)
     setModal((current) => current === 'import' ? null : current)
   }, [canImportContacts, setSelectedIds])
-  // H1+X5 (Part 402): exports go through the shared options dialog.
-  const [exportDialog, setExportDialog] = useState<{ rows: Array<Record<string, unknown>>; baseName: string } | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
+  useEffect(() => { setExportOpen(false) }, [canExportContacts, user?.id])
   // 11.1/11.2 (B6): in select mode a cell click toggles the row; out of it
   // the cell keeps opening the detail panel (long-press enters the mode).
   const handleContactCellClick = (contact: DeliveryContact) => {
@@ -1122,6 +1132,69 @@ function DeliveryTab({ t, notify, active = true, initialSearch, actionHost }: De
     }
   }
 
+  const contactExportRows = (rows: DeliveryContact[]) => rows.map((contact) => {
+    const gender = String(contact.gender || '').toLowerCase()
+    const options = parseDeliveryOptions(contact.address)
+    const primaryOption = getPrimaryContactOption(options, { fallback: { name: contact.name || '', phone: contact.phone || '', area: contact.area || '' } })
+    return {
+      Name: contact.name || '',
+      Phone: primaryOption.phone || contact.phone || '',
+      Area: primaryOption.area || contact.area || '',
+      ContactOptions: buildContactOptionSummary(options, { mode: 'area' }),
+      Gender: ['male', 'female', 'other'].includes(gender) ? tr(gender, gender) : contact.gender || '',
+      Notes: contact.notes || '',
+      Created: contact.created_at ? fmtDateTime24(contact.created_at) : '',
+    }
+  })
+
+  const readDeliveryExport = async ({ signal, onProgress }: ExportRequest) => {
+    try {
+      const { sort, dir, page, pageSize, ...filters } = deliveryQuery
+      const answer = await (await loadContactReadTransportModule()).getContactExport('delivery-contacts', filters, { sort, dir }, { signal, onProgress })
+      return {
+        ...answer,
+        rows: contactExportRows(answer.rows as DeliveryContact[]),
+        stillCurrent: () => {
+          if (answer.stillCurrent()) return true
+          notify(tr('export_stopped', 'Export stopped. No file was saved.'), 'error')
+          return false
+        },
+      }
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 'export_unavailable') throw new Error(tr('export_not_available', 'Export is not available yet.'))
+      if ((error as { name?: unknown } | null)?.name === 'AbortError') throw new Error('')
+      throw error
+    }
+  }
+
+  const exportSources = (): ExportSource[] => {
+    const searched = deferredSearch.trim()
+    const picked = [
+      searched ? `"${searched}"` : '',
+      genderPicks.map((value) => (value === 'unspecified' ? tr('no_gender', 'No gender') : tr(value, value))).join(', '),
+      yearFilter === 'all' ? '' : monthFilter === 'all' ? yearFilter : `${monthFilter.padStart(2, '0')}/${yearFilter}`,
+    ].filter(Boolean)
+    const ticked = contacts.filter((contact) => selectedIds.has(Number(contact.id)))
+    return [
+      {
+        id: 'matching',
+        label: tr('export_all_matching', 'All matching'),
+        detail: picked.join(' · '),
+        count: refreshing || loadError || search !== deferredSearch ? null : deliveryTotal,
+        fileName: picked.length ? 'delivery-contacts-filtered' : 'delivery-contacts',
+        load: readDeliveryExport,
+      },
+      // A ticked row this page does not hold cannot be written, so the file is refused rather than cut.
+      ...(selectedIds.size ? [{
+        id: 'selected',
+        label: tr('selected', 'Selected'),
+        count: ticked.length,
+        fileName: 'delivery-contacts-selected',
+        load: async () => ({ rows: contactExportRows(ticked), total: selectedIds.size, stopped: ticked.length < selectedIds.size }),
+      }] : []),
+    ]
+  }
+
   const pageActions = contactPageActions({
     manageLabel: tr('manage', 'Manage', 'គ្រប់គ្រង'),
     add: canAddContact ? { label: tr('add_delivery_contact', 'Add Delivery', 'បន្ថែមអ្នកដឹកជញ្ជូន'), short: tr('add', 'Add', 'បន្ថែម'), onClick: () => { setSelected(null); setModal('form') } } : null,
@@ -1131,26 +1204,7 @@ function DeliveryTab({ t, notify, active = true, initialSearch, actionHost }: De
               label: tr('export', 'Export', 'នាំចេញ'),
               color: 'green',
               icon: <Upload className="h-4 w-4 shrink-0" />,
-              onClick: async () => {
-                const rows = visibleContacts.map(c => {
-                  const options = parseDeliveryOptions(c.address)
-                  const primaryOption = getPrimaryContactOption(options, {
-                    fallback: { name: c.name || '', phone: c.phone || '', area: c.area || '' },
-                  })
-                  return {
-                    Name: c.name || '',
-                    Phone: primaryOption.phone || c.phone || '',
-                    Area: primaryOption.area || c.area || '',
-                    ContactOptions: buildContactOptionSummary(options, { mode: 'area' }),
-                    Gender: c.gender || '',
-                    Notes: c.notes || '',
-                    Created: c.created_at || '',
-                  }
-                })
-                // H1+X5 (Part 402): shared options dialog instead of a
-                // fixed xlsx download.
-                setExportDialog({ rows, baseName: 'delivery-contacts' })
-              },
+              onClick: () => { if (mayExport()) setExportOpen(true) },
             }] : []),
           ] as PortalMenuItem[]),
   })
@@ -1446,17 +1500,18 @@ function DeliveryTab({ t, notify, active = true, initialSearch, actionHost }: De
           />
         </Suspense>
       ) : null}
-      {exportDialog ? (
+      {exportOpen && canExportContacts ? (
         <Suspense fallback={null}>
-          <ExportOptionsDialog
+          <ExportStepsDialog
             title={t('export_options_title') || 'Export options'}
-            fileBaseName={exportDialog.baseName}
-            columns={columnsFromRows(exportDialog.rows)}
-            rows={exportDialog.rows}
+            fileBaseName="delivery-contacts"
+            sources={exportSources()}
+            columns={DELIVERY_EXPORT_COLUMNS.map(([key, word, fallback]) => ({ key, label: tr(word, fallback) }))}
             rememberKey="contacts-delivery"
+            canExport={mayExport}
             t={t}
             notify={notify}
-            onClose={() => setExportDialog(null)}
+            onClose={() => setExportOpen(false)}
           />
         </Suspense>
       ) : null}

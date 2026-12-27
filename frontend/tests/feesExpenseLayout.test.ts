@@ -66,13 +66,13 @@ assert.match(page, /<StatsStrip[\s\S]*?iconOnly[\s\S]*?compactRange/, 'Stats/dat
 assert.match(page, /toolbarIconButtonClassName/, 'Export, Shift history and labels use the shared icon-only toolbar height contract')
 assert.match(page, /aria-label=\{tr\('add_fee', 'Add Expense'\)\}/)
 assert.match(page, /border-blue-600 bg-blue-600 text-white/, 'Add Expense is the solid blue plus action beside the pager')
-assert.match(page, /<ExportMenu[\s\S]*?iconOnly/, 'Export is icon-only with its accessible label retained')
+assert.match(page, /aria-haspopup="dialog"\s+aria-label=\{tr\('export', 'Export'\)\}[\s\S]*?<Download/, 'Export is icon-only with its accessible label retained')
 assert.equal((page.match(/<PaginationControls/g) || []).length, 1, 'ONE pager element is built from the one result')
 assert.match(page, /<TopPager>\{pager\}<\/TopPager>/, 'it is mounted above the results (passive top instance)')
 assert.match(page, /\r?\n\s+\{pager\}\r?\n/, 'and again below them, from the same element')
 assert.equal((page.match(/compactCentered/g) || []).length, 1, 'the one pager element (top and bottom) uses the centered compact geometry')
 const pagerRow = page.slice(page.indexOf('<ToolbarPagerRow'), page.indexOf('</ToolbarPagerRow>'))
-assert.match(page.slice(page.indexOf('rangeActions={'), page.indexOf('range={stripRange}')), /<ExportMenu[\s\S]*<ShiftHistoryModal[\s\S]*<History[\s\S]*sr-only[\s\S]*tr\('shift_history', 'Shift history'\)/, 'the clock ends the date row and is named for the shift list it opens')
+assert.match(page.slice(page.indexOf('rangeActions={'), page.indexOf('range={stripRange}')), /setExportOpen\(true\)[\s\S]*<ShiftHistoryModal[\s\S]*<History[\s\S]*sr-only[\s\S]*tr\('shift_history', 'Shift history'\)/, 'the clock ends the date row and is named for the shift list it opens')
 assert.match(pagerRow, /leading=\{canEditFee[\s\S]*aria-label=\{tr\('manage_expense_labels'[\s\S]*<Tags/, 'Labels is an accessible icon action at the left')
 assert.match(pagerRow, /<TopPager>\{pager\}<\/TopPager>/, 'the shared row centers the (top instance of the) compact pager between the action tracks')
 assert.match(page, /group\.rows\.map\(\(fee\)/, 'desktop and mobile render day-group rows')
@@ -378,7 +378,7 @@ console.log('PASS expense grouping, detail actions, guarded delete/cancel and ac
       'api/feesTransport.ts': {
         getFees: async (params: Record<string, unknown>) => { listCalls.push(params); return { fees: rows, total: rows.length, limit: 20, offset: 0, summary: [] } },
         getFeesReport: async (params: Record<string, unknown>) => { reportCalls.push(params); return {} },
-        getAllFeesForExport: async (params: Record<string, unknown>) => { exportCalls.push(params); return rows },
+        getAllFeesForExport: async (params: Record<string, unknown>) => { exportCalls.push(params); return { rows, total: rows.length, stopped: false } },
         getFeeTypes: async () => ({ types: [{ id: 1, name: 'Rent', value: 'Rent', builtin: false, registered: true, archived: false }] }),
       },
       'api/branchTransport.ts': { getBranches: async () => [{ id: 1, name: 'Main', is_active: true }, { id: 2, name: 'Second', is_active: true }] },
@@ -417,9 +417,12 @@ console.log('PASS expense grouping, detail actions, guarded delete/cancel and ac
 
     const trigger = () => surface.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'Export', 'Export')
     await surface.click(trigger())
-    await surface.click(surface.find((n) => n.tagName === 'BUTTON' && n.textContent === 'Export all matching filters', 'filtered export'))
+    const stepButton = () => surface.find((n) => n.tagName === 'BUTTON' && n.textContent.startsWith('Check'), 'the Check step')
+    await surface.settle({ until: () => surface.findAll((n) => n.tagName === 'BUTTON' && n.textContent.startsWith('Check')).length > 0, waitingFor: 'the export window' })
+    await surface.click(stepButton())
     assert.equal(exportCalls.at(-1)?.fee_type, '["delivery","Rent"]')
     assert.equal(exportCalls.at(-1)?.branch_id, '["1","2"]', 'the export asks exactly what the list asks')
+    await surface.click(surface.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'Close', 'close the export window'))
 
     if (!surface.findAll(byAttr('data-filter-menu-section', 'type')).length) await surface.click(filters())
     await pick('type', 'fee_type_delivery')

@@ -749,7 +749,7 @@ for (const [name, source] of [['Customers', customers], ['Suppliers', suppliers]
   // helpers load inside the dialog on Export click (pinned in the Sales
   // block), so the tabs themselves must not import them at all.
   assert.doesNotMatch(source, /from '\.\.\/\.\.\/utils\/xlsxExport/, `${name} contacts tab should not load XLSX helpers before export intent`)
-  assert.match(source, /const ExportOptionsDialog = lazyRetry\(\(\) => import\('\.\.\/shared\/ExportOptionsDialog'\)/, `${name} contacts export goes through the lazy shared options dialog`)
+  assert.match(source, /const ExportStepsDialog = lazyRetry\(\(\) => import\('\.\.\/shared\/ExportStepsDialog\.tsx'\)/, `${name} contacts export goes through the lazy shared export window`)
 }
 assert.doesNotMatch(sales, /import \{ downloadCSV \} from '\.\.\/\.\.\/utils\/csv'/, 'Sales route should not load CSV export helpers before export intent')
 // H1+X5 (Part 401): Sales no longer downloads directly -- every export scope

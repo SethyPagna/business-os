@@ -4,6 +4,7 @@ import { filterSelectableCustomerRows } from '../utils/customerIdentity.ts'
 import { salesCustomerPickerFallbackMatches } from './customerPickerMatch.ts'
 import { assertActorReadScope, captureActorReadScope, invalidateActorReadChannel, isActorReadScopeCurrent, type ActorReadScope } from './actorReadScope.ts'
 import { getSyncServerUrl } from './httpState.ts'
+import type { ExportAnswer, ExportRequest } from '../utils/exportSteps.ts'
 
 type ContactTableName = 'customers' | 'suppliers' | 'delivery_contacts'
 
@@ -264,6 +265,46 @@ export function getSuppliers(params: QueryParams = {}): Promise<unknown> {
 // by the contacts_suppliers permission like the rest of /suppliers.
 export function getSupplierPurchases(id: number | string, params: QueryParams = {}): Promise<unknown> {
   return apiFetch('GET', appendQuery(`/api/suppliers/${encodeURIComponent(String(id))}/purchases`, buildQueryString(params)))
+}
+
+export type ContactExportList = 'customers' | 'suppliers' | 'delivery-contacts'
+
+const EXPORT_PAGE_SIZE = 500
+
+/**
+ * Every contact the list's filters match, read from the export route page by page, then put in the order of the list on screen: the rows
+ * on screen are never the file. A server without the route throws with the code 'export_unavailable'. `stillCurrent` is false once this
+ * list changed on this device after it was read.
+ */
+export async function getContactExport(
+  list: ContactExportList,
+  filters: QueryParams,
+  order: { sort?: unknown; dir?: unknown },
+  { signal, onProgress }: Pick<ExportRequest, 'signal' | 'onProgress'>,
+): Promise<ExportAnswer & { stillCurrent: () => boolean }> {
+  const { readAllByCursor } = await import('../utils/exportSteps.ts')
+  const scope = captureActorReadScope(list === 'delivery-contacts' ? DELIVERY_CONTACT_READ.routeKey : list)
+  const answer = await readAllByCursor<Record<string, unknown>>(async (after, stop) => {
+    const query = buildQueryString({ ...filters, after: after ?? undefined, limit: EXPORT_PAGE_SIZE })
+    let data: { items?: unknown; next_after?: unknown; total?: number | null }
+    try {
+      data = await apiFetch('GET', appendQuery(`/api/${list}/export`, query), undefined, undefined, { signal: stop })
+    } catch (error) {
+      if (Number((error as { status?: unknown } | null)?.status) !== 404) throw error
+      throw Object.assign(new Error('export_unavailable'), { code: 'export_unavailable' })
+    }
+    assertActorReadScope(scope)
+    return { rows: Array.isArray(data?.items) ? data.items as Array<Record<string, unknown>> : [], next: data?.next_after == null ? null : String(data.next_after), total: data?.total }
+  }, (row) => Number(row.id), { signal, onProgress })
+  const byName = order.sort === 'name'
+  const direction = order.dir === 'desc' ? -1 : 1
+  const key = (row: Record<string, unknown>) => String((byName ? row.name : row.created_at) ?? '').toLowerCase()
+  const rows = [...answer.rows].sort((left, right) => {
+    const a = key(left)
+    const b = key(right)
+    return a === b ? Number(left.id) - Number(right.id) : (a < b ? -1 : 1) * direction
+  })
+  return { ...answer, rows, stillCurrent: () => isActorReadScopeCurrent(scope) }
 }
 
 export function getDeliveryContacts(params: QueryParams = {}): Promise<unknown> {

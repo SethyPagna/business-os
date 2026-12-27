@@ -112,10 +112,9 @@ check('Expenses export covers visible, filtered-all, and all-record scopes with 
   // E1-F: every request carries the rows already loaded as its offset (the same number `offset += PAGE` gave), so a switch flipped
   // mid-export keeps paging; the cursor itself is pinned in feesExportCursor.test.ts.
   assert.match(feesTransportSource, /offset: all\.length/)
-  assert.match(feesPageSource, /openFeeExport\('visible'\)/)
-  assert.match(feesPageSource, /openFeeExport\('filtered'\)/)
-  assert.match(feesPageSource, /openFeeExport\('all'\)/)
-  assert.match(feesPageSource, /<ExportOptionsDialog/)
+  // One window: the filtered list or every expense. A page on screen alone is a cut file, so it is no choice.
+  assert.match(feesPageSource, /<ExportStepsDialog/)
+  assert.equal(/openFeeExport|ExportOptionsDialog/.test(feesPageSource), false)
 })
 
 check('Expenses keeps reliable filtered paging and responsive dense rows', () => {

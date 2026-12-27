@@ -7,7 +7,8 @@ import { contactWriteAccess, isContactFormAllowed } from './contactWriteAccess.t
 import { supplierFoldNotice } from './supplierFoldNotice.ts'
 import { contactBulkKeptMessage, isContactHistoryRefusal, localizeContactHistoryRefusal } from './deliveryRefusal'
 import { consumeLongPressClick, createLongPressHandlers } from '../../utils/longPress.ts'
-import { columnsFromRows } from '../../utils/exportOptions.ts'
+import type { ExportSource } from '../shared/ExportStepsDialog.tsx'
+import type { ExportRequest } from '../../utils/exportSteps.ts'
 import type { ComponentProps } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
@@ -68,7 +69,13 @@ const SupplierPurchasesModal = lazyRetry(() => import('./SupplierPurchasesModal'
 // chunk, which in turn lazy-loads each report). Only fetched when the
 // Invoices section is opened.
 const SupplierInvoicesSection = lazyRetry(() => import('./SupplierInvoicesSection'), 'suppliers-invoices-section')
-const ExportOptionsDialog = lazyRetry(() => import('../shared/ExportOptionsDialog'), 'suppliers-export-options')
+const ExportStepsDialog = lazyRetry(() => import('../shared/ExportStepsDialog.tsx'), 'suppliers-export-steps')
+
+// The columns of the file, in order: the row's key, then the pack's word for it.
+const SUPPLIER_EXPORT_COLUMNS = [
+  ['Name', 'name', 'Name'], ['Phone', 'phone', 'Phone'], ['Email', 'email', 'Email'], ['Company', 'company', 'Company'], ['ContactPerson', 'contact_person', 'Contact Person'],
+  ['Address', 'address', 'Address'], ['ContactOptions', 'contact_options_title', 'Contact options'], ['Gender', 'gender', 'Gender'], ['Notes', 'notes', 'Notes'], ['Created', 'col_added', 'Added'],
+] as const
 // Loaded on open like every other modal here: the field history is a rare
 // read, and its float pulls the shared change table with it.
 const EntityRecordsFloat = lazyRetry(() => import('../shared/EntityRecordsFloat.tsx'), 'suppliers-records-float')
@@ -542,6 +549,9 @@ function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: S
   // enforces the stated policy (review-tier cannot export) and matches the
   // modeled 'contacts:export' action + the Products/Customers/Delivery tabs.
   const canExportContacts = can('contacts', 'export')
+  const canRef = useRef(can)
+  canRef.current = can
+  const mayExport = () => canRef.current('contacts', 'export')
 
   const { syncChannel } = useSync()
   const loadRequestRef = useRef(0)
@@ -709,8 +719,8 @@ function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: S
     setSelectedIds((current) => current.size ? new Set<number>() : current)
     setModal((current) => current === 'import' ? null : current)
   }, [canImportContacts, setSelectedIds])
-  // H1+X5 (Part 402): exports go through the shared options dialog.
-  const [exportDialog, setExportDialog] = useState<{ rows: Array<Record<string, unknown>>; baseName: string } | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
+  useEffect(() => { setExportOpen(false) }, [canExportContacts, user?.id])
   // 11.1/11.2 (B6): in select mode a cell click toggles the row; out of it
   // the cell keeps opening the detail panel (long-press enters the mode).
   const handleContactCellClick = (supplier: SupplierRow) => {
@@ -1195,6 +1205,74 @@ function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: S
       })}
     </ChipRail>
   )
+  const supplierExportRows = (rows: SupplierRow[]) => rows.map((supplier) => {
+    const gender = String(supplier.gender || '').toLowerCase()
+    const options = parseStoredContactOptions(supplier.address, { legacyField: 'address' })
+    const primaryOption = getPrimaryContactOption(options, {
+      fallback: { name: supplier.contact_person || '', phone: supplier.phone || '', email: supplier.email || '', address: '' },
+    })
+    return {
+      Name: supplier.name || '',
+      Phone: primaryOption.phone || supplier.phone || '',
+      Email: primaryOption.email || supplier.email || '',
+      Company: supplier.company || '',
+      ContactPerson: primaryOption.name || supplier.contact_person || '',
+      Address: primaryOption.address || '',
+      ContactOptions: buildContactOptionSummary(options),
+      Gender: ['male', 'female', 'other'].includes(gender) ? tr(gender, gender) : supplier.gender || '',
+      Notes: supplier.notes || '',
+      Created: supplier.created_at ? fmtDateTime24(supplier.created_at) : '',
+    }
+  })
+
+  const readSupplierExport = async ({ signal, onProgress }: ExportRequest) => {
+    try {
+      const { sort, dir, page, pageSize, ...filters } = supplierQuery
+      const answer = await (await loadContactReadTransportModule()).getContactExport('suppliers', filters, { sort, dir }, { signal, onProgress })
+      return {
+        ...answer,
+        rows: supplierExportRows(answer.rows as SupplierRow[]),
+        stillCurrent: () => {
+          if (answer.stillCurrent()) return true
+          notify(tr('export_stopped', 'Export stopped. No file was saved.'), 'error')
+          return false
+        },
+      }
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 'export_unavailable') throw new Error(tr('export_not_available', 'Export is not available yet.'))
+      if ((error as { name?: unknown } | null)?.name === 'AbortError') throw new Error('')
+      throw error
+    }
+  }
+
+  const exportSources = (): ExportSource[] => {
+    const searched = deferredSearch.trim()
+    const picked = [
+      searched ? `"${searched}"` : '',
+      genderPicks.map((value) => (value === 'unspecified' ? tr('no_gender', 'No gender') : tr(value, value))).join(', '),
+      yearFilter === 'all' ? '' : monthFilter === 'all' ? yearFilter : `${monthFilter.padStart(2, '0')}/${yearFilter}`,
+    ].filter(Boolean)
+    const ticked = suppliers.filter((supplier) => selectedIds.has(Number(supplier.id)))
+    return [
+      {
+        id: 'matching',
+        label: tr('export_all_matching', 'All matching'),
+        detail: picked.join(' · '),
+        count: refreshing || loadError || search !== deferredSearch ? null : supplierTotal,
+        fileName: picked.length ? 'suppliers-filtered' : 'suppliers',
+        load: readSupplierExport,
+      },
+      // A ticked row this page does not hold cannot be written, so the file is refused rather than cut.
+      ...(selectedIds.size ? [{
+        id: 'selected',
+        label: tr('selected', 'Selected'),
+        count: ticked.length,
+        fileName: 'suppliers-selected',
+        load: async () => ({ rows: supplierExportRows(ticked), total: selectedIds.size, stopped: ticked.length < selectedIds.size }),
+      }] : []),
+    ]
+  }
+
   const pageActions = contactPageActions({
     manageLabel: tr('manage', 'Manage', 'គ្រប់គ្រង'),
     add: canAddContact ? { label: tr('add_supplier', 'Add Supplier', 'បន្ថែមអ្នកផ្គត់ផ្គង់'), short: tr('add', 'Add', 'បន្ថែម'), onClick: () => { setSelected(null); setModal('form') } } : null,
@@ -1204,36 +1282,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: S
               label: tr('export', 'Export', 'នាំចេញ'),
               color: 'green',
               icon: <Upload className="h-4 w-4 shrink-0" />,
-              onClick: async () => {
-                const rows = visibleSuppliers.map((supplier) => ({
-                  ...(() => {
-                    const options = parseStoredContactOptions(supplier.address, { legacyField: 'address' })
-                    const primaryOption = getPrimaryContactOption(options, {
-                      fallback: {
-                        name: supplier.contact_person || '',
-                        phone: supplier.phone || '',
-                        email: supplier.email || '',
-                        address: '',
-                      },
-                    })
-                    return {
-                  Name: supplier.name || '',
-                  Phone: primaryOption.phone || supplier.phone || '',
-                  Email: primaryOption.email || supplier.email || '',
-                  Company: supplier.company || '',
-                  ContactPerson: primaryOption.name || supplier.contact_person || '',
-                  Address: primaryOption.address || '',
-                  ContactOptions: buildContactOptionSummary(options),
-                  Gender: supplier.gender || '',
-                  Notes: supplier.notes || '',
-                  Created: supplier.created_at || '',
-                    }
-                  })(),
-                }))
-                // H1+X5 (Part 402): shared options dialog instead of a
-                // fixed xlsx download.
-                setExportDialog({ rows, baseName: 'suppliers' })
-              },
+              onClick: () => { if (mayExport()) setExportOpen(true) },
             }] : []),
           ] as PortalMenuItem[]),
   })
@@ -1580,17 +1629,18 @@ function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: S
           />
         </Suspense>
       ) : null}
-      {exportDialog ? (
+      {exportOpen && canExportContacts ? (
         <Suspense fallback={null}>
-          <ExportOptionsDialog
+          <ExportStepsDialog
             title={t('export_options_title') || 'Export options'}
-            fileBaseName={exportDialog.baseName}
-            columns={columnsFromRows(exportDialog.rows)}
-            rows={exportDialog.rows}
+            fileBaseName="suppliers"
+            sources={exportSources()}
+            columns={SUPPLIER_EXPORT_COLUMNS.map(([key, word, fallback]) => ({ key, label: tr(word, fallback) }))}
             rememberKey="contacts-suppliers"
+            canExport={mayExport}
             t={t}
             notify={notify}
-            onClose={() => setExportDialog(null)}
+            onClose={() => setExportOpen(false)}
           />
         </Suspense>
       ) : null}
