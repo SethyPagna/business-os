@@ -28,7 +28,9 @@ function wranglerStringArray(key, file = 'wrangler.toml') {
   const text = readConfig(file)
   const start = text.indexOf(`${key} = [`)
   if (start < 0) throw new Error(`${file} declares no ${key}`)
-  const body = text.slice(start, text.indexOf('\n]', start)).split('\n').map((line) => line.replace(/^\s*#.*$/, '')).join('\n')
+  // An array written on one line ends there, not at the next array's "]" line.
+  const first = /^[^\n]*\]/.exec(text.slice(start))
+  const body = (first ? first[0] : text.slice(start, text.indexOf('\n]', start))).split('\n').map((line) => line.replace(/^\s*#.*$/, '')).join('\n')
   return [...body.matchAll(/"([^"]+)"/g)].map((match) => match[1])
 }
 
