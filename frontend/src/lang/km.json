@@ -6120,6 +6120,7 @@
   "product_clash_values": "របស់អ្នក៖ {mine} · របស់គេ៖ {theirs}",
   "product_clash_mine": "រក្សាទុករបស់ខ្ញុំ",
   "product_clash_theirs": "រក្សារបស់គេ",
+  "product_renamed_alone": "បានរក្សាទុកសម្រាប់ផលិតផលនេះប៉ុណ្ណោះ។ ផលិតផលផ្សេងទៀតមិនបានប្ដូរឈ្មោះទេ។",
   "product_undo_gone": "បានលុប ឬបញ្ចូលគ្នា",
   "product_undo_kept": "បានដាក់វិញ៖ {done}។ អ្នកផ្សេងបានប្ដូរ ហើយរក្សាទុក៖ {list}",
   "product_undo_refused_title": "មិនអាចត្រឡប់វិញបានទេ",

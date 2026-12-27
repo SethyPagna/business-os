@@ -19,6 +19,10 @@ const products = world.load('routes/products.ts').default
     [{ id: 10, brand: 'Dior Beauty', brands: 'Dior Beauty' }, { id: 34, brand: 'Dior Beauty', brands: 'Dior Beauty||Chanel' }])
   const form = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'components', 'products', 'forms', 'ProductForm.tsx'), 'utf8')
   assert.doesNotMatch(form, /renameBrandEverywhere/, 'the form sends no rename of its own')
-  assert.match(form, /__brand_scope = 'all'/)
+  assert.match(form, /__brand_scope: 'all', __brand_from: oldBrand/)
+  // P-7: History undoes the whole brand change; the page offers no Undo of the edited product alone.
+  const page = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'components', 'products', 'Products.tsx'), 'utf8')
+  assert.match(page, /const brandCarried = \(payload as ProductRecord\)\.__brand_scope === 'all' && !renamedAlone/)
+  assert.match(page, /if \(others && !brandCarried\) actionHistory\.pushAction/)
   console.log('PASS the brand rename travels with the save')
 })().catch((error) => { console.error(error); process.exit(1) })

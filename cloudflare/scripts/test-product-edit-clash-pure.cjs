@@ -144,5 +144,40 @@ const form = (opened, edits) => ({ ...opened, ...edits, expectedUpdatedAt: opene
   res = await send(h.app, 'PUT', '/14', form(opened, { cost_price_usd: 3 }))
   assert.equal(res.status, 409, JSON.stringify(res.json))
   assert.notEqual(row(14).cost_price_usd, 3)
+  // P-6: judged from the values SEEN, not from a newer row version the page picked up after a refusal.
+  opened = product(15)
+  otherPerson(15, 'cost_price_usd=7')
+  typedCost(15, 7)
+  seedStockFixture(raw, () => run(`UPDATE products SET updated_at='2026-12-27 12:00:00' WHERE id=15`))
+  res = await send(h.app, 'PUT', '/15', { ...form(opened, { cost_price_usd: 6 }), expectedUpdatedAt: '2026-12-27 12:00:00' })
+  assert.equal(res.status, 409, JSON.stringify(res.json))
+  // P-6: a received date's cost corrected, or a merge into the product, is a person's change too.
+  seedStockFixture(raw, () => run(`INSERT INTO branches(id,name,is_active) VALUES(77,'B',1)`))
+  for (const [id, change] of [
+    [16, `UPDATE product_batches SET unit_cost_usd=6.84, updated_at='2026-12-27 11:00:00' WHERE variant_product_id=16`],
+    [17, `INSERT INTO inventory_movements(product_id,branch_id,movement_type,quantity,reason,created_at) VALUES(17,77,'adjustment',1,'Merged duplicate product "x" (#2) into this product -- edit','2026-12-27 11:00:00')`],
+  ]) {
+    product(id)
+    seedStockFixture(raw, () => run(`INSERT INTO product_batches(variant_product_id,batch_key,unit_cost_usd,is_active,created_at,updated_at) VALUES(${id},'d${id}',1,1,'2026-12-26 09:00:00','2026-12-26 09:00:00')`))
+    seedStockFixture(raw, () => run(`UPDATE products SET cost_price_usd=1, updated_at='2026-12-27 09:00:00' WHERE id=${id}`))
+    opened = row(id)
+    seedStockFixture(raw, () => run(change))
+    seedStockFixture(raw, () => run(`UPDATE products SET cost_price_usd=6, updated_at='2026-12-27 11:00:00' WHERE id=${id}`))
+    res = await send(h.app, 'PUT', `/${id}`, form(opened, { cost_price_usd: 3 }))
+    assert.equal(res.status, 409, `${id} ${JSON.stringify(res.json)}`)
+  }
+  // P-8: a waiting cost edit, one sale that moves the cost and its purchase twin: approved.
+  product(18)
+  seedStockFixture(raw, () => run(`UPDATE products SET purchase_price_usd=1, updated_at='2026-12-27 09:00:00' WHERE id=18`))
+  // The request names the cost alone, as the reviewer's did.
+  h.setUser(reviewer)
+  const waits = await send(h.app, 'PUT', '/18', { cost_price_usd: 6, expectedUpdatedAt: row(18).updated_at, seen: { cost_price_usd: 1, updated_at: row(18).updated_at } })
+  h.setUser(owner)
+  assert.equal(waits.status, 202, JSON.stringify(waits.json))
+  pending = waits.json.pendingActionId
+  otherPerson(18, 'cost_price_usd=1.0002, purchase_price_usd=1.0002')
+  res = await approve(pending)
+  assert.equal(res.status, 200, JSON.stringify(res.json))
+  assert.equal(row(18).cost_price_usd, 6)
   console.log('PASS product edit clashes are judged by field')
 })().catch((error) => { console.error(error); process.exit(1) })

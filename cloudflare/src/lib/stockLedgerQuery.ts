@@ -144,9 +144,10 @@ export function movementIsOutSql(movement: string): string {
   return `(${movement}.movement_type IN (${OUT_LIST}) OR (${movement}.movement_type IN ('adjustment', 'damage_reversal') AND COALESCE(${movement}.quantity, 0) < 0))`
 }
 
-// The units a row adds to a balance. A "Move the stock" merge's own row adds none: the moved receipts already count them.
+// The units a row moves. A "Move the stock" merge's own row is counted: stock no movement explains (an import) reaches the
+// kept product through it alone.
 function movementMagnitudeSql(movement: string): string {
-  return `CASE WHEN ${movement}.movement_type = 'adjustment' AND ${movement}.reason LIKE '%) into this product --%' THEN 0 ELSE ABS(COALESCE(${movement}.quantity, 0)) END`
+  return `ABS(COALESCE(${movement}.quantity, 0))`
 }
 
 /** A movement's quantity with the direction it implies (movementIsOutSql). */

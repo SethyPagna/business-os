@@ -275,7 +275,7 @@ import {
 } from '../lib/productWrites'
 import { actorSnapshot, actorId } from '../lib/actorSnapshot'
 import { branchRedirectTarget } from '../lib/branchRedirectWrite'
-import { createProductWithInitialStock, productCreateDestination, productCreateErrorResponse, prepareProductMoneyWrite, readProductMoneyPlan, ProductMoneyWriteError, PRODUCT_MONEY_PLAN, PRODUCT_MONEY_VERSION, keepProductEditChanges, productFieldClashes, productClashSentence, keepRestorableProductFields, seenFromOwnLastEdit, productEditIsCovered, sameProductValue, type ProductFieldChange } from '../lib/productWrites'
+import { createProductWithInitialStock, productCreateDestination, productCreateErrorResponse, prepareProductMoneyWrite, readProductMoneyPlan, ProductMoneyWriteError, PRODUCT_MONEY_PLAN, PRODUCT_MONEY_VERSION, keepProductEditChanges, productFieldClashes, productClashSentence, keepRestorableProductFields, seenFromOwnLastEdit, productEditIsCovered, sameProductValue, PRODUCT_EDIT_PAIRS,type ProductFieldChange } from '../lib/productWrites'
 export {
   PRODUCT_SKIP_KEYS, nowIso, tableColumns, clampNegativeStockQuantity,
   cleanPayload, insertRow, updateRow, syncProductImageGallery, defaultBranchId,
@@ -3080,7 +3080,7 @@ async function identityFoldRefusal(
 // send and edit, then the request's own control keys (never written to the row). Anything else in the body -- the rest of
 // the row a form re-sends, a figure, a stamp, a search or status column -- is ignored.
 const PRODUCT_EDIT_CONTROL_KEYS = new Set([
-  'expectedUpdatedAt', 'expected_updated_at', 'updated_at', 'updatedAt', 'client_request_id', 'device_name', 'device_tz', 'client_time', 'userId', 'userName', '__rename_scope', '__brand_scope',
+  'expectedUpdatedAt', 'expected_updated_at', 'updated_at', 'updatedAt', 'client_request_id', 'device_name', 'device_tz', 'client_time', 'userId', 'userName', '__rename_scope', '__brand_scope', '__rename_from', '__brand_from',
 ])
 const PRODUCT_UPDATE_FIELDS = new Set([
   'name', 'sku', 'barcode', 'category', 'categories', 'brand', 'brands', 'unit', 'description', 'tag_label', 'supplier', 'custom_fields',
@@ -3189,6 +3189,17 @@ app.put('/:id', async (c) => {
     if (await productEditIsCovered(c.env, body, body.seen as Record<string, unknown>)) stillHeld = judged.stored
     else delete body.seen
   }
+  // "Rename the whole name" the same way: a product that no longer has that name is renamed alone, and the page is told.
+  const renamedAlone: Array<'name' | 'brand'> = []
+  const sameWords = (a: unknown, b: unknown) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase()
+  if (body.__rename_scope === 'group') {
+    const asked = body.__rename_from ?? seen?.name
+    if (asked !== undefined) {
+      const held = await getDb(c.env).prepare('SELECT name FROM products WHERE id = @id').get<{ name: string | null }>({ id })
+      if (!sameWords(asked, held?.name)) { delete body.__rename_scope; renamedAlone.push('name') }
+    }
+  }
+  delete body.__rename_from
   const expectedProductUpdatedAt = stillHeld ? null : getExpectedUpdatedAt(body)
   if (expectedProductUpdatedAt) {
     const currentForConflict = await getDb(c.env)
@@ -3289,14 +3300,20 @@ app.put('/:id', async (c) => {
   // "Rename the brand everywhere" travels with the save: nothing is written until it is confirmed, and the right is checked first.
   let brandRename: { from: string; to: string } | null = null
   if (body.__brand_scope === 'all' && body.brand !== undefined) {
+    // The brand the person was asked about, never one read from a row somebody else may have changed since. A page that
+    // names none gets the row's brand only while it is still the one the page opened with.
     const held = await getDb(c.env).prepare('SELECT brand FROM products WHERE id = @id').get<{ brand: string | null }>({ id })
-    const from = String(held?.brand || '').trim(), to = String(body.brand || '').trim()
-    if (from && to && from.toLowerCase() !== to.toLowerCase()) {
+    const current = String(held?.brand || '').trim()
+    const from = String(body.__brand_from ?? '').trim() || (!seen || sameWords(seen.brand, current) ? current : '')
+    const to = String(body.brand || '').trim()
+    if (!from) renamedAlone.push('brand')
+    else if (to && !sameWords(from, to)) {
       if (getActionTier(user, 'products', 'manage_lookups') !== 'full') return c.json({ error: 'You do not have permission to perform this action' }, 403)
       brandRename = { from, to }
     }
   }
   delete body.__brand_scope
+  delete body.__brand_from
   if (body.barcode !== undefined) {
     const nextBarcodeText = String(body.barcode ?? '').trim()
     if (SCIENTIFIC_NOTATION_BARCODE.test(nextBarcodeText)) {
@@ -3365,10 +3382,9 @@ app.put('/:id', async (c) => {
         const productColumns = await tableColumns(c.env, 'products')
         const typed: Record<string, unknown> = Object.fromEntries(Object.entries(body)
           .filter(([field, value]) => !productColumns.has(field) || !editedBefore || !sameProductValue(value, editedBefore[field], field)))
-        // A price goes with its riel twin.
-        for (const price of ['selling_price', 'wholesale_price']) {
-          const twins = [`${price}_usd`, `${price}_khr`]
-          if (twins.some((field) => field in typed)) for (const field of twins) if (field in body) typed[field] = body[field]
+        // A price goes with its riel twin, and a discount is one thing: one field typed brings all of it.
+        for (const group of PRODUCT_EDIT_PAIRS.filter(([first]) => /^(selling|wholesale|discount)_/.test(first))) {
+          if (group.some((field) => field in typed)) for (const field of group) if (field in body) typed[field] = body[field]
         }
         if (await foldSurvivorPriceChangeDenied(c.env, user, duplicate.id, typed)) return c.json(PRODUCT_DISCOUNT_PRICE_REFUSAL, 403)
         const typedMergePrices = Object.fromEntries(PRODUCT_DEFAULT_PRICE_FIELDS.filter((field) => field in typed && Number.isFinite(Number(typed[field] ?? NaN)))
@@ -3394,7 +3410,8 @@ app.put('/:id', async (c) => {
               { id: duplicate.id, name: duplicate.name },
               { id: dupRow.id, name: dupRow.name, image_path: dupRow.image_path },
               branchNameById,
-              'edit identity fold', 'merge', Object.keys(typedMergePrices).length ? { merged: {}, distinctCosts: {}, issues: [], typed: typedMergePrices } : undefined,
+              'edit identity fold', 'merge', { merged: {}, distinctCosts: {}, issues: [], editedFrom: { name: dupRow.name, barcode: dupRow.barcode },
+                ...(Object.keys(typedMergePrices).length ? { typed: typedMergePrices } : {}) },
               { operationId: crypto.randomUUID(), costAuthorityVersion: 3 },
             )
           } catch (error) {
@@ -3566,11 +3583,6 @@ app.put('/:id', async (c) => {
   // existence (not `changes`) as the real 404 condition; `changes === 0`
   // on an existing row (nothing to update, or an image_gallery-only body)
   // is not an error.
-  if (brandRename) {
-    await replaceBrandRecorded(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, [brandRename.from, brandRename.to], brandRename.to)
-    await bumpVersion(c.env, 'settings')
-    c.executionCtx.waitUntil(broadcast(c.env, 'settings', BRAND_LIBRARY_CHANGED))
-  }
   const item = await getDb(c.env).prepare('SELECT * FROM products WHERE id = @id').get({ id })
   if (!item) return c.json({ error: 'Product not found or unchanged' }, 404)
   // `name` is held back only when a rename row was ACTUALLY written, tracked
@@ -3608,7 +3620,20 @@ app.put('/:id', async (c) => {
   }
   await bumpVersion(c.env, 'products')
   c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update', id }))
-  return c.json({ item: isImageOnlyEdit ? restrictToImageOnlyFields(item as Record<string, unknown>, getMergedPermissions(user)) : normalProductRow(item as Record<string, unknown>), success: true, ...(renamedRows ? { renamed_rows: renamedRows } : {}), ...(restoring ? { kept } : {}) })
+  // The other products of the brand last: this product is saved and recorded whatever happens here, and the page is told
+  // when they kept the old brand (a fault, or more products than one change may rewrite).
+  if (brandRename) {
+    try {
+      if (await replaceBrandRecorded(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, [brandRename.from, brandRename.to], brandRename.to)) {
+        await bumpVersions(c.env, ['products', 'settings'])
+        c.executionCtx.waitUntil(broadcast(c.env, 'settings', BRAND_LIBRARY_CHANGED))
+      } else renamedAlone.push('brand')
+    } catch (error) {
+      console.error('[products] brand rename after a saved edit failed:', error instanceof Error ? error.message : String(error))
+      renamedAlone.push('brand')
+    }
+  }
+  return c.json({ item: isImageOnlyEdit ? restrictToImageOnlyFields(item as Record<string, unknown>, getMergedPermissions(user)) : normalProductRow(item as Record<string, unknown>), success: true, ...(renamedRows ? { renamed_rows: renamedRows } : {}), ...(renamedAlone.length ? { renamed_alone: renamedAlone } : {}), ...(restoring ? { kept } : {}) })
 })
 
 app.delete('/:id', async (c) => {
@@ -4744,7 +4769,7 @@ export async function foldDuplicateProductInto(
     && reviewedPlan.keeper_id === canonicalId
     && reviewedPlan.member_ids.includes(dup.id)
     && reviewedPlan.fold_members.some((member) => member.member_id === dup.id && member.operation_id === atomicHistory?.operationId)
-  if (!canonicalBefore || !dupPricing || (!reviewedAuthorityValid && !keeperChoice?.follows && !productsShareExactIdentity(canonicalBefore, dupPricing))) {
+  if (!canonicalBefore || !dupPricing || (!reviewedAuthorityValid && !keeperChoice?.follows && !economicsOverride?.editedFrom && !productsShareExactIdentity(canonicalBefore, dupPricing))) {
     throw new Error('merge_identity_conflict')
   }
   // The grid's chosen Final values; the survivor's name and
@@ -4789,7 +4814,7 @@ export async function foldDuplicateProductInto(
   const typedPrices = economicsOverride?.typed
   const computedEconomics = atomicHistory?.bulkClusterPlan
     ? resolveProductMergeClusterPlanEconomics(atomicHistory.bulkClusterPlan)
-    : keeperChoice?.economics ?? (typedPrices ? undefined : economicsOverride) ?? resolveProductMergeEconomics([canonicalBefore, dupPricing])
+    : keeperChoice?.economics ?? (typedPrices || economicsOverride?.editedFrom ? undefined : economicsOverride) ?? resolveProductMergeEconomics([canonicalBefore, dupPricing])
   const foldEconomics = typedPrices ? { ...computedEconomics, merged: { ...computedEconomics.merged, ...typedPrices } } : computedEconomics
   // N4: the cost the reviewer chose in the grid (the route checked the cost
   // edit permission) replaces the averaged cost; KHR follows the chosen record,
@@ -4817,7 +4842,10 @@ export async function foldDuplicateProductInto(
   const costOutliers: MergedCostOutlier[] = []
   const canonicalBarcode = keeperChoice?.follows
     ? keeperFollowsBarcode(canonicalBefore, dupPricing)
-    : reviewedAuthorityValid ? reviewedPlan.selected.barcode.value : canonicalProductBarcode([canonicalBefore, dupPricing])
+    : reviewedAuthorityValid ? reviewedPlan.selected.barcode.value
+      // A redone edit merge: the returned row has its own barcode again, and the kept one stays as it is.
+      : economicsOverride?.editedFrom && !productsShareExactIdentity(canonicalBefore, dupPricing) ? String(canonicalBefore.barcode ?? '')
+        : canonicalProductBarcode([canonicalBefore, dupPricing])
   // A barcode picked in the Resolve grid is written on the survivor at the step
   // that merges the record it came from, and the survivor's own barcode moves
   // onto that record: a barcode is one column, so that record is the only row
@@ -5390,6 +5418,7 @@ BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
     // Replay (undo or redo) of a merge whose price was chosen by hand needs the same grant.
     ...(priceOverrides.length || typedPrices ? { priceOverridden: true } : {}),
     ...(typedPrices ? { typedPrices } : {}),
+    ...(economicsOverride?.editedFrom ? { editedFrom: economicsOverride.editedFrom } : {}),
     // The fold now rewrites a kept lot's cost and expiry: undo's safety fingerprint must cover them, or a later edit of
     // that lot would be silently overwritten by the before-image. (The plain fingerprint projects only lot identity.)
     ...(keeperChoice?.economics || keeperLotMetadataWritten ? { fullBatchMetadataFingerprint: true } : {}),

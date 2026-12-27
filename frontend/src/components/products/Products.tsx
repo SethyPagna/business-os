@@ -2631,6 +2631,7 @@ function ProductsFullEditor() {
       // happened.
       let pendingReview = false
       let renamedRows: unknown = null
+      let renamedAlone = false
       if (!selected) {
         const res = await runProductWriteMutation(() => productApi.createProduct(payload, assertCurrent), 'Create product')
         assertCurrent()
@@ -2668,6 +2669,7 @@ function ProductsFullEditor() {
         if (res?.success === false) throw new Error(res.error || 'Failed to update product')
         pendingReview = (res as { pending?: unknown })?.pending === true
         renamedRows = (res as { renamed_rows?: unknown }).renamed_rows
+        renamedAlone = Boolean((res as { renamed_alone?: unknown }).renamed_alone)
         if ((res as { merged_into?: unknown })?.merged_into) {
           foldedIntoName = String((res as { item?: { name?: unknown } })?.item?.name || form.name || '')
         }
@@ -2696,6 +2698,7 @@ function ProductsFullEditor() {
             .replace('{qty}', String(foldedStockInQuantity)).replace('{name}', foldedIntoName)
           : tr('product_folded_into_existing', 'Added to existing product {name}', 'បានបន្ថែមទៅផលិតផលដែលមានស្រាប់ {name}').replace('{name}', foldedIntoName))
         : (selected ? t('product_updated') || 'Product updated' : t('product_created') || 'Product created'))
+      if (renamedAlone) notify(tr('product_renamed_alone', 'Saved for this product only. The other products were not renamed.', 'បានរក្សាទុកសម្រាប់ផលិតផលនេះប៉ុណ្ណោះ។ ផលិតផលផ្សេងទៀតមិនបានប្ដូរឈ្មោះទេ។'), 'warning')
 
       // Do not keep ProductForm mounted behind best-effort enrichment, but do
       // not close it here either: resolving onSave hands that ordered close to
@@ -2727,7 +2730,9 @@ function ProductsFullEditor() {
             const { carriedRenameSnapshots } = await loadProductWriteHelpers()
             const others = carried ? carriedRenameSnapshots(renamedRows, targetProductId, latestProductSnapshot.name) : { before: [], after: [] }
             const only = (productId: number) => productId === targetProductId ? sent() : ['name']
-            if (others) actionHistory.pushAction({
+            // "Rename the brand everywhere" has its own History record; undoing this product alone would leave it unable to.
+            const brandCarried = (payload as ProductRecord).__brand_scope === 'all' && !renamedAlone
+            if (others && !brandCarried) actionHistory.pushAction({
               label: `Edit product ${previousSnapshot.name || latestProductSnapshot.name || ''}`.trim(),
               undoRefused: undoBlocked,
               undo: undoBlocked ? () => { throw new Error(tr('contact_undo_phone_hidden', UNDO_HIDDEN_VALUE_FALLBACK)) } : () => restoreProductSnapshots([previousSnapshot, ...others.before], [latestProductSnapshot, ...others.after], only),

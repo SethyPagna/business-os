@@ -213,7 +213,7 @@ export function hasProductMoneyPolicy(body: unknown): boolean {
 // `seen` = the value each field had when the person opened the product.
 export type ProductFieldChange = { field: string; from: unknown; to: unknown }
 // Fields that are one thing: one of a group changed keeps all of it, and an Undo puts back all of it or none.
-const PRODUCT_EDIT_PAIRS = [['category', 'categories'], ['brand', 'brands'], ['image_path', 'image_gallery'],
+export const PRODUCT_EDIT_PAIRS = [['category', 'categories'], ['brand', 'brands'], ['image_path', 'image_gallery'],
   ['discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_starts_at', 'discount_ends_at'],
   ['selling_price_usd', 'selling_price_khr'], ['wholesale_price_usd', 'wholesale_price_khr'],
   ['cost_price_usd', 'purchase_price_usd'], ['cost_price_khr', 'purchase_price_khr']]
@@ -244,6 +244,8 @@ export function keepProductEditChanges(body: Record<string, unknown>, seen: Reco
     if (untouched(field) && !paired.has(field)) delete body[field]
     else kept[field] = seen[field]
   }
+  // The row version the person SAW: a page that picked up a newer one after a refusal still shows the old values.
+  if (owns(seen, 'updated_at')) kept.updated_at = seen.updated_at
   body.seen = kept
 }
 
@@ -278,11 +280,15 @@ export async function productFieldClashes(env: Env, id: number, body: Record<str
 async function withoutCostsMovedByStock(env: Env, id: number, body: Record<string, unknown>, changes: ProductFieldChange[]): Promise<ProductFieldChange[]> {
   const known = (value: unknown) => blankFree(value) !== ''
   const moved = changes.filter((change) => /^(cost|purchase)_price_/.test(change.field) && known(change.from) && known(change.to))
-  const since = getExpectedUpdatedAt(body)
+  const since = (isRecord(body.seen) && String(body.seen.updated_at ?? '')) || getExpectedUpdatedAt(body)
   if (!moved.length || !since) return changes
+  // Typed, received or corrected at a cost (a sale moves no received date's own stamp), or merged into.
   const typed = await getDb(env).prepare(`SELECT 1 AS found
     WHERE EXISTS (SELECT 1 FROM product_cost_entries WHERE product_id = @id AND datetime(created_at) >= datetime(@since))
-       OR EXISTS (SELECT 1 FROM product_batches WHERE variant_product_id = @id AND unit_cost_usd IS NOT NULL AND datetime(created_at) >= datetime(@since))`)
+       OR EXISTS (SELECT 1 FROM product_batches WHERE variant_product_id = @id AND unit_cost_usd IS NOT NULL
+         AND (datetime(created_at) >= datetime(@since) OR datetime(updated_at) >= datetime(@since)))
+       OR EXISTS (SELECT 1 FROM inventory_movements WHERE product_id = @id AND datetime(created_at) >= datetime(@since)
+         AND movement_type = 'adjustment' AND reason LIKE '%) into this product --%')`)
     .get<{ found: number }>({ id, since })
   return typed ? changes : changes.filter((change) => !moved.includes(change))
 }
@@ -348,7 +354,12 @@ export async function queuedProductEditClashes(env: Env, id: number, body: Recor
     if (current) for (const field of fields) if ((!isRecord(body.seen) || owns(body, field) || plan.group_rename) && current[field] !== before[field]) priced.push({ field, from: before[field], to: current[field] })
     const kept = await withoutCostsMovedByStock(env, id, body, priced)
     // The write's own guard compares the price plan's before-image: an excused cost is expected as it now stands.
-    for (const change of priced) if (!kept.includes(change)) before[change.field] = change.to
+    for (const change of priced) if (!kept.includes(change)) {
+      before[change.field] = change.to
+      // The purchase twin is written and compared with the cost, so it is expected as it now stands too.
+      const twin = change.field.replace(/^cost_price_/, 'purchase_price_')
+      if (current && twin !== change.field && twin in current) before[twin] = current[twin]
+    }
     priced = kept
   }
   const seen = isRecord(body.seen) ? body.seen : {}
