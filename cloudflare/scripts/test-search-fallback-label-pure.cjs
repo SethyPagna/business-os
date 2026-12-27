@@ -69,12 +69,13 @@ async function sameSqlWithAndWithoutLabel() {
       world.log.length = 0
       const answer = await world.send('GET', SEARCH + label)
       assert.equal(answer.status, 200)
-      runs.push({ body: scrub(answer.text), sql: scrub(JSON.stringify(world.log.map((entry) => entry.sql ?? entry.statements.map((s) => s.sql)))) })
+      // Whole entries: text, bound values and batch boundaries, so the rows read on the same data are the same too.
+      runs.push({ body: scrub(answer.text), calls: scrub(JSON.stringify(world.log)) })
     } finally {
       world.close()
     }
   }
-  assert.ok(runs[0].sql.length > 100, 'control: SQL was recorded')
+  assert.ok(runs[0].calls.length > 100, 'control: the database calls were recorded')
   for (const run of runs.slice(1)) assert.deepEqual(run, runs[0])
 }
 
