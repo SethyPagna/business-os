@@ -3664,8 +3664,9 @@ export default function POS() {
       const frozen = frozenSaleCheckoutBody(clientRequestId, undefined, () => stampOfflineSaleOwner(saleData))
       assertPosCheckoutOwner(frozen, user)
       submittedRequestId = clientRequestId
-      // The number now belongs to this request. An order that is refused and opened again gets a new one, because it may be changed before it is sent again.
-      const durableOrders = ordersRef.current.map(order => order.id === resolvedActiveId ? { ...order, saleRequestId: undefined, checkoutRequestId: clientRequestId, checkoutPayload: frozen } : order)
+      // The order keeps this number when it is refused and opened again: a refused number was never recorded, and two tabs that press the order in the same
+      // moment then send the same one, so that the server answers the second with the first sale.
+      const durableOrders = ordersRef.current.map(order => order.id === resolvedActiveId ? { ...order, saleRequestId: clientRequestId, checkoutRequestId: clientRequestId, checkoutPayload: frozen } : order)
       const serialized = JSON.stringify(durableOrders)
       writePosDraft(posOrdersStorageKey, serialized)
       if (readPosStorage('local', posOrdersStorageKey) !== serialized && readPosStorage('session', posOrdersStorageKey) !== serialized) throw new SaleCheckoutRecoveryRequiredError()

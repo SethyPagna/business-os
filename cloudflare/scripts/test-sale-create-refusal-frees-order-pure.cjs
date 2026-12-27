@@ -182,6 +182,17 @@ async function refusedAndFreed(shopNow, body, expected) {
     const right = await now.ring(order([line({})], { ...paidTen, change_usd: 5, change_khr: 0 }))
     assert.equal(right.status, 200, JSON.stringify(right.body))
   })
+  await check('a refused order keeps its number: changed and sent again it is recorded as it is now, and a second tab that sends it too gets that sale', async () => {
+    const now = shop()
+    user = till(1)
+    const refused = order([line({ batch_id: 12, batch_label: DATE_B, quantity: 6 })])
+    await refusedAndFreed(now, refused, { params: { product: 'Serum', requested: 6, available: 5, received_date: DATE_B } })
+    const changed = order([line({ batch_id: 12, batch_label: DATE_B, quantity: 5 })], { client_request_id: refused.client_request_id })
+    const [first, second] = [await now.ring(changed), await now.ring(order([line({ batch_id: 12, batch_label: DATE_B, quantity: 4 })], { client_request_id: refused.client_request_id }))]
+    assert.deepEqual([first.status, second.status, second.body.duplicate, second.body.id], [200, 200, true, first.body.id], JSON.stringify([first.body, second.body]))
+    assert.deepEqual({ ...now.sql.prepare('SELECT COUNT(*) AS lines, SUM(quantity) AS pieces, (SELECT COUNT(*) FROM sales) AS sales FROM sale_items').get() }, { lines: 1, pieces: 5, sales: 1 })
+    assert.equal(now.sql.prepare('SELECT quantity FROM branch_batch_stock WHERE batch_id=12').get().quantity, 0, 'the stock went once')
+  })
   await check('another account at the till: its receipt check cannot see the sale, so the order is kept for the account that rang it', async () => {
     const now = shop()
     const cashier = (id) => ({ ...till(id), role_code: 'employee', permissions: '{"pos":true}' })
