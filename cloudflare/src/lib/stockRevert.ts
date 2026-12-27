@@ -30,6 +30,7 @@ import { multiplyMoney4 } from './moneyPrecision'
 import { MOVEMENT_RETURN_REFERENCE_TYPES, movementReferenceKindSql } from './movementReference'
 import { STOCK_RECEIPT_MOVEMENT_TYPES, isStockInEditReference, stockInEditRange } from './stockInSessionsQuery'
 import { STOCK_CONDITION_TAGS, isDamagedLotReference, taggedReasonText } from './stockCondition'
+import { DATED_STOCK_COUNT_REASON } from './datedStockCountImport'
 import { FREE_GOODS_REASON_NOTE } from './stockReceiptGate'
 import { findConsumingBlocker, type StockRefusalDetails } from './stockRefusalBlocker'
 import { addressedStatements, landingLotId, requestBranchEffect, type RedirectTarget } from './branchRedirectWrite'
@@ -153,16 +154,29 @@ function isMergeOwnedRow(m: Pick<RevertMovementRow, 'movement_type' | 'quantity'
 // immediately moved to the held row (routes/inventory.ts, planHoldAsTagged):
 // the units are no longer sellable, so reverting the 'add' would take them out
 // of sellable stock a second time. The held 'damage_out' row beside it shares
-// product, branch, lot, units, reference and the tag-prefixed reason.
+// product, branch, lot, units and reference, and the held stock written with
+// it says it came from a receipt (source 'restock', not 'remove'). It belongs
+// to the last such receipt before it. The reason is no sign of it: people edit
+// reasons. Only a row whose held stock is no longer found is told by its text.
 async function isHeldAsTaggedReceipt(db: D1Compat, m: Pick<RevertMovementRow, 'id' | 'product_id' | 'branch_id' | 'batch_id' | 'quantity' | 'reason' | 'reference_id'>): Promise<boolean> {
-  const held = await db.prepare(`SELECT reason FROM inventory_movements
-    WHERE id > @id AND movement_type = 'damage_out' AND product_id = @productId AND branch_id = @branchId
-      AND COALESCE(batch_id, 0) = @batchId AND ABS(quantity) = @quantity AND CAST(COALESCE(reference_id, '') AS TEXT) = @reference`)
-    .all<{ reason: string | null }>({
+  const alike = (row: string) => `${row}.product_id = @productId AND ${row}.branch_id = @branchId
+      AND COALESCE(${row}.batch_id, 0) = @batchId AND ABS(${row}.quantity) = @quantity AND CAST(COALESCE(${row}.reference_id, '') AS TEXT) = @reference`
+  const held = await db.prepare(`SELECT h.reason,
+      EXISTS (SELECT 1 FROM damaged_stock_lots d WHERE d.product_id = @productId AND d.branch_id = @branchId AND COALESCE(d.batch_id, 0) = @batchId
+        AND d.source = 'restock' AND ABS(d.quantity) = @quantity AND ABS(julianday(d.created_at) - julianday(h.created_at)) < 5.0 / 86400) AS from_receipt,
+      EXISTS (SELECT 1 FROM inventory_movements r WHERE r.id > @id AND r.id < h.id AND r.movement_type IN (${[...RECEIPT_TYPES].map((type) => `'${type}'`).join(', ')}) AND ${alike('r')}) AS later_receipt
+    FROM inventory_movements h WHERE h.id > @id AND h.movement_type = 'damage_out' AND ${alike('h')}`)
+    .all<{ reason: string | null; from_receipt: number; later_receipt: number }>({
       id: Number(m.id), productId: Number(m.product_id), branchId: Number(m.branch_id), batchId: Number(m.batch_id) || 0,
       quantity: Math.abs(Number(m.quantity)), reference: String(m.reference_id ?? ''),
     })
-  return held.some((row) => STOCK_CONDITION_TAGS.some((tag) => row.reason === taggedReasonText(tag, m.reason)))
+  return held.some((row) => (row.from_receipt ? !row.later_receipt : STOCK_CONDITION_TAGS.some((tag) => row.reason === taggedReasonText(tag, m.reason))))
+}
+
+// Rows found again by their reason: a merge row (above, and by the merge's own
+// Undo) and a dated count, which a later count of that day replaces.
+export function movementReasonLocked(m: { movement_type: string; reason: string | null }): boolean {
+  return m.reason === DATED_STOCK_COUNT_REASON || (m.movement_type === 'adjustment' && MERGE_ROW_REASON.test(String(m.reason ?? '')))
 }
 
 // 0153 (and any repair like it) wrote an 'adjustment' that carries the SALE's id

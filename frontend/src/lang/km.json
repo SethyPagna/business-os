@@ -588,7 +588,7 @@
   "dated_count_plan_summary": "ចលនាស្តុក {n} នឹងត្រូវបានបង្កើត។",
   "dated_count_price_rows": "អ្នកមិនមានសិទ្ធិកែតម្លៃផលិតផលទេ។ សូមរក្សាតម្លៃបច្ចុប្បន្ននៅជួរ {row_numbers}។",
   "dated_count_add_rows": "អ្នកមិនមានសិទ្ធិបន្ថែមផលិតផលទេ។ សូមរំលង ឬភ្ជាប់ជួរ {row_numbers}។",
-  "dated_count_after_stays":"អ្វីដែលបានលក់ ទទួល ឬផ្ទេរក្រោយថ្ងៃរាប់ នៅដដែល។",
+  "dated_count_after_stays": "អ្វីដែលបានលក់ ទទួល ឬផ្ទេរក្រោយថ្ងៃរាប់ នៅដដែល។",
   "dated_count_sold_since": "{product} នៅ {branch}៖ បានរាប់ {count} នៅថ្ងៃ {date} ប៉ុន្តែក្រោយមកចេញលើសចូល {out}។ សូមរាប់ម្តងទៀត ហើយប្រើថ្ងៃនេះ។",
   "dated_count_preview_failed": "មិនអាចបង្កើតការមើលជាមុនសម្រាប់ការនាំចូលនេះបានទេ។",
   "dated_count_price_conflicts": "រកឃើញភាពខុសគ្នានៃតម្លៃ",
