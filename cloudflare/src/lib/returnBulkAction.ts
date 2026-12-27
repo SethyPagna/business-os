@@ -638,8 +638,9 @@ function mergeGuards(statements: readonly Statement[]): Statement[] {
  * planReturnMoney) and sets member.money. A return never moves the payment
  * state (owner, 20 Oct 2026), so a change that would leave a paid sale owing
  * again is refused instead. A return that comes back as it was keeps the
- * methods it names; one that now pays back another amount is refused with that
- * amount until the request says how it is paid (owner, 27 Dec 2026).
+ * methods it names; if it now pays back another amount it is refused with that
+ * amount until the request says how it is paid (owner, 27 Dec 2026). A return
+ * that names none is split again without a question.
  */
 async function planStatusMoney(db: D1Compat, members: Member[], rows: readonly Row[], request: BulkRequest): Promise<void> {
   const settings = request.items.some(item => item.refund_payments)
@@ -675,7 +676,7 @@ async function planStatusMoney(db: D1Compat, members: Member[], rows: readonly R
         if (error instanceof RefundPartsError) fail(error.message, 400, error.code, undefined, { params: error.params })
         throw error
       }
-      if (!refund && due !== was) asked.push({ id, return_number: String(row.return_number || `#${id}`), due_usd: due, was_usd: was, exchange_rate: rate })
+      if (!refund && storedRefund(row) && due !== was) asked.push({ id, return_number: String(row.return_number || `#${id}`), due_usd: due, was_usd: was, exchange_rate: rate })
       own.find(member => member.id === id)!.money = {
         before: { owed_reduction_usd: lowered.before, refund_currency: currency, ...(refund ? { refund: storedRefund(row) } : {}) },
         after: { owed_reduction_usd: lowered.after, refund_currency: refund?.currency ?? currency ?? 'USD', ...(refund ? { refund: refund.columns } : {}) },

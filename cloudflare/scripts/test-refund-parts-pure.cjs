@@ -165,11 +165,52 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
   })
   pass('cancel, restore, Undo and Redo keep the methods exactly')
 
-  for (const old of [false, true]) await world.run(async () => {
-    const at = old ? 'a return from before the methods' : 'a return that names them'
+  // A return that names no methods comes back without a question, whatever became of the debt: no page sends methods for it, so nobody could answer.
+  const undoAndRedo = async (id, cancelled, at) => {
+    const back = same(id)
+    assert.deepEqual([row(id).status, ...COLUMNS.map((name) => row(id)[name])], ['completed', null, null, null, null], `${at}: it still names none`)
+    shop.checkFigures(at)
+    await step('undo'); assert.equal(same(id), cancelled, `${at}: Undo gives every column back`)
+    await step('redo'); assert.equal(same(id), back, `${at}: Redo`)
+  }
+  await world.run(async () => {
+    const sale = await sell(SERUM, 4, { status: 'awaiting_payment', payment: [cash(30)] })
+    const id = shop.ok(await giveBack(sale, 1), 'return').id
+    shop.ok(await shop.returnStatus(id, 'completed', 'cancelled'), 'cancel')
+    shop.ok(await shop.settle(sale, [cash(30), aba(20)]), 'the customer pays the rest')
+    const cancelled = same(id)
+    shop.ok(await restore(id, {}, { dry_run: true }), 'the look before')
+    shop.ok(await restore(id), 'the debt is paid: all of it is paid back now')
+    assert.equal(row(id).owed_reduction_usd, 0)
+    await undoAndRedo(id, cancelled, 'the debt was paid since')
+  })
+  await world.run(async () => {
+    const sale = await sell(SERUM, 4, { status: 'awaiting_payment', payment: [cash(30)] })
+    const id = shop.ok(await giveBack(sale, 1), 'return').id
+    world.exec(`UPDATE returns SET refund_currency=NULL,owed_reduction_usd=0 WHERE id=${id}`) // how a return from before 0260 stands
+    shop.ok(await shop.returnStatus(id, 'completed', 'cancelled'), 'cancel')
+    const cancelled = same(id)
+    shop.ok(await restore(id), 'nothing else happened')
+    assert.equal(row(id).owed_reduction_usd, 12.5)
+    await undoAndRedo(id, cancelled, 'a return from before 0260')
+  })
+  await world.run(async () => {
+    const sale = await sell(SERUM, 4, { status: 'awaiting_payment', payment: [cash(32)] }) // 18.00 owed
+    const first = shop.ok(await giveBack(sale, 1), 'the first').id, second = shop.ok(await giveBack(sale, 1), 'the second').id
+    assert.equal(row(second).owed_reduction_usd, 5.5, 'the second paid 7.00 back')
+    for (const id of [first, second]) shop.ok(await shop.returnStatus(id, 'completed', 'cancelled'), 'cancel')
+    const cancelled = same(second)
+    shop.ok(await restore(second), 'the second alone')
+    assert.equal(row(second).owed_reduction_usd, 12.5, 'now all of it lowers the debt')
+    await undoAndRedo(second, cancelled, 'two returns, the second comes back alone')
+  })
+  pass('a return that names no methods comes back as it always did: debt paid since, from before 0260, the second of two')
+
+  await world.run(async () => {
+    const at = 'a return that names its methods'
     // 50.00, 30.00 paid: the return of 12.50 only lowers the debt. It is cancelled, and the customer pays the 20.00 that are left.
     const sale = await sell(SERUM, 4, { status: 'awaiting_payment', payment: [cash(30)] })
-    const id = shop.ok(await giveBack(sale, 1, old ? undefined : []), 'return').id
+    const id = shop.ok(await giveBack(sale, 1, []), 'return').id
     shop.ok(await shop.returnStatus(id, 'completed', 'cancelled'), 'cancel')
     shop.ok(await shop.settle(sale, [cash(30), aba(20)]), 'the customer pays the rest')
     const cancelled = same(id), before = shop.everything()
