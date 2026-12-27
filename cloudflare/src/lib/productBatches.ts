@@ -754,7 +754,7 @@ export async function receiveBatchStock(db: D1Compat, input: {
 }): Promise<{ batchId: number; created: boolean; batchNumber: number | null; lotCode: string; results?: unknown[] }> {
   const receivedAt = normalizeTypedDate(input.receivedDate) || businessToday()
   // Goods that have arrived are never dated ahead (one day for a fast clock). Imports and a replayed receipt do not pass here.
-  if (!input.historicalReceiptReplay && Date.parse(receivedAt) - Date.parse(businessToday()) > 86_400_000) throw new Error('The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។')
+  if (!input.historicalReceiptReplay && input.batchId == null && Date.parse(receivedAt) - Date.parse(businessToday()) > 86_400_000) throw new Error('The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។')
   if (!input.historicalReceiptReplay && input.expiryDate && !isStorableDate(input.expiryDate)) throw new Error('The expiry date cannot be read. មិនអាចអានកាលបរិច្ឆេទផុតកំណត់បានទេ។')
   let receiptLotTarget: ReceiptLotTarget | undefined
   if (input.historicalReceiptReplay && input.batchId == null) throw new Error('Historical receipt replay requires its recorded batch')

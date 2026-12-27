@@ -133,8 +133,10 @@ runTest('D5 -- the modal height/padding rules consume var(--kb-inset)', () => {
   )
   assert.match(
     mainCss,
-    /\.modal-viewport-safe \{[\s\S]*?padding-bottom: calc\([^;]*\+ var\(--kb-inset, 0px\)\);/,
+    /\.modal-viewport-safe,\s*\.keyboard-room \{ border-bottom: var\(--kb-inset, 0px\) solid transparent; \}/,
   )
+  // The room was padding until 27 Dec 2026: p-4 or p-0 on the same window took it away. Counted once, not in both.
+  assert.doesNotMatch(mainCss, /padding-bottom: calc\([^;]*--kb-inset/)
   // Catches: adding a new .max-h-modal-* size that forgets the subtraction.
   const caps = mainCss.match(/\.max-h-modal-\d+ \{[^}]*\}/g) || []
   assert.ok(caps.length >= 5, `expected the .max-h-modal-* family, found ${caps.length}`)

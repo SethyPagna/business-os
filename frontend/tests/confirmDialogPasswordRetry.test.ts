@@ -33,6 +33,19 @@ const react = {
     slots[i] = { deps, cleanup: typeof cleanup === 'function' ? cleanup : () => {} }
   },
 }
+// A key on its way down, as the DOM does it: window's listeners in the order they were added, then document's.
+const onWindow = new Set<(e: any) => void>(), onDocument = new Set<(e: any) => void>()
+const node = (listeners: Set<(e: any) => void>) => ({ addEventListener: (_: string, fn: any, capture: unknown) => { assert.equal(capture, true); listeners.add(fn) }, removeEventListener: (_: string, fn: any) => { listeners.delete(fn) } })
+Object.assign(globalThis, { window: node(onWindow), document: node(onDocument) })
+function pressEscape() {
+  let stopped = false, stoppedNow = false
+  const event = { key: 'Escape', defaultPrevented: false, preventDefault() { this.defaultPrevented = true }, stopPropagation() { stopped = true }, stopImmediatePropagation() { stopped = stoppedNow = true } }
+  for (const listeners of [onWindow, onDocument]) {
+    for (const fn of [...listeners]) { fn(event); if (stoppedNow) return event }
+    if (stopped) return event
+  }
+  return event
+}
 const DialogStub = (): null => null
 // The words as written, without the numbered rows (sentencesShown.test.ts covers those).
 const SentencesStub = (): null => null
@@ -121,6 +134,35 @@ await runTest('a thrown attempt shows inline too, and Enter in the field submits
   assert.equal(alertText(), 'Network down')
   dialog()!.props.onClose()
   assert.equal(await done, false)
+})
+
+await runTest('Escape closes an idle password dialog with false (a way out)', async () => {
+  render()
+  const done = api.askForPassword({ title: 'Rename' }, async () => null)
+  assert.ok(dialog())
+  const event = pressEscape()
+  assert.equal(event.defaultPrevented, true)
+  assert.equal(await done, false)
+  assert.equal(dialog(), null)
+})
+
+// 27 Dec 2026: "Discard retry" asked from the sale window. That window listens on document too, and longer, so it heard Escape first and closed under the question.
+await runTest('the window under a question never hears its Escape, whichever node it listens on and since when', async () => {
+  for (const [name, listeners] of [['document', onDocument], ['window', onWindow]] as const) {
+    let closed = 0
+    const under = (event: any) => { if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); closed += 1 } }
+    listeners.add(under)
+    render()
+    const done = api.askToConfirm({ title: 'Discard retry' })
+    assert.ok(dialog())
+    pressEscape()
+    assert.equal(closed, 0, `${name}: the window stays`)
+    assert.equal(await done, false, `${name}: the question got a no`)
+    assert.equal(dialog(), null)
+    assert.equal(pressEscape().defaultPrevented, true)
+    assert.equal(closed, 1, `${name}: the next Escape is the window's own`)
+    listeners.delete(under)
+  }
 })
 
 await runTest('while an attempt is in flight Cancel, Escape and a tap outside do nothing, and the dialog still resolves true when the write commits', async () => {

@@ -500,7 +500,7 @@ export function resolveCartPriceValues(
         product_discount_khr: Math.max(0, subtractMoney4(sellingKhr, evaluated.unit_price_khr)),
       }
     }
-    const wholesale = priceMode === 'wholesale' && (Number(product?.wholesale_price_usd) > 0 || Number(product?.wholesale_price_khr) > 0)
+    const wholesale = priceMode === 'wholesale' && Number(product?.wholesale_price_usd) > 0
     const usd = wholesale ? sellingPriceCeilCent(Number(product?.wholesale_price_usd ?? sellingUsd)) : sellingUsd
     const khr = wholesale ? roundMoney4(Number(product?.wholesale_price_khr ?? multiplyMoney4(usd, exchangeRate))) : sellingKhr
     return { applied_price_usd: usd, applied_price_khr: khr, base_price_usd: usd, base_price_khr: khr, price_mode: wholesale ? 'wholesale' : 'selling' }
@@ -544,7 +544,7 @@ export function resolveCartPriceValues(
   // (a till tab cached from before the deploy) falls through to selling
   // rather than pricing off a column that is now zero everywhere -- which
   // is the honest outcome: it charges full price instead of charging $0.
-  const useWholesale = priceMode === 'wholesale' && (normalizeNumber(product?.wholesale_price_usd) > 0 || normalizeNumber(product?.wholesale_price_khr) > 0)
+  const useWholesale = priceMode === 'wholesale' && normalizeNumber(product?.wholesale_price_usd) > 0
   if (useWholesale) {
     const appliedUsd = normalizePriceValue(product?.wholesale_price_usd ?? product?.selling_price_usd ?? 0, 0)
     const appliedKhr = normalizePriceValue(product?.wholesale_price_khr ?? product?.selling_price_khr ?? usdToKhr(appliedUsd, exchangeRate), 0)
@@ -739,7 +739,8 @@ export function resolveWholesaleAutoRule(settings: Record<string, unknown> | nul
 
 /** True when this product actually has a wholesale price to fall back on. */
 function hasWholesalePrice(item: ProductRecord | null | undefined): boolean {
-  return normalizeNumber(item?.wholesale_price_usd) > 0 || normalizeNumber(item?.wholesale_price_khr) > 0
+  // A riel figure alone would ring the line up at $0: it is no wholesale price.
+  return normalizeNumber(item?.wholesale_price_usd) > 0
 }
 
 /**

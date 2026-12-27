@@ -520,7 +520,7 @@ export default function NotesWidget() {
     // handlers instead of scrolling the page.
     return (
       <div
-        className={`pointer-events-none fixed left-0 z-[1001] ${launcherDisplayTop == null ? `${pagesNavigation ? 'bottom-[calc(0.75rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))]'} md:bottom-auto md:top-1/2 md:-translate-y-1/2${barOnScreen ? ' max-md:bottom-[calc(var(--bottom-action-bar-clearance)+0.125rem)]' : ''}` : ''}`}
+        className={`pointer-events-none fixed left-[env(safe-area-inset-left)] z-[1001] ${launcherDisplayTop == null ? `${pagesNavigation ? 'bottom-[calc(0.75rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))]'} md:bottom-auto md:top-1/2 md:-translate-y-1/2${barOnScreen ? ' max-md:bottom-[calc(var(--bottom-action-bar-clearance)+0.125rem)]' : ''}` : ''}`}
         style={launcherDisplayTop != null ? { top: `${launcherDisplayTop}px` } : undefined}
       >
         <button

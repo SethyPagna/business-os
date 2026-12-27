@@ -148,6 +148,7 @@ function branchHarness(path: string, hash: string, grants: Record<string, unknow
     if (id.includes('AppContext')) return { useApp: () => ({ ...authority, t: (key: string) => key, navigateTo }) }
     if (id.includes('pageActivity')) return { useIsPageActive: () => page === 'branches' }
     if (id.includes('HubSectionNav')) return { default: 'hub-nav', __esModule: true }
+    if (id.includes('useTodayRange')) return { useTodayRange: () => [{ startDate: '2026-10-19', endDate: '2026-10-19' }, () => {}] }
     if (id.includes('DateTimeRangePicker')) return { todayDateTimeRange: () => ({ startDate: '2026-10-19', endDate: '2026-10-19' }) }
     if (id.startsWith('lucide-react/')) return { default: 'icon', __esModule: true }
     throw new Error(`Unexpected dependency ${id}`)

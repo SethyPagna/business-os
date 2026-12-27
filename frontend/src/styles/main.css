@@ -850,13 +850,18 @@ body:has([data-page-bg])      { background-color: var(--ui-page-bg) !important; 
      viewport for the keyboard, so 100dvh on an iPhone still spans the area
      the keyboard is painted over and a dialog's sticky Save/Cancel footer
      ends up underneath it the moment a field is focused.
-     The padding-bottom below moves the centring box up by the same amount, so
+     The border below moves the centring box up by the same amount, so
      a panel that still fits is re-centred in the visible strip instead of
-     being centred in the full viewport with its lower half covered. */
+     being centred in the full viewport with its lower half covered. A border,
+     not padding: a window may set its own (p-0 on a phone, p-4 on a tablet),
+     and a padding class wins over this layer. .keyboard-room is for a window
+     that keeps its own edges. */
+  .modal-viewport-safe,
+  .keyboard-room { border-bottom: var(--kb-inset, 0px) solid transparent; }
   .modal-viewport-safe {
     padding-top: calc(.75rem + env(safe-area-inset-top, 0px));
     padding-right: calc(.75rem + env(safe-area-inset-right, 0px));
-    padding-bottom: calc(.75rem + env(safe-area-inset-bottom, 0px) + var(--kb-inset, 0px));
+    padding-bottom: calc(.75rem + env(safe-area-inset-bottom, 0px));
     padding-left: calc(.75rem + env(safe-area-inset-left, 0px));
   }
   .modal-panel-safe {

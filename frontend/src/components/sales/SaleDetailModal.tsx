@@ -687,7 +687,7 @@ export default function SaleDetailModal({
   })
   const closeAddPicker = (): void => {
     setAddSheetGroup(null)
-    requestAnimationFrame(() => addSearchInputRef.current?.focus())
+    requestAnimationFrame(() => { if (document.activeElement === document.body) addSearchInputRef.current?.focus() })
   }
 
   // S4-30. `amendments === null` means "not loaded / could not load"; an empty
@@ -1480,7 +1480,7 @@ export default function SaleDetailModal({
       if (!panel) return
       const focusable = Array.from(panel.querySelectorAll<HTMLElement>(
         'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
-      )).filter((element) => element.offsetParent !== null)
+      )).filter((element) => element.offsetParent !== null && !element.closest('[inert]'))
       if (!focusable.length) return
       const first = focusable[0]
       const last = focusable[focusable.length - 1]

@@ -19,6 +19,7 @@ import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
 import SavingBlockedNote from '../shared/SavingBlockedNote.tsx'
+import KeyboardRoom from '../shared/KeyboardRoom.tsx'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { restoreUnresolvedPosCheckouts } from '../../utils/posUnresolvedCheckout.ts'
 import { announceNewerRecord } from '../../utils/persistedRecordSchema.ts'
@@ -2797,6 +2798,8 @@ export default function POS() {
         } : {}),
       } as CartLineRecord]
     }
+    // Said only when the line went in and it really adds nothing.
+    if (!(Number(priceValues.applied_price_usd) > 0) && Number(product.selling_price_khr) > 0) notify(t('pos_no_usd_price'), 'warning')
     patchActive({ cart: newCart, money_precision_version: version })
     // Clear + refocus the search only on desktop -- both exist for the
     // barcode-scanner workflow (scan -> item added -> search cleared ->
@@ -4550,13 +4553,15 @@ export default function POS() {
 
           {/* Sale status picker shown when Done is tapped */}
       {showStatusPicker && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white dark:bg-gray-800 rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-sm fade-in">
-            <div className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700">
+        <div className="modal-viewport-safe fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center">
+          <KeyboardRoom />
+          {/* A low screen or a long notice: the choices scroll, the head with Close stays. */}
+          <div className="modal-panel-safe flex flex-col bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full sm:max-w-sm fade-in">
+            <div className="flex flex-shrink-0 items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700">
               <h3 className="font-bold text-gray-900 dark:text-white">{t('record_sale_as')||'Record Sale As'}</h3>
               <button onClick={closeStatusPicker} disabled={loading} className="text-gray-400 hover:text-gray-600 text-sm leading-none w-8 h-8 flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed">{t('close')||'Close'}</button>
             </div>
-            <div className="p-4 space-y-2">
+            <div className="modal-scroll p-4 space-y-2">
               <p className="text-xs text-gray-500 dark:text-gray-400 mb-3"><Sentences text={t('pos_status_choose_desc')||'Choose how this sale is being processed. This will appear in Sales history.'} /></p>
               {savingBlocked ? <SavingBlockedNote text={savingBlockedText} className="mb-3" /> : null}
               <CashShiftNote gate={posCashGate} state={posShift.state} branchId={primaryBranchFilterId} branchName={primaryBranchName} canOpenHere={false} className="mb-3" />

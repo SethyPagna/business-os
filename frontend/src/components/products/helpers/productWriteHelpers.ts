@@ -631,6 +631,18 @@ export function buildProductBulkPriceAdjustments(
   return results
 }
 
+/** Products a cut would leave with a selling or wholesale price of 0: the cut is refused, as on the whole catalogue (routes/products.ts). */
+export function countPricesCutToZero(products: ProductRecord[] = [], adjustment: BulkPriceAdjustment): number {
+  if (adjustment?.direction !== 'decrease') return 0
+  const magnitude = Math.abs(toFiniteNumber(adjustment.amount, 0))
+  if (!magnitude) return 0
+  return products.filter((product) => (adjustment.fields || []).some((field) => {
+    if (isPurchasePriceField(field)) return false
+    const current = toFiniteNumber(product?.[field], 0)
+    return current > 0 && roundCatalogPrice(current - magnitude, field) <= 0
+  })).length
+}
+
 /** How many products a given adjustment would actually change. For preview text. */
 export function countProductBulkPriceAdjustments(
   products: ProductRecord[] = [],
@@ -671,4 +683,23 @@ export function resolveRestoredProductParentId(
   if (!deletedIdSet.has(originalParentId)) return originalParentId
   const restoredParentId = Number(restoredIdMap.get(originalParentId) || 0)
   return Number.isFinite(restoredParentId) && restoredParentId > 0 ? restoredParentId : 0
+}
+
+const OPENED_ROW_FIELDS = ['name', 'barcode', 'category', 'brand', 'unit', 'supplier', 'description',
+  'selling_price_usd', 'selling_price_khr', 'wholesale_price_usd', 'wholesale_price_khr',
+  'cost_price_usd', 'cost_price_khr', 'purchase_price_usd', 'purchase_price_khr'] as const
+
+/** A field the person left as the form opened it takes the row's present value, so a change somebody else saved meanwhile is not written over. */
+export function keepNewerUntouched<F extends object>(form: F, opened: object | null | undefined, current: object | null | undefined): F {
+  const was = opened as Record<string, unknown> | null | undefined
+  const now = current as Record<string, unknown> | null | undefined
+  if (!was?.id || !now || Number(was.id) !== Number(now.id) || was.updated_at === now.updated_at) return form
+  const out = { ...form } as Record<string, unknown>
+  for (const field of OPENED_ROW_FIELDS) {
+    if (!(field in out) || !(field in now)) continue
+    const price = field.includes('_price_')
+    const same = price ? (Number(out[field]) || 0) === (Number(was[field]) || 0) : String(out[field] ?? '') === String(was[field] ?? '')
+    if (same) out[field] = now[field]
+  }
+  return out as F
 }

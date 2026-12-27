@@ -67,6 +67,7 @@ runTest('exactly the four Reason boxes opt in, and the stock-session one goes th
     'src/components/inventory/InventoryCheckCountEditor.tsx',
     'src/components/inventory/InventoryCheckCountPanel.tsx',
     'src/components/inventory/InventoryCheckListRows.tsx',
+    'src/components/inventory/StockKindNote.tsx',
     'src/components/shared/SuggestionTextInput.tsx',
     'src/components/stock-session/StockSessionLineEntry.tsx',
     'src/utils/scannerWedge.ts',
@@ -83,6 +84,10 @@ runTest('exactly the four Reason boxes opt in, and the stock-session one goes th
     assert.match(source, /<input [^\n]*data-check-reason \{\.\.\.SCAN_GUARD_PROPS\} type="text"/, `${file}: the Reason box`)
     assert.equal((source.match(/SCAN_GUARD_PROPS/g) || []).length, 2, `${file}: the import and the one box`)
   }
+  // The Note beside Operation, one field for every window that lowers stock.
+  const kindNote = read('src/components/inventory/StockKindNote.tsx')
+  assert.match(kindNote, /placeholder=\{tr\('stock_note_placeholder'[\s\S]*?\{\.\.\.SCAN_GUARD_PROPS\}/, 'the Note')
+  assert.equal((kindNote.match(/SCAN_GUARD_PROPS/g) || []).length, 2, 'the import and the one box')
   const shared = read('src/components/shared/SuggestionTextInput.tsx')
   assert.match(shared, /\{\.\.\.\(guardScans \? SCAN_GUARD_PROPS : \{\}\)\}/)
   assert.match(shared, /guardScans = false/, 'every other suggestion field is unguarded by default')

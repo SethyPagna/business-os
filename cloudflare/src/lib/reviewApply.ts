@@ -497,7 +497,7 @@ async function applyApprovedIdentityMerge(
 // productWrites.ts already keeps), not internal markers, and only those that differ from the stored row (a whole-form save
 // repeats the rest).
 function restUnappliedFields(body: Record<string, unknown>, stored: Record<string, unknown>): string[] {
-  return Object.keys(body).filter(key => !key.startsWith('_') && !['name', 'barcode', 'stock_quantity', PRODUCT_MONEY_VERSION, 'seen', 'restore', 'userId', 'userName'].includes(key)
+  return Object.keys(body).filter(key => !key.startsWith('_') && !['name', 'barcode', 'stock_quantity', PRODUCT_MONEY_VERSION, 'seen', 'restore', 'restore_prices', 'userId', 'userName'].includes(key)
     && !PRODUCT_SKIP_KEYS.has(key) && !IMAGE_ONLY_METADATA_KEYS.has(key)
     && (!(key in stored) || String(body[key] ?? '') !== String(stored[key] ?? '')))
 }

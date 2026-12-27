@@ -787,9 +787,9 @@ export function bulkPriceAdjustAllProducts(payload: {
   skip_zero: boolean
   preview?: boolean
   client_request_id?: string
-}): Promise<{ count?: number; success?: boolean; changed?: number; replayed?: boolean; error?: string }> {
+}): Promise<{ count?: number; success?: boolean; changed?: number; skipped?: number; replayed?: boolean; error?: string }> {
   const stamped = payload.preview ? payload : ensureClientRequestId(payload, 'price_adjust')
-  const request = () => apiFetch('POST', '/api/products/bulk-price-adjust', { ...stamped, ...getDevicePayload() }) as Promise<{ count?: number; success?: boolean; changed?: number; error?: string }>
+  const request = () => apiFetch('POST', '/api/products/bulk-price-adjust', { ...stamped, ...getDevicePayload() }) as Promise<{ count?: number; skipped?: number; success?: boolean; changed?: number; error?: string }>
   if (payload.preview) return request()
   return route('products:bulkPriceAdjustAll', request, null, true).then((result) => {
     cacheInvalidate('products')

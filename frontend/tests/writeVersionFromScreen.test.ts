@@ -141,7 +141,7 @@ const products = read('src/components/products/Products.tsx')
 // only where the product still holds it.
 ok(/seen: Object\.fromEntries\(changed\.map\([\s\S]{0,80}\),\s*\n\s*restore: true,/.test(read('src/components/products/helpers/productWriteHelpers.ts')),
   'undo/redo restore sends what the action wrote, not a version it just re-read')
-ok(/updateProduct: \(productId, payload\) => runProductWriteMutation\(\(\) => productApi\.updateProduct\(productId, payload\), 'Restore product'\)/.test(products),
+ok(/updateProduct: \(productId, payload\) => runProductWriteMutation\(\(\) => productApi\.updateProduct\(productId, \{ \.\.\.payload, restore_prices: true \}\), 'Restore product'\)/.test(products),
   'and Products.tsx routes that write through the bounded product mutation')
 ok(/const latestById = buildProductIdMap\(await fetchProductsByIds\(idsToDelete\)\)[\s\S]{0,200}productApi\.deleteProduct\(id, reason, latestById\.get\(Number\(id\)\)\?\.updated_at\)/.test(products),
   'bulk delete redo re-reads the rows and passes their versions')

@@ -133,11 +133,11 @@ test('data pages render the ONE shared StatsStrip and use their intended initial
   for (const [label, rel] of pages) {
     const src = read(rel)
     assert.ok(src.includes('<StatsStrip'), `${label} must render the shared strip`)
-    assert.match(src, /useState<DateTimeRange>\(\(\) => (?:todayDateTimeRange\(\)|statsPresetRange\('today'\))\)/, `${label} starts on the current business Today`)
+    assert.match(src, /= useTodayRange\(\)/, `${label} starts on the current business Today`)
   }
   const reports = read('src/components/sales/ReportsHub.tsx')
-  assert.ok(reports.includes('todayDateTimeRange'), 'Reports hub imports the shared business-day range helper')
-  assert.ok(reports.includes('useState<DateTimeRange>(() => todayDateTimeRange())'), 'Reports hub starts on an actionable Today range')
+  assert.ok(reports.includes('const [range, setRange] = useTodayRange()'), 'Reports hub starts on an actionable Today range')
+  assert.match(read('src/components/shared/useTodayRange.ts'), /useState<DateTimeRange>\(\(\) => todayDateTimeRange\(\)\)/, 'the shared hook opens on the business-day Today')
   // Dashboard keeps its own range card, so it passes cards only -- but it
   // must still be the SAME component, not the old MiniStat grid or the
   // KPI portal sheet for period cards.
