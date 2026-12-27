@@ -12,7 +12,7 @@ import { quoteSaleMutationHeader } from '../src/utils/saleMutationHeaderQuote.ts
 import { sellingPriceCeilCent, sumMoney4, multiplyMoney4 } from '../src/utils/moneyPrecision.ts'
 import { stagedLineFromSheetPick, stagedLinePricingIntent } from '../src/components/sales/saleAddLines.ts'
 import { parseDeliveryAmountUsd, deliveryAmountChanged, DELIVERY_AMOUNT_ERROR_KEYS } from '../src/utils/deliveryAmounts.ts'
-import { runSaleLineMutation, loadPendingDirectMutation } from '../src/utils/directMutationRequest.ts'
+import { runSaleLineMutation, loadPendingDirectMutation, savedSaleLineChange } from '../src/utils/directMutationRequest.ts'
 
 // Historical evidence is not a missing v1 snapshot to retrofit. Both currency
 // projections and precision remain as recorded, even when they differ from a
@@ -231,6 +231,8 @@ try {
     moneyCapability: { assertReady: () => {}, assertFreshReady: async () => { events.push('fresh-schema'); if (!available) throw new Error('schema unavailable') } },
     onAmend: async (_id: unknown, body: unknown) => { events.push('write'); writes.push(body); throw new Error('lost acknowledgement') },
   }
+  Object.assign(mutationEnv, { lineUnreadable: null, setLineUnreadable: () => {}, setLineDiscardConfirm: () => {}, savedSaleLineChange })
+  for (const name of ['showSavedLine', 'reviewableHeader']) Object.assign(mutationEnv, { [name]: callback(name, mutationEnv) })
   const execute = callback('executeLineMutation', mutationEnv)
   const body = { ...staged[0].request, client_request_id: 'frozen-history', expected_exchange_rate: 4020, expected_updated_at: 'old-revision' }
   await assert.rejects(execute('sale-amendment', body), /lost acknowledgement/)

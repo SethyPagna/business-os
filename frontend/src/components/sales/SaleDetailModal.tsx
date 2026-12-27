@@ -14,7 +14,7 @@ import { canSearchProductText } from '../../api/productSearchIndex.ts'
 import { getSaleDeliveryOptions, getSaleLineReceipt } from '../../api/salesTransport.ts'
 import { captureActorReadScope, isActorReadScopeCurrent } from '../../api/actorReadScope.ts'
 import { getSyncServerUrl } from '../../api/httpState.ts'
-import { loadPendingDirectMutation, runSaleLineMutation, replaceReviewedSaleLineHeader, withSaleLineMutationLock, type SaleLineMutationKind } from '../../utils/directMutationRequest.ts'
+import { discardUnreadableSaleLineRecord, runSaleLineMutation, savedSaleLineChange, replaceReviewedSaleLineHeader, withSaleLineMutationLock, type SaleLineMutationKind } from '../../utils/directMutationRequest.ts'
 import { saleSubmitRefusalText } from '../../api/saleSubmitErrors.ts'
 import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
 import { BRANCH_REDIRECT_REQUIRED_CODE, askBranchRedirect, clientBranchRedirectDetail } from '../../api/branchRedirect.ts'
@@ -292,7 +292,14 @@ function deliveryContactRows(payload: unknown): DeliveryContactOption[] {
 }
 
 type SaleMutationReview = { client_request_id: string; expected_exchange_rate: number; expected_updated_at?: string; money_precision_version?: 1; expected_header_quote?: SaleMutationHeaderQuote }
-type SaleMutationUiResult = boolean | { exchangeRateChanged: number; proven_uncommitted?: boolean } | { mutationError: string; code?: string; header_quote?: unknown; proven_uncommitted?: boolean } | { committed: true; response: unknown }
+type SaleMutationUiResult = boolean | { exchangeRateChanged: number; proven_uncommitted?: boolean } | { mutationError: string; code?: string; params?: unknown; header_quote?: unknown; proven_uncommitted?: boolean } | { committed: true; response: unknown }
+
+/** Why a change to the sale's items was refused, in the language of the screen. */
+function saleLineRefusalText(result: Exclude<SaleMutationUiResult, boolean>, t: (key: string) => string): string {
+  if ('exchangeRateChanged' in result) return t('sale_mutation_rate_changed')
+  if ('code' in result && result.code === 'sale_pricing_quote_conflict') return t('sale_line_price_changed')
+  return saleSubmitRefusalText(result, t) ?? localizeBranchRuleError('mutationError' in result ? result.mutationError : '', t)
+}
 
 // Nothing here draws a product card. Both product searches on this screen --
 // adding items, and replacing a line -- mount components/pos/ProductCard.tsx,
@@ -473,6 +480,9 @@ export default function SaleDetailModal({
   const detailAliveRef = useRef(true)
   const lineWriteOwnerRef = useRef<symbol | null>(null)
   const [pendingLineMutation, setPendingLineMutation] = useState<{ actor: string; kind: SaleLineMutationKind; body: Record<string, unknown> } | null>(null)
+  const [lineUnreadable, setLineUnreadable] = useState<SaleLineMutationKind | null>(null)
+  const [lineDiscardConfirm, setLineDiscardConfirm] = useState<'unreadable' | 'unclear' | null>(null)
+  // What the last Retry or Discard came to, beside the change that waits. It locks nothing.
   const [lineRecoveryError, setLineRecoveryError] = useState('')
   const [lineRecoveryBusy, setLineRecoveryBusy] = useState(false)
   const [lineHeaderConflict, setLineHeaderConflict] = useState<{ actor: string; detail: string; scope: ReturnType<typeof captureActorReadScope>; kind: SaleLineMutationKind; body: Record<string, unknown>; quote: SaleMutationHeaderQuote } | null>(null)
@@ -985,32 +995,54 @@ export default function SaleDetailModal({
     return quoteSaleMutationHeader(sale as unknown as Record<string, unknown>, subtotal, { tax_enabled: raw.tax_enabled, tax_rate: raw.tax_rate }, overrides)
   }
 
-  const executeLineMutation = async (kind: SaleLineMutationKind, body?: Record<string, unknown>, readOnly = false): Promise<SaleMutationUiResult> => {
+  /** Shows what this device still holds for this sale; answers the kind of a change that waits for its answer. */
+  const showSavedLine = (): SaleLineMutationKind | null => {
+    let store: Storage | null = null
+    try { store = window.localStorage } catch { /* a browser that keeps nothing holds nothing */ }
+    const saved = savedSaleLineChange(lineMutationActor, String(sale?.id ?? ''), store)
+    const kind = saved.pending ? saved.pending.kind as SaleLineMutationKind : null
+    setPendingLineMutation(saved.pending && kind ? { actor: lineMutationActor, kind, body: saved.pending.body } : null)
+    setLineUnreadable(saved.unreadable)
+    return kind
+  }
+
+  /** The new total of a refused change, when it can be shown for review here. */
+  const reviewableHeader = (result: SaleMutationUiResult): SaleMutationHeaderQuote | null => {
+    if (!result || typeof result !== 'object' || !('header_quote' in result) || result.code !== 'sale_header_quote_conflict' || !result.header_quote) return null
+    const quote = result.header_quote as SaleMutationHeaderQuote
+    try { return compareSaleHeaderQuote(quote, headerQuote(quote.subtotal_usd)) === 'missing' ? null : quote } catch { return null }
+  }
+
+  const executeLineMutation = async (kind: SaleLineMutationKind, body?: Record<string, unknown>, readOnly = false, discard?: 'settled' | 'any'): Promise<SaleMutationUiResult> => {
     if (lineWriteOwnerRef.current) return false
+    if (body && lineUnreadable) return { mutationError: t('sale_line_unreadable') }
     const owner = Symbol('sale-line-request'), scope = captureActorReadScope('sale-line-request'), requestDetail = detailScope
     const current = () => detailAliveRef.current && detailScopeRef.current === requestDetail && isActorReadScopeCurrent(scope)
     if (!authReady || !user?.id || !sale || !lineMutationActor || !current()) return false
     lineWriteOwnerRef.current = owner
     setLineRecoveryBusy(true)
     try {
-      const outcome = await runSaleLineMutation({ kind, actorId: lineMutationActor, entityId: String(sale.id), storage: window.localStorage, body, readOnly, isCurrent: current,
+      const outcome = await runSaleLineMutation<SaleMutationUiResult>({ kind, actorId: lineMutationActor, entityId: String(sale.id), storage: window.localStorage, body, readOnly, discard, isCurrent: current,
+        // Without the right, or once the edit window closed, the page has no way to send it.
+        canSend: () => kind === 'sale-amendment' ? !!onAmend : !!onAddItems,
         readReceipt: frozen => getSaleLineReceipt(sale.id, kind === 'sale-add-items' ? 'add_items' : 'amendment', frozen),
         send: async frozen => {
           if (!current()) return false
-          moneyCapability.assertReady()
-          if (sale.money_precision_version !== 1 && frozen.kind !== 'delivery_actual_cost_changed') {
-            await moneyCapability.assertFreshReady()
-            if (!current()) return false
-          }
+          try {
+            moneyCapability.assertReady()
+            if (sale.money_precision_version !== 1 && frozen.kind !== 'delivery_actual_cost_changed') await moneyCapability.assertFreshReady()
+          } catch (error) { throw Object.assign(error instanceof Error ? error : new Error(String(error)), { not_sent: true }) }
+          if (!current()) return false
           if (kind === 'sale-amendment') return onAmend ? await onAmend(sale.id, frozen as unknown as SaleAmendmentRequest & SaleMutationReview) : false
           const { items: frozenItems, notes: _notes, ...review } = frozen
           return onAddItems ? await onAddItems(sale.id, frozenItems as Parameters<NonNullable<typeof onAddItems>>[1], review as SaleMutationReview) : false
         },
         isCommitted: result => result === true || (!!result && typeof result === 'object' && 'committed' in result && result.committed === true),
+        isProvenUncommitted: result => !!result && typeof result === 'object' && 'proven_uncommitted' in result && result.proven_uncommitted === true,
+        needsReceipt: result => !!result && typeof result === 'object' && 'code' in result && String(result.code).startsWith('money_precision'),
         // A header conflict that carries the new quote keeps its request for
         // the explicit "Review the updated total" replacement instead.
-        isProvenUncommitted: result => !!result && typeof result === 'object' && 'proven_uncommitted' in result && result.proven_uncommitted === true
-          && !('header_quote' in result && result.code === 'sale_header_quote_conflict' && result.header_quote),
+        keepForReview: result => !!reviewableHeader(result),
         onPending: frozen => { if (current()) setPendingLineMutation({ actor: lineMutationActor, kind, body: frozen }) },
       })
       if (!current()) return false
@@ -1029,20 +1061,25 @@ export default function SaleDetailModal({
         setLineReviewConfirm(null)
         setAmendConfirm(null)
         setAddConfirmOpen(false)
+        if (!outcome.result) notify?.(t('sale_line_not_saved'), 'info')
         return outcome.result ?? false
       }
-      if (outcome.result && typeof outcome.result === 'object' && 'code' in outcome.result
-        && outcome.result.code === 'sale_header_quote_conflict' && outcome.result.proven_uncommitted === true) {
-        const quote = outcome.result.header_quote as SaleMutationHeaderQuote
-        if (quote && compareSaleHeaderQuote(quote, headerQuote(quote.subtotal_usd)) !== 'missing') {
-          setLineHeaderConflict({ actor: lineMutationActor, detail: requestDetail, scope, kind, body: outcome.body, quote: structuredClone(quote) })
-          setAmendConfirm(null)
-          setAddConfirmOpen(false)
-        }
+      setLineRecoveryError(outcome.waitMs ? t('sale_line_wait').replace('{n}', String(Math.ceil(outcome.waitMs / 60_000))) : '')
+      if (outcome.unclear && discard) setLineDiscardConfirm('unclear')
+      const quote = reviewableHeader(outcome.result ?? false)
+      if (quote) {
+        setLineHeaderConflict({ actor: lineMutationActor, detail: requestDetail, scope, kind, body: outcome.body, quote: structuredClone(quote) })
+        setAmendConfirm(null)
+        setAddConfirmOpen(false)
       }
       return outcome.result ?? false
     } catch (error) {
-      if (current()) setLineRecoveryError(t('money_checkout_recovery_required'))
+      if (current()) {
+        const waits = showSavedLine(), numberUsed = (error as { code?: unknown } | null)?.code === 'idempotency_conflict'
+        setLineRecoveryError(waits && !numberUsed ? t('sale_line_no_answer') : '')
+        // Retry can never do more under a used number: straight to the question.
+        if (waits && numberUsed && !readOnly) setLineDiscardConfirm('unclear')
+      }
       throw error
     } finally { if (lineWriteOwnerRef.current === owner) { lineWriteOwnerRef.current = null; if (current()) setLineRecoveryBusy(false) } }
   }
@@ -1062,38 +1099,47 @@ export default function SaleDetailModal({
       setAmendConfirm(null)
       setAddConfirmOpen(false)
       setLineReviewConfirm({ actor: lineMutationActor, detail: requestDetail, scope, kind: conflict.kind, body: newBody, quote: conflict.quote })
-    } catch { if (current()) setLineRecoveryError(t('money_checkout_recovery_required')) }
+    } catch { if (current()) setLineRecoveryError(showSavedLine() ? t('sale_line_no_answer') : '') }
   }
 
-  const retryLineMutationAndClose = async (kind: SaleLineMutationKind, body?: Record<string, unknown>, review = lineReviewConfirm): Promise<void> => {
+  const retryLineMutationAndClose = async (kind: SaleLineMutationKind, body?: Record<string, unknown>, review = lineReviewConfirm, discard?: 'settled' | 'any'): Promise<void> => {
     const requestDetail = detailScope, scope = captureActorReadScope('sale-line-request')
     const current = () => detailAliveRef.current && detailScopeRef.current === requestDetail && isActorReadScopeCurrent(scope)
     if (!current() || (body && (!review || review.actor !== lineMutationActor || review.detail !== requestDetail || !isActorReadScopeCurrent(review.scope)))) return
     try {
-      const result = await executeLineMutation(kind, body)
-      if (current() && result && typeof result === 'object' && 'committed' in result && result.committed) onClose()
+      const result = await executeLineMutation(kind, body, false, discard)
+      if (!current() || !result || typeof result !== 'object') return
+      if ('committed' in result && result.committed) onClose()
+      else if (!reviewableHeader(result)) notify?.(saleLineRefusalText(result, t), 'error')
     } catch { /* The durable request and recovery notice remain available. */ }
+  }
+
+  const discardSavedLine = async (): Promise<void> => {
+    const asked = lineDiscardConfirm
+    setLineDiscardConfirm(null)
+    if (asked === 'unclear') { if (pendingLineMutation) await retryLineMutationAndClose(pendingLineMutation.kind, undefined, null, 'any'); return }
+    if (!lineUnreadable || lineWriteOwnerRef.current) return
+    const scope = captureActorReadScope('sale-line-request'), requestDetail = detailScope
+    const current = () => detailAliveRef.current && detailScopeRef.current === requestDetail && isActorReadScopeCurrent(scope)
+    try { await discardUnreadableSaleLineRecord(lineUnreadable, lineMutationActor, String(sale?.id), current, window.localStorage) }
+    catch (error) { if (current()) notify?.(String((error as Error)?.message || error), 'error') }
+    if (current()) showSavedLine()
   }
 
   useEffect(() => {
     setPendingLineMutation(null)
+    setLineUnreadable(null)
+    setLineDiscardConfirm(null)
     setLineRecoveryError('')
     setLineRecoveryBusy(false)
     setLineHeaderConflict(null)
     setLineReviewConfirm(null)
     lineWriteOwnerRef.current = null
     if (!authReady || !user?.id || !sale?.id || !lineMutationActor) return
-    try {
-      for (const kind of ['sale-add-items', 'sale-amendment'] as const) {
-        const pending = loadPendingDirectMutation(kind, lineMutationActor, String(sale.id), window.localStorage)
-        if (!pending) continue
-        setPendingLineMutation({ actor: lineMutationActor, kind, body: pending.body })
-        // Reopen only reads the exact receipt. A false/missing result never
-        // submits; the operator must press Retry for that original body.
-        void executeLineMutation(kind, undefined, true).catch(() => {})
-        break
-      }
-    } catch { setLineRecoveryError(t('money_checkout_recovery_required')) }
+    const kind = showSavedLine()
+    // Reopen only reads the exact receipt. A false/missing result never
+    // submits; the operator must press Retry for that original body.
+    if (kind) void executeLineMutation(kind, undefined, true).catch(() => {})
   }, [lineMutationActor, detailScope])
 
   const captureLineDraft = (): SaleLineDraft | null => {
@@ -1135,7 +1181,7 @@ export default function SaleDetailModal({
         // A replacement line the Worker refuses because its branch is the
         // warehouse comes back as the exact English of a pack key; show the
         // pack's own sentence so a Khmer session does not read an English one.
-        setAmendMutationError(saleSubmitRefusalText(result, t) ?? localizeBranchRuleError(mutationError, t))
+        setAmendMutationError(saleLineRefusalText(result as Exclude<SaleMutationUiResult, boolean>, t))
       } else if (result !== false) {
         setAmendLineId(null)
         setReplaceLineId(null)
@@ -1372,8 +1418,10 @@ export default function SaleDetailModal({
   // Under a product sheet the whole window waits; while a changed line has no answer yet, or the sale was changed elsewhere, everything but the way out of it does.
   const overlayRef = useRef<HTMLDivElement | null>(null)
   useInert(overlayRef, !!addSheetGroup || !!replacePicking)
+  // Records, Close and scrolling stay. Print and Return do not: the paper could show a total that is no longer the sale's, and a return would start from its lines.
+  const bodyLocked = pendingLineMutation?.actor === lineMutationActor || lineRefreshRequired
   const bodyRef = useRef<HTMLDivElement | null>(null)
-  useInert(bodyRef, pendingLineMutation?.actor === lineMutationActor || !!lineRecoveryError || lineRefreshRequired)
+  useInert(bodyRef, bodyLocked)
   const baseCloseGuard = useCloseGuard({ dirty: settlementDirty || addLines.length > 0 || amendLineId !== null || feeEditing || actualCostEditing || deliveryAdding || driverChanging || !!statusNotes.trim() }, () => { if (!saleWriteBusy) onClose() })
   const closeGuard = { ...baseCloseGuard, requestClose: () => { if (!saleWriteBusy) baseCloseGuard.requestClose() } }
 
@@ -1402,7 +1450,7 @@ export default function SaleDetailModal({
   }, [saleId])
 
   // The review dialogs drawn above this window; they do not take the keyboard themselves.
-  const reviewOpen = addConfirmOpen || !!driverConfirm || !!amendConfirm || (lineReviewConfirm?.actor === lineMutationActor && lineReviewConfirm.detail === detailScope && isActorReadScopeCurrent(lineReviewConfirm.scope))
+  const reviewOpen = addConfirmOpen || !!driverConfirm || !!amendConfirm || !!lineDiscardConfirm || (lineReviewConfirm?.actor === lineMutationActor && lineReviewConfirm.detail === detailScope && isActorReadScopeCurrent(lineReviewConfirm.scope))
 
   useEffect(() => {
     if (!saleId || addSheetGroup || replacePicking || closeGuard.promptOpen) return
@@ -1413,7 +1461,7 @@ export default function SaleDetailModal({
         event.stopPropagation()
         if (reviewOpen) {
           // What each review's own Cancel does; while a write runs they are all refused.
-          if (!saleWriteBusy) { setAddConfirmOpen(false); setAmendConfirm(null); setDriverConfirm(null); setLineReviewConfirm(null) }
+          if (!saleWriteBusy) { setAddConfirmOpen(false); setAmendConfirm(null); setDriverConfirm(null); setLineReviewConfirm(null); setLineDiscardConfirm(null) }
           return
         }
         closeGuard.requestClose()
@@ -1454,11 +1502,12 @@ export default function SaleDetailModal({
   // front (disabled button + InfoHint) instead of letting someone walk into a
   // dead-end form.
   const returnBlockReason = getSaleReturnBlockReason({ sale_status: currentStatus, items })
-  const returnBlockedReason = returnBlockReason === 'cancelled'
+  const bodyLockedReason = !bodyLocked ? '' : lineRefreshRequired ? t('write_conflict_reload_latest') : t('sale_line_recovery_pending')
+  const returnBlockedReason = bodyLockedReason || (returnBlockReason === 'cancelled'
     ? translateOr('return_blocked_cancelled_sale', 'This sale was cancelled, so there is nothing to return.', 'ការលក់នេះត្រូវបានបោះបង់ ដូច្នេះគ្មានអ្វីត្រូវប្រគល់មកវិញទេ។')
     : returnBlockReason === 'fully_returned'
       ? translateOr('return_blocked_fully_returned', 'Every item on this sale has already been returned.', 'ទំនិញទាំងអស់ក្នុងការលក់នេះ ត្រូវបានប្រគល់មកវិញរួចហើយ។')
-      : ''
+      : '')
   // ONE derivation of this sale's money column, shared with the printed
   // receipt (utils/receiptTotals.ts): the delivery fee split by who actually
   // paid it, the refund and net total, and a 'still owed' that counts riel.
@@ -1738,7 +1787,7 @@ export default function SaleDetailModal({
       if (Number.isFinite(changedRate) && changedRate > 0) {
         setAddMutationError(translateOr('sale_mutation_rate_changed', 'The exchange rate changed. Review the updated KHR rate, then confirm again.', 'អត្រាប្តូរប្រាក់បានផ្លាស់ប្តូរ។ សូមពិនិត្យអត្រា KHR ថ្មី ហើយបញ្ជាក់ម្តងទៀត។'))
       } else if (mutationError) {
-        setAddMutationError(saleSubmitRefusalText(result, t) ?? localizeBranchRuleError(mutationError, t))
+        setAddMutationError(saleLineRefusalText(result as Exclude<SaleMutationUiResult, boolean>, t))
       } else if (result !== false) {
         setAddLines([])
         setAddConfirmOpen(false)
@@ -1752,7 +1801,7 @@ export default function SaleDetailModal({
   }
 
   const handleStatusUpdate = async (): Promise<void> => {
-    if (pendingLineMutation?.actor === lineMutationActor || lineRecoveryError) return
+    if (pendingLineMutation?.actor === lineMutationActor) return
     if (!authReady || !onStatusChange || newStatus === statusView.status || settlementFrozenRef.current) return
     if (needsPaymentEntry && !paymentConfigReady) return
     const requestScope = detailScope
@@ -1913,9 +1962,16 @@ export default function SaleDetailModal({
             straight down. Every KHR figure now sits inside its own row's
             amount cell instead of floating underneath as an unlabelled
             right-aligned line. */}
-        {(pendingLineMutation?.actor === lineMutationActor || lineRecoveryError) ? (
-          <div role="alert" className="border-b border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
-            <p><Sentences text={translateOr('sale_line_recovery_pending', 'An earlier change to this sale needs confirmation. Its original request is saved; other changes remain paused.', 'ការកែប្រែមុនលើការលក់នេះត្រូវការការបញ្ជាក់។ សំណើដើមត្រូវបានរក្សាទុក ហើយការកែប្រែផ្សេងទៀតត្រូវបានផ្អាក។')} /></p>
+        {lineUnreadable ? (
+          <div role="alert" data-sale-line-unreadable="" className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+            <p className="min-w-0 flex-1"><Sentences text={t('sale_line_unreadable')} /></p>
+            <button type="button" disabled={lineRecoveryBusy} className="shrink-0 rounded border px-3 py-2 disabled:opacity-50" onClick={() => setLineDiscardConfirm('unreadable')}>{t('discard')}</button>
+          </div>
+        ) : null}
+        {pendingLineMutation?.actor === lineMutationActor ? (
+          <div role="alert" data-sale-line-pending="" className="border-b border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+            <p><Sentences text={t('sale_line_recovery_pending')} /></p>
+            {lineRecoveryError ? <p className="mt-1 font-semibold"><Sentences text={lineRecoveryError} /></p> : null}
             {(() => {
               // Display the durable reviewed request, never a fresh Settings
               // calculation: a reload must not hide the amount Retry sends.
@@ -1929,9 +1985,12 @@ export default function SaleDetailModal({
                 <dt>{t('total')}</dt><dd className="text-right">{fmtUSD(quote.total_usd)} / {fmtKHR(quote.total_khr)}</dd>
               </dl>
             })()}
-            {pendingLineMutation?.actor === lineMutationActor ? <button type="button" disabled={lineRecoveryBusy} className="mt-2 rounded border px-3 py-2 disabled:opacity-50" onClick={() => {
+            <button type="button" disabled={lineRecoveryBusy} className="mt-2 rounded border px-3 py-2 disabled:opacity-50" onClick={() => {
               void retryLineMutationAndClose(pendingLineMutation.kind)
-            }}>{lineRecoveryBusy ? t('loading') : t('retry')}</button> : null}
+            }}>{lineRecoveryBusy ? t('loading') : t('retry')}</button>
+            <button type="button" disabled={lineRecoveryBusy} className="ml-2 mt-2 rounded border px-3 py-2 disabled:opacity-50" onClick={() => {
+              void retryLineMutationAndClose(pendingLineMutation.kind, undefined, null, 'settled')
+            }}>{t('discard')}</button>
             {lineHeaderConflict?.actor === lineMutationActor ? <button type="button" disabled={lineRecoveryBusy} className="ml-2 mt-2 rounded border px-3 py-2 disabled:opacity-50" onClick={() => { void reviewLineHeader() }}>{translateOr('sale_line_review_updated_total', 'Review the updated total', 'ពិនិត្យសរុបដែលបានធ្វើបច្ចុប្បន្នភាព')}</button> : null}
           </div>
         ) : null}
@@ -1939,7 +1998,8 @@ export default function SaleDetailModal({
           <span>{t('sale_amended')}</span>
           <button type="button" className="ml-2 underline" onClick={() => { void onRefreshLineReview?.() }}>{t('write_conflict_reload_latest')}</button>
         </div> : null}
-        <div ref={bodyRef} className="modal-scroll space-y-4 p-4">
+        <div className="modal-scroll space-y-4 p-4" {...(bodyLocked ? { tabIndex: 0, role: 'region', 'aria-label': translateOr('sale_details', 'Sale details', 'ព័ត៌មានលម្អិតការលក់') } : {})}>
+        <div ref={bodyRef} className="space-y-4">
           <div className="grid gap-4 md:grid-cols-2">
             <SectionCard title={t('sale') || 'Sale'}>
               <DetailRowGroup>
@@ -3112,8 +3172,11 @@ export default function SaleDetailModal({
             </section>
           ) : null}
 
+        </div>
+
           {/* Records is the last body section. It remains a read action even
-              when none of the write callbacks are available. */}
+              when none of the write callbacks are available, or while a change
+              waits for its answer. */}
           {onOpenRecords ? (
             <button
               type="button"
@@ -3155,11 +3218,13 @@ export default function SaleDetailModal({
               {onPrint ? (
                 <button
                   type="button"
+                  disabled={bodyLocked}
+                  title={bodyLockedReason || undefined}
                   onClick={() => {
                     onClose()
                     onPrint(sale)
                   }}
-                  className="min-w-0 flex-1 rounded-lg bg-blue-50 px-2 py-2 text-sm font-medium text-blue-600 hover:bg-blue-100 sm:flex-none sm:px-4 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50"
+                  className="min-w-0 flex-1 rounded-lg bg-blue-50 px-2 py-2 text-sm font-medium text-blue-600 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none sm:px-4 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50"
                 >
                   {t('print') || 'Print'}
                 </button>
@@ -3226,6 +3291,8 @@ export default function SaleDetailModal({
               { label: t('total') || 'Total', value: fmtUSD(lineReviewConfirm.quote.total_usd) },
             ]} working={lineRecoveryBusy} onClose={() => { if (!lineRecoveryBusy) setLineReviewConfirm(null) }}
             onConfirm={() => { void retryLineMutationAndClose(lineReviewConfirm.kind, lineReviewConfirm.body, lineReviewConfirm) }} /> : null}
+          {lineDiscardConfirm ? <ConfirmDialog t={t} danger title={t('discard_retry')} message={t('expense_discard_retry_warning')} confirmLabel={t('discard')}
+            onClose={() => setLineDiscardConfirm(null)} onConfirm={() => { void discardSavedLine() }} /> : null}
           {driverConfirm ? (
             <ConfirmDialog
               t={t}

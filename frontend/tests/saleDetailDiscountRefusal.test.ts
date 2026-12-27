@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import ts from 'typescript'
 import { saleSubmitRefusalText } from '../src/api/saleSubmitErrors.ts'
 import { SaleDiscountRefusedError } from '../src/utils/saleItemPricing.ts'
+import { directMutationRefusedBeforeWrite } from '../src/utils/directMutationRefusal.ts'
 
 const en = JSON.parse(fs.readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')) as Record<string, string>
 const km = JSON.parse(fs.readFileSync(new URL('../src/lang/km.json', import.meta.url), 'utf8')) as Record<string, string>
@@ -42,7 +43,7 @@ assert.ok(priceSentence && km.sale_discount_exceeds_price && km.sale_discount_ex
 }
 
 {
-  const provesNoCommit = actual(sales, 'saleLineRefusalProvesNoCommit', {})
+  const provesNoCommit = actual(sales, 'saleLineRefusalProvesNoCommit', { directMutationRefusedBeforeWrite })
   assert.equal(provesNoCommit({ status: 400, code: 'sale_discount_exceeds_price' }), true, 'a discount refusal is answered before any write')
   assert.equal(provesNoCommit({ status: 400, code: 'sale_discount_exceeds_subtotal' }), true)
   for (const name of ['handleAmendSale', 'handleAddSaleItems']) {
@@ -69,6 +70,7 @@ assert.ok(priceSentence && km.sale_discount_exceeds_price && km.sale_discount_ex
     setAmendSaving: () => {}, moneyCapability: { assertReady() {} }, executeLineMutation: async () => result, saleSubmitRefusalText, t, stockRedirectFields: () => ({}),
     translateOr: (_key: string, english: string) => english, localizeBranchRuleError: (message: string) => message, setAmendMutationError: (value: string) => errors.push(value),
   }
+  env.saleLineRefusalText = actual(modal, 'saleLineRefusalText', env)
   await actual(modal, 'submitAmendment', env)({ request: {}, draft: {} })
   assert.equal(errors.at(-1), priceSentence, 'the server refusal reads in the pack language, not the Worker English')
   const addErrors: string[] = []
