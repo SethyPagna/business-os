@@ -2,7 +2,8 @@ import { executeStockTransaction, stockTransactionStatementCount } from '../lib/
 import { loyaltyAccrualSql, loyaltyPointsEnabled as isLoyaltyEnabled } from '../lib/loyaltyEligibility'
 import { checkPointsDiscount } from '../lib/pointsRedemptionRule'
 import { productStockGuardAnswer, productStockGuardError } from '../lib/productStockGuard'
-import { Hono, type Context } from 'hono'
+import { executeGoodsMove, goodsOrigins, movementsIn, productListVersions, strandedDateRefusal, type ProductNotes } from '../lib/removedProducts'
+import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { acquisitionCostResponses, canViewAcquisitionCosts } from '../lib/acquisitionCostAccess'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { getDb } from '../lib/db'
@@ -64,7 +65,7 @@ import {
   type SaleSettlementSnapshot,
 } from '../lib/saleSettlementAction'
 import { assertSaleRecordBatchBounds, buildSaleRecordEventsInsert, SALE_STATUS_BATCH_MAX_STATEMENTS } from '../lib/saleRecordEvents'
-import { getCustomerSalesTotals, getDeliveryContactTotals, getSalesDayReport, getSalesPeriodSeries, saleStatusExpr, whereActiveSales } from '../lib/salesAnalytics'
+import { getCustomerSalesTotals, getDeliveryContactTotals, getSalesDayReport, getSalesPeriodSeries, returnSaleCancelledSql, saleStatusExpr, whereActiveSales } from '../lib/salesAnalytics'
 import { exportProductSplitFromSnapshot, exportStatusSplitFromSnapshot, readSalesReportSnapshot, readSalesHeaderTotals, salesListFilterReportScope, salesTotalsFromSnapshot, paymentMethodBreakdownFromSnapshot, removalLossesFor, withRemovalLosses, type SalesHeaderTotals } from '../lib/salesAnalytics'
 import { readStoredSalesHeaderTotals } from '../lib/salesDailyHeaderReader'
 import { ReportExactDecimal, ReportMoneyPrecisionError, REPORT_MONEY_MAX_ROWS, REPORT_MONEY_PAGE_SIZE } from '../lib/reportMoneyPrecision'
@@ -1980,8 +1981,7 @@ app.post('/', async (c) => {
         createStatements = statements
         break
       } catch (batchError) {
-        const stockGuard = productStockGuardError(batchError)
-        if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+        if (productStockGuardError(batchError)) throw batchError
         const ownSale = await db.prepare(`SELECT 1 AS hit FROM sales
           WHERE client_request_id=@sale_write_key AND client_request_id<>'' LIMIT 1`)
           .get({ sale_write_key: saleWriteKey })
@@ -1999,12 +1999,11 @@ app.post('/', async (c) => {
     if (!createdSale?.id) throw new Error('sale_create_identity_missing')
     saleId = Number(createdSale.id)
   } catch (error) {
-    const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const message = (error as Error).message || ''
     // If D1 committed the batch but its response was lost, its retry can hit
     // the unique write key. Reconcile only a sale with durable lines; an old
-    // header-only row is never promoted to a successful replay.
+    // header-only row is never promoted to a successful replay. Every refusal
+    // below comes after this look: a sale that is saved is never refused.
     const committedSale = await db.prepare(`SELECT id,receipt_number,cashier_id,
       (SELECT COUNT(*) FROM sale_items WHERE sale_id=sales.id) AS item_count
       FROM sales WHERE client_request_id=@sale_write_key AND client_request_id<>'' LIMIT 1`)
@@ -2021,6 +2020,8 @@ app.post('/', async (c) => {
           code: 'sale_incomplete',
         }, 409)
       }
+      const stockGuard = productStockGuardError(error)
+      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       // Checked BEFORE the generic guesses below: the receipt guard fails
       // with the same "malformed JSON" text as the pricing/loyalty guards, and
       // a UNIQUE failure on the column (should an index ever exist) matches
@@ -2210,7 +2211,7 @@ app.post('/bulk-status', async (c) => {
     const result = await applySaleBulkStatus(c.env, c.get('user'), await c.req.json(), branchRedirectTarget(c),
       // Restoring sales in bulk takes their stock back out: one alert message per branch and tier for the whole batch.
       (lines) => c.executionCtx.waitUntil(recordStockCrossings(c.env, { saleId: null, lines })))
-    await bumpBulkStatus(c.env)
+    await bumpBulkStatus(c.env, result)
     c.executionCtx.waitUntil(announceBulkStatus(c.env))
     return c.json(result)
   } catch (error) {
@@ -2325,6 +2326,24 @@ app.post('/:id/line-receipt/:kind', async (c) => {
   if (receipt.request_digest !== digest) return c.json({ error: 'Request identity was used for different sale data.', code: 'idempotency_conflict' }, 409)
   return c.json({ committed: true, response: storedMutationResponse(receipt.response_json || '{}') })
 })
+
+// The same change, sent twice at once (a Retry while the first is still being saved). Once the first is saved the second looks refused: the sale is newer, the
+// line is gone, the stock it took itself is missing. So the receipt is read once more before a refusal leaves. One indexed row, on refusals only.
+const savedMeanwhile = (kind: 'add_items' | 'amendment'): MiddlewareHandler<{ Bindings: Env; Variables: { user: SessionUser } }> => async (c, next) => {
+  await next()
+  if (c.req.method !== 'POST' || ![400, 404, 409].includes(c.res.status)) return
+  const body = await c.req.json<Record<string, unknown>>().catch(() => null)
+  const requestId = normalizeClientRequestId(body?.client_request_id)
+  if (!body || !requestId) return
+  const saved = await getDb(c.env).prepare('SELECT request_digest,response_json FROM sale_mutation_receipts WHERE actor_id=@actor AND mutation_kind=@kind AND request_id=@request')
+    .get<{ request_digest: string; response_json: string }>({ actor: c.get('user').id, kind, request: requestId }).catch(() => null)
+  if (!saved || saved.request_digest !== await saleMutationDigest(saleLineReceiptCanonical(Number(c.req.param('id')), kind, body))) return
+  const answer = c.json(storedMutationResponse(saved.response_json))
+  c.res = undefined // or the refusal's headers would be merged in
+  c.res = answer
+}
+app.use('/:id/items', savedMeanwhile('add_items'))
+app.use('/:id/amendments', savedMeanwhile('amendment'))
 
 // The list's status filter, on the two-status model: Not Paid and Completed
 // read the payment state, and the retired values select their tag, so a
@@ -3091,22 +3110,28 @@ app.patch('/:id/status', async (c) => {
       saleId: Number(id), before: oldStatus, after: writtenStatus, response: directStatusResponse,
     }, settlementEventBytes + statusEventBytes, SALE_STATUS_BATCH_MAX_STATEMENTS)
   }
+  const goods = goodsOrigins(`sale:${Number(id)}`, sale.receipt_number || null, movementsIn(statements))
+  let productNotes: ProductNotes = {}
   try {
-    const results = await (writesStock ? executeStockTransaction(db, statements, 'retry') : db.batch(statements))
+    const { results, notes } = writesStock ? await executeGoodsMove(db, statements, { user, policy: 'retry', ...goods }) : { results: await db.batch(statements), notes: {} }
+    productNotes = notes
     if (settlementResponse && settlementHistoryIndex >= 0) {
       settlementResponse.actionHistoryId = Number(results[settlementHistoryIndex]?.meta?.last_row_id || 0)
     }
   } catch (error) {
-    const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const message = (error as Error).message || ''
+    // Saved, and only the database's answer was lost: the kept lists move all the same, the product lists too, because what came back is not known here.
+    const savedAnswer = async (json: string) => {
+      await bumpVersions(c.env, ['stock', 'sales', 'products'])
+      return c.json(JSON.parse(json) as Record<string, unknown>)
+    }
     if (settlementRequestId && settlementDigest) {
       const retry = await db.prepare(`
         SELECT request_digest,response_json FROM sale_mutation_receipts
         WHERE actor_id=@actor AND mutation_kind='settlement' AND request_id=@request
       `).get<{ request_digest: string; response_json: string }>({ actor: user.id, request: settlementRequestId })
       if (retry) {
-        if (retry.request_digest === settlementDigest) return c.json(JSON.parse(retry.response_json) as Record<string, unknown>)
+        if (retry.request_digest === settlementDigest) return savedAnswer(retry.response_json)
         return c.json({ error: 'client_request_id was already used with different settlement data.', code: 'idempotency_conflict' }, 409)
       }
     }
@@ -3116,12 +3141,17 @@ app.patch('/:id/status', async (c) => {
         WHERE source_kind='sale_status' AND source_id=@source AND generation=0
       `).get<{ request_digest: string | null; response_json: string | null }>({ source: statusSourceId })
       if (retry) {
-        if (retry.request_digest === statusDigest) return c.json(JSON.parse(retry.response_json || '{}') as Record<string, unknown>)
+        if (retry.request_digest === statusDigest) return savedAnswer(retry.response_json || '{}')
         return c.json({ error: 'client_request_id was already used with different sale status data.', code: 'idempotency_conflict' }, 409)
       }
     }
+    const stockGuard = productStockGuardError(error)
+    if (stockGuard) return c.json(productStockGuardAnswer(stockGuard), 409)
     const damagedRefusal = soldDamagedLotRefusal(error)
     if (damagedRefusal) return c.json(damagedRefusal, 409)
+    const soldDates = (regularItems as Array<SaleItemRow & { allocations?: SaleItemAllocation[] }>).flatMap((item) => [Number(item.batch_id), ...(item.allocations ?? []).map((row) => row.batch_id)])
+    const stranded = /constraint/i.test(message) ? await strandedDateRefusal(db, goods.back.map((origin) => ({ ...origin, dates: soldDates }))) : null
+    if (stranded) return c.json(productStockGuardAnswer(stranded), 409)
     if (/guard_value/i.test(message)) {
       return c.json({ error: 'This sale changed while the status update was being prepared. Refresh and try again.', code: 'write_conflict' }, 409)
     }
@@ -3139,8 +3169,8 @@ app.patch('/:id/status', async (c) => {
   // P4-4a: the response below (built from settlementResponse/directStatusResponse/
   // the re-read `updated` row) does not read anything audit() writes, so the
   // audit insert can run after the response is sent. The cache bump does not: it is awaited first (W3 Slice A).
-  // I2-1: a sale moves stock only -- 'stock', not the catalog version.
-  await bumpVersions(c.env, ['stock', 'sales'])
+  // I2-1: a sale moves stock only -- 'stock', not the catalog version, unless a removed product came back with it or went again.
+  await bumpVersions(c.env, ['stock', 'sales', ...productListVersions(productNotes)])
   c.executionCtx.waitUntil(Promise.all([
     audit(c.env, user?.id ?? null, actorSnapshot(user), 'update', 'sale', id, {
       operationId: settlementOperationId || statusOperationId,
@@ -3205,7 +3235,7 @@ app.patch('/:id/status', async (c) => {
   // S4-2: echo the skip back so the client can badge the sale immediately
   // (and so a scripted caller can assert the flag actually took effect).
   const statusPayload = skipStock ? { ...payload, stock_skipped: 1 } : payload
-  return c.json(statusPayload)
+  return c.json({ ...statusPayload, ...productNotes })
 })
 
 // PATCH /api/sales/:id/customer -- attach/detach a customer or membership on
@@ -4073,8 +4103,6 @@ app.post('/:id/items', async (c) => {
     )
     batchResults = await executeStockTransaction(db, atomicStatements, 'retry') as typeof batchResults
   } catch (error) {
-    const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
       WHERE actor_id=@actor AND mutation_kind='add_items' AND request_id=@request`)
       .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: addItemsRequestId })
@@ -4084,6 +4112,8 @@ app.post('/:id/items', async (c) => {
       return c.json(storedMutationResponse(retry.response_json))
     }
     if (retry) return c.json({ error: 'client_request_id was already used with different added items.', code: 'idempotency_conflict' }, 409)
+    const stockGuard = productStockGuardError(error)
+    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const message = (error as Error).message || ''
     if (/malformed JSON/i.test(message)) {
       const sourceConflict = await classifyPricingSourceConflict(db, products, addRuleRows, pricingRulesSince)
@@ -4702,13 +4732,13 @@ app.post('/:id/amendments', async (c) => {
         ordinaryBusinessMaintenanceGuard,
       ])
     } catch (error) {
-      const stockGuard = productStockGuardError(error)
-      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
         WHERE actor_id=@actor AND mutation_kind='amendment' AND request_id=@request`)
         .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: amendmentRequestId })
       if (retry?.request_digest === amendmentDigest) return c.json(storedMutationResponse(retry.response_json))
       if (retry) return c.json({ error: 'client_request_id was already used with different amendment data.', code: 'idempotency_conflict' }, 409)
+      const stockGuard = productStockGuardError(error)
+      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       if (/constraint/i.test(String(error))) {
         return c.json({ error: 'The sale, driver, or monetary settings changed. Refresh and review this amendment again.', code: 'write_conflict' }, 409)
       }
@@ -4811,13 +4841,13 @@ app.post('/:id/amendments', async (c) => {
         ordinaryBusinessMaintenanceGuard,
       ])
     } catch (error) {
-      const stockGuard = productStockGuardError(error)
-      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
         WHERE actor_id=@actor AND mutation_kind='amendment' AND request_id=@request`)
         .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: amendmentRequestId })
       if (retry?.request_digest === amendmentDigest) return c.json(storedMutationResponse(retry.response_json))
       if (retry) return c.json({ error: 'client_request_id was already used with different amendment data.', code: 'idempotency_conflict' }, 409)
+      const stockGuard = productStockGuardError(error)
+      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       if (/constraint/i.test(String(error))) return c.json({ error: 'The sale or monetary settings changed. Refresh and review this amendment again.', code: 'write_conflict' }, 409)
       return c.json(unexpectedFailureBody('sales', error, 'Failed to amend the actual delivery cost.', 'sale_delivery_cost_failed'), 500)
     }
@@ -4948,13 +4978,13 @@ app.post('/:id/amendments', async (c) => {
         ordinaryBusinessMaintenanceGuard,
       ])
     } catch (error) {
-      const stockGuard = productStockGuardError(error)
-      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
         WHERE actor_id=@actor AND mutation_kind='amendment' AND request_id=@request`)
         .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: amendmentRequestId })
       if (retry?.request_digest === amendmentDigest) return c.json(storedMutationResponse(retry.response_json))
       if (retry) return c.json({ error: 'client_request_id was already used with different amendment data.', code: 'idempotency_conflict' }, 409)
+      const stockGuard = productStockGuardError(error)
+      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       if (/constraint/i.test(String(error))) return c.json({ error: 'The sale or monetary settings changed. Refresh and review this amendment again.', code: 'write_conflict' }, 409)
       return c.json(unexpectedFailureBody('sales', error, 'Failed to amend the delivery fee.', 'sale_delivery_fee_failed'), 500)
     }
@@ -5489,8 +5519,6 @@ app.post('/:id/amendments', async (c) => {
     if (!writesStock) amendmentStatements.push(ordinaryBusinessMaintenanceGuard)
     await (writesStock ? executeStockTransaction(db, amendmentStatements, 'retry') : db.batch(amendmentStatements))
   } catch (error) {
-    const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
       WHERE actor_id=@actor AND mutation_kind='amendment' AND request_id=@request`)
       .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: amendmentRequestId })
@@ -5499,6 +5527,8 @@ app.post('/:id/amendments', async (c) => {
       return c.json(storedMutationResponse(retry.response_json))
     }
     if (retry) return c.json({ error: 'client_request_id was already used with different amendment data.', code: 'idempotency_conflict' }, 409)
+    const stockGuard = productStockGuardError(error)
+    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const damagedRefusal = soldDamagedLotRefusal(error)
     if (damagedRefusal) return c.json(damagedRefusal, 409)
     const message = (error as Error).message || ''
@@ -6076,6 +6106,8 @@ function buildSalesSearchWhere(query: Record<string, string>, params: Record<str
     "COALESCE(s.cashier_name, '')", "COALESCE(s.customer_name, '')", "COALESCE(s.customer_phone, '')",
     "COALESCE(s.branch_name, '')", "COALESCE(s.payment_method, '')", "COALESCE(s.notes, '')",
     "COALESCE(c.membership_number, '')",
+    // A sale keeps the customer's name and phone it was made with; the present ones find it through the link.
+    "COALESCE(c.name, '')", "COALESCE(c.phone, '')",
   ])
   // A digit word of an account without the grant reads the customer's name and phone as stored (a customer is found by part of their number)
   // and every other column through the projection's own rule (restrictedColumnSql): a note, cashier or branch that is itself a number
@@ -6083,6 +6115,7 @@ function buildSalesSearchWhere(query: Record<string, string>, params: Record<str
   const flatHaystackWithoutPhones = concatBalanced([
     ...restrictedHaystackParts(['s.receipt_number', 's.legacy_receipt_number', 's.cashier_name', 's.branch_name', 's.payment_method', 's.notes', 'c.membership_number']),
     customerNameLookupSql('s.customer_name'), customerPhoneLookupSql('s.customer_phone'),
+    customerNameLookupSql('c.name'), customerPhoneLookupSql('c.phone'),
   ])
   let usesRestrictedHaystack = false
   const lineParts = ["COALESCE(sis.product_name, '')", "COALESCE(sis.sku, '')"]
@@ -6132,9 +6165,9 @@ function buildSalesSearchWhere(query: Record<string, string>, params: Record<str
   const combined = groupClauses.length > 1 ? groupClauses.map((c) => `(${c})`).join(joiner) : groupClauses[0]
   const searched = usesRestrictedHaystack ? restrictedSearchScope(combined, flatHaystackWithoutPhones) : combined
   if (probe.kind !== 'full') return searched
-  const whole = fullPhoneColumnClause("COALESCE(s.customer_phone, '')", probe, 'salesPhoneDigits')
-  Object.assign(params, whole.params)
-  return `(${searched} OR ${whole.sql})`
+  const [onSale, present] = ['s.customer_phone', 'c.phone'].map((column) => fullPhoneColumnClause(`COALESCE(${column}, '')`, probe, 'salesPhoneDigits'))
+  Object.assign(params, onSale.params)
+  return `(${searched} OR ${onSale.sql} OR ${present.sql})`
 }
 
 // GET /api/sales -- the real list/history/receipt-lookup endpoint (there is
@@ -6233,6 +6266,8 @@ app.get('/', async (c) => {
       SELECT s.*,
         CASE WHEN COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE c.membership_number END AS customer_membership_number,
         COALESCE(c.is_anonymous,0) AS customer_is_anonymous,
+        CASE WHEN c.id IS NULL OR COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE COALESCE(c.phone,'') END AS customer_present_phone,
+        CASE WHEN c.id IS NULL OR COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE COALESCE(c.address,'') END AS customer_present_address,
         dc.name AS linked_driver_name, dc.phone AS linked_driver_phone,
         CASE WHEN COALESCE(s.sale_status,'completed')='awaiting_payment'
           AND COALESCE((
@@ -6379,7 +6414,9 @@ app.get('/', async (c) => {
     ])
 
     return Promise.all(sales.map(async(sale) => {
-      const { linked_driver_name, linked_driver_phone, ...snapshot } = sale
+      const { linked_driver_name, linked_driver_phone, customer_present_address, ...snapshot } = sale
+      const state = saleStoredState(sale)
+      const waits = state.saleStatus === 'awaiting_payment' || (state.deliveryPending && state.saleStatus !== 'cancelled')
       const refund = refundsBySale.get(sale.id)
       const refundUsd = refund?.usd??ReportExactDecimal.zero()
       const refundKhr = refund?.khr??ReportExactDecimal.zero()
@@ -6412,6 +6449,8 @@ app.get('/', async (c) => {
         ...pricingIdentity,
         delivery_contact_name: String(sale.delivery_contact_name ?? '').trim() ? sale.delivery_contact_name : linked_driver_name ?? null,
         delivery_contact_phone: String(sale.delivery_contact_phone ?? '').trim() ? sale.delivery_contact_phone : linked_driver_phone ?? null,
+        // The sale keeps the address it was made with; while it still waits for payment or delivery, the page shows today's beside it.
+        customer_present_address: waits && customer_present_address != null ? contactDisplayAddress(customer_present_address) || '' : null,
         items: itemsForResponse,
         refund_usd: refundUsd.toNumber(4),
         refund_khr: refundKhr.toNumber(4),
@@ -6692,6 +6731,7 @@ app.get('/stats-strip', async (c) => {
           ${hasTimeRange ? `AND ${localTimeRangeClause('created_at')}` : ''}
           AND COALESCE(return_scope, 'customer') = 'customer'
           AND COALESCE(status, 'completed') <> 'cancelled'
+          AND NOT ${returnSaleCancelledSql('returns')}
           ${query.branchId ? 'AND branch_id = @branchId' : ''}`
     // a continuous (hours) window or a long dated one pages on the rowid; a short dated one seeks its date index (STRIP_PLUS_ID_MAX_DAYS)
     const rowidWalk=Boolean(continuousWindow)||!(stripWindowDays(startDate,endDate)<=STRIP_PLUS_ID_MAX_DAYS)

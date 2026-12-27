@@ -306,9 +306,12 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
   } : null
   const anonymous = isAnonymousCustomer(candidateCustomer)
   const saleCustomerId = candidateCustomer && !anonymous ? candidateCustomerId : null
-  const saleCustomerName = anonymous ? null : (body.customer_name as string | undefined) || (sale.customer_name as string | null) || null
-  const saleCustomerPhone = anonymous ? null : (sale.customer_phone as string | null) || null
-  const saleCustomerAddress = anonymous ? null : contactDisplayAddress(sale.customer_address as string | null) || null
+  // The replacement sale is made today: it takes the customer's present details, and the old sale's own only when that sale has no customer.
+  const { name, phone, address } = candidateCustomer
+    || { name: null, phone: sale.customer_phone as string | null, address: sale.customer_address as string | null }
+  const saleCustomerName = anonymous ? null : name || (body.customer_name as string | undefined) || (sale.customer_name as string | null) || null
+  const saleCustomerPhone = anonymous ? null : phone || null
+  const saleCustomerAddress = anonymous ? null : contactDisplayAddress(address) || null
   const membershipNumber = candidateCustomer && !anonymous ? candidateCustomer.membership_number || null : null
 
   // ---- identity of everything this request writes ------------------------------------------------------------------------------
@@ -691,7 +694,11 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
     try {
       const receipt = await args.readReceipt()
       if (receipt) {
-        if (receipt.request_digest === requestDigest && (receipt.sale_id ?? null) === saleId) return c.json(JSON.parse(receipt.response_json) as ReturnCreateResponse)
+        if (receipt.request_digest === requestDigest && (receipt.sale_id ?? null) === saleId) {
+          // Committed, only the answer was lost: the versions move before the stored answer goes out, as for every other return (routes/returns.ts).
+          await bumpVersions(c.env, RETURN_WRITE_CACHE_NAMESPACES)
+          return c.json(JSON.parse(receipt.response_json) as ReturnCreateResponse)
+        }
         return reply(409, { error: 'client_request_id was already used for different return data.', code: 'idempotency_conflict' })
       }
       const damagedRefusal = soldDamagedLotRefusal(error)

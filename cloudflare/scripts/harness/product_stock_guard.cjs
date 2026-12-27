@@ -25,6 +25,7 @@ const removedProducts = {
   strandedDateRefusal: async () => null,
   goodsOrigins: () => ({ back: [], away: [] }),
   movementsIn: () => [],
+  productListVersions: () => [],
 }
 
 function withProductStockGuard(nextRequire) {

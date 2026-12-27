@@ -265,6 +265,66 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
   })
   pass('the question about a twin finds it by the name')
 
+  // The product lists are kept until the 'products' version moves. Whoever looks right after a road was taken sees the product, or no longer sees it.
+  const listed = async () => {
+    const page = shop.ok(await shop.call('GET', `/api/products/search?page=1&pageSize=20&sort=name_asc&query=${encodeURIComponent(NAME)}`, undefined, { as: 'admin' }), 'the kept list')
+    return page.items.some((item) => Number(item.id) === MASK)
+  }
+  const kept = async () => { const { caches } = world.live(), held = JSON.stringify([...caches.store.keys()]); await listed(); return JSON.stringify([...caches.store.keys()]) === held }
+  for (const [road, step] of Object.entries({
+    ...roads,
+    'single cancel': { there: (sale) => shop.cancel(sale), back: (_id, sale) => shop.bringBack(sale), again: (_id, sale) => shop.cancel(sale) },
+    exchange: { ...roads['return to stock'], there: (sale) => shop.returnItems(sale, [{ item: lineOf(sale), quantity: 3 }], { replacements: [{ product: SERUM, quantity: 1 }] }), back: null },
+  })) await world.run(async () => {
+    shop.as = 'till'
+    const sale = await sellAll()
+    await removeIt('clean-up')
+    assert.equal(await listed(), false, `${road}: removed`)
+    assert.ok(await kept(), 'control: the second look comes from the kept list')
+    const there = shop.ok(await step.there(sale), road)
+    assert.equal(await listed(), true, `${road}: the list shows it at once`)
+    if (!step.back) return
+    shop.ok(await step.back(there.id, sale), `${road}: and back`)
+    assert.equal(await listed(), false, `${road}, and back: the list no longer shows it`)
+    shop.ok(await step.again(there.id, sale), `${road}: again`)
+    assert.equal(await listed(), true, `${road}, again`)
+    if (step.last) { shop.ok(await step.last(), `${road}: redo`); assert.equal(await listed(), false, `${road}, redone`) }
+  })
+  await world.run(async () => {
+    shop.as = 'till'
+    const sale = await sellAll(20)
+    assert.equal(await listed(), true)
+    for (const step of ['cancel', 'bringBack']) { shop.ok(await shop[step](sale), step); assert.ok(await kept(), `one sale, ${step}: the lists stay`) }
+    shop.ok(await shop.groupStatus(sale, 'cancelled'), 'an ordinary cancel')
+    const { id } = shop.lastHistory()
+    assert.ok(await kept(), 'a cancel that brings no product back leaves the lists')
+    for (const direction of ['undo', 'redo']) { shop.ok(await shop.step(id, direction), direction); assert.ok(await kept(), `${direction}: and so does it`) }
+  })
+  pass('the product lists follow at once, on every road and its way back; an ordinary cancel of a sale leaves them alone')
+
+  // Saved, but the database's answer never arrived: with it goes the word that a product came back. The lists go all the same.
+  for (const [road, there] of Object.entries({ 'group cancel': roads['group cancel'].there, 'single cancel': (sale) => shop.cancel(sale), 'return to stock': roads['return to stock'].there,
+    exchange: (sale) => shop.returnItems(sale, [{ item: lineOf(sale), quantity: 3 }], { replacements: [{ product: SERUM, quantity: 1 }] }) })) await world.run(async () => {
+    shop.as = 'till'
+    const sale = await sellAll()
+    await removeIt('clean-up')
+    assert.equal(await listed(), false)
+    const { db } = world.live(), batch = db.batch
+    let lost = 0
+    db.batch = async function (statements) {
+      const answer = await batch.call(this, statements)
+      if (active() && !lost) { lost += 1; throw new Error('D1_ERROR: Network connection lost.') }
+      return answer
+    }
+    let answer
+    try { answer = await there(sale) } finally { db.batch = batch }
+    assert.equal(lost, 1, `${road}: control: the answer was lost after the write`)
+    shop.ok(answer, `${road}, answer lost`)
+    assert.equal(await listed(), true, `${road}, answer lost: the list shows it at once`)
+    shop.checkFigures(`${road}, answer lost`)
+  })
+  pass('a lost answer of the database does not leave a kept list behind')
+
   // The last of the product's own lines says how it went: merged once, brought back, sold out and cleaned up is a clean-up. Its line must be found by the id.
   await world.run(async () => {
     shop.as = 'till'
