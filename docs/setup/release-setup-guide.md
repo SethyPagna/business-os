@@ -101,10 +101,11 @@ The names must be exactly as written, in capitals.
 2. On the left, click **Deploy**.
 3. Click **Run workflow** (right side). Fill in:
    - **Use workflow from**: `main`
-   - **Branch or commit to release**: what Claude told you (for example
-     `claude/urgent-20260925`)
+   - **Branch or commit to release**: what Claude told you
    - **Cloudflare plan**: `paid` (production runs paid)
    - **Apply waiting database updates**: leave ticked
+   - **Go back to an older version**: leave empty. A version that lacks
+     something already live is refused; tick this only to go back on purpose.
    - **Type DEPLOY to confirm**: `DEPLOY`
 4. Click the green **Run workflow**.
 5. Click the new run. It waits with **Review deployments**. Click it, tick
@@ -127,7 +128,8 @@ The names must be exactly as written, in capitals.
      run therefore **refuses** unless that sha's cron triggers equal the
      checked-out release's, in both `wrangler.toml` and `wrangler.free.toml`.
      If it refuses, do not retry: run **Deploy** with the previous sha as the
-     ref instead, which applies that sha's own config. The same check guards
+     ref and **Go back to an older version** ticked instead, which applies
+     that sha's own config. The same check guards
      option 1 of `run\release.bat` ("Undo a release"; pass `-PreviousSha`).
    - `database` puts a database back to the restore point from the Deploy
      summary. **Every sale and change made after that moment is lost.**

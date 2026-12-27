@@ -565,15 +565,23 @@ async function runGuardMigrationProbe(options = {}) {
   const calls = []
   let installed = false
   const before = options.allApplied ? guardState([...guardFiles.map(file => file.name), ...later]) : options.before || guardState([])
-  const ctx = { sha: SHA, args: { noApply: !!options.noApply }, ci: true, dryRun: false,
+  // siteLive: the commit the site reports ('' = it answers with a challenge); tag: the one on the live version; lost: its commits this version lacks.
+  const { siteLive = SHA.slice(0, 12), tag = '', lost = '0', known = true } = options
+  const ctx = { sha: SHA, args: { noApply: !!options.noApply, allowOlder: !!options.allowOlder }, ci: true, dryRun: false, site: 'https://site.invalid',
     releaseDir: tmp, recordDir: tmp, state: {} }
   try {
     const result = await withStubs({
-      gitRead: args => args[0] === 'rev-parse' ? SHA : '',
+      gitRead: args => args[0] === 'rev-parse' ? (args.at(-1).includes('^{commit}') && !known ? '' : SHA) : args[0] === 'rev-list' ? lost : args[0] === 'log' ? '      1234567 6.0.1 a newer fix' : '',
+      httpGet: async () => siteLive ? { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ revision: siteLive }) } : CHALLENGE,
       confirm: async (_ctx, gate) => ({ ok: true, gate }),
       runSpec: async (spec, _ctx, approval) => {
         lib.assertApproved(spec, approval)
         calls.push(spec.id)
+        if (spec.id === 'deployments-status') return { code: 0, out: JSON.stringify({ id: V_OTHER, versions: [{ version_id: V_BEFORE, percentage: 100 }] }) }
+        if (spec.id === 'version-view') {
+          assert.deepEqual(spec.args.slice(0, 3), ['versions', 'view', V_BEFORE])
+          return { code: 0, out: JSON.stringify({ id: V_BEFORE, ...(tag ? { annotations: { 'workers/tag': tag } } : {}) }) }
+        }
         if (spec.id === 'migrations-list:business-os') {
           const remaining = [...guardFiles.map(file => file.name), ...later].filter(name => !before.applied.includes(name))
           return { code: 0, out: remaining.length ? 'Migrations to be applied:\n' + remaining.map(name => `│ ${name} │`).join('\n') : '✅ No migrations to apply!' }
@@ -697,6 +705,49 @@ function assertImportRefused(result) {
     assert.ok(result.calls.includes('stock-guard-state'))
     assert.ok(!result.calls.includes('stock-guard-stage'))
     assert.ok(!result.calls.some(id => id.startsWith('migrations-apply:')))
+  })
+  await checkAsync('an older version never replaces the live one: refused before any write, with the reason', async () => {
+    const newer = { before: { ...guardState(), applied: [...guardFiles.map(file => file.name), '0999_newer_rule.sql'] } }
+    for (const [options, reason] of [
+      [newer, /does not contain: 0999_newer_rule\.sql/],
+      [{ lost: '24' }, /has 24 commit\(s\) that this version does not contain:\n {6}1234567 6\.0\.1 a newer fix/],
+      [{ lost: '' }, /an unknown number of commit/],
+      [{ known: false }, /is not in this repository/],
+      [{ siteLive: '', tag: 'aaaaaaaaaaaa', lost: '3' }, /aaaaaaaaaaaa has 3 commit/],
+      [{ siteLive: 'aaaaaaaaaaaa-dirty', lost: '3' }, /aaaaaaaaaaaa has 3 commit/],
+    ]) {
+      for (const noApply of [false, true]) {
+        const result = await runGuardMigrationProbe({ ...options, noApply })
+        assert.equal(result.result, false, result.text)
+        assert.match(result.text, /STOP: this would put an older version live\. Nothing was changed\./)
+        assert.match(result.text, reason)
+        assert.match(result.summary, /STOPPED: this version is older/)
+        assert.ok(!result.calls.some(id => id === 'stock-guard-stage' || id.startsWith('migrations-apply:')), result.calls.join())
+      }
+      const back = await runGuardMigrationProbe({ ...options, allowOlder: true, noApply: true })
+      assert.equal(back.result, true, back.text)
+      assert.match(back.text, /Going back on purpose\. What is lost:/)
+      assert.match(back.text, reason)
+    }
+  })
+  await checkAsync('a version that contains the live one goes on; what is live is read from the site, else from its tag, and an unknown one is said', async () => {
+    const bySite = await runGuardMigrationProbe({ allApplied: true })
+    assert.match(bySite.text, /contains the live one \(c64eced5c231\)/)
+    assert.ok(!bySite.calls.includes('version-view'))
+    const byTag = await runGuardMigrationProbe({ allApplied: true, siteLive: '', tag: 'aaaaaaaaaaaa' })
+    assert.equal(byTag.result, true)
+    assert.match(byTag.text, /contains the live one \(aaaaaaaaaaaa\)/)
+    const unknown = await runGuardMigrationProbe({ allApplied: true, siteLive: '' })
+    assert.equal(unknown.result, true)
+    assert.match(unknown.text, /WARNING: could not read which version is live/)
+  })
+  check('deploy.yml: no version is filled in, and going back needs its own tick', () => {
+    const y = read('.github', 'workflows', 'deploy.yml')
+    assert.doesNotMatch(/\n {6}ref:\n([\s\S]*?)\n {6}plan:/.exec(y)[1], /default:/)
+    assert.match(y, /\n {6}older_version:\n(?: {8}.*\n)*? {8}default: false\n/)
+    assert.match(y, /if \(\$env:OLDER_VERSION -eq 'true'\) \{ \$kitArgs \+= '-AllowOlder' \}/)
+    assert.equal(lib.parseArgs(['migrations', '-CI', '-AllowOlder']).allowOlder, true)
+    assert.equal(lib.parseArgs(['migrations', '-CI']).allowOlder, undefined)
   })
   await checkAsync('fully applied main and exact import ledgers resume without any migration writes', async () => {
     const result = await runGuardMigrationProbe({ allApplied: true })

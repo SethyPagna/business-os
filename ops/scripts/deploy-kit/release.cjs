@@ -12,7 +12,7 @@
 //
 // Options (PowerShell or GNU spelling):
 //   -DryRun / --dry-run   print every command instead of running it
-//   -Ref <branch|sha>     what to release (default claude/urgent-20260925)
+//   -Ref <branch|sha>     what to release (default main)
 //   -Plan paid|free       Cloudflare plan config (default paid)
 //   -UseCert              skip the tests when a Claude certificate for the
 //                         exact commit exists (see DEPLOY.md)
@@ -24,6 +24,7 @@
 //   -Retries <n>          extra tries for a red test file (default 2)
 //   rollback: -Target worker|database  -VersionId <id>  -PreviousSha <40-hex sha being returned to (worker)>  -Db <name>  -Bookmark <b>
 //   CI only: -CI -ReleaseDir <checkout> -NoApply
+//   -AllowOlder           go back on purpose to a version that lacks something live (refused without it)
 //   Row counts: -Counts full (default; every table counted) or -Counts auto (opt-in; quick highest-row-id counts when no database update is waiting. A high-water mark does not see deleted rows, see lib.cjs)
 //
 // <home> is BUSINESS_OS_HOME, else the folder holding the main git checkout.
@@ -589,6 +590,7 @@ async function stepMigrations(ctx) {
       const candidate = fs.readdirSync(path.join(ctx.releaseDir, 'cloudflare', 'migrations')).filter(name => name.endsWith('.sql')).sort()
       const actualPending = candidate.filter(name => !state.applied.includes(name))
       if (JSON.stringify(actualPending) !== JSON.stringify([...pending['business-os']].sort())) throw Error('Pending migration list does not match exact candidate/ledger')
+      if (!(await containsWhatIsLive(ctx, approval, state.applied, candidate))) return false
     }
   } catch (error) { log.say(`STOP: ${error.message}`); return false }
   const total = Object.values(pending).reduce((n, list) => n + (list ? list.length : 0), 0)
@@ -632,6 +634,49 @@ async function stepMigrations(ctx) {
   saveState(ctx)
   done(ctx, 'Database updates applied.')
   return true
+}
+
+// The commit of the live Worker, or ''. The site says it; when the site challenges this computer (it does so to GitHub's), the tag
+// the last release left on its version.
+async function liveCommit(ctx, approval) {
+  const res = await ex.httpGet(`${ctx.site}/api/runtime/version`, ctx)
+  if (lib.classifyResponse(res) === 'ok') {
+    try {
+      const commit = lib.commitOf(JSON.parse(res.body).revision)
+      if (commit) return commit
+    } catch { /* another page */ }
+  }
+  const status = await readProduction(ctx, lib.commandCatalog.deploymentStatus(), approval)
+  const id = status.ok ? lib.liveVersionId(status.json) : ''
+  if (!id) return ''
+  const version = await readProduction(ctx, lib.commandCatalog.versionView(id), approval)
+  const annotations = version.ok ? lib.findKey(version.json, 'annotations') : null
+  return lib.commitOf(annotations && annotations['workers/tag'])
+}
+
+// On 3 Sep 2026 a clean, tested version replaced a newer live one and took 24 commits off the shop: its own tests cannot see that.
+async function containsWhatIsLive(ctx, approval, applied, candidate) {
+  const lost = []
+  const unknown = applied.filter((name) => !candidate.includes(name))
+  if (unknown.length) lost.push(`production already has ${unknown.length} database update(s) that this version does not contain: ${unknown.slice(0, 10).join(', ')}`)
+  const live = await liveCommit(ctx, approval)
+  const git = (...args) => ex.gitRead(args, ctx.releaseDir)
+  if (!live) {
+    log.say('  WARNING: could not read which version is live, so only the database updates were compared.')
+  } else if (!git('rev-parse', '--verify', '--quiet', `${live}^{commit}`)) {
+    lost.push(`the live version ${live} is not in this repository, so the two cannot be compared`)
+  } else {
+    const count = git('rev-list', '--count', live, `^${ctx.sha}`)
+    if (count !== '0') lost.push(`the live version ${live} has ${count || 'an unknown number of'} commit(s) that this version does not contain:\n${git('log', '-10', '--format=      %h %s', live, `^${ctx.sha}`)}`)
+    else log.say(`  this version contains the live one (${live})`)
+  }
+  if (!lost.length) return true
+  const back = !!ctx.args.allowOlder
+  log.say(back ? 'Going back on purpose. What is lost:' : 'STOP: this would put an older version live. Nothing was changed.')
+  for (const line of lost) log.say(`  - ${line}`)
+  if (!back) log.say('To go back on purpose, start again with "Go back to an older version" ticked (on a PC: -AllowOlder).')
+  summary(ctx, `### ${back ? 'Going back to an older version, on purpose' : 'STOPPED: this version is older than the live one'}\n\n${lost.map((line) => `- ${line}`).join('\n')}`)
+  return back
 }
 
 async function readGuardState(ctx, approval, expected, complete = false) {

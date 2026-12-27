@@ -128,7 +128,7 @@ command with its confirmation gate). Checked offline by
    `/health`. A `cf-mitigated: challenge` header or a "Just a moment..."
    page means this window goes through the VPN. The kit never tries to get
    past a challenge.
-2. **Choose version.** Default `claude/urgent-20260925`. The commit is
+2. **Choose version.** Default `main`. The commit is
    checked out into a dedicated clean worktree (`<home>\Worktrees\release`;
    `-Worktree` changes it), with `npm ci` in both packages. It refuses the
    main checkout, the checkout the kit runs from, any worktree with a branch

@@ -66,6 +66,12 @@ function buildDefineArgs(stamp) {
   ].flatMap(([key, value]) => ['--define', `${key}:${JSON.stringify(value)}`])
 }
 
+// The commit as the version's tag, so a release can read from Cloudflare which commit is live when the site does not answer it
+// (ops/scripts/deploy-kit/release.cjs, liveCommit).
+function buildTagArgs(stamp, passthrough = []) {
+  return stamp.revision === 'dev' || passthrough.some((arg) => /^--tag(=|$)/.test(arg)) ? [] : ['--tag', stamp.revision]
+}
+
 function main() {
   const stamp = computeStamp()
   const passthrough = process.argv.slice(2)
@@ -77,7 +83,7 @@ function main() {
   }
   const result = spawnSync(
     process.execPath,
-    [path.join(__dirname, 'with-wrangler-auth.cjs'), 'wrangler', 'deploy', ...buildDefineArgs(stamp), ...passthrough],
+    [path.join(__dirname, 'with-wrangler-auth.cjs'), 'wrangler', 'deploy', ...buildDefineArgs(stamp), ...buildTagArgs(stamp, passthrough), ...passthrough],
     { stdio: 'inherit', cwd: CLOUDFLARE_DIR },
   )
   if (result.error) {
@@ -87,6 +93,6 @@ function main() {
   process.exit(result.status == null ? 1 : result.status)
 }
 
-module.exports = { readRevision, computeStamp, buildDefineArgs }
+module.exports = { readRevision, computeStamp, buildDefineArgs, buildTagArgs }
 
 if (require.main === module) main()

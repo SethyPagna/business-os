@@ -20,7 +20,6 @@ on:
       ref:
         description: Branch or commit to release
         required: true
-        default: claude/urgent-20260925
         type: string
       plan:
         description: Cloudflare plan config (production runs paid)
@@ -34,6 +33,11 @@ on:
         description: Apply waiting database updates before publishing
         required: true
         default: true
+        type: boolean
+      older_version:
+        description: Go back to an older version (newer fixes are lost; refused without this tick)
+        required: true
+        default: false
         type: boolean
       confirm:
         description: Type DEPLOY to confirm
@@ -164,9 +168,11 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           RELEASE_CONFIRM: ${{ inputs.confirm }}
           RUN_MIGRATIONS: ${{ inputs.run_migrations }}
+          OLDER_VERSION: ${{ inputs.older_version }}
         run: |
           $kitArgs = @('migrations', '-CI', '-ReleaseDir', 'release', '-Records', "$env:RELEASE_RECORDS_ROOT")
           if ($env:RUN_MIGRATIONS -ne 'true') { $kitArgs += '-NoApply' }
+          if ($env:OLDER_VERSION -eq 'true') { $kitArgs += '-AllowOlder' }
           node kit/ops/scripts/deploy-kit/release.cjs @kitArgs
 
       - name: Publish (deploy)
