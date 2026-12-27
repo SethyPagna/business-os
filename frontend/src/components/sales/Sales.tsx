@@ -3103,6 +3103,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
             onRetryStatus={canChangeSaleStatus ? retryPendingDirectStatusRequest : undefined}
             onDiscardStatus={discardPendingDirectStatus}
             settings={settings}
+            covered={Boolean(saleCustomerPrompt || saleCustomerProfile || saleCustomerNameForm || statusPrompt || cancelPrompt)}
             onClose={() => setDetailSale(null)}
             // View-only (Part 557): omit the write callbacks so the modal hides
             // its status buttons and membership form entirely.

@@ -355,6 +355,8 @@ function parsePaymentDetails(raw: SaleDetail['payment_details']): ParsedPayment[
 interface SaleDetailModalProps {
   sale?: SaleDetail | null
   settings?: unknown
+  /** Another window of this sale (Cancel sale, Edit customer, a new status) stands above it: Escape and Tab are that window's. */
+  covered?: boolean
   onClose: () => void
   lineRefreshRequired?: boolean
   onRefreshLineReview?: () => unknown
@@ -439,6 +441,7 @@ function parseItems(raw: SaleDetail['items']): SaleLineItem[] {
 export default function SaleDetailModal({
   sale,
   settings,
+  covered = false,
   onClose,
   lineRefreshRequired = false,
   onRefreshLineReview,
@@ -1461,7 +1464,7 @@ export default function SaleDetailModal({
   const reviewOpen = addConfirmOpen || !!driverConfirm || !!amendConfirm || !!lineDiscardConfirm || (lineReviewConfirm?.actor === lineMutationActor && lineReviewConfirm.detail === detailScope && isActorReadScopeCurrent(lineReviewConfirm.scope))
 
   useEffect(() => {
-    if (!saleId || addSheetGroup || replacePicking || closeGuard.promptOpen) return
+    if (!saleId || covered || addSheetGroup || replacePicking || closeGuard.promptOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         if (listOwnsEscape()) return
@@ -1494,7 +1497,7 @@ export default function SaleDetailModal({
     }
     document.addEventListener('keydown', onKeyDown, true)
     return () => document.removeEventListener('keydown', onKeyDown, true)
-  }, [addSheetGroup, replacePicking, closeGuard.promptOpen, closeGuard.requestClose, saleId, reviewOpen, saleWriteBusy])
+  }, [covered, addSheetGroup, replacePicking, closeGuard.promptOpen, closeGuard.requestClose, saleId, reviewOpen, saleWriteBusy])
 
   if (!sale) return null
 
