@@ -1082,6 +1082,7 @@
   "branch_active_label": "សាខាសកម្ម",
   "branch_created": "បង្កើតសាខារួចហើយ",
   "branch_default_hint": "ការលក់ថ្មី និងការកែសម្រួលស្តុកនឹងប្រើសាខានេះជាលំនាំដើម។",
+  "branch_pick_count": "{n} សាខា",
   "branch_delete_has_stock": "មិនអាចលុបបាន — ផ្ទេរស្តុកចេញជាមុន",
   "branch_deleted": "លុបសាខារួចហើយ",
   "branch_filter": "ត្រងតាមសាខា",

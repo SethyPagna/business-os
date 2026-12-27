@@ -1082,6 +1082,7 @@
   "branch_active_label": "Active branch",
   "branch_created": "Branch created",
   "branch_default_hint": "New sales and stock adjustments default to this branch.",
+  "branch_pick_count": "{n} branches",
   "branch_delete_has_stock": "Cannot delete — transfer all stock out first",
   "branch_deleted": "Branch deleted",
   "branch_filter": "Filter by Branch",
