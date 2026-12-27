@@ -77,6 +77,12 @@ export async function compareTablePart(source: SqlDriver, target: SqlDriver, tab
   return { same, rows, next: hi }
 }
 
+/** How many rows of a table with NOT_COPIED_ROWS were left out: a count the answer may hold. */
+export async function countLeftOut(source: SqlDriver, table: string): Promise<number> {
+  const [row] = await rowsOf(source, `SELECT count(*) - count(CASE WHEN ${NOT_COPIED_ROWS[table]} THEN 1 END) AS n FROM ${quoteIdent(table)}`)
+  return Number(row.n)
+}
+
 const tenThousandths = (value: string): string => `CAST(round((${value}) * 10000) AS INTEGER)`
 /** Money, units and points as whole ten-thousandths, each taken modulo MOD so that one very large amount cannot overflow the sum. */
 const total = (value: string): string => `CAST(coalesce(sum(${tenThousandths(value)} % ${MOD}), 0) AS TEXT)`

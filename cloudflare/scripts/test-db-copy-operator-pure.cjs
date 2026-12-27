@@ -42,6 +42,8 @@ async function boot(env = {}) {
   }
   world.operator = async (action, body, token = OPERATOR) => {
     if (action === 'begin' && !world.staysSignedIn) world.leaveIdle()
+    // A start needs a word to search for; a test about that says so.
+    if (action === 'begin') body = { searchTerms: ['Cream'], ...body }
     const response = await world.request(new Request(`${ORIGIN}/api/internal/database-copy/${action}`, {
       method: 'POST', headers: { 'content-type': 'application/json', ...(token === null ? {} : { 'x-database-copy-token': token }) }, body: JSON.stringify(body ?? {}),
     }))
@@ -333,6 +335,36 @@ async function inUseSinceTheFirstLook() {
   await nothingLeft(world, 'unreadable')
   world.close()
   console.log('PASS a shift or a till between the first look and the lock is refused and the lock given back, also when the second look fails')
+}
+
+/** What a start needs so that everything is compared, and what the answer says was not. */
+async function allCompared() {
+  const world = await boot()
+  const start = { direction: 'to-turso', actorId: world.actorId }
+  const none = await world.operator('begin', { ...start, searchTerms: [] })
+  assert.deepEqual([none.status, none.json.refusal], [409, 'search_terms_missing'], 'no search words: an emptied index would pass')
+
+  // Names the plan leaves to an engine or to this tool, on tables that neither made.
+  world.data.exec('CREATE TABLE _move_orders (id INTEGER PRIMARY KEY); CREATE TABLE _copy_backup (id INTEGER PRIMARY KEY)')
+  const missing = await world.operator('begin', start)
+  assert.deepEqual([missing.status, missing.json.refusal, missing.json.tables], [409, 'table_not_planned', ['_copy_backup', '_move_orders']])
+  assert.equal(world.lockOf(world.data), undefined, 'nothing was locked')
+  assert.equal(world.server.stats.pipelines, 0, 'Turso was not written')
+  world.data.exec('DROP TABLE _move_orders; DROP TABLE _copy_backup')
+
+  world.data.exec("INSERT OR REPLACE INTO system_flags(key, value) VALUES ('core_invariants_build', '{}')")
+  const own = world.data.prepare("SELECT count(*) AS n FROM system_flags WHERE key IN ('core_invariants_build', 'database_move_live') OR key LIKE 'database!_move!_gen:%' ESCAPE '!'").get().n
+  assert.ok(own >= 1, 'control: a row is left out by name')
+  const { jobId } = (await world.operator('begin', start)).json
+  await drain(world)
+  const status = (await world.operator('status', { jobId, direction: 'to-turso' })).json
+  assert.equal(status.state, 'verified', JSON.stringify(status.failure))
+  assert.deepEqual(status.rowsLeftOut, { system_flags: own })
+  const others = status.tables.filter((table) => table.class !== 'copy')
+  assert.ok(others.length >= 10 && status.tables.some((table) => table.class === 'copy' && table.verified), 'control: tables of each kind')
+  assert.deepEqual(others.filter((table) => table.verified).map((table) => table.name), [], 'verified is said of compared tables alone')
+  world.close()
+  console.log('PASS a start needs search words and no table left out by the plan; the answer says what was not compared')
 }
 
 async function aborted() {
@@ -648,7 +680,7 @@ async function secrets() {
 }
 
 ;(async () => {
-  const all = [guard, move, inUse, inUseSinceTheFirstLook, aborted,abortedWhileUnreachable, abortAfterGoLive, forbiddenMoves, unlockWithoutFigures, unlockCutOff,abortDuringUnlock, cronStepFromBeforeTheLock, outage, gates, secrets]
+  const all = [guard, move, inUse, inUseSinceTheFirstLook, allCompared, aborted,abortedWhileUnreachable, abortAfterGoLive, forbiddenMoves, unlockWithoutFigures, unlockCutOff,abortDuringUnlock, cronStepFromBeforeTheLock, outage, gates, secrets]
   // Names as arguments run those alone, so that a busy laptop can take the file in parts.
   const named = process.argv.slice(2)
   for (const check of all) if (!named.length || named.includes(check.name)) await check()

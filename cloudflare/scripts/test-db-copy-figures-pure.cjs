@@ -210,6 +210,15 @@ async function huge() {
   console.log('PASS amounts and quantities of 5e14 are compared without overflow')
 }
 
+/** A table the plan would hide is found from the database's own list, also when the plan's rule is what is wrong. */
+async function hiddenTable() {
+  const rows = migrated().prepare('SELECT type, name, tbl_name, sql FROM sqlite_master').all()
+  assert.deepEqual(core.tablesNotPlanned(rows), [], 'every table of the migrations is planned, or an engine or this tool made it')
+  const wrong = await loadDbCopyWith([['dbCopyCore.ts', 'hidden(row.name) || hidden(row.tbl_name) || !row.sql', "hidden(row.name) || hidden(row.tbl_name) || !row.sql || row.name === 'stock_transfers'"]])
+  assert.deepEqual(wrong.tablesNotPlanned(rows), ['stock_transfers'])
+  console.log('PASS a table a wrong rule hides is named')
+}
+
 async function large() {
   const pair = [new DatabaseSync(':memory:'), new DatabaseSync(':memory:')]
   // Even ids leave room for an extra row inside a part.
@@ -362,7 +371,7 @@ async function largeInTheJob() {
 }
 
 ;(async () => {
-  const all = [names, figures, places, huge, large,blindStatement, inTheJob, largeInTheJob]
+  const all = [names, figures, places, huge, hiddenTable, large,blindStatement, inTheJob, largeInTheJob]
   // Names as arguments run those alone, so that a busy laptop can take the file in parts.
   const named = process.argv.slice(2)
   for (const check of all) if (!named.length || named.includes(check.name)) await check()

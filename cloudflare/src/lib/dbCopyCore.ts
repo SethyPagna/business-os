@@ -96,11 +96,15 @@ export function quoteIdent(name: string): string {
   return `"${name}"`
 }
 
+const virtualTables = (rows: MasterRow[]): Set<string> =>
+  new Set(rows.filter((row) => row.type === 'table' && /^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(row.sql ?? '')).map((row) => row.name))
+
+const shadowOf = (virtual: Set<string>, name: string): boolean => [...virtual].some((owner) => SHADOWS.some((suffix) => name === `${owner}${suffix}`))
+
 /** sqlite_master rows to what the copy creates. Search shadow tables and the engines' own tables are left to the database. */
 export function planSchema(rows: MasterRow[]): SchemaPlan {
-  const virtual = new Set(rows.filter((row) => row.type === 'table' && /^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(row.sql ?? '')).map((row) => row.name))
-  const shadow = (name: string) => [...virtual].some((owner) => SHADOWS.some((suffix) => name === `${owner}${suffix}`))
-  const hidden = (name: string) => INTERNAL.test(name) || shadow(name)
+  const virtual = virtualTables(rows)
+  const hidden = (name: string) => INTERNAL.test(name) || shadowOf(virtual, name)
   const plan: SchemaPlan = { tables: [], indexes: [], views: [], triggers: [] }
   const byName = [...rows].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   for (const row of byName) {
@@ -115,6 +119,19 @@ export function planSchema(rows: MasterRow[]): SchemaPlan {
     }
   }
   return plan
+}
+
+/** The only tables, besides search shadows, that a copy may leave out: the engines' own and this tool's. */
+const OWN_TABLES = /^(?:sqlite_\w*|_cf_\w*|_litestream\w*|libsql_\w*|_copy_job|_move_(?:route|log|key|gap))$/i
+
+/**
+ * Tables the plan does not create and nobody else made: they would be missing on the new database. Read from the database's
+ * own list, so that a wrong rule of the plan shows too.
+ */
+export function tablesNotPlanned(rows: MasterRow[]): string[] {
+  const planned = new Set(planSchema(rows).tables.map((table) => table.name))
+  const virtual = virtualTables(rows)
+  return rows.filter((row) => row.type === 'table' && !planned.has(row.name) && !shadowOf(virtual, row.name) && !OWN_TABLES.test(row.name)).map((row) => row.name).sort()
 }
 
 const REFERENCE = /\bREFERENCES\s+["`[]?([A-Za-z_]\w*)/gi

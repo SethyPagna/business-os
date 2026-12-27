@@ -4,7 +4,9 @@
 // backup_restore. Answers carry ids, table names, counts and fixed codes only.
 //
 //   begin   lock writing on the database in use, start the job, queue it. Refused while a shift is open (shift_open) or
-//           anybody was seen lately (people_active), the acting user too, with the number and no name; no way to force it
+//           anybody was seen lately (people_active), the acting user too, with the number and no name; no way to force it.
+//           Refused without a word to search for (search_terms_missing), and while the database holds a table the copy
+//           would leave behind (table_not_planned, with the names)
 //   status  where the job is
 //   resume  queue an interrupted job again
 //   verify  compare everything again
@@ -24,7 +26,7 @@ import { invalidateCachesAfterMaintenance } from '../lib/cache'
 import { rotateDataEpoch } from '../lib/dataEpoch'
 import { DATABASE_MOVE_JOB_ID, MaintenanceAdmissionConflictError, beginDatabaseMove, endDatabaseMove, getMaintenance } from '../lib/maintenance'
 import {
-  COPY_SETTLE_MS, CopyRefusal, abortCopyJob, copyEnds, copySummary, createCopyJob, holdsMove, leaveOldDatabase, markedLive, readCopyJob, resumeCopyJob, reverifyCopyJob, unmarkLive,
+  COPY_SETTLE_MS, CopyRefusal, abortCopyJob, copyEnds, copySummary, createCopyJob, holdsMove, leaveOldDatabase, markedLive, readCopyJob, resumeCopyJob, reverifyCopyJob, tablesLeftBehind, unmarkLive,
   type CopyDirection, type CopyJob,
 } from '../lib/dbCopy'
 import { COPY_JOB_TABLE } from '../lib/dbCopyCore'
@@ -35,7 +37,7 @@ const ACTIONS = ['begin', 'status', 'resume', 'verify', 'abort', 'unlock'] as co
 
 type Outcome = { status: number; body: Record<string, unknown> }
 const done = (job: CopyJob): Outcome => ({ status: 200, body: { ok: true, ...copySummary(job) } })
-const refused = (refusal: string, more: { count?: number } = {}): Outcome => ({ status: 409, body: { ok: false, code: 'refused', refusal, ...more } })
+const refused = (refusal: string, more: { count?: number; tables?: string[] } = {}): Outcome => ({ status: 409, body: { ok: false, code: 'refused', refusal, ...more } })
 
 async function actorOf(env: Env, id: unknown): Promise<SessionUser | null> {
   if (!Number.isSafeInteger(id) || (id as number) < 1) return null
@@ -78,7 +80,11 @@ async function begin(env: Env, body: Record<string, unknown>): Promise<Outcome> 
   const held = await getMaintenance(env)
   if (held) return held.mode === 'database-move' ? { status: 409, body: { ok: false, code: 'refused', refusal: 'move_already_started', jobId: held.jobId } } : refused('maintenance_active')
   if (!env.BACKUP_QUEUE) return refused('queue_missing')
+  // Without one the rebuilt search indexes are compared by nothing.
+  if (!Array.isArray(body.searchTerms) || !body.searchTerms.length) return refused('search_terms_missing')
   const ends = copyEnds(env, direction)
+  const behind = await tablesLeftBehind(ends)
+  if (behind.length) return refused('table_not_planned', { tables: behind })
   const busy = await shopInUse(env)
   if (busy) return busy
   const jobId = crypto.randomUUID()

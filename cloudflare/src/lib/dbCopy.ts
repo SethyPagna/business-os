@@ -19,11 +19,11 @@ import { readDatabaseBackend, type BackendEnv } from './sql/selectBackend'
 import { getPlanLimits } from './planTier'
 import { guardD1, previousD1 } from './db'
 import {
-  COPY_JOB_TABLE, COPY_PAGE_BYTES, COPY_PAGE_ROWS, COPY_PAGE_ROWS_MAX, CopyRefusal, EMPTY_HASH,
-  MOVE_LIVE_KEY, chainHash, chunkRows, classOfTable,collapseSql, insertStmt, loadOrder, fitPage, pageRows, pageSql, planSchema, quoteIdent, ridColumnFor, sizeSql,
+  COPY_JOB_TABLE, COPY_PAGE_BYTES, COPY_PAGE_ROWS, COPY_PAGE_ROWS_MAX, CopyRefusal, EMPTY_HASH, NOT_COPIED_ROWS,
+  MOVE_LIVE_KEY, chainHash, chunkRows, classOfTable,collapseSql, insertStmt, loadOrder, fitPage, pageRows, pageSql, planSchema, quoteIdent, ridColumnFor, sizeSql, tablesNotPlanned,
   type MasterRow, type PageRow,type SchemaPlan, type TableClass,
 } from './dbCopyCore'
-import { SHOP_FIGURES, compareShopFigure, compareTablePart } from './dbFigures'
+import { SHOP_FIGURES, compareShopFigure, compareTablePart, countLeftOut } from './dbFigures'
 
 export { CopyRefusal }
 
@@ -80,6 +80,8 @@ export interface CopyJob {
   search: SearchCheck[]
   /** Absent on a job written before the figures were added. */
   figures?: FigureCheck[]
+  /** Rows of each table of NOT_COPIED_ROWS that the copy left on the old database. */
+  rowsLeftOut?: Record<string, number>
   /** The table whose figures are under way, when it takes more than one part. */
   figurePart?: { after: string; rows: number; same: boolean }
   failure: CopyFailure | null
@@ -205,6 +207,11 @@ export async function readCopyJob(driver: SqlDriver, jobId: string): Promise<{ s
   // Asked of the table itself: a look in sqlite_master reads the whole schema on D1 each time.
   const rows = await rowsOrNoTable<{ seq: number; data: string }>(driver, `SELECT seq, data FROM ${COPY_JOB_TABLE} WHERE id=?`, [jobId])
   return rows?.length ? { seq: Number(rows[0].seq), job: JSON.parse(rows[0].data) as CopyJob } : null
+}
+
+/** The tables of the database to be copied that the plan would leave behind (dbCopyCore.ts). */
+export async function tablesLeftBehind(ends: CopyEnds): Promise<string[]> {
+  return tablesNotPlanned(await rowsOf<MasterRow>(ends.source, MASTER_SQL))
 }
 
 function searchTermsOf(value: unknown): string[] {
@@ -550,6 +557,7 @@ class Run {
       const rows = (before?.rows ?? 0) + part.rows
       const same = (before?.same ?? true) && part.same
       if (part.next === null) done.push({ name: table, rows, same })
+      if (part.next === null && NOT_COPIED_ROWS[table]) (this.job.rowsLeftOut ??= {})[table] = await countLeftOut(this.source, table)
       this.job.figurePart = part.next === null ? undefined : { after: part.next, rows, same }
     } else if (shop) {
       done.push({ name: shop.name, same: await compareShopFigure(this.source, this.target, shop) })
@@ -677,11 +685,11 @@ export function copySummary(job: CopyJob): Record<string, unknown> {
   const stalled = job.state === 'running' && Date.now() - (job.progressAt ?? 0) > COPY_STALLED_MS
   return {
     jobId: job.id, direction: job.direction, state: stalled ? 'stalled' : job.state, progressAt: new Date(job.progressAt ?? 0).toISOString(), phase: job.phase, pageRows: job.pageRows, failure: job.failure,
-    warnings: job.warnings, search: job.search, figures: job.figures ?? [],
+    warnings: job.warnings, search: job.search, figures: job.figures ?? [], rowsLeftOut: job.rowsLeftOut ?? {},
     notCompared: job.order.filter((name) => job.tables[name].cls === 'skip'),
     tables: job.order.map((name) => {
       const progress = job.tables[name]
-      return { name, class: progress.cls, rows: progress.rows, pages: progress.pages, rowsRead: progress.rowsRead, verified: progress.verified === true }
+      return { name, class: progress.cls, rows: progress.rows, pages: progress.pages, rowsRead: progress.rowsRead, verified: progress.cls === 'copy' && progress.verified === true }
     }),
   }
 }
