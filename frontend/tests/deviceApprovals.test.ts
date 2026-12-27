@@ -70,7 +70,7 @@ assert.match(km.device_claimed_id, /[ក-៿]/, 'in Khmer script')
 // L-4 (review round 3, 13 Nov 2026): a request that claims another device's id cannot be marked as a shop device from the panel, and the warning has no jargon.
 assert.ok(panel.includes('{device.claimed_approval_ref ? null : ('), 'the shop button is hidden on a request flagged as claiming an approved device')
 assert.ok(!/\b(id|cookie)\b/i.test(en.device_claimed_id), 'the English warning says no "id" or "cookie"')
-assert.ok(!/ខូគី|\bID\b/i.test(km.device_claimed_id), 'nor the Khmer one')
+assert.ok(!/ខូគី|cookie|\bID\b/i.test(km.device_claimed_id), 'nor the Khmer one')
 for (const key of ['shop_device_held', 'shop_device_claimed']) {
   assert.ok(en[key] && km[key] && en[key] !== km[key] && /[ក-៿]/.test(km[key]), `both packs carry ${key}, Khmer in Khmer script`)
 }
@@ -82,7 +82,7 @@ for (const [lang, pack] of [['en', en], ['km', km]] as const) {
   const text = pack.shop_device_retired
   assert.ok(text, `${lang} carries shop_device_retired`)
   if (lang === 'en') assert.ok(!/\bmark\b|\bid\b|cookie|phone/i.test(text), 'neutral English: no "mark", "id", "cookie" or phone wording')
-  else assert.ok(!text.includes('កំណត់') && !/ខូគី|\bID\b/i.test(text), 'neutral Khmer: no "mark" verb, cookie or ID')
+  else assert.ok(!text.includes('កំណត់') && !/ខូគី|cookie|\bID\b/i.test(text), 'neutral Khmer: no "mark" verb, cookie or ID')
 }
 
 // P-1 (review round 5): the card says when another account already has the device.

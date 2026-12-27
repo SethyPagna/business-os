@@ -12,7 +12,7 @@ import { useApp as useAppHook } from '../../AppContext.tsx'
 import AppSelect from '../shared/AppSelect.tsx'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
 import { getLoaderErrorMessage, withLoaderTimeout } from '../../utils/loaders.ts'
-import { STOCK_ACTION_OPTIONS, normalizeStockAction, type ReturnStockAction, type DamagedDisposition } from './helpers/returnOptions.ts'
+import { normalizeStockAction, stockActionOptions, wentBackToDamagedStock, type ReturnStockAction, type DamagedDisposition } from './helpers/returnOptions.ts'
 import StockConditionTagRow from '../inventory/StockConditionTagRow.tsx'
 import { DEFAULT_STOCK_CONDITION_TAG } from '../../utils/stockCondition.ts'
 import { normalizeReturnReasonList } from './helpers/returnReasonPresets.ts'
@@ -462,7 +462,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
                         <div className="mt-2 flex items-center justify-between gap-2">
                           {/* 11.13: the same ONE chooser the create flow uses */}
                           <div className="flex flex-wrap gap-1">
-                            {STOCK_ACTION_OPTIONS.map((option) => (
+                            {stockActionOptions(wentBackToDamagedStock(existingItems[idx] ?? {})).map((option) => (
                               <button key={option.value} type="button"
                                 onClick={() => updateAction(idx, option.value)}
                                 title={T(option.descKey, option.descEn)}

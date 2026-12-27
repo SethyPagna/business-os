@@ -39,7 +39,7 @@ check('every plain shortage refusal also sends params { product, requested, avai
 
 check('the code is distinct from the retryable stock codes and from the other sale refusals', () => {
   for (const other of ['stock_conflict', 'sale_stock_changed', 'transfer_insufficient_stock']) assert.notEqual(CODE, other)
-  assert.equal(text.split(`'${CODE}'`).length - 1, 6, 'used exactly on the six refusals')
+  assert.equal(text.split(`'${CODE}'`).length - 1, 7, 'used exactly on the six refusals and on the one for a picked received date or damaged stock')
 })
 
 check('the create path (app.post("/")) answers a shortage with the code before its write transaction', () => {
