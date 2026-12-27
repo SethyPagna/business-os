@@ -39,7 +39,7 @@ import { customerRequestIsCurrent, saleCustomerMode } from '../../utils/saleCust
 import StatsStrip, { type StatCardDef } from '../shared/StatsStrip.tsx'
 import ShiftHistoryModal from '../shifts/ShiftHistoryModal.tsx'
 import { useTodayRange } from '../shared/useTodayRange.ts'
-import { EMPTY_DATE_TIME_RANGE, type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
+import { EMPTY_DATE_TIME_RANGE } from '../shared/DateTimeRangePicker.tsx'
 import { getUsers as fetchUsers } from '../../api/userReadTransport.ts'
 import {
   beginTrackedRequest,

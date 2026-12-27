@@ -191,8 +191,6 @@ export default function ReviewQueue() {
 
   // The reject dialog goes with the page, and Escape closes it: ConfirmDialog leaves Escape to its host
   // (useConfirmDialog answers it for the awaitable form; this dialog holds state, so the same lives here).
-  const rejectOpen = rejectDraft !== null
-  const mergeOpen = mergeDraft !== null
   useEffect(() => {
     if (!isActive) { setRejectDraft(null); setMergeDraft(null) }
   }, [isActive])
