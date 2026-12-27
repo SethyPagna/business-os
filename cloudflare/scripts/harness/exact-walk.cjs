@@ -254,17 +254,17 @@ async function recountDrawer(shop, books) {
     if (Number(sale.change_is_actual) === 1) { usd -= cents(sale.change_usd); khr -= Number(sale.change_khr) }
     if (sale.delivery_actual_cost_usd > 0) usd -= cents(sale.delivery_actual_cost_usd)
   }
+  // A cancelled sale gives back what is left of its money. What its refunds had already paid out before stays paid out of the cash that sale brought in, as far as that goes.
+  for (const sale of world.rows("SELECT * FROM sales WHERE sale_status='cancelled' AND id>?", from.sales)) {
+    const paidBack = world.rows("SELECT * FROM returns WHERE sale_id=? AND COALESCE(status,'completed')<>'cancelled'", sale.id).reduce((sum, row) => sum + units4(row.total_refund_usd) - units4(row.owed_reduction_usd), 0)
+    if (paidBack <= 0) continue
+    const cash = (JSON.parse(sale.payment_details || '[]') || []).filter((row) => row.method === 'Cash')
+    if (cash.some((row) => Number(row.amount_khr)) || Number(sale.change_khr)) return // riel in the payment: which of the two boxes keeps it is not settled
+    const took = cash.reduce((sum, row) => sum + cents(row.amount_usd || 0), 0) - (Number(sale.change_is_actual) === 1 ? cents(sale.change_usd) : 0)
+    if (took > 0) { plain = false; usd += Math.min(took, halfUpCents(paidBack)) }
+  }
   for (const row of world.rows("SELECT * FROM returns WHERE COALESCE(status,'completed')<>'cancelled' AND id>?", from.returns)) {
     const cash = units4(row.total_refund_usd) - units4(row.owed_reduction_usd)
-    // A cancelled sale gives back what it took. Paid in cash: this refund is part of that, and the box is where it was before the sale.
-    // Paid by bank: the refund still left the box. Paid both ways: nobody can say which money came back, so the box is not judged.
-    const sale = shop.saleRow(row.sale_id)
-    if (sale.sale_status === 'cancelled' && cash) {
-      if (sale.id <= from.sales) return // paid in one part, given back in two: not judged
-      const ways = new Set((JSON.parse(sale.payment_details || '[]') || []).map((paid) => paid.method === 'Cash'))
-      if (ways.size > 1) return
-      if (ways.has(true)) { plain = false; continue }
-    }
     if (row.refund_currency === 'KHR') khr -= row.total_refund_usd > 0 ? Math.floor((row.total_refund_khr * cash) / units4(row.total_refund_usd) / 100 + 1e-9) * 100 : 0
     else usd -= halfUpCents(cash)
   }
