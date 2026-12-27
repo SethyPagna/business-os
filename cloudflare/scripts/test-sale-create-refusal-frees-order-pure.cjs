@@ -35,14 +35,16 @@ function load(rel) {
 }
 function loadPage(rel) {
   const mod = { exports: {} }
-  new Function('require', 'module', 'exports', transpile(path.join(root, '..', 'frontend', 'src', rel)))((name) => { throw new Error(`${rel} imports ${name}`) }, mod, mod.exports)
+  new Function('require', 'module', 'exports', transpile(path.join(root, '..', 'frontend', 'src', rel)))((name) => { if (name.startsWith('.')) return loadPage(path.posix.join(path.posix.dirname(rel), name)); throw new Error(`${rel} imports ${name}`) }, mod, mod.exports)
   return mod.exports
 }
 const salesApp = load('routes/sales.ts').default
 const ownership = load('lib/offlineSaleOwnership.ts')
 const { saleRefusalReleaseKind } = loadPage('components/pos/cashShiftRefusalRelease.ts')
 const { saleSubmitRefusalText } = loadPage('api/saleSubmitErrors.ts')
-const { savedSaleIsSent } = loadPage('components/pos/posOrderTabs.ts')
+const { savedSaleIsSent, savedSalePaidOtherwise } = loadPage('components/pos/posOrderTabs.ts')
+const { saleStatusDisplay } = loadPage('utils/saleStatusDisplay.ts')
+const paidOtherwise = (saved, sent) => savedSalePaidOtherwise(saved, sent, { status: (sale) => saleStatusDisplay(sale).status, change: 'Change', usd: (amount) => `$${amount}`, khr: (amount) => `${amount} riel` })
 const packs = Object.fromEntries(['en', 'km'].map((name) => [name, JSON.parse(fs.readFileSync(path.join(root, '..', 'frontend', 'src', 'lang', `${name}.json`), 'utf8'))]))
 const migrations = fs.readdirSync(path.join(root, 'migrations')).filter((name) => name.endsWith('.sql')).sort().map((name) => fs.readFileSync(path.join(root, 'migrations', name), 'utf8'))
 
@@ -219,10 +221,8 @@ async function refusedAndFreed(shopNow, body, expected) {
     })) assert.equal(savedSaleIsSent(sale, other), false, what)
   })
   await check('a repeated order that was not changed is recognised, whatever it holds', async () => {
-    const now = shop()
     user = till(1)
-    now.sql.exec("INSERT INTO customers(id,name,phone) VALUES(9,'Sokha','012345678')")
-    const total = (items, change) => Math.round((items.reduce((sum, item) => sum + item.pricing_quote.total_usd, 0) + change) * 100) / 100
+    const total =(items, change) => Math.round((items.reduce((sum, item) => sum + item.pricing_quote.total_usd, 0) + change) * 100) / 100
     const mixed = () => [line({ batch_id: 12, batch_label: DATE_B, quantity: 1 }), line({ product_id: 3, quantity: 1 }), line({ batch_id: 11, batch_label: DATE_A, quantity: 1 }), line({ product_id: 2, unlotted_stock: true, quantity: 0.5 })]
     const cases = {
       'one product on two lines, half a piece, no customer': [mixed(), {}, 0],
@@ -231,14 +231,28 @@ async function refusedAndFreed(shopNow, body, expected) {
       'discount, tax and a delivery fee the customer pays': [[line({ product_id: 3 })], { discount_usd: 0.5, tax_usd: 0.45, is_delivery: 1, delivery_fee_usd: 1.25, delivery_fee_paid_by: 'customer' }, 1.2],
       'a delivery fee the shop pays': [[line({ product_id: 3 })], { is_delivery: 1, delivery_fee_usd: 1.25, delivery_fee_paid_by: 'store' }, 0],
       'not paid yet': [[line({ product_id: 2, batch_id: 21, batch_label: 'Batch 1: 05/12/2026' })], { sale_status: 'awaiting_payment', payment_method: '', payment_details: [], amount_paid_usd: 0 }, 0],
+      'a deposit': [[line({ product_id: 3 })], { sale_status: 'awaiting_payment', payment_details: [{ method: 'Cash', amount_usd: 1, amount_khr: 0 }], amount_paid_usd: 1 }, 0],
+      'paid and still to be delivered': [[line({ product_id: 3 })], { sale_status: 'awaiting_delivery', is_delivery: 1, delivery_fee_usd: 0, delivery_fee_paid_by: 'store' }, 0],
+      'riel and dollars, in three rows': [[line({ product_id: 3 })], { payment_details: [{ method: 'Cash', amount_usd: 1, amount_khr: 0 }, { method: 'ABA Bank', amount_usd: 0, amount_khr: 8200 }, { method: 'Cash', amount_usd: 2, amount_khr: 0 }], amount_paid_usd: 3, amount_paid_khr: 8200 }, 0],
+      'too much paid, the change worked out by the page': [[line({ product_id: 3 })], { payment_details: [{ method: 'Cash', amount_usd: 20, amount_khr: 0 }], amount_paid_usd: 20, change_usd: 15, change_khr: 61500 }, 0],
+      'too much paid, the change typed': [[line({ product_id: 3 })], { payment_details: [{ method: 'Cash', amount_usd: 20, amount_khr: 0 }], amount_paid_usd: 20, change_is_actual: true, change_usd: 14, change_khr: 4100 }, 0],
     }
     for (const [name, [items, fields, change]] of Object.entries(cases)) {
+      const now = shop()
+      now.sql.exec("INSERT INTO customers(id,name,phone) VALUES(9,'Sokha','012345678')")
       const body = order(items), paid = total(items, change)
       const whole = { ...body, payment_details: [{ method: 'ABA Bank', amount_usd: paid, amount_khr: 0 }], amount_paid_usd: paid, ...fields, total_usd: paid, items: body.items.map((item) => ({ ...item, id: item.product_id })) }
       const first = await now.ring(whole), second = await now.ring(whole)
       assert.deepEqual([first.status, second.status, second.body.duplicate], [200, 200, true], `${name}: ${JSON.stringify([first.body.error, second.body.error])}`)
       assert.equal(savedSaleIsSent(second.body.sale, whole), true, `${name}: ${JSON.stringify([second.body.sale.total_usd, paid, second.body.sale.customer_id, second.body.sale.customer_name])}`)
-      assert.equal(savedSaleIsSent((await now.receipt(whole.client_request_id)).body.response.sale, whole), true, `${name}, by the receipt check`)
+      const checked = (await now.receipt(whole.client_request_id)).body.response.sale
+      assert.equal(savedSaleIsSent(checked, whole), true, `${name}, by the receipt check`)
+      assert.deepEqual([paidOtherwise(second.body.sale, whole), paidOtherwise(checked, whole)], [null, null], `${name}: the payment is the one that was sent`)
+      // The same order under the same number, paid another way: still one sale, and the till can say what is saved.
+      const card = { ...whole, payment_details: [{ method: 'Wing', amount_usd: paid, amount_khr: 0 }], amount_paid_usd: paid, amount_paid_khr: 0, change_is_actual: false }
+      const answer = await now.ring(card), saved = paidOtherwise(answer.body.sale, card)
+      assert.deepEqual([answer.body.duplicate, savedSaleIsSent(answer.body.sale, card), now.sql.prepare('SELECT COUNT(*) AS n FROM sales').get().n], [true, true, 1], name)
+      assert.ok(saved.sent.includes('Wing') && !saved.saved.includes('Wing'), `${name}: ${JSON.stringify(saved)}`)
     }
   })
   await check('another account at the till: its receipt check cannot see the sale, so the order is kept for the account that rang it', async () => {

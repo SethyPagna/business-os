@@ -20,7 +20,8 @@ import { applyManualDiscount } from '../src/components/pos/posCore.ts'
 import { authenticatedOrganizationId, frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, organizationAssignedSince, OFFLINE_OWNER_REVIEW_MESSAGE } from '../src/api/offlineQueueOwnership.ts'
 import { saleSubmitRefusalText } from '../src/api/saleSubmitErrors.ts'
 import { saleRefusalReleaseKind } from '../src/components/pos/cashShiftRefusalRelease.ts'
-import { newSaleRequestId, savedSaleIsSent } from '../src/components/pos/posOrderTabs.ts'
+import { newSaleRequestId, savedSaleIsSent, savedSalePaidOtherwise } from '../src/components/pos/posOrderTabs.ts'
+import { saleStatusDisplay } from '../src/utils/saleStatusDisplay.ts'
 
 const saved = { id: 17, subtotal_usd: 1.2345, discount_usd: 0, membership_discount_usd: 0, tax_usd: 0, exchange_rate: 4000, amount_paid_usd: 1.23, amount_paid_khr: 0, items: [{ quantity: 1, applied_price_usd: 1.2345, total_usd: 1.2345 }], money_precision_version: 1, calculated_total_usd: 1.2345, rounding_adjustment_usd: -0.0045, total_usd: 1.23, subtotal_khr: 4938, discount_khr: 0, membership_discount_khr: 0, tax_khr: 0, total_khr: 4920, delivery_fee_usd: 0, delivery_fee_khr: 0, change_usd: 0, change_khr: 0 }
 const pricingJson = serializeSaleItemPricing({ version: 1, pool_key: 'callback-pool', evaluation_time: '2026-09-13T00:00:00.000Z', exchange_rate: 4000, rules: [], lines: [{ line_key: 'callback-line', source: 'manual', product: { id: 7, selling_price_usd: 1.24 }, selling_price_input_usd: 1.24, manual: { type: 'fixed', value: 0.0055 } }] }, { 'callback-line': 1 }, 'callback-line', { version: 1, lines: [{ line_key: 'callback-line', amount: 1.2345 }], discount_usd: 0, membership_discount_usd: 0, tax_usd: 0 })
@@ -88,7 +89,7 @@ const callbackEnd = posSource.indexOf('\n  }\n', callbackStart) + 4
 assert.ok(callbackStart > 0 && callbackEnd > callbackStart)
 const keepStart = posSource.indexOf('  const keepChangedOrder = ')
 assert.ok(keepStart > 0)
-const keepCode = transformSync(posSource.slice(keepStart, posSource.indexOf('\n  }\n', keepStart) + 4), { loader: 'tsx' }).code
+const keepCode = transformSync(posSource.slice(keepStart, callbackStart), { loader: 'tsx' }).code // with notedReceipt, which stands between them
 const callbackCode = keepCode + transformSync(posSource.slice(callbackStart, callbackEnd), { loader: 'tsx' }).code
 const changeStart = posSource.indexOf('  const totalPaid    =')
 const changeEnd = posSource.indexOf('\n\n', posSource.indexOf('  const changeKhr    =', changeStart))
@@ -411,7 +412,7 @@ async function reviewProbe(options: { proof?: unknown; marker?: boolean; denied?
     getSaleWriteTransport: async () => ({ recoverSaleCreateReceipt: async () => { calls.push('receipt'); return options.proof ?? { committed: false } } }),
     loadSettings: async (settingsOptions: { force?: boolean }) => { calls.push(settingsOptions?.force === true ? 'settings' : 'settings from the cache'); return { exchange_rate: options.readRate ?? '4000' } },
     loadProductTransport: async () => ({ getProductsByIds: async () => { calls.push('products'); if (options.denied) throw new Error('403'); if (options.stale) generation++; return { items: [{ id: 7, selling_price_usd: 12 }], promotion_rules: capturedPool.rules } } }),
-    savedSaleIsSent, newSaleRequestId, quoteSaleCartLines, exchangeRate: 4000, checkoutRequestIdsRef: { current: new Map([['order1', 'request-1']]) },
+    savedSaleIsSent, savedSalePaidOtherwise, saleStatusDisplay, getStatusBadgeLabel: (status: string) => status, fmtUSD: String, fmtKHR: String, newSaleRequestId, quoteSaleCartLines, exchangeRate: 4000, checkoutRequestIdsRef: { current: new Map([['order1', 'request-1']]) },
     posOrdersStorageKey: 'actor-scoped-draft', writePosDraft: (key: string, value: string) => { calls.push('persist'); stored.set(key, value) },
     // The draft read-back goes through POS.tsx's guarded readPosStorage now:
     // touching window.localStorage throws outright on an iOS device with site

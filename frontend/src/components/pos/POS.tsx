@@ -120,12 +120,14 @@ import { saleSubmitRefusalText } from '../../api/saleSubmitErrors.ts'
 import { cashShiftRefusalOutcome, saleRefusalReleaseKind } from './cashShiftRefusalRelease.ts'
 import { changeWasTyped, typedChangeAmounts, typedChangeProblem } from './posActualChange.ts'
 import { customerIsGone, customerSetAside, typedCustomerPatch, withoutGoneCustomer, type SetAsideCustomer } from './posOrderCustomer.ts'
-import { newSaleRequestId, ordersFromOtherTab, savedSaleIsSent, type OtherTabNews } from './posOrderTabs.ts'
+import { newSaleRequestId, ordersFromOtherTab, savedSaleIsSent, savedSalePaidOtherwise, type OtherTabNews } from './posOrderTabs.ts'
 import { contactDisplayAddress, deliveryDisplayAddress } from '../contacts/contactOptionUtils.ts'
 import { filterSelectableCustomerRows, isAnonymousCustomerIdentity, isSelectableCustomerIdentity } from '../../utils/customerIdentity.ts'
 import type { BatchSelection } from '../../api/batchesTransport.ts'
 import { captureActorReadScope, isActorReadScopeCurrent, assertActorSessionDispatchAllowed } from '../../api/actorReadScope.ts'
 import { authenticatedOrganizationId, captureOfflineSaleOwner, frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, organizationAssignedSince, stampOfflineSaleOwner, OFFLINE_OWNER_REVIEW_MESSAGE } from '../../api/offlineQueueOwnership.ts'
+import { getStatusBadgeLabel } from '../sales/StatusBadge.tsx'
+import { saleStatusDisplay } from '../../utils/saleStatusDisplay.ts'
 import { useSaleMoneyCapability } from '../sales/useSaleMoneyCapability.ts'
 import { saleSecurityFingerprint } from '../sales/saleSettlementConfig.ts'
 import { canonicalSaleReceipt, frozenSaleCheckoutBody, SaleCheckoutRecoveryRequiredError } from '../../utils/saleMoneyV1.ts'
@@ -3463,6 +3465,17 @@ export default function POS() {
     return true
   }
 
+  /** The same sale, saved by an earlier press with another payment, status or change than this press sent: it is not sold again, and the page and its receipt say
+   *  how it was saved, or the drawer would be wrong and nobody would know. */
+  const notedReceipt = (result: unknown, saved: Record<string, unknown>, sent: Record<string, unknown> | undefined): Record<string, unknown> => {
+    if (!sent || (result as { duplicate?: unknown } | null)?.duplicate !== true || !savedSaleIsSent(saved, sent)) return saved
+    const otherwise = savedSalePaidOtherwise(saved, sent, { status: sale => getStatusBadgeLabel(saleStatusDisplay(sale).status, t), change: t('change'), usd: fmtUSD, khr: fmtKHR })
+    if (!otherwise) return saved
+    const note = t('pos_saved_otherwise').replace('{saved}', () => otherwise.saved).replace('{sent}', () => otherwise.sent)
+    notify(note, 'warning')
+    return { ...saved, till_note: note }
+  }
+
   /** `orderId` is the order the press was made for: only that one is ever sent. */
   const handleCheckout = async (saleStatus = 'completed', orderId: string | null | undefined = resolvedActiveId) => {
     if (loading || checkoutInFlightRef.current) return
@@ -3477,7 +3490,7 @@ export default function POS() {
     const finishRecorded = (result: unknown) => {
       if (!isActorReadScopeCurrent(checkoutScope)) return
       try {
-        const receipt = canonicalSaleReceipt(result)
+        const receipt = notedReceipt(result, canonicalSaleReceipt(result), sentBody)
         setReceiptQueue(queue => [...queue, receipt])
         checkoutRequestIdsRef.current.delete(orderKey)
         if (resolvedActiveId && !keepChangedOrder(resolvedActiveId, result, receipt, sentBody)) closeOrder(resolvedActiveId, true)
@@ -3787,7 +3800,7 @@ export default function POS() {
       const proof = await transport.recoverSaleCreateReceipt(requestId) as { committed?: boolean; response?: unknown }
       if (!isActorReadScopeCurrent(scope)) return
       if (proof.committed === true) {
-        const receipt = canonicalSaleReceipt(proof.response)
+        const receipt = notedReceipt(proof.response, canonicalSaleReceipt(proof.response), order.checkoutPayload)
         setReceiptQueue(previous => [...previous, receipt as SaleResult])
         if (!keepChangedOrder(orderId, proof.response, receipt, order.checkoutPayload)) closeOrder(orderId, true)
         return
@@ -4883,6 +4896,9 @@ export default function POS() {
                 {receiptQueue.length > 1 && (
                   <div className="flex-shrink-0 bg-blue-600 text-white text-xs text-center py-1 px-3">{t('pos_receipts_waiting').replace('{count}', String(receiptQueue.length))}</div>
                 )}
+                {receiptQueue[0].till_note ? (
+                  <div role="status" className="flex-shrink-0 border-b border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-200"><Sentences text={String(receiptQueue[0].till_note)} /></div>
+                ) : null}
                 <Receipt
                   sale={receiptQueue[0]}
                   settings={settings}
