@@ -11,10 +11,10 @@ import { enqueueImageNormalization } from '../lib/imageAudit'
 import { getDb } from '../lib/db'
 import { collectMergeProductIds, describeMergeFailure } from '../lib/mergeRouteLog'
 import { getImportFencedDb, isImportMaintenanceFenceError } from '../lib/importMaintenanceFence'
-import { INTRA_FAMILY_NAME_BARCODE_SQL, PRODUCT_LIST_MAX_PAGE_SIZE, pageFamiliesByKeys, paginateProductFamilies, paginateRankedIdFamilies, rankProductFamilies, typedOrderDrivenRead, typedOrderEligible, type FamilyGroupTotals, type FamilyPaginationOptions } from '../lib/familyPagination'
+import { INTRA_FAMILY_NAME_BARCODE_SQL, PRODUCT_LIST_MAX_PAGE_SIZE, pageFamiliesByKeys, paginateProductFamilies, paginateRankedIdFamilies, paginateTextFamilies, rankProductFamilies, typedOrderDrivenRead, typedOrderEligible, type FamilyGroupTotals, type FamilyPaginationOptions } from '../lib/familyPagination'
 import { groupingPlan, type InventoryCheckGrouping } from '../lib/inventoryCheckGrouping'
 import { nextPromotionEdge, readPromotionEdge, readRankedScope, type RankedScope } from '../lib/rankedScope'
-import { listOrderRequest, readNewestProduct, readStoredListOrder, storedListOrder, type ListOrderRead } from '../lib/productListOrder'
+import { listOrderIsStamped, listOrderRequest, readListProof, readStoredListOrder, STAMPED_ORDER, storedListOrder, type ListOrderRead } from '../lib/productListOrder'
 import { loadLowStockConfig, lowStockThresholdSql, type LowStockConfig } from '../lib/lowStockSettings'
 import { ImageOnlyQueryError, parseImageOnlyQuery, pushReceivedWindow, type ImageOnlyGrants, type ImageOnlyReceivedWindow } from '../lib/productImageOnlyQuery'
 import { cachedJsonResponse, getVersionWithFallback, getVersionsWithFallback, bumpVersion, bumpVersions } from '../lib/cache'
@@ -1062,6 +1062,8 @@ async function refreshCachedProductRows(env: Env, items: Array<Record<string, un
 }
 
 const SEEK_PAGE_MIN_RANKED_IDS = 300
+// More matching rows than this and the statement orders them: the rows travel to the Worker before a page is cut (about 150 bytes each).
+const TEXT_ORDER_MAX_ROWS = 2500
 
 async function paginateRankedFamilies(opts: FamilyPaginationOptions, scope: RankedScope): Promise<{ items: Array<Record<string, unknown>>; total: number; totalPages: number; groups?: FamilyGroupTotals[] }> {
   const { page, pageSize } = opts
@@ -1082,35 +1084,41 @@ async function paginateRankedFamilies(opts: FamilyPaginationOptions, scope: Rank
     })
     return { items, total: window.total, totalPages: Math.max(1, Math.ceil(window.total / pageSize)), groups: groups.filter((group) => group.last >= offset + 1 && group.first <= offset + pageSize) }
   }
-  // products_list_walk: an unfiltered list is ordered by a walk of idx_products_list_order instead of sorting every product. The same families, order and total; a read the walk does not
+  // list_walk: an unfiltered list is ordered by a walk of idx_products_list_order instead of sorting every product. The same families, order and total; a read the walk does not
   // answer, or a walk that fails (a database without the index), is ranked by the statement.
   const listRead: ListOrderRead = { db: opts.db, params: opts.params, whereSql: opts.whereSql, joinSql: opts.joinSql, familyOrderSql: opts.familyOrderSql, promotedRankSql: opts.promotedRankSql,
     other: Boolean(opts.candidateSql || opts.rankCteSql || opts.matchRankSql || opts.matchTierSql || opts.familySortValueSql || opts.familyNumericSortSql) }
   const listOrder = scope.listWalk ? storedListOrder(listRead) : null
   if (scope.storedOnly && !listOrder) return paginateProductFamilies<Record<string, unknown>>(opts)
+  const stamped = listOrder !== null && listOrderIsStamped()
   const rank = async () => {
-    const walked = listOrder ? await readStoredListOrder(listRead).catch((error: unknown) => {
+    const walked = listOrder ? await readStoredListOrder(listRead, stamped).catch((error: unknown) => {
       console.error('[products] list order by index failed, using the default statement', error instanceof Error ? error.message.slice(0, 200) : 'non-error throw')
       return null
     }) : null
-    // The newest product is read before the ranking, so one added in between is noticed, not hidden.
-    return walked ?? { newest: listOrder ? await readNewestProduct(opts.db) : undefined, ...await rankProductFamilies(opts) }
+    // The proof is read before the ranking, so a product added or moved in between is noticed, not hidden.
+    return walked ?? { proof: listOrder ? await readListProof(opts.db, stamped) : undefined, ...await rankProductFamilies(opts) }
   }
-  const kept = listOrder ? { ...scope, request: listOrderRequest(listOrder, listRead) } : scope
+  const kept = listOrder ? { ...scope, request: listOrderRequest(listOrder, listRead), ...(stamped ? STAMPED_ORDER : {}) } : scope
   let produced = false
   const produce = async () => {
     produced = true
-    const [ranking, edgeAt] = await Promise.all([rank(), readPromotionEdge(scope, () => nextPromotionEdge(opts.db, new Date()))])
-    return { keys: ranking.keys, total: ranking.total, edgeAt, ...(ranking.newest === undefined ? {} : { newest: ranking.newest }) }
+    // A stamped order reads its own edge, after the stamp: one kept under the products version, or read a moment earlier, may not know the discount that raised the stamp.
+    // On the ranking's own clock: a discount that begins while the ranking runs is then the edge.
+    const { promoNow } = opts.params
+    const nextEdge = () => nextPromotionEdge(opts.db, typeof promoNow === 'string' ? new Date(`${promoNow.replace(' ', 'T')}Z`) : undefined)
+    const edge = stamped ? null : readPromotionEdge(scope, nextEdge)
+    const ranking = await rank(), edgeAt = await (edge ?? nextEdge())
+    return { keys: ranking.keys, total: ranking.total, edgeAt, ...(ranking.proof === undefined ? {} : { proof: ranking.proof }) }
   }
   let ranked = await readRankedScope(kept, produce)
   const pageKeys = () => ranked.keys.slice(offset, offset + pageSize)
   let items: Array<Record<string, unknown>>
   if (!listOrder || produced) items = await pageFamiliesByKeys<Record<string, unknown>>(opts, pageKeys())
   else {
-    // A kept order proves itself on every use: a product added since, or a family of this page that is no longer there, and it is read again.
-    const [rows, newest] = await Promise.all([pageFamiliesByKeys<Record<string, unknown>>(opts, pageKeys(), true), readNewestProduct(opts.db)])
-    if (newest === ranked.newest && new Set(rows.map((row) => row.__family_root_id)).size === pageKeys().length) items = rows.map(({ __family_root_id, ...row }) => row)
+    // A kept order proves itself on every use: another proof than the one it was read with, or a family of this page that is no longer there, and it is read again.
+    const [rows, proof] = await Promise.all([pageFamiliesByKeys<Record<string, unknown>>(opts, pageKeys(), true), readListProof(opts.db, stamped)])
+    if (proof !== null && proof === ranked.proof && new Set(rows.map((row) => row.__family_root_id)).size === pageKeys().length) items = rows.map(({ __family_root_id, ...row }) => row)
     else {
       ranked = await readRankedScope({ ...kept, renew: true }, produce)
       items = await pageFamiliesByKeys<Record<string, unknown>>(opts, pageKeys())
@@ -1288,8 +1296,14 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
       console.error('[products] typed order read failed, using the default statement', { ids: rankedIdCount, error: error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'non-error throw' })
       return null
     }) : null
+  // text_order_js: text the server matches itself reads the matching rows once and orders their families in the Worker (paginateTextFamilies).
+  const textOrdered = candidateRead && !rankedIdCount && !options.ranked && await readSwitch(env, 'text_order_js')
+    ? await paginateTextFamilies<Record<string, unknown>>(familyOptions, TEXT_ORDER_MAX_ROWS).catch((error: unknown) => {
+      console.error('[products] text order read failed, using the default statement', { error: error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'non-error throw' })
+      return null
+    }) : null
   if (grouped && !(options.ranked && seekPageRead)) throw new Error('a grouped read needs the ranked scope and the keyed page read')
-  const paged: { items: Array<Record<string, unknown>>; total: number; totalPages: number; groups?: FamilyGroupTotals[] } = typedOrdered ?? (options.ranked && seekPageRead
+  const paged: { items: Array<Record<string, unknown>>; total: number; totalPages: number; groups?: FamilyGroupTotals[] } = typedOrdered ?? textOrdered ?? (options.ranked && seekPageRead
     ? await paginateRankedFamilies(familyOptions, options.ranked)
     : await paginateProductFamilies<Record<string, unknown>>(familyOptions))
   const { items, total, totalPages } = paged
@@ -1805,7 +1819,7 @@ export async function readProductSearchList(c: Context<{ Bindings: Env; Variable
     const anHour = !options.grouping && !restricted && !productSearchMembershipReadsStock(query) && await readSwitch(c.env, 'ranking_hour')
     const ttlSeconds = anHour ? Math.max(3_600, limits.productListCacheSeconds) : limits.productListCacheSeconds
     const rankedPayload = await searchRestrictedProductsWithIndexFallback(c.env, query, { restrictIdsJson: options.restrictIdsJson, excludeIdsJson: options.excludeIdsJson, leafOnly: options.leafOnly, grouping: options.grouping, lowStock,
-      ranked: { ctx: c.executionCtx, request: keyRequest, versions, edgeVersions, identity: cacheIdentity(c), ttlSeconds, listWalk: await readSwitch(c.env, 'products_list_walk'), storedOnly: options.storedOnly } })
+      ranked: { ctx: c.executionCtx, request: keyRequest, versions, edgeVersions, identity: cacheIdentity(c), ttlSeconds, listWalk: await readSwitch(c.env, 'list_walk'), storedOnly: options.storedOnly } })
     const [taggedRanked, lotsRanked] = await Promise.all([attachFoldedTaggedLots(c.env, user, include, rankedPayload, options.taggedLotsAdmitted === true), attachLotRows(c.env, user, include, rankedPayload, options.lotsAdmitted === true)])
     return lotsRanked === rankedPayload ? taggedRanked : { ...taggedRanked, items: lotsRanked.items }
   }
@@ -1951,10 +1965,10 @@ app.get('/', async (c) => {
   return c.json(items)
 })
 
-// The till's first list. With products_list_walk (and the ranked scope it needs) the unfiltered list uses the shared list order as GET /search does; no attachment is added, so the body is the one
+// The till's first list. With list_walk (and the ranked scope it needs) the unfiltered list uses the shared list order as GET /search does; no attachment is added, so the body is the one
 // this endpoint always gave. A filtered list, a typed search, and every list with the switch off are ranked for this request alone as before.
 async function readBootstrapList(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>, query: Record<string, string>) {
-  const shared = !isTypedSearch(query) && await readSwitch(c.env, 'products_list_walk') && await readSwitch(c.env, 'catalog_ranked_scope')
+  const shared = !isTypedSearch(query) && await readSwitch(c.env, 'list_walk') && await readSwitch(c.env, 'catalog_ranked_scope')
   if (!shared) return searchProductsWithIndexFallback(c.env, query)
   const url = new URL(c.req.url)
   url.pathname = url.pathname.replace(/\/bootstrap\/?$/, '/search')

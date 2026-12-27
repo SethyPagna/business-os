@@ -401,15 +401,11 @@ async function main() {
         `${relPath}'s healthy clause must state the out-of-stock term, not imply it from low >= out`,
       )
     }
-    // The bell and the bot fetch BOTH tiers in one query, so each needs the OR
+    // The bot fetches BOTH tiers in one query, so it needs the OR
     // that keeps out-of-stock alive when the low-quantity alert is off.
-    for (const relPath of ['routes/notifications.ts', 'lib/telegram.ts']) {
-      assert.match(
-        readCf(relPath),
-        /OR COALESCE\(stock_quantity, 0\) <= COALESCE\(out_of_stock_threshold, 0\)/,
-        `${relPath} must keep out-of-stock rows when the low alert is off`,
-      )
-    }
+    assert.match(readCf('lib/telegram.ts'), /OR COALESCE\(stock_quantity, 0\) <= COALESCE\(out_of_stock_threshold, 0\)/, 'the bot must keep out-of-stock rows when the low alert is off')
+    // The bell counts and lists the two tiers apart (lib/lowStockList.ts): out of stock never reads the low threshold.
+    assert.match(readCf('lib/lowStockList.ts'), /const isOut = `\$\{qty\} <= \$\{out\}`/)
   })
 
   await check('the parity sweep can tell a threaded file from an unthreaded one', () => {
