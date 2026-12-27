@@ -612,6 +612,59 @@ export async function listBatchesForProduct(
   return rows.map((row) => ({ ...row, quantity: Number(row.quantity) || 0 }))
 }
 
+// The product details window's branch choice. Ids travel as ONE bound JSON value, whatever their number.
+export const MAX_BRANCH_IDS = 50
+export const BRANCH_ID_LIST_SQL = '(SELECT CAST(value AS INTEGER) FROM json_each(@branchIds))'
+export const BRANCH_IDS_REFUSAL = { error: `branchIds must be a comma-separated list of at most ${MAX_BRANCH_IDS} branch ids` }
+
+/** null = all branches (absent or empty); false = refused. */
+export function parseBranchIds(raw: string | undefined): number[] | null | false {
+  if (raw === undefined || raw === '') return null
+  const parts = raw.split(',')
+  if (parts.length > MAX_BRANCH_IDS || !parts.every((part) => /^[1-9]\d*$/.test(part) && Number.isSafeInteger(Number(part)))) return false
+  return [...new Set(parts.map(Number))]
+}
+
+export type BranchQuantity = { branch_id: number; branch_name: string | null; quantity: number }
+
+/**
+ * listBatchesForProduct for several branches, or all (branchIds null): each received date once, `quantity` summed over them and split in
+ * `branches`. With chosen branches a date is listed when it has a stock row at one of them or was received there. known_positive_quantity
+ * covers inactive dates too, as the single-branch answer does, so one statement reads them and drops them here.
+ */
+export async function listBatchesAcrossBranches(
+  db: D1Compat,
+  productId: number,
+  branchIds: number[] | null,
+  options: { onlyAvailable?: boolean } = {},
+): Promise<{ batches: Array<ProductBatchRow & { branches: BranchQuantity[] }>; knownPositiveQuantity: number }> {
+  const rows = await db.prepare(`
+    SELECT pb.id AS id, pb.lot_code AS lot_code, pb.expiry_date AS expiry_date, pb.received_at AS received_at, pb.notes AS notes,
+      pb.is_active AS is_active, pb.batch_number AS batch_number, pb.supplier_id AS supplier_id, pb.supplier_name AS supplier_name,
+      pb.updated_at AS updated_at, bbs.branch_id AS branch_id, b.name AS branch_name, bbs.quantity AS quantity
+    FROM product_batches pb
+    LEFT JOIN branch_batch_stock bbs ON bbs.batch_id = pb.id${branchIds ? ` AND +bbs.branch_id IN ${BRANCH_ID_LIST_SQL}` : ''}
+    LEFT JOIN branches b ON b.id = bbs.branch_id
+    WHERE pb.variant_product_id = @productId${branchIds ? ` AND (bbs.batch_id IS NOT NULL OR pb.received_branch_id IN ${BRANCH_ID_LIST_SQL})` : ''}
+    ORDER BY (pb.expiry_date IS NULL), pb.expiry_date ASC, pb.received_at ASC, pb.id ASC, bbs.branch_id ASC
+  `).all<ProductBatchRow & { branch_id: number | null; branch_name: string | null }>(
+    branchIds ? { productId, branchIds: JSON.stringify(branchIds) } : { productId })
+  const lots = new Map<number, ProductBatchRow & { branches: BranchQuantity[] }>()
+  let knownPositiveQuantity = 0
+  for (const { branch_id, branch_name, quantity, ...lot } of rows) {
+    const held = Number(quantity) || 0
+    if (held > 0) knownPositiveQuantity += held
+    if (Number(lot.is_active) !== 1) continue
+    let entry = lots.get(lot.id)
+    if (!entry) lots.set(lot.id, entry = { ...lot, quantity: 0, branches: [] })
+    if (branch_id == null) continue
+    entry.quantity += held
+    entry.branches.push({ branch_id, branch_name, quantity: held })
+  }
+  const batches = [...lots.values()].filter((lot) => !options.onlyAvailable || lot.quantity > 0)
+  return { batches, knownPositiveQuantity }
+}
+
 // Next per-product batch number -- stable once assigned (see migration
 // 0016's backfill comment), computed fresh from the existing max rather
 // than tracked as a separate counter row, matching the rest of this

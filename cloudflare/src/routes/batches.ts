@@ -10,7 +10,7 @@ import { hasPermission, getActionTier, getPermissionTier, isActionBlocked } from
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions, cachedJsonResponse, getVersionsWithFallback } from '../lib/cache'
 import { cacheIdentity } from '../lib/cache'
-import { getTrackedProductIds, listBatchesForProduct, parseReceiptSellingPrice, planReceiptSellingPrice, receiveBatchStock, type ReceiptSellingPriceRow } from '../lib/productBatches'
+import { BRANCH_IDS_REFUSAL, getTrackedProductIds, listBatchesAcrossBranches, listBatchesForProduct, parseBranchIds, parseReceiptSellingPrice, planReceiptSellingPrice, receiveBatchStock, type ReceiptSellingPriceRow } from '../lib/productBatches'
 import { executeStockTransaction } from '../lib/stockTransaction'
 import { listOpenDamagedLots } from '../lib/returnsStock'
 import { dateToBatchCode, normalizeTypedDate } from '../lib/batchCode'
@@ -152,14 +152,33 @@ app.get('/damaged-lots', async (c) => {
   return c.json({ lots })
 })
 
-// GET /api/batches?productId=&branchId=&onlyAvailable=1
+// A reader admitted ONLY via the image-only lot-view grant (K6) sees the
+// lots -- code, expiry, quantity, supplier NAME -- but never the money
+// terms: unit cost and paid/credit state stay with the roles that manage
+// purchasing. Same name-only supplier rule batches follow everywhere.
+function withoutMoneyForImageOnly(user: SessionUser, batches: unknown[]): unknown[] {
+  const moneyBlind = getActionTier(user, 'inventory', 'view') !== 'full' && !hasPermission(user, 'pos') && getActionTier(user, 'sales', 'view') !== 'full'
+  return moneyBlind
+    ? (batches as Array<Record<string, unknown>>).map(({ unit_cost_usd: _c, payment_status: _p, credit_due_date: _d, ...rest }) => rest)
+    : batches
+}
+
+// GET /api/batches?productId=&branchId=&onlyAvailable=1 -- one branch.
+// GET /api/batches?productId=&branchIds=1,4 (or neither) -- several or all, see listBatchesAcrossBranches.
 app.get('/', async (c) => {
   const db = getDb(c.env)
   const user = c.get('user')
   const productId = Number(c.req.query('productId'))
+  const branchIds = parseBranchIds(c.req.query('branchIds'))
+  if (branchIds === false) return c.json(BRANCH_IDS_REFUSAL, 400)
+  const onlyAvailable = c.req.query('onlyAvailable') === '1' || c.req.query('onlyAvailable') === 'true'
+  if (branchIds || c.req.query('branchId') === undefined) {
+    if (!productId) return c.json({ error: 'productId is required' }, 400)
+    const across = await listBatchesAcrossBranches(db, productId, branchIds, { onlyAvailable })
+    return c.json({ batches: withoutMoneyForImageOnly(user, across.batches), known_positive_quantity: across.knownPositiveQuantity })
+  }
   const branchId = Number(c.req.query('branchId'))
   if (!productId || !branchId) return c.json({ error: 'productId and branchId are required' }, 400)
-  const onlyAvailable = c.req.query('onlyAvailable') === '1' || c.req.query('onlyAvailable') === 'true'
   const batches = await listBatchesForProduct(db, productId, branchId, { onlyAvailable })
   // The picker keeps its active-lot array unchanged, but POS also needs the
   // authoritative total of EVERY positive known lot to decide whether the
@@ -176,15 +195,7 @@ app.get('/', async (c) => {
       AND bbs.quantity > 0
   `).get<{ quantity: number }>([productId, branchId])
   const knownPositiveQuantity = Math.max(0, Number(knownPositive?.quantity) || 0)
-  // A reader admitted ONLY via the image-only lot-view grant (K6) sees the
-  // lots -- code, expiry, quantity, supplier NAME -- but never the money
-  // terms: unit cost and paid/credit state stay with the roles that manage
-  // purchasing. Same name-only supplier rule batches follow everywhere.
-  const moneyBlind = getActionTier(user, 'inventory', 'view') !== 'full' && !hasPermission(user, 'pos') && getActionTier(user, 'sales', 'view') !== 'full'
-  const payload = moneyBlind
-    ? (batches as Array<Record<string, unknown>>).map(({ unit_cost_usd: _c, payment_status: _p, credit_due_date: _d, ...rest }) => rest)
-    : batches
-  return c.json({ batches: payload, known_positive_quantity: knownPositiveQuantity })
+  return c.json({ batches: withoutMoneyForImageOnly(user, batches), known_positive_quantity: knownPositiveQuantity })
 })
 
 // POST /api/batches -- receive stock into a batch (creates a new batch, or

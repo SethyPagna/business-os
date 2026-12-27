@@ -98,7 +98,7 @@ import {
   type ProductConflictActionProductRow,
   type ProductConflictActionStockRow,
 } from '../lib/productConflictActionGroups'
-import { attachBatchCounts } from '../lib/productBatches'
+import { attachBatchCounts, BRANCH_ID_LIST_SQL, BRANCH_IDS_REFUSAL, parseBranchIds } from '../lib/productBatches'
 import { readTaggedLotGroups } from '../lib/damagedLotActions'
 import { maybeQueueForReview } from '../lib/reviewGate'
 import { ProductRemoveError, parseProductRemovePlan, prepareProductRemovePlan, prepareProductRemoveReviewPlans,
@@ -2040,6 +2040,20 @@ const RESOLVED_SUPPLIER_ID_SQL =
 const SUPPLIER_KEY_SQL =
   `COALESCE('id:' || (${RESOLVED_SUPPLIER_ID_SQL}), NULLIF('name:' || lower(trim(COALESCE(pb.supplier_name, ''))), 'name:'), 'none')`
 
+// The details window's branch choice (branchIds) over one product's received dates: a date is at a chosen branch when it
+// has a stock row there or was received there, and only the chosen branches' quantities are summed. null = all branches.
+function productLotScope(productId: number, branchIds: number[] | null) {
+  const chosen = (column: string) => branchIds ? ` AND +${column} IN ${BRANCH_ID_LIST_SQL}` : ''
+  return {
+    lotSums: `LEFT JOIN (
+      SELECT batch_id, SUM(quantity) AS qty FROM branch_batch_stock WHERE batch_id IN (SELECT id FROM product_batches WHERE variant_product_id = @productId)${chosen('branch_id')} GROUP BY batch_id
+    ) bbs ON bbs.batch_id = pb.id`,
+    shownLots: `(pb.is_active = 1 OR EXISTS(SELECT 1 FROM branch_batch_stock held WHERE held.batch_id=pb.id AND held.quantity<>0${chosen('held.branch_id')}))
+      ${branchIds ? `AND (bbs.batch_id IS NOT NULL OR pb.received_branch_id IN ${BRANCH_ID_LIST_SQL})` : ''}`,
+    params: branchIds ? { productId, branchIds: JSON.stringify(branchIds) } : { productId },
+  }
+}
+
 // D3 (Part 422): the product detail page's report read -- per-supplier
 // totals from batch attribution plus the sales breakdown (kernel). One
 // round trip for the detail modal's Suppliers and Sales sections; the
@@ -2057,6 +2071,9 @@ app.get('/:id/detail-report', async (c) => {
   const today = businessToday()
   const startDate = /^\d{4}-\d{2}-\d{2}$/.test(String(query.startDate || '')) ? String(query.startDate) : '2000-01-01'
   const endDate = /^\d{4}-\d{2}-\d{2}$/.test(String(query.endDate || '')) ? String(query.endDate) : today
+  const branchIds = parseBranchIds(query.branchIds)
+  if (branchIds === false) return c.json(BRANCH_IDS_REFUSAL, 400)
+  const scope = productLotScope(productId, branchIds)
 
   const db = getDb(c.env)
   // Distinct suppliers this product was bought from, with per-supplier lot
@@ -2081,40 +2098,38 @@ app.get('/:id/detail-report', async (c) => {
       MIN(pb.received_at) AS first_received_at,
       MAX(pb.received_at) AS last_received_at
     FROM product_batches pb
-    LEFT JOIN (
-      SELECT batch_id, SUM(quantity) AS qty FROM branch_batch_stock WHERE batch_id IN (SELECT id FROM product_batches WHERE variant_product_id = @productId) GROUP BY batch_id
-    ) bbs ON bbs.batch_id = pb.id
+    ${scope.lotSums}
     WHERE pb.variant_product_id = @productId
-      AND (pb.is_active = 1 OR EXISTS(SELECT 1 FROM branch_batch_stock held WHERE held.batch_id=pb.id AND held.quantity<>0))
+      AND ${scope.shownLots}
       AND (pb.received_quantity IS NULL OR pb.received_quantity > 0 OR COALESCE(pb.received_cost_usd, 0) > 0)
     GROUP BY supplier_key
     ORDER BY last_received_at DESC
-  `).all<Record<string, unknown>>({ productId })
+  `).all<Record<string, unknown>>(scope.params)
 
-  // Per-lot summary with the TOTAL quantity across branches -- the
-  // detail page's batch card wants "this product's lots", not one
-  // branch's slice (the §14 ManageBatchesModal stays the per-branch
+  // Per-lot summary with the quantity summed over the chosen branches (or all
+  // of them; the §14 ManageBatchesModal stays the per-branch
   // editor). Synthetic day-added lots are included: they carry the
   // received date history for products that predate real lots.
+  // batch_total counts them all, past the LIMIT, with or without stock.
   const batches = await db.prepare(`
     SELECT pb.id, pb.lot_code, pb.batch_number, pb.received_at, pb.expiry_date,
            pb.supplier_id, pb.supplier_name, pb.unit_cost_usd,
-           ${lotRemainingSql('pb', 'bbs.qty')} AS total_qty
+           ${lotRemainingSql('pb', 'bbs.qty')} AS total_qty,
+           COUNT(*) OVER () AS batch_total
     FROM product_batches pb
-    LEFT JOIN (
-      SELECT batch_id, SUM(quantity) AS qty FROM branch_batch_stock WHERE batch_id IN (SELECT id FROM product_batches WHERE variant_product_id = @productId) GROUP BY batch_id
-    ) bbs ON bbs.batch_id = pb.id
-    WHERE pb.variant_product_id = @productId AND (pb.is_active = 1 OR EXISTS(SELECT 1 FROM branch_batch_stock held WHERE held.batch_id=pb.id AND held.quantity<>0))
+    ${scope.lotSums}
+    WHERE pb.variant_product_id = @productId AND ${scope.shownLots}
     ORDER BY pb.received_at DESC, pb.id DESC
     LIMIT 100
-  `).all<Record<string, unknown>>({ productId })
+  `).all<Record<string, unknown>>(scope.params)
 
   const sales = await getProductSalesBreakdown(getDb(c.env), productId, { startDate, endDate },
-    { day: localDateExpr('s.created_at'), month: localMonthExpr('s.created_at') })
+    { day: localDateExpr('s.created_at'), month: localMonthExpr('s.created_at') }, branchIds)
 
   return c.json({
     product_id: productId,
-    batches: batches || [],
+    batches: (batches || []).map(({ batch_total: _total, ...lot }) => lot),
+    batch_total: Number(batches?.[0]?.batch_total) || 0,
     suppliers: suppliers || [],
     sales,
     range: { startDate, endDate },
@@ -2153,8 +2168,10 @@ app.get('/:id/sales-detail', async (c) => {
   // the drill-down's @period key (a breakdown row's local day/month) resolves to
   // the same rows -- a UTC period here would mismatch on the local-day edges.
   const periodExpr = mode === 'month' ? localMonthExpr('s.created_at') : localDateExpr('s.created_at')
+  const branchIds = parseBranchIds(c.req.query('branchIds'))
+  if (branchIds === false) return c.json(BRANCH_IDS_REFUSAL, 400)
   // The breakdown's own ledger, one group per sale, so the drilled rows add up to the row that opened them.
-  const ledger = await productLedgerGroups(getDb(c.env), productId, [`${periodExpr} = @period`], { period }, 's.id')
+  const ledger = await productLedgerGroups(getDb(c.env), productId, [`${periodExpr} = @period`], { period }, 's.id', branchIds)
   const money = new Map(ledger.map((row) => [Number(row.grp), row]))
   const heads = money.size ? await getDb(c.env).prepare(`
     SELECT id, receipt_number, created_at, customer_name FROM sales
@@ -2181,20 +2198,21 @@ app.get('/:id/supplier-purchases', async (c) => {
   if (!productId) return c.json({ error: 'Product not found' }, 404)
   const supplierKey = String(c.req.query('supplierKey') || '').trim()
   if (!supplierKey) return c.json({ error: 'A supplier is required' }, 400)
+  const branchIds = parseBranchIds(c.req.query('branchIds'))
+  if (branchIds === false) return c.json(BRANCH_IDS_REFUSAL, 400)
+  const scope = productLotScope(productId, branchIds)
   const rows = await getDb(c.env).prepare(`
     SELECT pb.id, pb.lot_code, pb.batch_number, pb.received_at, pb.expiry_date,
            pb.unit_cost_usd, pb.supplier_name,
            ${lotRemainingSql('pb', 'bbs.qty')} AS total_qty
     FROM product_batches pb
-    LEFT JOIN (
-      SELECT batch_id, SUM(quantity) AS qty FROM branch_batch_stock WHERE batch_id IN (SELECT id FROM product_batches WHERE variant_product_id = @productId) GROUP BY batch_id
-    ) bbs ON bbs.batch_id = pb.id
+    ${scope.lotSums}
     WHERE pb.variant_product_id = @productId
-      AND (pb.is_active = 1 OR EXISTS(SELECT 1 FROM branch_batch_stock held WHERE held.batch_id=pb.id AND held.quantity<>0))
+      AND ${scope.shownLots}
       AND ${SUPPLIER_KEY_SQL} = @supplierKey
     ORDER BY pb.received_at DESC, pb.id DESC
     LIMIT 100
-  `).all<Record<string, unknown>>({ productId, supplierKey })
+  `).all<Record<string, unknown>>({ ...scope.params, supplierKey })
   return c.json({ supplierKey, purchases: rows || [] })
 })
 
