@@ -19,14 +19,34 @@ const APP_SHELL_CACHE = APP_SHELL_VERSION
 const STATIC_CACHE = `business-os-static-${BUILD_HASH}`
 const APP_SHELL_URLS = ['/', '/index.html', '/business-os-precache.json']
 const STAFF_IDENTITY_URLS = ['/manifest.json', '/icon-192.png', '/icon-512.png', '/icon-192-maskable-v2.png', '/icon-512-maskable-v2.png', '/admin-apple-touch-icon-v1.png', '/admin-favicon-v1.ico']
-const SHOP_IDENTITY_URLS = ['/portal-manifest.json', '/leang-cosmetics-icon-192-v2.png', '/leang-cosmetics-icon-512-v2.png', '/leang-cosmetics-icon-192-maskable-v2.png', '/leang-cosmetics-icon-512-maskable-v2.png', '/leang-cosmetics-apple-touch-icon-v2.png', '/leang-cosmetics-favicon-v2.ico']
+const SHOP_MANIFEST_URL = '/portal-manifest.json'
+// The shop's icons belong to the deployment, not to this build: their paths come
+// from the identity tag the Worker writes into the shell
+// (cloudflare/src/lib/documentIdentity.ts). Every icon is a top-level file and a
+// shop's own icon names carry a version (-v2), so a conventional probe path
+// whose bytes may change (/favicon.ico, /icon.png) is never kept.
+const ROOT_ICON_PATH = /^\/[^/]+\.(?:png|ico)$/
+const VERSIONED_ROOT_ICON_PATH = /^\/[^/]+-v\d+\.(?:png|ico)$/
+const IDENTITY_TAG = /<meta name="business-os-identity" content="([^"]*)"/
 // The same host rule as isAdminHostname (app/pathRouting.ts) and the index.html bootstrap.
 function isAdminHost(hostname) {
   const host = String(hostname || '').toLowerCase()
   return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1' || host.startsWith('admin.')
 }
-function appShellUrlsForHost(hostname) {
-  return [...APP_SHELL_URLS, ...(isAdminHost(hostname) ? STAFF_IDENTITY_URLS : SHOP_IDENTITY_URLS)]
+function shopIconUrlsFromShell(html) {
+  let icons = {}
+  try {
+    const content = IDENTITY_TAG.exec(html)?.[1] || '{}'
+    icons = JSON.parse(content.replace(/&quot;/g, '"').replace(/&amp;/g, '&'))?.shopIcons || {}
+  } catch {
+    icons = {}
+  }
+  return [...new Set(Object.values(icons).filter((url) => typeof url === 'string' && ROOT_ICON_PATH.test(url)))]
+}
+// What a host installs beside the shell: the staff app's manifest and icons, or
+// the shop's manifest and the icons the shell names.
+function identityUrlsForHost(hostname, html) {
+  return isAdminHost(hostname) ? STAFF_IDENTITY_URLS : [SHOP_MANIFEST_URL, ...shopIconUrlsFromShell(html)]
 }
 // How long the stale-asset recovery will wait for a newly requested build to
 // finish installing before it gives up on handing control over (see
@@ -248,7 +268,7 @@ async function precacheAppShell() {
   // and a redirected document served for a navigation is a network error --
   // a permanently blank page (isValidDocumentResponse above says why). Fetch
   // and store only what is safe to serve back.
-  await Promise.allSettled(appShellUrlsForHost(self.location.hostname).map(async (url) => {
+  const cacheShellUrl = async (url) => {
     const request = new Request(url, { cache: 'reload' })
     const response = await fetch(request)
     const valid = url === '/' || url === '/index.html'
@@ -256,16 +276,19 @@ async function precacheAppShell() {
       : isValidStaticResponse(request, response)
     if (!valid) throw new Error(`Unusable shell response: ${url}`)
     await cache.put(request, response.clone())
-  }))
+  }
+  await Promise.allSettled(APP_SHELL_URLS.map(cacheShellUrl))
   const shell = await cache.match('/index.html') || await cache.match('/')
   if (!shell || !isValidDocumentResponse(shell)) throw new Error('Application shell could not be cached')
+  // The shell comes first: it names the shop's icons.
+  const html = await shell.clone().text().catch(() => '')
+  await Promise.allSettled(identityUrlsForHost(self.location.hostname, html).map(cacheShellUrl))
 
   // The worker is registered after the first page load, so those entry files
   // were fetched before this worker controlled the page. Discover the hashed
   // JS/CSS references from the cached HTML and explicitly precache them; a
   // fresh iOS install can then be terminated and reopened offline without
   // rendering an inert HTML shell.
-  const html = await shell.clone().text().catch(() => '')
   const htmlEntryAssets = [...html.matchAll(/(?:src|href)=["'](\/assets\/[^"'#?]+(?:\?[^"']*)?)["']/g)]
     .map((match) => match[1])
   const precacheResponse = await cache.match('/business-os-precache.json')
@@ -454,7 +477,8 @@ function isAppDocumentPath(pathname) {
 function isCacheableStaticPath(pathname) {
   return pathname.startsWith('/assets/')
     || STAFF_IDENTITY_URLS.includes(pathname)
-    || SHOP_IDENTITY_URLS.includes(pathname)
+    || pathname === SHOP_MANIFEST_URL
+    || VERSIONED_ROOT_ICON_PATH.test(pathname)
     || pathname === '/runtime-noise-guard.js'
     || pathname === '/theme-bootstrap.js'
 }

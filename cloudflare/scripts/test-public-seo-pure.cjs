@@ -4,11 +4,11 @@
 // One Worker serves the public shop (leangbeauty.com) and the internal admin
 // app (admin.leangbeauty.com). The shop should be findable and preview well
 // when its link is shared; the admin app must never be indexed or previewed
-// as the shop. This runs the REAL lib/publicSeo.ts and the REAL admin rewrite
-// rules, and pins the wiring that makes them reachable: both paths in
-// run_worker_first of BOTH wrangler configs (else the asset layer answers
-// them with index.html), handlers above the D1 middleware, and the raw
-// index.html carrying the Open Graph tags a preview crawler reads.
+// as the shop. This runs the REAL lib/publicSeo.ts and the REAL document
+// rewrite rules, and pins the wiring that makes them reachable: both paths in
+// run_worker_first of BOTH wrangler configs (else the asset layer answers them
+// itself), handlers above the D1 middleware, and the raw index.html carrying
+// every Open Graph tag the Worker fills for a preview crawler.
 //
 // Run (from cloudflare/): node scripts/test-public-seo-pure.cjs
 'use strict'
@@ -17,14 +17,35 @@ const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
 const { load } = require('./test-request-body-guard-pure.cjs')
+const { wranglerVars } = require('./harness/wrangler_vars.cjs')
 
 const CF = path.join(__dirname, '..')
 const REPO = path.join(CF, '..')
 const read = (p) => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n')
 
-// The real host list: the split is only as good as ADMIN_DOCUMENT_HOSTS.
-const identity = load('lib/adminDocumentIdentity.ts')
-const seo = load('lib/publicSeo.ts', { './adminDocumentIdentity': identity })
+// The real host rule: the split is only as good as it is.
+const hostGate = load('lib/publicHostGate.ts')
+const clientIdentity = load('lib/clientIdentity.ts')
+const documentRoutes = load('lib/documentRoutes.ts')
+const documentIdentity = load('lib/documentIdentity.ts', { './clientIdentity': clientIdentity, './publicHostGate': hostGate, './documentRoutes': documentRoutes })
+const adminHosts = load('lib/adminDocumentIdentity.ts', { './publicHostGate': hostGate, './documentRoutes': documentRoutes, './documentIdentity': documentIdentity })
+const seo = load('lib/publicSeo.ts', { './adminDocumentIdentity': adminHosts })
+const vars = wranglerVars('wrangler.toml')
+const identity = clientIdentity.resolveClientIdentity(vars)
+
+// What the Worker writes for the first shop on a host, by selector.
+function written(hostname) {
+  const values = {}
+  const rules = documentIdentity.documentRewrites({ identity, hostname, shopOrigin: documentIdentity.shopOriginFrom(vars.BUSINESS_OS_PUBLIC_URL, `https://${hostname}/`) })
+  for (const rule of rules) {
+    rule.element({
+      getAttribute: () => null,
+      setAttribute: (name, value) => { if (name !== 'type') values[rule.selector] = value },
+      setInnerContent: (value) => { values[rule.selector] = value },
+    })
+  }
+  return values
+}
 const workerIndex = read(path.join(CF, 'src', 'index.ts'))
 const indexHtml = read(path.join(REPO, 'frontend', 'index.html'))
 
@@ -96,72 +117,50 @@ check('both wrangler configs route the two paths to the Worker', () => {
   }
 })
 
-check('the raw storefront document carries the link-preview tags', () => {
-  const head = indexHtml.slice(0, indexHtml.indexOf('<script>'))
-  const meta = (property) => {
-    const match = head.match(new RegExp('<meta property="' + property.replace(':', '\\:') + '" content="([^"]*)"'))
-    assert.ok(match, property + ' is in the static head, before any script runs')
-    return match[1]
+const meta = (property) => 'meta[property="' + property + '"]'
+
+check('the served storefront document carries the link-preview tags', () => {
+  // A preview crawler runs no script: the tags are in the file, and the Worker fills them.
+  const head = indexHtml.slice(0, indexHtml.indexOf('<script'))
+  for (const property of ['og:type', 'og:site_name', 'og:title', 'og:description', 'og:url', 'og:image']) {
+    assert.match(head, new RegExp('<meta property="' + property + '" content="[^"]*"'), property + ' is in the static head')
   }
-  assert.equal(meta('og:type'), 'website')
-  const shopManifest = JSON.parse(read(path.join(REPO, 'frontend', 'public', 'portal-manifest.json')))
-  assert.equal(meta('og:site_name'), shopManifest.name)
-  assert.equal(meta('og:title'), 'Leang Cosmetics')
-  assert.equal(meta('og:description'), shopManifest.description, 'the preview describes the shop the way its installed app does')
-  // Prices can be hidden from the public storefront, so the preview never promises them.
-  assert.doesNotMatch(meta('og:description'), /price/i)
-  assert.match(meta('og:image'), /^https:\/\/leangbeauty\.com\/leang-cosmetics-icon-512-v2\.png$/, 'absolute, on the public host')
+  assert.match(head, /<meta property="og:type" content="website" \/>/)
   assert.match(head, /<meta name="twitter:card" content="summary" \/>/)
+  const shop = written('leangbeauty.com')
+  const shopManifest = clientIdentity.shopManifest(identity)
+  assert.equal(shop[meta('og:site_name')], 'Leang Cosmetics')
+  assert.equal(shop[meta('og:title')], 'Leang Cosmetics')
+  assert.equal(shop[meta('og:description')], shopManifest.description, 'the preview describes the shop the way its installed app does')
+  // Prices can be hidden from the public storefront, so the preview never promises them.
+  assert.doesNotMatch(shop[meta('og:description')], /price/i)
+  assert.equal(shop[meta('og:image')], 'https://leangbeauty.com/leang-cosmetics-icon-512-v2.png', 'absolute, on the public host')
   assert.ok(fs.existsSync(path.join(REPO, 'frontend', 'public', 'leang-cosmetics-icon-512-v2.png')), 'the preview image ships')
 })
 
 check('the document declares its canonical URL on the primary host, so the alias cannot rank on its own', () => {
-  const head = indexHtml.slice(0, indexHtml.indexOf('<script>'))
-  const canonical = head.match(/<link rel="canonical" href="([^"]*)"/)
-  assert.ok(canonical, 'the static head carries no canonical URL')
-  assert.equal(canonical[1], 'https://leangbeauty.com/', 'the canonical is absolute, on the primary host')
-  const ogUrl = head.match(/<meta property="og:url" content="([^"]*)"/)
-  assert.ok(ogUrl, 'the static head carries no og:url')
-  assert.equal(ogUrl[1], canonical[1], 'og:url and the canonical must be the same address')
-  // Any alias host (www.) serving this exact document keeps its own sitemap
-  // and robots on the request origin (each host answers for itself), and the
-  // canonical above is what folds it into leangbeauty.com -- so the alias must
-  // never appear in the tag. The retired leangcosmetics.dpdns.org must not
-  // appear either.
-  for (const host of PUBLIC_HOSTS.filter((candidate) => candidate !== 'leangbeauty.com')) {
-    assert.ok(!canonical[1].includes(host), host + ' must canonicalise to the primary host, not to itself')
+  assert.match(indexHtml, /<link rel="canonical" href="\/" \/>/, 'the file has a canonical tag to fill')
+  // Every alias (www.) serving this document folds into the configured public host.
+  for (const host of PUBLIC_HOSTS) {
+    const shop = written(host)
+    assert.equal(shop['link[rel="canonical"]'], 'https://leangbeauty.com/', host)
+    assert.equal(shop[meta('og:url')], 'https://leangbeauty.com/', host)
   }
-  assert.ok(!/dpdns|leangcosmetics/i.test(canonical[1]), 'the retired domain must not be the canonical')
   assert.ok(seo.sitemapXml('www.leangbeauty.com', 'https://www.leangbeauty.com').includes('https://www.leangbeauty.com/'), 'the alias still answers for its own URLs')
 })
 
 check('the admin host rewrites every preview tag away from the storefront', () => {
-  const shopManifest = JSON.parse(read(path.join(REPO, 'frontend', 'public', 'portal-manifest.json')))
+  const shopManifest = clientIdentity.shopManifest(identity)
   const storefrontValues = new Set([shopManifest.name, shopManifest.short_name, shopManifest.description])
+  const staff = written('admin.leangbeauty.com')
   for (const property of ['og:site_name', 'og:title', 'og:description', 'og:image', 'og:url']) {
-    const rule = identity.ADMIN_DOCUMENT_REWRITES.find((candidate) => candidate.selector === 'meta[property="' + property + '"]')
-    assert.ok(rule, 'no admin rewrite for ' + property)
-    const writes = []
-    rule.element({
-      getAttribute: () => null,
-      setAttribute: (_name, value) => writes.push(value),
-      setInnerContent: (value) => writes.push(value),
-    })
-    assert.ok(writes.length === 1 && writes[0], property + ' writes one value')
-    assert.ok(!storefrontValues.has(writes[0]), property + ' still names the storefront')
-    assert.doesNotMatch(writes[0], /leang-cosmetics-|leangbeauty.com/i, property + ' still points at a storefront file or address')
+    const value = staff[meta(property)]
+    assert.ok(value, 'no admin rewrite for ' + property)
+    assert.ok(!storefrontValues.has(value), property + ' still names the storefront')
+    assert.doesNotMatch(value, /leang-cosmetics-|leangbeauty.com/i, property + ' still points at a storefront file or address')
   }
-  // The canonical too: an admin document telling a crawler its canonical
-  // address is the shop's front page is the same leak in a different tag.
-  const canonicalRule = identity.ADMIN_DOCUMENT_REWRITES.find((candidate) => candidate.selector === 'link[rel="canonical"]')
-  assert.ok(canonicalRule, 'no admin rewrite for the canonical URL')
-  const canonicalWrites = []
-  canonicalRule.element({
-    getAttribute: () => 'https://leangbeauty.com/',
-    setAttribute: (_name, value) => canonicalWrites.push(value),
-    setInnerContent: (value) => canonicalWrites.push(value),
-  })
-  assert.deepEqual(canonicalWrites, ['/'], 'the admin canonical is its own document, never the storefront')
+  // A canonical address of the shop's front page would be the same leak.
+  assert.equal(staff['link[rel="canonical"]'], '/', 'the admin canonical is its own document, never the storefront')
 })
 
 console.log('\ntest-public-seo-pure: ' + checks + ' checks passed')

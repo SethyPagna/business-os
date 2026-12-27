@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import * as pathRouting from '../src/app/pathRouting.ts'
+import * as worker from '../../cloudflare/src/lib/clientIdentity.ts'
+import { firstShopWorkerIdentity, identityContentOf, secondShopVars, servedDocument, startScriptChanges } from './firstShopIdentity.ts'
 
 // Two brands share one index.html, and mixing them up is a silent, purely
 // visual regression that no other test would catch:
@@ -15,14 +17,15 @@ import * as pathRouting from '../src/app/pathRouting.ts'
 // The split is by AUDIENCE and is FIXED, not per-merchant customizable: the
 // favicon/PWA-icon customization in Settings + the portal editor was removed
 // (11.14-16), so both brands' icons are static assets now.
-//   - The raw HTML is storefront-first because iOS may snapshot metadata
-//     before JavaScript executes.
+//   - index.html and the two manifest files name no shop (neutral FlexOS). The
+//     Worker writes the deployment's own name and icons into what it serves;
+//     those are what a phone snapshots before JavaScript executes.
 //   - The admin hostname synchronously swaps to /manifest.json + the staff
-//     icons; the storefront keeps the static Leang assets. This used to build
+//     icons; the storefront keeps the shop's assets. This used to build
 //     the manifest at runtime as a
 //     blob: URL, which Chrome refuses to treat as installable, so the
-//     storefront lost its Install prompt entirely (16.1). Static files ARE
-//     installable AND keep the Leang branding, so both hold at once.
+//     storefront lost its Install prompt entirely (16.1). Files at real
+//     addresses ARE installable AND keep the branding, so both hold at once.
 // These assertions pin the split so a future edit cannot quietly ship
 // staff branding to customers (or a blob: manifest that kills Install).
 //
@@ -47,32 +50,47 @@ const STAFF_ICON_BY_SIZE: Record<string, string> = {
 const SHOP_APPLE_TOUCH_ICON = '/leang-cosmetics-apple-touch-icon-v2.png'
 const STAFF_APPLE_TOUCH_ICON = '/admin-apple-touch-icon-v1.png'
 
-const indexHtml = read('../index.html')
-const manifest = JSON.parse(read('../public/manifest.json')) as {
-  name: string
-  icons: Array<{ src: string; sizes: string; purpose: string }>
-}
+const indexHtml = read('../index.html').replace(/\r\n/g, '\n')
+// The same file as the first shop's Worker serves it on each of its hosts.
+const servedShop = servedDocument(indexHtml, 'leangbeauty.com')
+const servedStaff = servedDocument(indexHtml, 'admin.leangbeauty.com')
+type Manifest = { name: string; short_name: string; icons: Array<{ src: string; sizes: string; purpose: string }> }
+const rawStaffManifest = JSON.parse(read('../public/manifest.json')) as Manifest
+const rawShopManifest = JSON.parse(read('../public/portal-manifest.json')) as Manifest
+const manifest = worker.staffManifest(firstShopWorkerIdentity)
+const portalManifest = worker.shopManifest(firstShopWorkerIdentity)
 const publicCatalog = read('../src/components/catalog/PublicCatalogPage.tsx')
 const login = read('../src/components/auth/Login.tsx')
 
 // --- raw HTML is public-first; the admin host's bootstrap swaps to staff ----
 
 assert.match(indexHtml, /rel="manifest" href="\/portal-manifest\.json"/, 'raw HTML must identify the storefront before iOS snapshots install metadata')
-const staticHead = indexHtml.slice(0, indexHtml.indexOf('<script>'))
-const staticIconLinks = [...staticHead.matchAll(/<link rel="icon"([^>]*)>/g)].map(([, attributes]) => ({
+const staticHeadOf = (html: string) => html.slice(0, html.indexOf('<script>'))
+const iconLinksOf = (html: string) => [...staticHeadOf(html).matchAll(/<link rel="icon"([^>]*)>/g)].map(([, attributes]) => ({
   sizes: /sizes="([^"]+)"/.exec(attributes)?.[1] ?? '',
   href: /href="([^"]+)"/.exec(attributes)?.[1],
   type: /type="([^"]+)"/.exec(attributes)?.[1],
 }))
-assert.deepEqual(Object.fromEntries(staticIconLinks.map((link) => [link.sizes, link.href])), SHOP_ICON_BY_SIZE, 'raw HTML names each size its own shop icon')
-assert.equal(staticIconLinks.find((link) => link.sizes === '')?.type, 'image/x-icon', 'the unsized raw favicon link is the ICO')
-assert.ok(staticHead.includes(`<link rel="apple-touch-icon" sizes="180x180" href="${SHOP_APPLE_TOUCH_ICON}" />`), 'raw HTML should use the shop Apple touch icon')
-assert.match(indexHtml, /adminManifest\.setAttribute\('href', '\/manifest\.json'\)/, 'admin bootstrap should restore the staff manifest')
-assert.ok(indexHtml.includes(`adminAppleIcon.setAttribute('href', '${STAFF_APPLE_TOUCH_ICON}')`), 'admin bootstrap should restore the staff Apple icon')
+for (const [label, html, icons, appleTouch] of [
+  ['the raw file (no shop)', indexHtml, STAFF_ICON_BY_SIZE, STAFF_APPLE_TOUCH_ICON],
+  ['the served shop document', servedShop, SHOP_ICON_BY_SIZE, SHOP_APPLE_TOUCH_ICON],
+  ['the served staff document', servedStaff, STAFF_ICON_BY_SIZE, STAFF_APPLE_TOUCH_ICON],
+] as const) {
+  assert.deepEqual(Object.fromEntries(iconLinksOf(html).map((link) => [link.sizes, link.href])), icons, `${label} names each size its own icon`)
+  assert.equal(iconLinksOf(html).find((link) => link.sizes === '')?.type, 'image/x-icon', `${label}: the unsized favicon link is the ICO`)
+  assert.ok(staticHeadOf(html).includes(`<link rel="apple-touch-icon" sizes="180x180" href="${appleTouch}" />`), `${label} names its Apple touch icon`)
+}
+assert.doesNotMatch(indexHtml, /leang/i, 'the raw file names no shop')
+assert.doesNotMatch(read('../public/manifest.json') + read('../public/portal-manifest.json'), /leang/i, 'the manifest files name no shop')
+assert.deepEqual(JSON.parse(identityContentOf(indexHtml)), JSON.parse(worker.clientIdentityJson(worker.NEUTRAL_CLIENT_IDENTITY)), 'the identity tag of the raw file is exactly the neutral identity')
+assert.ok(indexHtml.indexOf('<meta name="business-os-identity"') < indexHtml.indexOf('(function setInitialBusinessOsRoute'), 'the identity stands before the script that reads it')
+assert.deepEqual(rawStaffManifest, worker.staffManifest(worker.NEUTRAL_CLIENT_IDENTITY), 'manifest.json is the neutral form of what the Worker serves')
+assert.deepEqual(rawShopManifest, worker.shopManifest(worker.NEUTRAL_CLIENT_IDENTITY), 'portal-manifest.json is the neutral form of what the Worker serves')
 assert.match(indexHtml, /hostname\.indexOf\('admin\.'\) === 0/, 'the bootstrap should distinguish the admin hostname')
 assert.match(indexHtml, /var publicRoute = !adminHostname\s*\? documentRoute/, 'on the shop host every document is the storefront (the public site never shows admin)')
 
-assert.equal(manifest.name, 'Leang Cosmetics Admin', 'manifest.json remains the staff app manifest')
+assert.equal(manifest.name, 'Leang Cosmetics Admin', 'the served manifest.json remains the staff app manifest')
+assert.equal(manifest.short_name, 'Leang Admin')
 assert.deepEqual(
   manifest.icons.map((icon) => `${icon.src} ${icon.sizes} ${icon.purpose}`).sort(),
   [
@@ -107,18 +125,10 @@ assert.match(
   /const STOREFRONT_APPLE_TOUCH_ICON = '\/leang-cosmetics-apple-touch-icon-v2\.png'/,
   'the live storefront must replace the Apple touch icon used by Add to Home Screen',
 )
-assert.ok(
-  indexHtml.includes(`appleIcon.setAttribute('href', '${SHOP_APPLE_TOUCH_ICON}')`),
-  'the parser-time bootstrap must select the storefront Apple icon before React loads',
-)
-// The static portal manifest is the storefront's own brand, and must stay a
-// real file (installable) -- the whole point of 16.1.
-const portalManifest = JSON.parse(read('../public/portal-manifest.json')) as {
-  name: string
-  icons: Array<{ src: string; sizes: string; purpose: string }>
-}
-assert.equal(portalManifest.name, 'Leang Cosmetics', 'the static portal manifest is the storefront brand, not the staff app')
-assert.equal((portalManifest as { short_name?: string }).short_name, 'Leang Cosmetics', 'the Android launcher label is the full shop name (owner, 19 Oct 2026)')
+// The portal manifest is the storefront's own brand, and is served at a real
+// address (installable) -- the whole point of 16.1.
+assert.equal(portalManifest.name, 'Leang Cosmetics', 'the served portal manifest is the storefront brand, not the staff app')
+assert.equal(portalManifest.short_name, 'Leang Cosmetics', 'the Android launcher label is the full shop name (owner, 19 Oct 2026)')
 assert.deepEqual(
   portalManifest.icons.map((icon) => `${icon.src} ${icon.sizes} ${icon.purpose}`).sort(),
   [
@@ -183,13 +193,14 @@ assert.match(publicCatalog, /const STOREFRONT_NAME = 'Leang Cosmetics'/)
 assert.match(brandEffect, /displayConfig\.title \|\| STOREFRONT_NAME\)/, 'the tab title falls back to the storefront name')
 assert.doesNotMatch(brandEffect, /Leang Beauty/, 'the retired storefront name is gone from the storefront identity')
 
-const workerIdentity = read('../../cloudflare/src/lib/adminDocumentIdentity.ts')
+const workerIdentity = read('../../cloudflare/src/lib/clientIdentity.ts')
 const iconPath = /\/[\w.-]+\.(?:png|ico)/g
 const wiredIcons = new Map<string, string>([
   ...manifest.icons.map((icon) => [icon.src, 'manifest.json'] as [string, string]),
   ...portalManifest.icons.map((icon) => [icon.src, 'portal-manifest.json'] as [string, string]),
   ...[...indexHtml.matchAll(iconPath)].map(([src]) => [src, 'index.html'] as [string, string]),
-  ...[...workerIdentity.matchAll(iconPath)].map(([src]) => [src, 'adminDocumentIdentity.ts'] as [string, string]),
+  ...[...workerIdentity.matchAll(iconPath)].map(([src]) => [src, 'cloudflare/src/lib/clientIdentity.ts'] as [string, string]),
+  ...Object.values(firstShopWorkerIdentity.shopIcons).map((src) => [src, 'cloudflare/wrangler.toml icon prefix'] as [string, string]),
   ...[...publicCatalog.matchAll(/const STOREFRONT_[A-Z_]*ICON = '([^']+)'/g)].map(([, src]) => [src, 'PublicCatalogPage.tsx'] as [string, string]),
 ])
 assert.ok(wiredIcons.size >= 10, 'the wired icon names were read, not missed')
@@ -206,7 +217,9 @@ assert.deepEqual(staleWiring, [], 'every wired icon is a current file in the ico
 const bootstrapMatch = indexHtml.match(/<script>\s*(\(function setInitialBusinessOsRoute\(\)[\s\S]*?\}\(\)\))\s*<\/script>/)
 assert.ok(bootstrapMatch, 'the route-aware metadata bootstrap should stay inline in <head>')
 
-function runBootstrap(hostname: string, pathname: string) {
+// content: what the identity tag holds; null is a document without the tag.
+function runBootstrap(hostname: string, pathname: string, content: string | null = identityContentOf(servedShop), search = '', hash = '') {
+  const redirects: string[] = []
   const attributes = new Map<string, string>()
   const elements = new Map<string, { attrs: Map<string, string>; setAttribute(name: string, value: string): void }>()
   const makeElement = (key: string, initial: Record<string, string> = {}) => {
@@ -228,6 +241,7 @@ function runBootstrap(hostname: string, pathname: string) {
     'link[rel="manifest"]': makeElement('manifest'),
     'link[rel="apple-touch-icon"]': makeElement('apple-icon'),
   }
+  if (content !== null) selectors['meta[name="business-os-identity"]'] = makeElement('identity', { content })
   // createElement/head exist because the admin branch also appends the
   // machine-translation opt-out meta (Sep 22 2026, Chrome Translate vs React
   // removeChild -- see tests/posCommittedCloseDurability.test.ts, which owns
@@ -241,8 +255,8 @@ function runBootstrap(hostname: string, pathname: string) {
     querySelector(selector: string) { return selectors[selector] || null },
     querySelectorAll(selector: string) { return selector === 'link[rel="icon"]' ? [favicon, png192, png512] : [] },
   }
-  vm.runInNewContext(bootstrapMatch![1], { window: { location: { hostname, pathname } }, document })
-  return { attributes, elements, document, favicon, png192, png512 }
+  vm.runInNewContext(bootstrapMatch![1], { window: { location: { hostname, pathname, search, hash, replace: (url: string) => { redirects.push(url) } } }, document })
+  return { attributes, elements, document, favicon, png192, png512, redirects }
 }
 
 const SHOP_IDENTITY = {
@@ -301,15 +315,41 @@ for (const [hostname, pathname, identity, route] of identityCases) {
   )
 }
 
-// leangcosmetics.dpdns.org was retired completely (Sep 26 2026): no route
-// serves this document there, so the bootstrap's alias-redirect map must not
-// carry it (or any other leangcosmetics.* host), and the live alias must
-// still fold into the canonical host.
-const redirectLiteral = bootstrapMatch![1].match(/var redirectHosts = (\{[\s\S]*?\})/)
-assert.ok(redirectLiteral, 'the alias-redirect map was read, not missed')
-const redirectHosts = vm.runInNewContext('(' + redirectLiteral[1] + ')') as Record<string, string>
-assert.deepEqual({ ...redirectHosts }, { 'www.leangbeauty.com': 'leangbeauty.com' })
-assert.doesNotMatch(bootstrapMatch![1], /dpdns|leangcosmetics\.com/i, 'the retired domain is gone from the bootstrap')
+// The one alias redirect: "www." plus this shop's own public host, path, query
+// and hash kept. Nothing else moves, and without a public host nothing does.
+const redirectsOf = (hostname: string, content?: string | null) => runBootstrap(hostname, '/privacy', content, '?lang=km', '#top').redirects
+assert.deepEqual(redirectsOf('www.leangbeauty.com'), ['https://leangbeauty.com/privacy?lang=km#top'], 'today\'s alias goes to the same target as before')
+for (const hostname of [
+  'leangbeauty.com', 'admin.leangbeauty.com', 'www.admin.leangbeauty.com', 'www.example.com', 'www.notleangbeauty.com',
+  'www.leangbeauty.com.example.com', 'www-leangbeauty.com', 'www.mart.example', 'localhost',
+]) assert.deepEqual(redirectsOf(hostname), [], `${hostname} is not redirected`)
+assert.deepEqual(redirectsOf('www.mart.example', identityContentOf(servedDocument(indexHtml, 'mart.example', secondShopVars))), ['https://mart.example/privacy?lang=km#top'], 'another shop\'s own alias goes to its own host')
+for (const content of [identityContentOf(indexHtml), '', '{', 'null', null]) {
+  assert.deepEqual(redirectsOf('www.leangbeauty.com', content), [], `no public host, no redirect (${content})`)
+}
+assert.doesNotMatch(bootstrapMatch![1], /leang|dpdns/i, 'the bootstrap names no shop and no retired domain')
+
+// With a missing, empty or broken identity the script leaves every served tag
+// alone and throws nothing: a neutral word never replaces a shop's own.
+for (const content of [null, '', '{', 'null', '[]', '{}', '"text"']) {
+  for (const hostname of ['leangbeauty.com', 'admin.leangbeauty.com']) {
+    const run = runBootstrap(hostname, '/', content)
+    assert.equal(run.document.title, '', `${content} on ${hostname}: the title is not written`)
+    for (const key of ['apple-title', 'description', 'theme-color', 'manifest', 'apple-icon', 'favicon', 'png192', 'png512']) {
+      assert.equal(run.elements.get(key)?.attrs.get('content') ?? run.elements.get(key)?.attrs.get('href'), undefined, `${content} on ${hostname}: ${key} is not written`)
+    }
+    assert.ok(run.attributes.get('data-business-os-initial-route'), 'the route is still decided')
+  }
+}
+// On a served page the script therefore changes nothing that is seen; on the
+// built file (no Worker) it gives the staff host the staff tags.
+for (const [hostname, html] of [['leangbeauty.com', servedShop], ['admin.leangbeauty.com', servedStaff]] as const) {
+  assert.deepEqual(startScriptChanges(html, hostname), [], `${hostname}: the script changes a served value`)
+  for (const content of [null, '', '{']) assert.deepEqual(startScriptChanges(html, hostname, '/', content), [], `${hostname}: ${content}`)
+}
+assert.notDeepEqual(startScriptChanges(indexHtml, 'admin.leangbeauty.com'), [], 'the check sees a change when there is one')
+assert.equal(runBootstrap('admin.leangbeauty.com', '/', identityContentOf(indexHtml)).document.title, 'FlexOS Admin')
+assert.equal(runBootstrap('mart.example', '/', identityContentOf(servedDocument(indexHtml, 'mart.example', secondShopVars))).document.title, 'Made Up Mart')
 
 for (const appleIcon of [SHOP_APPLE_TOUCH_ICON, STAFF_APPLE_TOUCH_ICON]) {
   const appleIconBytes = fs.readFileSync(fileURLToPath(new URL(`../public${appleIcon}`, import.meta.url)))
@@ -319,7 +359,7 @@ for (const appleIcon of [SHOP_APPLE_TOUCH_ICON, STAFF_APPLE_TOUCH_ICON]) {
 
 type ServiceWorkerHostRules = {
   isAdminHost?: (hostname: string) => boolean
-  appShellUrlsForHost?: (hostname: string) => string[]
+  identityUrlsForHost?: (hostname: string, html: string) => string[]
   isCacheableStaticPath?: (pathname: string) => boolean
 }
 const serviceWorker: ServiceWorkerHostRules & { self: unknown; URL: typeof URL } = {
@@ -327,8 +367,8 @@ const serviceWorker: ServiceWorkerHostRules & { self: unknown; URL: typeof URL }
   URL,
 }
 vm.runInNewContext(read('../public/sw.js'), serviceWorker)
-const { isAdminHost, appShellUrlsForHost, isCacheableStaticPath } = serviceWorker
-assert.ok(appShellUrlsForHost, 'sw.js picks its precache list by host (appShellUrlsForHost)')
+const { isAdminHost, identityUrlsForHost, isCacheableStaticPath } = serviceWorker
+assert.ok(identityUrlsForHost, 'sw.js picks the identity files it installs by host (identityUrlsForHost)')
 assert.ok(isAdminHost, 'sw.js has the one host predicate (isAdminHost)')
 assert.ok(isCacheableStaticPath, 'sw.js still decides which static paths it keeps')
 
@@ -345,7 +385,6 @@ for (const hostname of HOST_MATRIX) {
   assert.equal(isAdminHost(hostname), bootstrapAdmin, `${hostname}: the service worker and the bootstrap disagree`)
 }
 
-const APP_SHELL_DOCUMENTS = ['/', '/index.html', '/business-os-precache.json']
 const currentIdentity = (brand: 'staff' | 'shop', manifestHref: string): string[] => [
   manifestHref,
   ...Object.entries(ledger.immutable).filter(([, entry]) => entry.brand === brand && entry.role !== 'retired').map(([file]) => `/${file}`),
@@ -354,15 +393,19 @@ for (const [hostname, brand, manifestHref] of [
   ['leangbeauty.com', 'shop', '/portal-manifest.json'],
   ['admin.leangbeauty.com', 'staff', '/manifest.json'],
 ] as const) {
-  const precached: string[] = [...appShellUrlsForHost(hostname)]
-  for (const shellDocument of APP_SHELL_DOCUMENTS) assert.ok(precached.includes(shellDocument), `${hostname} precaches ${shellDocument}`)
   assert.deepEqual(
-    precached.filter((url) => !APP_SHELL_DOCUMENTS.includes(url)).sort(),
+    [...identityUrlsForHost(hostname, brand === 'shop' ? servedShop : servedStaff)].sort(),
     currentIdentity(brand, manifestHref),
     `${hostname} precaches exactly its own manifest and current icons`,
   )
   for (const url of currentIdentity(brand, manifestHref)) assert.ok(isCacheableStaticPath(url), `${url} is cacheable when the page asks for it`)
 }
+// A shop without artwork installs the neutral icons, never another shop's.
+assert.deepEqual(
+  [...identityUrlsForHost('mart.example', servedDocument(indexHtml, 'mart.example', secondShopVars))].sort(),
+  ['/portal-manifest.json', ...Object.values(worker.STAFF_ICONS)].sort(),
+)
+assert.deepEqual([...identityUrlsForHost('leangbeauty.com', '<html></html>')], ['/portal-manifest.json'], 'a shell without the identity tag installs the manifest alone')
 assert.equal(isCacheableStaticPath('/icon.png'), false, 'nothing names /icon.png, so the worker does not keep it')
 
 console.log('PASS admin/storefront brand icon wiring')

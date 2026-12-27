@@ -5,6 +5,9 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   // Startup dependencies must never inherit a feature chunk: HTTP imports
   // actor scope, while authentication reads storage constants at module load.
   ['/src/constants.ts', 'app-constants'],
+  // The shop identity (dependency-free) is read by the loading screens of both
+  // apps. Under the /src/app/ rule it would pull 'app-shell' into the storefront.
+  ['/src/app/clientIdentity.ts', 'app-constants'],
   ['/src/api/actorReadScope.ts', 'actor-read-scope'],
   // The sign-out fence and its owner helper are static imports of both
   // actorReadScope.ts and http.ts, so they load on every boot anyway (the

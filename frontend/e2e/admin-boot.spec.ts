@@ -43,14 +43,14 @@ test.describe('admin shell boot', () => {
   test('renders the login form, not a blank page', async ({ page }) => {
     // CATCHES: the admin root failing to mount. Asserting on the two real form
     // CONTROLS (and the submit button) rather than on brand text is what makes
-    // it discriminating -- index.html paints "Leang Cosmetics Admin" before any script
+    // it discriminating -- index.html paints "FlexOS Admin" before any script
     // runs, so a text assertion passes on a dead page.
     const health = collectPageHealth(page)
     await page.goto(`${ADMIN_ORIGIN}/`, { waitUntil: 'load' })
 
     // Hostname routing: 127.0.0.1 is an admin hostname (src/app/pathRouting.ts).
     await expect(page.locator('html')).toHaveAttribute('data-business-os-initial-route', 'admin')
-    await expect(page).toHaveTitle('Leang Cosmetics Admin')
+    await expect(page).toHaveTitle('FlexOS Admin')
 
     await expect(page.locator(USERNAME_FIELD)).toBeVisible()
     await expect(page.locator(PASSWORD_FIELD)).toBeVisible()

@@ -16,6 +16,10 @@
 import { STAFF_ICONS, clientIdentityJson, type ClientIdentity } from './clientIdentity'
 import { isStaffHostname } from './publicHostGate'
 
+// Everything src/index.ts needs for the app document and the manifests, in one import.
+export { MANIFEST_ROUTES, resolveClientIdentity } from './clientIdentity'
+export { isAppPageRequest } from './documentRoutes'
+
 export const ADMIN_DOCUMENT_THEME_COLOR = '#fffdf8'
 export const ADMIN_DOCUMENT_MANIFEST_HREF = '/manifest.json'
 // The staff app is a till, not a page to pinch: the locked viewport index.html's
@@ -44,7 +48,7 @@ export function shouldRewriteAppDocument(input: {
 export type RewritableElement = {
   getAttribute(name: string): string | null
   setAttribute(name: string, value: string): void
-  setInnerContent(content: string, options?: { html: boolean }): void
+  setInnerContent(content: string): void
 }
 
 export type DocumentElementRewrite = {
@@ -86,17 +90,15 @@ function textRewrite(selector: string, value: string): DocumentElementRewrite {
   return { selector, element(element) { element.setInnerContent(value) } }
 }
 
-// Both hosts: the identity block the bootstrap and the app read, and the loading
-// shell's two names (CSS shows the one for the route).
+// Both hosts: the identity tag the start script, the app and the service worker
+// read, and the loading shell's two names (CSS shows the one for the route). The
+// Worker never adds or changes a script: the page policy knows the start script
+// by the fingerprint of the built text.
 function identityRewrites(identity: ClientIdentity): DocumentElementRewrite[] {
-  const json = clientIdentityJson(identity)
   return [
-    {
-      selector: 'script#business-os-identity',
-      element(element) { element.setInnerContent(json, { html: true }) },
-    },
-    textRewrite('[data-business-os-identity="adminTitle"]', identity.adminTitle),
-    textRewrite('[data-business-os-identity="shopName"]', identity.shopName),
+    contentRewrite('meta[name="business-os-identity"]', clientIdentityJson(identity)),
+    textRewrite('h1.business-os-initial-title > span[data-business-os-admin]', identity.adminTitle),
+    textRewrite('h1.business-os-initial-title > span[data-business-os-public]', identity.shopName),
   ]
 }
 
@@ -150,6 +152,33 @@ export function shopOriginFrom(publicUrl: unknown, requestUrl: string): string {
     if (url.protocol === 'https:' || url.protocol === 'http:') return url.origin
   } catch { /* fall back to the request */ }
   return new URL(requestUrl).origin
+}
+
+// The asset's ETag names the file only, but the written document also depends on
+// the settings. Its ETag carries both, so a 304 never keeps a browser on a
+// document written under other settings (the neutral name, say).
+export function identityTag(identity: ClientIdentity, shopOrigin: string): string {
+  let hash = 0x811c9dc5
+  for (const char of clientIdentityJson(identity) + shopOrigin) hash = Math.imul(hash ^ (char.codePointAt(0) as number), 0x01000193)
+  return `-${(hash >>> 0).toString(16)}`
+}
+
+/** The request for the asset layer: a condition on our ETag becomes one on the file's; any other is dropped. */
+export function documentAssetRequest(request: Request, tag: string): Request {
+  const condition = request.headers.get('if-none-match')
+  if (condition === null) return request
+  const headers = new Headers(request.headers)
+  if (condition.includes(`${tag}"`)) headers.set('if-none-match', condition.split(`${tag}"`).join('"'))
+  else headers.delete('if-none-match')
+  return new Request(request, { headers })
+}
+
+export function withIdentityTag(response: Response, tag: string): Response {
+  const etag = response.headers.get('etag')
+  if (!etag) return response
+  const headers = new Headers(response.headers)
+  headers.set('etag', etag.replace(/"$/, `${tag}"`))
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
 }
 
 // The staff identity on a staff host (the API gate's own rule), the shop's everywhere else.

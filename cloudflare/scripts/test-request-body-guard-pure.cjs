@@ -26,6 +26,19 @@ function load(relative, dependencies = {}) {
   return module.exports
 }
 
+// What index.ts imports for the app document and the manifests.
+function documentModules() {
+  const hostGate = load('lib/publicHostGate.ts')
+  const documentRoutes = load('lib/documentRoutes.ts')
+  const documentIdentity = load('lib/documentIdentity.ts', {
+    './clientIdentity': load('lib/clientIdentity.ts'), './documentRoutes': documentRoutes, './publicHostGate': hostGate,
+  })
+  const adminDocumentIdentity = load('lib/adminDocumentIdentity.ts', {
+    './documentRoutes': documentRoutes, './documentIdentity': documentIdentity, './publicHostGate': hostGate,
+  })
+  return { './lib/documentIdentity': documentIdentity, './lib/adminDocumentIdentity': adminDocumentIdentity }
+}
+
 function streamRequest(url, bytes, length, options = {}) {
   let offset = 0
   const state = { cancelled: false, pulls: 0 }
@@ -200,10 +213,9 @@ async function main() {
     './routes/auth': { __esModule: true, default: authRoutes },
     './routes/system': { __esModule: true, default: system },
     './routes/sync': { createSyncRoute: () => new Hono() },
-    // Real module, not a stub: index.ts iterates APP_DOCUMENT_ROUTES at module
-    // scope to register the admin-host document handler, and the poisoned proxy
-    // is not iterable.
-    './lib/adminDocumentIdentity': load('lib/adminDocumentIdentity.ts'),
+    // Real modules, not stubs: index.ts iterates APP_DOCUMENT_ROUTES and
+    // MANIFEST_ROUTES at module scope, and the poisoned proxy is not iterable.
+    ...documentModules(),
     // Real module too: the poisoned proxy would throw as middleware on every
     // /api request (F4 origin guard, mounted ahead of body admission).
     './lib/originGuard': load('lib/originGuard.ts'),

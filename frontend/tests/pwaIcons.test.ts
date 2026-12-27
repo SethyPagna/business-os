@@ -13,6 +13,8 @@ import fs from 'node:fs'
 import test from 'node:test'
 import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
+import * as worker from '../../cloudflare/src/lib/clientIdentity.ts'
+import { firstShopWorkerIdentity } from './firstShopIdentity.ts'
 
 type Role = 'any' | 'maskable' | 'apple' | 'favicon' | 'retired'
 type LedgerEntry = { sha256: string; brand: 'staff' | 'shop'; role: Role; bytesOf?: string }
@@ -45,8 +47,9 @@ const sha256 = (bytes: Buffer): string => crypto.createHash('sha256').update(byt
 const readJson = <T>(relPath: string): T => JSON.parse(fs.readFileSync(fileURLToPath(new URL(relPath, import.meta.url)), 'utf8')) as T
 
 const ledger = readJson<Ledger>('./fixtures/pwa-icon-ledger.json')
-const staffManifest = readJson<Manifest>('../public/manifest.json')
-const shopManifest = readJson<Manifest>('../public/portal-manifest.json')
+// What the first shop's Worker serves: the files in public/ name no shop.
+const staffManifest: Manifest = worker.staffManifest(firstShopWorkerIdentity)
+const shopManifest: Manifest = worker.shopManifest(firstShopWorkerIdentity)
 const currentIcons = (brand: 'staff' | 'shop' | null, roles: Role[]): string[] =>
   Object.entries(ledger.immutable)
     .filter(([, entry]) => (brand === null || entry.brand === brand) && roles.includes(entry.role))

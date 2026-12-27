@@ -118,12 +118,13 @@ function makeContext(assetResponse, { bound = true } = {}) {
   // redirections" -- a blank page that survives every reload, because the
   // poison is in the cache. serveAppDocument follows the hop so no client can
   // ever store one.
-  const followStart = index.indexOf('  let response = await assets.fetch(c.req.raw)')
+  const followStart = index.indexOf('  let response = await assets.fetch(request)')
   assert.ok(followStart >= 0, 'FAIL: serveAppDocument no longer follows the asset layer\'s own redirect')
-  const followEnd = index.indexOf('  const shouldRewrite = shouldRewriteAdminDocument({', followStart)
+  const followEnd = index.indexOf('  if (!step) return response', followStart)
   assert.ok(followEnd > followStart, 'FAIL: could not read the redirect-following block')
-  const follow = new Function('assets', 'c', 'URL', 'Request',
+  const run = new Function('assets', 'c', 'URL', 'Request', 'request',
     `return (async () => {${index.slice(followStart, followEnd)}; return response })()`)
+  const follow = (assets, c, url, request) => run(assets, c, url, request, c.req.raw)
 
   const doc = makeResponse(200, 'text/html', '<!doctype html>')
   const redirect = { status: 301, ok: false, headers: { get: (k) => (String(k).toLowerCase() === 'location' ? '/' : null) } }
@@ -140,6 +141,16 @@ function makeContext(assetResponse, { bound = true } = {}) {
   const offsiteAssets = { fetch: async () => offsite }
   check('an off-origin redirect is returned as-is, never followed',
     (await follow(offsiteAssets, ctx, URL, class { constructor(url) { this.url = url } })) === offsite)
+
+  // With not_found_handling "none" a miss is a 404, not the fallback document.
+  const miss = makeResponse(404, null, null)
+  const missed = await handler(makeContext(miss))
+  check('a 404 for a chunk is answered uncached, never with the lifetime of /assets/*',
+    missed.synthesized === true && missed.status === 404 && missed.headers['Cache-Control'] === 'no-store')
+  const routeSeen = []
+  const routeAssets = { fetch: async (req) => { routeSeen.push(String(req.url || req)); return routeSeen.length === 1 ? miss : doc } }
+  check('an app route that is no file gets the document at /',
+    (await follow(routeAssets, ctx, URL, class { constructor(url) { this.url = String(url) } })) === doc && routeSeen[1] === 'https://admin.leangbeauty.com/')
   // --- 5. Both halves of the recovery, not just this one ------------------
   // The Worker's 404 rescues clients running an OLDER service worker, which
   // already recognises a 404. The shipped worker additionally recognises the

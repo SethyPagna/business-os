@@ -74,7 +74,9 @@ routes = [
 # against APP_DOCUMENT_ROUTES; the drift test pins this file against that.
 [assets]
 directory = "../frontend/dist"
-not_found_handling = "single-page-application"
+# "none": an address that is no file reaches the Worker, which gives the named app
+# document to a page request and 404 to the rest (src/lib/documentRoutes.ts).
+not_found_handling = "none"
 # The built frontend, also bound so the Worker itself can read a document it
 # has been asked to serve (src/index.ts's serveAppDocument). The binding name
 # is STATIC_ASSETS because ASSETS is already taken by the R2 bucket holding
@@ -92,6 +94,8 @@ run_worker_first = [
   # A deleted build chunk must 404 instead of being answered with the SPA
   # document (src/index.ts's /assets/* handler says why).
   "/assets/*",
+  # Built by the Worker from the shop's settings (src/lib/clientIdentity.ts).
+  "/manifest.json", "/portal-manifest.json",
   "/", "/index.html", "/admin", "/admin/*",
   "/app", "/app/*", "/login", "/login/*",
   "/audit", "/audit/*", "/audit-log", "/audit-log/*",

@@ -57,6 +57,7 @@ const NEUTRAL = {
   organizationName: 'FlexOS',
   membershipPrefix: 'M-',
   staffHost: '',
+  publicHost: '',
   shopIcons: NEUTRAL_ICONS,
 }
 // Frozen from the code before this change (index.html, adminDocumentIdentity.ts,
@@ -75,6 +76,7 @@ const FIRST_SHOP = {
   organizationName: 'LeangBeauty',
   membershipPrefix: 'LC-',
   staffHost: 'admin.leangbeauty.com',
+  publicHost: 'leangbeauty.com',
   shopIcons: {
     favicon: '/leang-cosmetics-favicon-v2.ico',
     icon192: '/leang-cosmetics-icon-192-v2.png',
@@ -186,11 +188,11 @@ check('an ampersand in a name stays an ampersand in an attribute', () => {
   assert.deepStrictEqual(site, ['content', 'A &amp;lt; B'])
 })
 
-check('the identity block cannot close its own script element', () => {
-  const identity = id.resolveClientIdentity({ BUSINESS_OS_SHOP_NAME: '</script><script>alert(1)</script>' })
-  const json = id.clientIdentityJson(identity)
-  assert.doesNotMatch(json, /</)
-  assert.strictEqual(JSON.parse(json).shopName, '</script><script>alert(1)</script>')
+check('the identity tag\'s content holds no <, > or &, so the quote is all the attribute escapes', () => {
+  const name = '"><script>alert(1)</script> &amp; ហាង ' + 'N'.repeat(200)
+  const json = id.clientIdentityJson(id.resolveClientIdentity({ BUSINESS_OS_SHOP_NAME: name }))
+  assert.doesNotMatch(json, /[<>&]/)
+  assert.strictEqual(JSON.parse(json).shopName, name)
 })
 
 check('a public address that is not http(s) is never written as the canonical one', () => {

@@ -13,7 +13,10 @@ import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import { PORTAL_LIGHT_SURFACE } from '../src/components/catalog/portalContrast.ts'
 import * as pathRouting from '../src/app/pathRouting.ts'
-import { ADMIN_DOCUMENT_HOSTS, APP_DOCUMENT_ROUTES } from '../../cloudflare/src/lib/adminDocumentIdentity.ts'
+import { staffManifest, shopManifest } from '../../cloudflare/src/lib/clientIdentity.ts'
+import { APP_DOCUMENT_ROUTES } from '../../cloudflare/src/lib/documentRoutes.ts'
+import { isStaffHostname } from '../../cloudflare/src/lib/publicHostGate.ts'
+import { firstShopWorkerIdentity, identityContentOf, servedDocument } from './firstShopIdentity.ts'
 
 type ManifestIcon = { src: string; sizes: string; type: string; purpose: string }
 type WebAppManifest = {
@@ -33,12 +36,15 @@ const read = (relPath: string): string =>
   fs.readFileSync(fileURLToPath(new URL(relPath, import.meta.url)), 'utf8').replace(/\r\n/g, '\n')
 const publicFile = (src: string): string => fileURLToPath(new URL(`../public/${src.replace(/^\//, '')}`, import.meta.url))
 
-const staffManifestText = read('../public/manifest.json')
-const shopManifestText = read('../public/portal-manifest.json')
-const staff = JSON.parse(staffManifestText) as WebAppManifest
-const shop = JSON.parse(shopManifestText) as WebAppManifest
+// What the first shop's Worker serves. The files in public/ are the same shape
+// naming no shop (tests/brandIcons.test.ts pins that).
+const staff: WebAppManifest = staffManifest(firstShopWorkerIdentity)
+const shop: WebAppManifest = shopManifest(firstShopWorkerIdentity)
+const staffManifestText = JSON.stringify(staff) + read('../public/manifest.json')
+const shopManifestText = JSON.stringify(shop) + read('../public/portal-manifest.json')
 const navChrome = read('../src/components/navigation/nav-chrome.css')
 const indexHtml = read('../index.html')
+const servedShop = servedDocument(indexHtml, 'leangbeauty.com')
 
 // iOS and Android cut a home-screen label at about 12 characters.
 const HOME_SCREEN_LABEL_LIMIT = 12
@@ -114,10 +120,14 @@ runTest('no manifest promises offline use or carries a retired name', () => {
   }
 })
 
-runTest('the raw HTML head names the shop before the bootstrap overwrites it', () => {
-  const html = read('../index.html')
-  assert.match(html, /<title>Leang Cosmetics<\/title>/)
-  assert.match(html, /<meta name="apple-mobile-web-app-title" content="Leang Cosmetics" \/>/)
+runTest('the served HTML head names the shop before the bootstrap runs', () => {
+  assert.match(servedShop, /<title>Leang Cosmetics<\/title>/)
+  assert.match(servedShop, /<meta name="apple-mobile-web-app-title" content="Leang Cosmetics" \/>/)
+})
+
+runTest('the built HTML head names no shop', () => {
+  assert.match(indexHtml, /<title>FlexOS<\/title>/)
+  assert.match(indexHtml, /<meta name="apple-mobile-web-app-title" content="FlexOS" \/>/)
 })
 
 runTest('neither manifest names the other host\'s icons', () => {
@@ -146,7 +156,10 @@ function bootstrapHead(hostname: string, pathname: string): { manifest: string |
     getAttribute(name: string) { return this.attrs.get(name) ?? null },
     setAttribute(name: string, value: string) { this.attrs.set(name, value) },
   })
+  const identity = element()
+  identity.setAttribute('content', identityContentOf(servedShop))
   const selectors: Record<string, ReturnType<typeof element>> = {
+    'meta[name="business-os-identity"]': identity,
     'meta[name="description"]': element(),
     'meta[name="apple-mobile-web-app-title"]': element(),
     'meta[name="theme-color"]': element(),
@@ -213,7 +226,9 @@ runTest('React uses the same host predicate the bootstrap does', () => {
 })
 
 runTest('every host the Worker rewrites as staff is a staff host in the page too', () => {
-  for (const hostname of ADMIN_DOCUMENT_HOSTS) {
+  const staffHosts = HOSTNAMES.filter((hostname) => isStaffHostname(hostname))
+  assert.ok(staffHosts.includes('admin.leangbeauty.com') && staffHosts.length >= 4, 'the Worker\'s staff hosts were read')
+  for (const hostname of staffHosts) {
     assert.equal(routerSaysAdminHost(hostname), true, `${hostname}: Worker says staff, router says shop`)
     assert.equal(bootstrapHead(hostname, UNKNOWN_PATH).manifest, '/manifest.json', `${hostname}: Worker says staff, bootstrap says shop`)
   }

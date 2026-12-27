@@ -16,6 +16,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { staffManifest } from '../../cloudflare/src/lib/clientIdentity.ts'
+import { firstShopWorkerIdentity } from './firstShopIdentity.ts'
 
 const FRONTEND = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const REPO = path.dirname(FRONTEND)
@@ -264,8 +266,9 @@ const originalPriceAsCost = Object.keys(en)
   .filter((key) => /original price/i.test(en[key]) && km[key]?.includes('ថ្លៃដើម'))
 assert.deepEqual(originalPriceAsCost, [], `"original price" rendered as the cost-price word: ${originalPriceAsCost.join(', ')}`)
 
-// The staff app and the shop keep the names the owner chose (27-28 Sep).
-const manifest = JSON.parse(read(path.join(FRONTEND, 'public', 'manifest.json'))) as Record<string, string>
+// The staff app and the shop keep the names the owner chose (27-28 Sep): the
+// first shop's settings give them to the manifest the Worker serves.
+const manifest = staffManifest(firstShopWorkerIdentity)
 assert.equal(manifest.name, 'Leang Cosmetics Admin')
 assert.equal(manifest.short_name, 'Leang Admin')
 assert.match(read(path.join(REPO, 'cloudflare', 'src', 'routes', 'auth.ts')), /const ADMIN_APP_NAME = 'Leang Cosmetics Admin'/)

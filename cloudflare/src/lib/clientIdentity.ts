@@ -48,6 +48,8 @@ export type ClientIdentity = {
   membershipPrefix: string
   /** Host of BUSINESS_OS_ADMIN_URL, '' when unset or unusable. Carried for the page; no host rule reads it. */
   staffHost: string
+  /** Host of BUSINESS_OS_PUBLIC_URL, '' when unset or unusable: the page redirects its www. alias there. */
+  publicHost: string
   shopIcons: ShopIcons
 }
 
@@ -125,15 +127,19 @@ export function resolveClientIdentity(env: IdentityEnv): ClientIdentity {
     organizationName: text(env.BUSINESS_OS_ORGANIZATION_NAME) || NEUTRAL_NAME,
     membershipPrefix: membershipPrefixFrom(env.BUSINESS_OS_MEMBERSHIP_PREFIX),
     staffHost: staffHostFrom(env.BUSINESS_OS_ADMIN_URL, env.BUSINESS_OS_PUBLIC_URL),
+    publicHost: urlHostname(env.BUSINESS_OS_PUBLIC_URL),
     shopIcons: shopIconsFrom(text(env.BUSINESS_OS_SHOP_ICON_PREFIX)),
   }
 }
 
 export const NEUTRAL_CLIENT_IDENTITY: ClientIdentity = resolveClientIdentity({})
 
-/** For a <script type="application/json">: no `<` may close the element early. */
+/**
+ * For the content of <meta name="business-os-identity">: JSON without <, > or &,
+ * so the only character the attribute has to escape is the quote.
+ */
 export function clientIdentityJson(identity: ClientIdentity): string {
-  return JSON.stringify(identity).replace(/</g, '\\u003c')
+  return JSON.stringify(identity).replace(/[<>&]/g, (char) => `\\u00${char.charCodeAt(0).toString(16)}`)
 }
 
 function manifestIcons(icons: ShopIcons) {

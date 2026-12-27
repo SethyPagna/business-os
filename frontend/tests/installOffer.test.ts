@@ -709,9 +709,11 @@ await check('the till page gets no band from its first render; the scroll button
   )
 })
 
-await check('the staff loading screens say Leang Cosmetics Admin', () => {
+await check('the staff loading screens say the deployment\'s staff name: Leang Cosmetics Admin for the first shop', async () => {
   const titles = [...appSource.matchAll(/<h1 className="business-os-initial-title">([^<]*)<\/h1>/g)].map(([, title]) => title)
-  assert.deepEqual(titles, ['Leang Cosmetics Admin', 'Leang Cosmetics Admin'])
+  assert.deepEqual(titles, ['{getClientIdentity().adminTitle}', '{getClientIdentity().adminTitle}'])
+  const { firstShopIdentity } = await import('./firstShopIdentity.ts')
+  assert.equal(firstShopIdentity.adminTitle, 'Leang Cosmetics Admin')
 })
 
 await check('the staff account menu offers Install next to Update, on the admin host, whenever an install is possible', () => {

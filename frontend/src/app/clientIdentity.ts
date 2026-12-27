@@ -1,7 +1,7 @@
 // Which shop this deployment belongs to. The Worker writes it into the
-// <script id="business-os-identity"> block of every app document it serves
+// <meta name="business-os-identity"> tag of every app document it serves
 // (cloudflare/src/lib/documentIdentity.ts, from wrangler [vars]); a document it
-// never saw (the Vite dev server, a test) keeps index.html's neutral block.
+// never saw (the Vite dev server, a test) keeps index.html's neutral one.
 // tests/clientIdentity.test.ts pins both against the Worker's own resolver.
 
 export type ShopIcons = {
@@ -26,6 +26,7 @@ export type ClientIdentity = {
   organizationName: string
   membershipPrefix: string
   staffHost: string
+  publicHost: string
   shopIcons: ShopIcons
 }
 
@@ -42,6 +43,7 @@ export const NEUTRAL_CLIENT_IDENTITY: ClientIdentity = {
   organizationName: 'FlexOS',
   membershipPrefix: 'M-',
   staffHost: '',
+  publicHost: '',
   shopIcons: {
     favicon: '/admin-favicon-v1.ico',
     icon192: '/icon-192.png',
@@ -75,6 +77,7 @@ export function parseClientIdentity(raw: unknown): ClientIdentity {
     organizationName: stringOr(source.organizationName, neutral.organizationName),
     membershipPrefix: stringOr(source.membershipPrefix, neutral.membershipPrefix),
     staffHost: stringOr(source.staffHost, '').toLowerCase().trim(),
+    publicHost: stringOr(source.publicHost, '').toLowerCase().trim(),
     shopIcons: {
       favicon: stringOr(icons.favicon, neutral.shopIcons.favicon),
       icon192: stringOr(icons.icon192, neutral.shopIcons.icon192),
@@ -92,7 +95,7 @@ export function getClientIdentity(): ClientIdentity {
   if (documentIdentity) return documentIdentity
   let raw: unknown = null
   try {
-    const text = typeof document === 'undefined' ? '' : document.getElementById('business-os-identity')?.textContent || ''
+    const text = typeof document === 'undefined' ? '' : document.querySelector?.('meta[name="business-os-identity"]')?.getAttribute('content') || ''
     raw = text ? JSON.parse(text) : null
   } catch {
     raw = null
