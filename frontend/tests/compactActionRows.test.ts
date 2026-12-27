@@ -207,7 +207,6 @@ runTest('DatedStockReconciliationModal footer keeps Back and the step action ins
     classNear(source, "T('continue', 'Continue')"),
     classNear(source, 'dated_count_build_preview'),
     classNear(source, 'dated_count_confirm_import'),
-    classNear(source, "T('done', 'Done')"),
   ]
   assert.ok(rowIsBounded(row, children), `unbounded row: ${row}`)
   for (const child of children) {

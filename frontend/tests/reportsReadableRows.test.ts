@@ -197,9 +197,9 @@ check('no Fold effect is keyed on the caller\'s inline onClose', () => {
 export function clampsToViewport(source: string): { top: boolean; bottom: boolean; height: boolean } {
   const code = stripComments(source)
   return {
-    top: /const top = Math\.min\(Math\.max\(margin, rect\.bottom \+ gap\)/.test(code),
+    top: /const top = Math\.min\(Math\.max\((?:margin|FOLD_TOP_MARGIN), rect\.bottom \+ gap\)/.test(code),
     bottom: /const bottom = Math\.min\(Math\.max\(margin, viewportHeight - rect\.top \+ gap\)/.test(code),
-    height: /Math\.max\(margin, viewportHeight - margin - maxHeight\)/.test(code),
+    height: /Math\.max\(margin, viewportHeight - (?:margin|FOLD_TOP_MARGIN) - maxHeight\)/.test(code),
   }
 }
 
