@@ -293,6 +293,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+          TURSO_CHECK_TOKEN: ${{ secrets.TURSO_CHECK_TOKEN }}
           OPS_QUERY: ${{ inputs.query }}
           OPS_OUT_DIR: ${{ runner.temp }}/ops-out
         run: node ops/scripts/ops-d1-export.mjs
@@ -590,6 +592,9 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+          TURSO_CHECK_TOKEN: ${{ secrets.TURSO_CHECK_TOKEN }}
+          TURSO_MIGRATE_TOKEN: ${{ secrets.TURSO_MIGRATE_TOKEN }}
           OPS_APPLY: ${{ inputs.apply }}
           OPS_OUT_DIR: ${{ runner.temp }}/ops-out
         run: node ops/scripts/ops-settings-upsert.mjs
@@ -645,6 +650,9 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+          TURSO_CHECK_TOKEN: ${{ secrets.TURSO_CHECK_TOKEN }}
+          TURSO_MIGRATE_TOKEN: ${{ secrets.TURSO_MIGRATE_TOKEN }}
           OPS_APPLY: ${{ inputs.apply }}
           OPS_OUT_DIR: ${{ runner.temp }}/ops-out
         run: node ops/scripts/ops-read-switch.mjs
@@ -768,6 +776,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+          TURSO_CHECK_TOKEN: ${{ secrets.TURSO_CHECK_TOKEN }}
           OPS_OUT_DIR: ${{ runner.temp }}/ops-out
         run: node ops/scripts/ops-d1-physical-export.mjs
 
@@ -824,6 +834,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+          TURSO_CHECK_TOKEN: ${{ secrets.TURSO_CHECK_TOKEN }}
           OPS_PACK: ${{ inputs.pack }}
           OPS_OUT_DIR: ${{ runner.temp }}/ops-out
         run: node ops/scripts/ops-consistency.mjs

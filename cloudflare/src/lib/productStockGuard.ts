@@ -56,6 +56,14 @@ export function productHasStockSql(alias = 'p'): string {
     OR EXISTS(SELECT 1 FROM damaged_stock_lots dl WHERE dl.product_id=${alias}.id AND dl.quantity_remaining<>0))`
 }
 
+/** "Removed" (is_active is not 1) for every storable value, each form a seek in the indexes that start with is_active. */
+export const REMOVED_PRODUCT_SQL = '(p.is_active < 1 OR p.is_active > 1 OR p.is_active IS NULL)'
+
+/** The removed products p that still hold stock: those of the list @removed (lib/removedStock.ts), or every removed product. Each has to be removed and hold stock now. */
+export function removedWithStockSql(listed: boolean): string {
+  return `${listed ? 'p.id IN (SELECT value FROM json_each(@removed)) AND +p.is_active IS NOT 1' : REMOVED_PRODUCT_SQL} AND ${productHasStockSql()}`
+}
+
 function validIds(ids: readonly number[]): number[] {
   if (ids.some(id => !Number.isSafeInteger(id) || id <= 0)) throw new Error('Invalid product IDs')
   return [...new Set(ids)]

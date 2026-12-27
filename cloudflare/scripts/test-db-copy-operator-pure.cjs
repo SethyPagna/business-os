@@ -10,12 +10,15 @@
 //     writes work there, and the old database stays locked.
 //  6. abort before the switch lifts the lock and stops the job.
 //  7. No answer or log line carries the address or the token, also when Turso answers with them in an error.
+//  8. begin is refused while a shift is open or anybody was seen lately, in both directions.
+// Checks that need a finished copy start from one, made once: its world is set back to that moment for each of them.
 // Run: node scripts/test-db-copy-operator-pure.cjs
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const util = require('node:util')
-const { DatabaseSync } = require('node:sqlite')
+const { DatabaseSync } = require('./harness/db_copy_rewind.cjs')
 const { bootBackendWorld, d1Over, ORIGIN, TURSO, ROOT } = require('./harness/db_backend_world.cjs')
 
 const OPERATOR = 'operator-token-for-the-copy-0123456789abcdef'
@@ -35,7 +38,14 @@ async function boot(env = {}) {
   })
   world.data.exec("UPDATE users SET must_change_password = 0 WHERE username = 'admin'")
   world.actorId = world.data.prepare("SELECT id FROM users WHERE username = 'admin'").get().id
+  // A start is asked for while nobody is working: every session is left idle first, unless a test is about who is not.
+  world.leaveIdle = () => {
+    for (const db of [world.data, world.server.db]) if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'user_sessions'").get()) db.exec("UPDATE user_sessions SET last_seen_at = '2026-01-01 00:00:00'")
+  }
   world.operator = async (action, body, token = OPERATOR) => {
+    if (action === 'begin' && !world.staysSignedIn) world.leaveIdle()
+    // A start needs a word to search for; a test about that says so.
+    if (action === 'begin') body = { searchTerms: ['Cream'], ...body }
     const response = await world.request(new Request(`${ORIGIN}/api/internal/database-copy/${action}`, {
       method: 'POST', headers: { 'content-type': 'application/json', ...(token === null ? {} : { 'x-database-copy-token': token }) }, body: JSON.stringify(body ?? {}),
     }))
@@ -196,6 +206,194 @@ async function move() {
   console.log('PASS unlock only on the new database, abort only on the old one; writes go to Turso and the old database stays locked')
 }
 
+/** The short move starts only while the shop is closed and nobody else is signed in, as seen at that moment. */
+async function inUse() {
+  const world = await boot()
+  world.staysSignedIn = true
+  world.leaveIdle()
+  world.data.exec("INSERT INTO users(username, name, password, is_active, permissions, organization_id, must_change_password) SELECT 'till', 'Till Person', password, 1, '{}', organization_id, 0 FROM users WHERE username = 'admin'")
+  const till = world.data.prepare("SELECT id FROM users WHERE username = 'till'").get().id
+  // Ages are in seconds. The touch interval is 15 minutes, so a till that is busy can look up to 15 + 10 minutes idle.
+  const EDGE = 25 * 60
+  const session = (user, seen, { expires = '2099-01-01T00:00:00.000Z', revoked = null } = {}) => {
+    world.data.prepare("INSERT INTO user_sessions(user_id, token_hash, expires_at, revoked_at, last_seen_at) VALUES (?, ?, ?, ?, datetime(?, ?))")
+      .run(user, `hash-${Math.random()}`, expires, revoked, new Date(Date.now()).toISOString(), `-${seen} seconds`)
+  }
+  // The two looks, as they reach D1; the audit row's own look at the sessions is not one of them.
+  const reads = () => world.log.flatMap((entry) => (entry.kind === 'one' ? [entry.sql] : entry.statements.map((one) => one.sql))).filter((sql) => /^SELECT COUNT\([^)]*\) AS n FROM (?:user_sessions|shift_sessions)\b/.test(sql))
+  const attempt = async (direction = 'to-turso') => {
+    world.log.length = 0
+    const answer = await world.operator('begin', { direction, actorId: world.actorId })
+    // Two for the look before the lock, two more for the look under it.
+    assert.ok(reads().length >= 1 && reads().length <= 4, `${reads().length} statements`)
+    return answer
+  }
+  const refusedWith = async (code, count, label) => {
+    const answer = await attempt()
+    assert.deepEqual([answer.status, answer.json], [409, { ok: false, code: 'refused', refusal: code, count }], label)
+    assert.equal(world.lockOf(world.data), undefined, `${label}: nothing was locked`)
+    assert.equal(world.server.stats.pipelines, 0, `${label}: Turso was not written`)
+  }
+  const forget = () => world.data.exec(`DELETE FROM user_sessions WHERE user_id = ${till}`)
+
+  for (const [label, seen] of [['a till seen one minute ago', 60], ['a till seen at the edge of the window', EDGE - 30]]) {
+    session(till, seen)
+    await refusedWith('people_active', 1, label)
+    forget()
+  }
+  session(till, 60)
+  session(till, 120)
+  await refusedWith('people_active', 1, 'one person on two devices is one')
+  forget()
+  console.log('PASS a till seen lately stops the start, with the number of people and no name')
+
+  // No exception for the one who is named: the account may be selling on a till.
+  session(world.actorId, 1)
+  await refusedWith('people_active', 1, 'the acting user')
+  session(till, 60)
+  await refusedWith('people_active', 2, 'the acting user and a till')
+  world.data.exec("DELETE FROM user_sessions WHERE token_hash LIKE 'hash-%'")
+  console.log('PASS the acting user signs out like everybody else')
+
+  world.data.prepare("INSERT INTO shift_sessions(shift_code, user_id, business_date, opened_at) VALUES ('S-1', ?, '2026-12-27', '2026-12-27T02:00:00.000Z')").run(till)
+  await refusedWith('shift_open', 1, 'an open shift')
+  world.data.exec("UPDATE shift_sessions SET closed_at = '2026-12-27T11:00:00.000Z', closing_counted_usd = 0, closing_counted_khr = 0")
+  console.log('PASS an open shift stops the start')
+
+  session(till, EDGE + 60)
+  session(till, 60, { expires: '2020-01-01T00:00:00.000Z' })
+  session(till, 60, { revoked: '2026-12-27 01:00:00' })
+  session(world.actorId, 1, { revoked: '2026-12-27 01:00:00' })
+  const begun = await attempt()
+  assert.equal(begun.status, 200, JSON.stringify(begun.json))
+  assert.equal(reads().length, 4, 'control: the two looks, before the lock and under it, are what was counted')
+  world.log.length = 0
+  await world.operator('status', { jobId: begun.json.jobId })
+  await drain(world)
+  assert.equal(reads().length, 0, 'asked only at begin')
+  console.log('PASS an idle, expired or signed-out session and a closed shift do not stop it')
+
+  // The way back asks the database in use, which is then Turso.
+  const onD1 = world.env
+  await lateVerify(world, begun.json.jobId)
+  await switched(world, onD1)
+  assert.equal((await world.operator('unlock', { jobId: begun.json.jobId, actorId: world.actorId })).status, 200)
+  world.env = { ...world.env, DB_COPY_TARGET: d1Over(new DatabaseSync(':memory:')) }
+  world.server.db.prepare("INSERT INTO user_sessions(user_id, token_hash, expires_at, last_seen_at) VALUES (?, 'turso-till', '2099-01-01', datetime('now'))").run(till)
+  const back = await world.operator('begin', { direction: 'to-d1', actorId: world.actorId })
+  assert.deepEqual(back.json, { ok: false, code: 'refused', refusal: 'people_active', count: 1 })
+  assert.equal(world.lockOf(world.server.db), undefined)
+  assert.ok(!JSON.stringify(answers).includes('Till Person'), 'no name in any answer')
+  world.close()
+  console.log('PASS the way back is refused the same way, from the database in use')
+}
+
+/** A shift opened, or a till that comes back, after the first look and before the lock: the lock is given back. */
+async function inUseSinceTheFirstLook() {
+  const lockStatement = /^\s*INSERT INTO system_flags \(key, value, updated_at\)\s+SELECT \?, \?, CURRENT_TIMESTAMP/
+  const cases = [
+    ['shift_open', (world, till) => world.data.prepare("INSERT INTO shift_sessions(shift_code, user_id, business_date, opened_at) VALUES ('S-late', ?, '2026-12-27', '2026-12-27T02:00:00.000Z')").run(till)],
+    ['people_active', (world, till) => world.data.prepare("INSERT INTO user_sessions(user_id, token_hash, expires_at, last_seen_at) VALUES (?, 'late-till', '2099-01-01T00:00:00.000Z', datetime('now'))").run(till)],
+  ]
+  /** The D1 binding with `before` run as the lock is about to be written, and `looks` as each shift count is. */
+  const watched = (db, before, looks = () => {}) => ({ ...db, prepare: (sql) => {
+    if (lockStatement.test(sql)) before()
+    if (/^SELECT COUNT\(\*\) AS n FROM shift_sessions/.test(sql)) looks()
+    return db.prepare(sql)
+  } })
+  const tillOf = (world) => {
+    world.data.exec("INSERT INTO users(username, name, password, is_active, permissions, organization_id, must_change_password) SELECT 'till', 'Till Person', password, 1, '{}', organization_id, 0 FROM users WHERE username = 'admin'")
+    return world.data.prepare("SELECT id FROM users WHERE username = 'till'").get().id
+  }
+  const nothingLeft = async (world, label) => {
+    assert.equal(world.lockOf(world.data), undefined, `${label}: the lock is given back`)
+    assert.equal(world.server.stats.pipelines > 0 ? world.server.db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = '_copy_job'").get().n : 0, 0, `${label}: no job`)
+    assert.equal(world.queued.filter((message) => message.body.kind === 'database-copy').length, 0, `${label}: nothing queued`)
+    assert.equal(world.data.prepare("SELECT count(*) AS n FROM audit_logs WHERE action = 'database_move_begin'").get().n, 0, `${label}: nothing begun`)
+    assert.ok((await write(world, `after-${label}`)).status < 300, `${label}: the shop writes`)
+  }
+
+  for (const [code, happens] of cases) {
+    const world = await boot()
+    const till = tillOf(world)
+    const real = world.env.DB
+    let happened = 0
+    world.env = { ...world.env, DB: watched(real, () => { if (!happened++) happens(world, till) }) }
+    const answer = await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })
+    assert.equal(happened, 1, `control: ${code} came between the first look and the lock`)
+    assert.deepEqual([answer.status, answer.json], [409, { ok: false, code: 'refused', refusal: code, count: 1 }])
+    await nothingLeft(world, code)
+    world.close()
+  }
+
+  // The second look cannot be read: the lock does not stay behind.
+  const world = await boot()
+  const real = world.env.DB
+  let locked = false
+  world.env = { ...world.env, DB: watched(real, () => { locked = true }, () => { if (locked) throw new Error('D1 is gone') }) }
+  const answer = await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })
+  assert.deepEqual([locked, answer.status], [true, 500])
+  world.env = { ...world.env, DB: real }
+  await nothingLeft(world, 'unreadable')
+  world.close()
+  console.log('PASS a shift or a till between the first look and the lock is refused and the lock given back, also when the second look fails')
+
+  // The lock cannot be given back either. The answer names the job that holds it, and so does `status`, whatever it is asked.
+  for (const [label, happens] of [['refused', cases[0][1]], ['unreadable', null]]) {
+    const stuck = await boot()
+    const till = tillOf(stuck)
+    const db = stuck.env.DB
+    let held = false
+    const failing = watched(db, () => { held = true; happens?.(stuck, till) }, () => { if (held && !happens) throw new Error('D1 is gone') })
+    stuck.env = { ...stuck.env, DB: { ...failing, prepare: (sql) => {
+      if (held && /^DELETE FROM system_flags WHERE key = \? AND value = \?/.test(sql)) throw new Error('D1 is gone')
+      return failing.prepare(sql)
+    } } }
+    const left = await stuck.operator('begin', { direction: 'to-turso', actorId: stuck.actorId })
+    const { jobId } = left.json ?? {}
+    assert.deepEqual([left.status, left.json], [409, { ok: false, code: 'refused', refusal: 'lock_left', jobId }], label)
+    stuck.env = { ...stuck.env, DB: db }
+    assert.ok(stuck.lockOf(stuck.data).includes(jobId), `${label}: the lock is there`)
+    for (const asked of [{ jobId }, { jobId: 'another-job-0001' }, {}]) {
+      assert.deepEqual((await stuck.operator('status', asked)).json, { ok: false, code: 'refused', refusal: 'unknown_job', jobId }, `${label}: status ${JSON.stringify(asked)}`)
+    }
+    assert.equal((await stuck.operator('abort', { jobId, actorId: stuck.actorId })).status, 200, `${label}: abort lifts it`)
+    assert.ok((await write(stuck, `after-${label}`)).status < 300, `${label}: the shop writes`)
+    stuck.close()
+  }
+  console.log('PASS a lock that cannot be given back is answered lock_left, and status and abort find it')
+}
+
+/** What a start needs so that everything is compared, and what the answer says was not. */
+async function allCompared() {
+  const world = await boot()
+  const start = { direction: 'to-turso', actorId: world.actorId }
+  const none = await world.operator('begin', { ...start, searchTerms: [] })
+  assert.deepEqual([none.status, none.json.refusal], [409, 'search_terms_missing'], 'no search words: an emptied index would pass')
+
+  // Names the plan leaves to an engine or to this tool, on tables that neither made.
+  world.data.exec('CREATE TABLE _move_orders (id INTEGER PRIMARY KEY); CREATE TABLE _copy_backup (id INTEGER PRIMARY KEY)')
+  const missing = await world.operator('begin', start)
+  assert.deepEqual([missing.status, missing.json.refusal, missing.json.tables], [409, 'table_not_planned', ['_copy_backup', '_move_orders']])
+  assert.equal(world.lockOf(world.data), undefined, 'nothing was locked')
+  assert.equal(world.server.stats.pipelines, 0, 'Turso was not written')
+  world.data.exec('DROP TABLE _move_orders; DROP TABLE _copy_backup')
+
+  world.data.exec("INSERT OR REPLACE INTO system_flags(key, value) VALUES ('core_invariants_build', '{}')")
+  const own = world.data.prepare("SELECT count(*) AS n FROM system_flags WHERE key IN ('core_invariants_build', 'database_move_live') OR key LIKE 'database!_move!_gen:%' ESCAPE '!'").get().n
+  assert.ok(own >= 1, 'control: a row is left out by name')
+  const { jobId } = (await world.operator('begin', start)).json
+  await drain(world)
+  const status = (await world.operator('status', { jobId, direction: 'to-turso' })).json
+  assert.equal(status.state, 'verified', JSON.stringify(status.failure))
+  assert.deepEqual(status.rowsLeftOut, { system_flags: own })
+  const others = status.tables.filter((table) => table.class !== 'copy')
+  assert.ok(others.length >= 10 && status.tables.some((table) => table.class === 'copy' && table.verified), 'control: tables of each kind')
+  assert.deepEqual(others.filter((table) => table.verified).map((table) => table.name), [], 'verified is said of compared tables alone')
+  world.close()
+  console.log('PASS a start needs search words and no table left out by the plan; the answer says what was not compared')
+}
+
 async function aborted() {
   const world = await boot()
   const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
@@ -221,11 +419,43 @@ const unreachable = (world) => {
 }
 const refusalOf = async (world, action, body) => (await world.operator(action, body)).json.refusal
 
+/** An empty KV cache, as a fresh world has. */
+function emptyCache() {
+  const store = new Map()
+  return {
+    async get(key, type) { const value = store.get(key); return value === undefined ? null : type === 'json' || type?.type === 'json' ? JSON.parse(value) : value },
+    async put(key, value) { store.set(key, String(value)) },
+    async delete(key) { store.delete(key) },
+    async list({ prefix = '' } = {}) { return { keys: [...store.keys()].filter((key) => key.startsWith(prefix)).map((name) => ({ name })), list_complete: true } },
+  }
+}
+
+/** The one finished copy: its world, the two databases as they were then, and what else a check may have changed. */
+let kept = null
+
+/**
+ * A world in which a move to Turso is verified and not yet switched. Made once; each later call sets the same world back:
+ * both databases, the environment, the cache, the clock and the Worker's memory. It is closed at the end of the run.
+ */
 async function verified() {
-  const world = await boot()
-  const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
-  await drain(world)
-  await lateVerify(world, jobId)
+  if (kept) {
+    const { world } = kept
+    world.data.rewind(kept.data)
+    world.server.db.rewind(kept.turso)
+    Date.now = kept.now
+    world.env = { ...kept.env, CACHE: emptyCache() }
+    for (const list of [world.log, world.fetched, world.queued, world.retries, world.errors]) list.length = 0
+    await world.restart()
+  } else {
+    const world = await boot()
+    const now = Date.now
+    const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
+    await drain(world)
+    await lateVerify(world, jobId)
+    kept = { world, jobId, env: world.env, now, close: world.close, data: await world.data.keep(), turso: await world.server.db.keep() }
+    world.close = () => {}
+  }
+  const { world, jobId } = kept
   assert.equal((await world.operator('status', { jobId, direction: 'to-turso' })).json.state, 'verified')
   return { world, jobId, onD1: world.env }
 }
@@ -294,6 +524,23 @@ function dieAfter(world, survive) {
     return real(...args)
   }
   return { died: () => seen > survive, restore: () => { world.server.fetch = real } }
+}
+
+/** A job verified by a version that compared no figures is not opened on its word. */
+async function unlockWithoutFigures() {
+  const { world, jobId, onD1 } = await verified()
+  await switched(world, onD1)
+  world.server.db.prepare("UPDATE _copy_job SET data = json_remove(data, '$.figures') WHERE id = ?").run(jobId)
+  assert.equal(await refusalOf(world, 'unlock', { jobId, actorId: world.actorId }), 'verify_again')
+  assert.ok(world.lockOf(world.server.db).includes(jobId), 'still locked')
+  // The comparison reads the old database, so the release goes back to it for that.
+  world.env = onD1
+  await world.restart()
+  await lateVerify(world, jobId)
+  await switched(world, onD1)
+  assert.equal((await world.operator('unlock', { jobId, actorId: world.actorId })).status, 200, 'control: unlocks once the figures were compared')
+  world.close()
+  console.log('PASS a job without figures is not unlocked before they are compared')
 }
 
 /** `unlock` cut off after each of Turso's answers: the shop can still go back, or the move completed. Never neither, never both. */
@@ -492,17 +739,10 @@ async function secrets() {
 }
 
 ;(async () => {
-  await guard()
-  await move()
-  await aborted()
-  await abortedWhileUnreachable()
-  await abortAfterGoLive()
-  await forbiddenMoves()
-  await unlockCutOff()
-  await abortDuringUnlock()
-  await cronStepFromBeforeTheLock()
-  await outage()
-  await gates()
-  await secrets()
+  const all = [guard, move, inUse, inUseSinceTheFirstLook, allCompared, aborted,abortedWhileUnreachable, abortAfterGoLive, forbiddenMoves, unlockWithoutFigures, unlockCutOff,abortDuringUnlock, cronStepFromBeforeTheLock, outage, gates, secrets]
+  // Names as arguments run those alone, so that a busy laptop can take the file in parts.
+  const named = process.argv.slice(2)
+  for (const check of all) if (!named.length || named.includes(check.name)) await check()
+  kept?.close()
   console.log('\nOK')
 })().catch((error) => { process.stderr.write(`${util.inspect(error)}\n${lines.slice(-20).join('\n')}\n`); process.exitCode = 1 })

@@ -22,7 +22,7 @@ const khmer = (text: string, what: string): void => {
 }
 
 const SAMPLES = {
-  outCount: 2, lowCount: 1, expiredCount: 1, expiringCount: 3, overdueCount: 2, dueCount: 1,
+  outCount: 2, lowCount: 1, expiredCount: 1, expiringCount: 3, unreadableCount: 1, text: '31/12/2026', overdueCount: 2, dueCount: 1,
   awaitingPaymentCount: 2, awaitingDeliveryCount: 1, count: 3, threshold: 100, deviceCount: 2, countryCount: 1,
   days: 7, hours: 30, quantity: 4, balance: 120, totalUsd: '12.50', platform: '', username: 'ក', id: 5,
   previousCountry: 'KH', newCountry: 'TH', date: '01/01/2027', dueDate: '01/01/2027', expiryDate: '01/01/2027', product: '១',
@@ -39,7 +39,7 @@ for (const key of rendered) {
   const render = copy[key]
   assert.ok(render, `${key} has a renderer`)
   for (const count of [1, 3]) {
-    const params = { ...SAMPLES, count, outCount: count, lowCount: count, expiredCount: count, expiringCount: count, overdueCount: count, dueCount: count, balance: count, days: count, deviceCount: count, countryCount: count, newCountry: '', previousCountry: '' }
+    const params = { ...SAMPLES, count, outCount: count, lowCount: count, expiredCount: count, expiringCount: count, unreadableCount: count, overdueCount: count, dueCount: count, balance: count, days: count, deviceCount: count, countryCount: count, newCountry: '', previousCountry: '' }
     const text = render(params, translator(km))
     khmer(text, `${key} (${count})`)
     assert.doesNotMatch(text, /\{[a-zA-Z]+\}/, `${key} fills every value`)
