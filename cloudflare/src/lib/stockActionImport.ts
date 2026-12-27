@@ -358,14 +358,26 @@ export function resolveUnifiedStockImportRows(
     // can provide the exact product; until then apply must have no plan.
     const unresolvedIdentity = row.productId == null && row.conflicts.length > 0
     const plan = row.errors.length || unresolvedIdentity ? null : planByRow.get(row.rowNumber) || null
-    const refusal = plan ? planRefusal(plan) : null
+    const refusal = plan ? unknownBranchRefusal(plan, row.branchRefs) ?? planRefusal(plan, (branchId) => {
+      const branch = branches.find((entry) => Number(entry.id) === branchId)
+      return branch && !(branchIndex.byRole.get('shop') ?? []).includes(branch) ? String(branch.name ?? '').trim() : null
+    }) : null
     if (refusal) return { ...row, plan: null, errors: [refusal], refusedAlone: true }
     return { ...row, plan, conflicts: [...row.conflicts, ...(plan?.conflicts || [])] }
   })
 }
 
+/** A column that names no one active branch: nothing can be written there, and a new product must not be made without its stock. */
+function unknownBranchRefusal(plan: StockActionPlan, refs: UnifiedStockResolvedRow['branchRefs']): string | null {
+  const moved = new Set(plan.branchActions.filter((step) => step.quantity > 0).map((step) => step.branchId))
+  const unknown = refs.find((ref) => ref.pending && moved.has(ref.branchId))
+  return unknown ? `Branch "${unknown.branchName}" must uniquely match an existing active Shop or Warehouse.` : null
+}
+
 /** A row is written whole or not at all. A rise is a delivery and a drop is part of the day's sale: two writers, so no row may hold both. */
-function planRefusal(plan: StockActionPlan): string | null {
-  const moves = (direction: 'add' | 'sale') => plan.branchActions.some((step) => step.direction === direction && step.quantity > 0)
-  return moves('add') && moves('sale') ? 'One branch goes up and the other goes down. Put each branch on its own row.' : null
+function planRefusal(plan: StockActionPlan, nameIfNotSelling: (branchId: number) => string | null): string | null {
+  const steps = (direction: 'add' | 'sale') => plan.branchActions.filter((step) => step.direction === direction && step.quantity > 0)
+  if (steps('add').length && steps('sale').length) return 'One branch goes up and the other goes down. Put each branch on its own row.'
+  const closed = steps('sale').map((step) => nameIfNotSelling(step.branchId)).find(Boolean)
+  return closed ? `${closed} does not sell, so a drop there cannot be written as a sale. To lower its stock use Inventory, Import, Set exact count.` : null
 }

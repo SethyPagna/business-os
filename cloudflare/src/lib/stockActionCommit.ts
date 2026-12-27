@@ -573,11 +573,13 @@ export async function applyUnifiedStockSale(db: D1Compat, input: UnifiedStockSal
   `).get<{ status: string }>({ jobId, actionKey })
   if (existing?.status === 'applied') return { actionKey, applied: true, alreadyApplied: true }
 
-  const seenRows = new Set<number>()
+  // One row may sell at several branches, each once.
+  const seenRows = new Set<string>()
   const lines: NormalizedSaleLine[] = input.lines.map((line) => {
     const rowNumber = positiveInteger(line.rowNumber, 'Row number')
-    if (seenRows.has(rowNumber)) throw new Error(`Sale group repeats row ${rowNumber}`)
-    seenRows.add(rowNumber)
+    const rowAtBranch = `${rowNumber}:${line.branchId}`
+    if (seenRows.has(rowAtBranch)) throw new Error(`Sale group repeats row ${rowNumber}`)
+    seenRows.add(rowAtBranch)
     const productName = String(line.productName || '').trim().slice(0, 240)
     const branchName = String(line.branchName || '').trim().slice(0, 160)
     if (!productName) throw new Error(`Product name is required on row ${rowNumber}`)

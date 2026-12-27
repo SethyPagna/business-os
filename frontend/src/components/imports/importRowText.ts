@@ -96,6 +96,8 @@ export const IMPORT_ROW_PATTERNS: ReadonlyArray<{ pattern: RegExp; key: string; 
   { pattern: /Quantity "([^"]*)" is not a clear number\. Type digits only, for example 1200\./g, key: 'import_quantity_unreadable', names: ['value'] },
   { pattern: /Quantity "([^"]*)" is below zero\. Type 0 or more\./g, key: 'import_quantity_negative', names: ['value'] },
   { pattern: /(\w+): "([^"]*)" is not a clear number(?: from 0 up)?\. Correct it or leave the cell empty\./g, key: 'import_number_unreadable', names: ['column', 'value'] },
+  { pattern: /Branch "([^"]*)" must uniquely match an existing active Shop or Warehouse\./g, key: 'inventory_import_branch_unmatched', names: ['branch'] },
+  { pattern: /(.+?) does not sell, so a drop there cannot be written as a sale\. To lower its stock use Inventory, Import, Set exact count\./g, key: 'stock_import_drop_not_selling', names: ['branch'] },
   { pattern: /Received date "([^"]*)" belongs to (\d+) matching product rows; choose the exact row\./g, key: 'stock_import_batch_ambiguous', names: ['batch', 'count'] },
   { pattern: /Name\/barcode match (\d+) product rows; merge the exact duplicates before importing\./g, key: 'stock_import_match_several_rows', names: ['count'] },
   { pattern: /Barcode (.+?) matches (\d+) products; add the product name so the right row is chosen\./g, key: 'stock_import_barcode_matches_several', names: ['barcode', 'count'] },

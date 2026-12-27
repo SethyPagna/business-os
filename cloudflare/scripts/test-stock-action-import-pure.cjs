@@ -78,8 +78,12 @@ assert.strictEqual(precisionRows[0].costPriceUsd, 1.23)
 
 const direct = subject.resolveUnifiedStockImportRows([
   { _rowNumber: 2, name: 'Serum', barcode: 'ABC', shop: '2', warehouse: '0', date: '08/27/2026', action: 'add' },
-  { _rowNumber: 3, name: 'Serum', barcode: 'ABC', shop: '0', warehouse: '2', date: '08/27/2026', action: 'sale1' },
+  { _rowNumber: 3, name: 'Serum', barcode: 'ABC', shop: '2', warehouse: '0', date: '08/27/2026', action: 'sale1' },
+  { _rowNumber: 4, name: 'Serum', barcode: 'ABC', shop: '0', warehouse: '2', date: '08/27/2026', action: 'sale1' },
 ], 'direct', products, branches, current)
+// The Warehouse does not sell: said with the row, before anything is written.
+assert.deepStrictEqual([direct[2].plan, direct[2].errors, direct[2].refusedAlone],
+  [null, ['Warehouse does not sell, so a drop there cannot be written as a sale. To lower its stock use Inventory, Import, Set exact count.'], true])
 assert.strictEqual(direct[0].plan.kind, 'add')
 assert.deepStrictEqual(direct[0].plan.branchActions, [{ branchId: 1, direction: 'add', quantity: 2 }, { branchId: 2, direction: 'none', quantity: 0 }])
 assert.strictEqual(direct[1].plan.kind, 'sale')
@@ -108,7 +112,8 @@ assert.deepStrictEqual([reconcile[0].plan, reconcile[0].errors, reconcile[0].ref
 const created = subject.resolveUnifiedStockImportRows([
   { name: 'New Product', barcode: 'NEW', shop: '3', date: '08/27/2026', action: '' },
 ], 'direct', products, [{ id: 2, name: 'Warehouse' }], current)[0]
-assert.strictEqual(created.plan.kind, 'create')
+// The Shop column names no active branch here: no product is made without its stock.
+assert.deepStrictEqual([created.plan, created.errors], [null, ['Branch "Shop" must uniquely match an existing active Shop or Warehouse.']])
 assert.deepStrictEqual(created.branchRefs, [{ slot: 'shop', branchId: -1, branchName: 'Shop', pending: true, value: 3 }])
 
 const variants = [

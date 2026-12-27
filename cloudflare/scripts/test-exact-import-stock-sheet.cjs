@@ -36,5 +36,31 @@ cases['a numbered sale is one receipt: a row of it that is refused holds the who
   const done = await run(s, 'reconcile', [`${DAY},${MINT},sale1,35,45,4.75,2.05,Supplier One`, `${DAY},${OAT},sale1,50,,0.35,0.12,Supplier One`])
   assert.deepEqual([refused(done).map(([line]) => line), held(s, 102), held(s, 104), sold(w)], [[2, 3], [40, 30], [60, 60], []])
 }
+const NO_SALE_THERE = 'Warehouse does not sell, so a drop there cannot be written as a sale. To lower its stock use Inventory, Import, Set exact count.'
+for (const [mode, action, count, drop] of [['reconcile', '', '35,25', '50'], ['direct', 'sale', '5,5', '10'], ['reconcile', 'sale', ',25', '50']]) {
+  cases[`${mode}${action && `, action ${action}`}: a drop at a branch that does not sell is refused alone, the day's other sales go on`] = async (s, w) => {
+    const done = await run(s, mode, [`${DAY},${MINT},${action},${count},4.75,2.05,`, `${DAY},${OAT},${action},${drop},,0.35,0.12,`])
+    assert.deepEqual(done.rows.map((entry) => [entry.line, entry.action]), [[2, 'error'], [3, 'update']], 'said before anything is written')
+    assert.deepEqual([refused(done), held(s, 102), held(s, 104), sold(w)], [[[2, NO_SALE_THERE]], [40, 30], [50, 60], [[104, SHOP, 10]]])
+    s.assertLedgers(mode)
+  }
+}
+cases['a row that sells at two selling branches is one receipt line for each, and written once'] = async (s, w) => {
+  w.exec("UPDATE branches SET canonical_key=LOWER(name), role='shop' WHERE id IN (1,2)")
+  const done = await run(s, 'reconcile', [`${DAY},${MINT},,35,25,4.75,2.05,`, `${DAY},${OAT},,50,,0.35,0.12,`])
+  assert.deepEqual([refused(done), done.job.status, held(s, 102), held(s, 104)], [[], 'completed', [35, 25], [50, 60]])
+  assert.deepEqual(sold(w), [[102, SHOP, 5], [102, STORE, 5], [104, SHOP, 10]])
+  s.assertLedgers('two selling branches')
+}
+cases['a column that names no one active branch: refused by its row, no product without its stock, the other rows go on'] = async (s, w) => {
+  // Two selling branches, the second one outside the sheet's columns.
+  w.exec("UPDATE branches SET canonical_key='shop' WHERE id=1")
+  w.exec("UPDATE branches SET role='shop' WHERE id=2")
+  const products = w.row('SELECT COUNT(*) AS n FROM products').n
+  const done = await run(s, 'direct', [`${DAY},New Thing,8850000777,,,5,3,1,Supplier One`, `${DAY},${MINT},sale,,2,4.75,2.05,`, `${DAY},${OAT},sale,7,,0.35,0.12,`, `${DAY},${OAT},,3,,0.35,0.12,Supplier One`])
+  assert.deepEqual(refused(done), [2, 3].map((line) => [line, 'Branch "Warehouse" must uniquely match an existing active Shop or Warehouse.']))
+  assert.deepEqual([w.row('SELECT COUNT(*) AS n FROM products').n, held(s, 102), held(s, 104), sold(w)], [products, [40, 30], [56, 60], [[104, SHOP, 7]]])
+  s.assertLedgers('unknown branch')
+}
 
 runImportCases(cases).then(() => console.log('PASS exact import, the stock sheet'), (error) => { console.error(error); process.exitCode = 1 })

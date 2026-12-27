@@ -479,7 +479,10 @@ async function main() {
         }
         const oldLotMoney = (text) => text.replace('COALESCE(?9, 0)', '?9')
         // The opening movement reads the job's approver from import_jobs, so businessWrites leaves it out; its row is pinned above.
-        const now = withoutProductAdmission(fresh.writes)
+        // A file without a choice also marks, in the batch that brings it, the stock it brought itself (its table is no business table).
+        const isOwnMark = (text) => /^{"sql":"INSERT OR IGNORE INTO import_stock_action_guards /.test(text) && /"own:\d+:\d+"/.test(text)
+        assert.ok(fresh.writes.some((batch) => batch.some(isOwnMark)), 'the mark is written with the stock')
+        const now = withoutProductAdmission(fresh.writes).map((batch) => batch.filter((text) => !isOwnMark(text)))
         const then = withoutProductAdmission(old.writes).map((batch) => batch.map((text) => oldLotMoney(asOracleWrote(text))))
         assert.deepEqual(now, then, `${type}: byte-identical business statements apart from the S8 unknown-cost rewrites`)
       } else if (type === 'sales') {
