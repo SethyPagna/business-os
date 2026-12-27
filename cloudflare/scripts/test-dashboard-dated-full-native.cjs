@@ -133,7 +133,7 @@ const schema = [
   "CREATE TABLE returns(id INTEGER PRIMARY KEY,sale_id INTEGER,created_at TEXT,status TEXT DEFAULT 'completed',return_scope TEXT DEFAULT 'customer',total_refund_usd REAL,owed_reduction_usd REAL DEFAULT 0,refund_currency TEXT,money_precision_version INTEGER NOT NULL DEFAULT 0,calculated_refund_usd REAL,rounding_adjustment_usd REAL NOT NULL DEFAULT 0)",
   'CREATE TABLE return_items(id INTEGER PRIMARY KEY,return_id INTEGER,cost_price_usd REAL,quantity REAL,stock_action TEXT,return_to_stock INTEGER,sale_item_id INTEGER,total_usd REAL,refund_snapshot_json TEXT)',
   'CREATE TABLE delivery_contacts(id INTEGER PRIMARY KEY,name TEXT)',
-  'CREATE TABLE inventory_movements(id INTEGER PRIMARY KEY,created_at TEXT,branch_id INTEGER,user_id INTEGER,movement_type TEXT,quantity REAL,reference_id TEXT,reason TEXT,unit_cost_usd REAL,total_cost_usd REAL,batch_id INTEGER)',
+  'CREATE TABLE inventory_movements(id INTEGER PRIMARY KEY,created_at TEXT,branch_id INTEGER,user_id INTEGER,movement_type TEXT,quantity REAL,reference_id TEXT,reason TEXT,unit_cost_usd REAL,total_cost_usd REAL,batch_id INTEGER,removal_kind TEXT)',
   'CREATE TABLE product_batches(id INTEGER PRIMARY KEY,unit_cost_usd REAL)',
   'CREATE INDEX idx_sales_created_pg ON sales(created_at,id)',
   'CREATE INDEX idx_sale_items_sale_id_pg ON sale_items(sale_id)',
