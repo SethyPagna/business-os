@@ -6,7 +6,7 @@ import { changedFields } from '../lib/audit'
 import { hasPermission, getPermissionTier, getActionTier } from '../lib/permissions'
 import { bumpVersion } from '../lib/cache'
 import { normalizePromotionRule, isRuleActive } from '../lib/promotionRules'
-import { LIVE_RULE_SQL, liveRulesSince, MAX_PRICING_RULE_PRODUCT_BYTES, MAX_PRICING_RULES } from '../lib/saleItemPricing'
+import { LIVE_RULE_SQL, liveRulesSince, MAX_PRICING_RULES, MAX_PRICING_RULES_BYTES, ruleBytesSql } from '../lib/saleItemPricing'
 import { normalizeTypedDate } from '../lib/batchCode'
 import { broadcast } from '../durable-objects/broadcastHub'
 import type { Env } from '../index'
@@ -232,24 +232,27 @@ app.get('/rules', requireReadKey('promotions'), async (c) => {
   })))
 })
 
-// A sale prices against every live rule at once (lib/saleItemPricing.ts), so a rule past the limit, or product lists too long to be part of a sale, would stop sales: they are refused here. An ended or
-// switched-off rule takes no place, a rule that already had its place keeps it, and a list that does not grow is never refused. The conditions are part of the write, so two saves at the same moment
+// A sale prices against every live rule at once (lib/saleItemPricing.ts), so a rule past the limit, or rules too long to be part of a sale, would stop sales: they are refused here. An ended or
+// switched-off rule takes no place, a rule that already had its place keeps it, and one that does not grow is never refused. The conditions are part of the write, so two saves at the same moment
 // cannot pass them together.
 const RULE_IS_LIVE = '(@is_active=1 AND (@ends_at IS NULL OR @ends_at>=@rules_since))'
-const LISTED_BYTES = "length(CAST(COALESCE(product_ids,'') AS BLOB))"
+const STORED_BYTES = ruleBytesSql((name) => name)
+const NEW_BYTES = ruleBytesSql((name) => `@${name}`)
 const RULE_HAS_PLACE = `(NOT ${RULE_IS_LIVE}
         OR EXISTS (SELECT 1 FROM promotion_rules WHERE id=@rule_id AND ${LIVE_RULE_SQL})
         OR (SELECT COUNT(*) FROM promotion_rules WHERE ${LIVE_RULE_SQL})<${MAX_PRICING_RULES})`
-const RULE_LISTS_FIT = `(NOT ${RULE_IS_LIVE}
-        OR length(CAST(@product_ids AS BLOB))<=COALESCE((SELECT ${LISTED_BYTES} FROM promotion_rules WHERE id=@rule_id AND ${LIVE_RULE_SQL}),2)
-        OR length(CAST(@product_ids AS BLOB))+(SELECT COALESCE(SUM(${LISTED_BYTES}),0) FROM promotion_rules WHERE id IS NOT @rule_id AND ${LIVE_RULE_SQL})<=${MAX_PRICING_RULE_PRODUCT_BYTES})`
-const RULE_HAS_ROOM = `${RULE_HAS_PLACE} AND ${RULE_LISTS_FIT}`
+const RULES_FIT = `(NOT ${RULE_IS_LIVE}
+        OR ${NEW_BYTES}<=COALESCE((SELECT ${STORED_BYTES} FROM promotion_rules WHERE id=@rule_id AND ${LIVE_RULE_SQL}),0)
+        OR ${NEW_BYTES}+(SELECT COALESCE(SUM(${STORED_BYTES}),0) FROM promotion_rules WHERE id IS NOT @rule_id AND ${LIVE_RULE_SQL})<=${MAX_PRICING_RULES_BYTES})`
+const RULE_HAS_ROOM = `${RULE_HAS_PLACE} AND ${RULES_FIT}`
 const RULE_LIMIT_REFUSAL = { error: 'There are already 100 promotions switched on. Switch off or delete one first.', code: 'promotion_rule_limit' }
-const RULE_LISTS_REFUSAL = { error: 'The promotions list too many products. Use a category or a brand instead.', code: 'promotion_rule_products' }
+const RULES_TOO_LONG = { error: 'The promotions hold too many products or too much text. Use a category or a brand, or shorter titles.', code: 'promotion_rule_products' }
+
+const roomOf = ({ is_active, ends_at, title, category, brand, product_ids }: ReturnType<typeof normalizeRuleWrite>, ruleId: number | null) => ({ is_active, ends_at, title, category, brand, product_ids, rules_since: liveRulesSince(), rule_id: ruleId })
 
 async function ruleRoomRefusal(db: PromotionDb, params: Record<string, unknown>): Promise<{ error: string; code: string } | null> {
-  const row = await db.prepare(`SELECT ${RULE_HAS_PLACE} AS place, ${RULE_LISTS_FIT} AS fits`).get<{ place: number; fits: number }>(params)
-  return row?.place === 0 ? RULE_LIMIT_REFUSAL : row?.fits === 0 ? RULE_LISTS_REFUSAL : null
+  const row = await db.prepare(`SELECT ${RULE_HAS_PLACE} AS place, ${RULES_FIT} AS fits`).get<{ place: number; fits: number }>(params)
+  return row?.place === 0 ? RULE_LIMIT_REFUSAL : row?.fits === 0 ? RULES_TOO_LONG : null
 }
 
 app.post('/rules', requireAction('promotions', 'manage'), async (c) => {
@@ -260,7 +263,7 @@ app.post('/rules', requireAction('promotions', 'manage'), async (c) => {
   const input = normalizeRuleWrite(body)
   const error = ruleWriteError(input, body)
   if (error) return c.json({ error }, 400)
-  if (listsTooMany(input)) return c.json(RULE_LISTS_REFUSAL, 400)
+  if (listsTooMany(input)) return c.json(RULES_TOO_LONG, 400)
   const db = getDb(c.env)
   const receipt: Receipt = {
     key: { actorId: Number(user.id), action: 'create', entity: 'promotion_rule', requestId: requestId.id },
@@ -269,7 +272,7 @@ app.post('/rules', requireAction('promotions', 'manage'), async (c) => {
   const respond: Responder = (row, entityId) => c.json(row ?? { id: entityId, replayed: true })
   const prior = await replayFromReceipt(c, db, receipt, 'promotion_rules', respond)
   if (prior) return prior
-  const room = { is_active: input.is_active, ends_at: input.ends_at, product_ids: input.product_ids, rules_since: liveRulesSince(), rule_id: null }
+  const room = roomOf(input, null)
   const results = await db.batch([
     {
       sql: `INSERT INTO promotion_rules (
@@ -316,7 +319,8 @@ app.put('/rules/:id', requireAction('promotions', 'manage'), async (c) => {
   const input = normalizeRuleWrite(body)
   const error = ruleWriteError(input, body)
   if (error) return c.json({ error }, 400)
-  if (listsTooMany(input)) return c.json(RULE_LISTS_REFUSAL, 400)
+  // Switching a rule off is never refused.
+  if (input.is_active && listsTooMany(input)) return c.json(RULES_TOO_LONG, 400)
   const db = getDb(c.env)
   const receipt: Receipt = {
     key: { actorId: Number(user.id), action: 'update', entity: 'promotion_rule', requestId: requestId.id },
@@ -336,7 +340,7 @@ app.put('/rules/:id', requireAction('promotions', 'manage'), async (c) => {
   // search (the promoted-first ordering lives inside them).
   const change = changedFields(current, input as Record<string, unknown>, { keys: Object.keys(input) })
   if (!change) return c.json(current)
-  const room = { is_active: input.is_active, ends_at: input.ends_at, product_ids: input.product_ids, rules_since: liveRulesSince(), rule_id: id }
+  const room = roomOf(input, id)
   const results = await db.batch([
     {
       sql: `UPDATE promotion_rules SET

@@ -160,33 +160,74 @@ async function main() {
   clear()
   const ids = (from, count) => Array.from({ length: count }, (_, index) => from + index)
   const ofProducts = (count, from = 10_000) => ({ scope_type: 'products', category: null, product_ids: ids(from, count) })
-  const TOO_MANY = { error: 'The promotions list too many products. Use a category or a brand instead.', code: 'promotion_rule_products' }
+  const TOO_MANY = { error: 'The promotions hold too many products or too much text. Use a category or a brand, or shorter titles.', code: 'promotion_rule_products' }
   const single = await create({ ...ofProducts(201), title: 'Long' })
   assert.deepEqual([single.status, single.body, total()], [400, TOO_MANY, 0], '201 products: refused, not cut to 200')
-  for (let index = 0; index < 19; index += 1) assert.equal((await create({ ...ofProducts(200, 10_000 + index * 200), title: `List ${index}` })).status, 200)
+  // A rule of 200 five-digit products takes 1,201 bytes for its list and at most 430 and its texts for the rest.
+  const LISTS = 30
+  for (let index = 0; index < LISTS; index += 1) assert.equal((await create({ ...ofProducts(200, 10_000 + index * 200), title: `List ${index}` })).status, 200, `list ${index}`)
   const before = [total(), bumps]
   const over = await create({ ...ofProducts(200, 20_000), title: 'Too much' })
   assert.deepEqual([over.status, over.body], [409, TOO_MANY])
+  assert.equal((await create({ title: 'ប្រូម៉ូសិន'.repeat(12), category: 'ប្រភេទ'.repeat(30) })).body.code, 'promotion_rule_products', 'long texts count too')
   assert.deepEqual([total(), bumps], before, 'a refusal writes nothing')
-  assert.equal((await create({ ...ofProducts(190, 20_000), title: 'Fits' })).status, 200)
-  assert.equal((await create({ title: 'Whole category' })).status, 200, 'a category lists no product')
+  assert.equal((await create({ ...ofProducts(20, 20_000), title: 'Fits' })).status, 200)
   assert.equal((await create({ ...ofProducts(200, 20_000), title: 'Off', is_active: 0 })).status, 200, 'a rule that is off')
   const change = (title, extra) => { const one = base.prepare('SELECT * FROM promotion_rules WHERE title = ?').get([title]); return update(one, { scope_type: one.scope_type, category: one.category, product_ids: JSON.parse(one.product_ids), ...extra }) }
   assert.equal((await change('Off', { is_active: 1 })).body.code, 'promotion_rule_products', 'switching it on')
   assert.equal((await change('Fits', { product_ids: ids(20_000, 200) })).body.code, 'promotion_rule_products', 'a longer list')
-  assert.equal((await change('Fits', { product_ids: ids(30_000, 190), percent_off: 12 })).status, 200, 'other products, as many')
+  assert.equal((await change('Fits', { product_ids: ids(30_000, 20), percent_off: 12 })).status, 200, 'other products, as many')
   base.prepare("UPDATE promotion_rules SET product_ids = ? WHERE title = 'List 0'").run([JSON.stringify(ids(10_000, 2000))])
   assert.equal((await change('Fits', { percent_off: 13 })).status, 200, 'a shop already past the limit can still edit')
-  assert.equal((await change('Fits', { product_ids: ids(30_000, 100) })).status, 200, 'and shorten a list')
+  assert.equal((await change('Fits', { product_ids: ids(30_000, 10) })).status, 200, 'and shorten a list')
+  assert.equal((await change('List 0', { percent_off: 13 })).status, 400, 'a stored list past 200 is not saved as it is')
+  assert.equal((await change('List 0', { is_active: 0 })).status, 200, 'but it can be switched off')
 
-  // The largest set of lists with 100 rules leaves room for a basket of 100 lines.
-  const product = { id: 99999, category: 'ផលិតផលថែរក្សាស្បែក', brand: 'A brand with a long name', selling_price_usd: 12.34, selling_price_khr: 50600, wholesale_price_usd: 10.11, discount_enabled: 0, discount_type: 'percent',
-    discount_percent: 0, discount_amount_usd: 0, discount_amount_khr: 0, discount_starts_at: null, discount_ends_at: null, discount_label: null, discount_badge_color: null }
-  const rules = Array.from({ length: pricing.MAX_PRICING_RULES }, (_, index) => ({ ...row(first.body.id) ?? base.prepare('SELECT * FROM promotion_rules LIMIT 1').get([]), id: index + 1, product_ids: JSON.stringify(ids(10_000, 38)) }))
-  const bytes = Buffer.byteLength(JSON.stringify({ rules, products: Array(100).fill(product) }))
-  assert.ok(rules.reduce((sum, rule) => sum + rule.product_ids.length, 0) > pricing.MAX_PRICING_RULE_PRODUCT_BYTES * 0.95)
-  assert.ok(bytes < pricing.MAX_PRICING_SNAPSHOT_BYTES * 0.95, `${bytes} bytes for 100 rules and 100 lines`)
-  console.log(`ok  the product lists: at most ${pricing.MAX_PRICING_RULE_PRODUCT_BYTES} bytes together, so 100 rules and 100 lines take ${bytes} of ${pricing.MAX_PRICING_SNAPSHOT_BYTES}`)
+  // What the limit counts is never less than what the rule takes in a sale's capture.
+  const { normalizePromotionRule } = load('lib/promotionRules.ts')
+  const counted = base.prepare(`SELECT ${pricing.ruleBytesSql((name) => `@${name}`)} AS n`)
+  const captured = (one) => Buffer.byteLength(JSON.stringify(pricing.capturePricingRule(normalizePromotionRule(one, 1)))) + 1
+  const TEXTS = ['', 'A', 'ផលិតផលថែរក្សាស្បែក', 'Say "hi" \\ again', 'line\nbreak\ttab', '🌸🌸', 'x'.repeat(120), '"'.repeat(120), '\u0001'.repeat(20)]
+  const stored = (extra) => ({ id: 1234567, title: '', show_title: 0, rule_type: 'quantity_percent', min_quantity: 100000.5, save_usd: 12345.67, save_khr: 123456789, percent_off: 33.333333333, min_spend_usd: 12345.67, min_spend_khr: 123456789, label_style: 'percent', scope_type: 'products',
+    product_ids: '[]', category: null, brand: null, badge_color: '#e11d48', starts_at: '2026-01-01', ends_at: '2026-12-31', is_active: 1, ...extra })
+  for (const title of TEXTS) for (const other of TEXTS) for (const count of [0, 1, 200]) {
+    const one = stored({ title: title.slice(0, 120), category: other, brand: title, product_ids: JSON.stringify(ids(99_990, count)) })
+    const n = counted.get({ title: one.title, category: one.category, brand: one.brand, product_ids: one.product_ids }).n
+    assert.ok(captured(one) <= n, `${captured(one)} bytes in a sale, ${n} counted`)
+  }
+
+  // With the most rules the limit lets through, a basket of 100 lines still has room: measured on the text a sale really stores.
+  const product = (id) => ({ id, category: 'ផលិតផលថែរក្សាស្បែក', categories: 'ផលិតផលថែរក្សាស្បែក', brand: 'Some By Mi', brands: 'Some By Mi', selling_price_usd: 12.34, selling_price_khr: 50600, wholesale_price_usd: 10.11, discount_enabled: 0, discount_type: 'percent',
+    discount_percent: 0, discount_amount_usd: 0, discount_amount_khr: 0, discount_starts_at: null, discount_ends_at: null, discount_label: null, discount_badge_color: null })
+  const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+  const basket = (rules, count) => {
+    const lines = ids(50_000, count).map((id) => ({ line_key: uuid(id), source: 'promotion', product: pricing.capturePricingProduct(product(id)), selling_price_input_usd: null, manual: { type: 'none', value: 0 } }))
+    const pool = { version: 1, pool_key: uuid(1), evaluation_time: new Date().toISOString(), exchange_rate: 4100, rules: rules.map((one) => pricing.capturePricingRule(normalizePromotionRule(one, 1))), lines }
+    const quantities = Object.fromEntries(lines.map((line) => [line.line_key, 1])), amounts = pricing.evaluateCapturedPricingPool(pool, quantities)
+    const allocation = { version: 1, lines: lines.map((line) => ({ line_key: line.line_key, amount: amounts.get(line.line_key).total_usd })), discount_usd: 0, membership_discount_usd: 0, tax_usd: 0 }
+    return Buffer.byteLength(pricing.serializeSaleItemPricing(pool, quantities, lines[0].line_key, allocation))
+  }
+  const fill = (extra) => {
+    const rules = []
+    let used = 0
+    for (let id = 1; id <= pricing.MAX_PRICING_RULES; id += 1) {
+      const one = stored({ id, rule_type: 'percent_off', percent_off: 10, min_quantity: 0, save_usd: 0, save_khr: 0, min_spend_usd: 0, min_spend_khr: 0, ...extra(id) })
+      used += counted.get({ title: one.title, category: one.category, brand: one.brand, product_ids: one.product_ids }).n
+      if (used > pricing.MAX_PRICING_RULES_BYTES) break
+      rules.push(one)
+    }
+    return rules
+  }
+  const SETS = {
+    'long product lists': fill((id) => ({ title: 'Week', product_ids: JSON.stringify(ids(10_000 + id * 200, 200)) })),
+    'short rules': fill((id) => ({ title: 'A', product_ids: JSON.stringify(ids(10_000 + id * 10, 10)) })),
+    'the longest Khmer titles': fill(() => ({ title: 'ប្រូម៉ូសិន'.repeat(12), scope_type: 'category', category: 'ផលិតផលថែរក្សាស្បែក' })),
+  }
+  for (const [label, rules] of Object.entries(SETS)) {
+    const bytes = basket(rules, 100)
+    assert.ok(rules.length >= 30 && bytes <= pricing.MAX_PRICING_SNAPSHOT_BYTES, `${label}: ${bytes}`)
+    console.log(`ok  ${label}: ${rules.length} rules at the limit, a basket of 100 lines takes ${bytes} of ${pricing.MAX_PRICING_SNAPSHOT_BYTES} bytes`)
+  }
   console.log('PASS test-promotion-rule-limit-pure')
 }
 main().catch((error) => { console.error(error); process.exitCode = 1 })

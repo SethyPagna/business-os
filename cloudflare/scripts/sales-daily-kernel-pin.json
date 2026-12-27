@@ -1,6 +1,6 @@
 {
  "version": 15,
- "aggregate": "b1d148525299d2648dca",
+ "aggregate": "dc53e89331c6436ae4fc",
  "history": [
   {
    "version": 1,
@@ -60,7 +60,7 @@
   },
   {
    "version": 15,
-   "aggregate": "b1d148525299d2648dca"
+   "aggregate": "dc53e89331c6436ae4fc"
   }
  ],
  "files": {
@@ -371,7 +371,8 @@
     "const MAX_PRICING_RULES": "28a54be96e3b9167467a",
     "const MAX_PRICING_UNITS": "a03ae07f5aedb5f9d86f",
     "const MAX_PRICING_SNAPSHOT_BYTES": "7a978596785bf0942e36",
-    "const MAX_PRICING_RULE_PRODUCT_BYTES": "93a4d481109b580dac41",
+    "const MAX_PRICING_RULES_BYTES": "e0706e13236eb6af5e0a",
+    "const ruleBytesSql": "0c36916e7a36bf9086e4",
     "const LIVE_RULE_SQL": "4d612bd4f7f319fc8243",
     "const LIVE_RULES_SQL": "8cd7c4f3e2e7fcaedb82",
     "const liveRulesSince": "8396ab8b604845b73c67",

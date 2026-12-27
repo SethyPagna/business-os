@@ -10,8 +10,11 @@ export const MAX_PRICING_LINES = 200
 export const MAX_PRICING_RULES = 100
 export const MAX_PRICING_UNITS = 10_000
 export const MAX_PRICING_SNAPSHOT_BYTES = 128_000
-/** All product lists of the live rules together (about 4,800 products). They are part of every sale's capture, so without a limit of their own they fill the 128,000 bytes and large baskets are refused. */
-export const MAX_PRICING_RULE_PRODUCT_BYTES = 24_000
+/** All live rules together. They are part of every sale's capture, so without a limit of their own they fill the 128,000 bytes and large baskets are refused; with it a basket of 100 lines has room. */
+export const MAX_PRICING_RULES_BYTES = 50_000
+/** What one rule adds to a capture: its texts and product list as they are written there, and never more than this for everything else. `of` names a value of the rule: a column, or a bound value. */
+export const ruleBytesSql = (of: (name: string) => string): string =>
+  `(430+${['title', 'category', 'brand'].map((name) => `length(CAST(json_quote(COALESCE(${of(name)},'')) AS BLOB))`).join('+')}+length(CAST(COALESCE(${of('product_ids')},'') AS BLOB)))`
 
 // Which promotion rules can still price a sale. A rule that has ended stays switched on (the page shows it as Ended), so counting every switched-on rule let the promotions of past years fill the limit,
 // and the rule past the limit stopped every sale.
