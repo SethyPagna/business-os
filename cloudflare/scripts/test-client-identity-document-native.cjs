@@ -1,7 +1,7 @@
 'use strict'
-// The REAL Worker (src/index.ts in workerd) in front of the REAL build
-// (frontend/dist, with its _headers) under the [assets] settings of each
-// wrangler config. HTMLRewriter and the asset layer exist only inside workerd.
+// The REAL Worker (src/index.ts in workerd) and the real asset layer under the
+// [assets] settings of each wrangler config. HTMLRewriter and the asset layer
+// exist only inside workerd.
 //
 // - the first shop serves what it served before, on both hosts (literals below)
 // - a deployment without settings serves nothing of the first shop, anywhere
@@ -9,15 +9,33 @@
 // - every address that answers with the app document goes through the Worker
 //
 // No D1, KV or R2 is bound: a document or manifest that read one would fail.
-// Build the frontend first. Run (from cloudflare/):
+// The assets are a folder of this test's own, made from the committed
+// frontend/index.html and frontend/public: no build is read, because a release
+// runs the Worker tests before it builds. What only a build can show is in
+// frontend/tests/builtDocumentIdentity.test.ts. Run (from cloudflare/):
 //   node scripts/test-client-identity-document-native.cjs
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const { wranglerVars, wranglerStringArray, wranglerString } = require('./harness/wrangler_vars.cjs')
 
 const root = path.resolve(__dirname, '..')
-const dist = path.join(root, '..', 'frontend', 'dist')
+const frontend = path.join(root, '..', 'frontend')
+const MADE_UP = ['assets/made-up-AbCd1234.js', 'assets/made-up-AbCd1234.css']
+// Set by main(): the folder the asset layer serves in this run.
+let site = ''
+
+function makeSite() {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-assets-'))
+  fs.cpSync(path.join(frontend, 'public'), folder, { recursive: true })
+  fs.copyFileSync(path.join(frontend, 'index.html'), path.join(folder, 'index.html'))
+  fs.mkdirSync(path.join(folder, 'assets'), { recursive: true })
+  for (const file of MADE_UP) fs.writeFileSync(path.join(folder, file), '/* made up */\n')
+  // The build writes this list; its content is not read here.
+  fs.writeFileSync(path.join(folder, 'business-os-precache.json'), '[]\n')
+  return folder
+}
 
 const SHOP = 'leangbeauty.com'
 const STAFF = 'admin.leangbeauty.com'
@@ -168,7 +186,7 @@ async function boot(script, config, vars, assetOverrides = {}) {
     compatibilityDate: wranglerString('compatibility_date', config),
     compatibilityFlags: wranglerStringArray('compatibility_flags', config),
     assets: {
-      directory: dist,
+      directory: site,
       binding: wranglerString('binding', config) && 'STATIC_ASSETS',
       routerConfig: {
         has_user_worker: true,
@@ -284,17 +302,17 @@ async function assertSecondShop(script) {
   }
 }
 
-// The start script is allowed by the fingerprint of its built text, so no shop
-// may be served another one; pictures and manifests come from the shop's own address.
+// The page policy may name the start script by its text's fingerprint, so no
+// shop may be served another one; pictures and manifests come from the shop's own address.
 async function assertSameScriptsAndOwnAddresses(script) {
-  const built = inlineScripts(fs.readFileSync(path.join(dist, 'index.html'), 'utf8').replace(/\r\n/g, '\n'))
+  const built = inlineScripts(fs.readFileSync(path.join(site, 'index.html'), 'utf8').replace(/\r\n/g, '\n'))
   assert.ok(built.some((text) => text.includes('setInitialBusinessOsRoute')), 'the start script was read')
   for (const [vars, hosts] of [[wranglerVars('wrangler.toml'), [SHOP, STAFF]], [SECOND, ['mart.example', 'admin.mart.example']], [{ PLAN_TIER: 'free' }, ['shop.example', 'admin.shop.example']]]) {
     const mf = await boot(script, 'wrangler.toml', vars)
     try {
       for (const host of hosts) {
         const { text } = await get(mf, `https://${host}/`)
-        assert.deepEqual(inlineScripts(text).map((s) => s.replace(/\r\n/g, '\n')), built, `${host}: every inline script is the built one`)
+        assert.deepEqual(inlineScripts(text).map((s) => s.replace(/\r\n/g, '\n')), built, `${host}: every inline script is the file's own`)
         assert.ok(text.indexOf('name="business-os-identity"') < text.indexOf('setInitialBusinessOsRoute'), `${host}: the identity stands before the start script`)
         const head = headOf(text)
         for (const [key, value] of Object.entries(head)) {
@@ -314,7 +332,7 @@ async function assertSameScriptsAndOwnAddresses(script) {
 
 // If the document step fails, the asset layer's answer goes out as it was produced.
 async function assertFailureHandsBackTheAsset() {
-  const raw = fs.readFileSync(path.join(dist, 'index.html'), 'utf8')
+  const raw = fs.readFileSync(path.join(site, 'index.html'), 'utf8')
   for (const [label, line] of [
     ['before the asset is asked', 'let hash = 0x811c9dc5'],
     ['after the asset answered', "const etag = response.headers.get('etag')"],
@@ -330,7 +348,7 @@ async function assertFailureHandsBackTheAsset() {
       for (const route of ['/', '/index.html', '/pos', '/mistyped']) {
         const served = await get(mf, `https://${SHOP}${route}`)
         assert.equal(served.status, 200, `${label} ${route}`)
-        assert.equal(served.text, raw, `${label} ${route}: the built file, unchanged`)
+        assert.equal(served.text, raw, `${label} ${route}: the file, unchanged`)
         assert.match(served.headers.get('etag'), /^(W\/)?"[0-9a-f]+"$/, `${label} ${route}: the file's own ETag`)
       }
     } finally {
@@ -383,7 +401,7 @@ async function assertOnlyPagesGetTheDocument(script) {
     assert.match((await get(mf, `https://${SHOP}/robots.txt`)).text, /Sitemap: https:\/\/leangbeauty\.com\/sitemap\.xml/)
     assert.equal((await get(mf, `https://${STAFF}/robots.txt`)).text, 'User-agent: *\nDisallow: /\n')
     // Files are still the asset layer's own.
-    for (const file of ['/sw.js', '/leang-cosmetics-icon-192-v2.png', '/business-os-precache.json']) {
+    for (const file of ['/sw.js', '/leang-cosmetics-icon-192-v2.png', '/business-os-precache.json', ...MADE_UP.map((name) => `/${name}`)]) {
       assert.equal((await get(mf, `https://${SHOP}${file}`, { accept: '*/*' })).status, 200, file)
     }
   } finally {
@@ -414,7 +432,7 @@ async function assertNoLongLived404AndSameAnswers(script) {
     const out = {}
     try {
       for (const host of [SHOP, STAFF]) {
-        for (const route of [...MISSING, ...APP_ROUTES, '/manifest.json', '/portal-manifest.json', '/robots.txt', '/sitemap.xml', '/sw.js']) {
+        for (const route of [...MISSING, ...APP_ROUTES, `/${MADE_UP[0]}`, '/manifest.json', '/portal-manifest.json', '/robots.txt', '/sitemap.xml', '/sw.js']) {
           for (const method of ['GET', 'HEAD']) {
             const served = await get(mf, `https://${host}${route}`, { accept: '*/*' }, method)
             out[`${method} ${host}${route}`] = `${served.status} ${served.headers.get('cache-control')} ${served.text}`
@@ -550,12 +568,10 @@ async function measure(script) {
 }
 
 async function main() {
-  const built = path.join(dist, 'index.html')
-  assert.ok(fs.existsSync(built) && fs.readFileSync(built, 'utf8').includes('business-os-identity'), 'build the frontend first: frontend/dist is missing or older than this change')
   for (const config of ['wrangler.toml', 'wrangler.free.toml']) assert.equal(wranglerString('not_found_handling', config), 'none', config)
 
   const script = await bundle()
-  assert.doesNotMatch(fs.readFileSync(built, 'utf8'), FIRST_SHOP, 'the built document names no shop')
+  assert.doesNotMatch(fs.readFileSync(path.join(site, 'index.html'), 'utf8'), FIRST_SHOP, 'the committed document names no shop')
   for (const config of ['wrangler.toml', 'wrangler.free.toml']) await assertFirstShop(script, config)
   console.log('  ok  the first shop serves the head, loading titles and manifests it served before, under both configs')
   await assertOnlyPagesGetTheDocument(script)
@@ -577,7 +593,16 @@ async function main() {
   await measure(script)
 }
 
-main().then(() => console.log('PASS test-client-identity-document-native')).catch((error) => {
+async function inOwnFolder() {
+  site = makeSite()
+  try {
+    await main()
+  } finally {
+    fs.rmSync(site, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+}
+
+inOwnFolder().then(() => console.log('PASS test-client-identity-document-native')).catch((error) => {
   console.error(error)
   process.exitCode = 1
 })
