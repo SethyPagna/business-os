@@ -269,6 +269,17 @@ export function withUpdates<T extends object>(snapshot: T, updates: ProductUpdat
 // Restorable fields buildProductWritePayload does not carry: without them an Undo left a discount or expiry on.
 const RESTORE_EXTRA_FIELDS = ['discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_label', 'discount_badge_color', 'discount_starts_at', 'discount_ends_at', 'expiry_date', 'expiry_alert_days']
 
+// The other products a carried rename renamed, as the server listed them with the names they had: Undo gives each its own
+// back, only while it still holds the new one. Null when the server listed none, so no Undo can put them all back.
+export function carriedRenameSnapshots(rows: unknown, editedId: number, newName: unknown): { before: ProductRecord[]; after: ProductRecord[] } | null {
+  if (!Array.isArray(rows)) return null
+  const others = (rows as Array<{ id?: unknown; name?: unknown }>).filter((row) => Number(row?.id) > 0 && Number(row.id) !== editedId)
+  return {
+    before: others.map((row) => ({ id: Number(row.id), name: String(row.name ?? '') }) as ProductRecord),
+    after: others.map((row) => ({ id: Number(row.id), name: String(newName ?? '') }) as ProductRecord),
+  }
+}
+
 // One Undo or Redo of one product: only what the action changed (`only` narrows it to the fields the action sent), the
 // values to put back, and in `seen` the values the action wrote. Null when there is nothing to put back.
 export function buildProductRestorePayload(
