@@ -93,6 +93,8 @@ export interface StockActionPlan {
   branchActions: BranchStockAction[]
   /** An earlier row of the same day states another count for this product and branch. */
   contradicts?: { rowNumber: number; branchId: number }
+  /** A count of a past day that is smaller than what went out after it. */
+  soldSince?: { branchId: number; counted: number; out: number }
   /**
    * Human-readable reasons this row cannot be applied unattended. A
    * non-empty list means the review screen must show the row and the whole
@@ -326,6 +328,8 @@ export function resolveStockActions(
   identityKeyOf: (row: StockActionRow) => string,
   // A row that will not be written (an unreadable cell, a refusal): the rows after it meet the stock as it was.
   willBeWritten: (row: StockActionRow, plan: StockActionPlan) => boolean = () => true,
+  // A count of a past day: what came in (+) and went out (-) after that day, which the count does not hold. Null: counted today.
+  movedSince: (row: StockActionRow, branchId: number) => number | null = () => null,
 ): StockActionResolution {
   // current stock keyed per (productKey, branchId)
   const currentByProductBranch = new Map<string, Map<number, number>>()
@@ -344,22 +348,27 @@ export function resolveStockActions(
     const key = identityKeyOf(row)
     const branchMap = currentByProductBranch.get(key) ?? new Map<number, number>()
     currentByProductBranch.set(key, branchMap)
-    const plan = resolveRowStockAction(row, branchMap, mode)
+    if (mode !== 'reconcile') { planOf.set(row, resolveRowStockAction(row, branchMap, mode)); continue }
+    const figures = row.branchValues.map((entry) => ({ ...entry, counted: entry.value, moved: movedSince(row, entry.branchId) }))
+      .map((entry) => ({ ...entry, value: entry.moved == null ? entry.counted : roundQty(entry.counted + entry.moved) }))
+    const plan = resolveRowStockAction({ ...row, branchValues: figures.map(({ branchId, value }) => ({ branchId, value })) }, branchMap, mode)
     planOf.set(row, plan)
-    if (mode !== 'reconcile') continue
+    const short = figures.find((entry) => entry.value < 0)
+    if (short) plan.soldSince = { branchId: short.branchId, counted: short.counted, out: roundQty(-short.moved!) }
     // Two different counts of one day cannot both be true. Typed sales may follow each other.
     const other = parseStockAction(row.action).kind === 'sale' ? undefined : row.branchValues.map((entry) => ({ entry, earlier: counted.get(`${key}|${entry.branchId}`) }))
       .find(({ entry, earlier }) => earlier && earlier.row.date === row.date && earlier.value !== entry.value)
     if (other) plan.contradicts = { rowNumber: other.earlier!.row.rowNumber, branchId: other.entry.branchId }
-    if (plan.contradicts || !willBeWritten(row, plan)) continue
-    for (const entry of row.branchValues) {
+    if (plan.contradicts || plan.soldSince || !willBeWritten(row, plan)) continue
+    for (const entry of figures) {
       const at = `${key}|${entry.branchId}`
       const fall = plan.branchActions.find((action) => action.branchId === entry.branchId && action.direction === 'lower')
       const earlier = counted.get(at)
       if (earlier) delete earlier.fall?.target
-      else if (fall) fall.target = entry.value
+      // Only a count of today is the figure to end at; of a past day the difference is written, whatever is sold meanwhile.
+      else if (fall && entry.moved == null) fall.target = entry.value
       branchMap.set(entry.branchId, entry.value)
-      counted.set(at, { row, value: entry.value, fall: earlier ? undefined : fall })
+      counted.set(at, { row, value: entry.counted, fall: earlier ? undefined : fall })
     }
   }
   const plans = rows.map((row) => planOf.get(row)!)

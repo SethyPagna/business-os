@@ -3,7 +3,10 @@
 // logical branches, and their current stock are read. This avoids the old
 // import anti-pattern of loading the entire catalog on every chunk.
 
+import { normalizeToIsoDate } from './batchCode'
+import { businessToday } from './businessDateWindow'
 import type { D1Compat } from './db'
+import { readMovedLater } from './stockMovedLater'
 import { buildInClause, chunkForBinding } from './sqlBinding'
 import { IMPORT_BRANCH_COLUMNS_SQL, importBranchRedirectTarget, indexCanonicalImportBranches, type CanonicalImportBranchRow } from './importBranchAuthority'
 import { normalizeSearchText } from './searchMatch'
@@ -149,9 +152,16 @@ export async function classifyUnifiedStockActions(
     }
   }
 
+  // A count of a past day does not hold what moved after it (read only when the sheet has such a day).
+  const mode = getUnifiedStockMode(policyJson)
+  const today = businessToday()
+  const earliest = mode === 'reconcile' ? rows.reduce((date, row) => { const day = normalizeToIsoDate(String(row.date ?? ''), 'month-first'); return day && day < date ? day : date }, today) : today
+  const movedLater = earliest < today && productIds.length && branchIds.length
+    ? { today, rows: await readMovedLater(db, productIds, branchIds, earliest, false) } : null
+
   // A column addressed to a retired branch lands only on the branch the operator confirmed when the job was
   // approved (CUTOVER-LR); until then the successor is a preview and apply refuses the row.
-  return resolveUnifiedStockImportRows(rows, getUnifiedStockMode(policyJson), products, branches, currentStock,
-    { redirectTarget: importBranchRedirectTarget(policyJson) })
+  return resolveUnifiedStockImportRows(rows, mode, products, branches, currentStock,
+    { redirectTarget: importBranchRedirectTarget(policyJson) }, movedLater)
     .map(resultFromResolved)
 }

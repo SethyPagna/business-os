@@ -49,6 +49,7 @@ const subject = loadCompiled('stockActionImport.ts', {
   './batchCode': batchCode,
   './importNumbers': importNumbers,
   './importQuantities': loadCompiled('importQuantities.ts', {}),
+  './datedStockCountImport': loadCompiled('datedStockCountImport.ts', {}),
   './stockActionResolver': resolver,
   './productDetailRule': productDetailRule,
 })
@@ -250,6 +251,10 @@ const catalog = loadCompiled('stockActionCatalog.ts', {
   './searchMatch': searchMatch,
   './productIdentity': productIdentity,
   './stockActionImport': subject,
+  './batchCode': batchCode,
+  './businessDateWindow': loadCompiled('businessDateWindow.ts', {}),
+  // Asked only for a counted sheet of a past day; test-exact-import-sheet-past-day.cjs runs it for real.
+  './stockMovedLater': { readMovedLater: async () => [] },
 })
 
 const seenSql = []

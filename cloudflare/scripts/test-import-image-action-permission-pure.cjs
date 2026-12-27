@@ -196,7 +196,7 @@ function loadImportRoute(state) {
     '../lib/media': media,
     '../lib/importEngine': importEngine,
     '../lib/productImagePermission': productImagePermission,
-    '../lib/importStockPlan': loadTs('lib/importStockPlan.ts'),
+    '../lib/importStockPlan': loadTs('lib/importStockPlan.ts', { './businessDateWindow': loadTs('lib/businessDateWindow.ts'), './stockMovedLater': { readMovedLater: async () => [] } }),
     '../lib/importLifecycleGate': {
       canEditImportDecisions: () => true,
       canReplaceImportCsv: () => true,

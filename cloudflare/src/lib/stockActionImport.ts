@@ -10,6 +10,7 @@ import { indexCanonicalImportBranches, resolveImportBranchRequest, type Canonica
 // this path cannot reach a different verdict from the create/edit guard, the
 // Conflicts sweep, the merge tool or the client's own sheet review.
 import { identityBarcodeKey, identityBarcodeClassKey, barcodeIdentityMatches } from './productDetailRule'
+import { DatedCountSoldSinceError, type StockMovedOnDay } from './datedStockCountImport'
 import { foldNativeDigits } from './searchMatch'
 import {
   isKnownStockAction,
@@ -212,6 +213,8 @@ export function resolveUnifiedStockImportRows(
   currentStock: UnifiedStockCurrent[],
   // The landing branch the operator confirmed for a column addressed to a retired branch (CUTOVER-LR).
   branchOptions: ImportBranchRequestOptions = {},
+  // For counts of past days: what moved after the earliest of them, and which day is today.
+  movedLater: { today: string; rows: readonly StockMovedOnDay[] } | null = null,
 ): UnifiedStockResolvedRow[] {
   const branchIndex = indexCanonicalImportBranches(branches)
   const branchForSlot = (slot: 'shop' | 'warehouse' | 'store') => resolveImportBranchRequest(branchIndex, slot, branchOptions)
@@ -363,8 +366,22 @@ export function resolveUnifiedStockImportRows(
   })
 
   const provisionalByRow = new Map(provisional.map((row) => [row.rowNumber, row]))
-  const refusalOf = (plan: StockActionPlan, refs: UnifiedStockResolvedRow['branchRefs']): string | null => {
+  const movedOn = new Map<string, StockMovedOnDay[]>()
+  for (const entry of movedLater?.rows ?? []) {
+    const pair = `${entry.productId}|${entry.branchId}`
+    movedOn.set(pair, [...(movedOn.get(pair) ?? []), entry])
+  }
+  const movedSince = (row: StockActionRow, branchId: number): number | null => {
+    const productId = provisionalByRow.get(row.rowNumber)?.productId
+    if (!movedLater || productId == null || !row.date || row.date >= movedLater.today) return null
+    return (movedOn.get(`${productId}|${branchId}`) ?? []).reduce((sum, entry) => (entry.day > row.date ? sum + Number(entry.quantity) : sum), 0)
+  }
+  const refusalOf = (plan: StockActionPlan, read: UnifiedStockResolvedRow): string | null => {
+    const refs = read.branchRefs
     const nameOf = (branchId: number) => String(branches.find((entry) => Number(entry.id) === branchId)?.name ?? '').trim()
+    if (plan.soldSince) {
+      return new DatedCountSoldSinceError({ product: read.productName || read.identifier, branch: nameOf(plan.soldSince.branchId), date: read.date, count: plan.soldSince.counted, out: plan.soldSince.out }).message
+    }
     if (plan.contradicts) return `Row ${plan.contradicts.rowNumber} already counts this product at ${nameOf(plan.contradicts.branchId)}. Keep one count per product and branch.`
     return unknownBranchRefusal(plan, refs) ?? planRefusal(plan, (branchId) => {
       const branch = branches.find((entry) => Number(entry.id) === branchId)
@@ -373,8 +390,8 @@ export function resolveUnifiedStockImportRows(
   }
   const resolution = resolveStockActions(stockRows, current, mode, (row) => provisionalByRow.get(row.rowNumber)?.identityKey || `row:${row.rowNumber}`, (row, plan) => {
     const read = provisionalByRow.get(row.rowNumber)
-    return Boolean(read) && !read!.errors.length && !(read!.productId == null && read!.conflicts.length > 0) && !refusalOf(plan, read!.branchRefs)
-  })
+    return Boolean(read) && !read!.errors.length && !(read!.productId == null && read!.conflicts.length > 0) && !refusalOf(plan, read!)
+  }, movedSince)
   const planByRow = new Map(resolution.plans.map((plan) => [plan.rowNumber, plan]))
   return provisional.map((row) => {
     // An ambiguous catalog identity is reviewable, but never actionable.
@@ -383,7 +400,7 @@ export function resolveUnifiedStockImportRows(
     // can provide the exact product; until then apply must have no plan.
     const unresolvedIdentity = row.productId == null && row.conflicts.length > 0
     const plan = row.errors.length || unresolvedIdentity ? null : planByRow.get(row.rowNumber) || null
-    const refusal = plan ? refusalOf(plan, row.branchRefs) : null
+    const refusal = plan ? refusalOf(plan, row) : null
     if (refusal) return { ...row, plan: null, errors: [refusal], refusedAlone: true }
     return { ...row, plan, conflicts: [...row.conflicts, ...(plan?.conflicts || [])] }
   })

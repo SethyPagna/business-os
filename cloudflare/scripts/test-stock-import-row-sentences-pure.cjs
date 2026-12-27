@@ -45,6 +45,7 @@ const subject = loadCompiled('stockActionImport.ts', {
   './batchCode': batchCode,
   './importNumbers': importNumbers,
   './importQuantities': loadCompiled('importQuantities.ts', {}),
+  './datedStockCountImport': loadCompiled('datedStockCountImport.ts', {}),
   './stockActionResolver': resolver,
   './productDetailRule': productDetailRule,
 })
@@ -89,6 +90,9 @@ const [, secondCount] = counted([{ shop: '5' }, { shop: '6' }])
 assert.deepStrictEqual([secondCount.plan, secondCount.errors], [null, [fill(en.import_duplicate_count_row, { row: 2, branch: 'Shop' })]], 'en.import_duplicate_count_row')
 const [unknownWord] = counted([{ shop: '5', action: 'broken' }], 'direct')
 assert.deepStrictEqual([unknownWord.plan, unknownWord.errors], [null, [fill(en.stock_import_action_unknown, { action: 'broken' })]], 'en.stock_import_action_unknown')
+const [soldSince] = subject.resolveUnifiedStockImportRows([{ name: 'Serum', barcode: 'ABC', date: '08/27/2026', shop: '3' }], 'reconcile', [serum], branches,
+  [{ productId: 10, branchId: 1, quantity: 2 }], {}, { today: '2026-08-29', rows: [{ productId: 10, branchId: 1, day: '2026-08-28', quantity: -5 }] })
+assert.deepStrictEqual([soldSince.plan, soldSince.errors], [null, [fill(en.dated_count_sold_since, { product: 'Serum', branch: 'Shop', count: 3, date: '2026-08-27', out: 5 })]], 'en.dated_count_sold_since')
 
 // 6. A drop at a branch that does not sell, and a column that names no active branch.
 const noSale = resolve([{ name: 'Serum', barcode: 'ABC', warehouse: '1', date: '08/27/2026', action: 'sale' }], [serum])[0]
