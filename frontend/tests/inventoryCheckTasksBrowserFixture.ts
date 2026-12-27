@@ -22,10 +22,13 @@ export const tasksFixtureSource = String.raw`
   window.__calls = []
   const km1 = language === 'km'
   const branchName = km1 ? 'សាខាសាកល្បងឈ្មោះវែងបំផុតមួយ' : 'Synthetic long branch name'
+  // branches=2: a second, shortly named branch with one task and one count of its own.
+  const branches = [{ id: 1, name: branchName }, ...(params.get('branches') === '2' ? [{ id: 2, name: km1 ? 'សាខាពីរ' : 'Second' }] : [])]
+  const branchOf = id => branches.length > 1 && id === 2 ? branches[1] : branches[0]
   const longTitle = km1 ? 'រាប់ទឹកអប់ធ្នើទីមួយ ផលិតផលសាកល្បងឈ្មោះវែងបំផុត' : 'Shelf one perfumes with a really long task title'
   const names = ['ទឹកអប់ក្លិនផ្កាម្លិះធម្មជាតិ ១០០មីលីលីត្រ ផលិតផលសាកល្បងឈ្មោះវែង', 'Synthetic long product name for the narrow phone layout check 100ml']
   const rowOf = id => ({ id, name: (km1 ? names[0] : names[1]) + ' ' + id, unit: 'pcs', barcode: '88500011' + String(10000 + id), brand: km1 ? 'ម៉ាកសាកល្បង' : 'Synthetic brand', category: km1 ? 'ប្រភេទសាកល្បង' : 'Synthetic category', stock_quantity: 8,
-    branch_stock: [{ branch_id: 1, branch_name: branchName, quantity: 8 }] })
+    branch_stock: branches.map(branch => ({ branch_id: branch.id, branch_name: branch.name, quantity: 8 })) })
   const taskIds = { t1: [1, 3, 5, 7], t2: [9, 10, 11, 12], t3: [2, 4, 6, 8], t4: [13, 14, 15, 16, 17, 18, 19, 20, 21, 22], t5: [13, 14, 15, 16, 17, 18, 19, 20, 21, 22] }
   const admin = role === 'admin'
   const row = (id, over) => ({ id, branch_id: 1, title: '', status: 'open', revision: 0, issued_at: '2026-11-18T03:00:00.000Z', ...(admin ? { issued_by: 'boss' } : {}), closed_at: null, total: 4, done: 0, removed: 0,
@@ -34,7 +37,7 @@ export const tasksFixtureSource = String.raw`
   const legacyTask = row('t5', { status: 'closed', total: 10, done: 5, closed_at: '2026-11-19T04:00:00.000Z', can_pickup: false, can_close: false, revision: 5 })
   const board = boardKind === 'empty' ? [] : [
     row('t1', { title: longTitle }),
-    row('t2', { picked_up_by: 'dara', picked_up_at: '2026-11-19T01:00:00.000Z', can_pickup: false, can_release: admin, revision: 2 }),
+    row('t2', { branch_id: branches.length > 1 ? 2 : 1, picked_up_by: 'dara', picked_up_at: '2026-11-19T01:00:00.000Z', can_pickup: false, can_release: admin, revision: 2 }),
     row('t3', { done: 1, picked_up_by: role === 'admin' ? 'boss' : 'sok', picked_up_at: '2026-11-19T02:00:00.000Z', mine: true, can_pickup: false, can_release: true, revision: 3, pickup_session_id: 'pickup-1' }),
     ...(boardKind === 'closed' || boardKind === 'closedboth' ? [closedTask] : []),
     ...(boardKind === 'closedboth' ? [legacyTask] : []),
@@ -46,10 +49,13 @@ export const tasksFixtureSource = String.raw`
     if (!url.pathname.startsWith('/api/')) return nativeFetch(input, init)
     window.__calls.push(((init && init.method) || 'GET') + ' ' + url.pathname + url.search)
     const p = url.pathname
-    if (p === '/api/branches') return respond([{ id: 1, name: branchName, is_active: 1 }])
+    if (p === '/api/branches') return respond(branches.map(branch => ({ ...branch, is_active: 1 })))
     if (p === '/api/inventory/reasons') return respond({ items: [{ id: 1, type: 'adjust', label: 'Shelf mismatch' }] })
     if (p === '/api/inventory-checks/tasks' && init && init.method === 'POST' && params.get('refuse') === 'limit') return respond({ open: 10, limit: 10, error: 'inventory_check_task_limit', code: 'inventory_check_task_limit' }, 409)
-    if (p === '/api/inventory-checks/tasks') return respond({ branchId: 1, version: 'k1', items: board, capabilities: { issue: admin, work: true, maxProducts: 300, maxOpenTasks: Number(params.get('cap')) || 30 } })
+    if (p === '/api/inventory-checks/tasks') {
+      const asked = String(url.searchParams.get('branchId') || '1').split(',').map(Number), several = asked.length > 1
+      return respond({ branchId: asked[0], ...(several ? { branchIds: asked } : {}), version: 'k1', items: branches.length > 1 ? board.filter(entry => asked.includes(entry.branch_id)) : board, capabilities: { issue: admin && !several, work: true, maxProducts: 300, maxOpenTasks: Number(params.get('cap')) || 30 } })
+    }
     // One task's details, in the Worker's shape (GET /tasks/:id): the sheet reads them for a counted or closed task, and for History.
     if (p.startsWith('/api/inventory-checks/tasks/') && ((init && init.method) || 'GET') === 'GET') {
       const task = board.find(entry => entry.id === p.slice('/api/inventory-checks/tasks/'.length))
@@ -69,7 +75,7 @@ export const tasksFixtureSource = String.raw`
       const made = (id, over) => ({ id, branch_id: 1, created_by: 7, title: '', status: 'closed', revision: 1, started_at: '2026-11-20T02:00:00.000Z', updated_at: '2026-11-20T03:00:00.000Z', closed_at: '2026-11-20T03:00:00.000Z', scope: { membership: 'submission' }, branch_name: branchName, creator_name: 'sokvannak', progress: { total: 24, done: 22, issue: 2, unstarted: 0 }, ...over })
       const counts = params.get('counts') === '1'
       return respond({ view: 'outside', active: counts ? [made('c-wait', { review: { state: 'waiting', waiting_at: '2026-11-20T03:00:00.000Z', approved_at: null, can_approve: admin } })] : [],
-        items: counts ? [made('c-done', { review: { state: 'approved', waiting_at: null, approved_at: '2026-11-20T04:00:00.000Z', approved_by_name: 'boss', can_approve: false } })] : [], total: counts ? 1 : 0, page: 1, pageSize: 20 })
+        items: counts ? [made('c-done', { branch_id: branchOf(2).id, branch_name: branchOf(2).name, review:{ state: 'approved', waiting_at: null, approved_at: '2026-11-20T04:00:00.000Z', approved_by_name: 'boss', can_approve: false } })] : [], total: counts ? 1 : 0, page: 1, pageSize: 20 })
     }
     if (p === '/api/inventory-checks/sessions') return respond({ items: [
       { id: 'pickup-1', branch_id: 1, created_by: 7, title: '', status: 'open', revision: 0, started_at: '2026-11-19T02:00:00.000Z', updated_at: '2026-11-19T02:00:00.000Z', scope: { membership: 'pickup', task: 't3' }, branch_name: branchName, creator_name: 'sok',

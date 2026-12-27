@@ -46,6 +46,8 @@ const fixture = String.raw`
   window.fetch = async (input, init) => {
     const url = new URL(String(input && input.url || input), location.href)
     if (url.pathname === '/api/inventory/reasons') return respond({ items: [{ id: 1, type: 'adjust', label: 'Shelf mismatch' }] })
+    // An older server (list switch off) has no Tasks; "Count sessions" is then still the list of counts.
+    if (url.pathname === '/api/inventory-checks/tasks') return new Response(JSON.stringify({ error: 'not_found', code: 'not_found' }), { status: 404, headers: { 'content-type': 'application/json' } })
     if (!url.pathname.startsWith('/api/inventory-checks/')) return nativeFetch(input, init)
     const at = performance.now()
     if (init && init.method === 'PATCH') {

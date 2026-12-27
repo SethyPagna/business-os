@@ -9,7 +9,7 @@ import { shown } from './support/shown'
 
 // Count tasks through the sidebar: pick up, count half, Back, reopen, submit, waiting for approval with its T-number, details, approve, the second
 // review that sets stock (one guarded Set per differing product, none for a moved line), declining, a refused Set on its own line, a view-only
-// board, Count sessions folded to one row, 375 px, Khmer, and a newer screen on an older Worker. The /api answers are page.route() handlers that
+// board, one list of tasks and counts, 375 px, Khmer, and a newer screen on an older Worker. The /api answers are page.route() handlers that
 // follow CONTRACT-count-tasks exactly: this proves what the screen shows and sends, not the Worker.
 test.use({ serviceWorkers: 'block' })
 
