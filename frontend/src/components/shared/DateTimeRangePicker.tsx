@@ -414,9 +414,11 @@ export default function DateTimeRangePicker({
             error affordance is suppressed (showError={false}) rather than
             doubling it, and Enter stays inside the panel
             (advanceOnCommit={false}) instead of jumping to the calendar. */}
-        {/* A range looks back: a date typed without its year is the last one. */}
+        {/* A range looks back: a date typed without its year is the last one. One typed with a later date is kept
+            (the end of this month), so no last day here. */}
         <DateEntryInput
           when="past"
+          max="2999-12-31"
           value={iso}
           onChange={(next) => commitManual(which, next)}
           onInvalidChange={(next) => (which === 'start' ? setStartInvalid(next) : setEndInvalid(next))}
