@@ -285,15 +285,22 @@ test('the edit window has one X and no Cancel; the locked one has no Close', asy
 })
 
 test('needed fields of a supplier return carry the red mark, not a typed asterisk', async () => {
-  const surface = await openWindow('components/returns/NewSupplierReturnModal.tsx', { onClose: () => {}, onSuccess: () => {}, notify: () => {}, fmtUSD: (value: number) => `$${value}`, fmtKHR: (value: number) => `${value}៛` }, {
+  const open = (branches: unknown[]) => openWindow('components/returns/NewSupplierReturnModal.tsx', { onClose: () => {}, onSuccess: () => {}, notify: () => {}, fmtUSD: (value: number) => `$${value}`, fmtKHR: (value: number) => `${value}៛` }, {
     ...reasonDouble,
-    'api/branchTransport.ts': { getBranches: async () => [{ id: 1, name: 'Shop', is_active: true }, { id: 2, name: 'Store', is_active: true }] },
+    'api/branchTransport.ts': { getBranches: async () => branches },
     'api/contactReadTransport.ts': { getSuppliers: async () => [] },
     'api/inventoryReadTransport.ts': { getInventorySummary: async () => [] },
   })
-  assert.equal(surface.findAll((node) => node.hasAttribute('data-required-mark')).length, 3, 'branch, supplier, reason')
+  const marks = (surface: MountedSurface) => surface.findAll((node) => node.hasAttribute('data-required-mark')).length
+  // The first branch is chosen by itself once the list arrives, and a chosen branch needs no mark.
+  const surface = await open([{ id: 1, name: 'Shop', is_active: true }, { id: 2, name: 'Store', is_active: true }])
+  await surface.waitFor(() => surface.findAll((node) => node.tagName === 'BUTTON' && node.textContent.includes('Shop')).length > 0, 'the chosen branch')
+  assert.equal(marks(surface), 2, 'supplier, reason')
   for (const field of surface.findAll((node) => Boolean(node.getAttribute('placeholder')))) assert.doesNotMatch(field.getAttribute('placeholder')!, /\*/)
   assert.doesNotMatch(surface.text(), /\*\s*\*/)
+  await surface.unmount()
+  const empty = await open([])
+  assert.equal(marks(empty), 3, 'branch, supplier, reason while no branch is chosen')
 })
 
 // ---- the replacement search of an exchange sends what the till sends ----
