@@ -111,7 +111,8 @@ export function normalizeImportSellingPrice(value: unknown, fallbackValue = 0): 
 }
 
 export function parseImportCost(value: unknown): number | null | 'invalid' {
-  if (value == null || String(value).trim() === '' || /^null$/i.test(String(value).trim())) return null
+  // Characters nobody sees leave a cell empty (importEngine.ts isBlankCell).
+  if (/^(?:null)?$/i.test(String(value ?? '').replace(/[\u00A0\u200B-\u200D\u2060\uFEFF]/g, ' ').trim())) return null
   const text = normalizeNumericText(value).replace(/[\u17DB$€£¥₩฿]|(?:usd|khr|riel|reil|dollars?)/gi, '').trim()
   if (!/^[+\-]?[\d.,\s]+$/.test(text) || !/\d/.test(text)) return 'invalid'
   const number = parseImportNumericValue(value, NaN)

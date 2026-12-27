@@ -13,13 +13,15 @@ export interface ImportPlan extends StockChangeSummary {
   created?: number
   refused?: { count: number; rows: RefusedRow[] }
   fields?: ImportFieldChange[]
+  /** Values in the file that stay unwritten: `from` is what the product keeps, `to` what the file says. */
+  unused?: ImportFieldChange[]
 }
 
 type Translate = (key: string, fallback: string) => string
 
 /** An import that only adds new products, or changes nothing, goes on by itself. */
 export function importPlanNeedsALook(plan: ImportPlan | null | undefined): boolean {
-  return Boolean(plan && (plan.lineCount || plan.zero?.count || plan.refused?.count || plan.fields?.length))
+  return Boolean(plan && (plan.lineCount || plan.zero?.count || plan.refused?.count || plan.fields?.length || plan.unused?.length))
 }
 
 /** The answer of GET /:id/stock-plan, or null when it is not one (an older server has no such page). */
@@ -46,6 +48,8 @@ const FIELD_LABELS: Record<string, readonly [string, string]> = {
   discount_amount_usd: ['discount_amount_usd', 'Discount amount (USD)'], discount_amount_khr: ['discount_amount_khr', 'Discount amount (KHR)'], discount_label: ['discount_label', 'Badge label'],
   discount_badge_color: ['import_field_badge_color', 'Badge color'], discount_starts_at: ['import_field_discount_starts', 'Discount starts'], discount_ends_at: ['import_field_discount_ends', 'Discount ends'],
   image_path: ['image', 'Image'],
+  // Only among the values that are not used: a known product's stock is written in the branch the row names.
+  stock_quantity: ['import_unused_stock', 'Stock, no branch named'],
 }
 
 export function importFieldLabel(field: string, translate: Translate): string {

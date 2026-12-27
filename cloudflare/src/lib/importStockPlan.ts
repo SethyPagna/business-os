@@ -32,6 +32,7 @@ export interface ImportPlan extends StockChangeSummary {
   created: number
   refused: { count: number; rows: Array<{ rowNumber: number; identifier: string | null; code: string | null; params: unknown; message: string | null }> }
   fields: ImportFieldChange[]
+  unused: ImportFieldChange[]
 }
 
 const SHOWN_LINES = 200
@@ -218,23 +219,17 @@ export async function planImport(db: D1Compat, job: ImportPlanJob): Promise<Impo
       rows: refusedRows.map((row) => ({ rowNumber: row.row_number, identifier: row.identifier, code: row.code, params: row.params ? parse(row.params) : null, message: row.message })),
     },
     fields: job.type === 'products' ? await planProductFields(db, job) : [],
+    unused: job.type === 'products' ? await planUnusedValues(db, job) : [],
   }
 }
 
-async function planProductFields(db: D1Compat, job: ImportPlanJob): Promise<ImportFieldChange[]> {
-  const policy = parse(job.policy_json)
-  const chosen = policy.import_mode === 'replace_columns' && Array.isArray(policy.replace_columns) ? policy.replace_columns.map(String) : null
-  const fields = SHOWN_FIELDS.filter((field) => !chosen || chosen.includes(field))
+/** Rows whose own choice writes no product field. */
+function rowsLeftOut(policy: Record<string, unknown>): string {
   const decisions = (policy.decisionsByRowNumber && typeof policy.decisionsByRowNumber === 'object' ? policy.decisionsByRowNumber : {}) as Record<string, RowDecision>
-  const leftOut = Object.entries(decisions).filter(([, decision]) => decision?.action === 'skip' || ['merge_stock', 'skip_row'].includes(String(decision?.field_overrides?._action || ''))).map(([row]) => Number(row))
-  const rows = await db.staging.prepare(`SELECT field, n, name, old_value, new_value FROM (
-      SELECT change.key AS field, COUNT(*) OVER (PARTITION BY change.key) AS n, ROW_NUMBER() OVER (PARTITION BY change.key ORDER BY job_row.row_number) AS place,
-        json_extract(job_row.result_json,'$.data.name') AS name, json_extract(change.value,'$.from') AS old_value, json_extract(change.value,'$.to') AS new_value
-      FROM import_job_rows job_row, json_each(job_row.result_json,'$.changes') change
-      WHERE job_row.job_id=@id AND job_row.phase='analyze' AND job_row.action='update' AND json_extract(job_row.result_json,'$.plannedMode') IS NOT 'merge_stock'
-        AND change.key IN (SELECT value FROM json_each(@fields)) AND job_row.row_number NOT IN (SELECT value FROM json_each(@left_out)))
-    WHERE place<=${SHOWN_EXAMPLES} ORDER BY n DESC, field, place`)
-    .all<{ field: string; n: number; name: string | null; old_value: unknown; new_value: unknown }>({ id: job.id, fields: JSON.stringify(fields), left_out: JSON.stringify(leftOut) })
+  return JSON.stringify(Object.entries(decisions).filter(([, decision]) => decision?.action === 'skip' || ['merge_stock', 'skip_row'].includes(String(decision?.field_overrides?._action || ''))).map(([row]) => Number(row)))
+}
+
+function groupByField(rows: ReadonlyArray<{ field: string; n: number; name: string | null; old_value: unknown; new_value: unknown }>): ImportFieldChange[] {
   const byField = new Map<string, ImportFieldChange>()
   for (const row of rows) {
     const change = byField.get(row.field) ?? { field: row.field, count: Number(row.n), examples: [] }
@@ -242,4 +237,31 @@ async function planProductFields(db: D1Compat, job: ImportPlanJob): Promise<Impo
     byField.set(row.field, change)
   }
   return [...byField.values()]
+}
+
+/** Values the file states for known products that stay unwritten: `from` is what the product keeps, `to` what the file says. */
+async function planUnusedValues(db: D1Compat, job: ImportPlanJob): Promise<ImportFieldChange[]> {
+  return groupByField(await db.staging.prepare(`SELECT field, n, name, old_value, new_value FROM (
+      SELECT json_extract(entry.value,'$.field') AS field, COUNT(*) OVER (PARTITION BY json_extract(entry.value,'$.field')) AS n,
+        ROW_NUMBER() OVER (PARTITION BY json_extract(entry.value,'$.field') ORDER BY job_row.row_number) AS place,
+        json_extract(job_row.result_json,'$.data.name') AS name, json_extract(entry.value,'$.kept') AS old_value, json_extract(entry.value,'$.given') AS new_value
+      FROM import_job_rows job_row, json_each(job_row.result_json,'$.unused') entry
+      WHERE job_row.job_id=@id AND job_row.phase='analyze' AND job_row.action='update' AND job_row.row_number NOT IN (SELECT value FROM json_each(@left_out)))
+    WHERE place<=${SHOWN_EXAMPLES} ORDER BY n DESC, field, place`)
+    .all<{ field: string; n: number; name: string | null; old_value: unknown; new_value: unknown }>({ id: job.id, left_out: rowsLeftOut(parse(job.policy_json)) }))
+}
+
+async function planProductFields(db: D1Compat, job: ImportPlanJob): Promise<ImportFieldChange[]> {
+  const policy = parse(job.policy_json)
+  const chosen = policy.import_mode === 'replace_columns' && Array.isArray(policy.replace_columns) ? policy.replace_columns.map(String) : null
+  const fields = SHOWN_FIELDS.filter((field) => !chosen || chosen.includes(field))
+  const rows = await db.staging.prepare(`SELECT field, n, name, old_value, new_value FROM (
+      SELECT change.key AS field, COUNT(*) OVER (PARTITION BY change.key) AS n, ROW_NUMBER() OVER (PARTITION BY change.key ORDER BY job_row.row_number) AS place,
+        json_extract(job_row.result_json,'$.data.name') AS name, json_extract(change.value,'$.from') AS old_value, json_extract(change.value,'$.to') AS new_value
+      FROM import_job_rows job_row, json_each(job_row.result_json,'$.changes') change
+      WHERE job_row.job_id=@id AND job_row.phase='analyze' AND job_row.action='update' AND json_extract(job_row.result_json,'$.plannedMode') IS NOT 'merge_stock'
+        AND change.key IN (SELECT value FROM json_each(@fields)) AND job_row.row_number NOT IN (SELECT value FROM json_each(@left_out)))
+    WHERE place<=${SHOWN_EXAMPLES} ORDER BY n DESC, field, place`)
+    .all<{ field: string; n: number; name: string | null; old_value: unknown; new_value: unknown }>({ id: job.id, fields: JSON.stringify(fields), left_out: rowsLeftOut(policy) })
+  return groupByField(rows)
 }

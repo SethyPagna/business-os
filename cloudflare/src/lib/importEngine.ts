@@ -267,6 +267,8 @@ export type ImportRowResult = {
   // update + branch_stock quantity REPLACE), so old imports and every
   // other row shape keep writing exactly as before.
   plannedMode?: 'merge_stock' | 'override_add' | 'override_replace'
+  // Products only: values the row states for a known product that its rules do not write (lib/importStockPlan.ts shows them).
+  unused?: Array<{ field: string; kept: unknown; given: unknown }>
   // Inventory "Set exact count" only: the count this row states and where (lib/importStockPlan.ts).
   stockTarget?: { branchId: number; quantity: number }
   // Contacts-only write snapshot. Apply reclassifies each chunk immediately
@@ -1935,15 +1937,18 @@ export async function classifyProducts(
   const canonicalImportBranches = indexCanonicalImportBranches(branchRows)
 
   const results: ImportRowResult[] = []
+  // New products of this window by identity: what their rows so far came to (runImportApply folds such rows into one product).
+  const describedAbove = new Map<string, Record<string, unknown>>()
   for (const row of rows) {
     // `row.product` covers the Customer Portal description-wiring
     // column set's own "Product" header (Part 329) -- matches by name,
     // same as the existing name/product_name aliases, not a new match
     // strategy.
     const name = str(row.name || row.product_name || row.product)
-    const sku = str(row.sku || row.code || row.product_code)
+    const firstCell = (...columns: string[]) => str(row[columns.find((column) => !isBlankCell(row[column])) ?? ''])
+    const sku = firstCell('sku', 'code', 'product_code')
     // Khmer-layout scanner digits become ASCII here: matching, collision warnings and the INSERT/UPDATE all read this value.
-    const barcode = foldNativeDigits(str(row.barcode || row.upc || row.ean))
+    const barcode = foldNativeDigits(firstCell('barcode', 'upc', 'ean'))
     try {
       const status = typeof row.is_active === 'string' ? row.is_active.trim() : row.is_active
       assertProductStatusInput({ is_active: status === '' ? null : status })
@@ -1964,21 +1969,29 @@ export async function classifyProducts(
     const costKhr = parsedCostKhr === 'invalid' ? null : parsedCostKhr
     const costWasBlank = costUsd === null && costKhr === null
     // An empty number cell says nothing (null); one that is not a number refuses the row instead of becoming 0.
-    const unreadableNumbers: Array<{ column: string; value: string }> = []
-    const filledCell = (columns: readonly string[]) => columns.find((column) => quantityCellText(row[column]) !== '')
-    const refuseNumber = (column: string): null => {
-      unreadableNumbers.push({ column, value: quantityCellText(row[column]).slice(0, 40) })
+    // `field` is the product field the column states (its first name), for the mode that writes chosen fields only.
+    const unreadableCells: Array<{ field: string; column: string; value: string; flag?: true }> = []
+    const filledCell = (columns: readonly string[]) => columns.find((column) => !isBlankCell(row[column]))
+    const refuseCell = (field: string, column: string, flag?: true): null => {
+      unreadableCells.push({ field, column, value: quantityCellText(row[column]).slice(0, 40), ...(flag ? { flag } : {}) })
       return null
     }
     const priceCell = (columns: readonly string[], read: (value: unknown) => number): number | null => {
       const column = filledCell(columns)
       if (!column) return null
       const price = parseImportCost(row[column])
-      return price === 'invalid' ? refuseNumber(column) : price === null ? null : read(row[column])
+      return price === 'invalid' ? refuseCell(columns[0], column) : price === null ? null : read(row[column])
     }
     const numberCell = (column: string): number | null => {
-      const cell = readImportQuantity(quantityCellText(row[column]).replace(/\s*%$/, ''))
-      return cell.kind === 'refused' ? refuseNumber(column) : cell.kind === 'number' ? cell.value : null
+      if (isBlankCell(row[column])) return null
+      const cell = readImportQuantity(quantityCellText(row[column]).replace(/(\d)\s*%$/, '$1'))
+      return cell.kind === 'number' ? cell.value : refuseCell(column, column)
+    }
+    const flagCell = (columns: readonly string[]): number | null => {
+      const column = filledCell(columns)
+      if (!column) return null
+      const text = lower(quantityCellText(row[column]))
+      return ['1', 'true', 'yes', 'y', 'on', 'active'].includes(text) ? 1 : ['0', 'false', 'no', 'n', 'off', 'inactive'].includes(text) ? 0 : refuseCell(columns[0], column, true)
     }
     const stockCell = readImportQuantity(row[filledCell(['stock_quantity', 'quantity']) ?? 'stock_quantity'])
     if (!name) {
@@ -2097,7 +2110,7 @@ export async function classifyProducts(
     data.wholesale_price_usd = priceCell(['wholesale_price_usd', 'vip_price_usd', 'special_price_usd'], normalizeImportSellingPrice) ?? 0
     data.wholesale_price_khr = priceCell(['wholesale_price_khr', 'vip_price_khr', 'special_price_khr'], normalizeImportSellingPrice) ?? 0
     data.out_of_stock_threshold = numberCell('out_of_stock_threshold') ?? 0
-    data.discount_enabled = toBool01(row.discount_enabled ?? row.promotion_enabled ?? row.on_promotion, 0)
+    data.discount_enabled = flagCell(['discount_enabled', 'promotion_enabled', 'on_promotion']) ?? 0
     const importDiscountAmountUsd = priceCell(['discount_amount_usd'], normalizeImportMoney) ?? 0
     const importDiscountAmountKhr = priceCell(['discount_amount_khr'], normalizeImportMoney) ?? 0
     data.discount_type = str(row.discount_type).toLowerCase() === 'fixed'
@@ -2380,8 +2393,18 @@ export async function classifyProducts(
         message: `${PRODUCT_HAS_STOCK_CODE}: ${PRODUCT_HAS_STOCK_MESSAGE}`, changes: {}, data })
       continue
     }
+    // A new product that an earlier row of this window already describes: this row is judged against that one, as it would be
+    // against the stored product had the window ended between them.
+    const signature = match ? '' : productImportRowSignature(data as unknown as ProductImportSignatureInput)
+    const known = (match as unknown as Record<string, unknown> | null) ?? describedAbove.get(signature) ?? null
+    for (const field of PRODUCT_TEXT_FIELDS) {
+      if (!isBlankCell(data[field])) continue
+      data[field] = null
+      if (MULTI_VALUE_COMPANION[field]) data[MULTI_VALUE_COMPANION[field]] = null
+    }
+    if (known) keepStoredValuesTheRowRepeats(data, known, row, Boolean(match))
+    const typed: Record<string, unknown> = { ...data }
     if (match) {
-      keepStoredValuesTheRowRepeats(data, match as unknown as Record<string, unknown>, row)
       Object.assign(data, resolveMergedPricing([
         match as unknown as Record<string, unknown>,
         data,
@@ -2421,7 +2444,7 @@ export async function classifyProducts(
     // the actual write in runImportApply -- both read off this same `data`
     // object, so mutating it here is what makes the reviewer's choice
     // actually take effect end-to-end instead of only in local UI state.
-    applyProductDetailFieldRules(data, match, str(row._field_rules), productImportMode)
+    applyProductDetailFieldRules(data, known, str(row._field_rules), productImportMode)
     // 'fill_blank' is a job-level mode (see its type comment) and runs
     // after the per-row Details field-rule preset above -- it's the
     // stronger, whole-import policy, so it's authoritative for every
@@ -2429,7 +2452,7 @@ export async function classifyProducts(
     // was even shown for this mode) decided. In practice the frontend
     // doesn't offer the per-row Details dropdown while this job-level
     // mode is active, so there's normally nothing to override.
-    if (productImportMode === 'fill_blank') applyFillBlankOnlyMode(data, match)
+    if (productImportMode === 'fill_blank') applyFillBlankOnlyMode(data, known)
 
     // The reviewer's chosen per-row mode, if any -- see ImportRowResult's
     // `plannedMode` comment. Only honored on a row that actually matched
@@ -2438,17 +2461,20 @@ export async function classifyProducts(
     // are inherently about reconciling with something that already
     // exists) and always takes the ordinary create path below.
     const requestedRowMode = lower(str(row._action))
-    if (invalidCost) {
+    // A matched row of "Replace selected columns" writes the chosen columns only; what stands in the others is not read.
+    const chosenColumns = match && productImportMode === 'replace_columns' ? getProductImportReplaceColumns(policyJson) : []
+    const columnCounts = (field: string) => !chosenColumns.length || chosenColumns.includes(field as typeof chosenColumns[number])
+    if (invalidCost && (columnCounts('cost_price_usd') || columnCounts('cost_price_khr'))) {
       results.push({ rowNumber: row._rowNumber, action: 'error', code: 'invalid_cost', identifier: sku || barcode || name || null,
         existingId: match?.id ?? null, message: 'invalid_cost: Cost must be a valid non-negative number within the monetary limit.', changes: {}, data: row })
       continue
     }
     // A matched row that writes no stock may carry any text in its quantity cell; every other row may not.
-    const rowWritesStock = !match || !(productImportMode === 'fill_blank' || requestedRowMode === 'override_replace'
-      || (productImportMode === 'replace_columns' && getProductImportReplaceColumns(policyJson).length > 0))
+    const rowWritesStock = !match || !(productImportMode === 'fill_blank' || requestedRowMode === 'override_replace' || chosenColumns.length > 0)
+    const unreadable = unreadableCells.find((cell) => columnCounts(cell.field))
     const numberRefusal = stockCell.kind === 'refused' && rowWritesStock
       ? importQuantityRefusal(stockCell)
-      : unreadableNumbers.length ? importNumberRefusal(unreadableNumbers[0]) : null
+      : unreadable ? importCellRefusal(unreadable) : null
     if (numberRefusal && requestedRowMode !== 'skip_row') {
       results.push({ rowNumber: row._rowNumber, action: 'error', ...numberRefusal, identifier: sku || barcode || name || null,
         existingId: match?.id ?? null, changes: {}, data: row })
@@ -2465,14 +2491,14 @@ export async function classifyProducts(
         message: `This file was exported from the app, so ${value} is a count, not a delivery. Use Inventory, Import, Set exact count, or leave this cell empty.`, changes: {}, data: row })
       continue
     }
-    keepStoredFieldsOnBlankCells(data, match as unknown as Record<string, unknown> | null, row)
+    keepStoredFieldsOnBlankCells(data, known, row)
 
     // Blank money cells on a matched row keep the existing values -- see
     // preserveExistingMoneyOnBlankCells' own comment for the measured
     // 61-product cost wipe this closes. Runs after the detail-rule presets
     // (money fields aren't in their key list, so there is no overlap).
     // Every mode, a replace too: an empty cell states nothing.
-    preserveExistingMoneyOnBlankCells(data, match as unknown as Record<string, unknown> | null, row as unknown as Record<string, unknown>)
+    preserveExistingMoneyOnBlankCells(data, known, row as unknown as Record<string, unknown>)
 
     // BulkImportModal.tsx's review step lets the reviewer mark an
     // individual row 'skip_row' (IMPORT_DECISION_OPTIONS) without pulling
@@ -2519,6 +2545,7 @@ export async function classifyProducts(
       : matchedByLotEvidence || statesADifferentCost
         ? 'merge_stock' as const
         : undefined
+    const unused = match && plannedMode !== 'merge_stock' ? typedValuesNotUsed(row, typed, data, { columnCounts, stockHasNoBranch: rowWritesStock && data.__stockGiven === 1 && !data.branch_id_explicit }) : []
 
     results.push({
       rowNumber: row._rowNumber,
@@ -2530,7 +2557,19 @@ export async function classifyProducts(
       changes: match ? diffFields(match as unknown as Record<string, unknown>, data) : {},
       data,
       plannedMode,
+      ...(unused.length ? { unused } : {}),
     })
+    // The next row about this product meets what this one leaves behind.
+    if (!match) describedAbove.set(signature, onlyWhatWasTyped(data, row, describedAbove.get(signature)))
+    else if (plannedMode !== 'merge_stock') {
+      const stored = match as unknown as Record<string, unknown>
+      for (const field of PRODUCT_REPLACE_COLUMNS) {
+        if (!columnCounts(field) || !(field in stored) || !(field in data)) continue
+        stored[field] = data[field]
+        const companion = MULTI_VALUE_COMPANION[field]
+        if (companion && companion in data) stored[companion] = data[companion]
+      }
+    }
   }
   return results
 }
@@ -4622,6 +4661,34 @@ function isBlankFieldValue(value: unknown): boolean {
   return value === null || value === undefined || String(value).trim() === ''
 }
 
+/** A cell that says nothing: empty, only spaces or characters nobody sees, or the word null that other systems write for it. */
+function isBlankCell(value: unknown): boolean {
+  const text = quantityCellText(value)
+  return !text || /^null$/i.test(text)
+}
+
+/** What the rows of a new product have stated so far; a field nobody stated stays null here, not the value a new product starts with. */
+function onlyWhatWasTyped(data: Record<string, unknown>, row: Record<string, unknown>, before: Record<string, unknown> | undefined): Record<string, unknown> {
+  const said: Record<string, unknown> = { ...data }
+  for (const [field, sources] of [...PRODUCT_FIELD_SOURCES, ...PRODUCT_MONEY_FIELD_SOURCES]) {
+    if (sources.every((key) => isBlankCell(row[key]))) said[field] = before?.[field] ?? null
+  }
+  return said
+}
+
+/** Values a person typed for a known product that this import does not write, with what the product keeps. */
+function typedValuesNotUsed(row: Record<string, unknown>, typed: Record<string, unknown>, data: Record<string, unknown>,
+  options: { columnCounts: (field: string) => boolean; stockHasNoBranch: boolean }): Array<{ field: string; kept: unknown; given: unknown }> {
+  const stated = [
+    ...PRODUCT_TEXT_FIELDS.filter((field) => !isBlankCell(typed[field])),
+    // A cost is averaged with the stored one, which the step before applying shows as a change.
+    ...[...PRODUCT_FIELD_SOURCES, ...PRODUCT_MONEY_FIELD_SOURCES.filter(([field]) => !field.startsWith('cost_price_'))]
+      .filter(([, sources]) => sources.some((key) => !isBlankCell(row[key]))).map(([field]) => field),
+  ]
+  const unused = stated.filter((field) => options.columnCounts(field) && str(typed[field]) !== str(data[field])).map((field) => ({ field, kept: data[field] ?? null, given: typed[field] }))
+  return options.stockHasNoBranch ? [...unused, { field: 'stock_quantity', kept: null, given: data.stock_quantity }] : unused
+}
+
 function applyProductDetailFieldRules(data: Record<string, unknown>, match: Record<string, unknown> | null, fieldRulesRaw: string, mode: ProductImportMode): void {
   if (!match) return
   let rules: Record<string, unknown>
@@ -4722,7 +4789,7 @@ export function preserveExistingMoneyOnBlankCells(
 ): void {
   if (!match) return
   for (const [field, sources] of PRODUCT_MONEY_FIELD_SOURCES) {
-    const provided = field.startsWith('cost_price_') ? parseImportCost(importCostSource(row, sources)) !== null : sources.some((key) => !isBlankFieldValue(row[key]))
+    const provided = field.startsWith('cost_price_') ? parseImportCost(importCostSource(row, sources)) !== null : sources.some((key) => !isBlankCell(row[key]))
     if (provided) continue
     const existing = match[field]
     if (existing === null || existing === undefined) {
@@ -4753,7 +4820,7 @@ const PRODUCT_TEXT_FIELDS = ['sku', 'barcode', 'category', 'brand', 'supplier', 
  * A cell that repeats what the product has, as the export writes it, changes nothing: money rounded to the cent, only the first
  * category and brand, a description with its own headings, and 0 or "percent" where nothing is stored.
  */
-function keepStoredValuesTheRowRepeats(data: Record<string, unknown>, match: Record<string, unknown>, row: Record<string, unknown>): void {
+function keepStoredValuesTheRowRepeats(data: Record<string, unknown>, match: Record<string, unknown>, row: Record<string, unknown>, isStored = true): void {
   const isCost = (field: string) => field.startsWith('cost_price_')
   for (const field of [...PRODUCT_MONEY_FIELD_SOURCES.map(([name]) => name), 'discount_percent', 'discount_amount_usd', 'discount_amount_khr']) {
     if (isCost(field) && match[field] == null) continue
@@ -4761,10 +4828,11 @@ function keepStoredValuesTheRowRepeats(data: Record<string, unknown>, match: Rec
   }
   for (const field of ['description', 'category', 'brand', 'expiry_date', 'discount_starts_at', 'discount_ends_at']) {
     const companion = MULTI_VALUE_COMPANION[field]
-    if (isBlankFieldValue(match[field]) || str(row[field]) !== str(match[field]) || (companion && !isBlankFieldValue(row[companion]))) continue
+    if (isBlankFieldValue(match[field]) || str(row[field]) !== str(match[field]) || (companion && !isBlankCell(row[companion]))) continue
     data[field] = match[field]
     if (companion) data[companion] = storedCompanion(match, field, companion)
   }
+  if (!isStored) return
   for (const [field, empty] of [['discount_enabled', 0], ['discount_type', 'percent'], ['low_stock_threshold', 0]] as const) {
     if (match[field] == null && data[field] === empty) data[field] = null
   }
@@ -4773,7 +4841,7 @@ function keepStoredValuesTheRowRepeats(data: Record<string, unknown>, match: Rec
 function keepStoredFieldsOnBlankCells(data: Record<string, unknown>, match: Record<string, unknown> | null, row: Record<string, unknown>): void {
   if (!match) return
   for (const [field, sources] of PRODUCT_FIELD_SOURCES) {
-    if (sources.every((key) => isBlankFieldValue(row[key])) && match[field] != null) data[field] = match[field]
+    if (sources.every((key) => isBlankCell(row[key])) && match[field] != null) data[field] = match[field]
   }
   for (const field of PRODUCT_TEXT_FIELDS) {
     if (!isBlankFieldValue(data[field])) continue
@@ -4786,9 +4854,15 @@ function keepStoredFieldsOnBlankCells(data: Record<string, unknown>, match: Reco
 function importNumberRefusal({ column, value }: { column: string; value: string }): { code: string; message: string; params: Record<string, string> } {
   return {
     code: 'import_number_unreadable',
-    message: `${column}: "${value}" is not a clear number. Correct it or leave the cell empty.`,
+    message: `${column}: "${value}" is not a clear number from 0 up. Correct it or leave the cell empty.`,
     params: { column, value },
   }
+}
+
+function importCellRefusal(cell: { column: string; value: string; flag?: true }): { code: string; message: string; params: Record<string, string> } {
+  if (!cell.flag) return importNumberRefusal(cell)
+  const { column, value } = cell
+  return { code: 'import_yes_no_unreadable', message: `${column}: "${value}" is not Yes or No. Correct it or leave the cell empty.`, params: { column, value } }
 }
 
 async function classifyRows(db: D1Compat, type: ImportType, rows: ParsedCsvRow[], jobId: string, policyJson?: string | null): Promise<ImportRowResult[]> {
@@ -5934,7 +6008,7 @@ type DuplicateProductSnapshotGroup = {
 // counts the rows that name a branch, as the row writer does; one that this
 // file created counts every row, for all its stock comes from here. A row that
 // adds (merge_stock) belongs to the sum, or the grouped figure would erase it.
-export async function reconcileDuplicateProductSnapshotRows(db: D1Compat, jobId: string): Promise<number> {
+export async function reconcileDuplicateProductSnapshotRows(db: D1Compat, jobId: string, onlyCreated = false): Promise<number> {
   const groups = await db.staging.prepare(`
     WITH normalized AS MATERIALIZED (
       SELECT
@@ -5969,10 +6043,10 @@ export async function reconcileDuplicateProductSnapshotRows(db: D1Compat, jobId:
       SUM(CASE WHEN action = 'create' THEN 1 ELSE 0 END) AS created_in_job
     FROM normalized
     WHERE product_id IS NOT NULL AND branch_id IS NOT NULL
-      AND (named OR product_id IN (SELECT product_id FROM normalized WHERE action = 'create' AND product_id IS NOT NULL))
+      AND ((named AND NOT @only_created) OR product_id IN (SELECT product_id FROM normalized WHERE action = 'create' AND product_id IS NOT NULL))
     GROUP BY product_id, branch_id
-    HAVING SUM(states) > 1 OR SUM(action <> 'create' AND NOT named AND quantity > 0) > 0
-  `).all<DuplicateProductSnapshotGroup>({ id: jobId })
+    HAVING SUM(states) > 1 OR SUM(action <> 'create' AND (NOT named OR @only_created) AND quantity > 0) > 0
+  `).all<DuplicateProductSnapshotGroup>({ id: jobId, only_created: onlyCreated ? 1 : 0 })
 
   if (!groups.length) return 0
   const branchIds = groups.map((group) => Number(group.branch_id))
@@ -7427,6 +7501,11 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
           // pricing merge mutates it -- this record is the only place
           // they survive.
           autoMergeRecords.push({ productId: earlier.id, rowNumber: r.rowNumber, losingJson: snapshotLosingRow(d) })
+          // This row was judged against the ones above it, so its details are what all of them came to. The product starts
+          // with those: a row that adds its stock (merge_stock) writes no details of its own. Prices and cost merge below.
+          for (const field of [...PRODUCT_REPLACE_COLUMNS, 'name_normalized', 'unit_normalized', 'brand_compact']) {
+            if (field in d && !PRODUCT_MONEY_FIELD_SOURCES.some(([money]) => money === field)) earlier.data[field] = d[field]
+          }
           // The identity rule's merge semantics (Part 388): when the twin
           // rows disagree on selling/wholesale price, the HIGHEST wins --
           // applied to BOTH rows' data, because the first row's INSERT and
@@ -8153,8 +8232,10 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
     // silently erased. Explicit add/override modes are excluded inside the
     // helper because they are movements, not snapshot counts.
     let aggregatedSnapshotGroupCount = 0
-    if (job.type === 'products' && (productImportMode === 'merge' || productImportMode === 'replace_all')) {
-      aggregatedSnapshotGroupCount = await reconcileDuplicateProductSnapshotRows(productWriteDb, jobId)
+    if (job.type === 'products') {
+      // The other modes write no stock of a product that was there before; one that this file created still gets all its rows.
+      const onlyCreated = productImportMode !== 'merge' && productImportMode !== 'replace_all'
+      aggregatedSnapshotGroupCount = await reconcileDuplicateProductSnapshotRows(productWriteDb, jobId, onlyCreated)
       sw.lap('aggregateProductSnapshotMs')
     }
 

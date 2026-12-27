@@ -370,7 +370,7 @@ new Function('exports', 'require', 'module', ts.transpileModule(
   request => request === './moneyPrecision' ? moneyPrecisionModule.exports : require(request), catalogCostRecomputeModule)
 const movementCostSnapshotModule = loadPureSibling('movementCostSnapshot', request => request === './moneyPrecision' ? moneyPrecisionModule.exports : require(request))
 const originalResolve = Module._resolveFilename
-const stubbable = new Set(['../index', './db', './importCsv', './cache', './stockActionCatalog', './stockActionSeal', './stockActionCommit', './stockActionResolver', './stockActionImport', '../durable-objects/broadcastHub'])
+const stubbable = new Set(['../index', './db', './audit','./importCsv', './cache', './stockActionCatalog', './stockActionSeal', './stockActionCommit', './stockActionResolver', './stockActionImport', '../durable-objects/broadcastHub'])
 const originalLoad = Module._load
 // The './db' stub below is one object so the errors.csv block can give it a getDb.
 const dbStub = { isImportMaintenanceFenceError: () => false }
@@ -929,9 +929,11 @@ console.log('PASS resolveRowImagePath matches explicit filenames and falls back 
   const start = source.indexOf('export async function reconcileDuplicateProductSnapshotRows')
   const end = source.indexOf('async function finalizeImportApply', start)
   const block = source.slice(start, end)
-  assert.ok(/GROUP BY product_id, branch_id[\s\S]*HAVING COUNT\(\*\) > 1/.test(block), 'only duplicate resolved product+branch groups should be aggregated')
+  // Behavior: test-exact-import-product-on-two-rows.cjs.
+  assert.ok(/GROUP BY product_id, branch_id[\s\S]*HAVING SUM\(states\) > 1/.test(block), 'only product+branch groups with two rows that state a figure should be aggregated')
   assert.ok(/SUM\(quantity\) AS expected_quantity/.test(block), 'duplicate snapshot quantities must SUM rather than let the last row win')
-  assert.ok(/json_extract\(result_json, '\$\.plannedMode'\) IS NULL/.test(block), 'explicit restock/override modes must not be reinterpreted as a snapshot total')
+  assert.ok(/json_extract\(result_json, '\$\.plannedMode'\) IS NULL AS states/.test(block), 'a restock row alone must not be reinterpreted as a snapshot total')
+  assert.ok(/\$\.data\.__stockGiven'\), 1\) <> 0/.test(block), 'a row that states no quantity must never count as 0')
   assert.ok(/planReconcileBranchSnapshot/.test(block), 'duplicate and single snapshot rows share the executable lot/branch reconciliation planner')
   assert.ok(/receivedDate: group.received_date/.test(block), 'snapshot reconciliation carries the explicit import receipt date')
   assert.ok(/snapshotGroupsAggregated/.test(source), 'the completed import summary should expose how many duplicate snapshot groups were corrected')

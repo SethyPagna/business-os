@@ -23,7 +23,7 @@ export function quantityCellText(value: unknown): string {
       const zero = DIGIT_ZEROS.find((start) => code >= start && code <= start + 9)
       return zero === undefined ? char : String(code - zero)
     })
-    .replace(/[\u00A0\u200B\uFEFF]/g, ' ')
+    .replace(/[\u00A0\u200B-\u200D\u2060\uFEFF]/g, ' ')
     .trim()
     // Excel's "keep this as text" mark.
     .replace(/^'(?=[\d.,+(-])/, '')

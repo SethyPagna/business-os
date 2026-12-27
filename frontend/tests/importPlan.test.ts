@@ -17,6 +17,7 @@ for (const [why, plan] of Object.entries({
   'a product goes to 0': { ...none, zero: { count: 1, key: 'k', lines: [{ ...line, to: 0 }] } },
   'a row is left out': { ...none, refused: { count: 1, rows: [{ rowNumber: 3 }] } },
   'a detail changes': { ...none, fields: [{ field: 'selling_price_usd', count: 1, examples: [] }] },
+  'typed values stay unused': { ...none, unused: [{ field: 'category', count: 1, examples: [{ name: 'Night Cream', from: 'Skin', to: 'Hair' }] }] },
 })) assert.equal(importPlanNeedsALook(plan), true, why)
 
 assert.equal(readImportPlan({ plan: none }), none)
@@ -39,6 +40,9 @@ for (const [language, pack] of Object.entries(packs)) {
   assert.ok(compared.length >= 20, `the server's field list was read: ${compared.length}`)
   for (const field of compared) assert.ok(!importFieldLabel(field, translate).includes('_'), `${language}: ${field}`)
   assert.equal(new Set(seen).size, compared.length, `${language}: no two fields share a name`)
+  // The words that say what to choose name the choices as the window shows them.
+  for (const choice of [pack.product_detail_use_file, pack.csv_mode_replace_columns_title]) assert.ok(pack.import_plan_unused_why.includes(`"${choice}"`), `${language}: ${choice}`)
+  assert.equal(importFieldLabel('stock_quantity', translate), pack.import_unused_stock)
   assert.equal(importFieldValue('category', '', translate), pack.import_plan_empty)
   assert.equal(importFieldValue('discount_enabled', 0, translate), pack.no)
   assert.equal(importFieldValue('categories', 'Skin||Gift', translate), 'Skin, Gift')

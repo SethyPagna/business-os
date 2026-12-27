@@ -50,6 +50,7 @@ export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirme
   )
   const refused = plan.refused
   const fields = plan.fields || []
+  const unused = plan.unused || []
   return (
     <div className="space-y-3 text-left text-xs text-slate-700 dark:text-slate-200" data-import-plan="">
       {refused?.count ? (
@@ -98,6 +99,23 @@ export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirme
               <ul className="ml-4 mt-0.5">
                 {entry.examples.map((example, index) => (
                   <li key={index} className="break-words py-0.5">{example.name}: {importFieldValue(entry.field, example.from, tr)} → <strong>{importFieldValue(entry.field, example.to, tr)}</strong></li>
+                ))}
+              </ul>
+              <div className="ml-4">{more(entry.examples.length, entry.count)}</div>
+            </details>
+          ))}
+        </section>
+      ) : null}
+      {unused.length ? (
+        <section className="rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-900/60 dark:bg-amber-950/30">
+          <h4 className="font-semibold">{fillCount(tr('import_plan_unused', '{count} value(s) in the file are not used'), { count: importQuantityText(unused.reduce((sum, entry) => sum + entry.count, 0)) })}</h4>
+          <p className="mt-0.5">{tr('import_plan_unused_why', 'The product keeps its own. To take the file\'s values, choose "Use imported" for the product details, or "Replace selected columns".')}</p>
+          {unused.map((entry) => (
+            <details key={entry.field} className="mt-1">
+              <summary className="cursor-pointer">{importFieldLabel(entry.field, tr)} · {importQuantityText(entry.count)}</summary>
+              <ul className="ml-4 mt-0.5">
+                {entry.examples.map((example, index) => (
+                  <li key={index} className="break-words py-0.5">{example.name}: {entry.field === 'stock_quantity' ? '' : <strong>{importFieldValue(entry.field, example.from, tr)}</strong>} ({fillCount(tr('import_plan_unused_file', 'file: {value}'), { value: importFieldValue(entry.field, example.to, tr) })})</li>
                 ))}
               </ul>
               <div className="ml-4">{more(entry.examples.length, entry.count)}</div>
