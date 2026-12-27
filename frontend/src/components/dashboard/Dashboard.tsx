@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { loadErrorClass } from '../../api/readBudgetShed.ts'
-import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook, useLowStockConfig, useSync as useSyncHook } from '../../AppContext.tsx'
+import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook, useLowStockConfig } from '../../AppContext.tsx'
 import { effectiveLowStockThreshold } from '../../utils/lowStockSettings.ts'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import { formatUsd4 } from '../../utils/reportMoney.ts'
@@ -30,7 +30,7 @@ import { getDashboardInsightList, getDashboardStartup, getDashboardStockAlerts, 
 import { isInvalidSessionError } from '../../api/http.ts'
 import { listImportJobs } from '../../api/importJobsTransport.ts'
 import { IMPORT_JOBS_SHARED_LIMIT, onImportJobPush } from '../../utils/importJobRefresh.ts'
-import { FOREGROUND_RESUME_GAP_REASON } from '../../utils/permissionRefreshAccumulator.ts'
+import { useDashboardSync } from './dashboardSync.ts'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import DollarSign from 'lucide-react/dist/esm/icons/dollar-sign.js'
 import FileText from 'lucide-react/dist/esm/icons/file-text.js'
@@ -83,14 +83,6 @@ interface AppContextValue {
   user?: AppUser | null
   hasPermission: (key: string) => boolean
   can: (permissionKey: string, actionKey: string) => boolean
-}
-
-interface SyncContextValue {
-  syncChannel?: {
-    channel?: string
-    reason?: string | null
-    ts?: string | number
-  } | null
 }
 
 interface DashboardProduct {
@@ -282,7 +274,6 @@ interface DashboardApi {
 type DashboardExportModule = typeof import('./dashboardExport.ts')
 
 const useApp = useAppHook as () => AppContextValue
-const useSync = useSyncHook as () => SyncContextValue
 const isBrokenLocalizedString = isBrokenLocalizedStringHook as (value: unknown) => boolean
 
 // Summary and analytics are both halves of GET /api/dashboard/startup, which the Worker builds
@@ -806,7 +797,6 @@ export default function Dashboard() {
   // Settings > Stock Alerts -- the number the low-stock card's rows were
   // judged by, shown in the drill panel and carried into the export.
   const lowStockConfig = useLowStockConfig()
-  const { syncChannel } = useSync()
   const isActive = useIsPageActive('dashboard')
   const isKhmer = /[\u1780-\u17FF]/.test(t('cancel') || '')
   const translateOr = useCallback((key: string, fallbackEn: string, fallbackKm = fallbackEn): string => {
@@ -1282,31 +1272,18 @@ export default function Dashboard() {
     })
   }, [isActive, loadAnalytics, setAnalyticsLoading])
 
-  useEffect(() => {
-    if (!isActive || !syncChannel?.channel) return
-    const ch = syncChannel.channel
-    // 'dashboard' itself is one of the channels a completed background
-    // import broadcasts (see importJobRefresh.ts's
-    // getImportCompletionRefreshChannels) -- it was missing from this list,
-    // so on the (common) case where 'dashboard' happened to be the last of
-    // several same-tick channel events to settle, the Dashboard would end
-    // up NOT refreshing even though earlier channels in the same batch
-    // (products/inventory/sales) usually did trigger a refresh moments
-    // before. Listing it explicitly closes that gap instead of relying on
-    // a sibling channel happening to still be "in flight".
-    if (ch === 'sales' || ch === 'products' || ch === 'returns' || ch === 'inventory' || ch === 'dashboard' || ch === 'settings') {
-      const refreshId = beginTrackedRequest(refreshRequestRef)
-      setSilentRefresh(true)
-      Promise.allSettled([
-        loadSummary({ label: 'Dashboard summary refresh' }),
-        loadAnalytics({ silent: true }),
-      ]).finally(() => {
-        if (isTrackedRequestCurrent(refreshRequestRef, refreshId)) {
-          setSilentRefresh(false)
-        }
-      })
-    }
-  }, [isActive, loadAnalytics, loadSummary, syncChannel?.channel, syncChannel?.ts])
+  const refreshFromSync = () => {
+    const refreshId = beginTrackedRequest(refreshRequestRef)
+    setSilentRefresh(true)
+    Promise.allSettled([
+      loadSummary({ label: 'Dashboard summary refresh' }),
+      loadAnalytics({ silent: true }),
+    ]).finally(() => {
+      if (isTrackedRequestCurrent(refreshRequestRef, refreshId)) {
+        setSilentRefresh(false)
+      }
+    })
+  }
 
   useEffect(() => () => {
     invalidateTrackedRequest(summaryRequestRef)
@@ -1376,17 +1353,11 @@ export default function Dashboard() {
   // inventory/sales event re-read import jobs after each sale at a till
   // (G39 item 7), so the only other catch-up is a resume after a socket gap,
   // when a push may have been missed.
-  useEffect(() => {
-    if (!isActive || syncChannel?.channel !== 'dashboard' || syncChannel.reason !== FOREGROUND_RESUME_GAP_REASON) return
-    let cancelled = false
+  useDashboardSync(isActive, refreshFromSync, () => {
     listImportJobs({ limit: IMPORT_JOBS_SHARED_LIMIT })
-      .then((result) => {
-        if (cancelled) return
-        setRecentImportFiles(mapRecentImportJobs(result))
-      })
+      .then((result) => setRecentImportFiles(mapRecentImportJobs(result)))
       .catch(() => { /* non-critical widget -- silently leave it as-is on failure */ })
-    return () => { cancelled = true }
-  }, [isActive, syncChannel?.channel, syncChannel?.reason, syncChannel?.ts])
+  })
 
   const summaryReady = isDashboardSummaryPayload(summary)
   const analyticsReady = isDashboardAnalyticsPayload(analytics)
