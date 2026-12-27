@@ -52,6 +52,7 @@ import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
 import { useScannedQuery } from '../shared/useScannedQuery.ts'
 import ScanMissNotice from '../shared/ScanMissNotice'
 import InfoHint from '../shared/InfoHint'
+import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import { useIsPageActive } from '../shared/pageActivity'
 import {
   buildProductsById,
@@ -68,6 +69,7 @@ import {
   parsePosInternalAmount,
   posV1Tender,
   frozenPosPreview,
+  sentPaymentRows,
   resolveWholesaleAutoRule,
   applyWholesaleAutoPricing,
   isSaleRecorded,
@@ -773,6 +775,7 @@ const POS_CHECKOUT_SYNC_SOURCE = 'pos-checkout'
 export default function POS() {
   const { t, user, authReady, notify, settings, fmtUSD, fmtKHR, usdSymbol, khrSymbol, exchangeRate: currentExchangeRate, can, loadSettings } = useApp() as AppContextValue
   const { blocked: savingBlocked, reason: savingBlockedText } = useSavingGate()
+  const { askToConfirm, confirmDialog } = useConfirmDialog(t)
   const canAddCustomer = can('contacts', 'add')
   const canEditCustomer = can('contacts', 'edit')
   // Delivery contacts live in the same contacts section, so the same Add switch governs the rider quick-add.
@@ -950,6 +953,9 @@ export default function POS() {
   catalogMoneyVersionRef.current = catalogMoneyVersion
   const ordersRef = useRef(orders)
   ordersRef.current = orders
+  // The order open now, for work that ends later than the render it started in (a sale confirmed while another order is being served).
+  const openOrderIdRef = useRef(resolvedActiveId)
+  openOrderIdRef.current = resolvedActiveId
   const branchBatchValidationRef = useRef(new Map<string, number>())
   const loyaltyAccrual = resolveOrderLoyaltyAccrual(active.loyaltyAccrual, settings.loyalty_points_enabled)
 
@@ -1062,7 +1068,8 @@ export default function POS() {
       nextOrders = currentOrders.filter(o => o.id !== orderId).map((o, i) => ({ ...o, label: `Order ${i + 1}` }))
       // Closing the tab that is open moves focus to its left neighbour;
       // closing any other tab leaves the open one exactly where it was.
-      nextActiveId = String(resolvedActiveId === orderId ? nextOrders[Math.max(0, idx - 1)].id : (resolvedActiveId || nextOrders[0].id))
+      const openId = openOrderIdRef.current
+      nextActiveId = String(openId === orderId ? nextOrders[Math.max(0, idx - 1)].id : (openId || nextOrders[0].id))
       nextCounter = nextOrders.length + 1
     }
     // A COMMITTED close (the sale is recorded on the server) must be durable
@@ -1085,6 +1092,25 @@ export default function POS() {
     setOrders(nextOrders)
     setOrderCounter(nextCounter)
     setActiveId(nextActiveId)
+  }
+
+  /** The x of an order and Clear ask once when the order holds products. An order waiting for the answer to its sale is refused with its reason instead. */
+  const askToEmptyOrder = async (orderId: string, action: 'close' | 'clear') => {
+    const index = ordersRef.current.findIndex(order => order.id === orderId)
+    const order = ordersRef.current[index]
+    if (!order) return
+    if (order.checkoutRequestId) return notify(t('money_checkout_recovery_required'), 'error')
+    if (order.cart.length > 0) {
+      const name = t('pos_order_n').replace('{n}', String(index + 1))
+      const confirmed = await askToConfirm({
+        title: t(action === 'close' ? 'pos_ask_remove_order' : 'pos_ask_clear_order').replace('{order}', name),
+        message: t(order.cart.length === 1 ? 'pos_item_line' : 'pos_item_lines').replace('{count}', String(order.cart.length)),
+        confirmLabel: t('remove'), danger: true,
+      })
+      if (!confirmed) return
+    }
+    if (action === 'close') closeOrder(orderId)
+    else setOrders(previous => previous.map(entry => entry.id === orderId && !entry.checkoutRequestId ? { ...entry, cart: [] } : entry))
   }
 
 // Collapsible section visibility
@@ -2323,7 +2349,7 @@ export default function POS() {
 
   const updatePaymentDetails = useCallback((updater: (details: PaymentDetail[]) => PaymentDetail[]) => {
     setOrders((previous) => previous.map((order) => {
-      if (order.id !== resolvedActiveId) return order
+      if (order.id !== resolvedActiveId || order.checkoutRequestId) return order
       const details = updater(order.paymentDetails)
       return {
         ...order,
@@ -3168,9 +3194,11 @@ export default function POS() {
   const totalUsd     = basketRounding?.payableTotal2 ?? calculatedTotalUsd
   const totalKhr     = moneyVersion === 1 ? v1Basket.totals?.totalKhr ?? 0 : Math.round(afterDiscKhr + taxKhr + customerFeeKhr)
 
-  const activePaymentDetails = active.paymentDetails.length
+  // An order waiting for its answer shows the payment that was sent, which is the one that will be recorded.
+  const sentPayment = active.checkoutRequestId ? sentPaymentRows(active.checkoutPayload) : null
+  const activePaymentDetails = sentPayment ?? (active.paymentDetails.length
     ? active.paymentDetails
-    : [{ id: 'legacy-payment', method: active.paymentMethod || 'Cash', usd: active.paidUsd, khr: active.paidKhr }]
+    : [{ id: 'legacy-payment', method: active.paymentMethod || 'Cash', usd: active.paidUsd, khr: active.paidKhr }])
   // Riel paid in cash is whole 100៛ notes (owner, 27 Oct 2026); POST /sales refuses the rest (riel_cash_not_hundreds).
   const posMethodKinds = parsePaymentMethodKinds(settings.pos_payment_method_kinds)
   const rielCashInvalidIds = new Set(posRielCashRowIds(activePaymentDetails, posMethodKinds))
@@ -3294,6 +3322,8 @@ export default function POS() {
   const openStatusPicker = () => {
     if (loading || checkoutInFlightRef.current || active.cart.length === 0 || savingBlocked) return
     if (changeProblem) return refuseTypedChange()
+    // A sale already sent keeps the status it was sent with: Complete asks the server about it and has nothing to choose.
+    if (active.checkoutRequestId) { void handleCheckout(); return }
     setShowStatusPicker(true)
   }
 
@@ -3941,8 +3971,9 @@ export default function POS() {
                   <button
                     type="button"
                     aria-label={t('close') || 'Close'}
-                    className="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded text-[11px] leading-none opacity-60 hover:opacity-100 hover:bg-black/10"
-                    onClick={e => { e.stopPropagation(); closeOrder(order.id) }}
+                    // On a touch screen only the open order has its x, so that a touch meant to open an order cannot remove it.
+                    className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-sm leading-none opacity-60 [--hit-x:-0.375rem] hover:opacity-100 hover:bg-black/10 ${resolvedActiveId === order.id ? '' : '[@media(pointer:coarse)]:hidden'}`}
+                    onClick={e => { e.stopPropagation(); void askToEmptyOrder(order.id, 'close') }}
                   >
                     x
                   </button>
@@ -4014,7 +4045,7 @@ export default function POS() {
                       <span aria-hidden="true"> · </span>
                       {(t('pos_total_quantity') || 'Total quantity: {quantity}').replace('{quantity}', cartTotalQuantity(active.cart).toLocaleString())}
                     </span>
-                    <button onClick={() => patchActive({ cart: [] })} className="text-xs text-red-500 hover:underline">{t('clear_cart')}</button>
+                    <button onClick={() => { void askToEmptyOrder(active.id, 'clear') }} className="text-xs text-red-500 hover:underline">{t('clear_cart')}</button>
                   </div>
                   {active.cart.map(item => (
                     <CartItem key={item.cart_line_id || `${item.id}-${item.price_mode || 'selling'}-${item.branch_id || 'none'}`} item={item} branches={branches} t={t} moneyPrecisionVersion={moneyVersion} pricingQuote={(active.checkoutRequestId ? pendingPreview?.lines : pricedCart.quotes)?.get(getCartLineId(item))}
@@ -4385,7 +4416,7 @@ export default function POS() {
               </div>
 
               {/* Payment method */}
-              <div>
+              <fieldset disabled={Boolean(active.checkoutRequestId)} className="min-w-0 disabled:opacity-70" data-pos-payment>
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-xs text-gray-500 font-medium">{t('payment_methods') || 'Payment methods'}</div>
                   <button type="button" className="whitespace-nowrap text-xs text-blue-600 hover:underline" onClick={addPaymentDetail}>+ {t('add_payment_method') || 'Add payment method'}</button>
@@ -4501,7 +4532,7 @@ export default function POS() {
                     )}
                   </div>
                 )}
-              </div>
+              </fieldset>
 
             </div>{/* end scroll area content */}
           </div>{/* end summary/payment scroll region */}
@@ -4729,6 +4760,7 @@ export default function POS() {
         </Suspense>
       ) : null}
 
+      {confirmDialog}
     </div>
   )
 }
