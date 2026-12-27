@@ -428,7 +428,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
     return importNumbersModuleObj.exports // real module -- classifySales actually calls into it
   }
   if (request === './importQuantities') return loadPureSibling('importQuantities') // real module -- the quantity reader
-  if (request === './salesImportPresent') return { readPresentReceipts: async () => new Map(), clockOfSaleDate: () => null } // test-exact-import-own-sales.cjs
+  if (request === './salesImportPresent') return { readPresentReceipts: async () => new Map(), readSalesAtMinutes: async () => () => [], clockOfSaleDate: () => null } // test-exact-import-own-sales.cjs
   if (request === './searchMatch') {
     return searchMatchModuleObj.exports // real module -- product write paths call normalizeSearchText/compactSearchText
   }

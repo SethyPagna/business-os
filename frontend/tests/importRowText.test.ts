@@ -90,6 +90,12 @@ for (const [key, values, inSource] of [
   assert.ok(writer.includes(inSource) && sentence.endsWith(inSource), key)
   assert.deepEqual([importRowMessageText(sentence, english), importRowMessageText(sentence, translate)], [sentence, fill(km[key], values)], key)
 }
+for (const [code, params] of [
+  ['sales_import_sale_present', { receipt: '20261105-100000' }], ['sales_import_number_on_two_dates', { receipt: '1', row: 3 }], ['sales_import_line_without_receipt', { row: 2 }],
+] as const) {
+  assert.ok(writer.includes(`'${code}'`) && writer.includes(en[code].replace(/\{(\w+)\}/g, (_token: string, name: string) => `\${${name}}`)), code)
+  assert.equal(importRowMessageText(fill(en[code], params), translate, code, params), fill(km[code], params))
+}
 // A file with too many rows is refused as a whole; the job's own reason, which the tracker shows in the person's language.
 const engine = fs.readFileSync(new URL('../../cloudflare/src/lib/importEngine.ts', import.meta.url), 'utf8')
 const tooLong = engine.match(/const IMPORT_FILE_TOO_LONG = '([^']+)'/)?.[1] ?? ''

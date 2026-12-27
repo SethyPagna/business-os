@@ -86,6 +86,51 @@ runImportCases({
     const id = await s.imports.prepare(sales(await fileOf(rows.filter((_, index) => index !== at))))
     assert.deepEqual(actions(s, id).filter((action) => action === 'error').length, 1)
   },
+  async 'our export sorted by product: lines that stand before the first number are refused, no sale of today is made up'(s, w) {
+    await trade(s, w)
+    const rows = await exported(s)
+    const loose = rows.filter((row) => row.receipt_number === '')
+    const sorted = await fileOf([...loose, ...rows.filter((row) => row.receipt_number !== '')])
+    const before = books(w)
+    const id = (await s.imports.run(sales(sorted))).id
+    const judged = s.imports.rowsOf(id, 'apply')
+    assert.deepEqual([judged[0].action, judged[0].code, judged[0].line], ['error', 'sales_import_line_without_receipt', 2], JSON.stringify(judged.map((row) => row.message)))
+    assert.deepEqual([judged.filter((row) => row.action === 'create').length, books(w)], [0, before])
+    // Without any number in the file a line is a sale of its own, as before; and so is one that has its own date.
+    const own = await s.imports.prepare(sales('sale_date,name,quantity,unit_price_usd\n,Oat Soap,2,0.35\n'))
+    assert.deepEqual(actions(s, own), ['create'])
+    const dated = await s.imports.prepare(sales('receipt_number,sale_date,name,quantity,unit_price_usd\n,2026-11-05 10:00,Oat Soap,2,0.35\nR-1,2026-11-05 11:00,Oat Soap,1,0.35\n'))
+    assert.deepEqual(actions(s, dated), ['create', 'create'])
+  },
+  async 'the first number stands far below: a line without one is refused all the same'(s) {
+    const lines = Array.from({ length: 640 }, () => ',,Oat Soap,1,0.35')
+    const id = await s.imports.prepare(sales(`receipt_number,sale_date,name,quantity,unit_price_usd\n${lines.join('\n')}\nR-1,2026-11-05 11:00,Oat Soap,1,0.35\n`))
+    const judged = s.imports.rowsOf(id, 'analyze')
+    assert.deepEqual([judged.filter((row) => row.action === 'error').length, judged.at(-1).action], [640, 'create'])
+  },
+  async 'one number on two days, or at two times: never one sale'(s, w) {
+    const head = 'receipt_number,sale_date,name,quantity,unit_price_usd'
+    for (const [label, second, refused] of [['two days', '2026-12-21 10:00', true], ['two times', '2026-12-20 15:00', true], ['the same time on each line', '2026-12-20 10:00', false], ['the same time written in another way', '12/20/2026 10:00', false], ['no date on the second line', '', false]]) {
+      const id = await s.imports.prepare(sales(`${head}\n1,2026-12-20 10:00,Oat Soap,10,0.35\n1,${second},Oat Soap,30,0.35\n2,2026-12-20 11:00,Oat Soap,1,0.35\n`))
+      const [first, other] = s.imports.rowsOf(id, 'analyze')
+      assert.deepEqual([first.action, other.action], [refused ? 'error' : 'create', 'create'], label)
+      if (refused) assert.deepEqual([first.code, first.params], ['sales_import_number_on_two_dates', { receipt: '1', row: 3 }], label)
+    }
+    assert.equal(w.row('SELECT COUNT(*) n FROM sales').n, 0)
+  },
+  async 'sales without numbers, saved again by a spreadsheet: known by their time and lines, not by the text of the file'(s, w) {
+    const head = 'sale_date,name,quantity,unit_price_usd,amount_paid_usd'
+    await s.imports.run(sales(`${head}\n2026-11-05 10:00,Oat Soap,2,0.35,0.70\n2026-11-05 10:00,Oat Soap,2,0.35,0.70\n2026-11-05,Night Cream,1,21.99,21.99\n`))
+    assert.equal(w.row('SELECT COUNT(*) n FROM sales').n, 3, 'two sales of one minute with the same lines are two sales')
+    w.exec("UPDATE sales SET sale_status='awaiting_payment', amount_paid_usd=0 WHERE id=1")
+    const before = books(w)
+    const id = (await s.imports.run(sales(`${head}\n11/5/2026 10:00,Oat Soap,2.00,0.35,0.7\n11/5/2026 10:00,Oat Soap,2.00,0.35,0.7\n11/5/2026,Night Cream,1.00,21.99,21.99\n11/5/2026 10:00,Oat Soap,3.00,0.35,1.05\n11/5/2026 10:01,Oat Soap,2.00,0.35,0.7\n`, 'saved.csv'))).id
+    const judged = s.imports.rowsOf(id, 'apply')
+    assert.deepEqual(judged.map((row) => row.action), ['error', 'error', 'error', 'create', 'create'], JSON.stringify(judged.map((row) => row.message)))
+    assert.ok(judged.slice(0, 3).every((row) => row.code === 'sales_import_sale_present' && /^\d{8}-\d{6}/.test(row.params.receipt)))
+    assert.equal(w.row('SELECT COUNT(*) n FROM sales').n, 5)
+    assert.equal(JSON.parse(books(w))[0].slice(0, 3).length, JSON.parse(before)[0].length)
+  },
   async 'an old system\'s file, sent twice under two names: the second time every numbered receipt is already there'(s, w) {
     const head = 'receipt_number,sale_date,name,quantity,unit_price_usd,amount_paid_usd'
     const file = (name) => sales(`${head}\nR-1,2026-11-05 10:00,Oat Soap,2,0.35,0.70\nR-2,2026-11-05 10:00,Night Cream,1,21.99,\n`, name)
@@ -95,8 +140,8 @@ runImportCases({
     const id = (await s.imports.run(file('two.csv'))).id
     assert.deepEqual([actions(s, id, 'apply'), books(w)], [['skip', 'skip'], before])
   },
-  async 'a file without receipt numbers, sent twice: it says when and by whom, and asks'(s, w) {
-    const file = sales('sale_date,name,quantity,unit_price_usd\n2026-11-05 10:00,Oat Soap,2,0.35\n')
+  async 'the same file of sales without date or number, or whose sale was changed since: it says when and by whom, and asks'(s, w) {
+    const file = sales('sale_date,name,quantity,unit_price_usd\n,Oat Soap,2,0.35\n')
     const first = (await s.imports.run(file)).id
     const id = await s.imports.prepare(file)
     const plan = await planOf(s, id)

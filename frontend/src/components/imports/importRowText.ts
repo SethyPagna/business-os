@@ -61,6 +61,9 @@ export const IMPORT_ROW_CODES: Readonly<Record<string, readonly RowCodeSpec[]>> 
   // The shared quantity reader (utils/importQuantities.ts on both sides).
   sales_import_receipt_present: [{ key: 'sales_import_receipt_present', params: ['receipt'] }],
   sales_import_receipt_differs: [{ key: 'sales_import_receipt_differs', params: ['receipt'] }],
+  sales_import_sale_present: [{ key: 'sales_import_sale_present', params: ['receipt'] }],
+  sales_import_number_on_two_dates: [{ key: 'sales_import_number_on_two_dates', params: ['receipt', 'row'] }],
+  sales_import_line_without_receipt: [{ key: 'sales_import_line_without_receipt', params: ['row'] }],
   import_quantity_unreadable: [{ key: 'import_quantity_unreadable', params: ['value'] }],
   import_quantity_negative: [{ key: 'import_quantity_negative', params: ['value'] }],
   import_quantity_blank: [{ key: 'import_quantity_blank', params: [] }],

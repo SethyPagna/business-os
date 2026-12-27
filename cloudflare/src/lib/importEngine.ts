@@ -108,7 +108,7 @@ import { countUnifiedStockConfirmationRows, sealUnifiedStockAnalyzeConflicts } f
 import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, normalizedBatchLabel, readStockedLots, sheetRowAfterRefused, sheetRowDateUnknown, sheetSaleTooLong, sheetRowShort, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
 import { parseStockAction, saleGroupKeyFor, stockActionPlanChangesStock } from './stockActionResolver'
 import { noteWrittenSheetRows, readWrittenSheetRows, STOCK_SHEET_LOWER_ACTION, takeOverWrittenSheetRows } from './stockSheetWritten'
-import { clockOfSaleDate, fromUtcClock, isSameReceipt, readPresentReceipts, salesReceiptDiffers, salesReceiptPresent } from './salesImportPresent'
+import { clockOfSaleDate, fromUtcClock, hasSameLines, isSameReceipt, readPresentReceipts, readSalesAtMinutes, salesLineWithoutReceipt, salesNumberOnTwoDates, salesReceiptDiffers, salesReceiptPresent, salesSalePresent } from './salesImportPresent'
 import { applyHistoricalSaleImport, MAX_HISTORICAL_SALE_LINES, planHistoricalSaleReceiptNumbers } from './salesImportCommit'
 import { getUnifiedStockMode, type UnifiedStockResolvedRow } from './stockActionImport'
 import { branchCanSell, branchRole } from './branchRoles'
@@ -4245,6 +4245,9 @@ export function parseSalesImportDateTime(value: unknown): string | null {
 const SALE_LINE_AMOUNTS = ['unit_price_usd', 'unit_price_khr', 'base_price_usd', 'base_price_khr', 'cost_price_usd', 'cost_price_khr', 'product_discount_usd', 'product_discount_khr', 'manual_discount_value', 'manual_discount_usd', 'manual_discount_khr']
 const SALE_AMOUNTS = ['exchange_rate', 'discount_usd', 'discount_khr', 'tax_usd', 'membership_discount_usd', 'membership_discount_khr', 'membership_points_redeemed', 'amount_paid_usd', 'amount_paid_khr', 'delivery_fee_usd', 'delivery_fee_khr']
 
+const receiptOf = (row: ParsedCsvRow) => str(row.receipt_number || row.order_reference)
+const readSaleDate = (row: ParsedCsvRow) => { try { return parseSalesImportDateTime(row.sale_date) } catch { return str(row.sale_date) } }
+
 /** `sale_date` in the clock its receipt number shows, else in the one the other receipts of these rows show: our own export writes UTC. */
 function saleDateReader(groups: Map<string, ParsedCsvRow[]>): (first: ParsedCsvRow) => string | null {
   const clocks = new Map<ParsedCsvRow, 'shop' | 'utc' | null>()
@@ -4421,7 +4424,12 @@ export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOp
   const [rateSetting] = rows.every((row) => str(row.exchange_rate)) ? [] : await db.prepare("SELECT value FROM settings WHERE key = 'exchange_rate'").all<{ value: string | null }>()
   const shopRate = Number(rateSetting?.value) > 0 ? Number(rateSetting?.value) : 4100
   const saleDateOf = saleDateReader(groups)
-  const present = await readPresentReceipts(db, jobId, [...groups.values()].map(([first]) => str(first.receipt_number || first.order_reference)).filter(Boolean))
+  const heads = [...groups.values()].map(([first]) => first)
+  const present = await readPresentReceipts(db, jobId, heads.map(receiptOf).filter(Boolean))
+  const unnumbered = heads.filter((first) => !receiptOf(first))
+  const salesAt = await readSalesAtMinutes(db, jobId, unnumbered.flatMap((first) => { try { return saleDateOf(first) ?? [] } catch { return [] } }))
+  // Lines below a number belong to its receipt; one that stands above the first number of the file belongs to nobody.
+  const fileHasNumbers = unnumbered.length > 0 && (unnumbered.length < heads.length || (jobId !== '' && Boolean((await getMaterializeState(db, jobId)).state.salesLastGroupKey)))
 
   const results: ImportRowResult[] = []
   for (const [, groupRows] of groups) {
@@ -4464,13 +4472,20 @@ export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOp
       continue
     }
 
-    const receipt = str(first.receipt_number || first.order_reference)
+    const receipt = receiptOf(first)
+    const refuse = (why: { code: string; params: Record<string, string | number>; message: string }, action: RowAction = 'error') =>
+      results.push({ rowNumber: first._rowNumber, action, identifier, existingId: null, ...why, changes: {}, data: first })
+    if (!receipt && !str(first.sale_date) && fileHasNumbers) { refuse(salesLineWithoutReceipt(first._rowNumber)); continue }
+    const other = groupRows.find((row) => str(row.sale_date) && str(row.sale_date) !== str(first.sale_date) && readSaleDate(row) !== readSaleDate(first))
+    if (other) { refuse(salesNumberOnTwoDates(receipt, other._rowNumber)); continue }
     const stored = present.get(receipt)
     if (stored) {
       const same = stored.some((sale) => isSameReceipt(groupRows, createdAt, status, sale))
-      results.push({ rowNumber: first._rowNumber, action: same ? 'skip' : 'error', identifier, existingId: null, ...(same ? salesReceiptPresent(receipt) : salesReceiptDiffers(receipt)), changes: {}, data: first })
+      refuse(same ? salesReceiptPresent(receipt) : salesReceiptDiffers(receipt), same ? 'skip' : 'error')
       continue
     }
+    const known = receipt || !createdAt ? undefined : salesAt(createdAt).find((sale) => hasSameLines(groupRows, sale))
+    if (known) { refuse(salesSalePresent(String(known.receipt_number ?? ''))); continue }
 
     const branchName = str(first.branch || first.branch_name)
     // A legacy file may omit the branch column entirely. It can safely use
