@@ -462,7 +462,7 @@ export default function AuditLog() {
         if (!loadedOnceRef.current) {
           setError(copy('audit_waiting_server', 'Still waiting for the server. Nothing is saved on this device yet.'))
         } else if (!silent) {
-          setError(copy('audit_refresh_failed', 'Could not refresh. Showing what was loaded last.'))
+          setError(copy('audit_refresh_failed', 'Could not refresh. This list is the last one loaded.'))
         }
         return
       }
@@ -483,7 +483,7 @@ export default function AuditLog() {
       if (!silent && !loadedOnceRef.current) {
         setError(getErrorMessage(err, copy('audit_load_failed', 'The audit log did not load.')))
       } else if (!silent) {
-        setError(copy('audit_refresh_failed', 'Could not refresh. Showing what was loaded last.'))
+        setError(copy('audit_refresh_failed', 'Could not refresh. This list is the last one loaded.'))
       }
     } finally {
       if (!aliveRef.current || !isTrackedRequestCurrent(loadRequestRef, requestId)) return

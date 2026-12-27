@@ -8614,7 +8614,7 @@
   "loading_slow_hint": "This is taking longer than expected. You can retry without leaving the page.",
   "audit_load_slow": "The audit log is taking too long. Press Refresh.",
   "audit_waiting_server": "Still waiting for the server. Nothing is saved on this device yet.",
-  "audit_refresh_failed": "Could not refresh. Showing what was loaded last.",
+  "audit_refresh_failed": "Could not refresh. This list is the last one loaded.",
   "audit_load_failed": "The audit log did not load.",
   "web_login": "Web login",
   "web_session": "Web session",
