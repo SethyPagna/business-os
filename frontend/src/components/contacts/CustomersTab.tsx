@@ -562,7 +562,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
   // column set, search, form payload, and XLSX export. Suppliers keep
   // their own Company field (SuppliersTab.tsx) -- that form does expose
   // it and a business identity genuinely applies there.
-  const customerColumns = [tr(t, 'name', 'Name'), 'Membership', ...(pointsOn ? [tr(t, 'loyalty_points', 'Points')] : []), tr(t, 'phone', 'Phone'), tr(t, 'email', 'Email'), tr(t, 'gender', 'Gender'), tr(t, 'col_added', 'Added'), 'Options']
+  const customerColumns = [tr(t, 'name', 'Name'), tr(t, 'membership', 'Membership'), ...(pointsOn ? [tr(t, 'loyalty_points', 'Points')] : []), tr(t, 'phone', 'Phone'), tr(t, 'email', 'Email'), tr(t, 'gender', 'Gender'), tr(t, 'col_added', 'Added'), tr(t, 'options', 'Options')]
 
   const contactFilterSections = useMemo(() => ([
     // Part 567: the "arrange by" controls moved OFF the visible SortChip and
@@ -697,7 +697,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
         setLoadError('')
         loadWatchdogRef.current = window.setTimeout(() => {
           if (!isTrackedRequestCurrent(loadRequestRef, requestId)) return
-          setLoadError(tr(t, 'customers_load_slow', 'Customers are taking longer than expected. Tap Retry or revisit the page in a moment.'))
+          setLoadError(tr(t, 'customers_load_slow', 'Customers are slow to load. Tap Retry.'))
         }, 15000)
       }
       try {
@@ -727,7 +727,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
           setLoadError(message)
           notify(message, 'error')
         } else {
-          const refreshMessage = tr(t, 'customers_refresh_failed', 'Unable to refresh customers right now. Showing the latest loaded data.')
+          const refreshMessage = tr(t, 'customers_refresh_failed', 'Not refreshed. Showing the last list loaded.')
           setLoadError((current) => current || refreshMessage)
           notify(refreshMessage, 'warning')
         }
@@ -808,7 +808,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
       if (selected && oldName && oldName.toLowerCase() !== newName.toLowerCase()) {
         const impact = await getCustomerApi().getCustomerRenameImpact(selected.id, newName)
         if (impact.target_exists) {
-          notify(`"${newName}" already exists. Use Conflicts to choose which customer to keep.`, 'warning')
+          notify(tr(t, 'contact_name_exists', '"{name}" already exists. Choose in Conflicts which to keep.').replace('{name}', () => newName), 'warning')
           return
         }
         const choice = await askRenameChoice({ kind: 'customer', from: oldName, to: newName, impact, choices: ['carry', 'only'] })
@@ -1046,7 +1046,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
       if (keptNames.length) {
         notify(contactBulkKeptMessage((key, fallback) => tr(t, key, fallback), deletedCount, failedIds.length, keptNames), 'warning')
       } else if (failedIds.length) {
-        notify(`Deleted ${deletedCount} customer(s), ${failedIds.length} failed`, 'warning')
+        notify(tr(t, 'delivery_contacts_bulk_partial', 'Deleted {deleted}, {failed} not deleted.').replace('{deleted}', String(deletedCount)).replace('{failed}', String(failedIds.length)), 'warning')
       } else {
         notify(`${deletedCount} ${tr(t, 'deleted', 'deleted')}`)
       }
@@ -1302,7 +1302,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
                 ) : (
                   <div className="flex flex-wrap items-center gap-1">
                     {options.slice(0, 2).map((option, index) => (
-                      <span key={index} className="badge-blue max-w-[90px] detail-scroll-text text-xs">{option.label || `Opt ${index + 1}`}</span>
+                      <span key={index} className="badge-blue max-w-[90px] detail-scroll-text text-xs">{option.label || `${tr(t, 'option', 'Option')} ${index + 1}`}</span>
                     ))}
                     {options.length > 2 ? <span className="text-xs text-gray-400">+{options.length - 2}</span> : null}
                   </div>
@@ -1453,7 +1453,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
           item={selected}
           fields={[
             [tr(t, 'name', 'Name'), selected.name],
-            ['Membership', selected.membership_number],
+            [tr(t, 'membership', 'Membership'), selected.membership_number],
             ...(pointsOn ? [
               [tr(t, 'loyalty_points', 'Points'), Number(selected.points_balance || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
               [tr(t, 'points_earned', 'Points earned'), Number(selected.points_earned || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
@@ -1464,7 +1464,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
             [tr(t, 'phone', 'Phone'), selected.phone],
             [tr(t, 'email', 'Email'), selected.email],
             [tr(t, 'gender', 'Gender'), selected.gender ? tr(t, selected.gender, selected.gender) : tr(t, 'unspecified', 'Unspecified')],
-            ['Contact Options', buildContactOptionSummary(parseContactOptions(selected.address))],
+            [tr(t, 'contact_options_title', 'Contact options'), buildContactOptionSummary(parseContactOptions(selected.address))],
             [tr(t, 'notes', 'Notes'), selected.notes],
             [tr(t, 'col_added', 'Added'), fmtDateTime24(selected.created_at)],
           ]}

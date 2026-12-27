@@ -429,11 +429,11 @@ function DeliveryForm({ contact, onSave, onUseExisting, onClose, t }: DeliveryFo
         <div>
           <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Contact Options
-              <span className="ml-1.5 text-xs font-normal text-gray-400">Up to {CONTACT_OPTION_LIMIT} riders or zones</span>
+              {t('contact_options_title') || 'Contact options'}
+              <span className="ml-1.5 text-xs font-normal text-gray-400">{(t('contact_options_limit') || 'Up to {limit}.').replace('{limit}', String(CONTACT_OPTION_LIMIT))}</span>
             </label>
             <button type="button" onClick={addOption} disabled={options.length >= CONTACT_OPTION_LIMIT} className="rounded-lg px-2 py-1 text-xs font-medium text-blue-500 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-blue-900/20">
-              + Add Option
+              + {t('add_address_option') || 'Add option'}
             </button>
           </div>
           <div className="max-h-64 space-y-2 overflow-y-auto pr-0.5">
@@ -896,7 +896,7 @@ function DeliveryTab({ t, notify, active = true, initialSearch, actionHost }: De
       if (selected && oldName && oldName.toLowerCase() !== newName.toLowerCase()) {
         const impact = await getDeliveryApi().getDeliveryContactRenameImpact(selected.id, newName)
         if (impact.target_exists) {
-          notify(`"${newName}" already exists. Use Conflicts to choose which delivery contact to keep.`, 'warning')
+          notify(tr('contact_name_exists', '"{name}" already exists. Choose in Conflicts which to keep.', '«{name}» មានរួចហើយ។ ជ្រើសក្នុងទំនាស់ទិន្នន័យ ថាត្រូវទុកមួយណា។').replace('{name}', () => newName), 'warning')
           return
         }
         const choice = await askRenameChoice({ kind: 'delivery_contact', from: oldName, to: newName, impact, choices: ['carry', 'only'] })
@@ -1418,7 +1418,7 @@ function DeliveryTab({ t, notify, active = true, initialSearch, actionHost }: De
               [t('phone'), primaryOption.phone || selected.phone],
               [t('area_zone')||'Area / Zone', primaryOption.area || selected.area],
               [t('gender') || 'Gender', selected.gender ? (tr(selected.gender, selected.gender)) : (tr('unspecified', 'Unspecified'))],
-              ['Contact Options', buildContactOptionSummary(options, { mode: 'area' })],
+              [t('contact_options_title') || 'Contact options', buildContactOptionSummary(options, { mode: 'area' })],
               [t('notes'), selected.notes],
               [t('col_added')||'Added', fmtDateTime24(selected.created_at)],
             ]

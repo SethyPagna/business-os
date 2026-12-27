@@ -316,11 +316,11 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
         <div>
           <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Contact Options
-              <span className="ml-1.5 text-xs font-normal text-gray-400">Up to {CONTACT_OPTION_LIMIT} names, phones, emails, or addresses</span>
+              {tr(t, 'contact_options_title', 'Contact options')}
+              <span className="ml-1.5 text-xs font-normal text-gray-400">{tr(t, 'contact_options_limit', 'Up to {limit}.').replace('{limit}', String(CONTACT_OPTION_LIMIT))}</span>
             </label>
             <button type="button" onClick={addOption} disabled={options.length >= CONTACT_OPTION_LIMIT} className="rounded-lg px-2 py-1 text-xs font-medium text-blue-500 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-blue-900/20">
-              + Add Option
+              + {tr(t, 'add_address_option', 'Add option')}
             </button>
           </div>
           <div className="max-h-64 space-y-2 overflow-y-auto pr-0.5">

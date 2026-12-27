@@ -219,7 +219,7 @@ export default function ContactPicker({
             type="button"
             onClick={clear}
             className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-red-500"
-            aria-label="Clear selection"
+            aria-label={t('clear_selection') || 'Clear selection'}
           >
             <X className="h-3.5 w-3.5" />
           </button>
