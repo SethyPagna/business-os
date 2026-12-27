@@ -321,7 +321,7 @@ await runTest('Branches hub: all three transfer entry points are gated, the hist
   assert.match(hub, /branchPicks\('from', [^\n]*, transferFromFilter, setTransferFromFilter\)/, 'From uses that list')
   assert.match(hub, /branchPicks\('to', [^\n]*, transferToFilter, setTransferToFilter\)/, 'To uses that list')
   assert.doesNotMatch(hub, /\.\.\.transferBranchOptions\.map/, 'the active-only list no longer feeds a HISTORY filter')
-  assert.match(hub, /branchFilterSections\.length > 0 \? \(\s*<FilterMenu/, 'no empty Filters button (beside the transfers tab consolidation toggle: CUTOVER-LD and LM composed)')
+  assert.match(hub, /branchFilterSections\.length > 0 \? \(\s*<div data-branch-tool="filters"[^>]*>\s*<FilterMenu/, 'no empty Filters button (beside the transfers tab consolidation toggle: CUTOVER-LD and LM composed)')
   assert.match(hub, /const showBranchCountTile = branchSummary\?\.branch_count == null \|\| Number\(branchSummary\.branch_count\) > 1/, 'the Branches count tile needs a count above one (an unknown count keeps today\'s tile)')
 })
 
