@@ -52,8 +52,13 @@ async function severalBoards() {
 
 async function countsAcrossBranches() {
   const { w, s } = await seeded()
-  const one = await view(w, '&branchId=1'), two = await view(w, '&branchId=2'), both = await view(w, '&branchId=1,2')
-  assert.deepEqual(both, await view(w), 'both branches are all the branches that have counts')
+  const one = await view(w, '&branchId=1'), two = await view(w, '&branchId=2'), both = await view(w, '&branchId=1,2'), every = await view(w)
+  // Several branches are named back; one branch and none answer without the name.
+  assert.deepEqual([both.branchIds, 'branchIds' in one, 'branchIds' in every], [[1, 2], false, false])
+  assert.deepEqual(await view(w, '&branchId=2,1'), both, 'the order of the choices changes nothing')
+  const { branchIds: _named, ...answer } = both
+  assert.deepEqual(answer, every, 'both branches are all the branches that have counts')
+  assert.deepEqual(both.items.map((item) => item.updated_at), both.items.map((item) => item.updated_at).sort().reverse(), 'newest first across the branches')
   assert.deepEqual(both.active.map((item) => item.id).sort(), [...one.active, ...two.active].map((item) => item.id).sort())
   assert.ok(both.active.some((item) => item.id === s.open1) && both.active.some((item) => item.id === s.open2))
   assert.equal(both.total, one.total + two.total)
@@ -77,6 +82,10 @@ async function refusals() {
     const answer = await ic(w, 'admin', 'GET', `/tasks?${query}`)
     assert.equal(answer.status, 400, query); assert.equal(answer.json.parameter, 'branchId', query)
   }
+  const ten = Array.from({ length: 10 }, (_, i) => i + 1).join(',')
+  for (const url of [`/tasks?branchId=${ten}`, `/sessions?view=outside&branchId=${ten}`]) assert.equal((await ic(w, 'admin', 'GET', url)).status, 200, url)
+  const tooMany = await ic(w, 'admin', 'GET', `/sessions?view=outside&branchId=${eleven}`)
+  assert.deepEqual([tooMany.status, tooMany.json.parameter], [400, 'branchId'], 'eleven branches of counts')
   assert.equal((await ic(w, 'admin', 'GET', '/sessions?branchId=1,2')).status, 400, 'the list without a view still takes one branch')
   assert.equal((await ic(w, 'admin', 'GET', '/sessions?view=outside&branchId=1,x')).status, 400)
   for (const branchId of ['1,2', [1, 2]]) assert.equal((await ic(w, 'admin', 'POST', '/tasks', { branchId, productIds: [103], requestId: w.rid('tsk') })).status, 400, JSON.stringify(branchId))

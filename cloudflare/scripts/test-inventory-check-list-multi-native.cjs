@@ -159,6 +159,22 @@ async function writingTakesOneBranch() {
   assert.equal((await ic(w, 'admin', 'GET', `/list?taskId=${issued.item.id}&branchId=1,2`)).status, 400)
 }
 
+/** A task is issued from exactly what the list shows under the page's several choices. */
+async function issueBySeveralChoices() {
+  const w = await world()
+  await counted(w)
+  w.stockWrite(() => w.raw.prepare("UPDATE products SET category='Second' WHERE id IN (101,102,103)").run())
+  await w.bumpProducts()
+  for (const filters of [{ brand: 'A,L' }, { category: 'Second,None' }, { brand: 'B,F', category: 'Cat' }, { brand: 'A,B', stockState: 'low_stock,out_of_stock' }, { checkState: 'ok,issue' },
+    { checkState: 'pending,not_checked', stockState: 'in_stock,out_of_stock' }]) {
+    const named = JSON.stringify(filters)
+    const shown = (await idsOf(w, `branchId=1&${new URLSearchParams(filters)}`)).filter((id) => id !== FAMILY.header).sort((a, b) => a - b)
+    assert.ok(shown.length, named)
+    const issued = ok(await ic(w, 'admin', 'POST', '/tasks', { branchId: 1, requestId: w.rid('sev'), filters }), 201)
+    assert.deepEqual(w.rows('SELECT product_id FROM inventory_check_items WHERE session_id=? ORDER BY product_id', issued.item.id).map((row) => row.product_id), shown, named)
+  }
+}
+
 async function refusals() {
   const w = await plainWorld()
   const many = (n) => Array.from({ length: n }, (_, i) => i + 1).join(',')
@@ -175,7 +191,7 @@ async function refusals() {
 async function main() {
   const failures = []
   const only = process.argv.slice(2)
-  for (const run of [stockStatesAtOneBranch, stockStatesAcrossBranches, checkStatesAtOneBranch, checkStatesAcrossBranches, figuresAreSums, salesColumnsAreSums, writingTakesOneBranch, refusals].filter((one) => !only.length || only.includes(one.name))) {
+  for (const run of [stockStatesAtOneBranch, stockStatesAcrossBranches, checkStatesAtOneBranch, checkStatesAcrossBranches, figuresAreSums, salesColumnsAreSums, writingTakesOneBranch, issueBySeveralChoices, refusals].filter((one) => !only.length || only.includes(one.name))) {
     const started = Date.now()
     try { await run(); console.log(`PASS ${run.name} (${Math.round((Date.now() - started) / 1000)} s)`) } catch (error) { failures.push(run.name); console.log(`FAIL ${run.name}\n     ${String(error && error.stack || error).split('\n').slice(0, 8).join('\n     ')}`) }
   }
