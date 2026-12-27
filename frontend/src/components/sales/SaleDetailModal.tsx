@@ -10,7 +10,7 @@ import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import UserX from 'lucide-react/dist/esm/icons/user-x.js'
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import { searchProducts } from '../../api/methods.ts'
-import { canSearchProductText } from '../../api/productSearchIndex.ts'
+import { canSearchProductText, productSearchRequest } from '../../api/productSearchIndex.ts'
 import { getSaleDeliveryOptions, getSaleLineReceipt } from '../../api/salesTransport.ts'
 import { captureActorReadScope, isActorReadScopeCurrent } from '../../api/actorReadScope.ts'
 import { getSyncServerUrl } from '../../api/httpState.ts'
@@ -855,8 +855,9 @@ export default function SaleDetailModal({
       // cashier with POS or full Sales access can add/replace sale lines even
       // when Products-page access is absent. The endpoint paginates product
       // FAMILIES; matched siblings may expand `items` beyond pageSize.
+      // The till's own search list when it is on this device (the ids it ranks), the text otherwise.
       const payload = await searchProducts({
-        query,
+        ...productSearchRequest(query).params,
         page,
         pageSize: SALE_DETAIL_PRODUCT_PAGE_SIZE,
         branchId: stockBranchId ?? undefined,
