@@ -54,7 +54,7 @@ export function TasksHeader({ t, branches, branchId, onBranch, issue, issueBlock
   ] })
   return <div className="flex min-w-0 items-center gap-1" data-inventory-check-tasks-header>
     {/* All, one or several branches for looking (A240); one branch is a label. */}
-    <BranchPick applyOnClose branches={[...branches]} value={chosenBranchIds(branchId)} onChange={ids => onBranch([...ids].sort((a, b) => a - b).join(','))} t={t} className="max-w-[9rem] sm:max-w-none" />
+    <BranchPick applyOnClose branches={[...branches]} value={chosenBranchIds(branchId)} onChange={ids => onBranch([...ids].sort((a, b) => a - b).join(','))} t={key => t(key) ?? undefined} className="max-w-[9rem] sm:max-w-none" />
     <span className="min-w-0 flex-1" />
     {onStates ? <FilterMenu label={label(t, 'filters', 'Filters')} activeCount={(states ? 1 : 0) + (mine ? 1 : 0)} sections={stateSections} onClear={() => { onStates(''); onMine?.(false) }} iconOnly large /> : null}
     {issue ? <>
