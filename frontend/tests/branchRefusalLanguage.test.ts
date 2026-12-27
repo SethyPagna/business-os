@@ -56,6 +56,7 @@ const STOCK_ALIASES = { stock_schema_unavailable: 'stock_receipt_unavailable', s
 const FORM_ALIASES = { stock_request_in_flight: 'request_still_saving', product_create_outcome_unknown: 'product_save_result_unknown' }
 // A step-up refusal of a destructive system route (cloudflare/src/lib/destructiveStepUp.ts), restated like the branch rules.
 CODES.push('repair_integrity_restore_permission_required')
+CODES.push('reset_actor_changed')
 CODES.push('loyalty_points_disabled')
 // A create that came without a usable request id: the pack tells the cashier to reload and try again.
 CODES.push('client_request_id_required', 'invalid_client_request_id')
@@ -355,6 +356,7 @@ await runTest('every code is one the Worker really sends, with the pack English 
   }
   assert.equal((sales.match(/SALE_BRANCH_MISMATCH_BODY, 400\)/g) || []).length, 4, 'every header/line branch disagreement is the coded body')
   const stepUp = read(WORKER, 'lib', 'destructiveStepUp.ts')
+  assert.ok(read(WORKER, 'routes', 'system.ts').includes(`code: 'reset_actor_changed', error: '${EN.reset_actor_changed}'`), 'system.ts sends the pack English for a stopped reset')
   assert.ok(stepUp.includes("REPAIR_INTEGRITY_PERMISSION_CODE = 'repair_integrity_restore_permission_required'"), 'the data-repair permission refusal is destructiveStepUp.ts code')
   assert.ok(stepUp.includes("REPAIR_INTEGRITY_PERMISSION_ERROR = '" + EN.repair_integrity_restore_permission_required + "'"), 'destructiveStepUp.ts sends the pack English for it')
 })
