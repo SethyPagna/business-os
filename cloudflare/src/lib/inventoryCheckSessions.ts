@@ -779,11 +779,8 @@ function supersedeStatements(params: Record<string, unknown>): Statement[] {
     { sql: SUPERSEDE_EVENTS_SQL, params },
   ]
 }
-/** A differing count with no typed note carries this sentence; the page shows its own translation in its place. */
+/** The sentence recorded by itself before a differing count needed a typed reason (24 Dec 2026): old rows still carry it, it is no reason, and the page shows its own translation in its place. */
 export const DEFAULT_COUNT_NOTE = 'Count differs from stock'
-// Lenient for ONE release (lead, 26 Dec): a page without `reasons: 1` has no Reason field, so its differing count is recorded with the sentence above, as before.
-// Release 40 is the first whose page sends the mark; release 41 drops this and asks every request.
-const asksForReasons = (body: Record<string, unknown>): boolean => body.reasons === 1
 /** What a submission told about the approvals it ended: the ones the system ended (every line replaced, no person involved) and the ones a PERSON's rejected lines ended (decided by that approver). */
 export type ReplacedApprovals = { sessionIds: string[]; byPerson?: Array<{ sessionId: string; by: string; rejectedLines: number }> }
 async function announceReplaced(announce: ((replaced: ReplacedApprovals) => Promise<void>) | undefined, rows: unknown[] | undefined): Promise<void> {
@@ -897,7 +894,7 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
     const matched = access.fields.stock && quantity !== null && Math.abs(quantity - line.counted) <= COUNT_EPSILON
     const state: 'done' | 'issue' = !access.fields.stock || matched ? 'done' : 'issue'
     // Without the stock field nobody is asked (that would tell them it differs). Their line is Done, and a Done line holds no reason (CHECK, migration 0259).
-    return { line, baseline, matched, state, reason: state === 'issue' ? line.note ?? (asksForReasons(body) ? null : DEFAULT_COUNT_NOTE) : null }
+    return { line, baseline, matched, state, reason: state === 'issue' ? line.note : null }
   })
   // The figure the counter saw is checked against the stock of now by the server, never trusted: a count that differs is measured from that stock, so a screen that is
   // out of date (or a made-up figure) is a recount. Only a viewer who sees stock has a screen to be out of date; for everyone else the figure means nothing and is ignored.
@@ -1079,7 +1076,7 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
     // Every typed date must equal what it showed: a shortage on one date and a surplus on another (sums equal) is still two wrong figures.
     const matched = seen !== null && Math.abs(seen - counted) <= COUNT_EPSILON && line.lots.every(lot => lot.seen !== null && Math.abs(lot.seen - lot.counted) <= COUNT_EPSILON)
     const state: 'done' | 'issue' = !sighted || matched ? 'done' : 'issue'
-    return { line, counted, seen, matched, state, reason: state === 'issue' ? line.note ?? (asksForReasons(body) ? null : DEFAULT_COUNT_NOTE) : null }
+    return { line, counted, seen, matched, state, reason: state === 'issue' ? line.note : null }
   })
   const stale = resolved.filter(item => item.line.checked && !item.matched).map(item => item.line.productId)
   if (stale.length) fail(409, 'inventory_check_stock_changed', { productIds: stale })
