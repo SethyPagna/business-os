@@ -13,7 +13,7 @@ import { cacheIdentity } from '../lib/cache'
 import { BRANCH_IDS_REFUSAL, getTrackedProductIds, listBatchesAcrossBranches, listBatchesForProduct, parseBranchIds, parseReceiptSellingPrice, planReceiptSellingPrice, receiveBatchStock, type ReceiptSellingPriceRow } from '../lib/productBatches'
 import { executeStockTransaction } from '../lib/stockTransaction'
 import { listOpenDamagedLots } from '../lib/returnsStock'
-import { dateToBatchCode, normalizeTypedDate } from '../lib/batchCode'
+import { dateToBatchCode, isStorableDate, normalizeTypedDate } from '../lib/batchCode'
 import { businessToday } from '../lib/businessDateWindow'
 import { assertUpdatedAtMatch, getExpectedUpdatedAt, writeConflictResponse, WriteConflictError } from '../lib/conflictControl'
 import { appendReceiptNotes, FREE_GOODS_REASON_NOTE, parseFreeQuantity, stockReceiptGateCode, stockReceiptGateMessage } from '../lib/stockReceiptGate'
@@ -491,7 +491,7 @@ app.patch('/:id', async (c) => {
   if (!canEditAcquisitionCosts(user) && Object.prototype.hasOwnProperty.call(body, 'unit_cost_usd')) {
     return c.json({ error: 'Changing stored receipt costs needs Edit product costs.', code: 'product_cost_edit_required' }, 403)
   }
-  const existing = await db.prepare('SELECT id, variant_product_id, updated_at, supplier_id, supplier_name FROM product_batches WHERE id = ?').get<{ id: number; variant_product_id: number; updated_at: string | null; supplier_id: number | null; supplier_name: string | null }>([id])
+  const existing = await db.prepare('SELECT id, variant_product_id, updated_at, supplier_id, supplier_name, expiry_date, received_at FROM product_batches WHERE id = ?').get<{ id: number; variant_product_id: number; updated_at: string | null; supplier_id: number | null; supplier_name: string | null; expiry_date: string | null; received_at: string | null }>([id])
   if (!existing) return c.json({ error: 'Received date not found' }, 404)
   // Owner, 19 Oct 2026: re-attributing a received lot to another supplier is a supplier change (as the backfill route is).
   // The editor posts the stored supplier back on every save; only a different one is refused.
@@ -519,6 +519,8 @@ app.patch('/:id', async (c) => {
 
   const updates: string[] = []
   const params: Record<string, unknown> = { id }
+  // A date saved before these rules is kept as it is: only a changed one is asked.
+  if (body.expiry_date !== undefined && body.expiry_date !== existing.expiry_date && !isStorableDate(body.expiry_date)) return c.json({ error: 'The expiry date cannot be read. មិនអាចអានកាលបរិច្ឆេទផុតកំណត់បានទេ។', code: 'invalid_expiry_date' }, 400)
   if (body.expiry_date !== undefined) { updates.push('expiry_date = @expiry_date'); params.expiry_date = body.expiry_date || null }
   if (body.notes !== undefined) { updates.push('notes = @notes'); params.notes = body.notes || null }
   const deactivating = body.is_active !== undefined && !body.is_active
@@ -533,6 +535,7 @@ app.patch('/:id', async (c) => {
     const iso = normalizeTypedDate(body.received_at) || (body.received_at ? null : businessToday())
     if (body.received_at && !iso) return c.json({ error: 'received_at is not a valid date (use dd/mm/yyyy)' }, 400)
     const resolvedIso = iso || businessToday()
+    if (resolvedIso !== String(existing.received_at || '').slice(0, 10) && Date.parse(resolvedIso) - Date.parse(businessToday()) > 86_400_000) return c.json({ error: 'The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។', code: 'date_in_future' }, 400)
     const code = dateToBatchCode(resolvedIso) as string
     updates.push('received_at = @received_at', 'lot_code = @lot_code')
     params.received_at = resolvedIso
