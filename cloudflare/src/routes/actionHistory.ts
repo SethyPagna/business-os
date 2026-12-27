@@ -617,7 +617,7 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
         // A grouped return action is one atomic batch whose size grows with its stock lines (see lib/returnBulkAction.ts).
         const returnBulkQueryBudget = applier.name === RETURN_BULK_ACTION_KIND && metrics
           ? { statementsUsed: () => (callCounting ? metrics.invocation.attemptedCalls : metrics.attemptedStatements) + 1, reserveStatements: 8, callCounting } : undefined
-        outcome = await applier.run(payload, { env: c.env, user, direction, historyId: existing.id, generation: body.expected_generation, stockSessionQueryBudget, returnBulkQueryBudget, effects })
+        outcome = await applier.run(payload, { env: c.env, user, direction, historyId: existing.id, recordedBy: existing.created_by_id ?? null, generation: body.expected_generation, stockSessionQueryBudget, returnBulkQueryBudget, effects })
         applied = true
         // Server-applied undo/redo rewrites product and stock rows, but the
         // appliers only BROADCAST; none bumps a cache version. Every reader

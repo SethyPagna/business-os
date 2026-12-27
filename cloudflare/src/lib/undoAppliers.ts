@@ -22,7 +22,7 @@ import {
   type BranchReplayRow,
   type BranchWriteFields,
 } from './branchWrites'
-import { getActionTier, getPermissionTier, type PermissionTier } from './permissions'
+import { getActionTier, getMergedPermissions, getPermissionTier, isAdminControlUser, type PermissionTier } from './permissions'
 import {
   buildAllocationStatements,
   buildOperationAllocationStatements,
@@ -87,6 +87,8 @@ export interface UndoApplierContext {
   user: SessionUser | null
   direction: 'undo' | 'redo'
   historyId?: number
+  /** Who made the history record that is replayed (null: nobody is named on it). */
+  recordedBy?: number | null
   generation?: unknown
   stockSessionQueryBudget?: StockSessionQueryBudget
   returnBulkQueryBudget?: ReturnBulkQueryBudget
@@ -167,6 +169,15 @@ export class UndoConflictError extends Error {
   }
 }
 
+type SavedSnapshot = { id: number; status: string; payload_json: string; created_by_id?: number | null }
+
+/** A record names its saved details by number. Every writer makes both in the name of the same person, so details made by another are not this record's. */
+function assertSnapshotOfRecord(snap: SavedSnapshot, ctx: UndoApplierContext): void {
+  if (ctx.recordedBy !== undefined && (snap.created_by_id ?? null) !== ctx.recordedBy) {
+    throw new UndoConflictError('The saved details do not belong to this history entry, so it cannot be replayed. Nothing was changed.')
+  }
+}
+
 // The code a 409 replay refusal answers with: the refusal's own stable machine
 // code (an UndoConflictError's, or another lib's such as
 // TransferConflictError's), else UNDO_REFUSED_CODE, so every refusal reaches
@@ -205,9 +216,12 @@ export function applierPermissionTier(user: SessionUser, applier: { permission: 
     : getPermissionTier(user, applier.permission)
 }
 
-/** True when the applier's extra action (e.g. products:supplier) is switched off for this user. */
+/** True when the applier's extra action (e.g. products:supplier) is switched off for this user, or a supplier change by someone who may not see suppliers. */
 export function applierAlsoActionDenied(user: SessionUser, applier: { permission: string; alsoAction?: string }): boolean {
-  return !!applier.alsoAction && getActionTier(user, applier.permission, applier.alsoAction) === 'none'
+  if (!applier.alsoAction) return false
+  // canViewSupplier (lib/acquisitionCostAccess.ts), asked by the forward route too.
+  if (applier.alsoAction === 'supplier' && !isAdminControlUser(user) && getMergedPermissions(user).product_supplier_view !== true) return true
+  return getActionTier(user, applier.permission, applier.alsoAction) === 'none'
 }
 
 // ---------------------------------------------------------------------------
@@ -4115,9 +4129,10 @@ const APPLIERS: Record<string, UndoApplierDef> = {
         throw new Error('These added items cannot be replayed: their saved snapshot reference is missing.')
       }
       const snap = await db
-        .prepare('SELECT id, status, payload_json FROM undo_snapshots WHERE id = ? AND kind = ?')
-        .get<{ id: number; status: string; payload_json: string }>([snapshotId, SALE_ADD_ITEMS_ACTION_KIND])
+        .prepare('SELECT id, status, payload_json, created_by_id FROM undo_snapshots WHERE id = ? AND kind = ?')
+        .get<SavedSnapshot>([snapshotId, SALE_ADD_ITEMS_ACTION_KIND])
       if (!snap) throw new Error('The saved details for these added items are no longer available, so they cannot be reversed.')
+      assertSnapshotOfRecord(snap, ctx)
       let reversal: SaleAddItemsReversal
       try {
         reversal = unpackAddItemsReversal(JSON.parse(snap.payload_json)) as SaleAddItemsReversal
@@ -4370,9 +4385,10 @@ const APPLIERS: Record<string, UndoApplierDef> = {
         throw new Error('This merge cannot be replayed: its saved snapshot reference is missing.')
       }
       const snap = await db
-        .prepare('SELECT id, status, payload_json FROM undo_snapshots WHERE id = ? AND kind = ?')
-        .get<{ id: number; status: string; payload_json: string }>([snapshotId, 'product.merge'])
+        .prepare('SELECT id, status, payload_json, created_by_id FROM undo_snapshots WHERE id = ? AND kind = ?')
+        .get<SavedSnapshot>([snapshotId, 'product.merge'])
       if (!snap) throw new Error('The saved details for this merge are no longer available, so it cannot be reversed.')
+      assertSnapshotOfRecord(snap, ctx)
       let reversal: MergeReversal
       try {
         reversal = JSON.parse(snap.payload_json) as MergeReversal
@@ -4450,9 +4466,10 @@ const APPLIERS: Record<string, UndoApplierDef> = {
         throw new Error('This merge cannot be replayed: its saved snapshot reference is missing.')
       }
       const snap = await db
-        .prepare('SELECT id, status, payload_json FROM undo_snapshots WHERE id = ? AND kind = ?')
-        .get<{ id: number; status: string; payload_json: string }>([snapshotId, 'product.merge.bulk'])
+        .prepare('SELECT id, status, payload_json, created_by_id FROM undo_snapshots WHERE id = ? AND kind = ?')
+        .get<SavedSnapshot>([snapshotId, 'product.merge.bulk'])
       if (!snap) throw new Error('The saved details for this merge are no longer available, so it cannot be reversed.')
+      assertSnapshotOfRecord(snap, ctx)
       let reversals: MergeReversal[]
       let mergedStateFingerprint: string | undefined
       try {
@@ -4511,9 +4528,10 @@ const APPLIERS: Record<string, UndoApplierDef> = {
     run: async (payload, ctx) => {
       if (!ctx.user) throw new UndoConflictError('The signed-in user is required to replay this action.')
       const { replayProductConflictMark } = await import('./productDataGaps')
-      const { canEditAcquisitionCosts } = await import('./acquisitionCostAccess')
+      const { canEditAcquisitionCosts, canViewAcquisitionCosts } = await import('./acquisitionCostAccess')
       const { actorId } = await import('./actorSnapshot')
-      const productId = await replayProductConflictMark(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, canEditAcquisitionCosts(ctx.user), ctx.direction, payload)
+      const mayConfirmCost = canViewAcquisitionCosts(ctx.user) && canEditAcquisitionCosts(ctx.user)
+      const productId = await replayProductConflictMark(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, mayConfirmCost, ctx.direction, payload)
       await bumpChange(ctx, ['products'])
       await announceChange(ctx, 'products', { action: 'update', id: productId })
     },
@@ -4550,9 +4568,10 @@ const APPLIERS: Record<string, UndoApplierDef> = {
         throw new Error('This attribution cannot be replayed: its saved snapshot reference is missing.')
       }
       const snap = await db
-        .prepare('SELECT id, status, payload_json FROM undo_snapshots WHERE id = ? AND kind = ?')
-        .get<{ id: number; status: string; payload_json: string }>([snapshotId, 'supplier.backfill'])
+        .prepare('SELECT id, status, payload_json, created_by_id FROM undo_snapshots WHERE id = ? AND kind = ?')
+        .get<SavedSnapshot>([snapshotId, 'supplier.backfill'])
       if (!snap) throw new Error('The saved details for this attribution are no longer available, so it cannot be reversed.')
+      assertSnapshotOfRecord(snap, ctx)
       let reversal: SupplierBackfillReversal
       try {
         reversal = JSON.parse(snap.payload_json) as SupplierBackfillReversal

@@ -552,6 +552,7 @@ const VARIABLE_KEY_SITES = [
 const DIRECT_READS = {
   'lib/inventoryCheckAccess.ts': { keys: [], why: 'Reads the merged map once; exact inventory_check_show_ fields are enumerated and checked by workerChecksKey, and the dedicated page key is checked through getActionTier.' },
   'lib/acquisitionCostAccess.ts': { keys: ['product_cost_view', 'product_cost_edit'], why: 'The two cost grants are separate keys read off the merged map.' },
+  'lib/undoAppliers.ts': { keys: ['product_supplier_view'], why: 'Undo and redo of a supplier change ask canViewSupplier (lib/acquisitionCostAccess.ts), as the change itself does.' },
   'routes/products.ts': { keys: [], why: 'Hands the merged map to restrictToImageOnlyFields (lib/productWrites.ts), which reads the products_image_only keys.' },
 }
 // Branch reads that do not check branches:view.

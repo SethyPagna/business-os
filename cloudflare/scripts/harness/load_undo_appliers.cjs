@@ -67,7 +67,7 @@ function loadUndoAppliers(d1, { audit = async () => {}, realSaleModules = false,
     './db': { getDb: () => dbAdapter, toDbBool: realToDbBool() },
     './audit': { audit },
     '../durable-objects/broadcastHub': { broadcast: async () => {} },
-    './permissions': { getActionTier: () => 'full', getPermissionTier: () => 'full' },
+    './permissions': { getActionTier: () => 'full', getPermissionTier: () => 'full', isAdminControlUser: () => true, getMergedPermissions: () => ({}) },
     './saleBulkStatus': { replaySaleBulkStatus: unexpected('bulk status') },
     './saleBulkUpdate': {
       BULK_UPDATE_KIND: 'sale.fields.bulk',
