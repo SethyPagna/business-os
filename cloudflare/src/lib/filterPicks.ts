@@ -1,7 +1,7 @@
 // A list filter that allows several choices. A page sends one choice as plain text, as it always did, and several as a JSON array.
 // Ids and fixed words may also arrive as a comma list; a free name may hold a comma, so it never does.
 
-/** More choices than this is an error, never a silent cut (D1 also limits bound values to 100 a statement). */
+/** More choices than this is an error, never a silent cut. */
 export const FILTER_PICKS_MAX = 50
 
 function jsonTexts(text: string): string[] | null {
@@ -32,12 +32,26 @@ export function filterNames(raw: unknown): string[] {
   return jsonTexts(text) ? tidy(jsonTexts(text) as string[]) : tidy([text]).filter((value) => value !== 'all')
 }
 
-/** `column = @key` for one choice, `column IN (@key0, @key1)` for several; fills `params`. */
+/** Ids: null when no choice was sent (no filter); an empty list when nothing sent is an id, which `anyOfSql` turns into "no row", never into All. */
+export function filterIds(raw: unknown): number[] | null {
+  const words = filterWords(raw)
+  if (!words.length) return null
+  return words.filter((word) => /^\d+$/.test(word)).map(Number).filter((id) => Number.isSafeInteger(id))
+}
+
+/**
+ * The rows whose column is one of the picks; fills `params`. One pick is a plain equality; several are ONE bound JSON value, so no number of
+ * picks reaches the limit of bound values per statement. No pick matches no row. Bind ids as numbers when the column carries a unary plus:
+ * without the column's affinity the text '1' does not equal the number 1.
+ */
 export function anyOfSql(column: string, key: string, picks: ReadonlyArray<string | number>, params: Record<string, unknown>): string {
-  if (picks.length === 1) {
-    params[key] = picks[0]
-    return `${column} = @${key}`
-  }
-  picks.forEach((pick, index) => { params[`${key}${index}`] = pick })
-  return `${column} IN (${picks.map((_, index) => `@${key}${index}`).join(', ')})`
+  if (!picks.length) return '1 = 0'
+  params[key] = picks.length === 1 ? picks[0] : JSON.stringify(picks)
+  return picks.length === 1 ? `${column} = @${key}` : `${column} IN (SELECT value FROM json_each(@${key}))`
+}
+
+/** Fixed words that each stand for a condition (`unspecified` for an empty gender). A word without a condition matches no row, never every row. */
+export function anyCaseSql(picks: readonly string[], conditions: Readonly<Record<string, string>>): string {
+  const known = picks.filter((pick) => Object.hasOwn(conditions, pick)).map((pick) => `(${conditions[pick]})`)
+  return known.length ? `(${known.join(' OR ')})` : '1 = 0'
 }

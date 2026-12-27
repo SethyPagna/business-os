@@ -2,9 +2,10 @@
 //
 // Run: node tests/filterPicks.test.ts
 import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { picksParam, togglePick } from '../src/utils/filterPicks.ts'
-import { anyOfSql, FILTER_PICKS_MAX, filterNames, filterWords } from '../../cloudflare/src/lib/filterPicks.ts'
+import { anyCaseSql, anyOfSql, FILTER_PICKS_MAX, filterIds, filterNames, filterWords } from '../../cloudflare/src/lib/filterPicks.ts'
 
 test('a choice is ticked and unticked, and the last one unticked leaves All', () => {
   assert.deepEqual(togglePick([], 'tax'), ['tax'])
@@ -42,11 +43,37 @@ test('too many choices is refused, never cut', () => {
   assert.equal(filterWords(many.slice(1).join(',')).length, FILTER_PICKS_MAX)
 })
 
-test('one choice keeps the plain equality, several become IN with one bound value each', () => {
-  const one: Record<string, unknown> = {}
-  assert.equal(anyOfSql('f.fee_type', 'feeType', ['tax'], one), 'f.fee_type = @feeType')
-  assert.deepEqual(one, { feeType: 'tax' })
-  const several: Record<string, unknown> = {}
-  assert.equal(anyOfSql('+f.branch_id', 'branchId', [1, 3], several), '+f.branch_id IN (@branchId0, @branchId1)')
-  assert.deepEqual(several, { branchId0: 1, branchId1: 3 })
+test('ids: nothing sent is no filter, something unreadable is no row', () => {
+  for (const raw of [undefined, '', 'all', '[]']) assert.equal(filterIds(raw), null)
+  assert.deepEqual(filterIds('1,3'), [1, 3])
+  assert.deepEqual(filterIds('["2","x"]'), [2])
+  for (const raw of ['abc', '1.5', '0x1', '-1', '99999999999999999999', '["x"]']) assert.deepEqual(filterIds(raw), [], raw)
+})
+
+test('run in SQLite: one pick, several picks, text and numbers, with and without the unary plus; none and unknown match no row', () => {
+  const db = new DatabaseSync(':memory:')
+  db.exec("CREATE TABLE f (id INTEGER PRIMARY KEY, branch_id INTEGER, name TEXT, gender TEXT); INSERT INTO f VALUES (1, 1, 'Smith, John', 'Male'), (2, 2, 'សុខា', ''), (3, 3, '12', NULL), (4, NULL, '[Old]', 'female')")
+  const ids = (where: string, params: Record<string, unknown>) => {
+    const bound = Object.fromEntries(Object.entries(params).map(([key, value]) => [`@${key}`, value as string | number]))
+    return db.prepare(`SELECT id FROM f WHERE ${where} ORDER BY id`).all(bound).map((row) => Number(row.id))
+  }
+  const run = (column: string, picks: Array<string | number>) => { const params = {}; return ids(anyOfSql(column, 'pick', picks, params), params) }
+  assert.deepEqual(run('branch_id', [1]), [1])
+  assert.deepEqual(run('branch_id', [1, 3]), [1, 3])
+  assert.deepEqual(run('branch_id', ['1', '3']), [1, 3])
+  assert.deepEqual(run('+branch_id', [1, 3]), [1, 3])
+  assert.deepEqual(run('name', ['Smith, John', 'សុខា', '[Old]']), [1, 2, 4])
+  assert.deepEqual(run('name', ['12', 'x']), [3], 'a name made of digits stays text')
+  assert.deepEqual(run('branch_id', []), [])
+
+  const many = {}
+  anyOfSql('branch_id', 'pick', Array.from({ length: FILTER_PICKS_MAX }, (_, index) => index), many)
+  assert.equal(Object.keys(many).length, 1, 'one bound value for any number of picks')
+
+  const gender = { male: "lower(gender) = 'male'", female: "lower(gender) = 'female'", unspecified: "trim(COALESCE(gender, '')) = ''" }
+  assert.deepEqual(ids(anyCaseSql(['male', 'unspecified'], gender), {}), [1, 2, 3])
+  assert.deepEqual(ids(anyCaseSql(['male', 'toString'], gender), {}), [1])
+  assert.deepEqual(ids(anyCaseSql(['nonsense'], gender), {}), [])
+  assert.deepEqual(ids(`${anyCaseSql(['male', 'female'], gender)} AND id > 1`, {}), [4], 'the choices stay together beside other conditions')
+  db.close()
 })
