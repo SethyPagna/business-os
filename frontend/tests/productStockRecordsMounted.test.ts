@@ -11,7 +11,7 @@ const movement = (id: number, day: string, extra: Record<string, unknown> = {}) 
 const ledger = [
   movement(3, '2026-12-20', { reference_kind: 'sale', reference_label: '20261220-100000' }),
   movement(2, '2026-12-10', { movement_type: 'return', signed_quantity: 1, reference_kind: 'return', reference_label: 'RET-1' }),
-  movement(1, '2026-12-01', { movement_type: 'add', signed_quantity: 6, reference_id: null, reason: 'first stock' }),
+  movement(1, '2026-12-01', { movement_type: 'add', signed_quantity: 6, reference_id: null, reason: 'Unified stock import 6dae0fc3-5448-4a22-a939-0123456789ab, row 2' }),
 ]
 const audit = [
   { id: 1, action: 'update', user_name: 'sok', created_at: '2026-12-15 03:00:00', old_value: JSON.stringify({ selling_price_usd: 5, name: 'Old', cost_price_usd: 2 }), new_value: JSON.stringify({ selling_price_usd: 6, name: 'New', cost_price_usd: 3 }) },
@@ -68,6 +68,8 @@ try {
   const rows = records(surface)
   assert.deepEqual(rows.map((row) => row.getAttribute('data-stock-record')), ['movement', 'edit', 'movement', 'movement'], 'one list, newest first; the stock_add entry is the movement below it')
   assert.match(rowText(rows[1]), /\$5 → \$6.*\+2.*sok/)
+  assert.ok(surface.text().includes('Imported from a file') && !surface.text().includes('6dae0fc3'), 'the stored import text reads as words')
+  assert.ok(surface.text().includes('Older movements are not in this list'), 'the oldest movement started from 5, not 0')
   assert.equal(links(surface).length, 1, 'the sale receipt is a link')
   await surface.click(surface.find((node) => node.getAttribute('data-open-return') !== null, 'return link'))
   assert.ok(calls.includes('return:102'))
@@ -87,6 +89,13 @@ try {
   assert.deepEqual(totals, [4], 'the chip keeps the total of every branch')
   await surface.unmount()
   console.log('PASS the branch choice filters the reads and hides edits')
+
+  ledger[2] = { ...ledger[2], before_qty: 0, after_qty: 6 }
+  const whole = await mount()
+  await open(whole)
+  assert.ok(!whole.text().includes('Older movements'), 'a history that begins at no stock says nothing')
+  await whole.unmount()
+  console.log('PASS the older-movements line only when the list begins in the middle')
 
   oldServer = true
   const old = await mount()

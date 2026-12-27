@@ -14,6 +14,7 @@ import { saleLinkTarget } from '../../sales/salesFocus.ts'
 import { getStockLedger } from '../../../api/productReadTransport.ts'
 import { getEntityAuditRecords } from '../../../api/auditLogTransport.ts'
 import { movementColorClass, translateMovementRowType } from '../../inventory/movementGroups.ts'
+import { movementImportId, movementReasonWords } from '../../../utils/movementWords.ts'
 import { fmtDateTime24 } from '../../../utils/formatters'
 import { batchDisplayLabel } from '../../../utils/batchLabel.ts'
 // N13: these rows come from the same /stock-ledger kernel the Stock Change page reads, so the record is named the same way.
@@ -159,8 +160,11 @@ export function useStockRecords({ productId, history, audit, open, branchIds = '
   const entries = loading ? [] : mergeStockRecords({ movements: history ? movements : null, complete, edits: edits?.records || [] })
   const times = history ? (movements || []).map((row) => recordTime(row.created_at)) : []
   const count = (history ? total : 0) + (edits?.records || []).filter((record) => !describesListedMovement(record, times)).length
+  // The list begins in the middle when its oldest movement did not start from no stock. A branch's own rows cannot say
+  // this: the running figures are the product's over every branch.
+  const startsMidway = history && !branchIds && complete && Number(movements?.[movements.length - 1]?.before_qty || 0) !== 0
   return {
-    movements, total, count, entries, loading, complete, loadingMore, loadMore, history,
+    movements, total, count, entries, loading, complete, loadingMore, loadMore, history, startsMidway,
     moreEdits: !!edits?.more,
     error: ledgerError || editError,
   }
@@ -260,7 +264,7 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts }: {
           </button>
           {receipt ? <span className="detail-scroll-text min-w-0 max-w-[55%] text-gray-400">{recordLink(row, receipt)}</span> : null}
           <button type="button" aria-label={tr('details', 'Details')} onClick={toggle} className="flex min-w-[2rem] flex-1 items-center gap-2 self-stretch text-left">
-            <span className="detail-scroll-text min-w-0 flex-1 text-gray-400">{row.reason || ''}</span>
+            <span className="detail-scroll-text min-w-0 flex-1 leading-relaxed text-gray-400">{movementReasonWords(row.reason, t)}</span>
             <ChevronDown className={`h-3 w-3 shrink-0 text-gray-300 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden="true" />
           </button>
         </div>
@@ -277,7 +281,7 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts }: {
               {source ? (<><dt className="text-gray-400">{tr('source', 'Source')}</dt><dd className="text-gray-700 dark:text-gray-200">{recordLink(row, source)}</dd></>) : null}
               {revertsId != null ? (<><dt className="text-gray-400">{tr('revert', 'Revert')}</dt><dd data-revert-links="true">{linkTo(revertsId, tr('movement_reverts_link', 'Reverts #{id}').replace('{id}', String(revertsId)))}</dd></>) : null}
               {revertedById != null ? (<><dt className="text-gray-400">{tr('movement_reverted_chip', 'Reverted')}</dt><dd data-revert-links="true">{linkTo(revertedById, tr('movement_reverted_by_link', 'Reverted by #{id}').replace('{id}', String(revertedById)))}</dd></>) : null}
-              {row.reason ? (<><dt className="text-gray-400">{tr('reason', 'Reason')}</dt><dd className="text-gray-700 dark:text-gray-200">{row.reason}</dd></>) : null}
+              {row.reason ? (<><dt className="text-gray-400">{tr('reason', 'Reason')}</dt><dd className="leading-relaxed text-gray-700 dark:text-gray-200">{movementReasonWords(row.reason, t)}{movementImportId(row.reason) ? <span data-import-id="" className="block break-all text-[10px] text-gray-400">{movementImportId(row.reason)}</span> : null}</dd></>) : null}
             </dl>
           </div>
         ) : null}
@@ -341,7 +345,8 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts }: {
               {data.loadingMore ? tr('loading', 'Loading...') :`${tr('load_more', 'Load more')} (${data.movements.length}/${data.total})`}
             </button>
           ) : null}
-          {data.moreEdits && (data.complete || !data.history) ? <p className="py-1 text-center text-[11px] leading-relaxed text-gray-400">{tr('stock_records_older_edits', 'Older changes are in the Audit Log')}</p> : null}
+          {data.startsMidway ? <p data-older-movements="" className="py-1 text-center text-[11px] leading-relaxed text-gray-400">{tr('older_movements_not_listed', 'Older movements are not in this list')}</p> : null}
+          {data.moreEdits && (data.complete || !data.history) ?<p className="py-1 text-center text-[11px] leading-relaxed text-gray-400">{tr('stock_records_older_edits', 'Older changes are in the Audit Log')}</p> : null}
         </>
       )}
       {detail ? (

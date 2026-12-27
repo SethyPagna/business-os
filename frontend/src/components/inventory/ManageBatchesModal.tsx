@@ -25,6 +25,7 @@ import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.
 import DateEntryInput from '../shared/DateEntryInput.tsx'
 import TruncatedText from '../shared/TruncatedText.tsx'
 import { buildHistoryRowModel, formatHistoryReference } from '../../utils/historyRowModel.ts'
+import { movementReasonWords } from '../../utils/movementWords.ts'
 
 type DayMovement = {
   id?: number | string
@@ -408,7 +409,7 @@ export default function ManageBatchesModal({
                     sale: tr('sale', 'Sale', 'ការលក់'),
                     return: tr('return', 'Return', 'ការប្រគល់មកវិញ'),
                   })
-                  const factLine = [receipt, model.reason, model.branch, model.actor].filter(Boolean).join(' · ')
+                  const factLine = [receipt, movementReasonWords(model.reason, t), model.branch, model.actor].filter(Boolean).join(' · ')
                   return (
                     <div key={movement.id ?? index} className="flex items-center gap-2 rounded-lg border border-gray-100 px-2.5 py-1.5 text-xs dark:border-gray-700">
                       <span className="w-12 flex-shrink-0 font-mono text-gray-500 dark:text-gray-400">
