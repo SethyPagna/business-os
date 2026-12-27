@@ -7193,8 +7193,14 @@ async function showWrittenRows(env: Env, db: D1Compat, type: ImportType | undefi
   const budget = (db as BudgetDb)[STOCK_QUERY_BUDGET]
   if (budget?.enabled && budget.used + 3 > budget.limit - 4) return
   if (budget) budget.used += 3
-  if (type === 'customers' || type === 'suppliers' || type === 'delivery_contacts') await bumpVersions(env, [type]).catch(() => {})
-  else if (type) await bumpVersion(env, 'products').catch(() => {})
+  try {
+    if (type === 'customers') await bumpVersion(env, 'customers')
+    else if (type === 'suppliers') await bumpVersion(env, 'suppliers')
+    else if (type === 'delivery_contacts') await bumpVersion(env, 'delivery_contacts')
+    else if (type) await bumpVersion(env, 'products')
+  } catch {
+    // The rows are written either way, and what stopped a file must reach the person as it is.
+  }
 }
 
 export function productImportStockStatements(productId: number, active: unknown, existing: boolean) {

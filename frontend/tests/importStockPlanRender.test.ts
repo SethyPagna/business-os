@@ -53,7 +53,7 @@ for (const [answer, waits] of [[`return ${JSON.stringify({ plan: quiet })}`, fal
 }
 for (const answer of ['throw new Error("no line")', 'return {}', 'return null']) {
   const { importJobNeedsAYes } = await load('../src/components/imports/ImportWaiting.tsx', answer)
-  await assert.rejects(importJobNeedsAYes('job'), undefined, answer)
+  await assert.rejects(importJobNeedsAYes('job'), /no line|could not be read/, answer)
 }
 const tracker = fs.readFileSync(new URL('../src/components/shared/BackgroundImportTracker.tsx', import.meta.url), 'utf8')
 assert.match(tracker, /code === 'import_read_again'\) \{\s*notify\([^\n]+\n\s*autoApprovedJobIdsRef\.current\.delete\(jobId\)[^\n]*\n\s*await loadJobs\(\)/, 'the new reading is approved by itself again')
