@@ -183,6 +183,27 @@ const chooseState = async (surface: Surface, option: string) => {
   await surface.unmount()
 }
 
+// ---- another closed page never shows the last page's counts under it ----
+{
+  reset(); newViewer(14); world.closedPages = 2
+  const surface = await mount()
+  assert.ok(countRows(surface).includes('c-done'))
+  world.holdOutside = new Promise(() => {})
+  await surface.click(surface.find(node => node.getAttribute('data-tasks-next') !== null, 'next page'))
+  assert.ok(!countRows(surface).includes('c-done'), 'the counts of page 1 are not drawn under page 2')
+  await surface.unmount()
+  world.closedPages = 1
+}
+
+// ---- a finished stock approval is named on the row, not only "Closed" ----
+{
+  reset(); newViewer(15)
+  world.outside = { active: [], done: [count('c-no', { status: 'closed', closed_at: '2026-11-19T03:00:00.000Z', approval: { status: 'rejected', can_approve: false } })] }
+  const surface = await mount()
+  assert.ok(countRow(surface, 'c-no').textContent.includes(words.inventory_check_approval_rejected), `rejected is said (${countRow(surface, 'c-no').textContent})`)
+  await surface.unmount()
+}
+
 forgetDeviceDrafts()
 await world.harness.close()
 console.log('inventoryCheckOneList passed: one list, one row design, counts added without rows moving, the old entry gone')

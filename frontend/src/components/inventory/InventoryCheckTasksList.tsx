@@ -13,7 +13,7 @@ import InfoHint from '../shared/InfoHint.tsx'
 import Sentences from '../shared/Sentences.tsx'
 import BranchPick from '../shared/BranchPick.tsx'
 import { chosenBranchIds } from './inventoryWired.ts'
-import { ProgressRing, SessionCounts } from './InventoryCheckSessionsList.tsx'
+import { ApprovalChip, approvalChipStatus, ProgressRing, SessionCounts } from './InventoryCheckSessionsList.tsx'
 import { isWaitingForApproval, taskStateChip, waitingText } from './inventoryCheckTaskApproval.ts'
 import { deviceCountsText, pickerText, progressOrAllText, removedText, reopenedText, taskName, taskNumberText, wideDateTime } from './inventoryCheckTaskText.ts'
 import { isMultiActive, parseMultiValues, toggleMultiValue } from '../../utils/multiSelect.ts'
@@ -171,6 +171,8 @@ function CountRow({ count, t, busy, branch, onOpen, onApprove }: { count: Invent
       <span className="shrink-0 xl:w-14"><span data-count-word className="inline-flex shrink-0 items-center rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-semibold leading-relaxed text-gray-700 dark:bg-zinc-800 dark:text-gray-200">{word}</span></span>
       <span className="shrink-0 xl:w-28"><TaskStateChip task={waiting ? { status: 'open', approval_state: 'waiting' } : { status: count.status, approval_state: null }} t={t} /></span>
       <button type="button" data-task-name title={name} aria-label={name} className="flex min-h-11 min-w-0 flex-1 items-center border-0 bg-transparent p-0 text-left text-xs lg:min-h-10">
+        {/* Rejected, approved or replaced: "Closed" alone does not say which. */}
+        {!waiting && count.approval ? <ApprovalChip status={approvalChipStatus(count.approval)} t={t} /> : null}
         {progress ? <span className="hidden min-w-0 md:block"><SessionCounts progress={progress} t={t} /></span> : null}
         <RowBranch name={branch} />
       </button>

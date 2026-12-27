@@ -8,6 +8,7 @@ import Fold from '../shared/kit/Fold.tsx'
 import Modal from '../shared/Modal.tsx'
 import { countApprovable, TaskStateChip } from './InventoryCheckTasksList.tsx'
 import { countWaiting } from './useInventoryCheckOutsideCounts.ts'
+import { ApprovalChip, approvalChipStatus } from './InventoryCheckSessionsList.tsx'
 
 type Translator = (key: string) => string | null | undefined
 const label = (t: Translator, key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
@@ -48,7 +49,7 @@ export default function InventoryCheckCountDetailsSheet({ count, t, compact, bus
     </div>
   </div>
   const title = `${label(t, 'inventory_check_count', 'Count')} · ${fmtDateTime24(count.started_at)}`
-  const chip = <TaskStateChip task={waiting ? { status: 'open', approval_state: 'waiting' } : { status: count.status, approval_state: null }} t={t} />
+  const chip = <span className="inline-flex flex-wrap items-center gap-1"><TaskStateChip task={waiting ? { status: 'open', approval_state: 'waiting' } : { status: count.status, approval_state: null }} t={t} />{!waiting && count.approval ? <ApprovalChip status={approvalChipStatus(count.approval)} t={t} /> : null}</span>
   return compact
     ? <Fold open onClose={onClose} title={title} actions={chip}>{body}</Fold>
     : <Modal title={title} headerExtra={chip} onClose={onClose} size="sm" keyboard unsavedChanges="read-only">{body}</Modal>

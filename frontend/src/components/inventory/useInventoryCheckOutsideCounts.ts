@@ -27,7 +27,7 @@ const held = new Map<string, InventoryCheckOutsideCounts>()
  */
 export function useInventoryCheckOutsideCounts(boundary: string, branchId: string, page: number, stamp: string, ready: boolean, scope: InventoryCheckListScope = {}): OutsideCounts {
   const scopeKey = `${scope.startDate ?? ''}|${scope.endDate ?? ''}|${scope.mine ?? ''}`
-  const key = branchId ? `${boundary}:${branchId}:${scopeKey}` : ''
+  const key = branchId ? `${boundary}:${branchId}:${scopeKey}:${page}` : ''
   const [loaded, setLoaded] = useState<{ key: string; data: InventoryCheckOutsideCounts | null; failed: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
