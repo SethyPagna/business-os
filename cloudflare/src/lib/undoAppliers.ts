@@ -1,5 +1,6 @@
 import { productStockGuardError } from './productStockGuard'
 import { executeStockTransaction } from './stockTransaction'
+import type { ProductNotes } from './removedProducts'
 import type { Env } from '../index'
 import type { SessionUser } from './auth'
 // Type-only on purpose: dozens of test loaders stub this module's relative
@@ -102,6 +103,8 @@ export interface UndoApplierContext {
 export interface UndoApplierEffects {
   namespaces: string[]
   broadcasts: Array<{ channel: BroadcastChannel; payload: Record<string, unknown> }>
+  /** Removed products this step brought back, removed again or left on sale, by name (lib/removedProducts.ts): the route adds them to its answer. */
+  products?: ProductNotes
 }
 
 /** Send a peer broadcast now, or record it for the route to send after its bump. */
@@ -4056,7 +4059,8 @@ const APPLIERS: Record<string, UndoApplierDef> = {
     permission: 'sales', action: 'bulk',
     run: async (payload, ctx) => {
       if (!ctx.user || !ctx.historyId) throw new UndoConflictError('Authoritative history identity required.')
-      await replaySaleBulkStatus(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload)
+      const products = await replaySaleBulkStatus(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload)
+      if (ctx.effects) ctx.effects.products = products
     },
   },
   [BULK_UPDATE_KIND]: {
@@ -4102,7 +4106,8 @@ const APPLIERS: Record<string, UndoApplierDef> = {
     permission: 'returns', action: 'bulk',
     run: async (payload, ctx) => {
       if (!ctx.user || !ctx.historyId) throw new UndoConflictError('Authoritative history identity required.')
-      await replayReturnBulkAction(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload, ctx.returnBulkQueryBudget)
+      const products = await replayReturnBulkAction(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload, ctx.returnBulkQueryBudget)
+      if (ctx.effects) ctx.effects.products = products
     },
   },
   [SALE_SETTLEMENT_ACTION_KIND]: {

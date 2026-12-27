@@ -273,6 +273,11 @@ const confirmScript = (task) => [
 
 const scriptStep = (run, env = {}, extra = {}) => ({ kind: 'script', run, env: { ...SECRET_ENV, OPS_OUT_DIR: OUT_DIR, ...env }, ...extra })
 const PRELUDE = [{ kind: 'confirm' }, { kind: 'checkout' }, { kind: 'setup-node' }, { kind: 'npm-ci' }]
+// The database tasks also get the Turso keys (used only once the config says Turso): a check task never the one that can write.
+const secretExpression = (name) => [name, `\${{ secrets.${name} }}`]
+const TURSO_CHECK = Object.fromEntries(['TURSO_DB_URL', 'TURSO_CHECK_TOKEN'].map(secretExpression))
+const TURSO_WRITE = { ...TURSO_CHECK, ...Object.fromEntries([secretExpression('TURSO_MIGRATE_TOKEN')]) }
+const databaseStep = (turso, run, env = {}, extra = {}) => scriptStep(run, { ...turso, ...env }, { ...extra, secrets: Object.keys(turso) })
 
 // Each task job, step by step. The delete step and the uploads carry
 // AFTER_CHECKOUT; everything else has no `if`, so it runs only while every
@@ -280,7 +285,7 @@ const PRELUDE = [{ kind: 'confirm' }, { kind: 'checkout' }, { kind: 'setup-node'
 const TASK_STEPS = {
   'd1-export': [
     ...PRELUDE,
-    scriptStep('node ops/scripts/ops-d1-export.mjs', { OPS_QUERY: '${{ inputs.query }}' }),
+    databaseStep(TURSO_CHECK, 'node ops/scripts/ops-d1-export.mjs', { OPS_QUERY: '${{ inputs.query }}' }),
     { kind: 'upload' },
   ],
   'r2-apac-copy': [
@@ -316,13 +321,13 @@ const TASK_STEPS = {
   // task-specific expression is the apply flag.
   'settings-upsert': [
     ...PRELUDE,
-    scriptStep('node ops/scripts/ops-settings-upsert.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
+    databaseStep(TURSO_WRITE, 'node ops/scripts/ops-settings-upsert.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
     { kind: 'upload' },
   ],
   // Same shape: the switch input is read from the event payload file, so the job's only task-specific expression is the apply flag.
   'read-switch': [
     ...PRELUDE,
-    scriptStep('node ops/scripts/ops-read-switch.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
+    databaseStep(TURSO_WRITE, 'node ops/scripts/ops-read-switch.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
     { kind: 'upload' },
   ],
   // One mode per run. The operator token is the only secret beyond the Cloudflare pair, and the job runs only from main.
@@ -338,13 +343,13 @@ const TASK_STEPS = {
   // 30 minutes before the job (stepTimeout) so the upload still runs after a timeout.
   'd1-physical-export': [
     ...PRELUDE,
-    scriptStep('node ops/scripts/ops-d1-physical-export.mjs', {}, { stepTimeout: true }),
+    databaseStep(TURSO_CHECK, 'node ops/scripts/ops-d1-physical-export.mjs', {}, { stepTimeout: true }),
     { kind: 'upload', retention: '1' },
   ],
   // One pack of guarded read-only queries per run; the pack is the only task-specific input. The step stops 30 minutes before the job.
   consistency: [
     ...PRELUDE,
-    scriptStep('node ops/scripts/ops-consistency.mjs', { OPS_PACK: '${{ inputs.pack }}' }, { stepTimeout: true }),
+    databaseStep(TURSO_CHECK, 'node ops/scripts/ops-consistency.mjs', { OPS_PACK: '${{ inputs.pack }}' }, { stepTimeout: true }),
     { kind: 'upload' },
   ],
 }
@@ -369,6 +374,7 @@ const RUNNER_SCRIPTS = [
   'ops/scripts/branch-cutover-loop.mjs',
   'ops/scripts/ops-consistency.mjs',
   'ops/scripts/metrics/storage-alarm.mjs',
+  'ops/scripts/deploy-kit/libsql.cjs',
 ]
 const WORKER_SCRIPTS = ['ops/r2-copy-worker/src/index.mjs', 'ops/r2-copy-worker/src/core.mjs']
 const BUILTINS = new Set(['node:crypto', 'node:fs', 'node:path', 'node:os', 'node:child_process', 'node:url'])
@@ -708,7 +714,7 @@ async function main() {
     for (const [n, line] of WF_TEXT.split('\n').entries()) {
       if (/^\s*#/.test(line)) continue
       if (/secrets/.test(line)) {
-        assert.ok(/^\s+(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID|BRANCH_CUTOVER_OPERATOR_TOKEN): \$\{\{ secrets\.\1 \}\}$/.test(line), `line ${n + 1}: secrets only as env, named after themselves: ${line.trim()}`)
+        assert.ok(/^\s+(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID|BRANCH_CUTOVER_OPERATOR_TOKEN|TURSO_DB_URL|TURSO_CHECK_TOKEN|TURSO_MIGRATE_TOKEN): \$\{\{ secrets\.\1 \}\}$/.test(line), `line ${n + 1}: secrets only as env, named after themselves: ${line.trim()}`)
       }
       assert.ok(!/github\.token|GITHUB_TOKEN|ACTIONS_(STEP|RUNNER)_DEBUG|Set-PSDebug|set -x|DebugPreference|VerbosePreference|add-mask|GITHUB_ENV|GITHUB_OUTPUT|GITHUB_PATH|toJSON/i.test(line), `line ${n + 1}: ${line.trim()}`)
     }
@@ -726,7 +732,7 @@ async function main() {
     const allowed = new Set([
       '${{ inputs.task }}', '${{ inputs.confirm }}', '${{ inputs.query }}', '${{ inputs.mode }}', '${{ inputs.apply }}',
       '${{ inputs.pack }}', '${{ inputs.cutover_mode }}', '${{ inputs.operation_id }}', '${{ inputs.actor_user_id }}', '${{ inputs.approved_folds }}', CUTOVER_TOKEN_ENV.BRANCH_CUTOVER_OPERATOR_TOKEN,
-      SECRET_ENV.CLOUDFLARE_API_TOKEN, SECRET_ENV.CLOUDFLARE_ACCOUNT_ID, OUT_DIR, UPLOAD_PATH,
+      SECRET_ENV.CLOUDFLARE_API_TOKEN, SECRET_ENV.CLOUDFLARE_ACCOUNT_ID, OUT_DIR, UPLOAD_PATH, ...Object.values(TURSO_WRITE),
     ])
     for (const [where, value] of strings(WF)) {
       if (!value.includes('${{')) continue
@@ -802,7 +808,7 @@ async function main() {
     const packExpression = "${{ inputs.pack || (github.event.schedule == '0 23 * * 0' && 'full' || 'recent') }}"
     const specs = [
       { kind: 'checkout' }, { kind: 'setup-node' }, { kind: 'npm-ci' },
-      scriptStep('node ops/scripts/ops-consistency.mjs', { OPS_PACK: packExpression }, { stepTimeout: true }),
+      databaseStep(TURSO_CHECK, 'node ops/scripts/ops-consistency.mjs', { OPS_PACK: packExpression }, { stepTimeout: true }),
       { kind: 'upload' },
     ]
     assert.strictEqual(job.steps.length, specs.length + 1)
@@ -810,10 +816,10 @@ async function main() {
     for (const step of job.steps.slice(1)) if ('if' in step) assert.strictEqual(step.if, AFTER_CHECKOUT)
     for (const [n, line] of text.split('\n').entries()) {
       if (/^\s*#/.test(line)) continue
-      if (/secrets/.test(line)) assert.ok(/^\s+(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID): \$\{\{ secrets\.\1 \}\}$/.test(line), `line ${n + 1}: secrets only as env, named after themselves`)
+      if (/secrets/.test(line)) assert.ok(/^\s+(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID|TURSO_DB_URL|TURSO_CHECK_TOKEN): \$\{\{ secrets\.\1 \}\}$/.test(line), `line ${n + 1}: secrets only as env, named after themselves`)
       assert.ok(!/github\.token|GITHUB_TOKEN|add-mask|GITHUB_ENV|GITHUB_OUTPUT|toJSON/i.test(line), `line ${n + 1}: ${line.trim()}`)
     }
-    const allowedExpressions = new Set(['${{ inputs.confirm }}', SECRET_ENV.CLOUDFLARE_API_TOKEN, SECRET_ENV.CLOUDFLARE_ACCOUNT_ID, OUT_DIR, UPLOAD_PATH, packExpression])
+    const allowedExpressions = new Set(['${{ inputs.confirm }}', SECRET_ENV.CLOUDFLARE_API_TOKEN, SECRET_ENV.CLOUDFLARE_ACCOUNT_ID, OUT_DIR, UPLOAD_PATH, packExpression, ...Object.values(TURSO_CHECK)])
     for (const [where, value] of strings(wf)) {
       if (!value.includes('${{')) continue
       assert.ok(!/\.run$/.test(where), `${where}: no expression inside a run script`)
@@ -856,7 +862,9 @@ async function main() {
       assert.strictEqual(count(text, /process\.stdout\.write\(/g), file === 'ops/scripts/ops-common.mjs' ? 2 : 0, `${file}: stdout`)
       assert.strictEqual(count(text, /inherit/g), 0, `${file}: an inherited stdio`)
       // (a RegExp's .exec() is not child_process.exec)
-      assert.strictEqual(count(text, /(?<![.\w])(execSync|spawnSync|execFileSync|execFile|fork|exec|import|require)\s*\(/g), 0, `${file}: another way to run or load code`)
+      // libsql.cjs is CommonJS (the release kit requires it): exactly its two node built-ins may be required.
+      const loads = file === 'ops/scripts/deploy-kit/libsql.cjs' ? text.replace(/^const (fs|path) = require\('\1'\)$/gm, '') : text
+      assert.strictEqual(count(loads, /(?<![.\w])(execSync|spawnSync|execFileSync|execFile|fork|exec|import|require)\s*\(/g), 0, `${file}: another way to run or load code`)
       assert.strictEqual(count(text, /\bspawn\s*\(/g), file === 'ops/scripts/ops-common.mjs' ? 1 : 0, `${file}: spawn`)
       for (const m of text.matchAll(/\b(say|summary|formatPublic)\(/g)) {
         const rest = text.slice(m.index + m[0].length)

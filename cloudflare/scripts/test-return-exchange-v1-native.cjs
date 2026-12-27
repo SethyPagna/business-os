@@ -135,7 +135,7 @@ async function main() {
       })
       const lotAfter = await h.one('SELECT received_quantity,is_active FROM product_batches WHERE id=?', 9501 + 5000)
       r.check(`the returned unit goes back into the lot the sale drew it from (received ${lotBefore.received_quantity} -> ${lotAfter.received_quantity}); movements ${JSON.stringify(a.moves)}`, () => {
-        assert.equal(Number(lotAfter.received_quantity) - Number(lotBefore.received_quantity), 1)
+        assert.equal(lotAfter.received_quantity, lotBefore.received_quantity, 'a customer return is not a delivery')
         assert.deepEqual(a.moves.map(move => [move.movement_type, move.quantity]).sort(), [['replacement_out', -1], ['return', 1]])
         assert.equal(a.allocated, 1)
         assert.deepEqual(a.items.map(row => [row.quantity, row.applied_price_usd, row.total_usd, row.total_khr]), [[1, 10, 10, 40000]])

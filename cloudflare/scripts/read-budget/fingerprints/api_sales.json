@@ -21,7 +21,7 @@
    "SELECT s.id AS sale_id, (SELECT COUNT(*) FROM sale_amendments sa WHERE sa.sale_id = s.id AND NOT ( sa.group_id"
   ],
   [
-   "fd0fe8effab1",
+   "c65058fdffe6",
    "SELECT id,sale_id,total_refund_usd,total_refund_khr,(CASE WHEN returns.refund_currency IS NULL THEN CASE WHEN "
   ]
  ],
@@ -47,7 +47,7 @@
    "SELECT s.id AS sale_id, (SELECT COUNT(*) FROM sale_amendments sa WHERE sa.sale_id = s.id AND NOT ( sa.group_id"
   ],
   [
-   "fd0fe8effab1",
+   "c65058fdffe6",
    "SELECT id,sale_id,total_refund_usd,total_refund_khr,(CASE WHEN returns.refund_currency IS NULL THEN CASE WHEN "
   ]
  ],
@@ -73,7 +73,7 @@
    "SELECT s.id AS sale_id, (SELECT COUNT(*) FROM sale_amendments sa WHERE sa.sale_id = s.id AND NOT ( sa.group_id"
   ],
   [
-   "fd0fe8effab1",
+   "c65058fdffe6",
    "SELECT id,sale_id,total_refund_usd,total_refund_khr,(CASE WHEN returns.refund_currency IS NULL THEN CASE WHEN "
   ]
  ],
@@ -99,7 +99,7 @@
    "SELECT s.id AS sale_id, (SELECT COUNT(*) FROM sale_amendments sa WHERE sa.sale_id = s.id AND NOT ( sa.group_id"
   ],
   [
-   "fd0fe8effab1",
+   "c65058fdffe6",
    "SELECT id,sale_id,total_refund_usd,total_refund_khr,(CASE WHEN returns.refund_currency IS NULL THEN CASE WHEN "
   ]
  ],
