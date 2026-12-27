@@ -9,6 +9,7 @@ import { saleLinkTarget } from '../sales/salesFocus.ts'
 import { useApp } from '../../AppContext.tsx'
 import StatusBadge from '../sales/StatusBadge.tsx'
 import { getCustomerSalesReport } from '../../api/salesTransport.ts'
+import ReceiptCopyButton from './ReceiptCopyButton.tsx'
 
 // X4 (Part 395): the customer leg of the per-contact drills -- purchase
 // totals for one customer over a range (suppliers: D5 Purchases; couriers:
@@ -71,11 +72,16 @@ function tr(t: TranslateFn, key: string, fallback: string): string {
 }
 
 export default function CustomerPurchasesReportModal({ customerId, customerName, t, onClose, navigate }: CustomerPurchasesReportModalProps) {
-  const { fmtUSD } = useApp() as { fmtUSD: (value: unknown) => string }
+  const { fmtUSD, notify } = useApp() as { fmtUSD: (value: unknown) => string; notify: (message: string, tone?: string) => void }
   const money = (value: unknown): string => fmtUSD(Number(value) || 0)
   const receipt = (sale: CustomerSaleRow) => {
-    if (!sale.receipt_number || !navigate) return sale.receipt_number || '--'
-    return <EntityLink page="sales" anchor="hub:sales:sales" {...saleLinkTarget(sale.id, sale.receipt_number)} navigate={navigate} className="-my-2 inline-block break-all py-2 font-mono">{sale.receipt_number}</EntityLink>
+    if (!sale.receipt_number) return '--'
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1">
+        {navigate ? <EntityLink page="sales" anchor="hub:sales:sales" {...saleLinkTarget(sale.id, sale.receipt_number)} navigate={navigate} className="-my-2 inline-block break-all py-2 font-mono">{sale.receipt_number}</EntityLink> : <span className="break-all font-mono">{sale.receipt_number}</span>}
+        <ReceiptCopyButton value={sale.receipt_number} t={t} notify={notify} />
+      </span>
+    )
   }
   // P10-21: empty bounds mean all-time. Only once the operator picks a range
   // does the request carry startDate/endDate at all (getCustomerSalesReport

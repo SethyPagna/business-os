@@ -6,7 +6,7 @@ import InfoHint from '../shared/InfoHint'
 import { useContactColumns } from './useContactColumns.tsx'
 import { supplierDisplay } from '../../utils/supplierDisplay.ts'
 import FilterMenu from '../shared/FilterMenu'
-import { nameFilterSection } from './NamePickList.tsx'
+import { nameFilterSection, useNameLabels } from './NamePickList.tsx'
 import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 import StatsRangeRow from '../shared/StatsRangeRow.tsx'
 import { invoiceRangeParams } from '../../utils/invoiceRangeParams.ts'
@@ -88,6 +88,7 @@ export default function ApInvoicesSection({ t, leading, note, onSupplier }: ApIn
   // Several of each; an empty list is All.
   const [branchPicks, setBranchPicks] = useState<string[]>([])
   const [supplierPicks, setSupplierPicks] = useState<string[]>([])
+  const supplierNames = useNameLabels()
   const [statusPicks, setStatusPicks] = useState<string[]>([])
   // P3-10: ALL TIME on first open, not Today. `supplier_invoices` holds only
   // the legacy account-payable documents imported on Aug 30 -- nothing writes
@@ -252,7 +253,7 @@ export default function ApInvoicesSection({ t, leading, note, onSupplier }: ApIn
             nameFilterSection({
               id: 'supplier', label: tr('supplier', 'Supplier'), t,
               choices: supplierOptions.map((option) => ({ value: option.key, label: String(option.name || option.key) })),
-              picks: supplierPicks, onChange: (next) => changeFilter(() => setSupplierPicks(next)),
+              picks: supplierPicks, onChange: (next) => changeFilter(() => setSupplierPicks(next)), labels: supplierNames,
             }),
             {
               id: 'status', label: tr('status', 'Status'), multiple: true,
@@ -264,7 +265,7 @@ export default function ApInvoicesSection({ t, leading, note, onSupplier }: ApIn
               ],
             },
           ]}
-          onClear={() => changeFilter(() => { setBranchPicks([]); setSupplierPicks([]); setStatusPicks([]); setFromDate(''); setToDate(''); setStartTime(''); setEndTime('') })}
+          onClear={() => changeFilter(() => { setBranchPicks([]); setSupplierPicks([]); setStatusPicks([]) })}
           compact
         />
         <InfoHint label={tr('supplier_invoices', 'Supplier invoices')} text={[note, tr('invoice_unknown_time_included', 'Invoices without a recorded time remain included for the selected dates.')].filter(Boolean).join(' ')} />

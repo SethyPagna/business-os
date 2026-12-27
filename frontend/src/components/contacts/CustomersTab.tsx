@@ -1119,7 +1119,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
     <div className="flex flex-col gap-3">
       {showInvoices ? (
         <Suspense fallback={<>{sectionTabs}<div className="py-6 text-center text-sm text-gray-400">{tr(t, 'loading', 'Loading...')}</div></>}>
-          <ArInvoicesSection t={t} leading={sectionTabs} onCustomer={(name) => { setSection('directory'); setSearch(name) }} />
+          <ArInvoicesSection t={t} leading={sectionTabs} onCustomer={(name) => { setSection('directory'); setSearch(name); setYearFilter('all'); setMonthFilter('all'); setGenderPicks([]) }} />
         </Suspense>
       ) : (
       <>
@@ -1523,7 +1523,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
             customerName={String(selected.name || '')}
             t={t}
             onClose={() => setModal('detail')}
-            navigate={(page, anchor) => { setModal(null); navigateTo(page, anchor) }}
+            navigate={can('sales', 'view') ? (page, anchor) => { setModal(null); navigateTo(page, anchor) } : undefined}
           />
         </Suspense>
       ) : null}

@@ -6,7 +6,7 @@ import InfoHint from '../shared/InfoHint'
 import { useContactColumns } from './useContactColumns.tsx'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
 import FilterMenu from '../shared/FilterMenu'
-import { nameFilterSection } from './NamePickList.tsx'
+import { nameFilterSection, useNameLabels } from './NamePickList.tsx'
 import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 import StatsRangeRow from '../shared/StatsRangeRow.tsx'
 import PaginationControls, { DEFAULT_PAGE_SIZE, TopPager } from '../shared/PaginationControls'
@@ -46,7 +46,7 @@ type StockInInvoicesSectionProps = {
 }
 
 export default function StockInInvoicesSection({ t, leading, note }: StockInInvoicesSectionProps) {
-  const { user, notify, navigateTo } = useApp() as { user: any; notify: (message: string, tone?: string) => void; navigateTo: (pageId: string, anchor?: string) => void }
+  const { user, can, notify, navigateTo } = useApp() as { user: any; can: (permissionKey: string, actionKey: string) => boolean; notify: (message: string, tone?: string) => void; navigateTo: (pageId: string, anchor?: string) => void }
   const canViewCosts = canViewAcquisitionCosts(user)
   const maySetSupplier = mayAttributeLots(user)
   const tr = (key: string, fallback: string): string => t(key) || fallback
@@ -57,6 +57,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
   // Several of each; an empty list is All.
   const [branchPicks, setBranchPicks] = useState<string[]>([])
   const [supplierPicks, setSupplierPicks] = useState<string[]>([])
+  const supplierNames = useNameLabels()
   const branchParam = picksParam(branchPicks) ?? 'all'
   const supplierParam = picksParam(supplierPicks) ?? 'all'
   const initialToday = todayStr()
@@ -75,7 +76,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
   const openGroup = (group: InvoiceGroup) => { lotSupplier.reset(); openInvoice(group) }
   // A supplier picked and not saved is not lost to a link: names are plain text until it is saved or discarded.
   const productName = (line: InvoiceLine) => {
-    if (!line.product_name || lotSupplier.dirty) return line.product_name || '--'
+    if (!line.product_name || lotSupplier.dirty || !can('products', 'view')) return line.product_name || '--'
     return <EntityLink page="products" anchor="hub:products:products" search={line.product_name} navigate={(target, anchor) => { closeGroup(); navigateTo(target, anchor) }} className="-my-2 inline-block py-2">{line.product_name}</EntityLink>
   }
   const setSupplierMark = (group: InvoiceGroup, gap = '') => maySetSupplier && supplierMissing(group.supplier_key) ? (
@@ -180,10 +181,10 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                 { value: 'none', label: tr('no_supplier_recorded', 'No supplier') },
                 ...supplierOptions.filter((option) => option.key !== 'none').map((option) => ({ value: option.key, label: String(option.name || option.key) })),
               ],
-              picks: supplierPicks, onChange: (next) => changeFilter(() => setSupplierPicks(next)),
+              picks: supplierPicks, onChange: (next) => changeFilter(() => setSupplierPicks(next)), labels: supplierNames,
             }),
           ]}
-          onClear={() => changeFilter(() => { setBranchPicks([]); setSupplierPicks([]); setFromDate(''); setToDate('') })}
+          onClear={() => changeFilter(() => { setBranchPicks([]); setSupplierPicks([]) })}
           compact
         />
         {note ? <InfoHint label={tr('supplier_invoices', 'Supplier invoices')} text={note} /> : null}

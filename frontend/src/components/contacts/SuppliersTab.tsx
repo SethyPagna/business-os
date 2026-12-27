@@ -1242,7 +1242,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: S
     <div className="flex flex-col gap-3">
       {section !== 'directory' ? (
         <Suspense fallback={<>{sectionTabs}<div className="py-6 text-center text-sm text-gray-400">{tr('loading', 'Loading...', 'កំពុងផ្ទុក...')}</div></>}>
-          <SupplierInvoicesSection t={t} view={section} leading={sectionTabs} onSupplier={(name) => { setSection('directory'); setSearch(name) }} />
+          <SupplierInvoicesSection t={t} view={section} leading={sectionTabs} onSupplier={(name) => { setSection('directory'); setSearch(name); setYearFilter('all'); setMonthFilter('all'); setGenderPicks([]) }} />
         </Suspense>
       ) : (
       <>
@@ -1602,7 +1602,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: S
             fetchPurchases={async (id, params) => (await loadContactReadTransportModule()).getSupplierPurchases(id, params)}
             onClose={() => setModal('detail')}
             t={t}
-            navigate={(page, anchor) => { setModal(null); navigateTo(page, anchor) }}
+            navigate={can('products', 'view') ? (page, anchor) => { setModal(null); navigateTo(page, anchor) } : undefined}
           />
         </Suspense>
       ) : null}

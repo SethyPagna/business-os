@@ -109,8 +109,17 @@ try {
     await pick(surface, 'customer', 'name 003')
     await surface.type(section(surface, 'customer').querySelector('input')!, '')
     assert.equal(asked.at(-1)!.customer, '["name 119","name 003"]')
-    assert.deepEqual(section(surface, 'customer').querySelectorAll('[data-filter-choice]').slice(1, 3).map((n) => n.getAttribute('data-filter-choice')), ['name 119', 'name 003'], 'the picked names stand on top')
-    assert.match(words(section(surface, 'customer')), /50 of 118\. Type to find others\./)
+    const order = () => section(surface, 'customer').querySelectorAll('[data-filter-choice]').slice(1, 6).map((n) => n.getAttribute('data-filter-choice'))
+    // A ticked row stays where it was; a picked name the list does not reach stands on top, so it can be taken off.
+    assert.deepEqual(order(), ['name 119', 'name 000', 'name 001', 'name 002', 'name 003'])
+    assert.match(words(section(surface, 'customer')), /50 of 120\. Type to find others\./)
+    await pick(surface, 'customer', 'name 002')
+    assert.deepEqual(order(), ['name 119', 'name 000', 'name 001', 'name 002', 'name 003'], 'ticking moves nothing')
+    await pick(surface, 'customer', 'name 002')
+    // Opened again, the picked names come first.
+    await surface.click(section(surface, 'customer').querySelector('[data-filter-value]')!)
+    await openSection(surface, 'customer')
+    assert.deepEqual(order().slice(0, 2), ['name 119', 'name 003'])
     assert.match(section(surface, 'customer').querySelector('[data-filter-value]')!.textContent, /Name 119 \+1/)
     await pick(surface, 'status', 'outstanding')
     await pick(surface, 'status', 'settled')
@@ -122,6 +131,43 @@ try {
     assert.equal(asked.at(-1)!.status, '')
   })
 
+  await check('Clear in the Filters panel leaves the dates, and a picked name keeps its label after the list drops it', async () => {
+    const asked: Query[] = []
+    let names = many.slice(0, 3)
+    const surface = await mount('components/contacts/ArInvoicesSection.tsx', undefined, { t }, {
+      'api/contactReadTransport.ts': { getCustomerReceivables: async (query: Query) => { asked.push(query); return { invoices: [], totals: {}, total_invoices: 0, meta: { customers: names } } } },
+    })
+    await surface.click(surface.find((n) => n.tagName === 'BUTTON' && n.textContent === pack.today, 'Today preset'))
+    const from = asked.at(-1)!.from
+    assert.ok(from, 'a day is set')
+    names = many.slice(1, 3)
+    await pick(surface, 'customer', 'name 000')
+    const value = () => section(surface, 'customer').querySelector('[data-filter-value]')!.textContent
+    assert.equal(value().includes('Name 000'), true, value())
+    assert.equal(value().includes('name 000'), false, 'never the raw key')
+    assert.equal(words(section(surface, 'customer')).includes('name 000'), false)
+    await surface.click(surface.find((n) => n.tagName === 'BUTTON' && n.textContent === pack.clear, 'Clear'))
+    assert.equal(asked.at(-1)!.customer, '')
+    assert.equal(asked.at(-1)!.from, from, 'the dates are not in the panel, so Clear leaves them')
+  })
+
+  for (const [component, read] of [['ApInvoicesSection', 'getSupplierApInvoices'], ['StockInInvoicesSection', 'getStockInInvoiceReport']] as const) {
+    await check(`${component}: Clear leaves the dates`, async () => {
+      const asked: Query[] = []
+      const surface = await mount(`components/contacts/${component}.tsx`, undefined, { t }, {
+        'api/contactReadTransport.ts': { [read]: async (query: Query) => { asked.push(query); return { invoices: [], totals: {}, total_invoices: 0, meta: { suppliers: [{ key: 'id:3', name: 'Kim' }] } } } },
+        'api/branchTransport.ts': { getBranches: async () => [] },
+      })
+      await surface.click(surface.find((n) => n.tagName === 'BUTTON' && n.textContent === pack.today, 'Today preset'))
+      const from = asked.at(-1)!.from
+      assert.ok(from, 'a day is set')
+      await pick(surface, 'supplier', 'id:3')
+      await surface.click(surface.find((n) => n.tagName === 'BUTTON' && n.textContent === pack.clear, 'Clear'))
+      assert.equal(asked.at(-1)!.supplier, '')
+      assert.equal(asked.at(-1)!.from, from)
+    })
+  }
+
   await check('A name list stops at 50 choices and says so', async () => {
     const asked: Query[] = []
     const surface = await mount('components/contacts/ArInvoicesSection.tsx', undefined, { t }, {
@@ -130,6 +176,7 @@ try {
     await openSection(surface, 'customer')
     for (let index = 0; index < 50; index += 1) await pick(surface, 'customer', many[index].key)
     assert.match(words(section(surface, 'customer')), /Up to 50 choices\./)
+    await surface.type(section(surface, 'customer').querySelector('input')!, many[50].key)
     const rest = section(surface, 'customer').querySelectorAll('[data-filter-choice]').find((n) => n.getAttribute('data-filter-choice') === many[50].key)!
     assert.ok(rest.hasAttribute('disabled'), 'a 51st name cannot be picked')
   })

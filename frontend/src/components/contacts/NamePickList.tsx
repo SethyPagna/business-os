@@ -26,21 +26,33 @@ export function shownOfText(t: TranslateFn, shown: number, total: number): strin
 
 const ROW_CLASS = 'flex min-h-7 w-full items-center gap-2 rounded-lg px-2 text-left text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500 disabled:opacity-50 dark:text-slate-200 dark:hover:bg-slate-700 [@media(pointer:coarse)]:min-h-10'
 
+/** The label each name was listed with, so a picked name keeps it after a later list no longer holds it. */
+export function useNameLabels(): Map<string, string> {
+  return useState(() => new Map<string, string>())[0]
+}
+
 type NamePickListProps = {
   name: string
   choices: NameChoice[]
   picks: string[]
   onChange: (next: string[]) => void
   t: TranslateFn
+  labels: Map<string, string>
 }
 
-export default function NamePickList({ name, choices, picks, onChange, t }: NamePickListProps) {
+export default function NamePickList({ name, choices, picks, onChange, t, labels }: NamePickListProps) {
   const [query, setQuery] = useState('')
+  // Picked names come first when the list is opened; after that a row stays where it is, so it does not leave the finger.
+  const [first] = useState(() => picks)
   const needle = query.trim().toLowerCase()
-  const picked = picks.map((value) => choices.find((choice) => choice.value === value) ?? { value, label: value })
+  const named = (value: string): NameChoice => ({ value, label: labels.get(value) ?? '…' })
   const pickedSet = new Set(picks)
-  const matches = choices.filter((choice) => !pickedSet.has(choice.value) && (!needle || choice.label.toLowerCase().includes(needle)))
+  const firstSet = new Set(first)
+  const matches = choices.filter((choice) => !firstSet.has(choice.value) && (!needle || choice.label.toLowerCase().includes(needle)))
   const shown = matches.slice(0, NAMES_SHOWN)
+  // A picked name the rows below do not reach stands on top, so it can always be taken off.
+  const reached = new Set([...first, ...shown.map((choice) => choice.value)])
+  const top = [...first, ...picks.filter((value) => !reached.has(value))].map(named)
   const full = picks.length >= NAMES_PICKED_MAX
 
   const row = (choice: NameChoice, active: boolean) => (
@@ -90,8 +102,8 @@ export default function NamePickList({ name, choices, picks, onChange, t }: Name
         >
           <span className="min-w-0 flex-1">{word(t, 'all', 'All')}</span>
         </button>
-        {picked.map((choice) => row(choice, true))}
-        {shown.map((choice) => row(choice, false))}
+        {top.map((choice) => row(choice, pickedSet.has(choice.value)))}
+        {shown.map((choice) => row(choice, pickedSet.has(choice.value)))}
         {needle && !matches.length ? <div className="px-2 py-3 text-center text-xs text-slate-400">{word(t, 'noMatches', 'No matches')}</div> : null}
       </div>
       {matches.length > shown.length ? <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{shownOfText(t, shown.length, matches.length)}</p> : null}
@@ -101,14 +113,15 @@ export default function NamePickList({ name, choices, picks, onChange, t }: Name
 }
 
 /** A Filters row for names: the value reads "All", the one name, or "first +N". */
-export function nameFilterSection(input: { id: string; label: string; choices: NameChoice[]; picks: string[]; onChange: (next: string[]) => void; t: TranslateFn }): FilterSection {
-  const { id, label, choices, picks, onChange, t } = input
-  const first = picks.length ? choices.find((choice) => choice.value === picks[0])?.label ?? picks[0] : word(t, 'all', 'All')
+export function nameFilterSection(input: { id: string; label: string; choices: NameChoice[]; picks: string[]; onChange: (next: string[]) => void; t: TranslateFn; labels: Map<string, string> }): FilterSection {
+  const { id, label, choices, picks, onChange, t, labels } = input
+  for (const choice of choices) labels.set(choice.value, choice.label)
+  const first = picks.length ? labels.get(picks[0]) ?? '…' : word(t, 'all', 'All')
   return {
     id,
     label,
     active: picks.length > 0,
     summary: picks.length > 1 ? `${first} +${picks.length - 1}` : first,
-    render: () => <NamePickList name={label} choices={choices} picks={picks} onChange={onChange} t={t} />,
+    render: () => <NamePickList name={label} choices={choices} picks={picks} onChange={onChange} t={t} labels={labels} />,
   }
 }

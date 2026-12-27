@@ -26,8 +26,8 @@ async function check(name: string, run: () => Promise<void>): Promise<void> {
   try { await run(); console.log(`PASS ${name}`) } catch (error) { failed += 1; console.error(`FAIL ${name}`); console.error(error) }
   finally { for (const surface of mounted.splice(0)) await surface.unmount() }
 }
-async function mount(component: string, props: Record<string, unknown>, doubles: Record<string, Record<string, (...args: never[]) => unknown>> = {}, exportName?: string) {
-  const surface = await harness.mount({ component: `components/contacts/${component}`, exportName, props, app, doubles })
+async function mount(component: string, props: Record<string, unknown>, doubles: Record<string, Record<string, (...args: never[]) => unknown>> = {}, exportName?: string, context: Record<string, unknown> = app) {
+  const surface = await harness.mount({ component: `components/contacts/${component}`, exportName, props, app: context as typeof app, doubles })
   mounted.push(surface)
   await surface.settle()
   return surface
@@ -158,6 +158,90 @@ try {
     assert.deepEqual(went, ['products'])
     assert.equal(windows(surface).length, 0)
   })
+  const listed = async () => ({ items: [{ id: 1, name: 'Dara', phone: '012000001', created_at: '2026-12-20 03:00:00' }], total: 1, page: 1, pageSize: 25 })
+  const sale = { id: 5, receipt_number: 'RC-5', created_at: '2026-12-26 03:00:00', branch_name: 'Shop', status: 'completed', total_usd: 2 }
+  const without = (section: string) => ({ ...app, can: (name: string, action: string) => !(name === section && action === 'view') })
+  const button = (surface: MountedSurface, label: string) => surface.find((n) => n.tagName === 'BUTTON' && n.textContent.trim() === label, label)
+  const openPurchases = async (surface: MountedSurface, label: string, shown: string) => {
+    await surface.click(surface.find((n) => n.tagName === 'TD' && n.textContent === 'Dara', 'the name cell'))
+    await surface.settle({ until: () => surface.findAll((n) => n.tagName === 'BUTTON' && n.textContent.trim() === label).length > 0, waitingFor: `the ${label} button` })
+    await surface.click(button(surface, label))
+    await surface.settle({ until: () => surface.text().includes(shown), waitingFor: shown })
+  }
+
+  for (const [tab, section, label, shown, doubles] of [
+    ['CustomersTab', 'sales', pack.customer_purchases, 'RC-5', { 'api/contactReadTransport.ts': { getCustomers: listed }, 'api/salesTransport.ts': { getCustomerSalesReport: async () => ({ sales: [sale], total_sales: 1, totals: { tx_count: 1 } }) } }],
+    ['SuppliersTab', 'products', pack.supplier_purchases, 'Lip balm', { 'api/contactReadTransport.ts': { getSuppliers: listed, getSupplierPurchases: async () => purchases } }],
+  ] as const) {
+    await check(`${tab}: a purchase report links only for a person who may open the page`, async () => {
+      for (const [context, count] of [[app, true], [without(section), false]] as const) {
+        const surface = await mount(`${tab}.tsx`, { t, notify: () => {}, active: true }, doubles, tab, context)
+        await openPurchases(surface, label, shown)
+        assert.equal(links(surface, shown).length > 0, count, count ? 'a link' : 'plain text')
+        await surface.unmount()
+      }
+    })
+  }
+
+  await check('customer invoices: the matching sale is plain text without the right to sales, and can be copied either way', async () => {
+    const copied: string[] = []
+    Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { copied.push(text) } } })
+    for (const [context, linked] of [[app, 1], [without('sales'), 0]] as const) {
+      const surface = await mount('ArInvoicesSection.tsx', { t, onCustomer: () => {} }, {
+        'api/contactReadTransport.ts': { getCustomerReceivables: async () => ({ invoices: [receivable], total_invoices: 1, totals: {}, meta: {} }) },
+      }, undefined, context)
+      await surface.click(surface.find((n) => n.tagName === 'TR' && n.textContent.includes('Dara'), 'invoice row'))
+      assert.equal(links(surface, 'RC-77').length, linked)
+      assert.equal(surface.text().includes('RC-77'), true)
+      await press(surface, surface.find((n) => n.getAttribute('data-receipt-copy') !== null, 'Copy'))
+      await surface.unmount()
+    }
+    assert.deepEqual(copied, ['RC-77', 'RC-77'])
+  })
+
+  await check('customer purchases: each receipt can be copied', async () => {
+    const surface = await mount('CustomerPurchasesReportModal.tsx', { customerId: 1, customerName: 'Dara', t, onClose() {}, navigate: () => {} }, {
+      'api/salesTransport.ts': { getCustomerSalesReport: async () => ({ sales: [sale], total_sales: 1, totals: { tx_count: 1 } }) },
+    })
+    await surface.settle({ until: () => surface.text().includes('RC-5'), waitingFor: 'RC-5' })
+    assert.equal(surface.findAll((n) => n.getAttribute('data-receipt-copy') !== null).length, 2, 'table and phone row')
+  })
+
+  await check('stock-in invoices: a product name is plain text without the right to products', async () => {
+    const staff = { id: 9, organization_id: 1, name: 'Staff', role_code: 'employee', permissions: { contacts: true, contacts_suppliers: true } }
+    const surface = await mount('StockInInvoicesSection.tsx', { t }, {
+      'api/contactReadTransport.ts': {
+        getStockInInvoiceReport: async () => ({ invoices: [{ supplier_key: 'id:3', supplier_name: 'Linked Co', received_day: '2026-12-26', line_count: 1, units_received: 1, cost_usd: 1, lines_without_cost: 0, credit_lines: 0 }], total_invoices: 1, totals: {}, meta: {} }),
+        getStockInInvoiceLines: async () => ({ lines: [{ id: 11, product_name: 'Lip balm' }], total_lines: 1 }),
+      },
+    }, undefined, { ...without('products'), user: staff })
+    await surface.click(surface.find((n) => n.tagName === 'TR' && n.textContent.includes('Linked Co'), 'invoice row'))
+    assert.equal(surface.text().includes('Lip balm'), true)
+    assert.equal(links(surface, 'Lip balm').length, 0)
+  })
+
+  for (const [tab, chips, read, ledger, name, jump] of [
+    ['CustomersTab', [pack.invoices], 'getCustomers', { getCustomerReceivables: async () => ({ invoices: [receivable], total_invoices: 1, totals: {}, meta: {} }) }, 'Dara', 'getCustomers'],
+    ['SuppliersTab', [pack.supplier_bills], 'getSuppliers', { getSupplierApInvoices: async () => ({ invoices: [bill], total_invoices: 1, totals: {} }) }, 'Kim Heng', 'getSuppliers'],
+  ] as const) {
+    await check(`${tab}: a name pressed in the invoices shows that person, past any directory filter`, async () => {
+      const asked: Array<Record<string, unknown>> = []
+      const surface = await mount(`${tab}.tsx`, { t, notify: () => {}, active: true }, {
+        'api/contactReadTransport.ts': { [read]: async (query: Record<string, unknown>) => { asked.push(query); return listed() }, ...ledger },
+        'api/branchTransport.ts': { getBranches: async () => [] },
+      }, tab)
+      await surface.click(surface.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === pack.filters, 'Filters'))
+      const gender = () => surface.find((n) => n.getAttribute('data-filter-menu-section') === 'gender', 'gender filter')
+      if (!gender().querySelectorAll('[data-filter-choice]').length) await surface.click(gender().querySelector('[data-filter-value]')!)
+      await surface.click(gender().querySelectorAll('[data-filter-choice]').find((n) => n.getAttribute('data-filter-choice') === 'gender-male')!)
+      assert.equal(asked.at(-1)!.gender, 'male')
+      for (const chip of chips) await surface.click(button(surface, chip))
+      await surface.settle({ until: () => links(surface, name).length > 0, waitingFor: 'the invoice list' })
+      await press(surface, links(surface, name)[0])
+      await surface.settle({ until: () => asked.at(-1)!.search === name, waitingFor: jump })
+      assert.equal(asked.at(-1)!.gender, undefined)
+    })
+  }
 } finally {
   await harness.close()
 }
