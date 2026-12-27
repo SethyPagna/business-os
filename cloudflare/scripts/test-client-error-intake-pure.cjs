@@ -60,6 +60,7 @@ async function check(name, fn) {
   const { resetReportingState } = load('lib/errorReporting.ts')
   const fresh = () => { raw.prepare('DELETE FROM rate_limit_events').run(); events.length = 0; statements = 0; resetReportingState() }
   let count = 0
+  const rows = () => raw.prepare('SELECT COUNT(*) AS n FROM rate_limit_events').get([]).n
   const report = async (body = {}, { ip = '203.0.113.7', to = env } = {}) => {
     const response = await system.request('/client-error', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip },
@@ -76,12 +77,12 @@ async function check(name, fn) {
     assert.equal(JSON.stringify(events).includes('203.0.113.7'), false)
   })
 
-  await check('five from one network in ten minutes, an IPv6 home counting as one; the sixth costs one statement and still answers 200', async () => {
+  await check('five from one network in ten minutes, an IPv6 home counting as one; the sixth writes nothing and still answers 200', async () => {
     fresh()
     for (let i = 0; i < 5; i += 1) assert.equal((await report({}, { ip: `2001:db8:1:2::${i + 1}` })).reported, true)
     statements = 0
     assert.deepEqual(await report({}, { ip: '2001:db8:1:2:ffff::9' }), { status: 200, success: true, reported: false, reason: 'rate_limited' })
-    assert.equal(statements, 1)
+    assert.equal(statements, 2)
     assert.equal((await report({}, { ip: '2001:db8:1:3::1' })).reported, true, 'another home is not shut out')
   })
 
@@ -90,6 +91,7 @@ async function check(name, fn) {
     let reported = 0
     for (let i = 0; i < 70; i += 1) if ((await report({}, { ip: `198.51.100.${i}` })).reported) reported += 1
     assert.equal(reported, 50)
+    assert.equal(rows(), 100, 'the twenty after the fifty write nothing')
     signedIn = { id: 7, role_code: 'cashier' }
     resetReportingState()
     assert.equal((await report({ page: 'pos' })).reported, true)
@@ -111,6 +113,12 @@ async function check(name, fn) {
     assert.equal(statements, 0)
     signedIn = 'database down'
     assert.equal((await report()).status, 200)
+    signedIn = null
+    const away = { ...env, DB: { prepare() { throw new Error('D1_ERROR: Network connection lost.') } } }
+    for (const who of [null, { id: 7, role_code: 'cashier' }]) {
+      signedIn = who
+      assert.deepEqual(await report({}, { to: away }), { status: 200, success: true, reported: false, reason: 'rate_limited' })
+    }
     signedIn = null
   })
 

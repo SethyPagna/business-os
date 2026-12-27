@@ -17,7 +17,7 @@ import { createBackupForReset, createSectionBackup } from '../lib/backup'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions, getVersionsWithFallback, isUnsafeVersion } from '../lib/cache'
 import { reportError } from '../lib/errorReporting'
-import { checkRateLimit, clientNetworkKey, getClientIp } from '../lib/rateLimit'
+import { checkRateLimit, clientNetworkKey, getClientIp, peekRateLimit } from '../lib/rateLimit'
 import { actorSnapshot } from '../lib/actorSnapshot'
 import { denyUnlessAdministrator, denyUnlessCurrentPassword, denyUnlessRepairPermission } from '../lib/destructiveStepUp'
 import { getPlanLimits, resolvePlanTier } from '../lib/planTier'
@@ -127,6 +127,9 @@ const app = new Hono<{ Bindings: Env; Variables: { user: any } }>()
 // the internet can call this and the error service takes 5,000 a month.
 const SIGNED_OUT_REPORTS_A_DAY = 50
 async function admitSignedOutReport(env: Env, ip: string) {
+  // Read first: when the day is used up, one more stranger writes nothing.
+  const day = await peekRateLimit(env, 'client_error_signed_out_day', 'all', SIGNED_OUT_REPORTS_A_DAY, 24 * 60 * 60_000)
+  if (!day.allowed) return day
   const own = await checkRateLimit(env, 'client_error_signed_out', clientNetworkKey(ip), 5, 10 * 60_000)
   return own.allowed ? checkRateLimit(env, 'client_error_signed_out_day', 'all', SIGNED_OUT_REPORTS_A_DAY, 24 * 60 * 60_000) : own
 }
@@ -142,9 +145,9 @@ async function admitSignedOutReport(env: Env, ip: string) {
 app.post('/client-error', async (c) => {
   if (!c.env.SENTRY_DSN) return c.json({ success: true, reported: false, reason: 'off' })
   const user = await getSessionUser(c).catch(() => null)
-  const limit = user
-    ? await checkRateLimit(c.env, 'client_error', String(user.id), 20, 60_000)
-    : await admitSignedOutReport(c.env, getClientIp(c.req.raw))
+  const limit = await (user
+    ? checkRateLimit(c.env, 'client_error', String(user.id), 20, 60_000)
+    : admitSignedOutReport(c.env, getClientIp(c.req.raw))).catch(() => ({ allowed: false }))
   // Deliberately 200, not 429: this endpoint reports a crash that ALREADY
   // happened. Handing the browser an error here would mean the error
   // handler itself now has an error to handle.
