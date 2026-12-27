@@ -17,11 +17,11 @@ const submit = async (w, who, branchId, product, by = 0, extra = {}) => ok(await
   lines: [{ productId: product, countedQuantity: stock(w, product, branchId) + by, seenQuantity: stock(w, product, branchId), ...(by ? { note: 'Shelf differs' } : {}) }] }), 201).item.id
 const openCount = async (w, who, branchId, product) => ok(await ic(w, who, 'POST', '/sessions', { branchId, requestId: w.rid('new'), productIds: [product], scope: { membership: 'visible_page' } }), 201).item.id
 
-// Building a world is the slow part: one for every scenario; the approval, which changes it, runs last.
-let shared
+// Building a world is the slow part: one for every scenario; those that change it run last.
+let shared, edits
 async function seeded() {
   if (shared) return shared
-  const w = buildWorld(), s = {}
+  const w = buildWorld(edits), s = {}
   s.one = await task(w, 1, [100]); s.two = await task(w, 2, [101]); s.done = await task(w, 2, [102])
   await submit(w, 'emp1', 2, 102, 0, { taskId: s.done })
   ok(await ic(w, 'admin', 'POST', `/tasks/${s.done}/approve`, { requestId: w.rid('apt') }))
@@ -128,6 +128,18 @@ async function main() {
   for (const run of [severalBoards, countsAcrossBranches, refusals, anApprovedCountMovesItsBoard, aNewCountOrAStockDecisionMovesItsBoard].filter((one) => !only.length || only.includes(one.name))) {
     const started = Date.now()
     try { await run(); console.log(`PASS ${run.name} (${Math.round((Date.now() - started) / 1000)} s)`) } catch (error) { failures.push(run.name); console.log(`FAIL ${run.name}\n     ${String(error && error.stack || error).split('\n').slice(0, 8).join('\n     ')}`) }
+  }
+  // Each wrong rule planted must turn its scenario red.
+  const route = (from, to) => ({ 'routes/inventoryChecks.ts': [[from, to]] })
+  for (const [name, planted, run] of only.length ? [] : [
+    ['a new open count does not move the board', route('const result = boardBranch(c, await createInventoryCheckSession(getDb(c.env), await principal(c), await c.req.json()', 'const result = ((same) => same)(await createInventoryCheckSession(getDb(c.env), await principal(c), await c.req.json()'), aNewCountOrAStockDecisionMovesItsBoard],
+    ['a decided approval does not move the board', route("if (result.done) { boardWrites(c); boardBranch(c, await approvalBranch(c, c.req.param('id'), written)) }", ''), aNewCountOrAStockDecisionMovesItsBoard],
+  ]) {
+    edits = planted; shared = undefined
+    buildWorld(edits) // an anchor that no longer matches throws here: a broken mutant is an error, never a catch
+    let red = false
+    try { await run() } catch { red = true }
+    if (red) console.log(`PASS mutant "${name}"`); else { failures.push(name); console.log(`FAIL mutant "${name}" survived`) }
   }
   if (failures.length) { console.log(`FAILED: ${failures.join(', ')}`); process.exit(1) }
   console.log('OK')

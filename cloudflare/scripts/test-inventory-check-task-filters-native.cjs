@@ -12,10 +12,10 @@ const board = async (w, query, who = 'admin') => ok(await ic(w, who, 'GET', `/ta
 const names = (s, answer) => answer.items.map((item) => Object.keys(s).find((key) => s[key] === item.id) ?? item.id).sort()
 
 // One world: everything is issued, picked up, closed and dated before the first board is read.
-let shared
+let shared, edits
 async function seeded() {
   if (shared) return shared
-  const w = buildWorld(), s = {}
+  const w = buildWorld(edits), s = {}
   const issue = async (name, branchId, day, { by, close } = {}) => {
     s[name] = ok(await ic(w, 'admin', 'POST', '/tasks', { branchId, productIds: [100 + Object.keys(s).length], title: name, requestId: w.rid('tsk') }), 201).item.id
     const at = day.includes('T') ? day : `${day}T03:00:00.000Z`
@@ -71,7 +71,8 @@ async function mineIsIssuedOrPickedUp() {
   const { w, s } = await seeded()
   assert.deepEqual(names(s, await board(w, 'branchId=1&mine=1', 'emp1')), ['closed2', 'mineOpen'])
   assert.deepEqual(names(s, await board(w, 'branchId=1&mine=1', 'emp2')), ['theirsOpen'])
-  assert.deepEqual(names(s, await board(w, 'branchId=1&mine=1', 'manager')), ['closed3', 'closed6', 'managers'])
+  const theirs = await board(w, 'branchId=1&mine=1', 'manager')
+  assert.deepEqual([names(s, theirs), theirs.closed.more], [['closed3', 'closed6', 'managers'], false], 'nine closed tasks, two of them theirs: no further page')
   assert.deepEqual(names(s, await board(w, 'branchId=1&mine=1&startDate=2026-09-16', 'manager')), ['closed6', 'managers'])
 }
 
@@ -107,6 +108,18 @@ async function main() {
   const only = process.argv.slice(2)
   for (const run of [withoutFiltersAsBefore, datesNarrowTheBoard, mineIsIssuedOrPickedUp, closedPagesFollowTheFilter, severalBranchesAreNarrowedAlike, badFiltersAreRefused].filter((one) => !only.length || only.includes(one.name))) {
     try { await run(); console.log(`PASS ${run.name}`) } catch (error) { failures.push(run.name); console.log(`FAIL ${run.name}\n     ${String(error && error.stack || error).split('\n').slice(0, 8).join('\n     ')}`) }
+  }
+  // Each wrong rule planted must turn its scenario red.
+  for (const [name, planted, run] of only.length ? [] : [
+    ['the filters are ignored', { 'routes/inventoryChecks.ts': [['const filter = taskBoardFilter(c.req.query())', 'const filter = null']] }, datesNarrowTheBoard],
+    ['closed tasks are not narrowed', { 'lib/inventoryCheckTasks.ts': [["AND s.status='closed'${closedNarrowSql('s', filter)}", "AND s.status='closed'"]] }, mineIsIssuedOrPickedUp],
+    ['"more" counts the unfiltered closed tasks', { 'lib/inventoryCheckTasks.ts': [["AND m.status='closed'${closedNarrowSql('m', filter)}", "AND m.status='closed'"]] }, mineIsIssuedOrPickedUp],
+  ]) {
+    edits = planted; shared = undefined
+    buildWorld(edits) // an anchor that no longer matches throws here: a broken mutant is an error, never a catch
+    let red = false
+    try { await run() } catch { red = true }
+    if (red) console.log(`PASS mutant "${name}"`); else { failures.push(name); console.log(`FAIL mutant "${name}" survived`) }
   }
   if (failures.length) { console.log(`FAILED: ${failures.join(', ')}`); process.exit(1) }
   console.log('OK')

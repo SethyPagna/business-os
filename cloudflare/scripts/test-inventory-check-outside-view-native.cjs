@@ -14,8 +14,9 @@ const EXTRA = {
   blindApprover: person(96, 'employee', { ...COUNTER, inventory_check_show_stock: false, inventory_check_approve: true }),
   blind: person(97, 'employee', { ...COUNTER, inventory_check_show_stock: false }),
 }
+let edits
 function world(switches = {}) {
-  const w = buildWorld(undefined, EXTRA)
+  const w = buildWorld(edits, EXTRA)
   for (const [name, value] of Object.entries(switches)) w.app.setSwitch(name, value)
   return w
 }
@@ -215,6 +216,15 @@ async function main() {
   for (const run of [fixStockGroups, sameShapeAsTheNormalList, personApprovalGroups, viewersWithoutApprovals, parameters, organizations, filtersAndPaging, capAndActiveMore, noReadPerRow, countsOfClosedTasks].filter((one) => !only.length || only.includes(one.name))) {
     const started = Date.now()
     try { await run(); console.log(`PASS ${run.name} (${Math.round((Date.now() - started) / 1000)} s)`) } catch (error) { failures.push(run.name); console.log(`FAIL ${run.name}\n     ${String(error && error.stack || error).split('\n').slice(0, 8).join('\n     ')}`) }
+  }
+  // Each wrong rule planted must turn its scenario red.
+  for (const [name, planted, run] of only.length ? [] : [
+    ['finished counts of closed tasks are hidden', { 'lib/inventoryCheckSessions.ts': [["AND s.status='closed' AND NOT (${waiting})`", "AND s.status='closed' AND NOT (${waiting}) AND json_extract(s.scope_json,'$.task') IS NULL`"]] }, countsOfClosedTasks],
+  ]) {
+    edits = planted; world() // an anchor that no longer matches throws here: a broken mutant is an error, never a catch
+    let red = false
+    try { await run() } catch { red = true }
+    if (red) console.log(`PASS mutant "${name}"`); else { failures.push(name); console.log(`FAIL mutant "${name}" survived`) }
   }
   if (failures.length) { console.log(`FAILED: ${failures.join(', ')}`); process.exit(1) }
   console.log('OK')

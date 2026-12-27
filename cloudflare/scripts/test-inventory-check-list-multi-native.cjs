@@ -11,8 +11,9 @@ const { person } = require('./harness/inv-app.cjs')
 
 const CAP = 20 // lib/inventoryCheckAccess.ts INVENTORY_CHECK_MAX_BRANCHES
 const EXTRA = { blind: person(97, 'employee', { ...COUNTER, inventory_check_show_stock: false }) }
+let edits
 async function world() {
-  const w = buildWorld(undefined, EXTRA)
+  const w = buildWorld(edits, EXTRA)
   w.stockWrite(() => {
     w.raw.prepare("INSERT INTO branches(id,name,is_default,is_active) VALUES(3,'Third',0,1)").run()
     w.raw.prepare('UPDATE products SET low_stock_threshold=5, out_of_stock_threshold=0').run()
@@ -201,6 +202,16 @@ async function main() {
   for (const run of [stockStatesAtOneBranch, stockStatesAcrossBranches, checkStatesAtOneBranch, checkStatesAcrossBranches, figuresCountProducts, salesColumnsAreSums, writingTakesOneBranch, issueBySeveralChoices, refusals].filter((one) => !only.length || only.includes(one.name))) {
     const started = Date.now()
     try { await run(); console.log(`PASS ${run.name} (${Math.round((Date.now() - started) / 1000)} s)`) } catch (error) { failures.push(run.name); console.log(`FAIL ${run.name}\n     ${String(error && error.stack || error).split('\n').slice(0, 8).join('\n     ')}`) }
+  }
+  // Each wrong rule planted must turn its scenario red.
+  for (const [name, planted, run] of only.length ? [] : [
+    ['Not checked is added branch by branch', { 'lib/inventoryCheckList.ts': [['not_checked: population.total - everywhere }', 'not_checked: sets.length * population.total - sets.reduce((all, one) => all + one.ok.length + one.issue.length, 0) }']] }, figuresCountProducts],
+  ]) {
+    edits = planted; checked = undefined
+    await world() // an anchor that no longer matches throws here: a broken mutant is an error, never a catch
+    let red = false
+    try { await run() } catch { red = true }
+    if (red) console.log(`PASS mutant "${name}"`); else { failures.push(name); console.log(`FAIL mutant "${name}" survived`) }
   }
   if (failures.length) { console.log(`FAILED: ${failures.join(', ')}`); process.exit(1) }
   console.log('OK')
