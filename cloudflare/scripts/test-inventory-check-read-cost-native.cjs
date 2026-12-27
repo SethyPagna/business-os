@@ -24,6 +24,14 @@ async function history(world) {
   await run(`WITH RECURSIVE l(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM l WHERE i<2)
     INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,updated_by,updated_at)
     SELECT s.id,1000+((CAST(substr(s.id,2) AS INTEGER)*7+l.i*131)%900),s.branch_id,'{}',5,'{}','done',5,901,s.updated_at FROM inventory_check_sessions s JOIN l WHERE s.id LIKE 'h%'`)
+  // 200 closed tasks, so the closed pages and their filters have a history to walk.
+  await run(`WITH RECURSIVE n(k) AS (SELECT 1 UNION ALL SELECT k+1 FROM n WHERE k<200)
+    INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at)
+    SELECT 't'||printf('%05d',k),?,1+(k%4=0),901,'Task '||k,'closed',1,'{"membership":"task","products":3,"selection":{"kind":"ids"}}',strftime('%Y-%m-%dT%H:%M:%fZ','now','-'||(k*12)||' hours'),strftime('%Y-%m-%dT%H:%M:%fZ','now','-'||(k*12)||' hours'),
+      strftime('%Y-%m-%dT%H:%M:%fZ','now','-'||(k*12-1)||' hours') FROM n`, world.orgId)
+  await run(`WITH RECURSIVE l(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM l WHERE i<2)
+    INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json)
+    SELECT s.id,1000+((CAST(substr(s.id,2) AS INTEGER)*7+l.i*131)%900),s.branch_id,'{}',NULL,'{}' FROM inventory_check_sessions s JOIN l WHERE s.id LIKE 't%' AND length(s.id)=6`)
   const send = async (url, body) => { const answer = await world.send('POST', url, body); if (answer.status >= 300) throw new Error(`${url} ${answer.status} ${answer.text.slice(0, 300)}`) }
   for (const [branch, first] of [[1, 1001], [2, 1031]]) {
     const ids = (await world.all(`SELECT id FROM products WHERE is_active=1 AND COALESCE(is_group,0)=0 AND id>=${first} ORDER BY id LIMIT 20`)).map((row) => row.id)
@@ -40,6 +48,7 @@ const CASES = [
   ['ses1', '/sessions?branchId=1&page=1&pageSize=20'], ['sesAll', '/sessions?page=1&pageSize=20'],
   ['out1', '/sessions?view=outside&branchId=1&page=1&pageSize=20'], ['outAll', '/sessions?view=outside&page=1&pageSize=20'], ['out2', '/sessions?view=outside&branchId=1,2&page=1&pageSize=20'],
   ['tasks1', '/tasks?branchId=1'], ['tasks2', '/tasks?branchId=1,2'],
+  ['tasks1from', '/tasks?branchId=1&startDate=2026-12-01'], ['tasks1mine', '/tasks?branchId=1&mine=1'], ['tasks2both', '/tasks?branchId=1,2&startDate=2026-12-01&mine=1'],
   ['list1', '/list?branchId=1&page=1&pageSize=50'], ['listAll', '/list?page=1&pageSize=50'], ['list2br', '/list?branchId=1,2&page=1&pageSize=50'],
   ['stock1', '/list?branchId=1&stockState=low_stock&page=1&pageSize=50'], ['stock2', '/list?branchId=1&stockState=low_stock,out_of_stock&page=1&pageSize=50'],
   ['check1', '/list?branchId=1&checkState=issue&page=1&pageSize=50'], ['check2', '/list?branchId=1&checkState=ok,issue&page=1&pageSize=50'], ['unchecked', '/list?branchId=1&checkState=not_checked&page=1&pageSize=50'],
