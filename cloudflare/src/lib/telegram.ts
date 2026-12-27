@@ -324,7 +324,7 @@ async function getTelegramConfig(env: Env): Promise<TelegramConfig> {
 }
 
 export const TELEGRAM_ERROR_CODES = [
-  'telegram_token_missing', 'telegram_chat_missing', 'telegram_admin_url_invalid', 'telegram_webhook_failed', 'telegram_rejected', 'telegram_menu_failed',
+  'telegram_token_missing', 'telegram_chat_missing', 'telegram_admin_url_invalid', 'telegram_webhook_failed', 'telegram_rejected', 'telegram_menu_failed', 'telegram_no_answer',
 ] as const
 export type TelegramErrorCode = typeof TELEGRAM_ERROR_CODES[number]
 
@@ -360,14 +360,20 @@ export function splitTelegramMessage(text: string): string[] {
 }
 
 type TelegramSender = Pick<TelegramConfig, 'token' | 'chatId'>
-function sendTelegramApi(config: TelegramSender, chatId: string, part: string, messageThreadId?: number, timeoutMs?: number): Promise<Response> {
+const TELEGRAM_WAIT_MS = 10_000
+const TELEGRAM_LOOKUP_WAIT_MS = 5_000
+const isSilence = (error: unknown): boolean => ['TimeoutError', 'AbortError'].includes(String((error as { name?: unknown } | null)?.name))
+
+function sendTelegramApi(config: TelegramSender, chatId: string, part: string, messageThreadId: number | undefined, timeoutMs: number): Promise<Response> {
   return fetch(`https://api.telegram.org/bot${config.token}/sendMessage`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       chat_id: chatId, text: part, disable_web_page_preview: true,
       ...(messageThreadId ? { message_thread_id: messageThreadId } : {}),
     }),
-    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+    signal: AbortSignal.timeout(timeoutMs),
+  }).catch((error) => {
+    throw isSilence(error) ? new TelegramError('telegram_no_answer', 'Telegram did not answer. The message may still arrive. Look in the chat before you send it again.') : error
   })
 }
 
@@ -400,7 +406,7 @@ async function transientRetryWaitMs(response: Response): Promise<number> {
 const DELETED_TOPIC_MESSAGE = /message thread not found|topic_deleted|topic closed/i
 
 async function postTelegram(config: TelegramSender, text: string, chatId = config.chatId, messageThreadId?: number, topicKey?: TelegramTopicKey, options: TelegramSendOptions = {}): Promise<void> {
-  const timeoutMs = options.retryOnce ? RETRYING_ATTEMPT_TIMEOUT_MS : undefined
+  const timeoutMs = options.retryOnce ? RETRYING_ATTEMPT_TIMEOUT_MS : TELEGRAM_WAIT_MS
   for (const part of splitTelegramMessage(text)) {
     let retriesLeft = options.retryOnce ? 1 : 0
     const attempt = async (thread?: number): Promise<Response> => {
@@ -2526,7 +2532,9 @@ export async function deliverTelegramShiftOverview(env: Env, key: string, nowMs:
   } catch (error) {
     const message = firstCharacters(String((error as Error)?.message || error), 300)
     console.error('[telegram] shift overview could not be sent', message)
-    if (attempts < SHIFT_OVERVIEW_MAX_ATTEMPTS) {
+    // No answer is not a refusal: the overview may already be in the chat, and a second one would repeat it.
+    const mayHaveArrived = error instanceof TelegramError && error.code === 'telegram_no_answer'
+    if (attempts < SHIFT_OVERVIEW_MAX_ATTEMPTS && !mayHaveArrived) {
       // Back to pending a minute on, and to the drain: the queue message
       // that brought it here is acknowledged either way.
       await settle('pending', message, ", due_at = @retryAt, dispatch = 'fallback'").catch(() => undefined)
@@ -2912,6 +2920,7 @@ async function isGroupAdmin(config: TelegramConfig, chatId: string, message: Tel
     const response = await fetch(`https://api.telegram.org/bot${config.token}/getChatMember`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ chat_id: chatId, user_id: userId }),
+      signal: AbortSignal.timeout(TELEGRAM_LOOKUP_WAIT_MS),
     })
     if (!response.ok) return null
     const result = await response.json<{ ok?: boolean; result?: { status?: string } }>().catch(() => null)
@@ -2996,6 +3005,7 @@ async function ownBotUsername(token: string): Promise<string | null> {
   try {
     const response = await fetch(`https://api.telegram.org/bot${token}/getMe`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+      signal: AbortSignal.timeout(TELEGRAM_LOOKUP_WAIT_MS),
     })
     if (!response.ok) return null
     const result = await response.json<{ ok?: boolean; result?: { username?: string } }>().catch(() => null)
@@ -3061,6 +3071,9 @@ export async function configureTelegramWebhook(env: Env): Promise<void> {
   const response = await fetch(`https://api.telegram.org/bot${config.token}/setWebhook`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ url: webhookUrl, secret_token: await webhookSecretFromToken(config.token), allowed_updates: ['message'], drop_pending_updates: false }),
+    signal: AbortSignal.timeout(TELEGRAM_WAIT_MS),
+  }).catch((error) => {
+    throw isSilence(error) ? new TelegramError('telegram_no_answer', 'Telegram did not answer. Try again.') : error
   })
   if (!response.ok) throw new TelegramError('telegram_webhook_failed', `Telegram could not connect the command webhook (${response.status}).`)
   const result = await response.json<{ ok?: boolean; description?: string }>().catch(() => ({} as { ok?: boolean; description?: string }))

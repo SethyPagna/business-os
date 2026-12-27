@@ -67,6 +67,7 @@ function expiryMilliseconds(value: string): number {
 // the Resend account) to actually send. Without them, this logs and
 // returns `sent: false` -- callers must NOT let that change the response
 // shown to the requester, to avoid account enumeration.
+const EMAIL_WAIT_MS = 10_000
 async function sendRecoveryEmail(env: Env, toEmail: string, link: string): Promise<{ sent: boolean }> {
   if (!env.RESEND_API_KEY || !env.RESEND_FROM_EMAIL) {
     console.warn('[verification] RESEND_API_KEY/RESEND_FROM_EMAIL not configured -- recovery link not emailed. Set both with `wrangler secret put RESEND_API_KEY` and a RESEND_FROM_EMAIL var before relying on this in production.')
@@ -86,6 +87,7 @@ async function sendRecoveryEmail(env: Env, toEmail: string, link: string): Promi
         subject: 'Reset your password',
         text: `Click the link below to set a new password. It expires in 30 minutes and can only be used once.\n\n${link}\n\nIf you didn't request this, you can ignore this email.`,
       }),
+      signal: AbortSignal.timeout(EMAIL_WAIT_MS),
     })
     if (!response.ok) {
       console.error('[verification] Resend API error', response.status, await response.text().catch(() => ''))

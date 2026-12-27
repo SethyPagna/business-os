@@ -337,7 +337,7 @@ const baseSettings = [
     assert.equal(attempts[0].body.chat_id, '-100888', 'and so does the chat')
     await run(baseSettings.filter((row) => row.key !== 'telegram_topic_alerts'))
     assert.ok(!('message_thread_id' in attempts[0]), 'no Alerts topic configured: General, no thread key at all')
-    assert.ok(!attempts[0].hasSignal, 'a plain send carries no timeout signal')
+    assert.ok(attempts[0].hasSignal, 'a plain send gives up after a while too')
 
     // -- the switch: on when unset, off only when set to false -----------------------
     for (const [value, expected] of [[undefined, true], ['true', true], ['', true], ['false', false], ['FALSE', false], [' false ', false]]) {
@@ -401,16 +401,15 @@ const baseSettings = [
     // An AMBIGUOUS failure -- Telegram may already have taken the message -- is never retried.
     await assert.rejects(() => run(baseSettings, retry, [new TypeError('Network connection lost')]), /Network connection lost/)
     assert.equal(attempts.length, 1, 'a network error is not retried')
-    await assert.rejects(() => run(baseSettings, retry, [Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' })]), /timeout/)
+    await assert.rejects(() => run(baseSettings, retry, [Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' })]), (error) => error.code === 'telegram_no_answer' && /may still arrive/.test(error.message))
     assert.equal(attempts.length, 1, 'a timeout is not retried')
     await assert.rejects(() => run(baseSettings, retry, [answer(400, '{"description":"Bad Request: chat not found"}')]), /\(400\)/)
     assert.equal(attempts.length, 1, 'a 400 is not retried')
-    // The default is unchanged: no flag, no retry, no signal.
+    // Without the flag there is no retry.
     await assert.rejects(() => run(baseSettings, {}, [answer(429, '{"parameters":{"retry_after":0}}')]), /\(429\)/)
     assert.equal(attempts.length, 1, 'without retryOnce a 429 is final, as before')
     await assert.rejects(() => run(baseSettings, undefined, [answer(500)]), /\(500\)/)
     assert.equal(attempts.length, 1, 'without retryOnce a 500 is final, as before')
-    assert.ok(!attempts[0].hasSignal)
     // The deleted-topic fallback still works for a retrying send, and a retry is not spent on it.
     assert.equal(await run(baseSettings, retry, [answer(400, '{"description":"Bad Request: message thread not found"}')]), true)
     assert.equal(attempts.length, 2)

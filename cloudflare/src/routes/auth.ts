@@ -702,9 +702,13 @@ app.post('/password-reset/email', async (c) => {
   const connectingIp = c.req.header('cf-connecting-ip')
   const requesterIp = connectingIp ? clientNetworkKey(connectingIp) : null
   if (user?.email) {
-    await issuePasswordResetLink(c.env, user.id, normalizeEmail(user.email), String(body.redirectTo || ''), requesterIp)
-    // Deliberately not branching on { issued, sent } here -- see comment
-    // above on why the response can't vary with account/rate-limit state.
+    // Not branching on { issued, sent } -- see above -- and not waited for either: only a real account
+    // has an email to send, so an answer that waits for it tells by its time that the account exists.
+    const sending = issuePasswordResetLink(c.env, user.id, normalizeEmail(user.email), String(body.redirectTo || ''), requesterIp)
+      .then(() => {}, (error) => { console.error('[auth] the reset link could not be made', (error as Error)?.name || 'error') })
+    const waitUntil = requestWaitUntil(c)
+    if (waitUntil) waitUntil(sending)
+    else await sending
   }
 
   return c.json(GENERIC_RESET_REQUEST_RESPONSE)

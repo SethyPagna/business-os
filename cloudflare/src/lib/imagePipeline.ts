@@ -180,6 +180,7 @@ async function cloudinarySignature(params: Record<string, string>, apiSecret: st
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
+const CLOUDINARY_WAIT_MS = 30_000
 async function optimizeWithCloudinary(env: Env, source: ArrayBuffer, fileName: string): Promise<OptimizeResult> {
   const cloudName = String(env.CLOUDINARY_CLOUD_NAME || '').trim()
   const apiKey = String(env.CLOUDINARY_API_KEY || '').trim()
@@ -205,12 +206,12 @@ async function optimizeWithCloudinary(env: Env, source: ArrayBuffer, fileName: s
     form.append('transformation', transformation)
     form.append('signature', signature)
 
-    const upload = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, { method: 'POST', body: form })
+    const upload = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, { method: 'POST', body: form, signal: AbortSignal.timeout(CLOUDINARY_WAIT_MS) })
     if (!upload.ok) return { ok: false, provider: 'cloudinary', reason: `upload_failed_${upload.status}` }
     const payload = (await upload.json()) as { secure_url?: string }
     if (!payload?.secure_url) return { ok: false, provider: 'cloudinary', reason: 'no_url_returned' }
 
-    const derived = await fetch(payload.secure_url)
+    const derived = await fetch(payload.secure_url, { signal: AbortSignal.timeout(CLOUDINARY_WAIT_MS) })
     if (!derived.ok) return { ok: false, provider: 'cloudinary', reason: `fetch_failed_${derived.status}` }
     const bytes = await derived.arrayBuffer()
     if (bytes.byteLength > IMAGE_MAX_BYTES) {

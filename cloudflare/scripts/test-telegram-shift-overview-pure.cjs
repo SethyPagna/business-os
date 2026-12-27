@@ -180,7 +180,9 @@ const telegram = loadReal('lib/telegram.ts', { './schemaObjectProbe': require('.
 // A stand-in for fetch: it records the text and never opens a socket.
 const posts = []
 let failNextPosts = 0
+let silentNextPosts = 0
 globalThis.fetch = async (url, init) => {
+  if (silentNextPosts > 0) { silentNextPosts -= 1; throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }) }
   assert.ok(String(url).startsWith('https://api.telegram.org/botTEST-TOKEN/sendMessage'), `unexpected fetch ${url}`)
   if (failNextPosts > 0) { failNextPosts -= 1; return { ok: false, status: 502, text: async () => 'Bad Gateway' } }
   posts.push(JSON.parse(init.body))
@@ -538,6 +540,15 @@ async function main() {
   await telegram.scheduleTelegramShiftOverview(envFree, dead.id, T0)
   for (const at of [60_000, 120_000, 180_000, 240_000]) await telegram.drainDueTelegramShiftOverviews(envFree, T0 + at)
   check('three failed attempts end as failed, and nothing more is tried', rowFor(deadKey).status === 'failed' && rowFor(deadKey).attempts === 3 && failNextPosts === 0)
+
+  // Telegram silent: the overview may be in the chat already, so it is not sent again.
+  const unheard = closedShift()
+  const unheardKey = telegram.shiftOverviewKey(unheard.id, unheard.revision)
+  await telegram.scheduleTelegramShiftOverview(envFree, unheard.id, T0)
+  silentNextPosts = 1
+  const postsBeforeSilence = posts.length
+  for (const at of [60_000, 120_000, 180_000]) await telegram.drainDueTelegramShiftOverviews(envFree, T0 + at)
+  check('no answer in time ends as failed with the reason, not as a second message', rowFor(unheardKey).status === 'failed' && rowFor(unheardKey).attempts === 1 && /may still arrive/.test(rowFor(unheardKey).last_error) && silentNextPosts === 0 && posts.length === postsBeforeSilence, JSON.stringify(rowFor(unheardKey)))
 
   // A claim whose Worker died mid-send is never re-sent (at most once).
   const stranded = closedShift()

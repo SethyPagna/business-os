@@ -17,6 +17,8 @@ import type { Env } from '../index'
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 const GOOGLE_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo'
+const GOOGLE_WAIT_MS = 10_000
+const GOOGLE_SILENT = 'Google did not answer. Start the Google sign-in again.'
 export const CALLBACK_PATH = '/api/auth/oauth/callback'
 export const OAUTH_STATE_TTL_SECONDS = 10 * 60
 const OAUTH_STATE_MAX_FUTURE_SKEW_MS = 60 * 1000
@@ -316,24 +318,35 @@ export async function exchangeGoogleOauthCode(
   body.set('grant_type', 'authorization_code')
   body.set('redirect_uri', getPrimaryRedirectUri(env))
   body.set('code_verifier', trim(pkce.codeVerifier))
-  const response = await fetch(GOOGLE_TOKEN_URL, {
+  const reply = await askGoogle(GOOGLE_TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
   })
-  const payload = await response.json().catch(() => ({} as Record<string, unknown>)) as Record<string, unknown>
-  if (!response.ok) {
-    return { success: false, error: String(payload.error_description || payload.error || 'Google token exchange failed.') }
+  if (!reply) return { success: false, error: GOOGLE_SILENT }
+  if (!reply.ok) {
+    return { success: false, error: String(reply.body.error_description || reply.body.error || 'Google token exchange failed.') }
   }
-  return { success: true, tokens: payload }
+  return { success: true, tokens: reply.body }
+}
+
+// Google's answer, or null when none came in time or it cannot be read: "no answer" must not pass for "nobody there".
+async function askGoogle(url: string, init: RequestInit): Promise<{ ok: boolean; body: Record<string, unknown> } | null> {
+  try {
+    const response = await fetch(url, { ...init, signal: AbortSignal.timeout(GOOGLE_WAIT_MS) })
+    return { ok: response.ok, body: await response.json() }
+  } catch {
+    return null
+  }
 }
 
 export async function getGoogleUserFromTokens(tokens: Record<string, unknown>): Promise<{ success: boolean; error?: string; user?: GoogleOauthUser }> {
   const accessToken = trim(tokens.access_token)
   if (!accessToken) return { success: false, error: 'Google access token is missing.' }
-  const response = await fetch(GOOGLE_USERINFO_URL, { headers: { Authorization: `Bearer ${accessToken}` } })
-  const user = await response.json().catch(() => ({} as Record<string, unknown>)) as Record<string, unknown>
-  if (!response.ok || !user.sub) return { success: false, error: String(user.error_description || user.error || 'Google user lookup failed.') }
+  const reply = await askGoogle(GOOGLE_USERINFO_URL, { headers: { Authorization: `Bearer ${accessToken}` } })
+  if (!reply) return { success: false, error: GOOGLE_SILENT }
+  const user = reply.body
+  if (!reply.ok || !user.sub) return { success: false, error: String(user.error_description || user.error || 'Google user lookup failed.') }
   return {
     success: true,
     user: {
