@@ -5116,6 +5116,8 @@ type ImportChunkState = {
     // dispatch cursor: highest row_number whose unit has been dispatched
     // (or needed no dispatch). Rows at or below it are settled.
     dispatchAfterRow: number
+    /** The rows that only lower stock: seen in the first round and left for the second, or being written now. */
+    falls?: 'wait' | 'now'
   }
   // NOTE: the cross-chunk in-file duplicate ledger USED to live here as
   // `productSignatures`. It moved to the import_job_row_signatures table in
@@ -6855,8 +6857,8 @@ async function applyStockActionsContinuation(
     await db.prepare(`DELETE FROM import_stock_action_groups WHERE job_id = @id`).run({ id: jobId })
   }
 
+  const reconcile = getUnifiedStockMode(policyJson) === 'reconcile'
   if (stock.phase === 'classify') {
-    const reconcile = getUnifiedStockMode(policyJson) === 'reconcile'
     const windowSize = reconcile ? totalRows : stock.classifyWindow ?? STOCK_ACTION_CLASSIFY_WINDOW
     try {
     const windowRows = await readMaterializedWindow(db, jobId, cursor, windowSize, decisions)
@@ -6995,6 +6997,9 @@ async function applyStockActionsContinuation(
       const resolved = r?.data as unknown as UnifiedStockResolvedRow | undefined
       const plan = resolved?.plan
       if (!r || r.action === 'error' || r.action === 'skip' || !plan) { after = record.row_number; continue }
+      // The falls of a counted sheet go in a second round: sorted newest day first, a fall may need what an earlier day brought in.
+      const falls = reconcile && (plan.kind === 'lower' || plan.kind === 'sale')
+      if (falls !== (stock.falls === 'now')) { if (falls) stock.falls = 'wait'; after = record.row_number; continue }
       // Checked on the plans this invocation actually dispatches, before any of this unit's writes (zero reads).
       if (stockWritesDenied && stockActionPlanChangesStock(plan)) {
         throw new ImportApplyAuthorizationError('inventory:adjust', 'The user who authorized this import does not have permission to adjust stock.')
@@ -7048,7 +7053,9 @@ async function applyStockActionsContinuation(
   budget.reserve = 2
   stock.dispatchAfterRow = after
   await persistStockResults(db, jobId, touched, touchedGroupIndex)
-  if (!moreRows && !deferred) stock.phase = 'finalize'
+  if (!moreRows && !deferred) {
+    if (stock.falls === 'wait') { stock.falls = 'now'; stock.dispatchAfterRow = 0 } else stock.phase = 'finalize'
+  }
   await saveChunkState(db, jobId, cursor, state)
   if (unitsDispatched) await showWrittenRows(env, db, 'stock_actions')
   await dispatchImportWork(env, { jobId, kind: 'apply' })

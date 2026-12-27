@@ -100,6 +100,24 @@ cases['the step says what is booked as a sale and for how much, and what is only
     w.exec('ROLLBACK TO road'); w.exec('RELEASE road')
   }
 }
+cases['the newest day first in the file: a fall waits for the rise of the day before it'] = async (s, w) => {
+  const done = await run(s, 'reconcile', [`${DAY},${MINT},,10,,4.75,2.05,Supplier One`, `12/10/2026,${MINT},,60,,4.75,2.05,Supplier One`, `${DAY},${OAT},,45,,0.35,0.12,`])
+  assert.deepEqual([refused(done), done.job.status, held(s, 102), held(s, 104)], [[], 'completed', [10, 30], [45, 60]])
+  assert.deepEqual(w.rows("SELECT movement_type AS type, quantity FROM inventory_movements WHERE product_id=102 AND movement_type IN ('add','out') ORDER BY created_at, id").map((row) => [row.type, row.quantity]), [['add', 20], ['out', 50]])
+  s.assertLedgers('newest first')
+}
+cases['the newest day first, with the word sale: the sale waits for the rise of the day before it too'] = async (s, w) => {
+  const done = await run(s, 'reconcile', [`${DAY},${MINT},sale,10,,4.75,2.05,`, `12/10/2026,${MINT},,60,,4.75,2.05,Supplier One`])
+  assert.deepEqual([refused(done), done.job.status, held(s, 102), receipts(w), w.row('SELECT SUM(quantity) AS n FROM sale_items').n], [[], 'completed', [10, 30], 1, 50])
+  s.assertLedgers('newest first, sold')
+}
+cases['a new product on two rows of a counted sheet: it is made once, with the count of the last day'] = async (s, w) => {
+  const fresh = (day, shop, warehouse) => `${day},Rose Mask,8850000999,,${shop},${warehouse},5,2,Supplier One`
+  const done = await run(s, 'reconcile', [fresh(DAY, 5, ''), fresh(DAY, 5, 3)])
+  const id = w.row("SELECT id FROM products WHERE name='Rose Mask'")?.id
+  assert.deepEqual([refused(done), done.job.status, w.row("SELECT COUNT(*) AS n FROM products WHERE name='Rose Mask'").n, held(s, id)], [[], 'completed', 1, [5, 3]])
+  s.assertLedgers('new on two rows')
+}
 cases['a product counted above and then counted again: the rise is one delivery'] = async (s, w) => {
   const done = await run(s, 'reconcile', [`${DAY},${MINT},,45,,4.75,2.05,Supplier One`, `${DAY},${MINT},,45,,4.75,2.05,Supplier One`])
   assert.deepEqual([refused(done), done.job.status, held(s, 102)], [[], 'completed', [45, 30]])
