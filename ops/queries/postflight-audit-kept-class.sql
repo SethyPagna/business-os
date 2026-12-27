@@ -36,7 +36,8 @@
 --                        (AUDIT_RETENTION_KEPT_WORDS_ENTITY_ACTIONS): customer / supplier /
 --                        delivery_contact edits and deletes with their undo and redo, supplier
 --                        renames, branch edits and deletes, every other approval, rejection and
---                        resubmission, customer photo reviews, product deletes
+--                        resubmission, customer photo reviews, product deletes; and which file
+--                        a deleted import had applied
 --   follows_retention    everything else: the sweep deletes these once past the setting
 -- ops:min-rows 1
 -- ops:max-rows-read 25581
@@ -86,6 +87,7 @@ WITH old AS (
         OR (e = 'branch' AND a IN ('update', 'delete', 'action_undo', 'action_redo'))
         OR (e = 'pending_action' AND a IN ('approve', 'reject', 'resubmit'))
         OR (e = 'portal_submission' AND a = 'review')
+        OR (e = 'import_job' AND a = 'import_file_kept')
         OR (e = 'product' AND a IN ('delete', 'zero_quantity_delete')) THEN 'kept_words'
       ELSE 'follows_retention'
     END AS class,
