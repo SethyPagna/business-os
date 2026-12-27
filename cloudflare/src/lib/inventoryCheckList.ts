@@ -282,16 +282,20 @@ async function readPopulation(c: Ctx, token: string, ids: readonly number[]): Pr
   return { total, inList: fresh.inList }
 }
 
-/** Several branches: the sums of exactly those branches' figures, so a product is counted once at each of them, in the total too. */
-function summedSummaries(parts: CheckSummary[]): CheckSummary {
-  if (parts.length === 1) return parts[0]
-  const figures = parts.filter((part): part is Exclude<CheckSummary, { tooLarge: true }> => !('tooLarge' in part))
-  if (figures.length !== parts.length) return { tooLarge: true }
-  const sum = (key: 'ok' | 'issue' | 'pending' | 'waiting' | 'not_checked' | 'total') => figures.reduce((all, part) => all + (part[key] ?? 0), 0)
-  const days = new Map<string, number>()
-  for (const part of figures) for (const entry of part.days) days.set(entry.day, (days.get(entry.day) ?? 0) + entry.count)
-  return { ok: sum('ok'), issue: sum('issue'), ...(figures[0].pending === undefined ? {} : { pending: sum('pending') }), waiting: sum('waiting'), not_checked: sum('not_checked'), total: sum('total'),
-    days: [...days.entries()].sort((a, b) => a[0] < b[0] ? 1 : -1).map(([day, count]) => ({ day, count })) }
+/**
+ * Several branches: every figure counts PRODUCTS, as its chip lists them (checkStateRestriction): one is in a state or a day when it holds it at ANY of the branches, and is not checked
+ * when at one of them at least it has no count. So no figure exceeds the number of products, and the total is that number.
+ */
+function branchesSummary(sets: CheckStateSets[], withPending: boolean, population: Population): CheckSummary {
+  if (sets.length === 1) return summaryFromSets(sets[0], withPending, population)
+  const any = (pick: (one: CheckStateSets) => readonly number[]): number[] => [...new Set(sets.flatMap(pick))]
+  const days = [...new Set(sets.flatMap((one) => one.days.map((entry) => entry.day)))].sort().reverse()
+  const merged: CheckStateSets = { ok: any((one) => one.ok), issue: any((one) => one.issue), pending: any((one) => one.pending), waiting: any((one) => one.waiting),
+    days: days.map((day) => ({ day, ids: any((one) => one.days.find((entry) => entry.day === day)?.ids ?? []) })), tooLarge: false }
+  const checked = sets.map((one) => new Set([...one.ok, ...one.issue]))
+  const everywhere = [...population.inList].filter((id) => checked.every((one) => one.has(id))).length
+  const figures = summaryFromSets(merged, withPending, population)
+  return 'tooLarge' in figures ? figures : { ...figures, not_checked: population.total - everywhere }
 }
 
 /**
@@ -307,7 +311,7 @@ export async function readCheckSummary(c: Ctx, branchIds: readonly number[], wit
       const { sets } = loaded ?? await readBranchCheckStateSets(c, branchIds, withPending, version)
       if (sets.some((one) => one.tooLarge)) return { tooLarge: true }
       const population = await readPopulation(c, token, [...new Set(sets.flatMap((one) => [...one.ok, ...one.issue, ...one.pending]))])
-      return summedSummaries(sets.map((one) => summaryFromSets(one, withPending, population)))
+      return branchesSummary(sets, withPending, population)
     }, cacheIdentity(c))
 }
 
