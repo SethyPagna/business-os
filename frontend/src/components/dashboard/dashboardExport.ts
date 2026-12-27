@@ -6,6 +6,7 @@ import { formatMoneyNumber } from '../../utils/displayMoney.ts'
 import { financialCalculationValue } from '../../utils/financialPrecision.ts'
 import { effectiveLowStockThreshold, type LowStockConfig } from '../../utils/lowStockSettings.ts'
 import { fmtDayFirst } from '../../utils/formatters.ts'
+import type { LossChartLine } from '../../utils/lossView.ts'
 import { BUSINESS_TIME_ZONE } from '../../constants.ts'
 
 type MetricMap = Record<string, number | undefined>
@@ -63,6 +64,7 @@ interface DashboardExportSummary extends Row {
 }
 
 interface SummaryCard {
+  id?: string
   label?: unknown
   value?: unknown
   sub?: unknown
