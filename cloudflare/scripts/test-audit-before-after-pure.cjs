@@ -227,6 +227,16 @@ check('a value too large to render is stored as its length and digest, not twice
   assert.notEqual(String(otherChange.before.receipt_template), String(otherChange.after.receipt_template))
 })
 
+check('a long note, reason, description or address is kept whole on both sides (owner, 27 Dec 2026: no replaced note is lost)', () => {
+  const before = 'first words '.repeat(500)
+  const after = 'other words '.repeat(500)
+  for (const key of ['notes', 'note', 'cancel_note', 'reason', 'reject_reason', 'description', 'address']) {
+    const change = changedFields({ [key]: before }, { [key]: after })
+    assert.deepEqual([change.before[key], change.after[key]], [before, after], key)
+  }
+  assert.match(String(changedFields({ footnotes_html: before }, { footnotes_html: after }).before.footnotes_html), /chars, #/, 'any other large value is still summarized')
+})
+
 check('isSecretShapedAuditKey names the shapes settings widens its own rule with', () => {
   assert.equal(isSecretShapedAuditKey('telegram_bot_token'), true)
   assert.equal(isSecretShapedAuditKey('admin_password'), true)
