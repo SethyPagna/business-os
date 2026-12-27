@@ -3698,7 +3698,7 @@ type ReturnStatusDbRow = {
   id: number; return_number: string | null; status: string | null; return_scope: string | null
   receipt_number: string | null; customer_name: string | null; supplier_name: string | null
   branch_name: string | null; total_refund_usd: number | null; total_refund_khr: number | null
-  owed_reduction_usd: number | null; cash_usd: number | null; cash_khr: number | null
+  owed_reduction_usd: number | null; cash_usd: number | null; cash_khr: number | null; refund_payments: string | null
 }
 
 /**
@@ -3713,7 +3713,7 @@ export async function sendReturnStatusTelegramEvents(env: Env, returnIds: readon
   const rows = await getDb(env).prepare(`
     SELECT r.id, r.return_number, r.status, r.return_scope, r.receipt_number, r.customer_name, r.supplier_name,
       ${branchHistoryNameSql('r.branch_name', 'b.name')} AS branch_name, r.total_refund_usd, r.total_refund_khr,
-      r.owed_reduction_usd, ${refundDrawerUsdSql('r')} AS cash_usd, ${refundDrawerKhrSql('r')} AS cash_khr
+      r.owed_reduction_usd, ${refundDrawerUsdSql('r')} AS cash_usd, ${refundDrawerKhrSql('r')} AS cash_khr, r.refund_payments
     FROM returns r LEFT JOIN branches b ON b.id = r.branch_id
     WHERE r.id IN (SELECT value FROM json_each(@ids)) ORDER BY r.id
   `).all<ReturnStatusDbRow>({ ids: JSON.stringify(ids) })
@@ -3728,7 +3728,7 @@ export async function sendReturnStatusTelegramEvents(env: Env, returnIds: readon
       receiptNumber: row.receipt_number,
       party: kind === 'supplier' ? row.supplier_name : row.customer_name,
       branch: row.branch_name,
-      ...(kind === 'customer' ? { refundUsd: Number(row.cash_usd) || 0, refundKhr: Number(row.cash_khr) || 0, debtLoweredUsd: Number(row.owed_reduction_usd) || 0 }
+      ...(kind === 'customer' ? { refundUsd: Number(row.cash_usd) || 0, refundKhr: Number(row.cash_khr) || 0, refundParts: JSON.parse(row.refund_payments ?? 'null'), debtLoweredUsd: Number(row.owed_reduction_usd) || 0 }
         : { refundUsd: row.total_refund_usd, refundKhr: row.total_refund_khr }),
     })
     groups.set(key, group)
