@@ -16,7 +16,9 @@ let shared, edits
 async function seeded() {
   if (shared) return shared
   const w = buildWorld(edits), s = {}
-  const issue = async (name, branchId, day, { by, close } = {}) => {
+  // The issue day and the issuer are set by hand below; the real table keeps both unchanged for ever.
+  w.raw.prepare('DROP TRIGGER inventory_check_sessions_identity').run()
+  const issue =async (name, branchId, day, { by, close } = {}) => {
     s[name] = ok(await ic(w, 'admin', 'POST', '/tasks', { branchId, productIds: [100 + Object.keys(s).length], title: name, requestId: w.rid('tsk') }), 201).item.id
     const at = day.includes('T') ? day : `${day}T03:00:00.000Z`
     if (close) w.raw.prepare('UPDATE inventory_check_sessions SET started_at=? WHERE id=?').run([at, s[name]])

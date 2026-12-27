@@ -5,7 +5,7 @@
 //
 // Run: node scripts/test-inventory-check-several-boards-native.cjs
 const assert = require('node:assert/strict')
-const { buildWorld } = require('./harness/count-tasks-world.cjs')
+const { buildWorld, LOTTED } = require('./harness/count-tasks-world.cjs')
 
 const ic = (w, who, method, url, body) => w.call(who, method, `/api/inventory-checks${url}`, body)
 const ok = (answer, status = 200) => { assert.equal(answer.status, status, JSON.stringify(answer.json)); return answer.json }
@@ -111,7 +111,8 @@ async function aNewCountOrAStockDecisionMovesItsBoard() {
   before = await version(1)
   ok(await ic(w, 'admin', 'POST', `/sessions/${rejected}/approval`, { requestId: w.rid('dec'), decision: 'reject', note: 'Count again' }))
   assert.notEqual(await version(1), before, 'a rejected approval')
-  const approved = await submit(w, 'emp1', 1, 112, 2)
+  // Applying writes to a received date, so this one is a product that has them.
+  const approved = await submit(w, 'emp1', 1, LOTTED[0], 2)
   before = await version(1)
   assert.equal(ok(await ic(w, 'admin', 'POST', `/sessions/${approved}/approval`, { requestId: w.rid('dec'), decision: 'approve' })).done, true)
   assert.notEqual(await version(1), before, 'an applied approval')
