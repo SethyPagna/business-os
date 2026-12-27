@@ -16,9 +16,7 @@ assert.deepEqual(sources.filter(({ text }) => /\sinert=\{/.test(text)).map(({ na
 
 // A window drawn by hand that holds a field keeps the keyboard's height current. The storefront's sheets have no field a keyboard could hide.
 const FIELD = /<input\b|<textarea\b|<NumberInput\b|<SearchField\b|<MoneyInput\b|<PasswordInput\b/
-// Its form is the shared Modal; what it draws by hand are two notices without a field.
-const NOTICES_ONLY = ['components/returns/NewReturnModal.tsx']
-const byHand = sources.filter(({ name, text }) => /className=[^\n]*modal-viewport-safe/.test(text) && FIELD.test(text) && !name.startsWith('components/catalog/') && !NOTICES_ONLY.includes(name))
+const byHand = sources.filter(({ name, text }) => /className=[^\n]*modal-viewport-safe/.test(text) && FIELD.test(text) && !name.startsWith('components/catalog/'))
 assert.ok(byHand.length >= 6, `control: the hand-drawn windows were found (${byHand.length})`)
 assert.deepEqual(byHand.filter(({ text }) => !/useVisualViewportInset\(\)|<KeyboardRoom \/>/.test(text)).map(({ name }) => name), [], 'every hand-drawn window with a field rises above a phone keyboard')
 

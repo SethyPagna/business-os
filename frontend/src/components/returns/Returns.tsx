@@ -6,9 +6,11 @@ import { loadErrorClass } from '../../api/readBudgetShed.ts'
 import { canViewAcquisitionCosts, canEditAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import { formatSupplierCostTotal } from '../../utils/costDisplay.ts'
 import { customerDisplayName } from '../../utils/customerIdentity.ts'
-import { toggleMultiValue, isMultiActive, matchesMulti } from '../../utils/multiSelect'
+import { toggleMultiValue, isMultiActive, matchesMulti, parseMultiValues } from '../../utils/multiSelect'
 import { captureActorReadScope, assertActorReadScope } from '../../api/actorReadScope.ts'
-import { returnsStatementRangeOrDefault } from '../../utils/returnsExportWindow.ts'
+import { returnsStatementRangeOrDefault, type ReturnsStatementRange } from '../../utils/returnsExportWindow.ts'
+import { exportRangeText, type ExportRequest } from '../../utils/exportSteps.ts'
+import type { ExportSource } from '../shared/ExportStepsDialog.tsx'
 import { todayStr } from '../../utils/dateHelpers.ts'
 import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
 import { buildProductSearchTerms } from '../../utils/searchTerms.ts'
@@ -20,12 +22,11 @@ import Modal from '../shared/Modal.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
-import X from 'lucide-react/dist/esm/icons/x.js'
 import Tags from 'lucide-react/dist/esm/icons/tags.js'
 import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
 import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
 import { fmtClock24, parseServerTimestampMs } from '../../utils/formatters'
-import ExportMenu from '../shared/ExportMenu'
+import Download from 'lucide-react/dist/esm/icons/download.js'
 import FilterMenu from '../shared/FilterMenu'
 import { loadSortSpec, saveSortSpec, sortRecords, type SortField, type SortSpec } from '../../utils/listSort'
 import ActionHistoryBar from '../shared/ActionHistoryBar'
@@ -79,7 +80,7 @@ import ShiftHistoryModal from '../shifts/ShiftHistoryModal.tsx'
 import { todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker'
 import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 import SectionExportAction from '../shared/SectionExportAction.tsx'
-import PagerActionRow from '../shared/PagerActionRow.tsx'
+import ToolbarPagerRow from '../shared/ToolbarPagerRow.tsx'
 import ReturnsListSurface from './ReturnsListSurface'
 import { useLegacyReturnConvert } from './ReturnLegacyConvert.tsx'
 import { canConvertLegacyReturns, isLegacyReturnOnExactSale } from './helpers/returnLegacyConvert.ts'
@@ -96,7 +97,7 @@ const NewReturnModal = lazyRetry(() => import('./NewReturnModal'), 'returns-new-
 const NewSupplierReturnModal = lazyRetry(() => import('./NewSupplierReturnModal'), 'returns-new-supplier-modal')
 const ReturnReasonManagerModal = lazyRetry(() => import('./ReturnReasonManagerModal'), 'returns-reason-manager-modal')
 const ReturnsBulkActionModal = lazyRetry(() => import('./ReturnsBulkActionModal'), 'returns-bulk-action-modal')
-const ExportOptionsDialog = lazyRetry(() => import('../shared/ExportOptionsDialog'), 'returns-export-options')
+const ExportStepsDialog = lazyRetry(() => import('../shared/ExportStepsDialog.tsx'), 'returns-export-steps')
 const RecordsFloat = lazyRetry(() => import('../shared/RecordsFloat'), 'returns-records-float')
 
 type ActionHistoryBarHistory = ComponentProps<typeof ActionHistoryBar>['history']
@@ -109,6 +110,8 @@ const RETURNS_LOAD_TIMEOUT_MS = 20000
 const RETURNS_DETAIL_TIMEOUT_MS = 10000
 const RETURNS_SNAPSHOT_TIMEOUT_MS = 10000
 const RETURNS_HISTORY_RESTORE_TIMEOUT_MS = 15000
+// The most GET /api/returns gives, and it never says that there are more: exactly this many means the list may be cut.
+const RETURNS_LIST_LIMIT = 1000
 
 let returnsWriteTransportPromise: Promise<ReturnsWriteTransportModule> | null = null
 
@@ -438,6 +441,8 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
   // The search the loaded rows were fetched with. The server's search also matches SKU, barcode and brand, which the loaded rows do not carry, so once rows for the current search
   // have arrived the page must not re-filter them locally -- it would drop rows the server (and the statement export) return. The local filter is only the interim preview.
   const [loadedSearch, setLoadedSearch] = useState('')
+  // What the rows on screen were asked with; an export never takes rows of another request for these filters.
+  const [loadedQuery, setLoadedQuery] = useState('')
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set())
   // 11.1/11.2 (B6): same selection model as Products/Inventory/Sales --
   // checkboxes only exist while something is selected; long-press a
@@ -595,11 +600,13 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
           scope,
           ...(debouncedSearch ? { search: debouncedSearch } : {}),
           ...returnRangeParams(returnsDateRange),
+          limit: RETURNS_LIST_LIMIT,
         }
         const result = await withLoaderTimeout(() => fetchReturns(params), 'Returns', RETURNS_LOAD_TIMEOUT_MS)
         if (!isTrackedRequestCurrent(returnsRequestRef, requestId)) return
         setRows(Array.isArray(result) ? result as ReturnRow[] : [])
         setLoadedSearch(debouncedSearch)
+        setLoadedQuery(JSON.stringify([scope, debouncedSearch, returnsDateRange]))
         loadedOnceRef.current = true
         setLoadError(null)
       } catch (error: unknown) {
@@ -1471,93 +1478,83 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
     [selectedIds],
   )
 
-  // H1+X5 (Part 402): exports open the shared options dialog (column
-  // chooser remembered per page + CSV/Excel/PDF) instead of a fixed xlsx.
-  // RETURNS-ENDPOINT / STATEMENT-EXPORTS (26 Oct 2026): "visible" and "selected" export the rows on screen (all loaded, so exact). The period exports -- by type,
-  // by the filtered time range, customer or supplier returns -- used to export whatever the list had loaded, which stops at the list cap; they now read the
-  // COMPLETE statement of the period from GET /api/returns/export in verified cursor pages (api/returnsStatementApi.ts) and hand it over only when
-  // the server proves nothing moved while it was read (the same check runs again at the file click).
+  // Export in steps (shared/ExportStepsDialog). "All matching" and "Selected" are the rows this page holds; the statements read the COMPLETE
+  // period from GET /api/returns/export in verified cursor pages (api/returnsStatementApi.ts) and hand it over only when the server proves
+  // nothing moved while it was read. A list cut at the server's limit is named as the newest rows, never as all of them.
   const exportScope = JSON.stringify([user, isActive, canViewReturns, canExportReturns, canViewCosts, scope, returnsDateRange, debouncedSearch, typeFilter])
   const exportScopeRef = useRef(exportScope)
   exportScopeRef.current = exportScope
-  const exportRequestRef = useRef<{ controller: AbortController; scope: string } | null>(null)
-  const [exportProgress, setExportProgress] = useState<{ scope: string; received: number; total: number } | null>(null)
-  const [exportDialog, setExportDialog] = useState<{ scope: string; rows: Array<Record<string, unknown>>; baseName: string; note?: string; allowed: () => boolean; verify: () => Promise<void> } | null>(null)
-  const closeExport = useCallback(() => {
-    exportRequestRef.current?.controller.abort()
-    exportRequestRef.current = null
-    setExportProgress(null)
-    setExportDialog(null)
-  }, [])
-  useEffect(() => { closeExport(); return () => { exportRequestRef.current?.controller.abort(); exportRequestRef.current = null } }, [exportScope, closeExport])
-  const exportStatement = useCallback(async (prefix: string, options: { scope?: 'customer' | 'supplier'; includeType?: boolean } = {}) => {
-    if (!canExportReturns) {
-      notify(tr('permission_denied', 'You do not have permission to perform this action.'), 'error')
-      return
-    }
-    if (exportRequestRef.current) return
-    const request = { controller: new AbortController(), scope: exportScope }
-    const actor = captureActorReadScope('returns')
+  const [exportOpen, setExportOpen] = useState<string | null>(null)
+  // Throws once the returns, sales, products or customers a statement was read from have changed on this device.
+  const statementGuardRef = useRef<(() => void) | null>(null)
+  useEffect(() => { setExportOpen(null) }, [exportScope])
+
+  const exportChangedText = tr('returns_export_changed', 'The returns changed. Try again.')
+  const mayExport = (openedScope: string | null): boolean => (
+    canRef.current('returns', 'export') && canViewReturnsRef.current && exportScopeRef.current === openedScope
+  )
+  const canExportNow = (): boolean => {
+    if (!mayExport(exportOpen)) return false
+    try { statementGuardRef.current?.() } catch { notify(exportChangedText, 'error'); return false }
+    return true
+  }
+
+  const readHeldRows = (held: ReturnRow[], whole: boolean) => async () => {
+    statementGuardRef.current = null
+    return { rows: exportReturnRows(held, tr, canViewCosts), total: held.length, stopped: !whole }
+  }
+
+  const readStatement = (type: string | null) => async ({ range, signal, onProgress }: ExportRequest) => {
+    statementGuardRef.current = null
+    const authorities = ['returns', 'sales', 'products', 'customers'].map(captureActorReadScope)
+    const assertCurrent = () => { for (const authority of authorities) assertActorReadScope(authority) }
     const assertAllowed = () => {
-      assertActorReadScope(actor)
-      if (request.controller.signal.aborted || exportScopeRef.current !== request.scope || !isActive || !canViewReturns || !canExportReturns) throw new DOMException('Return export cancelled or authority changed', 'AbortError')
+      assertCurrent()
+      if (signal.aborted || !mayExport(exportOpen)) throw new DOMException('Return export cancelled or authority changed', 'AbortError')
     }
-    exportRequestRef.current = request
-    setExportProgress({ scope: request.scope, received: 0, total: 0 })
     try {
       assertAllowed()
       const { loadReturnStatement } = await import('../../api/returnsStatementApi.ts')
       assertAllowed()
-      // A period the date filter cannot express (empty, reversed or over a year) exports the last year up to its end date instead of refusing; the dialog says so.
-      const period = returnsStatementRangeOrDefault(returnsDateRange, todayStr())
-      const complete = await loadReturnStatement<ReturnRow & { id: number }>(period.range, {
-        scope: options.scope ?? scope, ...(debouncedSearch.trim() ? { search: debouncedSearch.trim() } : {}),
-        ...(options.includeType !== false && typeFilter !== 'all' ? { type: typeFilter } : {}),
-      }, {
-        signal: request.controller.signal, assertAllowed,
-        onProgress: (received, total) => { assertAllowed(); setExportProgress({ scope: request.scope, received, total }) },
-      })
+      const complete = await loadReturnStatement<ReturnRow & { id: number }>(range as ReturnsStatementRange, {
+        scope, ...(debouncedSearch.trim() ? { search: debouncedSearch.trim() } : {}), ...(type ? { type } : {}),
+      }, { signal, assertAllowed, onProgress })
       assertAllowed()
-      if (!complete.rows.length) { notify(tr('no_data_to_export', 'No data to export'), 'error'); closeExport(); return }
-      const allowed = () => { try { assertAllowed(); complete.assertCurrent(); return true } catch { return false } }
-      setExportDialog({ scope: request.scope, rows: exportReturnRows(complete.rows, tr, canViewCosts), baseName: prefix, allowed, verify: complete.verifyBeforeExport,
-        note: period.defaulted ? tr('returns_export_window_note', 'The date filter is not a single period of at most one year, so this export covers {from} to {to}.', 'តម្រងកាលបរិច្ឆេទមិនមែនជារយៈពេលតែមួយដែលមិនលើសពីមួយឆ្នាំទេ ដូច្នេះការនាំចេញនេះគ្របដណ្តប់ពី {from} ដល់ {to}។').replace("{from}", period.range.startDate).replace("{to}", period.range.endDate) : undefined })
-      setExportProgress(null)
+      statementGuardRef.current = assertCurrent
+      return { rows: exportReturnRows(complete.rows, tr, canViewCosts), total: complete.rows.length, stopped: false }
     } catch (error) {
-      if (exportRequestRef.current === request) {
-        closeExport()
-        if (!(error instanceof Error && error.name === 'AbortError')) notify(error instanceof RangeError
-          ? tr('returns_export_range_limit', 'Choose valid dates covering at most one year in the existing date filter, then export again.', 'សូមជ្រើសរើសកាលបរិច្ឆេទដែលមិនលើសពីមួយឆ្នាំ នៅក្នុងតម្រងកាលបរិច្ឆេទ រួចនាំចេញម្តងទៀត។')
-          : error instanceof Error ? error.message : tr('error', 'Error'), 'error')
-      }
+      if (error instanceof RangeError) throw new Error(tr('returns_export_dates_limit', 'Choose dates covering at most one year.'))
+      if ((error as { name?: unknown } | null)?.name === 'AbortError') throw new Error(exportChangedText)
+      throw error
     }
-  }, [exportScope, isActive, canViewReturns, canExportReturns, canViewCosts, returnsDateRange, scope, debouncedSearch, typeFilter, notify, tr, closeExport])
-  const exportVisible = useCallback(async (rowsToExport: ReturnRow[] = visibleReturns, prefix = 'returns-visible') => {
-    if (!canExportReturns) {
-      notify(tr('permission_denied', 'You do not have permission to perform this action.'), 'error')
-      return
-    }
-    if (!rowsToExport.length) {
-      notify(tr('no_data_to_export', 'No data to export'), 'error')
-      return
-    }
-    setExportDialog({ scope: exportScope, rows: exportReturnRows(rowsToExport, tr, canViewCosts), baseName: prefix, allowed: () => exportScopeRef.current === exportScope, verify: async () => {} })
-  }, [canExportReturns, notify, tr, visibleReturns, canViewCosts, exportScope])
+  }
 
-  const exportSelected = useCallback(async () => {
-    if (!selectedReturns.length) return
-    await exportVisible(selectedReturns, 'returns-selected')
-  }, [exportVisible, selectedReturns])
+  const listCapped = rows.length >= RETURNS_LIST_LIMIT
+  const cappedText = tr('returns_list_capped', 'Showing the newest 1,000 returns. Choose a shorter time to see the rest.')
 
-  const exportItems = useMemo(() => ([
-    { label: tr('export_visible_returns', 'Export visible returns', 'នាំចេញការប្រគល់មកវិញដែលកំពុងបង្ហាញ'), onClick: () => exportVisible(visibleReturns, `returns-${scope}`) },
-    selectedReturns.length ? { label: tr('export_selected_returns', 'Export selected returns', 'នាំចេញការប្រគល់មកវិញដែលបានជ្រើស'), onClick: exportSelected, color: 'blue' } : null,
-    typeFilter !== 'all' ? { label: tr('export_filtered_type', `Export ${typeOptions.find(([id]) => id === typeFilter)?.[1] || typeFilter}`, `នាំចេញតាមប្រភេទ ${typeOptions.find(([id]) => id === typeFilter)?.[1] || typeFilter}`), onClick: () => exportStatement(`returns-${typeFilter}`) } : null,
-    (stripRange.startDate || stripRange.endDate) ? { label: tr('export_filtered_time_range', 'Export filtered time range', 'នាំចេញតាមចន្លោះពេលដែលបានតម្រង'), onClick: () => exportStatement('returns-filtered') } : null,
-    scope !== CUSTOMER_SCOPE
-      ? { label: tr('export_supplier_returns', 'Export supplier returns', 'នាំចេញការប្រគល់ទៅអ្នកផ្គត់ផ្គង់'), onClick: () => exportStatement('returns-supplier', { scope: 'supplier', includeType: false }) }
-      : { label: tr('export_customer_returns', 'Export customer returns', 'នាំចេញការប្រគល់មកវិញពីអតិថិជន'), onClick: () => exportStatement('returns-customer', { scope: 'customer', includeType: false }) },
-  ].filter(Boolean)), [exportSelected, exportStatement, exportVisible, stripRange.startDate, stripRange.endDate, scope, selectedReturns.length, tr, typeFilter, typeOptions, visibleReturns])
+  const exportSources = (): ExportSource[] => {
+    const scopeName = scope === SUPPLIER_SCOPE ? tr('supplier_returns', 'Supplier Returns') : tr('customer_returns', 'Customer Returns')
+    const typeNames = parseMultiValues(typeFilter).map((id) => typeOptions.find(([key]) => key === id)?.[1] || id).join(', ')
+    const searched = debouncedSearch.trim() ? `"${debouncedSearch.trim()}"` : ''
+    const filterText = [scopeName, exportRangeText(returnsDateRange) || tr('rpt_all_dates', 'All dates'), typeNames, searched].filter(Boolean).join(' · ')
+    const datesNote = returnsStatementRangeOrDefault(returnsDateRange, todayStr()).defaulted
+      ? tr('returns_export_dates_reset', 'The page dates are not one period of at most one year. Check the dates here.')
+      : tr('returns_export_dates_note', 'Every return of the chosen dates, at most one year.')
+    const statementDetail = [datesNote, searched].filter(Boolean).join(' · ')
+    const rowsAreCurrent = !loading && loadedQuery === JSON.stringify([scope, debouncedSearch, returnsDateRange])
+    return [
+      {
+        id: 'all',
+        label: listCapped ? tr('returns_export_newest', 'Newest 1,000 only') : tr('export_all_matching', 'All matching'),
+        detail: listCapped ? `${cappedText} ${filterText}` : filterText,
+        count: allVisibleReturns.length,
+        load: readHeldRows(allVisibleReturns, rowsAreCurrent),
+      },
+      ...(selectedReturns.length ? [{ id: 'selected', label: tr('selected', 'Selected'), count: selectedReturns.length, load: readHeldRows(selectedReturns, true) }] : []),
+      ...(typeNames ? [{ id: 'type', label: `${scopeName} · ${typeNames}`, detail: statementDetail, dated: true, load: readStatement(typeFilter) }] : []),
+      { id: 'statement', label: scopeName, detail: statementDetail, dated: true, load: readStatement(null) },
+    ]
+  }
 
   const filterSections = useMemo(() => {
     if (!isReturnsFilterMenuOpen) return []
@@ -1713,10 +1710,6 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
           cards (default today) whose folds carry the by-type / by-reason
           breakdowns from /api/returns/report. Type filtering stayed where
           it also already lived — the Filters menu's type section. */}
-      {exportProgress?.scope === exportScope ? <div role="status" aria-live="polite" className="mb-2 flex min-w-0 items-center gap-2 text-xs">
-        <span className="min-w-0 flex-1 truncate">{tr('loading', 'Loading')} {exportProgress.received}/{exportProgress.total || '…'}</span>
-        <button type="button" className="btn-secondary shrink-0 px-2 py-1 text-xs" onClick={closeExport} aria-label={tr('cancel', 'Cancel')} title={tr('cancel', 'Cancel')}><X className="h-3.5 w-3.5" /></button>
-      </div> : null}
       <StatsStrip
         className="mb-3"
         cards={stripCards}
@@ -1729,35 +1722,17 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         showPresets
         iconOnly
         compactRange
-        // Compact phone actions leave the flexible space to the full date;
-        // Export moves to the existing mobile title host while History and
-        // Add Return retain fixed icon slots in this range row.
+        // Export moves to the mobile title bar on a phone; History stays in this row. Add Return sits by the pager.
         rangeActions={(
           <>
             {canExportReturns ? (
               <SectionExportAction>
-                <ExportMenu
-                  label={tr('export', 'Export')}
-                  items={exportItems}
-                  iconOnly
-                  triggerClassName={toolbarIconButtonClassName}
-                />
+                <button type="button" className={toolbarIconButtonClassName} onClick={() => setExportOpen(exportScope)} aria-label={tr('export', 'Export')} title={tr('export', 'Export')} aria-haspopup="dialog">
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                </button>
               </SectionExportAction>
             ) : null}
             <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} t={t} align="right" className="h-8 w-8 shrink-0" dense />
-            {/* POST /api/returns and POST /api/returns/supplier both refuse a role without returns:add (403), so the create
-                buttons are not drawn for it; the supplier one also needs the cost rights, which are administrator only (canPriceSupplierReturn). */}
-            {!canAddReturn ? null : scope === SUPPLIER_SCOPE ? (
-              <button disabled={!canPriceSupplierReturn} onClick={() => setShowSupplierForm(true)} className="btn-primary inline-flex h-10 min-h-10 w-10 shrink-0 items-center justify-center gap-1 px-0 text-xs sm:w-auto sm:px-2" aria-label={tr('add_supplier_return', 'Add Supplier Return')} title={tr('add_supplier_return', 'Add Supplier Return')}>
-                <ReturnPlusIcon className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">{tr('supplier_return', 'Supplier Return').replace(/^ការ/u, '')}</span>
-              </button>
-            ) : (
-              <button onClick={() => setShowCustomerForm(true)} className="btn-primary inline-flex h-10 min-h-10 w-10 shrink-0 items-center justify-center gap-1 px-0 text-xs sm:w-auto sm:px-2" aria-label={tr('add_return', 'Add Return')} title={tr('add_return', 'Add Return')}>
-                <ReturnPlusIcon className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">{tr('return', 'Return').replace(/^ការ/u, '')}</span>
-              </button>
-            )}
           </>
         )}
       />
@@ -1801,25 +1776,44 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         </div>
       </div>
 
-      {/* The first centered pager sits directly below the search/filter row;
-          the list follows immediately so neither control is displaced by
-          secondary explanatory copy. */}
-      <PagerActionRow
-        className="mb-3"
-        leading={(
-          <ShiftHistoryModal
-            label={tr('shift_code', 'Shift')}
-            buttonClassName="btn-secondary inline-flex h-10 min-h-10 w-10 items-center justify-center overflow-hidden px-0 py-0 text-[10px]"
-          />
-        )}
-        trailing={canEditReturn ? (
-          <button type="button" className={toolbarIconButtonClassName} onClick={() => setShowReasonManager(true)} aria-label={tr('manage_return_reasons', 'Manage return reasons')} title={tr('manage_return_reasons', 'Manage return reasons')}>
-            <Tags className="h-4 w-4" />
-          </button>
-        ) : null}
-      >
-        <TopPager>{returnsPager}</TopPager>
-      </PagerActionRow>
+      {/* Shift and Reasons, the pager on the centre line, Add return. Narrow, the pager takes its own line below; the word of Reasons goes first. */}
+      <div className="mb-3">
+        <ToolbarPagerRow
+          oneLineFrom="sm"
+          leading={(
+            <div className="flex min-w-0 items-center gap-1">
+              <ShiftHistoryModal
+                label={tr('shift_code', 'Shift')}
+                buttonClassName="btn-secondary inline-flex h-10 min-h-10 min-w-10 shrink-0 items-center justify-center px-3 py-0 text-xs"
+              />
+              {canEditReturn ? (
+                <button type="button" className="btn-secondary inline-flex h-10 min-h-10 min-w-10 shrink-0 items-center justify-center gap-1 px-2 py-0 text-xs" onClick={() => setShowReasonManager(true)} aria-label={tr('manage_return_reasons', 'Manage return reasons')} title={tr('manage_return_reasons', 'Manage return reasons')}>
+                  <Tags className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="max-[389px]:hidden">{tr('reasons', 'Reasons')}</span>
+                </button>
+              ) : null}
+            </div>
+          )}
+          // POST /api/returns and POST /api/returns/supplier both refuse a role without returns:add (403), so the create
+          // buttons are not drawn for it; the supplier one also needs the cost rights, which are administrator only (canPriceSupplierReturn).
+          trailing={!canAddReturn ? null : scope === SUPPLIER_SCOPE ? (
+            <button disabled={!canPriceSupplierReturn} onClick={() => setShowSupplierForm(true)} className="btn-primary inline-flex h-10 min-h-10 shrink-0 items-center justify-center gap-1 whitespace-nowrap px-3 py-0 text-xs" aria-label={tr('add_supplier_return', 'Add Supplier Return')} title={tr('add_supplier_return', 'Add Supplier Return')}>
+              <ReturnPlusIcon className="h-4 w-4 shrink-0" />
+              <span>{tr('supplier_return', 'Supplier Return').replace(/^ការ/u, '')}</span>
+            </button>
+          ) : (
+            <button onClick={() => setShowCustomerForm(true)} className="btn-primary inline-flex h-10 min-h-10 shrink-0 items-center justify-center gap-1 whitespace-nowrap px-3 py-0 text-xs" aria-label={tr('add_return', 'Add Return')} title={tr('add_return', 'Add Return')}>
+              <ReturnPlusIcon className="h-4 w-4 shrink-0" />
+              <span>{tr('return', 'Return').replace(/^ការ/u, '')}</span>
+            </button>
+          )}
+        >
+          <TopPager>{returnsPager}</TopPager>
+        </ToolbarPagerRow>
+      </div>
+      {listCapped ? (
+        <p data-returns-capped="" role="status" className="mb-2 text-center text-xs font-medium leading-relaxed text-amber-800 dark:text-amber-200">{cappedText}</p>
+      ) : null}
       <ReturnsListSurface
         collapsedReturnSections={collapsedReturnSections}
         filtered={filtered as ReturnsListSurfaceProps['filtered']}
@@ -1854,20 +1848,21 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         {returnsPager}
       </div>
 
-      {canExportReturns && canViewReturns && exportDialog?.scope === exportScope && exportDialog.allowed() ? (
+      {canExportReturns && canViewReturns && exportOpen === exportScope ? (
         <Suspense fallback={null}>
-          <ExportOptionsDialog
+          <ExportStepsDialog
             title={t('export_options_title') || 'Export options'}
-            fileBaseName={exportDialog.baseName}
+            fileBaseName={`returns-${scope}`}
+            sources={exportSources()}
             columns={RETURN_EXPORT_KEYS.filter(key => canViewCosts || !/^(Compensation|Business_Loss)_/.test(key)).map((key) => ({ key, label: exportColumnLabel(key) }))}
-            rows={exportDialog.rows}
             rememberKey="returns"
+            pageRange={returnsStatementRangeOrDefault(returnsDateRange, todayStr()).range}
+            showTime
+            continuous
             t={t}
             notify={notify}
-            canExport={exportDialog.allowed}
-            note={exportDialog.note}
-            beforeExport={exportDialog.verify}
-            onClose={closeExport}
+            canExport={canExportNow}
+            onClose={() => setExportOpen(null)}
           />
         </Suspense>
       ) : null}

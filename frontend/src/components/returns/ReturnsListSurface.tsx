@@ -9,6 +9,8 @@ import CopyableId from '../shared/CopyableId.tsx'
 import { useColumnPreferences } from '../shared/useColumnPreferences.ts'
 import type { TableColumnDef } from '../shared/columnPreferences.ts'
 import { ReturnLegacyLockTag } from './ReturnLegacyConvert.tsx'
+import { ReturnPartyLink, ReturnReceiptLink } from './ReturnLinks.tsx'
+import Repeat from 'lucide-react/dist/esm/icons/repeat.js'
 
 // Optional (toggleable) large-screen columns for the returns list. Stable
 // module-level identity so useColumnPreferences doesn't churn; labels are
@@ -40,6 +42,9 @@ interface ReturnRecord {
   return_number?: string
   created_at?: string
   receipt_number?: string
+  sale_id?: number | string | null
+  replacement_sale_id?: number | string | null
+  replacement_receipt_number?: string | null
   return_scope?: string
   supplier_settlement?: string
   return_type?: string
@@ -323,6 +328,8 @@ export default function ReturnsListSurface({
                               style={desktopRowIndex >= 12 ? deferredDesktopRowStyle : undefined}
                               onClick={selectionModeActive ? handleRowClick : undefined}
                               onKeyDown={(event) => {
+                                // A link or a copy target inside the row answers its own keys.
+                                if (event.target !== event.currentTarget) return
                                 if (event.key !== 'Enter' && event.key !== ' ') return
                                 event.preventDefault()
                                 if (selectionModeActive) handleRowClick()
@@ -361,17 +368,19 @@ export default function ReturnsListSurface({
                               </td>
                               <td className="whitespace-nowrap text-gray-500">{fmtTime(ret.created_at)}</td>
                               <td>
-                                {ret.receipt_number
-                                  ? <CopyableId
-                                      value={ret.receipt_number}
-                                      copyLabel={tr('copy_receipt_number', 'Copy receipt number')}
-                                      copiedLabel={tr('copied', 'Copied')}
-                                      className="dense-cell-truncate dense-id"
-                                      valueClassName="font-mono text-gray-700 dark:text-gray-300"
-                                    />
-                                  : <span className="text-xs text-gray-400">{tr('manual_return', 'Manual')}</span>}
+                                <div className="detail-scroll-text dense-id">
+                                  {ret.receipt_number
+                                    ? <ReturnReceiptLink saleId={ret.sale_id} receipt={ret.receipt_number} tr={tr} />
+                                    : <span className="text-xs text-gray-400">{tr('manual_return', 'Manual')}</span>}
+                                </div>
+                                {ret.replacement_receipt_number ? (
+                                  <div className="detail-scroll-text dense-id flex items-center gap-1" title={tr('replacement_sale_receipt', 'Replacement Sale Receipt')}>
+                                    <Repeat className="h-3 w-3 shrink-0 text-emerald-600" aria-hidden="true" />
+                                    <ReturnReceiptLink saleId={ret.replacement_sale_id} receipt={ret.replacement_receipt_number} tr={tr} />
+                                  </div>
+                                ) : null}
                               </td>
-                              <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text">{retScope === SUPPLIER_SCOPE ? supplierDisplay(ret.supplier_name, tr) : customerDisplayName(ret, tr('walk_in', 'General'))}</span></td>
+                              <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text"><ReturnPartyLink ret={ret} supplier={retScope === SUPPLIER_SCOPE} tr={tr} /></span></td>
                               <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text">{ret.reason || '-'}</span></td>
                               <td>
                                 <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700 dark:bg-zinc-700 dark:text-gray-200">{typeLabel}</span>
@@ -512,15 +521,15 @@ export default function ReturnsListSurface({
                             {renderAmount(ret)}
                           </div>
                         </div>
-                        {ret.receipt_number ? (
-                          <div data-return-receipt-meta className="mt-1 flex min-w-0 flex-nowrap items-center overflow-x-auto overscroll-x-contain whitespace-nowrap text-xs text-gray-500 dark:text-gray-400 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                            <CopyableId
-                              value={ret.receipt_number}
-                              copyLabel={tr('copy_receipt_number', 'Copy receipt number')}
-                              copiedLabel={tr('copied', 'Copied')}
-                              className="shrink-0"
-                              valueClassName="font-mono text-gray-700 dark:text-gray-300"
-                            />
+                        {ret.receipt_number || ret.replacement_receipt_number ? (
+                          <div data-return-receipt-meta className="mt-1 flex min-w-0 flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain whitespace-nowrap text-xs text-gray-500 dark:text-gray-400 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                            <span className="shrink-0"><ReturnReceiptLink saleId={ret.sale_id} receipt={ret.receipt_number} tr={tr} className="inline-block py-2" /></span>
+                            {ret.replacement_receipt_number ? (
+                              <span className="flex shrink-0 items-center gap-1" title={tr('replacement_sale_receipt', 'Replacement Sale Receipt')}>
+                                <Repeat className="h-3 w-3 shrink-0 text-emerald-600" aria-hidden="true" />
+                                <ReturnReceiptLink saleId={ret.replacement_sale_id} receipt={ret.replacement_receipt_number} tr={tr} className="inline-block py-2" />
+                              </span>
+                            ) : null}
                           </div>
                         ) : null}
                         <div data-return-secondary-meta className="mt-1 flex min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain whitespace-nowrap text-xs text-gray-500 dark:text-gray-400 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -528,7 +537,7 @@ export default function ReturnsListSurface({
                           <span aria-hidden="true" className="shrink-0">·</span>
                           <span className="shrink-0" aria-label={`${tr('branch', 'Branch')}: ${ret.branch_name || '-'}`}>{ret.branch_name || '-'}</span>
                           <span aria-hidden="true" className="shrink-0">·</span>
-                          <span className="shrink-0" aria-label={`${retScope === SUPPLIER_SCOPE ? tr('supplier', 'Supplier') : tr('customer', 'Customer')}: ${retScope === SUPPLIER_SCOPE ? supplierDisplay(ret.supplier_name, tr) : customerDisplayName(ret, tr('walk_in', 'General'))}`}>{retScope === SUPPLIER_SCOPE ? supplierDisplay(ret.supplier_name, tr) : customerDisplayName(ret, tr('walk_in', 'General'))}</span>
+                          <span className="shrink-0" aria-label={`${retScope === SUPPLIER_SCOPE ? tr('supplier', 'Supplier') : tr('customer', 'Customer')}: ${retScope === SUPPLIER_SCOPE ? supplierDisplay(ret.supplier_name, tr) : customerDisplayName(ret, tr('walk_in', 'General'))}`}><ReturnPartyLink ret={ret} supplier={retScope === SUPPLIER_SCOPE} tr={tr} /></span>
                           <span aria-hidden="true" className="shrink-0">·</span>
                           <span className="shrink-0" aria-label={`${tr('reason', 'Reason')}: ${ret.reason || '-'}`}>{ret.reason || '-'}</span>
                         </div>

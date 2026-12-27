@@ -16,7 +16,6 @@ import Search from 'lucide-react/dist/esm/icons/search.js'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
 import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
-import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState } from 'react'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import AppSelect from '../shared/AppSelect.tsx'
@@ -41,6 +40,7 @@ import { businessDateTimeId } from '../../utils/timestampId.ts'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
 import { getProductBatches, type ProductBatch } from '../../api/batchesTransport.ts'
 import { searchProducts } from '../../api/methods.ts'
+import { productSearchRequest, useProductSearchIndex } from '../../api/productSearchIndex.ts'
 import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
 import { PAYMENT_METHODS } from '../../constants.ts'
 import { STOCK_ACTION_OPTIONS, returnLineNeedsLotPick, describeBatchOption, stockActionOption, type ReturnStockAction } from './helpers/returnOptions.ts'
@@ -51,7 +51,8 @@ import type { DamagedDisposition } from './helpers/returnOptions.ts'
 import { returnRefusalText } from './helpers/returnRefusalError.ts'
 import { normalizeReturnReasonList } from './helpers/returnReasonPresets.ts'
 import { useReturnReasonPresets } from './helpers/useReturnReasonPresets.ts'
-import { INVALID_INPUT_CLASS } from '../shared/fieldMarks.tsx'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
+import { formatMoneyNumber } from '../../utils/displayMoney.ts'
 import { captureActorReadScope, isActorReadScopeCurrent } from '../../api/actorReadScope.ts'
 import type { ExchangeQuoteV1, PendingReturnCreateV1, ReturnQuoteV1 } from '../../api/returnsTransport.ts'
 import SaleSettlementEditor from '../sales/SaleSettlementEditor.tsx'
@@ -431,6 +432,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
   const [replacementSearching, setReplacementSearching] = useState(false)
   const [replacementSearched, setReplacementSearched] = useState(false)
   const [sameItemBusy, setSameItemBusy] = useState(false)
+  useProductSearchIndex()
   const isKnownReason = RETURN_REASONS.includes(reason)
   useEffect(() => {
     lifecycle.current.alive = true
@@ -619,7 +621,8 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
     if (scannedQuery != null) setReplacementQuery(query)
     setReplacementSearching(true)
     try {
-      const payload = await searchProducts({ query, page: 1, pageSize: 30 }) as { items?: ReplacementCandidate[] }
+      // As the till sends it: ids ranked on this device, the text itself only while the list is loading or has no match.
+      const payload = await searchProducts({ ...productSearchRequest(query).params, page: 1, pageSize: 30 }) as { items?: ReplacementCandidate[] }
       const rows = Array.isArray(payload?.items) ? payload.items : []
       // Project rule (barcode-scan-select-then-confirm): a scan NEVER
       // auto-picks a product on any surface. The scanned/typed code becomes
@@ -1134,23 +1137,27 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
     }
   }
 
-  if (sessionStale || !isActorReadScopeCurrent(lifecycle.current.scope, false)) return createPortal(<div className="modal-viewport-safe fixed inset-0 z-[1050] flex items-center justify-center bg-black/50 p-4"><div role="dialog" aria-modal="true" className="w-full max-w-lg rounded-xl bg-white p-4 dark:bg-gray-800"><p role="status"><Sentences text={T('return_v1_session_changed', 'Your session changed. Close and reopen this return before continuing.')} /></p><button className="btn-secondary mt-4 w-full" onClick={onClose}>{T('close', 'Close')}</button></div></div>, document.body)
+  // The two notices hold no field: the X above the window is their one close.
+  if (sessionStale || !isActorReadScopeCurrent(lifecycle.current.scope, false)) return (
+    <Modal title={T('new_return', 'New Return')} onClose={onClose} size="sm" unsavedChanges="read-only">
+      <p role="status" className="text-sm"><Sentences text={T('return_v1_session_changed', 'Your session changed. Close and reopen this return before continuing.')} /></p>
+    </Modal>
+  )
 
   const pendingReview = pendingV1 ? JSON.parse(pendingV1.bodyJson) as { return_number: string; reason?: string; expected_quote: ReturnQuoteV1; items: Array<{ sale_item_id: number; quantity: number; stock_action: string }> } : null
-  if (pendingV1 && pendingReview) return createPortal(
-    <div className="modal-viewport-safe fixed inset-0 z-[1050] flex items-end justify-center bg-black/50 p-4 sm:items-center">
-      <div role="dialog" aria-modal="true" aria-label={T('new_return', 'New Return')} className="w-full max-w-lg rounded-xl bg-white p-4 dark:bg-gray-800">
+  const khr = (value: number): string => (typeof fmtKHR === 'function' ? fmtKHR(value) : `${formatMoneyNumber(value)}៛`)
+  if (pendingV1 && pendingReview) return (
+    <Modal title={T('new_return', 'New Return')} onClose={onClose} size="sm" closeDisabled={submitting} unsavedChanges="read-only">
         <p role="status" className="mb-4 text-sm"><Sentences text={T('return_v1_pending', 'An earlier return has an unknown outcome. Retry only the saved original request.')} /></p>
         <div className="mb-3 max-h-64 overflow-auto rounded border p-3 text-sm">
           <p className="break-all">{T('return_number', 'Return #')}: {pendingReview.return_number}</p>
-          <p>{T('refund_amount', 'Refund Amount')}: ${pendingReview.expected_quote.total_refund_usd.toFixed(2)} / {pendingReview.expected_quote.total_refund_khr}៛</p>
+          <p>{T('refund_amount', 'Refund Amount')}: {fmtUSD(pendingReview.expected_quote.total_refund_usd)} / {khr(pendingReview.expected_quote.total_refund_khr)}</p>
           <p className="break-words">{T('reason', 'Reason')}: {pendingReview.reason}</p>
           <ul className="mt-2 space-y-1">{pendingReview.items.map(item => <li key={item.sale_item_id}>#{item.sale_item_id} · {T('quantity', 'Quantity')}: {item.quantity} · {T('stock_action', 'Stock action')}: {T(item.stock_action, item.stock_action)}</li>)}</ul>
         </div>
         <details className="mb-3"><summary className="cursor-pointer text-sm">{T('details', 'Details')}</summary><pre tabIndex={0} className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border p-2 text-xs">{JSON.stringify(JSON.parse(pendingV1.bodyJson), null, 2)}</pre></details>
         <label className="mb-4 flex items-start gap-2 text-sm"><input type="checkbox" disabled={submitting} checked={reviewedPendingBody === pendingV1.bodyJson} onChange={event => setReviewedPendingBody(event.target.checked ? pendingV1.bodyJson : null)} />{T('confirm', 'Confirm')}: {T('retry_original_request', 'Retry original request')}</label>
-        <div className="flex gap-2"><button type="button" disabled={submitting} onClick={onClose} className="btn-secondary flex-1">{T('close', 'Close')}</button>
-          <button type="button" disabled={submitting || reviewedPendingBody !== pendingV1.bodyJson} onClick={submitNetReturn} className="btn-primary flex-1">{submitting ? T('submitting', 'Processing…') : T('retry_original_request', 'Retry original request')}</button></div>
+        <button type="button" disabled={submitting || reviewedPendingBody !== pendingV1.bodyJson} onClick={submitNetReturn} className="btn-primary w-full">{submitting ? T('submitting', 'Processing…') : T('retry_original_request', 'Retry original request')}</button>
         {pendingQuoteRejected && <button type="button" disabled={submitting} className="btn-secondary mt-3 w-full" onClick={async () => {
           const scope = captureActorReadScope('returns'), generation = lifecycle.current.generation
           try {
@@ -1163,8 +1170,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
             setStep('items')
           } catch (error) { if (lifecycle.current.alive && lifecycle.current.generation === generation && isActorReadScopeCurrent(scope, false)) notify(getLoaderErrorMessage(error), 'error') }
         }}>{T('return_v1_review_required', 'Review the current server refund before confirming.')}</button>}
-      </div>
-    </div>, document.body,
+    </Modal>
   )
 
   const reasonLabel = T('return_reason', 'Return Reason')
@@ -1660,7 +1666,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                   value={reason}
                   onChange={(nextValue) => setReason(nextValue)}
                   ariaLabel={reasonLabel}
-                  prefix={`${reasonLabel} *`}
+                  prefix={<>{reasonLabel}<RequiredMark /></>}
                   className="w-full"
                   buttonClassName="h-10 w-full text-sm"
                   menuClassName="min-w-[14rem]"
@@ -1811,7 +1817,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                   {overpaidUsd > 0 ? (
                     <div role="radiogroup" aria-label={T('return_exchange_change_in', 'Hand back in')} className="flex items-center gap-1.5 text-xs">
                       <span className="text-gray-500 dark:text-gray-400">{T('return_exchange_change_in', 'Hand back in')}</span>
-                      {([['USD', fmtUSD(overpaidUsd)], ['KHR', `${rielOut.toLocaleString()}៛`]] as Array<[ExchangeChangeCurrency, string]>).map(([currency, label]) => (
+                      {([['USD', fmtUSD(overpaidUsd)], ['KHR', khr(rielOut)]] as Array<[ExchangeChangeCurrency, string]>).map(([currency, label]) => (
                         <button key={currency} type="button" role="radio" aria-checked={changeCurrency === currency} disabled={submitting}
                           onClick={() => setChangeCurrency(currency)}
                           className={`min-h-8 rounded-lg border px-2 py-1 font-semibold ${changeCurrency === currency ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-300 bg-white text-gray-700 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200'}`}>

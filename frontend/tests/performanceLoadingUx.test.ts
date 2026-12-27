@@ -768,7 +768,7 @@ assert.doesNotMatch(returns, /import \{ downloadCSV \} from '\.\.\/\.\.\/utils\/
 // Part 405: Returns routes through the lazy ExportOptionsDialog like Sales --
 // helpers load inside the dialog on Export click (pinned in the Sales block).
 assert.doesNotMatch(returns, /from '\.\.\/\.\.\/utils\/xlsxExport/, 'Returns route should not load XLSX helpers before export intent')
-assert.match(returns, /const ExportOptionsDialog = lazyRetry\(\(\) => import\('\.\.\/shared\/ExportOptionsDialog'\)/, 'Returns export goes through the lazy shared options dialog')
+assert.match(returns, /const ExportStepsDialog = lazyRetry\(\(\) => import\('\.\.\/shared\/ExportStepsDialog\.tsx'\)/, 'Returns export goes through the lazy shared stepped export window')
 assert.match(returns, /import ReturnsListSurface from '\.\/ReturnsListSurface'/, 'Returns list surface should render from the route chunk instead of adding a first-paint subchunk waterfall')
 assert.doesNotMatch(returns, /const ReturnsListSurface = lazy\(\(\) => import\('\.\/ReturnsListSurface'\)\)/, 'Returns list surface should not suspend behind a second component chunk after the route loads')
 assert.doesNotMatch(returns, /loading_returns_surface/, 'Returns route should not show a route-subchunk loading placeholder after data is available')
@@ -2088,7 +2088,7 @@ assert.match(
 // statement of that scope from the server (search kept, the client type chip not applied), so there is no per-render split left to keep single-pass.
 assert.match(
   returns,
-  /exportStatement\('returns-customer', \{ scope: 'customer', includeType: false \}\)[\s\S]{0,400}exportStatement\('returns-supplier', \{ scope: 'supplier', includeType: false \}\)|exportStatement\('returns-supplier', \{ scope: 'supplier', includeType: false \}\)[\s\S]{0,400}exportStatement\('returns-customer', \{ scope: 'customer', includeType: false \}\)/,
+  /\{ id: 'statement', label: scopeName,[^\n]*load: readStatement\(null\) \}/,
   'returns scope exports should read the complete server statement of the scope without narrowing by the client type selection',
 )
 assert.doesNotMatch(returns, /returnScopeSummary/, 'the loaded-rows scope split is gone; nothing re-filters the capped list for an export')

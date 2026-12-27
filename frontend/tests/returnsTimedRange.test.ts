@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { returnRangeParams } from '../src/api/returnsReadTransport.ts'
 import { reportQueryParams, REPORT_VIEWS } from '../src/components/sales/reports/reportModel.ts'
 import { projectExportRows, exportColumnLabel } from '../src/utils/exportOptions.ts'
+import { returnsStatementRangeOrDefault } from '../src/utils/returnsExportWindow.ts'
 
 const range = { startDate: '2026-09-20', endDate: '2026-09-21', startTime: '22:00', endTime: '02:00' }
 const exact = returnRangeParams(range)
@@ -50,7 +51,7 @@ function variable(name: string): string {
   assert.ok(node?.initializer, name); return node.initializer.getText(ast)
 }
 const evaluate = (source: string, scope: Record<string, unknown>) => new Function(...Object.keys(scope), compile(`return (${source})`))(...Object.values(scope))
-let rows: any[] = [], stats: any, pageNumber = 4, exportDialog: any, error: any
+let rows: any[] = [], stats: any, pageNumber = 4, error: any
 let capturedDependencies: unknown[] = []
 let suppliedRows = [{ id: 1 }]
 const hooks = { useMemo: (fn: () => unknown, deps: unknown[]) => { capturedDependencies = deps; return fn() }, useCallback: (fn: unknown) => fn }
@@ -59,7 +60,8 @@ const base = {
   clearLoadWatchdog: () => {}, loadPromiseRef: { current: null }, returnsRequestRef: {}, loadedOnceRef: { current: true },
   beginTrackedRequest: () => 1, isTrackedRequestCurrent: () => true, RETURNS_LOAD_TIMEOUT_MS: 100,
   setLoading: () => {}, setLoadError: (value: unknown) => { error = value },
-  withLoaderTimeout: (work: () => unknown) => work(), fetchReturns: async (params: unknown) => { assert.deepEqual(params, { scope: 'customer', ...returnRangeParams(currentRange) }); return suppliedRows },
+  RETURNS_LIST_LIMIT: 1000, setLoadedQuery: () => {},
+  withLoaderTimeout: (work: () => unknown) => work(), fetchReturns: async (params: unknown) => { assert.deepEqual(params, { scope: 'customer', ...returnRangeParams(currentRange), limit: 1000 }); return suppliedRows },
   setRows: (value: any[]) => { rows = value }, stripRequestRef: { current: 0 }, setStripLoading: () => {},
   getReturnsReport: async (params: unknown) => { assert.deepEqual(params, { scope: 'customer', ...returnRangeParams(currentRange) }); return { count: suppliedRows.length } },
   setStripData: (value: unknown) => { stats = value }, tr: (key: string) => key, setLoadedSearch: (_value: string) => {},
@@ -81,20 +83,12 @@ for (const time of ['22:00', '23:00']) {
   assert.deepEqual(rows, suppliedRows); assert.equal(stats.count, 1)
   evaluate(resetEffect.arguments[0].getText(ast), { setReturnPage: (value: number) => { pageNumber = value } })()
   assert.equal(pageNumber, 1)
-  const exportVisible = evaluate(variable('exportVisible'), { ...hooks, canExportReturns: true, canViewCosts: true, visibleReturns: rows, exportScope: 'S', exportScopeRef: { current: 'S' },
-    notify: () => { throw Error('unexpected export rejection') }, tr: (key: string) => key,
-    exportReturnRows: (value: unknown) => value, setExportDialog: (value: unknown) => { exportDialog = value } })
-  // The period entries read the COMPLETE statement of the same timed range from the server; the visible entry keeps the exact rows on screen.
-  const exportStatement = async (baseName: string, options?: unknown) => { exportDialog = { statement: true, baseName, options, range: returnsDateRange } }
-  const items = evaluate(variable('exportItems'), { ...hooks, tr: (key: string) => key, exportVisible, exportStatement,
-    visibleReturns: rows, selectedReturns: [], exportSelected: () => {}, typeFilter: 'all', typeOptions: [],
-    stripRange: currentRange, scope: 'customer', CUSTOMER_SCOPE: 'customer' })
-  await items.find((item: any) => item.label === 'export_filtered_time_range').onClick()
-  assert.deepEqual(exportDialog, { statement: true, baseName: 'returns-filtered', options: undefined, range: returnsDateRange }, 'filtered export requests the complete timed cohort, not the loaded rows')
-  await items.find((item: any) => item.label === 'export_visible_returns').onClick()
-  assert.equal((exportDialog as any).baseName, 'returns-customer', 'visible export keeps the rows on screen')
-  assert.deepEqual((exportDialog as any).rows, suppliedRows, 'visible export carries exactly the loaded visible rows')
+  const readHeldRows = evaluate(variable('readHeldRows'), { exportReturnRows: (value: unknown) => value, tr: (key: string) => key, canViewCosts: true, statementGuardRef: { current: null } })
+  assert.deepEqual(await readHeldRows(rows, true)(), { rows: suppliedRows, total: suppliedRows.length, stopped: false }, 'the held rows are exported exactly as loaded')
+  // The statement's dates step opens on the same timed period as the list.
+  assert.deepEqual(returnsStatementRangeOrDefault(returnsDateRange, '2026-09-21').range, returnsDateRange)
 }
+assert.match(page, /pageRange=\{returnsStatementRangeOrDefault\(returnsDateRange, todayStr\(\)\)\.range\}\s+showTime\s+continuous/)
 currentRange = { ...range, startDate: '' }
 const invalidDraft = makeRange() // must not throw during render
 const originalError = console.error
