@@ -3863,9 +3863,11 @@ app.patch('/:id', async (c) => {
   // 2026): the debt it lowers first, the rest cash in its recorded currency.
   const editRefundCurrency = existing.refund_currency === 'KHR' ? 'KHR' : 'USD'
   let editOwedReductionUsd = 0
+  let editRefundRate = positiveRate(existing.exchange_rate) ?? SCHEMA_DEFAULT_EXCHANGE_RATE
   if (linkedSale) {
     const money = (await readSalesReturnMoney(db, [linkedSale.id])).get(linkedSale.id)
     if (!money) return c.json({ error: 'Original sale not found' }, 400)
+    editRefundRate = positiveRate(money.sale.exchange_rate) ?? editRefundRate
     try {
       const plan = planReturnMoney({ sale: money.sale, recompute: [returnId], returns: money.returns.map(row => ({
         id: Number(row.id), active: row.status !== 'cancelled', owedReductionUsd: row.owed_reduction_usd,
@@ -3880,7 +3882,6 @@ app.patch('/:id', async (c) => {
   }
   // How the edited refund is paid back. A return that names its methods and would now pay back another amount names them again; one that names none stays as it was.
   const editDue = { due_usd: refundCashUsd(Number(totalRefundUsd.toFixed(2)), editOwedReductionUsd), was_usd: refundCashUsd(existing.total_refund_usd, Number(existing.owed_reduction_usd) || 0) }
-  const editRefundRate = Number(existing.exchange_rate) > 0 ? Number(existing.exchange_rate) : SCHEMA_DEFAULT_EXCHANGE_RATE
   let editRefund: CheckedRefund | null = null
   if (canonicalIntent.refund_payments !== undefined) {
     const methods = await db.prepare("SELECT (SELECT value FROM settings WHERE key='pos_payment_methods') AS methods,(SELECT value FROM settings WHERE key='pos_payment_method_kinds') AS kinds").get<{ methods: string | null; kinds: string | null }>()

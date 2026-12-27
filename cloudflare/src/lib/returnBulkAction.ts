@@ -668,7 +668,7 @@ async function planStatusMoney(db: D1Compat, members: Member[], rows: readonly R
       const lowered = { before: Number(stored.owed_reduction_usd) || 0, after: plan.owedReductionUsd.get(id)! }
       const due = refundCashUsd(stored.total_refund_usd, lowered.after), was = refundCashUsd(stored.total_refund_usd, lowered.before)
       const row = rows.find(candidate => Number(candidate.id) === id) ?? {}
-      const rate = Number(row.exchange_rate) > 0 ? Number(row.exchange_rate) : Number(money.sale.exchange_rate)
+      const rate = Number(money.sale.exchange_rate) > 0 ? Number(money.sale.exchange_rate) : Number(row.exchange_rate)
       let refund: ReturnType<typeof requestedRefund> = null
       try {
         refund = requestedRefund(request.items.find(item => item.id === id) ?? {}, { dueUsd: due, rate, methods: settings?.methods, kinds: settings?.kinds })
