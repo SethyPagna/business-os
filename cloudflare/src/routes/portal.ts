@@ -14,6 +14,7 @@ import { getPlanLimits } from '../lib/planTier'
 import { BUSINESS_UTC_OFFSET_MINUTES, businessToday, dayBoundSql, explicitWindowBound } from '../lib/businessDateWindow'
 import { portalAbuseKey } from '../lib/portalAbuseKey'
 import { normalizePortalUploadPath, normalizeSafeLinkUrl } from '../lib/safeLinkUrl'
+import { publishedOldLink, publishSocialAccounts } from '../lib/portalSocialAccountsStore'
 import { AUTOMATIC_PORTAL_LANGUAGE, capPortalText, isPrivateStorefrontFieldName, normalizePortalImageAlt, plainText, portalAnnouncementConfig, portalLanguageCode, PORTAL_TRANSLATED_COLLECTION_NAMES, type PortalTranslatedCollectionName } from '../lib/portalText'
 import { buildUniqueStoredName } from '../lib/fileAssets'
 import { sanitizeMediaList } from '../lib/media'
@@ -445,6 +446,53 @@ function portalPublicUrl(settings: SettingsMap, env: Env): string {
   return ((configuredIsStale ? '' : configured) || fallback).replace(/\/public$/i, '')
 }
 
+/**
+ * The shop's accounts as the website reads them. A shop that saved the list gets `socialAccounts` (shown ones only, in the owner's order), and
+ * the one-account fields then carry the first of each app for a page from before the list. Without a list only those fields are sent.
+ */
+function portalAccountFields(settings: SettingsMap) {
+  const list = publishSocialAccounts(settings)
+  const own: SettingsMap = list ? { ...settings, ...list.oldFields } : settings
+  return {
+    ...(list ? { socialAccounts: list.accounts } : {}),
+    links: {
+      website: publishedOldLink(own.customer_portal_website),
+      facebook: publishedOldLink(own.customer_portal_facebook),
+      instagram: publishedOldLink(own.customer_portal_instagram),
+      telegram: publishedOldLink(own.customer_portal_telegram),
+    },
+    showWebsite: normalizeBoolean(own.customer_portal_show_website, true),
+    showFacebook: normalizeBoolean(own.customer_portal_show_facebook, true),
+    showInstagram: normalizeBoolean(own.customer_portal_show_instagram, true),
+    showTelegram: normalizeBoolean(own.customer_portal_show_telegram, true),
+    linkLabels: {
+      website: own.customer_portal_website_label || 'Website',
+      facebook: own.customer_portal_facebook_label || 'Facebook',
+      instagram: own.customer_portal_instagram_label || 'Instagram',
+      telegram: own.customer_portal_telegram_label || 'Telegram',
+    },
+    contactLinks: {
+      messenger: publishedOldLink(own.customer_portal_contact_messenger),
+      telegram: publishedOldLink(own.customer_portal_contact_telegram),
+      whatsapp: publishedOldLink(own.customer_portal_contact_whatsapp),
+      phone: publishedOldLink(own.customer_portal_contact_phone) || own.business_phone || '',
+      instagram: publishedOldLink(own.customer_portal_contact_instagram),
+    },
+    contactLinkLabels: {
+      messenger: own.customer_portal_contact_messenger_label || 'Messenger',
+      telegram: own.customer_portal_contact_telegram_label || 'Telegram',
+      whatsapp: own.customer_portal_contact_whatsapp_label || 'WhatsApp',
+      phone: own.customer_portal_contact_phone_label || '',
+      instagram: own.customer_portal_contact_instagram_label || 'Instagram',
+    },
+    showContactMessenger: normalizeBoolean(own.customer_portal_show_contact_messenger, true),
+    showContactTelegram: normalizeBoolean(own.customer_portal_show_contact_telegram, true),
+    showContactWhatsapp: normalizeBoolean(own.customer_portal_show_contact_whatsapp, false),
+    showContactPhone: normalizeBoolean(own.customer_portal_show_contact_phone, false),
+    showContactInstagram: normalizeBoolean(own.customer_portal_show_contact_instagram, true),
+  }
+}
+
 export function buildPortalConfig(settings: SettingsMap, env: Env) {
   const exchangeRate = toNumber(settings.exchange_rate, 4100)
   const pointsBasis = ['usd', 'khr'].includes(String(settings.customer_portal_points_basis || '').toLowerCase())
@@ -572,61 +620,7 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
     // portalPublicUrl neutralises. Empty when the merchant has set no override.
     publicUrlOverride: normalizeUrl(settings.customer_portal_public_url),
     publicPath: settings.customer_portal_path || '/',
-    links: {
-      website: settings.customer_portal_website || '',
-      facebook: settings.customer_portal_facebook || '',
-      instagram: settings.customer_portal_instagram || '',
-      telegram: settings.customer_portal_telegram || '',
-    },
-    // Real bug found this session, same "editor saves it, buildPortalConfig
-    // never sends it" shape already fixed above for translateWidgetEnabled
-    // and the per-field show* toggles -- but for the entire social-links
-    // visibility row AND the whole separate "Contact us" direct-message
-    // channel block (Messenger/Telegram/WhatsApp/Phone/Instagram + their
-    // labels + their own show* toggles). CatalogEditorSurface.tsx saves
-    // all of these under customer_portal_show_facebook/_telegram/etc and
-    // customer_portal_contact_messenger/_telegram/etc, and
-    // PublicCatalogPage.tsx's socialLinks/contactChannels arrays read
-    // displayConfig.showFacebook/linkLabels/contactLinks/contactLinkLabels/
-    // showContact* -- none of which this function ever populated, so
-    // every one of those fields silently fell back to the frontend's
-    // DEFAULT_PUBLIC_CONFIG default instead of the merchant's real saved
-    // value. Concretely: a merchant typing a Messenger/Telegram handle
-    // into the "Contact us" section of the editor (confirmed via a real
-    // report: Facebook page "@leanggirlactik", Telegram "@Leang_Cosmetic")
-    // had it saved correctly to the settings table and rendered correctly
-    // in the editor's own live preview, but the real public /config
-    // endpoint never sent contactLinks/contactLinkLabels/showContact* at
-    // all, so the live storefront's contact buttons never reflected it.
-    showWebsite: normalizeBoolean(settings.customer_portal_show_website, true),
-    showFacebook: normalizeBoolean(settings.customer_portal_show_facebook, true),
-    showInstagram: normalizeBoolean(settings.customer_portal_show_instagram, true),
-    showTelegram: normalizeBoolean(settings.customer_portal_show_telegram, true),
-    linkLabels: {
-      website: settings.customer_portal_website_label || 'Website',
-      facebook: settings.customer_portal_facebook_label || 'Facebook',
-      instagram: settings.customer_portal_instagram_label || 'Instagram',
-      telegram: settings.customer_portal_telegram_label || 'Telegram',
-    },
-    contactLinks: {
-      messenger: settings.customer_portal_contact_messenger || '',
-      telegram: settings.customer_portal_contact_telegram || '',
-      whatsapp: settings.customer_portal_contact_whatsapp || '',
-      phone: settings.customer_portal_contact_phone || settings.business_phone || '',
-      instagram: settings.customer_portal_contact_instagram || '',
-    },
-    contactLinkLabels: {
-      messenger: settings.customer_portal_contact_messenger_label || 'Messenger',
-      telegram: settings.customer_portal_contact_telegram_label || 'Telegram',
-      whatsapp: settings.customer_portal_contact_whatsapp_label || 'WhatsApp',
-      phone: settings.customer_portal_contact_phone_label || '',
-      instagram: settings.customer_portal_contact_instagram_label || 'Instagram',
-    },
-    showContactMessenger: normalizeBoolean(settings.customer_portal_show_contact_messenger, true),
-    showContactTelegram: normalizeBoolean(settings.customer_portal_show_contact_telegram, true),
-    showContactWhatsapp: normalizeBoolean(settings.customer_portal_show_contact_whatsapp, false),
-    showContactPhone: normalizeBoolean(settings.customer_portal_show_contact_phone, false),
-    showContactInstagram: normalizeBoolean(settings.customer_portal_show_contact_instagram, true),
+    ...portalAccountFields(settings),
     title: settings.customer_portal_title || settings.business_name || '',
     intro: settings.customer_portal_intro || '',
     heroGradientStart: settings.customer_portal_hero_gradient_start || '#0f172a',

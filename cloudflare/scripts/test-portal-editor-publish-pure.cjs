@@ -63,6 +63,7 @@ const loadPortal = (portalTextModule) => load('routes/portal.ts', {
   '../lib/requestBodyGuard': { SMALL_BODY_BYTES: 65536, PORTAL_SCREENSHOT_BODY_BYTES: 1 },
   '../lib/safeLinkUrl': load('lib/safeLinkUrl.ts'),
   '../lib/portalText': portalTextModule,
+  '../lib/portalSocialAccountsStore': load('lib/portalSocialAccountsStore.ts', { './portalSocialAccounts': load('lib/portalSocialAccounts.ts') }),
   '../lib/sqlBinding': load('lib/sqlBinding.ts'),
   '../lib/lowStockSettings': load('lib/lowStockSettings.ts', { './db': { getDb: () => db } }),
   '../lib/familyPagination': load('lib/familyPagination.ts'),

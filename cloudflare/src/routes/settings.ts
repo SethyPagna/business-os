@@ -40,6 +40,8 @@ import { actorSnapshot } from '../lib/actorSnapshot'
 import { POS_ADDRESS_PRESETS_KEY } from '../lib/addressPresets'
 import { planGate } from '../lib/planGuard'
 import { normalizePortalUploadPath } from '../lib/safeLinkUrl'
+import { parseSocialAccounts, SOCIAL_ACCOUNTS_KEY } from '../lib/portalSocialAccounts'
+import { accountsChangedRefusal, isOldAccountKey, oldAccountFieldsRefusal, planSocialAccountsWrite } from '../lib/portalSocialAccountsStore'
 import { AUTOMATIC_PORTAL_LANGUAGE, invalidPortalStockLevelKey, normalizePortalImageAlt, PORTAL_ANNOUNCEMENT_KEYS, portalLanguageSetting, privateTranslationKey, validatePortalAnnouncementWrite, withoutOtherLanguageTranslations } from '../lib/portalText'
 
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
@@ -1161,6 +1163,24 @@ app.post('/', async (c) => {
     }, 400)
   }
 
+  // The website's accounts are one list. A changed list is checked and brings the older one-account fields along; a page from before the list
+  // that changes one of those fields on its own is refused once a list exists (lib/portalSocialAccountsStore.ts).
+  const accountsBefore = stored.get(SOCIAL_ACCOUNTS_KEY)?.value
+  let accountRows: Record<string, string> | null = null
+  if (attemptedKeys.includes(SOCIAL_ACCOUNTS_KEY)) {
+    const plan = planSocialAccountsWrite(body[SOCIAL_ACCOUNTS_KEY], accountsBefore)
+    if (plan.refusal) return c.json(plan.refusal.body, plan.refusal.status)
+    accountRows = plan.values
+    if (accountRows) Object.assign(body, accountRows)
+    else body[SOCIAL_ACCOUNTS_KEY] = accountsBefore
+  }
+  const changedOldAccountKeys = accountRows ? [] : attemptedKeys.filter((key) => isOldAccountKey(key) && stored.get(key)?.value !== sentAsText[key])
+  if (changedOldAccountKeys.length) {
+    const listIsStored = parseSocialAccounts((await loadStoredSettingRows(c.env, [SOCIAL_ACCOUNTS_KEY])).get(SOCIAL_ACCOUNTS_KEY)?.value) !== null
+    const refusal = oldAccountFieldsRefusal(Object.fromEntries(changedOldAccountKeys.map((key) => [key, body[key]])), listIsStored)
+    if (refusal) return c.json(refusal.body, refusal.status)
+  }
+
   // Registered seller identity is displayed by the public portal only after
   // staff have supplied it. Keep these two values as deliberate plain text:
   // trim surrounding whitespace, allow an empty string to clear an unverified
@@ -1344,7 +1364,10 @@ app.post('/', async (c) => {
   // would store, after the sanitising above.
   const settingsAfter: Record<string, unknown> = {}
   const changedKeys: string[] = []
-  for (const key of attemptedKeys) {
+  // Read after the conflict check above, which compares only the keys this save named.
+  const unsentAccountKeys = Object.keys(accountRows ?? {}).filter((key) => !attemptedKeys.includes(key))
+  for (const [key, row] of await loadStoredSettingRows(c.env, unsentAccountKeys)) stored.set(key, row)
+  for (const key of [...attemptedKeys, ...unsentAccountKeys]) {
     const raw = body[key]
     const value = key === 'receipt_template' ? sanitizeReceiptTemplateValue(raw)
       : key === 'receipt_print_settings' ? sanitizeReceiptPrintSettingsValue(raw)
@@ -1365,20 +1388,22 @@ app.post('/', async (c) => {
           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`,
     params: { key, value: settingsAfter[key] },
   }))
-  if (paymentMethodsRawBefore !== undefined && changedKeys.includes('pos_payment_methods')) {
+  // Two people may save the same list at the same moment: the batch is stopped when the row is no longer the one this save was checked against.
+  const guardedRows = [
+    { key: 'pos_payment_methods', before: paymentMethodsRawBefore ?? null },
+    { key: SOCIAL_ACCOUNTS_KEY, before: accountsBefore ?? null },
+  ].filter(({ key }) => changedKeys.includes(key))
+  if (guardedRows.length) {
     statements.unshift(
       { sql: 'DELETE FROM sale_mutation_guards', params: {} },
-      {
+      ...guardedRows.map(({ key, before }, index) => ({
         sql: `INSERT INTO sale_mutation_guards(id,guard_value)
-              SELECT 1,CASE WHEN (
-                (@expectedMissing=1 AND NOT EXISTS(SELECT 1 FROM settings WHERE key='pos_payment_methods'))
-                OR (@expectedMissing=0 AND EXISTS(SELECT 1 FROM settings WHERE key='pos_payment_methods' AND value=@expectedRaw))
+              SELECT @guardId,CASE WHEN (
+                (@expectedMissing=1 AND NOT EXISTS(SELECT 1 FROM settings WHERE key=@guardedKey))
+                OR (@expectedMissing=0 AND EXISTS(SELECT 1 FROM settings WHERE key=@guardedKey AND value=@expectedRaw))
               ) THEN 1 ELSE 0 END`,
-        params: {
-          expectedMissing: paymentMethodsRawBefore === null ? 1 : 0,
-          expectedRaw: paymentMethodsRawBefore ?? '',
-        },
-      },
+        params: { guardId: index + 1, guardedKey: key, expectedMissing: before === null ? 1 : 0, expectedRaw: before ?? '' },
+      })),
     )
     statements.push({ sql: 'DELETE FROM sale_mutation_guards', params: {} })
   }
@@ -1386,6 +1411,11 @@ app.post('/', async (c) => {
     await db.batch(statements)
   } catch (error) {
     if (/guard_value/i.test(String(error))) {
+      const accountsNow = accountRows ? (await loadStoredSettingRows(c.env, [SOCIAL_ACCOUNTS_KEY])).get(SOCIAL_ACCOUNTS_KEY)?.value : undefined
+      if (accountRows && accountsNow !== accountsBefore) {
+        const refusal = accountsChangedRefusal(accountsNow)
+        return c.json(refusal.body, refusal.status)
+      }
       return c.json({ error: 'Payment methods changed while this save was being prepared. Refresh and try again.', code: 'write_conflict', conflict: true }, 409)
     }
     throw error
