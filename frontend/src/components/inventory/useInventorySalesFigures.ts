@@ -35,7 +35,7 @@ export function useInventorySalesFigures({ shown, branchId, days, ids }: { shown
     readInventoryCheckSalesFigures<SalesFiguresAnswer>(salesFiguresQuery(current), controller.signal).then(answer => {
       if (!stillWanted()) return
       const byId = indexSalesFigures(answer)
-      if (!byId || Number(answer.days) !== current.days || String(answer.branchId) !== current.branchId) { setFailure({ key: current.key, denied: false }); return }
+      if (!byId || Number(answer.days) !== current.days || String(answer.branchIds ?? answer.branchId) !== current.branchId) { setFailure({ key: current.key, denied: false }); return }
       setHeld({ key: current.key, at: Date.now(), byId, range: typeof answer.from === 'string' && typeof answer.to === 'string' ? { from: answer.from, to: answer.to } : null })
       setFailure(null)
     }, (error: unknown) => { if (stillWanted()) setFailure({ key: current.key, denied: isSalesFieldHidden(error) }) })

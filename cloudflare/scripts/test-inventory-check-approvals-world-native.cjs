@@ -171,7 +171,7 @@ async function main() {
     const sell = async pid => {
       const sold = await as('admin', 'POST', '/api/inventory/adjust', { productId: pid, branchId: 1, quantity: 1, type: 'remove', reason: 'sold after the count', client_request_id: key('sale') })
       assert.equal(sold.status, 200)
-      await executeRawStockTransaction(world.db, [world.db.prepare("UPDATE inventory_movements SET movement_type='out' WHERE product_id=? AND reason='sold after the count'").bind(pid)])
+      await executeRawStockTransaction(world.db, [world.db.prepare("UPDATE inventory_movements SET movement_type='sale' WHERE product_id=? AND reason='sold after the count'").bind(pid)])
     }
     const breakTwo = async pid => assert.equal((await as('admin', 'POST', '/api/inventory/adjust', { productId: pid, branchId: 1, quantity: 2, type: 'remove', reason: 'broken in store', conditionTag: 'damaged', client_request_id: key('damage') })).status, 200)
 

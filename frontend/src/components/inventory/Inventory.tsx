@@ -525,6 +525,9 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
   const [loading,       setLoading]       = useState(true)
   const [loadError,     setLoadError]     = useState<string | null>(null)
   const [transferSaving, setTransferSaving] = useState(false)
+  // Set by a refused Transfer; another product starts clean.
+  const [transferRefused, setTransferRefused] = useState(false)
+  useEffect(() => { setTransferRefused(false) }, [transferModal?.id])
   const [pendingTransfer, setPendingTransfer] = useState<PendingInventoryTransfer | null>(null)
   const [transferRetryError, setTransferRetryError] = useState('')
   const [transferRetryReady, setTransferRetryReady] = useState(false)
@@ -1409,6 +1412,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
   const handleTransferStock = async () => {
     if (transferSaving || !transferModal || pendingTransfer || !transferRetryReady || !canTransferStock) return
     const quantity = Number(transferForm.quantity)
+    setTransferRefused(true)
     if (!transferForm.from_branch_id || !transferForm.to_branch_id) {
       notify(tr('select_transfer_branches', 'Choose both source and destination branches.'), 'error')
       return
@@ -1930,8 +1934,8 @@ ${inventoryFeesFormulaText}`,
   const [exportDialog, setExportDialog] = useState<{ rows: Array<Record<string, unknown>>; baseName: string; rememberKey: string } | null>(null)
   const exportMovementGroups = useCallback(async (groups: LegacyInventoryRecord[], filePrefix = 'inventory-movements') => {
     const exportModule = await loadInventoryExportModule()
-    setExportDialog({ rows: exportModule.collectInventoryMovementRows(groups), baseName: filePrefix, rememberKey: 'inventory-movements' })
-  }, [])
+    setExportDialog({ rows: exportModule.collectInventoryMovementRows(groups, canViewCosts), baseName: filePrefix, rememberKey: 'inventory-movements' })
+  }, [canViewCosts])
 
   // Ranged movement export (user, Aug 31: "do the date range for all the
   // exports... it will default shows that start/end date, but you can
@@ -2040,7 +2044,7 @@ ${inventoryFeesFormulaText}`,
   const inventoryFilterSections = useMemo(() => {
     if (tab === 'rfid') {
       return [
-        branches.length > 0 ? {
+        branches.length > 1 ? {
           id: 'branch',
           label: t('branch') || 'Branch',
           options: [
@@ -2058,7 +2062,7 @@ ${inventoryFeesFormulaText}`,
 
     if (tab === 'movements') {
       return [
-        branches.length > 0 ? {
+        branches.length > 1 ? {
           id: 'branch',
           label: t('branch') || 'Branch',
           options: [
@@ -2134,7 +2138,7 @@ ${inventoryFeesFormulaText}`,
     }
 
     if (tab === 'products') {
-      return branches.length > 0 ? [{
+      return branches.length > 1 ? [{
         id: 'branch',
         label: t('branch') || 'Branch',
         options: [
@@ -2432,7 +2436,7 @@ ${inventoryFeesFormulaText}`,
               id="inventory-search"
               inputRef={searchInputRef}
               name="inventory_search"
-              ariaLabel="Inventory search"
+              ariaLabel={t('search_products') || 'Search products…'}
               value={search}
               onChange={handleSearchChange}
               placeholder={tab === 'rfid'
@@ -2503,6 +2507,7 @@ ${inventoryFeesFormulaText}`,
       {showMovementsSection ? (
         <Suspense fallback={<div className="rounded-2xl border border-slate-200 bg-white/90 px-4 py-8 text-center text-sm text-slate-500 shadow-sm dark:border-slate-700 dark:bg-slate-900/80 dark:text-slate-300">{tr('loading_inventory_movements', 'Loading inventory movements...', 'Loading inventory movements...')}</div>}>
           <InventoryMovementsSurface
+            canViewCosts={canViewCosts}
             actionHistory={actionHistory}
             collapsedMovementSections={collapsedMovementSections}
             movementColorClass={movementGroupColorClass}
@@ -2587,6 +2592,7 @@ ${inventoryFeesFormulaText}`,
             transferForm={transferForm}
             transferDestinationBranchOptions={transferDestinationBranchOptions}
             transferModal={transferModal}
+            transferRefused={transferRefused}
             transferSaving={transferSaving}
             transferSourceBranchOptions={transferSourceBranchOptions}
           />

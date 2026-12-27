@@ -11,7 +11,8 @@ import { localDateOf } from './businessDateWindow'
 import { setRecordVisibleSql } from './inventoryCheckSetRecord'
 
 export const INVENTORY_CHECK_GROUPINGS = ['checked', 'category'] as const
-export type InventoryCheckGrouping = typeof INVENTORY_CHECK_GROUPINGS[number]
+/** `checked_chosen`: the `checked` grouping over SEVERAL chosen branches (@branchId is then a JSON list). The list route picks it; a client never sends it. */
+export type InventoryCheckGrouping = typeof INVENTORY_CHECK_GROUPINGS[number] | 'checked_chosen'
 
 export const isInventoryCheckGrouping = (value: unknown): value is InventoryCheckGrouping => typeof value === 'string' && (INVENTORY_CHECK_GROUPINGS as readonly string[]).includes(value)
 
@@ -23,10 +24,10 @@ export const availableGroupings = (fields: { category: boolean }): InventoryChec
  * Two texts instead of `@branchId IS NULL OR ...`: the CROSS JOIN fixes the join order (items, then the session by primary key) and INDEXED BY fixes the index
  * (product_id, branch_id, updated_at), because production keeps no statistics and a free planner could start from the sessions and probe items once per session.
  */
-export function lastCheckedSql(productId: string, branchScoped: boolean): string {
+export function lastCheckedSql(productId: string, branchScoped: boolean, several = false): string {
   const newest = (branch: string | null) => `(SELECT MAX(i.updated_at) FROM inventory_check_items i INDEXED BY inventory_check_items_product_latest
     CROSS JOIN inventory_check_sessions s ON s.id=i.session_id
-    WHERE i.product_id=${productId}${branch === null ? '' : ` AND i.branch_id=${branch}`} AND i.state IN ('done','issue')
+    WHERE i.product_id=${productId}${branch === null ? '' : several ? ` AND i.branch_id IN (SELECT value FROM json_each(${branch}))` : ` AND i.branch_id=${branch}`} AND i.state IN ('done','issue')
       AND s.status='closed' AND ${setRecordVisibleSql('s')} AND s.organization_id IS @checkOrg AND s.branch_id=i.branch_id)`
   if (branchScoped) return newest('@branchId')
   // Owner rule (20 Nov): "Last checked" comes only from the active branch. With no branch named and exactly ONE active branch, the answer is the scoped statement for that branch (the same seek, so a disabled branch's
@@ -49,10 +50,10 @@ const categoryKeySql = (alias: string): string => `NULLIF(lower(trim(COALESCE(${
 /** What the paginator needs for a grouping: the per-row sort expression, the group key over the `families` columns, and the order, spelled for the ranking (over `families`) and for the page wrapper (over window aggregates).
  * `alias` is the alias of the row that carries `category`: the cohort's `c` on the ic_simple list, Products' `p` on the wired list. */
 export function groupingPlan(by: InventoryCheckGrouping, branchScoped: boolean, alias = 'c', fromCohort = false) {
-  if (by === 'checked') {
+  if (by === 'checked' || by === 'checked_chosen') {
     return {
       // The lookup rides on the paginator's per-row sort expression, so the COUNT statement (which drops it) never runs it.
-      familyNumericSortSql: fromCohort ? cohortLastCheckedSql(branchScoped) : lastCheckedSql('p.id', branchScoped), familySortValueSql: undefined as string | undefined, materialized: false,
+      familyNumericSortSql: fromCohort ? cohortLastCheckedSql(branchScoped) : lastCheckedSql('p.id', branchScoped, by === 'checked_chosen'), familySortValueSql: undefined as string | undefined, materialized: false,
       productMetricsSql: 'SELECT * FROM cohort',
       // The groups run newest day first and the never-checked group last, the same order as the families: a day bucket never interleaves with another.
       familyGroupSql: { keySql: `CASE WHEN family_num_sort IS NULL THEN 'never' ELSE 'd:'||date(family_num_sort,'${BUSINESS_DAY_SHIFT}') END`,

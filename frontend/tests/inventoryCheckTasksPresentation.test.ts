@@ -77,15 +77,16 @@ for (const language of ['en', 'km'] as const) {
   await again.unmount()
 }
 
-// ---- Count sessions: a pickup row writes its progress once too ----
+// ---- Count sessions (the older list, still used where there are no tasks): a pickup row writes its progress once too ----
 world.language = 'en'; reset()
+const english = pack('en')
+const mountSessions = () => world.harness.mount({ component: 'components/inventory/InventoryCheckSessionsList.tsx', app: {}, doubles: {}, props: { items: world.failures.sessionItems, t: (key: string) => english[key] ?? key, onOpen() {}, onOpenTask() {} } })
 world.failures.sessionItems = [{ id: 'p1', branch_id: 1, created_by: 7, title: '', status: 'open', revision: 0, started_at: '2026-11-19T02:00:00.000Z', updated_at: '2026-11-19T02:00:00.000Z', scope: { membership: 'pickup', task: 't1' }, branch_name: 'Main',
   task: { id: 't1', title: '', status: 'open', total: 4, done: 1 }, progress: { total: 0, done: 0, issue: 0, unstarted: 0 } },
 { id: 's2', branch_id: 1, created_by: 7, title: '', status: 'open', revision: 0, started_at: '2026-11-19T01:00:00.000Z', updated_at: '2026-11-19T01:00:00.000Z', scope: {}, branch_name: 'Main', progress: { total: 5, done: 2, issue: 1, unstarted: 2 } }]
-open('sessions')
 {
-  const surface = await world.mount()
-  const pickup = surface.find(node => node.getAttribute('data-inventory-check-task-group') === 't1', 'task row (the pickup folds into its task)')
+  const surface = await mountSessions()
+  const pickup =surface.find(node => node.getAttribute('data-inventory-check-task-group') === 't1', 'task row (the pickup folds into its task)')
   assert.equal(occurrences(pickup.textContent, '1/4'), 1, 'a pickup row writes "1/4 counted" once')
   const own = surface.find(node => node.getAttribute('data-inventory-check-session') === 's2', 'session row')
   assert.equal(occurrences(own.textContent, '3/5'), 1, 'a plain session keeps its ring figure (the default is unchanged)')
@@ -97,7 +98,7 @@ delete world.failures.sessionItems
 world.failures.sessionItems = [{ id: 'c1', branch_id: 1, created_by: 7, title: '', status: 'closed', revision: 0, started_at: '2026-11-19T02:00:00.000Z', updated_at: '2026-11-19T02:00:00.000Z', closed_at: '2026-11-19T03:00:00.000Z', scope: { membership: 'submission', task: 't1' }, branch_name: 'Main', creator_name: 'sok',
   task: { id: 't1', title: 'Shelf A' }, progress: { total: 6, done: 4, issue: 2, unstarted: 0 } }]
 {
-  const surface = await world.mount()
+  const surface = await mountSessions()
   const group = surface.find(node => node.getAttribute('data-inventory-check-task-group') === 't1', 'task row')
   await surface.click(surface.find(node => node.getAttribute('data-task-group-toggle') !== null && group.contains(node), 'chevron'))
   const child = surface.find(node => node.getAttribute('data-inventory-check-session') === 'c1', 'folded count row')
