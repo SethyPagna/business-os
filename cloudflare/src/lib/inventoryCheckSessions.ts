@@ -762,7 +762,7 @@ const BEING_APPLIED_SQL = `FROM inventory_check_approvals a JOIN inventory_check
  * superseded in the same atomic commit that records the new one; the new count then queues itself if it differs from stock, or is Done if it equals it. An approval left
  * with nothing to apply and nothing applied is rejected there too. A line that is being applied right now (its stock figures are planned) is never replaced: the whole
  * submission is refused, whatever the figures say, so a refusal tells nobody what the stock holds; the guard sits ahead of the replacement in the same batch, so the two never race.
- * Four statements however many approvals are touched, and the same four for every submission (a commit that raced another still replaces what that one queued).
+ * Five statements however many approvals are touched, and the same five for every submission (a commit that raced another still replaces what that one queued).
  */
 /**
  * The audit events of the older lines a submission replaced. Only approvals this very commit touched can hold the new session, and they are few: the ones still waiting (the queue) and the ones this
@@ -799,6 +799,9 @@ function supersedeStatements(params: Record<string, unknown>): Statement[] {
             AND json_extract(${A}.line_decisions_json,'$."'||j.key||'".decision') IS NOT 'reject') END
       RETURNING session_id,decided_by,decided_by_name,line_decisions_json`, params: { ...params, replacedNote: REPLACED_NOTE } },
     { sql: SUPERSEDE_EVENTS_SQL, params },
+    // A count whose approval this commit just ended waits no longer: the count check never decides a count that has an approval.
+    { sql: `UPDATE inventory_check_sessions SET approval_state=NULL,waiting_at=NULL,revision=revision+1,updated_at=@now WHERE approval_state='waiting'
+      AND id IN (SELECT session_id FROM ${A} WHERE branch_id=@branchId AND COALESCE(decided_at,applying_at)=@now AND status='rejected' AND organization_id IS @organization)`, params },
   ]
 }
 /** The sentence recorded by itself before a differing count needed a typed reason (24 Dec 2026): old rows still carry it, it is no reason, and the page shows its own translation in its place. */
@@ -861,6 +864,19 @@ function reopenPart(actor: Actor, args: { src: string; branchId: number; key: st
 function reopenedBy(saved: { replayed: boolean; results?: D1Result[] }, statements: Statement[], part: { closed: Statement; waiting: Statement } | null): string[] {
   if (!part || saved.replayed) return []
   return [part.closed, part.waiting].flatMap((statement) => { const at = statements.indexOf(statement); return at >= 0 ? reopenedTaskIds(saved.results?.[at + 1]) : [] })
+}
+
+/**
+ * A submission's approval also keeps the newest stock movement there was when it was counted (read in the batch that records the count), beside the seen figures and not
+ * among them (approvalBaselines keeps numbers only). The approval tells what moved since the count by movement id: a movement's time can be typed, or stamped at midnight.
+ */
+const withMovementMarkSql = (baselines: string): string => `json_set(${baselines},'$.since',json_object('movement',(SELECT COALESCE(MAX(id),0) FROM inventory_movements)))`
+/** The mark above, or null for a count submitted before it was kept. */
+export function movementMarkOf(baselinesJson: string | undefined): number | null {
+  try {
+    const mark = (JSON.parse(baselinesJson ?? '{}') as { since?: { movement?: unknown } } | null)?.since?.movement
+    return typeof mark === 'number' && Number.isSafeInteger(mark) && mark >= 0 ? mark : null
+  } catch { return null }
 }
 
 type SubmissionLine = { productId: number; counted: number; seen: number | null; checked: boolean; note: string | null }
@@ -972,7 +988,7 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
         json_object('state',json_extract(value,'$.state'),'counted_quantity',json_extract(value,'$.counted'),'reason',json_extract(value,'$.reason'),'revision',1),
         json_object('sessionRevision',0,'itemRevision',1),@now FROM json_each(@members)`, params },
     ...(differing > 0 ? [{ sql: `INSERT INTO inventory_check_approvals(session_id,organization_id,branch_id,status,lines,submitted_by,submitted_at,baselines_json,line_set_json)
-      VALUES(@id,@organization,@branchId,'pending',@differing,@actorId,@now,@seenJson,@lineSet)`, params: { ...params, differing, seenJson, lineSet } }] : []),
+      VALUES(@id,@organization,@branchId,'pending',@differing,@actorId,@now,${withMovementMarkSql('@seenJson')},@lineSet)`, params: { ...params, differing, seenJson, lineSet } }] : []),
   ]
   const taskPart = autoClosePart(actor, { src: id, task, members: params.members, branchId, key, hash, now })
   statements.push(...taskPart.statements)
@@ -1157,7 +1173,7 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
   // The approval exists only when a count differs (judged from the stored figures, so a blind count is reviewed too); it carries the per-product seen totals.
   const approvalAt = statements.length
   if (options.approvals) statements.push({ sql: `INSERT INTO inventory_check_approvals(session_id,organization_id,branch_id,status,lines,submitted_by,submitted_at,baselines_json,line_set_json)
-    SELECT @id,@organization,@branchId,'pending',d.n,@actorId,@now,(SELECT json_group_object(CAST(i.product_id AS TEXT),i.baseline_quantity) FROM inventory_check_items i WHERE i.session_id=@id AND i.baseline_quantity IS NOT NULL),d.line_set
+    SELECT @id,@organization,@branchId,'pending',d.n,@actorId,@now,${withMovementMarkSql('(SELECT json_group_object(CAST(i.product_id AS TEXT),i.baseline_quantity) FROM inventory_check_items i WHERE i.session_id=@id AND i.baseline_quantity IS NOT NULL)')},d.line_set
     FROM (SELECT COUNT(*) AS n,json_group_object(CAST(i.product_id AS TEXT),1) AS line_set FROM inventory_check_items i WHERE i.session_id=@id AND ${countDiffersSql('i', '@eps')}) d WHERE d.n>0 RETURNING session_id`, params })
   const taskPart = autoClosePart(actor, { src: id, task, members: params.members, branchId, key, hash, now })
   statements.push(...taskPart.statements)
@@ -1487,6 +1503,8 @@ export async function approveInventoryCheckTask(db: D1Compat, principal: Invento
   const now = new Date().toISOString(), name = actorSnapshot(actor)
   const params = { id: taskId, task: taskId, sessionId: taskId, org: actor.organization_id, actorId: actor.id, actorName: name, key, hash, now, seenAt,
     before: JSON.stringify({ status: 'open', revision: task.revision, approval_state: 'waiting' }), after: JSON.stringify({ status: 'closed', revision: task.revision + 1, approved: 1 }), result: JSON.stringify({ sessionRevision: task.revision + 1 }) }
+  // A count with a stock approval is decided there: it is not approved with its task and waits for that decision.
+  const noStockApproval = await approvalsAvailable(db) ? ' AND NOT EXISTS(SELECT 1 FROM inventory_check_approvals a WHERE a.session_id=inventory_check_sessions.id AND a.organization_id IS @org)' : ''
   const statements: Statement[] = [
     guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND ${kindOf('inventory_check_sessions')}='${TASK_MEMBERSHIP}' AND status='open' AND (approval_state='waiting' OR approval_state IS NULL) AND NOT ${taskLeftSql('inventory_check_sessions')})`, 'inventory_check_task_incomplete', params),
     guard(`@seenAt IS NULL OR NOT EXISTS(SELECT 1 FROM inventory_check_sessions INDEXED BY inventory_check_sessions_kind_task WHERE organization_id IS @org AND ${kindOf('inventory_check_sessions')}='submission' AND ${taskOf('inventory_check_sessions')}=@task
@@ -1498,7 +1516,7 @@ export async function approveInventoryCheckTask(db: D1Compat, principal: Invento
     guard('changes()=1', 'inventory_check_task_not_waiting', {}),
     // The task's own submissions wait too (born waiting); this approval is theirs: same approver, same moment. A count made outside the task is not named by it and keeps waiting.
     { sql: `UPDATE inventory_check_sessions INDEXED BY inventory_check_sessions_kind_task SET approval_state='approved',approved_by=@actorId,approved_by_name=@actorName,approved_at=@now,revision=revision+1,updated_at=@now
-      WHERE organization_id IS @org AND ${kindOf('inventory_check_sessions')}='submission' AND ${taskOf('inventory_check_sessions')}=@task AND approval_state='waiting'`, params },
+      WHERE organization_id IS @org AND ${kindOf('inventory_check_sessions')}='submission' AND ${taskOf('inventory_check_sessions')}=@task AND approval_state='waiting'${noStockApproval}`, params },
   ]
   const saved = await commit(db, principal, actor, statements, key, hash)
   return { item: { id: taskId, branch_id: task.branch_id }, receipt: receiptResponse(saved.event, saved.replayed), approved: true as const, ...(saved.replayed ? { replayed: true } : {}) }
