@@ -444,10 +444,7 @@ function AvatarEditorModal({
             <input type="range" min="0" max="100" step="1" value={positionY} onChange={(event) => onPositionYChange(Number(event.target.value))} className="w-full accent-blue-600" />
           </label>
         </div>
-        <div className="flex justify-end gap-2">
-          <button type="button" className="btn-secondary" onClick={onClose} disabled={saving}>
-            {tr('cancel', 'Cancel', 'បោះបង់')}
-          </button>
+        <div className="flex justify-end">
           <button type="button" className="btn-primary" onClick={onSave} disabled={saving}>
             {saving ? tr('saving', 'Saving...') : tr('save_avatar', 'Save avatar')}
           </button>

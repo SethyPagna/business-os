@@ -142,6 +142,9 @@ await runTest('profile photo opens view-first actions and keeps every picker rea
   assert.match(profileSource, /onOpenFiles=\{\(\) => \{[\s\S]*setFilePickerOpen\(true\)/)
   assert.match(profileSource, /ref=\{avatarFileInputRef\}[\s\S]*type="file"[\s\S]*onChange=\{handleAvatarSelected\}/)
   assert.doesNotMatch(profileSource, /onClick=\{\(\) => profile\.avatar_path \? openAvatarEditor/)
+  const editor = profileSource.slice(profileSource.indexOf('function AvatarEditorModal('), profileSource.indexOf('function AvatarViewerModal('))
+  assert.ok(editor.includes('save_avatar') && !editor.includes("tr('cancel'"), 'the window has its X above the corner, no second way out below')
+  assert.doesNotMatch(usersSource, /notify\('[A-Z]/, 'no message that exists in English only')
 })
 
 await runTest('profile and recovery security surfaces remain compact without weakening gates', () => {
