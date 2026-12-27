@@ -1,0 +1,244 @@
+'use strict'
+// The whole Worker (src/index.ts: every middleware, route and lib, bundled with esbuild) running inside this Node process on an in-memory SQLite that carries every
+// migration. Nothing in src/ is replaced: sign-in, rights, the D1 adapter, the caches and the audit trail are the shipped code. Only the platform is a stand-in: D1 over
+// node:sqlite, KV, R2, the Cache API and the Durable Object stubs live in memory, and no request can leave the process (fetch refuses).
+//
+// One database serves many runs: `run(fn)` opens a transaction, gives `fn` a fresh Worker instance on it, and rolls everything back, so a run costs milliseconds.
+const assert = require('node:assert/strict')
+const path = require('node:path')
+const vm = require('node:vm')
+const { createHash } = require('node:crypto')
+const { DatabaseSync } = require('node:sqlite')
+const { loadAll } = require('./load_migrations.cjs')
+const { seedStockFixture } = require('./seed-stock-fixture.cjs')
+
+const root = path.resolve(__dirname, '..', '..')
+const sha256 = (text) => createHash('sha256').update(text).digest('hex')
+const D1_MAX_BOUND = 100
+
+let compiled = null
+function workerScript(sourceEdits) {
+  if (compiled && !sourceEdits) return compiled
+  const { buildSync, build } = require('esbuild')
+  void build
+  assert.equal(sourceEdits === undefined || typeof sourceEdits === 'object', true)
+  const fs = require('node:fs')
+  const options = {
+    entryPoints: [path.join(root, 'src', 'index.ts')], bundle: true, write: false, platform: 'node', format: 'cjs', target: 'es2022',
+    conditions: ['workerd', 'worker', 'browser'], external: ['node:*'], logLevel: 'error',
+  }
+  if (!sourceEdits) {
+    compiled = new vm.Script(`(function(exports,require,module,setTimeout,caches,fetch,console){${buildSync(options).outputFiles[0].text}\n})`, { filename: 'worker-bundle.cjs' })
+    return compiled
+  }
+  // Planted faults: { 'lib/x.ts': [[from, to], ...] }, each `from` exactly once. esbuild plugins are async, so a mutant is transpiled from an edited bundle text instead.
+  let text = buildSync(options).outputFiles[0].text
+  for (const [from, to] of sourceEdits.bundle || []) {
+    assert.equal(text.split(from).length, 2, `planted fault must match the bundle once: ${from.slice(0, 80)}`)
+    text = text.replace(from, () => to)
+  }
+  void fs
+  return new vm.Script(`(function(exports,require,module,setTimeout,caches,fetch,console){${text}\n})`, { filename: 'worker-bundle-mutant.cjs' })
+}
+
+// ---------------------------------------------------------------- D1 over node:sqlite
+const bindable = (value) => {
+  if (value === undefined) throw new Error("D1_TYPE_ERROR: Type 'undefined' not supported for value 'undefined'")
+  if (typeof value === 'boolean') return value ? 1 : 0
+  if (value instanceof ArrayBuffer) return new Uint8Array(value)
+  return value
+}
+const d1Error = (error) => {
+  const suffix = /constraint|RAISE/i.test(error.message) || (error.errcode & 0xff) === 19 ? 'SQLITE_CONSTRAINT' : 'SQLITE_ERROR'
+  const wrapped = new Error(`D1_ERROR: ${error.message}: ${suffix}`)
+  wrapped.cause = error
+  return wrapped
+}
+class D1Statement {
+  constructor(d1, sql, values = []) { this.d1 = d1; this.sql = sql; this.values = values }
+  bind(...values) { return new D1Statement(this.d1, this.sql, values) }
+  execute() {
+    if (this.values.length > D1_MAX_BOUND) throw new Error(`D1_ERROR: too many SQL variables at offset 0: SQLITE_ERROR (${this.values.length} bound)`)
+    const values = this.values.map(bindable)
+    const { raw } = this.d1
+    try {
+      const statement = this.d1.statement(this.sql)
+      const before = this.d1.totalChanges.get().n
+      let results = []
+      if (statement.columns().length > 0) results = statement.all(...values)
+      else statement.run(...values)
+      const after = this.d1.lastInsert.get()
+      void raw
+      return { success: true, results, meta: { changes: after.n - before, last_row_id: Number(after.id), changed_db: after.n !== before, rows_read: 0, rows_written: after.n - before, duration: 0 } }
+    } catch (error) { throw d1Error(error) }
+  }
+  async all() { this.d1.count += 1; return this.execute() }
+  async run() { this.d1.count += 1; return this.execute() }
+  async first(column) { this.d1.count += 1; const row = this.execute().results[0] ?? null; return column === undefined || row === null ? row : row[column] }
+  async raw() { this.d1.count += 1; return this.execute().results.map((row) => Object.values(row)) }
+}
+class D1Database {
+  constructor(raw, cache) {
+    this.raw = raw
+    this.cache = cache
+    this.count = 0
+    this.failBatch = null
+    this.totalChanges = raw.prepare('SELECT total_changes() AS n')
+    this.lastInsert = raw.prepare('SELECT total_changes() AS n, last_insert_rowid() AS id')
+  }
+  statement(sql) {
+    let statement = this.cache.get(sql)
+    if (!statement) { statement = this.raw.prepare(sql); if (this.cache.size > 4000) this.cache.clear(); this.cache.set(sql, statement) }
+    return statement
+  }
+  prepare(sql) { return new D1Statement(this, sql) }
+  // D1's batch is one transaction. A run already sits in one, so a savepoint gives the same whole-or-nothing answer.
+  async batch(statements) {
+    this.count += statements.length
+    this.raw.exec('SAVEPOINT d1_batch')
+    try {
+      const results = statements.map((statement) => statement.execute())
+      this.raw.exec('RELEASE d1_batch')
+      return results
+    } catch (error) {
+      if (this.raw.isTransaction) { this.raw.exec('ROLLBACK TO d1_batch'); this.raw.exec('RELEASE d1_batch') }
+      throw error
+    }
+  }
+  async exec(sql) { this.raw.exec(sql); return { count: 1, duration: 0 } }
+  withSession() { return this }
+}
+
+// ---------------------------------------------------------------- the other bindings
+function memoryKv() {
+  const store = new Map()
+  return {
+    store,
+    get: async (key, type) => { const v = store.get(key); if (v === undefined) return null; return (type === 'json' || type?.type === 'json') ? JSON.parse(v) : v },
+    put: async (key, value) => { store.set(key, typeof value === 'string' ? value : String(value)) },
+    delete: async (key) => { store.delete(key) },
+    list: async ({ prefix = '' } = {}) => ({ keys: [...store.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true, cursor: '' }),
+  }
+}
+function memoryR2() {
+  const store = new Map()
+  const head = (key) => (store.has(key) ? { key, size: store.get(key).length, etag: 'e', httpEtag: '"e"', uploaded: new Date(), httpMetadata: {}, customMetadata: {} } : null)
+  return {
+    store,
+    head: async (key) => head(key),
+    get: async (key) => { const h = head(key); if (!h) return null; const bytes = store.get(key); return { ...h, body: new Blob([bytes]).stream(), arrayBuffer: async () => bytes.buffer, text: async () => Buffer.from(bytes).toString('utf8'), json: async () => JSON.parse(Buffer.from(bytes).toString('utf8')), writeHttpMetadata() {} } },
+    put: async (key, value) => { store.set(key, new Uint8Array(await new Response(value).arrayBuffer())); return head(key) },
+    delete: async (keys) => { for (const key of [].concat(keys)) store.delete(key) },
+    list: async ({ prefix = '' } = {}) => ({ objects: [...store.keys()].filter((k) => k.startsWith(prefix)).map(head), truncated: false, delimitedPrefixes: [] }),
+  }
+}
+const durableObject = () => ({ idFromName: (name) => ({ name }), idFromString: (name) => ({ name }), newUniqueId: () => ({ name: 'n' }), get: () => ({ fetch: async () => new Response('{}', { status: 200 }) }) })
+function memoryCaches() {
+  const store = new Map()
+  const key = (request) => (typeof request === 'string' ? request : request.url)
+  return { store, default: {
+    match: async (request) => { const hit = store.get(key(request)); return hit ? new Response(hit.body, { status: hit.status, headers: hit.headers }) : undefined },
+    put: async (request, response) => { store.set(key(request), { body: await response.text(), status: response.status, headers: [...response.headers] }) },
+    delete: async (request) => store.delete(key(request)),
+  } }
+}
+
+const ADMIN_PASSWORD = 'exact-world-first-password-1'
+
+/**
+ * @param seed       (world) => void, runs once inside a stock fixture transaction on top of the Worker's own first-request seed
+ * @param accounts   { name: { role, permissions } }: signed-in accounts besides `admin`
+ * @param sourceEdits planted faults for a control: { bundle: [[from, to]] }
+ */
+async function createExactWorld({ seed, accounts = {}, sourceEdits, bindings = {}, quiet = true } = {}) {
+  const script = workerScript(sourceEdits)
+  const raw = new DatabaseSync(':memory:')
+  raw.exec('PRAGMA foreign_keys = OFF')
+  for (const sql of loadAll()) raw.exec(sql)
+  raw.limits.exprDepth = 100
+  const statementCache = new Map()
+  const logs = []
+  const sink = quiet ? { log() {}, info() {}, warn: (...a) => logs.push(['warn', a.map(String).join(' ')]), error: (...a) => logs.push(['error', a.map((x) => (x && x.stack) || String(x)).join(' ')]), debug() {} } : console
+  const outside = []
+
+  const world = { raw, logs, outside, tokens: {}, users: {} }
+
+  function instance() {
+    const caches = memoryCaches()
+    const mod = { exports: {} }
+    const refuseFetch = async (input) => { outside.push(String(input?.url ?? input)); throw new TypeError('fetch failed: the exact world has no network') }
+    // Back-off sleeps only slow a test down; the order of events stays the same.
+    const quickTimeout = (fn, ms, ...args) => setTimeout(fn, ms > 1000 ? ms : 0, ...args)
+    script.runInThisContext()(mod.exports, require, mod, quickTimeout, caches, refuseFetch, sink)
+    const db = new D1Database(raw, statementCache)
+    const env = {
+      DB: db, CACHE: memoryKv(), ASSETS: memoryR2(), BROADCAST_HUB: durableObject(), SYNC_UPLOADS: durableObject(),
+      PLAN_TIER: 'paid', BUSINESS_OS_PUBLIC_URL: 'https://shop.example.test', BUSINESS_OS_ADMIN_URL: 'https://admin.example.test',
+      BUSINESS_OS_ADMIN_PASSWORD: ADMIN_PASSWORD, EPOCH_SETTLE_MS: '0', ...bindings,
+    }
+    return { worker: mod.exports.default, env, db, caches }
+  }
+
+  let live = instance()
+  async function send(method, url, body, { as = 'admin', headers = {}, token, form } = {}) {
+    const waits = []
+    const cookie = as === null ? {} : { cookie: `bos_session=${token ?? world.tokens[as]}` }
+    if (as !== null && token === undefined) assert.ok(world.tokens[as], `no account named ${as}`)
+    const init = { method, headers: { ...(body === undefined || form ? {} : { 'content-type': 'application/json' }), 'cf-connecting-ip': '203.0.113.7', ...cookie, ...headers } }
+    if (form) init.body = form
+    else if (body !== undefined) init.body = typeof body === 'string' ? body : JSON.stringify(body)
+    const before = live.db.count
+    const response = await live.worker.fetch(new Request(`http://localhost${url}`, init), live.env, { waitUntil: (p) => { waits.push(Promise.resolve(p).catch(() => {})) }, passThroughOnException() {} })
+    const text = await response.text()
+    while (waits.length) await waits.shift()
+    let json = null
+    try { json = JSON.parse(text) } catch { /* not JSON */ }
+    return { status: response.status, json, text, headers: response.headers, statements: live.db.count - before }
+  }
+  world.send = send
+  world.rows = (sql, ...bind) => { let s = statementCache.get(sql); if (!s) { s = raw.prepare(sql); statementCache.set(sql, s) } return s.all(...bind) }
+  world.row = (sql, ...bind) => world.rows(sql, ...bind)[0]
+  world.exec = (sql) => raw.exec(sql)
+  world.stockWrite = (fn) => {
+    if (!raw.isTransaction) return seedStockFixture(raw, fn)
+    raw.exec("INSERT INTO system_flags(key,value) SELECT 'stock_transaction_permit',value FROM system_flags WHERE key='stock_schema_epoch'")
+    try { return fn() } finally { raw.exec("DELETE FROM system_flags WHERE key='stock_transaction_permit'") }
+  }
+  world.fresh = () => { live = instance() }
+  world.live = () => live
+  world.signIn = (name, userId) => {
+    const token = `tok-${name}-${sha256(name).slice(0, 12)}`
+    world.tokens[name] = token
+    world.users[name] = userId
+    raw.prepare("INSERT INTO user_sessions(user_id,token_hash,device_name,device_tz,expires_at,last_seen_at) VALUES(?,?,'Test Device','Asia/Phnom_Penh','2099-01-01T00:00:00.000Z',datetime('now'))").run(userId, sha256(token))
+  }
+
+  // The Worker seeds its organization, branches, roles and first administrator on the first request.
+  const first = await send('GET', '/api/settings', undefined, { as: null })
+  assert.ok(first.status < 500, `the Worker did not start: ${first.status} ${first.text.slice(0, 300)} ${logs.map((l) => l[1]).join('\n').slice(0, 2000)}`)
+  const admin = world.row("SELECT id FROM users WHERE username='admin'")
+  assert.ok(admin, 'the Worker seeds the first administrator')
+  raw.prepare('UPDATE users SET must_change_password=0 WHERE id=?').run(admin.id)
+  world.signIn('admin', admin.id)
+  const organization = world.row('SELECT id FROM organizations ORDER BY id LIMIT 1')
+  for (const [name, { role = `r_${name}`, permissions = {} }] of Object.entries(accounts)) {
+    let roleRow = world.row('SELECT id FROM roles WHERE code=?', role)
+    if (!roleRow) { raw.prepare('INSERT INTO roles(name,code,permissions) VALUES(?,?,?)').run(role, role, JSON.stringify(permissions)); roleRow = world.row('SELECT id FROM roles WHERE code=?', role) }
+    raw.prepare("INSERT INTO users(username,name,password,role_id,permissions,is_active,organization_id) VALUES(?,?,'x',?,'{}',1,?)").run(name, name, roleRow.id, organization?.id ?? null)
+    world.signIn(name, world.row('SELECT id FROM users WHERE username=?', name).id)
+  }
+  if (seed) seedStockFixture(raw, () => seed(world))
+  world.fresh()
+
+  /** Everything `fn` does, on a fresh Worker, is taken back afterwards. */
+  world.run = async (fn) => {
+    raw.exec('BEGIN')
+    world.fresh()
+    logs.length = 0
+    try { return await fn(world) } finally { raw.exec('ROLLBACK') }
+  }
+  world.dispose = () => { statementCache.clear(); raw.close() }
+  return world
+}
+
+module.exports = { createExactWorld, ADMIN_PASSWORD, sha256 }
