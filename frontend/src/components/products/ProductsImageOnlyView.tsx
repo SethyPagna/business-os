@@ -794,7 +794,7 @@ export default function ProductsImageOnlyView() {
                               code ("08242026") next to real dd/mm/yyyy dates --
                               exactly what batchDisplayLabel exists to prevent. */}
                           {batchDisplayLabel({ id: batch.id, lot_code: batch.lotCode, received_at: batch.receivedAt, batch_number: batch.batchNumber }, t('batch') || 'Received date')}
-                          {batch.expiryDate ? <span className="ml-1 text-gray-400">exp {fmtDateOnly(batch.expiryDate)}</span> : null}
+                          {batch.expiryDate ? <span className="ml-1 text-gray-400">{t('expiry_date') || 'Expiry date'} {fmtDateOnly(batch.expiryDate)}</span> : null}
                         </span>
                         <span className="flex-shrink-0 text-gray-500 dark:text-gray-400">{batch.branchName}: {Number(batch.quantity || 0)}</span>
                       </div>
@@ -803,11 +803,6 @@ export default function ProductsImageOnlyView() {
                 )}
               </div>
             ) : null}
-            <div className="flex justify-end">
-              <button type="button" className="btn-secondary text-sm" onClick={() => setDetailsProduct(null)}>
-                {t('close') || 'Close'}
-              </button>
-            </div>
           </div>
         </Modal>
       ) : null}

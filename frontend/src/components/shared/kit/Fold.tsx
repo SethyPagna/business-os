@@ -2,6 +2,7 @@ import X from 'lucide-react/dist/esm/icons/x.js'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { listOwnsEscape } from '../useDialogKeyboard.ts'
+import { useVisualViewportInset } from '../../../utils/useVisualViewportInset.ts'
 import { useApp as useAppHook } from '../../../AppContext.tsx'
 
 // Same cast Modal.tsx/UnsavedChangesPrompt.tsx use -- Fold is a kit
@@ -113,25 +114,27 @@ function getFocusable(root: HTMLElement | null): HTMLElement[] {
 // overflow to the bottom edge.
 const FOLD_MIN_SPACE = 240
 const FOLD_VIEWPORT_MARGIN = 8
+// Room above the panel for its X.
+const FOLD_TOP_MARGIN = 56
 function placeAnchored(rect: DOMRect, panelWidth: number): CSSProperties {
   const gap = 8
   const margin = FOLD_VIEWPORT_MARGIN
   const viewportHeight = window.innerHeight
   const left = Math.max(margin, Math.min(rect.left, window.innerWidth - panelWidth - gap))
   const spaceBelow = viewportHeight - rect.bottom - gap * 2
-  const spaceAbove = rect.top - gap * 2
+  const spaceAbove = rect.top - gap - FOLD_TOP_MARGIN
   const base: CSSProperties = { position: 'fixed', left, zIndex: 'var(--z-fold)' }
   // The tallest a panel may be and still sit inside both margins.
-  const limit = Math.max(120, viewportHeight - margin * 2)
+  const limit = Math.max(120, viewportHeight - FOLD_TOP_MARGIN - margin)
   if (spaceBelow >= FOLD_MIN_SPACE || spaceBelow >= spaceAbove) {
     const maxHeight = Math.min(Math.max(120, spaceBelow), limit)
     // Never above the top margin, never so low that the panel's own height
     // would push its bottom past the bottom margin.
-    const top = Math.min(Math.max(margin, rect.bottom + gap), Math.max(margin, viewportHeight - margin - maxHeight))
+    const top = Math.min(Math.max(FOLD_TOP_MARGIN, rect.bottom + gap), Math.max(FOLD_TOP_MARGIN, viewportHeight - margin - maxHeight))
     return { ...base, top, maxHeight }
   }
   const maxHeight = Math.min(Math.max(120, spaceAbove), limit)
-  const bottom = Math.min(Math.max(margin, viewportHeight - rect.top + gap), Math.max(margin, viewportHeight - margin - maxHeight))
+  const bottom = Math.min(Math.max(margin, viewportHeight - rect.top + gap), Math.max(margin, viewportHeight - FOLD_TOP_MARGIN - maxHeight))
   return { ...base, bottom, maxHeight }
 }
 
@@ -143,6 +146,8 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
   }
   const panelWidth = size === 'lg' ? 448 : 320
   const panelRef = useRef<HTMLDivElement>(null)
+  // The phone sheet sits on the bottom edge, where an iPhone paints its keyboard.
+  useVisualViewportInset()
   // Did the current press start on the phone sheet's backdrop? A click also ends a press that began elsewhere.
   const pressedBackdropRef = useRef(false)
   const previouslyFocusedRef = useRef<HTMLElement | null>(null)
@@ -307,7 +312,7 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
   const node = isMobile ? (
     <div
       className="window-close-room fixed inset-0 z-[var(--z-fold)] flex items-end justify-center"
-      style={{ backgroundColor: 'var(--ui-backdrop)' }}
+      style={{ backgroundColor: 'var(--ui-backdrop)', paddingBottom: 'var(--kb-inset, 0px)' }}
       data-fold-backdrop
       onPointerDown={(event) => { pressedBackdropRef.current = event.target === event.currentTarget }}
       onClick={(event) => {
@@ -322,7 +327,7 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
         aria-modal="true"
         aria-label={typeof title === 'string' ? title : undefined}
         tabIndex={-1}
-        className={['window-close-above w-full rounded-t-[var(--ui-radius-lg)] bg-[var(--ui-surface)] shadow-[var(--ui-shadow-3)] flex flex-col', 'max-h-[85dvh]', className].join(' ').trim()}
+        className={['window-close-above w-full rounded-t-[var(--ui-radius-lg)] bg-[var(--ui-surface)] shadow-[var(--ui-shadow-3)] flex flex-col', 'max-h-[calc(85dvh-var(--kb-inset,0px))]', className].join(' ').trim()}
       >
         <div className="flex justify-center pt-2">
           <span className="h-1 w-9 rounded-full bg-[var(--ui-line-2)]" aria-hidden="true" />
@@ -350,8 +355,8 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
       <div className="flex min-w-0 items-center gap-2 border-b border-[var(--ui-line)] px-3 py-2">
         <h3 className={FOLD_TITLE_CLASS}>{title}</h3>
         {actions}
-        <button type="button" onClick={onClose} aria-label={tr('close', 'Close')} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--ui-radius)] text-[var(--ui-ink-2)] hover:bg-[var(--ui-surface-2)]">
-          <X className="h-3.5 w-3.5" aria-hidden="true" />
+        <button type="button" onClick={onClose} aria-label={tr('close', 'Close')} className="window-close">
+          <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2.5">{children}</div>

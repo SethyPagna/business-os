@@ -79,7 +79,6 @@ for (const language of ['en', 'km']) {
       attempted: { notes: 'My description <script>keep as text</script>', location: '', is_default: false },
       current: { id: 27, name: 'Old Shop', location: null, notes: 'Saved description', is_default: true, updated_at: '2026-10-03T00:00:00Z' },
       expectedUpdatedAt: '2026-10-03T00:00:00Z', actualUpdatedAt: null })
-    assert(html.includes(messages.dismiss), 'Dismiss must use the selected language')
     for (const key of ['write_conflict_title', 'write_conflict_older_version', 'write_conflict_latest_loaded',
       'write_conflict_expected_version', 'write_conflict_latest_version', 'write_conflict_comparison',
       'write_conflict_your_edit', 'write_conflict_current_saved', 'write_conflict_details', 'write_conflict_reload_latest',
@@ -136,10 +135,9 @@ for (const language of ['en', 'km']) {
     const { tree, calls, messages } = render(language, { entity: 'branch', current: { notes: 'Saved' } })
     assert.equal(tree.props.unsavedChanges, 'read-only'); assert.equal(tree.props.size, 'lg')
     const buttons = nodes(tree).filter(node => node.type === 'button')
-    assert.equal(buttons.length, 2)
-    assert.equal(text(buttons[0]), messages.dismiss)
-    buttons[0].props.onClick(); buttons[1].props.onClick(); tree.props.onClose()
-    assert.deepEqual(calls, ['close', 'reload', 'close'])
+    assert.equal(buttons.length, 1, 'Reload only: the window X is the way out')
+    buttons[0].props.onClick(); tree.props.onClose()
+    assert.deepEqual(calls, ['reload', 'close'])
     assert.equal(render(language, null).html, '')
   })
   check(`${language}: distinct fields keep unique React identities when their translated labels match`, () => {

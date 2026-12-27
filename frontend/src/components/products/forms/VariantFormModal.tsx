@@ -313,6 +313,7 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
       title={`${t('add_variant_to') || 'Add Variant to:'} ${parent.name}`}
       onClose={onClose}
       size="lg"
+      closeDisabled={saving}
       unsavedChanges={{ dirty: formDirty }}>
       <div className="space-y-4">
         <div className="rounded-lg bg-blue-50 p-3 text-xs text-blue-700 dark:bg-blue-900/20 dark:text-blue-300">
@@ -387,24 +388,6 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
             />
           </div>
 
-          {canViewCosts || canEditCosts ? <div className="min-w-0">
-            <label htmlFor="variant-form-cost-price" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-              {t('cost_price_usd') || `Cost Price (${usdSymbol})`}
-            </label>
-            <input
-              id="variant-form-cost-price"
-              name="variant_cost_price_usd"
-              className="input min-h-11 min-w-0"
-              type="text"
-              inputMode="decimal"
-              autoComplete="off"
-              disabled={!canEditCosts}
-              placeholder={tr('cost_input_unknown_placeholder', 'Unknown — enter cost', 'មិនស្គាល់ — បញ្ចូលថ្លៃដើម')}
-              value={form.cost_price_usd ?? ''}
-              onChange={(event) => setNumeric('cost_price_usd', event.target.value)}
-            />
-          </div> : null}
-
           <div className="min-w-0">
             <label htmlFor="variant-form-selling-price" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
               {t('selling_price_usd') || `Selling price (${usdSymbol})`}
@@ -452,6 +435,24 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
               onChange={(event) => setNumeric('wholesale_price_khr', event.target.value)}
             />
           </div>
+
+          {canViewCosts || canEditCosts ? <div className="min-w-0">
+            <label htmlFor="variant-form-cost-price" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
+              {t('cost_price_usd') || `Cost Price (${usdSymbol})`}
+            </label>
+            <input
+              id="variant-form-cost-price"
+              name="variant_cost_price_usd"
+              className="input min-h-11 min-w-0"
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
+              disabled={!canEditCosts}
+              placeholder={tr('cost_input_unknown_placeholder', 'Unknown — enter cost', 'មិនស្គាល់ — បញ្ចូលថ្លៃដើម')}
+              value={form.cost_price_usd ?? ''}
+              onChange={(event) => setNumeric('cost_price_usd', event.target.value)}
+            />
+          </div> : null}
 
           <div className="min-w-0">
             <label htmlFor="variant-form-stock" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -501,7 +502,6 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
           <button type="button" className="btn-primary min-h-11 flex-1" onClick={handleSave} disabled={saving}>
             {saving ? (t('saving') || 'Saving...') : (t('add_variant') || 'Add Variant')}
           </button>
-          <button type="button" className="btn-secondary min-h-11" onClick={onClose} disabled={saving}>{t('cancel') || 'Cancel'}</button>
         </div>
       </div>
     </Modal>

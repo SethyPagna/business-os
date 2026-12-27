@@ -331,6 +331,8 @@ export default function ReceiptSettings() {
   const [defaultFooter, setDefaultFooter] = useState<string>('')
   const [activeSection, setActiveSection] = useState<SectionId>('fields')
   const [previewOpen, setPreviewOpen]     = useState(false)
+  // EN / KM / Both above the receipt only changes what is looked at; the printed language is set under Language.
+  const [previewLanguage, setPreviewLanguage] = useState<string | null>(null)
   const [saving, setSaving]               = useState(false)
 
   const previewTargetRef = useRef<HTMLDivElement | null>(null)
@@ -412,10 +414,27 @@ export default function ReceiptSettings() {
   ]
   const appliedReceiptConfig = useMemo(() => buildAppliedReceiptConfig({ settings, template: tpl }), [settings, tpl])
   const typedPreviewTargetRef = previewTargetRef as RefObject<HTMLElement | null>
+  const shownLanguage = previewLanguage || tpl.receipt_language || 'en'
+  const previewTemplate = previewLanguage ? { ...appliedReceiptConfig.template, receipt_language: previewLanguage } as ReceiptTemplate : appliedReceiptConfig.template
 
   return (
     <ErrorBoundary>
     <div className="flex min-h-0 flex-1 flex-col bg-gray-50 dark:bg-zinc-950 lg:h-[calc(100dvh-3.5rem)] lg:overflow-hidden lg:flex-row">
+
+      {/* PC: the sections stand in a list at the far left. */}
+      <nav aria-label={t('sections') || 'Sections'} className="hidden w-[148px] shrink-0 flex-col gap-1 overflow-y-auto border-r border-gray-200 p-2 dark:border-gray-800 xl:flex">
+        {SECTIONS.map((section) => {
+          const Icon = section.icon
+          const selected = activeSection === section.id
+          return (
+            <button key={section.id} type="button" aria-current={selected ? 'page' : undefined} onClick={() => setActiveSection(section.id)}
+              className={`flex min-h-10 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm leading-snug ${selected ? 'bg-blue-50 font-semibold text-blue-700 dark:bg-blue-900/30 dark:text-blue-300' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-zinc-900'}`}>
+              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="min-w-0">{section.label}</span>
+            </button>
+          )
+        })}
+      </nav>
 
       {/* ?€?€ Editor panel ?€?€ */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-gray-50 dark:bg-zinc-950">
@@ -424,10 +443,10 @@ export default function ReceiptSettings() {
             Tabs stay scrollable (min-w-0 + overflow-x-auto); the button
             group is flex-shrink-0 so it never gets squeezed off-screen. */}
         <div
-          className="sticky top-0 z-20 mb-4 flex items-center gap-2 border-b border-gray-200 bg-gray-50 px-4 pb-1 pt-4 dark:border-gray-800 dark:bg-zinc-950 sm:px-6 sm:pt-6"
+          className="sticky top-0 z-20 mb-3 flex items-center justify-end gap-2 border-b border-gray-200 bg-gray-50 px-3 pb-1 pt-3 dark:border-gray-800 dark:bg-zinc-950"
           title={t('rs_auto_save_hint') || 'Toggle any field on/off. All changes auto-save and apply instantly to the live preview and to receipts printed from POS & Sales.'}
         >
-          <ChipRail label={t('sections') || 'Sections'} className="min-w-0 flex-1 pb-3 lg:flex-wrap lg:overflow-visible">
+          <ChipRail label={t('sections') || 'Sections'} className="min-w-0 flex-1 pb-3 xl:hidden">
             {SECTIONS.map((section) => {
               const Icon = section.icon
               return (
@@ -459,7 +478,7 @@ export default function ReceiptSettings() {
           </div>
         </div>
 
-        <div className="page-scroll px-4 pb-24 sm:px-6 sm:pb-6">
+        <div className="page-scroll px-3 pb-24 sm:pb-3">
 
           {activeSection === 'fields' && (
             <AllFieldsPanel tpl={tpl} setT={setT} />
@@ -634,25 +653,25 @@ export default function ReceiptSettings() {
         <div className="flex flex-shrink-0 items-center justify-between border-b border-gray-200 bg-gray-100 p-4 dark:border-gray-800 dark:bg-zinc-900">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-gray-800 dark:text-white">
             <Eye className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-            {t('live_preview')}
+            {t('preview')}
           </h2>
           <div className="flex gap-1">
             {RECEIPT_LANGUAGE_OPTIONS.map((option) => (
-              <button key={option.value} onClick={() => setT('receipt_language', option.value)}
-                className={`px-2.5 py-1 text-xs rounded-md font-medium ${(tpl.receipt_language || 'en') === option.value ? 'bg-blue-600 text-white' : 'bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
+              <button key={option.value} type="button" aria-pressed={shownLanguage === option.value} onClick={() => setPreviewLanguage(option.value)}
+                className={`px-2.5 py-1 text-xs rounded-md font-medium ${shownLanguage === option.value ? 'bg-blue-600 text-white' : 'bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
                 {t(option.labelKey) || option.label}
               </button>
             ))}
           </div>
         </div>
         <div ref={previewTargetRef} className="min-h-0 flex-1 overflow-auto overscroll-contain p-4">
-          <ReceiptPreview tpl={appliedReceiptConfig.template} settings={appliedReceiptConfig.settings} />
+          <ReceiptPreview tpl={previewTemplate} settings={appliedReceiptConfig.settings} />
         </div>
       </div>
 
       {previewOpen && (
-        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 lg:hidden sm:items-center" onClick={() => setPreviewOpen(false)}>
-          <div className="bg-gray-100 dark:bg-gray-900 rounded-t-2xl sm:rounded-2xl w-full sm:w-96 max-h-modal-85 flex flex-col pb-[env(safe-area-inset-bottom)] sm:pb-0" onClick={e => e.stopPropagation()}>
+        <div className="window-close-room fixed inset-0 z-40 flex items-end justify-center bg-black/50 lg:hidden sm:items-center" onClick={() => setPreviewOpen(false)}>
+          <div className="bg-gray-100 dark:bg-gray-900 window-close-above rounded-t-2xl sm:rounded-2xl w-full sm:w-96 max-h-modal-85 flex flex-col pb-[env(safe-area-inset-bottom)] sm:pb-0" onClick={e => e.stopPropagation()}>
             <div className="p-2 pl-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between gap-2">
               <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold leading-relaxed text-gray-800 dark:text-white">
                 <Eye className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
@@ -666,18 +685,18 @@ export default function ReceiptSettings() {
                     heading: t('language') || 'Language',
                     items: RECEIPT_LANGUAGE_OPTIONS.map((option) => ({
                       label: t(option.labelKey) || option.label,
-                      checked: (tpl.receipt_language || 'en') === option.value,
-                      onSelect: () => setT('receipt_language', option.value),
+                      checked: shownLanguage === option.value,
+                      onSelect: () => setPreviewLanguage(option.value),
                     })),
                   }]}
                 >
                   <MoreHorizontal className="h-5 w-5" />
                 </ActionListMenu>
-                <button type="button" onClick={() => setPreviewOpen(false)} className="flex h-11 w-11 items-center justify-center text-gray-400 hover:text-gray-700 dark:hover:text-white" aria-label={t('close_preview') || 'Close preview'}><X className="h-5 w-5" /></button>
+                <button type="button" onClick={() => setPreviewOpen(false)} className="window-close" aria-label={t('close_preview') || 'Close preview'}><X className="h-5 w-5" aria-hidden="true" /></button>
               </div>
             </div>
             <div ref={previewTargetRef} className="min-h-0 flex-1 overflow-auto overscroll-contain p-4">
-              <ReceiptPreview tpl={appliedReceiptConfig.template} settings={appliedReceiptConfig.settings} />
+              <ReceiptPreview tpl={previewTemplate} settings={appliedReceiptConfig.settings} />
             </div>
           </div>
         </div>

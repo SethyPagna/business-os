@@ -11,6 +11,7 @@ import X from 'lucide-react/dist/esm/icons/x.js'
 import Maximize2 from 'lucide-react/dist/esm/icons/maximize-2.js'
 import { useApp as useAppHook } from '../../app/AppContextCore.tsx'
 import { useMobileSectionNavMode } from '../../utils/sectionNavPreference.ts'
+import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import { useBottomActionBarVisible } from '../../utils/bottomActionBar.ts'
 import { noteDisplayTitle } from '../notes/useNotesController.ts'
 import { useNotes } from '../notes/NotesContext.tsx'
@@ -236,6 +237,8 @@ export default function NotesWidget() {
   } = useNotes()
 
   const [open, setOpen] = useState(false)
+  // A phone keyboard moves the open note up and shortens it (--kb-inset in the panel style).
+  useVisualViewportInset()
   const [mobileView, setMobileView] = useState<'list' | 'editor'>('list')
   const [dragPos, setDragPos] = useState<DragPos | null>(() => readDragPos())
   const [size, setSize] = useState<PanelSize | null>(() => readSize())
@@ -548,11 +551,11 @@ export default function NotesWidget() {
     <div
       ref={panelRef}
       style={{
-        ...(dragPos ? { left: `${dragPos.left}px`, top: `${dragPos.top}px` } : undefined),
+        ...(dragPos ? { left: `${dragPos.left}px`, top: `max(min(${dragPos.top}px, 0.5rem), calc(${dragPos.top}px - var(--kb-inset, 0px)))` } : undefined),
         width: `${size?.width ?? DEFAULT_WIDTH}px`,
         height: `${size?.height ?? DEFAULT_HEIGHT}px`,
         maxWidth: 'calc(100vw - 1rem)',
-        maxHeight: 'calc(100vh - 1rem)',
+        maxHeight: 'calc(100 * var(--app-vh, 1vh) - 1rem - var(--kb-inset, 0px))',
       }}
       className={`pointer-events-none fixed z-[1001] flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 ${isDragging || isResizing ? 'transition-none' : ''} ${!dragPos ? 'left-6 top-1/2 -translate-y-1/2' : ''}`}
     >

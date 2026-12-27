@@ -126,6 +126,7 @@ const broadcastStub = { broadcast: async () => {} }
 const authStub = { requireAuth: async (c, next) => { await next() } }
 
 const inventoryMod = loadReal('routes/inventory.ts', {
+  '../lib/businessDateWindow': loadReal('lib/businessDateWindow.ts'),
   '../lib/catalogCostRecompute': catalogCostMod,
   '../lib/continuousReadWindow': loadReal('lib/continuousReadWindow.ts'),
   '../lib/db': dbOverride,
@@ -668,6 +669,15 @@ async function run() {
     assert.equal(replay.status, 409)
     assert.equal((await jsonOf(replay)).code, 'stock_request_partially_applied')
     console.log('PASS admission after an earlier committed batch returns unknown and retains durable dedup')
+  }
+  // The add route refuses a received date ahead and an unreadable expiry before any write.
+  for (const [extra, code] of [[{ receivedDate: '2099-01-01' }, 'date_in_future'], [{ expiryDate: '05/01/2027' }, 'invalid_expiry_date']]) {
+    const db = freshDb()
+    const response = await runAdjustAction(makeContext(db), { ...addBody(`stockline_dates_${code}`), ...extra })
+    assert.equal(response.status, 400)
+    assert.equal((await jsonOf(response)).code, code)
+    assert.equal(movementCount(db), 0)
+    console.log(`PASS add refused: ${code}`)
   }
   console.log('\nAll stock mutation receipt assertions passed')
 }
