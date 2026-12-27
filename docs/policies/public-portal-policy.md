@@ -6,7 +6,7 @@ Wording revised 20 Nov 2026: Translation section in the Privacy Policy, four new
 
 Wording revised 27 Dec 2026: the owner's Khmer corrections, with "Cookie" written in Latin letters. The "Last updated" date is now 27 Dec 2026 (`PORTAL_LEGAL_LAST_UPDATED_ISO = '2026-12-27'`); the consent version did not move.
 
-Wording revised 28 Dec 2026: "How long we keep it" says that an earlier name, phone number or address stays in the record of changes. The "Last updated" date is now 28 Dec 2026 (`PORTAL_LEGAL_LAST_UPDATED_ISO = '2026-12-28'`); the consent version did not move.
+Wording revised 28 Dec 2026: "How long we keep it" says that an earlier name, phone number or address stays in the record of changes and on past purchases. The "Last updated" date is now 28 Dec 2026 (`PORTAL_LEGAL_LAST_UPDATED_ISO = '2026-12-28'`); the consent version did not move.
 
 ## Confirmed seller details
 

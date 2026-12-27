@@ -248,8 +248,8 @@ assert.match(PORTAL_LEGAL_EN.portal_legal_terms_ip_b, /belong to their owners[\s
 assert.match(PORTAL_LEGAL_KM.portal_legal_terms_ip_b, /ម្ចាស់សិទ្ធិ[\s\S]*សូមទាក់ទងហាង/)
 // Short and plain: the text may not grow past the 30 Sep rewrite plus the picture-review disclosure, the 7-day returns section, the age-16 wording and the assistant provider section and the one sentence that says translation is paused while signed in. Owner, 21 Nov 2026: the translator-safe rewording says each fact in a full short sentence (no clause chains), which costs 145 words: 1,217 English words now, and the cap moved with it.
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length
-// 1232 since 28 Dec 2026: plus the one sentence that says earlier contact details stay in the record of changes (15 words).
-assert.ok(words(privacyEn) + words(termsEn) <= 1232,`privacy + terms run ${words(privacyEn) + words(termsEn)} English words; keep them short`)
+// 1237 since 28 Dec 2026: plus the one sentence that says earlier contact details stay in the record of changes and on past purchases (20 words).
+assert.ok(words(privacyEn) + words(termsEn) <= 1237,`privacy + terms run ${words(privacyEn) + words(termsEn)} English words; keep them short`)
 
 // Page keys
 assert.equal(isLegalPageKey('privacy'), true)
