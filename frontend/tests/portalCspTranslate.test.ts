@@ -64,8 +64,8 @@ check('the policy stays report-only', () => {
 
 check('the Google Translate hosts are allowed exactly where the widget needs them', () => {
   assert.deepEqual(allowedBy('connect-src'), ["'self'", 'https://translate.googleapis.com', 'https://translate-pa.googleapis.com'])
-  assert.deepEqual(allowedBy('script-src'), ["'self'", "'unsafe-inline'", 'https://translate.google.com', 'https://translate.googleapis.com', 'https://www.gstatic.com'])
-  assert.deepEqual(allowedBy('style-src'), ["'self'", "'unsafe-inline'", 'https://www.gstatic.com'])
+  assert.deepEqual(allowedBy('script-src'), ["'self'", "'unsafe-inline'", 'https://translate.google.com', 'https://translate.googleapis.com', 'https://translate-pa.googleapis.com', 'https://www.gstatic.com'])
+  assert.deepEqual(allowedBy('style-src'), ["'self'", "'unsafe-inline'", 'https://translate.googleapis.com', 'https://www.gstatic.com'])
   const frames = allowedBy('frame-src')
   assert.ok(frames.includes('https://translate.google.com') && frames.includes('https://translate.googleapis.com'), frames.join(' '))
 })
@@ -78,7 +78,8 @@ check('the two-click store map frame and every Maps host are still allowed', () 
 check('nothing else is opened up: images, media, default and ancestors are unchanged', () => {
   assert.deepEqual(allowedBy('default-src'), ["'self'"])
   assert.deepEqual(allowedBy('img-src'), ["'self'", 'data:', 'blob:', 'https:'])
-  assert.deepEqual(allowedBy('media-src'), ["'self'", 'blob:'])
+  // An About block may show a video of another site, as it may show such a picture.
+  assert.deepEqual(allowedBy('media-src'), ["'self'", 'blob:', 'https:'])
   assert.deepEqual(allowedBy('frame-ancestors'), ["'self'"])
 })
 

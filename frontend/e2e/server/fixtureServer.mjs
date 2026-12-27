@@ -51,6 +51,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, existsSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { declaredPolicy, htmlWithPolicy, strictPolicy } from '../../build/pagePolicy.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const frontendDir = path.resolve(here, '..', '..')
@@ -321,7 +322,9 @@ function sendFile(res, filePath, extraHeaders = {}) {
  * how the app boots.
  */
 function sendIndexHtml(res, swGeneration) {
-  const source = readDistFile(path.join(distDir, 'index.html')).toString('utf8')
+  const built = readDistFile(path.join(distDir, 'index.html')).toString('utf8')
+  const policy = res.getHeader('Content-Security-Policy')
+  const source = policy ? htmlWithPolicy(built, String(policy)) : built
   const body = swGeneration === 0
     ? source
     : source.replace('<head>', `<head><meta name="e2e-build-generation" content="${swGeneration}">`)
@@ -914,10 +917,22 @@ function readJsonBody(req, done) {
   })
 }
 
+/**
+ * The page policy, enforced (build/pagePolicy.ts), for a browser context that carries the cookie `e2e_page_policy=block`.
+ * The shipped build only reports it, so the suite would otherwise first meet a blocked script on the day the switch is
+ * turned on. Same two places as in a 'block' build: the tag in the document, and the header on every static file.
+ */
+function enforcedPolicy(req) {
+  if (!/(?:^|;\s*)e2e_page_policy=block(?:;|$)/.test(req.headers.cookie || '')) return null
+  return strictPolicy(declaredPolicy(readFileSync(path.join(frontendDir, 'public', '_headers'), 'utf8')), readDistFile(path.join(distDir, 'index.html')).toString('utf8'))
+}
+
 const server = createServer((req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
   const pathname = url.pathname.replace(/\/{2,}/g, '/')
   requestLog.push({ method: req.method, path: pathname, at: Date.now() })
+  const policy = pathname.startsWith('/api/') || pathname.startsWith('/__e2e/') ? null : enforcedPolicy(req)
+  if (policy) res.setHeader('Content-Security-Policy', policy)
 
   // --- control surface ---
   if (pathname === '/__e2e/state') {

@@ -46,7 +46,7 @@ globals.document = {
 
 const { appFontFaceCss } = await import('../src/utils/printSurface.ts')
 const { buildPrintablePreviewDocument } = await import('../src/utils/printReceipt.ts')
-const { buildPrintDocument } = await import('../src/utils/exportOptions.ts')
+const { buildPrintDocument, printWindowWhenReady } = await import('../src/utils/exportOptions.ts')
 
 await check('the print document gets every @font-face rule the app has, and nothing else', () => {
   const css = appFontFaceCss()
@@ -88,11 +88,9 @@ await check('the report and list print document embeds those rules too', () => {
     'the Khmer names in the list print with the app font, not a system fallback')
 })
 
-// Its print window prints itself on load. Declaring the font is not enough if
-// print() runs before the font has arrived, so the script waits for it.
+// The app prints that window once it has loaded. Declaring the font is not
+// enough if print() runs before the font has arrived, so it waits for it.
 function runListPrintScript(fontsReady: Promise<void>) {
-  const html = buildPrintDocument({ title: 'Products', headers: ['Name'], rows: [{ Name: 'ផលិតផល' }] })
-  const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] || ''
   const timers: Array<{ ms: number; fn: () => void }> = []
   const run = {
     printed: 0,
@@ -105,11 +103,12 @@ function runListPrintScript(fontsReady: Promise<void>) {
     },
   }
   const fakeWindow = {
+    document: { readyState: 'loading', fonts: { ready: fontsReady } },
     addEventListener: (type: string, fn: () => void) => { if (type === 'load') run.onLoad = fn },
     print: () => { run.printed += 1 },
+    setTimeout: (fn: () => void, ms: number) => { timers.push({ fn, ms }) },
   }
-  const fakeSetTimeout = (fn: () => void, ms: number) => { timers.push({ fn, ms }) }
-  new Function('window', 'document', 'setTimeout', script)(fakeWindow, { fonts: { ready: fontsReady } }, fakeSetTimeout)
+  printWindowWhenReady(fakeWindow as unknown as Window)
   return run
 }
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve))

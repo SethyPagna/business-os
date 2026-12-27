@@ -9,6 +9,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import tailwindcss from 'tailwindcss'
 import { neutralPrimitiveChunk } from './build/chunkBoundaries.ts'
+import { PAGE_POLICY_MODE, declaredPolicy, headersWithPolicy, htmlWithPolicy, strictPolicy } from './build/pagePolicy.ts'
 
 function readGitRevision(): string {
   if (process.env.BUSINESS_OS_BUILD_REVISION) return process.env.BUSINESS_OS_BUILD_REVISION
@@ -540,6 +541,27 @@ function deferRenderBlockingStylesheets(): Plugin {
 }());`)}</script>`
         return nextHtml.replace('</head>', `\n ${activationScript}\n <noscript>${noscriptLinks}</noscript>\n </head>`)
       },
+    },
+  }
+}
+
+// Which code this build's own index.html may run (build/pagePolicy.ts). Last
+// in the list, so it sees every inline script the plugins above put in.
+function applyPagePolicy(): Plugin {
+  const readHeaders = () => readFileSync(path.join(__dirname, 'public', '_headers'), 'utf8')
+  return {
+    name: 'business-os-page-policy',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html: string): string {
+        return PAGE_POLICY_MODE === 'block' ? htmlWithPolicy(html, strictPolicy(declaredPolicy(readHeaders()), html)) : html
+      },
+    },
+    writeBundle(options): void {
+      const outDir = path.resolve(options.dir || 'dist')
+      const policy = strictPolicy(declaredPolicy(readHeaders()), readFileSync(path.join(outDir, 'index.html'), 'utf8'))
+      writeFileSync(path.join(outDir, '_headers'), headersWithPolicy(readHeaders(), policy, PAGE_POLICY_MODE), 'utf8')
     },
   }
 }
@@ -1184,7 +1206,7 @@ function manualChunks(id: string): string | undefined {
 }
 
 export default defineConfig({
-  plugins: [react(), inlinePublicRuntimeScripts(), fixCrossorigin(), emitBuildManifest(), injectRouteAwareModulePreloads(), deferRenderBlockingStylesheets()],
+  plugins: [react(), inlinePublicRuntimeScripts(), fixCrossorigin(), emitBuildManifest(), injectRouteAwareModulePreloads(), deferRenderBlockingStylesheets(), applyPagePolicy()],
 
   build: {
     outDir: 'dist',

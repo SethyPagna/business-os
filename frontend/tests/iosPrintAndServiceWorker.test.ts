@@ -155,8 +155,8 @@ check('a missing window selects the iframe print path', () => {
     'the iframe path re-measures the roll length inside the actual print document, right before print()')
   assert.match(body, /buildPrintablePreviewDocument\(layout, options\)/, 'the iframe gets the SAME document, stylesheet included')
   const exportBody = functionBody(exportOptions, 'export function openPrintExport', '\n}')
-  assert.match(exportBody, /printHtmlInHiddenFrame\(buildPrintDocument\(\{ \.\.\.input, autoPrint: false \}\), \{ canPrint \}\)/,
-    'the frame prints the document itself, so it must not also self-print')
+  assert.match(exportBody, /printHtmlInHiddenFrame\(buildPrintDocument\(input\), \{ canPrint \}\)/, 'the frame prints the same document')
+  assert.doesNotMatch(functionBody(exportOptions, 'export function buildPrintDocument', '\n}'), /<script/, 'and the document never prints itself as well')
 })
 
 check('the iframe path waits for assets, prints, and cleans up everywhere', () => {

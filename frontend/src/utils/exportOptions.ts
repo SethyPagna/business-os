@@ -85,7 +85,7 @@ function escapeHtml(value: unknown): string {
 
 // The printable document. Kept as a pure string builder so the test can
 // assert structure + escaping without a window.
-export function buildPrintDocument({ title, subtitle, headers, rows, autoPrint = true, language, metadata = [], numericHeaders = [], totals, landscape }: {
+export function buildPrintDocument({ title, subtitle, headers, rows, language, metadata = [], numericHeaders = [], totals, landscape }: {
   title: string
   subtitle?: string
   headers: string[]
@@ -95,11 +95,6 @@ export function buildPrintDocument({ title, subtitle, headers, rows, autoPrint =
   numericHeaders?: string[]
   totals?: Record<string, unknown>
   landscape?: boolean
-  // The window path relies on the document printing itself once it has
-  // loaded. The hidden-frame path must NOT: printHtmlInHiddenFrame waits for
-  // fonts and images and then prints the frame itself, and two print() calls
-  // on one document mean two print sheets on iOS.
-  autoPrint?: boolean
 }): string {
   const headCells = headers.map((header) => `<th>${escapeHtml(header)}</th>`).join('')
   const cells = (row: Record<string, unknown>, tag = 'td') => headers.map(header => `<${tag}${numericHeaders.includes(header) ? ' class="numeric"' : ''}>${escapeHtml(row[header])}</${tag}>`).join('')
@@ -128,20 +123,34 @@ ${metadata.map(line => `<p class="meta">${escapeHtml(line)}</p>`).join('\n')}
 ${bodyRows}
 ${totals ? `<tr class="totals">${cells(totals)}</tr>` : ''}
 </tbody></table>
-${autoPrint ? `<script>window.addEventListener('load', function () {
-  // Print once the declared fonts have loaded (or after the same wait the
-  // hidden-frame path allows), so the Khmer text prints in the app font.
-  var print = function () { setTimeout(function () {
-    try {
-      if (window.__bosCanPrint && !window.__bosCanPrint()) { document.body.textContent = ''; window.close(); return; }
-    } catch (_) { document.body.textContent = ''; window.close(); return; }
-    window.print();
-  }, 150); };
-  var fonts = document.fonts;
-  if (!fonts || !fonts.ready) return print();
-  Promise.race([fonts.ready, new Promise(function (resolve) { setTimeout(resolve, ${PRINT_FRAME_ASSET_TIMEOUT_MS}); })]).then(print, print);
-});</script>` : ''}
 </body></html>`
+}
+
+// Prints the window from here, as printReceipt.ts does, not from a script
+// inside the document: the page policy (build/pagePolicy.ts) runs no script
+// written into a document. It prints once the declared fonts have loaded (or
+// after the same wait the hidden-frame path allows), so the Khmer text prints
+// in the app font, and asks for the authority again right before printing.
+// The timers are the print window's: a phone pauses the page behind it.
+export function printWindowWhenReady(printWindow: Window, canPrint?: () => boolean): void {
+  const doc = printWindow.document
+  const print = () => {
+    printWindow.setTimeout(() => {
+      if (printWindow.closed) return
+      let allowed = true
+      try { allowed = !canPrint || canPrint() } catch { allowed = false }
+      if (allowed) return printWindow.print()
+      doc.body.textContent = ''
+      printWindow.close()
+    }, 150)
+  }
+  const waitForFonts = () => {
+    const fonts = (doc as Document & { fonts?: FontFaceSet }).fonts
+    if (!fonts?.ready) return print()
+    Promise.race([fonts.ready, new Promise((resolve) => { printWindow.setTimeout(resolve, PRINT_FRAME_ASSET_TIMEOUT_MS) })]).then(print, print)
+  }
+  if (doc.readyState === 'complete') waitForFonts()
+  else printWindow.addEventListener('load', waitForFonts, { once: true })
 }
 
 // Opens the printable document; the platform print dialog's "Save as PDF"
@@ -154,14 +163,14 @@ ${autoPrint ? `<script>window.addEventListener('load', function () {
 // alone meant "Print" did nothing at all on an iPhone or iPad. Returns false
 // only when neither surface exists, so the dialog can still tell the person
 // instead of failing silently.
-export function openPrintExport(input: Omit<Parameters<typeof buildPrintDocument>[0], 'autoPrint'>, canPrint?: () => boolean): boolean {
+export function openPrintExport(input: Parameters<typeof buildPrintDocument>[0], canPrint?: () => boolean): boolean {
   if (canPrint) { try { if (!canPrint()) return false } catch { return false } }
   const printWindow = openPrintPreviewWindow()
   if (printWindow) {
     printWindow.document.open()
-    if (canPrint) (printWindow as Window & { __bosCanPrint?: () => boolean }).__bosCanPrint = canPrint
     printWindow.document.write(buildPrintDocument(input))
     printWindow.document.close()
+    printWindowWhenReady(printWindow, canPrint)
     return true
   }
   if (typeof document === 'undefined' || !document.body) return false
@@ -169,7 +178,7 @@ export function openPrintExport(input: Omit<Parameters<typeof buildPrintDocument
   // synchronous menu action, and the frame prints (and cleans itself up) on
   // its own; a failure there is reported to the console rather than as a
   // false "blocked popup" message the person cannot act on.
-  void printHtmlInHiddenFrame(buildPrintDocument({ ...input, autoPrint: false }), { canPrint }).catch((error) => {
+  void printHtmlInHiddenFrame(buildPrintDocument(input), { canPrint }).catch((error) => {
     console.error('[exportOptions] print frame failed', error)
   })
   return true

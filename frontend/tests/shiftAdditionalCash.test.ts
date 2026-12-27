@@ -301,7 +301,7 @@ test('the CSV and the print carry the additional row as a zero line', () => {
   ])
   // The print goes through the SAME rows into the real document builder: a 0 must
   // survive as a printed 0 in its own table row, not be dropped or blanked.
-  const html = buildPrintDocument({ title: 'Shift Report · S-20261013-0807-Za', headers: table.headers, rows, autoPrint: false })
+  const html = buildPrintDocument({ title: 'Shift Report · S-20261013-0807-Za', headers: table.headers, rows })
   const tableRows = [...html.matchAll(/<tr>(.*?)<\/tr>/g)].map((match) => [...match[1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((cell) => cell[1])).filter((cells) => cells.length)
   assert.deepEqual(tableRows, [
     ['Registered cash', en.shift_registered_open, '10000', '10'],
