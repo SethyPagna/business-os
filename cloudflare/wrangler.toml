@@ -56,7 +56,7 @@ binding = "STATIC_ASSETS"
 # .cjs fails if they drift, because a path listed here without a handler there
 # 404s a whole page, and a handler there without a path here never runs.
 run_worker_first = [
-  "/api/*", "/uploads/*", "/health", "/ws", "/robots.txt", "/sitemap.xml",
+  "/api/*", "/uploads/*", "/health", "/health/ready", "/ws", "/robots.txt", "/sitemap.xml",
   # A deleted build chunk must 404 instead of being answered with the SPA
   # document (src/index.ts's /assets/* handler says why).
   "/assets/*",

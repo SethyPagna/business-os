@@ -81,7 +81,7 @@ import { readDataEpoch, readSwitchHeader } from './lib/readSwitches'
 import { loadPlanGrant, primePlan } from './lib/planPrime'
 import { callCountingMiddleware } from './lib/callCounting'
 import { phoneMaskResponses } from './lib/phoneMaskMiddleware'
-import { CRON_HEAVY, UNGATED_STEP_MIN_INTERVAL_MS } from './lib/cronRotation'
+import { CRON_HEAVY, CRON_STATE_KEY, UNGATED_STEP_MIN_INTERVAL_MS } from './lib/cronRotation'
 import type { RotationStep } from './lib/cronRotation'
 import { runScheduledDriveSyncStep } from './lib/driveSyncCron'
 import { dispatchCron } from './lib/cronDispatch'
@@ -94,7 +94,7 @@ import { installReviewAlerts } from './lib/reviewAlert'
 import { PendingActionIdempotencyError } from './lib/pendingActions'
 import { d1DailyLimitBody } from './lib/d1DailyLimit'
 import { databaseBlockedBody, databaseUnreachableBody } from './lib/d1DailyLimit'
-import { guardEnvDatabases } from './lib/db'
+import { getDb, guardEnvDatabases } from './lib/db'
 // Also registers the DB_BACKEND selector that lib/db.ts reads.
 import { databaseBackendRefusal } from './lib/sql/selectBackend'
 import { hideDatabaseText } from './lib/sql/databaseText'
@@ -652,6 +652,42 @@ app.use('/api/*', async (c, next) => {
 })
 
 app.get('/health', (c) => c.json({ status: 'ok', version: 'cloudflare-portal-bootstrap-20260728', time: new Date().toISOString() }))
+
+// For a watcher outside: /health answers without the database, this one does not. One primary-key read of the row the
+// 15-minute cron writes on every visit, so its age says that the database answers and that the timed jobs run.
+// Public, so only yes or no leaves it, and each isolate reads at most twice a minute. The ANSWER is kept, never the
+// pending read: a promise belongs to the request that made it (6.0.1048 review B1).
+const READY_KEEP_MS = 30_000
+const READY_WAIT_MS = 5_000
+let readiness: { at: number; ready: boolean } | null = null
+
+async function readReadiness(env: Env): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const read = async () => {
+    const row = await getDb(env).prepare("SELECT updated_at >= datetime('now', '-30 minutes') AS fresh FROM settings WHERE key = @key").get<{ fresh: number }>({ key: CRON_STATE_KEY })
+    return Number(row?.fresh) === 1
+  }
+  const tooLate = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), READY_WAIT_MS) })
+  try {
+    return await Promise.race([read(), tooLate])
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+app.get('/health/ready', async (c) => {
+  const now = Date.now()
+  let ready = readiness?.ready
+  if (ready === undefined || now - readiness!.at >= READY_KEEP_MS) {
+    // Claimed before the read, so callers that come meanwhile answer with the last result instead of reading too.
+    if (readiness) readiness.at = now
+    ready = await readReadiness(c.env)
+    readiness = { at: now, ready }
+  }
+  return c.json({ status: ready ? 'ready' : 'not ready' }, ready ? 200 : 503, { 'Cache-Control': 'no-store' })
+})
 
 // A full phone number leaves the Worker only for a signed-in staff session (lib/phoneAccess.ts canSeeFullPhones). Last of
 // the /api/* middleware and ahead of every route, so each c.json below is projected, cache hits and errors included.
