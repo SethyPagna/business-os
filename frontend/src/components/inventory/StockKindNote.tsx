@@ -4,7 +4,7 @@ import { isImeComposingKey } from '../../utils/imeComposition.ts'
 import { SCAN_GUARD_PROPS } from '../../utils/scannerWedge.ts'
 import { readStockKind, STOCK_KINDS, STOCK_NOTE_MAX, stockKindNoteGaps, type StockKind, type StockKindNoteAsks, type StockKindNoteValue } from '../../utils/stockKindNote.ts'
 
-type Translate = (key: string, fallbackEn?: string, fallbackKm?: string) => string
+type Translate = (key: string, fallbackEn: string, fallbackKm?: string) => string
 
 export type StockKindNoteProps = {
   value: StockKindNoteValue
