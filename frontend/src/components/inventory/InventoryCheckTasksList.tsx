@@ -5,13 +5,14 @@ import MoreVertical from 'lucide-react/dist/esm/icons/more-vertical.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import Smartphone from 'lucide-react/dist/esm/icons/smartphone.js'
 import User from 'lucide-react/dist/esm/icons/user.js'
-import type { InventoryCheckTask, InventoryCheckTasksAnswer } from '../../api/inventoryChecksTransport.ts'
+import type { InventoryCheckSession, InventoryCheckTask, InventoryCheckTasksAnswer } from '../../api/inventoryChecksTransport.ts'
+import { countWaiting, type OutsideCounts } from './useInventoryCheckOutsideCounts.ts'
 import { fmtDate, fmtDateTime24 } from '../../utils/formatters.ts'
 import FilterMenu, { type FilterSection } from '../shared/FilterMenu.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
 import Sentences from '../shared/Sentences.tsx'
 import SoleBranchLabel from '../shared/SoleBranchLabel.tsx'
-import { ProgressRing } from './InventoryCheckSessionsList.tsx'
+import { ProgressRing, SessionCounts } from './InventoryCheckSessionsList.tsx'
 import { isWaitingForApproval, taskStateChip, waitingText } from './inventoryCheckTaskApproval.ts'
 import { deviceCountsText, pickerText, progressOrAllText, removedText, reopenedText, taskName, taskNumberText, wideDateTime } from './inventoryCheckTaskText.ts'
 
@@ -106,7 +107,58 @@ function TaskRowActions({ task, t, busy, canWork, onApprove, onPickup, onMore }:
   </span>
 }
 
-export default function InventoryCheckTasksList({ board, t, canWork, busy, onPickup, onApprove, onDetails, deviceCounts }: {
+/** Whether this viewer may approve the waiting count now. */
+export const countApprovable = (count: InventoryCheckSession) => countWaiting(count) && (count.approval ? count.approval.can_approve : count.review?.can_approve === true)
+
+type Entry = { kind: 'task'; task: InventoryCheckTask } | { kind: 'count'; count: InventoryCheckSession } | { kind: 'failed' }
+const closedAt = (entry: Entry) => entry.kind === 'task' ? entry.task.closed_at ?? entry.task.issued_at : entry.kind === 'count' ? entry.count.closed_at ?? entry.count.updated_at : ''
+
+/**
+ * One list of tasks and counts: the open tasks, then the counts that wait or are open, then everything closed, newest first.
+ * Nothing under the open tasks is drawn until the counts have answered, so a row already on screen never moves.
+ */
+export function listEntries(tasks: readonly InventoryCheckTask[], counts?: OutsideCounts | null): Entry[] {
+  const task = (one: InventoryCheckTask): Entry => ({ kind: 'task', task: one })
+  const count = (one: InventoryCheckSession): Entry => ({ kind: 'count', count: one })
+  if (!counts) return tasks.map(task)
+  const open = tasks.filter(one => one.status !== 'closed').map(task)
+  if (!counts.settled) return open
+  const closed = [...tasks.filter(one => one.status === 'closed').map(task), ...(counts.data?.items ?? []).map(count)].sort((a, b) => closedAt(b).localeCompare(closedAt(a)))
+  return [...open, ...(counts.data?.active ?? []).map(count), ...(counts.failed ? [{ kind: 'failed' } as Entry] : []), ...closed]
+}
+
+/** A count made outside a task: the task row's design, with "Count" in the number's place. */
+function CountRow({ count, t, busy, onOpen, onApprove }: { count: InventoryCheckSession; t: Translator; busy: boolean; onOpen: () => void; onApprove: () => void }) {
+  const waiting = countWaiting(count)
+  const word = label(t, 'inventory_check_count', 'Count')
+  const name = [word, fmtDate(count.started_at)].join(' · ')
+  const more = `${label(t, 'more_actions', 'More actions')}: ${name}`
+  const progress = count.progress
+  const checked = progress ? Math.min(progress.total, progress.done + progress.issue) : 0
+  return <li data-inventory-check-count={count.id} data-task-status={count.status} data-task-attention={waiting ? '' : undefined}
+    className={`min-w-0 border-l-4 pl-2 ${waiting ? 'border-amber-400 bg-amber-50 dark:border-amber-500 dark:bg-amber-950/30' : 'border-transparent'}`}>
+    <div data-task-open className="flex w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 py-1 text-left text-xs" onClick={onOpen}>
+      <span className="shrink-0 xl:w-14"><span data-count-word className="inline-flex shrink-0 items-center rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-semibold leading-relaxed text-gray-700 dark:bg-zinc-800 dark:text-gray-200">{word}</span></span>
+      <span className="shrink-0 xl:w-28"><TaskStateChip task={waiting ? { status: 'open', approval_state: 'waiting' } : { status: count.status, approval_state: null }} t={t} /></span>
+      <button type="button" data-task-name title={name} aria-label={name} className="flex min-h-11 min-w-0 flex-1 items-center border-0 bg-transparent p-0 text-left text-xs lg:min-h-10">
+        {progress ? <span className="hidden min-w-0 md:block"><SessionCounts progress={progress} t={t} /></span> : null}
+      </button>
+      <span className="shrink-0 xl:order-last xl:flex xl:w-40 xl:justify-end"><span className="inline-flex shrink-0 items-center gap-0.5" data-task-actions>
+        {countApprovable(count) ? <button type="button" data-task-action="approve" className={MAIN_CLASS} disabled={busy} onClick={event => { event.stopPropagation(); onApprove() }}><Check className="h-4 w-4" aria-hidden="true" />{label(t, 'inventory_check_task_approve', 'Approve')}</button> : null}
+        <button type="button" data-task-action="more" className={MORE_CLASS} aria-label={more} title={more} onClick={event => { event.stopPropagation(); onOpen() }}><MoreVertical className="h-5 w-5" aria-hidden="true" /></button>
+      </span></span>
+      <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-relaxed text-gray-600 xl:contents xl:text-xs dark:text-gray-300">
+        <span className="inline-flex shrink-0 items-center gap-1 xl:w-24" data-task-progress>
+          {progress ? <><ProgressRing figure={false} progress={progress} t={t} /><span className="tabular-nums">{checked}/{progress.total}</span></> : null}
+        </span>
+        <span className="shrink-0 xl:w-24" data-task-issued title={fmtDateTime24(count.started_at)}><span className="xl:hidden">{fmtDate(count.started_at)}</span><span className="hidden xl:inline">{wideDateTime(count.started_at)}</span></span>
+        {count.creator_name ? <TaskPicker name={count.creator_name} mine={false} t={t} className="xl:w-40 xl:shrink-0" /> : <span aria-hidden="true" className="hidden xl:block xl:w-40 xl:shrink-0" />}
+      </div>
+    </div>
+  </li>
+}
+
+export default function InventoryCheckTasksList({ board, t, canWork, busy, onPickup, onApprove, onDetails, deviceCounts, counts, onCountOpen, onCountApprove }: {
   board: InventoryCheckTasksAnswer
   /** How many typed, unsubmitted counts this device holds for a task. */
   deviceCounts?: (task: InventoryCheckTask) => number
@@ -117,14 +169,23 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
   onApprove: (task: InventoryCheckTask) => void
   /** A press anywhere on the row, or on "...": the task's sheet. */
   onDetails: (task: InventoryCheckTask) => void
+  /** The counts made outside a task, listed with the tasks. */
+  counts?: OutsideCounts | null
+  onCountOpen?: (count: InventoryCheckSession) => void
+  onCountApprove?: (count: InventoryCheckSession) => void
 }) {
-  if (!board.items.length) {
+  const entries = listEntries(board.items, counts)
+  if (!entries.length) {
+    if (counts && !counts.settled) return <p role="status" className="py-6 text-center text-xs text-gray-500">{label(t, 'loading', 'Loading...')}</p>
     return <div className="flex min-w-0 flex-col items-center gap-2 py-6 text-center text-xs text-gray-500" data-inventory-check-empty="tasks">
       <p className="break-words leading-relaxed">{label(t, 'inventory_check_tasks_empty', 'No count tasks.')}</p>
     </div>
   }
   return <ul className="min-w-0 divide-y" aria-label={label(t, 'inventory_check_tasks', 'Tasks')} data-inventory-check-tasks>
-    {board.items.map(task => {
+    {entries.map(entry => {
+      if (entry.kind === 'failed') return <li key="counts-failed" data-counts-failed className="min-w-0 py-1"><TasksReadError text={label(t, 'inventory_check_counts_load_failed', 'Counts not loaded. Try again.')} retry={label(t, 'retry', 'Retry')} onRetry={() => counts?.retry()} /></li>
+      if (entry.kind === 'count') return <CountRow key={`count-${entry.count.id}`} count={entry.count} t={t} busy={busy} onOpen={() => onCountOpen?.(entry.count)} onApprove={() => onCountApprove?.(entry.count)} />
+      const task = entry.task
       const name = taskName(t, task)
       const number = taskNumberText(task)
       const progress = progressOrAllText(t, task)

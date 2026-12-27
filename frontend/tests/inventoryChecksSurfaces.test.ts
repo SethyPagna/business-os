@@ -111,6 +111,9 @@ const pinned = (surface: Surface) => surface.find(node => node.getAttribute('dat
 const visibleText = (node: MemoryNode) => node.textContent.replace(/[\s ]+/g, ' ').trim()
 
 try {
+  // The older list (ic_wired off) is learned from the first list read: an old server's viewer has it before opening Count sessions.
+  goTo('products')
+  await (await mount()).unmount()
   for (const language of ['en', 'km']) {
     const pack = useLanguage(language)
     goTo('sessions')

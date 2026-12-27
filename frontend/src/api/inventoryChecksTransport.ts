@@ -145,6 +145,13 @@ export type InventoryCheckSessionsParams = QueryParams & {
   page?: number
   pageSize?: number
 }
+
+/** The counts no task row stands for (`view=outside`): the waiting and open ones whole, the rest a page at a time. */
+export type InventoryCheckOutsideCounts = { view: 'outside'; active: InventoryCheckSession[]; activeMore?: boolean; items: InventoryCheckSession[]; total: number; page: number; pageSize: number }
+
+export function readInventoryCheckOutsideCounts(params: { branchId: string; page: number; pageSize: number; mine?: 1 }, signal?: AbortSignal): Promise<InventoryCheckOutsideCounts> {
+  return apiFetch('GET', appendQuery(`${base}/sessions`, buildQueryString({ view: 'outside', ...params })), undefined, undefined, { signal })
+}
 export type InventoryCheckHistoryEvent = {
   id: number
   session_id: string

@@ -43,6 +43,8 @@ import InventoryCheckRows, { InventoryCheckSheetHeader, type InventoryCheckFocus
 import InventoryCheckListRows, { InventoryCheckIssueBar, InventoryCheckListHeader, InventoryCheckSelectionBar, type ListDraft, type ListSales } from './InventoryCheckListRows.tsx'
 import InventoryCheckTaskDetailsSheet from './InventoryCheckTaskDetails.tsx'
 import InventoryCheckTasksPager from './InventoryCheckTasksPager.tsx'
+import InventoryCheckCountDetailsSheet from './InventoryCheckCountDetails.tsx'
+import { useInventoryCheckOutsideCounts } from './useInventoryCheckOutsideCounts.ts'
 import InventoryCheckTasksList, { TaskMoreButton, TaskNumber, TaskPicker, TasksHeader, TasksReadError, TaskStateChip } from './InventoryCheckTasksList.tsx'
 import { inventoryCheckTasksOff, useInventoryCheckTasks } from './useInventoryCheckTasks.ts'
 import { filterScopeText, openTasksLimitText, progressOrAllText, taskSubmitOutcome, taskRefusalSentence, taskReview, taskScopeOf } from './inventoryCheckTaskText.ts'
@@ -117,7 +119,7 @@ type ProductsResult = {
   capabilities?: { groupings?: Array<'checked' | 'category'>; fixStock?: boolean; approveCounts?: boolean; lotCounts?: boolean; directSet?: boolean; lotLinesPerSubmission?: number; productsPerSubmission?: number }
 }
 /** creatorName rides along from the Sessions list: the single-session read does not send it. */
-type Selection = { branchId: string; sessionId: string; /** The count task being counted (the Tasks section's task view); '' or absent: the board. */ taskId?: string; /** The branch list the Tasks board read before choosing the sole branch: the remount takes it along instead of reading it again. */ knownBranches?: Branch[]; creatorName?: string | null; bootstrapIntent?: ControlIntent }
+type Selection = { branchId: string; sessionId: string; /** The count task being counted (the Tasks section's task view); '' or absent: the board. */ taskId?: string; /** The branch list the Tasks board read before choosing the sole branch: the remount takes it along instead of reading it again. */ knownBranches?: Branch[]; creatorName?: string | null; bootstrapIntent?: ControlIntent; /** The open count was reached from the Tasks list, so leaving it goes back there. */ fromTasks?: boolean }
 /** What the remount after the sole branch was found carries: the open request's answer, so the remount sends no second list request. */
 type WiredSeed = { list: WiredList; branches: Branch[]; extras: WiredExtras }
 type Section = 'products' | 'sessions' | 'tasks'
@@ -296,7 +298,11 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const sheetWidth = useSheetWidth()
   // Tasks: for someone who may pick them up or issue them, and until this tab learned the list switch is off (GET /tasks answered 404).
   const tasksAllowed = access.canView &&!inventoryCheckTasksOff(boundary)
-  const [section, setSection] = useHubSection<Section>('inventory', () => 'products', ['products', 'sessions', ...(tasksAllowed ? ['tasks'] : [])], navigateTo)
+  // The Tasks page lists the counts too, so there is no separate "Count sessions". The older list (ic_wired off, where GET /tasks answers 404) keeps its own.
+  const oneList = tasksAllowed && wiredMode() !== 'old'
+  const [hubSection, setSection] = useHubSection<Section>('inventory', () => 'products', ['products', 'sessions', ...(tasksAllowed ? ['tasks'] : [])], navigateTo)
+  // An old link or a remembered page lands on the one list; the address follows once the board has answered.
+  const section: Section = hubSection === 'sessions' && oneList ? 'tasks' : hubSection
   const taskBoard = section === 'tasks' && !taskId
   const taskView = section === 'tasks' && !!taskId
   // Leaving the Tasks section by a section chip or by the hardware Back button leaves the task: while it stayed selected this screen kept the task's saved-counts key (fixed when it mounted), so counts typed on the
@@ -425,10 +431,16 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const [taskBranchesTry, setTaskBranchesTry] = useState(0)
   const taskClosedBySelf = useRef(false)
   const [detailsId, setDetailsId] = useState('')
+  // The sheet of a count listed with the tasks, and the count whose history is asked for from it.
+  const [countId, setCountId] = useState('')
+  const [historyTarget, setHistoryTarget] = useState('')
   const [writeScope] = useState(() => captureInventoryCheckWriteScope({ branchId, sessionId, epoch: 0 }, () => mounted.current && isCurrent()))
   const current = () => mounted.current && isCurrent() && isActorReadScopeCurrent(writeScope.readScope, false) && isActorWriteIdentityCurrent(writeScope.writeIdentity)
   const { askToConfirm, confirmDialog } = useConfirmDialog(t)
   const tasks = useInventoryCheckTasks({ boundary, branchId, enabled: section === 'tasks', taskId, writeScope, current, t, tr, askToConfirm, unknownSaveKey, canWriteToServer })
+  useEffect(() => { if (hubSection === 'sessions' && oneList && tasks.answered && !tasks.off) setSection('tasks') }, [hubSection, oneList, tasks.answered, tasks.off])
+  // The counts made outside a task, read once the board of this branch has answered and again when it changes or the page is refreshed. Their closed pages follow the board's.
+  const outside = useInventoryCheckOutsideCounts(boundary, taskBoard && tasks.board?.branchId === Number(branchId) ? branchId : '', tasks.closedPage, `${refresh}:${tasks.board?.version ?? ''}`, tasks.answered)
   const { group: groupChoice, ...listFilters } = filters
   // The date chips filter the product list only: inside a session and inside a task the date is not part of the question.
   const params: QueryParams = { ...listFilters, query: appliedQuery, page, pageSize, sessionId, checkState: filters.checkState, checkedOn: !sessionId && section === 'products' ? filters.checkedOn : '', ...(taskView ? { taskId } : {}) }
@@ -497,15 +509,16 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       discard: () => { submitAttempt.current = null; setDrafts({}); if (draftAuthority) clearWorkDraft(draftAuthority.draftKey) } })
   }, [hasDrafts])
   useEffect(() => {
-    if (historyPage === null || !sessionId) return
+    const id = historyTarget || sessionId
+    if (historyPage === null || !id) return
     const abort = new AbortController()
     let live = true
     setHistory(null); setHistoryError('')
-    void readInventoryCheckHistory<InventoryCheckHistoryResult>(sessionId, { page: historyPage, pageSize: 20 }, abort.signal).then(result => {
+    void readInventoryCheckHistory<InventoryCheckHistoryResult>(id, { page: historyPage, pageSize: 20 }, abort.signal).then(result => {
       if (live && current()) setHistory(result)
     }).catch(() => { if (live && current()) setHistoryError(tr('inventory_check_load_failed', 'Inventory not loaded. Try again.')) })
     return () => { live = false; abort.abort() }
-  }, [historyPage, sessionId, historyReload])
+  }, [historyPage, sessionId, historyTarget, historyReload])
   useEffect(() => {
     const abort = new AbortController()
     let live = true
@@ -1317,6 +1330,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   // ---- Count tasks: the board, issuing, picking up, handing back, closing ----
   const taskRow: InventoryCheckTask | null = taskView ? tasks.board?.items.find(item => item.id === taskId) ?? null : null
   const sheetTask = detailsId ? tasks.board?.items.find(item => item.id === detailsId) ?? null : null
+  const sheetCount = countId ? [...outside.data?.active ?? [], ...outside.data?.items ?? []].find(item => item.id === countId) ?? null : null
+  const closedTaskPages = tasks.board?.closed
+  const closedPages = closedTaskPages && { ...closedTaskPages, more: closedTaskPages.more || (!!outside.data && outside.data.page * outside.data.pageSize < outside.data.total) }
   // A task the board no longer lists (an old one): its bar says what the list answered about it (closed or open, how many products) instead of pulsing for a progress that will never come.
   const boardSettled = !!tasks.board || tasks.failed || !!tasks.refusal
   const listTask = taskView && fresh ? wiredRaw.current?.list.task : undefined
@@ -1503,7 +1519,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   </span>
   // One line, never wrapped: leave, the ring and counts (the middle scrolls sideways if a name is long), then History / Close / Refresh.
   const sessionBar = <div className="flex min-w-0 flex-1 items-center gap-1" data-inventory-check-actions>
-    <IconAction label={tr('inventory_check_leave_session', 'Leave session')} disabled={controlsLocked} onClick={() => onSelect({ branchId, sessionId: '' })}><ArrowLeft className="h-5 w-5" aria-hidden="true" /></IconAction>
+    <IconAction label={tr('inventory_check_leave_session', 'Leave session')} disabled={controlsLocked} onClick={() => { if (selection.fromTasks) setSection('tasks'); onSelect({ branchId, sessionId: '' }) }}><ArrowLeft className="h-5 w-5" aria-hidden="true" /></IconAction>
     {session && fresh ? <div className="scroll-x-clean min-w-0 flex-1" data-inventory-check-session-bar>
       <div className="inline-flex items-center gap-2 align-middle text-xs">
         <ProgressRing progress={progress} t={t} />
@@ -1534,7 +1550,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       days={dayChips} checkedOn={filters.checkedOn ?? ''} onCheckedOn={chooseDay} branches={branches} brands={data?.facets?.brands ?? wiredFacets?.brands} categories={data?.facets?.categories ?? wiredFacets?.categories} t={t} />
   </fieldset>
   // A button of the task's sheet closes it, so the second tap of a double tap would land on the row underneath.
-  const leaveSheet = () => { setDetailsId(''); swallowSecondTap('[data-inventory-check-task]', '[data-inventory-check-row]') }
+  const leaveSheet = () => { setDetailsId(''); setCountId(''); swallowSecondTap('[data-inventory-check-task]', '[data-inventory-check-count]', '[data-inventory-check-row]') }
   // Inside a task: one bar with Back and "..." first, then the search; under it the task's own line (number, state, progress, who has it). Every task action is in the sheet "..." opens.
   const taskBar = <div className="flex min-w-0 flex-col gap-1" data-inventory-check-actions data-inventory-check-task-bar>
     {/* Below 1024 px the sales controls take their own row: beside Back and "..." they left the search no room on a phone. */}
@@ -1576,7 +1592,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
 
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     <HubSectionNav pageId="inventory" active={section} sections={[
-      { id: 'products', label: t('inventory') }, { id: 'sessions', label: t('inventory_check_sessions') }, ...(tasksAllowed ? [{ id: 'tasks', label: t('inventory_check_tasks') }] : []),
+      { id: 'products', label: t('inventory') }, ...(oneList ? [] : [{ id: 'sessions', label: t('inventory_check_sessions') }]), ...(tasksAllowed ? [{ id: 'tasks', label: t('inventory_check_tasks') }] : []),
     ]} onChange={id => { if (!busy && !createAttempt.current) { setSection(id as Section); setScan(null) } }}>
       <div className="page-scroll min-w-0 space-y-2 px-3 pb-3" data-inventory-check-page>
         {/* Pinned: dates (with the Stats chip), then search / scan / Filters beside the context bar, then the column header. Open stat cards scroll inside the cap. */}
@@ -1644,7 +1660,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
           {branches.length > 1 ? <ChipRail label={t('branch')}>{branches.map(branch => <RailChip key={branch.id} selected={false} onClick={() => onSelect({ branchId: String(branch.id), sessionId: '', knownBranches: branches })}>{branch.name}</RailChip>)}</ChipRail> : null}
         </div>
           : tasks.board ? <><InventoryCheckTasksList board={tasks.board} t={t} deviceCounts={draftCountOfTask} canWork={access.canWorkTasks} busy={tasks.busy}
-            onPickup={task => { void pickupTask(task) }} onApprove={task => { void approveTask(task) }} onDetails={task => setDetailsId(task.id)} /><InventoryCheckTasksPager board={tasks.board} t={t} onPage={tasks.setClosedPage} /></>
+            onPickup={task => { void pickupTask(task) }} onApprove={task => { void approveTask(task) }} onDetails={task => setDetailsId(task.id)}
+            counts={outside} onCountOpen={count => setCountId(count.id)} onCountApprove={count => { void approveCount(count) }} /><InventoryCheckTasksPager board={{ closed: closedPages }} t={t} onPage={tasks.setClosedPage} /></>
             : tasks.failed || tasks.off || tasks.refusal ? null : <ListSkeleton loadingText={t('loading')} />)
           : section === 'sessions' ? (fresh && sessions?.items.length ? <InventoryCheckSessionsList items={sessions.items} t={t} onOpen={item => {
             // A pickup holds no items: its row opens the task it is for, never a session sheet.
@@ -1674,7 +1691,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
           onOpenRequest={offered && detail.check_pending === true && pendingSessionOf(detail) && detail.check_branch_id != null ? () => openRequest(String(detail.check_branch_id), String(pendingSessionOf(detail))) : undefined}
           onSales={offered && rights.can('sales', 'view') ? () => { queueReportsFocus(productSalesFocus(detail.name)); navigateTo('sales', hubAnchor('sales', 'reports')) } : undefined} /></Suspense> : null}
         {costFor && access.fields.cost ? <Suspense fallback={null}><CostCalculationFloat productId={costFor.id} productName={costFor.name} onClose={() => setCostFor(null)} fmtUSD={value => fmtUSD(value)} fmtKHR={value => fmtKHR(value)} t={(key, fallback) => tr(key, fallback)} /></Suspense> : null}
-        {historyPage !== null ? <Suspense fallback={null}><InventoryCheckHistoryFloat page={historyPage} history={history} error={historyError} onPage={setHistoryPage} onRetry={() => setHistoryReload(value => value + 1)} onClose={() => setHistoryPage(null)} t={t} /></Suspense> : null}
+        {historyPage !== null ? <Suspense fallback={null}><InventoryCheckHistoryFloat page={historyPage} history={history} error={historyError} onPage={setHistoryPage} onRetry={() => setHistoryReload(value => value + 1)} onClose={() => { setHistoryPage(null); setHistoryTarget('') }} t={t} /></Suspense> : null}
         {fixStock ? <Suspense fallback={null}><FastStockInModal
           branchOptions={branches.map(branch => ({ value: String(branch.id), label: branch.name }))} defaultBranchId={fixStock.branchId} initialMode="set" lockMode="set" initialHeader={{ branchId: String(fixStock.branchId) }}
           initialLines={[{ mode: 'set', quantity: fixStock.quantity, reason: fixStock.reason, ...fixStock.requestId ? { requestId: fixStock.requestId } : {}, product: fixStockCandidate(fixStock, branches.find(branch => branch.id === fixStock.branchId)?.name ?? null) }]}
@@ -1683,6 +1700,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
           canWork={access.canWorkTasks} canIssue={tasks.board?.capabilities.issue === true} seeStock={access.fields.stock} onClose={() => setDetailsId('')}
           onOpen={() => { leaveSheet(); onSelect({ branchId, sessionId: '', taskId: sheetTask.id }) }} onApprove={task => { leaveSheet(); void approveTask(task) }}
           onPickup={() => { leaveSheet(); void pickupTask(sheetTask) }} onRelease={() => { leaveSheet(); void releaseTask(sheetTask) }} onCloseTask={() => { leaveSheet(); void closeTask(sheetTask) }} /> : null}
+        {sheetCount ? <InventoryCheckCountDetailsSheet key={sheetCount.id} count={sheetCount} t={t} compact={compact} busy={tasks.busy || controlsLocked} onClose={() => setCountId('')}
+          onOpen={() => { leaveSheet(); setSection('products'); onSelect({ branchId: String(sheetCount.branch_id), sessionId: sheetCount.id, creatorName: sheetCount.creator_name ?? null, fromTasks: true }) }}
+          onApprove={() => { leaveSheet(); void approveCount(sheetCount) }} onHistory={() => { leaveSheet(); setHistoryTarget(sheetCount.id); setHistoryPage(1) }} /> : null}
         {confirmDialog}
       </div>
     </HubSectionNav>

@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict'
+import { createTasksWorld, open, pack, task, taskRowOf, viewerUser, type BoardTask, type Surface } from './inventoryCheckTasksWorld.ts'
+import { forgetDeviceDrafts } from './inventoryCheckDeviceDrafts.ts'
+
+// One list for tasks and counts (lead's six conditions, 25 Dec 2026): the Tasks page also lists the counts made outside a task, and "Count sessions" is gone.
+const world = await createTasksWorld()
+const words = pack('en')
+
+const count = (id: string, over: Record<string, unknown> = {}) => ({ id, branch_id: 1, created_by: 7, title: '', status: 'closed', revision: 1, started_at: '2026-11-20T02:00:00.000Z',
+  updated_at: '2026-11-20T03:00:00.000Z', closed_at: '2026-11-20T03:00:00.000Z', scope: { membership: 'submission' }, branch_name: 'Main', creator_name: 'sok',
+  progress: { total: 4, done: 3, issue: 1, unstarted: 0 }, ...over })
+const waiting = count('c-wait', { review: { state: 'waiting', waiting_at: '2026-11-20T03:00:00.000Z', approved_at: null, can_approve: true } })
+const left = count('c-open', { status: 'open', closed_at: null, scope: { membership: 'own' }, started_at: '2026-11-10T02:00:00.000Z', updated_at: '2026-11-10T02:00:00.000Z' })
+const approved = count('c-done', { review: { state: 'approved', waiting_at: null, approved_at: '2026-11-20T04:00:00.000Z', approved_by_name: 'boss', can_approve: false } })
+
+const board = (): BoardTask[] => [
+  task('held', { task_no: 7, total: 4, done: 2, picked_up_by: 'dara', can_pickup: false }),
+  task('old', { task_no: 3, total: 4, done: 4, status: 'closed', closed_at: '2026-11-18T09:00:00.000Z', can_pickup: false }),
+]
+const reset = () => {
+  forgetDeviceDrafts(); world.calls.length = 0; world.notices.length = 0; world.failures = {}; world.holdOutside = null; world.outsideDown = false
+  world.board = board(); world.outside = { active: [waiting, left], done: [approved] }
+}
+
+const countRow = (surface: Surface, id: string) => surface.find(node => node.getAttribute('data-inventory-check-count') === id, `count ${id}`)
+const countRows = (surface: Surface) => surface.findAll(node => node.getAttribute('data-inventory-check-count') !== null).map(node => node.getAttribute('data-inventory-check-count'))
+/** Tasks and counts in the order they are drawn. */
+const listed = (surface: Surface) => surface.findAll(node => node.getAttribute('data-inventory-check-task') !== null || node.getAttribute('data-inventory-check-count') !== null)
+  .map(node => node.getAttribute('data-inventory-check-task') ?? node.getAttribute('data-inventory-check-count'))
+const action = (scope: ReturnType<typeof taskRowOf>, name: string) => scope.querySelectorAll('[data-task-action]').find(node => node.getAttribute('data-task-action') === name)
+const mount = async (section = 'tasks') => { open(section); return world.mount() }
+/** A viewer of its own, so nothing is held from an earlier block. */
+const newViewer = (id: number) => { world.user = { ...viewerUser('admin'), id } }
+
+// ---- the order, the count row, and Approve on it ----
+{
+  reset()
+  const surface = await mount()
+  assert.deepEqual(listed(surface), ['held', 'c-wait', 'c-open', 'c-done', 'old'], 'open tasks, then the counts that wait or are open, then everything closed, newest first')
+  assert.equal(world.count('outside'), 1, 'the counts are read once')
+  assert.equal(world.count('sessions'), 0, 'the old count list is not read')
+  const row = countRow(surface, 'c-wait')
+  assert.ok(row.textContent.includes(words.inventory_check_count), '"Count" stands where a task has its number')
+  assert.ok(row.textContent.includes(words.inventory_check_approval_pending), 'a waiting count says Attention!')
+  assert.equal(row.getAttribute('data-task-attention'), '', 'and is amber')
+  assert.ok(action(row, 'approve'), 'an approver approves from the row')
+  assert.equal(action(countRow(surface, 'c-open'), 'approve'), undefined, 'an open count has nothing to approve')
+  await surface.click(action(row, 'approve')!)
+  assert.equal(world.count('session'), 1, 'the count is read for its review')
+  assert.ok(surface.text().includes(words.inventory_check_count_approve_review_title), 'the same review as from the count itself')
+  await surface.unmount()
+}
+
+// ---- the open tasks are drawn at once; nothing below them until the counts answered, so no row moves ----
+{
+  reset(); newViewer(2)
+  let answer: () => void = () => {}
+  world.holdOutside = new Promise<void>(resolve => { answer = resolve })
+  const surface = await mount()
+  assert.deepEqual(listed(surface), ['held'], 'the open task at once, no closed one yet')
+  answer(); world.holdOutside = null
+  await surface.settle()
+  assert.deepEqual(listed(surface), ['held', 'c-wait', 'c-open', 'c-done', 'old'])
+  await surface.unmount()
+}
+
+// ---- a failed read: one line and Retry, the closed tasks still there ----
+{
+  reset(); newViewer(3)
+  world.outsideDown = true
+  const surface = await mount()
+  assert.deepEqual(listed(surface), ['held', 'old'])
+  assert.ok(surface.text().includes(words.inventory_check_counts_load_failed))
+  world.outsideDown = false
+  await surface.click(surface.button(words.retry, surface.find(node => node.getAttribute('data-counts-failed') !== null, 'the failed line')))
+  assert.deepEqual(listed(surface), ['held', 'c-wait', 'c-open', 'c-done', 'old'], 'Retry reads them')
+  await surface.unmount()
+}
+
+// ---- the old entry is gone: no chip, an old link lands on the tasks, nothing is read elsewhere ----
+{
+  reset()
+  const surface = await mount('sessions')
+  assert.deepEqual(countRows(surface), ['c-wait', 'c-open', 'c-done'], 'an old "Count sessions" link shows the one list')
+  assert.ok(!surface.text().includes(words.inventory_check_sessions), 'no "Count sessions" anywhere')
+  assert.equal(world.count('sessions'), 0)
+  await surface.unmount()
+  reset()
+  const products = await mount('products')
+  assert.equal(world.count('outside'), 0, 'the Inventory list asks for no counts')
+  await products.unmount()
+}
+
+// ---- the count's sheet: its facts, Approve, Details, History; Details opens the count and leaving it comes back ----
+{
+  reset()
+  const surface = await mount()
+  await surface.click(action(countRow(surface, 'c-wait'), 'more')!)
+  const sheet = () => surface.find(node => node.getAttribute('data-count-details') === 'c-wait', 'the sheet')
+  assert.deepEqual(sheet().querySelectorAll('[data-task-action]').map(node => node.getAttribute('data-task-action')), ['approve', 'details', 'history'])
+  assert.ok(sheet().textContent.includes('Main') && sheet().textContent.includes('@sok'), 'branch and who counted')
+  await surface.click(action(sheet(), 'history')!)
+  assert.deepEqual(world.ofRoute('history').map(call => call.params.id), ['c-wait'], 'its own history, not of an open count')
+  await surface.click(surface.button(words.close))
+  await surface.click(action(countRow(surface, 'c-wait'), 'more')!)
+  await surface.click(action(sheet(), 'details')!)
+  assert.equal(countRows(surface).length, 0, 'the count is open')
+  await surface.click(surface.button(words.inventory_check_leave_session))
+  assert.deepEqual(countRows(surface), ['c-wait', 'c-open', 'c-done'], 'leaving it goes back to the list')
+  await surface.unmount()
+}
+
+forgetDeviceDrafts()
+await world.harness.close()
+console.log('inventoryCheckOneList passed: one list, one row design, counts added without rows moving, the old entry gone')

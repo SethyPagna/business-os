@@ -126,8 +126,8 @@ release(); world.hold = null
 await settle(third)
 assert.equal(third.findAll(node => node.getAttribute('data-inventory-check-task') !== null).length, 5, 'the changed answer updates the rows in place')
 await third.unmount()
-// ---- "{done}/{total} counted at close": a closed task WITH frozen figures says they are the ones at close on the board row, the task view bar and the sessions list; an open task keeps the live text.
-// Only a task the Worker flags `at_close` says so; a task closed before the figures were stored (c2, `legacy`) has no flag and shows the plain live text, on all three surfaces.
+// ---- "{done}/{total} counted at close": a closed task WITH frozen figures says they are the ones at close on the board row and the task view bar; an open task keeps the live text.
+// Only a task the Worker flags `at_close` says so; a task closed before the figures were stored (c2, `legacy`) has no flag and shows the plain live text, on both surfaces.
 const frozenFigures: Partial<BoardTask> = { at_close: true }
 // The fixture is 5 of 10, so a closed task is not "All counted" and a wrong surface cannot hide behind the helper's 4/4 case.
 for (const language of ['en', 'km'] as const) {
@@ -160,20 +160,6 @@ for (const language of ['en', 'km'] as const) {
   const openBar = surface.find(node => node.getAttribute('data-inventory-check-task-bar') !== null, 'task bar').textContent
   assert.ok(openBar.includes(liveText) && !openBar.includes(closedText), `${language}: the open task's view bar reads "${liveText}"`)
   await surface.unmount()
-
-  // the sessions list: a pickup row of a closed task, and of an open one
-  world.reset()
-  const pickupRow = (id: string, status: 'open' | 'closed') => ({ id: `p-${id}`, branch_id: 1, created_by: 7, title: '', status, revision: 0, started_at: '2026-11-19T02:00:00.000Z', updated_at: '2026-11-19T02:00:00.000Z', scope: { membership: 'pickup', task: id }, branch_name: 'Main',
-    task: { id, title: '', status, total: 10, done: 5, ...(status === 'closed' && id !== 'c2' ? frozenFigures : {}) }, progress: { total: 0, done: 0, issue: 0, unstarted: 0 } })
-  world.failures.sessionItems = [pickupRow('c1', 'closed'), pickupRow('c2', 'closed'), pickupRow('o1', 'open')]
-  open('sessions')
-  surface = await world.mount()
-  const sessionRow = (id: string) => surface.find(node => node.getAttribute('data-inventory-check-task-group') === id, `task row ${id}`).textContent
-  assert.ok(sessionRow('c1').includes(closedText), `${language}: the sessions list reads "${closedText}" for a closed task`)
-  assert.ok(sessionRow('c2').includes(liveText) && !sessionRow('c2').includes(closedText), `${language}: and "${liveText}", never at close, for a legacy closed one (no flag)`)
-  assert.ok(sessionRow('o1').includes(liveText) && !sessionRow('o1').includes(closedText), `${language}: and "${liveText}" for an open one`)
-  await surface.unmount()
-  delete world.failures.sessionItems
 }
 world.language = 'en'
 

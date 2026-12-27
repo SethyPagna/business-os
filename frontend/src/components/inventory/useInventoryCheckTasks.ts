@@ -61,6 +61,8 @@ export function useInventoryCheckTasks(args: Args) {
   const [board, setBoard] = useState<InventoryCheckTasksAnswer | null>(() => held.get(key) ?? null)
   const [loading, setLoading] = useState(!held.has(key))
   const [failed, setFailed] = useState(false)
+  /** A read of this screen has answered (with rows or a failure): until then the board on screen may be the held one. */
+  const [answered, setAnswered] = useState(false)
   const [off, setOff] = useState(offBoundary === boundary)
   /** The sentence of a 403 the board answered (this account may not work tasks): the held rows are gone and this is shown instead. */
   const [refusal, setRefusal] = useState('')
@@ -93,7 +95,7 @@ export function useInventoryCheckTasks(args: Args) {
       // The same board version: nothing changed, so the rows already on screen are kept as they are (no redraw).
       const unchanged = latest.current?.version === answer.version && latest.current.closed?.page === answer.closed?.page
       if (!unchanged) { held.set(key, answer); latest.current = answer; setBoard(answer) }
-      setFailed(false); setRefusal(''); setLoading(false)
+      setFailed(false); setRefusal(''); setLoading(false); setAnswered(true)
     } catch (cause) {
       if (controller.signal.aborted || !live.current || !argsRef.current.current()) return
       const refused = (cause as { status?: unknown; code?: unknown } | null)
@@ -105,7 +107,7 @@ export function useInventoryCheckTasks(args: Args) {
         if (controller.signal.aborted || !live.current || !argsRef.current.current()) return
         setRefusal(argsRef.current.tr(mapped?.key ?? 'inventory_check_error_tasks_required', mapped?.fallback ?? 'You do not have permission to pick up or count tasks.'))
       } else setFailed(true)
-      setLoading(false)
+      setLoading(false); setAnswered(true)
     }
   }, [key, branchId, boundary, closedPage])
 
@@ -187,5 +189,5 @@ export function useInventoryCheckTasks(args: Args) {
     if (outcome.kind === 'done' || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
     return outcome
   }
-  return { closedPage, setClosedPage, board, loading, failed, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, close, approve, approveCount }
+  return { closedPage, setClosedPage, board, loading, failed, answered, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, close, approve, approveCount }
 }

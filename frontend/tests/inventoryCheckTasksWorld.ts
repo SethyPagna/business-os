@@ -54,6 +54,12 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
     /** What the server knows of each product's latest count: its time. */
     checks: new Map<number, { at: string; state: 'done' | 'issue'; counted_quantity: number }>(),
     failures: {} as Record<string, unknown>,
+    /** The counts made outside a task (`GET /sessions?view=outside`): the waiting and open ones, then the rest. */
+    outside: { active: [] as Array<Record<string, unknown>>, done: [] as Array<Record<string, unknown>> },
+    /** Set: the read of those counts waits for it. */
+    holdOutside: null as Promise<void> | null,
+    /** True: that read fails, every time. */
+    outsideDown: false,
     /** What a details read answers beyond the board row, by task id: the units that differ, the history, how it closed. */
     details: new Map<string, { stock_differences?: Array<Record<string, unknown>> | null; events?: Array<Record<string, unknown>>; closed?: Record<string, unknown> | null }>(),
     notices: [] as Array<{ text: string; tone: string }>,
@@ -125,6 +131,20 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
       readInventoryCheckOverlay: async (params: { ids: number[]; summary?: boolean }) => { record('overlay', { ids: params.ids.join(','), summary: params.summary }); return { items: params.ids.map(overlayEntry), ...(params.summary === false ? {} : { summary: { ok: 0, issue: 0, not_checked: 1, total: 1, days: [{ day: '2026-11-18', count: 3 }] } }) } },
       readInventoryCheckLots: async () => ({ lots: [] }),
       readInventoryCheckSessions: async (params: Record<string, unknown>) => { record('sessions', params); return { items: (world.failures.sessionItems as unknown[]) ?? [], total: ((world.failures.sessionItems as unknown[]) ?? []).length, page: 1, pageSize: 20 } },
+      readInventoryCheckOutsideCounts: async (params: { branchId: string; page: number; pageSize: number }) => {
+        record('outside', params)
+        if (world.holdOutside) await world.holdOutside
+        if (world.outsideDown) throw new Error('offline')
+        return JSON.parse(JSON.stringify({ view: 'outside', active: world.outside.active, items: world.outside.done, total: world.outside.done.length, page: params.page, pageSize: params.pageSize }))
+      },
+      readInventoryCheckSession: async (id: string) => {
+        record('session', { id })
+        const item = [...world.outside.active, ...world.outside.done].find(count => count.id === id)
+        if (!item) throw Object.assign(new Error('gone'), { status: 404, code: 'inventory_check_session_not_found' })
+        return JSON.parse(JSON.stringify({ item, items: [] }))
+      },
+      readInventoryCheckSessionUnitsAll: async () => ({ units: [] }),
+      readInventoryCheckHistory: async (id: string) => { record('history', { id }); return { items: [], total: 0, page: 1, pageSize: 20 } },
       readInventoryCheckTasks: async (branchId: string | number, _signal?: AbortSignal, closedPage = 1) => {
         record('tasks', { branchId, closedPage })
         if (world.boardStatus === 404) throw Object.assign(new Error('Not found'), { status: 404, code: 'not_found' })

@@ -25,7 +25,7 @@ export function getHubDestinations(page: string, access: HubAccess): HubDestinat
     ['rfid', 'rfid', 'RFID', can('inventory')],
   ] : page === 'inventory' ? [
     ['products', 'inventory', 'Inventory', inventoryChecks],
-    ['sessions', 'inventory_check_sessions', 'Sessions', inventoryChecks],
+    // Tasks lists the counts too (owner, 25 Dec 2026), so it has no separate "Sessions" entry.
     // Tasks: every account that can view the Inventory page sees the board (owner, 4 Dec 2026); the action buttons stay behind their own grants.
     ['tasks', 'inventory_check_tasks', 'Tasks', inventoryChecks],
   ] : page === 'sales' ? [

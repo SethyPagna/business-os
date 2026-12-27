@@ -64,6 +64,13 @@ export const tasksFixtureSource = String.raw`
         ...(url.searchParams.get('summary') === '0' ? {} : { summary: { ok: 0, issue: 0, not_checked: ids.length, total: ids.length } }), facets: { brands: ['Synthetic brand'], categories: [] }, capabilities: { productsPerSubmission: 40 } })
     }
     if (p === '/api/inventory-checks/overlay') return respond({ items: String(url.searchParams.get('ids') || '').split(',').filter(Boolean).map(id => ({ product_id: Number(id), last_change_at: null })), summary: { ok: 0, issue: 0, not_checked: 1, total: 1 } })
+    // The counts made outside a task, listed with the tasks: none unless counts=1.
+    if (p === '/api/inventory-checks/sessions' && url.searchParams.get('view') === 'outside') {
+      const made = (id, over) => ({ id, branch_id: 1, created_by: 7, title: '', status: 'closed', revision: 1, started_at: '2026-11-20T02:00:00.000Z', updated_at: '2026-11-20T03:00:00.000Z', closed_at: '2026-11-20T03:00:00.000Z', scope: { membership: 'submission' }, branch_name: branchName, creator_name: 'sokvannak', progress: { total: 24, done: 22, issue: 2, unstarted: 0 }, ...over })
+      const counts = params.get('counts') === '1'
+      return respond({ view: 'outside', active: counts ? [made('c-wait', { review: { state: 'waiting', waiting_at: '2026-11-20T03:00:00.000Z', approved_at: null, can_approve: admin } })] : [],
+        items: counts ? [made('c-done', { review: { state: 'approved', waiting_at: null, approved_at: '2026-11-20T04:00:00.000Z', approved_by_name: 'boss', can_approve: false } })] : [], total: counts ? 1 : 0, page: 1, pageSize: 20 })
+    }
     if (p === '/api/inventory-checks/sessions') return respond({ items: [
       { id: 'pickup-1', branch_id: 1, created_by: 7, title: '', status: 'open', revision: 0, started_at: '2026-11-19T02:00:00.000Z', updated_at: '2026-11-19T02:00:00.000Z', scope: { membership: 'pickup', task: 't3' }, branch_name: branchName, creator_name: 'sok',
         task: { id: 't3', title: '', status: 'open', total: 4, done: 1 }, progress: { total: 0, done: 0, issue: 0, unstarted: 0 } },
