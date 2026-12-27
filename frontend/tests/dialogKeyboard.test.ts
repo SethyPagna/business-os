@@ -175,7 +175,7 @@ console.log('PASS dialogKeyboard: focus, Escape, listbox precedence, Tab wrap, s
     const calls: string[] = []
     let handler: ((event: unknown) => void) | undefined
     const env: Record<string, unknown> = {
-      ...open, saleId: 1, addSheetGroup: null, replacePicking: false, saleWriteBusy: !!state.saleWriteBusy,
+      ...open, saleId: 1, covered: !!state.covered, addSheetGroup: null, replacePicking: false, saleWriteBusy: !!state.saleWriteBusy,
       lineMutationActor: 'me', detailScope: 'sale', isActorReadScopeCurrent: () => true, listOwnsEscape: () => !!state.list,
       closeGuard: { promptOpen: false, requestClose: () => calls.push('close sale') },
       setAddConfirmOpen: (value: boolean) => { if (open.addConfirmOpen !== value) calls.push('close add') },
@@ -189,9 +189,11 @@ console.log('PASS dialogKeyboard: focus, Escape, listbox precedence, Tab wrap, s
     }
     new Function('env', `with (env) { ${code} }`)(env)
     const event = { key: tab ? 'Tab' : 'Escape', taken: false, preventDefault() { this.taken = true }, stopPropagation() {} }
-    handler!(event)
+    if (state.covered) assert.equal(handler, undefined, 'under another window of the sale nothing listens')
+    else handler!(event)
     return { calls, taken: event.taken }
   }
+  press({ covered: true })
   const reviews: Array<[Record<string, unknown>, string]> = [
     [{ addConfirmOpen: true }, 'close add'], [{ driverConfirm: {} }, 'close driver'], [{ amendConfirm: {} }, 'close change'],
     [{ lineReviewConfirm: { actor: 'me', detail: 'sale', scope: {} } }, 'close total'], [{ lineDiscardConfirm: 'unclear' }, 'close discard'],
