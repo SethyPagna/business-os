@@ -124,7 +124,7 @@ import {
   normalizeSearchText,
 } from '../lib/searchMatch'
 import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, parseRankedIds, searchCandidateRead } from '../lib/productSearchQuery'
-import { omitUnchangedProductImageFields, productImageFieldsChanged, productImageFieldsChangedResolved, resolveProductImageFields, ProductImageAssetError } from '../lib/productImagePermission'
+import { omitUnchangedProductImageFields, productImageFieldsChanged, productImageFieldsChangedResolved, resolveProductImageFields, ProductImageAssetError, productPicturesSinceSeen } from '../lib/productImagePermission'
 import type { Env } from '../index'
 import type { ReviewAlertHook } from '../lib/reviewAlert'
 
@@ -3148,8 +3148,10 @@ app.put('/:id', async (c) => {
     (!canViewAcquisitionCosts(user) && /cost|purchase/.test(change.field)) || (!canViewSupplier(user) && change.field === 'supplier') ? { field: change.field } as ProductFieldChange : change))
   let kept: ProductFieldChange[] = []
   let stillHeld: Record<string, unknown> | null = null
+  let picturesSeen = seen
   if (restoring) {
     const wrote = seen ?? await seenFromOwnLastEdit(c.env, Number(id), user.id, body)
+    picturesSeen = wrote
     const restored = await keepRestorableProductFields(c.env, Number(id), body, wrote)
     kept = unseenValues(restored.kept)
     stillHeld = restored.stored
@@ -3158,6 +3160,8 @@ app.put('/:id', async (c) => {
     if (![...PRODUCT_UPDATE_FIELDS].some((field) => !PRODUCT_EDIT_CONTROL_KEYS.has(field) && Object.prototype.hasOwnProperty.call(body, field))) {
       const item = await getDb(c.env).prepare('SELECT * FROM products WHERE id = @id').get<Record<string, unknown>>({ id })
       if (!item) return c.json({ error: 'Product not found or unchanged' }, 404)
+      // An older page takes any 200 as done.
+      if (olderRestore) return c.json({ success: false, code: 'undo_nothing', error: 'Nothing was undone: the product has changed since, or this page is out of date. Reload the page.' }, 409)
       return c.json({ item: normalProductRow(item), success: true, unchanged: true, kept })
     }
   } else if (seen) {
@@ -3239,7 +3243,13 @@ app.put('/:id', async (c) => {
   if (submittedImageFields) {
     const currentImageState = await loadProductImageState(c.env, id)
     if (!currentImageState) return c.json({ error: 'Product not found' }, 404)
-    const changesImages = await productImageFieldsChangedResolved(getDb(c.env), body, currentImageState)
+    let changesImages = await productImageFieldsChangedResolved(getDb(c.env), body, currentImageState)
+    if (changesImages) {
+      const since = await productPicturesSinceSeen(getDb(c.env), body, picturesSeen, currentImageState)
+      if (since === 'clash' && !restoring) return c.json({ success: false, code: 'write_conflict', conflict: true, entity: 'product', error: 'Somebody else changed the pictures. Nothing was saved.', changed: [{ field: 'image_gallery' }] }, 409)
+      if (since === 'clash') kept.push({ field: 'image_gallery' } as ProductFieldChange)
+      changesImages = since === 'own'
+    }
     productImagesChanged = changesImages
     if (imagePermissionDenied(user, changesImages, isImageOnlyEdit)) {
       return c.json({ error: 'You do not have permission to perform this action' }, 403)

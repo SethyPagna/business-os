@@ -211,8 +211,11 @@ export function hasProductMoneyPolicy(body: unknown): boolean {
 // An edit is judged by the FIELDS the person saw and is changing, never by the row's time stamp: every sale moves updated_at.
 // `seen` = the value each field had when the person opened the product.
 export type ProductFieldChange = { field: string; from: unknown; to: unknown }
-// Fields written from each other: one of a pair changed keeps both.
-const PRODUCT_EDIT_PAIRS = [['category', 'categories'], ['brand', 'brands'], ['image_path', 'image_gallery']]
+// Fields that are one thing: one of a group changed keeps all of it, and an Undo puts back all of it or none.
+const PRODUCT_EDIT_PAIRS = [['category', 'categories'], ['brand', 'brands'], ['image_path', 'image_gallery'],
+  ['discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_starts_at', 'discount_ends_at'],
+  ['selling_price_usd', 'selling_price_khr'], ['wholesale_price_usd', 'wholesale_price_khr'],
+  ['cost_price_usd', 'purchase_price_usd'], ['cost_price_khr', 'purchase_price_khr']]
 const blankFree = (value: unknown) => value === undefined || value === null ? '' : typeof value === 'boolean' ? Number(value) : typeof value === 'object' ? JSON.stringify(value) : value
 function sameProductValue(left: unknown, right: unknown): boolean {
   const a = blankFree(left)
@@ -280,14 +283,10 @@ export async function keepRestorableProductFields(env: Env, id: number, body: Re
       delete body[field]
     } else stored[field] = current[field]
   }
-  // A cost and its purchase twin are one figure; a gallery goes back with its first picture.
-  for (const currency of ['usd', 'khr']) {
-    if (kept.some((change) => change.field === `cost_price_${currency}` || change.field === `purchase_price_${currency}`)) {
-      delete body[`cost_price_${currency}`]
-      delete body[`purchase_price_${currency}`]
-    }
+  for (const group of PRODUCT_EDIT_PAIRS) {
+    if (kept.some((change) => group.includes(change.field))) for (const field of group) { delete body[field]; delete stored[field] }
   }
-  if (kept.some((change) => change.field === 'image_path') || !owns(seen, 'image_gallery')) delete body.image_gallery
+  if (!owns(seen, 'image_gallery')) delete body.image_gallery
   return { kept, stored }
 }
 
@@ -322,7 +321,8 @@ export async function queuedProductEditClashes(env: Env, id: number, body: Recor
     const fields = [...moneyFields(plan.version), 'name'] as const
     const current = await getDb(env).prepare(`SELECT ${fields.join(', ')} FROM products WHERE id = @id`).get<Record<string, unknown>>({ id })
     const before = plan.before as Record<string, unknown>
-    if (current) for (const field of fields) if (current[field] !== before[field]) priced.push({ field, from: before[field], to: current[field] })
+    // With before-values only what the edit writes is compared: a received date moves the cost under every waiting edit.
+    if (current) for (const field of fields) if ((!isRecord(body.seen) || owns(body, field) || plan.group_rename) && current[field] !== before[field]) priced.push({ field, from: before[field], to: current[field] })
   }
   const seen = isRecord(body.seen) ? body.seen : {}
   const { clashes: others, stored } = await productFieldClashes(env, id, body, seen)
@@ -727,7 +727,8 @@ export async function updateRow(env: Env, table: string, id: string | number, bo
   // body.guard is the server's own (never a client's): every written field has a before-value, so the row's time stamp is not
   // compared (a sale moves it). Without before-values (an older page) the stamp stays the guard.
   const judged = table === 'products' && isRecord(body.guard)
-  const beforeKeys = moneyPlan ? [...moneyFields(moneyPlan.version), 'name', ...(judged ? [] : ['updated_at' as const])] as const : []
+  const beforeKeys = moneyPlan ? ([...moneyFields(moneyPlan.version), 'name', ...(judged ? [] : ['updated_at' as const])] as const)
+    .filter((field) => !judged || moneyPlan.group_rename || keys.includes(field)) : []
   if (legacyCostWrite && (table !== 'products' || moneyPlan || costOverrideActor)) invalidMoneyPlan()
   const legacyGuardKeys = ['cost_price_usd', 'cost_price_khr', 'updated_at'] as const
   const legacyGuard = legacyCostWrite ? legacyGuardKeys.map(field => ` AND "${field}" IS ?`).join('') : ''

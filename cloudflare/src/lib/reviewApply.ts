@@ -31,7 +31,7 @@ import { branchUpdateStatements, assertBranchExpectedState, BranchEditConflictEr
 import { assertCanonicalBranchSetMutationAllowed, type BranchIdentitySnapshot } from './canonicalBranchIdentity'
 import { assertUpdatedAtMatch, getExpectedUpdatedAt } from './conflictControl'
 import { getActionTier, hasPermission } from './permissions'
-import { omitUnchangedProductImageFields, productImageFieldsChanged, productImageFieldsChangedResolved, resolveProductImageFields } from './productImagePermission'
+import { omitUnchangedProductImageFields, productImageFieldsChanged, productImageFieldsChangedResolved, resolveProductImageFields, productPicturesSinceSeen } from './productImagePermission'
 import { parseProductRemovePendingPointer, parseProductRemovePlan, productRemoveApprovalStatements, productRemovePlanDigest,
   ProductRemoveError, type ProductRemoveOperationRow } from './productDelete'
 import { findSameIdentityProduct, resolveProductIdentityEdit } from './productIdentity'
@@ -557,7 +557,12 @@ registerApplier('products', 'update', 'product', async (env, row, reviewer, wait
   if (submittedImageFields) {
     const current = await currentProductImages(env, id)
     if (!current) return
-    const changesImages = await productImageFieldsChangedResolved(getDb(env), body, current)
+    let changesImages = await productImageFieldsChangedResolved(getDb(env), body, current)
+    if (changesImages) {
+      const since = await productPicturesSinceSeen(getDb(env), body, body.seen && typeof body.seen === 'object' ? body.seen as Record<string, unknown> : null, current)
+      if (since === 'clash') throw new ProductMoneyWriteError('product_money_state_conflict', 'Changed since this edit was requested: the pictures. Reject it and submit a new edit.')
+      changesImages = since === 'own'
+    }
     if (changesImages) {
       await assertPendingProductImagePermission(env, row)
       await resolveProductImageFields(getDb(env), body)

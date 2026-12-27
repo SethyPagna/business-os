@@ -86,7 +86,7 @@ const undo = (before, after, keys) => ({ ...pick(before, keys), seen: pick(after
   const untouched = product(4)
   otherPerson(4, 'selling_price_usd=15')
   res = await put(4, { ...pick(untouched, ['name', 'category', 'selling_price_usd']), is_group: 0, parent_id: null })
-  assert.equal(res.json.unchanged, true, 'no record of this person\'s own edit: nothing is written')
+  assert.equal(res.status, 409, 'no record of this person\'s own edit: nothing is written, and an older page is told')
   assert.equal(row(4).selling_price_usd, 15)
   console.log('PASS product Undo / Redo writes only what still holds')
 })().catch((error) => { console.error(error); process.exit(1) })
