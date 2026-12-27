@@ -11,6 +11,7 @@ import { assertProductStatusInput, assertProductsActive, productStockGuardError,
 // to change its import path.
 
 import { getDb } from './db'
+import { getExpectedUpdatedAt } from './conflictControl'
 import { tableColumnSet } from './schemaProbe'
 import { sanitizeMediaList } from './media'
 import { dateToBatchCode } from './batchCode'
@@ -269,7 +270,21 @@ export async function productFieldClashes(env: Env, id: number, body: Record<str
   if (!current) return { clashes: [], stored: {} }
   const clashes = fields.filter((field) => field !== 'image_path' && !sameProductValue(current[field], seen[field], field) && !sameProductValue(current[field], body[field], field))
     .map((field) => ({ field, from: seen[field], to: current[field] }))
-  return { clashes, stored: current }
+  return { clashes: await withoutCostsMovedByStock(env, id, body, clashes), stored: current }
+}
+
+// A sale moves the average cost by itself: a cost that changed is somebody's only when one was typed or received since the
+// product was opened.
+async function withoutCostsMovedByStock(env: Env, id: number, body: Record<string, unknown>, changes: ProductFieldChange[]): Promise<ProductFieldChange[]> {
+  const known = (value: unknown) => blankFree(value) !== ''
+  const moved = changes.filter((change) => /^(cost|purchase)_price_/.test(change.field) && known(change.from) && known(change.to))
+  const since = getExpectedUpdatedAt(body)
+  if (!moved.length || !since) return changes
+  const typed = await getDb(env).prepare(`SELECT 1 AS found
+    WHERE EXISTS (SELECT 1 FROM product_cost_entries WHERE product_id = @id AND datetime(created_at) >= datetime(@since))
+       OR EXISTS (SELECT 1 FROM product_batches WHERE variant_product_id = @id AND unit_cost_usd IS NOT NULL AND datetime(created_at) >= datetime(@since))`)
+    .get<{ found: number }>({ id, since })
+  return typed ? changes : changes.filter((change) => !moved.includes(change))
 }
 
 /**
@@ -324,13 +339,17 @@ export function productClashSentence(changes: ProductFieldChange[]): string {
 /** A queued edit at approval time: the price plan's own before-image (the fields updateRow's guard compares) and the other seen fields. */
 export async function queuedProductEditClashes(env: Env, id: number, body: Record<string, unknown>): Promise<{ clashes: ProductFieldChange[]; stored: Record<string, unknown> }> {
   const plan = readProductMoneyPlan(body)
-  const priced: ProductFieldChange[] = []
+  let priced: ProductFieldChange[] = []
   if (plan?.kind === 'update') {
     const fields = [...moneyFields(plan.version), 'name'] as const
     const current = await getDb(env).prepare(`SELECT ${fields.join(', ')} FROM products WHERE id = @id`).get<Record<string, unknown>>({ id })
     const before = plan.before as Record<string, unknown>
     // With before-values only what the edit writes is compared: a received date moves the cost under every waiting edit.
     if (current) for (const field of fields) if ((!isRecord(body.seen) || owns(body, field) || plan.group_rename) && current[field] !== before[field]) priced.push({ field, from: before[field], to: current[field] })
+    const kept = await withoutCostsMovedByStock(env, id, body, priced)
+    // The write's own guard compares the price plan's before-image: an excused cost is expected as it now stands.
+    for (const change of priced) if (!kept.includes(change)) before[change.field] = change.to
+    priced = kept
   }
   const seen = isRecord(body.seen) ? body.seen : {}
   const { clashes: others, stored } = await productFieldClashes(env, id, body, seen)
