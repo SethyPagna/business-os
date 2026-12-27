@@ -36,6 +36,8 @@ const ROWS_WITH_CHANGE = [
   [[cash(100)], 1, [cash(12.5)], [87.5, -300000], [75, -300000], [0, 300000]],
   [[cash(0, 120000)], 1, [cash(0, 51000)], [0, 51400], [0, 400], [0, 17600]], // 29.41 less 4.40 is 25.01: the cancel hands back 51,000 riel
   [[cash(25)], 1, [aba(10), cash(0, 10200)], [25, -10200], [12.5, -10200]], // 2.50 = 10,200 riel
+  [[cash(30)], 0, undefined, [30, -20000], [5, -20000], [0, 20000]], // no return: the cancel hands back 25.00, the change stays given
+  [[cash(30)], 0, undefined, [25, 0], [0, 0], [5, 0]],
 ]
 
 async function drawerFollows(rates, rows) {
@@ -60,7 +62,7 @@ async function drawerFollows(rates, rows) {
     const shift = world.row("SELECT id FROM shift_sessions WHERE shift_code='S-1'").id
     const extra = change ? { change_usd: change[0], change_khr: change[1], change_is_actual: true } : {}
     ok(await shop.sell({ items: [{ product: SERUM, quantity: 2 }], payment: paid, extra }), 'sell')
-    ok(await shop.returnItems(1, [{ item: shop.saleItems(1)[0].id, quantity: units }], refund ? { refund_payments: refund } : {}), 'return')
+    if (units) ok(await shop.returnItems(1,[{ item: shop.saleItems(1)[0].id, quantity: units }], refund ? { refund_payments: refund } : {}), 'return')
     world.exec(`UPDATE sales SET created_at='${DAY} 02:00:00'; UPDATE returns SET created_at='${DAY} 03:00:00'`)
     const before = await drawer(shift)
     if (JSON.stringify(before) !== JSON.stringify(standing)) wrong.push(`${name(row, 'the sale stands')}: ${before}, right ${standing}`)

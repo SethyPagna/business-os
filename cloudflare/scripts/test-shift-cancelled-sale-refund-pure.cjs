@@ -164,6 +164,15 @@ const TABLE_TWO_RATES = [
   // 120,000 riel are 29.41; the change of 4.41 is 17,600 riel, or 4.00 and 1,600 riel. The cancel hands back 25.00 as 102,000 riel, or its other half as 51,000.
   ['120,000 riel, change 17,600 riel, 1 back in riel, cancel', [pay([cash(0, 120000)], { change: [0, 17600] })], [[1, H, { riel: true }]], [[0, 400], [0, 0]]],
   ['120,000 riel, change 4.00 and 1,600 riel, 1 back in dollars, cancel', [pay([cash(0, 120000)], { change: [4, 1600] })], [[1, H]], [[-16.5, 67400], [0, 0]]],
+  // Without a return the cancel gives the same answer: the money of the sale goes back the way it came in, the change stays given.
+  ['30 cash, change 20,000 riel, cancel', [pay([cash(30)], { change: [0, 20000] })], [], [[5, -20000], [0, 0]]],
+  ['30 cash, change 20,000 riel, its return cancelled, cancel', [pay([cash(30)], { change: [0, 20000] })], [[1, H, { status: 'cancelled' }]], [[5, -20000], [0, 0]]],
+  ['30 cash, change 5.00, cancel', [pay([cash(30)], { change: [5, 0] })], [], [[0, 0], [0, 0]]],
+  ['120,000 riel, change 17,600 riel, cancel', [pay([cash(0, 120000)], { change: [0, 17600] })], [], [[0, 400], [0, 0]]],
+  ['120,000 riel, change 4.00 and 1,600 riel, cancel', [pay([cash(0, 120000)], { change: [4, 1600] })], [], [[-4, 16400], [0, 0]]],
+  ['ABA 30, change 20,000 riel, cancel', [pay([['ABA', 30, 0]], { change: [0, 20000] })], [], [[0, -20000], [0, 0]]],
+  ['102,040 riel, cancel', [pay([cash(0, 102040)])], [], [[0, 0], [0, 0]]],
+  ['30 cash, change 20,000 riel | 12.50 for a unit added, cancel (version 1)', [pay([cash(30)], { change: [0, 20000] }), pay([cash(12.5)], { day: 2 })], [], [[5, -20000], [0, 0]], [1]],
 ]
 
 ;(async () => {
@@ -301,6 +310,16 @@ const TABLE_TWO_RATES = [
     sell(0, CASH, { id: 2 })
     const note = await drift(asOld)
     assert.deepEqual([note.current.expected.usd, note.sales.map((s) => [s.sale_id, s.change])], [125, [[2, 'added']]], 'control: a real record still shows, with what the records say now')
+  })
+
+  await check('the same for a cancel without a return whose riel change stays given', async () => {
+    clear(TWO_RATES)
+    sell(0, [pay([cash(30)], { change: [0, 20000] })]); cancel()
+    const closed = await close()
+    assert.deepEqual(closed.figures.reconciliation.expected, { usd: 105, khr: -20000 })
+    assert.equal(await drift(closed), null)
+    const old = { ...closed.figures.reconciliation, cash_sales: { usd: 0, khr: 0 }, expected: { usd: 100, khr: 0 }, difference: { usd: 0, khr: 0 } }
+    assert.equal(await drift({ shift: closed.shift, figures: { ...closed.figures, formula: 2, sales: [[1, 0, 0, 0, 0]], reconciliation: old } }), null)
   })
 
   await check('the inputs check of a close moves with the cancel and with the cash refunded for a cancelled sale', async () => {

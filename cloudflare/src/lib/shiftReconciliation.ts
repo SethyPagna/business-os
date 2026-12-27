@@ -109,7 +109,8 @@ function refundBankUsdSql(alias: string): string {
       FROM json_each(${alias}.refund_payments) part WHERE json_extract(part.value, '$.cash') = 0) END)`
 }
 // On a `sales` scan. What the standing customer refunds of a sale paid back, in dollars, whichever shift, branch or currency paid it, and the part of it by bank;
-// and the sales a drawer counts: every one that stands, and a cancelled one that had money refunded (cashRefundedFor, cashKeptByCancelledSale).
+// and the sales a drawer counts: every one that stands, and a cancelled one that had money refunded or change given in another currency than its payment
+// (cashRefundedFor, cashKeptByCancelledSale). COUNTED_EVENT_SALE is the same for a payments_version 1 sale, whose change stands on its events.
 const CANCELLED_SALE = "COALESCE(NULLIF(sales.sale_status, ''), 'completed') = 'cancelled'"
 const refundedSql = (value: string) => `(SELECT TOTAL(${value}) FROM returns WHERE returns.sale_id = sales.id
     AND COALESCE(returns.status, 'completed') <> 'cancelled' AND COALESCE(returns.return_scope, 'customer') = 'customer')`
@@ -117,7 +118,10 @@ const REFUNDED_USD = refundedSql(refundPaidBackUsdSql('returns'))
 const REFUNDED_IF_CANCELLED = `CASE WHEN ${CANCELLED_SALE} THEN ${REFUNDED_USD} END`
 const REFUNDED_BANK_IF_CANCELLED = `CASE WHEN ${CANCELLED_SALE} THEN ${refundedSql(refundBankUsdSql('returns'))} END`
 const REFUNDED_COLUMNS = `${REFUNDED_IF_CANCELLED} AS refunded_usd, ${REFUNDED_BANK_IF_CANCELLED} AS refunded_bank_usd`
-const COUNTED_SALE = `(NOT ${CANCELLED_SALE} OR ${REFUNDED_USD} > 0)`
+const otherCurrencyChangeSql = (alias: string) => `(${alias}.change_is_actual = 1 AND (${alias}.change_khr > 0 OR (${alias}.change_usd > 0 AND ${alias}.amount_paid_khr > 0)))`
+const COUNTED_SALE = `(NOT ${CANCELLED_SALE} OR ${otherCurrencyChangeSql('sales')} OR ${REFUNDED_USD} > 0)`
+const COUNTED_EVENT_SALE = `(NOT ${CANCELLED_SALE} OR ${REFUNDED_USD} > 0
+    OR EXISTS (SELECT 1 FROM sale_payment_events changed WHERE changed.sale_id = sales.id AND ${otherCurrencyChangeSql('changed')}))`
 type RefundedMoney = { refunded_usd?: unknown; refunded_bank_usd?: unknown }
 
 const round2 = (value: number) => Math.round(value * 100) / 100
@@ -516,20 +520,28 @@ function cashRefundedFor(row: RefundedMoney, bank: ShiftMoney, exchangeRate: unk
 /** One movement of a sale's cash, net of change. `rielFirst`: the first cash line of that payment was riel. `paidUsd`: what it paid of the sale (cashPaidOfSale). */
 export type SaleCashMovement = ShiftMoney & { rielFirst?: boolean; paidUsd?: number }
 
+const changeOf = (row: ShiftTenderRow) => resolveStoredNativeSaleChange({
+  changeIsActual: row.change_is_actual, changeUsd: row.change_usd, changeKhr: row.change_khr, changeExchangeRate: row.change_exchange_rate,
+})
+
 /** What the cash of one payment paid of the sale, in dollars: riel taken counts at the rate of the sale, riel given as change at the rate it was given at. */
 function cashPaidOfSale(row: ShiftTenderRow, cash: ShiftMoney, exchangeRate: unknown): number {
   if (!cash.usd && !cash.khr) return 0
   const rate = rateOfSale(exchangeRate)
-  const change = resolveStoredNativeSaleChange({
-    changeIsActual: row.change_is_actual, changeUsd: row.change_usd, changeKhr: row.change_khr, changeExchangeRate: row.change_exchange_rate,
-  })
+  const change = changeOf(row)
   return cash.usd + cash.khr / rate + (change.kind === 'actual' ? change.khr / rate - change.khr / change.changeExchangeRate : 0)
+}
+
+/** True when a payment gave change in another currency than it took: a cancel hands back what the sale cost, so that change stays given (otherCurrencyChangeSql). */
+function gaveOtherCurrency(row: ShiftTenderRow): boolean {
+  const change = changeOf(row)
+  return change.kind === 'actual' && (change.khr > 0 || (change.usd > 0 && finite(row.amount_paid_khr) > 0))
 }
 
 /**
  * What stays in the drawers of a cancelled sale's cash, movement by movement (in time order): K, the smaller of the cash it took and the cash its standing refunds
  * paid back, in dollars, riel at the sale's own rate (riel change: cashPaidOfSale). Every refund still counts in full in the shift and currency that paid it, so the two together take off only
- * money that left a box. Nothing refunded: nothing stays.
+ * money that left a box. Nothing refunded: the cancel hands all of it back, and only change given in the other currency stays given.
  *   (a) K is what is left once the cancel handed back the rest, the last money first and riel in whole 100-riel notes; change given in the other currency stays
  *       given: 30.00 paid, 20,500 riel change, 12.50 refunded leaves 17.50 and -20,500 riel.
  *   (b) Two currencies in one payment have no recorded order: the currency of its first cash line stays first, and inside one line dollars do.
@@ -537,7 +549,6 @@ function cashPaidOfSale(row: ShiftTenderRow, cash: ShiftMoney, exchangeRate: unk
 export function cashKeptByCancelledSale(movements: readonly SaleCashMovement[], refundedUsd: number, exchangeRate: unknown): ShiftMoney[] {
   const rate = rateOfSale(exchangeRate)
   const taken = movements.reduce((sum, move) => sum + (move.paidUsd ?? move.usd + move.khr / rate), 0)
-  if (!(taken > 0 && refundedUsd > 0)) return movements.map(() => ({ usd: 0, khr: 0 }))
   const kept = movements.map(({ usd, khr }) => ({ usd, khr }))
   let handBack = Math.max(0, taken - refundedUsd)
   for (let index = kept.length - 1; index >= 0; index -= 1) {
@@ -585,7 +596,7 @@ const keptCash = (kept: ShiftMoney, reviewCodes: string[]): ShiftCashResult => (
 
 /** A cancelled version 0 sale in the drawer it was rung in. */
 function cancelledSaleCash(row: ShiftTenderRow & RefundedMoney, options: ShiftCashOptions): ShiftCashResult {
-  if (!(finite(row.refunded_usd) > 0)) return NO_CASH
+  if (!(finite(row.refunded_usd) > 0) && !gaveOtherCurrency(row)) return NO_CASH
   const cash = summarizeShiftCashDetail([row], options)
   const [kept] = cashKeptByCancelledSale([{ usd: cash.usd, khr: cash.khr, rielFirst: firstCashLineIsRiel(row, options), paidUsd: cashPaidOfSale(row, cash, row.exchange_rate) }],
     cashRefundedFor(row, cash.digital, row.exchange_rate), row.exchange_rate)
@@ -598,14 +609,14 @@ const EVENT_FIELDS = ['id', 'received_at', 'direction', 'drawer_effect', 'paymen
 /** A cancelled version 1 sale in one drawer: `rows` are its events received there. Which money stays is decided over all its events, wherever they were received. */
 function cancelledEventCash(rows: readonly ShiftPaymentEventRow[], options: ShiftCashOptions): ShiftCashResult {
   const [first] = rows
-  if (!(finite(first.refunded_usd) > 0)) return NO_CASH
   const here = new Set(rows.map((row) => Number(row.id)))
   const events = (JSON.parse(String(first.sale_events || '[]')) as unknown[][])
     .map((values) => Object.fromEntries(EVENT_FIELDS.map((field, index) => [field, values[index]])) as ShiftPaymentEventRow & { received_at?: unknown; drawer_effect?: unknown })
     .sort((a, b) => String(a.received_at).localeCompare(String(b.received_at)) || Number(a.id) - Number(b.id))
     .map((event) => asDrawerEvent({ ...event, sale_status: first.sale_status, total_usd: rows.find((row) => row.total_usd != null)?.total_usd }))
+  if (!(finite(first.refunded_usd) > 0) && !events.some(gaveOtherCurrency)) return NO_CASH
   const cash = events.map((event) => summarizeShiftCashEvents([event], options))
-  const kept = cashKeptByCancelledSale(cash.map((move, index) => ({
+  const kept =cashKeptByCancelledSale(cash.map((move, index) => ({
     usd: move.usd, khr: move.khr, rielFirst: firstCashLineIsRiel(events[index], options), paidUsd: cashPaidOfSale(events[index], move, first.sale_rate),
   })), cashRefundedFor(first, addCash(cash).digital, first.sale_rate), first.sale_rate)
   return addCash(events.flatMap((event, index) => (here.has(Number(event.id)) ? [keptCash(kept[index], cash[index].reviewCodes)] : [])))
@@ -641,7 +652,7 @@ function paymentEventWindow(shift: ShiftReconciliationSession, nowMs: number): {
 /**
  * The payments_version 1 events received inside the shift's window, one row per event. The events are the driving
  * table (CROSS JOIN fixes the order) so the received_at index is the access path and sales is only a primary-key lookup.
- * A cancelled sale is among them when cash was refunded for it (always with keepCancelled), with every drawer event it has:
+ * A cancelled sale is among them when some of its money stays (COUNTED_EVENT_SALE; always with keepCancelled), with every drawer event it has:
  * which of its money stays is decided over all of them (cancelledEventCash).
  */
 async function shiftPaymentEventRows(
@@ -653,7 +664,7 @@ async function shiftPaymentEventRows(
 ): Promise<ShiftPaymentEventRow[]> {
   const window = paymentEventWindow(shift, nowMs)
   const clauses = ['sales.payments_version = 1', "(e.drawer_effect = 1 OR e.origin = 'opening')", ...window.clauses]
-  if (!keepCancelled) clauses.push(COUNTED_SALE)
+  if (!keepCancelled) clauses.push(COUNTED_EVENT_SALE)
   const rows = await getDb(env).prepare(`SELECT e.id, e.sale_id, e.direction, e.drawer_effect, e.payment_method, e.payment_details, e.amount_paid_usd, e.amount_paid_khr,
       e.change_usd, e.change_khr, e.change_is_actual, e.change_exchange_rate, e.exchange_rate, sales.sale_status, sales.total_usd,
       sales.exchange_rate AS sale_rate, ${REFUNDED_COLUMNS},
@@ -843,7 +854,7 @@ export async function shiftLastActivityMs(
     part('r', `SELECT MAX(datetime(created_at)) FROM returns WHERE ${returns.clauses.join(' AND ')}`, returns.params),
     part('f', `SELECT MAX(datetime(created_at)) FROM fees WHERE ${fees.clauses.join(' AND ')}`, fees.params),
     part('e', `SELECT MAX(e.received_at) FROM sale_payment_events e CROSS JOIN sales ON sales.id = e.sale_id
-      WHERE ${['sales.payments_version = 1', 'e.drawer_effect = 1', COUNTED_SALE, ...events.clauses].join(' AND ')}`, events.params),
+      WHERE ${['sales.payments_version = 1', 'e.drawer_effect = 1', COUNTED_EVENT_SALE, ...events.clauses].join(' AND ')}`, events.params),
   ]
   const row = await getDb(env).prepare(`SELECT ${parts.map((entry, index) => `(${entry.sql}) AS at${index}`).join(', ')}`)
     .get<Record<string, string | null>>(Object.assign({}, ...parts.map((entry) => entry.params)))
@@ -1168,7 +1179,7 @@ export const SHIFT_CLOSE_SALE_CAP = 2000
 /**
  * The drawer formula a close was stored under. 1: a courier payout also took its riel twin off the riel drawer
  * (retired 14 Oct 2026, 6.0.390); 2: one currency per payout; 3: a cancelled sale keeps the cash its refunds had
- * already paid back (cashKeptByCancelledSale), before that it left whole. A stored row without `formula` is 1 and is
+ * already paid back and the change it was given in the other currency (cashKeptByCancelledSale), before that it left whole. A stored row without `formula` is 1 and is
  * never rewritten: the drift check and Telegram read it under the formula that produced it.
  */
 export const SHIFT_FIGURES_FORMULA = 3
