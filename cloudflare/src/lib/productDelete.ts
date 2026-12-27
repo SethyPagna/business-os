@@ -1,4 +1,4 @@
-import { assertProductsHaveNoStock, stockedProductIds, PRODUCT_HAS_STOCK_CODE, PRODUCT_HAS_STOCK_MESSAGE, productStockGuardStatement, openSaleProductIds, OPEN_SALE_PRODUCTS_SQL, PRODUCT_IN_OPEN_SALE_CODE, PRODUCT_IN_OPEN_SALE_MESSAGE } from './productStockGuard'
+import { assertProductsHaveNoStock, stockedProductIds, PRODUCT_HAS_STOCK_CODE, PRODUCT_HAS_STOCK_MESSAGE, productStockGuardStatement, OPEN_SALE_PRODUCTS_SQL, PRODUCT_IN_OPEN_SALE_CODE, PRODUCT_IN_OPEN_SALE_MESSAGE } from './productStockGuard'
 import type { SessionUser } from './auth'
 import { actorSnapshot } from './actorSnapshot'
 import { roundMoney4 } from './moneyPrecision'
@@ -106,12 +106,13 @@ export async function prepareProductRemovePlan(
     throw new ProductRemoveError('product_not_removable', 'Only an active non-group product can be removed.')
   }
   await assertProductsHaveNoStock(db, [productId])
-  if ((await openSaleProductIds(db, [productId])).length) throw new ProductRemoveError(PRODUCT_IN_OPEN_SALE_CODE, PRODUCT_IN_OPEN_SALE_MESSAGE)
-  if (await db.prepare(`SELECT 1 FROM products WHERE id=@product AND ${undoableStockInSql('@product')}`).get({ product: productId })) {
-    throw new ProductRemoveError('product_in_stock_in', PRODUCT_IN_STOCK_IN_MESSAGE)
-  }
-  const lotCount = await db.prepare('SELECT COUNT(*) AS count FROM product_batches WHERE variant_product_id=@product')
-    .get<{ count: number }>({ product: productId })
+  // One statement for what else the plan must know: a conflict review plans many products against a statement budget.
+  const lotCount = await db.prepare(`SELECT COUNT(*) AS count, ${undoableStockInSql('@product')} AS stock_in,
+      EXISTS(${OPEN_SALE_PRODUCTS_SQL} AND si.product_id=@product) AS open_sale
+    FROM product_batches WHERE variant_product_id=@product`)
+    .get<{ count: number; stock_in: number; open_sale: number }>({ product: productId })
+  if (Number(lotCount?.stock_in)) throw new ProductRemoveError('product_in_stock_in', PRODUCT_IN_STOCK_IN_MESSAGE)
+  if (Number(lotCount?.open_sale)) throw new ProductRemoveError(PRODUCT_IN_OPEN_SALE_CODE, PRODUCT_IN_OPEN_SALE_MESSAGE)
   if (Number(lotCount?.count) > PRODUCT_REMOVE_MAX_LOTS) {
     throw new ProductRemoveError('remove_graph_too_large', 'This product has too many received dates for one reversible removal.', 413)
   }
