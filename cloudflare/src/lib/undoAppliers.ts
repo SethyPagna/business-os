@@ -1636,7 +1636,7 @@ export function sameSaleStateFingerprint(currentJson: string, expectedJson: stri
 const LEGACY_ADD_ITEMS_REQUIRED_MONEY = ['subtotal_usd', 'subtotal_khr', 'total_usd', 'total_khr', 'change_usd', 'change_khr']
 // Optional keys saleMoneyUpdateStatement also writes when a snapshot has them.
 const LEGACY_ADD_ITEMS_OPTIONAL_MONEY = ['exchange_rate', 'money_precision_version', 'calculated_total_usd', 'rounding_adjustment_usd',
-  'change_is_actual', 'change_exchange_rate', 'discount_khr', 'tax_khr', 'delivery_fee_khr', 'membership_discount_khr']
+  'change_is_actual', 'change_exchange_rate', 'discount_khr', 'tax_usd', 'tax_khr', 'delivery_fee_khr', 'membership_discount_khr']
 const LEGACY_ADD_ITEMS_EPSILON = 0.00005
 // The legacy subtotal was round2(existing lines + round2(added lines)).
 const LEGACY_ADD_ITEMS_SUM_TOLERANCE = 0.0101

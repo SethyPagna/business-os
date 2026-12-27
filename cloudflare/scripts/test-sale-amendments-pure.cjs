@@ -111,6 +111,7 @@ const saleStatusResolution = compile('saleStatusResolution.ts', { './financialPr
 // saleBulkStatus imports returnDebtLoweredSql from the returns-money kernel (lane 884).
 const returnRefundSplit = compile('returnRefundSplit.ts', { './db': {}, './moneyPrecision': moneyPrecision, './saleStatusResolution': saleStatusResolution, './salesStatus': salesStatus, './saleTransitions': saleTransitions })
 const saleBulkStatus = compile('saleBulkStatus.ts', {
+  './businessDateWindow': windowRules,
   './stockTransaction': stockTransaction,
   './db': {},
   '../index': {},

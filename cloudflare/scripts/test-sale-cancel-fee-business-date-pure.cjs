@@ -18,6 +18,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const Module = require('node:module')
+const { createExactShop } = require('./harness/exact-shop.cjs')
 
 const harnessFile = path.join(__dirname, 'test-sale-create-atomic-pure.cjs')
 const harnessSource = fs.readFileSync(harnessFile, 'utf8')
@@ -105,6 +106,33 @@ async function check(name, fn) {
   await check('control: a daytime cancel lands on the same day either way', async () => {
     const fee = await saleCancelledAt(f, 'm7-daytime', '2031-01-16T03:00:00.000Z')
     assert.equal(fee.fee_date, '2031-01-16')
+  })
+
+  await check('a grouped cancel books the same fee as a single one, on the business day, and Undo and Redo keep it', async () => {
+    const shop = await createExactShop()
+    const { world } = shop
+    const fee = (id) => { const row = world.row('SELECT f.fee_type,f.amount_usd,f.amount_khr,f.fee_date,f.branch_id,f.notes FROM sales s JOIN fees f ON f.id=s.cancel_fee_id WHERE s.id=?', id); return row ? { ...row } : null }
+    await world.run(async () => {
+      for (let n = 0; n < 3; n += 1) assert.equal((await shop.sell({ items: [{ product: 106, quantity: 2 }], payment: [{ method: 'ABA', amount_usd: 5 }] })).status, 200)
+      freeze('2031-01-20T18:45:00.000Z') // 01:45 on 21 January in Cambodia
+      try {
+        const items = [1, 2].map((id) => ({ id, expected_status: 'completed', expected_updated_at: shop.saleRow(id).updated_at, cancel: { reason: 'buyer_refused', fee_usd: 3, fee_khr: 12000 } }))
+        const grouped = await shop.call('POST', '/api/sales/bulk-status', { client_request_id: 'm7-group-cancel', target_status: 'cancelled', items })
+        assert.equal(grouped.status, 200, JSON.stringify(grouped.json))
+        const action = shop.lastHistory().id
+        const alone = await shop.cancel(3, { cancel_reason: 'buyer_refused', cancel_fee_usd: 3, cancel_fee_khr: 12000 })
+        assert.equal(alone.status, 200, JSON.stringify(alone.json))
+        assert.equal(fee(1).fee_date, '2031-01-21', 'the day in Cambodia, not in London')
+        assert.deepEqual([fee(1), fee(2)], [fee(3), fee(3)], 'day, amounts, branch and note are those of a single cancel')
+        const booked = fee(1)
+        freeze('2031-01-22T03:00:00.000Z')
+        assert.equal((await shop.step(action, 'undo')).status, 200)
+        assert.deepEqual([fee(1), world.row('SELECT COUNT(*) AS n FROM fees').n], [null, 1], 'Undo takes both fees away')
+        assert.equal((await shop.step(action, 'redo')).status, 200)
+        assert.deepEqual([fee(1), fee(2)], [booked, booked], 'Redo books them on the day of the cancel')
+      } finally { thaw() }
+    })
+    world.dispose()
   })
 
   await check('detection query flags UTC-dated cancellation fees and nothing else', () => {

@@ -564,6 +564,8 @@ export type SaleMoneySnapshot = {
   change_is_actual?: number
   change_exchange_rate?: number | null
   discount_khr?: number | null
+  /** Absent on what was saved before 6.0.3953: such an undo leaves the sale's tax as it is. */
+  tax_usd?: number | null
   tax_khr?: number | null
   delivery_fee_khr?: number | null
   membership_discount_khr?: number | null
@@ -607,6 +609,7 @@ export function saleMoneyUpdateStatement(saleId: number | string, money: SaleMon
             change_is_actual = CASE WHEN @has_change_is_actual=1 THEN @change_is_actual ELSE change_is_actual END,
             change_exchange_rate = CASE WHEN @has_change_exchange_rate=1 THEN @change_exchange_rate ELSE change_exchange_rate END,
             discount_khr = CASE WHEN @has_discount_khr=1 THEN @discount_khr ELSE discount_khr END,
+            tax_usd = CASE WHEN @has_tax_usd=1 THEN @tax_usd ELSE tax_usd END,
             tax_khr = CASE WHEN @has_tax_khr=1 THEN @tax_khr ELSE tax_khr END,
             delivery_fee_khr = CASE WHEN @has_delivery_fee_khr=1 THEN @delivery_fee_khr ELSE delivery_fee_khr END,
             membership_discount_khr = CASE WHEN @has_membership_discount_khr=1 THEN @membership_discount_khr ELSE membership_discount_khr END,
@@ -633,6 +636,8 @@ export function saleMoneyUpdateStatement(saleId: number | string, money: SaleMon
       change_exchange_rate: money.change_exchange_rate ?? null,
       has_discount_khr: Object.prototype.hasOwnProperty.call(money, 'discount_khr') ? 1 : 0,
       discount_khr: money.discount_khr ?? null,
+      has_tax_usd: Object.prototype.hasOwnProperty.call(money, 'tax_usd') ? 1 : 0,
+      tax_usd: money.tax_usd ?? null,
       has_tax_khr: Object.prototype.hasOwnProperty.call(money, 'tax_khr') ? 1 : 0,
       tax_khr: money.tax_khr ?? null,
       has_delivery_fee_khr: Object.prototype.hasOwnProperty.call(money, 'delivery_fee_khr') ? 1 : 0,

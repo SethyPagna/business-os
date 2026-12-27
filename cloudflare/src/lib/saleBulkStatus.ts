@@ -6,7 +6,7 @@ import type { SessionUser } from './auth';
 import { getActionTier, isAdminControlUser } from './permissions';
 import { D1_MAX_BOUND_PARAMS } from './sqlBinding';
 import { RETURN_STATUSES, SALE_STATE_SET_SQL, VALID_SALE_STATUSES, requestedSaleState, sameSaleState, saleStateParams, saleStatusWord } from './salesStatus';
-import { addImportedReturnedQuantities, allocateReturnedQuantities, guardSaleStatusTransition, heldQuantity, normalizeCancelReason, planSaleStockTransition, returnedToDateSql, SKIP_STOCK_RETIRED, skipStockRefused, soldDamagedLotGuard, soldDamagedLotRefusal, statusNoteState, typedStatusNote, type TransitionItem, type StockStatement } from './saleTransitions';
+import { addImportedReturnedQuantities, allocateReturnedQuantities, cancelReasonLabel, guardSaleStatusTransition, heldQuantity, normalizeCancelReason, planSaleStockTransition, returnedToDateSql, SKIP_STOCK_RETIRED, skipStockRefused, soldDamagedLotGuard, soldDamagedLotRefusal, statusNoteState, typedStatusNote, type TransitionItem, type StockStatement } from './saleTransitions';
 import { bumpVersions } from './cache';
 import { broadcast } from '../durable-objects/broadcastHub';
 import { actorSnapshot } from './actorSnapshot';
@@ -14,6 +14,7 @@ import { branchCanSell } from './branchRoles';
 import { BranchEffectResolver, branchEffectGuardPredicate, branchEffectRefusal, readBranchDirectory, redirectStockItems } from './branchEffect';
 import { sellingBranchConditionSql } from './branchRoleGuards';
 import { assertSaleRecordBatchBounds, buildSaleRecordEventsInsert } from './saleRecordEvents';
+import { businessToday } from './businessDateWindow';
 import type { SaleRecordChange, SaleRecordValueState } from './saleRecords';
 import { returnSaleAwaitsPayment, RIEL_CASH_NOT_HUNDREDS, rielCashAmountValid, saleStoredState, statusChangeNeedsPayment, sumRefundsUsd, type SaleStoredState } from './saleStatusResolution';
 import { returnDebtLoweredSql } from './returnRefundSplit';
@@ -545,13 +546,13 @@ export async function applySaleBulkStatus(env: Env, user: SessionUser, raw: Row,
                 label: `Cancelled sale ${member.receipt} -- lost fee`,
                 amount_usd: Math.round(Math.max(0, Number(itemCancel.fee_usd) || 0) * 100) / 100,
                 amount_khr: Math.max(0, Math.round(Number(itemCancel.fee_khr) || 0)),
-                fee_date: stamp.slice(0, 10),
+                fee_date: businessToday(Date.parse(stamp)),
                 sale_id: expected.id,
                 branch_id: feeLanding ? feeLanding.id : sale.branch_id ?? null,
                 // The fee's own label, written once (fees.branch_name, 0236): the name of the branch it is booked to.
                 branch_name: feeLanding ? feeLanding.name : sale.branch_name ?? null,
                 delivery_contact_id: null,
-                notes: String(itemCancel.fee_note || '').trim() || `Fee lost to cancellation (${cancelReason})`,
+                notes: String(itemCancel.fee_note || '').trim() || `Fee lost to cancellation (${cancelReasonLabel(normalizeCancelReason(cancelReason)!)})`,
                 created_by: user.id,
                 created_by_name: actorSnapshot(user),
                 created_at: stamp,

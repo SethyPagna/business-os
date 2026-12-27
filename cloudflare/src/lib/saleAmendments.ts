@@ -1170,9 +1170,9 @@ export function resolveAmendedTaxUsd(input: {
 
 /**
  * The ONE statement that writes a recomputed tax back. Deliberately separate
- * from S4-24b's saleMoneyUpdateStatement, which does not touch tax_usd: that
- * function is shared with paths that must keep freezing it, and widening it
- * would change their behaviour silently. The caller appends this only when
+ * from S4-24b's saleMoneyUpdateStatement, which writes tax_usd only from a
+ * saved image that carries it (Undo and Redo of added items): that function is
+ * shared with paths that must keep freezing it. The caller appends this only when
  * resolveAmendedTaxUsd said `recomputed`.
  */
 export function saleTaxUpdateStatement(saleId: number | string, taxUsd: number, exchangeRate: number, moneyPrecisionVersion: 0 | 1 = 0): StockStatement {
