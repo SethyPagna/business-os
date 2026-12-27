@@ -6,7 +6,7 @@ import { parseNumericInput, sanitizeNumericInput } from '../shared/primitives'
 import { costInputToPayload, editableCostText, isValidCostInput } from '../helpers/productWriteHelpers.ts'
 import { canEditAcquisitionCosts, canViewAcquisitionCosts, omitUnauthorizedCatalogCosts } from '../../../utils/acquisitionCostAccess.ts'
 import { canViewSupplier } from '../../../utils/supplierAccess.ts'
-import { formatPriceNumber, normalizePriceValue, variantRielPrice } from '../../../utils/pricing.ts'
+import { formatPriceNumber, normalizePriceValue, variantRielPrice, variantWholesaleRiel } from '../../../utils/pricing.ts'
 import { extractHistoryResultId } from '../../../utils/historyHelpers.ts'
 import { beginSingleAction, finishSingleAction } from '../../../utils/actionGuards.ts'
 import { withLoaderTimeout } from '../../../utils/loaders.ts'
@@ -201,6 +201,8 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
   const requestIdRef = useRef('')
   const { notify, settings } = useApp()
   const rielFor = (usd: number, kind: 'selling' | 'wholesale') => variantRielPrice(usd, parent[`${kind}_price_usd`], parent[`${kind}_price_khr`], Number(settings?.exchange_rate) || 4100)
+  const [rielTyped, setRielTyped] = useState<string | null>(null)
+  const wholesaleRiel = () => variantWholesaleRiel(rielTyped, normalizePriceValue(parseNumericInput(form.wholesale_price_usd)), parent.wholesale_price_usd, parent.wholesale_price_khr, Number(settings?.exchange_rate) || 4100)
 
   const setField = <Key extends keyof VariantFormState>(key: Key, value: VariantFormState[Key]): void => {
     setForm((current) => ({ ...current, [key]: value }))
@@ -266,7 +268,7 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
         selling_price_usd: normalizePriceValue(parseNumericInput(form.selling_price_usd)),
         selling_price_khr: rielFor(normalizePriceValue(parseNumericInput(form.selling_price_usd)), 'selling'),
         wholesale_price_usd: normalizePriceValue(parseNumericInput(form.wholesale_price_usd)),
-        wholesale_price_khr: rielFor(normalizePriceValue(parseNumericInput(form.wholesale_price_usd)), 'wholesale'),
+        wholesale_price_khr: wholesaleRiel(),
         stock_quantity: parseNumericInput(form.stock_quantity),
         cost_price_usd: costInputToPayload(form.cost_price_usd),
         cost_price_khr: costInputToPayload(form.cost_price_khr),
@@ -297,7 +299,7 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
           selling_price_usd: normalizePriceValue(parseNumericInput(form.selling_price_usd)),
           selling_price_khr: rielFor(normalizePriceValue(parseNumericInput(form.selling_price_usd)), 'selling'),
           wholesale_price_usd: normalizePriceValue(parseNumericInput(form.wholesale_price_usd)),
-          wholesale_price_khr: rielFor(normalizePriceValue(parseNumericInput(form.wholesale_price_usd)), 'wholesale'),
+          wholesale_price_khr: wholesaleRiel(),
           cost_price_usd: costInputToPayload(form.cost_price_usd),
           cost_price_khr: costInputToPayload(form.cost_price_khr),
         }, user),
@@ -433,8 +435,8 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
               type="text"
               inputMode="decimal"
               autoComplete="off"
-              value={form.wholesale_price_khr ?? ''}
-              onChange={(event) => setNumeric('wholesale_price_khr', event.target.value)}
+              value={rielTyped === null ? (wholesaleRiel() ? formatPriceNumber(wholesaleRiel()) : '') : form.wholesale_price_khr ?? ''}
+              onChange={(event) => { setRielTyped(sanitizeNumericInput(event.target.value)); setNumeric('wholesale_price_khr', event.target.value) }}
             />
           </div>
 
