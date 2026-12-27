@@ -10,14 +10,12 @@
 
 import { CopyRefusal, insertStmt, loadOrder, NOT_COPIED_ROWS, pageRows, pageSql, planSchema, quoteIdent, ridColumnFor, type MasterRow, type PageRow } from './dbCopyCore'
 import { CAPTURE_COUNT_SQL, captureComplete, MOVE_GAP_TABLE, MOVE_LOG_TABLE, MOVE_ROUTE_TABLE, NOT_CAPTURED } from './moveCapture'
-import { ensureMoveState, MOVE_STATE_TABLE } from './moveState'
+import { MOVE_STATE_TABLE, MOVE_TAIL_TABLE } from './moveState'
 import { shopTriggers, textOnFollower } from './moveTriggers'
 import { stmt, type SqlDriver, type Stmt } from './sql/driver'
 import { SqlError } from './sql/errors'
 import { createLibsqlLoader, type LibsqlConfig } from './sql/libsqlDriver'
 import { STOCK_SCHEMA_EPOCH } from './stockTransaction'
-
-export const MOVE_TAIL_TABLE = '_move_tail'
 
 /** A part is at most this many rows and about this many bytes of values. */
 const PART_ROWS = 500
@@ -36,8 +34,11 @@ export interface ApplyOptions {
   first?: boolean
   /** The caller's own mark, stored on the follower in the transaction that stores the position. */
   seen?: string
-  /** Also run the whole capture check on the source: when a mover starts. */
-  check?: boolean
+  /**
+   * 'whole' runs the whole capture check on the source: when a mover starts. 'count' counts the capture triggers even
+   * when nothing is new: every few minutes. A call with rows to apply counts them always.
+   */
+  check?: 'whole' | 'count'
   /** For a Turso follower: the driver without foreign keys, used for tails in parts and the first filling only. */
   loader?: SqlDriver
 }
@@ -377,20 +378,31 @@ interface Follower {
   listed: boolean
 }
 
-async function followerOf(target: SqlDriver): Promise<Follower> {
+/** The schema is asked only after a read failed: which of the move's tables is not there. */
+async function missingTable(target: SqlDriver, error: unknown): Promise<never> {
+  if (!(error instanceof SqlError)) throw error
   const [found] = await read(target, [stmt(`SELECT name FROM sqlite_master WHERE type='table' AND name IN ('${MOVE_ROUTE_TABLE}','${MOVE_STATE_TABLE}','${MOVE_TAIL_TABLE}')`)])
   const names = new Set(found.map((row) => String(row.name)))
   if (!names.has(MOVE_ROUTE_TABLE)) throw new Stop('target_no_capture')
-  if (!names.has(MOVE_STATE_TABLE)) await ensureMoveState(target)
-  if (!names.has(MOVE_TAIL_TABLE)) await target.atomic([stmt(`CREATE TABLE IF NOT EXISTS ${MOVE_TAIL_TABLE}(tbl TEXT NOT NULL, rid INTEGER NOT NULL, PRIMARY KEY(tbl,rid))`)])
+  if (names.size < 3) throw new Stop('target_not_prepared')
+  throw error
+}
+
+async function followerOf(target: SqlDriver): Promise<Follower> {
   const [[route], state, [tail]] = await read(target, [
     stmt(`SELECT phase, gen, position FROM ${MOVE_ROUTE_TABLE} WHERE id=1`),
     stmt(`SELECT key, value FROM ${MOVE_STATE_TABLE}`),
     stmt(`SELECT EXISTS(SELECT 1 FROM ${MOVE_TAIL_TABLE}) AS listed`),
-  ])
+  ]).catch((error: unknown) => missingTable(target, error))
   if (!route) throw new Stop('target_no_capture')
   const values = new Map(state.map((row) => [String(row.key), String(row.value)]))
   return { phase: String(route.phase), gen: int(route.gen), position: int(route.position), state: values, listed: Number(tail.listed) === 1 || values.has('listed') }
+}
+
+/** Only a side that takes no saves, with its triggers gated, is written. */
+function mustFollow(follower: Follower): void {
+  if (follower.phase !== 'follower' && follower.phase !== 'left') throw new Stop('target_takes_saves')
+  if (follower.state.get('gated') !== '1') throw new Stop('target_not_gated')
 }
 
 /** A new follower is not whole before its first filling is done. */
@@ -430,23 +442,20 @@ async function nextRows(source: SqlDriver, position: number, size: number): Prom
   return wanted
 }
 
-/** Everything a part is made of, in one moment of the source. Stops, by name, when the log cannot be followed. */
-async function readMoment(source: SqlDriver, follower: Follower, tables: Table[], wanted: Wanted, size: number, listFrom: number | null) {
+/** Reads `more` in one moment with what says whether the log can still be followed; stops, by name, when it cannot. */
+async function readFollowed(source: SqlDriver, follower: Follower, count: boolean, more: Stmt[]): Promise<{ newest: number; rows: Row[][] }> {
   const { gen, position } = follower
-  const [[route], gaps, [triggers], [top], [atPosition], log, later, counters, ...rows] = await read(source, [
+  const [[route], gaps, [top], [atPosition], triggers, ...rows] = await read(source, [
     stmt(`SELECT gen, pruned_upto FROM ${MOVE_ROUTE_TABLE} WHERE id=1`),
     stmt(`SELECT tbl FROM ${MOVE_GAP_TABLE} ORDER BY tbl LIMIT 1`),
-    stmt(CAPTURE_COUNT_SQL),
     newestStmt,
     stmt(`SELECT tbl, CAST(rid AS TEXT) AS rid FROM ${MOVE_LOG_TABLE} WHERE seq = ${position}`),
-    logStmt(position, Math.min(size * 4, LIST_ROWS)),
-    logStmt(listFrom ?? 0, listFrom === null ? 0 : LIST_ROWS + 1),
-    stmt(COUNTERS),
-    ...tables.map((table) => rowsStmt(table, wanted.get(table.name) as Set<string>)),
+    stmt(count ? CAPTURE_COUNT_SQL : 'SELECT 0 AS captured, 0 AS present'),
+    ...more,
   ])
   const newest = int(top.seq)
   if (!route) throw new Stop('source_no_capture')
-  if (int(triggers.present) !== int(triggers.captured)) throw new Stop('capture_incomplete')
+  if (int(triggers[0]?.present ?? -1) !== int(triggers[0]?.captured ?? -2)) throw new Stop('capture_incomplete')
   if (gaps[0]) throw new Stop('capture_gap', String(gaps[0].tbl))
   if (int(route.gen) !== gen) throw new Stop('gen_differs')
   if (newest < position) throw new Stop('source_went_back')
@@ -456,6 +465,17 @@ async function readMoment(source: SqlDriver, follower: Follower, tables: Table[]
   const anchor = JSON.parse(follower.state.get('anchor') ?? 'null')
   if (anchor?.gen === gen && anchor.position === position && (atPosition || pruned < position)
     && (atPosition?.tbl !== anchor.tbl || String(atPosition?.rid) !== anchor.rid)) throw new Stop('source_log_changed')
+  return { newest, rows }
+}
+
+/** Everything a part is made of, in one moment of the source. */
+async function readMoment(source: SqlDriver, follower: Follower, tables: Table[], wanted: Wanted, size: number, listFrom: number | null) {
+  const { newest, rows: [log, later, counters, ...rows] } = await readFollowed(source, follower, true, [
+    logStmt(follower.position, Math.min(size * 4, LIST_ROWS)),
+    logStmt(listFrom ?? 0, listFrom === null ? 0 : LIST_ROWS + 1),
+    stmt(COUNTERS),
+    ...tables.map((table) => rowsStmt(table, wanted.get(table.name) as Set<string>)),
+  ])
   return { newest, log: entriesOf(log), later: entriesOf(later), counters, rows: new Map(tables.map((table, i) => [table.name, byNumber(rows[i], table)])) }
 }
 
@@ -496,9 +516,17 @@ function codeOf(error: SqlError): string {
 }
 
 async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, result: Applied): Promise<void> {
-  if (options.check) await wholeCheck(source)
-  const schema = await schemaOf(source, target)
+  if (options.check === 'whole') await wholeCheck(source)
   let follower = await followerOf(target)
+  mustFollow(follower)
+  result.position = follower.position
+  result.newest = (await readFollowed(source, follower, options.check === 'count', [])).newest
+  // Nothing new and nothing unfinished: one question to each side, and no schema is read.
+  if (result.newest === follower.position && !follower.listed && hasFilled(follower) && (!options.first || follower.state.has('filledAt'))) {
+    result.whole = true
+    return
+  }
+  const schema = await schemaOf(source, target)
   // The size of a part is kept on the follower: a size Turso refused must not be tried again by the next call.
   const kept = JSON.parse(follower.state.get('part') ?? 'null')
   let size = int(kept?.rows ?? PART_ROWS)
@@ -509,8 +537,7 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
   for (let parts = 0; !parts || Date.now() < options.untilMs;) {
     const { gen, position } = follower
     result.position = position
-    if (follower.phase !== 'follower' && follower.phase !== 'left') throw new Stop('target_takes_saves')
-    if (follower.state.get('gated') !== '1') throw new Stop('target_not_gated')
+    mustFollow(follower)
     const firstFill = options.first === true && !follower.state.has('filledAt')
     const unlisted = firstFill && !follower.listed
     const listFrom = unlisted ? null : Math.max(position, int(follower.state.get('listed') ?? 0))

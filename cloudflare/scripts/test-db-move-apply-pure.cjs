@@ -392,6 +392,32 @@ async function ordinaryBeats(core) {
   console.log(`PASS 100 ordinary beats: no foreign_key_check, no list, ${(bodies() - at) / 100} requests to the follower each`)
 }
 
+/** A call with nothing to do asks each side once, a few rows, and reads no schema. */
+async function emptyBeat(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  const calls = []
+  const counted = (end, name) => ({ ...end, driver: { ...end.driver, kind: end.driver.kind, atomic: (stmts, options) => { calls.push({ name, sql: stmts.map((one) => one.sql).join('; ') }); return end.driver.atomic(stmts, options) } } })
+  const beat = async (options) => {
+    calls.length = 0
+    return apply(core, counted(from, 'source'), counted(to, 'follower'), options)
+  }
+  const at = positionOf(to.db)
+  assert.deepEqual(await beat(), { position: at, newest: at, rows: 0, whole: true })
+  assert.deepEqual(calls.map((call) => call.name), ['follower', 'source'])
+  assert.ok(!calls.some((call) => /sqlite_master|sqlite_sequence|pragma/i.test(call.sql)), 'no schema is read')
+  from.db.exec('DROP TRIGGER _move_u_sales')
+  assert.equal((await beat()).stopped, undefined, 'an empty beat does not count the triggers')
+  assert.deepEqual((await beat({ check: 'count' })).stopped, { code: 'capture_incomplete', table: null })
+  assert.equal(calls.length, 2, 'counted in the same question')
+  from.db.exec('UPDATE _move_route SET gen = 2')
+  assert.equal((await beat()).stopped.code, 'gen_differs')
+  from.db.exec('UPDATE _move_route SET gen = 1')
+  to.db.exec('DROP TABLE _move_tail')
+  assert.equal((await beat()).stopped.code, 'target_not_prepared', 'a missing table is named, not made')
+  assert.equal(to.db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = '_move_tail'").get().n, 0)
+  console.log('PASS an empty beat: one question to each side, no schema; the triggers are counted when asked')
+}
+
 // ---- stops ----
 
 async function stops(core) {
@@ -428,7 +454,7 @@ async function stops(core) {
   // The whole check, asked for when a mover starts, sees a trigger whose text changed; the cheap one does not.
   from.db.exec('DROP TRIGGER _move_u_sales')
   from.db.exec('CREATE TRIGGER "_move_u_sales" AFTER UPDATE ON "sales" BEGIN SELECT 1; END')
-  assert.deepEqual((await apply(core, from, to, { check: true })).stopped, { code: 'capture_incomplete', table: 'sales' })
+  assert.deepEqual((await apply(core, from, to, { check: 'whole' })).stopped, { code: 'capture_incomplete', table: 'sales' })
   assert.equal((await apply(core, from, to)).stopped, undefined, 'the cheap check counts triggers only')
   from.db.exec('DROP TRIGGER _move_u_sales')
   from.db.exec(trigger)
@@ -486,7 +512,7 @@ async function lostAnswers(core) {
         equalSides(core, from.db, to.db, `${which} call ${at}`)
         if (counter.calls < at) break
       }
-      assert.ok(at > (which === 'source' ? 3 : 8) && at < 200, `${which}: every call was lost once (${at - 1})`)
+      assert.ok(at > (which === 'source' ? 3 : 6) && at < 200, `${which}: every call was lost once (${at - 1})`)
       console.log(`PASS ${fromKind} to ${toKind}: the answer of each of ${at - 1} ${which} calls lost once; equal again, nothing twice`)
     }
   }
@@ -929,10 +955,11 @@ async function controls() {
   await mustFail('the parked column is not written back', [['moveApply.ts', 'parked.has(column) || ', '']], partsLinksAndHeldValues)
   await mustFail('the holders are looked up with IN', [['moveApply.ts', "ours.map((own, i) => `(\${own}) = (SELECT \${theirs[i]} FROM n\${condition})`).join(' AND ')", "`(\${ours}) IN (SELECT \${theirs} FROM n\${condition})`"]], lookupsUseIndexes)
   await mustFail('the condition of a partial key is forgotten', [['moveApply.ts', 'const also = key.where ? ` AND (${key.where})` : \'\'', "const also = ''"]], partialAndComputedKeys)
+  await mustFail('an empty beat reads the schema', [['moveApply.ts', 'if (result.newest === follower.position && !follower.listed', 'if (result.newest < 0 && !follower.listed']], emptyBeat)
   await mustFail('the permit triggers are gated too', [['moveTriggers.ts', "return PERMIT_BODY.test(body) ? 'permit' : 'gated'", "return 'gated'"]], triggerClasses)
 }
 
-const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndMarks, lookupsUseIndexes, partialAndComputedKeys, randomChanges]
+const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, emptyBeat, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndMarks, lookupsUseIndexes, partialAndComputedKeys, randomChanges]
 
 async function main() {
   const core = await loadMove()

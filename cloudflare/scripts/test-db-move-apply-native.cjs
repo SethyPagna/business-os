@@ -181,6 +181,11 @@ async function main() {
       const cheap = await A.db.prepare(core.CAPTURE_COUNT_SQL).all()
       console.log(`PASS ${BEATS} ordinary beats; the cheap capture check reads ${cheap.meta.rows_read} rows in ${cheap.meta.duration} ms`)
       await equal('end')
+      source.reset(); target.reset()
+      await apply('nothing new')
+      console.log(`empty beat: source ${source.meter.calls} call, ${source.meter.rowsRead} rows read; follower ${target.meter.calls} call, ${target.meter.rowsRead} rows read`)
+      assert.deepEqual([source.meter.calls, target.meter.calls], [1, 1])
+      assert.ok(source.meter.rowsRead + target.meter.rowsRead < 30, 'an empty beat reads a few rows')
 
       assert.deepEqual(await core.openingProblems(target.driver, originals.length), [], 'the follower may be opened')
       await core.setTriggerGates(target.driver, 'original')
