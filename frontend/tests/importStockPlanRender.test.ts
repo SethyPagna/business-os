@@ -42,6 +42,16 @@ for (const language of ['en', 'km'] as const) {
   assert.equal(closed.split(packs[language].supplier).length - 1, 2, `${language}: the field is still named in both lists`)
   assert.ok(closed.includes('Skin') && closed.includes('Hair'), `${language}: the other fields keep their values`)
 }
+// A stock sheet: what is booked as a sale and what is only corrected; an older server sends neither.
+for (const language of ['en', 'km'] as const) {
+  const words = (key: string, values: Record<string, string>) => packs[language][key].replace(/\{(\w+)\}/g, (_token: string, name: string) => values[name])
+  const sheet = draw({ ...plan, sold: { count: 1200, usd: 12345.5 }, lowered: { count: 3 } }, language)
+  assert.ok(sheet.includes(words('import_plan_sold', { count: '1,200', usd: '12,345.50' })) && sheet.includes(words('import_plan_lowered', { count: '3' })), language)
+  for (const none of [plan, { ...plan, sold: { count: 0, usd: 0 }, lowered: { count: 0 } }]) {
+    const text = draw(none, language)
+    for (const key of ['import_plan_sold', 'import_plan_lowered']) assert.ok(!text.includes(packs[language][key].split('{count}').sort((a: string, b: string) => b.length - a.length)[0].split('$')[0]), `${language}: ${key}`)
+  }
+}
 assert.equal(importUnusedCount([{ field: 'supplier', redacted: true }, { field: 'category', count: 3, examples: [] }]), 4)
 
 // A file that applies by itself: it waits only for something to say yes to. Read before an update of the app, it goes to the
