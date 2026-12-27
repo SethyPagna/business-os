@@ -558,17 +558,12 @@ async function main() {
     const firstManifest = JSON.parse(await (await env.ASSETS.get(first.key)).text())
 
     const second = await createCloudflareBackup(env, 'manual')
-    assert.strictEqual(second.summary.assetsBackedUp, ASSET_CAP)
+    // The second run copies the 15 the first one left and holds the whole catalogue: earlier copies count.
+    assert.strictEqual(second.summary.assetsBackedUp, ASSET_CAP + 15)
+    assert.strictEqual(second.status, 'finalized')
     const secondManifest = JSON.parse(await (await env.ASSETS.get(second.key)).text())
-
-    // The two runs' copied sets should differ (real progress was made),
-    // and together they should cover every one of the seeded assets at
-    // least once -- the actual guarantee this cursor exists to provide.
-    const firstKeys = new Set(firstManifest.r2.copiedKeys)
-    const secondKeys = new Set(secondManifest.r2.copiedKeys)
-    assert.notDeepStrictEqual([...firstKeys].sort(), [...secondKeys].sort(), 'second run should not just repeat the first run\'s exact set')
-    const union = new Set([...firstKeys, ...secondKeys])
-    assert.strictEqual(union.size, ASSET_CAP + 15, 'two runs together should cover every seeded asset at least once')
+    assert.strictEqual(firstManifest.r2.copiedKeys.length, ASSET_CAP)
+    assert.strictEqual(new Set(secondManifest.r2.copiedKeys).size, ASSET_CAP + 15)
   })
 
   // -- Test 3: restore replaces live table contents with the backup's,

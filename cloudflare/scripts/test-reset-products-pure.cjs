@@ -177,7 +177,7 @@ const systemRoute = withStepUp(loadReal, 'routes/system.ts', {
     // via module-level flags so tests can assert call order, failure
     // handling, and -- for the products mode -- WHICH tables the backup
     // was scoped to.
-    createCloudflareBackup: async () => { backupCallLog.push('called'); if (backupShouldFail) throw new Error('simulated backup failure'); return { name: 'fake-backup' } },
+    createBackupForReset: async () => { backupCallLog.push('called'); if (backupShouldFail) throw new Error('simulated backup failure'); return backupNotReady || { ready: true, copied: 0, total: 0 } },
     // mode='products' uses the scoped backup instead: the full one walks
     // every backup table and lists the whole R2 bucket, which is what
     // produced the reported `Exceeded CPU Limit` before the reset could
@@ -218,6 +218,7 @@ const ALL_IMPORT_RESET_TABLES = [
 
 let backupCallLog = []
 let backupShouldFail = false
+let backupNotReady = null
 let sectionBackupTables = null
 let sectionBackupHook = null
 
@@ -653,6 +654,20 @@ async function main() {
     assert.strictEqual(json.success, false, JSON.stringify(json))
     assert.strictEqual(count('products'), 2, 'products must be UNCHANGED when the pre-reset backup fails')
     assert.strictEqual(count('customers'), 1, 'customers must be UNCHANGED when the pre-reset backup fails')
+  })
+
+  await check('modes sales and all wait for a finished backup: 409 with the picture count, nothing changed', async () => {
+    for (const mode of ['sales', 'all']) {
+      seed()
+      backupNotReady = { ready: false, copied: 3, total: 9 }
+      const before = { sales: count('sales'), products: count('products'), customers: count('customers') }
+      const { status, json } = await req('POST', '/reset-data', { mode })
+      backupNotReady = null
+      assert.strictEqual(status, 409, JSON.stringify(json))
+      assert.strictEqual(json.code, 'reset_backup_not_ready')
+      assert.match(json.error, /3 of 9 pictures/)
+      assert.deepStrictEqual({ sales: count('sales'), products: count('products'), customers: count('customers') }, before)
+    }
   })
 
   await check('mode=all deletes file_assets rows too (Part 248 fix -- previously left dangling rows pointing at R2 objects the uploads/ wipe below had already deleted)', async () => {

@@ -947,6 +947,23 @@ export async function createCloudflareBackup(env: Env, source: 'manual' | 'sched
   return writeBackupDocument(env, { tables: BACKUP_TABLES, includeAssets: true, source })
 }
 
+// A copying set whose sidecar has not moved for this long is no longer being worked on.
+const BACKUP_COPY_QUIET_MS = 15 * 60 * 1000
+
+/**
+ * The full backup a reset must have before it deletes anything, pictures included. `ready` false: change nothing and ask
+ * again. A set still copying is waited for; a new one then finds its pictures already copied, and holds today's rows.
+ */
+export async function createBackupForReset(env: Env): Promise<{ ready: boolean; copied: number; total: number }> {
+  const copying = (await listCloudflareBackups(env)).find((item) => item.status === 'copying' && item.scope !== 'section')
+  const state = copying ? await getCloudflareBackupState(env, copying.name.replace(/\.json$/, '')) : null
+  if (state && Date.now() - Date.parse(state.updatedAt) < BACKUP_COPY_QUIET_MS) {
+    return { ready: false, copied: state.copiedKeys.length, total: state.assets.length }
+  }
+  const backup = await createCloudflareBackup(env, 'manual')
+  return { ready: backup.status === 'finalized', copied: backup.summary.assetsBackedUp, total: backup.summary.assetCount }
+}
+
 /**
  * The one backup writer. Streams the manifest straight to R2 a page at a
  * time, so no table is ever fully resident in the Worker's memory and the
@@ -1041,9 +1058,10 @@ async function writeBackupDocument(
     const priorCursor = await getAssetCopyCursor(env)
     const toCopy = selectAssetsToCopy(assets, priorCursor, getPlanLimits(env).maxAssetsPerBackup)
     // Best-effort per asset: one bad/missing object does not abort the backup.
-    for (const outcome of await copyIntoAssetPool(env, byKey, toCopy.map((asset) => asset.key), toCopy.length, pinChangedVersion)) {
-      if (outcome.ok) copiedKeys.push(outcome.key)
-    }
+    await copyIntoAssetPool(env, byKey, toCopy.map((asset) => asset.key), toCopy.length, pinChangedVersion)
+    // Copies made by earlier runs count too, or more pictures than one run copies would never make a complete set.
+    const pooled = await listAssetPoolKeys(env)
+    copiedKeys = assets.filter((asset) => pooled.has(assetPoolKey(asset))).map((asset) => asset.key)
     // Advance the cursor to the end of this run's slice regardless of any
     // individual copy failures above -- a permanently-broken object
     // shouldn't wedge every future run into retrying it forever instead of

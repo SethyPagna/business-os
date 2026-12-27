@@ -42,7 +42,7 @@ const app = withStepUp(load, 'routes/system.ts', {
  '../lib/r2':{listObjects:async()=>[],deleteObject:noop,deleteObjectsBulk:async()=>({deleted:0,errors:[]})},
  '../lib/imageVariantStore':{variantKeysForUploadKeys:()=>[]}, '../lib/importRetention':{}, '../lib/media':{sanitizeMediaList:x=>x},
  '../lib/coreDataInvariants':{...core,dropAllCustomTables:async()=>[]},
- '../lib/backup':{createCloudflareBackup:backup,createSectionBackup:async(env,tables)=>{assert.ok(tables.includes('damaged_stock_lots'));await backup()}},
+ '../lib/backup':{createBackupForReset:async()=>{await backup();return{ready:true,copied:0,total:0}},createSectionBackup:async(env,tables)=>{assert.ok(tables.includes('damaged_stock_lots'));await backup()}},
  '../durable-objects/broadcastHub':{broadcast:noop}, '../lib/cache':{bumpVersion:noop,bumpVersions:noop}, '../lib/errorReporting':{},
  '../lib/rateLimit':{}, '../lib/actorSnapshot':{actorSnapshot:u=>u.username}, '../lib/planTier':load('lib/planTier.ts'),
  '../lib/currentPasswordGuard':{verifyCurrentPassword:async(c,ids,password)=>({ok:password==='current-secret'}),CURRENT_PASSWORD_RATE_LIMITED_ERROR:'rate limited'},

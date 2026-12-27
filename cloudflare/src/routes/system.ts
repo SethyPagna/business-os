@@ -13,7 +13,7 @@ import { variantKeysForUploadKeys } from '../lib/imageVariantStore'
 import { cleanOrphanImportStaging } from '../lib/importRetention'
 import { sanitizeMediaList } from '../lib/media'
 import { ensureCoreDataInvariants, dropAllCustomTables, FACTORY_RESET_TABLES, PRODUCTS_RESET_TABLES, presentResetTables, resolveSeedAdminPassword } from '../lib/coreDataInvariants'
-import { createCloudflareBackup, createSectionBackup } from '../lib/backup'
+import { createBackupForReset, createSectionBackup } from '../lib/backup'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions, getVersionsWithFallback, isUnsafeVersion } from '../lib/cache'
 import { reportError } from '../lib/errorReporting'
@@ -217,6 +217,29 @@ async function rateLimited(c: any, name: string, max: number, windowSeconds: num
   if (count >= max) return true
   await c.env.CACHE.put(key, String(count + 1), { expirationTtl: windowSeconds })
   return false
+}
+
+/**
+ * Refuses a reset whose full backup is not complete yet. Such a refusal asks the person to try again, so it gives back
+ * the attempt it counted.
+ */
+async function denyUnlessBackupReady(c: any, action: string, limit: { name: string; windowSeconds: number }) {
+  let backup
+  try {
+    backup = await createBackupForReset(c.env)
+  } catch (error) {
+    return c.json({ success: false, error: `${action} aborted: could not create a backup first (${(error as Error).message || 'unknown error'}). No data was changed.` }, 500)
+  }
+  if (backup.ready) return null
+  const key = `ratelimit:${limit.name}:${c.get('user')?.id ?? 'anon'}`
+  await c.env.CACHE.put(key, String(Math.max(0, Number(await c.env.CACHE.get(key)) - 1)), { expirationTtl: limit.windowSeconds })
+  return c.json({
+    success: false,
+    code: 'reset_backup_not_ready',
+    error: `The backup is not finished: ${backup.copied} of ${backup.total} pictures are copied. Nothing was changed. Try again in a few minutes.`,
+    copied: backup.copied,
+    total: backup.total,
+  }, 409)
 }
 
 // ---------------------------------------------------------------------------
@@ -498,16 +521,10 @@ app.post('/reset-data', async (c) => {
   // delete strictly more data than 'products' does. Previously only
   // 'products' had this gate, a real gap: a failed/missing backup let
   // 'sales' and 'all' proceed with no safety net at all. Same pattern --
-  // if this throws, the request aborts here, nothing below has touched
-  // the database yet.
-  try {
-    await createCloudflareBackup(c.env, 'manual')
-  } catch (error) {
-    return c.json({
-      success: false,
-      error: `Reset aborted: could not create a backup first (${(error as Error).message || 'unknown error'}). No data was changed.`,
-    }, 500)
-  }
+  // unless the backup is complete, nothing below has touched the database
+  // yet.
+  const backupDenied = await denyUnlessBackupReady(c, 'Reset', { name: 'reset_data', windowSeconds: 600 })
+  if (backupDenied) return backupDenied
 
   try {
     const statements: Array<{ sql: string }> = [
@@ -1306,8 +1323,8 @@ app.post('/finalize-migration', async (c) => {
 //      failure-only allowance as the profile save and Google unlink);
 //   4. a seed admin password configured (BUSINESS_OS_ADMIN_PASSWORD) --
 //      the wipe deletes every user, so without one nobody could sign in;
-//   5. a full backup completed first, the same forced-backup rule every
-//      /reset-data mode follows (Part 248).
+//   5. a full backup completed first, pictures included (createBackupForReset),
+//      the same forced-backup rule /reset-data's sales and all modes follow.
 // Each refusal happens before anything is touched.
 // ---------------------------------------------------------------------------
 export const FACTORY_RESET_CONFIRM_PHRASE = 'FACTORY RESET'
@@ -1343,14 +1360,8 @@ app.post('/factory-reset', async (c) => {
     }, 409)
   }
 
-  try {
-    await createCloudflareBackup(c.env, 'manual')
-  } catch (error) {
-    return c.json({
-      success: false,
-      error: `Factory reset aborted: could not create a backup first (${(error as Error).message || 'unknown error'}). No data was changed.`,
-    }, 500)
-  }
+  const backupDenied = await denyUnlessBackupReady(c, 'Factory reset', { name: 'factory_reset', windowSeconds: 30 * 60 })
+  if (backupDenied) return backupDenied
 
   try {
     const droppedCustomTables = await dropAllCustomTables(c.env)

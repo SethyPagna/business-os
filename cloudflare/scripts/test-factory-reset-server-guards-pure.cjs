@@ -60,6 +60,7 @@ const SCHEMA = `
 let db
 let log
 let backupFails
+let backupState
 let seedPassword
 let cache
 let actor
@@ -105,7 +106,7 @@ const app = withStepUp(loadReal, 'routes/system.ts', {
     resolveSeedAdminPassword: () => seedPassword,
   },
   '../lib/backup': {
-    createCloudflareBackup: async () => { log.push('backup'); if (backupFails) throw new Error('simulated backup failure'); return { name: 'b' } },
+    createBackupForReset: async () => { log.push('backup'); if (backupFails) throw new Error('simulated backup failure'); return backupState },
     createSectionBackup: async () => { log.push('section-backup'); return { name: 's' } },
   },
   '../lib/currentPasswordGuard': {
@@ -129,6 +130,7 @@ function reset() {
   db.prepare(`INSERT INTO sales(id, total) VALUES (1, 10), (2, 20)`).run()
   log = []
   backupFails = false
+  backupState = { ready: true, copied: 0, total: 0 }
   seedPassword = SEED_SECRET
   passwordLimited = false
   cache = new Map()
@@ -232,6 +234,22 @@ async function check(name, fn) {
     assert.equal(res.status, 500, res.text)
     assert.match(String(res.json?.error || ''), /backup/i)
     assert.equal(wiped(), false)
+  })
+
+  await check('a backup still copying pictures refuses with the count, changes nothing and does not use up the attempts', async () => {
+    backupState = { ready: false, copied: 20, total: 25 }
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const res = await post(GOOD)
+      assert.equal(res.status, 409, res.text)
+      assert.equal(res.json?.code, 'reset_backup_not_ready')
+      assert.match(res.json.error, /20 of 25 pictures/)
+      assert.equal(wiped(), false)
+      assert.equal(log.some((entry) => entry.startsWith('r2-list:')), false)
+    }
+    backupState = { ready: true, copied: 25, total: 25 }
+    const done = await post(GOOD)
+    assert.equal(done.status, 200, done.text)
+    assert.equal(salesLeft(), 0)
   })
 
   await check('all four conditions met: backup first, then the wipe; no password in the response', async () => {
