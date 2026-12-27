@@ -1065,7 +1065,7 @@ async function main() {
         required.set(file, [...(required.get(file) || []), m[1].slice(1, -1)])
       }
     }
-    assert.deepStrictEqual([...dotted].sort(), ['CLOUDFLARE_API_TOKEN', 'CONFIRM', 'GITHUB_EVENT_PATH', 'GITHUB_REF', 'GITHUB_RUN_ID', 'GITHUB_SHA', 'GITHUB_STEP_SUMMARY', 'OPS_CUTOVER_BASE_URL', 'OPS_R2_MODE', 'OPS_R2_RETIRE_BUCKET', 'OPS_R2_RETIRE_MODE'])
+    assert.deepStrictEqual([...dotted].sort(), ['CLOUDFLARE_API_TOKEN', 'CONFIRM', 'GITHUB_EVENT_PATH', 'GITHUB_REF', 'GITHUB_RUN_ATTEMPT', 'GITHUB_RUN_ID', 'GITHUB_SHA', 'GITHUB_STEP_SUMMARY', 'OPS_CUTOVER_BASE_URL', 'OPS_R2_MODE', 'OPS_R2_RETIRE_BUCKET', 'OPS_R2_RETIRE_MODE'])
     assert.strictEqual(indexed, 1, 'process.env[name] only in requireEnv')
     assert.strictEqual(spread, 1, 'the environment is passed on only to wrangler')
     // Every step gives its script what the script requires.

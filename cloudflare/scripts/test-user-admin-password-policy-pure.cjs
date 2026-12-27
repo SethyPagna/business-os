@@ -52,9 +52,9 @@ check('admin edit path can change status of another manageable admin, including 
   const putEnd = source.indexOf('// -- Self-service profile', putStart)
   const putBlock = source.slice(putStart, putEnd)
   assert.match(putBlock, /if \(!canManageTarget\(actor, existingSecurity\)\)/)
-  assert.match(putBlock, /const nextIsActive = markDeleted \? 0 : \(body\.is_active/)
+  assert.match(putBlock, /const nextIsActive = markDeleted \? 0 : activeFlag\(body\.is_active/)
   assert.match(putBlock, /is_active = @is_active/)
-  assert.match(putBlock, /if \(Number\(nextIsActive\) === 0\) \{[\s\S]*?revokeUserSessions\(c\.env, Number\(id\)\)/)
+  assert.match(putBlock, /if \(nextIsActive === 0\) \{[\s\S]*?revokeUserSessions\(c\.env, Number\(id\)\)/)
   assert.doesNotMatch(putBlock, /Primary admin account cannot be deactivated or deleted/)
 })
 

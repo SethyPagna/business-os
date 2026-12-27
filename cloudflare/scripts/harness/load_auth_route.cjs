@@ -68,7 +68,7 @@ function createAuthHarness(options = {}) {
       clearSessionCookie: () => {},
       getSessionUser: async () => (sessionUserId ? users.get(sessionUserId) || null : null),
       revokeSession: async () => {},
-      revokeUserSessions: async () => {},
+      revokeUserSessions: async (_env, userId) => { db.prepare('UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = @id AND revoked_at IS NULL').run({ id: Number(userId) }) },
       requireAuth: async (c, next) => {
         const user = sessionUserId ? users.get(sessionUserId) : null
         if (!user) return c.json({ error: 'Not authenticated' }, 401)

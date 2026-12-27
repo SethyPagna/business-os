@@ -104,7 +104,9 @@ async function world() {
   migrate(sql, files.filter((name) => numberOf(name) <= EARLIER))
   permitted(sql, SEED_EARLIER)
   const env = { DB: binding(sql), ASSETS: makeFakeR2(), CACHE: makeFakeKV() }
-  const full = (await backup.createCloudflareBackup(env, 'manual')).key
+  // Each set gets its own name at once: names are made from whole seconds, and on a fast machine the next set would take this one's.
+  const full = 'backups/cloudflare/full.json'
+  await env.ASSETS.put(full, env.ASSETS._store.get((await backup.createCloudflareBackup(env, 'manual')).key).body)
   const sections = {}
   for (const [name, tables] of [['counts', ['inventory_check_sessions', 'inventory_check_items', 'inventory_check_events']], ['settings', ['settings']]]) {
     sections[name] = `backups/cloudflare/section-${name}.json`
