@@ -1,4 +1,4 @@
-import { assertProductsHaveNoStock, stockedProductIds, PRODUCT_HAS_STOCK_CODE, PRODUCT_HAS_STOCK_MESSAGE, productStockGuardStatement } from './productStockGuard'
+import { assertProductsHaveNoStock, stockedProductIds, PRODUCT_HAS_STOCK_CODE, PRODUCT_HAS_STOCK_MESSAGE, productStockGuardStatement, openSaleProductIds, OPEN_SALE_PRODUCTS_SQL, PRODUCT_IN_OPEN_SALE_CODE, PRODUCT_IN_OPEN_SALE_MESSAGE } from './productStockGuard'
 import type { SessionUser } from './auth'
 import { actorSnapshot } from './actorSnapshot'
 import { roundMoney4 } from './moneyPrecision'
@@ -106,6 +106,7 @@ export async function prepareProductRemovePlan(
     throw new ProductRemoveError('product_not_removable', 'Only an active non-group product can be removed.')
   }
   await assertProductsHaveNoStock(db, [productId])
+  if ((await openSaleProductIds(db, [productId])).length) throw new ProductRemoveError(PRODUCT_IN_OPEN_SALE_CODE, PRODUCT_IN_OPEN_SALE_MESSAGE)
   if (await db.prepare(`SELECT 1 FROM products WHERE id=@product AND ${undoableStockInSql('@product')}`).get({ product: productId })) {
     throw new ProductRemoveError('product_in_stock_in', PRODUCT_IN_STOCK_IN_MESSAGE)
   }
@@ -599,6 +600,7 @@ export function productRemoveApplyStatements(args: {
         AND ((@pending IS NULL AND pending_action_id IS NULL) OR pending_action_id=@pending))
       AND (@pending IS NULL OR EXISTS(SELECT 1 FROM pending_actions WHERE id=@pending AND status='open'))
       AND NOT ${undoableStockInSql('@product')}
+      AND NOT EXISTS(${OPEN_SALE_PRODUCTS_SQL} AND si.product_id=@product)
       THEN 1 ELSE json_extract('', '$') END AS product_remove_receipt_guard`,
     params: { operation: args.operationId, actor: receiptActorId, source: args.source, request: args.requestId,
       product: plan.product_id, stateDigest: plan.state_digest, planDigest: args.planDigest,

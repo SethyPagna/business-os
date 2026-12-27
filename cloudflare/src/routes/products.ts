@@ -1,6 +1,6 @@
 import { UndoConflictError, UNDO_RECORD_CHANGED_CODE, costRoundedGraphState, mergeCostContinuationGuard, mergeFingerprintDiffersOnlyByCostRounding, mergeStateFingerprintMatches, readMergeReviewGroups, mergeReviewGroupGuards } from '../lib/undoAppliers'
 import { previewMergeCosts, MergeCostPreviewUnavailableError, type MergeCostStep, type MergeCostPreviewGraph, type MergeCostAuthority } from '../lib/productMergeCostPreview'
-import { assertProductStatusInput, assertProductsActive, catalogProductSql, productStockGuardStatement, productHasStockSql, productStockGuardError } from '../lib/productStockGuard'
+import { assertProductStatusInput, assertProductsActive, catalogProductSql, productStockGuardStatement, productHasStockSql, productStockGuardError, openSaleProductIds, PRODUCT_IN_OPEN_SALE_CODE } from '../lib/productStockGuard'
 import { Hono, type Context } from 'hono'
 import { executeStockTransaction, stockTransactionRefusal, stockTransactionStatementCount } from '../lib/stockTransaction'
 import { acquisitionCostResponses, canEditAcquisitionCosts, canViewAcquisitionCosts, hasCatalogCostWrite, SUPPLIER_VIEW_REFUSAL, canViewSupplier, copyUnseenSupplier, dropUnseenBlankSupplier } from '../lib/acquisitionCostAccess'
@@ -10876,6 +10876,12 @@ app.post('/possible-duplicates/merge', async (c) => {
 // row to check -- falls back to `products.created_at` and is flagged
 // `neverStocked: true` so the review UI can show "never had stock" rather
 // than implying a false "went out of stock" history.
+/** Whole days since a product's stock last moved, or since it was made; null when neither stamp can be read. */
+function zeroStockAgeDays(since: string | null | undefined, now: number): number | null {
+  const at = since ? new Date(since).getTime() : NaN
+  return Number.isFinite(at) ? Math.max(0, Math.floor((now - at) / 86400000)) : null
+}
+
 app.get('/zero-quantity-candidates', async (c) => {
   const user = c.get('user')
   if (getActionTier(user, 'products', 'zero_qty_cleanup') !== 'full') {
@@ -10927,8 +10933,7 @@ app.get('/zero-quantity-candidates', async (c) => {
     .map((row) => {
       const neverStocked = Number(row.branchStockRowCount) === 0
       const zeroSince = row.lastMovementAt || row.created_at
-      const zeroSinceMs = zeroSince ? new Date(zeroSince).getTime() : NaN
-      const ageDays = Number.isFinite(zeroSinceMs) ? Math.max(0, Math.floor((now - zeroSinceMs) / 86400000)) : null
+      const ageDays = zeroStockAgeDays(zeroSince, now)
       return {
         id: row.id,
         name: row.name,
@@ -10995,15 +11000,19 @@ app.post('/zero-quantity-delete', async (c) => {
     return db
       .prepare(`
         SELECT p.id, p.name, p.stock_quantity AS cachedQuantity, COALESCE(SUM(bs.quantity), 0) AS liveQuantity,
-          ${productHasStockSql()} AS hasStock
+          ${productHasStockSql()} AS hasStock, p.created_at,
+          (SELECT MAX(created_at) FROM inventory_movements im WHERE im.product_id = p.id) AS lastMovementAt
         FROM products p
         LEFT JOIN branch_stock bs ON bs.product_id = p.id
         WHERE p.id IN (${sql}) AND p.is_active = 1
         GROUP BY p.id
       `)
-      .all<{ id: number; name: string | null; cachedQuantity: number; liveQuantity: number; hasStock: number }>(params)
+      .all<{ id: number; name: string | null; cachedQuantity: number; liveQuantity: number; hasStock: number; created_at: string | null; lastMovementAt: string | null }>(params)
   })
   const rowById = new Map(rows.map((row) => [row.id, row]))
+  const onOpenSale = new Set(await openSaleProductIds(db, rows.map((row) => Number(row.id))))
+  // The days the person listed with: a product that moved since is left for a new list.
+  const listedDays = Number.isSafeInteger(body.thresholdDays) && Number(body.thresholdDays) >= 0 ? Number(body.thresholdDays) : null
 
   const deletedIds: number[] = []
   const skipped: Array<{ id: number; reason: string }> = []
@@ -11018,6 +11027,17 @@ app.post('/zero-quantity-delete', async (c) => {
     if (Number(row.hasStock) !== 0) {
       skipped.push({ id, reason: 'product_has_stock' })
       continue
+    }
+    if (onOpenSale.has(id)) {
+      skipped.push({ id, reason: PRODUCT_IN_OPEN_SALE_CODE })
+      continue
+    }
+    if (listedDays !== null) {
+      const age = zeroStockAgeDays(row.lastMovementAt || row.created_at, Date.now())
+      if (age === null || age < listedDays) {
+        skipped.push({ id, reason: 'too_recent' })
+        continue
+      }
     }
     statements.push({
       sql: 'UPDATE products SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = @id',

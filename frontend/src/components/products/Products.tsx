@@ -453,7 +453,7 @@ type ProductApi = {
   mergeDuplicates: (options?: MergeDuplicateRequestOptions) => Promise<ProductApiResponse | undefined>
   previewMergeDuplicates: (options?: { signal?: AbortSignal; scope?: 'leading_zero' }) => Promise<ProductApiResponse | undefined>
   previewZeroQuantityCandidates: (thresholdDays?: number) => Promise<ProductApiResponse | undefined>
-  deleteZeroQuantityProducts: (ids: number[]) => Promise<ProductApiResponse | undefined>
+  deleteZeroQuantityProducts: (ids: number[], thresholdDays?: number) => Promise<ProductApiResponse | undefined>
   previewWireImages: () => Promise<ProductApiResponse | undefined>
   wireImages: (changes: WireImageChange[]) => Promise<ProductApiResponse | undefined>
   unwireImages: (productIds: number[]) => Promise<ProductApiResponse | undefined>
@@ -591,7 +591,7 @@ const productApi: ProductApi = {
   },
   previewMergeDuplicates: async (options) => toProductApiResponse(await (await loadProductWriteModule()).previewMergeDuplicateProducts(options)),
   previewZeroQuantityCandidates: async (thresholdDays) => toProductApiResponse(await (await loadProductWriteModule()).previewZeroQuantityCandidates(thresholdDays)),
-  deleteZeroQuantityProducts: async (ids) => toProductApiResponse(await (await loadProductWriteModule()).deleteZeroQuantityProducts(ids)),
+  deleteZeroQuantityProducts: async (ids, thresholdDays) => toProductApiResponse(await (await loadProductWriteModule()).deleteZeroQuantityProducts(ids, thresholdDays)),
   previewWireImages: async () => toProductApiResponse(await (await loadProductWriteModule()).previewWireProductImages()),
   wireImages: async (changes) => toProductApiResponse(await (await loadProductWriteModule()).wireProductImages(changes)),
   unwireImages: async (productIds) => toProductApiResponse(await (await loadProductWriteModule()).unwireProductImages(productIds)),
@@ -3562,11 +3562,11 @@ function ProductsFullEditor() {
     }
   }
 
-  const handleZeroQuantityDelete = async (ids: number[]) => {
+  const handleZeroQuantityDelete = async (ids: number[], thresholdDays?: number) => {
     if (zeroQuantityCleanupBusy || !ids.length) return undefined
     setZeroQuantityCleanupBusy(true)
     try {
-      const result = await productApi.deleteZeroQuantityProducts(ids) as {
+      const result = await productApi.deleteZeroQuantityProducts(ids, thresholdDays) as {
         success?: boolean
         error?: string
         deletedCount?: number
