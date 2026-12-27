@@ -10,6 +10,7 @@ export interface NormalizedReceiptTemplate {
   show_phone: boolean
   show_email: boolean
   show_tax_id: boolean
+  show_license_number: boolean
   show_receipt_number: boolean
   show_date: boolean
   show_cashier: boolean

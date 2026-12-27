@@ -27,7 +27,7 @@ async function operationWritesReady(db: ReturnType<typeof getDb>): Promise<boole
     return false
   }
 }
-import { localDateAtOrAfter, localDateAtOrBefore } from '../lib/businessDateWindow'
+import { businessToday, localDateAtOrAfter, localDateAtOrBefore } from '../lib/businessDateWindow'
 import { continuousReadWindowSql, parseContinuousReadWindow } from '../lib/continuousReadWindow'
 import { attachBatchCounts } from '../lib/productBatches'
 import { INTRA_FAMILY_NAME_BARCODE_SQL, paginateProductFamilies } from '../lib/familyPagination'
@@ -48,7 +48,7 @@ import { buildIssueStateClauses, buildLikeAliasClause, foldNativeDigits, tokeniz
 import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, parseRankedIds } from '../lib/productSearchQuery'
 import { fifoRemovalAllocations, isStockRemovalConflict, listBatchesForProduct, parseReceiptSellingPrice, planBranchStockRemoval, planMovementLotShares, planReceiptSellingPrice, planRemovalLotRecord, planReceiveBatchStock, planRemoveStockAcrossBatches, prepareReceiptLotTarget, receiveBatchStock, restoreBatchStockStatements, InsufficientBatchStockError, type ReceiptCostPreimage, type ReceiptSellingPriceRow, type StockWriteStatement } from '../lib/productBatches'
 import { applyMovementRevert, type RevertMovementRow } from '../lib/stockRevert'
-import { normalizeTypedDate } from '../lib/batchCode'
+import { isStorableDate, normalizeTypedDate } from '../lib/batchCode'
 import { appendReceiptNotes, FREE_GOODS_REASON_NOTE, FREE_QUANTITY_NOT_RECEIPT, parseFreeQuantity, stockReceiptGateCode, stockReceiptGateMessage } from '../lib/stockReceiptGate'
 import { effectiveUnitCost } from '../lib/stockSessionMath'
 import { hasColumn } from '../lib/schemaProbe'
@@ -1689,6 +1689,8 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
   const rawReceivedDate = body.receivedDate != null && String(body.receivedDate).trim() !== '' ? String(body.receivedDate).trim() : null
   const receivedDate = rawReceivedDate ? normalizeTypedDate(rawReceivedDate) : null
   if (rawReceivedDate && !receivedDate) return c.json({ error: 'Received date must be a readable date (dd/mm/yyyy)' }, 400)
+  // Goods that have arrived are never dated ahead (one day for a fast clock). The new-lot and auto-routed adds below plan their own receipt.
+  if (receivedDate && Date.parse(receivedDate) - Date.parse(businessToday()) > 86_400_000) return c.json({ error: 'The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។', code: 'date_in_future' }, 400)
   // D5a: supplier attribution for the lot this add creates or fills.
   // camelCase keys like the rest of THIS route's body (receivedDate,
   // batchId...); coerced with the same rules as POST /api/batches so the
@@ -1703,6 +1705,7 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
   // resolve to a sibling variant. Preserve all receipt/session metadata so
   // choosing a variant does not make that line disappear from its session.
   const expiryDate = body.expiryDate != null ? String(body.expiryDate).trim() || null : null
+  if (expiryDate && !isStorableDate(expiryDate)) return c.json({ error: 'The expiry date cannot be read. មិនអាចអានកាលបរិច្ឆេទផុតកំណត់បានទេ។', code: 'invalid_expiry_date' }, 400)
   let unitCostUsd: number | null = null
   if (body.unitCostUsd != null) {
     try { unitCostUsd = explicitReceiptMoney4(body.unitCostUsd, 'Unit cost') }

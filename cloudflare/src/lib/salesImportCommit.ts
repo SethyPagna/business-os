@@ -137,6 +137,8 @@ const currentCustomerPhoneKeySql = (column: string): string => `(SELECT
       SELECT pos+1,digits||CASE
         WHEN substr(COALESCE(${column},''),pos,1) GLOB '[0-9]'
           THEN substr(COALESCE(${column},''),pos,1)
+        WHEN unicode(substr(COALESCE(${column},''),pos,1)) BETWEEN 6112 AND 6121
+          THEN CAST(unicode(substr(COALESCE(${column},''),pos,1))-6112 AS TEXT)
         ELSE '' END
       FROM phone_chars
       WHERE pos<=length(COALESCE(${column},''))

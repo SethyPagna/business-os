@@ -252,7 +252,7 @@ const useApp = useAppHook as () => AppContextValue
 const BOTTOM_STACK_CLEARS_NAV_CLASS = 'bottom-[calc(3.55rem+env(safe-area-inset-bottom))]'
 /** Pages-mode compact navigation has no bottom nav: only the safe area. */
 const BOTTOM_STACK_CLEARS_SAFE_AREA_CLASS = 'bottom-[env(safe-area-inset-bottom)]'
-const bottomStackClass = (clearance: string) => `pointer-events-none fixed inset-x-2 z-[1020] flex flex-col gap-2 ${clearance} md:inset-x-auto md:bottom-4 md:right-4 md:w-[24rem]`
+const bottomStackClass = (clearance: string) => `pointer-events-none fixed inset-x-2 z-[1020] flex flex-col gap-2 ${clearance} md:inset-x-auto md:bottom-4 md:right-[calc(1rem+env(safe-area-inset-right))] md:w-[24rem]`
 
 function asPageModule(importer: () => Promise<unknown>): ChunkImporter {
   return () => importer() as Promise<{ default: ComponentType<Record<string, unknown>> }>
@@ -1190,7 +1190,7 @@ function Notification({ notification, onDismiss, appUpdateVisible = false, heade
         <div
           ref={stackRef}
           style={{ '--toast-top': top.phone, '--toast-top-sm': top.sm, '--toast-top-md': top.tablet, '--toast-top-lg': top.desktop } as CSSProperties}
-          className="fixed right-3 top-[var(--toast-top)] sm:top-[var(--toast-top-sm)] md:right-5 md:top-[var(--toast-top-md)] lg:top-[var(--toast-top-lg)] z-[1100] pointer-events-none flex w-[min(24rem,92vw)] flex-col gap-2"
+          className="fixed right-3 top-[var(--toast-top)] sm:top-[var(--toast-top-sm)] md:right-[calc(1.25rem+env(safe-area-inset-right))] md:top-[var(--toast-top-md)] lg:top-[var(--toast-top-lg)] z-[1100] pointer-events-none flex w-[min(24rem,92vw)] flex-col gap-2"
         >
           {shown.map((toast) => {
             const kind = getNotificationKind(toast.type)
@@ -2139,7 +2139,7 @@ export default function App() {
 
           <main
             ref={mainRef}
-            className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${inlineMobileNavigation ? 'pb-[env(safe-area-inset-bottom)]' : 'pb-[calc(3.55rem+env(safe-area-inset-bottom))]'} pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] transition-[padding-top] duration-300 ease-in-out md:pb-0 md:pl-0 md:pr-0 md:pt-0 ${mobileHeaderVisible ? (appUpdate ? 'pt-16' : 'pt-[calc(4rem+env(safe-area-inset-top))]') : (appUpdate ? 'pt-0' : 'pt-[env(safe-area-inset-top)]')}`}
+            className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${inlineMobileNavigation ? 'pb-[env(safe-area-inset-bottom)]' : 'pb-[calc(3.55rem+env(safe-area-inset-bottom))]'} pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] transition-[padding-top] duration-300 ease-in-out md:pb-0 md:pl-0 md:pt-0 ${mobileHeaderVisible ? (appUpdate ? 'pt-16' : 'pt-[calc(4rem+env(safe-area-inset-top))]') : (appUpdate ? 'pt-0' : 'pt-[env(safe-area-inset-top)]')}`}
           >
             <D1LimitBanner />
             <ReadBudgetBanner />

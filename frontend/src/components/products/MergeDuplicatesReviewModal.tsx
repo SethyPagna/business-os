@@ -463,12 +463,14 @@ export default function MergeDuplicatesReviewModal({ t, onClose, onConfirm, onLo
                 ? T('merge_leading_zero_confirm', 'Merge reviewed leading-zero products').replace('{products}', String(mergeableDuplicateProductCount))
                 : T('merge_duplicates_confirm_count', 'Merge {products} product(s) now').replace('{products}', String(mergeableDuplicateProductCount))}
           </button>
-          <button
-            onClick={close}
-            className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-600 dark:border-gray-600 dark:text-gray-300"
-          >
-            {working ? T('merge_duplicates_stop', 'Stop and keep completed cases') : T('cancel', 'Cancel')}
-          </button>
+          {working ? (
+            <button
+              onClick={close}
+              className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-600 dark:border-gray-600 dark:text-gray-300"
+            >
+              {T('merge_duplicates_stop', 'Stop and keep completed cases')}
+            </button>
+          ) : null}
         </div>
       </div>
     </Modal>

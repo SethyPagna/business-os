@@ -1451,7 +1451,7 @@ export default function BackgroundImportTracker() {
     // now that the root cause is already known rather than waiting for a
     // second report of the same bug class).
     return (
-      <div className={`pointer-events-none fixed right-0 z-[1000] ${pagesNavigation ? 'bottom-[calc(0.75rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))]'} md:bottom-auto md:top-1/2 md:-translate-y-1/2`}>
+      <div className={`pointer-events-none fixed right-[env(safe-area-inset-right)] z-[1000] ${pagesNavigation ? 'bottom-[calc(0.75rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))]'} md:bottom-auto md:top-1/2 md:-translate-y-1/2`}>
         <button
           type="button"
           onClick={() => setMinimized(false)}
@@ -1478,7 +1478,7 @@ export default function BackgroundImportTracker() {
       style={dragPos ? { left: `${dragPos.left}px`, top: `${dragPos.top}px` } : undefined}
       className={dragPos
         ? `pointer-events-none fixed z-[1000] w-[min(380px,calc(100vw-2rem))] ${compactTracker ? 'sm:w-auto' : ''} ${isDragging ? 'transition-none' : ''}`
-        : `pointer-events-none fixed top-[4.75rem] left-3 right-3 z-[1000] sm:left-auto sm:top-20 sm:right-4 ${
+        : `pointer-events-none fixed top-[4.75rem] left-3 right-3 z-[1000] sm:left-auto sm:top-20 sm:right-[calc(1rem+env(safe-area-inset-right))] ${
           compactTracker ? 'sm:w-auto' : 'sm:w-[min(420px,calc(100vw-2rem))]'
         }`}
     >

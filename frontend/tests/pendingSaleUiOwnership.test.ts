@@ -139,16 +139,16 @@ async function retry(payload: Record<string, unknown> | undefined, failure: Erro
   let dispatched = 0
   let lookedUp = 0
   const notifications: string[] = []
-  const retained = { checkoutRequestId: 'unchanged-request', checkoutPayload: payload }
+  const retained = { id: 'order-1', checkoutRequestId: 'unchanged-request', checkoutPayload: payload }
   const { handleCheckout } = evaluate(extract(posSource, 'handleCheckout'), ['handleCheckout'], {
     ...scopes, ...money, assertPosCheckoutOwner, loading: false, user: userA, savingBlocked: false, savingBlockedText: '',
-    checkoutInFlightRef: { current: false }, resolvedActiveId: 'order-1', active: retained,
+    checkoutInFlightRef: { current: false }, resolvedActiveId: 'order-1', active: retained, ordersRef: { current: [retained] },
     checkoutRequestIdsRef: { current: new Map([['order-1', 'unchanged-request']]) },
     getSaleWriteTransport: async () => ({ recoverSaleCreateReceipt: async () => { lookedUp++; return { committed: false } } }),
     createPosSale: async (value: unknown) => { dispatched++; assert.equal(JSON.stringify(value), original); throw failure },
     withLoaderTimeout: (fn: () => unknown) => fn(), POS_CHECKOUT_TIMEOUT_MS: 45000,
     setLoading: () => {}, notify: (message: string) => notifications.push(message), t: (key: string) => key,
-    getErrorMessage: (error: Error) => error.message, saleSubmitRefusalText, saleRefusalReleaseKind,
+    getErrorMessage: (error: Error) => error.message, saleSubmitRefusalText, saleRefusalReleaseKind, takeOrdersFromOtherTab: () => false,
     closeOrder: () => assert.fail('failed checkout must remain open'),
     setOrders: () => assert.fail('failed checkout must not reset the saved request'),
   })

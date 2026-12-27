@@ -130,3 +130,14 @@ export function calculateProductDiscount(product: ProductDiscountInput = {}, exc
     percent_off: Math.max(0, percentOff),
   }
 }
+
+/** A riel price nobody typed follows the typed dollars (0 gives 0); the parent's own riel figure only with the parent's own dollar price. */
+export function variantRielPrice(usd: number, parentUsd: unknown, parentKhr: unknown, exchangeRate: number): number {
+  if (!(usd > 0)) return 0
+  return usd === Number(parentUsd) && Number(parentKhr) > 0 ? Number(parentKhr) : Math.round(usd * exchangeRate)
+}
+
+/** The Wholesale (KHR) box of the variant form: `typed` is what the person typed there, null while they have not touched it (the product form's rule). */
+export function variantWholesaleRiel(typed: string | null, usd: number, parentUsd: unknown, parentKhr: unknown, exchangeRate: number): number {
+  return typed === null ? variantRielPrice(usd, parentUsd, parentKhr, exchangeRate) : normalizePriceValue(Number(typed.replace(/,/g, '')) || 0)
+}

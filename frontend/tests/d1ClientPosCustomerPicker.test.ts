@@ -39,7 +39,7 @@ await test('picker source: no hidden fetch, the by-id check and the cache drop s
   assert.match(pos, /posCustomerSearchRequest\(active\?\.customerSearch \|\| '', showCustomer && showCustomerDrop\)/)
   const branch = pos.slice(pos.indexOf("if (channel === 'customers') {"), pos.indexOf("if (channel === 'deliveryContacts'"))
   assert.match(branch, /await invalidatePosCustomerReads\(\)/)
-  assert.match(branch, /loadPosCustomersByIds\(\[selected\.id as string \| number\]\)/, 'the selected customer is still checked by id on every customers event')
+  assert.match(branch, /readPosCustomersByIds\(\[String\(selected\.id\)\], \{ requireFresh: true \}\)/, 'the selected customer is still checked by id on every customers event')
   assert.match(branch, /customerPickerOpenRef\.current/, 'the list re-search runs only while the picker is open')
   assert.match(pos, /onFocus=\{\(\) => setShowCustomerDrop\(true\)\}/, 'refocus reopens the drop, which is what triggers the one lazy read')
 })

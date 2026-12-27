@@ -95,7 +95,7 @@ runTest('POS wiring: the gate greys the picker, stops Complete before a request 
   const pos = readFileSync(path.join(here, '..', 'src', 'components', 'pos', 'POS.tsx'), 'utf8').replace(/\r\n/g, '\n')
   assert.match(pos, /const posCashGate = active\.checkoutRequestId \? \{ kind: 'pass' as const \} : posCashShiftGate\(posShift\.state, primaryBranchFilterId/, 'a frozen checkout passes (it may have committed)')
   const option = pos.slice(pos.indexOf('data-pos-status-option={status}') - 400, pos.indexOf('data-pos-status-option={status}'))
-  assert.match(option, /onClick=\{\(\) => \{ if \(posCashGate\.kind === 'block'\) return notify\(cashShiftNoteText\(posCashGate, 'in', t\), 'error'\); closeStatusPicker\(\); void handleCheckout\(status\) \}\}/, 'the one Complete path stops before handleCheckout mints a request id')
+  assert.match(option, /onClick=\{\(\) => \{ if \(posCashGate\.kind === 'block'\) return notify\(cashShiftNoteText\(posCashGate, 'in', t\), 'error'\); closeStatusPicker\(\); void handleCheckout\(status, statusPickerFor\) \}\}/, 'the one Complete path stops before handleCheckout mints a request id')
   assert.ok(!pos.slice(pos.indexOf('const handleCheckout = async'), pos.indexOf('const handleCheckout = async') + 400).includes('posCashGate'), 'handleCheckout itself stays free of the till pre-check')
   assert.match(pos, /const unavailable = paidInFull \|\| shiftBlocked \|\|/, 'the picker greys every option the cash cannot take')
   assert.equal(pos.split('<CashShiftNote gate={posCashGate}').length - 1, 2, 'the note sits above Complete and in the picker')

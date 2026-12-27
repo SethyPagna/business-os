@@ -440,6 +440,16 @@ async function main() {
     assert.equal(lot(f, first.batchId).supplier_name, 'Fixture Supplier')
   })
 
+  await check('received date after today is refused and nothing is written', async () => {
+    const f = fresh()
+    const { movementId } = await receive(f, { requestId: 'session-date-ahead-001', quantity: 10 })
+    const before = writeSnapshot(f)
+    const res = await edit(f, movementId, { quantity: 10, received_date: '2099-01-01' })
+    assert.equal(res.status, 400, JSON.stringify(res.json))
+    assert.equal(res.json.code, 'date_in_future')
+    assert.equal(writeSnapshot(f), before)
+  })
+
   await check('received date, lot held by this line alone: changed in place on the same lot (sold units stay attributed)', async () => {
     const f = fresh()
     const { movementId, batchId } = await receive(f, { requestId: 'session-date-001', quantity: 10 })
