@@ -1830,7 +1830,8 @@ async function shiftReport(env: Env, date: string, nowMs: number, language: Tele
     ].join('\n'))
   }
   const blocks: string[] = []
-  for (const shift of shifts) blocks.push(await shiftReportFor(env, shift, nowMs, language))
+  // A closed shift prints the drawer it was closed on, as the app and the close message do; an open one is live.
+  for (const shift of shifts) blocks.push(await shiftReportFor(env, shift, nowMs, language, {}, true))
   return blocks.join(`\n${RULE}\n`)
 }
 

@@ -1416,15 +1416,23 @@ export function diffShiftSaleTenders(stored: ShiftSaleTender[], current: ShiftSa
 /**
  * The drawer a report prints for a shift: a closed shift stored under an older formula prints what it closed on
  * (history is immutable), every other shift the live figures. The in-app report shows the stored close the same way.
+ * What the shift row itself holds (opening, added and counted cash) is read from the row, because a message prints it beside the drawer:
+ * a count corrected after the close is set against the expected cash of the close.
  */
 export async function loadShiftReconciliationAsClosed(
   env: Env, shift: ShiftReconciliationSession, nowMs: number,
-  /** storedAtClose: print the drawer the close stored whatever its formula (the queued close report, which runs after the close and must say what the close said). */
+  /** storedAtClose: print the drawer the close stored whatever its formula (the queued close report and /shift, which must say what the close said). */
   options: { overflowLabel?: string; extraReviewCodes?: readonly string[]; memo?: ShiftReadMemo; storedAtClose?: boolean } = {},
 ): Promise<ShiftReconciliation> {
   const stored = shift.closed_at && shift.id != null ? await loadLegacyStoredReconciliation(env, shift.id, options.storedAtClose === true) : null
   if (!stored) return loadShiftReconciliation(env, shift, nowMs, options)
-  return applyShiftTimeReview(stored, shift.id == null ? null : await readShiftTimeReview(env, shift.id, options.memo))
+  const drawer = computeShiftReconciliation({
+    opening: { usd: shift.opening_float_usd, khr: shift.opening_float_khr },
+    additionalCash: { usd: shift.additional_cash_usd ?? 0, khr: shift.additional_cash_khr ?? 0 },
+    counted: { usd: shift.closing_counted_usd ?? null, khr: shift.closing_counted_khr ?? null },
+    cashSales: stored.cash_sales, refunds: stored.refunds, expenses: stored.expenses, courier: stored.courier, reviewCodes: stored.review_codes,
+  })
+  return applyShiftTimeReview(drawer, shift.id == null ? null : await readShiftTimeReview(env, shift.id, options.memo))
 }
 
 /**
