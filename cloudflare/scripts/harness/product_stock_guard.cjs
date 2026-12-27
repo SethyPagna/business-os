@@ -1,7 +1,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
-function loadDependency(name) {
+function loadDependency(name, dependencies = {}) {
   const file = path.join(__dirname, '..', '..', 'src', 'lib', name + '.ts')
   const source = fs.readFileSync(file, 'utf8')
   const { outputText } = ts.transpileModule(source, {
@@ -9,6 +9,7 @@ function loadDependency(name) {
   })
   const mod = { exports: {} }
   new Function('module', 'exports', 'require', outputText)(mod, mod.exports, id => {
+    if (Object.hasOwn(dependencies, id)) return dependencies[id]
     throw new Error(`Unmapped ${name} dependency: ${id}`)
   })
   return mod.exports
@@ -18,11 +19,22 @@ const productStockGuard = loadDependency('productStockGuard')
 const stockTransaction = loadDependency('stockTransaction')
 module.exports = productStockGuard
 
+// Fixtures here hold no removed product, so a move of goods is the stock transaction alone; test-removed-product-comes-back-pure.cjs runs the real module.
+const removedProducts = {
+  executeGoodsMove: async (db, statements, move) => ({ results: await stockTransaction.executeStockTransaction(db, statements, move.policy), notes: {} }),
+  strandedDateRefusal: async () => null,
+  goodsOrigins: () => ({ back: [], away: [] }),
+  movementsIn: () => [],
+}
+
 function withProductStockGuard(nextRequire) {
-  return request => request === './productStockGuard' || request === '../lib/productStockGuard'
-    ? productStockGuard
-    : request === './stockTransaction' || request === '../lib/stockTransaction'
-      ? stockTransaction
-      : withFixStockHoldStub(nextRequire)(request)
+  return request => {
+    const name = request.replace(/^\.(\.\/lib)?\//, '')
+    if (name === 'productStockGuard') return productStockGuard
+    if (name === 'stockTransaction') return stockTransaction
+    if (name === 'removedProducts') return removedProducts
+    if (name === 'supplierReturnDates') return loadDependency(name, { './moneyPrecision': loadDependency('moneyPrecision'), './productBatches': nextRequire('../lib/productBatches') })
+    return withFixStockHoldStub(nextRequire)(request)
+  }
 }
 module.exports.withProductStockGuard = withProductStockGuard

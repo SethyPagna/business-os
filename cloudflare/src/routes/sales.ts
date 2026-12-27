@@ -1,7 +1,7 @@
 import { executeStockTransaction, stockTransactionStatementCount } from '../lib/stockTransaction'
 import { loyaltyAccrualSql, loyaltyPointsEnabled as isLoyaltyEnabled } from '../lib/loyaltyEligibility'
 import { checkPointsDiscount } from '../lib/pointsRedemptionRule'
-import { productStockGuardError } from '../lib/productStockGuard'
+import { productStockGuardAnswer, productStockGuardError } from '../lib/productStockGuard'
 import { Hono, type Context } from 'hono'
 import { acquisitionCostResponses, canViewAcquisitionCosts } from '../lib/acquisitionCostAccess'
 import { broadcast } from '../durable-objects/broadcastHub'
@@ -2202,7 +2202,7 @@ app.post('/bulk-status', async (c) => {
     return c.json(result)
   } catch (error) {
     const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+    if (stockGuard) return c.json(productStockGuardAnswer(stockGuard), 409)
     return saleBulkFailure(c, error, 'Failed to change the sale status.', 'sale_bulk_status_failed')
   }
 })

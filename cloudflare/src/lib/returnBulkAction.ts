@@ -1,4 +1,5 @@
-import { executeStockTransaction, stockTransactionStatementCount } from './stockTransaction'
+import { stockTransactionStatementCount } from './stockTransaction'
+import { executeGoodsMove, goodsOrigins, type GoodsOrigin, type ProductNotes } from './removedProducts'
 import { productStockGuardStatement, productStockGuardError } from './productStockGuard'
 import { getDb, type D1Compat } from './db'
 import type { Env } from '../index'
@@ -390,6 +391,13 @@ function writtenOffLotStatements(lotId: number, writeOff: number, returnId: numb
       ? [move('damage_in', -quantity, last), move('damage_reversal', quantity, '@returnId')]
       : [move('damage_in', quantity, '@returnId'), move('write_off', quantity, last)]),
   ]
+}
+
+/** What the members give to and take from the shelf and the held lots; units the return threw away itself stand nowhere. */
+function goodsMoved(members: readonly Member[], direction: 1 | -1): { back: GoodsOrigin[]; away: GoodsOrigin[] } {
+  const sides = members.map((member) => goodsOrigins(`return:${member.id}`, member.returnNumber, member.stock.filter((delta) => !delta.writeOff)
+    .map((delta) => ({ product: delta.productId, date: delta.batchId, quantity: delta.quantity * direction }))))
+  return { back: sides.flatMap((side) => side.back), away: sides.flatMap((side) => side.away) }
 }
 
 function stockStatements(members: readonly Member[], direction: 1 | -1, user: SessionUser, stamp: string): Statement[] {
@@ -1610,9 +1618,11 @@ export async function applyReturnBulkActionOutcome(env: Env, user: SessionUser, 
     return { receipt: { dryRun: true, ok: true, statements: statements.length + announced, takeBackPerLine: takeBackPerLine(env, queryBudget?.callCounting === true, longestReplacement(request)) }, wrote: false }
   }
   if (queryBudget) assertReturnBulkBudget(env, queryBudget.statementsUsed(), queryBudget.callCounting ? 1 : members.some(member => member.stock.length > 0) ? stockTransactionStatementCount(statements.length) : statements.length, queryBudget.reserveStatements)
+  const affordable = (count: number) => { if (queryBudget) assertReturnBulkBudget(env, queryBudget.statementsUsed(), queryBudget.callCounting ? 1 : stockTransactionStatementCount(count), queryBudget.reserveStatements) }
   try {
-    const results = await (members.some(member => member.stock.length > 0) ? executeStockTransaction(db, statements, 'retry') : db.batch(statements))
-    return { receipt: { ...receipt, actionHistoryId: Number(results[historyIndex].meta.last_row_id) }, wrote: true }
+    const { results, notes } = members.some(member => member.stock.length > 0)
+      ? await executeGoodsMove(db, statements, { user, policy: 'retry', ...goodsMoved(members, 1), again: affordable }) : { results: await db.batch(statements), notes: {} }
+    return { receipt: { ...receipt, actionHistoryId: Number(results[historyIndex].meta.last_row_id), ...notes }, wrote: true }
   } catch (error) {
     const retry = await db.prepare('SELECT request_json,receipt_json FROM return_bulk_operations WHERE actor_id=@actor AND request_id=@request').get<Row>({ actor: user.id, request: request.client_request_id })
     if (retry?.request_json === canonical) {
@@ -1632,7 +1642,7 @@ export async function applyReturnBulkActionOutcome(env: Env, user: SessionUser, 
   }
 }
 
-export async function replayReturnBulkAction(env: Env, user: SessionUser, direction: 'undo' | 'redo', historyId: number, generation: unknown, payload: Row, queryBudget?: ReturnBulkQueryBudget): Promise<void> {
+export async function replayReturnBulkAction(env: Env, user: SessionUser, direction: 'undo' | 'redo', historyId: number, generation: unknown, payload: Row, queryBudget?: ReturnBulkQueryBudget): Promise<ProductNotes> {
   permission(user)
   if (!Number.isSafeInteger(generation) || Number(generation) < 0) fail('Refresh history before replaying this group.')
   const db = getDb(env)
@@ -1680,7 +1690,12 @@ export async function replayReturnBulkAction(env: Env, user: SessionUser, direct
   assertBounded(statements, snapshot, recordEvents?.eventsBytes || 0)
   if (queryBudget) assertReturnBulkBudget(env, queryBudget.statementsUsed(), queryBudget.callCounting ? 1 : snapshot.members.some(member => member.stock.length > 0) ? stockTransactionStatementCount(statements.length) : statements.length, queryBudget.reserveStatements)
   try {
-    await (snapshot.members.some(member => member.stock.length > 0) ? executeStockTransaction(db, statements, 'retry') : db.batch(statements))
+    if (snapshot.members.some(member => member.stock.length > 0)) {
+      return (await executeGoodsMove(db, statements, { user, policy: 'retry', ...goodsMoved(snapshot.members, directionSign),
+        again: (count) => { if (queryBudget) assertReturnBulkBudget(env, queryBudget.statementsUsed(), queryBudget.callCounting ? 1 : stockTransactionStatementCount(count), queryBudget.reserveStatements) } })).notes
+    }
+    await db.batch(statements)
+    return {}
   } catch (error) {
     const activeGuard = productStockGuardError(error)
 

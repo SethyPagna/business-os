@@ -56,6 +56,8 @@ const ROWS = [
   ['product', 'branch_cutover_approved_fold', KEPT],
   ['product', 'branch_cutover_inactive_fold', KEPT],
   ['product', 'recompute_stock_cache', KEPT],
+  ['product', 'product_removal_undo', KEPT],
+  ['product', 'product_removal_redo', KEPT],
   ['product_batch', 'batch_receive', KEPT],
   ['product_batch', 'batch_update', KEPT],
   ['product_batch', 'batch_quantity_correction', KEPT],

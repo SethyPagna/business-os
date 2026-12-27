@@ -27,10 +27,7 @@ import { productStockGuardStatement } from './productStockGuard'
 // scripts/test-returns-replace-damaged-pure.cjs can drive the real logic
 // against a real sqlite database.
 import type { D1Compat } from './db'
-import {
-  allocateAcrossLots, planRemoveStockFromBatch, readFifoLotAvailabilityForCart, restoreBatchStockStatements, type StockWriteStatement,
-} from './productBatches'
-import { roundMoney4 } from './moneyPrecision'
+import { planRemoveStockFromBatch, restoreBatchStockStatements, type StockWriteStatement } from './productBatches'
 import {
   DEFAULT_STOCK_CONDITION_TAG, parseStockConditionTag,
   TAGGED_DISPOSAL_MOVEMENT_TYPE, taggedReasonText,
@@ -68,36 +65,16 @@ export function backToReceivedDateStatements(input: { productId: number; branchI
   ]
 }
 
-export type SupplierReturnLinePlan = { takes: Array<{ batchId: number; quantity: number }>; unitCostUsd: number | null }
+type ReturnedLine = { product_id?: number | null; branch_id?: number | null; stock_action?: unknown; return_to_stock?: unknown; damaged_disposition?: unknown }
 
-/**
- * The received dates a return to a supplier takes, line by line, and what those units cost: the dates that supplier delivered first (oldest first), then the
- * others in the till's order. A date without a recorded cost, and units under no date, cost what the request says. The supplier is matched as on the
- * supplier's own page (contacts.ts purchases): by id, or by name on a date that carries no id.
- */
-export async function planSupplierReturnLines(db: D1Compat, supplier: { id: unknown; name: unknown }, lines: ReadonlyArray<{ productId: number; branchId: number; quantity: number; unitCostUsd: number | null }>): Promise<SupplierReturnLinePlan[]> {
-  const dates = await readFifoLotAvailabilityForCart(db, lines)
-  const ids = [...new Set([...dates.values()].flatMap((list) => list.map((lot) => lot.batchId)))]
-  const received = new Map((ids.length ? await db.prepare('SELECT id,supplier_id,supplier_name,unit_cost_usd FROM product_batches WHERE id IN (SELECT value FROM json_each(?))')
-    .all<{ id: number; supplier_id: number | null; supplier_name: string | null; unit_cost_usd: number | null }>([JSON.stringify(ids)]) : []).map((row) => [Number(row.id), row]))
-  const supplierId = Number(supplier.id) || null
-  const nameOf = (value: unknown) => String(value ?? '').trim().toLowerCase()
-  const theirs = (batchId: number) => {
-    const row = received.get(batchId)
-    if (supplierId && row?.supplier_id != null) return Number(row.supplier_id) === supplierId
-    return !!nameOf(supplier.name) && nameOf(row?.supplier_name) === nameOf(supplier.name)
-  }
-  for (const [key, list] of dates) dates.set(key, [...list.filter((lot) => theirs(lot.batchId)), ...list.filter((lot) => !theirs(lot.batchId))])
-  return lines.map((line) => {
-    const list = dates.get(`${line.productId}:${line.branchId}`) || []
-    const { takes, uncovered } = allocateAcrossLots(list, line.quantity)
-    for (const take of takes) list.find((lot) => lot.batchId === take.batchId)!.available -= take.quantity
-    const parts = takes.map((take) => ({ quantity: take.quantity, cost: received.get(take.batchId)?.unit_cost_usd ?? line.unitCostUsd }))
-    if (uncovered > 0) parts.push({ quantity: uncovered, cost: line.unitCostUsd })
-    const cost = parts.some((part) => part.cost == null) ? null : parts.every((part) => part.cost === parts[0].cost) ? parts[0].cost
-      : roundMoney4(parts.reduce((sum, part) => sum + part.quantity * Number(part.cost), 0) / line.quantity)
-    return { takes: takes.map(({ batchId, quantity }) => ({ batchId, quantity })), unitCostUsd: cost ?? null }
-  })
+/** The products a return gives units to: restocked or kept as damaged. Thrown away or not restocked gives none. */
+export function productsGivenBack(lines: readonly ReturnedLine[]): number[] {
+  return lines.filter((line) => {
+    const action = normalizeStockAction(line)
+    if (action !== 'damaged') return action === 'restock'
+    const choice = resolveDamagedReturnChoice(line)
+    return !choice.ok || choice.disposition !== 'remove'
+  }).map((line) => Number(line.product_id)).filter((id) => id > 0)
 }
 
 // Restock of a line that was SOLD from damaged stock (sale_items.damaged_lot_id) puts the units back into that same held
@@ -390,6 +367,8 @@ export function createDamagedLotStatement(input: {
   batchId: number | null
   returnIdSql: string
   quantity: number
+  /** Units thrown away at once open an empty row. */
+  remaining?: 0
   reason: string | null
   userId: number | string | null
   userName: string | null
@@ -411,7 +390,7 @@ export function createDamagedLotStatement(input: {
       condition_tag, source, unit_cost_usd
     ) VALUES (
       @product_id,@product_name,@branch_id,@batch_id,${input.returnIdSql},@quantity,
-      @quantity,@reason,@user_id,@user_name,
+      ${input.remaining ?? '@quantity'},@reason,@user_id,@user_name,
       @condition_tag,@source,@unit_cost_usd
     )`,
     params: {
@@ -454,9 +433,10 @@ export class ConsumedDamagedStockError extends Error {
 // damaged_stock_lots without caring about `source`).
 //
 // 'remove' (new): the units are destroyed immediately -- damage_in still
-// records the return, then the SAME row is opened and drained to zero in one
-// batch, with a write_off booking the loss (removalLosses.ts counts
-// 'write_off' at cost). Opening the row rather than skipping it is
+// records the return, and the row opens empty beside a write_off booking the
+// loss (removalLosses.ts counts 'write_off' at cost). Nothing reaches the
+// shelf, so it needs no product to stand on: a removed product stays removed.
+// Opening the row rather than skipping it is
 // deliberate: reverseDamagedLots (return edit) finds it exactly like an
 // already-disposed remove-stock row -- quantity_remaining(0) <
 // quantity(original) -- and refuses the edit with the SAME
@@ -484,9 +464,11 @@ export function planDamagedReturnLine(input: {
 }): StockWriteStatement[] {
   const quantity = Number(input.quantity)
   if (!Number.isFinite(quantity) || quantity <= 0) throw new Error('Damaged quantity must be positive')
+  const thrownAway = input.disposition === 'remove'
   const statements: StockWriteStatement[] = [
-    productStockGuardStatement([input.productId], 'active'),
+    ...(thrownAway ? [] : [productStockGuardStatement([input.productId], 'active')]),
     createDamagedLotStatement({
+      ...(thrownAway ? { remaining: 0 as const } : {}),
       productId: input.productId,
       productName: input.productName,
       branchId: input.branchId,
@@ -510,17 +492,8 @@ export function planDamagedReturnLine(input: {
       },
     },
   ]
-  if (input.disposition === 'remove') {
-    // The row this SAME call just opened, keyed the same way the create
-    // path's own fallback-batch subquery pattern keys a just-inserted row:
-    // by business identity within THIS batch/transaction, not a returned id.
-    const lotRefSql = `(SELECT id FROM damaged_stock_lots WHERE return_id=${input.returnIdSql} AND product_id=@dsp_product_id AND branch_id=@dsp_branch_id ORDER BY id DESC LIMIT 1)`
+  if (thrownAway) {
     statements.push(
-      {
-        sql: `UPDATE damaged_stock_lots SET quantity_remaining = quantity_remaining - @dsp_quantity, updated_at = CURRENT_TIMESTAMP
-              WHERE id = ${lotRefSql} AND quantity_remaining >= @dsp_quantity`,
-        params: { dsp_product_id: input.productId, dsp_branch_id: input.branchId, dsp_quantity: quantity },
-      },
       {
         // reference_id = the return (SAME as damage_in above), not a
         // damaged_lot: marker: routes/returns.ts's create-path postcondition

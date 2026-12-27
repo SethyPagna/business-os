@@ -1,7 +1,8 @@
 import { phoneSearchAccessOf } from '../lib/phoneAccess'
 import { customerNameLookupSql, hasDigit, RESTRICTED_HAYSTACK, restrictedHaystackParts, restrictedSearchScope, restrictedWordHaystacks, type PhoneSearchAccess } from '../lib/phoneSearchGuard'
 import { loyaltyAccrualSql } from '../lib/loyaltyEligibility'
-import { productStockGuardError } from '../lib/productStockGuard'
+import { productStockGuardAnswer, productStockGuardError } from '../lib/productStockGuard'
+import { executeGoodsMove, strandedDateRefusal, type ProductNotes } from '../lib/removedProducts'
 import { Hono, type Context } from 'hono'
 import { getPlanLimits } from '../lib/planTier'
 import type { RequestMetrics } from '../lib/requestMetrics'
@@ -27,8 +28,9 @@ import {
   normalizeStockAction, resolveRefundUnitPrice, matchRefundSaleLine, recordedSoldLinesForReplacement, RefundSaleLineError, type RefundSaleLine, damagedReturnParts, planReturnedDates, ReturnLotRequiredError,
   reverseDamagedLots, planReplacementStock, listOpenDamagedLots,
   ConsumedDamagedStockError, DAMAGE_IN_MOVEMENT, DAMAGE_REVERSAL_MOVEMENT,
-  REPLACEMENT_OUT_MOVEMENT, backToReceivedDateStatements, planSupplierReturnLines, resolveDamagedReturnChoice, planDamagedReturnLine, raisesReturnWithoutSale, wentBackToDamagedStock,
+  REPLACEMENT_OUT_MOVEMENT, backToReceivedDateStatements, productsGivenBack, resolveDamagedReturnChoice, planDamagedReturnLine, raisesReturnWithoutSale, wentBackToDamagedStock,
 } from '../lib/returnsStock'
+import { planSupplierReturnLines } from '../lib/supplierReturnDates'
 import { uniqueBusinessDateTimeNumber } from '../lib/receiptNumber'
 import { computeSaleTotals } from '../lib/saleTotals'
 import { announceReturnBulkAction, applyReturnBulkActionOutcome, bumpReturnBulkAction, readReplacementOutstanding, ReturnBulkError } from '../lib/returnBulkAction'
@@ -1285,7 +1287,7 @@ app.post('/bulk', async (c) => {
     return c.json(result)
   } catch (error) {
     const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+    if (stockGuard) return c.json(productStockGuardAnswer(stockGuard), 409)
     // A coded refusal's params (return_restore_over_capacity's product and
     // counts) go with it, so the till's restated sentence keeps them.
     if (error instanceof ReturnBulkError) return c.json({ error: error.message, code: error.code || (error.statusCode === 409 ? 'write_conflict' : 'invalid_bulk_action'), ...(error.params ? { params: error.params } : {}), ...(error.extra || {}) }, error.statusCode)
@@ -2216,6 +2218,8 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     const value = batchDeltaEntries[index]
     const row = batchRows.get(index)
     if (!row || Number(row.product_id) !== value.product_id || (value.requires_active === 1 && Number(row.is_active) !== 1)) {
+      const stranded = value.requires_active === 1 ? null : await strandedDateRefusal(db, [{ source: null, receipt: null, products: [value.product_id], dates: [value.batch_id] }])
+      if (stranded) return c.json(productStockGuardAnswer(stranded), 409)
       return c.json({ error: 'A selected received date is no longer active for this product', code: 'write_conflict' }, 409)
     }
     const before = Number(row.quantity) || 0
@@ -2662,17 +2666,32 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
   }
   let committed: Pick<NonNullable<Awaited<ReturnType<typeof readReceipt>>>,
     'return_id' | 'sale_id' | 'request_digest' | 'response_json'> | undefined
+  let productNotes: ProductNotes = {}
   try {
     routeStatements += transactionStatementCount
     if (!db.batchOnce) throw new Error('Customer returns require single-attempt atomic writes')
-    const results = hasStockWrite ? await executeStockTransaction(db, statements, 'once')
-      : (await db.batchOnce([...statements, ordinaryBusinessMaintenanceGuard])).slice(0, -1)
+    const moved = hasStockWrite ? await executeGoodsMove(db, statements, {
+      user: { ...user, id: authenticatedActorId }, policy: 'once', away: [],
+      back: [{
+        source: null, receipt: [saleMeta?.receipt_number, returnNumber].filter(Boolean).join(' / '),
+        products: productsGivenBack(returnItems), dates: returnLotPlans.flatMap((plan) => plan.splits.map((split) => split.batchId)),
+      }],
+      newReturnIdSql: { sql: returnIdExpression, params: { returnClientRequestId: clientRequestId } },
+      again: (count) => {
+        const more = callCounting ? 1 : stockTransactionStatementCount(count)
+        assertReturnCreateQueryBudget(queryLimit, statementsUsed(), more, 12 + (replacementNotice ? 2 : 0))
+        routeStatements += more
+      },
+    }) : null
+    if (moved) productNotes = moved.notes
+    const results = moved?.results ?? (await db.batchOnce([...statements, ordinaryBusinessMaintenanceGuard])).slice(0, -1)
     if (results.length === statements.length) {
       committed = results[receiptResultIndex]?.results?.[0] as typeof committed
     }
   } catch (error) {
+    if (error instanceof ReturnCreateBudgetError) throw error
     const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+    if (stockGuard) return c.json(productStockGuardAnswer(stockGuard), 409)
     try {
       const receipt = await readReceipt()
       if (receipt) {
@@ -2723,7 +2742,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
   }, replacementNotice ? [{ type: 'sales', lines: formatSaleTelegramLines(replacementNotice) }] : [])
     .catch((error) => console.error('[telegram] return notification failed', error)))
   c.executionCtx.waitUntil(broadcast(c.env, 'sales', { action: 'update', id: requestedSaleId }))
-  return c.json(response)
+  return c.json({ ...response, ...productNotes })
 }
 
 // POST /api/returns/supplier -- "process" a supplier return: pull stock out
@@ -3510,6 +3529,7 @@ app.patch('/:id', async (c) => {
   // Declared out here (assigned inside the batch-building try) so the audit
   // row after the commit records the values the UPDATE actually wrote.
   let returnUpdateValues: Record<string, unknown> = {}
+  let productNotes: ProductNotes = {}
 
   // Damaged stock reversals are planned with every sellable-stock change.
   let editReversedDamaged: Awaited<ReturnType<typeof reverseDamagedLots>> = []
@@ -3934,14 +3954,21 @@ app.patch('/:id', async (c) => {
   const hasStockWrite = touchedProductIds.size > 0 || movedDamagedLot || editReversedDamaged.length > 0 || newItems.some(item => normalizeStockAction(item) === 'damaged')
   assertSaleRecordBatchBounds(hasStockWrite ? stockTransactionStatementCount(statements.length) : statements.length, canonicalIntent, eventBytes)
 
-  if (hasStockWrite) await executeStockTransaction(db, statements, 'retry')
-  else await db.batch(statements)
+  if (hasStockWrite) {
+    const own = { source: `return:${id}`, receipt: [linkedSale?.receipt_number, existing.return_number].filter(Boolean).join(' / ') }
+    const { notes } = await executeGoodsMove(db, statements, {
+      user: { ...user, id: authenticatedActorId }, policy: 'retry', away: [{ ...own, products: [] }],
+      back: [{ ...own, products: productsGivenBack(newItems), dates: editLotPlans.flatMap((plan) => plan.splits.map((split) => split.batchId)) }],
+    })
+    // An edit that leaves units standing is no news about the product.
+    productNotes = { ...notes, products_kept: undefined }
+  } else await db.batch(statements)
 
   } catch (error) {
 
     const stockGuard = productStockGuardError(error)
 
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+    if (stockGuard) return c.json(productStockGuardAnswer(stockGuard), 409)
     // All lot, branch, return-item and receipt writes share db.batch; a
     // conflict/storage failure rolls them all back before retry inspection.
     const retry = await db.prepare(`SELECT return_id,request_digest,response_json FROM return_mutation_receipts
@@ -3985,7 +4012,7 @@ app.patch('/:id', async (c) => {
     c.executionCtx.waitUntil(broadcast(c.env, 'sales', { action: 'update', id: existing.sale_id }))
   }
 
-  return c.json(fixedResponse)
+  return c.json({ ...fixedResponse, ...productNotes })
 })
 
 export default app
