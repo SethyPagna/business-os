@@ -754,6 +754,8 @@ async function attachImageGallery(env: Env, products: Array<Record<string, unkno
 
 type ProductSearchOptions = {
   useSearchIndex?: boolean
+  /** The low-stock line the caller's cache key carries; absent: read here. */
+  lowStock?: LowStockConfig | null
   // SERVER-ONLY (Inventory Check, INV-A S4a): the id set a check-state filter restricts the cohort to, or the checked set it leaves out. One json_each parameter
   // each; never read from the query string, so a client cannot send either. Both are absent for every other reader, so no statement of theirs changes.
   restrictIdsJson?: string
@@ -1017,13 +1019,13 @@ function productSearchMembershipReadsStock(query: Record<string, string>): boole
 
 // The page cache's version token and any further namespaces the caller keys on, read together (getVersionsWithFallback: the same tokens one at a time gave, and at most one D1 read for
 // the namespaces KV does not hold instead of one each). `extra` comes back in order.
-async function productSearchCacheVersions(env: Env, query: Record<string, string>, extra: readonly string[] = []): Promise<{ version: string; extra: string[] }> {
+async function productSearchCacheVersions(env: Env, query: Record<string, string>, extra: readonly string[] = []): Promise<{ version: string; extra: string[]; line: LowStockConfig | null }> {
   const readsStock = productSearchMembershipReadsStock(query)
   const names = ['products', ...(readsStock ? ['stock'] : []), ...extra]
   // One namespace is the plain read (a single-row statement); several share one statement.
-  // A list filtered by stock is kept for the low-stock line it was filtered with (a setting, remembered for a few seconds per isolate): another line is another list.
+  // A list filtered by stock is kept for the low-stock line it was filtered with (a setting, remembered for a few seconds per isolate): another line is another list. The caller filters with the `line` it gets here, never with a second read of it.
   const [tokens, line] = await Promise.all([names.length === 1 ? getVersionWithFallback(env, 'products').then((token) => [token]) : getVersionsWithFallback(env, names), readsStock ? loadLowStockConfig(env) : null])
-  return { version: line ? `${tokens[0]}:stock:${tokens[1]}:line:${line.enabled ? 1 : 0}:${line.mode}:${line.threshold}` : tokens[0], extra: tokens.slice(readsStock ? 2 : 1) }
+  return { version: line ? `${tokens[0]}:stock:${tokens[1]}:line:${line.enabled ? 1 : 0}:${line.mode}:${line.threshold}` : tokens[0], extra: tokens.slice(readsStock ? 2 : 1), line }
 }
 
 async function productSearchCacheVersion(env: Env, query: Record<string, string>): Promise<string> {
@@ -1142,7 +1144,7 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
   // other (neither's SQL depends on the other's result), so they go out as
   // one Promise.all instead of two sequential awaits.
   const [lowStockConfig, promotionRules] = await Promise.all([
-    loadLowStockConfig(env),
+    options.lowStock ?? loadLowStockConfig(env),
     // G1: promoted/discounted products occupy the block ABOVE the
     // alphabetical run (Products page and POS both read this endpoint, so
     // one ordering rule serves both). Which rules are live is decided by
@@ -1628,7 +1630,7 @@ async function searchProductsWithIndexFallback(env: Env, query: Record<string, s
 
 // The Inventory Check twin: the same index-unavailable fallback with the server-only id restriction. Separate so the shared reader's source (pinned by
 // test-worker-perf-2-round-trips-pure.cjs) stays untouched.
-async function searchRestrictedProductsWithIndexFallback(env: Env, query: Record<string, string>, restriction: Pick<ProductSearchOptions, 'restrictIdsJson' | 'excludeIdsJson' | 'leafOnly' | 'ranked' | 'grouping'>) {
+async function searchRestrictedProductsWithIndexFallback(env: Env, query: Record<string, string>, restriction: Pick<ProductSearchOptions, 'restrictIdsJson' | 'excludeIdsJson' | 'leafOnly' | 'ranked' | 'grouping' | 'lowStock'>) {
   try {
     return await searchProductsPayload(env, query, restriction)
   } catch (error) {
@@ -1781,20 +1783,22 @@ export async function readProductSearchList(c: Context<{ Bindings: Env; Variable
   // (The Inventory Check lists read the shared ranking and keep it.)
   // A grouped list (Inventory Check groupBy) always takes this path: its order ignores promotions, so its entry is keyed on the products (and stock) version and the inventory_checks version alone.
   if (options.grouping || (!options.idsOnly && !(!restricted && isTypedSearch(query)) && await readSwitch(c.env, 'catalog_ranked_scope'))) {
-    let versions: string, edgeVersions: string
+    let versions: string, edgeVersions: string, lowStock: LowStockConfig | null = null
     try {
       if (options.grouping) {
-        const { version: baseVersion } = await productSearchCacheVersions(c.env, query)
+        const { version: baseVersion, line } = await productSearchCacheVersions(c.env, query)
+        lowStock = line
         edgeVersions = baseVersion
         versions = `${baseVersion}:icg:${options.setVersion ?? ''}`
       } else {
-        const { version: baseVersion, extra: [promotions] } = await productSearchCacheVersions(c.env, query, ['promotions'])
+        const { version: baseVersion, extra: [promotions], line } = await productSearchCacheVersions(c.env, query, ['promotions'])
+        lowStock = line
         edgeVersions = `${baseVersion}:promo:${promotions}`
         versions = restricted ? `${baseVersion}:ic:${options.setVersion ?? ''}:promo:${promotions}` : edgeVersions
       }
     } catch { versions = edgeVersions = unsafeVersionToken() }
     const limits = getPlanLimits(c.env)
-    const rankedPayload = await searchRestrictedProductsWithIndexFallback(c.env, query, { restrictIdsJson: options.restrictIdsJson, excludeIdsJson: options.excludeIdsJson, leafOnly: options.leafOnly, grouping: options.grouping,
+    const rankedPayload = await searchRestrictedProductsWithIndexFallback(c.env, query, { restrictIdsJson: options.restrictIdsJson, excludeIdsJson: options.excludeIdsJson, leafOnly: options.leafOnly, grouping: options.grouping, lowStock,
       ranked: { ctx: c.executionCtx, request: keyRequest, versions, edgeVersions, identity: cacheIdentity(c), ttlSeconds: limits.productListCacheSeconds, listWalk: await readSwitch(c.env, 'products_list_walk'), storedOnly: options.storedOnly } })
     const [taggedRanked, lotsRanked] = await Promise.all([attachFoldedTaggedLots(c.env, user, include, rankedPayload, options.taggedLotsAdmitted === true), attachLotRows(c.env, user, include, rankedPayload, options.lotsAdmitted === true)])
     return lotsRanked === rankedPayload ? taggedRanked : { ...taggedRanked, items: lotsRanked.items }

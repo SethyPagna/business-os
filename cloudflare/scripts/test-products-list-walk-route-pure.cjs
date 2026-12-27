@@ -188,6 +188,24 @@ async function main() {
     await line(4)
     const right = []
     for (const [index, list] of LOW.entries()) { const now = await application.get(url(list)), truth = await freshly(list); assert.ok(truth.json.total > before[index], `the line matters: ${before[index]} then ${truth.json.total}`); right.push(now.text === truth.text) }
+    // A line saved while a list is being read, and set back afterwards: the list read in between is not kept as the old line's list.
+    for (const list of LOW) for (const [from, to] of [[1, 4], [4, 1]]) {
+      await line(from)
+      application.clearCaches()
+      const kv = application.env.CACHE.get
+      let saved = false
+      application.env.CACHE.get = async (key) => {
+        const value = await kv(key)
+        if (/promotions/.test(key) && !saved) { saved = true; await new Promise((resolve) => setTimeout(resolve, 5)); await line(to) }
+        return value
+      }
+      await application.get(url(list))
+      application.env.CACHE.get = kv
+      await line(from)
+      const now = await application.get(url(list)), truth = await freshly(list)
+      if (!list.startsWith('bootstrap')) assert.ok(saved, 'the save landed inside the request')
+      right.push(now.text === truth.text)
+    }
     return right.every(Boolean)
   }
   assert.ok(await lowLine(app, fresh), 'the new line is in the next Low list')
@@ -210,6 +228,7 @@ async function main() {
     'the kept order forgets which products are promoted': { 'lib/productListOrder.ts': [["url.searchParams.set('rk_promo', promotedKey(read))", 'void promotedKey']] },
     'the kept order does not prove itself': { 'routes/products.ts': [["newest === ranked.newest && new Set(rows.map((row) => row.__family_root_id)).size === pageKeys().length", 'true']] },
     'a Low list forgets the low-stock line': { 'routes/products.ts': [[':line:${line.enabled ? 1 : 0}:${line.mode}:${line.threshold}`', '`']] },
+    'a Low list is filtered with a second read of the line': { 'routes/products.ts': [['options.lowStock ?? loadLowStockConfig(env)', 'loadLowStockConfig(env)']] },
     'the kept order forgets the clock': { 'lib/rankedScope.ts': [["return entry.edgeAt === null || (typeof entry.edgeAt === 'string' && now < utcDate(entry.edgeAt))", 'return true']] },
   }
   for (const [label, edits] of Object.entries(CONTROLS)) {
