@@ -99,6 +99,7 @@ export const IMPORT_ROW_PATTERNS: ReadonlyArray<{ pattern: RegExp; key: string; 
   { pattern: /Branch "([^"]*)" must uniquely match an existing active Shop or Warehouse\./g, key: 'inventory_import_branch_unmatched', names: ['branch'] },
   { pattern: /(.+?) does not sell, so a drop there cannot be written as a sale\. To lower its stock use Inventory, Import, Set exact count\./g, key: 'stock_import_drop_not_selling', names: ['branch'] },
   { pattern: /Row (\d+) already counts this product at (.+?)\. Keep one count per product and branch\./g, key: 'import_duplicate_count_row', names: ['row', 'branch'] },
+  { pattern: /This file has more than ([\d,]+) rows\. Split it into files of at most [\d,]+ rows\. Nothing was imported\./g, key: 'import_file_too_long', names: ['limit'] },
   { pattern: /Row (\d+) takes out more than is in stock\. This action was not written\./g, key: 'stock_import_row_short', names: ['row'] },
   { pattern: /Row (\d+): this received date was not found\./g, key: 'stock_import_row_date_unknown', names: ['row'] },
   { pattern: /A numbered sale is one receipt and holds at most (\d+) products\. Use one more number for the rest\./g, key: 'stock_import_numbered_sale_full', names: ['count'] },

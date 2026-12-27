@@ -48,7 +48,7 @@ function normalizeNumberSeparators(value: unknown): string {
     const before = text.slice(0, lastComma)
     const hasSpaceGrouping = /\d\s+\d/.test(before)
     const commaCount = (text.match(/,/g) || []).length
-    const looksLikeThousands = !hasSpaceGrouping && commaCount === 1 && after.length === 3 && before.replace(/\D/g, '').length <= 3
+    const looksLikeThousands = (!hasSpaceGrouping && commaCount === 1 && after.length === 3 && before.replace(/\D/g, '').length <= 3) || /^\d{1,3}(?:,\d{3}){2,}$/.test(text)
     decimalSeparator = looksLikeThousands ? '' : ','
   } else if (lastDot >= 0) {
     const after = text.slice(lastDot + 1).replace(/\D/g, '')

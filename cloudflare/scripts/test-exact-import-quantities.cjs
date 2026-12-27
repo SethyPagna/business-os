@@ -106,6 +106,22 @@ runImportCases({
     }
     assert.equal(s.stockPicture(), before)
   },
+  async 'sales file: riel in millions is read, and an amount that cannot be read refuses its receipt instead of counting as 0'(s, w) {
+    const columns = ['unit_price_usd', 'unit_price_khr', 'exchange_rate', 'discount_usd', 'discount_khr', 'tax_usd', 'membership_discount_usd', 'membership_discount_khr', 'membership_points_redeemed', 'amount_paid_usd', 'amount_paid_khr',
+      'delivery_fee_usd', 'delivery_fee_khr', 'base_price_usd', 'base_price_khr', 'cost_price_usd', 'cost_price_khr', 'product_discount_usd', 'product_discount_khr', 'manual_discount_value', 'manual_discount_usd', 'manual_discount_khr']
+    const quote = (value) => (/,/.test(value) ? `"${value}"` : value)
+    const file = (rows) => `receipt_number,sale_date,branch,name,barcode,quantity,sale_status,payment_method,is_delivery,${columns.join(',')}\n${rows.map((cells, index) => `OLD-${index},2026-10-01,Shop,Night Cream,8850000105,1,completed,Cash,yes,${columns.map((column) => quote(cells[column] ?? '')).join(',')}`).join('\n')}\n`
+    const big = { unit_price_usd: '312.5', unit_price_khr: '1,250,000', exchange_rate: '4,000', amount_paid_usd: '0', amount_paid_khr: '1,250,000 ៛', discount_usd: '', delivery_fee_khr: '1,000,000' }
+    const wrong = columns.flatMap((column) => ['none', '-5'].map((value) => ({ column, value })))
+    const id = await s.imports.prepare({ type: 'sales', policy: { source: 'sales_modal' }, csv: file([big, ...wrong.map(({ column, value }) => ({ unit_price_usd: '20', [column]: value }))]) })
+    const rows = s.imports.rowsOf(id, 'analyze')
+    assert.deepEqual(rows.slice(1).map((row) => row.message), wrong.map(({ column, value }, index) => `Row ${index + 3}: ${column}: "${value}" is not a clear number from 0 up. Correct it or leave the cell empty.`))
+    assert.equal(rows[0].action, 'create', rows[0].message)
+    await s.imports.approve(id, { confirm_errors: true })
+    const sales = w.rows('SELECT exchange_rate, amount_paid_usd, amount_paid_khr, delivery_fee_khr FROM sales')
+    assert.deepEqual(sales.map((row) => ({ ...row })), [{ exchange_rate: 4000, amount_paid_usd: 0, amount_paid_khr: 1250000, delivery_fee_khr: 1000000 }])
+    assert.equal(w.row('SELECT applied_price_khr AS khr FROM sale_items').khr, 1250000)
+  },
   async 'sales file: an empty quantity is not one sold piece, and an unreadable price is not 0'(s, w) {
     const head = 'receipt_number,sale_date,branch,name,barcode,quantity,unit_price_usd,sale_status,payment_method\n'
     const id = await s.imports.prepare({ type: 'sales', policy: { source: 'sales_modal' }, csv: `${head}OLD-1,2026-10-01,Shop,Night Cream,8850000105,,21.99,completed,Cash\nOLD-2,2026-10-01,Shop,Night Cream,8850000105,2,free,completed,Cash\nOLD-3,2026-10-01,Shop,Night Cream,8850000105,2,20,completed,Cash\n` })

@@ -83,6 +83,11 @@ for (const [key, values, inSource] of [
   assert.ok(writer.includes(inSource) && sentence.endsWith(inSource), key)
   assert.deepEqual([importRowMessageText(sentence, english), importRowMessageText(sentence, translate)], [sentence, fill(km[key], values)], key)
 }
+// A file with too many rows is refused as a whole; the job's own reason, which the tracker shows in the person's language.
+const engine = fs.readFileSync(new URL('../../cloudflare/src/lib/importEngine.ts', import.meta.url), 'utf8')
+const tooLong = engine.match(/const IMPORT_FILE_TOO_LONG = '([^']+)'/)?.[1] ?? ''
+assert.deepEqual([importRowMessageText(tooLong, english), importRowMessageText(tooLong, translate)], [tooLong, km.import_file_too_long.replaceAll('{limit}', '25,000')])
+assert.match(fs.readFileSync(new URL('../src/components/shared/BackgroundImportTracker.tsx', import.meta.url), 'utf8'), /const lastError = importRowMessageText\(String\(job\.last_error \|\| ''\)\.trim\(\), /)
 // The numeric-parse sentences carry a per-field name from the shared parser and stay as the Worker wrote them.
 assert.equal(importRowMessageText('Invalid shop quantity', translate), 'Invalid shop quantity')
 console.log('PASS unified stock import row sentences restated in Khmer in place; the English UI and unknown sentences are unchanged')

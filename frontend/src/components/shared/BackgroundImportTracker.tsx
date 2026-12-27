@@ -1,4 +1,4 @@
-import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
+import { importRowMessageText } from '../imports/importRowText.ts'
 import { Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { describeJobPolicy } from '../products/import/importTemplateRouter.ts'
 import { parseServerTimestampMs } from '../../utils/formatters.ts'
@@ -1553,7 +1553,7 @@ export default function BackgroundImportTracker() {
             const isJobDismissable = DISMISSABLE_STATUSES.has(jobStatus)
             const isJobRemovable = REMOVABLE_STATUSES.has(jobStatus)
             const isAwaitingReview = jobStatus === 'awaiting_review'
-            const lastError = localizeBranchRuleError(String(job.last_error || '').trim(), t)
+            const lastError = importRowMessageText(String(job.last_error || '').trim(), (key, fallback) => { const text = t(key); return text && text !== key ? text : fallback })
             // Active status but either carrying an error, or simply not
             // having checked in for a long time (worker died mid-phase
             // without updating status at all -- see CANCELLABLE/REMOVABLE
