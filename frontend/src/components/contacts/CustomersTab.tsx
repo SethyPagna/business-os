@@ -1189,6 +1189,8 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
         }
         compactEmptyState={hasActiveCustomerSearchOrFilters}
         columns={customerColumns}
+        widthTable="contacts_customers"
+        columnKeys={['name', 'membership', ...(pointsOn ? ['points'] : []), 'phone', 'email', 'gender', 'added', 'options']}
         selectAll={selectAllProp}
         selectionModeActive={selectionModeActive}
         totalCount={customerTotal || visibleCustomers.length}

@@ -3,6 +3,7 @@ import type { AppContextCoreValue } from '../../app/AppContextCore.tsx'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import InfoHint from '../shared/InfoHint'
+import { useContactColumns } from './useContactColumns.tsx'
 import { supplierDisplay } from '../../utils/supplierDisplay.ts'
 import FilterMenu from '../shared/FilterMenu'
 import { nameFilterSection } from './NamePickList.tsx'
@@ -77,6 +78,10 @@ export default function ApInvoicesSection({ t, leading, note }: ApInvoicesSectio
   const { user, notify } = useApp() as Pick<AppContextCoreValue, 'user' | 'notify'>
   const canViewCosts = canViewAcquisitionCosts(user)
   const tr = (key: string, fallback: string): string => t(key) || fallback
+  const sizing = useContactColumns('contacts_supplier_bills')
+  const head = (key: string, label: string, align = '') => (
+    <th data-column={key} style={sizing.style(key)} className={`relative px-3 py-2 ${align}`}>{label}{sizing.grip(key, label)}</th>
+  )
   // Several of each; an empty list is All.
   const [branchPicks, setBranchPicks] = useState<string[]>([])
   const [supplierPicks, setSupplierPicks] = useState<string[]>([])
@@ -290,20 +295,20 @@ export default function ApInvoicesSection({ t, leading, note }: ApInvoicesSectio
                 drag sideways. Same split, and the same "click the row to open
                 the detail", as the Sales list. */}
             <div data-invoice-ledger-scroll className="list-frame hidden max-w-full overflow-x-auto overscroll-x-contain md:block">
-              <table className="list-table w-full min-w-[980px] text-left text-xs tabular-nums">
+              <table className={`list-table w-full min-w-[980px] text-left text-xs tabular-nums ${sizing.tableClass}`}>
                 <thead>
-                  <tr>
-                    <th className="px-3 py-2">{tr('invoice_date', 'Invoice date')}</th>
-                    <th className="px-3 py-2">{tr('branch', 'Branch')}</th>
-                    <th className="px-3 py-2">{tr('supplier', 'Supplier')}</th>
-                    <th className="px-3 py-2">{tr('invoice_no', 'Invoice #')}</th>
-                    <th className="px-3 py-2">{tr('due_date', 'Due date')}</th>
-                    {canViewCosts ? <th className="px-3 py-2 text-right">{tr('ap_taxable', 'Taxable')}</th> : null}
-                    {canViewCosts ? <th className="px-3 py-2 text-right">{tr('ap_vat', 'VAT')}</th> : null}
-                    {canViewCosts ? <th className="px-3 py-2 text-right">{tr('total', 'Total')}</th> : null}
-                    {canViewCosts ? <th className="px-3 py-2 text-right">{tr('paid', 'Paid')}</th> : null}
-                    {canViewCosts ? <th className="px-3 py-2 text-right">{tr('ap_outstanding', 'Outstanding')}</th> : null}
-                    <th className="px-3 py-2">{tr('status', 'Status')}</th>
+                  <tr ref={sizing.rowRef}>
+                    {head('date', tr('invoice_date', 'Invoice date'))}
+                    {head('branch', tr('branch', 'Branch'))}
+                    {head('supplier', tr('supplier', 'Supplier'))}
+                    {head('invoice_no', tr('invoice_no', 'Invoice #'))}
+                    {head('due', tr('due_date', 'Due date'))}
+                    {canViewCosts ? head('taxable', tr('ap_taxable', 'Taxable'), 'text-right') : null}
+                    {canViewCosts ? head('vat', tr('ap_vat', 'VAT'), 'text-right') : null}
+                    {canViewCosts ? head('total', tr('total', 'Total'), 'text-right') : null}
+                    {canViewCosts ? head('paid', tr('paid', 'Paid'), 'text-right') : null}
+                    {canViewCosts ? head('outstanding', tr('ap_outstanding', 'Outstanding'), 'text-right') : null}
+                    <th data-column="status" className="px-3 py-2">{tr('status', 'Status')}</th>
                   </tr>
                 </thead>
                 <tbody>

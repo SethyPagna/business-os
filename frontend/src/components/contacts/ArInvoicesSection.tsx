@@ -2,6 +2,7 @@ import { useApp } from '../../AppContext'
 import type { AppContextCoreValue } from '../../app/AppContextCore.tsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import InfoHint from '../shared/InfoHint'
+import { useContactColumns } from './useContactColumns.tsx'
 import FilterMenu from '../shared/FilterMenu'
 import { nameFilterSection } from './NamePickList.tsx'
 import { picksParam, togglePick } from '../../utils/filterPicks.ts'
@@ -84,6 +85,10 @@ const AR_OPTIONAL_COLUMNS: TableColumnDef[] = [
 export default function ArInvoicesSection({ t, leading }: ArInvoicesSectionProps) {
   const { notify } = useApp() as Pick<AppContextCoreValue, 'notify'>
   const tr = (key: string, fallback: string): string => t(key) || fallback
+  const sizing = useContactColumns('contacts_customer_invoices')
+  const head = (key: string, label: string, align = '') => (
+    <th data-column={key} style={sizing.style(key)} className={`relative px-3 py-2 ${align}`}>{label}{sizing.grip(key, label)}</th>
+  )
   // Several of each; an empty list is All.
   const [customerPicks, setCustomerPicks] = useState<string[]>([])
   const [statusPicks, setStatusPicks] = useState<string[]>([])
@@ -286,18 +291,18 @@ export default function ArInvoicesSection({ t, leading }: ArInvoicesSectionProps
                 an 820px table it has to drag sideways -- the same split the
                 Sales list uses. */}
             <div data-invoice-ledger-scroll className="list-frame hidden max-w-full overflow-x-auto overscroll-x-contain md:block">
-              <table className="list-table w-full min-w-[820px] text-left text-xs tabular-nums">
+              <table className={`list-table w-full min-w-[820px] text-left text-xs tabular-nums ${sizing.tableClass}`}>
                 <thead>
-                  <tr>
-                    <th className="px-3 py-2">{tr('invoice_date', 'Invoice date')}</th>
-                    <th className="px-3 py-2">{tr('customer', 'Customer')}</th>
-                    {cols.isVisible('invoice_no') ? <th className="px-3 py-2">{tr('invoice_no', 'Invoice #')}</th> : null}
-                    {cols.isVisible('taxable') ? <th className="px-3 py-2 text-right">{tr('ap_taxable', 'Taxable')}</th> : null}
-                    {cols.isVisible('vat') ? <th className="px-3 py-2 text-right">{tr('ap_vat', 'VAT')}</th> : null}
-                    <th className="px-3 py-2 text-right">{tr('total', 'Total')}</th>
-                    <th className="px-3 py-2 text-right">{tr('paid', 'Paid')}</th>
-                    <th className="px-3 py-2 text-right">{tr('ar_outstanding', 'Owed')}</th>
-                    <th className="px-3 py-2">{tr('status', 'Status')}</th>
+                  <tr ref={sizing.rowRef}>
+                    {head('date', tr('invoice_date', 'Invoice date'))}
+                    {head('customer', tr('customer', 'Customer'))}
+                    {cols.isVisible('invoice_no') ? head('invoice_no', tr('invoice_no', 'Invoice #')) : null}
+                    {cols.isVisible('taxable') ? head('taxable', tr('ap_taxable', 'Taxable'), 'text-right') : null}
+                    {cols.isVisible('vat') ? head('vat', tr('ap_vat', 'VAT'), 'text-right') : null}
+                    {head('total', tr('total', 'Total'), 'text-right')}
+                    {head('paid', tr('paid', 'Paid'), 'text-right')}
+                    {head('owed', tr('ar_outstanding', 'Owed'), 'text-right')}
+                    <th data-column="status" className="px-3 py-2">{tr('status', 'Status')}</th>
                   </tr>
                 </thead>
                 <tbody>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
+import { useContactColumns } from './useContactColumns.tsx'
 import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import Modal from '../shared/Modal'
@@ -99,6 +100,9 @@ interface ContactTableProps<T extends ContactRow> {
   t?: TranslateFn
   /** Where the pager above the list stands when the page's toolbar holds it; null until that place exists. */
   pagerHost?: HTMLElement | null
+  /** Saved name of this table's dragged widths, and a stable key for each column (never its translated label). */
+  widthTable: string
+  columnKeys: string[]
 }
 
 const useApp = useAppHook as () => AppContextValue
@@ -308,7 +312,10 @@ export function ContactTable<T extends ContactRow>({
   loadingDetails = 'Fetching contact records and grouped filters.',
   t,
   pagerHost,
+  widthTable,
+  columnKeys,
 }: ContactTableProps<T>) {
+  const sizing = useContactColumns(widthTable)
   const selectAllRef = useRef<HTMLInputElement | null>(null)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
@@ -439,9 +446,9 @@ export function ContactTable<T extends ContactRow>({
       {pagerHost === undefined ? <div className="mb-2 flex justify-center"><TopPager>{pager}</TopPager></div> : null}
       {pagerHost ? createPortal(<TopPager>{pager}</TopPager>, pagerHost) : null}
       <div className="list-frame hidden overflow-x-auto md:block">
-        <table className="list-table w-full text-xs">
+        <table className={`list-table w-full text-xs ${sizing.tableClass}`}>
           <thead className="text-left">
-            <tr>
+            <tr ref={sizing.rowRef}>
               <th className={selectionModeActive ? 'w-10 px-3 py-2' : 'w-0 px-0 py-2'}>
                 {selectionModeActive ? (
                   <>
@@ -459,8 +466,11 @@ export function ContactTable<T extends ContactRow>({
                   </>
                 ) : null}
               </th>
-              {columns.map((column) => (
-                <th key={String(column)} className="whitespace-nowrap px-3 py-1.5 font-semibold">{column}</th>
+              {columns.map((column, index) => (
+                <th key={columnKeys[index]} data-column={columnKeys[index]} style={sizing.style(columnKeys[index])} className="relative whitespace-nowrap px-3 py-1.5 font-semibold">
+                  {column}
+                  {index < columns.length - 1 ? sizing.grip(columnKeys[index], String(column)) : null}
+                </th>
               ))}
               <th className="w-10 px-2 py-1.5" />
             </tr>

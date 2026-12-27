@@ -77,6 +77,7 @@ function load(name: string, state: Record<string, unknown> = {}): any {
     if (id.includes('filterPicks')) return { picksParam, togglePick }
     // The name choices live inside the closed Filters panel; they carry names only, never a cost.
     if (id.includes('NamePickList')) return { nameFilterSection: () => null }
+    if (id.includes('useContactColumns')) return { useContactColumns: () => ({ rowRef: null, tableClass: '', style: () => undefined, grip: () => null }) }
     return { default: Pass }
   }
   new Function('require', 'module', 'exports', 'testState', compiled)(mockedRequire, module, module.exports, state)

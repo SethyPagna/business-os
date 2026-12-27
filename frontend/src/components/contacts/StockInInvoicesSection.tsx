@@ -3,6 +3,7 @@ import { useApp } from '../../AppContext'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import { useRef, useState, type ReactNode } from 'react'
 import InfoHint from '../shared/InfoHint'
+import { useContactColumns } from './useContactColumns.tsx'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
 import FilterMenu from '../shared/FilterMenu'
 import { nameFilterSection } from './NamePickList.tsx'
@@ -45,6 +46,10 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
   const { user } = useApp() as { user: any }
   const canViewCosts = canViewAcquisitionCosts(user)
   const tr = (key: string, fallback: string): string => t(key) || fallback
+  const sizing = useContactColumns('contacts_stock_in')
+  const head = (key: string, label: string, align = '') => (
+    <th data-column={key} style={sizing.style(key)} className={`relative px-3 py-2 ${align}`}>{label}{sizing.grip(key, label)}</th>
+  )
   // Several of each; an empty list is All.
   const [branchPicks, setBranchPicks] = useState<string[]>([])
   const [supplierPicks, setSupplierPicks] = useState<string[]>([])
@@ -216,16 +221,16 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                 the same chip switcher) already uses. Matching that sibling's
                 exact table/card split rather than inventing a third shape. */}
             <div data-invoice-ledger-scroll className="list-frame hidden max-w-full overflow-x-auto overscroll-x-contain md:block">
-              <table className="list-table w-full min-w-[860px] text-left text-xs tabular-nums">
+              <table className={`list-table w-full min-w-[860px] text-left text-xs tabular-nums ${sizing.tableClass}`}>
                 <thead>
-                  <tr>
-                    <th className="px-3 py-2">{tr('received_date', 'Received date')}</th>
-                    <th className="px-3 py-2">{tr('supplier', 'Supplier')}</th>
-                    <th className="px-3 py-2">{tr('received_branch', 'Received into')}</th>
-                    <th className="px-3 py-2 text-right">{tr('invoice_lines', 'Lines')}</th>
-                    <th className="px-3 py-2 text-right">{tr('units_received', 'Units received')}</th>
-                    {canViewCosts ? <th className="px-3 py-2 text-right">{tr('purchase_cost', 'Purchase cost')}</th> : null}
-                    <th className="px-3 py-2">{tr('on_credit', 'Not Yet Paid')}</th>
+                  <tr ref={sizing.rowRef}>
+                    {head('date', tr('received_date', 'Received date'))}
+                    {head('supplier', tr('supplier', 'Supplier'))}
+                    {head('branch', tr('received_branch', 'Received into'))}
+                    {head('lines', tr('invoice_lines', 'Lines'), 'text-right')}
+                    {head('units', tr('units_received', 'Units received'), 'text-right')}
+                    {canViewCosts ? head('cost', tr('purchase_cost', 'Purchase cost'), 'text-right') : null}
+                    <th data-column="credit" className="px-3 py-2">{tr('on_credit', 'Not Yet Paid')}</th>
                   </tr>
                 </thead>
                 <tbody>
