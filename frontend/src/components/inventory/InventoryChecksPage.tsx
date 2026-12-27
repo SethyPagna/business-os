@@ -944,9 +944,13 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     setChangedIds(previous => previous.includes(id) ? previous : [...previous, id])
     void refreshChanged([id])
   }
-  function stockMovedSinceCount(id: number) {
+  // A Set can fail after its window was closed (or another product's opened): the message then names its product, which the window was doing until now.
+  const windowOf = useRef(0); windowOf.current = detail ? Number(detail.id) : 0
+  const sayForProduct = (product: InventoryCheckProduct, message: string) => setWriteError(windowOf.current === Number(product.id) ? message : `${product.name}: ${message}`)
+  function stockMovedSinceCount(product: InventoryCheckProduct) {
+    const id = Number(product.id)
     setDrafts(previous => markStockMoved(previous, new Set([id])))
-    setWriteError(tr('inventory_check_task_line_moved', 'Stock changed: count again'))
+    sayForProduct(product, tr('inventory_check_task_line_moved', 'Stock changed: count again'))
     lotsReadSince.current.delete(id)
     void refreshChanged([id])
   }
@@ -965,11 +969,11 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         if (!current()) return false
         if (!answer.set) {
           const dateless = !product.lot_rows?.length && !product.empty_lot_rows?.length
-          setWriteError(dateless ? tr('inventory_check_reason_no_lot', 'No received date') : tr('inventory_check_error_newest_date_small', 'Newest date is too small. Set the dates on Products.'))
+          sayForProduct(product, dateless ? tr('inventory_check_reason_no_lot', 'No received date') : tr('inventory_check_error_newest_date_small', 'Newest date is too small. Set the dates on Products.'))
           return false
         }
         // Sold or received since the count was typed: the total was counted against other books, so nothing is asked or written.
-        if (seenIsNotNow({ quantity: answer.set.stock_now }, draft)) { stockMovedSinceCount(id); return false }
+        if (seenIsNotNow({ quantity: answer.set.stock_now }, draft)) { stockMovedSinceCount(product); return false }
         units = [rowSetTotalUnit(product, draft, answer.set)]
       }
       const question = stockSetReview(t, units, branchName)
@@ -1001,14 +1005,14 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     } catch (cause) {
       // Stock moved since the question's figures: nothing was written, the row is read again and the person decides again.
       if (current() && isStockMovedRefusal(cause)) {
-        stockMovedSinceCount(id)
+        stockMovedSinceCount(product)
       } else if (current() && isUnknownResult(cause)) {
-        setWriteError(tr('inventory_check_set_unknown', 'Result unknown. Check the stock before trying again.'))
+        sayForProduct(product, tr('inventory_check_set_unknown', 'Result unknown. Check the stock before trying again.'))
       } else if (current()) {
         // Each refusal says what it is (a waiting count, a disabled branch, maintenance); only an unknown failure is "not saved".
         const code = refusalCode(cause)
         const refusal = code && Object.hasOwn(OWN_REFUSALS, code) ? OWN_REFUSALS[code] : await knownRefusal(cause)
-        setWriteError(tr(refusal?.key ?? 'inventory_check_save_failed', refusal?.fallback ?? 'Check not saved. Try again.'))
+        sayForProduct(product, tr(refusal?.key ?? 'inventory_check_save_failed', refusal?.fallback ?? 'Check not saved. Try again.'))
       }
       return false
     } finally { inFlight.current = false; if (current()) setBusy(false) }
@@ -1589,8 +1593,14 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     </div>
   </div>
   // The page controls, drawn above the list and below it from the SAME state: one request per page step, the true total, no second fetch. Count sessions page exactly like products.
-  const pager = fresh && !taskBoard ? <fieldset disabled={controlsLocked} className="min-w-0" data-inventory-check-pager-lock><PaginationControls page={page} pageSize={pageSize} totalItems={(section === 'sessions' ? sessions?.total : data?.total) ?? 0} onPageChange={value => { if (!controlsLocked) { setPage(value); setScan(null) } }} onPageSizeChange={value => { if (!controlsLocked) { setPageSize(value); setPage(1); setScan(null) } }} t={t} compact /></fieldset> : null
-  const pagerNode = (position: 'top' | 'bottom') => pager ? position === 'top' && !headerRow && !taskView ? <div className="flex min-w-0 items-center justify-center gap-1"><div data-inventory-check-pager="top" className="min-w-0"><TopPager>{pager}</TopPager></div>{salesControls}</div>
+  // A page step keeps the pager where it is (the total and the place it had), so the button that was pressed keeps the keyboard focus while the page loads.
+  const stepKey = JSON.stringify([{ ...(section === 'sessions' ? sessionParams : params), page: undefined }, section, groupWire])
+  const heldPager = useRef({ step: '', total: 0, inHeader: false })
+  if (fresh) heldPager.current = { step: stepKey, total: (section === 'sessions' ? sessions?.total : data?.total) ?? 0, inHeader: headerRow }
+  const stepping = !fresh && heldPager.current.step === stepKey
+  const pagerInHeader = stepping ? heldPager.current.inHeader : headerRow
+  const pager = (fresh || stepping) && !taskBoard ? <fieldset disabled={controlsLocked} className="min-w-0" data-inventory-check-pager-lock><PaginationControls page={page} pageSize={pageSize} totalItems={heldPager.current.total}onPageChange={value => { if (!controlsLocked) { setPage(value); setScan(null) } }} onPageSizeChange={value => { if (!controlsLocked) { setPageSize(value); setPage(1); setScan(null) } }} t={t} compact /></fieldset> : null
+  const pagerNode = (position: 'top' | 'bottom') => pager ? position === 'top' && !pagerInHeader && !taskView ?<div className="flex min-w-0 items-center justify-center gap-1"><div data-inventory-check-pager="top" className="min-w-0"><TopPager>{pager}</TopPager></div>{salesControls}</div>
     : <div data-inventory-check-pager={position} className="min-w-0">{position === 'top' ? <TopPager>{pager}</TopPager> : <>{pager}</>}</div> : null
   // The context bar: where the person is (the one branch, or the open session) and what they can do from here.
   const selectionBar = !issuingNow && barShown && !(taskView && !access.canWorkTasks) ? <InventoryCheckSelectionBar selectedCount={selectedIds.length} blocked={submitBlocked} busy={busy || !listMode}
@@ -1635,11 +1645,11 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
                 <InventoryCheckIssueBar pickedCount={picks.size} blocked={issueBlocked} busy={tasks.busy || busy} issueLabel={tasks.retrying === 'issue' ? t('retry') : undefined}
                 onExit={() => { setIssuing(false); setPicks(new Set()) }} onClear={() => setPicks(new Set())} onIssue={() => { void issueTask() }} t={t} /></>
               : taskView || sessionId ? selectionBar : null}
-              {headerRow ? pagerNode('top') : null}
+              {pagerInHeader ? pagerNode('top') : null}
               {sheetHeader}
             </>}
         </div>
-        {headerRow ? null : pagerNode('top')}
+        {pagerInHeader ? null : pagerNode('top')}
         {writeError ? <p role="alert" className="ui-error"><Sentences text={writeError} /></p> : null}
         {listMode && access.canCheck && !branchId && branches.length !== 1 && !issuingNow ? <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300" data-count-needs-branch>{selection.look ? tr('inventory_check_count_one_branch', 'Choose one branch to count.') : tr('inventory_check_count_blocked_branch', 'Choose a branch first.')}</p> : null}
         {taskView && taskRow?.status === 'closed' && !taskClosedBySelf.current ? <p role="status" className="text-xs leading-relaxed text-amber-800 dark:text-amber-200" data-task-status-line="closed">{tr('inventory_check_error_task_closed', 'This task is already closed.')}</p> : null}
