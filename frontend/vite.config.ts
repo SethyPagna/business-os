@@ -899,6 +899,8 @@ function manualChunks(id: string): string | undefined {
       || normalized.includes('/src/components/catalog/catalogUi.tsx')
       || normalized.includes('/src/components/catalog/catalogAssetUrls.ts')
       || normalized.includes('/src/components/catalog/portalCatalogDisplay.ts')
+      // portalTillPrice.ts (the till's price of one piece) is imported by portalCatalogDisplay above and PortalPromoStrip (catalog-public-controls).
+      || normalized.includes('/src/components/catalog/portalTillPrice.ts')
       || normalized.includes('/src/components/catalog/portalEditorUtils.ts')
       // portalNavSearchSlot.ts (the tab bar's search slot context) is lent by CatalogPreviewSurface and
       // consumed by CatalogProductsSection (catalog-products), so it lives in the shared core chunk.

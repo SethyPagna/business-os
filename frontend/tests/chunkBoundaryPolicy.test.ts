@@ -44,6 +44,7 @@ const boundaries: Array<[string, string]> = [
   ['components/catalog/catalogPagination.tsx', 'catalog-public-utils'],
   ['components/catalog/PortalFilterCombobox.tsx', 'catalog-public-controls'],
   ['components/catalog/PortalPromoStrip.tsx', 'catalog-public-controls'],
+  ['components/catalog/portalTillPrice.ts', 'catalog-public-core'],
   ['components/catalog/portalContrast.ts', 'catalog-public-utils'],
   ['components/catalog/portalAccount.ts', 'catalog-account-core'],
   ['components/catalog/portalSignedInMarker.ts', 'catalog-account-core'],
@@ -177,6 +178,12 @@ for (const relative of [
   const closure = sourceClosure(relative)
   assert.equal(closure.has(path.join(frontend, 'src/AppContext.tsx')), false, `${relative} must not import admin startup`)
   assert.equal([...closure].some(file => /(?:PublicCatalogPage|CatalogPage|BackgroundImportTracker)\.tsx$/.test(file)), false)
+}
+// The website reaches nothing filed in the admin 'catalog' chunk. A new file under components/catalog/ falls there by itself, and only the check of a
+// finished build noticed it: this reads the source, so it is red without a build.
+for (const relative of ['components/catalog/PublicCatalogPage.tsx', 'components/catalog/CatalogProductsSection.tsx']) {
+  assert.deepEqual([...sourceClosure(relative)].filter(file => chunkFor(file) === 'catalog').map(file => path.basename(file)), [],
+    `${relative} reaches a file of the admin 'catalog' chunk: give that file a chunk in vite.config.ts`)
 }
 // API transports ride the boot path (returnsReadTransport and the other transports without a chunk of their own are bundled into app-api-methods;
 // feesTransport has its own 'fees-api' chunk and reaches the storefront through neither). Importing the Reports model from one of them hoists the
