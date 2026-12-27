@@ -58,9 +58,9 @@ export async function launchResolveFixture(slug: string, fixtureSource: string):
   const appPort = await freePort()
   const moduleName = `virtual:${slug}`
   const fixtureId = `\0${slug}`
-  // Vite's prepared packages, kept in this checkout (ignored by git): in node_modules, which several checkouts may share, another one's server can replace them
-  // under this one. The first load is slow either way: see openCold.
-  const cacheDir = path.join(root, '.vite-lane-cache/fixtures')
+  // Vite's prepared packages, one folder per test in this checkout (ignored by git). Vite throws the folder away when the plugins differ from the last run, and every
+  // test has a plugin of its own name: in one shared folder a starting test deletes the packages another one is using. The very first load is slow: see openCold.
+  const cacheDir = path.join(root, '.vite-lane-cache/fixtures', slug)
   const vite = await createServer({
     // node_modules may be a junction into another checkout; the Khmer font
     // files are served from wherever it really lives.

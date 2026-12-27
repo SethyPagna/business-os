@@ -23,7 +23,7 @@ function Fixture() {
 createRoot(document.getElementById('root')).render(<Fixture />);
 `
 const server = await createServer({
-  root, cacheDir: path.join(root, '.vite-lane-cache/fixtures'), logLevel: 'error', server: { host: '127.0.0.1', port: 0 },
+  root, cacheDir: path.join(root, '.vite-lane-cache/fixtures/fold-tap'), logLevel: 'error', server: { host: '127.0.0.1', port: 0 },
   plugins: [{
     name: 'fold-tap-fixture', enforce: 'pre',
     resolveId: (id) => id === 'virtual:fold-tap' ? '\0fold-tap' : null,
