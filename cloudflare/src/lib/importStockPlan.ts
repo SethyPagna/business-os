@@ -177,7 +177,7 @@ async function importStockEffects(db: D1Compat, job: ImportPlanJob): Promise<Sto
         json_extract(step.value,'$.branchId') AS branch_id, ${steps.direction} AS direction, ${steps.quantity} AS quantity
       FROM import_job_rows job_row, json_each(job_row.result_json,'$.data.${steps.path}') step
       WHERE job_row.job_id=@id AND job_row.phase='analyze' AND job_row.action IN ('create','update') AND json_extract(job_row.result_json,'$.data.productId') IS NOT NULL
-        AND ${counted ? 'TRUE' : "json_extract(step.value,'$.direction')<>'none'"} ${counted ? 'GROUP BY job_row.row_number, branch_id' : ''}
+        AND ${counted ? "NOT EXISTS (SELECT 1 FROM json_each(job_row.result_json,'$.data.plan.settled') done WHERE done.value=json_extract(step.value,'$.branchId'))" : "json_extract(step.value,'$.direction')<>'none'"} ${counted ? 'GROUP BY job_row.row_number, branch_id' : ''}
       ORDER BY ${counted ? "json_extract(job_row.result_json,'$.data.date')," : ''} job_row.row_number`)
       .all<{ product_id: number; name: string | null; kind: string; price: number | null; branch_id: number; direction: string; quantity: number }>({ id: job.id })
     for (const row of rows) {

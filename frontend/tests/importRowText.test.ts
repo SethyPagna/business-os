@@ -76,6 +76,7 @@ const writer = fs.readFileSync(new URL('../../cloudflare/src/lib/stockActionComm
 for (const [key, values, inSource] of [
   ['stock_import_row_short', { row: 5 }, 'takes out more than is in stock. This action was not written.'],
   ['stock_import_row_date_unknown', { row: 5 }, ': this received date was not found.'],
+  ['stock_import_row_after_refused', { row: 5 }, ' counts the same product earlier and was not written, so this count was not written either.'],
   ['stock_import_numbered_sale_full', { count: 8 }, 'products. Use one more number for the rest.'],
   ['stock_import_day_full', { count: 700, limit: 600 }, 'for one day. Put the rest in another file.'],
 ] as const) {

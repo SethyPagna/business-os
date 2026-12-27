@@ -826,6 +826,7 @@
   "stock_import_mode_reconcile_help": "shop/warehouse/store are the counted total on that date. A lower count corrects the stock. It is a sale only when the action column says sale.",
   "stock_import_action_unknown": "The action \"{action}\" is not known. Write add or sale, or leave it empty.",
   "import_file_too_long": "This file has more than {limit} rows. Split it into files of at most {limit} rows. Nothing was imported.",
+  "stock_import_row_after_refused": "Row {row} counts the same product earlier and was not written, so this count was not written either.",
   "stock_import_row_short":"Row {row} takes out more than is in stock. This action was not written.",
   "stock_import_row_date_unknown": "Row {row}: this received date was not found.",
   "stock_import_numbered_sale_full": "A numbered sale is one receipt and holds at most {count} products. Use one more number for the rest.",

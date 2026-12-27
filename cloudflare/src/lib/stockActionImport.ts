@@ -205,6 +205,8 @@ export function resolveUnifiedStockImportRows(
   currentStock: UnifiedStockCurrent[],
   // The landing branch the operator confirmed for a column addressed to a retired branch (CUTOVER-LR).
   branchOptions: ImportBranchRequestOptions = {},
+  // `${row}:${branch}` of what an earlier run of this import wrote.
+  written: ReadonlySet<string> = new Set(),
 ): UnifiedStockResolvedRow[] {
   const branchIndex = indexCanonicalImportBranches(branches)
   const branchForSlot = (slot: 'shop' | 'warehouse' | 'store') => resolveImportBranchRequest(branchIndex, slot, branchOptions)
@@ -363,7 +365,7 @@ export function resolveUnifiedStockImportRows(
   const resolution = resolveStockActions(stockRows, current, mode, (row) => provisionalByRow.get(row.rowNumber)?.identityKey || `row:${row.rowNumber}`, (row, plan) => {
     const read = provisionalByRow.get(row.rowNumber)
     return Boolean(read) && !read!.errors.length && !(read!.productId == null && read!.conflicts.length > 0) && !refusalOf(plan, read!.branchRefs)
-  })
+  }, (row, branchId) => written.has(`${row.rowNumber}:${branchId}`))
   const planByRow = new Map(resolution.plans.map((plan) => [plan.rowNumber, plan]))
   return provisional.map((row) => {
     // An ambiguous catalog identity is reviewable, but never actionable.

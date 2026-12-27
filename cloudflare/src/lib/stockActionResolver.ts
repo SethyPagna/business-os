@@ -93,6 +93,10 @@ export interface StockActionPlan {
   branchActions: BranchStockAction[]
   /** An earlier row of the same day states another count for this product and branch. */
   contradicts?: { rowNumber: number; branchId: number }
+  /** The rows whose counts this one was measured against: when one of them is not written, this one must not be either. */
+  follows?: number[]
+  /** Branches of this row that are done: this import wrote them before, or wrote a later count there. */
+  settled?: number[]
   /**
    * Human-readable reasons this row cannot be applied unattended. A
    * non-empty list means the review screen must show the row and the whole
@@ -326,6 +330,8 @@ export function resolveStockActions(
   identityKeyOf: (row: StockActionRow) => string,
   // A row that will not be written (an unreadable cell, a refusal): the rows after it meet the stock as it was.
   willBeWritten: (row: StockActionRow, plan: StockActionPlan) => boolean = () => true,
+  /** What an earlier run already wrote of this row at this branch. The stock that is there now holds it. */
+  isWritten: (row: StockActionRow, branchId: number) => boolean = () => false,
 ): StockActionResolution {
   // current stock keyed per (productKey, branchId)
   const currentByProductBranch = new Map<string, Map<number, number>>()
@@ -337,14 +343,23 @@ export function resolveStockActions(
 
   // Counts follow each other: a row is judged against what the rows before it leave, in the order of their dates, so a
   // product counted twice is not lowered or raised twice.
-  const counted = new Map<string, { row: StockActionRow; value: number; fall?: BranchStockAction }>()
+  const counted = new Map<string, { row: StockActionRow; value: number; written: boolean; fall?: BranchStockAction }>()
   const planOf = new Map<StockActionRow, StockActionPlan>()
   const inOrder = mode === 'reconcile' ? rows.map((row, index) => ({ row, index })).sort((a, b) => a.row.date.localeCompare(b.row.date) || a.index - b.index).map(({ row }) => row) : rows
-  for (const row of inOrder) {
+  // A count that comes before one that is written already says nothing about the stock of now.
+  const lastWritten = new Map<string, number>()
+  if (mode === 'reconcile') {
+    inOrder.forEach((row, index) => { for (const entry of row.branchValues) if (isWritten(row, entry.branchId)) lastWritten.set(`${identityKeyOf(row)}|${entry.branchId}`, index) })
+  }
+  for (const [index, row] of inOrder.entries()) {
     const key = identityKeyOf(row)
     const branchMap = currentByProductBranch.get(key) ?? new Map<number, number>()
     currentByProductBranch.set(key, branchMap)
-    const plan = resolveRowStockAction(row, branchMap, mode)
+    const isSettled = (branchId: number) => isWritten(row, branchId) || index <= (lastWritten.get(`${key}|${branchId}`) ?? -1)
+    const open = row.branchValues.filter((entry) => !isSettled(entry.branchId))
+    const plan = resolveRowStockAction(open.length === row.branchValues.length ? row : { ...row, branchValues: open }, branchMap, mode)
+    if (open.length < row.branchValues.length) plan.settled = row.branchValues.filter((entry) => isSettled(entry.branchId)).map((entry) => entry.branchId)
+    if (plan.settled && !open.length) Object.assign(plan, { kind: 'noop', saleGroupKey: null, conflicts: [] })
     planOf.set(row, plan)
     if (mode !== 'reconcile') continue
     // Two different counts of one day cannot both be true. Typed sales may follow each other.
@@ -352,15 +367,18 @@ export function resolveStockActions(
       .find(({ entry, earlier }) => earlier && earlier.row.date === row.date && earlier.value !== entry.value)
     if (other) plan.contradicts = { rowNumber: other.earlier!.row.rowNumber, branchId: other.entry.branchId }
     if (plan.contradicts || !willBeWritten(row, plan)) continue
+    const follows = new Set<number>()
     for (const entry of row.branchValues) {
       const at = `${key}|${entry.branchId}`
+      if (isSettled(entry.branchId)) { counted.set(at, { row, value: entry.value, written: true }); continue }
       const fall = plan.branchActions.find((action) => action.branchId === entry.branchId && action.direction === 'lower')
-      const earlier = counted.get(at)
-      if (earlier) delete earlier.fall?.target
-      else if (fall) fall.target = entry.value
+      const last = counted.get(at)
+      const earlier = last?.written ? undefined : last
+      if (earlier) { delete earlier.fall?.target; follows.add(earlier.row.rowNumber) } else if (fall) fall.target = entry.value
       branchMap.set(entry.branchId, entry.value)
-      counted.set(at, { row, value: entry.value, fall: earlier ? undefined : fall })
+      counted.set(at, { row, value: entry.value, written: false, fall: earlier ? undefined : fall })
     }
+    if (follows.size) plan.follows = [...follows]
   }
   const plans = rows.map((row) => planOf.get(row)!)
 

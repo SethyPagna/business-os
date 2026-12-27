@@ -105,8 +105,9 @@ import { sanitizeMediaPath } from './media'
 import { resolveProductImagePathIdentities } from './productImagePermission'
 import { classifyUnifiedStockActions, type StockActionImportResult } from './stockActionCatalog'
 import { countUnifiedStockConfirmationRows, sealUnifiedStockAnalyzeConflicts } from './stockActionSeal'
-import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, normalizedBatchLabel, readStockedLots, sheetRowDateUnknown, sheetRowShort, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
+import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, normalizedBatchLabel, readStockedLots, sheetRowAfterRefused, sheetRowDateUnknown, sheetRowShort, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
 import { parseStockAction, saleGroupKeyFor, stockActionPlanChangesStock } from './stockActionResolver'
+import { noteWrittenSheetRows, readWrittenSheetRows, STOCK_SHEET_LOWER_ACTION } from './stockSheetWritten'
 import { applyHistoricalSaleImport, MAX_HISTORICAL_SALE_LINES, planHistoricalSaleReceiptNumbers } from './salesImportCommit'
 import { getUnifiedStockMode, type UnifiedStockResolvedRow } from './stockActionImport'
 import { branchCanSell, branchRole } from './branchRoles'
@@ -5002,7 +5003,7 @@ async function classifyRows(db: D1Compat, type: ImportType, rows: ParsedCsvRow[]
   if (type === 'suppliers') return classifyContacts(db, 'suppliers', rows, policyJson)
   if (type === 'delivery_contacts') return classifyContacts(db, 'delivery_contacts', rows, policyJson)
   if (type === 'inventory') return classifyInventory(db, rows, getInventoryImportAction(policyJson), { redirectTarget: importBranchRedirectTarget(policyJson) })
-  if (type === 'stock_actions') return classifyUnifiedStockActions(db, rows, policyJson)
+  if (type === 'stock_actions') return classifyUnifiedStockActions(db, rows, policyJson, await readWrittenSheetRows(db, jobId, rows.map((row) => row._rowNumber)))
   return classifySales(db, rows, { redirectTarget: importBranchRedirectTarget(policyJson) })
 }
 
@@ -5122,8 +5123,8 @@ type ImportChunkState = {
     // dispatch cursor: highest row_number whose unit has been dispatched
     // (or needed no dispatch). Rows at or below it are settled.
     dispatchAfterRow: number
-    /** The rows that only lower stock: seen in the first round and left for the second, or being written now. */
-    falls?: 'wait' | 'now'
+    /** A counted sheet is written by date, then by row, in the order it was measured: the date part of the cursor. */
+    dispatchAfterDay?: string
   }
   // NOTE: the cross-chunk in-file duplicate ledger USED to live here as
   // `productSignatures`. It moved to the import_job_row_signatures table in
@@ -5234,7 +5235,8 @@ async function saveChunkState(db: D1Compat, jobId: string, cursor: number, state
 // failed/cancelled/completed attempt's leftovers never bleed into a new
 // one. See runImportAnalyze/runImportApply's own "is this a fresh start"
 // check for how a fresh run is detected.
-async function resetChunkState(db: D1Compat, jobId: string, phase: 'analyze' | 'apply'): Promise<void> {
+async function resetChunkState(db: D1Compat, jobId: string, phase: 'analyze' | 'apply', type: ImportType): Promise<void> {
+  if (type === 'stock_actions') await noteWrittenSheetRows(db, jobId)
   await db.staging.prepare(`DELETE FROM import_job_rows WHERE job_id = @id AND phase = @phase`).run({ id: jobId, phase })
   // The cross-chunk dedupe ledger is per-RUN, not per-file: a fresh analyze
   // must not inherit the previous run's "already seen" marks, or rows would
@@ -5570,7 +5572,7 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
   // ...narrowed further on a redelivery: see chunkRowsForAttempt.
   const chunkRows = chunkRowsForAttempt(limits.rowsPerImportChunk, attempt)
   const sw = makeStopwatch()
-  const jobRow = await db.prepare(`SELECT status, cancel_requested FROM import_jobs WHERE id = @id`).get<{ status: string; cancel_requested: number }>({ id: jobId })
+  const jobRow = await db.prepare(`SELECT type, status, cancel_requested FROM import_jobs WHERE id = @id`).get<{ type: ImportType; status: string; cancel_requested: number }>({ id: jobId })
   if (!jobRow) throw new Error('Import job not found')
   // See isFreshImportRun's comment for the full "why", including the
   // 'failed' case -- Cloudflare's own message.retry() re-delivery of a
@@ -5603,7 +5605,7 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
       // A fresh run replaces the previous run's ROW errors; the report of
       // skipped upload files (IMPORT_FILE_SKIPPED_ERROR_CODE) stays.
       await db.prepare(`DELETE FROM import_job_errors WHERE job_id = @id AND COALESCE(code, '') <> @skippedFileCode`).run({ id: jobId, skippedFileCode: IMPORT_FILE_SKIPPED_ERROR_CODE })
-      await resetChunkState(db, jobId, 'analyze')
+      await resetChunkState(db, jobId, 'analyze', jobRow.type)
     }
     if (jobRow.cancel_requested) {
       await db.prepare(`UPDATE import_jobs SET status = 'cancelled', phase = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = @id`).run({ id: jobId })
@@ -6356,8 +6358,6 @@ function makeSupplierIdResolver(db: D1Compat): ResolveSupplierId {
   }
 }
 
-const STOCK_SHEET_LOWER_ACTION = 'stock_sheet_lower'
-
 /**
  * The branches a counted sheet row lowers, as the statements "Set exact count" writes: the units leave the received dates in
  * the till's order (or the one the row names) at those dates' own cost. Empty when this import wrote them already.
@@ -6981,16 +6981,29 @@ async function applyStockActionsContinuation(
   const parseRow = (json: string): StockActionImportResult | null => {
     try { return JSON.parse(json) as StockActionImportResult } catch { return null }
   }
+  /** The difference of a second count holds only when the counts before it are written. */
+  const refusedBefore = async (row: StockActionImportResult): Promise<number | null> => {
+    const follows = (row.data as unknown as UnifiedStockResolvedRow).plan?.follows ?? []
+    if (!follows.length) return null
+    const now = touched.find((other) => other.action === 'error' && follows.includes(other.rowNumber))
+    if (now) return now.rowNumber
+    const earlier = await db.staging.prepare(`SELECT MIN(row_number) AS n FROM import_job_rows WHERE job_id=@id AND phase='apply' AND action='error' AND row_number IN (SELECT value FROM json_each(@follows))`)
+      .get<{ n: number | null }>({ id: jobId, follows: JSON.stringify(follows) })
+    return earlier?.n ?? null
+  }
   let unitsDispatched = 0
-  let after = stock.dispatchAfterRow
+  // A counted sheet goes in the order it was measured, so each row meets the stock its difference was taken from.
+  const dayOf = reconcile ? "COALESCE(json_extract(result_json,'$.data.date'),'')" : "''"
+  let day = stock.dispatchAfterDay ?? ''
+  let after = reconcile && stock.dispatchAfterDay == null ? 0 : stock.dispatchAfterRow
   let moreRows = true
   let deferred = false
   while (unitsDispatched < limits.stockActionMaxUnits && !deferred) {
-    let batch: { row_number: number; group_index: number | null; result_json: string }[]
+    let batch: { row_number: number; group_index: number | null; result_json: string; day: string }[]
     try {
-      batch = await db.staging.prepare(`SELECT row_number,group_index,result_json FROM import_job_rows
-        WHERE job_id=@id AND phase='apply' AND row_number>@after ORDER BY row_number LIMIT ${STOCK_ACTION_DISPATCH_READ}`)
-        .all({ id: jobId, after })
+      batch = await db.staging.prepare(`SELECT row_number,group_index,result_json,${dayOf} AS day FROM import_job_rows
+        WHERE job_id=@id AND phase='apply' AND ${reconcile ? `(${dayOf},row_number)>(@day,@after) ORDER BY ${dayOf},row_number` : 'row_number>@after ORDER BY row_number'} LIMIT ${STOCK_ACTION_DISPATCH_READ}`)
+        .all(reconcile ? { id: jobId, day, after } : { id: jobId, after })
     } catch (error) {
       if (!(error instanceof StockQueryBudgetDeferred)) throw error
       deferred = true
@@ -7002,10 +7015,7 @@ async function applyStockActionsContinuation(
       const r = parseRow(record.result_json)
       const resolved = r?.data as unknown as UnifiedStockResolvedRow | undefined
       const plan = resolved?.plan
-      if (!r || r.action === 'error' || r.action === 'skip' || !plan) { after = record.row_number; continue }
-      // The falls of a counted sheet go in a second round: sorted newest day first, a fall may need what an earlier day brought in.
-      const falls = reconcile && (plan.kind === 'lower' || plan.kind === 'sale')
-      if (falls !== (stock.falls === 'now')) { if (falls) stock.falls = 'wait'; after = record.row_number; continue }
+      if (!r || r.action === 'error' || r.action === 'skip' || !plan) { after = record.row_number; day = record.day; continue }
       // Checked on the plans this invocation actually dispatches, before any of this unit's writes (zero reads).
       if (stockWritesDenied && stockActionPlanChangesStock(plan)) {
         throw new ImportApplyAuthorizationError('inventory:adjust', 'The user who authorized this import does not have permission to adjust stock.')
@@ -7016,7 +7026,7 @@ async function applyStockActionsContinuation(
         if (plan.kind === 'sale' && plan.saleGroupKey && record.group_index != null) {
           const first = await db.staging.prepare(`SELECT MIN(row_number) m FROM import_job_rows
             WHERE job_id=@id AND phase='apply' AND group_index=@gi`).get<{ m: number }>({ id: jobId, gi: record.group_index })
-          if (Number(first?.m) !== record.row_number) { after = record.row_number; continue }
+          if (Number(first?.m) !== record.row_number) { after = record.row_number; day = record.day; continue }
           const members = await db.staging.prepare(`SELECT result_json FROM import_job_rows
             WHERE job_id=@id AND phase='apply' AND group_index=@gi ORDER BY row_number`).all<{ result_json: string }>({ id: jobId, gi: record.group_index })
           unitRows = members.map(member => parseRow(member.result_json)).filter((row): row is StockActionImportResult => !!row && !!(row.data as unknown as UnifiedStockResolvedRow)?.plan)
@@ -7024,10 +7034,22 @@ async function applyStockActionsContinuation(
           if (poisoned.has(plan.saleGroupKey)) {
             for (const member of unitRows) { member.action = 'error'; member.message = STOCK_POISON_MESSAGE }
           } else {
-            const outcome = await dispatchStockActionSaleGroup(db, jobId, plan.saleGroupKey, unitRows, actor, limits.rowsPerImportChunk)
-            if (outcome === 'skipped') for (const member of unitRows) member.action = 'skip'
+            // A numbered sale is one receipt and stays whole; of a day only the row itself is left out.
+            const whole = plan.saleGroupKey !== saleGroupKeyFor(resolved.date, null)
+            for (const member of unitRows) {
+              const refused = await refusedBefore(member)
+              if (refused == null) continue
+              for (const left of whole ? unitRows : [member]) { left.action = 'error'; left.message = sheetRowAfterRefused(refused) }
+            }
+            const open = unitRows.filter((member) => member.action !== 'error')
+            const outcome = open.length ? await dispatchStockActionSaleGroup(db, jobId, plan.saleGroupKey, open, actor, limits.rowsPerImportChunk) : 'applied'
+            if (outcome === 'skipped') for (const member of open) member.action = 'skip'
           }
-        } else await dispatchStockActionSingle(db, jobId, r, resolveSupplierId, sheetReason)
+        } else {
+          const refused = await refusedBefore(r)
+          if (refused != null) throw new Error(sheetRowAfterRefused(refused))
+          await dispatchStockActionSingle(db, jobId, r, resolveSupplierId, sheetReason)
+        }
         touched.push(...unitRows)
         delete stock.deferredRow
       } catch (error) {
@@ -7053,15 +7075,14 @@ async function applyStockActionsContinuation(
         }
         touched.push(...unitRows); delete stock.deferredRow
       }
-      after = record.row_number; unitsDispatched++
+      after = record.row_number; day = record.day; unitsDispatched++
     }
   }
   budget.reserve = 2
   stock.dispatchAfterRow = after
+  if (reconcile) stock.dispatchAfterDay = day
   await persistStockResults(db, jobId, touched, touchedGroupIndex)
-  if (!moreRows && !deferred) {
-    if (stock.falls === 'wait') { stock.falls = 'now'; stock.dispatchAfterRow = 0 } else stock.phase = 'finalize'
-  }
+  if (!moreRows && !deferred) stock.phase = 'finalize'
   await saveChunkState(db, jobId, cursor, state)
   if (unitsDispatched) await showWrittenRows(env, db, 'stock_actions')
   await dispatchImportWork(env, { jobId, kind: 'apply' })
@@ -7378,7 +7399,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
       await db.prepare(`UPDATE import_jobs SET status = 'applying', phase = 'applying', started_at = COALESCE(started_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP WHERE id = @id`).run({ id: jobId })
     }
     if (isFreshStart) {
-      await resetChunkState(db, jobId, 'apply')
+      await resetChunkState(db, jobId, 'apply', job.type)
     }
     // Unified stock actions have their own dedicated, isolated apply path --
     // each add/sale/create is committed by stockActionCommit.ts's atomic,

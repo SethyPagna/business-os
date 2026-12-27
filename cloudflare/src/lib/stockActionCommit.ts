@@ -151,6 +151,7 @@ export interface UnifiedStockSaleInput {
 
 const MAX_RECEIPT_LINES = 8
 export const sheetRowShort = (rowNumber: number) => `Row ${rowNumber} takes out more than is in stock. This action was not written.`
+export const sheetRowAfterRefused = (rowNumber: number) => `Row ${rowNumber} counts the same product earlier and was not written, so this count was not written either.`
 export const sheetRowDateUnknown = (rowNumber: number) => `Row ${rowNumber}: this received date was not found.`
 
 export interface UnifiedStockCreateProductInput {

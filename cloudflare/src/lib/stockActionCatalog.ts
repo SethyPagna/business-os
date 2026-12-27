@@ -120,6 +120,7 @@ export async function classifyUnifiedStockActions(
   db: D1Compat,
   rows: Array<Record<string, unknown> & { _rowNumber?: number }>,
   policyJson?: string | null,
+  written?: ReadonlySet<string>,
 ): Promise<StockActionImportResult[]> {
   const products = await readCatalogProducts(db, rows)
   // Every branch row (retired ones too): a sheet column names an identity
@@ -152,6 +153,6 @@ export async function classifyUnifiedStockActions(
   // A column addressed to a retired branch lands only on the branch the operator confirmed when the job was
   // approved (CUTOVER-LR); until then the successor is a preview and apply refuses the row.
   return resolveUnifiedStockImportRows(rows, getUnifiedStockMode(policyJson), products, branches, currentStock,
-    { redirectTarget: importBranchRedirectTarget(policyJson) })
+    { redirectTarget: importBranchRedirectTarget(policyJson) }, written)
     .map(resultFromResolved)
 }

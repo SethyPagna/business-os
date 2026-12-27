@@ -101,6 +101,7 @@ export const IMPORT_ROW_PATTERNS: ReadonlyArray<{ pattern: RegExp; key: string; 
   { pattern: /Row (\d+) already counts this product at (.+?)\. Keep one count per product and branch\./g, key: 'import_duplicate_count_row', names: ['row', 'branch'] },
   { pattern: /This file has more than ([\d,]+) rows\. Split it into files of at most [\d,]+ rows\. Nothing was imported\./g, key: 'import_file_too_long', names: ['limit'] },
   { pattern: /Row (\d+) takes out more than is in stock\. This action was not written\./g, key: 'stock_import_row_short', names: ['row'] },
+  { pattern: /Row (\d+) counts the same product earlier and was not written, so this count was not written either\./g, key: 'stock_import_row_after_refused', names: ['row'] },
   { pattern: /Row (\d+): this received date was not found\./g, key: 'stock_import_row_date_unknown', names: ['row'] },
   { pattern: /A numbered sale is one receipt and holds at most (\d+) products\. Use one more number for the rest\./g, key: 'stock_import_numbered_sale_full', names: ['count'] },
   { pattern: /This day has (\d+) sold rows\. One file holds at most (\d+) for one day\. Put the rest in another file\./g, key: 'stock_import_day_full', names: ['count', 'limit'] },
