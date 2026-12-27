@@ -225,7 +225,7 @@ function asTyped(value: unknown, field: string): unknown {
   if (/^(cost|purchase)_price_/.test(field) && plain !== '' && Number.isFinite(Number(plain))) return Math.round(Number(plain) * 10000) / 10000
   return plain
 }
-function sameProductValue(left: unknown, right: unknown, field = ''): boolean {
+export function sameProductValue(left: unknown, right: unknown, field = ''): boolean {
   const a = asTyped(left, field)
   const b = asTyped(right, field)
   if (a === b) return true

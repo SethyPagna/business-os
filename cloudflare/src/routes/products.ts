@@ -275,7 +275,7 @@ import {
 } from '../lib/productWrites'
 import { actorSnapshot, actorId } from '../lib/actorSnapshot'
 import { branchRedirectTarget } from '../lib/branchRedirectWrite'
-import { createProductWithInitialStock, productCreateDestination, productCreateErrorResponse, prepareProductMoneyWrite, readProductMoneyPlan, ProductMoneyWriteError, PRODUCT_MONEY_PLAN, PRODUCT_MONEY_VERSION, keepProductEditChanges, productFieldClashes, productClashSentence, keepRestorableProductFields, seenFromOwnLastEdit, productEditIsCovered, type ProductFieldChange } from '../lib/productWrites'
+import { createProductWithInitialStock, productCreateDestination, productCreateErrorResponse, prepareProductMoneyWrite, readProductMoneyPlan, ProductMoneyWriteError, PRODUCT_MONEY_PLAN, PRODUCT_MONEY_VERSION, keepProductEditChanges, productFieldClashes, productClashSentence, keepRestorableProductFields, seenFromOwnLastEdit, productEditIsCovered, sameProductValue, type ProductFieldChange } from '../lib/productWrites'
 export {
   PRODUCT_SKIP_KEYS, nowIso, tableColumns, clampNegativeStockQuantity,
   cleanPayload, insertRow, updateRow, syncProductImageGallery, defaultBranchId,
@@ -3335,7 +3335,18 @@ app.put('/:id', async (c) => {
         // refusal (finding H), then this identity write.
         const identityRefusal = await identityFoldRefusal(c, user, db, duplicate, dupRow, body, isImageOnlyEdit)
         if (identityRefusal) return identityRefusal
-        if (await foldSurvivorPriceChangeDenied(c.env, user, duplicate.id, body)) return c.json(PRODUCT_DISCOUNT_PRICE_REFUSAL, 403)
+        // Only what was typed in this edit goes onto the kept product: a field still holding this row's stored value is the
+        // form repeating it, and written over the kept one it would undo the merge's highest price (owner, 5 Oct).
+        const editedBefore = await db.prepare('SELECT * FROM products WHERE id = @id').get<Record<string, unknown>>({ id: Number(id) })
+        const productColumns = await tableColumns(c.env, 'products')
+        const typed: Record<string, unknown> = Object.fromEntries(Object.entries(body)
+          .filter(([field, value]) => !productColumns.has(field) || !editedBefore || !sameProductValue(value, editedBefore[field], field)))
+        // A price goes with its riel twin.
+        for (const price of ['selling_price', 'wholesale_price']) {
+          const twins = [`${price}_usd`, `${price}_khr`]
+          if (twins.some((field) => field in typed)) for (const field of twins) if (field in body) typed[field] = body[field]
+        }
+        if (await foldSurvivorPriceChangeDenied(c.env, user, duplicate.id, typed)) return c.json(PRODUCT_DISCOUNT_PRICE_REFUSAL, 403)
         try { await db.batch([productStockGuardStatement([Number(id), duplicate.id], 'active'), {
           sql: 'UPDATE products SET name = @name, barcode = @barcode, updated_at = CURRENT_TIMESTAMP WHERE id = @id AND is_active=1',
           params: { name: nextName, barcode: nextBarcode, id: Number(id) },
@@ -3377,7 +3388,7 @@ app.put('/:id', async (c) => {
             if (refusal) return c.json({ success: false, ...refusal }, 409)
             throw error
           }
-          const rest: Record<string, unknown> = { ...body }
+          const rest: Record<string, unknown> = { ...typed }
           delete rest.name
           delete rest.barcode
           delete rest.__rename_scope
@@ -3389,7 +3400,8 @@ app.put('/:id', async (c) => {
           // update (not a locked-price plan write) applies fine without it.
           delete rest[PRODUCT_MONEY_PLAN]
           delete rest[PRODUCT_MONEY_VERSION]
-          if (Object.keys(rest).length) {
+          // Nothing typed: no write after the merge, so its Undo stays open.
+          if (Object.keys(rest).some((field) => productColumns.has(field))) {
             // A fresh survivor preimage guards the override after the existing
             // identity fold. Entry, baseline and catalog money commit together.
             try {

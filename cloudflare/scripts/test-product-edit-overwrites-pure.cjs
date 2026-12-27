@@ -140,6 +140,21 @@ const cases = {
     res = await put(id, restore(before, { ...open(id), cost_price_usd: 1.234567 }, ['cost_price_usd']))
     assert.equal(row(id).cost_price_usd, 1, JSON.stringify(res.json.kept))
   },
+  async mergeFromForm() {
+    // Another product's name and barcode typed in the form: the merge's highest price stays; only what was typed is written.
+    for (const [withSeen, typed, expected] of [[true, {}, 12.5], [false, {}, 12.5], [true, { selling_price_usd: 6 }, 6]]) {
+      const kept = product(), edited = product()
+      seedStockFixture(raw, () => run(`UPDATE products SET stock_quantity=0 WHERE id IN (${kept},${edited})`))
+      seedStockFixture(raw, () => run(`UPDATE products SET selling_price_usd=4.75, selling_price_khr=19000, description='Old' WHERE id=${edited}`))
+      const opened = open(edited)
+      const target = row(kept)
+      const body = { ...opened, name: target.name, barcode: target.barcode, ...typed }
+      const res = await put(edited, withSeen ? { ...body, seen: { ...opened } } : body)
+      assert.equal(res.status, 200, JSON.stringify(res.json))
+      assert.equal(res.json.merged_into, kept)
+      assert.deepEqual([row(kept).selling_price_usd, row(kept).description], [expected, 'Green'], `seen ${withSeen} ${JSON.stringify(typed)}`)
+    }
+  },
   async renameUndo() {
     // The old name now belongs to another product: Undo keeps the new name and merges nothing.
     const id = product(), other = product()
