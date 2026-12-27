@@ -90,7 +90,7 @@ function world({ operations = true, active = true } = {}) {
   } } }
   return { raw, env, db: new D1Compat(env.DB), control }
 }
-const request = (scope = 'lot', quantity = scope === 'lot' ? 5 : 12) => ({ productId: 1, branchId: 1, batchId: 10, quantity, setScope: scope, reason: 'Physical count', conditionTag: null })
+const request = (scope = 'lot', quantity = scope === 'lot' ? 5 : 12) => ({ productId: 1, branchId: 1, batchId: 10, quantity, setScope: scope, reason: 'Physical count', removal_kind: 'count', conditionTag: null })
 const apply = (f, body = request(), key = 'set-request-0001') => lot.applyStockLotSet(f.db, actor, key, body, async () => { f.control.barrier++ })
 const snapshot = f => JSON.stringify(['products','branch_stock','product_batches','branch_batch_stock','inventory_movements','stock_lot_adjustment_operations','stock_mutation_receipts','action_history','audit_logs','damaged_stock_lots']
   .filter(table => f.raw.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table))

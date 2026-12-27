@@ -7,7 +7,7 @@ const { createLotSetWorld } = require('./harness/lot_set_world.cjs')
 
 const w = createLotSetWorld()
 const ON = { ic_fix_stock: 'on' }
-const set = (body = {}) => ({ type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 11, quantity: 6, expectedLotQuantity: 7, reason: 'Physical count', client_request_id: 'inventory_set_x1234567', ...body })
+const set = (body = {}) => ({ type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 11, quantity: 6, expectedLotQuantity: 7, reason: 'Physical count', removal_kind: 'count', client_request_id: 'inventory_set_x1234567', ...body })
 const adjust = (f, body) => w.call(f, 'POST', '/api/inventory/adjust', set(body))
 const patch = (f, body = {}) => w.call(f, 'PATCH', '/api/batches/11/branches/1', { quantity: 6, expectedLotQuantity: 7, reason: 'Physical count', client_request_id: 'batches_set_x1234567', ...body })
 const lotQuantity = (f, batch = 11) => f.raw.prepare('SELECT quantity FROM branch_batch_stock WHERE batch_id=? AND branch_id=1').get(batch).quantity

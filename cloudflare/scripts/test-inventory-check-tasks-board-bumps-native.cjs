@@ -81,9 +81,9 @@ function kit({ redirect = false, narrow = false } = {}) {
       w.stockWrite(() => { w.raw.prepare('UPDATE branch_stock SET quantity=0 WHERE product_id=?').run([product]); w.raw.prepare('UPDATE products SET stock_quantity=0 WHERE id=?').run([product]); w.raw.prepare('UPDATE products SET is_active=0 WHERE id=?').run([product]) })
       w.raw.exec('PRAGMA foreign_keys=ON'); await w.bumpProducts()
     },
-    adjustLot: async (body) => { await sleep(4); return w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', reason: 'Physical count', client_request_id: 'inventory_set_' + w.rid('a'), ...body }) },
+    adjustLot: async (body) => { await sleep(4); return w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', reason: 'Physical count', removal_kind: 'count', client_request_id: 'inventory_set_' + w.rid('a'), ...body }) },
     batchSet: async (batchId, branchId, body) => { await sleep(4); return w.call('admin', 'PATCH', `/api/batches/${batchId}/branches/${branchId}`, { reason: 'Physical count', client_request_id: 'batch_set_' + w.rid('b'), ...body }) },
-    plainSet: async (body) => { await sleep(4); return w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', reason: 'Physical count', client_request_id: 'inventory_set_' + w.rid('p'), ...body }) },
+    plainSet: async (body) => { await sleep(4); return w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', reason: 'Physical count', removal_kind: 'count', client_request_id: 'inventory_set_' + w.rid('p'), ...body }) },
   }
   return k
 }

@@ -407,7 +407,7 @@ async function approverFigures() {
 }
 
 // A Set (or its Undo or Redo) that closes an Issue of an unsubmitted draft leaves a record naming the draft: no reader shows the draft's figure through it until the draft is submitted.
-const setOf = (w, quantity) => w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', productId: 104, branchId: BRANCH, quantity, reason: 'Physical count', client_request_id: w.rid('inventory_set') })
+const setOf = (w, quantity) => w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', productId: 104, branchId: BRANCH, quantity, reason: 'Physical count', removal_kind: 'count', client_request_id: w.rid('inventory_set') })
 const revert = async (w, verb) => { await sleep(4); const r = await w.call('admin', 'POST', `/api/inventory/movements/${w.row('SELECT MAX(id) AS id FROM inventory_movements').id}/revert`, {}); assert.equal(r.status, 200, `${verb}: ${JSON.stringify(r.json)}`) }
 async function readers(w, mine) {
   const o = (await w.call('admin', 'GET', `/api/inventory-checks/overlay?branchId=${BRANCH}&ids=104`)).json.items.find((e) => e.product_id === 104)

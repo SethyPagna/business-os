@@ -393,7 +393,7 @@ const stockOf = async (H, p) => ({
 })
 const salesFor = async (H, key) => (await H.q1('SELECT COUNT(*) n FROM sales WHERE client_request_id=?', key)).n
 const removeRequest = (H, p, id, quantity = 2) => H.hookRequest('POST', '/api/inventory/adjust',
-  { productId: p.id, branchId: SELL, type: 'remove', quantity, batchId: p.lot, reason: 'SS concurrent remove', client_request_id: id })
+  { productId: p.id, branchId: SELL, type: 'remove', quantity, batchId: p.lot, reason: 'SS concurrent remove', removal_kind: 'lost', client_request_id: id })
 
 async function mainBody() {
   const flavour = OPTIONS.wrong
