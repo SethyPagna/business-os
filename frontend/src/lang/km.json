@@ -8638,5 +8638,6 @@
   "rate_invalid": "សូមប្រើចំនួនគត់ធំជាង 0។",
   "rate_jump_question": "ពី {from} ទៅ {to} មែនទេ?",
   "license_number": "លេខអាជ្ញាបណ្ណ",
-  "rfd_license_number": "អាជ្ញាបណ្ណអាជីវកម្ម"
+  "rfd_license_number": "អាជ្ញាបណ្ណអាជីវកម្ម",
+  "bulk_price_would_zero": "ផលិតផល {count} នឹងមានតម្លៃ 0។ សូមប្រើចំនួនតូចជាងនេះ។"
 }

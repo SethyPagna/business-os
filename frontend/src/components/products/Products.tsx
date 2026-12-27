@@ -4692,6 +4692,7 @@ function ProductsFullEditor() {
     if (!selectedVisibleIds.length || bulkActionBusy) return
     const {
       buildProductBulkPriceAdjustments,
+      countPricesCutToZero,
       canonicalProductBulkUpdates,
       buildProductBulkUpdatePayload,
     } = await loadProductWriteHelpers()
@@ -4713,12 +4714,18 @@ function ProductsFullEditor() {
       .map((id) => productsById.get(Number(id)))
       .filter(Boolean) as ProductRecord[]
 
-    const adjustments = buildProductBulkPriceAdjustments(selected, {
-      direction: bulkEditForm.adjust_direction === 'decrease' ? 'decrease' : 'increase',
+    const adjustment = {
+      direction: bulkEditForm.adjust_direction === 'decrease' ? 'decrease' as const : 'increase' as const,
       amount: bulkEditForm.adjust_amount,
       fields: fields as never,
       skipZeroPriced: !!bulkEditForm.adjust_skip_zero,
-    }).map(entry => ({ ...entry, updates: canonicalProductBulkUpdates(entry.updates) }))
+    }
+    const cutToZero = countPricesCutToZero(selected, adjustment)
+    if (cutToZero) {
+      notify(tr('bulk_price_would_zero', '{count} products would get a price of 0. Use a smaller amount.').replace('{count}', String(cutToZero)), 'error')
+      return
+    }
+    const adjustments = buildProductBulkPriceAdjustments(selected, adjustment).map(entry => ({ ...entry, updates: canonicalProductBulkUpdates(entry.updates) }))
 
     if (!adjustments.length) {
       notify(tr('bulk_price_no_change', 'Nothing to change with those settings'), 'warning')

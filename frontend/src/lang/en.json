@@ -8638,5 +8638,6 @@
   "rate_invalid": "Use a whole number above 0.",
   "rate_jump_question": "{from} to {to}?",
   "license_number": "Licence number",
-  "rfd_license_number": "Business licence"
+  "rfd_license_number": "Business licence",
+  "bulk_price_would_zero": "{count} products would get a price of 0. Use a smaller amount."
 }

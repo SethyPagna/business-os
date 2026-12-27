@@ -513,6 +513,18 @@ export function buildProductBulkPriceAdjustments(
   return results
 }
 
+/** Products a cut would leave with a selling or wholesale price of 0: the cut is refused, as on the whole catalogue (routes/products.ts). */
+export function countPricesCutToZero(products: ProductRecord[] = [], adjustment: BulkPriceAdjustment): number {
+  if (adjustment?.direction !== 'decrease') return 0
+  const magnitude = Math.abs(toFiniteNumber(adjustment.amount, 0))
+  if (!magnitude) return 0
+  return products.filter((product) => (adjustment.fields || []).some((field) => {
+    if (isPurchasePriceField(field)) return false
+    const current = toFiniteNumber(product?.[field], 0)
+    return current > 0 && roundCatalogPrice(current - magnitude, field) <= 0
+  })).length
+}
+
 /** How many products a given adjustment would actually change. For preview text. */
 export function countProductBulkPriceAdjustments(
   products: ProductRecord[] = [],
