@@ -137,6 +137,15 @@ export default function CartItem({
     if (draft.field === 'discount') onDiscountChange(lineId, item.manual_discount_type ?? 'fixed', draft.text)
     else onPriceChange(lineId, draft.field, draft.text)
   }
+  // The quantity is a draft while its box is open, so an emptied box on the way to a new number never reads as 0, which removes the line. A number above 0
+  // is sent when the box is left or on Enter; anything else puts the old number back. A scan into the box ends as one number the stock check refuses.
+  const [quantityDraft, setQuantityDraft] = useState<string | null>(null)
+  const commitQuantity = () => {
+    if (quantityDraft === null) return
+    setQuantityDraft(null)
+    const quantity = moneyPrecisionVersion === 1 ? Number(quantityDraft) : Number.parseInt(quantityDraft, 10)
+    if (Number.isFinite(quantity) && quantity > 0 && quantity !== item.quantity) onQtyChange(lineId, quantity)
+  }
   // Wholesale is the only discounted tier a line can be marked with since the
   // 2026-09-04 ruling deleted the "VIP" tier -- it was the wholesale price
   // misnamed, and migration 0111 moved its values into wholesale_price_*. The
@@ -277,8 +286,11 @@ export default function CartItem({
             type="number"
             min={moneyPrecisionVersion === 1 ? '0' : '1'}
             step={moneyPrecisionVersion === 1 ? 'any' : '1'}
-            value={item.quantity}
-            onChange={(event) => onQtyChange(lineId, moneyPrecisionVersion === 1 ? Number(event.target.value) : Number.parseInt(event.target.value, 10) || 1)}
+            aria-label={translate(t, 'quantity', 'Quantity')}
+            value={quantityDraft ?? item.quantity}
+            onChange={(event) => setQuantityDraft(event.target.value)}
+            onBlur={commitQuantity}
+            onKeyDown={(event) => { if (event.key !== 'Enter') return; event.preventDefault(); event.stopPropagation(); event.currentTarget.blur() }}
           />
           <button type="button" className="flex h-7 w-7 items-center justify-center rounded-r-[7px] text-sm text-gray-600 [--hit-x:0px] hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700" title={translate(t, 'increase_quantity', 'Increase quantity')} aria-label={translate(t, 'increase_quantity', 'Increase quantity')} onClick={() => onQtyChange(lineId, item.quantity + 1)}><Plus className="h-3.5 w-3.5" aria-hidden="true" /></button>
         </div>
