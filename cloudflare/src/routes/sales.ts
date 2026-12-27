@@ -2288,7 +2288,9 @@ app.post('/:id/line-receipt/:kind', async (c) => {
   const kind = c.req.param('kind')
   if (kind !== 'add_items' && kind !== 'amendment') return c.json({ error: 'Invalid receipt kind.' }, 400)
   const user = c.get('user')
-  if (getActionTier(user, 'sales', kind === 'add_items' ? 'add_items' : 'amend') !== 'full') return c.json({ error: 'You do not have permission to perform this action' }, 403)
+  // Whether the caller's OWN earlier change was saved, for whoever may still see sales: one who lost the right to change them, or whose edit window
+  // closed, cannot send it again, and only this answer ends the wait on his screen. The row is looked up by his id, so nobody else's is ever told.
+  if (getActionTier(user, 'sales', 'view') === 'none') return c.json({ error: 'You do not have permission to perform this action' }, 403)
   const body = await c.req.json<Record<string, unknown>>()
   const id = Number(c.req.param('id'))
   const requestId = normalizeClientRequestId(body.client_request_id)

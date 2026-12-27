@@ -12,7 +12,8 @@ import { normalizePromotionRule } from '../src/utils/promotionRules.ts'
 import { capturedSaleLineEdit, saleLineEditPreview, saleRemovalSubtotal } from '../src/utils/saleLineEditor.ts'
 import { quoteSaleMutationHeader } from '../src/utils/saleMutationHeaderQuote.ts'
 import { compareSaleHeaderQuote } from '../src/utils/saleMutationHeaderQuote.ts'
-import { runSaleLineMutation, loadPendingDirectMutation, withSaleLineMutationLock, replaceReviewedSaleLineHeader, mutationVersionAtLeast } from '../src/utils/directMutationRequest.ts'
+import { runSaleLineMutation, loadPendingDirectMutation, withSaleLineMutationLock, replaceReviewedSaleLineHeader, mutationVersionAtLeast, savedSaleLineChange } from '../src/utils/directMutationRequest.ts'
+import { directMutationRefusedBeforeWrite } from '../src/utils/directMutationRefusal.ts'
 import { stagedLineFromSheetPick, stagedLinePricingIntent, mergeStagedAddLine } from '../src/components/sales/saleAddLines.ts'
 import { nativeChangeAmounts, sumMoney4, multiplyMoney4, sellingPriceCeilCent, sellingPriceDivideCeilCent } from '../src/utils/moneyPrecision.ts'
 import { applyManualDiscount } from '../src/components/pos/posCore.ts'
@@ -109,7 +110,7 @@ const pendingBasket = new Function('env', `with(env) { ${transformSync(posSource
   pricedCart: { error: new Error('current rules unavailable') }, exchangeRate: 9999, taxRate: 1, settings: { tax_rate: 100 }, SaleCheckoutRecoveryRequiredError,
 })
 assert.equal(pendingBasket.totals.totalUsd, 29, 'actual pending basket memo never recalculates against current FX/tax/rules')
-async function checkoutProbe(options: { body?: Record<string, unknown>; proof?: unknown; lookupError?: boolean; switchActor?: boolean; writeError?: string; savingBlocked?: boolean }) {
+async function checkoutProbe(options: { body?: Record<string, unknown>; proof?: unknown; lookupError?: boolean; switchActor?: boolean; writeError?: string; writeParams?: Record<string, unknown>; savingBlocked?: boolean }) {
   const sent: unknown[] = [], printed: unknown[] = [], notices: string[] = [], closed: unknown[] = []
   let generation = 1
   const env: any = {
@@ -121,7 +122,7 @@ async function checkoutProbe(options: { body?: Record<string, unknown>; proof?: 
     captureActorReadScope: () => generation, isActorReadScopeCurrent: (scope: number) => scope === generation,
     assertActorSessionDispatchAllowed: (scope: number) => { if (scope !== generation) throw new Error('stale actor') },
     getSaleWriteTransport: async () => { if (options.switchActor) generation++; return { recoverSaleCreateReceipt: async () => { if (options.lookupError) throw new Error('403'); return options.proof ?? { committed: false } } } },
-    createPosSale: async (body: unknown) => { sent.push(body); if (options.writeError) throw Object.assign(new Error(options.writeError), { code: options.writeError }); return { id: 17, sale: saved } },
+    createPosSale: async (body: unknown) => { sent.push(body); if (options.writeError) throw Object.assign(new Error(options.writeError), { code: options.writeError, params: options.writeParams }); return { id: 17, sale: saved } },
     setOrders: (update: any) => { env.reviewState = update([{ id: 'order1', checkoutRequestId: 'request-1', checkoutPayload: frozen }]) },
     canonicalSaleReceipt, frozenSaleCheckoutBody, SaleCheckoutRecoveryRequiredError, isSaleRecorded,
     withLoaderTimeout: (run: () => unknown) => run(), POS_CHECKOUT_TIMEOUT_MS: 100,
@@ -274,7 +275,7 @@ function rawSalesCallback(name: string, env: Record<string, unknown>) {
 function actualSalesCallback(name: string, input: Record<string, unknown>) {
   const env: Record<string, any> = { ...input, mutationVersionAtLeast }
   const provesStart = salesSource.indexOf('export function saleLineRefusalProvesNoCommit'), provesEnd = salesSource.indexOf('\n}\n', provesStart) + 3
-  env.saleLineRefusalProvesNoCommit = new Function(`${transformSync(salesSource.slice(provesStart + 'export '.length, provesEnd), { loader: 'ts' }).code}; return saleLineRefusalProvesNoCommit`)()
+  env.saleLineRefusalProvesNoCommit = new Function('directMutationRefusedBeforeWrite', `${transformSync(salesSource.slice(provesStart + 'export '.length, provesEnd), { loader: 'ts' }).code}; return saleLineRefusalProvesNoCommit`)(directMutationRefusedBeforeWrite)
   env.setLineRefreshGate = (value: any) => { env.lineRefreshGate = typeof value === 'function' ? value(env.lineRefreshGate) : value }
   env.readAuthoritativeSale = async (id: number, accept: (row: any) => boolean) => {
     const row = { id, updated_at: '2026-10-04T00:00:01.000Z', items: [] }
@@ -324,6 +325,8 @@ try {
     moneyCapability: { assertReady: () => {} }, onAmend: async (_id: unknown, body: unknown) => { sends.push(body); throw new Error('lost acknowledgement') }, onAddItems: undefined,
     t: (key: string) => key, compareSaleHeaderQuote, headerQuote: editEnv.headerQuote, setLineHeaderConflict: () => {}, setLineReviewConfirm: () => {}, setAmendConfirm: () => {}, setAddConfirmOpen: () => {},
   }
+  Object.assign(env, { lineUnreadable: null, setLineUnreadable: () => {}, setLineDiscardConfirm: () => {}, savedSaleLineChange })
+  for (const name of ['showSavedLine', 'reviewableHeader']) env[name] = actualDetailCallback(name, env)
   const call = actualDetailCallback('executeLineMutation', env)
   const body = { client_request_id: 'modal-lost', money_precision_version: 1, expected_updated_at: 'before', expected_exchange_rate: 4000, kind: 'line_removed', sale_item_id: 70, expected_header_quote: editEnv.headerQuote(20) }
   await assert.rejects(call('sale-amendment', body))
@@ -389,8 +392,8 @@ console.log('PASS actual v1 add/amend transport: exact repeated bodies, no devic
 const reviewStart = posSource.indexOf('  const reviewCheckoutPrices = async')
 const reviewEnd = posSource.indexOf('\n  }\n', reviewStart) + 4
 const reviewCode = transformSync(posSource.slice(reviewStart, reviewEnd).replace("import('../../api/productReadTransport.ts')", 'loadProductTransport()'), { loader: 'tsx' }).code
-async function reviewProbe(options: { proof?: unknown; marker?: boolean; denied?: boolean; stale?: boolean } = {}) {
-  const initial = { id: 'order1', checkoutRequestId: 'request-1', checkoutPayload: frozen, checkoutReviewRequestId: options.marker === false ? undefined : 'request-1', cart: [{ ...cart[0], batch_id: 9, branch_id: 2, manual_discount_type: 'fixed', manual_discount_value: 0.1234 }] }
+async function reviewProbe(options: { proof?: unknown; marker?: boolean; denied?: boolean; stale?: boolean; refusedRate?: number; readRate?: unknown; presses?: number } = {}) {
+  const initial = { id: 'order1', checkoutRequestId: 'request-1', checkoutPayload: frozen, checkoutReviewRequestId: options.marker === false ? undefined : 'request-1', checkoutReviewRate: options.refusedRate, cart: [{ ...cart[0], batch_id: 9, branch_id: 2, manual_discount_type: 'fixed', manual_discount_value: 0.1234 }] }
   const ordersRef = { current: [initial] }
   const calls: string[] = [], notices: string[] = [], stored = new Map<string, string>()
   let generation = 1
@@ -401,7 +404,7 @@ async function reviewProbe(options: { proof?: unknown; marker?: boolean; denied?
     assertActorSessionDispatchAllowed: (scope: number) => { if (scope !== generation) throw new Error('stale actor') },
     setLoading: () => {}, moneyCapability: { assertReady: () => {} }, canonicalSaleReceipt, SaleCheckoutRecoveryRequiredError,
     getSaleWriteTransport: async () => ({ recoverSaleCreateReceipt: async () => { calls.push('receipt'); return options.proof ?? { committed: false } } }),
-    loadSettings: async (settingsOptions: { force?: boolean }) => { calls.push(settingsOptions?.force === true ? 'settings' : 'settings from the cache') },
+    loadSettings: async (settingsOptions: { force?: boolean }) => { calls.push(settingsOptions?.force === true ? 'settings' : 'settings from the cache'); return { exchange_rate: options.readRate ?? '4000' } },
     loadProductTransport: async () => ({ getProductsByIds: async () => { calls.push('products'); if (options.denied) throw new Error('403'); if (options.stale) generation++; return { items: [{ id: 7, selling_price_usd: 12 }], promotion_rules: capturedPool.rules } } }),
     quoteSaleCartLines, exchangeRate: 4000, checkoutRequestIdsRef: { current: new Map([['order1', 'request-1']]) },
     posOrdersStorageKey: 'actor-scoped-draft', writePosDraft: (key: string, value: string) => { calls.push('persist'); stored.set(key, value) },
@@ -409,11 +412,11 @@ async function reviewProbe(options: { proof?: unknown; marker?: boolean; denied?
     // touching window.localStorage throws outright on an iOS device with site
     // data blocked, so the raw stores are no longer referenced by the slice.
     readPosStorage: (_kind: string, key: string) => stored.get(key) ?? null,
-    setOrders: (_value: unknown) => { calls.push('orders') }, setPromotionRules: () => {}, setPromotionReadVersion: () => {},
+    setOrders: (value: unknown) => { if (typeof value === 'function') { ordersRef.current = value(ordersRef.current); calls.push('kept') } else calls.push('orders') }, setPromotionRules: () => {}, setPromotionReadVersion: () => {},
     setReceiptQueue: () => calls.push('print'), closeOrder: () => calls.push('close'),
     notify: (message: string) => notices.push(message), getErrorMessage: (error: Error) => error.message, t: (key: string) => key,
   }
-  await new Function('env', `with(env) { ${reviewCode}; return reviewCheckoutPrices }`)(env)()
+  for (let press = 0; press < (options.presses || 1); press += 1) await new Function('env', `with(env) { ${reviewCode}; return reviewCheckoutPrices }`)(env)()
   return { initial, ordersRef, calls, notices }
 }
 const reviewed = await reviewProbe()

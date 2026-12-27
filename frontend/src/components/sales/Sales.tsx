@@ -263,7 +263,7 @@ interface SaleItemAddition {
 // it. A shape declared once cannot be updated in two places out of three.
 
 type SaleMutationReview = { client_request_id: string; expected_exchange_rate: number; expected_updated_at?: string; money_precision_version?: 1; expected_header_quote?: import('../../utils/saleMutationHeaderQuote.ts').SaleMutationHeaderQuote }
-type SaleMutationUiResult = boolean | { exchangeRateChanged: number; proven_uncommitted?: boolean } | { mutationError: string; code?: string; header_quote?: unknown; proven_uncommitted?: boolean } | { committed: true; response: unknown }
+type SaleMutationUiResult = boolean | { exchangeRateChanged: number; proven_uncommitted?: boolean } | { mutationError: string; code?: string; params?: unknown; header_quote?: unknown; proven_uncommitted?: boolean } | { committed: true; response: unknown }
 type SaleStatusUiResult = boolean | { exchangeRateChanged: number } | { settlementError: string } | { statusUpdatedAt: string }
 
 function statusReplayExtra(request: PreparedSaleStatusRequest): Record<string, unknown> | null {
@@ -323,12 +323,19 @@ function isWriteConflict(error: unknown): boolean {
   )
 }
 
-/** Refusals the sale add/amend routes return before any write, so the saved
- * request can be released. Everything else (5xx, 429, timeouts, idempotency
- * conflicts, money-contract errors) stays unproven. */
+/** The change to a sale's items was refused before any write, or never sent, so
+ * the saved request can be released: every 4xx of the add and amend routes comes
+ * before their one write (cloudflare/scripts/test-sale-line-answers-pure.cjs).
+ * No answer, 408, 425, 429 and 5xx keep it, and so do these, each with a way on:
+ *  - idempotency_conflict: the number belongs to another saved change; Discard asks and drops it.
+ *  - money_precision*: the receipt is read at once and settles it.
+ *  - a network layer's page in place of the server's answer: Retry. */
 export function saleLineRefusalProvesNoCommit(error: unknown): boolean {
-  const row = (error || {}) as { status?: unknown; code?: unknown }
-  return Number(row.status) === 403 || ['write_conflict', 'exchange_rate_changed', 'sale_header_quote_conflict', 'sale_discount_exceeds_price', 'sale_discount_exceeds_subtotal'].includes(String(row.code || ''))
+  const row = (error || {}) as { code?: unknown; reason?: unknown; outcome?: unknown; proven_uncommitted?: unknown }
+  const code = String(row.code || '')
+  if (row.outcome === 'unknown' || /^(edge_interference|cloudflare_access_required|request_(too_large|not_found|failed_page))$/.test(code)) return false
+  return row.proven_uncommitted === true || row.outcome === 'not_dispatched' || (code === 'write_requires_live_server' && row.reason === 'server_offline')
+    || (directMutationRefusedBeforeWrite(error) && !code.startsWith('money_precision'))
 }
 
 function normalizeFiniteIdsFrom<T = unknown>(items: T[] = [], getValue: (value: T) => unknown = (value) => value): number[] {
@@ -1656,7 +1663,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
         await loadSales().catch(() => {})
         return { mutationError: `${(t('write_conflict_older_version') || '').replace('{entityLower}', t('sale') || 'sale')} ${t('sale_edit_redo_latest')}`, code: 'write_conflict', proven_uncommitted: true }
       }
-      return { mutationError: `${translateOr('sale_items_add_failed', 'Could not add the items')}: ${saleInvalidRateMessage(error) ?? getErrorMessage(error, String(error || 'Unknown error'))}`, ...(typeof (error as { code?: unknown } | null)?.code === 'string' ? { code: (error as { code: string }).code } : {}), ...(saleLineRefusalProvesNoCommit(error) ? { proven_uncommitted: true } : {}) }
+      return { mutationError: `${translateOr('sale_items_add_failed', 'Could not add the items')}: ${saleInvalidRateMessage(error) ?? getErrorMessage(error, String(error || 'Unknown error'))}`, ...(typeof (error as { code?: unknown } | null)?.code === 'string' ? { code: (error as { code: string }).code, params: (error as { params?: unknown }).params } : {}), ...(saleLineRefusalProvesNoCommit(error) ? { proven_uncommitted: true } : {}) }
     }
   }
 
@@ -1727,7 +1734,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
         await loadSales().catch(() => {})
         return { mutationError: `${(t('write_conflict_older_version') || '').replace('{entityLower}', t('sale') || 'sale')} ${t('sale_edit_redo_latest')}`, code: 'write_conflict', proven_uncommitted: true }
       }
-      return { mutationError: `${translateOr('sale_amend_failed', 'Could not update the sale')}: ${saleInvalidRateMessage(error) ?? getErrorMessage(error, String(error || 'Unknown error'))}`, ...(typeof (error as { code?: unknown } | null)?.code === 'string' ? { code: (error as { code: string }).code } : {}), ...(saleLineRefusalProvesNoCommit(error) ? { proven_uncommitted: true } : {}) }
+      return { mutationError: `${translateOr('sale_amend_failed', 'Could not update the sale')}: ${saleInvalidRateMessage(error) ?? getErrorMessage(error, String(error || 'Unknown error'))}`, ...(typeof (error as { code?: unknown } | null)?.code === 'string' ? { code: (error as { code: string }).code, params: (error as { params?: unknown }).params } : {}), ...(saleLineRefusalProvesNoCommit(error) ? { proven_uncommitted: true } : {}) }
     }
   }
 

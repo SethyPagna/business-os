@@ -353,6 +353,8 @@ export async function withSaleLineMutationLock<T>(actorId: unknown, entityId: un
 // When the frozen request was last sent, kept beside it so the frozen record
 // itself stays byte-identical across retries.
 const saleLineSentKey = (kind: SaleLineMutationKind, actorId: string, entityId: string) => `businessos_sale_line_sent_v1:${kind}:${actorId}:${entityId}`
+// Stands for the send time of a saved request that was never sent, or whose every send was answered.
+const NO_SEND_ON_THE_WAY = 0
 
 function lastSaleLineSend(kind: SaleLineMutationKind, actorId: string, entityId: string, requestId: unknown, storage: SessionStore): number | null {
   try {
@@ -377,64 +379,138 @@ export function replaceReviewedSaleLineHeader(kind: SaleLineMutationKind, actorI
   if (!pending || JSON.stringify(pending.body) !== JSON.stringify(freezeDirectMutationBody(oldBody))
     || newBody.client_request_id === oldBody.client_request_id || fixedIntent(oldBody) !== fixedIntent(newBody)) throw new DirectMutationPersistenceError('The saved request changed; its original intent was preserved.')
   persistPending(key, buildPending(kind, actor, entity, newBody, null), storage)
+  rememberSaleLineSend(kind, actor, entity, newBody.client_request_id, NO_SEND_ON_THE_WAY, storage)
+}
+
+/** What this device still holds for one sale: a change that waits for its answer, and a record that cannot be read (it can never be sent again). */
+export function savedSaleLineChange(actorId: unknown, entityId: unknown, storage: SessionStore | null): { pending: PendingDirectMutation | null; unreadable: SaleLineMutationKind | null } {
+  const found: { pending: PendingDirectMutation | null; unreadable: SaleLineMutationKind | null } = { pending: null, unreadable: null }
+  for (const kind of ['sale-add-items', 'sale-amendment'] as const) {
+    try { found.pending ??= storage && loadPendingDirectMutation(kind, actorId, entityId, storage) }
+    catch { found.unreadable ??= kind }
+  }
+  return found
+}
+
+/** Drops a saved record that cannot be read. A readable one, also one another tab wrote meanwhile, is never touched. */
+export async function discardUnreadableSaleLineRecord(kind: SaleLineMutationKind, actorId: unknown, entityId: unknown, isCurrent: () => boolean, storage: SessionStore): Promise<void> {
+  await withSaleLineMutationLock(actorId, entityId, isCurrent, () => {
+    let readable = true
+    try { loadPendingDirectMutation(kind, actorId, entityId, storage) } catch { readable = false }
+    if (readable) throw new DirectMutationPersistenceError('The saved sale request can be read. Reconcile it instead.')
+    persistPending(directMutationStorageKey(kind, actorId, entityId), null, storage)
+  })
 }
 
 /** One exact-body path for a fresh submission, explicit retry or reopened
  * read-only recovery. Missing/denied receipt proof never changes the body.
  * A refusal the server proves happened before any write releases the saved
- * request, unless an earlier send of it may still be in flight. */
+ * request, unless an earlier send of it may still be in flight. The receipt
+ * decides alone for a request that will not be sent again (`canSend` false, or
+ * `discard`): not saved, and no send of it still on the way, releases it.
+ * `waitMs`: a send may still arrive for that long. `unclear`: the server can
+ * never say; only discard 'any' releases then. */
 export async function runSaleLineMutation<T>(options: {
   kind: SaleLineMutationKind; actorId: string; entityId: string; storage: SessionStore;
   body?: Record<string, unknown>; readOnly?: boolean; isCurrent: () => boolean;
   readReceipt: (body: Record<string, unknown>) => Promise<{ committed: boolean; response?: Record<string, unknown> }>;
   send: (body: Record<string, unknown>) => Promise<T>; isCommitted: (result: T) => boolean;
   isProvenUncommitted?: (result: T) => boolean;
+  /** An answer that does not say by itself whether anything was saved; the receipt, read right after it, does. */
+  needsReceipt?: (result: T) => boolean;
+  /** Proven unsaved, yet kept for the person to look at (a changed total). */
+  keepForReview?: (result: T) => boolean;
+  canSend?: () => boolean;
+  /** 'any': the person was told that it may be saved, and drops it although the server cannot say. */
+  discard?: 'settled' | 'any';
   onPending?: (body: Record<string, unknown>) => void;
   now?: () => number;
-}): Promise<{ committed: boolean; released?: boolean; response?: Record<string, unknown>; result?: T; body: Record<string, unknown> }> {
+}): Promise<{ committed: boolean; released?: boolean; waitMs?: number; unclear?: boolean; response?: Record<string, unknown>; result?: T; body: Record<string, unknown> }> {
   const { kind, actorId, entityId, storage } = options
   const now = options.now || Date.now
+  const willNotSend = !!options.discard || options.canSend?.() === false
   const admitted = await withSaleLineMutationLock(actorId, entityId, options.isCurrent, () => {
     const opposite: SaleLineMutationKind = kind === 'sale-add-items' ? 'sale-amendment' : 'sale-add-items'
     if (loadPendingDirectMutation(opposite, actorId, entityId, storage)) throw new DirectMutationPersistenceError('Another change to this sale is awaiting reconciliation.')
     const prior = loadPendingDirectMutation(kind, actorId, entityId, storage)
     if (prior) {
       if (options.body && JSON.stringify(freezeDirectMutationBody(options.body)) !== JSON.stringify(prior.body)) throw new DirectMutationPersistenceError('Review the existing pending sale request before starting a different change.')
-      return { body: prior.body, retry: true, lastSentAt: lastSaleLineSend(kind, actorId, entityId, prior.body.client_request_id, storage) ?? prior.createdAt }
+      const stamp = lastSaleLineSend(kind, actorId, entityId, prior.body.client_request_id, storage)
+      return { body: prior.body, retry: true, stamp, lastSentAt: stamp ?? prior.createdAt }
     }
-    if (!options.body || options.readOnly) throw new DirectMutationPersistenceError('No prepared sale request is available for recovery.')
-    return { body: savePendingDirectMutation(kind, actorId, entityId, options.body, storage)!.body, retry: false, lastSentAt: null as number | null }
+    if (!options.body || options.readOnly || willNotSend) throw new DirectMutationPersistenceError('No prepared sale request is available for recovery.')
+    return { body: savePendingDirectMutation(kind, actorId, entityId, options.body, storage)!.body, retry: false, stamp: null as number | null, lastSentAt: NO_SEND_ON_THE_WAY }
   })
   const current = () => { if (!options.isCurrent()) throw new DirectMutationPersistenceError('The session changed; the saved request remains available to its original owner.') }
   current()
   options.onPending?.(freezeDirectMutationBody(admitted.body))
-  const release = () => withSaleLineMutationLock(actorId, entityId, options.isCurrent, () => {
+  const drop = () => {
     releasePendingSaleLineMutation(kind, actorId, entityId, admitted.body, storage)
     try { storage.removeItem(saleLineSentKey(kind, actorId, entityId)) } catch { /* keyed to this request id, so a leftover is ignored */ }
+  }
+  const release = () => withSaleLineMutationLock(actorId, entityId, options.isCurrent, drop)
+  // `stamp` is the send this proof is about: when another tab has sent the same request since, that send may still arrive and nothing is released.
+  const settleUnsaved = (stamp: number | null, settle: () => void) => withSaleLineMutationLock(actorId, entityId, options.isCurrent, () => {
+    if (lastSaleLineSend(kind, actorId, entityId, admitted.body.client_request_id, storage) !== stamp) return false
+    settle()
+    return true
   })
   if (admitted.retry) {
-    const receipt = await options.readReceipt(freezeDirectMutationBody(admitted.body))
+    // A number that belongs to another change: no send under it can be saved any more, so nothing is on the way either.
+    let numberUsed = false
+    const receipt = await options.readReceipt(freezeDirectMutationBody(admitted.body)).catch((error: unknown) => {
+      const { code, status } = (error || {}) as { code?: unknown; status?: unknown }
+      numberUsed = code === 'idempotency_conflict'
+      // 500: the server answers and cannot build the saved answer. Neither will ever say more; the person decides.
+      if (willNotSend && (numberUsed || Number(status) === 500)) return null
+      throw error
+    })
     current()
-    if (receipt.committed === true && receipt.response) {
+    if (receipt?.committed === true && receipt.response) {
       await release()
       return { committed: true, response: receipt.response, body: admitted.body }
     }
-    if (receipt.committed !== false) throw new DirectMutationPersistenceError('The sale receipt could not be verified. The original request remains frozen.')
+    if (receipt && receipt.committed !== false) throw new DirectMutationPersistenceError('The sale receipt could not be verified. The original request remains frozen.')
+    if (willNotSend) {
+      const waitMs = numberUsed ? 0 : admitted.lastSentAt + SALE_LINE_IN_FLIGHT_BOUND_MS - now()
+      if (waitMs > 0) return { committed: false, waitMs, body: admitted.body }
+      if (!receipt && options.discard !== 'any') return { committed: false, unclear: true, body: admitted.body }
+      const released = await settleUnsaved(admitted.stamp, drop)
+      return { committed: false, ...(released ? { released } : { waitMs: SALE_LINE_IN_FLIGHT_BOUND_MS }), body: admitted.body }
+    }
     if (options.readOnly) return { committed: false, body: admitted.body }
   }
   current()
   const sentAt = now()
   rememberSaleLineSend(kind, actorId, entityId, admitted.body.client_request_id, sentAt, storage)
-  const result = await options.send(freezeDirectMutationBody(admitted.body))
+  const result = await options.send(freezeDirectMutationBody(admitted.body)).catch(async (error: unknown) => {
+    // A check on this device failed before the first send, so nothing waits for an answer.
+    if (!admitted.retry && (error as { not_sent?: unknown } | null)?.not_sent === true) await settleUnsaved(sentAt, drop)
+    throw error
+  })
   current()
-  const committed = options.isCommitted(result)
-  if (committed) await release()
-  const noEarlierSendInFlight = admitted.lastSentAt === null || sentAt - admitted.lastSentAt >= SALE_LINE_IN_FLIGHT_BOUND_MS
-  if (!committed && noEarlierSendInFlight && options.isProvenUncommitted?.(result)) {
+  if (options.isCommitted(result)) {
     await release()
-    return { committed, released: true, result, body: admitted.body }
+    return { committed: true, result, body: admitted.body }
   }
-  return { committed, result, body: admitted.body }
+  const kept = { committed: false, result, body: admitted.body }
+  if (sentAt - admitted.lastSentAt < SALE_LINE_IN_FLIGHT_BOUND_MS) return kept
+  let unsaved = options.isProvenUncommitted?.(result) === true
+  if (!unsaved && options.needsReceipt?.(result)) {
+    const receipt = await options.readReceipt(freezeDirectMutationBody(admitted.body)).catch(() => null)
+    current()
+    if (receipt?.committed === true && receipt.response) {
+      await release()
+      return { committed: true, response: receipt.response, body: admitted.body }
+    }
+    unsaved = receipt?.committed === false
+  }
+  if (!unsaved) return kept
+  if (options.keepForReview?.(result)) {
+    await settleUnsaved(sentAt, () => rememberSaleLineSend(kind, actorId, entityId, admitted.body.client_request_id, NO_SEND_ON_THE_WAY, storage))
+    return kept
+  }
+  return await settleUnsaved(sentAt, drop) ? { ...kept, released: true } : kept
 }
 
 /** True only when a write may have reached the server without a readable result. */
