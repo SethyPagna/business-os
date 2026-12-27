@@ -55,6 +55,30 @@ await surface.unmount()
   await all.unmount()
 }
 
+// ---- leaving a task or a count returns to the same board: All branches and the chosen state (review, 27 Dec) ----
+{
+  forgetDeviceDrafts(); world.calls.length = 0; world.user = { ...viewerUser('admin'), id: 51 }
+  world.board = [task('a', { task_no: 2, total: 4, done: 1 }), task('b', { task_no: 1, branch_id: 2, total: 3, done: 0, issued_at: '2026-11-19T03:00:00.000Z' })]
+  world.taskProducts.set('b', [1, 2, 3])
+  open('tasks')
+  const surface = await world.mount()
+  await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === words.filters, 'Filters'))
+  const section = () => surface.find(node => node.getAttribute('data-filter-menu-section') === 'state', 'state section')
+  if (!section().querySelectorAll('[role="option"]').length) await surface.click(surface.button(/./, section()))
+  await surface.click(surface.find(node => node.getAttribute('role') === 'option' && section().contains(node) && node.textContent === words.open, 'Open'))
+  await surface.click(taskRowOf(surface, 'b').querySelectorAll('[data-task-action]').find(node => node.getAttribute('data-task-action') === 'pickup')!)
+  await surface.click(surface.findAll(node => node.tagName === 'BUTTON' && node.textContent === words.inventory_check_task_pickup).at(-1)!)
+  await new Promise(resolve => setTimeout(resolve, 40))
+  await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === words.back, words.back))
+  await new Promise(resolve => setTimeout(resolve, 40))
+  assert.equal(String(world.ofRoute('tasks').at(-1)!.params.branchId), '1,2', 'the board looks at both branches again')
+  assert.deepEqual(listed(surface), ['b', 'a'], 'both branches are listed')
+  await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === words.filters, 'Filters'))
+  if (!section().querySelectorAll('[role="option"]').length) await surface.click(surface.button(/./, section()))
+  assert.equal(surface.find(node => node.getAttribute('role') === 'option' && section().contains(node) && node.textContent === words.open, 'Open').getAttribute('aria-selected'), 'true', 'the chosen state is kept')
+  await surface.unmount()
+}
+
 forgetDeviceDrafts()
 await world.harness.close()
 console.log('inventoryCheckTasksBranches passed: All, one or several branches on the Tasks header, issuing needs one')

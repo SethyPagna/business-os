@@ -1,5 +1,5 @@
 import Sentences from '../shared/Sentences.tsx'
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js'
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import ClipboardPlus from 'lucide-react/dist/esm/icons/clipboard-plus.js'
@@ -243,19 +243,23 @@ async function readActiveBranches(): Promise<Branch[] | null> {
   } catch { return null }
 }
 
+/** The Tasks board as it was last looked at, so leaving a task or a count puts the person back where they were. */
+type BoardView = { branchId: string; look?: string; states: string; mine: boolean; range: DateTimeRange; closedPage: number }
+
 function InventorySelection({ boundary, access, isCurrent }: { boundary: string; access: InventoryCheckAccess; isCurrent: () => boolean }) {
   const [selection, setSelection] = useState<Selection>({ branchId: '', sessionId: '' })
   const selected = useRef(selection)
   selected.current = selection
   // The device-draft keys a screen of this page has held: moving inside the page (a task, Back, a branch) remounts the screen, and a draft it reads again is the person's own work, not a restore.
   const heldDrafts = useRef(new Set<string>())
+  const boardView = useRef<BoardView | null>(null)
   const changeSelection = (next: Selection) => {
     // The branch list the Tasks board found travels with the selection: Back, a task and a branch choice never read it again.
     const value = next.knownBranches || !selected.current.knownBranches ? next : { ...next, knownBranches: selected.current.knownBranches }
     if (selected.current.branchId === value.branchId && selected.current.sessionId === value.sessionId && (selected.current.taskId ?? '') === (value.taskId ?? '') && (selected.current.look ?? '') === (value.look ?? '')) return
     selected.current = value; setSelection(value)
   }
-  return <InventoryWorkspace key={`${selection.branchId}:${selection.sessionId}:${selection.taskId ?? ''}:${selection.look ?? ''}`}boundary={boundary} access={access} selection={selection} onSelect={changeSelection} heldDrafts={heldDrafts.current} isCurrent={() => isCurrent() && selected.current === selection} />
+  return <InventoryWorkspace key={`${selection.branchId}:${selection.sessionId}:${selection.taskId ?? ''}:${selection.look ?? ''}`}boundary={boundary} access={access} selection={selection} onSelect={changeSelection} boardView={boardView} heldDrafts={heldDrafts.current} isCurrent={() => isCurrent() && selected.current === selection} />
 }
 
 /** One icon-only action: the translated name is both its tooltip and its accessible name. */
@@ -278,7 +282,7 @@ function ListSkeleton({ loadingText }: { loadingText: string }) {
   </ul>
 }
 
-function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts, isCurrent }: { boundary: string; access: InventoryCheckAccess; selection: Selection; onSelect: (selection: Selection) => void; heldDrafts: Set<string>; isCurrent: () => boolean }) {
+function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, heldDrafts, isCurrent }: { boundary: string; access: InventoryCheckAccess; selection: Selection; onSelect: (selection: Selection) => void; boardView: MutableRefObject<BoardView | null>; heldDrafts: Set<string>; isCurrent: () => boolean }) {
   const { t, user, canWriteToServer, navigateTo, notify } = useApp() as AppContextCoreValue
   const { formatPrice, exchangeRate, fmtUSD, fmtKHR } = useApp() as AppContextCoreValue
   const { branchId, sessionId } = selection
@@ -317,8 +321,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     lastSection.current = section
     if (was === 'tasks' && section !== 'tasks' && taskId) onSelect({ branchId, sessionId: '', taskId: '' })
   }, [section])
-  const [sessionRange, setSessionRange] = useState<DateTimeRange>(() => statsPresetRange('all'))
-  const [sessionFilters, setSessionFilters] = useState<SessionListFilters>(initialSessionFilters)
+  const [sessionRange, setSessionRange] = useState<DateTimeRange>(() => boardView.current?.range ?? statsPresetRange('all'))
+  const [sessionFilters, setSessionFilters] = useState<SessionListFilters>(() => boardView.current?.mine ? { ...initialSessionFilters, mine: true } : initialSessionFilters)
   // `query` is what the box shows; `appliedQuery` is what the server was asked. Typing moves the first and the list follows after a pause.
   const [query, setQuery] = useState(bootstrapIntent?.query ?? '')
   const [appliedQuery, setAppliedQuery] = useState(bootstrapIntent?.query ?? '')
@@ -360,7 +364,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const [sessionError, setSessionError] = useState('')
   const [writeError, setWriteError] = useState('')
   // The state choice of the Tasks list, a comma list ('' is All).
-  const [taskStates, setTaskStates] = useState('')
+  const [taskStates, setTaskStates] = useState(() => boardView.current?.states ?? '')
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({})
   // The claim lasts only while this page still shows its saved-refresh message (a retry that succeeds, a new write or a dismissal clears it): after that a later unknown-outcome write is the app-wide banner's again.
   useEffect(() => {
@@ -450,11 +454,19 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const severalBoards = boardWord.includes(',')
   const listScope = useMemo(() => ({ ...(sessionRange.startDate ? { startDate: sessionRange.startDate } : {}), ...(sessionRange.endDate ? { endDate: sessionRange.endDate } : {}), ...(sessionFilters.mine ? { mine: 1 as const } : {}) }),
     [sessionRange.startDate, sessionRange.endDate, sessionFilters.mine])
-  const tasks = useInventoryCheckTasks({ boundary, branchId: taskId ? branchId : boardWord, scope: taskId ? undefined : listScope, enabled: section === 'tasks',taskId, writeScope, current, t, tr, askToConfirm, unknownSaveKey, canWriteToServer })
+  const tasks = useInventoryCheckTasks({ boundary, branchId: taskId ? branchId : boardWord, scope: taskId ? undefined : listScope, firstClosedPage: taskId ? undefined : boardView.current?.closedPage, enabled: section === 'tasks',taskId, writeScope, current, t, tr, askToConfirm, unknownSaveKey, canWriteToServer })
   useEffect(() => { if (hubSection === 'sessions' && oneList && tasks.answered && !tasks.off) setSection('tasks') }, [hubSection, oneList, tasks.answered, tasks.off])
   // The counts made outside a task, read once the board of this branch has answered and again when it changes or the page is refreshed. Their closed pages follow the board's.
   const answeredWord = tasks.board ? (tasks.board.branchIds ? [...tasks.board.branchIds].sort((a, b) => a - b).join(',') : String(tasks.board.branchId)) : ''
   const outside = useInventoryCheckOutsideCounts(boundary, taskBoard && answeredWord === boardWord ? boardWord : '',tasks.closedPage, `${refresh}:${tasks.board?.version ?? ''}`, tasks.answered, listScope)
+  useEffect(() => {
+    if (taskBoard) boardView.current = { branchId, look: selection.look, states: taskStates, mine: sessionFilters.mine, range: sessionRange, closedPage: tasks.closedPage }
+  }, [taskBoard, branchId, selection.look, taskStates, sessionFilters.mine, sessionRange, tasks.closedPage])
+  // Back to the board from a task or a count.
+  const toBoard = () => {
+    const kept = boardView.current
+    onSelect({ branchId: kept ? kept.branchId : branchId, sessionId: '', taskId: '', ...(kept?.look ? { look: kept.look } : {}) })
+  }
   const { group: groupChoice, ...listFilters } = filters
   // The date chips filter the product list only: inside a session and inside a task the date is not part of the question.
   const params: QueryParams = { ...listFilters, query: appliedQuery, page, pageSize, sessionId, checkState: filters.checkState, checkedOn: !sessionId && section === 'products' ? filters.checkedOn : '', ...(taskView ? { taskId } : {}) }
@@ -1163,9 +1175,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
           if (data) writeWorkDraft(draftAuthority.draftKey, data); else clearWorkDraft(draftAuthority.draftKey)
         }
         // A close that leaves for the board does not read it here: the board reads itself when it opens (one board read, not two).
-        const toBoard = closedTask && Object.keys(rest).length === 0
-        if (attempt.taskId) { if (closedTask) taskClosedBySelf.current = true; if (!toBoard) void tasks.refresh() }
-        if (toBoard) { onSelect({ branchId, sessionId: '', taskId: '' }); return }
+        const leavesForBoard = closedTask && Object.keys(rest).length === 0
+        if (attempt.taskId) { if (closedTask) taskClosedBySelf.current = true; if (!leavesForBoard) void tasks.refresh() }
+        if (leavesForBoard) { toBoard(); return }
         reloadAll()
       }
     } catch (cause) {
@@ -1444,7 +1456,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         clearWorkDraft(draftKeyOfTask(task))
         if (taskView && task.id === taskId) { submitAttempt.current = null; setDrafts({}) }
       }
-      if (taskView) onSelect({ branchId, sessionId: '', taskId: '' })
+      if (taskView) toBoard()
     } else if (outcome.kind === 'refused' || outcome.kind === 'unknown') toastOrError(outcome)
   }
   async function closeTask(task: InventoryCheckTask) {
@@ -1551,7 +1563,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   </span>
   // One line, never wrapped: leave, the ring and counts (the middle scrolls sideways if a name is long), then History / Close / Refresh.
   const sessionBar = <div className="flex min-w-0 flex-1 items-center gap-1" data-inventory-check-actions>
-    <IconAction label={tr('inventory_check_leave_session', 'Leave session')} disabled={controlsLocked} onClick={() => { if (selection.fromTasks) setSection('tasks'); onSelect({ branchId, sessionId: '' }) }}><ArrowLeft className="h-5 w-5" aria-hidden="true" /></IconAction>
+    <IconAction label={tr('inventory_check_leave_session', 'Leave session')} disabled={controlsLocked} onClick={() => { if (!selection.fromTasks) { onSelect({ branchId, sessionId: '' }); return } setSection('tasks'); toBoard() }}><ArrowLeft className="h-5 w-5" aria-hidden="true" /></IconAction>
     {session && fresh ? <div className="scroll-x-clean min-w-0 flex-1" data-inventory-check-session-bar>
       <div className="inline-flex items-center gap-2 align-middle text-xs">
         <ProgressRing progress={progress} t={t} />
@@ -1573,7 +1585,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   function leaveTask() {
     const data = draftAuthority && isDraftAuthorityCurrent(draftAuthority) ? serializeCountDraft(draftsRef.current, submitAttempt.current) : null
     if (data && draftAuthority) { writeWorkDraft(draftAuthority.draftKey, data); notify(tr('inventory_check_counts_saved_device', 'Your counts are saved on this device.'), 'success') }
-    onSelect({ branchId, sessionId: '', taskId: '' })
+    toBoard()
   }
   const queryControls = (width: string) => <fieldset disabled={controlsLocked} className={`min-w-0 ${width}`} data-inventory-check-query-lock>
     <InventoryCheckControls query={query} onQueryChange={typeQuery} onQuerySubmit={submitQuery} searchRef={searchRef} scanLabelled={compact && !!sessionId && canCheckRows}

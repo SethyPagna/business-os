@@ -40,6 +40,8 @@ type Args = {
   enabled: boolean
   /** The date range and "Mine" chosen on the list. */
   scope?: InventoryCheckListScope
+  /** The closed page the board was on when it was left. */
+  firstClosedPage?: number
   /** The task a task view shows: a hand back (mine true, then false) is noticed on the board read. */
   taskId: string
   writeScope: InventoryCheckWriteScope
@@ -58,7 +60,7 @@ export function useInventoryCheckTasks(args: Args) {
   const scope = args.scope ?? {}, scopeKey = `${scope.startDate ?? ''}|${scope.endDate ?? ''}|${scope.mine ?? ''}`
   // Another branch or another filter starts again at the first closed page.
   const listed = `${branchId}|${scopeKey}`
-  const [closedPageState, setClosedPageState] = useState({ listed, page: 1 })
+  const [closedPageState, setClosedPageState] = useState({ listed, page: args.firstClosedPage ?? 1 })
   const closedPage = closedPageState.listed === listed ? closedPageState.page : 1
   const setClosedPage = useCallback((page: number) => setClosedPageState({ listed, page: Math.max(1, page) }), [listed])
   const key = `${boundary}:${listed}:${closedPage}`

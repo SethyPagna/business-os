@@ -108,7 +108,8 @@ const doubles = {
       if (delayedProducts) return new Promise(resolve => { delayedProducts = resolve })
       return { ...response(params), items: productOverride ?? (emptyPastLastPage && Number(params.page) > Math.ceil(productTotal / Number(params.pageSize)) ? [] : response(params).items), total: productOverride?.length ?? productTotal }
     },
-    readInventoryCheckTasks: async () => ({ branchId: 1, version: 'k1:1', items: [], capabilities: { issue: false, work: true, maxProducts: 300, maxOpenTasks: 30 } }),
+    readInventoryCheckTasks: async (asked: string | number) => { const ids = String(asked).split(',').map(Number); return { branchId: ids[0], ...(ids.length > 1 ? { branchIds: ids } : {}), version: 'k1:1', items: [], capabilities: { issue: false, work: true, maxProducts: 300, maxOpenTasks: 30 } } },
+    readInventoryCheckOutsideCounts: async () => ({ view: 'outside', active: [], items: [], total: 0, page: 1, pageSize: 20 }),
     readInventoryCheckSessions: async (params: Record<string, unknown>) => { sessionReads.push(params); return { items: [selected], total: 1, page: 1, pageSize: 20 } },
     readInventoryCheckSession: async () => (sessionLoads++, { item: selected, items: memberOverride ?? [observation], ...(sessionApproval ? { approval: sessionApproval } : {}) }),
     decideInventoryCheckLine: async (scope: unknown, input: Record<string, unknown>) => {
@@ -388,7 +389,7 @@ try {
   productTotal = 41
   const cold = await mount()
   assert.equal(cold.button('inventory_check_tasks').getAttribute('aria-pressed'), 'true', 'cold Inventory URL selects Tasks through the actual shared hook')
-  assert.ok(cold.text().includes('Choose a branch first.'), 'the Tasks board with no branch chosen says so')
+  assert.ok(cold.text().includes('All Branches'), 'with two branches the board looks at both until one is chosen (A240)')
   assert.equal(window.location.hash, '#hub:inventory:tasks', 'the old anchor is republished under the new section name')
   assert.equal(window.location.search, '?retained=1', 'initial section publication preserves query state')
   await cold.click(cold.button('inventory'))
