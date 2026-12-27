@@ -120,6 +120,7 @@ const cases = {
     id = product()
     pending = await queue(id, { cost_price_usd: 2 })
     otherPerson(id, 'cost_price_usd=9')
+    seedStockFixture(raw, () => run(`INSERT INTO product_cost_entries(product_id,cost_usd,previous_cost_usd,source,created_at) VALUES(${id},9,1,'manual','2026-12-27 11:00:00')`))
     res = await approve(pending)
     assert.equal(res.status, 409, JSON.stringify(res.json))
     assert.equal(row(id).cost_price_usd, 9)

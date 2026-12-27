@@ -244,6 +244,8 @@ export function keepProductEditChanges(body: Record<string, unknown>, seen: Reco
     if (untouched(field) && !paired.has(field)) delete body[field]
     else kept[field] = seen[field]
   }
+  // The row version the person SAW: a page that picked up a newer one after a refusal still shows the old values.
+  if (owns(seen, 'updated_at')) kept.updated_at = seen.updated_at
   body.seen = kept
 }
 
@@ -278,11 +280,15 @@ export async function productFieldClashes(env: Env, id: number, body: Record<str
 async function withoutCostsMovedByStock(env: Env, id: number, body: Record<string, unknown>, changes: ProductFieldChange[]): Promise<ProductFieldChange[]> {
   const known = (value: unknown) => blankFree(value) !== ''
   const moved = changes.filter((change) => /^(cost|purchase)_price_/.test(change.field) && known(change.from) && known(change.to))
-  const since = getExpectedUpdatedAt(body)
+  const since = (isRecord(body.seen) && String(body.seen.updated_at ?? '')) || getExpectedUpdatedAt(body)
   if (!moved.length || !since) return changes
+  // Typed, received or corrected at a cost (a sale moves no received date's own stamp), or merged into.
   const typed = await getDb(env).prepare(`SELECT 1 AS found
     WHERE EXISTS (SELECT 1 FROM product_cost_entries WHERE product_id = @id AND datetime(created_at) >= datetime(@since))
-       OR EXISTS (SELECT 1 FROM product_batches WHERE variant_product_id = @id AND unit_cost_usd IS NOT NULL AND datetime(created_at) >= datetime(@since))`)
+       OR EXISTS (SELECT 1 FROM product_batches WHERE variant_product_id = @id AND unit_cost_usd IS NOT NULL
+         AND (datetime(created_at) >= datetime(@since) OR datetime(updated_at) >= datetime(@since)))
+       OR EXISTS (SELECT 1 FROM inventory_movements WHERE product_id = @id AND datetime(created_at) >= datetime(@since)
+         AND movement_type = 'adjustment' AND reason LIKE '%) into this product --%')`)
     .get<{ found: number }>({ id, since })
   return typed ? changes : changes.filter((change) => !moved.includes(change))
 }
