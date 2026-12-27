@@ -341,6 +341,12 @@ async function sessionApproval(db: D1Compat, actor: Actor, id: string, options: 
   const row = (await approvalRows(db, actor, [id], true))[0]
   return row ? { approval: projectApproval(actor, row, true) } : {}
 }
+/** Which of these counts have a stock approval, in any state. Only the fact leaves the database, so it may be asked for a viewer who is shown no approvals. */
+async function withStockApproval(db: D1Compat, organization: number | null, ids: string[]): Promise<Set<string>> {
+  if (!await approvalsAvailable(db)) return new Set()
+  const rows = await db.prepare('SELECT session_id FROM inventory_check_approvals WHERE organization_id IS @organization AND session_id IN (SELECT value FROM json_each(@ids))').all<{ session_id: string }>({ organization, ids: JSON.stringify(ids) })
+  return new Set(rows.map((row) => row.session_id))
+}
 /** The review of a submitted count as a viewer sees it (never for a task or a pickup, nor a count stored before the rule). `another`: whether another approver exists, read only for a holder who made this count. */
 async function countReview(actor: Actor, row: SessionRow, taskOpen: boolean, another: () => Promise<boolean>): Promise<InventoryCheckCountReview | undefined> {
   const state = row.approval_state
@@ -380,7 +386,8 @@ export async function getInventoryCheckSession(db: D1Compat, principal: Inventor
   const owner = reviewing ? parse(session.scope_json).task : null
   const taskOpen = session.approval_state === 'waiting' && typeof owner === 'string'
     && (await db.prepare(`SELECT 1 AS open FROM inventory_check_sessions WHERE id=@task AND organization_id IS @organization AND status='open'`).get<{ open: number }>({ task: owner, organization: session.organization_id })) != null
-  const review = await countReview(actor, session, taskOpen, () => anotherTaskApproverExists(db, actor))
+  const found = await countReview(actor, session, taskOpen, () => anotherTaskApproverExists(db, actor))
+  const review = found?.can_approve && ('approval' in approval || (await withStockApproval(db, session.organization_id, [session.id])).size) ? { ...found, can_approve: false } : found
   return { item: await projectSession(db, actor, session), items: items.map(item => ({ ...projectObservation(actor, item, ownSession, byId.get(item.product_id)), ...(linesOf.has(item.product_id) ? { lot_lines: linesOf.get(item.product_id) } : {}) })), ...approval, ...(review ? { review } : {}) }
 }
 /** The units of one submitted count for the Set that follows its approval: the products still at this count's figure (no newer count) whose figure differs from stock now. Null for a viewer who does not see stock. */
@@ -525,6 +532,12 @@ async function sessionListItems(db: D1Compat, actor: Actor, organization: number
   if (showsApprovals) {
     const byId = new Map((await approvalRows(db, actor, items.map(item => item.id))).map(row => [row.session_id, row]))
     for (const item of items) { const row = byId.get(item.id); if (row) item.approval = projectApproval(actor, row) }
+  }
+  // A count with a stock approval is approved there, so the count check is not offered on it. An approver who is shown no approvals learns only that.
+  const offered = items.filter((item) => item.review?.can_approve)
+  if (offered.length) {
+    const held = showsApprovals ? new Set(offered.filter((item) => item.approval).map((item) => item.id)) : await withStockApproval(db, organization, offered.map((item) => item.id))
+    for (const item of offered) if (held.has(item.id)) item.review = { ...item.review as InventoryCheckCountReview, can_approve: false }
   }
   return items
 }
@@ -1511,8 +1524,10 @@ export async function approveInventoryCheckCount(db: D1Compat, principal: Invent
   const task = parse(session.scope_json).task
   const now = new Date().toISOString(), name = actorSnapshot(actor)
   const params = { id: sessionId, org: actor.organization_id, task: typeof task === 'string' ? task : null, actorId: actor.id, actorName: name, key, hash, now, rev: session.revision, expected: expectedRevision }
+  // A count with a stock approval, in any state, is decided there: marked approved beside it, the two would say different things.
+  const noStockApproval = await approvalsAvailable(db) ? ' AND NOT EXISTS(SELECT 1 FROM inventory_check_approvals a WHERE a.session_id=@id AND a.organization_id IS @org)' : ''
   const statements: Statement[] = [
-    guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND status='closed' AND approval_state='waiting')`, 'inventory_check_count_not_waiting', params),
+    guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND status='closed' AND approval_state='waiting')${noStockApproval}`, 'inventory_check_count_not_waiting', params),
     guard(`@expected IS NULL OR EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND revision=@expected)`, 'inventory_check_count_changed', params),
     guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND status='closed' AND approval_state='waiting' AND revision=@rev)`, 'inventory_check_count_not_waiting', params),
     guard(`NOT EXISTS(SELECT 1 FROM inventory_check_sessions t WHERE t.id=@task AND t.organization_id IS @org AND t.status='open')`, 'inventory_check_task_open', params),
