@@ -1,5 +1,5 @@
 'use strict'
-// Rows read and D1 calls of the counts reads on the read-budget seed (Free, two active branches, 500 closed counts, open counts and open tasks).
+// Rows read and D1 calls of the counts reads on the read-budget seed (Free, its second branch switched on, 500 closed counts, open counts and open tasks).
 // This run measures the sources of 859a60e4e beside the present ones and prints both; it fails on purpose until the ceilings are written in.
 //
 // Run: node scripts/test-inventory-check-read-cost-native.cjs
@@ -52,8 +52,9 @@ const CASES = [
 ;(async () => {
   const measured = new Map(CASES.map(([key]) => [key, []]))
   for (const before of [true, false]) {
-    const world = await bootWorld({ tier: 'free', seedVariant: 'twoActive', switches: { ic_wired: 'on', ic_fix_stock: 'on', ic_lot_counts: 'on', ic_simple: 'on' }, patches: before ? patches() : [] })
+    const world = await bootWorld({ tier: 'free', switches: { ic_wired: 'on', ic_fix_stock: 'on', ic_lot_counts: 'on', ic_simple: 'on' }, patches: before ? patches() : [] })
     try {
+      await world.db.prepare("UPDATE branches SET name='Second Store',is_active=1,successor_branch_id=NULL WHERE id=2").run()
       await history(world)
       for (const [key, url] of CASES) {
         const out = await runShape(world, { method: 'GET', url: api + url }, { cold: true })

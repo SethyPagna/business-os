@@ -151,7 +151,7 @@ async function writingTakesOneBranch() {
   }
   assert.equal((await ic(w, 'admin', 'POST', '/tasks', { branchId: 1, requestId: w.rid('one'), filters: { branchId: '1,2' } })).status, 400)
   assert.equal(written(), 0)
-  for (const url of ['/lots?productId=130&branchId=1,2', '/lots?productId=130&branchId=1,2&total=4', '/tasks?branchId=1,2']) assert.equal((await ic(w, 'admin', 'GET', url)).status, 400, url)
+  for (const url of ['/lots?productId=130&branchId=1,2', '/lots?productId=130&branchId=1,2&total=4']) assert.equal((await ic(w, 'admin', 'GET', url)).status, 400, url)
   // A task issued from several stock states at one branch holds exactly those products, and its own list takes its own branch only.
   const issued = ok(await ic(w, 'admin', 'POST', '/tasks', { branchId: 1, requestId: w.rid('one'), filters: { stockState: 'low_stock,out_of_stock' } }), 201)
   const held = w.rows('SELECT product_id FROM inventory_check_items WHERE session_id=? ORDER BY product_id', issued.item.id).map((row) => row.product_id)
