@@ -116,15 +116,17 @@ try {
     const route = readFileSync(new URL('../../cloudflare/src/routes/backups.ts', import.meta.url), 'utf8')
     assert.ok(lib.includes(`RESTORE_TOO_LARGE_CODE = 'restore_too_large'`) && lib.includes(`'${packs.en.restore_too_large}'`))
     assert.ok(lib.includes(`RESET_TOO_LARGE_CODE = 'reset_too_large'`) && lib.includes(`'${packs.en.reset_too_large}'`))
-    assert.ok(route.includes(`{ code: 'restore_still_running', error: '${packs.en.restore_still_running}' }`))
-    const { surface, notices } = await mount('km', { mode: 'restore', phase: 'inserting', backupKey: BACKUP, stopped: true }, async () => { throw Object.assign(new Error(packs.en.restore_still_running), { status: 409, code: 'restore_still_running' }) })
-    try {
-      await surface.type(surface.field('backup-maintenance-clear-password'), PASSWORD)
-      await surface.click(buttons(surface, packs.km.restore_run_again)[0])
-      await surface.click(buttons(surface, packs.km.restore_run_again).at(-1)!)
-      await surface.settle()
-      assert.ok(notices.at(-1)?.includes(packs.km.restore_still_running), notices.at(-1))
-    } finally { await surface.unmount() }
+    for (const code of ['restore_still_running', 'restore_not_complete']) {
+      assert.ok(route.includes(`{ code: '${code}', error: '${packs.en[code]}' }`), code)
+      const { surface, notices } = await mount('km', { mode: 'restore', phase: 'inserting', backupKey: BACKUP, stopped: true }, async () => { throw Object.assign(new Error(packs.en[code]), { status: 409, code }) })
+      try {
+        await surface.type(surface.field('backup-maintenance-clear-password'), PASSWORD)
+        await surface.click(buttons(surface, packs.km.restore_run_again)[0])
+        await surface.click(buttons(surface, packs.km.restore_run_again).at(-1)!)
+        await surface.settle()
+        assert.ok(notices.at(-1)?.includes(packs.km[code]), notices.at(-1))
+      } finally { await surface.unmount() }
+    }
   })
 
   await check('a Google Drive copy that is too large is not offered for a restore', async () => {

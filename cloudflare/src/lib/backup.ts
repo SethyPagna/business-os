@@ -1753,23 +1753,17 @@ export class RestoreTooLargeError extends Error {
   }
 }
 
-// A reset deletes only after its own backup is written, in the same invocation. If the backup uses up most of the calls, the reset stops
-// between the delete and the rest (stored pictures, new admin account, caches). The limit here is the platform's own number for
-// its smallest plan (1,000 calls to D1 per invocation, limits page of 23 Dec 2026): a full backup alone needs over 100.
-const RESET_RUN_MAX_CALLS = 1_000
-/** Everything but the backup's tables: sign-in, checks, delete, staging database, one per custom table, new admin account, audit row, epoch, caches (under 50 measured without custom tables). */
-const RESET_CALLS_BESIDES_BACKUP = 100
 export const RESET_TOO_LARGE_CODE = 'reset_too_large'
 export const RESET_TOO_LARGE_TEXT = 'There is too much data here to reset in one go. Nothing was changed. Ask your provider for a new, empty database instead.'
 
-/** Whether one run can write the reset's backup (of `tables`, or of the whole database) and still finish the reset. Counts rows, changes nothing. */
-export async function resetFitsInOneRun(env: Env, tables?: readonly string[]): Promise<boolean> {
+// Whether the backup a reset takes first (of `tables`, or of everything) could be restored here: a reset nobody can undo must not start. A restore
+// needs far more calls than writing that backup, so such a reset also finishes in its own run (test-reset-run-limit-pure.cjs). Changes nothing.
+export async function resetCanBeRestored(env: Env, tables?: readonly string[]): Promise<boolean> {
   const wanted = tables ? [...restoreSafeSectionTables(tables)] : BACKUP_TABLES
   const existing = await presentTableNames(env, wanted)
-  const rows = await captureRowidUpperBounds(env, wanted.filter((table) => existing.has(table)), 'COUNT(*)')
-  let databaseCalls = RESET_CALLS_BESIDES_BACKUP
-  for (const count of rows.values()) databaseCalls += 1 + (count ? Math.floor(count / TABLE_PAGE_SIZE) + 1 : 0) // its columns and its pages
-  return databaseCalls <= RESET_RUN_MAX_CALLS * RUN_SHARE_PERCENT / 100
+  const counts = await captureRowidUpperBounds(env, wanted.filter((table) => existing.has(table)), 'COUNT(*)')
+  const pictures = tables ? 0 : (await listAssets(env)).length
+  return restoreRunNeed(env, new Map([...counts].map(([table, count]) => [table, count ?? 0])), pictures).fits
 }
 
 /** Cuts an ordered plan into consecutive runs of at most `perTransaction`; the runs concatenate back to the plan. */
@@ -2384,7 +2378,19 @@ export async function planCloudflareRestore(env: Env, source: string): Promise<R
   } finally {
     await body.cancel().catch(() => {})
   }
+  if (!tableRows.size) throw new Error('This file is not a backup: it holds no tables. Nothing was changed.')
   return restoreRunNeed(env, tableRows, pictures)
+}
+
+// Whether this set may finish a restore that stopped: the same set again, or a complete one (every table of the live database, and its own counts
+// add up). A smaller one would release the hold while the other tables are still empty.
+export async function finishesStoppedRestore(env: Env, source: string, stoppedSource: string): Promise<boolean> {
+  const key = resolveBackupKey(source)
+  if (key === resolveBackupKey(stoppedSource)) return true
+  const body = await openBackupStream(env, key)
+  let held: Set<string>
+  try { held = new Set((await inspectCloudflareBackupStream(body)).tableNames) } catch { return false } finally { await body.cancel().catch(() => {}) }
+  return [...await presentTableNames(env, BACKUP_TABLES)].every((table) => held.has(table))
 }
 
 export async function validateCloudflareBackup(env: Env, source: string) {

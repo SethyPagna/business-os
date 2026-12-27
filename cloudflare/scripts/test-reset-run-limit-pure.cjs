@@ -52,6 +52,17 @@ async function main() {
         assert.equal(world.env.ASSETS._store.size, sets, 'and no backup was made')
       } finally { world.stopPretending() }
     })
+    await check(`${name} reset is refused when the backup it takes could not be restored here`, async () => {
+      world.exec(...shop)
+      world.kv.clear()
+      world.pretendRows(table, insert, 30_000)
+      try {
+        const before = world.fingerprint(WATCHED)
+        const answer = await reset(url, body)
+        assert.deepEqual(world.fingerprint(WATCHED), before, `nothing was deleted (${answer.status})`)
+        assert.equal(answer.body.code, 'reset_too_large', answer.text)
+      } finally { world.stopPretending() }
+    })
     await check(`${name} reset of an ordinary shop still works, and needs less than what is kept free for it`, async () => {
       world.exec(...shop)
       world.kv.clear() // the attempts counted so far
@@ -65,6 +76,29 @@ async function main() {
       assert.ok(ofBackup > 20 && log.length - ofBackup < 60, `${log.length - ofBackup} calls besides the backup's tables (100 are kept free)`)
     })
   }
+  await check('one page (customers) is refused by the same question', async () => {
+    const customers = openWorld()
+    customers.exec(...shop)
+    customers.pretendRows('customers', (id) => `INSERT INTO customers(id,name) VALUES(${id},'Last')`, 40_000)
+    const before = customers.fingerprint(WATCHED)
+    const answer = await customers.request(routes.system, 'POST', '/reset-section', { section: 'customers', confirm: 'RESET CUSTOMERS', acknowledged: true, currentPassword: PASSWORD })
+    assert.equal(answer.body.code, 'reset_too_large', answer.text)
+    assert.deepEqual(customers.fingerprint(WATCHED), before)
+  })
+  await check('a reset that is let through can be undone here: the set it took is restored, everything as before', async () => {
+    const large = openWorld()
+    large.exec(...shop, "WITH RECURSIVE n(i) AS (SELECT 1000 UNION ALL SELECT i+1 FROM n WHERE i<14999) INSERT INTO customers(id,name,phone) SELECT i,'Customer '||i,'0'||(10000000+i) FROM n")
+    const watched = WATCHED.filter((table) => table !== 'audit_logs')
+    const before = large.fingerprint(watched)
+    const cleared = await large.request(routes.system, 'POST', '/reset-data', { mode: 'all', confirm: 'DELETE ALL DATA', acknowledged: true, currentPassword: PASSWORD }, { limit: LIMIT })
+    assert.equal(cleared.status, 200, cleared.text)
+    assert.equal(large.count('customers'), 0)
+    const sets = [...large.env.ASSETS._store.keys()].filter((key) => /^backups\/cloudflare\/[^/]+\.json$/.test(key))
+    assert.equal(sets.length, 1)
+    const back = await large.request(routes.backups, 'POST', '/', { type: 'import-folder', sourceDir: sets[0], currentPassword: PASSWORD }, { limit: LIMIT })
+    assert.equal(back.status, 200, back.text)
+    assert.deepEqual(large.fingerprint(watched), before)
+  })
   if (failed) process.exitCode = 1
 }
 main().catch((error) => { console.error(error); process.exitCode = 1 })

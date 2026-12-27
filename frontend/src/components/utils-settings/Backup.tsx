@@ -486,7 +486,7 @@ function getErrorMessage(error: unknown, fallback: string): string {
 // Worker's English.
 const STEP_UP_REFUSAL_CODES = ['restore_builtin_admin_only', 'current_password_required', 'incorrect_password', 'current_password_rate_limited']
 const RESTORE_TOO_LARGE_CODE = 'restore_too_large'
-const RESTORE_REFUSAL_CODES = [RESTORE_TOO_LARGE_CODE, 'restore_still_running']
+const RESTORE_REFUSAL_CODES = [RESTORE_TOO_LARGE_CODE, 'restore_still_running', 'restore_not_complete']
 
 function translateStepUpRefusal(error: unknown, copy: CopyFn): unknown {
   const code = (error as { code?: unknown } | null)?.code

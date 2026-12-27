@@ -11,6 +11,7 @@ import {
   getSystemJob,
   linkCloudflareBackupJob,
   listCloudflareBackups,
+  finishesStoppedRestore,
   planCloudflareRestore,
   pruneCloudflareBackups,
   RESTORE_TOO_LARGE_CODE,
@@ -107,6 +108,7 @@ app.get('/', async (c) => {
 
 // A running restore (a sign of life within RESTORE_SILENT_MS) is neither cleared nor replaced, whoever asks. The English is the language pack's.
 const RESTORE_STILL_RUNNING = { code: 'restore_still_running', error: 'A restore is running. Wait until it is finished. Nothing was changed.' }
+const RESTORE_NOT_COMPLETE = { code: 'restore_not_complete', error: 'The last restore stopped before it finished. Only the same backup or a complete one can finish it. Nothing was changed.' }
 
 // Maintenance state (slice C). GET is under the router-wide `backup` gate --
 // seeing that a restore is running isn't destructive. Clearing is: it lets
@@ -265,6 +267,7 @@ app.post('/', finishWithoutCaller(async (c) => {
       // Before the hold: a restore that cannot finish in one run must not start, and must not leave the shop locked.
       const need = await planCloudflareRestore(c.env, sourceDir)
       if (!need.fits) return c.json({ code: RESTORE_TOO_LARGE_CODE, error: RESTORE_TOO_LARGE_TEXT, need }, 409)
+      if (stoppedRestore && !await finishesStoppedRestore(c.env, sourceDir, stoppedRestore.backupKey)) return c.json({ ...RESTORE_NOT_COMPLETE, maintenance: maintenanceStatus(stoppedRestore) }, 409)
       // Slice C (Part-77): the restore runs under a write-blocking
       // maintenance flag (lib/maintenance.ts + the index.ts gate) with its
       // progress persisted into the flag -- a crash mid-restore leaves

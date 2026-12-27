@@ -62,7 +62,7 @@ const systemRoute = load('routes/system.ts', {
   '../lib/db': { getDb: () => ({}) },
   '../lib/cache': cache,
   '../durable-objects/broadcastHub': hub,
-  '../lib/backup': { createSectionBackup: async () => ({ name: 'backup' }) },
+  '../lib/backup': { createSectionBackup: async () => ({ name: 'backup' }), resetCanBeRestored: async () => true },
   '../lib/dataIntegrity': { runDataIntegrityCheck: (...args) => integrity(...args) },
   '../lib/destructiveStepUp': { denyUnlessCurrentPassword: async () => null, denyUnlessRepairPermission: async () => null, denyUnlessDefaultAdmin: async () => null },
   '../lib/audit': { audit: async () => {} },

@@ -142,6 +142,7 @@ async function main() {
     assert.deepEqual(JSON.parse(world.hold()), half, 'the old hold is untouched')
     const broken = 'backups/cloudflare/business-os-cloudflare-broken.json'
     world.env.ASSETS._set(broken, text.replace('"products":{', '"products_gone":{'), { customMetadata: { format: 'business-os-cloudflare-backup' } })
+    world.setHold({ ...half, backupKey: broken })
     const rows = world.fingerprint(tables)
     const later = await restore(broken)
     assert.equal(later.status, 500, later.text)
@@ -151,6 +152,53 @@ async function main() {
     world.setHold(null)
     assert.equal((await restore(broken)).status, 500)
     assert.equal(world.hold(), null, 'control: without a stopped restore before it, the same refusal releases the shop')
+  })
+
+  await check('a stopped restore is finished by the same set or by a complete one, never by a smaller one: that would unlock a shop with the rest missing', async () => {
+    const good = world.fingerprint(tables)
+    const text = world.env.ASSETS._text(set.key)
+    const put = (name, content) => { const key = `backups/cloudflare/business-os-cloudflare-${name}.json`; world.env.ASSETS._set(key, content, { customMetadata: { format: 'business-os-cloudflare-backup' } }); return key }
+    await new Promise((resolve) => setTimeout(resolve, 1100))
+    const section = await backupLib.createSectionBackup(world.env, ['customers'], 'manual')
+    const complete = put('complete', text)
+    world.exec('DELETE FROM products', "UPDATE suppliers SET name='half restored'")
+    const half = held('inserting', 130)
+    for (const [name, key] of [
+      ['only customers', section.key],
+      ['every table but one', put('one-less', text.replace('"suppliers":{', '"suppliers_gone":{'))],
+      ['every table, but its rows do not add up', put('miscounted', text.replace(/"rowCount":\d+/, '"rowCount":3'))],
+    ]) {
+      world.setHold(half)
+      const rows = world.fingerprint(tables)
+      const answer = await restore(key)
+      assert.equal(answer.status, 409, `${name}: ${answer.text}`)
+      assert.equal(answer.body.code, 'restore_not_complete', name)
+      assert.deepEqual(JSON.parse(world.hold()), half, `${name}: the hold is untouched`)
+      assert.deepEqual(world.fingerprint(tables), rows, name)
+    }
+    const finished = await restore(complete)
+    assert.equal(finished.status, 200, finished.text)
+    assert.equal(world.hold(), null)
+    assert.deepEqual(world.fingerprint(tables), good, 'another complete set brings everything back')
+    world.setHold({ ...half, backupKey: section.key.split('/').at(-1) })
+    assert.equal((await restore(section.key)).status, 200, 'a stopped section restore is run again with that same section')
+    assert.equal(world.hold(), null)
+    assert.equal((await restore(section.key)).status, 200, 'control: with no stopped restore a section is restored as before')
+  })
+
+  await check('a file without a single table is not a backup, with or without a stopped restore', async () => {
+    const empty = 'backups/cloudflare/business-os-cloudflare-empty.json'
+    world.env.ASSETS._set(empty, '{}', { customMetadata: { format: 'business-os-cloudflare-backup' } })
+    for (const before of [null, held('inserting', 130), { ...held('inserting', 130), backupKey: empty }]) {
+      world.setHold(before)
+      const rows = world.fingerprint(['audit_logs', ...tables])
+      const answer = await restore(empty)
+      assert.ok(answer.status >= 400, answer.text)
+      assert.match(answer.body.error, /holds no tables/)
+      assert.deepEqual(world.hold() && JSON.parse(world.hold()), before, 'the hold is as it was')
+      assert.deepEqual(world.fingerprint(['audit_logs', ...tables]), rows, 'and no restore is written into the history')
+    }
+    world.setHold(null)
   })
 
   await check('a half-restored shop is not backed up: that set would push out a good one', async () => {

@@ -21,7 +21,7 @@ import { checkRateLimit, getClientIp } from '../lib/rateLimit'
 import { actorSnapshot } from '../lib/actorSnapshot'
 import { denyUnlessCurrentPassword, denyUnlessDefaultAdmin, denyUnlessRepairPermission } from '../lib/destructiveStepUp'
 import { getPlanLimits, resolvePlanTier } from '../lib/planTier'
-import { resetFitsInOneRun, RESET_TOO_LARGE_CODE, RESET_TOO_LARGE_TEXT } from '../lib/backup'
+import { resetCanBeRestored, RESET_TOO_LARGE_CODE, RESET_TOO_LARGE_TEXT } from '../lib/backup'
 
 // Each R2 delete is its own subrequest, and a Worker invocation has a
 // hard ceiling on how many it may make. A catalog of ~6,700 products with
@@ -56,9 +56,9 @@ const SALE_NOT_PAID_STOCK_RECOVERY_RESET_GUARD_KEY = 'sale_not_paid_stock_recove
 
 type ResetStatement = { sql: string; params?: Record<string, unknown> }
 
-/** Asked before a reset does anything, its own backup included: a run the platform cuts off between the delete and the rest must not start. */
+/** Asked before a reset does anything, its own backup included: what it deletes must be able to come back from that backup. */
 async function denyUnlessResetFits(c: any, tables?: readonly string[]) {
-  if (await resetFitsInOneRun(c.env, tables)) return null
+  if (await resetCanBeRestored(c.env, tables)) return null
   return c.json({ success: false, code: RESET_TOO_LARGE_CODE, error: RESET_TOO_LARGE_TEXT }, 409)
 }
 
@@ -773,6 +773,9 @@ app.post('/reset-section', async (c) => {
 
   const db = getDb(c.env)
   const user = c.get('user')
+
+  const tooLarge = await denyUnlessResetFits(c, config.tables)
+  if (tooLarge) return tooLarge
 
   // Same hard prerequisite as every mode on /reset-data -- a fresh backup
   // must actually succeed before any delete runs. Deliberately a lightweight
