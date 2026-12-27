@@ -23,7 +23,7 @@
 //   -Jobs <n>             test files run in parallel (default 3)
 //   -Retries <n>          extra tries for a red test file (default 2)
 //   gates -Part static|build|tests   run one slice of the gate (default: all of it)
-//         -Shard <i>/<n>             with -Part tests: only the test files whose hash falls in shard i of n
+//         -Shard <i>/<n>             with -Part tests: only the test files of shard i of n (split by measured time)
 //   deploy -ExpectDist <verdict>     publish only the build the gate tested: never rebuild, refuse unless frontend/dist has the
 //                                    verdict's dist_sha256 (also read from RELEASE_EXPECT_DIST)
 //   rollback: -Target worker|database  -VersionId <id>  -PreviousSha <40-hex sha being returned to (worker)>  -Db <name>  -Bookmark <b>
@@ -343,49 +343,75 @@ async function stepPrepare(ctx) {
   return await checkClean(ctx)
 }
 
+// gitRead answers '' when git fails, and no test files would read as "0/0 green": an empty list stops the gate.
 function listAtCommit(ctx, dir, re) {
   const cwd = releaseExists(ctx) ? ctx.releaseDir : REPO_ROOT
-  return ex.gitRead(['ls-tree', '-r', '--name-only', ctx.sha, '--', dir], cwd)
+  const files = ex.gitRead(['ls-tree', '-r', '--name-only', ctx.sha, '--', dir], cwd)
     .split(/\r?\n/).filter((f) => re.test(f)).sort()
+  if (!files.length && !ctx.dryRun) throw new Error(`no test files found under ${dir} at ${ctx.sha.slice(0, 12)}, so nothing would be tested`)
+  return files
 }
 
+// The slowest healthy files take about 10 minutes next to three others, so 20 minutes means "hangs, or must be split".
+// The Verdict job names the files on their way there (gate-shards.cjs, LONG_FILE_SECONDS).
+const FILE_LIMIT_MS = 20 * 60 * 1000
+// The environment can only shorten the limit (the kit's own tests plant a file that hangs).
+const fileLimitMs = () => Math.min(FILE_LIMIT_MS, Number(process.env.GATE_FILE_LIMIT_MS) || FILE_LIMIT_MS)
+
+// Runs every file in its own process and answers { ok, red, tests }; `tests` has one entry per file that ended.
 async function runFiles(ctx, label, files, cwd, prefix) {
-  const rels = files.map((f) => f.slice(prefix.length))
+  const rels = gateShards.longestFirst(files).map((f) => f.slice(prefix.length))
   if (ctx.dryRun) {
     log.say(`[dry-run] (in ${cwd}) node <file>  for each of ${rels.length} ${label} files, one file per process, ${ctx.jobs} at a time, a red file retried up to ${ctx.retries} more times`)
     for (const r of rels.slice(0, 3)) log.say(`[dry-run]     node ${r}`)
     if (rels.length > 3) log.say(`[dry-run]     ... ${rels.length - 3} more (full list in the log)`)
     for (const r of rels.slice(3)) log.quiet(`[dry-run]     node ${r}`)
-    return { ok: true, red: [] }
+    return { ok: true, red: [], tests: [] }
   }
   log.say(`Running ${rels.length} ${label} files (${ctx.jobs} at a time)...`)
-  const failed = []
+  const tests = []
+  const runOne = (rel) => ex.runLocal(process.execPath, [rel], cwd, ctx, { capture: true, quiet: true, timeoutMs: fileLimitMs() })
+  const failed = () => tests.filter((t) => !t.green)
   let next = 0
-  let done = 0
   const worker = async () => {
     while (next < rels.length) {
       const rel = rels[next]
       next += 1
-      const r = await ex.runLocal(process.execPath, [rel], cwd, ctx, { capture: true, quiet: true, timeoutMs: 10 * 60 * 1000 })
-      done += 1
-      if (r.code !== 0) { failed.push(rel); log.quiet(`RED (first try${r.timedOut ? ', timed out' : ''}) ${rel}\n${r.out}`) }
-      if (done % 50 === 0 || done === rels.length) log.say(`  ${done}/${rels.length} done, ${failed.length} red so far`)
+      const startedAt = Date.now()
+      const r = await runOne(rel)
+      const seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000))
+      const first = r.code === 0 ? 'green' : r.timedOut ? 'timeout' : 'red'
+      tests.push({ file: `${prefix}${rel}`, green: r.code === 0, first, tries: 1, seconds, silent: !r.out.trim() })
+      log.quiet(`${seconds} s ${first} ${rel}`)
+      if (r.code !== 0) log.quiet(`RED (first try${r.timedOut ? ', timed out' : ''}) ${rel}\n${r.out}`)
+      if (tests.length % 50 === 0 || tests.length === rels.length) log.say(`  ${tests.length}/${rels.length} done, ${failed().length} red so far`)
     }
   }
   await Promise.all(Array.from({ length: ctx.jobs }, worker))
-  const red = []
-  for (const rel of failed.sort()) {
-    let passed = false
-    for (let attempt = 1; attempt <= ctx.retries && !passed; attempt += 1) {
-      log.say(`  retrying ${rel} alone (try ${attempt + 1})`)
-      const r = await ex.runLocal(process.execPath, [rel], cwd, ctx, { capture: true, quiet: true, timeoutMs: 15 * 60 * 1000 })
-      passed = r.code === 0
-      if (!passed) log.quiet(`RED (retry ${attempt}${r.timedOut ? ', timed out' : ''}) ${rel}\n${r.out}`)
-    }
-    if (!passed) red.push(rel)
-  }
+  for (const test of failed().sort((a, b) => (a.file < b.file ? -1 : 1))) await repeatAlone(ctx, test, test.file.slice(prefix.length), runOne)
+  const red = failed().map((t) => t.file.slice(prefix.length)).sort()
   log.say(`  ${label}: ${rels.length - red.length}/${rels.length} green${red.length ? `, RED: ${red.join(', ')}` : ''}`)
-  return { ok: red.length === 0, red }
+  return { ok: red.length === 0, red, tests }
+}
+
+// A busy runner can turn a good file red, so a red file is repeated on its own and must then be green every time:
+// with one green out of three, a fault that shows up every other time would pass as "busy runner" most of the time.
+// A file the time limit stopped is not repeated: a second, quicker run would hide a real hang.
+async function repeatAlone(ctx, test, rel, runOne) {
+  if (test.first === 'timeout') {
+    log.say(`  STOPPED after ${test.seconds} s, not repeated: ${rel}. It hangs, or it has grown too long and must be split.`)
+    return
+  }
+  for (let attempt = 1; attempt <= ctx.retries; attempt += 1) {
+    log.say(`  retrying ${rel} alone (try ${attempt + 1})`)
+    const r = await runOne(rel)
+    test.tries += 1
+    if (r.code !== 0) {
+      log.quiet(`RED (retry ${attempt}${r.timedOut ? ', timed out' : ''}) ${rel}\n${r.out}`)
+      return
+    }
+  }
+  test.green = ctx.retries > 0
 }
 
 async function stepGatePart(ctx) {
@@ -406,7 +432,7 @@ async function stepGatePart(ctx) {
     try { return gateShards.distDigest(path.join(fe, 'dist')).digest } catch (err) { log.say(`  could not read frontend/dist: ${err.message}`); return undefined }
   }
   let built = false
-  let ran = []
+  let tests = []
   let dist = null
   if (ctx.part === 'build') {
     built = await build()
@@ -417,12 +443,11 @@ async function stepGatePart(ctx) {
     built = await build()
   } else {
     const { index, count } = ctx.shard
-    const mine = (spec) => listAtCommit(ctx, spec.dir, spec.re).filter((f) => gateShards.shardIndexOf(f, count) === index)
     const cfSpec = lib.GATE_TEST_FILES.cloudflare
     const feSpec = lib.GATE_TEST_FILES.frontend
-    const cfMine = mine(cfSpec)
-    const feMine = mine(feSpec)
-    ran = [...cfMine, ...feMine]
+    const mine = gateShards.selectShard([cfSpec, feSpec].flatMap((spec) => listAtCommit(ctx, spec.dir, spec.re)), index, count)
+    const cfMine = mine.filter((f) => cfSpec.re.test(f))
+    const feMine = mine.filter((f) => feSpec.re.test(f))
     const cfRun = await runFiles(ctx, `${cfSpec.label} (shard ${index}/${count})`, cfMine, cf, 'cloudflare/')
     red.push(...cfRun.red.map((f) => `cloudflare/${f}`))
     built = await step('frontend: build (some tests read dist)', runBuild)
@@ -433,6 +458,7 @@ async function stepGatePart(ctx) {
     }
     const feRun = await runFiles(ctx, `${feSpec.label} (shard ${index}/${count})`, feMine, fe, 'frontend/')
     red.push(...feRun.red.map((f) => `frontend/${f}`))
+    tests = [...cfRun.tests, ...feRun.tests]
     if (built && dist !== undefined && dist !== distDigest()) {
       red.push('frontend: dist changed while the tests ran')
       dist = null
@@ -444,7 +470,7 @@ async function stepGatePart(ctx) {
   saveState(ctx)
   if (ctx.part === 'tests' && !ctx.dryRun) {
     fs.mkdirSync(ctx.records, { recursive: true })
-    fs.writeFileSync(path.join(ctx.records, gateShards.MANIFEST_NAME), `${JSON.stringify(gateShards.buildManifest({ sha: ctx.sha, shard: ctx.shard, files: ran, red, attempt: Number(process.env.GITHUB_RUN_ATTEMPT) || 1, dist }), null, 2)}
+    fs.writeFileSync(path.join(ctx.records, gateShards.MANIFEST_NAME), `${JSON.stringify(gateShards.buildManifest({ sha: ctx.sha, shard: ctx.shard, tests, red, attempt: Number(process.env.GITHUB_RUN_ATTEMPT) || 1, dist }), null, 2)}
 `)
   }
   const what = ctx.part === 'tests' ? `tests, shard ${ctx.shard.index}/${ctx.shard.count}` : ctx.part

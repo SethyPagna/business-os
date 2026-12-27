@@ -56,7 +56,7 @@ function jobsFor(attempts = {}, startedAt = NOW - 3 * HOUR) {
     job('Static checks'),
     ...Array.from({ length: 8 }, (_, i) => job(`Safety tests (shard ${i + 1} of 8)`)),
     job('Verdict'),
-    ...['desktop-chromium', 'android-chromium', 'ios-webkit'].map((p) => job(`Browser suite (${p})`)),
+    ...['desktop-chromium', 'android-chromium', 'ios-webkit'].flatMap((p) => [1, 2].map((n) => job(`Browser suite (${p}, part ${n} of 2)`))),
   ]
 }
 
@@ -131,7 +131,7 @@ check('a run that is still going, failed, was cancelled or is skipped is refused
 })
 
 check('failed job: any job that is not success is refused, the browser matrix included', () => {
-  for (const [match, conclusion] of [['Safety tests (shard 3 of 8)', 'failure'], ['Static checks', 'failure'], ['Browser suite (ios-webkit)', 'failure'], ['Browser suite (desktop-chromium)', 'skipped'], ['Verdict', 'cancelled'], ['Plan', null]]) {
+  for (const [match, conclusion] of [['Safety tests (shard 3 of 8)', 'failure'], ['Static checks', 'failure'], ['Browser suite (ios-webkit, part 2 of 2)', 'failure'], ['Browser suite (desktop-chromium, part 1 of 2)', 'skipped'], ['Verdict', 'cancelled'], ['Plan', null]]) {
     const f = fixture()
     f.jobs = f.jobs.map((j) => (j.name === match ? { ...j, conclusion } : j))
     refuses(f, new RegExp(`job "${match.replace(/[()]/g, '\\$&')}" concluded`))
@@ -142,10 +142,31 @@ check('a stripped-down run (missing shard, verdict or browser jobs) is refused e
   const f = fixture()
   refuses({ ...f, jobs: f.jobs.filter((j) => j.name !== 'Safety tests (shard 5 of 8)') }, /every test shard job/)
   refuses({ ...f, jobs: f.jobs.filter((j) => j.name !== 'Verdict') }, /"Verdict" is missing/)
-  refuses({ ...f, jobs: f.jobs.filter((j) => !/^Browser suite/.test(j.name)) }, /browser suite jobs/)
+  refuses({ ...f, jobs: f.jobs.filter((j) => !/^Browser suite/.test(j.name)) }, /every browser suite job of ios-webkit/)
   refuses({ ...f, jobs: f.jobs.filter((j) => !/^Safety tests/.test(j.name)) }, /no test shard jobs/)
   refuses({ ...f, jobs: [] }, /no jobs/)
   refuses({ ...f, verdict: { ...f.verdict, shards: 4 } }, /disagree on the shard count/)
+})
+
+check('planted faults in the parts: a missing, doubled, renumbered or unnamed part is refused although the number of green jobs looks right', () => {
+  const f = fixture()
+  const rename = (from, to) => ({ ...f, jobs: f.jobs.map((j) => (j.name === from ? { ...j, name: to } : j)) })
+  const without = (name) => ({ ...f, jobs: f.jobs.filter((j) => j.name !== name) })
+  assert.strictEqual(without('Browser suite (ios-webkit, part 2 of 2)').jobs.filter((j) => /^Browser suite/.test(j.name)).length, 5, 'five green legs, one iPhone part missing')
+  refuses(without('Browser suite (ios-webkit, part 2 of 2)'), /every browser suite job of ios-webkit/)
+  refuses(rename('Browser suite (android-chromium, part 2 of 2)', 'Browser suite (android-chromium, part 1 of 2)'), /every browser suite job of android-chromium/)
+  refuses(rename('Browser suite (android-chromium, part 2 of 2)', 'Browser suite (android-chromium, part 3 of 2)'), /every browser suite job of android-chromium/)
+  refuses(rename('Browser suite (desktop-chromium, part 1 of 2)', 'Browser suite (desktop-chromium, part 1 of 3)'), /every browser suite job of desktop-chromium/)
+  refuses(rename('Browser suite (desktop-chromium, part 1 of 2)', 'Browser suite (desktop-chromium)'), /does not say which project and part/)
+  refuses(rename('Safety tests (shard 8 of 8)', 'Safety tests (shard 1 of 8)'), /every test shard job/)
+  refuses(rename('Safety tests (shard 8 of 8)', 'Safety tests (shard 9 of 8)'), /every test shard job/)
+  const whole = { ...f, jobs: f.jobs.filter((j) => !/^Browser suite/.test(j.name)).concat(reuse.BROWSER_PROJECTS.map((p) => ({ ...f.jobs[0], name: `Browser suite (${p}, part 1 of 1)` }))) }
+  assert.deepStrictEqual(reuse.evaluate(whole), [], 'control: a suite in one part is complete too')
+})
+
+check('the projects Deploy asks for are the projects of the Playwright config', () => {
+  const config = fs.readFileSync(path.join(ROOT, 'frontend', 'playwright.config.ts'), 'utf8')
+  assert.deepStrictEqual([...config.matchAll(/^\s+name: '([a-z0-9-]+)',?\r?$/gm)].map((m) => m[1]).sort(), [...reuse.BROWSER_PROJECTS].sort())
 })
 
 check('the gate age limit is the named constant MAX_GATE_AGE_HOURS = 24, counted from the jobs\' start: a run 25 hours old is refused, 23 hours is accepted', () => {
@@ -174,7 +195,7 @@ check('the run\'s own updated_at no longer decides the age: a fresh or missing o
 
 check('a partial re-run days later does not refresh the age: it counts from the earliest job start, so a browser leg re-run on day three leaves a day-one gate refused', () => {
   const f = fixture()
-  const rerun = 'Browser suite (ios-webkit)'
+  const rerun = 'Browser suite (ios-webkit, part 2 of 2)'
   const withLeg = (safetyStart, legStart, planStart = safetyStart) => jobsFor({ [rerun]: 2 }, safetyStart).map((j) => {
     if (j.name === rerun) return { ...j, started_at: new Date(legStart).toISOString(), completed_at: new Date(legStart + HOUR).toISOString() }
     return j.name === 'Plan' ? { ...j, started_at: new Date(planStart).toISOString() } : j
@@ -224,9 +245,9 @@ check('a verdict without a valid digest of the tested app is refused', () => {
 
 check('partial re-run: re-running only a browser leg (run attempt 2, Verdict job still attempt 1) leaves the run reusable', () => {
   const f = fixture()
-  const jobs = jobsFor({ 'Browser suite (ios-webkit)': 2 })
+  const jobs = jobsFor({ 'Browser suite (ios-webkit, part 2 of 2)': 2 })
   assert.deepStrictEqual(reuse.evaluate({ ...f, run: { ...f.run, run_attempt: 2 }, jobs }), [])
-  refuses({ ...f, run: { ...f.run, run_attempt: 2 }, jobs: jobs.map((j) => (j.name === 'Browser suite (ios-webkit)' ? { ...j, conclusion: 'failure' } : j)) }, /Browser suite \(ios-webkit\)" concluded failure/)
+  refuses({ ...f, run: { ...f.run, run_attempt: 2 }, jobs: jobs.map((j) => (j.name === 'Browser suite (ios-webkit, part 2 of 2)' ? { ...j, conclusion: 'failure' } : j)) }, /Browser suite \(ios-webkit, part 2 of 2\)" concluded failure/)
   refuses({ ...f, run: { ...f.run, run_attempt: 2, conclusion: 'failure' }, jobs }, /not completed\/success/)
 })
 
@@ -452,7 +473,7 @@ check('collect with the gate run made from a different kit commit: accepted when
 })
 
 check('collect after a partial re-run names the artifacts of the Verdict job\'s attempt, not the run\'s latest attempt', () => {
-  const p = pipeline({ runAttempt: 2, verdictAttempt: 1, jobAttempts: { Verdict: 1, 'Browser suite (ios-webkit)': 2 } })
+  const p = pipeline({ runAttempt: 2, verdictAttempt: 1, jobAttempts: { Verdict: 1, 'Browser suite (ios-webkit, part 2 of 2)': 2 } })
   const r = cli(p.collectArgs, p.env)
   assert.strictEqual(r.status, 0, r.out)
   assert.strictEqual(fs.readFileSync(p.githubOutput, 'utf8'), 'verdict_artifact=gate-verdict-a1\nrecords_artifact=gate-records-all-a1\n')
@@ -464,7 +485,7 @@ check('collect after a partial re-run names the artifacts of the Verdict job\'s 
 })
 
 check('collect refuses a partial re-run made days after the safety tests ran, although the run itself was updated a moment ago', () => {
-  const rerun = 'Browser suite (ios-webkit)'
+  const rerun = 'Browser suite (ios-webkit, part 2 of 2)'
   const p = pipeline({ runAttempt: 2, verdictAttempt: 1, jobAttempts: { Verdict: 1, [rerun]: 2 }, startedAt: Date.now() - 49 * HOUR, mapJobs: (jobs) => jobs.map((j) => (j.name === rerun ? { ...j, started_at: new Date().toISOString() } : j)) })
   const r = cli(p.collectArgs, p.env)
   assert.strictEqual(r.status, 1, r.out)

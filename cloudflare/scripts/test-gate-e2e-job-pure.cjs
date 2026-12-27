@@ -185,7 +185,7 @@ const RULES = [
     }
     return needsOf(jobs.plan) === '' && needsOf(jobs.static) === 'plan' && needsOf(jobs.gate) === 'plan' && needsOf(jobs.e2e) === 'plan' && needsOf(jobs.verdict) === 'gate,plan,static'
   }],
-  ['the safety jobs never mention the browser suite', ({ jobs }) => ['plan', 'static', 'gate', 'verdict'].every((n) => !/e2e|playwright test/i.test(jobs[n] || 'e2e'))],
+  ['the safety jobs never mention the browser suite', ({ jobs }) => ['plan', 'static', 'gate', 'verdict'].every((n) => !/e2e|playwright test/i.test((jobs[n] || 'e2e').replace("'gate-e2e-job'", '')))],
   ['the run title carries the input ref, and only the plan job checks out inputs.ref (every other job uses the commit id the plan resolved)', ({ code, jobs }) =>
     /^run-name: Gate \$\{\{ inputs\.ref \}\}$/m.test(code) && /ref: \$\{\{ inputs\.ref \}\}/.test(jobs.plan || '') &&
     ['static', 'gate', 'verdict', 'e2e'].every((n) => !/inputs\.ref\b/.test((jobs[n] || '').replace(/INPUT_REF: \$\{\{ inputs\.ref \}\}/, '')) && /ref: \$\{\{ needs\.plan\.outputs\.sha \}\}/.test(jobs[n] || ''))],
@@ -200,10 +200,19 @@ const RULES = [
     return !!block && /^ {8}default: false$/m.test(block[1]) && /^ {8}type: boolean$/m.test(block[1])
   }],
   ['the trigger is workflow_dispatch only', ({ code }) => /^on:\n {2}workflow_dispatch:\n/m.test(code) && !/pull_request|^ {2}push:|schedule:/m.test(code)],
-  ['one leg per Playwright project in playwright.config.ts, Chromium for *-chromium and WebKit for the iPhone', ({ e2e }) => {
-    const legs = [...e2e.matchAll(/- project: ([a-z0-9-]+)\n\s+browser: (\w+)/g)].map((m) => [m[1], m[2]])
-    return legs.map((l) => l[0]).sort().join() === configProjects().join() && legs.every(([p, b]) => b === (p.endsWith('webkit') ? 'webkit' : 'chromium'))
+  ['every Playwright project of playwright.config.ts has all of its parts exactly once, Chromium for *-chromium and WebKit for the iPhone', ({ e2e }) => {
+    const legs = [...e2e.matchAll(/^ {10}- \{ project: ([a-z0-9-]+), browser: (\w+), part: (\d+), parts: (\d+) \}$/gm)].map(([, p, b, n, of]) => ({ p, b, n: Number(n), of: Number(of) }))
+    const rows = (/^ {8}include:\n((?: {10}.*\n)+)/m.exec(e2e) || ['', ''])[1].trimEnd().split('\n').length
+    return legs.length === rows && [...new Set(legs.map((l) => l.p))].sort().join() === configProjects().join() &&
+      legs.every(({ p, b }) => b === (p.endsWith('webkit') ? 'webkit' : 'chromium')) &&
+      configProjects().every((p) => {
+        const parts = legs.filter((l) => l.p === p)
+        return parts.every((l) => l.of === parts.length) && parts.map((l) => l.n).sort((x, y) => x - y).join() === parts.map((_, i) => i + 1).join()
+      })
   }],
+  ['the part in the job name is the part Playwright runs', ({ e2e }) =>
+    /^ {4}name: Browser suite \(\$\{\{ matrix\.project \}\}, part \$\{\{ matrix\.part \}\} of \$\{\{ matrix\.parts \}\}\)$/m.test(e2e) &&
+    /^ {6}E2E_PART: \$\{\{ matrix\.part \}\}$/m.test(e2e) && /^ {6}E2E_PARTS: \$\{\{ matrix\.parts \}\}$/m.test(e2e) && e2e.includes('"--shard=$env:E2E_PART/$env:E2E_PARTS"')],
   ['a red leg does not cancel the others (fail-fast: false)', ({ e2e }) => /^ {6}fail-fast: false$/m.test(e2e)],
   ['only the leg\'s own browser is installed', ({ e2e }) => {
     const installs = [...e2e.matchAll(/playwright install(.*)/g)].map((m) => m[1].trim())
@@ -211,7 +220,7 @@ const RULES = [
   }],
   ['install, then build, then run the suite for the leg\'s project with html and json reporters', ({ e2e }) => {
     const at = (s) => e2e.indexOf(s)
-    return at('npm ci') > 0 && at('npm run build') > at('npm ci') && at('npx playwright test "--project=$env:E2E_PROJECT" "--reporter=list,html,json"') > at('npm run build')
+    return at('npm ci') > 0 && at('npm run build') > at('npm ci') && at('npx playwright test "--project=$env:E2E_PROJECT" "--shard=$env:E2E_PART/$env:E2E_PARTS" "--reporter=list,html,json"') > at('npm run build')
   }],
   ['the worker count follows the runner\'s CPUs', ({ e2e }) => /ProcessorCount/.test(e2e) && /\$env:E2E_WORKERS = /.test(e2e)],
   ['the suite step fails the job when Playwright fails', ({ e2e }) => /exit \$LASTEXITCODE/.test(stepOf(e2e, 'Browser suite (app tier'))],
@@ -225,7 +234,7 @@ const RULES = [
   }],
   ['the browser report is uploaded even when the suite fails, per project, for 14 days', ({ e2e }) => {
     const s = stepOf(e2e, 'Keep the browser report')
-    return /^ {8}if: always\(\)$/m.test(s) && /uses: actions\/upload-artifact@v\d+/.test(s) && /name: e2e-report-\$\{\{ matrix\.project \}\}/.test(s) && /retention-days: 14\b/.test(s)
+    return /^ {8}if: always\(\)$/m.test(s) && /uses: actions\/upload-artifact@v\d+/.test(s) && /name: e2e-report-\$\{\{ matrix\.project \}\}-\$\{\{ matrix\.part \}\}-a/.test(s) && /retention-days: 14\b/.test(s)
   }],
   ['the summary runs even when the suite fails and reads the same JSON file', ({ e2e }) => {
     const s = stepOf(e2e, 'Summary line')
@@ -290,7 +299,7 @@ const MUTANTS = [
   ['a step-level continue-on-error is added (the job would read green)', (t) => mutate(t, '        run: npm run build\n', '        continue-on-error: true\n        run: npm run build\n'), 'the only continue-on-error'],
   ['a shard job is made to wait for the browser suite', (t) => mutate(t, '    needs: plan\n    runs-on: windows-latest\n    timeout-minutes: 120\n', '    needs: [plan, e2e]\n    runs-on: windows-latest\n    timeout-minutes: 120\n'), 'nothing waits for e2e'],
   ['the verdict job is made to wait for the browser suite', (t) => mutate(t, '    needs: [plan, static, gate]\n', '    needs: [plan, static, gate, e2e]\n'), 'nothing waits for e2e'],
-  ['the browser suite is made to wait for the shards', (t) => mutate(t, '    name: Browser suite (${{ matrix.project }})\n    needs: plan\n', '    name: Browser suite (${{ matrix.project }})\n    needs: [plan, gate]\n'), 'nothing waits for e2e'],
+  ['the browser suite is made to wait for the shards', (t) => mutate(t, 'of ${{ matrix.parts }})\n    needs: plan\n', 'of ${{ matrix.parts }})\n    needs: [plan, gate]\n'), 'nothing waits for e2e'],
   ['the run title no longer carries the input ref', (t) => mutate(t, 'run-name: Gate ${{ inputs.ref }}\n', 'run-name: Gate\n'), 'the run title carries the input ref'],
   ['the browser suite re-resolves the input ref itself (a moving branch could split the gate)', (t) => mutateLast(t, 'ref: ${{ needs.plan.outputs.sha }}', 'ref: ${{ inputs.ref }}'), 'only the plan job checks out inputs.ref'],
   ['the verdict job only runs when everything before it succeeded (no logs on a red run)', (t) => mutate(t, '    if: ${{ always() }}\n', ''), 'the verdict job runs even when a shard failed'],
@@ -299,8 +308,12 @@ const MUTANTS = [
   ['an action floats on a branch', (t) => mutateLast(t, 'actions/setup-node@v4', 'actions/setup-node@main'), 'pinned to a major version'],
   ['a checkout keeps the token in git config', (t) => mutateLast(t, 'persist-credentials: false', 'persist-credentials: true'), 'every checkout drops'],
   ['fail-fast is switched on', (t) => mutateLast(t, '      fail-fast: false\n', '      fail-fast: true\n'), 'fail-fast'],
-  ['the iPhone leg is dropped from the matrix', (t) => mutate(t, '          - project: ios-webkit\n            browser: webkit\n', ''), 'one leg per Playwright project'],
-  ['the iPhone leg installs Chromium', (t) => mutate(t, 'browser: webkit', 'browser: chromium'), 'one leg per Playwright project'],
+  ['one iPhone part is dropped from the matrix', (t) => mutate(t, "          - { project: ios-webkit, browser: webkit, part: 2, parts: 2 }\n", ''), 'all of its parts exactly once'],
+  ['the iPhone is dropped from the matrix', (t) => mutate(mutate(t, "          - { project: ios-webkit, browser: webkit, part: 1, parts: 2 }\n", ''), "          - { project: ios-webkit, browser: webkit, part: 2, parts: 2 }\n", ''), 'all of its parts exactly once'],
+  ['one part runs twice and the other never', (t) => mutate(t, "          - { project: ios-webkit, browser: webkit, part: 2, parts: 2 }\n", "          - { project: ios-webkit, browser: webkit, part: 1, parts: 2 }\n"), 'all of its parts exactly once'],
+  ['the suite is cut into three but only two parts run', (t) => mutate(t, 'browser: webkit, part: 2, parts: 2', 'browser: webkit, part: 2, parts: 3'), 'all of its parts exactly once'],
+  ['the iPhone part installs Chromium', (t) => mutate(t, 'browser: webkit, part: 1', 'browser: chromium, part: 1'), 'all of its parts exactly once'],
+  ['every job runs part 1 whatever its name says', (t) => mutate(t, '"--shard=$env:E2E_PART/$env:E2E_PARTS"', '"--shard=1/$env:E2E_PARTS"'), 'the part in the job name'],
   ['every browser is installed for every leg', (t) => mutate(t, 'npx playwright install $env:E2E_BROWSER', 'npx playwright install'), 'only the leg\'s own browser'],
   ['the build is skipped', (t) => mutate(t, '        run: npm run build\n', '        run: echo skipped\n'), 'install, then build'],
   ['the JSON file is moved inside the report folder (the HTML reporter would delete it)', (t) => mutate(t, 'PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e/${{ matrix.project }}/results.json', 'PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e/${{ matrix.project }}/report/results.json'), 'the HTML report, the JSON file and the upload agree'],
@@ -308,7 +321,7 @@ const MUTANTS = [
   ['the report upload only runs on success', (t) => mutate(t, '      - name: Keep the browser report\n        if: always()\n', '      - name: Keep the browser report\n        if: success()\n'), 'uploaded even when the suite fails'],
   ['the summary only runs on success', (t) => mutate(t, '      - name: Summary line\n        if: always()\n', '      - name: Summary line\n        if: success()\n'), 'the summary runs even when'],
   ['the suite step swallows the exit code', (t) => mutate(t, '          exit $LASTEXITCODE\n', '          exit 0\n'), 'fails the job when Playwright fails'],
-  ['the job reaches a remote URL', (t) => mutate(t, '          Write-Output "Browser suite $env:E2E_PROJECT:', '          Invoke-WebRequest https://admin.leangbeauty.com\n          Write-Output "Browser suite $env:E2E_PROJECT:'), 'loopback only'],
+  ['the job reaches a remote URL', (t) => mutate(t, '          Write-Output "Browser suite $env:E2E_PROJECT part', '          Invoke-WebRequest https://admin.leangbeauty.com\n          Write-Output "Browser suite $env:E2E_PROJECT part'), 'loopback only'],
   ['a push trigger is added', (t) => mutate(t, 'on:\n  workflow_dispatch:\n', 'on:\n  push:\n  workflow_dispatch:\n'), 'workflow_dispatch only'],
   ['the switch defaults to blocking', (t) => mutate(t, '        default: false\n        type: boolean\n', '        default: true\n        type: boolean\n'), 'defaults to report-only'],
   ['the e2e job may run longer than the safety job', (t) => mutate(t, '    timeout-minutes: 90\n', '    timeout-minutes: 400\n'), 'can never outlive'],

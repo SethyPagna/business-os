@@ -31,9 +31,17 @@ const VERDICT_ARTIFACT_PREFIX = 'gate-verdict-a'
 const RECORDS_ARTIFACT_PREFIX = 'gate-records-all-a'
 const MAX_GATE_AGE_HOURS = 24
 const MAX_AGE_MS = MAX_GATE_AGE_HOURS * 60 * 60 * 1000
-const MIN_BROWSER_LEGS = 3
+// The projects of frontend/playwright.config.ts. How many parts each is cut into is read from the job names.
+const BROWSER_PROJECTS = ['desktop-chromium', 'android-chromium', 'ios-webkit']
 const SHARD_JOB = /^Safety tests \(shard ([1-9][0-9]*) of ([1-9][0-9]*)\)$/
+const BROWSER_JOB = /^Browser suite \(([a-z0-9-]+), part ([1-9][0-9]*) of ([1-9][0-9]*)\)$/
 const REQUIRED_JOBS = ['Plan', 'Static checks', 'Verdict']
+
+// parts: [[number, total], ...]. True only for exactly 1..total, each once, all naming the same total.
+function everyPart(parts) {
+  const total = parts.length ? Number(parts[0][1]) : 0
+  return total > 0 && parts.length === total && parts.every(([, t]) => Number(t) === total) && new Set(parts.map(([n]) => Number(n))).size === total && parts.every(([n]) => Number(n) <= total)
+}
 
 const stripRef = (p) => String(p || '').replace(/@.*$/, '')
 const isAttempt = (n) => Number.isInteger(n) && n >= 1
@@ -98,11 +106,13 @@ function evaluate(input) {
     if (names.filter((n) => n === 'Verdict').length > 1) bad('the run has more than one Verdict job')
     for (const need of REQUIRED_JOBS) if (!names.includes(need)) bad(`job "${need}" is missing from the run`)
     const shardJobs = names.map((n) => SHARD_JOB.exec(n)).filter(Boolean)
-    const counts = new Set(shardJobs.map((m) => m[2]))
     if (!shardJobs.length) bad('the run has no test shard jobs')
-    else if (counts.size !== 1 || shardJobs.length !== Number([...counts][0])) bad('the run does not have every test shard job it was split into')
-    const legs = names.filter((n) => /^Browser suite \(/.test(n)).length
-    if (legs < MIN_BROWSER_LEGS) bad(`only ${legs} browser suite jobs ran, expected at least ${MIN_BROWSER_LEGS}`)
+    else if (!everyPart(shardJobs.map((m) => [m[1], m[2]]))) bad('the run does not have every test shard job it was split into')
+    const legs = names.filter((n) => n.startsWith('Browser suite')).map((n) => BROWSER_JOB.exec(n))
+    if (legs.includes(null)) bad('a browser suite job does not say which project and part it ran')
+    for (const project of BROWSER_PROJECTS) {
+      if (!everyPart(legs.filter((m) => m && m[1] === project).map((m) => [m[2], m[3]]))) bad(`the run does not have every browser suite job of ${project}`)
+    }
     if (verdict && shardJobs.length && Number(verdict.shards) !== shardJobs.length) bad('the verdict and the run disagree on the shard count')
     checkAge(jobs, now, maxAge, bad)
   }
@@ -267,6 +277,7 @@ function evidence(a) {
     `- Gate release kit: \`${verdict.kit_commit}\``,
     `- Full test sweep: skipped, proven by that run (${verdict.file_count} files in ${verdict.shards} shards)`,
     `- App digest (frontend/dist, every shard agreed): \`${verdict.dist_sha256}\``,
+    `- Test files green only when repeated: ${(verdict.green_only_when_repeated || []).map((t) => t.file).join(', ') || 'none'}`,
   ]
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`)
   process.stdout.write('Kept the gate verdict with the release records.\n')
@@ -286,4 +297,4 @@ if (require.main === module) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code }, (err) => { process.stdout.write(`::error::${err.message}\n`); process.exitCode = 1 })
 }
 
-module.exports = { GATE_WORKFLOW_PATH, KIT_DIR, MAX_GATE_AGE_HOURS, MAX_AGE_MS, MIN_BROWSER_LEGS, verdictArtifactName, recordsArtifactName, evaluate, kitCompatible, localKitEntries }
+module.exports = { GATE_WORKFLOW_PATH, KIT_DIR, MAX_GATE_AGE_HOURS, MAX_AGE_MS, BROWSER_PROJECTS, verdictArtifactName, recordsArtifactName, evaluate, kitCompatible, localKitEntries }

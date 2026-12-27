@@ -2,9 +2,10 @@
 // Offline checks for the gate shards: ops/scripts/deploy-kit/gate-shards.cjs, the
 // -Part / -Shard options of release.cjs, and the shard rules of .github/workflows/gate.yml.
 //
-//   A. the split: every file in exactly one shard, deterministic, stable when a file is added;
-//   B. the proof: the verdict refuses a missing, duplicated, red, stale or mismatched shard, and
-//      shards that tested different builds of the app (digest of frontend/dist);
+//   A. the split: every file in exactly one shard, deterministic, even by measured time; a planted
+//      missing or doubled file is refused; a new file gets the average of its kind;
+//   B. the proof: the verdict refuses a missing, duplicated, red, stale or mismatched shard, a file
+//      without a green result, and shards that tested different builds of the app (digest of frontend/dist);
 //   C. the kit: real release.cjs runs one shard of a throwaway repository and writes its manifest; the
 //      parts of the gate (-Part static, -Part tests) add up to the full gate; the app digest is
 //      the same in every shard although the build stamps a clock value;
@@ -58,15 +59,53 @@ check('every file lands in exactly one shard, for several shard counts', () => {
   }
 })
 
-check('the real test files are covered once at 8 shards and no shard is starved or overloaded', () => {
+check('the real test files are covered once and every shard gets the same work, whatever the number of shards', () => {
   const files = realFiles()
   assert.ok(files.length > 1000, `expected the real list, got ${files.length}`)
-  const parts = shards.splitFiles(files, 8)
-  assert.deepStrictEqual(parts.flat().sort(), files)
-  const mean = files.length / 8
-  for (const p of parts) assert.ok(p.length > mean * 0.75 && p.length < mean * 1.25, `shard of ${p.length} files, mean ${mean}`)
-  const native = parts.map((p) => p.filter((f) => /-native\.cjs$/.test(f)).length)
-  assert.ok(native.every((n) => n > 0), `every shard runs some -native files: ${native}`)
+  const times = shards.readTimes()
+  const seconds = shards.secondsOf(times)
+  for (const count of [8, 10, 11, 12]) {
+    const parts = shards.splitFiles(files, count)
+    assert.deepStrictEqual(parts.flat().sort(), files)
+    const loads = parts.map((p) => p.reduce((n, f) => n + seconds(f), 0))
+    assert.ok(Math.max(...loads) <= Math.min(...loads) * 1.05, `${count} shards: ${loads.map(Math.round)}`)
+  }
+})
+
+const DEAR = { 'cloudflare/scripts/test-dear-a-native.cjs': 600, 'cloudflare/scripts/test-dear-b-native.cjs': 590, 'cloudflare/scripts/test-mid-native.cjs': 300, 'cloudflare/scripts/test-mid-pure.cjs': 290, 'frontend/tests/small.test.ts': 10, 'frontend/tests/tiny.test.ts': 2 }
+
+check('the dearest files are kept apart: the longest shard is as short as the times allow', () => {
+  const parts = shards.splitFiles(Object.keys(DEAR), 3, DEAR)
+  const loads = parts.map((p) => p.reduce((n, f) => n + DEAR[f], 0)).sort((a, b) => a - b)
+  assert.deepStrictEqual(loads, [592, 600, 600])
+  assert.deepStrictEqual(shards.longestFirst(Object.keys(DEAR), DEAR).slice(0, 2), Object.keys(DEAR).slice(0, 2))
+})
+
+check('a file nobody has timed counts as the average of its own kind, never as nothing', () => {
+  const seconds = shards.secondsOf(DEAR)
+  assert.strictEqual(Math.round(seconds('cloudflare/scripts/test-new-native.cjs')), Math.round((600 + 590 + 300) / 3))
+  assert.strictEqual(seconds('cloudflare/scripts/test-new-pure.cjs'), 290)
+  assert.strictEqual(seconds('frontend/tests/new.test.ts'), 6)
+  assert.ok(seconds('frontend/tests/newBrowser.test.ts') > 0, 'a kind without any measured file still has an estimate')
+  const fresh = Array.from({ length: 40 }, (_, i) => `cloudflare/scripts/test-new-${i}-native.cjs`)
+  assert.ok(shards.splitFiles(fresh, 4, DEAR).every((p) => p.length === 10), 'forty new files do not land on one shard')
+})
+
+check('planted faults: a file in no shard, a file in two, a stranger, an empty shard and an empty list are each refused by name', () => {
+  const files = names(12)
+  const good = shards.splitFiles(files, 3)
+  assert.deepStrictEqual(shards.checkSplit(files, good), [], 'control')
+  const missing = good.map((p, i) => (i === 1 ? p.slice(1) : p))
+  assert.deepStrictEqual(shards.checkSplit(files, missing), [`${good[1][0]} is in no part`])
+  const doubled = good.map((p, i) => (i === 2 ? [...p, good[0][0]] : p))
+  assert.deepStrictEqual(shards.checkSplit(files, doubled), [`${good[0][0]} is in 2 parts`])
+  const stranger = [...good.slice(0, 2), [...good[2], 'cloudflare/scripts/test-gone-pure.cjs']]
+  assert.match(shards.checkSplit(files, stranger).join(), /test-gone-pure\.cjs is in a part but is no test file/)
+  assert.match(shards.checkSplit(files, [...good, []]).join(), /part 4 has no files/)
+  assert.match(shards.checkSplit([], [[]]).join(), /no test files to split/)
+  assert.throws(() => shards.splitFiles([], 3), /no test files to split/)
+  assert.throws(() => shards.splitFiles([...files, files[0]], 3), /names a file twice/)
+  assert.throws(() => shards.splitFiles(files.slice(0, 2), 3), /part 3 has no files/)
 })
 
 check('the split is deterministic: input order and repetition do not matter', () => {
@@ -77,29 +116,9 @@ check('the split is deterministic: input order and repetition do not matter', ()
   assert.deepStrictEqual(shards.splitFiles(files, 8), a)
 })
 
-check('pinned values: a changed hash would silently move files between shards', () => {
-  assert.deepStrictEqual(
-    ['cloudflare/scripts/test-a-pure.cjs', 'frontend/tests/a.test.ts', 'cloudflare/scripts/test-z-native.cjs'].map((f) => shards.shardIndexOf(f, 8)),
-    [4, 6, 1],
-  )
-})
-
-check('adding a file adds it to exactly one shard and moves no other file', () => {
+check('adding or removing a file still leaves every file in exactly one shard', () => {
   const files = names(400)
-  const before = shards.splitFiles(files, 8)
-  const added = 'cloudflare/scripts/test-brand-new-pure.cjs'
-  const after = shards.splitFiles([...files, added], 8)
-  assert.deepStrictEqual(after.flat().sort(), [...files, added].sort())
-  const holders = after.map((p, i) => (p.includes(added) ? i : -1)).filter((i) => i >= 0)
-  assert.strictEqual(holders.length, 1)
-  after.forEach((p, i) => assert.deepStrictEqual(p.filter((f) => f !== added), before[i]))
-})
-
-check('removing a file removes it and moves no other file', () => {
-  const files = names(400)
-  const before = shards.splitFiles(files, 8)
-  const after = shards.splitFiles(files.slice(1), 8)
-  after.forEach((p, i) => assert.deepStrictEqual(p, before[i].filter((f) => f !== files[0])))
+  for (const list of [[...files, 'cloudflare/scripts/test-brand-new-pure.cjs'], files.slice(1)]) assert.deepStrictEqual(shards.splitFiles(list, 8).flat().sort(), [...list].sort())
 })
 
 check('parseShard accepts i/n and refuses everything else', () => {
@@ -125,7 +144,8 @@ check('filesDigest ignores order and notices any change', () => {
 // ------------------------------------------------------------- B. the proof
 
 const FULL = names(200)
-const goodManifests = (count = 4, files = FULL, sha = SHA, attempt = 1, dist = DIST) => Array.from({ length: count }, (_, i) => shards.buildManifest({ sha, shard: { index: i + 1, count }, files: shards.selectShard(files, i + 1, count), red: [], attempt, dist }))
+const result = (file, over = {}) => ({ file, green: true, first: 'green', tries: 1, seconds: 1, silent: false, ...over })
+const goodManifests = (count = 4, files = FULL, sha = SHA, attempt = 1, dist = DIST) => Array.from({ length: count }, (_, i) => shards.buildManifest({ sha, shard: { index: i + 1, count }, tests: shards.selectShard(files, i + 1, count).map((f) => result(f)), red: [], attempt, dist }))
 const problemsOf = (manifests, over = {}) => shards.checkManifests({ manifests, shards: 4, sha: SHA, fullFiles: FULL, ...over })
 
 check('control: a complete, green, correctly split set of manifests passes', () => {
@@ -145,7 +165,7 @@ check('a shard reported twice is refused', () => {
 
 check('a red shard is refused', () => {
   const m = goodManifests()
-  m[1] = shards.buildManifest({ sha: SHA, shard: { index: 2, count: 4 }, files: m[1].files, red: ['cloudflare/scripts/test-x.cjs'], attempt: 1, dist: DIST })
+  m[1] = shards.buildManifest({ sha: SHA, shard: { index: 2, count: 4 }, tests: m[1].tests, red: ['cloudflare/scripts/test-x.cjs'], attempt: 1, dist: DIST })
   assert.ok(problemsOf(m).some((x) => /shard 2 reported red/.test(x)))
 })
 
@@ -157,13 +177,26 @@ check('a shard that tested another commit is refused', () => {
 
 check('a shard that skipped a file, or ran one that is not its own, is refused', () => {
   const m = goodManifests()
-  m[0] = { ...m[0], files: m[0].files.slice(1) }
+  m[0] = shards.buildManifest({ sha: SHA, shard: { index: 1, count: 4 }, tests: m[0].tests.slice(1), red: [], attempt: 1, dist: DIST })
   assert.ok(problemsOf(m).some((x) => /shard 1 ran a different file list/.test(x)))
   const n = goodManifests()
   n[0] = { ...n[0], files: [...n[0].files, n[1].files[0]].sort() }
   const p = problemsOf(n)
   assert.ok(p.some((x) => /shard 1 ran a different file list/.test(x)))
   assert.ok(p.some((x) => /more than one shard/.test(x)))
+})
+
+check('the list of files is taken from the results, and a file without a green result is refused although its shard says ok', () => {
+  const m = goodManifests()
+  assert.deepStrictEqual(m[0].files, m[0].tests.map((t) => t.file))
+  const unproven = goodManifests()
+  unproven[1] = { ...unproven[1], tests: unproven[1].tests.slice(1) }
+  assert.ok(problemsOf(unproven).some((x) => /shard 2 has no result for some of its files/.test(x)))
+  for (const green of [false, undefined, 'yes']) {
+    const n = goodManifests()
+    n[2] = { ...n[2], tests: n[2].tests.map((t, i) => (i ? t : { ...t, green })) }
+    assert.ok(problemsOf(n).some((x) => x === `shard 3: ${n[2].tests[0].file} did not end green`), String(green))
+  }
 })
 
 check('manifests split for another shard count are refused', () => {
@@ -179,12 +212,14 @@ check('a file added to the commit after the shards were planned is refused', () 
 check('malformed manifests are refused, not skipped', () => {
   assert.ok(problemsOf([...goodManifests(), { nonsense: true }]).some((x) => /malformed/.test(x)))
   assert.ok(problemsOf([...goodManifests(), null]).some((x) => /malformed/.test(x)))
+  const { tests, ...noResults } = goodManifests()[0]
+  assert.ok(problemsOf([noResults, ...goodManifests().slice(1)]).some((x) => /malformed/.test(x)), 'a manifest without results is malformed')
 })
 
 check('the verdict carries the commit, the kit, the run and the file set', () => {
   const v = shards.buildVerdict({ sha: SHA, kitCommit: 'c'.repeat(40), repository: 'o/r', runId: 99, runAttempt: '2', inputRef: SHA, shards: 8, files: FULL, dist: DIST })
   assert.deepStrictEqual({ ...v, created_at: 'x' }, {
-    version: 2, result: 'pass', sha: SHA, kit_commit: 'c'.repeat(40), repository: 'o/r', run_id: '99', run_attempt: 2, input_ref: SHA, shards: 8, file_count: 200, files_digest: shards.filesDigest(FULL), dist_sha256: DIST, created_at: 'x',
+    version: 3, result: 'pass', sha: SHA, kit_commit: 'c'.repeat(40), repository: 'o/r', run_id: '99', run_attempt: 2, input_ref: SHA, shards: 8, file_count: 200, files_digest: shards.filesDigest(FULL), dist_sha256: DIST, green_only_when_repeated: [], created_at: 'x',
   })
 })
 
@@ -218,9 +253,8 @@ check('two manifests of one shard from the same attempt are refused, and so is o
   assert.ok(problemsOf(old).some((x) => /malformed/.test(x)), 'a manifest without an attempt number is malformed')
 })
 
-check('manifests of the previous format (version 1, no app digest) are refused', () => {
-  const m = goodManifests().map((x) => ({ ...x, version: 1 }))
-  assert.ok(problemsOf(m).some((x) => /malformed/.test(x)))
+check('manifests of earlier formats (1: no app digest, 2: no results) are refused', () => {
+  for (const version of [1, 2]) assert.ok(problemsOf(goodManifests().map((x) => ({ ...x, version }))).some((x) => /malformed/.test(x)))
 })
 
 // ------------------------------------------------- C. the kit on a throwaway repo
@@ -311,7 +345,7 @@ check('a red file fails its shard (after the retry), is named, and the manifest 
   const repo = makeRepo(6, 'cloudflare/scripts/test-red-pure.cjs')
   const dirs = [repo.dir]
   try {
-    const owner = shards.shardIndexOf('cloudflare/scripts/test-red-pure.cjs', 2)
+    const owner = shards.splitFiles(shards.listGateFiles(repo.dir, repo.sha), 2).findIndex((p) => p.includes('cloudflare/scripts/test-red-pure.cjs')) + 1
     const bad = runShard(repo, owner, 2)
     dirs.push(bad.records)
     assert.notStrictEqual(bad.status, 0)
@@ -325,6 +359,103 @@ check('a red file fails its shard (after the retry), is named, and the manifest 
     assert.ok(p.some((x) => /reported red/.test(x)))
   } finally {
     for (const d of dirs) fs.rmSync(d, { recursive: true, force: true })
+  }
+})
+
+// Counts its own runs in a file beside the trace, so a planted fault can answer differently each time.
+const COUNT_RUNS = "const fs = require('fs'); const f = process.env.SHARD_TRACE + '.runs'; const n = (fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) : 0) + 1; fs.writeFileSync(f, String(n));\n"
+const PLANTED = 'cloudflare/scripts/test-planted-pure.cjs'
+function plant(body, gateArgs = [], env = {}) {
+  const repo = makeRepo(2, null, { [PLANTED]: body })
+  const r = runGates(repo, ['-Part', 'tests', '-Shard', '1/1', '-Retries', '2', ...gateArgs], env)
+  const problems = r.manifest ? shards.checkManifests({ manifests: [r.manifest], shards: 1, sha: repo.sha, fullFiles: shards.listGateFiles(repo.dir, repo.sha) }) : ['no manifest']
+  fs.rmSync(repo.dir, { recursive: true, force: true })
+  fs.rmSync(r.records, { recursive: true, force: true })
+  return { ...r, problems, test: r.manifest && r.manifest.tests.find((t) => t.file === PLANTED) }
+}
+
+check('planted fault, red every other time: one green out of three does not make it green', () => {
+  for (const [pattern, runs] of [['n === 3', 2], ['n === 2', 3]]) {
+    const r = plant(`${COUNT_RUNS}process.exitCode = ${pattern} ? 0 : 1\n`)
+    assert.notStrictEqual(r.status, 0, pattern)
+    assert.deepStrictEqual({ green: r.test.green, first: r.test.first, tries: r.test.tries }, { green: false, first: 'red', tries: runs }, pattern)
+    assert.ok(r.problems.some((p) => p.includes(PLANTED)), r.problems.join())
+  }
+})
+
+check('a file that was red only because the runner was busy (green twice in a row alone) passes, and the manifest says so', () => {
+  const r = plant(`${COUNT_RUNS}process.exitCode = n === 1 ? 1 : 0\n`)
+  assert.strictEqual(r.status, 0, r.out.slice(-600))
+  assert.deepStrictEqual({ green: r.test.green, first: r.test.first, tries: r.test.tries }, { green: true, first: 'red', tries: 3 })
+  assert.deepStrictEqual(r.problems, [])
+})
+
+check('planted fault, a file that hangs once: it is stopped, red at once, named, and never repeated', () => {
+  const r = plant(`${COUNT_RUNS}if (n === 1) setInterval(() => {}, 1000)\n`, [], { GATE_FILE_LIMIT_MS: '4000' })
+  assert.notStrictEqual(r.status, 0)
+  assert.deepStrictEqual({ green: r.test.green, first: r.test.first, tries: r.test.tries }, { green: false, first: 'timeout', tries: 1 })
+  assert.match(r.out, /STOPPED after \d+ s, not repeated: scripts\/test-planted-pure\.cjs/)
+  assert.ok(!/retrying/.test(r.out))
+})
+
+check('the time limit can be shortened from outside but never lengthened', () => {
+  const text = fs.readFileSync(path.join(KIT, 'release.cjs'), 'utf8')
+  assert.match(text, /Math\.min\(FILE_LIMIT_MS, Number\(process\.env\.GATE_FILE_LIMIT_MS\) \|\| FILE_LIMIT_MS\)/)
+  assert.strictEqual((text.match(/timeoutMs: fileLimitMs\(\)/g) || []).length, 1, 'first tries and repeats go through the same call')
+})
+
+check('planted fault, a commit without tests of one package: the gate stops instead of calling 0 of 0 green', () => {
+  const repo = makeRepo(2)
+  try {
+    git(repo.dir, 'rm', '-q', '-r', 'cloudflare/scripts')
+    git(repo.dir, 'commit', '-q', '-m', 'no server tests')
+    for (const gateArgs of [['-Part', 'tests', '-Shard', '1/1'], []]) {
+      const r = runGates(repo, gateArgs)
+      fs.rmSync(r.records, { recursive: true, force: true })
+      assert.notStrictEqual(r.status, 0, gateArgs.join(' '))
+      assert.match(r.out, /no test files found under cloudflare\/scripts/)
+    }
+  } finally {
+    fs.rmSync(repo.dir, { recursive: true, force: true })
+  }
+})
+
+check('the plan command hands the workflow one shard number per part, names tests nobody runs, and refuses more shards than files', () => {
+  const repo = makeRepo(6, null, { 'cloudflare/test-forgotten.mjs': '' })
+  const output = path.join(repo.dir, 'github-output.txt')
+  const plan = (count, sha = repo.sha) => spawnSync(process.execPath, [path.join(KIT, 'gate-shards.cjs'), 'plan', '--release', repo.dir, '--sha', sha, '--shards', String(count)], { encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: output } })
+  try {
+    const ok = plan(3)
+    assert.strictEqual(ok.status, 0, ok.stdout)
+    assert.strictEqual(fs.readFileSync(output, 'utf8'), 'shards=[1,2,3]\n')
+    assert.match(ok.stdout, /Each of 12 test files is in exactly one of 3 parts/)
+    assert.match(ok.stdout, /::notice::1 files are named like tests but belong to no job/)
+    assert.ok(!/test-forgotten/.test(ok.stdout), 'the log is public: it says how many, not which')
+    assert.deepStrictEqual(shards.testsNobodyRuns(repo.dir, repo.sha), ['cloudflare/test-forgotten.mjs'])
+    fs.writeFileSync(output, '')
+    for (const bad of [plan(13), plan(0), plan('x'), plan(3, 'main'), plan(3, 'c'.repeat(40))]) assert.strictEqual(bad.status, 1, bad.stdout)
+    assert.strictEqual(fs.readFileSync(output, 'utf8'), '', 'a refused plan hands over no shards, so no shard job starts')
+  } finally {
+    fs.rmSync(repo.dir, { recursive: true, force: true })
+  }
+})
+
+check('the times command writes the seconds of every file of a whole run and refuses a run with a shard missing', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-times-'))
+  const out = path.join(dir, 'gate-times.json')
+  const times = () => spawnSync(process.execPath, [path.join(KIT, 'gate-shards.cjs'), 'times', '--manifests', dir, '--out', out], { encoding: 'utf8' })
+  try {
+    goodManifests(3).forEach((m, i) => { fs.mkdirSync(path.join(dir, `s${i}`)); fs.writeFileSync(path.join(dir, `s${i}`, shards.MANIFEST_NAME), JSON.stringify({ ...m, tests: m.tests.map((t) => ({ ...t, seconds: 7 })) })) })
+    assert.strictEqual(times().status, 0)
+    const written = shards.readTimes(out)
+    assert.deepStrictEqual(Object.keys(written), [...FULL].sort())
+    assert.ok(Object.values(written).every((s) => s === 7))
+    fs.rmSync(path.join(dir, 's1'), { recursive: true })
+    const partial = times()
+    assert.strictEqual(partial.status, 1)
+    assert.match(partial.stdout, /found 2 of 3/)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
   }
 })
 
@@ -701,11 +832,13 @@ check('the verdict command checks the shards against this run\'s attempt: a mani
 
 const gateYml = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'gate.yml'), 'utf8').replace(/\r\n/g, '\n')
 
-check('gate.yml: the matrix lists exactly shards 1..GATE_SHARDS and every shard passes -Shard i/GATE_SHARDS', () => {
+check('gate.yml: the number of shards is written once; the matrix is the plan job\'s answer and every shard passes -Shard i/GATE_SHARDS', () => {
   const total = Number((/^ {2}GATE_SHARDS: (\d+)$/m.exec(gateYml) || [])[1])
-  assert.ok(total >= 6 && total <= 8, `GATE_SHARDS ${total}`)
-  const matrix = (/^ {8}shard: \[([\d, ]+)\]$/m.exec(gateYml) || [])[1]
-  assert.deepStrictEqual(matrix.split(',').map((s) => Number(s.trim())), Array.from({ length: total }, (_, i) => i + 1))
+  const browserParts = (gateYml.match(/^ {10}- \{ project: /gm) || []).length
+  assert.ok(total >= 6 && total + browserParts + 1 <= 18, `${total} shards, ${browserParts} browser parts and the static checks leave 2 of 20 machines free`)
+  assert.match(gateYml, /^ {8}shard: \$\{\{ fromJSON\(needs\.plan\.outputs\.shards\) \}\}$/m)
+  assert.match(gateYml, /^ {6}shards: \$\{\{ steps\.split\.outputs\.shards \}\}$/m)
+  assert.match(gateYml, /gate-shards\.cjs plan --release release --sha "\$PLANNED_SHA" --shards "\$GATE_SHARDS"/)
   assert.ok(/-Part tests -Shard "\$\{\{ matrix\.shard \}\}\/\$env:GATE_SHARDS"/.test(gateYml), 'the shard step passes -Part tests -Shard i/n')
   assert.ok(/--shards "\$GATE_SHARDS"/.test(gateYml), 'the verdict job counts the same shards')
 })
@@ -754,7 +887,7 @@ check('gate.yml: artifacts carry the attempt, so a re-run never reuses a name; t
   assert.ok(uploads.length >= 6, uploads.join())
   for (const name of uploads) assert.match(name, /-a\$\{\{ github\.run_attempt \}\}$/, `${name} has no attempt suffix`)
   assert.strictEqual(new Set(uploads).size, uploads.length, 'every upload name is distinct')
-  for (const wanted of ['gate-shard-${{ matrix.shard }}-a', 'gate-verdict-a', 'gate-records-all-a', 'gate-records-static-a', 'gate-records-shard-${{ matrix.shard }}-a', 'e2e-report-${{ matrix.project }}-a']) {
+  for (const wanted of ['gate-shard-${{ matrix.shard }}-a', 'gate-verdict-a', 'gate-records-all-a', 'gate-records-static-a', 'gate-records-shard-${{ matrix.shard }}-a', 'e2e-report-${{ matrix.project }}-${{ matrix.part }}-a']) {
     assert.ok(uploads.some((u) => u.startsWith(wanted)), wanted)
   }
   const pattern = /pattern: (gate-records-\S+)\n/.exec(jobText('verdict'))[1]

@@ -7,15 +7,21 @@
 # The sweep is split over GATE_SHARDS parallel Windows runners, so a full gate
 # takes about the time of one shard instead of the sum of all of them:
 #   plan     resolves the input ref to ONE full commit id; every other job checks
-#            out that id, so a branch that moves mid-run cannot split the gate;
-#   static   typechecks, i18n check and the production build (release.cjs gates -Part static);
-#   gate     one job per shard (release.cjs gates -Part tests -Shard i/n): the test
-#            files whose stable hash falls in the shard, each file in its own
-#            process and retried on timeout exactly as before;
+#            out that id, so a branch that moves mid-run cannot split the gate. It splits
+#            the test files by their measured seconds (gate-times.json) into GATE_SHARDS
+#            parts, fails when a file is in no part or in two, and hands the list of
+#            shards to the matrix below, so GATE_SHARDS is the only place with the number;
+#   static   the gate's own rules, typechecks, i18n check and the production build
+#            (release.cjs gates -Part static);
+#   gate     one job per shard (release.cjs gates -Part tests -Shard i/n), each file in its
+#            own process. A red file is repeated alone and must then be green twice in a
+#            row; a file stopped by the time limit is red at once;
 #   verdict  fails unless every shard reported, green, at the planned commit, on the same
-#            build of the app (digest of frontend/dist), and the union of the shards is the
-#            full test file list; then it writes the `gate-verdict-a<attempt>` artifact that
+#            build of the app (digest of frontend/dist), and the files that ran are exactly
+#            the full test file list; then it writes the `gate-verdict-a<attempt>` artifact that
 #            Deploy (input gate_run_id) checks.
+# A new file is planned with the average of its kind until the table is measured again
+# (`gate-shards.cjs times` on the manifests of a finished run).
 # Artifact names carry the attempt (-a<n>) because upload-artifact refuses a name a run already
 # holds, so a re-run of a job must not reuse the name of its earlier attempt. Deploy reads the
 # artifacts of the attempt the Verdict job ran in, so re-running only a flaky browser leg
@@ -24,13 +30,14 @@
 #
 # A second job, "Browser suite", runs the Playwright app tier (frontend/e2e on
 # the built dist, served by a fixture server on loopback: no Worker, no database,
-# no network beyond 127.0.0.x) for the three projects in parallel, beside the
+# no network beyond 127.0.0.x) for the three projects, each in two parts, beside the
 # safety jobs and never ahead of them. It is REPORT-ONLY by default:
 #   - its failure shows as a red job, an annotation and a job summary, but does
 #     not fail this run (job-level continue-on-error, taken from the input
 #     `e2e_blocking`). Step-level continue-on-error would turn the job green.
 #   - Deploy reuses a gate run only when EVERY job of it, this suite included,
-#     concluded success, so a report-only red keeps that run from being reused.
+#     concluded success, so a report-only red keeps that run from being reused. It
+#     asks for every part of all three projects by name (gate-reuse.cjs).
 # To make it blocking: dispatch with `-f e2e_blocking=true` for one run, or change
 # the input's `default:` to true for good (and update the pin in
 # cloudflare/scripts/test-gate-e2e-job-pure.cjs, which names this line). The
@@ -59,8 +66,9 @@ concurrency:
   group: gate-${{ inputs.ref }}
   cancel-in-progress: false
 
+# 20 machines run at once: 11 shards, 6 browser parts and the static checks leave two free.
 env:
-  GATE_SHARDS: 8
+  GATE_SHARDS: 11
 
 jobs:
   plan:
@@ -69,6 +77,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
+      shards: ${{ steps.split.outputs.shards }}
     defaults:
       run:
         shell: bash
@@ -89,6 +98,19 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "Testing $sha  $(git -C release log -1 --format=%s)"
 
+      - name: Check out the release kit
+        uses: actions/checkout@v4
+        with:
+          path: kit
+          persist-credentials: false
+          sparse-checkout: ops/scripts/deploy-kit
+
+      - name: Split the test files (every file in exactly one shard)
+        id: split
+        env:
+          PLANNED_SHA: ${{ steps.resolve.outputs.sha }}
+        run: node kit/ops/scripts/deploy-kit/gate-shards.cjs plan --release release --sha "$PLANNED_SHA" --shards "$GATE_SHARDS"
+
   static:
     name: Static checks
     needs: plan
@@ -103,7 +125,11 @@ jobs:
         with:
           path: kit
           persist-credentials: false
-          sparse-checkout: ops/scripts/deploy-kit
+          sparse-checkout: |
+            .github/workflows
+            cloudflare/scripts
+            frontend/tests
+            ops/scripts/deploy-kit
 
       - name: Check out the commit to test
         uses: actions/checkout@v4
@@ -122,6 +148,14 @@ jobs:
           cache-dependency-path: |
             release/frontend/package-lock.json
             release/cloudflare/package-lock.json
+
+      # The rules of this gate live beside the kit, not in the commit under test, so no shard runs them.
+      - name: The gate's own rules
+        run: |
+          foreach ($test in 'gate-shards', 'gate-e2e-job', 'deploy-gate-reuse') {
+            node "kit/cloudflare/scripts/test-$test-pure.cjs"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Install packages (cloudflare)
         working-directory: release/cloudflare
@@ -171,7 +205,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
       - name: Check out the release kit
         uses: actions/checkout@v4
@@ -225,7 +259,7 @@ jobs:
       - name: Record the commit
         run: node kit/ops/scripts/deploy-kit/release.cjs prepare -CI -ReleaseDir release -Records "${{ runner.temp }}/records"
 
-      - name: Safety tests (this shard's files, each on its own, retried on timeout)
+      - name: Safety tests (this shard's files, each in its own process)
         run: node kit/ops/scripts/deploy-kit/release.cjs gates -CI -ReleaseDir release -Records "${{ runner.temp }}/records" -Jobs 4 -Part tests -Shard "${{ matrix.shard }}/$env:GATE_SHARDS"
 
       - name: Keep the shard manifest
@@ -329,7 +363,7 @@ jobs:
   # Browser suite: one runner per Playwright project, in parallel with `gate`
   # (it waits only for `plan`, and nothing waits for it). Read-only token, no secrets, loopback only.
   e2e:
-    name: Browser suite (${{ matrix.project }})
+    name: Browser suite (${{ matrix.project }}, part ${{ matrix.part }} of ${{ matrix.parts }})
     needs: plan
     runs-on: windows-latest
     timeout-minutes: 90
@@ -344,19 +378,22 @@ jobs:
     env:
       E2E_PROJECT: ${{ matrix.project }}
       E2E_BROWSER: ${{ matrix.browser }}
+      E2E_PART: ${{ matrix.part }}
+      E2E_PARTS: ${{ matrix.parts }}
       E2E_BLOCKING: ${{ inputs.e2e_blocking }}
     strategy:
       fail-fast: false
       matrix:
         # Names must equal the `projects` in frontend/playwright.config.ts
-        # (the pure test cloudflare/scripts/test-gate-e2e-job-pure.cjs checks it).
+        # (the pure test cloudflare/scripts/test-gate-e2e-job-pure.cjs checks it, and
+        # that every project has all of its parts).
         include:
-          - project: desktop-chromium
-            browser: chromium
-          - project: android-chromium
-            browser: chromium
-          - project: ios-webkit
-            browser: webkit
+          - { project: desktop-chromium, browser: chromium, part: 1, parts: 2 }
+          - { project: desktop-chromium, browser: chromium, part: 2, parts: 2 }
+          - { project: android-chromium, browser: chromium, part: 1, parts: 2 }
+          - { project: android-chromium, browser: chromium, part: 2, parts: 2 }
+          - { project: ios-webkit, browser: webkit, part: 1, parts: 2 }
+          - { project: ios-webkit, browser: webkit, part: 2, parts: 2 }
     steps:
       - name: Check out the release kit
         uses: actions/checkout@v4
@@ -419,8 +456,8 @@ jobs:
         run: |
           $cpus = [Environment]::ProcessorCount
           $env:E2E_WORKERS = [string][Math]::Max(1, [Math]::Floor($cpus / 2))
-          Write-Output "Browser suite $env:E2E_PROJECT: $env:E2E_WORKERS worker(s) on $cpus CPU(s)"
-          npx playwright test "--project=$env:E2E_PROJECT" "--reporter=list,html,json"
+          Write-Output "Browser suite $env:E2E_PROJECT part $env:E2E_PART of ${env:E2E_PARTS}: $env:E2E_WORKERS worker(s) on $cpus CPU(s)"
+          npx playwright test "--project=$env:E2E_PROJECT" "--shard=$env:E2E_PART/$env:E2E_PARTS" "--reporter=list,html,json"
           exit $LASTEXITCODE
 
       - name: Summary line
@@ -429,13 +466,13 @@ jobs:
           E2E_RESULTS: ${{ runner.temp }}/e2e/${{ matrix.project }}/results.json
         run: |
           $sha = git -C release rev-parse HEAD
-          node kit/ops/scripts/deploy-kit/e2e-summary.cjs --project $env:E2E_PROJECT --sha $sha --results $env:E2E_RESULTS --blocking $env:E2E_BLOCKING
+          node kit/ops/scripts/deploy-kit/e2e-summary.cjs --project "$env:E2E_PROJECT part $env:E2E_PART of $env:E2E_PARTS" --sha $sha --results $env:E2E_RESULTS --blocking $env:E2E_BLOCKING
 
       - name: Keep the browser report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-report-${{ matrix.project }}-a${{ github.run_attempt }}
+          name: e2e-report-${{ matrix.project }}-${{ matrix.part }}-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/e2e/${{ matrix.project }}
           retention-days: 14
           if-no-files-found: ignore
