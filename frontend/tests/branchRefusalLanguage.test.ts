@@ -92,6 +92,7 @@ const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, 
   // 6.0.3704: a discount or promotion that ends before it starts (product form, stock session, review queue, website editor).
   date_window_reversed: ['lib/productDiscountGate.ts', 'date_window_reversed', 400],
   promotion_rule_limit: ['routes/promotions.ts', 'promotion_rule_limit', 409],
+  request_rate_limited: ['lib/edgeLimit.ts', 'request_rate_limited', 429],
   // 6.0.1046: a phone that came back masked (the Worker's MASKED_PHONE_MESSAGE, word for word).
   masked_phone_input: ['lib/phoneWriteGuard.ts', 'masked_phone_input', 400],
   // 6.0.3602: the one refusal every plan-gated feature answers (planRefusalBody, always 403), word for word.

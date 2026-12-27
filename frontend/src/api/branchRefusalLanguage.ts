@@ -39,6 +39,8 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   product_create_outcome_unknown: 'product_save_result_unknown',
   date_window_reversed: 'date_window_reversed',
   promotion_rule_limit: 'promotion_rule_limit',
+  // Too many requests from one network in a minute, refused before the database is read (lib/edgeLimit.ts).
+  request_rate_limited: 'request_rate_limited',
   repair_integrity_restore_permission_required: 'repair_integrity_restore_permission_required',
   product_status_unsupported: 'product_status_unsupported',
   product_replacement_incomplete: 'product_replacement_incomplete',
