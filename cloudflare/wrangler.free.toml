@@ -408,6 +408,16 @@ BUSINESS_OS_ORGANIZATION_SLUG = "leangbeauty"
 # the organization in the database never stuck. Setting it here is what makes
 # the rename permanent.
 BUSINESS_OS_ORGANIZATION_NAME = "LeangBeauty"
+# The shop's name and icons (src/lib/clientIdentity.ts). One build serves every
+# shop; an unset var shows the neutral FlexOS. Never change the membership prefix
+# on a live deployment: existing numbers stop counting as house numbers.
+BUSINESS_OS_SHOP_NAME = "Leang Cosmetics"
+BUSINESS_OS_SHOP_NAME_KM = "លាង កូស្មេធីក"
+BUSINESS_OS_SHOP_ALIAS = "Leang Beauty"
+BUSINESS_OS_SHOP_CATEGORY = "beauty"
+BUSINESS_OS_SHOP_ICON_PREFIX = "/leang-cosmetics-"
+BUSINESS_OS_ADMIN_SHORT_NAME = "Leang Admin"
+BUSINESS_OS_MEMBERSHIP_PREFIX = "LC-"
 
 # Sentry ingest DSN. A DSN is a PUBLIC key by design -- it only permits
 # writing events into this one project, never reading them -- so it belongs
