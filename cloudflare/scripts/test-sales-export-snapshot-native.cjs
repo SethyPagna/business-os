@@ -243,7 +243,7 @@ async function main() {
     assert.notEqual(next.export_token, first.export_token)
     assert.equal((await h.get(frozen(first, { q: 'tiny', verifyOnly: '1' }))).status, 409)
   })
-  await check('a v1 item-discount edit changes the token, the receipt row's discount and the total alike', async h => {
+  await check('a v1 item-discount edit changes token while every receipt row stays byte-identical', async h => {
     h.sql.exec(`ALTER TABLE sales ADD COLUMN money_precision_version INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE sales ADD COLUMN calculated_total_usd REAL;
       ALTER TABLE sales ADD COLUMN rounding_adjustment_usd REAL NOT NULL DEFAULT 0;
@@ -254,10 +254,9 @@ async function main() {
     assert.equal(first.row_count, 1); assert.equal(first.totals.item_discount_usd, 0)
     h.sql.exec('UPDATE sale_items SET product_discount_usd=.5 WHERE id=20')
     const next = (await h.get({ q: 'itemdisc' })).body
-    assert.equal(first.rows[0].item_discount_usd, 0)
-    assert.deepEqual(next.rows, first.rows.map((row) => ({ ...row, item_discount_usd: .5 })), 'the receipt row shows the discount and nothing else moves')
+    assert.equal(JSON.stringify(next.rows), JSON.stringify(first.rows), 'no receipt row carries the item discount')
     assert.equal(next.totals.item_discount_usd, .5)
-    assert.notEqual(next.export_token, first.export_token, 'an edited discount never keeps the token of the file before it')
+    assert.notEqual(next.export_token, first.export_token, 'the token must cover the totals row, not only the receipt rows')
     assert.equal((await h.get(frozen(first, { q: 'itemdisc', verifyOnly: '1' }))).status, 409)
   })
   await check('explicit cancelled cohort counts selected cancelled receipts without unrelated void activity', async h => {

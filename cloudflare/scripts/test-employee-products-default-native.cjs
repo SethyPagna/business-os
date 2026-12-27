@@ -121,7 +121,7 @@ async function main() {
     assert.ok(stored.selling_price_usd > 0 && stored.wholesale_price_usd > 0, 'the fixture row carries both prices')
     state.user = EMPLOYEE_USER
     const before = dump()
-    for (const change of [{ selling_price_usd: stored.selling_price_usd + 1 }, { wholesale_price_usd: stored.wholesale_price_usd + 1 }, { wholesale_price_usd: 0, wholesale_price_khr: 0 }, { selling_price_khr: 99999 }]) {
+    for (const change of [{ selling_price_usd: stored.selling_price_usd + 1 }, { wholesale_price_usd: stored.wholesale_price_usd + 1 }, { wholesale_price_usd: 0 }, { selling_price_khr: 99999 }]) {
       const refused = await request('PUT', '/api/products/' + KEEP, { name: 'Glow Serum 30ml', ...change, expected_updated_at: stored.updated_at })
       assert.equal(refused.status, 403, JSON.stringify(change) + ' ' + JSON.stringify(refused.body))
       assert.equal(refused.body.code, 'product_price_edit_required')

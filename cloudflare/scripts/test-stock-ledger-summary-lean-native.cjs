@@ -187,7 +187,7 @@ async function main() {
     try { setSwitches(names); await get(tail) } finally { h.raw.prepare = real }
     return seen
   }
-  const summaryOf = (seen) => seen.filter((s) => /SUM\(CASE WHEN \(?m\.movement_type/.test(s))
+  const summaryOf = (seen) => seen.filter((s) => /SUM\(CASE WHEN m\.movement_type/.test(s))
   const countOf = (seen) => seen.filter((s) => /^\s*SELECT COUNT\(\*\) AS total\s+FROM inventory_movements m/.test(s))
   await check('every switch state runs the lean summary (no products / batches join without a filter that reads them) and no separate COUNT', async () => {
     for (const tail of ['pageSize=7&page=1', 'pageSize=7&page=1&view=in&startDate=2026-10-02&endDate=2026-10-10', 'pageSize=7&page=1&view=out&branchId=1']) {

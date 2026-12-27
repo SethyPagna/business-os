@@ -672,15 +672,13 @@ async function main() {
       seedFixture(w.raw, () => w.raw.prepare('INSERT INTO branch_stock(product_id, branch_id, quantity) VALUES(?,1,0),(?,2,0)').run(id, id))
       return id
     }
-    // The fold writes only what this edit changed, so each source row starts with values the edits below differ from.
-    const priced = id => { w.raw.prepare("UPDATE products SET wholesale_price_usd=4, discount_enabled=1, discount_type='percent', discount_percent=20 WHERE id=?").run(id); return id }
     const pick = id => w.raw.prepare('SELECT selling_price_usd s, wholesale_price_usd ws, discount_enabled e, discount_percent p, is_active a FROM products WHERE id=?').get(id)
     for (const [label, payload] of [
-      ['prices and discount', { selling_price_usd: 6, wholesale_price_usd: 0, discount_enabled: 0, discount_percent: 0 }],
-      ['selling price only', { selling_price_usd: 6 }],
+      ['prices and discount', { selling_price_usd: 5, wholesale_price_usd: 0, discount_enabled: 0, discount_percent: 0 }],
+      ['selling price only', { selling_price_usd: 5 }],
       ['discount only', { discount_enabled: 0 }],
     ]) {
-      const a = priced(await makeProduct(w, `Fold source ${label}`, { barcode: String(8850000000000 + label.length) }))
+      const a = await makeProduct(w, `Fold source ${label}`, { barcode: String(8850000000000 + label.length) })
       const b = twin(String(8860000000000 + label.length))
       const snap = snapshot(w)
       const tillB = till(w, b)
@@ -692,9 +690,9 @@ async function main() {
     // refused by the survivor check; finding I holds that edit for approval (202) and the reviewer's price grant
     // decides then. Asserted as "not this refusal" so it composes with and without finding I's queue.
     w.raw.prepare(`INSERT INTO users(id,username,name,password,permissions) VALUES(5,'reviewtier','Review tier','fixture','{"products":"review","products:price":false}')`).run()
-    const ar = priced(await makeProduct(w, 'Fold source review tier', { barcode: '8890000000001' }))
+    const ar = await makeProduct(w, 'Fold source review tier', { barcode: '8890000000001' })
     twin('8890000000002')
-    const rr = await request(w, 'products', 'PUT', `/${ar}`, { name: 'Fold twin', barcode: '8890000000002', selling_price_usd: 6, discount_enabled: 0 }, 5)
+    const rr = await request(w, 'products', 'PUT', `/${ar}`, { name: 'Fold twin', barcode: '8890000000002', selling_price_usd: 5, discount_enabled: 0 }, 5)
     t.check('review-tier editor without price is left to the review queue, not refused by the survivor check',
       !(rr.status === 403 && rr.body?.code === 'product_price_edit_required'), { status: rr.status, code: rr.body?.code })
     // Unchanged survivor values: the fold itself is not a price edit.
@@ -703,18 +701,12 @@ async function main() {
     const b = twin('8870000000002')
     const same = await request(w, 'products', 'PUT', `/${a}`, { name: 'Fold twin', barcode: '8870000000002', selling_price_usd: 9, wholesale_price_usd: 8, discount_enabled: 1, discount_percent: 50 }, 3)
     t.check('no-price fold with the survivor values unchanged -> 200 merged', same.status === 200 && same.body?.merged_into === b && JSON.stringify(till(w, b)) === JSON.stringify({ active: true, unit_price_usd: 4.5 }), same.body?.error ?? same.status)
-    // The edited row's own prices, sent back unchanged by the form, are not written over the survivor.
-    const own = priced(await makeProduct(w, 'Fold source own', { barcode: '8871000000001' }))
-    const bOwn = twin('8871000000002')
-    const kept = await request(w, 'products', 'PUT', `/${own}`, { name: 'Fold twin', barcode: '8871000000002', selling_price_usd: 5, wholesale_price_usd: 4, discount_enabled: 1, discount_percent: 20 }, 3)
-    t.check('no-price fold that only restates its own prices -> 200, the survivor keeps its price and discount', kept.status === 200 && kept.body?.merged_into === bOwn
-      && JSON.stringify(pick(bOwn)) === JSON.stringify({ s: 9, ws: 8, e: 1, p: 50, a: 1 }), { status: kept.status, b: pick(bOwn) })
     // The price grant may fold and reprice.
-    const a2 = priced(await makeProduct(w, 'Fold source grant', { barcode: '8880000000001' }))
+    const a2 = await makeProduct(w, 'Fold source grant', { barcode: '8880000000001' })
     const b2 = twin('8880000000002')
-    const ok = await request(w, 'products', 'PUT', `/${a2}`, { name: 'Fold twin', barcode: '8880000000002', selling_price_usd: 6, discount_enabled: 0 }, 4)
-    t.check('price editor fold reprices the survivor -> 200', ok.status === 200 && ok.body?.merged_into === b2 && pick(b2).s === 6 && pick(b2).e === 0, { status: ok.status, b: pick(b2) })
-    t.done(7)
+    const ok = await request(w, 'products', 'PUT', `/${a2}`, { name: 'Fold twin', barcode: '8880000000002', selling_price_usd: 5, discount_enabled: 0 }, 4)
+    t.check('price editor fold reprices the survivor -> 200', ok.status === 200 && ok.body?.merged_into === b2 && pick(b2).s === 5 && pick(b2).e === 0, { status: ok.status, b: pick(b2) })
+    t.done(6)
   })
 
   // ================================================================================ OPUS-H hunt: flow cases

@@ -61,7 +61,7 @@ async function variantPageBody(fields) {
     form: { sku: '', barcode: '', description: '', supplier: '', cost_price_usd: '', cost_price_khr: '', selling_price_usd: '4', selling_price_khr: '0', wholesale_price_usd: '0', wholesale_price_khr: '0', unit: 'pcs', category: '', ...fields },
     createClientRequestId: (prefix) => `${prefix}_${require('node:crypto').randomUUID()}`,
     runVariantMutation: (loader) => loader(), getProductVariantApi: () => ({ createProductVariant: async (body) => { sent = body; return { success: true, id: 1 } } }),
-    omitUnauthorizedCatalogCosts: (value) => value, normalizePriceValue: (value) => value, parseNumericInput: Number, rielFor: (usd) => usd * 4100, wholesaleRiel: () => 0,
+    omitUnauthorizedCatalogCosts: (value) => value, normalizePriceValue: (value) => value, parseNumericInput: Number,
     costInputToPayload: (value) => (value === '' ? null : Number(value)), notify: () => {}, onDone: () => {}, extractHistoryResultId: () => 1,
     getErrorMessage: (error) => String(error),
   }

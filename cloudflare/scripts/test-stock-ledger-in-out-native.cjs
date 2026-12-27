@@ -203,7 +203,7 @@ check('the from-end page cut reads the movements alone (no join before the cut) 
 })
 
 const mutants = {
-  'the predicate inverted': { view: 'in', make: (q) => q.rowsSqlFromEnd.split('NOT (m.movement_type IN (').join('(m.movement_type IN (') },
+  'the predicate inverted': { view: 'in', make: (q) => q.rowsSqlFromEnd.split('m.movement_type NOT IN (').join('m.movement_type IN (') },
   'the tie-break dropped from the page order': { view: 'in', make: (q) => q.rowsSqlFromEnd.replace('ORDER BY instant DESC, id DESC\n      LIMIT @limit', 'ORDER BY instant DESC\n      LIMIT @limit') },
   'the tie-break of the raw walk reversed': { view: 'in', make: (q) => q.rowsSqlFromEnd.replace('ORDER BY m.created_at ASC, m.id ASC', 'ORDER BY m.created_at ASC, m.id DESC') },
   'the branch filter applied after the cut': { view: 'in', branchId: 1, make: (q) => q.rowsSqlFromEnd.replace('WHERE m.branch_id = @branchId AND ', 'WHERE ') },
