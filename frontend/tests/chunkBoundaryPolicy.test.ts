@@ -90,6 +90,8 @@ const boundaries: Array<[string, string]> = [
   ['components/navigation/Sidebar.tsx', 'Sidebar'],
   ['utils/useDebouncedValue.ts', 'shared-ui'],
   ['utils/visibilityPolling.ts', 'admin-shared-utils'],
+  ['components/pos/businessDayWatch.ts', 'admin-shared-utils'],
+  ['components/shared/useTodayRange.ts', 'staff-rows'],
   ['utils/filePicker.ts', 'admin-shared-utils'],
   ['components/catalog/productDetailSections.ts', 'catalog-public-utils'],
   ['components/shared/MinimizedWorkTray.tsx', 'Sidebar'],
@@ -184,6 +186,16 @@ for (const relative of [
 for (const relative of ['components/catalog/PublicCatalogPage.tsx', 'components/catalog/CatalogProductsSection.tsx']) {
   assert.deepEqual([...sourceClosure(relative)].filter(file => chunkFor(file) === 'catalog').map(file => path.basename(file)), [],
     `${relative} reaches a file of the admin 'catalog' chunk: give that file a chunk in vite.config.ts`)
+}
+// The chunk of rows and date ranges imports the shared chunk. A shared file that imports one of its files closes the circle (useTodayRange.ts did, 28 Dec 2026),
+// and only a finished build noticed it: this reads the source, so it is red without a build.
+{
+  const files = fs.readdirSync(path.join(frontend, 'src'), { recursive: true }).map(name => path.join(frontend, 'src', String(name))).filter(file => /\.tsx?$/.test(file) && !file.endsWith('.d.ts'))
+  const shared = files.filter(file => chunkFor(file) === 'app-shared')
+  assert.ok(shared.length > 20 && files.filter(file => chunkFor(file) === 'staff-rows').length > 8, `control: both chunks have their files (${shared.length})`)
+  const directly = (file: string) => staticImports(file).filter(value => value.startsWith('.')).map(value => path.resolve(path.dirname(file), value)).flatMap(base => [base, `${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts')])
+  assert.deepEqual(shared.filter(file => directly(file).some(target => chunkFor(target) === 'staff-rows' && fs.existsSync(target))).map(file => path.basename(file)), [],
+    "these shared files import the chunk 'staff-rows', which imports them back: name them in build/chunkBoundaries.ts")
 }
 // API transports ride the boot path (returnsReadTransport and the other transports without a chunk of their own are bundled into app-api-methods;
 // feesTransport has its own 'fees-api' chunk and reaches the storefront through neither). Importing the Reports model from one of them hoists the
