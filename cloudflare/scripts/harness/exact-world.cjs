@@ -114,10 +114,12 @@ function memoryKv() {
 function memoryR2() {
   const store = new Map()
   const head = (key) => (store.has(key) ? { key, size: store.get(key).length, etag: 'e', httpEtag: '"e"', uploaded: new Date(), httpMetadata: {}, customMetadata: {} } : null)
+  // A part of a file, as R2 gives it; `size` stays the size of the whole file.
+  const slice = (bytes, range) => (!range ? bytes : range.suffix ? bytes.subarray(-range.suffix) : bytes.subarray(range.offset ?? 0, range.length == null ? undefined : (range.offset ?? 0) + range.length))
   return {
     store,
     head: async (key) => head(key),
-    get: async (key) => { const h = head(key); if (!h) return null; const bytes = store.get(key); return { ...h, body: new Blob([bytes]).stream(), arrayBuffer: async () => bytes.buffer, text: async () => Buffer.from(bytes).toString('utf8'), json: async () => JSON.parse(Buffer.from(bytes).toString('utf8')), writeHttpMetadata() {} } },
+    get: async (key, options) => { const h = head(key); if (!h) return null; const bytes = slice(store.get(key), options?.range); return { ...h, body: new Blob([bytes]).stream(), arrayBuffer: async () => bytes.slice().buffer, text: async () => Buffer.from(bytes).toString('utf8'), json: async () => JSON.parse(Buffer.from(bytes).toString('utf8')), writeHttpMetadata() {} } },
     put: async (key, value) => { store.set(key, new Uint8Array(await new Response(value).arrayBuffer())); return head(key) },
     delete: async (keys) => { for (const key of [].concat(keys)) store.delete(key) },
     list: async ({ prefix = '' } = {}) => ({ objects: [...store.keys()].filter((k) => k.startsWith(prefix)).map(head), truncated: false, delimitedPrefixes: [] }),

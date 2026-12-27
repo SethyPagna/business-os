@@ -90,6 +90,13 @@ function addFiles(shop, queue) {
   /** What the products window sends for "Add and update". */
   shop.productFile = (head, rows, options = {}) => shop.file({ type: 'products', policy: { source: 'products_modal', field_rules: {}, import_mode: 'merge' },
     csv: shop.csv([...head, '_field_rules', 'image_conflict_mode'], rows.map((row) => ({ ...row, _field_rules: '{}', image_conflict_mode: 'keep_existing' }))), ...options })
+  /** The products window with a file as a person has it: read by the page, then sent. */
+  shop.pageFile = async (text, { mode = 'merge', ...options } = {}) => shop.file({ type: 'products', policy: { source: 'products_modal', field_rules: {}, import_mode: mode }, csv: (await import('./exact-page-files.mjs')).uploadText(text, mode), ...options })
+  /** The file the products page saves for these products; branchId: the list was filtered to one branch. */
+  shop.exported = async (options = {}) => {
+    const products = world.rows('SELECT * FROM products WHERE is_active=1 ORDER BY id').map((row) => ({ ...row, branch_stock: world.rows('SELECT s.branch_id,b.name AS branch_name,s.quantity FROM branch_stock s JOIN branches b ON b.id=s.branch_id WHERE s.product_id=? ORDER BY s.branch_id', row.id) }))
+    return (await import('./exact-page-files.mjs')).exportText(products, options)
+  }
   /** The stock sheet. mode: direct (the figures are changes) or reconcile (the figures are counts); rows: [{ product, action, shop, warehouse, cost }]. */
   shop.stockSheet = (mode, rows, options = {}) => shop.file({ type: 'stock_actions', policy: { source: 'stock_action_modal', stock_action_mode: mode, auto_approve: true },
     csv: shop.csv(['date', 'name', 'barcode', 'action', 'shop', 'warehouse', 'selling_price', 'cost_price', 'supplier'], rows.map((row) => { const p = product(row.product); return { date: today(), name: p.name, barcode: p.barcode, action: row.action, shop: row.shop, warehouse: row.warehouse, cost_price: row.cost, supplier: row.cost === undefined ? '' : 'Supplier One' } })), ...options })

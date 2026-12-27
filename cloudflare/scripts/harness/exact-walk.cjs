@@ -81,6 +81,11 @@ function newBooks(shop) {
   for (const p of PRODUCTS) { for (const b of [SHOP, STORE]) stock.set(`${p.id}:${b}`, shop.stock(p.id, b)); stock.set(`${p.id}:${TORN}`, torn(shop, p.id)) }
   return { stock, seedStock: new Map(stock), drawer: { usd: 0, khr: 0 }, cash: new Map(), notes: new Map(), undo: [], redo: [] }
 }
+/** What a product is, field by field; an empty text, no value and 0 are the same here. */
+function details(shop) {
+  const fields = ['name', 'sku', 'barcode', 'category', 'brand', 'unit', 'supplier', 'description', 'selling_price_usd', 'selling_price_khr', 'wholesale_price_usd', 'wholesale_price_khr', 'cost_price_usd', 'cost_price_khr', 'low_stock_threshold', 'discount_enabled', 'discount_percent', 'discount_amount_usd', 'stock_quantity', 'is_active']
+  return new Map(shop.world.rows('SELECT * FROM products').flatMap((row) => fields.map((field) => [`product ${row.id} ${field}`, String(row[field] || '')])))
+}
 /** The note box that travels with a status change: usually left empty, sometimes typed in. Only a typed note may replace the note a sale has. */
 function noteBox(shop, r) {
   if (!shop.allows('note')) return { sent: {}, keep() {} }
@@ -523,7 +528,7 @@ const STEPS = {
   },
   /** A file, one row per product and branch; now and then it is stopped part way and started again with Retry. */
   async file(shop, books, r) {
-    const kind = r.pick(['add', 'add', 'remove', 'set', 'set', 'prices', 'new', 'direct', 'direct', 'reconcile', 'day'])
+    const kind = r.pick(['add', 'add', 'remove', 'set', 'set', 'prices', 'new', 'direct', 'direct', 'reconcile', 'day', ...(shop.allows('rows') ? ['rows', 'rows', 'rows'] : []), ...(shop.allows('again') ? ['again', 'again', 'again'] : []), ...(shop.allows('long') ? ['long'] : [])])
     const chosen = [...new Set(Array.from({ length: r.int(1, 4) }, () => r.pick(PRODUCTS)))]
     const rows = chosen.map((p) => { const branch = r.pick([SHOP, SHOP, STORE]); return { product: p.id, branch, have: shop.stock(p.id, branch), cost: r.pick([p.cost, 1.2345]) } })
     const options = r.chance(0.3) ? { stopAt: r.int(1, 3), whenStopped: async () => {
@@ -562,6 +567,19 @@ const STEPS = {
         for (const key of [`${made[0].id}:${SHOP}`, `${made[0].id}:${STORE}`, `${made[0].id}:${TORN}`]) { books.stock.set(key, 0); books.seedStock.set(key, 0) }
         expected.push([made[0].id, SHOP, item.stock_quantity])
       }
+    } else if (kind === 'rows') {
+      // A price list may name a product more than once, once per branch or by mistake. Without a stock figure it changes no stock.
+      const head = ['name', 'barcode', 'selling_price_usd', ...r.pick([[], ['branch'], ['stock_quantity'], ['stock_quantity', 'branch']])]
+      const list = chosen.flatMap((p) => Array.from({ length: r.int(1, 3) }, () => ({ name: p.name, barcode: `8850000${p.id}`, selling_price_usd: r.pick([p.usd, 1.99, 6.25]), stock_quantity: '', branch: r.pick(['Shop', 'Warehouse']) })))
+      answer = await shop.pageFile(shop.csv(head, list), { mode: r.pick(['merge', 'fill_blank']), ...options })
+    } else if (kind === 'again') {
+      const before = details(shop), options2 = r.pick([{}, { branchId: SHOP }, { branchId: STORE }, { groups: ['basic', 'pricing', 'discount', 'supplier'] }])
+      answer = await shop.pageFile(await shop.exported(options2), { mode: r.pick(['merge', 'fill_blank']), ...options })
+      if (done(answer)) { const after = details(shop); for (const [key, was] of before) if (after.get(key) !== was) fail('an exported file loaded back changes nothing', `${JSON.stringify(options2)} ${key}: ${was} became ${after.get(key)}`) }
+    } else if (kind === 'long') {
+      const list = Array.from({ length: r.int(601, 900) }, () => ({ ...r.pick(rows), quantity: 1 }))
+      for (const row of list) expected.push([row.product, row.branch, 1])
+      answer = await shop.stockFile('add', list, options)
     } else if (kind === 'direct') {
       const list = rows.map((row) => { if ((spoiled = spoil())) return { product: row.product, action: 'add', ...column(row, spoiled.cell), cost: row.cost }; const sale = row.have > 0 && r.chance(0.5); const n = r.int(1, sale ? Math.min(9, row.have) : 9); expected.push([row.product, row.branch, sale ? -n : n]); return { product: row.product, action: sale ? 'sale' : 'add', ...column(row, n), ...(sale ? {} : { cost: row.cost }) } })
       answer = await shop.stockSheet('direct', list, options); expected.splice(0, expected.length, ...oneReceipt(expected))
