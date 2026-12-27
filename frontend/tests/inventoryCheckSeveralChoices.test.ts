@@ -53,8 +53,13 @@ const choose = async (surface: Surface, section: string, option: string) => {
   assert.ok(filters, 'filters open')
   assert.equal(surface.findAll(node => node.getAttribute('data-filter-menu-section') === 'branchId').length, 0, 'the branch is no longer also a Filters choice')
   world.calls.length = 0
+  const box = () => surface.find(node => node.getAttribute('data-inventory-check-search-row') !== null, 'search row').querySelectorAll('input')[0]
+  await surface.type(box(), 'Pro')
+  await new Promise(resolve => setTimeout(resolve, 500))
   await pickBranch(surface, '1')
   assert.equal(String(lastList().branchId), '1')
+  assert.equal(lastList().query, 'Pro', 'choosing a branch keeps what was searched')
+  assert.equal(String((box() as unknown as { value: string }).value), 'Pro', 'and the box still says it')
   await pickBranch(surface, '2')
   assert.equal(String(lastList().branchId), '1,2', 'two branches are asked together')
   assert.equal(String(world.ofRoute('overlay').at(-1)?.params.branchId ?? '1,2'), '1,2')

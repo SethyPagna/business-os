@@ -773,7 +773,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
     if (controlsLocked) return
     if (patch.branchId !== undefined && patch.branchId !== (selection.look || branchId)) {
       const several = patch.branchId.includes(',')
-      onSelect({ branchId: several ? '' : patch.branchId, sessionId: '', ...(several ? { look: patch.branchId } : {}) }); return
+      // The search, the filters and the chip stay as they were.
+      onSelect({ branchId: several ? '' : patch.branchId, sessionId: '', ...(several ? { look: patch.branchId } : {}), ...(branches.length ? { knownBranches: branches } : {}),
+        bootstrapIntent: { query, filters: { ...filters, ...patch }, pagination: { ...pagination, page: 1 }, pageSize } }); return
     }
     setFilters(previous => ({ ...previous, ...patch, ...(patch.group && patch.group !== 'none' ? NAME_ORDER : {}) })); setPage(1); setScan(null)
   }
