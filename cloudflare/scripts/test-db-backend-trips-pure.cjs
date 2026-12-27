@@ -47,7 +47,7 @@ function rig(sources, { transport, timeoutMs } = {}) {
   server.db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)')
   for (let i = 1; i <= 120; i += 1) server.db.prepare('INSERT INTO t(id, v) VALUES (?, ?)').run(i, `v${i}`)
   const send = (url, init) => server.fetch(url, init)
-  const db = createD1Facade(trips.coalesceReads(createLibsqlDriver({ url: 'libsql://a-b.turso.io', authToken: 't', ...(timeoutMs ? { timeoutMs } : {}), fetch: transport ? (url, init) => transport(send, url, init) : send })))
+  const db = createD1Facade(trips.coalesceReads(createLibsqlDriver({ url: 'libsql://a-b.turso.io', authToken: 't', ...(timeoutMs ? { timeoutMs } : {}), fetch: transport ? (url, init) => transport(send, url, init) : send }), timeoutMs))
   const read = (id) => db.prepare('SELECT v FROM t WHERE id = ?').bind(id).first('v')
   const sqlOf = (body) => body.requests.flatMap((request) => (request.batch ? request.batch.steps.map((step) => step.stmt) : [])).filter((stmt) => !/^(?:PRAGMA|BEGIN|COMMIT|ROLLBACK)/i.test(stmt.sql))
   return { server, db, read, run: trips.withReadTrips, trips: () => server.stats.bodies.map(sqlOf) }
@@ -160,6 +160,37 @@ async function wholeTripFailure(sources) {
   assert.equal(refused.length, 1)
 }
 
+/** A database that never answers a request holding a chosen read, and answers any other at once. */
+const hopelessFor = (chosen, sent) => (send, url, init) => new Promise((resolve, reject) => {
+  const statements = statementsOf(init.body)
+  sent.push(statements.length)
+  if (!statements.some((stmt) => chosen(Number(stmt.args[0].value)))) return resolve(send(url, init))
+  // The timer keeps Node waiting: the driver's own cut-off does not.
+  const open = setTimeout(() => {}, 60_000)
+  init.signal.addEventListener('abort', () => { clearTimeout(open); reject(init.signal.reason) })
+})
+
+async function oneDeadline(sources) {
+  const limit = 500
+  const sent = []
+  const slowOnes = rig(sources, { transport: hopelessFor((id) => id % 6 === 1, sent), timeoutMs: limit })
+  const started = performance.now()
+  const settled = await slowOnes.run(() => Promise.allSettled(ids(50).map(slowOnes.read)))
+  const took = performance.now() - started
+  assert.ok(took < 3 * limit, `one hopeless read in every six settles in ${(took / limit).toFixed(1)} limits`)
+  assert.deepEqual(settled.slice(1, 6).map((s) => s.value), ids(5, 2).map((i) => `v${i}`), 'the quick reads asked in time are answered')
+  assert.equal(sent.length, 1 + 6, 'no read is sent after the time is spent')
+  assert.ok(settled.filter((s) => s.status === 'rejected').every((s) => s.reason.code === 'network'), 'the rest fail as unavailable')
+
+  // The same through lib/db.ts, which repeats a failed read unless the wait is already spent.
+  const calls = []
+  const silent = rig(sources, { transport: hopelessFor(() => true, calls), timeoutMs: 40 })
+  const db = modules(sources)('lib/db.ts').getDb({ DB: silent.db })
+  const lost = await silent.run(() => Promise.allSettled(ids(50).map((id) => db.prepare('SELECT v FROM t WHERE id = @id').get({ id }))))
+  assert.ok(lost.every((s) => s.status === 'rejected' && s.reason.code === 'network'))
+  assert.equal(calls.length, 1 + 6, 'a silent database is asked once together and one group alone, and not again')
+}
+
 async function separate(sources) {
   const { server, read, run, trips } = rig(sources)
   await Promise.all([run(() => Promise.all([read(1), read(2)])), run(() => Promise.all([read(3), read(4)]))])
@@ -237,6 +268,8 @@ async function main() {
   console.log('PASS a shared trip that fails as a whole is asked one read at a time; no write is sent twice')
   await failing()
   console.log('PASS a failing read rejects only its caller; a lost trip is asked again')
+  await oneDeadline()
+  console.log('PASS reads asked alone share one deadline, and a silent database is not asked a second time')
   await separate()
   console.log('PASS two requests never share a trip and nothing is grouped outside one')
   await assert.rejects(separate(GLOBAL_QUEUE()), (error) => error.name === 'AssertionError')
@@ -250,4 +283,6 @@ async function main() {
   console.log('\nall checks passed')
 }
 
-main().catch((error) => { console.error(error); process.exitCode = 1 })
+// A run that stops waiting on a promise ends with no error, so it passes only when main reaches its end.
+process.exitCode = 1
+main().then(() => { process.exitCode = 0 }, (error) => { console.error(error) })

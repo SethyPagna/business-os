@@ -7,6 +7,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { isReadOnlySql } from './d1Facade'
 import type { CallOptions, SqlDriver, Stmt, StmtResult } from './driver'
 import { SqlError } from './errors'
+import { LIBSQL_DEFAULT_TIMEOUT_MS } from './libsqlDriver'
 
 // Keeps one request body and its answer small.
 const MAX_PER_TRIP = 50
@@ -29,19 +30,23 @@ export function withReadTrips<T>(run: () => T): T {
   return scope.run(new WeakMap(), run)
 }
 
-export function coalesceReads(driver: SqlDriver): SqlDriver {
-  // Each failed read of a shared trip, alone, once, with its caller's own limit. Only reads are ever queued, so no write can
-  // be repeated here. A group in which nothing is answered ends it: the database is silent, and is not waited for read by read.
-  const sendAlone = async (failed: Array<{ one: Waiting; outcome: SqlError }>) => {
+export function coalesceReads(driver: SqlDriver, limitMs = LIBSQL_DEFAULT_TIMEOUT_MS): SqlDriver {
+  // Each failed read of a shared trip, alone, once. Only reads are ever queued, so no write can be repeated here. They share
+  // one time limit, and a group in which nothing is answered ends it: the database is silent, and is not waited for read by read.
+  const sendAlone = async (failed: Array<{ one: Waiting; outcome: SqlError }>, limit: number) => {
+    const deadline = performance.now() + limit
+    // lib/db.ts must not repeat these: the read was asked twice, or the time for asking it is spent.
+    const spent = (outcome: StmtResult | SqlError) => (sharedFailure(outcome) ? Object.assign(outcome as SqlError, { waited: true }) : outcome)
     let silent = false
     for (let from = 0; from < failed.length; from += ALONE_AT_ONCE) {
       const group = failed.slice(from, from + ALONE_AT_ONCE)
-      if (silent) {
-        group.forEach(({ one, outcome }) => one.resolve(outcome))
+      const left = deadline - performance.now()
+      if (silent || left <= 0) {
+        group.forEach(({ one, outcome }) => one.resolve(spent(outcome)))
         continue
       }
-      const unanswered = await Promise.all(group.map(({ one }) => driver.independent([one.stmt], one.options).then(
-        ([outcome]) => { one.resolve(outcome); return outcome instanceof SqlError && outcome.code === 'network' },
+      const unanswered = await Promise.all(group.map(({ one }) => driver.independent([one.stmt], { ...one.options, timeoutMs: Math.min(one.options?.timeoutMs ?? left, left) }).then(
+        ([outcome]) => { one.resolve(spent(outcome)); return outcome instanceof SqlError && outcome.code === 'network' },
         (error) => { one.reject(error); return true },
       )))
       silent = group.length > 1 && unanswered.every(Boolean)
@@ -61,7 +66,7 @@ export function coalesceReads(driver: SqlDriver): SqlDriver {
         if (trip.length > 1 && sharedFailure(outcome)) failed.push({ one, outcome: outcome as SqlError })
         else one.resolve(outcome)
       })
-      await sendAlone(failed)
+      await sendAlone(failed, Math.min(limitMs, ...limits))
     } catch (error) {
       trip.forEach((one) => one.reject(error))
     }
