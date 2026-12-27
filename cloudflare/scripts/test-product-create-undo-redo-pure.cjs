@@ -65,7 +65,7 @@ async function roundTrip(user, label) {
   const { entry, state } = createdProduct(null, { stock: 5 })
   const before = state()
   assert.equal(entry.undoRefused, true)
-  await assert.rejects(async () => entry.undo(), /with stock cannot be removed/)
+  await assert.rejects(async () => entry.undo(), /created with stock/)
   assert.deepEqual(state(), before)
   console.log('PASS a product created with stock: Undo says why and changes nothing')
 })().catch((error) => { console.error(error); process.exit(1) })
