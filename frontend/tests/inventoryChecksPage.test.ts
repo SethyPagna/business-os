@@ -249,7 +249,7 @@ try {
   assert.ok(!/Cost|Price|Sold|Customers/.test(detailText) && modalText.includes('Selling$17.00') && !modalText.includes('913.27') && !/Cost|Margin/.test(modalText), 'an employee with the price grant sees the selling price but never the cost or the margin: ' + modalText)
   await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === 'Close', 'detail close'))
   await surface.click(surface.button('Close session'))
-  assert.ok(surface.text().includes('Close this count session?'), 'Close first shows the shared review')
+  assert.ok(surface.text().includes('Close this count?'), 'Close first shows the shared review')
   const closeReview = surface.find(node => node.tagName === 'DL', 'close review').textContent
   assert.ok(closeReview.includes('products1') && closeReview.includes('Done0') && closeReview.includes('Differs0') && closeReview.includes('Not started1'), 'the review lists total / done / issue / not started counts: ' + closeReview)
   assert.ok(surface.text().includes('19/10/2026 · Test branch'), 'the review names the session by its start date and branch, not by a stored title')
@@ -285,7 +285,7 @@ try {
   await creation.click(creation.button('Leave session'))
   await creation.click(countButton(creation))
   const reviewRows = creation.find(node => node.tagName === 'DL', 'count review').textContent
-  assert.ok(creation.text().includes('Start a count session?') && reviewRows.includes('products1') && reviewRows.includes('Test branch'), 'Count reviews the product count and branch before anything is created: ' + reviewRows)
+  assert.ok(creation.text().includes('Start a count?') && reviewRows.includes('products1') && reviewRows.includes('Test branch'), 'Count reviews the product count and branch before anything is created: ' + reviewRows)
   assert.equal(creates.length, 0, 'nothing is created until the review is confirmed')
   await creation.click(creation.button('Cancel', creation.find(node => node.tagName === 'DL', 'review').parentNode!.parentNode!))
   assert.equal(creates.length, 0, 'Cancel creates nothing')

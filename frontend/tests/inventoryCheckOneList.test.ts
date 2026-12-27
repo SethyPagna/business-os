@@ -204,6 +204,33 @@ const chooseState = async (surface: Surface, option: string) => {
   await surface.unmount()
 }
 
+// ---- the old "Count sessions" address lands on the one list (lead, 27 Dec) ----
+{
+  reset(); newViewer(16)
+  const surface = await mount('sessions')
+  assert.deepEqual(listed(surface), ['held', 'c-wait', 'c-open', 'old', 'c-done'], 'the single list, not an empty or other page')
+  assert.equal(window.location.hash, '#hub:inventory:tasks', 'and the address says where one is')
+  await surface.unmount()
+}
+
+// ---- who may only look still sees every count in the one list; buttons stay behind their own rights ----
+{
+  reset(); world.user = { ...viewerUser('neither'), id: 17 }
+  const surface = await mount('sessions')
+  assert.deepEqual(countRows(surface), ['c-wait', 'c-open', 'c-done'], 'every count is there')
+  assert.equal(surface.findAll(node => node.getAttribute('data-task-action') === 'pickup').length, 0, 'no pickup without the Tasks right')
+  assert.equal(surface.findAll(node => node.getAttribute('data-task-issue') !== null).length, 0, 'no Issue either')
+  await surface.unmount()
+}
+
+// ---- rights and help texts no longer send anyone to "Sessions" ----
+for (const language of ['en', 'km'] as const) {
+  const said = pack(language) as Record<string, string>
+  for (const key of ['perm_section_inventory_desc', 'perm_hint_issue_count_tasks', 'perm_short_all_sessions', 'perm_inventory_checks', 'perm_act_inventory_checks_view', 'inventory_check_count_review_title', 'inventory_check_close_review_title']) {
+    assert.ok(!/session|វគ្គ/i.test(said[key]), `${language} ${key}: ${said[key]}`)
+  }
+}
+
 forgetDeviceDrafts()
 await world.harness.close()
 console.log('inventoryCheckOneList passed: one list, one row design, counts added without rows moving, the old entry gone')

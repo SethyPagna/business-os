@@ -42,7 +42,7 @@ export function TasksHeader({ t, branches, branchId, onBranch, issue, issueBlock
 }) {
   const issueText = label(t, 'inventory_check_task_issue', 'Issue')
   // Several states at once, All alone (owner, 27 Dec 2026).
-  const stateSections: FilterSection[] = [{ id: 'state', label: label(t, 'inventory_check_state', 'Status'), multiple: true, options: [
+  const stateSections: FilterSection[] = [{ id: 'state', label: label(t, 'inventory_check_state', 'Check status'), multiple: true, options: [
     { id: 'all', label: label(t, 'all', 'All'), active: !states, onClick: () => onStates?.('') },
     ...([['waiting', waitingText(t)], ['open', label(t, 'open', 'Open')], ['closed', label(t, 'shift_status_closed', 'Closed')]] as const).map(([value, text]) => ({
       id: value, label: text, active: isMultiActive(states, value), onClick: () => { const next = toggleMultiValue(states, value); onStates?.(next === 'all' ? '' : next) },

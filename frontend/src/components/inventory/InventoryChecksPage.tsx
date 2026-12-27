@@ -838,7 +838,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
       // The review shows exactly the ids that will be created; a retry after an unknown outcome reuses the frozen request below.
       const scopeText = (await import('./inventoryCheckScopeText.ts')).describeCountScope(t, { query: appliedQuery, filters, stateApplies: true })
       const confirmed = await askToConfirm({
-        title: tr('inventory_check_count_review_title', 'Start a count session?'),
+        title: tr('inventory_check_count_review_title', 'Start a count?'),
         items: [{ label: t('products'), value: productIds.length }, { label: t('branch'), value: branchName ?? '—' }, { label: t('filters'), value: scopeText || t('none') }],
         confirmLabel: tr('inventory_check_start_page', 'Count'),
       })
@@ -862,7 +862,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
       if (session.status === 'open') {
         const counts = progress
         const confirmed = await askToConfirm({
-          title: tr('inventory_check_close_review_title', 'Close this count session?'),
+          title: tr('inventory_check_close_review_title', 'Close this count?'),
           message: sessionDisplayName(session, branchName),
           items: [
             { label: t('products'), value: counts.total }, { label: tr('inventory_check_done', 'Done'), value: counts.done },
