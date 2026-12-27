@@ -4,32 +4,40 @@
 /** More choices than this is an error, never a silent cut. */
 export const FILTER_PICKS_MAX = 50
 
-function jsonTexts(text: string): string[] | null {
+function jsonArray(text: string): unknown[] | null {
   if (!text.startsWith('[')) return null
   try {
     const parsed: unknown = JSON.parse(text)
-    return Array.isArray(parsed) ? parsed.map((value) => String(value ?? '')) : null
+    return Array.isArray(parsed) ? parsed : null
   } catch {
     return null
   }
 }
 
+// Something was sent but every value of it is blank: one blank choice is kept, so the answer is "nothing found" and not "everything".
 function tidy(values: string[]): string[] {
-  const picks = [...new Set(values.map((value) => value.trim()).filter(Boolean))]
+  const picks = [...new Set(values.filter((value) => value.trim()))]
   if (picks.length > FILTER_PICKS_MAX) throw new RangeError(`Choose at most ${FILTER_PICKS_MAX} filter values.`)
-  return picks
+  return picks.length || !values.length ? picks : ['']
 }
 
 /** Ids and fixed words: `3`, `1,3` or `["1","3"]`. Empty = no filter. Throws RangeError above the limit. */
 export function filterWords(raw: unknown): string[] {
   const text = String(raw ?? '').trim()
-  return tidy(jsonTexts(text) ?? text.split(',')).filter((value) => value !== 'all')
+  if (!text) return []
+  const words = (jsonArray(text) ?? text.split(',')).map((value) => String(value ?? '').trim())
+  return words.includes('all') ? tidy(words.filter((word) => word !== 'all' && word)) : tidy(words)
 }
 
-/** Free names: `Smith, John` is one name, `["Smith, John","Dara"]` is two. Empty = no filter. Throws RangeError above the limit. */
+/**
+ * Free names, exactly as they are stored: `Smith, John` is one name, `["Smith, John","Dara"]` is two. Only an array of texts is read
+ * as several, so a name like `[2026]` stays a name. Empty or a plain `all` = no filter. Throws RangeError above the limit.
+ */
 export function filterNames(raw: unknown): string[] {
   const text = String(raw ?? '').trim()
-  return jsonTexts(text) ? tidy(jsonTexts(text) as string[]) : tidy([text]).filter((value) => value !== 'all')
+  if (!text || text === 'all') return []
+  const several = jsonArray(text)
+  return several && several.every((value) => typeof value === 'string') ? tidy(several as string[]) : [text]
 }
 
 /** Ids: null when no choice was sent (no filter); an empty list when nothing sent is an id, which `anyOfSql` turns into "no row", never into All. */

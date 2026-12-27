@@ -21,10 +21,11 @@ test('All sends nothing, one choice sends itself, so an older Worker still under
 })
 
 test('the Worker reads back exactly the picked names, a comma or a bracket included', () => {
-  for (const picks of [['Dara'], ['Smith, John'], ['[Old] Sok'], ['Smith, John', 'Dara'], ['["x"]', 'all']]) {
+  for (const picks of [['Dara'], ['Smith, John'], ['[Old] Sok'], ['Smith, John', 'Dara'], ['["x"]', 'all'], ['all'], ['Dara '], [' [2026]'], ['[2026]'], ['សុខា', 'O"Neil']]) {
     assert.deepEqual(filterNames(picksParam(picks)), picks)
   }
   assert.deepEqual(filterNames('Smith, John'), ['Smith, John'], 'an older page sends one plain name')
+  assert.deepEqual(filterNames('[2026]'), ['[2026]'], 'a plain name that looks like a list stays a name')
   for (const raw of [undefined, null, '', '  ', 'all']) assert.deepEqual(filterNames(raw), [])
 })
 
@@ -34,6 +35,17 @@ test('ids and fixed words are read from one value, a comma list or a JSON array'
   assert.deepEqual(filterWords(picksParam(['1', '3'])), ['1', '3'])
   for (const raw of [undefined, '', 'all', 'all,', '[]']) assert.deepEqual(filterWords(raw), [])
   assert.deepEqual(filterWords('[broken'), ['[broken'], 'a value that is not JSON stays text and matches nothing')
+  assert.deepEqual(filterWords('[1,3]'), ['1', '3'])
+})
+
+test('a blank choice is never All: it finds nothing', () => {
+  assert.equal(picksParam(['']), '[""]')
+  for (const raw of [picksParam(['']), '[null]', ',', '[" "]']) {
+    assert.deepEqual(filterWords(raw), [''], String(raw))
+    assert.deepEqual(filterIds(raw), [], String(raw))
+  }
+  assert.deepEqual(filterNames(picksParam([''])), [''])
+  assert.deepEqual(filterNames(picksParam(['', 'Dara'])), ['Dara'], 'a blank beside a real choice adds nothing')
 })
 
 test('too many choices is refused, never cut', () => {
