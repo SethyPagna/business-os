@@ -3,8 +3,8 @@
 #
 # Runs ONLY when someone presses "Run workflow" from main, and refuses to start unless the confirm box
 # holds the word console-deploy. It deploys the commit of main it was started from; no other ref can be
-# chosen. It refuses a re-run, and a commit that is no longer the tip of main. It uses the secrets of the
-# `bm` environment (the account the console lives in) and touches nothing else: no other Worker or
+# chosen. It refuses a re-run, and a commit that is no longer the tip of main. It runs in the environment
+# `bm` (the account the console lives in) and touches nothing else: no other Worker or
 # database, no R2, no route and no domain.
 # ops/scripts/console-deploy-guard.mjs stops the run unless the config describes the console alone and
 # the name is free or already the console. It makes APP_ENCRYPTION_KEY and PASSWORD_PEPPER only when the
