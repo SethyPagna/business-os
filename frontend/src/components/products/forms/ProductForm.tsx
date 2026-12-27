@@ -222,7 +222,7 @@ interface ProductFormProps {
   branches: BranchOption[]
   brandOptions?: string[]
   groupCandidates?: GroupCandidate[]
-  onSave: (payload?: ProductSavePayload) => unknown | Promise<unknown>
+  onSave: (payload?: ProductSavePayload, opened?: ProductFormState | null) => unknown | Promise<unknown>
   onClose: () => void
   // Optional -- only supplied by callers that already have a delete flow
   // wired (Products.tsx routes this through its DeleteConfirmModal, same
@@ -287,6 +287,8 @@ type ProductFormDraftPayload = {
   imageList: string[]
   /** Create only: the request id of this draft's save attempt, kept beside the form so that no rebuild of the form drops it. */
   requestId?: string
+  /** The row the person's values were typed over, so a restored draft is judged against what they saw. */
+  opened?: ProductFormState | null
 }
 
 interface NumericInputOptions {
@@ -348,12 +350,13 @@ function normalizeGallery(product?: ProductFormState | null, limit = MAX_PRODUCT
   return list
 }
 
-export function normalizeProductFormDraft(value: unknown): { form: Partial<ProductFormState>; imageList?: string[]; requestId?: string } {
+export function normalizeProductFormDraft(value: unknown): { form: Partial<ProductFormState>; imageList?: string[]; requestId?: string; opened?: ProductFormState } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { form: {} }
   const record = value as Record<string, unknown>
   if (record.form && typeof record.form === 'object' && !Array.isArray(record.form)) {
     return {
       ...(typeof record.requestId === 'string' ? { requestId: record.requestId } : {}),
+      ...(record.opened && typeof record.opened === 'object' ? { opened: record.opened as ProductFormState } : {}),
       form: record.form as Partial<ProductFormState>,
       imageList: Array.isArray(record.imageList)
         ? normalizeGallery({ image_gallery: record.imageList }, ADMIN_MAX_PRODUCT_GALLERY_IMAGES)
@@ -532,6 +535,8 @@ function ProductFormContent({
   const supplierHidden = !isCreateMode && !canViewSupplier(user)
   const imageLimit = isAdminControlUser(user) ? ADMIN_MAX_PRODUCT_GALLERY_IMAGES : MAX_PRODUCT_GALLERY_IMAGES
   const draftKey = scopedWorkDraftKey(productFormDraftBaseKey(product?.id, draftScope))
+  const openedRef = useRef(product)
+  if (openedRef.current?.id !== product?.id) openedRef.current = product
   // The account and server this form was opened under (the form remounts on a new draft key, so this is its own).
   const draftAuthority = useFrozenDraftAuthority(productFormDraftBaseKey(product?.id, draftScope))
   const legacyDraftBaseKey = legacyStandaloneProductDraftBaseKey(product?.id, draftScope)
@@ -1063,6 +1068,7 @@ function ProductFormContent({
       if (restoredDraft?.data) {
         const restored = normalizeProductFormDraft(restoredDraft.data)
         createRequestIdRef.current = restored.requestId || ''
+        if (restored.opened) openedRef.current = restored.opened
         // A restored riel price that is not the plain conversion was typed by hand.
         const byHand = (usd: unknown, khr: unknown) => parseNumericInput(khr) > 0 && String(normalizePriceValue(parseNumericInput(usd) * exchangeRate)) !== String(parseNumericInput(khr))
         rielTyped.current = {
@@ -1107,6 +1113,7 @@ function ProductFormContent({
     return scheduleWorkDraftWrite<ProductFormDraftPayload>(draftKey, {
       form,
       imageList: normalizeGallery({ image_gallery: imageList }, ADMIN_MAX_PRODUCT_GALLERY_IMAGES),
+      opened: openedRef.current,
       ...requestIdInDraft(),
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1123,7 +1130,7 @@ function ProductFormContent({
     formDirtyRef.current = true
     setImageList(next)
     if (options.persistImmediately) {
-      scheduleWorkDraftWrite<ProductFormDraftPayload>(draftKey, { form: formRef.current, imageList: next, ...requestIdInDraft() })
+      scheduleWorkDraftWrite<ProductFormDraftPayload>(draftKey, { form: formRef.current, imageList: next, opened: openedRef.current, ...requestIdInDraft() })
       flushPendingWorkDraft(draftKey)
     }
     return next
@@ -1404,6 +1411,12 @@ function ProductFormContent({
     const savableImageList = canManageImages
       ? imageListRef.current
       : normalizeGallery(initialForm, ADMIN_MAX_PRODUCT_GALLERY_IMAGES)
+    // A box left empty over a price that was never set stays unset: 0 over nothing would read as a change.
+    const wholesalePrice = (key: 'wholesale_price_usd' | 'wholesale_price_khr') => {
+      const typed = normalizePriceValue(parseNumericInput(form[key]))
+      const before = openedRef.current?.[key]
+      return typed === 0 && openedRef.current?.id && (before === null || before === '') ? before as unknown as number : typed
+    }
     const payload: ProductSavePayload = omitUnauthorizedCatalogCosts<ProductSavePayload>({
       ...manualForm,
       selling_price_usd: normalizePriceValue(parseNumericInput(form.selling_price_usd)),
@@ -1411,8 +1424,8 @@ function ProductFormContent({
       // No `?? selling` fallback -- see the load above. Whatever is in the
       // wholesale field (0 if the user left it blank) is what gets saved, so
       // an untouched wholesale price is never clobbered with the selling one.
-      wholesale_price_usd: normalizePriceValue(parseNumericInput(form.wholesale_price_usd)),
-      wholesale_price_khr: normalizePriceValue(parseNumericInput(form.wholesale_price_khr)),
+      wholesale_price_usd: wholesalePrice('wholesale_price_usd'),
+      wholesale_price_khr: wholesalePrice('wholesale_price_khr'),
       discount_enabled: form.discount_enabled ? 1 : 0,
       discount_type: form.discount_type === 'fixed' ? 'fixed' : 'percent',
       discount_percent: parseNumericInput(form.discount_percent),
@@ -1453,7 +1466,8 @@ function ProductFormContent({
     // server; if the preview endpoint is unreachable the save behaves
     // exactly as before (only this row).
     if (product?.id) {
-      const oldName = String(product.name || '').trim()
+      // Against the row as opened: a name somebody else changed is not the person's rename.
+      const oldName = String(openedRef.current?.name || '').trim()
       const newName = String(payload.name || '').trim()
       if (oldName && newName && oldName.toLowerCase() !== newName.toLowerCase()) {
         try {
@@ -1467,7 +1481,7 @@ function ProductFormContent({
           }
         } catch { /* preview unavailable -- old only-this-row behavior */ }
       }
-      const oldBrand = String((product as Record<string, unknown>).brand || '').trim()
+      const oldBrand = String((openedRef.current as Record<string, unknown> | null)?.brand || '').trim()
       const newBrand = String(payload.brand || '').trim()
       if (oldBrand && newBrand && oldBrand.toLowerCase() !== newBrand.toLowerCase()) {
         try {
@@ -1493,7 +1507,7 @@ function ProductFormContent({
     // closed or the app reloaded, repeats the same request.
     if (isCreateMode) {
       payload.client_request_id = createRequestIdRef.current
-      writeWorkDraft<ProductFormDraftPayload>(draftKey, { form, imageList: normalizeGallery({ image_gallery: imageListRef.current }, ADMIN_MAX_PRODUCT_GALLERY_IMAGES), ...requestIdInDraft() })
+      writeWorkDraft<ProductFormDraftPayload>(draftKey, { form, imageList: normalizeGallery({ image_gallery: imageListRef.current }, ADMIN_MAX_PRODUCT_GALLERY_IMAGES), opened: openedRef.current, ...requestIdInDraft() })
     } else flushPendingWorkDraft(draftKey)
     const submittedDraft = readWorkDraft<unknown>(draftKey)
     const submittedLegacyKey = restoredLegacyDraftKeyRef.current
@@ -1502,7 +1516,7 @@ function ProductFormContent({
     try {
       let savedAuthorityCurrent = false
       await clearAfterSuccessfulProductSave(
-        () => onSave(payload),
+        () => onSave(payload, openedRef.current),
         () => {
           const cleared = clearUnchangedWorkDraft(draftKey, submittedDraft)
           if (cleared && submittedLegacyKey) clearUnchangedWorkDraft(submittedLegacyKey, submittedLegacyDraft)
