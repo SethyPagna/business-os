@@ -24,7 +24,7 @@ const placeOf = (row: WrittenRow) => row.date ? MARKS : UNDATED_MARKS
 /** When and by whom the file was sent, the import and the row: the same however often the import is tried again. */
 const markSql = (row: string) => `replace(o.created_at, ' ', 'T') || '|' || COALESCE(o.created_by_id, '') || '|' || o.id || '|' || CAST(${row} AS INTEGER)`
 
-interface StockRow { rowNumber: number; action: string; existingId: unknown; plannedMode?: string; stockTarget?: { branchId: number; quantity: number }; code?: string; params?: Record<string, string | number>; message: string | null; data: Record<string, unknown>; known?: WrittenBy }
+interface StockRow { rowNumber: number; action: string; existingId: unknown; plannedMode?: string; stockTarget?: { branchId: number; quantity: number }; code?: string; params?: Record<string, string | number>; message: string | null; data: Record<string, unknown>; known?: WrittenBy; changes?: Record<string, unknown>; unused?: unknown[] }
 
 /** What a row of a products or stock file adds, takes away or sets, or null. In a products file only a row that adds is known. */
 export function writtenRowOf(type: string, result: StockRow): WrittenRow | null {
@@ -115,11 +115,12 @@ export const rowWrittenBefore = (known: WrittenBy) => {
 }
 
 /**
- * Takes the rows of a products or stock file that another import wrote already out of this one. `shown`: the rows the step
- * before applying showed as left out; they stay so, also when their mark was forgotten since.
+ * Takes the rows of a products or stock file that another import wrote already out of this one. `details`: the columns a products
+ * file writes besides the stock. `shown`: the rows the step before applying showed as left out; they stay so, also when their
+ * mark was forgotten since.
  */
 export async function leaveOutWrittenRows(
-  db: D1Compat, job: { id: string; type: string; policy: Record<string, unknown> }, results: readonly StockRow[],
+  db: D1Compat, job: { id: string; type: string; policy: Record<string, unknown> }, results: readonly StockRow[], details: readonly string[],
   isOwn: (rowNumber: number) => boolean = () => false, shown: ReadonlyMap<number, WrittenBy> = new Map(),
 ): Promise<void> {
   const open = results.filter((result) => (['create', 'update'].includes(result.action) || (result.action === 'skip' && result.stockTarget)) && !isOwn(result.rowNumber))
@@ -131,10 +132,22 @@ export async function leaveOutWrittenRows(
     // A count that is there now has nothing to leave out, whoever set it.
     if (result.action === 'skip') continue
     Object.assign(result, rowWrittenBefore(known))
-    // A row that also writes details of its product keeps them; only its stock was written.
-    if (result.plannedMode === 'override_add' || result.data.image_path) Object.assign(result.data, { stock_quantity: 0, __stockGiven: 0 })
+    // A row that also changes details of its product, or names values that are not used, stays; only its stock was written.
+    const writes = result.plannedMode === 'override_add' ? details : ['image_path']
+    if (writes.some((column) => result.changes?.[column]) || result.unused?.length) Object.assign(result.data, { stock_quantity: 0, __stockGiven: 0 })
     else result.action = 'skip'
   }
+}
+
+const SHOWN_LEFT_OUT = 50
+/** Rows that were left out when the file was written, though the step before applying still showed them as to be written. */
+export async function leftOutSince(db: D1Compat, jobId: string): Promise<{ count: number; skipped: number; rows: Array<{ row: number; name: string; at: string; by: string }> } | null> {
+  const rows = await db.staging.prepare(`SELECT done.row_number AS row, COALESCE(json_extract(done.result_json,'$.data.productName'), json_extract(done.result_json,'$.data.product_name'), json_extract(done.result_json,'$.data.name'), done.identifier, '') AS name,
+      json_extract(done.result_json,'$.known.at') AS at, json_extract(done.result_json,'$.known.by') AS by, COUNT(*) OVER () AS n, SUM(done.action='skip') OVER () AS skipped
+    FROM import_job_rows done JOIN import_job_rows shown ON shown.job_id=done.job_id AND shown.phase='analyze' AND shown.row_number=done.row_number
+    WHERE done.job_id=@id AND done.phase='apply' AND json_extract(done.result_json,'$.known') IS NOT NULL AND json_extract(shown.result_json,'$.known') IS NULL
+    ORDER BY done.row_number LIMIT ${SHOWN_LEFT_OUT}`).all<{ row: number; name: string; at: string; by: string; n: number; skipped: number }>({ id: jobId })
+  return rows.length ? { count: Number(rows[0].n), skipped: Number(rows[0].skipped), rows: rows.map(({ row, name, at, by }) => ({ row, name: String(name), at, by })) } : null
 }
 
 /** The rows of this part of the file that the step before applying showed as left out. */

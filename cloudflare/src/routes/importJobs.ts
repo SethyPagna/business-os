@@ -9,7 +9,7 @@ import { hasPermission, hasAnyPermission, isActionBlocked, getActionTier } from 
 import { audit } from '../lib/audit'
 import { sanitizeOriginalFileName, buildUniqueStoredName, getMediaType } from '../lib/fileAssets'
 import { classifyImportUpload, validateUploadedBuffer, EMBEDDED_MARKUP_MESSAGE, MISMATCHED_UPLOAD_MESSAGE, UNSUPPORTED_IMAGE_MESSAGE, UNSUPPORTED_UPLOAD_MESSAGE } from '../lib/uploadSecurity'
-import { keepImportInHistory } from '../lib/stockSheetWritten'
+import { keepImportInHistory, noOtherSheetWriting, otherSheetWriting } from '../lib/stockSheetWritten'
 import { IMPORT_SAME_FILE_POLICY_KEYS, lastUseOfFile, importFileHash, noNewerImportOfFile, sameFileRefusal, type EarlierImport } from '../lib/importSameFile'
 import { runImportAnalyze, runImportApply, buildErrorsCsv, loadAndClassify, judgeChosenRows, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
 import { IMPORT_BRANCH_REDIRECT_POLICY_KEY } from '../lib/importBranchAuthority'
@@ -1573,6 +1573,11 @@ app.post('/:id/approve', async (c) => {
     if (Number(requeued.changes ?? 0) > 0) await dispatchImportWork(c.env, { jobId: id, kind: 'analyze' })
     return c.json({ success: false, ...(again.length ? IMPORT_ROWS_AGAIN : IMPORT_READ_AGAIN) }, 409)
   }
+  // Pressed twice, or on an older page: the rows are in the step already, and that step was not confirmed yet.
+  if (body?.write_again === true) return c.json({ success: false, ...IMPORT_ROWS_AGAIN }, 409)
+  const isSheet = job.type === 'stock_actions'
+  const sheetWaits = isSheet ? await otherSheetWriting(getDb(c.env), id, STALLED_IMPORT_JOB_REAP_MINUTES) : null
+  if (sheetWaits) return c.json({ success: false, ...sheetWaits }, 409)
   if (['customers', 'suppliers', 'delivery_contacts'].includes(String(job.type || ''))) {
     const decisions = policy.decisionsByRowNumber && typeof policy.decisionsByRowNumber === 'object'
       ? policy.decisionsByRowNumber
@@ -1652,13 +1657,15 @@ app.post('/:id/approve', async (c) => {
     policy.stock_action_confirmed_by = c.get('user')?.id ?? null
     policy.stock_action_confirmed_at = new Date().toISOString()
   }
-  // Two people with the same file at one moment: the second UPDATE sees the first one's import.
+  // Two people with the same file, or with two stock sheets, at one moment: the second UPDATE sees the first one's import.
   const noNewer = harmless ? null : noNewerImportOfFile({ id, type: String(job.type) }, policy, seen)
   const approval = await db.prepare(`
     UPDATE import_jobs SET status = 'approved', phase = 'approved', policy_json = @policy, updated_at = CURRENT_TIMESTAMP
-    WHERE id = @id AND status = 'awaiting_review'${noNewer ? ` AND ${noNewer.sql}` : ''}
+    WHERE id = @id AND status = 'awaiting_review'${noNewer ? ` AND ${noNewer.sql}` : ''}${isSheet ? ` AND ${noOtherSheetWriting(STALLED_IMPORT_JOB_REAP_MINUTES)}` : ''}
   `).run({ ...(noNewer?.params ?? {}), id, policy: JSON.stringify(policy) })
   if (!(Number(approval.changes ?? 0) > 0)) {
+    const first = isSheet ? await otherSheetWriting(getDb(c.env), id, STALLED_IMPORT_JOB_REAP_MINUTES) : null
+    if (first) return c.json({ success: false, ...first }, 409)
     const { seen: newer } = await sameFileBefore(c, job)
     if (newer && newer.id !== seen?.id) return c.json({ success: false, ...sameFileRefusal(newer) }, 409)
     return c.json({ success: false, error: 'Import status changed before approval. Refresh and review it again.' }, 409)

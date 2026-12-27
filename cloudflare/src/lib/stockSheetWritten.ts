@@ -1,6 +1,6 @@
 import type { D1Compat } from './db'
 import { markRowsWritten, type WrittenRow } from './importRowsWritten'
-import { keepFileInHistory } from './importSameFile'
+import { businessTimeText, keepFileInHistory } from './importSameFile'
 import type { UnifiedStockResolvedRow } from './stockActionImport'
 import { parseStockAction, type StockActionPlan } from './stockActionResolver'
 
@@ -78,6 +78,29 @@ export async function noteUnfinishedSheets(db: D1Compat, jobId: string): Promise
   const sheets = await db.prepare(`SELECT id FROM import_jobs WHERE type='stock_actions' AND id<>@id AND status NOT IN ('pending','completed','completed_with_errors')
       AND json_extract(policy_json,'$.apply_authorized_at') IS NOT NULL`).all<{ id: string }>({ id: jobId })
   for (const sheet of sheets) await noteWrittenSheetRows(db, sheet.id)
+}
+
+// A sheet looks for the rows of other sheets when it starts to write and notes its own at its end, so two are never written at one
+// time. One that failed and is being tried again holds its lease; one without a sign of life for so many minutes has died.
+const writingSheet = (stalledMinutes: number) => `FROM import_jobs o WHERE o.type = 'stock_actions' AND o.id <> @id AND json_extract(o.policy_json, '$.apply_authorized_at') IS NOT NULL
+    AND (o.status IN ('approved', 'applying', 'cancelling') OR (o.status = 'failed' AND o.lease_expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))
+    AND o.updated_at >= datetime('now', '-${stalledMinutes} minutes')`
+
+/** For the UPDATE that confirms a sheet (@id): true while no other one is being written. */
+export const noOtherSheetWriting = (stalledMinutes: number) => `NOT EXISTS (SELECT 1 ${writingSheet(stalledMinutes)})`
+
+/** The answer to the person whose sheet has to wait, or null: who imports which file, and since when. */
+export async function otherSheetWriting(db: D1Compat, jobId: string, stalledMinutes: number) {
+  const other = await db.prepare(`SELECT json_extract(o.policy_json, '$.apply_authorized_at') AS at,
+      (SELECT COALESCE(NULLIF(TRIM(u.name), ''), u.username) FROM users u WHERE u.id = json_extract(o.policy_json, '$.apply_authorized_by_id')) AS by,
+      (SELECT f.original_name FROM import_job_files f WHERE f.job_id = o.id AND f.kind = 'csv' ORDER BY f.id DESC LIMIT 1) AS file
+    ${writingSheet(stalledMinutes)} ORDER BY at DESC LIMIT 1`).get<{ at: string; by: string | null; file: string | null }>({ id: jobId })
+  if (!other) return null
+  const params = { person: other.by ?? '', file: other.file ?? '', date: businessTimeText(other.at) }
+  return {
+    error: `${params.person} is importing the stock sheet ${params.file} since ${params.date}. Nothing was changed. Wait until it is finished, then confirm again.`,
+    code: 'import_sheet_running', params,
+  }
 }
 
 /** Before an import and its ledgers are deleted: its file and its rows must still be known. */

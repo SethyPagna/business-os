@@ -107,7 +107,7 @@ import { classifyUnifiedStockActions, type StockActionImportResult } from './sto
 import { countUnifiedStockConfirmationRows, sealUnifiedStockAnalyzeConflicts } from './stockActionSeal'
 import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, normalizedBatchLabel, readStockedLots, sheetRowAfterRefused, sheetRowDateUnknown, sheetSaleTooLong, sheetRowShort, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
 import { parseStockAction, saleGroupKeyFor, stockActionPlanChangesStock } from './stockActionResolver'
-import { findWrittenRows, leaveOutWrittenRows, noteUnchangedCounts, readShownWrittenRows, withWrittenMark, writtenRowOf, type WrittenBy } from './importRowsWritten'
+import { findWrittenRows, leaveOutWrittenRows, leftOutSince, noteUnchangedCounts, readShownWrittenRows, withWrittenMark, writtenRowOf, type WrittenBy } from './importRowsWritten'
 import { noteUnfinishedSheets, noteWrittenSheetRows, readWrittenSheetRows, STOCK_SHEET_LOWER_ACTION } from './stockSheetWritten'
 import { clockOfSaleDate, fromUtcClock, hasSameLines, isSameReceipt, readPresentReceipts, readSalesAtMinutes, salesLineWithOwnDate, salesLineWithoutReceipt, salesNumberOnTwoDates, salesReceiptDiffers, salesReceiptPresent, salesSalePresent } from './salesImportPresent'
 import { applyHistoricalSaleImport, MAX_HISTORICAL_SALE_LINES, planHistoricalSaleReceiptNumbers } from './salesImportCommit'
@@ -5463,6 +5463,10 @@ const IMPORT_LEASE_MS = 60_000
  * it. Atomic: the WHERE clause is what decides, so two racing invocations
  * cannot both see a free lease -- D1 reports how many rows the UPDATE
  * actually changed, and only one of them gets 1.
+ *
+ * A stock sheet that stopped does not go on once another sheet was confirmed
+ * (stockSheetWritten.ts otherSheetWriting): it knows nothing of the rows that
+ * one writes. Retry reads it again and leaves them out.
  */
 async function acquireImportLease(db: D1Compat, jobId: string, status: string, activeStatus: 'analyzing' | 'applying'): Promise<string | null> {
   const token = crypto.randomUUID()
@@ -5475,6 +5479,9 @@ async function acquireImportLease(db: D1Compat, jobId: string, status: string, a
       AND (status IN ('queued', 'failed', 'cancelling') OR status = @activeStatus
         OR (@activeStatus = 'applying' AND status = 'approved'))
       AND (lease_expires_at IS NULL OR lease_expires_at < @now)
+      AND (@activeStatus <> 'applying' OR type <> 'stock_actions' OR NOT EXISTS (
+        SELECT 1 FROM import_jobs later WHERE later.type = 'stock_actions' AND later.id <> import_jobs.id
+          AND json_extract(later.policy_json, '$.apply_authorized_at') > json_extract(import_jobs.policy_json, '$.apply_authorized_at')))
   `).run({
     id: jobId,
     status,
@@ -5793,7 +5800,7 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
     if (meta.type === 'products') {
       await applyCrossChunkProductDedupe(db, jobId, results)
     }
-    if (meta.type === 'products' || meta.type === 'inventory') await leaveOutWrittenRows(db, { id: jobId, type: meta.type, policy: parsePolicyObject(meta.policyJson) }, results)
+    if (meta.type === 'products' || meta.type === 'inventory') await leaveOutWrittenRows(db, { id: jobId, type: meta.type, policy: parsePolicyObject(meta.policyJson) }, results, PRODUCT_IMPORT_HISTORY_COLUMNS)
 
     for (const result of results) {
       const decision = decisions[String(result.rowNumber)]
@@ -6332,8 +6339,9 @@ export async function finalizeImportApply(
   aggregatedSnapshotGroupCount = 0,
   skippedKeptCount = 0,
 ): Promise<{ applied: number; failed: number }> {
-  const finalCounts = await db.staging.prepare(`SELECT action, COUNT(*) AS n FROM import_job_rows WHERE job_id = @id AND phase = 'apply' GROUP BY action`)
-    .all<{ action: RowAction; n: number }>({ id: jobId })
+  const finalCounts = await db.staging.prepare(`SELECT action, COUNT(*) AS n, SUM(json_extract(result_json, '$.known') IS NOT NULL) AS known FROM import_job_rows WHERE job_id = @id AND phase = 'apply' GROUP BY action`)
+    .all<{ action: RowAction; n: number; known?: number }>({ id: jobId })
+  const leftOut = finalCounts.some((row) => Number(row.known) > 0) ? await leftOutSince(db, jobId) : null
   const byAction: Record<RowAction, number> = { create: 0, update: 0, skip: 0, error: 0 }
   for (const row of finalCounts) byAction[row.action] = row.n
   const totalApplied = byAction.create + byAction.update
@@ -6371,6 +6379,8 @@ export async function finalizeImportApply(
   // never reports a stale count.
   delete summary.skippedKept
   if (skippedKeptCount > 0) summary.skippedKept = skippedKeptCount
+  delete summary.leftOutSince
+  if (leftOut) summary.leftOutSince = leftOut
   if (unifiedGroupCount > 0) summary.groupsUnified = unifiedGroupCount
   if (aggregatedSnapshotGroupCount > 0) summary.snapshotGroupsAggregated = aggregatedSnapshotGroupCount
   summary.timings = {
@@ -7641,7 +7651,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
     if (job.type === 'products' || job.type === 'inventory') {
       // Asked again: another file may have written the same rows since this one was looked at.
       const isOwn = (rowNumber: number) => appliedRowGuards.has(`row:${rowNumber}`) || appliedRowGuards.has(`made:${rowNumber}`)
-      await leaveOutWrittenRows(db, { id: jobId, type: job.type, policy: parsePolicyObject(job.policy_json) }, results, isOwn, await readShownWrittenRows(db, jobId, results.map((result) => result.rowNumber)))
+      await leaveOutWrittenRows(db, { id: jobId, type: job.type, policy: parsePolicyObject(job.policy_json) }, results, PRODUCT_IMPORT_HISTORY_COLUMNS, isOwn, await readShownWrittenRows(db, jobId, results.map((result) => result.rowNumber)))
       if (job.type === 'inventory') await noteUnchangedCounts(db, jobId, GENERIC_APPLY_GUARD_ACTION, results, isOwn)
     }
     if (job.type === 'inventory') {

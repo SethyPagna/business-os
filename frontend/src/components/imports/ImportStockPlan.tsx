@@ -4,7 +4,7 @@ import { fmtDateTime24 } from '../../utils/formatters'
 import { importRowMessageText } from './importRowText.ts'
 import {
   fillCount, importFieldLabel, importFieldValue, importQuantityText, importUnusedCount, readImportPlan,
-  type ImportFieldChange, type ImportPlan, type StockChange,
+  type ImportFieldChange, type ImportLeftOutSince, type ImportPlan, type StockChange,
 } from './importPlan.ts'
 
 type TranslateFn = (key: string) => string | undefined
@@ -28,6 +28,23 @@ export function useImportPlan(jobId: string | number, waiting: boolean, revision
   }, [jobId, key, waiting])
   const current = waiting && state.key === key
   return { plan: current ? state.plan : null, ready: current && !state.error, error: current ? state.error : '' }
+}
+
+/** In the result of an import: the rows another import wrote after the step was shown, and which import that was. */
+export function ImportLeftOut({ leftOut, t }: { leftOut?: ImportLeftOutSince | null; t: TranslateFn }) {
+  if (!leftOut?.count) return null
+  const rest = leftOut.count - leftOut.rows.length
+  return (
+    <section className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs dark:border-amber-900/60 dark:bg-amber-950/30">
+      <h4 className="font-semibold">{fillCount(t('import_left_out_since') || '{count} row(s) were left out: another import wrote them meanwhile', { count: importQuantityText(leftOut.count) })}</h4>
+      <ul className="ml-4 mt-0.5 max-h-40 overflow-y-auto">
+        {leftOut.rows.map((row) => (
+          <li key={row.row} className="break-words">{t('row') || 'Row'} {row.row} · {row.name} · {fillCount(t('import_plan_known_by') || 'Import of {date} by {person}', { date: fmtDateTime24(row.at), person: row.by })}</li>
+        ))}
+      </ul>
+      {rest > 0 ? <p className="ml-4 mt-1">{fillCount(t('import_plan_more') || 'and {count} more', { count: importQuantityText(rest) })}</p> : null}
+    </section>
+  )
 }
 
 /** The step before an import is applied: rows left out, products that go to 0, stock from and to, fields from and to. */

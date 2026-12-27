@@ -78,6 +78,8 @@ type ImportJobSummary = {
   // Replace-all only: how many skipped rows kept their matched product (owner
   // ruling 17, 13 Oct). A subset of `skipped`: both count rows.
   skippedKept?: unknown
+  // Rows another import wrote after the step was shown; `skipped` of them are among the skipped ones.
+  leftOutSince?: { count?: number; skipped?: number } | null
   errored?: unknown
   warned?: unknown
   imported?: unknown
@@ -152,7 +154,7 @@ type ProgressLabels = Partial<Record<
   string
 >>
 
-type ResultLabels = Partial<Record<'created' | 'updated' | 'duplicate' | 'skippedKept' | 'imageMatched' | 'imageSkipped' | 'rowIssue' | 'needsReview', string>>
+type ResultLabels = Partial<Record<'created' | 'updated' | 'duplicate' | 'skippedKept' | 'leftOut' | 'imageMatched' | 'imageSkipped' | 'rowIssue' | 'needsReview', string>>
 
 type TrackerAction = {
   jobId: string
@@ -575,9 +577,11 @@ function getJobResultParts(job: ImportJob, labels: ResultLabels = {}): string[] 
   // Skipped rows whose product a replace-all import kept are shown on their own
   // chip, and taken out of the plain "skipped" tally so no row is counted twice.
   const skippedKept = Math.min(Math.max(0, Number(summary?.skippedKept || 0)), Math.max(0, Number(summary?.skipped || 0)))
-  const skippedPlain = Math.max(0, Number(summary?.skipped || 0)) - skippedKept
+  const leftOut = Number(summary?.leftOutSince?.count || 0)
+  const skippedPlain = Math.max(0, Number(summary?.skipped || 0)) - skippedKept - Number(summary?.leftOutSince?.skipped || 0)
   if (skippedPlain > 0) parts.push(`${skippedPlain.toLocaleString()} ${labels.duplicate || 'skipped'}`)
   if (skippedKept > 0) parts.push(`${skippedKept.toLocaleString()} ${labels.skippedKept || 'skipped (kept)'}`)
+  if (leftOut > 0) parts.push(`${leftOut.toLocaleString()} ${labels.leftOut || 'written by another import'}`)
   add('errored', labels.rowIssue || 'row issue')
   // Non-blocking notices (barcode reused by a different product, negative
   // stock reset to 0 -- see classifyProducts in importEngine.ts) that
@@ -1171,6 +1175,7 @@ export default function BackgroundImportTracker() {
     updated: t('updated') || 'updated',
     duplicate: t('skipped') || 'skipped',
     skippedKept: t('import_skipped_kept') || 'skipped (kept)',
+    leftOut: t('import_left_out_chip') || 'written by another import',
     imageMatched: t('image_matched') || 'image matched',
     imageSkipped: t('image_skipped') || 'image skipped',
     rowIssue: t('row_issue') || 'row issue',
@@ -1293,6 +1298,11 @@ export default function BackgroundImportTracker() {
         notify(t('import_read_again') || getErrorMessage(error), 'info')
         autoApprovedJobIdsRef.current.delete(jobId) // a file that applies by itself does so after the new reading
         await loadJobs()
+      } else if ((error as { code?: string } | null)?.code === 'import_sheet_running') {
+        // One stock sheet at a time: this one waits in the list until the person confirms it.
+        const { params } = error as { params?: Record<string, unknown> }
+        notify((t('import_sheet_running') || getErrorMessage(error)).replace(/\{(\w+)\}/g, (_token, name) => String(params?.[name] ?? '')), 'info')
+        setExpanded(true)
       } else {
         notify(getErrorMessage(error) || (t('import_apply_failed') || 'Could not approve import'), 'error')
       }

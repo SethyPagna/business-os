@@ -56,6 +56,8 @@ for (const [language, pack] of Object.entries(packs)) {
   }
   const sameFile = importApprovalErrorText(Object.assign(new Error('server words'), { code: 'import_same_file', params: { date: '2026-12-28 00:30', person: 'Dara' } }), translate)
   assert.ok(sameFile.includes('2026-12-28 00:30') && sameFile.includes('Dara') && !sameFile.includes('{'), sameFile)
+  const running = importApprovalErrorText(Object.assign(new Error('server words'), { code: 'import_sheet_running', params: { date: '2026-12-28 00:30', person: 'Dara', file: 'count.csv' } }), translate)
+  assert.equal(running, fillCount(pack.import_sheet_running, { date: '2026-12-28 00:30', person: 'Dara', file: 'count.csv' }))
   assert.equal(importApprovalErrorText(new Error('server words'), translate), 'server words')
 }
 

@@ -58,12 +58,19 @@ export function readImportPlan(value: unknown): ImportPlan | null {
   return plan && Array.isArray(plan.lines) && plan.zero && plan.totals ? plan : null
 }
 
+/** What a finished import left out though its step showed it as to be written: another import wrote it meanwhile. */
+export interface ImportLeftOutSince { count: number; skipped: number; rows: Array<{ row: number; name: string; at: string; by: string }> }
+
 /** The server reads the file once more: after an update of the app, or with the rows the person has written again. */
 export const isImportReadAgain = (error: unknown): boolean => ['import_read_again', 'import_rows_again'].includes(String((error as { code?: string } | null)?.code))
 
 /** Why the server did not apply an import, in the person's language where this page knows the reason. */
 export function importApprovalErrorText(error: unknown, translate: Translate): string {
-  const { code, params } = (error ?? {}) as { code?: string; params?: { date?: unknown; person?: unknown } | null }
+  const { code, params } = (error ?? {}) as { code?: string; params?: { date?: unknown; person?: unknown; file?: unknown } | null }
+  if (code === 'import_sheet_running') {
+    return fillCount(translate('import_sheet_running', '{person} is importing the stock sheet {file} since {date}. Nothing was changed. Wait until it is finished, then confirm again.'),
+      { person: '', file: '', date: '', ...params })
+  }
   if (code === 'import_same_file') {
     return translate('import_same_file', 'This file was already imported on {date} by {person}. Look at the import and confirm it again.')
       .replace('{date}', String(params?.date ?? '')).replace('{person}', String(params?.person ?? ''))

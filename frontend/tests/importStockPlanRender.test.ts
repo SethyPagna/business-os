@@ -21,7 +21,7 @@ const load = async (path: string, answer?: string): Promise<any> => {
   new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports)
   return module.exports
 }
-const { default: ImportStockPlan } = await load('../src/components/imports/ImportStockPlan.tsx')
+const { default: ImportStockPlan, ImportLeftOut } = await load('../src/components/imports/ImportStockPlan.tsx')
 const { projectSupplier } = await load('../../cloudflare/src/lib/acquisitionCostAccess.ts')
 
 const plan: ImportPlan = {
@@ -70,6 +70,11 @@ for (const language of ['en', 'km'] as const) {
   // "Set exact count": what the earlier import set and what is there now.
   const set = draw({ ...plan, known: { count: 1, imports: [{ id: 'a', at: '2026-12-27T03:00:00.000Z', by: 'Dara', count: 1 }], rows: [{ rowNumber: 2, name: 'Night Cream', id: 'a', set: 50, now: 47 }] } }, language).replace(/<!-- -->/g, '')
   assert.ok(set.includes(`2 · Night Cream · ${packs[language].import_plan_known_set.replace('{set}', '50').replace('{now}', '47')}`) && !known.includes('undefined'), set.slice(0, 900))
+  // The result of an import: rows another import wrote after the step was shown.
+  const drawLeftOut = (leftOut: unknown) => renderToStaticMarkup(React.createElement(ImportLeftOut, { leftOut, t: (key: string) => packs[language][key] })).replace(/<!-- -->/g, '')
+  const leftOut = drawLeftOut({ count: 60, skipped: 60, rows: [{ row: 2, name: 'Night Cream', at: '2026-12-27T17:30:00.000Z', by: 'Dara' }] })
+  assert.ok(leftOut.includes(packs[language].import_left_out_since.replace('{count}', '60')) && leftOut.includes('2 · Night Cream') && leftOut.includes('Dara') && leftOut.includes(packs[language].import_plan_more.replace('{count}', '59')), leftOut)
+  for (const none of [undefined, null, { count: 0, skipped: 0, rows: [] }]) assert.equal(drawLeftOut(none), '')
   const attached = draw({ ...plan, attached: { count: 1, rows: [{ rowNumber: 6, name: 'Night Cream', receipt: '20261105-100000' }] } }, language)
   assert.ok(attached.includes(packs[language].import_plan_attached.replace('{count}', '1')) && /6 · Night Cream → 20261105-100000/.test(attached.replace(/<!-- -->/g, '')), attached.slice(0, 800))
   const present = draw({ ...plan, present: { count: 60, rows: [{ rowNumber: 2, receipt: '20261105-100000' }] } }, language)

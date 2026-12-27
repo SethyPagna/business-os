@@ -128,7 +128,7 @@ cases['the same counted file while the first import still runs: it has to wait']
   assert.equal((await s.call('POST', `/api/import-jobs/${first}/approve`, YES)).status, 200)
   await s.imports.drain(1)
   const early = await s.call('POST', `/api/import-jobs/${second}/approve`, { ...YES, confirm_same_file: first })
-  assert.deepEqual([early.status, early.json.code], [409, 'import_same_file'])
+  assert.deepEqual([early.status, early.json.code], [409, 'import_sheet_running'])
   await s.imports.drain()
   const before = written(w)
   assert.equal((await s.imports.approve(second, { ...YES, confirm_same_file: first })).status, 200)
