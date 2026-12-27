@@ -224,7 +224,8 @@ const version = (namespace) => kv.get(`v2:${namespace}`) ?? null
   const portalSrc = fs.readFileSync(path.join(SRC, 'routes/portal.ts'), 'utf8')
   check("routes/sales.ts bumps 'stock' on its four stock-moving paths", (salesSrc.match(/await bumpVersions\(c\.env, \['stock', 'sales'\]\)/g) || []).length === 4)
   check("routes/sales.ts bumps 'products' nowhere", !/bumpVersions?\([^)]*'products'/.test(salesSrc))
-  check("lib/saleBulkStatus.ts bumps 'stock', not 'products'", /bumpVersions\(env, \['sales', 'stock'\]\)/.test(bulkSrc) && !/bumpVersions?\(env, \[?'products'/.test(bulkSrc))
+  // Only when the group brought a removed product back, or removed it again, do the lists go (run in test-removed-product-comes-back-pure.cjs).
+  check("lib/saleBulkStatus.ts bumps 'stock', and 'products' only through productListVersions", /bumpVersions\(env, \['sales', 'stock', \.\.\.productListVersions\(moved\)\]\)/.test(bulkSrc) && !/bumpVersions?\([^)]*'products'/.test(bulkSrc))
   // 6.0.896: one batched version read (lib/cache.ts getVersionsWithFallback) keys the stock entry.
   check("portal cache key includes the 'stock' version", /scope\.stock \? \['stock'\][\s\S]{0,300}getVersionsWithFallback\(c\.env, namespaces[\s\S]{0,600}version\('stock'\)/.test(portalSrc))
 
