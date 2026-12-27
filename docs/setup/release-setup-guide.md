@@ -56,7 +56,7 @@ use a normal `wrangler login`.
    **6 months** away and put a reminder in your calendar a week before it.
    An expired token only stops releases; it breaks nothing in the shop.
 10. Click **Continue to summary**, then **Create Token**.
-11. **Copy the token once**, straight into the GitHub box in part B, step 4.
+11. **Copy the token once**, straight into the GitHub box in part B1, step 6.
     Cloudflare shows it only once. Do not save it in a file, a note, a chat
     or a screenshot. If you lose it, delete it on the API Tokens page
     (**...** next to it, **Delete**) and make a new one.
@@ -71,29 +71,32 @@ token is missing a permission. Send Claude the run link (not the token).
 
 ## Part B. GitHub: the "Deploy" button
 
-### B1. Save the two secrets (once)
+### B1. Make every release wait for your click, and save the two secrets there (once)
 
 1. In **Microsoft Edge**, open the Business OS repository on GitHub.
-2. Click **Settings** (top row of the repository, right side).
-3. On the left: **Secrets and variables**, then **Actions**.
-4. Click **New repository secret**. Name: `CLOUDFLARE_API_TOKEN`.
-   Secret: paste the token from part A. Click **Add secret**.
-5. Click **New repository secret** again. Name: `CLOUDFLARE_ACCOUNT_ID`.
-   Secret: paste the Account ID. Click **Add secret**.
-
-The names must be exactly as written, in capitals.
-
-### B2. Make every release wait for your click (once)
-
-1. **Settings**, then **Environments** on the left.
-2. Click **New environment**, type `production`, click
-   **Configure environment**.
-3. Tick **Required reviewers**, type your GitHub name, pick yourself, click
+2. Click **Settings** (top row of the repository, right side), then
+   **Environments** on the left.
+3. Click **New environment**, type `production`, click
+   **Configure environment**. (If it is already in the list, click it.)
+4. Tick **Required reviewers**, type your GitHub name, pick yourself, click
    **Save protection rules**.
-4. Under **Deployment branches and tags**, choose **Selected branches and
+5. Under **Deployment branches and tags**, choose **Selected branches and
    tags**, click **Add deployment branch or tag rule**, type `main`, and save.
    (This means only the workflow from `main` can release. Ask Claude before
    changing it.)
+6. On the same page, under **Environment secrets**, add a secret. Name:
+   `CLOUDFLARE_API_TOKEN`. Value: paste the token from part A. Save it.
+7. Add a second one there. Name: `CLOUDFLARE_ACCOUNT_ID`. Value: paste the
+   Account ID. Save it.
+
+The names must be exactly as written, in capitals.
+
+### B2. Keep the two secrets in that one place
+
+Never save them under **Secrets and variables**, **Actions**, as a secret of
+the whole repository: that copy does not wait for your click. If one of the two
+stands there, delete it. When you renew the token (part A, step 9), replace it
+on the **production** page, in the place of step 6.
 
 ### B3. Release
 

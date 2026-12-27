@@ -85,6 +85,25 @@ test('batch wrapper propagates PowerShell release failures', () => {
   assert(bat.includes('exit /b %EXIT_CODE%'), 'batch wrapper must return the captured exit code')
 })
 
+// A secret of the whole repository is given to any workflow on any branch; one of the environment waits for the owner's approval.
+test('the Cloudflare key belongs to an environment, in the guide and in every workflow that uses it', () => {
+  const root = path.resolve(__dirname, '..', '..')
+  const guide = fs.readFileSync(path.join(root, 'docs/setup/release-setup-guide.md'), 'utf8')
+  assert(!/new repository secret/i.test(guide), 'the guide never says to make a repository secret')
+  assert(/\*\*Environment secrets\*\*[\s\S]{0,120}CLOUDFLARE_API_TOKEN/.test(guide), 'the guide puts the key under Environment secrets')
+  const folder = path.join(root, '.github/workflows')
+  let using = 0
+  for (const file of fs.readdirSync(folder).filter((name) => /\.ya?ml$/.test(name))) {
+    const jobs = fs.readFileSync(path.join(folder, file), 'utf8').replace(/\r\n/g, '\n').split(/^jobs:$/m).pop().split(/(?=\n  [\w-]+:\n)/)
+    for (const job of jobs) {
+      if (!/secrets\.\w*CLOUDFLARE_API_TOKEN/.test(job)) continue
+      using += 1
+      assert(/\n    environment:/.test(job), `${file}: the job ${/\n  ([\w-]+):/.exec(job)?.[1]} uses the key without an environment`)
+    }
+  }
+  assert(using > 5, `the jobs that use the key were found (${using})`)
+})
+
 if (failed) {
   console.error(`\n${failed} release-pipeline test(s) failed`)
   process.exit(1)
