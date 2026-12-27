@@ -2518,11 +2518,11 @@ async function findBulkPriceReceipt(db: ReturnType<typeof getDb>, actorId: numbe
     AND CASE WHEN json_valid(details) THEN json_extract(details, '$.client_request_id') END = @requestId ORDER BY id LIMIT 1`)
     .get<{ details: string | null }>({ actorId, requestId })
   if (!row) return null
-  const receipt = JSON.parse(String(row.details || '{}')) as { request?: unknown; rowsTouched?: unknown; claim_nonce?: unknown }
+  const receipt = JSON.parse(String(row.details || '{}')) as { request?: unknown; rowsTouched?: unknown; claim_nonce?: unknown; skippedNoUsd?: unknown }
   if (typeof receipt.request !== 'string' || !Number.isSafeInteger(receipt.rowsTouched) || Number(receipt.rowsTouched) < 0) {
     throw new Error('Catalog price receipt has no confirmed result')
   }
-  return { request: receipt.request, changed: Number(receipt.rowsTouched), nonce: receipt.claim_nonce }
+  return { request: receipt.request, changed: Number(receipt.rowsTouched), skipped: Number(receipt.skippedNoUsd) || 0, nonce: receipt.claim_nonce }
 }
 app.post('/bulk-price-adjust', async (c) => {
   const user = c.get('user')
@@ -2562,9 +2562,9 @@ app.post('/bulk-price-adjust', async (c) => {
   }
   const canonicalRequest = JSON.stringify({ direction, amount, fields, skip_zero: skipZero })
   const actorIdForReceipt = Number(user?.id ?? 0)
-  const receiptResponse = (receipt: { request: string; changed: number }, replayed: boolean) => receipt.request !== canonicalRequest
+  const receiptResponse = (receipt: { request: string; changed: number; skipped: number }, replayed: boolean) => receipt.request !== canonicalRequest
     ? c.json({ error: 'client_request_id was already used with a different price adjustment.', code: 'idempotency_conflict' }, 409)
-    : c.json({ success: true, replayed, changed: receipt.changed })
+    : c.json({ success: true, replayed, changed: receipt.changed, ...(receipt.skipped ? { skipped: receipt.skipped, skipped_reason: 'no_usd_price' } : {}) })
   const outcomeUnknown = () => c.json({ error: 'The price adjustment outcome is not confirmed. Retry the original request without changing it.', code: 'bulk_price_outcome_unknown' }, 503)
   if (!body.preview) {
     try {
@@ -2583,14 +2583,30 @@ app.post('/bulk-price-adjust', async (c) => {
   // A cost is different: an unknown (NULL) cost has nothing to adjust and stays
   // unknown, and a recorded $0 is a real cost that skip_zero (about unset
   // prices) does not hide.
-  const fieldCondition = (field: string) => field.startsWith('cost_price_')
+  const baseCondition = (field: string) => field.startsWith('cost_price_')
     ? (direction === 'decrease' ? `${field} > 0` : `${field} IS NOT NULL`)
     : (direction === 'decrease' || skipZero) ? `COALESCE(${field}, 0) > 0` : '1=1'
+  // A riel price with no dollar price would sell for $0: a riel change leaves such a product out, and says how many.
+  // (An increase that gives the dollar price in the same request leaves it priced, so nothing is left out.)
+  const dollarTwin = (field: string) => {
+    if (field.startsWith('cost_price_') || !field.endsWith('_khr')) return ''
+    const twin = field.replace('_khr', '_usd')
+    return fields.includes(twin) && direction === 'increase' && !skipZero ? '' : twin
+  }
+  const fieldCondition = (field: string) => {
+    const twin = dollarTwin(field)
+    return twin ? `(${baseCondition(field)}) AND COALESCE(${twin}, 0) > 0` : baseCondition(field)
+  }
+  const noDollar = fields.filter((field) => dollarTwin(field)).map((field) => `((${baseCondition(field)}) AND COALESCE(${dollarTwin(field)}, 0) <= 0)`).join(' OR ')
+  const skippedNoUsd = noDollar
+    ? Number((await db.prepare(`SELECT COUNT(*) AS n FROM products WHERE is_active = 1 AND (${noDollar})`).get<{ n: number }>())?.n || 0)
+    : 0
+  const skipNote = (skipped: number) => (skipped ? { skipped, skipped_reason: 'no_usd_price' } : {})
 
   // A cut never takes a price down to 0: the whole catalogue keeps no list of old prices and there is no Undo.
   const toZero = direction === 'decrease'
     ? fields.filter((field) => !field.startsWith('cost_price_'))
-      .map((field) => `(COALESCE(${field}, 0) > 0 AND ROUND(${field} + @delta, ${field.endsWith('_khr') ? 0 : 2}) <= 0)`).join(' OR ')
+      .map((field) => `((${fieldCondition(field)}) AND COALESCE(${field}, 0) > 0 AND ROUND(${field} + @delta, ${field.endsWith('_khr') ? 0 : 2}) <= 0)`).join(' OR ')
     : ''
   if (toZero) {
     const zero = await db.prepare(`SELECT COUNT(*) AS n FROM products WHERE is_active = 1 AND (${toZero})`).get<{ n: number }>({ delta })
@@ -2600,7 +2616,7 @@ app.post('/bulk-price-adjust', async (c) => {
   if (body.preview) {
     const where = fields.map((field) => `(${fieldCondition(field)})`).join(' OR ')
     const row = await db.prepare(`SELECT COUNT(*) AS n FROM products WHERE is_active = 1 AND (${where})`).get<{ n: number }>()
-    return c.json({ count: row?.n || 0 })
+    return c.json({ count: row?.n || 0, ...skipNote(skippedNoUsd) })
   }
 
   // A cost is stored to 4 places, nearest, half away from zero (owner rule; the adjust cut it to 2 and a riel cost to 0): the nudge form of the
@@ -2649,7 +2665,7 @@ app.post('/bulk-price-adjust', async (c) => {
   // Capture the original result and audit preimage inside the same transaction as the claim and every price/cost write.
   const claim = buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'update', 'product', 'bulk-price-adjust', {
     scope: 'all', direction, amount, fields, skipZero, kind: 'product.bulk-price-adjust', version: 1,
-    client_request_id: requestId, request: canonicalRequest, claim_nonce: claimNonce,
+    client_request_id: requestId, request: canonicalRequest, claim_nonce: claimNonce, skippedNoUsd,
   })
   claim.sql = claim.sql.replace('@details, @table_name', `json_set(@details, '$.rowsTouched', ${touchedSql}), @table_name`)
     .replace('@old_value, @new_value', `json_set(${totalsSql}, '$.rows_touched', 0), NULL`)

@@ -4649,7 +4649,10 @@ function ProductsFullEditor() {
       const { bulkPriceAdjustAllProducts } = await import('../../api/productWriteTransport.ts')
       assertActorReadScope(scope, false)
       // An uncertain apply keeps its exact request and original review count. A fresh preview could hide a committed decrease.
-      const count = pending?.count ?? (Number((await bulkPriceAdjustAllProducts({ ...payload, preview: true }))?.count) || 0)
+      const preview = pending ? null : await bulkPriceAdjustAllProducts({ ...payload, preview: true })
+      const count = pending?.count ?? (Number(preview?.count) || 0)
+      // Products with no dollar price are left out of a riel change (the server counts them).
+      const leftOut = Number(preview?.skipped) || 0
       assertActorReadScope(scope, false)
       if (count === 0) {
         notify(tr('bulk_price_no_change', 'Nothing to change with those settings'), 'warning')
@@ -4664,6 +4667,7 @@ function ProductsFullEditor() {
           { label: tr('products', 'Products'), value: count },
           { label: tr('bulk_price_change', 'Change'), value: `${verb} ${currency === 'khr' ? `${amount.toLocaleString('en-US')}${khrSymbol}` : `${usdSymbol}${amount.toLocaleString('en-US')}`}` },
           { label: tr('bulk_price_fields', 'Prices'), value: fields.map(bulkFieldLabel).join(', ') },
+          ...(leftOut ? [{ label: tr('bulk_price_skipped_no_usd', 'Left out: no dollar price'), value: leftOut }] : []),
         ],
         confirmLabel: verb,
         danger: true,
