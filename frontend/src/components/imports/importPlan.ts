@@ -16,6 +16,8 @@ export interface ImportPlan extends StockChangeSummary {
   sameFile?: { id: string; at: string; by: string; counted?: boolean; sales?: boolean }
   /** A sales file only: the receipts the shop has already. They are left out. */
   present?: { count: number; rows: Array<{ rowNumber: number; receipt: string }> }
+  /** Lines of a sales file without a receipt number, with the new receipt they count to. */
+  attached?: { count: number; rows: Array<{ rowNumber: number; name: string; receipt: string }> }
   /** A stock sheet only: products booked as a sale and for how much, and products whose stock is corrected downward. */
   sold?: { count: number; usd: number }
   lowered?: { count: number }
@@ -32,7 +34,7 @@ export const importUnusedCount = (unused: readonly ImportFieldChange[]): number 
 
 /** An import that only adds new products, or changes nothing, goes on by itself. */
 export function importPlanNeedsALook(plan: ImportPlan | null | undefined): boolean {
-  return Boolean(plan && (plan.lineCount || plan.sameFile || plan.present?.count || plan.zero?.count || plan.refused?.count || plan.fields?.length || plan.unused?.length))
+  return Boolean(plan && (plan.lineCount || plan.sameFile || plan.present?.count || plan.attached?.count || plan.zero?.count || plan.refused?.count || plan.fields?.length || plan.unused?.length))
 }
 
 /** What the person has said yes to by confirming the plan as it is shown. */

@@ -90,6 +90,15 @@ export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirme
           {more(plan.present.rows.length, plan.present.count)}
         </section>
       ) : null}
+      {plan.attached?.count ? (
+        <section className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+          <h4 className="font-semibold">{fillCount(tr('import_plan_attached', '{count} line(s) have no receipt number and count to the receipt above them. Is it right?'), { count: importQuantityText(plan.attached.count) })}</h4>
+          <ul className="mt-1 max-h-40 overflow-y-auto">
+            {plan.attached.rows.map((row) => <li key={row.rowNumber} className="break-words">{tr('row', 'Row')} {row.rowNumber} · {row.name} → {row.receipt}</li>)}
+          </ul>
+          {more(plan.attached.rows.length, plan.attached.count)}
+        </section>
+      ) : null}
       {plan.zero.count ? (
         <section className="rounded-xl border border-red-300 bg-red-50 p-3 dark:border-red-900/60 dark:bg-red-950/30">
           <h4 className="font-semibold text-red-700 dark:text-red-300">{fillCount(tr('import_plan_zero', '{count} product(s) go to 0'), { count: importQuantityText(plan.zero.count) })}</h4>

@@ -102,6 +102,16 @@ runImportCases({
     const dated = await s.imports.prepare(sales('receipt_number,sale_date,name,quantity,unit_price_usd\n,2026-11-05 10:00,Oat Soap,2,0.35\nR-1,2026-11-05 11:00,Oat Soap,1,0.35\n'))
     assert.deepEqual(actions(s, dated), ['create', 'create'])
   },
+  async 'a line without a number below a new receipt: the step says for which receipt it was taken'(s, w) {
+    await trade(s, w)
+    const rows = await exported(s)
+    // Every receipt is there already, so no line is taken for anything.
+    assert.deepEqual((await planOf(s, await s.imports.prepare(sales(await fileOf(rows))))).attached, { count: 0, rows: [] })
+    const last = rows.filter((row) => row.receipt_number !== '').at(-1)
+    w.exec(`PRAGMA defer_foreign_keys=ON; DELETE FROM sale_items WHERE sale_id=(SELECT id FROM sales WHERE receipt_number='${last.receipt_number}'); DELETE FROM sales WHERE receipt_number='${last.receipt_number}'`)
+    const plan = await planOf(s, await s.imports.prepare(sales(await fileOf(rows))))
+    assert.deepEqual([plan.created, plan.present.count, plan.attached], [1, 3, { count: 1, rows: [{ rowNumber: 6, name: 'Night Cream', receipt: last.receipt_number }] }])
+  },
   async 'the first number stands far below: a line without one is refused all the same'(s) {
     const lines = Array.from({ length: 640 }, () => ',,Oat Soap,1,0.35')
     const id = await s.imports.prepare(sales(`receipt_number,sale_date,name,quantity,unit_price_usd\n${lines.join('\n')}\nR-1,2026-11-05 11:00,Oat Soap,1,0.35\n`))

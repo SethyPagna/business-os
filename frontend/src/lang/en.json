@@ -888,6 +888,7 @@
   "import_plan_same_file_counted": "What it wrote then is not written again.",
   "import_plan_same_file_sales": "If you confirm, sales without a receipt number are booked a second time.",
   "import_plan_present": "{count} receipt(s) are already in the shop and are left out",
+  "import_plan_attached": "{count} line(s) have no receipt number and count to the receipt above them. Is it right?",
   "sales_import_receipt_present": "Receipt {receipt} is already in the shop.",
   "sales_import_receipt_differs": "Receipt {receipt} is already in the shop with other content. Nothing was written. If it is another sale, change its number in the file, for example add the month.",
   "sales_import_sale_present": "This sale is already in the shop as receipt {receipt}, with the same time, products and prices. Nothing was written. If it is another sale, give it a receipt number in the file.",

@@ -63,6 +63,8 @@ for (const language of ['en', 'km'] as const) {
     const drawn = draw({ ...plan, sameFile: { id: 'job-1', at: '2026-12-27T17:30:00.000Z', by: 'Dara', [kind]: true } }, language)
     assert.ok(drawn.includes(packs[language][key]) && !drawn.includes(packs[language].import_plan_same_file_again), key)
   }
+  const attached = draw({ ...plan, attached: { count: 1, rows: [{ rowNumber: 6, name: 'Night Cream', receipt: '20261105-100000' }] } }, language)
+  assert.ok(attached.includes(packs[language].import_plan_attached.replace('{count}', '1')) && /6 · Night Cream → 20261105-100000/.test(attached.replace(/<!-- -->/g, '')), attached.slice(0, 800))
   const present = draw({ ...plan, present: { count: 60, rows: [{ rowNumber: 2, receipt: '20261105-100000' }] } }, language)
   assert.ok(present.includes(packs[language].import_plan_present.replace('{count}', '60')) && present.includes('20261105-100000') && present.includes(packs[language].import_plan_more.replace('{count}', '59')), present.slice(0, 600))
 }

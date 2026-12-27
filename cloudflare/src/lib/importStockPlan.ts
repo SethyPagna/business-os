@@ -38,6 +38,8 @@ export interface ImportPlan extends StockChangeSummary {
   refused: { count: number; rows: Array<{ rowNumber: number; identifier: string | null; code: string | null; params: unknown; message: string | null }> }
   /** A sales file only: the receipts the shop has already. They are left out. */
   present?: { count: number; rows: Array<{ rowNumber: number; receipt: string }> }
+  /** Lines of a sales file without a receipt number, with the new receipt they count to. */
+  attached?: { count: number; rows: Array<{ rowNumber: number; name: string; receipt: string }> }
   fields: ImportFieldChange[]
   unused: ImportFieldChange[]
 }
@@ -266,7 +268,7 @@ export async function planImport(db: D1Compat, job: ImportPlanJob, judged: Reado
       count: count('error'),
       rows: refusedRows.map((row) => ({ rowNumber: row.row_number, identifier: row.identifier, code: row.code, params: row.params ? parse(row.params) : null, message: row.message })),
     },
-    ...(job.type === 'sales' ? { present: await presentReceipts(db, job.id) } : {}),
+    ...(job.type === 'sales' ? { present: await presentReceipts(db, job.id), attached: await attachedLines(db, job.id) } : {}),
     fields: job.type === 'products' ? await planProductFields(db, job, judged) : [],
     unused: job.type === 'products' ? withJudgedRows(await planUnusedValues(db, job, judged), judged, (row) => (row.unused ?? []).map((entry) => ({ field: entry.field, from: entry.kept, to: entry.given }))) : [],
   }
@@ -278,6 +280,16 @@ async function presentReceipts(db: D1Compat, id: string): Promise<{ count: numbe
       WHERE job_id=@id AND phase='analyze' AND action='skip' AND json_extract(result_json,'$.code')='sales_import_receipt_present' ORDER BY row_number LIMIT ${SHOWN_REFUSED}`)
     .all<{ row_number: number; identifier: string | null; n: number }>({ id })
   return { count: Number(rows[0]?.n || 0), rows: rows.map((row) => ({ rowNumber: row.row_number, receipt: String(row.identifier ?? '') })) }
+}
+
+/** Lines without a receipt number, and the new receipt above them to which they are counted: a file sorted by product puts them below another one. */
+async function attachedLines(db: D1Compat, id: string): Promise<{ count: number; rows: Array<{ rowNumber: number; name: string; receipt: string }> }> {
+  const rows = await db.staging.prepare(`SELECT line.row_number, json_extract(line.data_json,'$._sales_group_key') AS receipt,
+      COALESCE(NULLIF(json_extract(line.data_json,'$.name'),''), NULLIF(json_extract(line.data_json,'$.product_name'),''), NULLIF(json_extract(line.data_json,'$.sku'),''), json_extract(line.data_json,'$.barcode')) AS name, COUNT(*) OVER () AS n
+    FROM import_job_source_rows line WHERE line.job_id=@id AND json_extract(line.data_json,'$._sales_group_key') IS NOT NULL
+      AND json_extract(line.data_json,'$._sales_group_key') IN (SELECT identifier FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action='create')
+    ORDER BY line.sequence LIMIT ${SHOWN_REFUSED}`).all<{ row_number: number; receipt: string; name: string | null; n: number }>({ id })
+  return { count: Number(rows[0]?.n || 0), rows: rows.map((row) => ({ rowNumber: row.row_number, name: String(row.name ?? ''), receipt: String(row.receipt) })) }
 }
 
 /** Rows whose own choice writes no product field, and rows that were judged again. */
