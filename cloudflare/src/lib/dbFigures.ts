@@ -1,6 +1,9 @@
 // The second check of a database copy (lib/dbCopy.ts): figures each database works out itself, with statements that do
-// not use the copy's page statement, so that a row or value left out on both sides still shows. A figure never leaves
-// the server: callers get only whether two databases agree, and a table's row count.
+// not use the copy's page statement, so that what that statement leaves out on both sides still shows. A figure never
+// leaves the server: callers get only whether two databases agree, and a table's row count.
+//
+// Not seen: what is left out through the lists both checks share (NOT_COPIED_ROWS, the table classes), a text or a blob
+// changed to another of the same length, and a change past the fourth decimal.
 
 import { type SqlDriver, type StmtResult, toSqlValue } from './sql/driver'
 import { SqlError } from './sql/errors'
