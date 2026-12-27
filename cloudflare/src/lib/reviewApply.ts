@@ -576,7 +576,9 @@ registerApplier('products', 'update', 'product', async (env, row, reviewer, wait
       .get<{ cost_price_usd: number | null; cost_price_khr: number | null; updated_at: string | null }>({ id })
     : null
   // Say which field somebody else changed since the request was made (updateRow's own guard stays the atomic backstop).
-  const clashes = await queuedProductEditClashes(env, Number(id), body)
+  const { clashes, stored } = await queuedProductEditClashes(env, Number(id), body)
+  if (body.seen && typeof body.seen === 'object') body.guard = stored
+  else delete body.guard
   if (clashes.length) throw new ProductMoneyWriteError('product_money_state_conflict', `Changed since this edit was requested: ${productClashSentence(clashes)}. Reject it and submit a new edit.`)
   const changes = await updateRow(env, 'products', id, body, plannedMoney ? costActor : undefined,
     legacyCostBefore ? { before: legacyCostBefore, actor: costActor } : undefined)

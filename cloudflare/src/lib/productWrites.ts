@@ -236,6 +236,12 @@ export function keepProductEditChanges(body: Record<string, unknown>, seen: Reco
 }
 
 const isJudgedField = (field: string) => field !== 'updated_at' && field !== 'stock_quantity'
+
+/** True when every column the edit writes has a before-value; otherwise it is judged by the row's time stamp. */
+export async function productEditIsCovered(env: Env, body: Record<string, unknown>, seen: Record<string, unknown>): Promise<boolean> {
+  const columns = await tableColumns(env, 'products')
+  return Object.keys(body).every((field) => !columns.has(field) || !isJudgedField(field) || owns(seen, field))
+}
 async function storedProductValues(env: Env, id: number, fields: string[]): Promise<Record<string, unknown> | null> {
   if (!fields.length) return null
   return await getDb(env).prepare(`SELECT ${fields.map((field) => `"${field}"`).join(', ')} FROM products WHERE id = @id`).get<Record<string, unknown>>({ id }) ?? null
@@ -309,7 +315,7 @@ export function productClashSentence(changes: ProductFieldChange[]): string {
 }
 
 /** A queued edit at approval time: the price plan's own before-image (the fields updateRow's guard compares) and the other seen fields. */
-export async function queuedProductEditClashes(env: Env, id: number, body: Record<string, unknown>): Promise<ProductFieldChange[]> {
+export async function queuedProductEditClashes(env: Env, id: number, body: Record<string, unknown>): Promise<{ clashes: ProductFieldChange[]; stored: Record<string, unknown> }> {
   const plan = readProductMoneyPlan(body)
   const priced: ProductFieldChange[] = []
   if (plan?.kind === 'update') {
@@ -319,8 +325,8 @@ export async function queuedProductEditClashes(env: Env, id: number, body: Recor
     if (current) for (const field of fields) if (current[field] !== before[field]) priced.push({ field, from: before[field], to: current[field] })
   }
   const seen = isRecord(body.seen) ? body.seen : {}
-  const { clashes: others } = await productFieldClashes(env, id, body, seen)
-  return [...priced, ...others.filter((change) => !priced.some((price) => price.field === change.field))]
+  const { clashes: others, stored } = await productFieldClashes(env, id, body, seen)
+  return { clashes: [...priced, ...others.filter((change) => !priced.some((price) => price.field === change.field))], stored }
 }
 
 export const PRODUCT_SKIP_KEYS = new Set([
@@ -718,14 +724,16 @@ export async function updateRow(env: Env, table: string, id: string | number, bo
   const keys = Object.keys(payload).filter((key) => columns.has(key))
   if (!keys.length) return 0
   const assignments = keys.map((key) => `"${key}" = ?`).join(', ')
-  // The fields the person saw, never updated_at: a sale moves the stamp, and a queued edit could then never be approved.
-  const beforeKeys = moneyPlan ? [...moneyFields(moneyPlan.version), 'name'] as const : []
+  // body.guard is the server's own (never a client's): every written field has a before-value, so the row's time stamp is not
+  // compared (a sale moves it). Without before-values (an older page) the stamp stays the guard.
+  const judged = table === 'products' && isRecord(body.guard)
+  const beforeKeys = moneyPlan ? [...moneyFields(moneyPlan.version), 'name', ...(judged ? [] : ['updated_at' as const])] as const : []
   if (legacyCostWrite && (table !== 'products' || moneyPlan || costOverrideActor)) invalidMoneyPlan()
   const legacyGuardKeys = ['cost_price_usd', 'cost_price_khr', 'updated_at'] as const
   const legacyGuard = legacyCostWrite ? legacyGuardKeys.map(field => ` AND "${field}" IS ?`).join('') : ''
   const guard = moneyPlan ? beforeKeys.map(field => ` AND "${field}" IS ?`).join('') : ''
-  // body.guard is the route's own (never a client's): the stored values the edit was judged against, still required at the write.
-  const held = table === 'products' && isRecord(body.guard) ? Object.entries(body.guard).filter(([field]) => columns.has(field)) : []
+  // The stored values the edit was judged against, still required at the write.
+  const held = judged ? Object.entries(body.guard as Record<string, unknown>).filter(([field]) => columns.has(field)) : []
   const heldGuard = held.map(([field]) => ` AND "${field}" IS ?`).join('')
   const updateSql = `UPDATE "${table}" SET ${assignments} WHERE id = ?${guard}${legacyGuard}${heldGuard}`
   const updateParams = [...keys.map((key) => payload[key]), id, ...(moneyPlan ? beforeKeys.map(field => moneyPlan.before![field]) : []), ...(legacyCostWrite ? legacyGuardKeys.map(field => legacyCostWrite.before[field]) : []), ...held.map(([, value]) => value)]
@@ -751,7 +759,7 @@ export async function updateRow(env: Env, table: string, id: string | number, bo
     const guardGroup = (name: string, members: Record<string, unknown>[]) => env.DB.prepare(`SELECT CASE WHEN
       (SELECT COUNT(*) FROM products WHERE name_key=? AND is_active=1)=?
       AND NOT EXISTS (SELECT 1 FROM json_each(?) expected WHERE NOT EXISTS (
-        SELECT 1 FROM products p WHERE ${joinBalanced(groupColumns.filter(key => key !== 'updated_at' && key !== 'stock_quantity').map(key => `p."${key}" IS json_extract(expected.value,'$.${key}')`))}
+        SELECT 1 FROM products p WHERE ${joinBalanced(groupColumns.filter(key => !judged || (key !== 'updated_at' && key !== 'stock_quantity')).map(key => `p."${key}" IS json_extract(expected.value,'$.${key}')`))}
       )) THEN 1 ELSE json('product_money_state_conflict') END`)
       .bind(name.toLowerCase(), members.length, JSON.stringify(members))
     try {

@@ -275,7 +275,7 @@ import {
 } from '../lib/productWrites'
 import { actorSnapshot, actorId } from '../lib/actorSnapshot'
 import { branchRedirectTarget } from '../lib/branchRedirectWrite'
-import { createProductWithInitialStock, productCreateDestination, productCreateErrorResponse, prepareProductMoneyWrite, readProductMoneyPlan, ProductMoneyWriteError, PRODUCT_MONEY_PLAN, PRODUCT_MONEY_VERSION, keepProductEditChanges, productFieldClashes, productClashSentence, keepRestorableProductFields, seenFromOwnLastEdit, type ProductFieldChange } from '../lib/productWrites'
+import { createProductWithInitialStock, productCreateDestination, productCreateErrorResponse, prepareProductMoneyWrite, readProductMoneyPlan, ProductMoneyWriteError, PRODUCT_MONEY_PLAN, PRODUCT_MONEY_VERSION, keepProductEditChanges, productFieldClashes, productClashSentence, keepRestorableProductFields, seenFromOwnLastEdit, productEditIsCovered, type ProductFieldChange } from '../lib/productWrites'
 export {
   PRODUCT_SKIP_KEYS, nowIso, tableColumns, clampNegativeStockQuantity,
   cleanPayload, insertRow, updateRow, syncProductImageGallery, defaultBranchId,
@@ -3168,9 +3168,11 @@ app.put('/:id', async (c) => {
       return c.json({ success: false, code: 'write_conflict', conflict: true, entity: 'product', error: `Somebody else changed: ${productClashSentence(clashes)}. Nothing was saved.`,
         changed: clashes, current, actualUpdatedAt: current?.updated_at ?? null }, 409)
     }
-    stillHeld = judged.stored
+    // A field written without a before-value leaves the time stamp as the only guard.
+    if (await productEditIsCovered(c.env, body, body.seen as Record<string, unknown>)) stillHeld = judged.stored
+    else delete body.seen
   }
-  const expectedProductUpdatedAt = seen || restoring ? null : getExpectedUpdatedAt(body)
+  const expectedProductUpdatedAt = stillHeld ? null : getExpectedUpdatedAt(body)
   if (expectedProductUpdatedAt) {
     const currentForConflict = await getDb(c.env)
       .prepare('SELECT id, name, barcode, updated_at FROM products WHERE id = @id')

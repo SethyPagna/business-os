@@ -76,14 +76,24 @@ const form = (opened, edits) => ({ ...opened, ...edits, expectedUpdatedAt: opene
     return queued.json.pendingActionId
   }
   const approve = (pending) => send(reviews, 'POST', `/${pending}/approve`, {})
-  for (const [id, withSeen] of [[5, true], [6, false]]) {
-    product(id)
-    const pending = await queue(id, { selling_price_usd: 3, description: 'Black' }, withSeen)
-    sell(id)
-    res = await approve(pending)
-    assert.equal(res.status, 200, JSON.stringify(res.json))
-    assert.deepEqual([row(id).selling_price_usd, row(id).description, row(id).stock_quantity], [3, 'Black', 8])
-  }
+  product(5)
+  let waiting = await queue(5, { selling_price_usd: 3, description: 'Black' }, true)
+  sell(5)
+  res = await approve(waiting)
+  assert.equal(res.status, 200, JSON.stringify(res.json))
+  assert.deepEqual([row(5).selling_price_usd, row(5).description, row(5).stock_quantity], [3, 'Black', 8])
+  // Saved by an older page, with no before-values: the time stamp stays the guard, so nothing is overwritten unseen.
+  product(6)
+  waiting = await queue(6, { description: 'Black' }, false)
+  otherPerson(6, "category='Theirs'")
+  res = await approve(waiting)
+  assert.equal(res.status, 409, JSON.stringify(res.json))
+  assert.deepEqual([row(6).description, row(6).category], ['Green', 'Theirs'])
+  // A page that sends a before-value for only some fields is judged by the stamp too.
+  const partial = product(10)
+  sell(10)
+  res = await send(h.app, 'PUT', '/10', { description: 'Black', category: 'Tea', expectedUpdatedAt: partial.updated_at, seen: { description: 'Green' } })
+  assert.equal(res.status, 409, JSON.stringify(res.json))
   product(7)
   let pending = await queue(7, { selling_price_usd: 3 }, true)
   otherPerson(7, 'selling_price_usd=5')
