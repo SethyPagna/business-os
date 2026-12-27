@@ -67,6 +67,7 @@ import { reapStalledImportJobs } from './routes/importJobs'
 import { ReportMoneyPrecisionError, reportMoneyHttpError } from './lib/reportMoneyPrecision'
 import { productStockGuardError } from './lib/productStockGuard'
 import { ADMIN_DOCUMENT_REWRITES, APP_DOCUMENT_ROUTES, shouldRewriteAdminDocument } from './lib/adminDocumentIdentity'
+import { documentAssetRequest, documentRewrites, identityTag, isAppPageRequest, MANIFEST_ROUTES, resolveClientIdentity, shopOriginFrom, shouldRewriteAppDocument, withIdentityTag, type DocumentElementRewrite } from './lib/documentIdentity'
 import { robotsTxt, sitemapXml } from './lib/publicSeo'
 import { broadcastHubStub } from './durable-objects/broadcastHub'
 import { originGuard } from './lib/originGuard'
@@ -393,20 +394,15 @@ app.use('/api/*', originGuard) // F4: refuse cross-site writes before any body, 
 // G4: the app document itself, for the SPA routes wrangler.toml's
 // run_worker_first sends here.
 //
-// One built index.html serves both hosts with a storefront-first <head> and
-// an inline script that swaps in the admin identity before first paint. On
-// iOS that script is not always early enough: Add to Home Screen can read the
-// raw HTML, so installing the ADMIN app could produce a home-screen icon
-// called Leang Beauty pointing at the storefront manifest. Rewriting the tags
-// here means the bytes iOS reads are already correct, on every SPA route
-// someone can be sitting on when they install, without touching index.html or
-// the storefront host.
+// One built index.html serves every deployment and names no shop. The identity
+// from [vars] is written into the bytes here (lib/documentIdentity.ts), because
+// iOS Add to Home Screen and link previews read them before any script runs.
 //
 // Registered ABOVE the body-guard/seeding middleware on purpose: a static
 // document must not carry a D1 bootstrap, and Hono runs matched handlers in
 // registration order, so this terminal handler keeps the security headers set
 // above and skips everything below. Anything it cannot rewrite -- a 304, a
-// non-HTML response, the storefront host -- is passed through untouched.
+// non-HTML response -- is passed through untouched.
 const APP_DOCUMENT_CACHE_CONTROL = 'public, max-age=0, must-revalidate'
 
 async function serveAppDocument(c: Context<{ Bindings: Env }>): Promise<Response> {
@@ -415,7 +411,20 @@ async function serveAppDocument(c: Context<{ Bindings: Env }>): Promise<Response
   // whose [assets] block has no binding; say so instead of serving a 404 page.
   if (!assets) return c.text('Static assets are not bound to this Worker deployment.', 503)
 
-  let response = await assets.fetch(c.req.raw)
+  // The document step: who this deployment is. The document itself must never
+  // depend on it, so anything in it that fails leaves the asset layer's answer
+  // exactly as produced.
+  let request = c.req.raw
+  let step: { tag: string; rules: DocumentElementRewrite[] } | null = null
+  try {
+    const identity = resolveClientIdentity(c.env)
+    const shopOrigin = shopOriginFrom(c.env.BUSINESS_OS_PUBLIC_URL, c.req.url)
+    const tag = identityTag(identity, shopOrigin)
+    const rules = documentRewrites({ identity, shopOrigin, hostname: new URL(c.req.url).hostname })
+    request = documentAssetRequest(c.req.raw, tag)
+    step = { tag, rules }
+  } catch { /* serve the file as it is */ }
+  let response = await assets.fetch(request)
   // Workers Assets normalises an app document with a redirect of its own:
   // /index.html answers 301 -> / (html_handling). Passing that redirect
   // through is what blanked the app on Sep 17. The service worker
@@ -424,40 +433,40 @@ async function serveAppDocument(c: Context<{ Bindings: Env }>): Promise<Response
   // NAVIGATION request is a network error by spec -- the owner saw "the
   // response served by the service worker has redirections" and a blank
   // page that survived every reload, because the poison was in the cache.
-  // Following it here means no client can store a redirected app document
-  // in the first place. One hop only, same origin only.
+  // Following it here means no 301 of the asset layer reaches a browser and no
+  // client can store a redirected app document. One hop only, same origin only.
   if (response.status >= 300 && response.status < 400) {
     const location = response.headers.get('location')
     const origin = new URL(c.req.url).origin
     const target = location ? new URL(location, c.req.url) : null
     if (target && target.origin === origin) {
-      response = await assets.fetch(new Request(target.toString(), c.req.raw))
+      response = await assets.fetch(new Request(target.toString(), request))
     }
   }
-  const shouldRewrite = shouldRewriteAdminDocument({
-    hostname: new URL(c.req.url).hostname,
-    method: c.req.method,
-    accept: c.req.header('accept'),
-    contentType: response.headers.get('content-type'),
-    ok: response.ok,
-  })
-  // The storefront, a HEAD probe, a 304, an error page: returned exactly as
-  // the asset layer produced it, with no body handling at all.
-  if (!shouldRewrite) return response
+  // A route such as /pos is no file: with not_found_handling "none" the asset
+  // layer answers 404 and the app document is the one at '/'.
+  if (response.status === 404) response = await assets.fetch(new Request(new URL('/', c.req.url), request))
+  if (!step) return response
 
-  // Everything from here on is best-effort identity polish. The document
-  // itself must never depend on it: before this handler existed the asset
-  // layer answered these routes on its own, and a throw here would turn the
-  // storefront's front page into Hono's JSON 500. So any failure in the
-  // rewrite set-up hands back the asset response exactly as produced.
   try {
-    return rewriteAdminDocument(response)
+    if (response.status === 304) return withIdentityTag(response, step.tag)
+    const shouldRewrite = shouldRewriteAppDocument({
+      method: c.req.method,
+      accept: c.req.header('accept'),
+      contentType: response.headers.get('content-type'),
+      ok: response.ok,
+    })
+    // A HEAD probe, an error page: returned exactly as the asset layer produced
+    // it, with no body handling at all.
+    if (!shouldRewrite) return response
+    return rewriteAppDocument(withIdentityTag(response, step.tag), step.rules)
   } catch {
+    // A throw here would turn the storefront's front page into Hono's JSON 500.
     return response
   }
 }
 
-function rewriteAdminDocument(response: Response): Response {
+function rewriteAppDocument(response: Response, rules: DocumentElementRewrite[]): Response {
   const headers = new Headers(response.headers)
   // The rewritten body has a different length, and the asset layer already
   // set one for the original.
@@ -475,7 +484,7 @@ function rewriteAdminDocument(response: Response): Response {
   // materialising it. It also cannot touch the inline bootstrap script, which
   // names the same URLs inside quoted selectors -- those are text, not tags.
   let rewriter = new HTMLRewriter()
-  for (const rule of ADMIN_DOCUMENT_REWRITES) rewriter = rewriter.on(rule.selector, { element: rule.element })
+  for (const rule of rules) rewriter = rewriter.on(rule.selector, { element: rule.element })
   return rewriter.transform(new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -487,6 +496,16 @@ function rewriteAdminDocument(response: Response): Response {
 // paths, and a HEAD that fell through to Hono's 404 would report the app's
 // own pages as missing.
 for (const route of APP_DOCUMENT_ROUTES) app.on(['GET', 'HEAD'], route, serveAppDocument)
+
+// The install manifests carry the configured names and the shop's icons, so the
+// Worker builds them instead of the asset layer serving a fixed file.
+for (const [route, manifest] of Object.entries(MANIFEST_ROUTES)) {
+  app.on(['GET', 'HEAD'], route, (c) => c.body(
+    `${JSON.stringify(manifest(resolveClientIdentity(c.env)), null, 2)}\n`,
+    200,
+    { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': APP_DOCUMENT_CACHE_CONTROL },
+  ))
+}
 
 // Sep 17 outage. [assets] sets not_found_handling = "single-page-application",
 // which is right for app ROUTES and catastrophic for hashed build chunks: a
@@ -531,6 +550,19 @@ app.on(['GET', 'HEAD'], '/sitemap.xml', (c) => {
   const body = sitemapXml(url.hostname, url.origin)
   if (body === null) return c.notFound()
   return c.body(body, 200, { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': PUBLIC_SEO_CACHE_CONTROL })
+})
+
+// A typed or mistyped address: no route above, no asset file. With
+// not_found_handling "none" the asset layer sends it here, and only a page
+// request gets the app document (lib/documentRoutes.ts); the rest stays a 404.
+app.on(['GET', 'HEAD'], '*', async (c, next) => {
+  const page = isAppPageRequest({
+    method: c.req.method,
+    path: c.req.path,
+    fetchMode: c.req.header('sec-fetch-mode'),
+    accept: c.req.header('accept'),
+  })
+  return page ? serveAppDocument(c) : next()
 })
 
 // Security headers must wrap every early response. Public small envelopes are
