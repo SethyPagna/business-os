@@ -7,7 +7,7 @@
 //      A change no version announced (an import still running, a version not seen yet) and a new low-stock line are in it too.
 //   4. The database raises the order's version itself (migration 0340): a price, a stock move, a photo or a cost keeps the order; a name, a parent, a removal, a discount, a category ends it, whoever
 //      wrote it and whether or not a version was raised. Without that row the order is kept under the products version, with the same answers.
-//   5. A database without the index answers as before, and says so in the log.
+//   5. A database without the index answers as before, and says so in the log. While a backup is put back, every list is what the table holds at that moment.
 //   6. Controls: a kept order that forgets the products version, which products are promoted, the stamp or the clock is caught.
 //
 // Run: node scripts/test-products-list-walk-route-pure.cjs
@@ -16,6 +16,10 @@ const assert = require('node:assert/strict')
 const { createInvApp } = require('./harness/inv-app.cjs')
 
 const NAMES = ['Rose Serum', 'rose serum', ' Rose Serum ', 'Aloe Gel', 'ក្រែមលាបមុខ', 'ក្រែមលាបមុខ ', 'សាប៊ូ', 'Éclat', 'éclat', 'Zinc', 'Balm', 'Mask', '😀 Kit', 'Ｗide']
+const RealDate = Date
+const utcAt = (ms) => new RealDate(ms).toISOString().replace('T', ' ').slice(0, 19)
+// The clock of the Worker stands still at one moment.
+const clockAt = (ms) => { globalThis.Date = class extends RealDate { constructor(...args) { if (args.length) super(...args); else super(ms) } static now() { return ms } } }
 const utc = (seconds) => new Date(Date.now() + seconds * 1000).toISOString().replace('T', ' ').slice(0, 19)
 
 function world(sourceEdits = {}) {
@@ -166,6 +170,51 @@ async function main() {
   assert.deepEqual(await begins(app, fresh, 22, false), { moved: true, right: true }, 'and one that an import wrote without raising a version')
   console.log('ok  a discount that begins by the clock ends the kept order')
 
+  // The clock, to the part of a second: a list ranked in the last second of a discount, and one whose ranking runs while a discount begins. Neither is kept as it is.
+  const lastSecond = async (application, freshly, slow) => {
+    const at = Math.ceil(RealDate.now() / 1000) * 1000 + 5000, { batch } = application.env.DB
+    const save = (value) => application.raw.db.prepare(`UPDATE products SET discount_enabled = 1, discount_type = 'percent', discount_percent = 20, discount_starts_at = ?, discount_ends_at = ? WHERE id = 74`).run(...(slow ? [value, null] : [null, value]))
+    save(utcAt(at))
+    try {
+      clockAt(at + (slow ? -500 : 270))
+      application.clearCaches()
+      if (slow) application.env.DB.batch = async (statements) => { const answers = await batch(statements); if (statements.some((one) => WALK.test(one.sql))) clockAt(at + 400); return answers }
+      const within = await application.get(url(LISTS[0]))
+      application.env.DB.batch = batch
+      clockAt(at + 3000)
+      const later = await application.get(url(LISTS[0])), truth = await freshly(LISTS[0])
+      assert.notEqual(within.text, truth.text, 'the discount moves the list')
+      return later.text === truth.text
+    } finally { application.env.DB.batch = batch; globalThis.Date = RealDate; application.raw.db.exec('UPDATE products SET discount_enabled = 0, discount_starts_at = NULL, discount_ends_at = NULL WHERE id = 74') }
+  }
+  assert.ok(await lastSecond(app, fresh, false), 'a discount that ends by the clock gives its place back')
+  assert.ok(await lastSecond(app, fresh, true), 'a discount that begins while the list is ranked is in front at the next request')
+  console.log('ok  a list ranked in the last second of a discount, or while one begins, is not kept past that moment')
+
+  // A write that lands between two reads of one request is in the next list.
+  const between = async (application, freshly) => {
+    const right = [], { batch, prepare } = application.env.DB
+    const rename = (id, name) => application.raw.db.prepare('UPDATE products SET name = ? WHERE id = ?').run(name, id)
+    let done = false
+    const once = (id, name) => { if (!done) { done = true; rename(id, name) } }
+    const PLANTS = {
+      'after the order': () => { application.env.DB.batch = async (statements) => { const answers = await batch(statements); if (statements.some((one) => WALK.test(one.sql))) once(20, 'Aac planted'); return answers } },
+      'before the page rows': () => { application.env.DB.prepare = (text) => { if (/AS starts/.test(text)) once(21, 'Aad planted'); return prepare(text) } },
+    }
+    for (const plant of Object.values(PLANTS)) {
+      application.clearCaches()
+      done = false
+      plant()
+      await application.get(url(LISTS[0]))
+      Object.assign(application.env.DB, { batch, prepare })
+      assert.ok(done, 'the write landed inside the request')
+      right.push((await application.get(url(LISTS[0]))).text === (await freshly(LISTS[0])).text)
+    }
+    return right.every(Boolean)
+  }
+  assert.ok(await between(app, fresh), 'a write inside a request is in the next list')
+  console.log('ok  a write that lands between two reads of one request is in the next list')
+
   // A kept order that the versions do not know to be old: a product written by an import that is still running, and a family that is gone. Every list and the till's opening show the truth at once.
   const unannounced = async (application, freshly, stamped = true) => {
     const right = []
@@ -267,6 +316,37 @@ async function main() {
   assert.deepEqual(await keeps(unstamped), [1, 1, 1, 1, 1], 'each save ranks again')
   console.log(`ok  without the stamp: the same ${kinds} kinds of change, a new product and a family that is gone; a price ranks again`)
 
+  // A backup is put back: the products are gone and come back in parts, not in the order of their ids, and a till asks in between.
+  const restoring = async (application, freshly) => {
+    const { db } = application.raw, right = []
+    const ask = async () => { for (const list of [LISTS[0], LISTS[2]]) right.push((await application.get(url(list))).text === (await freshly(list)).text) }
+    // Without stock, because a product with stock is never deleted here.
+    application.seedStockFixture(db, () => db.exec('UPDATE branch_stock SET quantity = 0; UPDATE products SET stock_quantity = 0'))
+    application.clearCaches()
+    await ask()
+    const rows = db.prepare('SELECT * FROM products ORDER BY id DESC').all(), columns = Object.keys(rows[0])
+    application.seedStockFixture(db, () => {
+      db.prepare("INSERT OR REPLACE INTO system_flags(key,value) VALUES('maintenance',?)").run(JSON.stringify({ mode: 'restore', phase: 'deleting' }))
+      db.exec('DELETE FROM branch_stock; DELETE FROM products')
+    })
+    await ask()
+    const back = db.prepare(`INSERT INTO products(${columns.join(',')}) VALUES(${columns.map(() => '?').join(',')})`)
+    for (const part of [rows.slice(0, 40), rows.slice(40, 70), rows.slice(70)]) {
+      application.seedStockFixture(db, () => { for (const row of part) back.run(...columns.map((column) => row[column])) })
+      await ask(); await ask()
+    }
+    db.exec("DELETE FROM system_flags WHERE key = 'maintenance'")
+    await ask(); await ask()
+    return right.every(Boolean)
+  }
+  for (const stamped of [true, false]) {
+    const restored = world()
+    restored.setSwitch('catalog_ranked_scope', 'on'); restored.setSwitch('products_list_walk', 'on')
+    if (!stamped) restored.raw.db.exec("DELETE FROM system_flags WHERE key = 'product_list_stamp'")
+    assert.ok(await restoring(restored, freshOf(restored)), `a list read during a restore ${stamped ? 'with' : 'without'} the stamp`)
+  }
+  console.log('ok  while a backup is put back, every list is what the table holds')
+
   // 6. controls
   const CONTROLS = {
     'the kept order forgets the products version': { 'lib/rankedScope.ts': [["cacheKeyRequest(url.toString(), scope.versions, scope.identity)", "cacheKeyRequest(url.toString(), 'v', scope.identity)"]] },
@@ -275,14 +355,23 @@ async function main() {
     'a Low list forgets the low-stock line': { 'routes/products.ts': [[':line:${line.enabled ? 1 : 0}:${line.mode}:${line.threshold}`', '`']] },
     'a Low list is filtered with a second read of the line': { 'routes/products.ts': [['options.lowStock ?? loadLowStockConfig(env)', 'loadLowStockConfig(env)']] },
     'a stamped order takes the next beginning from an older read': { 'routes/products.ts': [['const edge = stamped ? null : readPromotionEdge(scope, nextEdge)', 'const edge = readPromotionEdge(scope, nextEdge)']] },
+    'a restore does not count': { 'lib/productListOrder.ts': [["WHERE key = 'product_list_stamp' AND NOT ${IN_RESTORE}", "WHERE key = 'product_list_stamp'"]] },
+    'a restore does not count without the stamp': { 'lib/productListOrder.ts': [['CASE WHEN ${IN_RESTORE} THEN NULL', 'CASE WHEN 0 THEN NULL']] },
+    'an order that nothing proves is kept': { 'lib/rankedScope.ts': [['if (key && window.proof !== null) {', 'if (key) {']], 'routes/products.ts': [['proof !== null && proof === ranked.proof', 'proof === ranked.proof']] },
+    'the last second of a discount is forgotten': { 'lib/rankedScope.ts': [["${dayBoundSql('discount_ends_at', 'over')} >= datetime", "${dayBoundSql('discount_ends_at', 'over')} > datetime"]] },
+    'the edge has a clock of its own': { 'routes/products.ts': [["typeof promoNow === 'string' ? new Date(`${promoNow.replace(' ', 'T')}Z`) : undefined", 'undefined']] },
+    'the stamp is read after the order': { 'routes/products.ts': [['    return walked ?? {', '    if (walked) walked.proof = await readListProof(opts.db, stamped)\n    return walked ?? {']] },
     'the kept order forgets the clock': { 'lib/rankedScope.ts': [["return entry.edgeAt === null || (typeof entry.edgeAt === 'string' && now < utcDate(entry.edgeAt))", 'return true']] },
   }
   for (const [label, edits] of Object.entries(CONTROLS)) {
     const wrong = world(edits)
     wrong.setSwitch('catalog_ranked_scope', 'on'); wrong.setSwitch('products_list_walk', 'on')
     let caught
-    if (/products version/.test(label)) wrong.raw.db.exec("DELETE FROM system_flags WHERE key = 'product_list_stamp'")
+    if (/products version|without the stamp/.test(label)) wrong.raw.db.exec("DELETE FROM system_flags WHERE key = 'product_list_stamp'")
     if (/promoted/.test(label)) caught = !(await fine(wrong, freshOf(wrong)))
+    else if (/restore|nothing proves/.test(label)) caught = !(await restoring(wrong, freshOf(wrong)))
+    else if (/last second|clock of its own/.test(label)) caught = !(await lastSecond(wrong, freshOf(wrong), /own/.test(label)))
+    else if (/after the order/.test(label)) caught = !(await between(wrong, freshOf(wrong)))
     else if (/prove itself/.test(label)) caught = !(await unannounced(wrong, freshOf(wrong)))
     else if (/Low list/.test(label)) caught = !(await lowLine(wrong, freshOf(wrong)))
     else if (/older read/.test(label)) caught = !(await begins(wrong, freshOf(wrong), 22, false)).right
