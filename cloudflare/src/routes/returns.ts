@@ -2889,13 +2889,12 @@ app.post('/supplier', async (c) => {
     const amount = Number(value)
     return Number.isFinite(amount) ? amount : 'invalid'
   }
-  const sentCompensationUsd = compensation(body.supplier_compensation_usd, defaultCompensationUsd)
-  // The window knows the product's own cost, not what these dates cost. A refund of the whole cost it showed (loss 0.00) is the whole cost of the dates.
-  const refundsWholeCost = ['refund', 'credit'].includes(settlement) && typeof sentCompensationUsd === 'number' && sentCostUsd !== null && Math.abs(sentCompensationUsd - sentCostUsd) < 0.005
-  const supplierCompensationUsd = refundsWholeCost ? defaultCompensationUsd : sentCompensationUsd
+  const supplierCompensationUsd = compensation(body.supplier_compensation_usd, defaultCompensationUsd)
   const supplierCompensationKhr = compensation(body.supplier_compensation_khr, defaultCompensationKhr)
   if (supplierCompensationUsd === 'invalid' || supplierCompensationKhr === 'invalid') return c.json({ error: 'Invalid supplier compensation', code: 'invalid_supplier_compensation' }, 400)
-  const supplierLossUsd = totalCostUsd === null || supplierCompensationUsd === null ? null : Math.max(0, Number((totalCostUsd - supplierCompensationUsd).toFixed(2)))
+  // The refund is the supplier's money: saved as sent. The window knows the product's own cost, not what these dates cost: a loss it showed as 0.00 stays 0.00.
+  const showedNoLoss = supplierCompensationUsd !== null && sentCostUsd !== null && supplierCompensationUsd > sentCostUsd - 0.005
+  const supplierLossUsd = totalCostUsd === null || supplierCompensationUsd === null ? null : showedNoLoss ? 0 : Math.max(0, Number((totalCostUsd - supplierCompensationUsd).toFixed(2)))
   const supplierLossKhr = totalCostKhr === null || supplierCompensationKhr === null ? null : Math.max(0, Math.round(totalCostKhr - supplierCompensationKhr))
 
   // SRET-YYYYMMDD-HHMMSS, same convention as the customer-return path above.
