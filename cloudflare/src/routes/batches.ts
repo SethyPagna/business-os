@@ -181,9 +181,11 @@ app.get('/', async (c) => {
   // terms: unit cost and paid/credit state stay with the roles that manage
   // purchasing. Same name-only supplier rule batches follow everywhere.
   const moneyBlind = getActionTier(user, 'inventory', 'view') !== 'full' && !hasPermission(user, 'pos') && getActionTier(user, 'sales', 'view') !== 'full'
+  // Whether the date names a supplier at all, for a till or stock page that is not sent the name (utils/stockSessionDraft.ts).
+  const listed = (batches as Array<Record<string, unknown>>).map((batch) => ({ ...batch, source_known: Boolean(String(batch.supplier_name ?? '').trim()) }))
   const payload = moneyBlind
-    ? (batches as Array<Record<string, unknown>>).map(({ unit_cost_usd: _c, payment_status: _p, credit_due_date: _d, ...rest }) => rest)
-    : batches
+    ? listed.map(({ unit_cost_usd: _c, payment_status: _p, credit_due_date: _d, ...rest }: Record<string, unknown>) => rest)
+    : listed
   return c.json({ batches: payload, known_positive_quantity: knownPositiveQuantity })
 })
 
