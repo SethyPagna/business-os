@@ -8,12 +8,12 @@ const assert = require('node:assert/strict')
 const { bootWorld, ORIGIN } = require('./read-budget/world.cjs')
 
 const QUOTE = ['gross_usd', 'product_discount_usd', 'manual_discount_usd', 'total_usd', 'total_khr']
-const day = (offset) => new Date(Date.now() + 7 * 3600e3 + offset * 86400e3).toISOString().slice(0, 10)
 let seq = 0
 const uid = (label) => `ended-${label}-${Date.now()}-${++seq}`
 
 async function main() {
   const world = await bootWorld({ tier: 'paid' })
+  const day = (offset) => new Date(Date.parse(world.ctx.anchorDate + 'T00:00:00Z') + offset * 86400e3).toISOString().slice(0, 10)
   try {
     const lots = await world.all(`SELECT b.variant_product_id AS pid, b.id AS batch, p.selling_price_usd AS price FROM branch_batch_stock s JOIN product_batches b ON b.id = s.batch_id
       JOIN products p ON p.id = b.variant_product_id AND p.is_active = 1 AND COALESCE(p.discount_enabled, 0) = 0 AND p.selling_price_usd >= 5 WHERE s.branch_id = 1 AND s.quantity >= 5 GROUP BY b.variant_product_id ORDER BY b.id LIMIT 4`)

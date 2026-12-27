@@ -134,12 +134,12 @@ const cursorBody = (mod, options, filters, page, pageSize, cursor) => keyset.rea
 const OFF = {}
 const ON = { filterSets: true }
 
-// Digests of every statement the builder made for these filters at the base commit 4e0ff6952 (before the switch), computed from that commit's source: OFF must stay equal to them.
+// Digests of every statement the builder made for these filters before the switch (4e0ff6952), with release 45's rule of what counts as Out: with the older rule put back, all of them equal that commit's. OFF must stay equal to them.
 const GOLDEN = [
-  [{}, '4243fbf50f2c5269'], [{ search: 'a' }, '02322f8e3a7e1def'], [{ search: 'Cream', view: 'in' }, 'c520763c950e7fbb'], [{ search: '៨៨០២០០០០០០០៣៥', view: 'out', branchId: 1 }, '10060a9ed353f609'],
-  [{ supplierId: 71 }, '3d5a16d22228bc11'], [{ supplierId: 71, view: 'in', branchId: 1, startDate: '2026-10-02', endDate: '2026-10-06' }, '9c0a2e7b8c376837'],
-  [{ search: 'Fs ', supplierId: 72, view: 'out', startTime: '09:00', endTime: '18:00' }, '6446e8eebaf8664f'], [{ branchId: 2, view: 'out' }, '05690237774fccbb'], [{ productId: 9201 }, 'edd3b4a8feecacd4'],
-  [{ movementId: 5, search: 'x' }, '5e2c009933c8e408'],
+  [{}, '7e5da4669f2b11e6'], [{ search: 'a' }, '8c252d4c3f33eb92'], [{ search: 'Cream', view: 'in' }, '0179159d7ec0b17e'], [{ search: '៨៨០២០០០០០០០៣៥', view: 'out', branchId: 1 }, '47efe309fb20baee'],
+  [{ supplierId: 71 }, '87146c1978f5c965'], [{ supplierId: 71, view: 'in', branchId: 1, startDate: '2026-10-02', endDate: '2026-10-06' }, 'e7a54b4f79dd539b'],
+  [{ search: 'Fs ', supplierId: 72, view: 'out', startTime: '09:00', endTime: '18:00' }, '6bb1f5d72e1a7653'], [{ branchId: 2, view: 'out' }, '0853b20098c7b8ee'], [{ productId: 9201 }, '9ee74284026e4035'],
+  [{ movementId: 5, search: 'x' }, '01ede1faed39d007'],
 ]
 const offDigest = (mod, filters) => {
   const q = mod.buildStockLedgerQuery(filters)

@@ -44,7 +44,11 @@ const tests = [
   }],
   ['the write still rides in the atomic stock transaction with the CHECK-constraint refusal mapped to a 409', () => {
     const route = text.slice(end, text.indexOf("app.patch('/:id/customer'", end))
-    assert.match(route, /executeStockTransaction\(db, statements, 'retry'\)/)
+    // executeGoodsMove hands the statements to executeStockTransaction, with those that bring a removed product back beside them.
+    assert.match(route, /executeGoodsMove\(db, statements, \{ user, policy: 'retry', \.\.\.goods \}\)/)
+    const goodsMove = fs.readFileSync(path.join(SRC, 'lib', 'removedProducts.ts'), 'utf8')
+    assert.match(goodsMove, /const all = \[[^\]]*\.\.\.statements\.slice\(0, at\)[^;]*\.\.\.statements\.slice\(at\)/)
+    assert.match(goodsMove, /executeStockTransaction\(db, all, move\.policy\)/)
     assert.match(route, /CHECK constraint\|constraint failed/)
     assert.match(route, /code: 'stock_conflict'/)
   }],

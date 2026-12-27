@@ -135,7 +135,7 @@ async function main() {
     assert.equal(next.cache, 'miss', 'a dismissal advances the version')
     assert.ok(!next.clusters.some((c) => c.type === grp.type && c.value === grp.value), 'the dismissed group is gone')
     await dups(world)
-    const removable = (await world.all('SELECT p.id FROM products p WHERE p.is_active = 1 AND p.stock_quantity = 0 AND NOT EXISTS (SELECT 1 FROM branch_stock b WHERE b.product_id = p.id AND b.quantity <> 0) AND p.id IN (SELECT value FROM json_each(?)) LIMIT 1',
+    const removable = (await world.all('SELECT p.id FROM products p WHERE p.is_active = 1 AND p.stock_quantity = 0 AND NOT EXISTS (SELECT 1 FROM branch_stock b WHERE b.product_id = p.id AND b.quantity <> 0) AND p.id IN (SELECT value FROM json_each(?)) AND p.id NOT IN (SELECT si.product_id FROM sales s JOIN sale_items si ON si.sale_id = s.id WHERE s.sale_status IN (\'awaiting_payment\',\'awaiting_delivery\')) LIMIT 1',
       JSON.stringify(next.clusters.flatMap((c) => c.products.map((p) => p.id)))))[0].id
     r = await world.send('DELETE', `/api/products/${removable}`, { reason: 'duplicates cache test' })
     assert.equal(r.status, 200, JSON.stringify(r.json))
