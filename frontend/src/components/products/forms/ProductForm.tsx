@@ -1477,7 +1477,7 @@ function ProductFormContent({
             const choice = await askRenameChoice({ kind: 'product_name', from: oldName, to: newName, impact, choices: ['carry', 'only'] })
             if (!canContinueSave()) return
             if (choice === 'cancel') { saveInFlightRef.current = false; return }
-            if (choice === 'carry') (payload as unknown as Record<string, unknown>).__rename_scope = 'group'
+            if (choice === 'carry') Object.assign(payload, { __rename_scope: 'group', __rename_from: oldName })
           }
         } catch { /* preview unavailable -- old only-this-row behavior */ }
       }
@@ -1491,7 +1491,7 @@ function ProductFormContent({
             const choice = await askRenameChoice({ kind: 'brand', from: oldBrand, to: newBrand, impact, choices: ['carry', 'only'] })
             if (!canContinueSave()) return
             if (choice === 'cancel') { saveInFlightRef.current = false; return }
-            if (choice === 'carry') (payload as unknown as Record<string, unknown>).__brand_scope = 'all'
+            if (choice === 'carry') Object.assign(payload, { __brand_scope: 'all', __brand_from: oldBrand })
           }
         } catch { /* preview unavailable -- brand changes on this row only */ }
       }

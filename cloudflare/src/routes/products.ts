@@ -3080,7 +3080,7 @@ async function identityFoldRefusal(
 // send and edit, then the request's own control keys (never written to the row). Anything else in the body -- the rest of
 // the row a form re-sends, a figure, a stamp, a search or status column -- is ignored.
 const PRODUCT_EDIT_CONTROL_KEYS = new Set([
-  'expectedUpdatedAt', 'expected_updated_at', 'updated_at', 'updatedAt', 'client_request_id', 'device_name', 'device_tz', 'client_time', 'userId', 'userName', '__rename_scope', '__brand_scope',
+  'expectedUpdatedAt', 'expected_updated_at', 'updated_at', 'updatedAt', 'client_request_id', 'device_name', 'device_tz', 'client_time', 'userId', 'userName', '__rename_scope', '__brand_scope', '__rename_from', '__brand_from',
 ])
 const PRODUCT_UPDATE_FIELDS = new Set([
   'name', 'sku', 'barcode', 'category', 'categories', 'brand', 'brands', 'unit', 'description', 'tag_label', 'supplier', 'custom_fields',
@@ -3189,6 +3189,17 @@ app.put('/:id', async (c) => {
     if (await productEditIsCovered(c.env, body, body.seen as Record<string, unknown>)) stillHeld = judged.stored
     else delete body.seen
   }
+  // "Rename the whole name" the same way: a product that no longer has that name is renamed alone, and the page is told.
+  const renamedAlone: Array<'name' | 'brand'> = []
+  const sameWords = (a: unknown, b: unknown) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase()
+  if (body.__rename_scope === 'group') {
+    const asked = body.__rename_from ?? seen?.name
+    if (asked !== undefined) {
+      const held = await getDb(c.env).prepare('SELECT name FROM products WHERE id = @id').get<{ name: string | null }>({ id })
+      if (!sameWords(asked, held?.name)) { delete body.__rename_scope; renamedAlone.push('name') }
+    }
+  }
+  delete body.__rename_from
   const expectedProductUpdatedAt = stillHeld ? null : getExpectedUpdatedAt(body)
   if (expectedProductUpdatedAt) {
     const currentForConflict = await getDb(c.env)
@@ -3289,14 +3300,20 @@ app.put('/:id', async (c) => {
   // "Rename the brand everywhere" travels with the save: nothing is written until it is confirmed, and the right is checked first.
   let brandRename: { from: string; to: string } | null = null
   if (body.__brand_scope === 'all' && body.brand !== undefined) {
+    // The brand the person was asked about, never one read from a row somebody else may have changed since. A page that
+    // names none gets the row's brand only while it is still the one the page opened with.
     const held = await getDb(c.env).prepare('SELECT brand FROM products WHERE id = @id').get<{ brand: string | null }>({ id })
-    const from = String(held?.brand || '').trim(), to = String(body.brand || '').trim()
-    if (from && to && from.toLowerCase() !== to.toLowerCase()) {
+    const current = String(held?.brand || '').trim()
+    const from = String(body.__brand_from ?? '').trim() || (!seen || sameWords(seen.brand, current) ? current : '')
+    const to = String(body.brand || '').trim()
+    if (!from) renamedAlone.push('brand')
+    else if (to && !sameWords(from, to)) {
       if (getActionTier(user, 'products', 'manage_lookups') !== 'full') return c.json({ error: 'You do not have permission to perform this action' }, 403)
       brandRename = { from, to }
     }
   }
   delete body.__brand_scope
+  delete body.__brand_from
   if (body.barcode !== undefined) {
     const nextBarcodeText = String(body.barcode ?? '').trim()
     if (SCIENTIFIC_NOTATION_BARCODE.test(nextBarcodeText)) {
@@ -3608,7 +3625,7 @@ app.put('/:id', async (c) => {
   }
   await bumpVersion(c.env, 'products')
   c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update', id }))
-  return c.json({ item: isImageOnlyEdit ? restrictToImageOnlyFields(item as Record<string, unknown>, getMergedPermissions(user)) : normalProductRow(item as Record<string, unknown>), success: true, ...(renamedRows ? { renamed_rows: renamedRows } : {}), ...(restoring ? { kept } : {}) })
+  return c.json({ item: isImageOnlyEdit ? restrictToImageOnlyFields(item as Record<string, unknown>, getMergedPermissions(user)) : normalProductRow(item as Record<string, unknown>), success: true, ...(renamedRows ? { renamed_rows: renamedRows } : {}), ...(renamedAlone.length ? { renamed_alone: renamedAlone } : {}), ...(restoring ? { kept } : {}) })
 })
 
 app.delete('/:id', async (c) => {
