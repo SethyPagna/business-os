@@ -252,6 +252,8 @@ export interface MergeReversal {
    * product edit). Automatic merges never set it. Snapshots written before the rule lack it and replay as before.
    */
   priceOverridden?: boolean
+  /** Prices typed in the edit that merged; a redo lays them over its computed prices again. */
+  typedPrices?: ProductMergeEconomics['typed']
   /** Optional exact keeper catalog before-image for reviewed v2 merges. */
   keeperCatalogBefore?: {
     category: string | null
@@ -777,7 +779,9 @@ export function registerMergeFold(fn: MergeFoldFn): void {
 }
 
 function savedBulkClusterEconomics(reversal: MergeReversal): ProductMergeEconomics | undefined {
-  if (!Object.prototype.hasOwnProperty.call(reversal, 'bulkClusterPlan')) return undefined
+  if (!Object.prototype.hasOwnProperty.call(reversal, 'bulkClusterPlan')) {
+    return reversal.typedPrices ? { merged: {}, distinctCosts: {}, issues: [], typed: reversal.typedPrices } : undefined
+  }
   const plan = parseProductMergeClusterPlan(reversal.bulkClusterPlan)
   if (!plan || plan.keeperId !== Number(reversal.keeperId) || !plan.memberIds.includes(Number(reversal.dupId))) {
     throw new UndoConflictError('This merge has an invalid saved cluster plan, so it cannot be redone safely.')

@@ -155,6 +155,24 @@ const cases = {
       assert.deepEqual([row(kept).selling_price_usd, row(kept).description], [expected, 'Green'], `seen ${withSeen} ${JSON.stringify(typed)}`)
     }
   },
+  async mergeTypedPriceUndo() {
+    // A price typed in the merging edit is part of the merge: one Undo takes both back, and Redo brings both.
+    const kept = product(), edited = product()
+    seedStockFixture(raw, () => run(`UPDATE products SET stock_quantity=0 WHERE id IN (${kept},${edited})`))
+    const opened = open(edited), target = row(kept)
+    const res = await put(edited, form(opened, { name: target.name, barcode: target.barcode, selling_price_usd: 6, selling_price_khr: 24000 }))
+    assert.equal(res.status, 200, JSON.stringify(res.json))
+    assert.deepEqual([row(kept).selling_price_usd, row(edited).is_active], [6, 0])
+    const history = raw.prepare('SELECT id FROM action_history ORDER BY id DESC LIMIT 1').get({})
+    const actions = h.load('routes/actionHistory.ts').default
+    const undo = await send(actions, 'POST', `/${history.id}/undo`, { require_applied: true, expected_generation: 0 })
+    assert.equal(undo.status, 200, JSON.stringify(undo.json))
+    // The typed name and barcode are not part of the merge's record: the returned row keeps them (known, reported).
+    assert.deepEqual([row(kept).selling_price_usd, row(edited).is_active], [12.5, 1])
+    const redo = await send(actions, 'POST', `/${history.id}/redo`, { require_applied: true, expected_generation: 1 })
+    assert.equal(redo.status, 200, JSON.stringify(redo.json))
+    assert.deepEqual([row(kept).selling_price_usd, row(edited).is_active], [6, 0])
+  },
   async renameUndo() {
     // The old name now belongs to another product: Undo keeps the new name and merges nothing.
     const id = product(), other = product()

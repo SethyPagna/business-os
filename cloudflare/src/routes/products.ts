@@ -3347,6 +3347,8 @@ app.put('/:id', async (c) => {
           if (twins.some((field) => field in typed)) for (const field of twins) if (field in body) typed[field] = body[field]
         }
         if (await foldSurvivorPriceChangeDenied(c.env, user, duplicate.id, typed)) return c.json(PRODUCT_DISCOUNT_PRICE_REFUSAL, 403)
+        const typedMergePrices = Object.fromEntries(PRODUCT_DEFAULT_PRICE_FIELDS.filter((field) => field in typed && Number.isFinite(Number(typed[field] ?? NaN)))
+          .map((field) => [field, Number(typed[field])]))
         try { await db.batch([productStockGuardStatement([Number(id), duplicate.id], 'active'), {
           sql: 'UPDATE products SET name = @name, barcode = @barcode, updated_at = CURRENT_TIMESTAMP WHERE id = @id AND is_active=1',
           params: { name: nextName, barcode: nextBarcode, id: Number(id) },
@@ -3368,7 +3370,8 @@ app.put('/:id', async (c) => {
               { id: duplicate.id, name: duplicate.name },
               { id: dupRow.id, name: dupRow.name, image_path: dupRow.image_path },
               branchNameById,
-              'edit identity fold', 'merge', undefined, { operationId: crypto.randomUUID(), costAuthorityVersion: 3 },
+              'edit identity fold', 'merge', Object.keys(typedMergePrices).length ? { merged: {}, distinctCosts: {}, issues: [], typed: typedMergePrices } : undefined,
+              { operationId: crypto.randomUUID(), costAuthorityVersion: 3 },
             )
           } catch (error) {
             const stockError = productStockGuardError(error)
@@ -3394,6 +3397,8 @@ app.put('/:id', async (c) => {
           delete rest.__rename_scope
           delete rest.expected_updated_at
           for (const field of ['cost_price_usd', 'cost_price_khr', 'purchase_price_usd', 'purchase_price_khr']) delete rest[field]
+          // Typed prices are already part of the merge itself.
+          for (const field of PRODUCT_DEFAULT_PRICE_FIELDS) delete rest[field]
           // The money-write plan (if any) was computed by prepareProductMoneyWrite
           // above against THIS row's id and its before-image -- it is invalid
           // once the write is redirected onto the survivor's row. A plain field
@@ -4749,9 +4754,11 @@ export async function foldDuplicateProductInto(
   // merge resolved max(0, 0) and a folded-away duplicate's wholesale price was
   // deactivated with its row. Nothing threw; the number simply left the
   // catalogue. The dead pair is written by nothing here on purpose.
-  const foldEconomics = atomicHistory?.bulkClusterPlan
+  const typedPrices = economicsOverride?.typed
+  const computedEconomics = atomicHistory?.bulkClusterPlan
     ? resolveProductMergeClusterPlanEconomics(atomicHistory.bulkClusterPlan)
-    : keeperChoice?.economics ?? economicsOverride ?? resolveProductMergeEconomics([canonicalBefore, dupPricing])
+    : keeperChoice?.economics ?? (typedPrices ? undefined : economicsOverride) ?? resolveProductMergeEconomics([canonicalBefore, dupPricing])
+  const foldEconomics = typedPrices ? { ...computedEconomics, merged: { ...computedEconomics.merged, ...typedPrices } } : computedEconomics
   // N4: the cost the reviewer chose in the grid (the route checked the cost
   // edit permission) replaces the averaged cost; KHR follows the chosen record,
   // else the average's own KHR.
@@ -5347,7 +5354,8 @@ BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
     ...(keeperChoice ? { keeperChoice } : {}),
     ...choiceBefore,
     // Replay (undo or redo) of a merge whose price was chosen by hand needs the same grant.
-    ...(priceOverrides.length ? { priceOverridden: true } : {}),
+    ...(priceOverrides.length || typedPrices ? { priceOverridden: true } : {}),
+    ...(typedPrices ? { typedPrices } : {}),
     // The fold now rewrites a kept lot's cost and expiry: undo's safety fingerprint must cover them, or a later edit of
     // that lot would be silently overwritten by the before-image. (The plain fingerprint projects only lot identity.)
     ...(keeperChoice?.economics || keeperLotMetadataWritten ? { fullBatchMetadataFingerprint: true } : {}),
