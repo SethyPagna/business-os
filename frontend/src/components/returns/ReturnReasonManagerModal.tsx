@@ -52,7 +52,11 @@ export default function ReturnReasonManagerModal({ onClose, onChanged, notify, t
   useEffect(() => { void load() }, [load])
 
   const persist = async (next: ReturnReasonPresets, successMessage: string): Promise<boolean> => {
-    if (!wasRead.current) { await load(); return false }
+    if (!wasRead.current) {
+      await load()
+      if (wasRead.current) notify(tr('return_reason_save_failed', 'Reasons not saved'), 'error')
+      return false
+    }
     setSaving(true)
     try {
       const response = await saveReturnReasonPresets(next) as ReturnReasonPresetResponse

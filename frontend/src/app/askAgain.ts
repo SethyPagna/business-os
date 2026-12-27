@@ -1,5 +1,5 @@
-/** Seconds between two tries: the first soon, then every five, after about a minute every fifteen. */
-export const ASK_AGAIN_SECONDS = [1, 3, ...Array(12).fill(5), 15]
+/** Seconds between two tries: every five in the first minute, every fifteen in the next five, then once a minute (a day's limit can last for hours). */
+export const ASK_AGAIN_SECONDS = [1, 3, ...Array(12).fill(5), ...Array(20).fill(15), 60]
 
 type Timers = { set: (run: () => void, ms: number) => unknown; clear: (timer: never) => void; visible: () => boolean }
 const browser: Timers = { set: (run, ms) => window.setTimeout(run, ms), clear: (timer) => window.clearTimeout(timer), visible: () => document.visibilityState !== 'hidden' }

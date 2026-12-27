@@ -1,6 +1,6 @@
 // A till whose start-up read the database missed is not blocked, and until 6.0.4338 it went on with the built-in values (another rate, no tax,
 // other payment methods) until somebody reloaded. Now it asks until the shop's own settings are there.
-// The effect and the two readers are cut out of AppContext.tsx and run; the timers are the test's own.
+// The code is cut out of AppContext.tsx and run; the timers are the test's own.
 // Run: node tests/settingsAfterMissedStart.test.ts
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -44,48 +44,92 @@ function clock() {
   assert.equal(asked, 2, 'a hidden page asks nothing')
   assert.ok(state.pending, 'and looks again later')
   state.visible = true
-  for (let i = 0; i < 20; i += 1) await tick()
-  assert.equal(state.waits.at(-1), 15, 'a long outage is asked every fifteen seconds')
-  assert.equal(ASK_AGAIN_SECONDS.reduce((sum, wait) => sum + wait, 0) < 90, true, 'the first minute and a bit is asked closely')
+  for (let i = 0; i < 40; i += 1) await tick()
+  assert.equal(state.waits.at(-1), 60, "a shop that has used up its day is asked once a minute, not all the time")
+  assert.ok(ASK_AGAIN_SECONDS.slice(0, 14).reduce((sum, wait) => sum + wait, 0) <= 64, 'the first minute is asked closely')
   const before = asked
   stop()
   await tick()
   assert.equal(asked, before, 'stopped is stopped')
 }
 
-// --- when AppContext asks ---
-const from = source.indexOf('  const signedIn = !!user'), to = source.indexOf('  }, [authReady, loadSettings, publicMode, shopSettingsRead, signedIn])', from)
-assert.ok(from > 0 && to > from, 'the effect stands in AppContext.tsx')
-const effect = ts.transpileModule(`${source.slice(from, to)}  }, [])`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
-let how: unknown = null
-function asks(now: { publicMode?: boolean; authReady?: boolean; user?: object | null; shopSettingsRead?: boolean }): { asks: boolean; stopped: boolean } {
-  const state = { publicMode: false, authReady: true, user: { id: 7 }, shopSettingsRead: false, ...now }
-  let started = false, stopped = false
-  const useEffect = (run: () => (() => void) | undefined) => { run()?.() }
-  new Function('useEffect', 'askAgain', 'loadSettings', 'publicMode', 'authReady', 'user', 'shopSettingsRead', effect)(
-    useEffect, (ask: () => unknown) => { started = true; ask(); return () => { stopped = true } }, async (options: unknown) => { how = options; return {} }, state.publicMode, state.authReady, state.user, state.shopSettingsRead)
-  return { asks: started, stopped }
+// --- AppContext: loadSettings, the asking and startWithoutSettings, cut out and run together ---
+const from = source.indexOf('  const loadSettings = useCallback('), to = source.indexOf('  type LocalBusinessStateResetOptions', from)
+assert.ok(from > 0 && to > from, 'the three stand together in AppContext.tsx')
+const block = ts.transpileModule(source.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+
+type Answer = () => Promise<Record<string, string>>
+/** One page with its own state. `copy` answers an ordinary read (server first, then the device's copy), `server` only the server. */
+function page(answers: { copy: Answer; server: Answer }) {
+  const now = { settings: {} as Record<string, string>, owed: false, user: { id: 7 } as object | null, asked: 0 }
+  let ask: null | (() => Promise<unknown>) = null
+  const parts = {
+    useCallback: (fn: unknown) => fn, useEffect: (run: () => (() => void) | undefined) => { run() },
+    askAgain: (next: () => Promise<unknown>) => { ask = next; return () => { ask = null } },
+    user: now.user, settingsOwed: false, setSettingsOwed: (value: boolean) => { now.owed = value },
+    getStoredUserPayload: () => now.user, mergeSettingsWithDeviceOverrides: (value: object) => ({ ...value }), setSettings: (value: Record<string, string>) => { now.settings = value; ref.current = value },
+    writeStoredSessionDuration() {}, setLanguage() {}, setTheme() {}, APP_SETTINGS_LOAD_TIMEOUT_MS: 9000, withLoaderTimeout: (run: () => Promise<unknown>) => run(),
+    getAppApi: () => ({ getSettings: (options: { serverOnly?: boolean }) => { now.asked += 1; return options.serverOnly ? answers.server() : answers.copy() } }),
+    getErrorMessage: String, console: { warn() {} },
+  }
+  const ref = { current: now.settings }
+  const render = () => new Function(...Object.keys(parts), 'settingsRef', `${block}\nreturn { startWithoutSettings }`)(...Object.values({ ...parts, user: now.user, settingsOwed: now.owed }), ref) as { startWithoutSettings: () => Promise<void> }
+  // What React does: the effect of the last render ends, the next one starts.
+  return { now, render: () => { ask = null; return render() }, tick: async () => { await ask?.(); await settle() }, asking: () => ask !== null }
 }
-assert.deepEqual(asks({}), { asks: true, stopped: true }, 'signed in and nothing read yet: it asks, and leaving the page ends it')
-assert.deepEqual(how, { serverOnly: true }, "the copy kept on this device may be old: the server is asked")
-assert.equal(asks({ shopSettingsRead: true }).asks, false, 'the settings are here')
-assert.equal(asks({ user: null }).asks, false, 'nobody is signed in')
-assert.equal(asks({ authReady: false }).asks, false, 'the start itself is still reading')
-assert.equal(asks({ publicMode: true }).asks, false, 'the public shop has its own reading')
 
-// --- only the shop's own settings end it ---
-const reader = (head: string, tail: string) => { const at = source.indexOf(head); return source.slice(at, source.indexOf(tail, at)) }
-const load = reader('  const loadSettings = useCallback(', '  const signedIn = !!user')
-const answered = load.slice(load.indexOf("'App settings'"), load.indexOf('} catch'))
-assert.match(answered, /if \(options\?\.serverOnly && serverSettings && Object\.keys\(serverSettings\)\.length\) setShopSettingsRead\(true\)/, 'an answer of the server ends it, the copy on this device does not')
-assert.match(load, /api\.getSettings\?\.\(\{ force: [^}]*serverOnly: options\?\.serverOnly === true \}\)/, 'and the wish reaches the reader (api/settingsTransport.ts)')
-assert.equal(load.split('setShopSettingsRead(').length, 2, 'and neither the built-in values nor a failed read does')
-const apply = reader('  const applyBootstrapPayload = useCallback(', '    if (nextUser) {')
-assert.match(apply, /if \(Object\.keys\(payloadSettings\)\.length\) setShopSettingsRead\(true\)/, 'a start that brought settings never asks a second time')
-assert.equal(source.split('setShopSettingsRead(').length, 3, 'no other place ends it')
+const shop = { exchange_rate: '4080', tax_rate: '10' }, old = { exchange_rate: '4000' }
+const refused: Answer = () => Promise.reject(new Error('database_unreachable'))
 
-// --- right after the missed read, the copy on this device is better than the built-in values ---
-const start = reader("              .then(() => readAppBootstrap('App bootstrap'))", '                if (bootstrap?.offline) {')
-assert.match(start, /if \(!bootstrap\) \{\s*runStartupHealthProbe\(\)\s*loadSettings\(\)\.catch/)
+// A normal start asks nothing; a missed one shows the copy of this device, then asks the server until it answers, and stops.
+{
+  let server: Answer = refused
+  const p = page({ copy: async () => old, server: () => server() })
+  let app = p.render()
+  assert.deepEqual([p.asking(), p.now.asked], [false, 0], 'a normal start costs no extra request')
+  await app.startWithoutSettings()
+  assert.deepEqual(p.now.settings, old, "at once this device's copy, better than the built-in values")
+  p.render()
+  assert.equal(p.asking(), true)
+  await p.tick()
+  assert.deepEqual([p.now.settings, p.now.owed], [old, true], 'the copy does not count as an answer, a refused try leaves everything as it is')
+  server = async () => shop
+  await p.tick()
+  assert.deepEqual([p.now.settings, p.now.owed], [shop, false], "the shop's own settings")
+  app = p.render()
+  assert.equal(p.asking(), false, 'and the asking ends')
+  // Somebody else signs in later on the same page and that start is missed too.
+  await app.startWithoutSettings()
+  p.render()
+  assert.equal(p.asking(), true, 'the second person is asked for as well')
+}
+
+// The copy may come late: nothing is asked before it is there, so it can never cover the shop's answer.
+{
+  let late = (_value: Record<string, string>) => {}
+  const p = page({ copy: () => new Promise((done) => { late = done }), server: async () => shop })
+  const started = p.render().startWithoutSettings()
+  await settle()
+  p.render()
+  assert.equal(p.asking(), false, 'the copy is still on its way')
+  late(old); await started
+  p.render(); await p.tick()
+  assert.deepEqual(p.now.settings, shop)
+}
+
+// Nobody signed in: nothing is asked, whatever is owed.
+{
+  const p = page({ copy: async () => old, server: async () => shop })
+  await p.render().startWithoutSettings()
+  p.now.user = null
+  p.render()
+  assert.equal(p.asking(), false)
+}
+
+// --- where it is used: the start (a failed read, no connection) and both sign-ins; a start that brought settings ends it ---
+assert.equal(source.split('startWithoutSettings()').length - 1, 4)
+assert.match(source, /if \(!bootstrap\) \{\s*runStartupHealthProbe\(\)\s*void startWithoutSettings\(\)/)
+assert.match(source, /if \(bootstrap\?\.offline\) \{\s*setSyncServerUnreachable\(true\)\s*void startWithoutSettings\(\)/)
+assert.match(source, /if \(Object\.keys\(payloadSettings\)\.length\) setSettingsOwed\(false\)/)
 
 console.log('settings after a missed start: all checks passed')

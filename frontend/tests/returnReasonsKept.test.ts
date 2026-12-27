@@ -14,8 +14,9 @@ const body = ts.transpileModule(source.slice(from, to), { compilerOptions: { tar
 
 async function typed(label: string, { read, saveFails = false }: { read: boolean; saveFails?: boolean }) {
   const seen = { saved: [] as unknown[], loads: 0, box: label, said: [] as string[] }
+  const wasRead = { current: read }
   const parts = {
-    wasRead: { current: read }, load: async () => { seen.loads += 1 }, setSaving() {}, setPresets() {}, onChanged() {},
+    wasRead, load: async () => { seen.loads += 1; wasRead.current = true }, setSaving() {}, setPresets() {}, onChanged() {},
     saveReturnReasonPresets: async (next: unknown) => { if (saveFails) throw new Error('not saved'); seen.saved.push(next); return next },
     resolveReturnReasonPresets: (response: unknown) => response, normalizeReturnReasonList: (list: string[]) => [...new Set(list)],
     notify: (text: string) => { seen.said.push(text) }, tr: (_key: string, fallback: string) => fallback,
@@ -27,7 +28,7 @@ async function typed(label: string, { read, saveFails = false }: { read: boolean
 }
 
 assert.deepEqual(await typed('Broken', { read: true }), { saved: [{ customer: ['Wrong size', 'Broken'], supplier: [] }], loads: 0, box: '', said: ['Saved return reason added.'] })
-assert.deepEqual(await typed('Broken', { read: false }), { saved: [], loads: 1, box: 'Broken', said: [] }, 'the list was never read: it is read now, nothing is saved, the word stays')
+assert.deepEqual(await typed('Broken', { read: false }), { saved: [], loads: 1, box: 'Broken', said: ['Reasons not saved'] }, 'the list was never read: it is read now, nothing is saved, the word stays and the person is told')
 assert.deepEqual(await typed('Broken', { read: true, saveFails: true }), { saved: [], loads: 0, box: 'Broken', said: ['not saved'] }, 'not saved: the word stays')
 
 console.log('return reasons are kept: all checks passed')

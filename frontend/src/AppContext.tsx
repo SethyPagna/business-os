@@ -769,8 +769,8 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
   const writeBlockedNoticeAtRef = useRef(0)
   const lastNotificationRef = useRef<{ message: string; type: string; at: number }>({ message: '', type: '', at: 0 })
   const syncErrorLogAtRef = useRef<Record<string, number>>({})
-  /** The server gave the shop's own settings at least once since this page was opened; the copy kept on this device does not count. */
-  const [shopSettingsRead, setShopSettingsRead] = useState(false)
+  /** A start or a sign-in ended without the shop's settings. Only the server's own answer pays it, never the copy kept on this device. */
+  const [settingsOwed, setSettingsOwed] = useState(false)
   const [authReady, setAuthReady] = useState(() => {
     if (publicMode) return true
     const hasStoredSession = !!getStoredUserPayload()
@@ -896,7 +896,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
       // empty object before its local cache is hydrated. Do not replace an
       // already-rendered settings form with that empty payload: it makes the
       // Settings page appear to reset until the user manually refreshes.
-      if (options?.serverOnly && serverSettings && Object.keys(serverSettings).length) setShopSettingsRead(true)
+      if (options?.serverOnly && serverSettings && Object.keys(serverSettings).length) setSettingsOwed(false)
       const currentSettings = settingsRef.current && typeof settingsRef.current === 'object' ? settingsRef.current : {}
       const sourceSettings = serverSettings && Object.keys(serverSettings).length
         ? serverSettings
@@ -928,9 +928,14 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
   // may be sold with them for longer than it takes to ask again.
   const signedIn = !!user
   useEffect(() => {
-    if (publicMode || !authReady || !signedIn || shopSettingsRead) return undefined
+    if (!settingsOwed || !signedIn) return undefined
     return askAgain(() => loadSettings({ serverOnly: true }))
-  }, [authReady, loadSettings, publicMode, shopSettingsRead, signedIn])
+  }, [loadSettings, settingsOwed, signedIn])
+  // The device's copy first and to its end: an old copy that comes late must not cover the answer of the asking.
+  const startWithoutSettings = useCallback(async () => {
+    await loadSettings()
+    setSettingsOwed(true)
+  }, [loadSettings])
 
   type LocalBusinessStateResetOptions = {
     clearAuth?: boolean
@@ -1054,7 +1059,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     )
 
     setSettings(mergedSettings)
-    if (Object.keys(payloadSettings).length) setShopSettingsRead(true)
+    if (Object.keys(payloadSettings).length) setSettingsOwed(false)
     // The offline, invalid-session and recovery fallbacks carry no system block: keep the plan already known rather than reading it as "everything allowed".
     const bootstrapPlan = readProductPlan(safePayload?.system)
     if (bootstrapPlan) setProductPlan(bootstrapPlan)
@@ -1552,7 +1557,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
         await applyBootstrapPayload(bootstrap, { fallbackUser: safeUser })
       } else {
         setUser(safeUser)
-        await loadSettings()
+        await startWithoutSettings()
       }
       if (isActorSessionQuarantined() || otpMarker !== actorSessionReconciliationMarker()) return
       setAuthReady(true)
@@ -1565,7 +1570,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     }
     window.addEventListener('otp:login', handleOtpLogin)
     return () => window.removeEventListener('otp:login', handleOtpLogin)
-  }, [applyBootstrapPayload, handleUnauthorizedSession, loadSettings, readAppBootstrap])
+  }, [applyBootstrapPayload, handleUnauthorizedSession, readAppBootstrap, startWithoutSettings])
 
   // S-auth4b owner requirement (27 Sep 2026): whichever way this account got
   // here -- a sign-in payload without the flag, a session from before it, or
@@ -1699,11 +1704,12 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
               .then(async (bootstrap) => {
                 if (!bootstrap) {
                   runStartupHealthProbe()
-                  loadSettings().catch(() => {})
+                  void startWithoutSettings()
                   return
                 }
                 if (bootstrap?.offline) {
                   setSyncServerUnreachable(true)
+                  void startWithoutSettings()
                   return
                 }
                 if (bootstrap?.unauthorized) {
@@ -1751,7 +1757,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     
     // Start discovery in background (no await, doesn't block UI render)
     discoverSyncUrl()
-  }, [applyBootstrapPayload, handleUnauthorizedSession, publicMode, readAppBootstrap, syncUrl, loadSettings])
+  }, [applyBootstrapPayload, handleUnauthorizedSession, publicMode, readAppBootstrap, startWithoutSettings, syncUrl, loadSettings])
 
   // Theme and CSS variables.
   useEffect(() => {
@@ -2001,7 +2007,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     } else if (bootstrap) {
       await applyBootstrapPayload(bootstrap, { fallbackUser: nextUser })
     } else {
-      await loadSettings()
+      await startWithoutSettings()
     }
     if (isActorSessionQuarantined() || loginMarker !== actorSessionReconciliationMarker()) return
     setAuthReady(true)
@@ -2009,7 +2015,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     // not the settings state var, to pick up what was just loaded.
     setSignInEpoch((epoch) => epoch + 1)
     setPage(resolveAdminLandingPage(settingsRef.current.default_landing_page))
-  }, [applyBootstrapPayload, handleUnauthorizedSession, loadSettings, readAppBootstrap])
+  }, [applyBootstrapPayload, handleUnauthorizedSession, readAppBootstrap, startWithoutSettings])
 
   const login = useCallback(async (username: string, password: string, sessionDuration = 'session', organization = ''): Promise<AuthResult> => {
     try {

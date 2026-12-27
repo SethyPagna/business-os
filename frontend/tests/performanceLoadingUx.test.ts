@@ -1067,7 +1067,7 @@ assert.doesNotMatch(
 )
 assert.match(
   appContext,
-  /withLoaderTimeout\(\s*\(\) => api\.getSettings\?\.\(\{ force: options\?\.force === true \}\),\s*'App settings',\s*APP_SETTINGS_LOAD_TIMEOUT_MS,\s*\)/,
+  /withLoaderTimeout\(\s*\(\) => api\.getSettings\?\.\(\{ force: options\?\.force === true, serverOnly: options\?\.serverOnly === true \}\),\s*'App settings',\s*APP_SETTINGS_LOAD_TIMEOUT_MS,\s*\)/,
   'app settings refresh should timeout slow settings reads',
 )
 assert.match(
