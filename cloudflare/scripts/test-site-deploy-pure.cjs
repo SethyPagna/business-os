@@ -130,6 +130,7 @@ function deployJobProblems(job, label, wanted, firstCheck) {
     const name = s.split('\n')[0]
     const wantsSecrets = /site-deploy-guard|wrangler deploy/.test(s)
     const hasSecrets = /secrets\./.test(s)
+    if (wantsSecrets && /\n {8}if:|\|\||;|&/.test(s)) p.push('a guard or deploy step stands alone: ' + name)
     if (wantsSecrets !== hasSecrets) p.push('secrets only on the guard and deploy steps: ' + name)
     if (wantsSecrets && !(/CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/.test(s) && /CLOUDFLARE_ACCOUNT_ID: \$\{\{ secrets\.CLOUDFLARE_ACCOUNT_ID \}\}/.test(s))) p.push('both secrets by env: ' + name)
   })
@@ -637,6 +638,63 @@ async function main() {
     assert.strictEqual(read('site', 'site-id.txt'), 'flexos-site\n')
   })
 
+  await check('guard: an account whose name only resembles the expected one is refused too', async () => {
+    for (const near of ['khshop-2', 'KHSHOP', 'my-khshop', 'khsho', ' khshop']) {
+      for (const target of ['site', 'forward']) {
+        for (const run of ['runBefore', 'runAfter']) {
+          const seen = []
+          await assert.rejects(mod[run](ENV, { target, fetch: fakeFetch({ '/workers/subdomain': reply(200, { success: true, result: { subdomain: near } }) }, seen), log: () => {}, sleep: async () => {}, now: (() => { let t = 0; return () => { t += 60000; return t } })() }), mod.GuardError, near)
+          assert.strictEqual(seen.length, 1, 'nothing but the subdomain is asked')
+        }
+      }
+    }
+  })
+  // wrangler takes an account from the config before it looks at the environment, so a config that names one would send the
+  // deploy past the account the guard has just approved.
+  await check('guard: a config that is not exactly the site\'s own is refused before Cloudflare is asked', async () => {
+    for (const [target, folder] of [['site', 'site'], ['forward', 'site-forward']]) {
+      const own = read('ops', folder, 'wrangler.toml')
+      assert.deepStrictEqual(mod.configProblems(own, target), [])
+      const top = own.indexOf('name = ')
+      const with_ = (line) => own.slice(0, top) + line + '\n' + own.slice(top)
+      for (const [name, text] of [
+        ['an account', with_('account_id = "0123456789abcdef0123456789abcdef"')],
+        ['an account, quoted key', with_('"account_id" = "0123456789abcdef0123456789abcdef"')],
+        ["an account, single quotes", with_("'account_id' = '0123456789abcdef0123456789abcdef'")],
+        ['an account at the end', own + '\naccount_id = "0123456789abcdef0123456789abcdef"\n'],
+        ['another environment', own + '\n[env.other]\nname = "x"\n'],
+        ['a route', with_('routes = ["example.com/*"]')],
+        ['code', with_('main = "index.js"')],
+        ['another Worker', own.replace(/^name = .*$/m, 'name = "business-os"')],
+        ['another folder', own.replace(/^directory = .*$/m, 'directory = "../.."')],
+        ['no workers.dev address', own.replace(/^workers_dev = true$/m, 'workers_dev = false')],
+        ['the same line twice', with_('workers_dev = true')],
+        ['nothing at all', ''],
+      ]) {
+        assert.notStrictEqual(text, own, name)
+        assert.ok(mod.configProblems(text, target).length > 0, target + ': ' + name)
+        const seen = []
+        await assert.rejects(guard.runBefore(ENV, { target, configText: text, fetch: fakeFetch({}, seen), log: () => {} }), /config is not this site's own/, name)
+        assert.deepStrictEqual(seen, [], 'Cloudflare is not asked')
+      }
+    }
+    assert.ok(mod.configProblems(read('ops', 'site', 'wrangler.toml'), 'forward').length > 0, 'each target has its own')
+  })
+  await check('workflow: a guard or deploy step cannot be skipped or forgiven', () => {
+    for (const [name, find, put] of [
+      ['a deploy that runs after a refusal', '        run: npx wrangler deploy', '        if: always()\n        run: npx wrangler deploy'],
+      ['a guard that may fail', 'site-deploy-guard.mjs before\n', 'site-deploy-guard.mjs before || true\n'],
+      ['a guard whose result is dropped', 'site-deploy-guard.mjs before\n', 'site-deploy-guard.mjs before; true\n'],
+    ]) {
+      const changed = WF_TEXT.replace(find, put)
+      assert.notStrictEqual(changed, WF_TEXT, name)
+      assert.ok(workflowProblems(changed).length > 0, name)
+    }
+  })
+  await check('guard: no message after a deploy says that nothing was changed', () => {
+    const source = read('ops', 'scripts', 'site-deploy-guard.mjs')
+    assert.ok(!/unexpected error[^\n]*Nothing was changed/.test(source))
+  })
   await check('ops/site/wrangler.toml: name flexos, assets-only, one address, no main, account, route or binding', () => {
     const t = read('ops', 'site', 'wrangler.toml')
     const code = t.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n')
