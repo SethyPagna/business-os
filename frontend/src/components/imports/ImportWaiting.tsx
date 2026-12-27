@@ -82,7 +82,6 @@ export default function ImportWaiting({ jobId, revision, stockActions, open, onO
           {plan ? <ImportStockPlan plan={plan} t={t} disabled={approving} onWriteAgain={() => void approve(true)} zeroConfirmed={!zeroOpen} onZeroConfirmed={(yes) => setZeroConfirmed(yes ? plan.zero.key : '')} /> : null}
           {refusal || error ? <p role="alert" className="ui-error-field"><Sentences text={refusal || error} /></p> : null}
           <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-            <button type="button" className="btn-secondary" disabled={approving} onClick={onClose}>{tr('close', 'Close')}</button>
             <button type="button" className="btn-primary" disabled={approving || zeroOpen || !plan} onClick={() => void approve()}>{approving ? tr('approving', 'Approving...') : tr('confirm_import', 'Confirm & import')}</button>
           </div>
         </div>
