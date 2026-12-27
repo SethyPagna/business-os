@@ -125,6 +125,8 @@ export type InventoryCheckTask = {
 }
 export type InventoryCheckTasksAnswer = {
   branchId: number
+  /** Several branches asked together (for looking only); `branchId` is then the first of them. */
+  branchIds?: number[]
   version: string
   items: InventoryCheckTask[]
   /** Closed tasks come by page (newest closed first); absent from an older Worker, which sends its few latest. */

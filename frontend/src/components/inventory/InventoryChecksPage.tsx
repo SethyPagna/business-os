@@ -156,6 +156,8 @@ let knownGroupings: readonly string[] | null | undefined
 /** How long the sync echo of a Set made in this tab is ignored. */
 const OWN_SET_ECHO_MS = 10_000
 const SEARCH_PAUSE_MS = 300
+// The server reads at most this many branch task boards in one request.
+const TASK_BOARDS_MAX_BRANCHES = 10
 
 /** The device search index's ranked ids for typed text, or null while the index cannot answer (the server's text search then does). */
 function rankText(text: string) {
@@ -357,6 +359,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const [error, setError] = useState('')
   const [sessionError, setSessionError] = useState('')
   const [writeError, setWriteError] = useState('')
+  // The state choice of the Tasks list, a comma list ('' is All).
+  const [taskStates, setTaskStates] = useState('')
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({})
   // The claim lasts only while this page still shows its saved-refresh message (a retry that succeeds, a new write or a dismissal clears it): after that a later unknown-outcome write is the app-wide banner's again.
   useEffect(() => {
@@ -440,10 +444,15 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   const [writeScope] = useState(() => captureInventoryCheckWriteScope({ branchId, sessionId, epoch: 0 }, () => mounted.current && isCurrent()))
   const current = () => mounted.current && isCurrent() && isActorReadScopeCurrent(writeScope.readScope, false) && isActorWriteIdentityCurrent(writeScope.writeIdentity)
   const { askToConfirm, confirmDialog } = useConfirmDialog(t)
-  const tasks = useInventoryCheckTasks({ boundary, branchId, enabled: section === 'tasks', taskId, writeScope, current, t, tr, askToConfirm, unknownSaveKey, canWriteToServer })
+  // The Tasks board looks at All branches until one is chosen (A240); several are for looking only. The server reads at most this many boards at once.
+  const boardBranches = data?.branches?.length ? data.branches : taskBranches ?? []
+  const boardWord = branchId || selection.look || (boardBranches.length > 1 && boardBranches.length <= TASK_BOARDS_MAX_BRANCHES ? boardBranches.map(branch => branch.id).sort((a, b) => a - b).join(',') : '')
+  const severalBoards = boardWord.includes(',')
+  const tasks = useInventoryCheckTasks({ boundary, branchId: taskId ? branchId : boardWord, enabled: section === 'tasks',taskId, writeScope, current, t, tr, askToConfirm, unknownSaveKey, canWriteToServer })
   useEffect(() => { if (hubSection === 'sessions' && oneList && tasks.answered && !tasks.off) setSection('tasks') }, [hubSection, oneList, tasks.answered, tasks.off])
   // The counts made outside a task, read once the board of this branch has answered and again when it changes or the page is refreshed. Their closed pages follow the board's.
-  const outside = useInventoryCheckOutsideCounts(boundary, taskBoard && tasks.board?.branchId === Number(branchId) ? branchId : '', tasks.closedPage, `${refresh}:${tasks.board?.version ?? ''}`, tasks.answered)
+  const answeredWord = tasks.board ? (tasks.board.branchIds ? [...tasks.board.branchIds].sort((a, b) => a - b).join(',') : String(tasks.board.branchId)) : ''
+  const outside = useInventoryCheckOutsideCounts(boundary, taskBoard && answeredWord === boardWord ? boardWord : '',tasks.closedPage, `${refresh}:${tasks.board?.version ?? ''}`, tasks.answered)
   const { group: groupChoice, ...listFilters } = filters
   // The date chips filter the product list only: inside a session and inside a task the date is not part of the question.
   const params: QueryParams = { ...listFilters, query: appliedQuery, page, pageSize, sessionId, checkState: filters.checkState, checkedOn: !sessionId && section === 'products' ? filters.checkedOn : '', ...(taskView ? { taskId } : {}) }
@@ -1400,11 +1409,13 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
       if (outcome.code === 'inventory_check_issue_required') setIssuing(false)
     } else if (outcome.kind === 'unknown') setWriteError(outcome.message)
   }
-  const draftKeyOfTask = (id: string) => scopedWorkDraftKey(countDraftBaseKey(branchId, id))
+  // On the board a task names its own branch: the choice on the header may be All or several.
+  const draftKeyOfTask = (task: InventoryCheckTask) => scopedWorkDraftKey(countDraftBaseKey(String(task.branch_id), task.id))
+  const branchNameOf = (id: number) => branches.find(branch => branch.id === id)?.name ?? branchName
   // How many counts this device holds, typed and not submitted, for a task (the open view's own, or the device copy of another).
   function draftCountOfTask(task: InventoryCheckTask): number {
     if (taskView && task.id === taskId) return Object.keys(draftsRef.current).length
-    const stored = readWorkDraft<unknown>(draftKeyOfTask(task.id))
+    const stored = readWorkDraft<unknown>(draftKeyOfTask(task))
     return stored ? Object.keys(parseCountDraft(stored.data)?.entries ?? {}).length : 0
   }
   function toastOrError(outcome: { kind: 'refused'; message: string; tone: 'warning' | 'error' } | { kind: 'unknown'; message: string }) {
@@ -1414,9 +1425,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   async function pickupTask(task: InventoryCheckTask) {
     if (!current()) return
     setWriteError('')
-    const outcome = await tasks.pickup(task, taskReview(t, 'pickup', task, branchName), { leaving: !taskView })
+    const outcome = await tasks.pickup(task, taskReview(t, 'pickup', task, branchNameOf(task.branch_id)), { leaving: !taskView })
     if (!current()) return
-    if (outcome.kind === 'done') { if (!taskView) onSelect({ branchId, sessionId: '', taskId: task.id }) }
+    if (outcome.kind === 'done') { if (!taskView) onSelect({ branchId: String(task.branch_id), sessionId: '', taskId: task.id }) }
     else if (outcome.kind === 'refused' || outcome.kind === 'unknown') toastOrError(outcome)
   }
   // Handing back gives the task up: the counts typed for it on this device go (the review says how many).
@@ -1424,11 +1435,11 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     if (!current()) return
     setWriteError('')
     const count = draftCountOfTask(task)
-    const outcome = await tasks.release(task, taskReview(t, 'release', task, branchName, count), { leaving: taskView })
+    const outcome = await tasks.release(task, taskReview(t, 'release', task, branchNameOf(task.branch_id), count), { leaving: taskView })
     if (!current()) return
     if (outcome.kind === 'done') {
       if (count > 0) {
-        clearWorkDraft(draftKeyOfTask(task.id))
+        clearWorkDraft(draftKeyOfTask(task))
         if (taskView && task.id === taskId) { submitAttempt.current = null; setDrafts({}) }
       }
       if (taskView) onSelect({ branchId, sessionId: '', taskId: '' })
@@ -1437,7 +1448,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   async function closeTask(task: InventoryCheckTask) {
     if (!current()) return
     setWriteError('')
-    const outcome = await tasks.close(task, taskReview(t, 'close', task, branchName))
+    const outcome = await tasks.close(task, taskReview(t, 'close', task, branchNameOf(task.branch_id)))
     if (current() && (outcome.kind === 'refused' || outcome.kind === 'unknown')) toastOrError(outcome)
   }
   async function approveTask(task: InventoryCheckTask) {
@@ -1445,7 +1456,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     setWriteError('')
     let seenAt: string | null = null
     let held: ShownUnits | null = null
-    const outcome = await approveThenOfferSet({ task, branchName, t, tr, approve: (target, review) => tasks.approve(target, review, seenAt), readDetails: readInventoryCheckTaskDetails, askToConfirm, setStock: body => adjustStock(body), canSet: canWriteToServer && rights.can('inventory', 'adjust'), notify, current,
+    const branchName = branchNameOf(task.branch_id)
+    const outcome = await approveThenOfferSet({ task, branchName, t, tr,approve: (target, review) => tasks.approve(target, review, seenAt), readDetails: readInventoryCheckTaskDetails, askToConfirm, setStock: body => adjustStock(body), canSet: canWriteToServer && rights.can('inventory', 'adjust'), notify, current,
       heldUnits: () => held,
       figuresReview: async () => {
         const details = await readInventoryCheckTaskDetails(task.id)
@@ -1463,6 +1475,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     const withStock = access.fields.stock
     let seenRevision: number | null = null
     let held: ShownUnits | null = null
+    const branchName = branchNameOf(Number(target.branch_id))
     const outcome = await approveThenOfferSubject({
       id: target.id,
       held: () => held,
@@ -1621,7 +1634,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         {/* Pinned: dates (with the Stats chip), then search / scan / Filters beside the context bar, then the column header. Open stat cards scroll inside the cap. */}
         <div className={`sticky top-0 z-30 -mx-3 max-h-[calc(70*var(--app-vh))] min-w-0 space-y-1 overflow-y-auto bg-gray-50 px-3 pb-1 pt-2 dark:bg-gray-900 ${sheetHeader ? 'lg:!-mb-2 lg:pb-0' : ''}`} data-inventory-check-pinned>
           {taskBoard
-            ? <TasksHeader t={t} branches={branches} branchId={branchId} onBranch={id => onSelect({ branchId: id, sessionId: '', ...(branches.length ? { knownBranches: branches } : {}) })} issue={access.canIssueTasks} issueBlocked={headerIssueBlocked} busy={tasks.busy}
+            ? <TasksHeader t={t} branches={branches} branchId={branchId || selection.look || ''} states={taskStates} onStates={setTaskStates} issue={access.canIssueTasks} issueBlocked={severalBoards ? tr('inventory_check_count_blocked_branch', 'Choose a branch first.') : headerIssueBlocked} busy={tasks.busy}
+              onBranch={word => onSelect({ branchId: word.includes(',') ? '' : word, sessionId: '', ...(word.includes(',') ? { look: word } : {}), ...(branches.length ? { knownBranches: branches } : {}) })}
               onIssue={() => { issueIntent.current = true; setSection('products') }} />
             : section === 'sessions'
             ? <StatsRangeRow layout="scroll" compactRange range={sessionRange} disabled={controlsLocked} t={t} onRangeChange={value => { if (!controlsLocked) { setSessionRange(value); setPage(1) } }}
@@ -1676,7 +1690,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
               ? <button type="button" className="btn-primary inline-flex min-h-10 items-center gap-1 px-3 text-xs" disabled={busy || tasks.busy || !canWriteToServer} onClick={() => { void approveCount(session) }}><Check className="h-4 w-4" aria-hidden="true" />{tr('inventory_check_task_approve', 'Approve')}</button> : null}
           </div> : null}
         {!taskBoard && !fresh && !error && !sessionError ? <ListSkeleton loadingText={t('loading')} /> : null}
-        {taskBoard ? (!branchId ? !branches.length ? (taskBranchesFailed ? <TasksReadError text={tr('inventory_check_load_failed', 'Inventory not loaded. Try again.')} retry={t('retry')} onRetry={() => { setTaskBranchesFailed(false); setTaskBranchesTry(value => value + 1) }} />
+        {taskBoard ? (!boardWord ? !branches.length ?(taskBranchesFailed ? <TasksReadError text={tr('inventory_check_load_failed', 'Inventory not loaded. Try again.')} retry={t('retry')} onRetry={() => { setTaskBranchesFailed(false); setTaskBranchesTry(value => value + 1) }} />
           : taskBranches ? <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300" data-inventory-check-empty="tasks">{tr('inventory_check_tasks_empty', 'No count tasks.')}</p> : <ListSkeleton loadingText={t('loading')} />)
           : <div className="min-w-0 space-y-2" data-tasks-choose-branch>
           <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300">{tr('inventory_check_count_blocked_branch', 'Choose a branch first.')}</p>
@@ -1684,7 +1698,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
         </div>
           : tasks.board ? <><InventoryCheckTasksList board={tasks.board} t={t} deviceCounts={draftCountOfTask} canWork={access.canWorkTasks} busy={tasks.busy}
             onPickup={task => { void pickupTask(task) }} onApprove={task => { void approveTask(task) }} onDetails={task => setDetailsId(task.id)}
-            counts={outside} onCountOpen={count => setCountId(count.id)} onCountApprove={count => { void approveCount(count) }} /><InventoryCheckTasksPager board={{ closed: closedPages }} t={t} onPage={tasks.setClosedPage} /></>
+            states={taskStates} branchName={severalBoards ? id => branches.find(branch => branch.id === id)?.name : undefined} counts={outside}onCountOpen={count => setCountId(count.id)} onCountApprove={count => { void approveCount(count) }} />{!taskStates || isMultiActive(taskStates, 'closed') ? <InventoryCheckTasksPager board={{ closed: closedPages }} t={t} onPage={tasks.setClosedPage} /> : null}</>
             : tasks.failed || tasks.off || tasks.refusal ? null : <ListSkeleton loadingText={t('loading')} />)
           : section === 'sessions' ? (fresh && sessions?.items.length ? <InventoryCheckSessionsList items={sessions.items} t={t} onOpen={item => {
             // A pickup holds no items: its row opens the task it is for, never a session sheet.
@@ -1721,7 +1735,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
           tr={(key: string, fallback?: string) => tr(key, fallback ?? key)} notify={notify} onClose={() => setFixStock(null)} onDone={() => { const id = Number(fixStock.product.id); if (wiredRaw.current && wiredNow && Number.isSafeInteger(id)) { markSetHere(id); void refreshChanged([id]) } else reloadAll() }} /></Suspense> : null}
         {sheetTask ? <InventoryCheckTaskDetailsSheet key={sheetTask.id} task={sheetTask} t={t} compact={compact} busy={tasks.busy || controlsLocked} inTask={taskView && sheetTask.id === taskId}
           canWork={access.canWorkTasks} canIssue={tasks.board?.capabilities.issue === true} seeStock={access.fields.stock} onClose={() => setDetailsId('')}
-          onOpen={() => { leaveSheet(); onSelect({ branchId, sessionId: '', taskId: sheetTask.id }) }} onApprove={task => { leaveSheet(); void approveTask(task) }}
+          onOpen={() => { leaveSheet(); onSelect({ branchId: String(sheetTask.branch_id), sessionId: '', taskId: sheetTask.id }) }} onApprove={task => { leaveSheet(); void approveTask(task) }}
           onPickup={() => { leaveSheet(); void pickupTask(sheetTask) }} onRelease={() => { leaveSheet(); void releaseTask(sheetTask) }} onCloseTask={() => { leaveSheet(); void closeTask(sheetTask) }} /> : null}
         {sheetCount ? <InventoryCheckCountDetailsSheet key={sheetCount.id} count={sheetCount} t={t} compact={compact} busy={tasks.busy || controlsLocked} onClose={() => setCountId('')}
           onOpen={() => { leaveSheet(); setSection('products'); onSelect({ branchId: String(sheetCount.branch_id), sessionId: sheetCount.id, creatorName: sheetCount.creator_name ?? null, fromTasks: true }) }}

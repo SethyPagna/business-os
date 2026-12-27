@@ -110,6 +110,37 @@ const newViewer = (id: number) => { world.user = { ...viewerUser('admin'), id } 
   await surface.unmount()
 }
 
+// ---- the state filter takes several choices, All alone (owner, 27 Dec 2026); it never asks the server again ----
+const chooseState = async (surface: Surface, option: string) => {
+  if (!surface.findAll(node => node.getAttribute('data-filter-menu-section') !== null).length) await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === words.filters, 'Filters'))
+  const header = () => surface.find(node => node.getAttribute('data-filter-menu-section') === 'state', 'state section')
+  if (!header().querySelectorAll('[role="option"]').length) await surface.click(surface.button(/./, header()))
+  await surface.click(surface.find(node => node.getAttribute('role') === 'option' && header().contains(node) && node.textContent === option, option))
+}
+{
+  reset(); newViewer(9)
+  const surface = await mount()
+  const state = (option: string) => chooseState(surface, option)
+  const reads = world.calls.length
+  await state(words.inventory_check_approval_pending)
+  assert.deepEqual(listed(surface), ['c-wait'], 'only what waits')
+  await state(words.open)
+  assert.deepEqual(listed(surface), ['held', 'c-wait', 'c-open'], 'two states together')
+  await state(words.all)
+  await state(words.shift_status_closed)
+  assert.deepEqual(listed(surface), ['c-done', 'old'], 'the closed ones')
+  await state(words.all)
+  assert.deepEqual(listed(surface), ['held', 'c-wait', 'c-open', 'c-done', 'old'], 'All alone shows everything')
+  assert.equal(world.calls.length, reads, 'nothing was read again')
+  await surface.unmount()
+  reset(); newViewer(10); world.board = []; world.outside = { active: [], done: [approved] }
+  const none = await mount()
+  await chooseState(none, words.inventory_check_approval_pending)
+  assert.deepEqual(listed(none), [])
+  assert.ok(none.text().includes(words.no_results), 'nothing matching is said, not left blank')
+  await none.unmount()
+}
+
 forgetDeviceDrafts()
 await world.harness.close()
 console.log('inventoryCheckOneList passed: one list, one row design, counts added without rows moving, the old entry gone')
