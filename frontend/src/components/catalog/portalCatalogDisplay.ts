@@ -34,10 +34,12 @@ type PortalPriceFormatter = (usd: unknown, khr: unknown, config: PortalDisplayCo
 
 /**
  * Every price the public shop shows. The dollar price rounds up to the cent, as the till charges it; the riel is that
- * price at today's rate in cash notes (utils/rielCash.ts). The saved riel price is not read: the till ignores it.
+ * price at today's rate in cash notes (utils/rielCash.ts). The saved riel price is not read, the till ignores it, unless
+ * there is no dollar price at all: that product is priced in riel, shown as it is (as shownPrice does, utils/pricing.ts).
  */
-export function formatPortalPrice(usd: unknown, _savedKhr: unknown, config: PortalDisplayConfig): string {
+export function formatPortalPrice(usd: unknown, savedKhr: unknown, config: PortalDisplayConfig): string {
   const usdValue = normalizePriceValue(usd || 0)
+  if (!(usdValue > 0) && Number(savedKhr) > 0) return `${normalizePriceValue(savedKhr).toLocaleString('en-US')}៛`
   const usdText = `$${usdValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
   const display = String(config.priceDisplay || '').toUpperCase()
   if (display !== 'KHR' && display !== 'BOTH') return usdText
@@ -56,6 +58,8 @@ export function portalListPriceText(
 ): string {
   if (!config.showPrices) return ''
   if (loadedText !== undefined) return loadedText
+  // A product priced in riel only has no dollar price to work from: its stored riel stands.
+  if (row.priceUsd === 0 && !String(row.priceText).includes('$')) return String(row.priceText || '')
   const written = /\$([\d,]+(?:\.\d+)?)/.exec(row.priceText || '')
   const usd = row.priceUsd ?? (written ? Number(written[1].replace(/,/g, '')) : undefined)
   return usd === undefined ? '' : formatPortalPrice(usd, undefined, config)
@@ -282,7 +286,8 @@ export function buildPortalPricePresentation(
   // on) has nothing to show: blank, not "$0.00".
   const priced = product?.selling_price_usd !== undefined || product?.selling_price_khr !== undefined
   return {
-    primaryText: priced ? formatPortalPrice(activeUsd, activeKhr, config) : '',
+    // The saved riel travels only for a product with no dollar price: a saving that takes the whole price shows zero.
+    primaryText: priced ? formatPortalPrice(activeUsd, Number(product?.selling_price_usd) > 0 ? undefined : activeKhr, config) : '',
     priceUsd: priced ? Number(activeUsd) || 0 : undefined,
     originalText: cut && priced
       ? formatPortalPrice(product?.selling_price_usd, product?.selling_price_khr, config)

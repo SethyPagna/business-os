@@ -89,7 +89,7 @@ export default function PortalPromoStrip({
         product,
         label: resolveProductNames(product).heading,
         priceText: showPrices && (evaluation.active || tillUsd < normalizePriceValue(product.selling_price_usd || 0))
-          ? formatPrice(tillUsd, evaluation.unit_price_khr)
+          ? formatPrice(tillUsd, Number(product.selling_price_usd) > 0 ? undefined : evaluation.unit_price_khr)
           : (evaluation.title || copy('promotionBadge', 'Promo')),
         color: evaluation.badge_color || PROMO_FALLBACK_COLOR,
       })

@@ -31,9 +31,16 @@ assert.equal(portalListPriceText({ priceText: '51,250៛' }, undefined, { ...con
 assert.equal(portalListPriceText({ priceText: '$12.50', priceUsd: 12.5 }, '$9.00 / 36,000៛', config), '$9.00 / 36,000៛', 'the loaded product wins')
 assert.equal(portalListPriceText({ priceText: '$12.50', priceUsd: 12.5 }, undefined, { ...config, showPrices: false }), '')
 
+// A product priced in riel only: its riel in every mode, never zero.
+for (const priceDisplay of ['USD', 'KHR', 'BOTH']) {
+  const only = buildPortalPricePresentation({ selling_price_usd: 0, selling_price_khr: 2000 }, { priceDisplay, exchangeRate: 4000 }, formatPortalPrice)
+  assert.equal(only.primaryText, '2,000៛', priceDisplay)
+  assert.equal(portalListPriceText({ priceText: only.primaryText, priceUsd: only.priceUsd }, undefined, { priceDisplay, exchangeRate: 4000, showPrices: true }), '2,000៛', `${priceDisplay}, a saved row`)
+}
+
 const source = (file: string) => readFileSync(new URL(`../src/components/catalog/${file}`, import.meta.url), 'utf8')
 for (const page of ['PublicCatalogPage.tsx', 'CatalogPage.tsx']) assert.doesNotMatch(source(page), /function formatPortalPrice/, `${page} uses the shared formatter`)
-assert.doesNotMatch(source('CatalogSecondaryTabs.tsx'), /item\.selling_price_khr/, 'assistant cards do not read the saved riel')
+assert.match(source('CatalogSecondaryTabs.tsx'), /formatPortalPrice\(servedPrice, item\.selling_price_khr, previewConfig\)/, 'assistant cards price as the list does')
 const publicPage = source('PublicCatalogPage.tsx')
 assert.match(publicPage, /listItems=\{listRows\}[\s\S]*savedItems=\{savedRows\}/)
 assert.equal((publicPage.match(/formatPortalBucketText\(listRows,/g) || []).length, 2, 'copy and download')

@@ -125,7 +125,7 @@ runTest('every surface that shows a price calls priceText: card, sheets, product
     ['components/pos/posCore.ts', /label = priceText\(formatPrice, price\)/],
     // The public shop and its editor preview share one formatter.
     ['components/catalog/portalCatalogDisplay.ts', /const usdValue = normalizePriceValue\(usd \|\| 0\)/],
-    ['components/catalog/CatalogSecondaryTabs.tsx', /formatPortalPrice\(servedPrice, undefined, previewConfig\)/],
+    ['components/catalog/CatalogSecondaryTabs.tsx', /formatPortalPrice\(servedPrice, item\.selling_price_khr, previewConfig\)/],
     ['components/products/forms/ProductForm.tsx', /normalizePriceValue\(Number\(form\.selling_price_usd \|\| 0\)\)\.toFixed\(2\)/],
     ['components/products/MergeStockChoiceDialog.tsx', /normalizePriceValue\(amount\)\.toFixed\(2\)/],
   ]

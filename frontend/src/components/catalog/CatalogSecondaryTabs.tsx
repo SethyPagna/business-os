@@ -1089,7 +1089,7 @@ function CatalogAiSection(props: CatalogAiSectionProps) {
           {assistantResponse.recommendations.map((item) => {
             const servedPrice = previewConfig.showPrices === true ? item.selling_price_usd : undefined
             const priceLabel = typeof servedPrice === 'number' && Number.isFinite(servedPrice)
-              ? formatPortalPrice(servedPrice, undefined, previewConfig)
+              ? formatPortalPrice(servedPrice, item.selling_price_khr, previewConfig)
               : ''
             const productId = Number(item.product_id)
             const canOpen = Boolean(openProductById) && Number.isFinite(productId)
