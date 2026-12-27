@@ -7,8 +7,11 @@ import type { D1Compat } from './db'
 /** Policy keys only the server writes. */
 export const IMPORT_SAME_FILE_POLICY_KEYS = ['file_hash', 'same_file_confirmed'] as const
 
-/** `counted`: a counted stock sheet, which writes no line twice (stockSheetWritten.ts); it only has to wait while the other one is `running`. */
-export interface EarlierImport { id: string; at: string; by: string; counted?: true; running?: boolean }
+/**
+ * `counted`: a counted stock sheet, which writes no line twice (stockSheetWritten.ts); it only has to wait while the other one is
+ * `running`. `sales`: a sales file with sales that carry no receipt number, which would be booked again.
+ */
+export interface EarlierImport { id: string; at: string; by: string; counted?: true; running?: boolean; sales?: true }
 
 export async function importFileHash(file: Blob): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())

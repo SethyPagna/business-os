@@ -13,7 +13,9 @@ export interface RefusedRow { rowNumber: number; identifier?: string | null; cod
 export interface ImportPlan extends StockChangeSummary {
   created?: number
   /** The import that already applied this same file with the same action: applying it again moves the stock again. */
-  sameFile?: { id: string; at: string; by: string; counted?: boolean }
+  sameFile?: { id: string; at: string; by: string; counted?: boolean; sales?: boolean }
+  /** A sales file only: the receipts the shop has already. They are left out. */
+  present?: { count: number; rows: Array<{ rowNumber: number; receipt: string }> }
   /** A stock sheet only: products booked as a sale and for how much, and products whose stock is corrected downward. */
   sold?: { count: number; usd: number }
   lowered?: { count: number }
@@ -30,7 +32,7 @@ export const importUnusedCount = (unused: readonly ImportFieldChange[]): number 
 
 /** An import that only adds new products, or changes nothing, goes on by itself. */
 export function importPlanNeedsALook(plan: ImportPlan | null | undefined): boolean {
-  return Boolean(plan && (plan.lineCount || plan.sameFile || plan.zero?.count || plan.refused?.count || plan.fields?.length || plan.unused?.length))
+  return Boolean(plan && (plan.lineCount || plan.sameFile || plan.present?.count || plan.zero?.count || plan.refused?.count || plan.fields?.length || plan.unused?.length))
 }
 
 /** What the person has said yes to by confirming the plan as it is shown. */

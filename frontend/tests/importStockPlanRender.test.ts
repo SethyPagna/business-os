@@ -58,6 +58,13 @@ for (const language of ['en', 'km'] as const) {
   assert.ok(again.includes('Dara') && /28/.test(again.slice(0, 500)) && /0?0:30/.test(again), again.slice(0, 500))
   assert.ok(again.includes(packs[language].import_plan_same_file_again))
   assert.ok(!draw(plan, language).includes(packs[language].import_plan_same_file_again))
+  // A counted sheet writes nothing twice; sales without a number would be booked again; receipts the shop has are listed.
+  for (const [kind, key] of [['counted', 'import_plan_same_file_counted'], ['sales', 'import_plan_same_file_sales']] as const) {
+    const drawn = draw({ ...plan, sameFile: { id: 'job-1', at: '2026-12-27T17:30:00.000Z', by: 'Dara', [kind]: true } }, language)
+    assert.ok(drawn.includes(packs[language][key]) && !drawn.includes(packs[language].import_plan_same_file_again), key)
+  }
+  const present = draw({ ...plan, present: { count: 60, rows: [{ rowNumber: 2, receipt: '20261105-100000' }] } }, language)
+  assert.ok(present.includes(packs[language].import_plan_present.replace('{count}', '60')) && present.includes('20261105-100000') && present.includes(packs[language].import_plan_more.replace('{count}', '59')), present.slice(0, 600))
 }
 assert.equal(importUnusedCount([{ field: 'supplier', redacted: true }, { field: 'category', count: 3, examples: [] }]), 4)
 

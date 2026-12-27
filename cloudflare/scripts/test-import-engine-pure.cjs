@@ -370,7 +370,7 @@ new Function('exports', 'require', 'module', ts.transpileModule(
   request => request === './moneyPrecision' ? moneyPrecisionModule.exports : require(request), catalogCostRecomputeModule)
 const movementCostSnapshotModule = loadPureSibling('movementCostSnapshot', request => request === './moneyPrecision' ? moneyPrecisionModule.exports : require(request))
 const originalResolve = Module._resolveFilename
-const stubbable = new Set(['../index', './db', './audit','./importCsv', './cache', './stockActionCatalog', './stockActionSeal', './stockActionCommit', './stockActionResolver', './stockActionImport', '../durable-objects/broadcastHub'])
+const stubbable = new Set(['../index', './db', './audit','./importCsv', './cache', './stockActionCatalog', './stockActionSeal', './stockActionCommit', './stockActionResolver', './stockActionImport', './stockSheetWritten', '../durable-objects/broadcastHub'])
 const originalLoad = Module._load
 // The './db' stub below is one object so the errors.csv block can give it a getDb.
 const dbStub = { isImportMaintenanceFenceError: () => false }
@@ -428,6 +428,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
     return importNumbersModuleObj.exports // real module -- classifySales actually calls into it
   }
   if (request === './importQuantities') return loadPureSibling('importQuantities') // real module -- the quantity reader
+  if (request === './salesImportPresent') return { readPresentReceipts: async () => new Map(), clockOfSaleDate: () => null } // test-exact-import-own-sales.cjs
   if (request === './searchMatch') {
     return searchMatchModuleObj.exports // real module -- product write paths call normalizeSearchText/compactSearchText
   }

@@ -36,6 +36,8 @@ export interface ImportPlan extends StockChangeSummary {
   sold?: { count: number; usd: number }
   lowered?: { count: number }
   refused: { count: number; rows: Array<{ rowNumber: number; identifier: string | null; code: string | null; params: unknown; message: string | null }> }
+  /** A sales file only: the receipts the shop has already. They are left out. */
+  present?: { count: number; rows: Array<{ rowNumber: number; receipt: string }> }
   fields: ImportFieldChange[]
   unused: ImportFieldChange[]
 }
@@ -264,9 +266,18 @@ export async function planImport(db: D1Compat, job: ImportPlanJob, judged: Reado
       count: count('error'),
       rows: refusedRows.map((row) => ({ rowNumber: row.row_number, identifier: row.identifier, code: row.code, params: row.params ? parse(row.params) : null, message: row.message })),
     },
+    ...(job.type === 'sales' ? { present: await presentReceipts(db, job.id) } : {}),
     fields: job.type === 'products' ? await planProductFields(db, job, judged) : [],
     unused: job.type === 'products' ? withJudgedRows(await planUnusedValues(db, job, judged), judged, (row) => (row.unused ?? []).map((entry) => ({ field: entry.field, from: entry.kept, to: entry.given }))) : [],
   }
+}
+
+/** Receipts of a sales file that the shop has already: they are left out. */
+async function presentReceipts(db: D1Compat, id: string): Promise<{ count: number; rows: Array<{ rowNumber: number; receipt: string }> }> {
+  const rows = await db.staging.prepare(`SELECT row_number, identifier, COUNT(*) OVER () AS n FROM import_job_rows
+      WHERE job_id=@id AND phase='analyze' AND action='skip' AND json_extract(result_json,'$.code')='sales_import_receipt_present' ORDER BY row_number LIMIT ${SHOWN_REFUSED}`)
+    .all<{ row_number: number; identifier: string | null; n: number }>({ id })
+  return { count: Number(rows[0]?.n || 0), rows: rows.map((row) => ({ rowNumber: row.row_number, receipt: String(row.identifier ?? '') })) }
 }
 
 /** Rows whose own choice writes no product field, and rows that were judged again. */

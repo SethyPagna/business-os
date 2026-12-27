@@ -59,6 +59,8 @@ export const IMPORT_ROW_CODES: Readonly<Record<string, readonly RowCodeSpec[]>> 
   inventory_import_quantity_invalid: [{ key: 'inventory_import_quantity_invalid', params: [] }],
   inventory_import_quantity_negative: [{ key: 'inventory_import_quantity_negative', params: [] }],
   // The shared quantity reader (utils/importQuantities.ts on both sides).
+  sales_import_receipt_present: [{ key: 'sales_import_receipt_present', params: ['receipt'] }],
+  sales_import_receipt_differs: [{ key: 'sales_import_receipt_differs', params: ['receipt'] }],
   import_quantity_unreadable: [{ key: 'import_quantity_unreadable', params: ['value'] }],
   import_quantity_negative: [{ key: 'import_quantity_negative', params: ['value'] }],
   import_quantity_blank: [{ key: 'import_quantity_blank', params: [] }],
@@ -102,6 +104,7 @@ export const IMPORT_ROW_PATTERNS: ReadonlyArray<{ pattern: RegExp; key: string; 
   { pattern: /This file has more than ([\d,]+) rows\. Split it into files of at most [\d,]+ rows\. Nothing was imported\./g, key: 'import_file_too_long', names: ['limit'] },
   { pattern: /Row (\d+) takes out more than is in stock\. This action was not written\./g, key: 'stock_import_row_short', names: ['row'] },
   { pattern: /Row (\d+) counts the same product earlier and was not written, so this count was not written either\./g, key: 'stock_import_row_after_refused', names: ['row'] },
+  { pattern: /Receipt (\S+) came into the shop while this file was applied\. Nothing was written for it\. Import the file again\./g, key: 'sales_import_receipt_arrived', names: ['receipt'] },
   { pattern: /Row (\d+): this received date was not found\./g, key: 'stock_import_row_date_unknown', names: ['row'] },
   { pattern: /A numbered sale is one receipt and holds at most (\d+) products\. Use one more number for the rest\./g, key: 'stock_import_numbered_sale_full', names: ['count'] },
   { pattern: /This day has (\d+) sold rows\. One file holds at most (\d+) for one day\. Put the rest in another file\./g, key: 'stock_import_day_full', names: ['count', 'limit'] },

@@ -34,7 +34,7 @@ const migrationsDir = path.join(__dirname, '..', 'migrations')
 // to finish loading (mirrors test-import-engine-pure.cjs's real set).
 const REAL = new Set(['schemaObjectProbe', 'loyaltyEligibility',
   'batchCode', 'importNumbers', 'importQuantities', 'stockActionResolver', 'stockActionImport',
-  'stockActionCatalog', 'stockActionCommit', 'sqlBinding', 'productDetailRule',
+  'stockActionCatalog', 'stockActionCommit', 'sqlBinding', 'productDetailRule', 'stockSheetWritten', 'importSameFile', 'businessDateWindow',
   // P10-4: applyUnifiedStockAdd calls recomputeCatalogCost after every add
   // receipt so products.cost_price_usd tracks the distinct-cost mean across
   // active lots (owner ruling 2026-09-16). Real here for the same reason

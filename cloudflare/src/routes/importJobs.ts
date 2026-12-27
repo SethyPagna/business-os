@@ -323,11 +323,18 @@ async function requireChangedProductImportStockAction(c: any, job: Record<string
   return c.json({ success: false, ...PRODUCT_IMPORT_STOCK_REFUSAL }, 403)
 }
 
-/** The import that already applied this file, when applying it again would move stock again; `harmless` when it would not. */
+/** The import that already applied this file, when applying it again would move stock or book sales again; `harmless` when it would not. */
 async function sameFileBefore(c: any, job: Record<string, unknown>): Promise<{ earlier: EarlierImport | null; harmless: boolean }> {
-  if (!isStockAdjustImportType(String(job.type || ''))) return { earlier: null, harmless: true }
-  const earlier = await earlierImportOfFile(getDb(c.env), { id: String(job.id), type: String(job.type) }, safeJsonParse<Record<string, unknown>>(job.policy_json as string, {}))
+  const sales = job.type === 'sales'
+  if (!sales && !isStockAdjustImportType(String(job.type || ''))) return { earlier: null, harmless: true }
+  const db = getDb(c.env)
+  const earlier = await earlierImportOfFile(db, { id: String(job.id), type: String(job.type) }, safeJsonParse<Record<string, unknown>>(job.policy_json as string, {}))
   if (!earlier || earlier.counted) return { earlier, harmless: false }
+  if (sales) {
+    // Receipts with a number are known by it (salesImportPresent.ts); the question is for the sales that have none.
+    const books = await db.staging.prepare("SELECT 1 AS hit FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action='create' LIMIT 1").get({ id: job.id })
+    return books ? { earlier: { ...earlier, sales: true }, harmless: false } : { earlier: null, harmless: true }
+  }
   return await productImportChangesStock(c.env, job as any) ? { earlier, harmless: false } : { earlier: null, harmless: true }
 }
 

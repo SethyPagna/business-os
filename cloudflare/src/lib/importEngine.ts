@@ -108,6 +108,7 @@ import { countUnifiedStockConfirmationRows, sealUnifiedStockAnalyzeConflicts } f
 import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, normalizedBatchLabel, readStockedLots, sheetRowAfterRefused, sheetRowDateUnknown, sheetRowShort, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
 import { parseStockAction, saleGroupKeyFor, stockActionPlanChangesStock } from './stockActionResolver'
 import { noteWrittenSheetRows, readWrittenSheetRows, STOCK_SHEET_LOWER_ACTION, takeOverWrittenSheetRows } from './stockSheetWritten'
+import { clockOfSaleDate, fromUtcClock, isSameReceipt, readPresentReceipts, salesReceiptDiffers, salesReceiptPresent } from './salesImportPresent'
 import { applyHistoricalSaleImport, MAX_HISTORICAL_SALE_LINES, planHistoricalSaleReceiptNumbers } from './salesImportCommit'
 import { getUnifiedStockMode, type UnifiedStockResolvedRow } from './stockActionImport'
 import { branchCanSell, branchRole } from './branchRoles'
@@ -4188,7 +4189,21 @@ export function parseSalesImportDateTime(value: unknown): string | null {
 const SALE_LINE_AMOUNTS = ['unit_price_usd', 'unit_price_khr', 'base_price_usd', 'base_price_khr', 'cost_price_usd', 'cost_price_khr', 'product_discount_usd', 'product_discount_khr', 'manual_discount_value', 'manual_discount_usd', 'manual_discount_khr']
 const SALE_AMOUNTS = ['exchange_rate', 'discount_usd', 'discount_khr', 'tax_usd', 'membership_discount_usd', 'membership_discount_khr', 'membership_points_redeemed', 'amount_paid_usd', 'amount_paid_khr', 'delivery_fee_usd', 'delivery_fee_khr']
 
-export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOptions: ImportBranchRequestOptions | null = {}): Promise<ImportRowResult[]> {
+/** `sale_date` in the clock its receipt number shows, else in the one the other receipts of these rows show: our own export writes UTC. */
+function saleDateReader(groups: Map<string, ParsedCsvRow[]>): (first: ParsedCsvRow) => string | null {
+  const clocks = new Map<ParsedCsvRow, 'shop' | 'utc' | null>()
+  for (const [first] of groups.values()) {
+    try { clocks.set(first, clockOfSaleDate(str(first.receipt_number), first.sale_date, parseSalesImportDateTime(first.sale_date))) } catch { /* refused below by its line */ }
+  }
+  const seen = new Set(clocks.values())
+  const rest = seen.has('utc') && !seen.has('shop') ? 'utc' : 'shop'
+  return (first) => {
+    const at = parseSalesImportDateTime(first.sale_date)
+    return at && !/(?:Z|[+-]\d{2}:\d{2})$/i.test(str(first.sale_date)) && (clocks.get(first) ?? rest) === 'utc' ? fromUtcClock(at) : at
+  }
+}
+
+export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOptions: ImportBranchRequestOptions | null = {}, jobId = ''): Promise<ImportRowResult[]> {
   const products = await db
     .prepare(`SELECT id, sku, barcode, name, stock_quantity, selling_price_usd, selling_price_khr FROM products`)
     .all<{ id: number; sku: string | null; barcode: string | null; name: string | null; stock_quantity: number; selling_price_usd: number; selling_price_khr: number }>()
@@ -4349,6 +4364,8 @@ export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOp
   // The shop's own rate, for a sale whose file names none.
   const [rateSetting] = rows.every((row) => str(row.exchange_rate)) ? [] : await db.prepare("SELECT value FROM settings WHERE key = 'exchange_rate'").all<{ value: string | null }>()
   const shopRate = Number(rateSetting?.value) > 0 ? Number(rateSetting?.value) : 4100
+  const saleDateOf = saleDateReader(groups)
+  const present = await readPresentReceipts(db, jobId, [...groups.values()].map(([first]) => str(first.receipt_number || first.order_reference)).filter(Boolean))
 
   const results: ImportRowResult[] = []
   for (const [, groupRows] of groups) {
@@ -4385,9 +4402,17 @@ export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOp
 
     let createdAt: string | null = null
     try {
-      createdAt = parseSalesImportDateTime(first.sale_date)
+      createdAt = saleDateOf(first)
     } catch (err) {
       results.push({ rowNumber: first._rowNumber, action: 'error', identifier, existingId: null, message: (err as Error).message, changes: {}, data: first })
+      continue
+    }
+
+    const receipt = str(first.receipt_number || first.order_reference)
+    const stored = present.get(receipt)
+    if (stored) {
+      const same = stored.some((sale) => isSameReceipt(groupRows, createdAt, status, sale))
+      results.push({ rowNumber: first._rowNumber, action: same ? 'skip' : 'error', identifier, existingId: null, ...(same ? salesReceiptPresent(receipt) : salesReceiptDiffers(receipt)), changes: {}, data: first })
       continue
     }
 
@@ -4673,10 +4698,11 @@ export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOp
     // honored instead of silently defaulting to "paid in full" the way a
     // bare `Number(...) || totalUsd` would treat an explicit 0 the same as
     // a blank cell.
+    // Riel alone means it was paid in riel: the empty dollar cell is then no full payment on top.
+    const amountPaidKhr = normalizeImportMoney(first.amount_paid_khr, 0)
     const amountPaidUsd = first.amount_paid_usd != null && str(first.amount_paid_usd) !== ''
       ? normalizeImportMoney(first.amount_paid_usd)
-      : totalUsd
-    const amountPaidKhr = normalizeImportMoney(first.amount_paid_khr, 0)
+      : amountPaidKhr > 0 ? 0 : totalUsd
     const changeUsd = round2(amountPaidUsd + (exchangeRate > 0 ? amountPaidKhr / exchangeRate : 0) - totalUsd)
     const changeKhr = Math.round(changeUsd * exchangeRate)
 
@@ -5004,7 +5030,7 @@ async function classifyRows(db: D1Compat, type: ImportType, rows: ParsedCsvRow[]
   if (type === 'delivery_contacts') return classifyContacts(db, 'delivery_contacts', rows, policyJson)
   if (type === 'inventory') return classifyInventory(db, rows, getInventoryImportAction(policyJson), { redirectTarget: importBranchRedirectTarget(policyJson) })
   if (type === 'stock_actions') return classifyUnifiedStockActions(db, rows, policyJson, await readWrittenSheetRows(db, jobId, rows.map((row) => row._rowNumber)))
-  return classifySales(db, rows, { redirectTarget: importBranchRedirectTarget(policyJson) })
+  return classifySales(db, rows, { redirectTarget: importBranchRedirectTarget(policyJson) }, jobId)
 }
 
 // Plain-JSON-safe shape of the image match summary, for storage in

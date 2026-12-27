@@ -94,7 +94,7 @@ function getPureLib(specifier) {
 const stubbable = new Set([
   '../index', './db', './importCsv', './contactOptions', './cache',
   './stockActionCatalog', './stockActionSeal', './stockActionCommit',
-  './stockActionResolver', './stockActionImport', './salesImportCommit',
+  './stockActionResolver', './stockActionImport', './stockSheetWritten', './salesImportPresent', './salesImportCommit',
   '../durable-objects/broadcastHub',
 ])
 const originalLoad = Module._load

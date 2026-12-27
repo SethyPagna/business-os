@@ -71,12 +71,18 @@ assert.equal(importRowMessageText(barcodeEnglish, english), barcodeEnglish)
 assert.equal(importRowMessageText(`Name or barcode is required. Barcode {count} matches 2 products; add the product name so the right row is chosen.`, translate),
   `${km.stock_import_name_or_barcode_required} ${fill(km.stock_import_barcode_matches_several, { barcode: '{count}', count: 2 })}`)
 assert.equal(importRowMessageText('Date must be mm/dd/yyyy (month first, as this column has always been) or yyyy-mm-dd.', translate), km.stock_import_date_invalid)
-// What the writer of a day of sales refuses (cloudflare/src/lib/stockActionCommit.ts); the same sentences are in its source.
-const writer = fs.readFileSync(new URL('../../cloudflare/src/lib/stockActionCommit.ts', import.meta.url), 'utf8')
+// What the writers of a day of sales and of a sales file refuse; the same sentences are in their source.
+const writer = ['stockActionCommit', 'salesImportPresent'].map((name) => fs.readFileSync(new URL(`../../cloudflare/src/lib/${name}.ts`, import.meta.url), 'utf8')).join('\n')
+for (const [code, inSource] of [['sales_import_receipt_present', ' is already in the shop.'], ['sales_import_receipt_differs', ' is already in the shop with other content. Nothing was written. If it is another sale, give it another number in the file.']] as const) {
+  const [params, sentence] = [{ receipt: '20261105-100000' }, fill(en[code], { receipt: '20261105-100000' })]
+  assert.ok(writer.includes(`'${code}'`) && writer.includes(`\${receipt}${inSource}\``) && sentence.endsWith(inSource), code)
+  assert.equal(importRowMessageText(sentence, translate, code, params), fill(km[code], params))
+}
 for (const [key, values, inSource] of [
   ['stock_import_row_short', { row: 5 }, 'takes out more than is in stock. This action was not written.'],
   ['stock_import_row_date_unknown', { row: 5 }, ': this received date was not found.'],
-  ['stock_import_row_after_refused', { row: 5 }, ' counts the same product earlier and was not written, so this count was not written either.'],
+  ['sales_import_receipt_arrived', { receipt: '20261105-100000' }, ' came into the shop while this file was applied. Nothing was written for it. Import the file again.'],
+  ['stock_import_row_after_refused', { row: 5 },' counts the same product earlier and was not written, so this count was not written either.'],
   ['stock_import_numbered_sale_full', { count: 8 }, 'products. Use one more number for the rest.'],
   ['stock_import_day_full', { count: 700, limit: 600 }, 'for one day. Put the rest in another file.'],
 ] as const) {

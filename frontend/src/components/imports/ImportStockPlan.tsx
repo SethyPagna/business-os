@@ -69,7 +69,7 @@ export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirme
       {plan.sameFile ? (
         <section className="rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-900/60 dark:bg-amber-950/30" role="alert">
           <h4 className="font-semibold">{fillCount(tr('import_plan_same_file', 'This file was already imported on {date} by {person}.'), { date: fmtDateTime24(plan.sameFile.at), person: plan.sameFile.by })}</h4>
-          <p className="mt-0.5">{plan.sameFile.counted ? tr('import_plan_same_file_counted', 'What it wrote then is not written again.') : tr('import_plan_same_file_again', 'If you confirm, its stock is written a second time.')}</p>
+          <p className="mt-0.5">{plan.sameFile.counted ? tr('import_plan_same_file_counted', 'What it wrote then is not written again.') : plan.sameFile.sales ? tr('import_plan_same_file_sales', 'If you confirm, sales without a receipt number are booked a second time.') : tr('import_plan_same_file_again', 'If you confirm, its stock is written a second time.')}</p>
         </section>
       ) : null}
       {refused?.count ? (
@@ -79,6 +79,15 @@ export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirme
             {refused.rows.map((row) => <li key={row.rowNumber} className="break-words">{tr('row', 'Row')} {row.rowNumber}{row.identifier ? ` · ${row.identifier}` : ''}: {importRowMessageText(row.message, tr, row.code, row.params)}</li>)}
           </ul>
           {more(refused.rows.length, refused.count)}
+        </section>
+      ) : null}
+      {plan.present?.count ? (
+        <section className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+          <h4 className="font-semibold">{fillCount(tr('import_plan_present', '{count} receipt(s) are already in the shop and are left out'), { count: importQuantityText(plan.present.count) })}</h4>
+          <ul className="mt-1 max-h-40 overflow-y-auto">
+            {plan.present.rows.map((row) => <li key={row.rowNumber} className="break-words">{tr('row', 'Row')} {row.rowNumber} · {row.receipt}</li>)}
+          </ul>
+          {more(plan.present.rows.length, plan.present.count)}
         </section>
       ) : null}
       {plan.zero.count ? (
