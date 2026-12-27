@@ -8590,5 +8590,6 @@
   "settings_plan_line":"Plan: {name}",
   "settings_plan_contact":"To change your plan, contact your provider.",
   "plan_tier_hint_paid_manual":"Full import batches. Backups run when you start them.",
-  "export_backup_cloudflare_desc_manual":"Creates a full backup of your shop data: settings, users, stock, sales and returns, with what is needed to restore it."
+  "export_backup_cloudflare_desc_manual":"Creates a full backup of your shop data: settings, users, stock, sales and returns, with what is needed to restore it.",
+  "price_khr_apart": "At today's rate: {amount}"
 }

@@ -107,9 +107,9 @@ try {
     const sentence = JSON.parse(readFileSync(new URL(`../src/lang/${pack}.json`, import.meta.url), 'utf8')).product_already_saved
     assert.match(sentence, pack === 'en' ? /discard this form/i : /បោះបង់/, `${pack}: the refusal says to discard the form`)
   }
-  await overtyped.click(overtyped.find(node => node.tagName === 'BUTTON' && String(propsOf(node).className || '') === 'btn-secondary min-h-11', 'cancel'))
+  await overtyped.click(overtyped.find(node => node.tagName === 'BUTTON' && String(propsOf(node).className || '') === 'window-close', 'the X'))
   await overtyped.click(overtyped.button('Discard'))
-  assert.equal(readWorkDraft(draftKey()), null, 'Cancel then Discard drops the draft')
+  assert.equal(readWorkDraft(draftKey()), null, 'the X then Discard drops the draft')
   await overtyped.unmount()
   const next = await open()
   await typeName(next, 'A different product')

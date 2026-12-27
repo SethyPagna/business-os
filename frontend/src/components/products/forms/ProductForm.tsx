@@ -25,7 +25,7 @@ import SuggestionTextInput, { type SuggestionOption } from '../../shared/Suggest
 import { suggestionEmptyState } from '../../../utils/suggestionMatching.ts'
 import { MarginCard, DualPriceInput, parseNumericInput, sanitizeNumericInput } from '../shared/primitives'
 import { costInputToPayload, costInputPreview, editableCostText, isValidCostInput } from '../helpers/productWriteHelpers.ts'
-import { editableMoneyValue, formatPriceNumber, normalizeInternalMoney, normalizePriceValue } from '../../../utils/pricing.ts'
+import { editableMoneyValue, normalizeInternalMoney, normalizePriceValue } from '../../../utils/pricing.ts'
 import RenameCascadeModal, { type RenameCascadeChoice, type RenameCascadeRequest } from '../../shared/RenameCascadeModal.tsx'
 import ConfirmDialog, { ConfirmDialogLayerContext, type ConfirmReviewItem } from '../../shared/ConfirmDialog.tsx'
 import { getRenameImpact, renameBrandEverywhere } from '../../../api/renameCascadeTransport.ts'
@@ -514,6 +514,15 @@ function ProductFormContent({
     || ''
   const currentProductId = Number(product?.id || 0)
   useEffect(() => { setBlindCostInputs({ usd: '', khr: '' }) }, [currentProductId, canViewCosts])
+  // A riel price follows its dollar price at today's rate on every keystroke, until the person types a riel price.
+  const rielTyped = useRef({ selling: false, wholesale: false, cost: false })
+  useEffect(() => { rielTyped.current = { selling: false, wholesale: false, cost: false } }, [currentProductId])
+  const rielFor = (usd: unknown): string => String(usd ?? '').trim() === '' ? '' : String(normalizePriceValue(parseNumericInput(usd) * exchangeRate))
+  const rielApart = (usd: unknown, khr: unknown) => {
+    const today = parseNumericInput(usd) * exchangeRate
+    if (!(today > 0 && parseNumericInput(khr) > 0 && Math.abs(parseNumericInput(khr) - normalizePriceValue(today)) > 100)) return null
+    return <p data-riel-apart="" className="mt-1 text-xs text-amber-700 dark:text-amber-300">{tr('price_khr_apart', 'At today\'s rate: {amount}', 'តាមអត្រាថ្ងៃនេះ៖ {amount}').replace('{amount}', `${Math.round(today).toLocaleString('en-US')}${khrSymbol}`)}</p>
+  }
   const isCreateMode = !product?.id
   const isEditMode = !isCreateMode
   // Owner, 19 Oct 2026: the supplier of an existing product is its own action (off for the Employee default). A new
@@ -1054,6 +1063,13 @@ function ProductFormContent({
       if (restoredDraft?.data) {
         const restored = normalizeProductFormDraft(restoredDraft.data)
         createRequestIdRef.current = restored.requestId || ''
+        // A restored riel price that is not the plain conversion was typed by hand.
+        const byHand = (usd: unknown, khr: unknown) => parseNumericInput(khr) > 0 && String(normalizePriceValue(parseNumericInput(usd) * exchangeRate)) !== String(parseNumericInput(khr))
+        rielTyped.current = {
+          selling: byHand(restored.form.selling_price_usd, restored.form.selling_price_khr),
+          wholesale: byHand(restored.form.wholesale_price_usd, restored.form.wholesale_price_khr),
+          cost: byHand(restored.form.cost_price_usd, restored.form.cost_price_khr),
+        }
         setForm((current) => ({ ...current, ...restored.form, ...(!canViewCosts ? { cost_price_usd: '', cost_price_khr: '', purchase_price_usd: '', purchase_price_khr: '' } : {}) }))
         if (canManageImages && restored.imageList) {
           imageListRef.current = restored.imageList
@@ -1582,7 +1598,7 @@ function ProductFormContent({
       title={isEditMode ? `${tr('edit_product', 'Edit Product', 'កែប្រែផលិតផល')}: ${product?.name || ''}` : tr('add_product', 'Create Products', 'បង្កើតផលិតផលថ្មី')}
       onClose={onClose}
       onMinimize={preserveAndMinimize}
-      closeDisabled={imageUploading}
+      closeDisabled={saving || imageUploading}
       keyboard
       layer={modalLayer}
       wide
@@ -2032,14 +2048,12 @@ function ProductFormContent({
               valueKhr={canViewCosts ? form.cost_price_khr : blindCostInputs.khr}
               placeholderUsd={tr('cost_input_unknown_placeholder', 'Unknown — enter cost', 'មិនស្គាល់ — បញ្ចូលថ្លៃដើម')}
                 onUsdChange={(value) => {
-                  if (!canViewCosts) { formDirtyRef.current = true; setBlindCostInputs(current => ({ ...current, usd: value, khr: current.khr || (value === '' ? '' : editableMoneyValue(parseNumericInput(value) * exchangeRate)) })); return }
+                  if (!canViewCosts) { formDirtyRef.current = true; setBlindCostInputs(current => ({ ...current, usd: value, khr: rielTyped.current.cost ? current.khr : rielFor(value) })); return }
                   setField('cost_price_usd', value)
-                  if (!String(form.cost_price_khr ?? '').trim()) {
-                    const converted = parseNumericInput(value) * exchangeRate
-                    setField('cost_price_khr', value === '' ? '' : editableMoneyValue(converted))
-                  }
+                  if (!rielTyped.current.cost) setField('cost_price_khr', rielFor(value))
                 }}
               onKhrChange={(value) => {
+                rielTyped.current.cost = value.trim() !== ''
                 if (!canViewCosts) { formDirtyRef.current = true; setBlindCostInputs(current => ({ ...current, khr: value })); return }
                 setField('cost_price_khr', value)
               }}
@@ -2048,6 +2062,7 @@ function ProductFormContent({
               exchangeRate={exchangeRate}
               t={t}
             />
+            {canViewCosts ? rielApart(form.cost_price_usd, form.cost_price_khr) : rielApart(blindCostInputs.usd, blindCostInputs.khr)}
           </fieldset> : null}
 
           <fieldset disabled={!canEditPrices} title={priceReadOnlyTip} className="min-w-0 rounded-xl border border-green-100 bg-green-50 p-3 dark:border-green-800 dark:bg-green-900/10">
@@ -2062,17 +2077,15 @@ function ProductFormContent({
               valueKhr={form.selling_price_khr}
                 onUsdChange={(value) => {
                   setField('selling_price_usd', value)
-                  if (!String(form.selling_price_khr ?? '').trim()) {
-                    const converted = parseNumericInput(value) * exchangeRate
-                    setField('selling_price_khr', value === '' ? '' : formatPriceNumber(converted))
-                  }
+                  if (!rielTyped.current.selling) setField('selling_price_khr', rielFor(value))
                 }}
-              onKhrChange={(value) => setField('selling_price_khr', value)}
+              onKhrChange={(value) => { rielTyped.current.selling = value.trim() !== ''; setField('selling_price_khr', value) }}
               usdSymbol={usdSymbol}
               khrSymbol={khrSymbol}
               exchangeRate={exchangeRate}
               t={t}
             />
+            {rielApart(form.selling_price_usd, form.selling_price_khr)}
           </fieldset>
 
           {/* The "Special Price"/VIP block that stood here is deleted. The
@@ -2093,17 +2106,15 @@ function ProductFormContent({
               valueKhr={form.wholesale_price_khr}
                 onUsdChange={(value) => {
                   setField('wholesale_price_usd', value)
-                  if (!String(form.wholesale_price_khr ?? '').trim()) {
-                    const converted = normalizePriceValue(parseNumericInput(value) * exchangeRate)
-                    setField('wholesale_price_khr', value === '' ? '' : formatPriceNumber(converted))
-                  }
+                  if (!rielTyped.current.wholesale) setField('wholesale_price_khr', rielFor(value))
                 }}
-              onKhrChange={(value) => setField('wholesale_price_khr', value)}
+              onKhrChange={(value) => { rielTyped.current.wholesale = value.trim() !== ''; setField('wholesale_price_khr', value) }}
               usdSymbol={usdSymbol}
               khrSymbol={khrSymbol}
               exchangeRate={exchangeRate}
               t={t}
             />
+            {rielApart(form.wholesale_price_usd, form.wholesale_price_khr)}
           </fieldset>
           </div>
           </> : null}

@@ -109,7 +109,7 @@ try {
     const input = pickers[before]
     assert.ok(input, 'Take Photo opens a picker')
     assert.equal(input.getAttribute('capture'), 'environment', 'Take Photo asks for the rear camera')
-    // Waiting on the picker is not an upload: nothing says "Uploading..." and Save, Cancel and Close stay usable.
+    // Waiting on the picker is not an upload: nothing says "Uploading..." and Save and Close stay usable.
     assert.ok(!surface.text().includes('Uploading...'), 'waiting on the picker is not shown as an upload')
     assert.notEqual(propsOf(saveButton(surface)).disabled, true, 'Save does not wait for the picker')
     await fire(input, 'cancel')
@@ -191,7 +191,7 @@ try {
     const first = pickers[before]
     assert.ok(first, 'Take Photo opens a picker, and the browser reports nothing: no cancel, no focus')
     assert.ok(heldPageListeners() > appListeners, 'the picker is waiting on the page')
-    for (const [name, control] of [['Close', close], ['Cancel', surface.button(packs.en.cancel)], ['Save', saveButton(surface)], ['Minimize', surface.button(packs.en.minimize)]] as const) {
+    for (const [name, control] of [['Close', close], ['Save', saveButton(surface)], ['Minimize', surface.button(packs.en.minimize)]] as const) {
       assert.notEqual(propsOf(control).disabled, true, `${name} is not locked by a picker that never reports`)
     }
     assert.ok(!surface.text().includes('Uploading...'), 'and the form does not claim an upload is running')
@@ -214,18 +214,15 @@ try {
     uploads.length = 0
   }
 
-  // Cancel and the header Close both leave the form while a picker that never reported is still waiting.
-  for (const control of ['Cancel', 'Close'] as const) {
+  // The X leaves the form while a picker that never reported is still waiting.
+  {
     const closed: number[] = []
     const surface = await mountForm('en', { onClose() { closed.push(1) } })
     const before = pickers.length
     await surface.click(pickerButton(surface, 'Choose File'))
     assert.equal(pickers.length, before + 1)
-    const target = control === 'Close'
-      ? surface.find((node) => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === packs.en.close, 'the header Close')
-      : surface.button(packs.en.cancel)
-    await surface.click(target)
-    assert.deepEqual(closed, [1], `${control} closes the form while the picker is still waiting`)
+    await surface.click(surface.find((node) => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === packs.en.close, 'the header Close'))
+    assert.deepEqual(closed, [1], 'the X closes the form while the picker is still waiting')
     await surface.unmount()
     await fire(pickers[before], 'cancel')
   }
@@ -252,7 +249,7 @@ try {
   }
 
   console.log('PASS the product form releases the picker on cancel or focus and uploads a late camera photo')
-  console.log('PASS waiting on a picker that reports nothing never locks Close, Cancel or Save, a tap or the page returning ends the wait, and a late photo attaches')
+  console.log('PASS waiting on a picker that reports nothing never locks Close or Save, a tap or the page returning ends the wait, and a late photo attaches')
 
   const tile = (surface: MountedSurface, status: string): MemoryNode | undefined => surface.findAll((node) => node.getAttribute('data-image-tile') === status)[0]
   const alerts = (surface: MountedSurface): string[] => surface.findAll((node) => node.getAttribute('role') === 'alert').map((node) => node.textContent)
@@ -500,7 +497,7 @@ try {
     await surface.unmount()
   }
 
-  // A running upload locks Save, Cancel and Close, and an upload that never answers times out and unlocks them.
+  // A running upload locks Save and Close, and an upload that never answers times out and unlocks them.
   {
     resetProbes()
     uploadImpl = () => new Promise(() => undefined)
@@ -510,7 +507,7 @@ try {
     await pickOne(surface, 'slow.jpg')
     await surface.waitFor(() => uploads.length === 1, 'the upload to start')
     await surface.settle()
-    for (const [name, control] of [['Close', close], ['Cancel', surface.button(packs.en.cancel)], ['Save', saveButton(surface)], ['Minimize', surface.button(packs.en.minimize)]] as const) {
+    for (const [name, control] of [['Close', close], ['Save', saveButton(surface)], ['Minimize', surface.button(packs.en.minimize)]] as const) {
       assert.equal(propsOf(control).disabled, true, `${name} waits for an upload that is really running`)
     }
     assert.ok(surface.text().includes('Uploading...'))
@@ -518,7 +515,7 @@ try {
     await surface.waitFor(() => Boolean(tile(surface, 'failed')), 'the timed-out upload to fail')
     await surface.settle()
     assert.ok(alerts(surface).some((text) => text.includes('took longer')), 'the failure says the upload took too long')
-    for (const [name, control] of [['Close', close], ['Cancel', surface.button(packs.en.cancel)], ['Save', saveButton(surface)], ['Minimize', surface.button(packs.en.minimize)]] as const) {
+    for (const [name, control] of [['Close', close], ['Save', saveButton(surface)], ['Minimize', surface.button(packs.en.minimize)]] as const) {
       assert.notEqual(propsOf(control).disabled, true, `${name} is usable again once the upload has timed out`)
     }
     await surface.unmount()
