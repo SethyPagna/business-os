@@ -701,7 +701,8 @@ export async function findPossiblySameProductClusters(db: D1Compat, options: { i
 }
 
 export async function findDuplicateProductGroups(db: D1Compat): Promise<ProductDuplicateGroup[]> {
-  const rows = await db
+  // The "Keep both" decisions ride in the same read, as rows without an id (name = type, barcode = value).
+  const read = await db
     .prepare(`
       SELECT p.id, p.name, p.barcode, p.cost_price_usd, p.cost_price_khr,
              p.selling_price_usd, p.selling_price_khr, p.image_path, p.name_key,
@@ -710,9 +711,13 @@ export async function findDuplicateProductGroups(db: D1Compat): Promise<ProductD
       LEFT JOIN branch_stock bs ON bs.product_id = p.id
       WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0
       GROUP BY p.id
-      ORDER BY p.name_key ASC, p.id ASC
+      UNION ALL
+      SELECT NULL, cluster_type, cluster_value, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM product_duplicate_dismissals
+      ORDER BY 9, 1
     `)
     .all<ProductIdentityRow & { name_key: string }>({})
+  const rows = read.filter((row) => row.id != null)
+  const keptApart = keptApartRule(read.filter((row) => row.id == null).map((row) => ({ cluster_type: String(row.name), cluster_value: String(row.barcode) })))
 
   const byNameKey = new Map<string, (ProductIdentityRow & { name_key: string })[]>()
   const byRawBarcode = new Map<string, (ProductIdentityRow & { name_key: string })[]>()
@@ -797,9 +802,38 @@ export async function findDuplicateProductGroups(db: D1Compat): Promise<ProductD
         if (stockDiff) return stockDiff
         return a.id - b.id
       })
-      const [canonical, ...duplicates] = ordered
-      groups.push({ canonical, duplicates })
+      // Never two rows a person marked "Keep both" in one group, whatever third row links them.
+      const apart: (typeof ordered)[] = []
+      for (const row of ordered) {
+        const home = apart.find((members) => members.every((member) => !keptApart(member, row)))
+        if (home) home.push(row)
+        else apart.push([row])
+      }
+      for (const [canonical, ...duplicates] of apart) if (duplicates.length) groups.push({ canonical, duplicates })
     }
   }
   return groups
 }
+
+/** Whether two products were marked "Keep both", from the stored Conflicts decisions. */
+export async function readKeptApart(db: D1Compat): Promise<(a: KeptApartRow, b: KeptApartRow) => boolean> {
+  const rows = await db.prepare(`SELECT cluster_type, cluster_value FROM product_duplicate_dismissals`)
+    .all<{ cluster_type: string; cluster_value: string }>({})
+  return keptApartRule(rows)
+}
+
+function keptApartRule(rows: Array<{ cluster_type: string; cluster_value: string }>): (a: KeptApartRow, b: KeptApartRow) => boolean {
+  const marked = new Set(rows.map((row) => dismissKey(row.cluster_type, row.cluster_value)))
+  return (a, b) => {
+    if (!marked.size) return false
+    const both = (type: string, key: (row: KeptApartRow) => string) => {
+      const value = key(a)
+      return !!value && value === key(b) && marked.has(dismissKey(type, value))
+    }
+    const name = (row: KeptApartRow) => sqliteNameKey(row.name)
+    return both('name', name) || both('barcode', (row) => String(row.barcode ?? '').trim())
+      || both('similar', (row) => normalizeProductFuzzyName(row.name))
+      || (name(a) === name(b) && both('leadingzero', (row) => identityBarcodeKey(row.barcode)))
+  }
+}
+type KeptApartRow = { name: string | null; barcode: string | null }

@@ -43,7 +43,7 @@ import { countProductDataGaps, findOpenConflictMarkRequest, listProductDataGaps,
 import { fillProductDetails, listMissingDetails, BRAND_LIBRARY_CHANGED, mergeBrandSpellings, parseBrandMergeBody, parseProductFillBody, ProductFillError, replaceBrandRecorded } from '../lib/productFillDetails'
 import type { PossiblySameProductCluster, PossiblySameProductEntry } from '../lib/productIdentity'
 import { absorbedBarcodes, keeperFollowsBarcode, listTwinDismissals, productIdsInOneCluster } from '../lib/productIdentity'
-import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGroups, findPossiblySameProductClusters, findSameIdentityProduct, identityBarcodeKey, identityBarcodeLeadingZeroFoldSql, isRealBarcode, normalizeProductClusterKey, sqliteNameKey, productsShareExactIdentity, resolveProductIdentityEdit } from '../lib/productIdentity'
+import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGroups, findPossiblySameProductClusters, findSameIdentityProduct, readKeptApart, identityBarcodeKey, identityBarcodeLeadingZeroFoldSql, isRealBarcode, normalizeProductClusterKey, sqliteNameKey, productsShareExactIdentity, resolveProductIdentityEdit } from '../lib/productIdentity'
 import { lotRemainingSql } from '../lib/lotRemaining'
 import { compareCosts, normalizeProductGroupName } from '../lib/productDetailRule'
 import type { CostVerdict, MergedCostOutlier } from '../lib/productDetailRule'
@@ -3336,7 +3336,7 @@ app.put('/:id', async (c) => {
           delete body[field]
           if (stillHeld) delete stillHeld[field]
         }
-      } else if (duplicate) {
+      } else if (duplicate && !(await readKeptApart(getDb(c.env)))(current as { name: string | null; barcode: string | null }, duplicate)) {
         // Sep 16 2026 ruling: this row's edit now identifies it as the SAME
         // product as `duplicate` -- fold this row INTO it (foldDuplicateProductInto,
         // the one merge path, transfer-aware and undo-evidenced) rather than
