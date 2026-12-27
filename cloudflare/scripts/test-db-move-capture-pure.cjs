@@ -105,6 +105,11 @@ async function everyTable(core) {
   assert.deepEqual(triggers.filter((row) => row.name.startsWith('_move_i_') && row.sql.includes('_move_key')).map((row) => row.tbl_name).sort(), REPLACE_EXPECTED, 'the replaced tables keep their keys')
   assert.ok(triggers.every((row) => !row.sql.includes('\r')), 'trigger text is LF only')
   assert.equal(await complete(core, driver), true)
+  const counts = () => ({ ...db.prepare(core.CAPTURE_COUNT_SQL).get() })
+  assert.deepEqual(counts(), { captured: 174 * 3 + 2, present: 174 * 3 + 2 }, 'the number of capture triggers is stored')
+  db.exec('SAVEPOINT gone; DROP TRIGGER _move_u_sales')
+  assert.equal(counts().present, 174 * 3 + 1, 'and a dropped one is counted short')
+  db.exec('ROLLBACK TO gone; RELEASE gone')
   assert.equal(master(db).some((row) => row.tbl_name === 'quota_usage' && row.type === 'trigger'), false, 'quota_usage is not captured')
   for (const table of tables) {
     const one = rowWriter(db, table)
@@ -831,7 +836,7 @@ async function mutants() {
     ['removal ignores the phase it read', [["WHERE id=1 AND phase='${expected}') THEN 1", 'WHERE id=1) THEN 1']], removeShut],
     ['the opening keeps apply_pass', [['hold_until=NULL, apply_pass=0 WHERE', 'hold_until=NULL WHERE']], removeShut],
     ['the other side is not asked', [["throw new CopyRefusal('move_remove_needs_other_side')", 'void 0']], removeShut],
-    ['gates are not looked for', [["throw new CopyRefusal('move_gates_left')", 'void 0']], removeShut],
+    ['gates are not looked for', [["throw new CopyRefusal('move_gates_left', gated.tbl_name)", 'void 0']], removeShut],
     // Without the phase check too, or it fails first on the missing route table.
     ['tables dropped first', [['const last = groups.pop() ?? []', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const last = groups.pop() ?? []"], ['.map((group) => [stillLive, ...group])', '']], cutOff],
   ]

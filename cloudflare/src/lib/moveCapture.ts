@@ -13,7 +13,7 @@ export const MOVE_LOG_TABLE = '_move_log'
 /** Which row holds each unique key of a replaced table. */
 const MOVE_KEY_TABLE = '_move_key'
 /** Tables whose writes may be missing from the log. */
-const MOVE_GAP_TABLE = '_move_gap'
+export const MOVE_GAP_TABLE = '_move_gap'
 const MOVE_KEY_INDEX = '_move_key_k'
 
 export type MovePhase = 'live' | 'holding' | 'left' | 'returning' | 'follower' | 'ready'
@@ -71,6 +71,7 @@ const CREATE_TABLES = [
   clean_upto INTEGER NOT NULL DEFAULT 0,
   pruned_upto INTEGER NOT NULL DEFAULT 0,
   unmapped TEXT NOT NULL DEFAULT '',
+  captured INTEGER NOT NULL DEFAULT 0,
   CHECK(phase<>'holding' OR hold_until IS NOT NULL))`,
   // No AUTOINCREMENT: it made every writing statement scan sqlite_sequence. A plain key is "newest + 1", so numbers stay
   // strictly rising as long as the newest entry is never deleted, which _move_keep_log refuses.
@@ -263,7 +264,8 @@ export async function installCapture(driver: SqlDriver, options: GroupOptions & 
   // Without its log or its gap list, what any table's writes left behind is unknown.
   const lost = begun && ![MOVE_LOG_TABLE, MOVE_GAP_TABLE].every((table) => tables.has(table))
   const wanted: TableCapture[] = []
-  for (const one of await expectedCapture(driver, master, unmapped)) {
+  const expected = await expectedCapture(driver, master, unmapped)
+  for (const one of expected) {
     let triggers = lost ? one.triggers : one.triggers.filter((trigger) => present.get(trigger.name)?.sql !== trigger.sql)
     if (begun && !triggers.length && one.keys && !(tables.has(MOVE_KEY_TABLE) && await keyMapMatches(driver, one))) triggers = one.triggers
     if (triggers.length) wanted.push({ ...one, triggers })
@@ -274,6 +276,8 @@ export async function installCapture(driver: SqlDriver, options: GroupOptions & 
       .flatMap((guard) => [...(present.has(guard.name) ? [stmt(`DROP TRIGGER ${quoteIdent(guard.name)}`)] : []), stmt(guard.sql)]),
     ...(begun ? [] : [stmt('INSERT INTO system_flags(rowid, key, value) SELECT min(coalesce(min(rowid), 0) - 1, -1), ?, ? FROM system_flags', [genMark, '1'])]),
     stmt(`INSERT INTO ${MOVE_ROUTE_TABLE}(id, phase, gen, unmapped) SELECT 1, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM ${MOVE_ROUTE_TABLE} WHERE id=1)`, [options.phase, options.gen, unmapped.join()]),
+    // How many capture triggers there must be; the cheap check at every apply compares it (captureQuickSql).
+    stmt(`UPDATE ${MOVE_ROUTE_TABLE} SET captured=? WHERE id=1`, [expected.reduce((n, one) => n + one.triggers.length, GUARDS.length)]),
     ...(begun ? wanted.map((one) => stmt(`INSERT OR IGNORE INTO ${MOVE_GAP_TABLE}(tbl) VALUES(?)`, [one.table])) : []),
   ])
   await inGroups(driver, chunk(wanted, tablesPerGroup).map((group) => group.flatMap(({ triggers, seed }) => [
@@ -328,6 +332,12 @@ export async function removeCapture(driver: SqlDriver, options: GroupOptions & {
   const last = groups.pop() ?? []
   await inGroups(driver, [...groups, [...last, ...dropTables]].map((group) => [stillLive, ...group]), options.pauseMs)
 }
+
+/**
+ * The cheap form of captureComplete, for every apply: how many capture triggers there must be and how many there are. A
+ * trigger whose text was changed is only seen by captureComplete.
+ */
+export const CAPTURE_COUNT_SQL = `SELECT captured, (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND substr(name,1,6)='_move_') AS present FROM ${MOVE_ROUTE_TABLE} WHERE id=1`
 
 /** `problems` names what is wrong, as `kind:object`. */
 export interface CaptureStatus { complete: boolean; problems: string[] }
