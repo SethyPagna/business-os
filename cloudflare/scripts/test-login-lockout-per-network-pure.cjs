@@ -123,6 +123,27 @@ async function main() {
     assert.equal(owner.body.otpRequired, true, 'the owner reaches the second factor from their own network')
   })
 
+  await check('typing the password again between wrong codes does not start the wait anew; a finished sign-in clears it', async () => {
+    const h = createAuthHarness()
+    const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
+    h.addUser({ id: 708, username: 'owner', name: 'Owner', email: 'owner@shop.test', password: 'right-password', otpSecret: secret })
+    const step = async token => {
+      const login = await h.request('/login', 'POST', { username: 'owner', password: 'right-password' }, { ip: ATTACKER })
+      assert.equal(login.body.otpRequired, true, 'the right password still reaches the code step')
+      return h.request('/otp/verify', 'POST', { userId: 708, token, otpChallenge: login.body.otpChallenge }, { ip: ATTACKER })
+    }
+    const answers = []
+    for (let i = 0; i < 6; i++) answers.push(await step('000000'))
+    assert.deepEqual(answers.map(res => res.status), [401, 401, 401, 401, 401, 429], 'a password between every two codes: the sixth wrong code waits all the same')
+    assert.equal(answers[5].body.code, 'login_locked')
+    assert.equal((await step(await h.codeAt(secret))).status, 429, 'while it waits, the right code waits too')
+    const row = () => h.raw.prepare("SELECT failed_count FROM login_lockouts WHERE username LIKE '#otp:708@%'").get([])
+    assert.equal(row().failed_count, 6)
+    h.raw.prepare('UPDATE login_lockouts SET locked_until = NULL').run([])
+    assert.equal((await step(await h.codeAt(secret))).status, 200, 'after the wait the right code signs in')
+    assert.equal(row(), undefined, 'and only that clears the count')
+  })
+
   await check('/otp/verify: calls without a live challenge do not spend the user\'s allowance', async () => {
     const h = createAuthHarness()
     const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
