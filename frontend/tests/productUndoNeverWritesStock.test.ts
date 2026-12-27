@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
-  buildProductRestorePayload,
+  buildProductRestorePayload, carriedRenameSnapshots,
   buildProductWritePayload,
   PRODUCT_RESTORE_STOCK_KEYS,
   restoreProductSnapshotFields,
@@ -118,6 +118,18 @@ await runTest('C-1: a price somebody else changed since survives Undo and Redo a
   const redone = await restoreProductSnapshotFields([after], [before], server.deps)
   assert.deepEqual([server.row.name, server.row.selling_price_usd], ['Lipstick Red', 15])
   assert.equal(redone.kept.length, 1)
+})
+
+await runTest('a carried rename is undone for every product it renamed', async () => {
+  assert.equal(carriedRenameSnapshots(undefined, 5, 'New'), null, 'no list from the server: no Undo')
+  const rows = [{ id: 5, name: 'Old' }, { id: 6, name: 'OLD' }]
+  const others = carriedRenameSnapshots(rows, 5, 'New')!
+  assert.deepEqual(others, { before: [{ id: 6, name: 'OLD' }], after: [{ id: 6, name: 'New' }] }, 'the edited row is restored by its own snapshot')
+  const payload = buildProductRestorePayload(others.before[0], others.after[0], makeServer(start).deps.buildPayload, ['name'])
+  assert.deepEqual([payload?.name, payload?.seen], ['OLD', { name: 'New' }], 'each gets its own name back, only while it holds the new one')
+  const page = readFileSync(new URL('../src/components/products/Products.tsx', import.meta.url), 'utf8')
+  assert.match(page, /undoRefused: undoBlocked \|\| !others,/)
+  assert.match(page, /restoreProductSnapshots\(\[previousSnapshot, \.\.\.others\.before\], \[latestProductSnapshot, \.\.\.others\.after\], only\)/)
 })
 
 await runTest('only the fields the action changed are sent', async () => {

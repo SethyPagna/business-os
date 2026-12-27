@@ -2628,6 +2628,7 @@ function ProductsFullEditor() {
       // approves -- say so, and push no Undo entry for a change that has not
       // happened.
       let pendingReview = false
+      let renamedRows: unknown = null
       if (!selected) {
         const res = await runProductWriteMutation(() => productApi.createProduct(payload, assertCurrent), 'Create product')
         assertCurrent()
@@ -2664,6 +2665,7 @@ function ProductsFullEditor() {
         assertCurrent()
         if (res?.success === false) throw new Error(res.error || 'Failed to update product')
         pendingReview = (res as { pending?: unknown })?.pending === true
+        renamedRows = (res as { renamed_rows?: unknown }).renamed_rows
         if ((res as { merged_into?: unknown })?.merged_into) {
           foldedIntoName = String((res as { item?: { name?: unknown } })?.item?.name || form.name || '')
         }
@@ -2718,11 +2720,18 @@ function ProductsFullEditor() {
             const undoBlocked = undoNeedsHiddenValue(previousSnapshot, latestProductSnapshot)
             // Undo and Redo touch only what this save changed in the form.
             const sent = () => Object.keys(payload).filter((key) => JSON.stringify((payload as ProductRecord)[key] ?? '') !== JSON.stringify(opened?.[key] ?? ''))
+            // A rename carried to the other products of the name is undone for all of them or not offered.
+            const carried = (payload as ProductRecord).__rename_scope === 'group' && String(previousSnapshot.name || '') !== String(latestProductSnapshot.name || '')
+            const { carriedRenameSnapshots } = await loadProductWriteHelpers()
+            const others = carried ? carriedRenameSnapshots(renamedRows, targetProductId, latestProductSnapshot.name) : { before: [], after: [] }
+            const only = (productId: number) => productId === targetProductId ? sent() : ['name']
             actionHistory.pushAction({
               label: `Edit product ${previousSnapshot.name || latestProductSnapshot.name || ''}`.trim(),
-              undoRefused: undoBlocked,
-              undo: undoBlocked ? () => { throw new Error(tr('contact_undo_phone_hidden', UNDO_HIDDEN_VALUE_FALLBACK)) } : () => restoreProductSnapshots([previousSnapshot], [latestProductSnapshot], sent),
-              redo: () => restoreProductSnapshots([latestProductSnapshot], [previousSnapshot], sent),
+              undoRefused: undoBlocked || !others,
+              undo: undoBlocked ? () => { throw new Error(tr('contact_undo_phone_hidden', UNDO_HIDDEN_VALUE_FALLBACK)) }
+                : !others ? () => { throw new Error(tr('product_undo_group_rename', 'This rename also changed other products of the same name, so it cannot be undone here. Rename them again instead.')) }
+                  : () => restoreProductSnapshots([previousSnapshot, ...others.before], [latestProductSnapshot, ...others.after], only),
+              redo: () => restoreProductSnapshots([latestProductSnapshot, ...(others?.after || [])], [previousSnapshot, ...(others?.before || [])], only),
             })
           } else if (latestProductSnapshot?.id && !foldedIntoName) {
             // Not for a create that folded into an existing product: nothing was created, and the create's Undo is a
