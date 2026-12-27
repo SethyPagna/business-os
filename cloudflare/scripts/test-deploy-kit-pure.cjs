@@ -138,6 +138,22 @@ check('the guard stops a process that would start the installed wrangler, npm, n
   assert.strictEqual(guard.blocked.splice(0).length, 4)
 })
 
+check('the guard also stops npm-cli.js, a command string given to a shell, and fork', () => {
+  const childProcess = require('child_process')
+  const cli = (name) => path.join(ROOT, 'no-such-folder', 'node_modules', 'npm', 'bin', name)
+  // Were the guard broken: a missing script, or an `echo` of the words. Nothing real starts.
+  const starts = [
+    () => spawnSync(process.execPath, [cli('npm-cli.js'), 'run', 'build']),
+    () => spawnSync(process.execPath, [cli('npx-cli.js')]),
+    () => spawnSync('echo npm run build', { shell: true }),
+    () => childProcess.execFileSync('echo npx wrangler', { shell: true }),
+    () => spawnSync('cmd.exe', ['/c', 'echo npx wrangler']),
+    () => childProcess.fork(cli('npm-cli.js'), { silent: true }),
+  ]
+  for (const start of starts) assert.throws(start, /may not start this here/, String(start))
+  assert.strictEqual(guard.blocked.splice(0).length, starts.length)
+})
+
 // The names are read from the installed package's own command registry; nothing is started.
 check('every wrangler sub-command the kit calls exists in the installed package', () => {
   const cli = path.join(ROOT, 'cloudflare', 'node_modules', 'wrangler', 'wrangler-dist', 'cli.js')
