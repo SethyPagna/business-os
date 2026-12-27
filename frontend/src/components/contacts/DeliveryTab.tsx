@@ -306,8 +306,6 @@ interface DeliveryFormProps {
 function DeliveryForm({ contact, onSave, onUseExisting, onClose, t }: DeliveryFormProps) {
   const init: DeliveryPayload = contact ? { ...contact } : { name: '', phone: '', area: '', address: '', notes: '', gender: '' }
   const [form, setForm] = useState<DeliveryPayload>(init)
-  // S4-21: dismissing this modal with edits raises the discard prompt.
-  const { dirty: formDirty } = useFormDirty(form, String(contact?.id ?? 'new'))
   // The Contact Options as the form first showed them: a save that leaves them alone does not send them (contactPhoneFields.ts).
   const [initialOptions] = useState(() => {
     const parsed = parseDeliveryOptions(init.address)
@@ -315,6 +313,8 @@ function DeliveryForm({ contact, onSave, onUseExisting, onClose, t }: DeliveryFo
     return [BLANK_OPTION()]
   })
   const [options, setOptions] = useState(initialOptions)
+  // S4-21: dismissing this modal with edits raises the discard prompt. The Contact Options count as they would be saved: a blank one is nothing.
+  const { dirty: formDirty } = useFormDirty([form, serializeDeliveryOptions(options)], String(contact?.id ?? 'new'))
   const [saving, setSaving] = useState(false)
   const [localError, setLocalError] = useState('')
   const [confirmOpen, setConfirmOpen] = useState(false)

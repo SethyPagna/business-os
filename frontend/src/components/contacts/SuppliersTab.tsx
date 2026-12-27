@@ -274,8 +274,6 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
     ? { ...supplier }
     : { name: '', phone: '', email: '', company: '', contact_person: '', address: '', notes: '', gender: '' }
   const [form, setForm] = useState<SupplierPayload>(init)
-  // S4-21: dismissing this modal with edits raises the discard prompt.
-  const { dirty: formDirty } = useFormDirty(form, String(supplier?.id ?? 'new'))
   // The Contact Options as the form first showed them: a save that leaves them alone does not send them (contactPhoneFields.ts).
   const [initialOptions] = useState<ContactOption[]>(() => {
     const parsed = parseStoredContactOptions(init.address, { legacyField: 'address' })
@@ -288,6 +286,8 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
     })]
   })
   const [options, setOptions] = useState<ContactOption[]>(initialOptions)
+  // S4-21: dismissing this modal with edits raises the discard prompt. The Contact Options count as they would be saved: a blank one is nothing.
+  const { dirty: formDirty } = useFormDirty([form, serializeContactOptions(options)], String(supplier?.id ?? 'new'))
   const [saving, setSaving] = useState(false)
   const [localError, setLocalError] = useState('')
   const [confirmOpen, setConfirmOpen] = useState(false)

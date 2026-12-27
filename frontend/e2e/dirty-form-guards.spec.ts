@@ -282,7 +282,6 @@ const FORMS: ModalForm[] = [
     second: {
       name: 'a Contact Option address',
       field: (root) => root.locator('#customer-option-0-address'),
-      known: 'the Contact Options live in separate state that useFormDirty(form) never sees, so an address typed alone is dropped on X with no prompt (contacts/CustomerFormModal.tsx:130 tracks form only)',
     },
     known: {
       escape: K.noKeyboard('contacts/CustomerFormModal.tsx:230'),
@@ -299,7 +298,6 @@ const FORMS: ModalForm[] = [
       name: 'the phone number',
       field: (root) => root.locator('#supplier-form-phone'),
       value: '012345678',
-      known: 'the first-slot phone writes options[0], which useFormDirty(form) never sees, so a phone typed alone is dropped on X with no prompt (contacts/SuppliersTab.tsx:265 tracks form only)',
     },
     known: {
       escape: K.noKeyboard('contacts/SuppliersTab.tsx:352'),
@@ -316,7 +314,6 @@ const FORMS: ModalForm[] = [
       name: 'a Contact Option phone',
       field: (root) => root.locator('#delivery-option-0-phone'),
       value: '012345678',
-      known: 'the Contact Options live in separate state that useFormDirty(form) never sees (contacts/DeliveryTab.tsx:303 tracks form only)',
     },
     known: {
       escape: K.noKeyboard('contacts/DeliveryTab.tsx:392'),

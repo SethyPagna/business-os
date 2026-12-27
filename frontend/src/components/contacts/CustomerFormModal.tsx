@@ -129,8 +129,6 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
     }
     : { name: '', membership_number: '', phone: '', email: '', notes: '', gender: '' }
   const [form, setForm] = useState<CustomerFormState>(initial)
-  // S4-21: dismissing this modal with edits raises the discard prompt.
-  const { dirty: formDirty } = useFormDirty(form, String(customer?.id ?? 'new'))
   // A new customer starts with no gender chosen; "Not known" and nothing chosen both store ''.
   const [genderChosen, setGenderChosen] = useState(Boolean(customer))
   // The Contact Options as the form first showed them: a save that leaves them alone does not send them (contactPhoneFields.ts).
@@ -139,6 +137,8 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
     return parsed.length ? parsed : [createContactOption()]
   })
   const [options, setOptions] = useState(initialOptions)
+  // S4-21: dismissing this modal with edits raises the discard prompt. The Contact Options count as they would be saved: a blank one is nothing.
+  const { dirty: formDirty } = useFormDirty([form, serializeContactOptions(options)], String(customer?.id ?? 'new'))
   const [saving, setSaving] = useState(false)
   const [localError, setLocalError] = useState('')
   // Part 563: the review dialog is open (handleSubmit validated + opened it;
