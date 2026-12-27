@@ -70,6 +70,7 @@ import { ADMIN_DOCUMENT_REWRITES, APP_DOCUMENT_ROUTES, shouldRewriteAdminDocumen
 import { robotsTxt, sitemapXml } from './lib/publicSeo'
 import { broadcastHubStub } from './durable-objects/broadcastHub'
 import { originGuard } from './lib/originGuard'
+import { plainQueryNames } from './lib/plainQueryNames'
 import { isBlockedOnStorefrontHost } from './lib/publicHostGate'
 import { requestMetricsMiddleware, runBackground } from './lib/requestMetrics'
 import './lib/readBudgetCount'
@@ -407,6 +408,7 @@ app.use('*', async (c, next) => {
   return next()
 })
 app.use('/api/*', originGuard) // F4: refuse cross-site writes before any body, seeding or DB work
+app.use('/api/*', plainQueryNames)
 
 // G4: the app document itself, for the SPA routes wrangler.toml's
 // run_worker_first sends here.
