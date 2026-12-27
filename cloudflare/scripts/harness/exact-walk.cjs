@@ -562,7 +562,8 @@ const STEPS = {
     const column = (row, value) => (row.branch === SHOP ? { shop: value } : { warehouse: value })
     const expected = [] // [product, branch, units]
     // The sales of one day on a sheet are one receipt: with a line at the Warehouse, where nothing is sold, none of them is saved.
-    const oneReceipt = (list) => (list.some(([, branch, units]) => units < 0 && branch !== SHOP) ? list.filter(([, , units]) => units > 0) : list)
+    // With the rule 'ownrow' only the line at the Warehouse is refused.
+    const oneReceipt = (list) => (shop.allows('ownrow') ? list.filter(([, branch, units]) => units > 0 || branch === SHOP) : list.some(([, branch, units]) => units < 0 && branch !== SHOP) ? list.filter(([, , units]) => units > 0) : list)
     // A cell without a readable figure is no figure: that row changes nothing.
     const spoil = () => (shop.allows('cells') && r.chance(0.35) ? { cell: r.pick(['', ' ', 'abc', '-3', '1,5,0', '#N/A', '?']) } : null)
     let answer, spoiled = null
