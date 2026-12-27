@@ -1,0 +1,150 @@
+'use strict'
+// A restore that cannot finish must never start. One restore is one invocation: it deletes every row, then puts them back, and the platform
+// ends an invocation at its call limit. A set with more rows than one run can put back used to leave the shop empty and locked.
+//
+// Drives the REAL routes/backups.ts over every migration with a database that counts calls and refuses the one past the limit
+// (harness/restore_world.cjs). Control: the first check run on the code before the guard (RESTORE_WORLD_ROOT) ends with empty tables
+// and a hold that stays on.
+//
+// Run: node scripts/test-restore-run-limit-pure.cjs
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { bundleRoutes, openWorld, PASSWORD } = require('./harness/restore_world.cjs')
+
+const PAID_LIMIT = 1000 // what planTier.ts counts with; the platform allows more by now, never less
+const customers = (from, to) => `WITH RECURSIVE n(i) AS (SELECT ${from} UNION ALL SELECT i+1 FROM n WHERE i<${to}) INSERT INTO customers(id,name,phone) SELECT i,'Customer '||i,'0'||(10000000+i) FROM n`
+const shop = [
+  "INSERT INTO suppliers(id,name) VALUES(701,'Supplier A')",
+  "INSERT INTO products(id,name,stock_quantity) VALUES(501,'Soap',0),(502,'Cream',0)",
+  "INSERT INTO settings(key,value) VALUES('test_shop_name','A shop')",
+]
+
+let failed = 0
+async function check(name, run) {
+  try { await run(); console.log(`PASS ${name}`) } catch (error) { failed += 1; console.error(`FAIL ${name}`); console.error(error) }
+}
+
+const nextSecond = () => new Promise((resolve) => setTimeout(resolve, 1100)) // two sets of one second share a name
+
+async function main() {
+  const routes = await bundleRoutes()
+  const lib = routes.backupLib
+  const restore = (world, sourceDir, limit, extra = {}) => world.request(routes.backups, 'POST', '/', { type: 'import-folder', sourceDir, currentPassword: PASSWORD, ...extra }, { limit })
+
+  const world = openWorld()
+  const tables = lib.BACKUP_TABLES.filter((table) => world.sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table))
+  world.exec(...shop, customers(1, 36_000))
+  const large = await lib.createCloudflareBackup(world.env, 'manual')
+
+  await check('a set with more rows than one run can put back is refused: every row still there, no hold, a coded sentence', async () => {
+    const before = world.fingerprint(tables)
+    const answer = await restore(world, large.key, PAID_LIMIT)
+    assert.deepEqual(world.fingerprint(tables), before, 'not one row was deleted or changed')
+    assert.equal(world.hold(), null, 'and the shop is not locked')
+    assert.equal(answer.status, 409, answer.text)
+    assert.equal(answer.body.code, 'restore_too_large')
+    assert.equal(answer.body.error, lib.RESTORE_TOO_LARGE_TEXT)
+    assert.ok(answer.body.need.databaseCalls > answer.body.need.allowedDatabaseCalls)
+    assert.ok(answer.calls < 20, `the refusal itself is cheap (${answer.calls} calls)`)
+  })
+
+  await check('the check before a restore (dry run) says the same, and changes nothing', async () => {
+    const answer = await restore(world, large.key, Infinity, { dryRun: true })
+    assert.equal(answer.status, 200, answer.text)
+    const { validation } = answer.body.item.result
+    assert.equal(validation.restorable, false)
+    assert.equal(validation.restoreErrorCode, 'restore_too_large')
+  })
+
+  await check('a copy staged from Google Drive (a document without its side file) goes through the same guard', async () => {
+    const staged = `${lib.DRIVE_STAGED_BACKUP_PREFIX}abc123.json`
+    world.env.ASSETS._set(staged, world.env.ASSETS._store.get(large.key).body, { customMetadata: { format: 'business-os-cloudflare-backup', source: 'google-drive-stage' } })
+    const before = world.fingerprint(tables)
+    const answer = await restore(world, staged, PAID_LIMIT)
+    assert.equal(answer.body.code, 'restore_too_large', answer.text)
+    assert.deepEqual(world.fingerprint(tables), before)
+    assert.equal(world.hold(), null)
+  })
+
+  await check('the guard inside the restore itself stops a caller that did not ask first', async () => {
+    const before = world.fingerprint(tables)
+    const hold = await routes.maintenanceLib.beginMaintenance(world.env, { backupKey: large.key, startedBy: 'admin' })
+    const progress = []
+    await assert.rejects(lib.restoreCloudflareBackup(world.env, large.key, async (step) => { progress.push(step) }, hold.token), (error) => error.code === 'restore_too_large' && error.message === lib.RESTORE_TOO_LARGE_TEXT)
+    assert.deepEqual(progress, [], 'refused before the first progress report, which is what tells the route that nothing was deleted')
+    assert.deepEqual(world.fingerprint(tables), before)
+    assert.equal(await routes.maintenanceLib.endMaintenance(world.env, hold.token), true)
+  })
+
+  // The largest set the guard lets through must finish inside the platform's limit, and give back exactly what was backed up.
+  let largestRows = 0
+  await check('the largest set the guard lets through is restored completely, inside the limit and inside what was counted', async () => {
+    const small = openWorld()
+    small.exec(...shop)
+    const rowsPerTable = new Map(tables.map((table) => [table, small.count(table)]))
+    const fits = (count) => lib.restoreRunNeed(small.env, new Map([...rowsPerTable, ['customers', count]])).fits
+    while (fits(largestRows + 80)) largestRows += 80
+    assert.ok(largestRows > 10_000, `a shop of ${largestRows} rows can still be restored on Paid`)
+    small.exec(customers(1, largestRows))
+    const set = await lib.createCloudflareBackup(small.env, 'manual')
+    const before = small.fingerprint(tables)
+    small.exec('DELETE FROM customers WHERE id % 2 = 0', "UPDATE suppliers SET name='Changed after the backup' WHERE id=701", "INSERT INTO products(id,name,stock_quantity) VALUES(503,'Added after the backup',0)")
+    assert.notDeepEqual(small.fingerprint(tables), before)
+    const answer = await restore(small, set.key, PAID_LIMIT)
+    assert.equal(answer.status, 200, answer.text)
+    const after = small.fingerprint(tables)
+    delete before.audit_logs; delete after.audit_logs // the restore writes its own row there
+    assert.deepEqual(after, before)
+    assert.equal(small.hold(), null)
+    const need = lib.restoreRunNeed(small.env, new Map(tables.map((table) => [table, table === 'audit_logs' ? 0 : small.count(table)])))
+    assert.ok(answer.calls <= need.databaseCalls, `counted ${need.databaseCalls}, made ${answer.calls}`)
+    assert.ok(need.databaseCalls - answer.calls < 20, 'and the count is not far off')
+    console.log(`     ${largestRows + 8} rows: ${answer.calls} calls made, ${need.databaseCalls} counted, ${need.allowedDatabaseCalls} allowed`)
+  })
+
+  await check('Free: a full set is refused from its last bytes alone, a small section fits and is restored inside 50 calls', async () => {
+    routes.planTier.__resetPlanTierCacheForTests()
+    const free = openWorld({ planTier: 'free' })
+    free.exec(...shop)
+    // More than 40 planned calls on Free would also need more processor time than the 10 ms Free gives a request: measure that before raising it.
+    assert.ok(lib.restoreRunNeed(free.env, new Map()).allowedDatabaseCalls <= 40)
+    const full = await lib.createCloudflareBackup(free.env, 'manual')
+    const before = free.fingerprint(tables)
+    const gets = free.env.ASSETS._ops.gets.length
+    const refused = await restore(free, full.key, 50)
+    assert.equal(refused.status, 409, refused.text)
+    assert.equal(refused.body.code, 'restore_too_large')
+    assert.equal(free.env.ASSETS._ops.gets.length - gets, 1, 'one storage read, the document was not parsed')
+    assert.deepEqual(free.fingerprint(tables), before)
+    assert.equal(free.hold(), null)
+    await nextSecond()
+    const section = await lib.createSectionBackup(free.env, ['settings'], 'manual')
+    const settings = free.fingerprint(['settings'])
+    free.exec('DELETE FROM settings')
+    const restored = await restore(free, section.key, 50)
+    assert.equal(restored.status, 200, restored.text)
+    assert.deepEqual(free.fingerprint(['settings']), settings)
+    routes.planTier.__resetPlanTierCacheForTests()
+  })
+
+  await check('pictures count too: a set with more than one run can copy back is refused', async () => {
+    const need = (pictures) => lib.restoreRunNeed(world.env, new Map([['settings', 1]]), pictures)
+    assert.equal(need(2000).fits, true)
+    assert.equal(need(2001).fits, false)
+  })
+
+  await check('the page keeps the request open as long as a run may take, and both language packs carry the sentence', () => {
+    const frontend = path.join(__dirname, '..', '..', 'frontend', 'src')
+    const jobs = fs.readFileSync(path.join(frontend, 'api', 'systemJobs.ts'), 'utf8').replace(/\r\n/g, '\n')
+    assert.match(jobs, /type: 'import-folder',[\s\S]*?\}, LONG_SYSTEM_ACTION_TIMEOUT_MS\)/, 'not the 45 seconds of an ordinary write')
+    const pack = (lang) => JSON.parse(fs.readFileSync(path.join(frontend, 'lang', `${lang}.json`), 'utf8'))
+    const [en, km] = [pack('en'), pack('km')]
+    assert.equal(en.restore_too_large, lib.RESTORE_TOO_LARGE_TEXT)
+    assert.equal(en.reset_too_large, lib.RESET_TOO_LARGE_TEXT)
+    for (const key of ['restore_too_large', 'reset_too_large', 'restore_still_running']) assert.ok(km[key] && km[key] !== en[key], `km ${key}`)
+  })
+
+  if (failed) process.exitCode = 1
+}
+main().catch((error) => { console.error(error); process.exitCode = 1 })

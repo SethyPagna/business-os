@@ -242,6 +242,8 @@ interface GoogleDriveSyncSectionProps {
   /** The Drive credentials grant: connect, disconnect, forget and the sync preferences need it (routes/compat.ts). */
   canControl?: boolean
   onRestoreStaged?: (backupKey: string) => void
+  /** The staged copy is too large for a restore here: say so instead of offering it. */
+  onRestoreRefused?: () => void
 }
 
 interface BackupOverviewProps {
@@ -296,7 +298,10 @@ function getBackupApi(): BackupApi {
 // restore request and after a write refused with 503 (how a restore started on
 // another device shows up here); the 15 s poll runs only while it is on, to
 // follow its phase and notice it being cleared elsewhere.
-function RestoreMaintenanceBanner({ copy, notify, refreshSignal }: { copy: CopyFn; notify: NotifyFn; refreshSignal: number }) {
+//
+// A restore the platform cut off never says 'failed'; the server calls it `stopped` after two silent minutes. Both offer Run again and Clear, in
+// any phase; a running one offers nothing (and the server refuses it).
+function RestoreMaintenanceBanner({ copy, notify, refreshSignal, onRunAgain }: { copy: CopyFn; notify: NotifyFn; refreshSignal: number; onRunAgain?: (backupKey: string, password: string) => Promise<void> }) {
   const [state, setState] = useState<RestoreMaintenanceState>(null)
   const [clearing, setClearing] = useState(false)
   const [clearPassword, setClearPassword] = useState('')
@@ -333,6 +338,7 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal }: { copy: CopyF
   }, [maintenanceOn, pageActive, readMaintenance])
   if (!state) return null
   const failed = state.phase === 'failed'
+  const stopped = failed || state.stopped === true
   const auditPending = isRestoreAuditNotRecordedState(state)
   // The state's own English sentence is replaced by the translated hint below.
   const detail = auditPending ? '' : [
@@ -382,8 +388,29 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal }: { copy: CopyF
       setClearing(false)
     }
   }
+  const handleRunAgain = async () => {
+    if (clearing || !onRunAgain || !state.backupKey) return
+    if (!clearPassword) return notify(copy('current_password_required', 'Enter your current password to confirm. No data was changed.'), 'error')
+    if (!(await askToConfirm({
+      title: copy('restore_run_again', 'Run again'),
+      message: copy('restore_run_again_confirm', 'Restore this backup again? It replaces all data with the backup.'),
+      items: [{ label: copy('backup_folder', 'Folder'), value: state.backupKey }],
+      confirmLabel: copy('restore_run_again', 'Run again'),
+      cancelLabel: copy('cancel', 'Cancel'),
+    }))) return
+    setClearing(true)
+    try {
+      await onRunAgain(state.backupKey, clearPassword)
+    } finally {
+      if (aliveRef.current) {
+        setClearPassword('')
+        setClearing(false)
+        void readMaintenance()
+      }
+    }
+  }
   return (
-    <div className={`flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-sm ${failed && !auditPending
+    <div className={`flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-sm ${stopped && !auditPending
       ? 'border-red-300 bg-red-50 text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200'
       : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-900/20 dark:text-amber-200'}`}
     >
@@ -393,10 +420,12 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal }: { copy: CopyF
           ? copy('restore_audit_pending_title', 'Restored, but not recorded in the audit log. Writes are paused.')
           : failed
             ? copy('restore_maintenance_failed', 'A restore CRASHED mid-way -- the database is read-only and half-restored')
-            : copy('restore_maintenance_running', 'Restore in progress -- the system is read-only')} />
+            : stopped
+              ? copy('restore_maintenance_stopped', 'The restore stopped before it finished. Nothing can be saved until you run it again or clear it.')
+              : copy('restore_maintenance_running', 'Restore in progress -- the system is read-only')} />
       </span>
       {detail ? <span className="min-w-0 flex-1 truncate text-xs opacity-90" title={detail}>{detail}</span> : null}
-      {failed ? (
+      {stopped ? (
         <>
           <input
             id="backup-maintenance-clear-password"
@@ -425,10 +454,18 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal }: { copy: CopyF
           <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
           {clearing ? copy('working', 'Working...') : copy('clear', 'Clear')}
         </button>
-      ) : failed ? (
-        <button type="button" className="btn-secondary whitespace-nowrap text-xs" onClick={handleClear} disabled={clearing}>
-          {clearing ? copy('working', 'Working...') : copy('restore_maintenance_clear', 'Force clear (accept half-state)')}
-        </button>
+      ) : stopped ? (
+        <>
+          {onRunAgain && state.backupKey ? (
+            <button type="button" className="btn-secondary inline-flex items-center gap-1.5 whitespace-nowrap text-xs" onClick={handleRunAgain} disabled={clearing}>
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              {clearing ? copy('working', 'Working...') : copy('restore_run_again', 'Run again')}
+            </button>
+          ) : null}
+          <button type="button" className="btn-secondary whitespace-nowrap text-xs" onClick={handleClear} disabled={clearing}>
+            {clearing ? copy('working', 'Working...') : copy('restore_maintenance_clear', 'Force clear (accept half-state)')}
+          </button>
+        </>
       ) : null}
       {auditPending ? (
         <p className="basis-full text-xs leading-relaxed opacity-90">
@@ -448,10 +485,12 @@ function getErrorMessage(error: unknown, fallback: string): string {
 // AuditRetentionSetting use). The thrown error keeps its code and gets the translated sentence instead of the
 // Worker's English.
 const STEP_UP_REFUSAL_CODES = ['restore_builtin_admin_only', 'current_password_required', 'incorrect_password', 'current_password_rate_limited']
+const RESTORE_TOO_LARGE_CODE = 'restore_too_large'
+const RESTORE_REFUSAL_CODES = [RESTORE_TOO_LARGE_CODE, 'restore_still_running']
 
 function translateStepUpRefusal(error: unknown, copy: CopyFn): unknown {
   const code = (error as { code?: unknown } | null)?.code
-  if (error instanceof Error && typeof code === 'string' && STEP_UP_REFUSAL_CODES.includes(code)) {
+  if (error instanceof Error && typeof code === 'string' && [...STEP_UP_REFUSAL_CODES, ...RESTORE_REFUSAL_CODES].includes(code)) {
     error.message = copy(code, error.message)
   }
   return error
@@ -1027,7 +1066,7 @@ function minutesToSyncSeconds(minutes: unknown): number {
   return safeMinutes * 60
 }
 
-function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null, canRestore = false, canControl = true, onRestoreStaged }: GoogleDriveSyncSectionProps) {
+function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null, canRestore = false, canControl = true, onRestoreStaged, onRestoreRefused }: GoogleDriveSyncSectionProps) {
   const copy = useCopy(t)
   const { askToConfirm: askDriveConfirm, confirmDialog: driveConfirmDialog } = useConfirmDialog()
   const [busy, setBusy] = useState<BackupAction>('')
@@ -1446,6 +1485,11 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
             const backupKey = String(job?.result?.backupKey || '').trim()
             if (!backupKey) {
               notify(copy('drive_restore_stage_missing_key', 'Drive backup was staged but no restore key was returned.'), 'error')
+              return
+            }
+            const refusal = (job?.result as { validation?: { restoreErrorCode?: string } } | undefined)?.validation?.restoreErrorCode
+            if (refusal === RESTORE_TOO_LARGE_CODE) {
+              onRestoreRefused?.()
               return
             }
             actionHistory?.pushAction?.({
@@ -1936,6 +1980,13 @@ export default function Backup() {
     setFolderImportPath(backupKey)
     setBackupSection('restore')
   }, [])
+  // Stays on the page until the next try: a notice alone goes away before its last sentence is read.
+  const [restoreRefused, setRestoreRefused] = useState(false)
+  const tooLargeText = copy(RESTORE_TOO_LARGE_CODE, 'This backup is too large to restore here. Nothing was changed. To go back in time, ask your provider: the database keeps its own history (Cloudflare: 30 days, Free plan 7 days).')
+  const refuseTooLargeRestore = useCallback(() => {
+    setRestoreRefused(true)
+    notify(tooLargeText, 'error')
+  }, [notify, tooLargeText])
 
   useEffect(() => {
     aliveRef.current = true
@@ -2057,12 +2108,17 @@ export default function Backup() {
       setRestorePassword('')
       return
     }
+    await restoreFrom(folderImportPath, restorePassword)
+  }
 
+  // The Restore button and the banner's Run again: the caller has checked the account, asked for the password and confirmed.
+  const restoreFrom = async (sourceDir: string, currentPassword: string) => {
     if (!beginBackupAction('folder-import')) return
+    setRestoreRefused(false)
     try {
       await yieldToBrowser()
       const queued = await withLoaderTimeout(
-        () => Promise.resolve(getBackupApi().queueBackupFolderRestore?.(folderImportPath, { currentPassword: restorePassword }))
+        () => Promise.resolve(getBackupApi().queueBackupFolderRestore?.(sourceDir, { currentPassword }))
           .catch((error: unknown) => { throw translateStepUpRefusal(error, copy) }),
         'Queue backup restore',
         BACKUP_RESTORE_UI_TIMEOUT_MS,
@@ -2098,7 +2154,7 @@ export default function Backup() {
                 scope: 'backup',
                 entity: 'backup',
                 label: copy('backup_restore_validated', 'Backup restore validated'),
-                undo_payload: { sourceDir: folderImportPath, manifest: result.manifest || null },
+                undo_payload: { sourceDir, manifest: result.manifest || null },
               })
               notify(copy('backup_restore_validated', 'Backup restore validated'), 'success')
               setLoading('')
@@ -2123,6 +2179,8 @@ export default function Backup() {
         // The data IS restored; only its audit record is missing, and the Worker keeps writes paused until
         // maintenance is cleared. Not an "Import failed": say what to do (the banner offers the way out).
         notify(copy('restore_audit_not_recorded', 'The backup data was restored, but the restore could not be recorded in the audit log, so writes stay paused. Clear maintenance, then run the same restore again.'), 'error')
+      } else if ((error as { code?: unknown } | null)?.code === RESTORE_TOO_LARGE_CODE) {
+        refuseTooLargeRestore()
       } else {
         notify(`${copy('import_failed', 'Import failed')}: ${getErrorMessage(error, copy('unknown_error', 'Unknown error'))}`, 'error')
       }
@@ -2166,7 +2224,13 @@ export default function Backup() {
           subtitle={copy('backup_page_subtitle', 'Create, restore, and verify full backups.', 'បង្កើត ស្ដារ និងពិនិត្យ backup ពេញលេញ។')}
           historySlot={<ActionHistoryBar history={actionHistory} className="flex-shrink-0" t={t} showLabel />}
         />
-        <RestoreMaintenanceBanner copy={copy} notify={notify} refreshSignal={maintenanceSignal} />
+        <RestoreMaintenanceBanner copy={copy} notify={notify} refreshSignal={maintenanceSignal} onRunAgain={hasPermission('backup_restore') && isBuiltInAdmin(user) ? restoreFrom : undefined} />
+        {restoreRefused ? (
+          <div role="alert" data-testid="backup-restore-refused" className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 leading-relaxed"><Sentences text={tooLargeText} /></span>
+          </div>
+        ) : null}
         {/* Sections get their own full-width row now that History sits next
             to the page-guide icon in PageHeader's row above (per explicit
             user direction: the icon explaining what this page does, then
@@ -2330,6 +2394,7 @@ export default function Backup() {
             canRestore={hasPermission('backup_restore')}
             canControl={hasPermission('drive_credentials')}
             onRestoreStaged={handleDriveRestoreStaged}
+            onRestoreRefused={refuseTooLargeRestore}
           />
         ) : null}
         {showBackupSection('maintenance') ? (

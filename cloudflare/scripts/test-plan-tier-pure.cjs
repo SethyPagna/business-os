@@ -474,7 +474,8 @@ check('the restore and forced-clear requests outlast the Free settle with room t
   assert.ok(sync < freeSettle, 'control: the ordinary request timeout IS shorter than the settle, which is why these two calls must not use it')
   const jobs = frontend('systemJobs.ts')
   assert.match(jobs, /'\/api\/backups\/maintenance\/clear', \{ force: true, currentPassword \}, WRITE_REQUEST_TIMEOUT_MS\)/, 'the forced clear')
-  assert.match(jobs, /type: 'import-folder',[\s\S]*?\}, WRITE_REQUEST_TIMEOUT_MS\)/, 'the restore')
+  // The restore takes the ten minutes of a long action: it works for as long as its request stays open.
+  assert.match(jobs, /type: 'import-folder',[\s\S]*?\}, LONG_SYSTEM_ACTION_TIMEOUT_MS\)/, 'the restore')
 })
 
 // 6.0.1048 (delta review): the Backup page races the restore request against a timer of its own (withLoaderTimeout). On Free the server
@@ -495,14 +496,15 @@ check('the Backup page does not give up on a restore before the transport does: 
       const match = new RegExp(`(?:export )?const ${name}(?::[^=]+)? = ([^\\n]+)`).exec(source)
       if (!match) continue
       const expression = match[1].replace(/\/\/.*$/, '').trim()
-      return expression.split('+').map((term) => term.trim()).reduce((sum, term) => sum + (/^[0-9_]+$/.test(term) ? Number(term.replace(/_/g, '')) : resolve(term, depth + 1)), 0)
+      const product = (term) => term.split('*').map((factor) => factor.trim()).reduce((value, factor) => value * (/^[0-9_]+$/.test(factor) ? Number(factor.replace(/_/g, '')) : resolve(factor, depth + 1)), 1)
+      return expression.split('+').reduce((sum, term) => sum + product(term), 0)
     }
     throw new Error(`constant ${name} not found`)
   }
   const call = /'Queue backup restore',\s*([A-Za-z_]+),?\s*\)/.exec(sources[0])
   assert.ok(call, 'the restore call in Backup.tsx is found')
   const uiRace = resolve(call[1])
-  const transport = resolve('WRITE_REQUEST_TIMEOUT_MS')
+  const transport = resolve('LONG_SYSTEM_ACTION_TIMEOUT_MS')
   const margin = Number(/EPOCH_SETTLE_MARGIN_MS = ([0-9_]+)/.exec(read(cloudflareRoot, 'src', 'lib', 'dataEpoch.ts'))[1].replace(/_/g, ''))
   const freeSettle = PLAN_LIMITS_BY_TIER.free.readSwitchMemoSeconds * 1000 + margin
   assert.ok(uiRace >= transport, `the restore's UI race (${call[1]} = ${uiRace}) must be at least the transport timeout (${transport}), or the page says "took longer" for a restore that succeeds`)

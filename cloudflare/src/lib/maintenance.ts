@@ -169,10 +169,22 @@ export async function getMaintenance(env: Env): Promise<MaintenanceState | null>
   }
 }
 
-// Begins maintenance; refuses if another restore already holds it (the
-// caller decides whether to surface "force clear first"). Returns the state
-// with the holder token the caller uses for updates/end.
-export async function beginMaintenance(env: Env, input: { backupKey: string; startedBy: string }): Promise<RestoreMaintenanceState> {
+/** A running restore records its progress at least every RESTORE_BEAT_MS (lib/backup.ts); one silent this long has stopped. */
+export const RESTORE_SILENT_MS = 2 * 60 * 1000
+
+/**
+ * A restore the platform stopped (call limit, processor time, a caller that went away) never writes 'failed', so its age decides:
+ * only a stopped hold may be cleared or replaced. A last sign two minutes in the FUTURE is a wrong clock, not a running restore.
+ */
+export function restoreHoldStopped(state: MaintenanceState | null, nowMs: number = Date.now()): boolean {
+  if (state?.mode !== 'restore') return false
+  return state.phase === 'failed' || Math.abs(nowMs - Date.parse(state.updatedAt)) >= RESTORE_SILENT_MS
+}
+
+// Begins maintenance; refuses if another restore already holds it. `replaceStopped` is a stopped hold the caller has seen: it is
+// exchanged for the new one in a single write, so the half-restored database never takes a write in between, and a run that is
+// still alive after all loses its permit at its next batch. Returns the state with the holder token the caller uses for updates/end.
+export async function beginMaintenance(env: Env, input: { backupKey: string; startedBy: string; replaceStopped?: RestoreMaintenanceState }): Promise<RestoreMaintenanceState> {
   const state: RestoreMaintenanceState = {
     mode: 'restore',
     token: crypto.randomUUID(),
@@ -182,31 +194,38 @@ export async function beginMaintenance(env: Env, input: { backupKey: string; sta
     phase: 'deleting',
     updatedAt: new Date().toISOString(),
   }
-  await admitHold(env, state)
+  await admitHold(env, state, input.replaceStopped)
   return state
 }
 
-/** The same admission for every hold that must not start over an open import or bulk delete. */
-async function admitHold(env: Env, state: RestoreMaintenanceState | DatabaseMoveMaintenanceState): Promise<void> {
-  if (!parseState(JSON.stringify(state))) throw new MaintenanceAdmissionConflictError()
-  // Admission is decided by this one main-D1 write transaction, not by the
-  // route's earlier advisory COUNT. A queued import/bulk job or an unexpired
-  // import lease must win over restore even when its status is stale/failed.
-  // Conversely, once this INSERT wins, every fenced business batch refuses.
-  const statement = env.DB.prepare(`INSERT INTO system_flags (key, value, updated_at)
-    SELECT ?, ?, CURRENT_TIMESTAMP
-    WHERE NOT EXISTS (
+const NO_OPEN_JOB_SQL = `NOT EXISTS (
       SELECT 1 FROM import_jobs
       WHERE status IN ('pending','queued','running','analyzing','approved','applying','cancelling')
          OR julianday(lease_expires_at) > julianday('now')
     )
     AND NOT EXISTS (
       SELECT 1 FROM bulk_delete_jobs WHERE status IN ('pending','processing')
-    )
+    )`
+
+/** The same admission for every hold that must not start over an open import or bulk delete. */
+async function admitHold(env: Env, state: RestoreMaintenanceState | DatabaseMoveMaintenanceState, replaceStopped?: RestoreMaintenanceState): Promise<void> {
+  if (!parseState(JSON.stringify(state))) throw new MaintenanceAdmissionConflictError()
+  // Admission is decided by this one main-D1 write transaction, not by the
+  // route's earlier advisory COUNT. A queued import/bulk job or an unexpired
+  // import lease must win over restore even when its status is stale/failed.
+  // Conversely, once this INSERT wins, every fenced business batch refuses.
+  const held = replaceStopped ? await restoreStockAuthority(env, replaceStopped.token, replaceStopped.backupKey) : null
+  if (held && (!restoreHoldStopped(replaceStopped!) || await stateRevision(held.snapshot) !== replaceStopped!.revision)) throw new MaintenanceAdmissionConflictError()
+  const statement = held
+    ? env.DB.prepare(`UPDATE system_flags SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ? AND value = ? AND ${NO_OPEN_JOB_SQL}`)
+      .bind(JSON.stringify(state), MAINTENANCE_FLAG_KEY, held.snapshot)
+    : env.DB.prepare(`INSERT INTO system_flags (key, value, updated_at)
+    SELECT ?, ?, CURRENT_TIMESTAMP
+    WHERE ${NO_OPEN_JOB_SQL}
     ON CONFLICT(key) DO NOTHING`)
-    .bind(MAINTENANCE_FLAG_KEY, JSON.stringify(state))
+      .bind(MAINTENANCE_FLAG_KEY, JSON.stringify(state))
   let result: D1Result
-  try { [result] = await executeRawStockTransaction(env.DB, [statement]) } catch (error) {
+  try { [result] = held ? await executeRawRestoreStockTransaction(env.DB, [statement], held) : await executeRawStockTransaction(env.DB, [statement]) } catch (error) {
     if (error instanceof Error && ('code' in error && error.code === 'stock_schema_unavailable')) throw new MaintenanceAdmissionConflictError()
     throw error
   }
@@ -321,5 +340,5 @@ export function maintenanceStatus(state: MaintenanceState | null): Record<string
   if (state.mode !== 'restore') return { mode: state.mode, phase: state.phase, error: state.error, revision: state.revision }
   const { token, ...status } = state
   void token
-  return status
+  return { ...status, stopped: restoreHoldStopped(state) } // decided by the server's clock, never by the reader's
 }

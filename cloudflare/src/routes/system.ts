@@ -18,6 +18,7 @@ import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions, getVersionsWithFallback, isUnsafeVersion } from '../lib/cache'
 import { reportError } from '../lib/errorReporting'
 import { checkRateLimit, getClientIp } from '../lib/rateLimit'
+import { resetFitsInOneRun, RESET_TOO_LARGE_CODE, RESET_TOO_LARGE_TEXT } from '../lib/backup'
 import { actorSnapshot } from '../lib/actorSnapshot'
 import { denyUnlessCurrentPassword, denyUnlessDefaultAdmin, denyUnlessRepairPermission } from '../lib/destructiveStepUp'
 import { getPlanLimits, resolvePlanTier } from '../lib/planTier'
@@ -54,6 +55,12 @@ const SALE_INCIDENT_RECOVERY_RESET_GUARD_KEY = 'sale_incident_recovery_reset_gua
 const SALE_NOT_PAID_STOCK_RECOVERY_RESET_GUARD_KEY = 'sale_not_paid_stock_recovery_reset_guard'
 
 type ResetStatement = { sql: string; params?: Record<string, unknown> }
+
+/** Asked before a reset does anything, its own backup included: a run the platform cuts off between the delete and the rest must not start. */
+async function denyUnlessResetFits(c: any, tables?: readonly string[]) {
+  if (await resetFitsInOneRun(c.env, tables)) return null
+  return c.json({ success: false, code: RESET_TOO_LARGE_CODE, error: RESET_TOO_LARGE_TEXT }, 409)
+}
 
 // CACHE-LIFECYCLE R2: a reset changes what every cache entry, ETag and open page describes, so the database gets a new data epoch. It runs once
 // the wipe has committed and before the pages are told: a device that refreshes on the broadcast already sees the new epoch and drops what it
@@ -357,6 +364,9 @@ app.post('/reset-data', async (c) => {
 
     tablesToClear.push('action_history')
 
+    const tooLarge = await denyUnlessResetFits(c, tablesToClear)
+    if (tooLarge) return tooLarge
+
     // Hard prerequisite, not a checkbox: a fresh backup must actually
     // succeed before any delete runs. If this throws, the whole request
     // aborts here -- nothing below has touched the database yet.
@@ -490,6 +500,9 @@ app.post('/reset-data', async (c) => {
       return c.json({ success: false, error: (error as Error).message || 'Reset failed' }, 500)
     }
   }
+
+  const tooLarge = await denyUnlessResetFits(c)
+  if (tooLarge) return tooLarge
 
   // Same hard prerequisite as mode='products' above, extended to
   // mode='sales'/'all' -- the spec this was built against ("force a fresh
@@ -1342,6 +1355,8 @@ app.post('/factory-reset', async (c) => {
       code: 'factory_reset_seed_unavailable',
     }, 409)
   }
+  const tooLarge = await denyUnlessResetFits(c)
+  if (tooLarge) return tooLarge
 
   try {
     await createCloudflareBackup(c.env, 'manual')

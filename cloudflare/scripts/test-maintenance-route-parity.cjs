@@ -16,6 +16,7 @@ async function main() {
     destructiveStepUp: `export const denyUnlessDefaultAdmin=async()=>null;export const denyUnlessCurrentPassword=async()=>null`,
     acquisitionCostAccess: `export const canViewAcquisitionCosts=()=>true;export const canEditAcquisitionCosts=()=>true`,
     backup: `export const CLOUDFLARE_BACKUP_KEEP=1;export const createCloudflareBackup=()=>{};export const getSystemJob=()=>{};export const linkCloudflareBackupJob=()=>{};export const listCloudflareBackups=()=>{};export const pruneCloudflareBackups=()=>{};export const validateCloudflareBackup=()=>{};
+      export const RESTORE_TOO_LARGE_CODE='restore_too_large';export const RESTORE_TOO_LARGE_TEXT='';export const planCloudflareRestore=async()=>({fits:true});
       export const storeSystemJob=async(env,job)=>{env.events.push({kind:'job',job});return job};
       export const restoreCloudflareBackup=async(env,key,progress,token)=>{env.restoreCalls++;const held=await env.DB.prepare("SELECT value FROM system_flags WHERE key='maintenance'").first();if(!held)throw new Error('missing fixture restore');const owner=JSON.parse(held.value);if(owner.mode!=='restore'||owner.token!==token||owner.backupKey!==key)throw new Error('unowned fixture restore');await progress({phase:'assets'});if(env.replaceAfterRestore)env.replace();return {key}};`,
   }

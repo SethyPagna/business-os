@@ -29,6 +29,8 @@ function loadStepUp(resolveStub) {
 
 function withStepUp(loader, relPath, overrides) {
   const map = { ...overrides }
+  // These shops are small: the size check of a reset (lib/backup.ts, measured by test-reset-run-limit-pure.cjs) passes unless a test says otherwise.
+  if (map['../lib/backup']) map['../lib/backup'] = { resetFitsInOneRun: async () => true, ...map['../lib/backup'] }
   map['../lib/destructiveStepUp'] = loadStepUp((name) => map[name])
   return loader(relPath, map)
 }

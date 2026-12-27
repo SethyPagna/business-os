@@ -517,10 +517,10 @@ async function tableColumns(env: Env, table: string): Promise<string[]> {
   return (result.results || []).map((row) => row.name).filter(Boolean)
 }
 
-async function captureRowidUpperBounds(env: Env, tables: readonly string[]): Promise<Map<string, number | null>> {
+async function captureRowidUpperBounds(env: Env, tables: readonly string[], bound: 'MAX(rowid)' | 'COUNT(*)' = 'MAX(rowid)'): Promise<Map<string, number | null>> {
   if (!tables.length) return new Map()
   const results = await env.DB.batch<{ upper: number | null }>(
-    tables.map((table) => env.DB.prepare(`SELECT MAX(rowid) AS upper FROM ${qid(table)}`)),
+    tables.map((table) => env.DB.prepare(`SELECT ${bound} AS upper FROM ${qid(table)}`)),
   )
   countRawRows(results)
   if (results.length !== tables.length) throw new Error('Incomplete backup row bounds')
@@ -1705,6 +1705,73 @@ export const RESTORE_TRANSACTION_MAX_STATEMENTS = 300
 /** Business statements per restore transaction: the limit above less stockTransactionStatementCount's own overhead. */
 export const RESTORE_DELETE_STATEMENTS_PER_TRANSACTION = RESTORE_TRANSACTION_MAX_STATEMENTS - stockTransactionStatementCount(0)
 
+// ------------------------------------------------- what one restore run may do
+// A restore is ONE invocation that deletes every row first and puts them back after. The platform ends an invocation at its call limit, and
+// whatever was not put back by then is gone, with the shop locked. So the need is counted from the set before anything is held or
+// deleted, and a set that does not fit is refused (RestoreTooLargeError).
+/** Rows per insert transaction, and insert transactions per progress write. */
+const RESTORE_ROWS_PER_BATCH = 80
+const RESTORE_BATCHES_PER_PROGRESS = 10
+/** A running restore shows a sign of life at least this often; lib/maintenance.ts RESTORE_SILENT_MS is four times as long. */
+export const RESTORE_BEAT_MS = 30_000
+/** Calls of the whole request that do not depend on the set (27 measured, and a few of the middleware): sign-in, password, hold, checks, delete plan, audit, epoch, release. */
+export const RESTORE_FIXED_CALLS = 32
+const RESTORE_CALLS_PER_TABLE = 3 // its progress (read and write) and its columns
+/** Never more than this, whatever the plan allows: more calls, or more pictures (two storage calls each), outlast the ten minutes the page waits. */
+const RESTORE_RUN_MAX_CALLS = 1_000
+const RESTORE_RUN_MAX_PICTURES = 2_000
+/** The part of the limit a run may plan with; the rest is for what cannot be counted ahead (signs of life, retries, middleware). */
+const RUN_SHARE_PERCENT = 80
+
+export type RestoreRunNeed = { tables: number; rows: number; pictures: number; databaseCalls: number; allowedDatabaseCalls: number; fits: boolean }
+
+/** The database calls one restore of these tables (rows per table) needs, against what one run may make on the plan in force. */
+export function restoreRunNeed(env: Env, tableRows: ReadonlyMap<string, number>, pictures = 0): RestoreRunNeed {
+  let rows = 0
+  let databaseCalls = RESTORE_FIXED_CALLS + 2 * Math.floor(tableRows.size / RESTORE_DELETE_STATEMENTS_PER_TRANSACTION)
+  for (const count of tableRows.values()) {
+    const batches = Math.ceil(count / RESTORE_ROWS_PER_BATCH)
+    rows += count
+    databaseCalls += RESTORE_CALLS_PER_TABLE + 2 * batches + 2 * Math.floor(batches / RESTORE_BATCHES_PER_PROGRESS)
+  }
+  // A set from before the permission and organisation migrations rewrites its roles and accounts once more.
+  databaseCalls += 2 * Math.ceil(((tableRows.get('roles') ?? 0) + (tableRows.get('users') ?? 0)) / PERMISSION_EXTRAS_CHUNK)
+  const allowedDatabaseCalls = Math.floor(Math.min(getPlanLimits(env).d1QueriesPerInvocation, RESTORE_RUN_MAX_CALLS) * RUN_SHARE_PERCENT / 100)
+  return { tables: tableRows.size, rows, pictures, databaseCalls, allowedDatabaseCalls, fits: databaseCalls <= allowedDatabaseCalls && pictures <= RESTORE_RUN_MAX_PICTURES }
+}
+
+/** The English of the language pack key with the same name as the code. */
+export const RESTORE_TOO_LARGE_CODE = 'restore_too_large'
+export const RESTORE_TOO_LARGE_TEXT = 'This backup is too large to restore here. Nothing was changed. To go back in time, ask your provider: the database keeps its own history (Cloudflare: 30 days, Free plan 7 days).'
+
+export class RestoreTooLargeError extends Error {
+  readonly code = RESTORE_TOO_LARGE_CODE
+
+  constructor(readonly need: RestoreRunNeed) {
+    super(RESTORE_TOO_LARGE_TEXT)
+    this.name = 'RestoreTooLargeError'
+  }
+}
+
+// A reset deletes only after its own backup is written, in the same invocation. If the backup uses up most of the calls, the reset stops
+// between the delete and the rest (stored pictures, new admin account, caches). The limit here is the platform's own number for
+// its smallest plan (1,000 calls to D1 per invocation, limits page of 23 Dec 2026): a full backup alone needs over 100.
+const RESET_RUN_MAX_CALLS = 1_000
+/** Everything but the backup's tables: sign-in, checks, delete, staging database, one per custom table, new admin account, audit row, epoch, caches (under 50 measured without custom tables). */
+const RESET_CALLS_BESIDES_BACKUP = 100
+export const RESET_TOO_LARGE_CODE = 'reset_too_large'
+export const RESET_TOO_LARGE_TEXT = 'There is too much data here to reset in one go. Nothing was changed. Ask your provider for a new, empty database instead.'
+
+/** Whether one run can write the reset's backup (of `tables`, or of the whole database) and still finish the reset. Counts rows, changes nothing. */
+export async function resetFitsInOneRun(env: Env, tables?: readonly string[]): Promise<boolean> {
+  const wanted = tables ? [...restoreSafeSectionTables(tables)] : BACKUP_TABLES
+  const existing = await presentTableNames(env, wanted)
+  const rows = await captureRowidUpperBounds(env, wanted.filter((table) => existing.has(table)), 'COUNT(*)')
+  let databaseCalls = RESET_CALLS_BESIDES_BACKUP
+  for (const count of rows.values()) databaseCalls += 1 + (count ? Math.floor(count / TABLE_PAGE_SIZE) + 1 : 0) // its columns and its pages
+  return databaseCalls <= RESET_RUN_MAX_CALLS * RUN_SHARE_PERCENT / 100
+}
+
 /** Cuts an ordered plan into consecutive runs of at most `perTransaction`; the runs concatenate back to the plan. */
 export function splitRestoreDeletePlan<T>(plan: readonly T[], perTransaction: number = RESTORE_DELETE_STATEMENTS_PER_TRANSACTION): T[][] {
   if (!Number.isInteger(perTransaction) || perTransaction < 1) throw new Error('Restore transaction size must be a positive integer.')
@@ -1996,6 +2063,8 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
   // trailing summary. Resolve live table presence once after this pass, before
   // pass 2 deletes anything; do not query D1 once per document table.
   const documentTables = new Set<string>()
+  const documentRows = new Map<string, number>()
+  let documentPictures = 0
   let pass1Summary: BackupPayload['summary'] | null = null
   const admitStockRow = restoreStockAdmission()
   const stockTableOrder = ['products', 'product_batches', 'branch_stock', 'branch_batch_stock', 'damaged_stock_lots']
@@ -2010,7 +2079,8 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
           lastStockTableIndex = index
         }
       }
-      if (ev.type === 'row') admitStockRow(ev.table, ev.row)
+      if (ev.type === 'row') { admitStockRow(ev.table, ev.row); documentRows.set(ev.table, (documentRows.get(ev.table) ?? 0) + 1) }
+      if (ev.type === 'meta' && ev.key === 'r2') documentPictures = (ev.value as BackupPayload['r2'] | null)?.copiedKeys?.length ?? 0
       if (ev.type === 'row' && ((ev.table === 'products' && ev.row.cost_review_key != null)
         || (ev.table === 'audit_logs' && hasMergeCostReviewEvent(ev.row)))) throw new Error(MERGE_COST_RESTORE_UNSUPPORTED)
       // Custom metadata is backed up, but cannot authorize dropping an
@@ -2096,6 +2166,12 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
   if (presentTables.some((table, index) => table !== orderedTables[index])) {
     throw new Error('Cannot restore this backup: tables are not in dependency order. No database rows have been changed.')
   }
+  // The last refusal before the first delete: a run that cannot finish must not start. The caller asked planCloudflareRestore before it took its
+  // hold; this is the same question about the bytes that are really about to be restored.
+  const backupName = key.slice(CLOUDFLARE_BACKUP_PREFIX.length).replace(/\.json$/, '')
+  const lifecycle = await getCloudflareBackupState(env, backupName)
+  const need = restoreRunNeed(env, new Map(orderedTables.map((table) => [table, documentRows.get(table) ?? 0])), lifecycle?.copiedKeys.length ?? documentPictures)
+  if (!need.fits) throw new RestoreTooLargeError(need)
   await restoreStockAuthority(env, restoreToken || '', source)
 
   // Acquire and verify the second response BEFORE any destructive callback or
@@ -2129,7 +2205,6 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
     statementCount += await runRestoreDeletePlan(env.DB, deletes, () => restoreStockAuthority(env, restoreToken || '', source))
 
     // Pass 2: stream rows and insert in bounded batches, per table.
-    const CHUNK = 80
     const liveColumnsCache = new Map<string, Set<string>>()
     let insertSql = ''
     let insertColumns: string[] = []
@@ -2141,9 +2216,10 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
     // Progress throttle: report every 10th flush (~800 rows) rather than each
     // one -- the maintenance-state write behind onProgress is one extra D1
     // statement, and per-flush reporting would add ~1.25% statement overhead
-    // for no extra crash-visibility.
+    // for no extra crash-visibility. A slow database reports by time instead (RESTORE_BEAT_MS): a hold that is silent reads as stopped.
     let tableRowsDone = 0
     let flushesSinceProgress = 0
+    let lastSignMs = Date.now()
 
     const flush = async () => {
       if (!batch.length) return
@@ -2152,8 +2228,9 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
       tableRowsDone += batch.length
       batch = []
       flushesSinceProgress += 1
-      if (flushesSinceProgress >= 10) {
+      if (flushesSinceProgress >= RESTORE_BATCHES_PER_PROGRESS || Date.now() - lastSignMs >= RESTORE_BEAT_MS) {
         flushesSinceProgress = 0
+        lastSignMs = Date.now()
         await onProgress?.({ phase: 'inserting', table: restoreTable || undefined, rowsDone: tableRowsDone })
       }
     }
@@ -2164,6 +2241,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
         if (orderedTables.includes(ev.table)) {
           tableRowsDone = 0
           flushesSinceProgress = 0
+          lastSignMs = Date.now()
           await onProgress?.({ phase: 'inserting', table: ev.table, rowsDone: 0 })
         }
         restoreTable = ''
@@ -2183,7 +2261,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
         if (restoreTable === 'custom_tables') assertCustomTableName(ev.row?.name)
         const values = insertColumns.map((c) => ev.row[c] ?? null)
         batch.push(env.DB.prepare(insertSql).bind(...values))
-        if (batch.length >= CHUNK) await flush()
+        if (batch.length >= RESTORE_ROWS_PER_BATCH) await flush()
       } else if (ev.type === 'meta') {
         if (ev.key === 'r2') r2Meta = ev.value as BackupPayload['r2']
         else if (ev.key === 'summary') summaryMeta = ev.value as BackupPayload['summary']
@@ -2199,6 +2277,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
       await assignRestoredAccountsOrganization(env, restoreToken || '', source)
     }
     await onProgress?.({ phase: 'assets' })
+    lastSignMs = Date.now()
 
     // Restore whichever asset bytes this backup actually copied (best-effort;
     // see createCloudflareBackup's MAX_ASSET_BYTES_PER_BACKUP cap). A backup
@@ -2207,8 +2286,6 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
     // that visible instead of silently claiming every image came back. Each
     // copy passes the upload gate first; what does not is withheld (see
     // RESTORE_ASSET_SCAN_MAX_BYTES above).
-    const backupName = key.slice(CLOUDFLARE_BACKUP_PREFIX.length).replace(/\.json$/, '')
-    const lifecycle = await getCloudflareBackupState(env, backupName)
     const copiedKeys = lifecycle?.copiedKeys || r2Meta?.copiedKeys || []
     const assetsPrefix = lifecycle?.assetsPrefix || r2Meta?.assetsPrefix
     // Pool layout: the bytes live in the shared pool under the name of (key + etag) from the asset list; an older backup
@@ -2222,6 +2299,10 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
       const folderIsBackup = pooled ? assetsPrefix === BACKUP_ASSET_POOL_PREFIX : isBackupAssetsFolder(assetsPrefix)
       const quarantinePrefix = `${RESTORE_QUARANTINE_ROOT}${new Date().toISOString().replace(/[:.]/g, '-')}/`
       for (const originalKey of copiedKeys) {
+        if (Date.now() - lastSignMs >= RESTORE_BEAT_MS) {
+          lastSignMs = Date.now()
+          await onProgress?.({ phase: 'assets', rowsDone: restoredAssets })
+        }
         if (!folderIsBackup || !isUploadsKey(originalKey)) {
           withheldAssets.push({ key: String(originalKey), reason: folderIsBackup ? 'outside-uploads' : 'outside-backup-folder', keptAt: null })
           continue
@@ -2265,6 +2346,48 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
   }
 }
 
+// The last bytes of a backup are its summary. An uncompressed one (the Free plan writes those) gives it up without the document being read.
+const BACKUP_SUMMARY_TAIL_BYTES = 4096
+
+async function readBackupSummaryTail(env: Env, key: string): Promise<BackupPayload['summary'] | null> {
+  const object = await env.ASSETS.get(key, { range: { suffix: BACKUP_SUMMARY_TAIL_BYTES } })
+  if (!object || !('body' in object) || !object.body) return null
+  const text = (await object.text()).slice(-BACKUP_SUMMARY_TAIL_BYTES)
+  try { return JSON.parse(/"summary":(\{[^{}]*\})\}\s*$/.exec(text)?.[1] ?? 'null') } catch { return null }
+}
+
+/**
+ * Whether one run can restore this set, asked BEFORE anything is held or deleted. The summary alone refuses the clear cases; otherwise the
+ * rows of each table are counted from the document, only until they are too many. Reads storage only, never the database.
+ */
+export async function planCloudflareRestore(env: Env, source: string): Promise<RestoreRunNeed> {
+  const key = resolveBackupKey(source)
+  const summary = await readBackupSummaryTail(env, key)
+  if (summary && Number.isSafeInteger(summary.tableCount) && Number.isSafeInteger(summary.rowCount)) {
+    // As if every row were in one table: the fewest batches these rows can take.
+    const tables = Math.min(Math.max(summary.tableCount, 0), BACKUP_TABLES.length)
+    const least = restoreRunNeed(env, new Map(Array.from({ length: tables }, (_, index) => [`table ${index}`, index ? 0 : Math.max(summary.rowCount, 0)])))
+    if (!least.fits) return least
+  }
+  const lifecycle = await getCloudflareBackupState(env, key.slice(CLOUDFLARE_BACKUP_PREFIX.length).replace(/\.json$/, ''))
+  let pictures = lifecycle?.copiedKeys.length ?? 0
+  const tableRows = new Map<string, number>()
+  const body = await openBackupStream(env, key)
+  try {
+    for await (const event of streamBackupEvents(body)) {
+      if (event.type === 'table' && (BACKUP_TABLES as readonly string[]).includes(event.table)) tableRows.set(event.table, tableRows.get(event.table) ?? 0)
+      else if (event.type === 'row' && tableRows.has(event.table)) {
+        const count = tableRows.get(event.table)! + 1
+        tableRows.set(event.table, count)
+        if (count % (RESTORE_ROWS_PER_BATCH * RESTORE_BATCHES_PER_PROGRESS) === 0 && !restoreRunNeed(env, tableRows, pictures).fits) break
+      } else if (!lifecycle && event.type === 'meta' && event.key === 'r2') pictures = (event.value as BackupPayload['r2'] | null)?.copiedKeys?.length ?? 0
+    }
+  } finally {
+    await body.cancel().catch(() => {})
+  }
+  return restoreRunNeed(env, tableRows, pictures)
+}
+
 export async function validateCloudflareBackup(env: Env, source: string) {
   const key = resolveBackupKey(source)
   const streamed = await inspectCloudflareBackupStream(await openBackupStream(env, key))
@@ -2272,6 +2395,7 @@ export async function validateCloudflareBackup(env: Env, source: string) {
   const backupName = key.slice(CLOUDFLARE_BACKUP_PREFIX.length).replace(/\.json$/, '')
   const lifecycle = await getCloudflareBackupState(env, backupName)
   const copiedCount = lifecycle?.copiedKeys.length ?? streamed.r2?.copiedKeys?.length ?? streamed.summary?.assetsBackedUp ?? 0
+  const need = restoreRunNeed(env, streamed.tableRows, copiedCount)
   const assetCount = lifecycle?.assets.length ?? streamed.r2?.assets?.length ?? streamed.summary?.assetCount ?? 0
   return {
     key,
@@ -2285,7 +2409,8 @@ export async function validateCloudflareBackup(env: Env, source: string) {
     assetCount,
     status: lifecycle?.status || 'finalized',
     failedAssets: lifecycle?.failedKeys.length || 0,
-    restorable: (!lifecycle || lifecycle.status === 'finalized') && !dependencyError,
+    restoreErrorCode: need.fits ? undefined : RESTORE_TOO_LARGE_CODE,
+    restorable: (!lifecycle || lifecycle.status === 'finalized') && !dependencyError && need.fits,
     restoreError: dependencyError || undefined,
   }
 }
@@ -2299,6 +2424,7 @@ export type StreamedBackupInspection = {
   tableCount: number
   rowCount: number
   tableNames: string[]
+  tableRows: Map<string, number>
 }
 
 /**
@@ -2320,13 +2446,14 @@ export async function inspectCloudflareBackupStream(
   let tableCount = 0
   let rowCount = 0
   const tableNames: string[] = []
+  const tableRows = new Map<string, number>()
   for await (const event of streamBackupEvents(body)) {
     if (event.type === 'table' && event.table === 'custom_tables' && !event.columns.includes('name')) {
       throw new Error('Invalid custom table metadata: missing name column.')
     }
     if (event.type === 'row' && event.table === 'custom_tables') assertCustomTableName(event.row?.name)
-    if (event.type === 'table') { tableCount += 1; tableNames.push(event.table) }
-    else if (event.type === 'row') rowCount += 1
+    if (event.type === 'table') { tableCount += 1; tableNames.push(event.table); tableRows.set(event.table, 0) }
+    else if (event.type === 'row') { rowCount += 1; tableRows.set(event.table, (tableRows.get(event.table) ?? 0) + 1) }
     else if (event.key === 'format') format = String(event.value || '')
     else if (event.key === 'formatVersion') formatVersion = Number(event.value || 0)
     else if (event.key === 'createdAt') createdAt = String(event.value || '')
@@ -2344,7 +2471,7 @@ export async function inspectCloudflareBackupStream(
   if (Number(summary.tableCount) !== tableCount || Number(summary.rowCount) !== rowCount) {
     throw new Error('Backup summary counts do not match its streamed table data')
   }
-  return { createdAt, source, runtime, summary, r2, tableCount, rowCount, tableNames }
+  return { createdAt, source, runtime, summary, r2, tableCount, rowCount, tableNames, tableRows }
 }
 
 export async function storeSystemJob(env: Env, job: Record<string, unknown>) {

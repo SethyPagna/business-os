@@ -1,4 +1,4 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import type { Env } from '../index'
 import { requireAuth, type SessionUser } from '../lib/auth'
 import { audit, auditOrThrow, auditRefusalOnce } from '../lib/audit'
@@ -11,17 +11,22 @@ import {
   getSystemJob,
   linkCloudflareBackupJob,
   listCloudflareBackups,
+  planCloudflareRestore,
   pruneCloudflareBackups,
+  RESTORE_TOO_LARGE_CODE,
+  RESTORE_TOO_LARGE_TEXT,
   restoreCloudflareBackup,
   storeSystemJob,
   validateCloudflareBackup,
 } from '../lib/backup'
-import { beginMaintenance, endMaintenance, getMaintenance, updateMaintenance, maintenanceStatus, MaintenanceAdmissionConflictError } from '../lib/maintenance'
+import { beginMaintenance, endMaintenance, getMaintenance, updateMaintenance, maintenanceStatus, restoreHoldStopped, MaintenanceAdmissionConflictError } from '../lib/maintenance'
 import { invalidateCachesAfterMaintenance } from '../lib/cache'
 import { rotateDataEpoch } from '../lib/dataEpoch'
 import { admitRequestBody, SMALL_BODY_BYTES } from '../lib/requestBodyGuard'
 
-const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
+type BackupsApp = { Bindings: Env; Variables: { user: SessionUser } }
+type BackupsContext = Context<BackupsApp>
+const app = new Hono<BackupsApp>()
 
 app.use('*', requireAuth)
 // Legacy gates every backup endpoint behind the `backup` permission -- this
@@ -100,6 +105,9 @@ app.get('/', async (c) => {
   })
 })
 
+// A running restore (a sign of life within RESTORE_SILENT_MS) is neither cleared nor replaced, whoever asks. The English is the language pack's.
+const RESTORE_STILL_RUNNING = { code: 'restore_still_running', error: 'A restore is running. Wait until it is finished. Nothing was changed.' }
+
 // Maintenance state (slice C). GET is under the router-wide `backup` gate --
 // seeing that a restore is running isn't destructive. Clearing is: it lets
 // writes back into a possibly half-restored database, so it demands the
@@ -134,6 +142,7 @@ app.post('/maintenance/clear', async (c) => {
       maintenance: maintenanceStatus(maintenance),
     }, 400)
   }
+  if (!restoreHoldStopped(maintenance)) return c.json({ cleared: false, ...RESTORE_STILL_RUNNING, maintenance: maintenanceStatus(maintenance) }, 409)
   // Forcing the hold off re-opens writes on a half-restored database, so it asks for what the restore asked for.
   const passwordDenied = await denyUnlessCurrentPassword(c, body, 403)
   if (passwordDenied) return passwordDenied
@@ -153,7 +162,17 @@ app.post('/maintenance/clear', async (c) => {
   return c.json({ cleared: true, wasSet: true })
 })
 
-app.post('/', async (c) => {
+// A locked phone or a closed tab ends the request, and the platform may stop its work with it. waitUntil lets a run that is nearly done go on
+// for up to 30 seconds more.
+function finishWithoutCaller(run: (c: BackupsContext) => Promise<Response>) {
+  return (c: BackupsContext) => {
+    const answer = run(c)
+    try { c.executionCtx.waitUntil(answer.then(() => {}, () => {})) } catch { /* no execution context outside the Worker */ }
+    return answer
+  }
+}
+
+app.post('/', finishWithoutCaller(async (c) => {
   const user = c.get('user')
   const body = (await c.req.json<Record<string, unknown>>().catch(() => ({}))) as Record<string, unknown>
   const type = String(body.type || '').trim()
@@ -172,7 +191,8 @@ app.post('/', async (c) => {
     return c.json({ error: `Unsupported backup action: ${type}` }, 400)
   }
   const state = await getMaintenance(c.env)
-  if (state && state.mode !== 'restore') return c.json({ code: 'maintenance_active',
+  // A half-restored database is not backed up either: that set would push out a good one (retention keeps the newest two).
+  if (state && (state.mode !== 'restore' || type !== 'import-folder')) return c.json({ code: 'maintenance_active',
     error: 'Maintenance is in progress. Backup writes are unavailable until it finishes.', maintenance: maintenanceStatus(state) }, 503)
   try {
     if (type === 'export-folder' || type === 'export-cloudflare' || !type) {
@@ -239,6 +259,12 @@ app.post('/', async (c) => {
       if (adminDenied) return adminDenied
       const passwordDenied = await denyUnlessCurrentPassword(c, body, 403)
       if (passwordDenied) return passwordDenied
+      // A stopped restore is run again (or replaced by another backup) by a new restore; a running one is left alone.
+      const stoppedRestore = state?.mode === 'restore' && restoreHoldStopped(state) ? state : undefined
+      if (state && !stoppedRestore) return c.json({ ...RESTORE_STILL_RUNNING, maintenance: maintenanceStatus(state) }, 409)
+      // Before the hold: a restore that cannot finish in one run must not start, and must not leave the shop locked.
+      const need = await planCloudflareRestore(c.env, sourceDir)
+      if (!need.fits) return c.json({ code: RESTORE_TOO_LARGE_CODE, error: RESTORE_TOO_LARGE_TEXT, need }, 409)
       // Slice C (Part-77): the restore runs under a write-blocking
       // maintenance flag (lib/maintenance.ts + the index.ts gate) with its
       // progress persisted into the flag -- a crash mid-restore leaves
@@ -266,6 +292,7 @@ app.post('/', async (c) => {
         maintenance = await beginMaintenance(c.env, {
           backupKey: sourceDir,
           startedBy: user.username || String(user.id || 'unknown'),
+          replaceStopped: stoppedRestore,
         })
       } catch (error) {
         if (error instanceof MaintenanceAdmissionConflictError) {
@@ -274,18 +301,20 @@ app.post('/', async (c) => {
         throw error
       }
       // Entry: whatever the caches hold now describes the database as it is before the restore. If the epoch cannot move,
-      // nothing destructive has run, so the hold taken above is released and the restore refused.
+      // nothing destructive has run, so the hold taken above is released and the restore refused. A hold that replaced a stopped restore's is
+      // never released here: that database is still half-restored.
       try { await rotateDataEpoch(c.env) } catch (error) {
         console.error('[backups] data epoch not rotated at restore entry', (error as Error)?.message || error)
-        if (await endMaintenance(c.env, maintenance.token)) {
+        if (stoppedRestore) await updateMaintenance(c.env, maintenance.token, { phase: 'failed', error: 'The cache epoch could not be rotated. Run the restore again.' })
+        if (stoppedRestore || await endMaintenance(c.env, maintenance.token)) {
           return c.json({ code: 'data_epoch_not_rotated', error: 'The cache epoch could not be rotated. No restore was started.' }, 503)
         }
         throw error
       }
       let restore: Awaited<ReturnType<typeof restoreCloudflareBackup>>
       // restoreCloudflareBackup reports progress only from the deletion phase on, after every refusal it can make has been
-      // checked, so "no progress reported" means no row was touched.
-      let destructiveStarted = false
+      // checked, so "no progress reported" means no row was touched. After a stopped restore the rows were touched before this one began.
+      let destructiveStarted = Boolean(stoppedRestore)
       try {
         restore = await restoreCloudflareBackup(c.env, sourceDir, async (progress) => {
           destructiveStarted = true
@@ -314,6 +343,7 @@ app.post('/', async (c) => {
       try {
         await auditOrThrow(c.env, user.id, user.username || null, 'restore', 'backup', sourceDir, {
           restored_key: restore.key,
+          ...(stoppedRestore ? { replaced_stopped_restore: maintenanceStatus(stoppedRestore) } : {}),
         })
       } catch (error) {
         const message = 'Backup data was restored, but the restore could not be recorded in the audit log. Maintenance stays on: clear maintenance, then retry the same restore.'
@@ -369,8 +399,9 @@ app.post('/', async (c) => {
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })
+    if ((error as { code?: unknown } | null)?.code === RESTORE_TOO_LARGE_CODE) return c.json({ job_id: job.id, item: job, error: message, code: RESTORE_TOO_LARGE_CODE }, 409)
     return c.json({ job_id: job.id, item: job, error: message }, 500)
   }
-})
+}))
 
 export default app

@@ -17,7 +17,9 @@ await (async function restoreAndForcedClearTakeTheLongWriteTimeout() {
   const restore = /queueBackupFolderRestore[\s\S]*?\}, ([A-Za-z_.]+)\) as Promise/.exec(source)
   const clear = /'\/api\/backups\/maintenance\/clear', \{[^}]*\}, ([A-Za-z_.]+)\)/.exec(source)
   assert.ok(restore && clear, 'both calls found')
-  assert.equal(restore[1], 'WRITE_REQUEST_TIMEOUT_MS', 'the restore request')
+  // The restore works for as long as its request stays open: 45 s stopped one part-way that needed longer.
+  assert.equal(restore[1], 'LONG_SYSTEM_ACTION_TIMEOUT_MS', 'the restore request')
+  assert.match(source, /export const LONG_SYSTEM_ACTION_TIMEOUT_MS = 10 \* 60 \* 1000/)
   assert.equal(clear[1], 'WRITE_REQUEST_TIMEOUT_MS', 'the forced clear request')
   const http = fs.readFileSync(new URL('../src/api/http.ts', import.meta.url), 'utf8')
   assert.match(http, /export const WRITE_REQUEST_TIMEOUT_MS = 45_000/)
@@ -32,7 +34,7 @@ await (async function restoreUiRaceIsDerivedFromTheTransportTimeout() {
   const call = /'Queue backup restore',\s*([A-Za-z_]+),?\s*\)/.exec(page)
   assert.ok(call, 'the restore call is found')
   assert.equal(call[1], 'BACKUP_RESTORE_UI_TIMEOUT_MS', 'the restore race')
-  assert.match(jobs, /export const BACKUP_RESTORE_UI_TIMEOUT_MS = WRITE_REQUEST_TIMEOUT_MS \+ RESTORE_UI_MARGIN_MS/)
+  assert.match(jobs, /export const BACKUP_RESTORE_UI_TIMEOUT_MS = LONG_SYSTEM_ACTION_TIMEOUT_MS \+ RESTORE_UI_MARGIN_MS/)
   assert.match(jobs, /const RESTORE_UI_MARGIN_MS = [0-9_]+/)
   // Every other race on this page that wraps a call without the long timeout may stay on its own constants; the restore may not use them.
   const queueTimeouts = [...page.matchAll(/'Queue backup restore',\s*(BACKUP_JOB_QUEUE_TIMEOUT_MS|DRIVE_SYNC_[A-Z_]+)/g)]
@@ -98,7 +100,7 @@ await (async function backupUiShouldPollJobsInsteadOfWaitingSilently() {
   assert.match(source, /withLoaderTimeout\(\s*\(\) => getBackupApi\(\)\.disconnectGoogleDriveSync\?\.\(\),\s*'Disconnect Google Drive sync',\s*DRIVE_SYNC_ACTION_TIMEOUT_MS,\s*\)/)
   assert.match(source, /withLoaderTimeout\(\s*\(\) => getBackupApi\(\)\.forgetGoogleDriveSyncCredentials\?\.\(\{ confirm: true \}\),\s*'Forget Google Drive credentials',\s*DRIVE_SYNC_ACTION_TIMEOUT_MS,\s*\)/)
   assert.match(source, /withLoaderTimeout\(\s*\(\) => getBackupApi\(\)\.queueBackupFolderExport\?\.\(exportDestination\),\s*'Queue backup export',\s*BACKUP_JOB_QUEUE_TIMEOUT_MS,\s*\)/)
-  assert.match(source, /withLoaderTimeout\(\s*\(\) => Promise\.resolve\(getBackupApi\(\)\.queueBackupFolderRestore\?\.\(folderImportPath, \{ currentPassword: restorePassword \}\)\)\s*\.catch\(\(error: unknown\) => \{ throw translateStepUpRefusal\(error, copy\) \}\),\s*'Queue backup restore',\s*BACKUP_RESTORE_UI_TIMEOUT_MS,\s*\)/)
+  assert.match(source, /withLoaderTimeout\(\s*\(\) => Promise\.resolve\(getBackupApi\(\)\.queueBackupFolderRestore\?\.\(sourceDir, \{ currentPassword \}\)\)\s*\.catch\(\(error: unknown\) => \{ throw translateStepUpRefusal\(error, copy\) \}\),\s*'Queue backup restore',\s*BACKUP_RESTORE_UI_TIMEOUT_MS,\s*\)/)
   assert.match(source, /if \(!restorePassword\) return notify\(/, 'a restore never starts without the current password')
   assert.match(source, /id="backup-restore-password"[\s\S]{0,200}type="password"[\s\S]{0,120}autoComplete="current-password"/)
   assert.match(source, /consecutiveFailures >= SYSTEM_JOB_STATUS_MAX_FAILURES/)
