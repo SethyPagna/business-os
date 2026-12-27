@@ -11,6 +11,7 @@ import { containsEmbeddedMarkup, judgeStoredMedia, otherMediaContentType } from 
 
 export const CLOUDFLARE_BACKUP_PREFIX = 'backups/cloudflare/'
 export const CLOUDFLARE_BACKUP_KEEP = 2
+export const CLOUDFLARE_BACKUP_SECTION_KEEP = 3
 // Drive restores are first staged and structurally validated under this flat
 // prefix. They are intentionally excluded from normal R2 backup listing and
 // retention so a temporary recovery candidate can never evict either of the
@@ -1330,13 +1331,17 @@ export async function continueCloudflareBackupAssetCopy(env: Env, backupName: st
 
 // `keep` is the newest-N for MANUAL (and unstamped legacy) backups; scheduled backups have their own pool,
 // getPlanLimits(env).scheduledBackupKeep (7 daily, owner 13 Nov 2026), so a manual "Back up now" can never
-// evict the week of daily backups and a daily one can never evict the manual pair.
+// evict the week of daily backups and a daily one can never evict the manual pair. The few-table sets a reset
+// or a repair takes are a third pool, being no substitute for a full one. The newest full set is never removed.
 export async function pruneCloudflareBackups(env: Env, keep = CLOUDFLARE_BACKUP_KEEP, keepScheduled = getPlanLimits(env).scheduledBackupKeep) {
   const backups = await listCloudflareBackups(env)
   const finalized = backups.filter((item) => item.finalized)
-  const finalizedScheduled = finalized.filter((item) => item.source === 'scheduled')
-  const finalizedManual = finalized.filter((item) => item.source !== 'scheduled')
-  const evicted = [...finalizedManual.slice(Math.max(0, keep)), ...finalizedScheduled.slice(Math.max(0, keepScheduled))]
+  const full = finalized.filter((item) => item.scope !== 'section')
+  const evicted = [
+    ...full.filter((item) => item.source !== 'scheduled').slice(Math.max(0, keep)),
+    ...full.filter((item) => item.source === 'scheduled').slice(Math.max(0, keepScheduled)),
+    ...finalized.filter((item) => item.scope === 'section').slice(CLOUDFLARE_BACKUP_SECTION_KEEP),
+  ].filter((item) => item !== full[0])
   const incomplete = backups.filter((item) => !item.finalized)
   const removed: string[] = []
   const staleRemoved: string[] = []
