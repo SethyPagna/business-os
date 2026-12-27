@@ -63,9 +63,11 @@ function setup() {
     CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
     CREATE TABLE sales (loyalty_accrual INTEGER DEFAULT 1,id INTEGER PRIMARY KEY AUTOINCREMENT, receipt_number TEXT, client_request_id TEXT UNIQUE,
       cashier_name TEXT, branch_id INTEGER, branch_name TEXT, payment_method TEXT, payment_currency TEXT,
+      exchange_rate REAL DEFAULT 4100, subtotal_khr REAL DEFAULT 0, total_khr REAL DEFAULT 0,
       subtotal_usd REAL, total_usd REAL, amount_paid_usd REAL, sale_status TEXT, notes TEXT,
       items TEXT, creation_snapshot_json TEXT, created_at TEXT, updated_at TEXT);
     CREATE TABLE sale_items (id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER, product_id INTEGER,
+      applied_price_khr REAL DEFAULT 0, base_price_khr REAL DEFAULT 0, total_khr REAL DEFAULT 0,
       product_name TEXT, quantity REAL, unit TEXT, applied_price_usd REAL, cost_price_usd REAL,
       total_usd REAL, branch_id INTEGER, price_mode TEXT, base_price_usd REAL, batch_id INTEGER,
       batch_label TEXT, batch_expiry_date TEXT);

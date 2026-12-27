@@ -4340,11 +4340,15 @@ export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOp
   // boundaries gives the identical result as partitioning the full file
   // and discarding groups outside the window, just cheaper.
   const groups = partitionSalesGroups(rows.map((row) => scrubMaskedInput(row) as ParsedCsvRow))
+  // The shop's own rate, for a sale whose file names none.
+  const [rateSetting] = rows.every((row) => str(row.exchange_rate)) ? [] : await db.prepare("SELECT value FROM settings WHERE key = 'exchange_rate'").all<{ value: string | null }>()
+  const shopRate = Number(rateSetting?.value) > 0 ? Number(rateSetting?.value) : 4100
 
   const results: ImportRowResult[] = []
   for (const [, groupRows] of groups) {
     const first = groupRows[0]
     const identifier = str(first.receipt_number || first.order_reference) || `row ${first._rowNumber}`
+    const exchangeRate = str(first.exchange_rate) ? (parseImportNumericValue(first.exchange_rate, shopRate, { field: 'exchange_rate' }) || shopRate) : shopRate
     if (groupRows.length > MAX_HISTORICAL_SALE_LINES) {
       results.push({
         rowNumber: first._rowNumber,
@@ -4538,7 +4542,8 @@ export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOp
       }
 
       const priceUsd = row.unit_price_usd != null && str(row.unit_price_usd) !== '' ? normalizeImportMoney(row.unit_price_usd) : product.selling_price_usd
-      const priceKhr = row.unit_price_khr != null && str(row.unit_price_khr) !== '' ? normalizeImportMoney(row.unit_price_khr) : product.selling_price_khr
+      // A riel price the file does not name is this sale's dollar price at this sale's rate, as at the till.
+      const priceKhr = row.unit_price_khr != null && str(row.unit_price_khr) !== '' ? normalizeImportMoney(row.unit_price_khr) : multiplyMoney4(Number(priceUsd) || 0, exchangeRate)
       let costPriceUsd: number | null = null
       let costPriceKhr: number | null = null
       let basePriceUsd = priceUsd
@@ -4636,9 +4641,6 @@ export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOp
     // there's no prior real-world file to have gotten this wrong yet --
     // unlike the classifyProducts bug, this is new capability, not a fix
     // to something that was silently dropping real input.
-    const exchangeRate = first.exchange_rate != null && str(first.exchange_rate) !== ''
-      ? (parseImportNumericValue(first.exchange_rate, 4100, { field: 'exchange_rate' }) || 4100)
-      : 4100
     const discountUsd = normalizeImportMoney(first.discount_usd, 0)
     const discountKhr = first.discount_khr != null && str(first.discount_khr) !== ''
       ? normalizeImportMoney(first.discount_khr)

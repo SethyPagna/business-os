@@ -167,6 +167,11 @@ async function main() {
         item.sql=item.sql.replace('loyalty_accrual, sale_status, notes, items','sale_status, notes, items')
           .replace(/CASE WHEN \(lower\(trim\(COALESCE\(\(SELECT value FROM settings WHERE key = 'loyalty_points_enabled'\), ''\)\)\) IN \('1','true','yes','on'\)\) AND \(1\) = 1 THEN 1 ELSE 0 END, /,'')
       }
+      // 27 Dec 2026: the sale and its lines name the shop's rate and their riel amounts (test-exact-import-sheet-sales.cjs).
+      if (/INSERT INTO sale(s|_items) \(/.test(item.sql)) {
+        item.sql = item.sql.replace(/ @?\b(exchange_rate|subtotal_khr|total_khr|applied_price_khr|base_price_khr|exchangeRate|subtotalKhr|totalKhr|sellingPriceKhr),/g, '')
+        for (const name of ['exchangeRate', 'subtotalKhr', 'totalKhr', 'sellingPriceKhr']) delete item.params[name]
+      }
       return JSON.stringify(item)
     }
     sameButS5(saleNow.map(normalizeLoyalty), saleThen, 'sale: only reviewed cost and loyalty changes')

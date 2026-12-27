@@ -37,10 +37,11 @@ cases['a shop without a stored rate: 4,100, as at the till'] = async (s, w) => {
 cases['a file of old sales without a rate takes the shop\'s rate, one that names its rate keeps it'] = async (s, w) => {
   for (const [rate, expected] of [['', 4000], ['4050', 4050]]) {
     w.exec('SAVEPOINT road')
-    const done = await s.imports.run({ type: 'sales', policy: {}, csv: `receipt_number,created_at,product_name,quantity,applied_price_usd,exchange_rate,branch_name\nOLD-1,2026-11-20,Mint Balm,2,4.75,${rate},Shop\n` })
+    const done = await s.imports.run({ type: 'sales', policy: {}, csv: `receipt_number,created_at,product_name,quantity,unit_price_usd,exchange_rate,branch_name\nOLD-1,2026-11-20,Mint Balm,2,4.5,${rate},Shop\n` })
     assert.equal(done.job.status, 'completed', JSON.stringify(done.applied))
     const { header, lines } = record(w)
-    assert.deepEqual([header.exchange_rate, header.total_khr, lines[0].total_khr], [expected, 9.5 * expected, 9.5 * expected], `rate ${rate || 'empty'}`)
+    // 4.50 in the file, 4.75 (19,000 riel) at the shop today.
+    assert.deepEqual([header.exchange_rate, header.subtotal_khr, header.total_khr, lines[0].applied_price_khr, lines[0].total_khr], [expected, 9 * expected, 9 * expected, 4.5 * expected, 9 * expected], `rate ${rate || 'empty'}`)
     s.imports.messages.length = 0
     w.exec('ROLLBACK TO road'); w.exec('RELEASE road')
   }
