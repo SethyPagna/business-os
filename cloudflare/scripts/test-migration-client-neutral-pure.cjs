@@ -3,7 +3,7 @@
 //
 //   1. the manifest: every file in cloudflare/migrations is listed with its
 //      sha256 (append-only enforced), a class, and a one-line reason
-//   2. the lint, run on every file numbered 270 or later (44 files so far, six with a reasoned exemption)
+//   2. the lint, run on every file numbered 270 or later (45 files so far, six with a reasoned exemption)
 //   3. positive controls: a fixture that breaks each rule must be refused, and a
 //      fixture that is clean must pass, so a lint that refuses everything or
 //      nothing cannot pass
