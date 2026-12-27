@@ -2139,8 +2139,8 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     })
     const candidateCustomerId = Number(body.customer_id || saleMeta?.customer_id) || null
     const candidateCustomer = candidateCustomerId
-      ? await db.prepare('SELECT id,membership_number,is_anonymous FROM customers WHERE id=?')
-        .get<{ id: number; membership_number: string | null; is_anonymous: number | null }>([candidateCustomerId])
+      ? await db.prepare('SELECT id,membership_number,is_anonymous,name,phone,address FROM customers WHERE id=?')
+        .get<{ id: number; membership_number: string | null; is_anonymous: number | null; name: string | null; phone: string | null; address: string | null }>([candidateCustomerId])
       : null
     if (candidateCustomerId) {
       replacementCustomerGuard = {
@@ -2151,9 +2151,10 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     }
     const candidateIsAnonymous = isAnonymousCustomer(candidateCustomer)
     replacementCustomerId = candidateCustomer && !candidateIsAnonymous ? candidateCustomerId : null
-    replacementCustomerName = candidateIsAnonymous ? null : body.customer_name || saleMeta?.customer_name || null
-    replacementCustomerPhone = candidateIsAnonymous ? null : saleMeta?.customer_phone || null
-    replacementCustomerAddress = candidateIsAnonymous ? null : contactDisplayAddress(saleMeta?.customer_address) || null
+    // The replacement sale is made today: it takes the customer's present details, and the old sale's own only when that sale has no customer.
+    replacementCustomerName = candidateIsAnonymous ? null : candidateCustomer?.name || body.customer_name || saleMeta?.customer_name || null
+    replacementCustomerPhone = candidateIsAnonymous ? null : (candidateCustomer ? candidateCustomer.phone : saleMeta?.customer_phone) || null
+    replacementCustomerAddress = candidateIsAnonymous ? null : contactDisplayAddress(candidateCustomer ? candidateCustomer.address : saleMeta?.customer_address) || null
     replacementMembershipNumber = candidateCustomer && !candidateIsAnonymous ? candidateCustomer.membership_number || null : null
     const paymentDetails = replacementPaymentMethod && subtotalUsd > 0 ? [{ method: replacementPaymentMethod, amount_usd: subtotalUsd, amount_khr: 0 }] : []
     const replacementShiftRefused = cashShiftRefusal({
