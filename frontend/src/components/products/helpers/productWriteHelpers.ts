@@ -210,7 +210,7 @@ export function stripProductStockFields<T extends Record<string, unknown>>(paylo
 
 // The values the person saw, for the fields an edit sends. The server judges those fields one by one instead of the
 // row's time stamp (every sale moves it), and refuses only when one of them really changed meanwhile.
-export function withSeen(payload: ProductUpdates, opened: ProductRecord | null | undefined): ProductUpdates {
+export function withSeen(payload: ProductUpdates, opened: object | null | undefined): ProductUpdates {
   if (!opened) return payload
   return { ...payload, seen: Object.fromEntries(Object.keys(payload).filter((key) => Object.prototype.hasOwnProperty.call(opened, key)).map((key) => [key, (opened as ProductUpdates)[key]])) }
 }
@@ -219,15 +219,15 @@ export interface ProductClash { field: string; mine: unknown; theirs: unknown }
 
 // Saves an edit; when the server says somebody else changed a field it writes, the person sees both values and chooses:
 // theirs stay and the rest is saved, or theirs are replaced by theirs own choice. Answers with what was finally sent.
-export async function saveResolvingClashes<T>(
+export async function saveResolvingClashes<T, R extends object>(
   payload: ProductUpdates,
-  opened: ProductRecord | null,
+  opened: R | null,
   deps: {
     send: (body: ProductUpdates) => Promise<T>
     latest: () => Promise<ProductRecord | null | undefined>
     choose: (clashes: ProductClash[], keep: 'mine' | 'theirs') => Promise<boolean>
   },
-): Promise<{ response: T; body: ProductUpdates; seen: ProductRecord | null }> {
+): Promise<{ response: T; body: ProductUpdates; seen: R | null }> {
   let body = payload
   let seen = opened
   for (let round = 0; ; round++) {

@@ -2583,7 +2583,7 @@ function ProductsFullEditor() {
     if (!form.name?.trim()) throw new Error(t('name') + ' required')
     if (!beginSingleAction(productSaveInFlightRef)) throw new Error(t('saving_label') || 'Saving…')
     try {
-      let opened = selected ? (formOpened?.id === selected.id ? formOpened : openedProductRef.current) : null
+      let opened: ProductRecord | null = selected ? ((formOpened?.id === selected.id ? formOpened : openedProductRef.current) ?? null) : null
       let previousSnapshot = opened ? cloneHistorySnapshot(opened) : null
       const galleryInput = normalizeProductGallery(form.image_gallery, form.image_path || null)
       const uploadedGallery = await uploadGalleryImages(selected?.id || null, galleryInput, assertCurrent)
