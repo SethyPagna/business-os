@@ -251,7 +251,7 @@ await runTest('Products.tsx: no Undo path writes stock; stock-moving actions ref
   // legacy delete Undos and the create Redo.
   assert.equal((src.match(/undoRefused: removedWithStock,\s*undo: removedWithStock \? \(\) => refuseStockUndo\('removed_with_stock'\)/g) || []).length, 2, 'bulk and single legacy delete Undo')
   // A product created with stock cannot be removed, so its Undo is refused and Redo (the one record, restored) is never re-creating stock.
-  assert.match(src, /const holdsStock = snapshotHoldsStock\(baseSnapshot\)[\s\S]{0,400}?undoRefused: holdsStock,[\s\S]{0,120}?if \(holdsStock\) throw new Error\(tr\('product_has_stock'/, 'create Undo')
+  assert.match(src, /const holdsStock = snapshotHoldsStock\(baseSnapshot\)[\s\S]{0,400}?undoRefused: holdsStock,[\s\S]{0,120}?if \(holdsStock\) throw new Error\(tr\('product_created_with_stock'/, 'create Undo')
   assert.doesNotMatch(deleted, /throw Object\.assign/, 'no thrown refusal')
   assert.match(refusal, /product_undo_refused_removed_with_stock[\s\S]*product_undo_where_remove_history/, 'why and where')
 })

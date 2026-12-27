@@ -4444,7 +4444,7 @@ function ProductsFullEditor() {
       label: label || `Add product ${baseSnapshot?.name || ''}`.trim(),
       undoRefused: holdsStock,
       undo: async () => {
-        if (holdsStock) throw new Error(tr('product_has_stock', 'Products with stock cannot be removed. Stock can only be added to products that have not been removed.'))
+        if (holdsStock) throw new Error(tr('product_created_with_stock', 'This product was created with stock, so Undo does not remove it. Use "Remove product" on it.'))
         const reason = tr('product_create_undo_reason', 'Undo new product')
         const result = await runProductDeleteMutation(() => productApi.deleteProduct(activeCreatedProductId, reason), 'Undo product creation')
         if (result?.success === false) throw new Error(result.error || 'Failed to undo product creation')
