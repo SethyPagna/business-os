@@ -910,6 +910,20 @@ export function normalizeMultiValue(primary: unknown, rawMulti: unknown): string
 }
 
 
+// An edit form sends the first category or brand only. Unchanged, the stored list stays; changed, that one member is
+// replaced and the others stay. Undefined means: leave the list alone.
+export function replaceFirstMultiValue(sent: unknown, storedFirst: unknown, storedList: unknown): string | null | undefined {
+  const next = String(sent ?? '').trim(), first = String(storedFirst ?? '').trim()
+  if (next === first) return undefined
+  const key = first.toLowerCase()
+  const members = String(storedList ?? '').split('||').map((v) => v.trim()).filter(Boolean)
+  const at = members.findIndex((member) => member.toLowerCase() === key)
+  if (at >= 0) members.splice(at, 1, next)
+  else members.unshift(next)
+  const kept = members.filter(Boolean)
+  return kept.length ? normalizeMultiValue(undefined, kept) : null
+}
+
 export class ProductImageLimitError extends Error {
   readonly code = 'product_image_limit_exceeded'
   constructor(readonly limit: number, readonly supplied: number) {

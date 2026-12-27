@@ -271,7 +271,7 @@ import {
   PRODUCT_SKIP_KEYS, nowIso, tableColumns, clampNegativeStockQuantity,
   cleanPayload, insertRow, updateRow, syncProductImageGallery, defaultBranchId,
   seedBranchStockForNewProduct, seedInitialBatchForNewProduct, isImageOnlyWritePayload, restrictToImageOnlyFields,
-  normalizeMultiValue, validateProductImageGallery, validatePreservedProductImageGallery, ProductImageLimitError, foldBarcodeInput,
+  normalizeMultiValue, replaceFirstMultiValue, validateProductImageGallery, validatePreservedProductImageGallery, ProductImageLimitError, foldBarcodeInput,
 } from '../lib/productWrites'
 import { actorSnapshot, actorId } from '../lib/actorSnapshot'
 import { branchRedirectTarget } from '../lib/branchRedirectWrite'
@@ -3293,6 +3293,7 @@ app.put('/:id', async (c) => {
     }
   }
   let renamedProductIds: number[] = []
+  let renamedRows: Array<{ id: number; name: string }> | null = null
   let renamedProductName: string | null = null
   // Set by the two places that actually INSERT a 'rename'/'product_group' audit
   // row, so the field diff below can drop `name` exactly when it would be a
@@ -3454,8 +3455,10 @@ app.put('/:id', async (c) => {
       renamedProductName = nextName
       if (body.__rename_scope === 'group') {
         const groupRows = await getDb(c.env)
-          .prepare('SELECT id FROM products WHERE name_key = @nameKey AND is_active = 1')
-          .all<{ id: number }>({ nameKey: String(current?.name || '').trim().toLowerCase() })
+          .prepare('SELECT id, name FROM products WHERE name_key = @nameKey AND is_active = 1')
+          .all<{ id: number; name: string }>({ nameKey: String(current?.name || '').trim().toLowerCase() })
+        // The names as they were: the page's Undo gives each product its own back.
+        renamedRows = groupRows.map((row) => ({ id: Number(row.id), name: row.name }))
         renamedProductIds = groupRows.map((row) => Number(row.id)).filter(Number.isFinite)
       } else {
         renamedProductIds = [Number(id)].filter(Number.isFinite)
@@ -3497,13 +3500,14 @@ app.put('/:id', async (c) => {
   // category/brand/categories/brands, so an edit to an unrelated field
   // (e.g. just price) never rewrites a product's existing multi-value
   // list back down to a stale single value.
-  if ('category' in body || 'categories' in body) {
-    const normalizedCategories = normalizeMultiValue(body.category, body.categories)
-    if (normalizedCategories !== undefined) body.categories = normalizedCategories
-  }
-  if ('brand' in body || 'brands' in body) {
-    const normalizedBrands = normalizeMultiValue(body.brand, body.brands)
-    if (normalizedBrands !== undefined) body.brands = normalizedBrands
+  const stored = ('category' in body && !('categories' in body)) || ('brand' in body && !('brands' in body))
+    ? await getDb(c.env).prepare('SELECT category, categories, brand, brands FROM products WHERE id = @id')
+      .get<Record<'category' | 'categories' | 'brand' | 'brands', string | null>>({ id })
+    : null
+  for (const [one, many] of [['category', 'categories'], ['brand', 'brands']] as const) {
+    if (!(one in body) && !(many in body)) continue
+    const list = many in body || !stored ? normalizeMultiValue(body[one], body[many]) : replaceFirstMultiValue(body[one], stored[one], stored[many])
+    if (list !== undefined) body[many] = list
   }
 
   // The money plan's own `before` image (fetched by prepareProductMoneyWrite
@@ -3588,7 +3592,7 @@ app.put('/:id', async (c) => {
   }
   await bumpVersion(c.env, 'products')
   c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update', id }))
-  return c.json({ item: isImageOnlyEdit ? restrictToImageOnlyFields(item as Record<string, unknown>, getMergedPermissions(user)) : normalProductRow(item as Record<string, unknown>), success: true, ...(restoring ? { kept } : {}) })
+  return c.json({ item: isImageOnlyEdit ? restrictToImageOnlyFields(item as Record<string, unknown>, getMergedPermissions(user)) : normalProductRow(item as Record<string, unknown>), success: true, ...(renamedRows ? { renamed_rows: renamedRows } : {}), ...(restoring ? { kept } : {}) })
 })
 
 app.delete('/:id', async (c) => {
