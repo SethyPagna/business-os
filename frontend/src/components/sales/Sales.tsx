@@ -2871,7 +2871,6 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         // without this, the first stats row reads as part of the title row.
         className="mb-4"
         cards={stripCards}
-        cardsControl={canViewAcquisitionCosts(user) && lossFiguresOf(stripData?.totals) ? <IncludeLossesSwitch tr={translateOr} /> : null}
         loading={stripLoading}
         t={t}
         range={stripRange}
@@ -2879,6 +2878,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         showTime
         iconOnly
         compactRange
+        cardsControl={canViewAcquisitionCosts(user) && lossFiguresOf(stripData?.totals) ? <IncludeLossesSwitch tr={translateOr} /> : null}
         // No `summary` beside the Stats chip on Sales: the outside "N sales ·
         // $revenue" duplicated the strip's own Sales + Revenue cards (user,
         // Aug 31: "the outside stats is redundant with the stat in the stat
