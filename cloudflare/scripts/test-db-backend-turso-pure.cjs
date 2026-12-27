@@ -1,5 +1,5 @@
 // With Turso selected, nothing reaches the D1 binding (scripts/harness/db_backend_world.cjs: env.DB is poisoned, the fake
-// Hrana server answers the global fetch over the same seeded data). Nothing here has met a real Turso.
+// Hrana server answers the global fetch over the same seeded data).
 //
 // Checks, and the wrong implementation each rejects:
 //  1. The route set, the queue consumer, a cron tick and the upload Durable Object finish through Turso; the D1 binding is never

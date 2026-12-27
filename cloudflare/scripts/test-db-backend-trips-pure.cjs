@@ -1,10 +1,10 @@
 // Turso only: reads asked for together by one request travel in one trip (src/lib/sql/coalesce.ts), over the real facade and driver
-// and the fake Hrana server, then in the real Worker (scripts/harness/db_backend_world.cjs). Nothing here has met a real Turso.
+// and the fake Hrana server, then in the real Worker (scripts/harness/db_backend_world.cjs).
 //
 // Checks, and the wrong implementation each rejects:
 //  1. Ten parallel reads make one trip; three chained reads make three; a read alone behaves as before.
 //  2. One failing read rejects only its caller. A shared trip that is lost, too slow or too large is asked again one read at a
-//     time, once, six at once, and no further when a whole group gets no answer; a write is never sent twice.
+//     time, once, six at once, and no further when the first six get no answer; a write is never sent twice.
 //  3. Two overlapping requests never share a trip (Workers forbids it); with no request scope nothing is grouped. Control: a mutant
 //     with one global queue fails.
 //  4. A write or a batch is never grouped, and a read asked for before it is sent before it. A trip holds at most 50 reads.

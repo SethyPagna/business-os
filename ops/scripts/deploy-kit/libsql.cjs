@@ -3,7 +3,7 @@
 // in [vars]). Nothing here prints; no error carries the address, a token or a value from the database.
 //
 // Secrets, from the environment: TURSO_DB_URL; TURSO_CHECK_TOKEN, a read-only key, used for every read; TURSO_MIGRATE_TOKEN,
-// which may write, used for a write batch and for database updates. Not yet tried against a real Turso.
+// which may write, used for a write batch and for database updates.
 
 const fs = require('fs')
 const path = require('path')
