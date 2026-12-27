@@ -3,11 +3,12 @@ import { useApp } from '../../../AppContext'
 import { canViewAcquisitionCosts } from '../../../utils/acquisitionCostAccess.ts'
 import type { PermissionUser } from '../../../utils/permissions.ts'
 import X from 'lucide-react/dist/esm/icons/x.js'
+import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import Boxes from 'lucide-react/dist/esm/icons/boxes.js'
 import Layers from 'lucide-react/dist/esm/icons/layers.js'
-import { useState, Suspense, type ReactNode } from 'react'
+import { useId, useRef, useState, Suspense, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ProductImg, ProductImagePlaceholder } from '../shared/primitives'
 import { useCopyFloat } from '../../shared/CopyFloat.tsx'
@@ -18,6 +19,7 @@ import { lazyRetry } from '../../../utils/lazyImport.ts'
 import { ADMIN_MAX_PRODUCT_GALLERY_IMAGES } from '../helpers/productGalleryHelpers.ts'
 import { useLowStockConfig } from '../../../AppContext'
 import { effectiveLowStockThreshold } from '../../../utils/lowStockSettings.ts'
+import { useDialogKeyboard } from '../../shared/useDialogKeyboard.ts'
 import EntityLink, { type EntityNavigate } from '../../shared/EntityLink.tsx'
 import { TOOLBAR_BUTTON_BASE } from '../../shared/toolbarButtonStyles.ts'
 import CostCalculationFloat from '../../shared/CostCalculationFloat.tsx'
@@ -109,8 +111,10 @@ type ProductDetailModalProps = {
   visible?: ProductDetailVisible
   /** Extra facts the caller owns (Inventory: check status, counted, last checked, last stock change, Fix stock, Sales), drawn under the product's own rows, above the links row. */
   children?: ReactNode
-  /** Drawn on the Stock line, after the stock (Inventory's count box). */
-  stockAside?: ReactNode
+  /** Inventory's one window: with this set (null for no facts), prices, margin, identity rows and these facts fold behind an arrow on the dividing line, shut until pressed. Absent (Products): everything is in view. */
+  fold?: ReactNode
+  /** Draws the Stock line itself: Inventory puts its count beside the stock it is given. */
+  renderStock?: (stock: ReactNode) => ReactNode
   /** false: skip the detail report and the stock ledger reads (ProductDetailReport). Inventory never re-reads stock when a product opens. Default true. */
   report?: boolean
   p: ProductDetailProduct
@@ -148,7 +152,8 @@ type PriceCellProps = {
 export default function ProductDetailModal({
   visible,
   children,
-  stockAside,
+  fold,
+  renderStock,
   report = true,
   p,
   unitMap,
@@ -175,6 +180,9 @@ export default function ProductDetailModal({
   const showBrand = visible?.brand !== false
   const showCategory = visible?.category !== false
   const [descriptionDetailOpen, setDescriptionDetailOpen] = useState(false)
+  const folding = fold !== undefined
+  const [unfolded, setUnfolded] = useState(false)
+  const foldId = useId()
   // P10-6: the calculated-cost float.
   const [costFloatOpen, setCostFloatOpen] = useState(false)
   // The product's Records (field history). Its rows come from the audit
@@ -192,6 +200,9 @@ export default function ProductDetailModal({
   // float: double-click on a pointer device, press-and-hold on touch.
   const copy = useCopyFloat(T)
   const productName = String(p.name || '')
+  // The keyboard contract of a dialog (focus in, Tab inside, Escape out, focus back to the row) where the person types in this window. A float opened from it takes the first Escape.
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  useDialogKeyboard(panelRef, { enabled: folding, promptOpen: false, onPromptEscape: () => {}, onEscape: () => { if (costFloatOpen) setCostFloatOpen(false); else if (fieldHistoryOpen) setFieldHistoryOpen(false); else if (descriptionDetailOpen) setDescriptionDetailOpen(false); else onClose() } })
   // One active branch: its chip would only repeat the quantity above.
   const branchStockLines = showStock ? branchStockLinesWorthShowing(p.branch_stock || []) : []
   // The catalog cost column decides known vs unknown; the purchase column is a default-0 mirror and only stands in when the record carries no cost key.
@@ -275,63 +286,9 @@ export default function ProductDetailModal({
     </>
   )
 
-  const modal = (
+  const identityRows = (
     <>
-    {/* This sheet renders at the body-level overlay layer so the fixed app
-        header and bottom navigation cannot cover its rows or footer; the
-        safe viewport classes keep every control inside the usable screen.
-
-        The child floats (description, field history, cost calculation) are
-        SIBLINGS of this overlay, never children -- see the note after it. */}
-    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4" onClick={onClose}>
-      <div className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-w-3xl sm:rounded-2xl dark:bg-gray-800" onClick={(event) => event.stopPropagation()}>
-        {/* items-start + gap-3: the thumbnail sits by the first title line
-            and the gap is the guaranteed space before the X. */}
-        <div className="flex items-start gap-3 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-gray-100 text-xl dark:bg-gray-700">
-            {primaryImage ? (
-              <ProductImg
-                src={primaryImage}
-                alt={productName}
-                className="h-full w-full cursor-zoom-in object-contain p-0.5"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  onImageClick?.(primaryImage, gallery, 0)
-                }}
-              />
-            ) : (
-              <ProductImagePlaceholder compact className="h-full w-full rounded-lg" />
-            )}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="min-w-0 font-bold text-gray-900 dark:text-white" {...copy(productName)}>
-              <EntityLink className="text-inherit no-underline hover:text-inherit hover:no-underline" page="products" anchor="hub:products:products" search={productName} navigate={navigateTo} title={T('open_product', 'Open product')}><ProductNameRail name={productName} /></EntityLink>
-            </div>
-            {/* Brand first, then category, on ONE line that scrolls sideways
-                when long (scroll-x-clean has no touch-action, so a vertical
-                swipe here still scrolls the sheet). SKU is a body row. */}
-            {(showBrand && p.brand) || (showCategory && p.category) ? (
-              <div className="scroll-x-clean mt-0.5 text-xs text-gray-500 dark:text-gray-400" data-detail-meta-row="brand-category">
-                {showBrand && p.brand ? <span className="whitespace-nowrap" {...copy(p.brand)}><EntityLink className="text-inherit no-underline hover:text-inherit hover:underline" page="products" anchor="hub:products:products" focus={{ brand: p.brand }} navigate={navigateTo} title={T('open_product', 'Open product')}>{p.brand}</EntityLink></span> : null}
-                {showBrand && p.brand && showCategory && p.category ? <span className="mx-1 text-gray-300" aria-hidden="true">·</span> : null}
-                {showCategory && p.category ? <span className="whitespace-nowrap"><EntityLink className="text-inherit no-underline hover:text-inherit hover:underline" page="products" anchor="hub:products:products" focus={{ category: p.category }} navigate={navigateTo} title={T('open_product', 'Open product')}>{p.category}</EntityLink></span> : null}
-              </div>
-            ) : null}
-          </div>
-          <button type="button" onClick={onClose} aria-label={T('close', 'Close')} className="window-close">
-            <X className="h-5 w-5" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 space-y-2.5 overflow-auto px-4 py-3">
-            {/* Phones: one column. sm and up: identity rows left, prices and
-                stock right, split by a thin divider; the links row spans both. */}
-            <div className="grid grid-cols-1 gap-y-2.5 sm:grid-cols-2 sm:gap-x-5 sm:divide-x sm:divide-gray-100 dark:sm:divide-gray-700">
-              <div className="min-w-0 space-y-2.5 sm:pr-5">
                 <div className="grid grid-cols-1 gap-y-1.5">
-                  {/* barcode contract: <span className="whitespace-nowrap font-mono">{p.barcode}</span> */}
-                  {showBarcode && p.barcode ? <Row label={T('barcode', 'Barcode')}><EntityLink className="text-inherit no-underline hover:text-inherit hover:no-underline" page="products" anchor="hub:products:products" search={p.barcode} navigate={navigateTo} title={T('open_product', 'Open product')}><span className="whitespace-nowrap font-mono" {...copy(p.barcode)}>{p.barcode}</span></EntityLink></Row> : null}
                   {p.sku ? <Row label={T('sku', 'SKU')}><span className="font-mono">{p.sku}</span></Row> : null}
                   {p.supplier ? <Row label={T('label_supplier', 'Supplier')}><EntityLink className="text-inherit no-underline hover:text-inherit hover:no-underline" page="contacts" anchor="hub:contacts:suppliers" search={p.supplier} navigate={navigateTo} title={T('open_supplier', 'Open supplier')}><span {...copy(p.supplier)}>{p.supplier}</span></EntityLink></Row> : null}
                   {expiryDate ? (
@@ -392,9 +349,10 @@ export default function ProductDetailModal({
                     </button>
                   </Row>
                 ) : null}
-              </div>
-
-              <div className="min-w-0 space-y-2.5 border-t border-gray-100 pt-2.5 dark:border-gray-700 sm:border-t-0 sm:pl-5 sm:pt-0">
+    </>
+  )
+  const priceLine = (
+    <>
                 {/* Selling, wholesale, cost, in that order on one line (owner, 27 Dec). Without the cost right there is no cost and no margin. */}
                 {canViewCosts || showPrice ? <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5" data-detail-price-row="prices">
                   {showPrice ? <PriceCell label={T('selling', 'Selling')}>
@@ -424,9 +382,20 @@ export default function ProductDetailModal({
                     ) : <span className="text-gray-300 dark:text-gray-600">—</span>}
                   </PriceCell> : null}
                 </div> : null}
-                {/* Stock, unit and status on ONE row (owner, 30 Sep): the
-                    badge needs no "Status" label of its own. A viewer whose grants cut stock sees no stock row at all, never a false 0. */}
-                {showStock || stockAside ? <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-detail-stock-row="">{showStock ? <Row label={T('label_stock', 'Stock')}>
+                {showPrice && promotion.active ? (
+                  <Row label={T('product_discount', 'Discounts')}>
+                    <span className="text-rose-600 dark:text-rose-300">{priceText(fmtUSD, promotion.applied_price_usd)}</span>
+                    {promotion.applied_price_khr > 0 ? <span className="ml-2 text-xs text-gray-400">{priceText(fmtKHR, promotion.applied_price_khr)}</span> : null}
+                    <span className="ml-2 rounded-full px-2 py-0.5 text-xs font-semibold text-white" style={{ backgroundColor: p.discount_badge_color || '#e11d48' }}>
+                      {p.discount_label || `${promotion.percent_off || 0}%`}
+                    </span>
+                  </Row>
+                ) : null}
+    </>
+  )
+  // Stock, unit and status on ONE row (owner, 30 Sep): the badge needs no "Status" label of its own. A viewer whose grants cut stock sees no stock row at all, never a false 0.
+  const stockLine = showStock ? (
+                <Row label={T('stock', 'Stock')}>
                   <strong className="text-gray-900 dark:text-white">{stockQuantity}</strong>
                   {p.unit ? (
                     unitColor ? (
@@ -446,21 +415,92 @@ export default function ProductDetailModal({
                   ) : (
                     <span className="badge-green ml-2">{T('in_stock', 'In stock')}</span>
                   )}
-                </Row> : null}{stockAside}</div> : null}
-                {showPrice && promotion.active ? (
-                  <Row label={T('product_discount', 'Discounts')}>
-                    <span className="text-rose-600 dark:text-rose-300">{priceText(fmtUSD, promotion.applied_price_usd)}</span>
-                    {promotion.applied_price_khr > 0 ? <span className="ml-2 text-xs text-gray-400">{priceText(fmtKHR, promotion.applied_price_khr)}</span> : null}
-                    <span className="ml-2 rounded-full px-2 py-0.5 text-xs font-semibold text-white" style={{ backgroundColor: p.discount_badge_color || '#e11d48' }}>
-                      {p.discount_label || `${promotion.percent_off || 0}%`}
-                    </span>
-                  </Row>
-                ) : null}
-              </div>
-            </div>
+                </Row>
+  ) : null
 
-            {/* The caller's own facts (Inventory's check status, counted, last checked, last stock change, Fix stock, Sales). Absent for Products: nothing is drawn. */}
-            {children ? <div className="border-t border-gray-100 pt-2.5 dark:border-gray-700" data-detail-extra="">{children}</div> : null}
+  const modal = (
+    <>
+    {/* This sheet renders at the body-level overlay layer so the fixed app
+        header and bottom navigation cannot cover its rows or footer; the
+        safe viewport classes keep every control inside the usable screen.
+
+        The child floats (description, field history, cost calculation) are
+        SIBLINGS of this overlay, never children -- see the note after it. */}
+    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4" onClick={onClose}>
+      <div ref={panelRef} {...(folding ? { role: 'dialog', 'aria-modal': true, 'aria-label': productName } : {})} className={`modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl ${folding ? 'sm:max-w-lg' : 'sm:max-w-3xl'} sm:rounded-2xl dark:bg-gray-800`} onClick={(event) => event.stopPropagation()}>
+        {/* items-start + gap-3: the thumbnail sits by the first title line
+            and the gap is the guaranteed space before the X. */}
+        <div className={`flex items-start gap-3 px-4 ${folding ? 'pb-2 pt-3' : 'border-b border-gray-200 py-3 dark:border-gray-700'}`}>
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-gray-100 text-xl dark:bg-gray-700">
+            {primaryImage ? (
+              <ProductImg
+                src={primaryImage}
+                alt={productName}
+                className="h-full w-full cursor-zoom-in object-contain p-0.5"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onImageClick?.(primaryImage, gallery, 0)
+                }}
+              />
+            ) : (
+              <ProductImagePlaceholder compact className="h-full w-full rounded-lg" />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="min-w-0 font-bold text-gray-900 dark:text-white" {...copy(productName)}>
+              <EntityLink className="text-inherit no-underline hover:text-inherit hover:no-underline" page="products" anchor="hub:products:products" search={productName} navigate={navigateTo} title={T('open_product', 'Open product')}><ProductNameRail name={productName} /></EntityLink>
+            </div>
+            {/* Barcode (its value alone), brand, category, on ONE line that scrolls sideways
+                when long (scroll-x-clean has no touch-action, so a vertical
+                swipe here still scrolls the sheet). SKU is a body row. */}
+            {(showBarcode && p.barcode) || (showBrand && p.brand) || (showCategory && p.category) ? (
+              <div className="scroll-x-clean mt-0.5 text-xs text-gray-500 dark:text-gray-400" data-detail-meta-row="barcode-brand-category">
+                {showBarcode && p.barcode ? <span title={T('barcode', 'Barcode')}><span className="sr-only">{T('barcode', 'Barcode')} </span><EntityLink className="text-inherit no-underline hover:text-inherit hover:no-underline" page="products" anchor="hub:products:products" search={p.barcode} navigate={navigateTo} title={T('open_product', 'Open product')}><span className="whitespace-nowrap font-mono" {...copy(p.barcode)}>{p.barcode}</span></EntityLink></span> : null}
+                {showBarcode && p.barcode && ((showBrand && p.brand) || (showCategory && p.category)) ? <span className="mx-1 text-gray-300" aria-hidden="true">·</span> : null}
+                {showBrand && p.brand ? <span className="whitespace-nowrap" {...copy(p.brand)}><EntityLink className="text-inherit no-underline hover:text-inherit hover:underline" page="products" anchor="hub:products:products" focus={{ brand: p.brand }} navigate={navigateTo} title={T('open_product', 'Open product')}>{p.brand}</EntityLink></span> : null}
+                {showBrand && p.brand && showCategory && p.category ? <span className="mx-1 text-gray-300" aria-hidden="true">·</span> : null}
+                {showCategory && p.category ? <span className="whitespace-nowrap"><EntityLink className="text-inherit no-underline hover:text-inherit hover:underline" page="products" anchor="hub:products:products" focus={{ category: p.category }} navigate={navigateTo} title={T('open_product', 'Open product')}>{p.category}</EntityLink></span> : null}
+              </div>
+            ) : null}
+          </div>
+          <button type="button" onClick={onClose} aria-label={T('close', 'Close')} className="window-close">
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Owner, 27 Dec: prices, margin and the check facts are folded; the arrow is a bulge of the dividing line, one with it. */}
+        {folding ? (
+          <>
+            <div id={foldId} hidden={!unfolded} data-detail-fold="" className="max-h-[calc(45*var(--app-vh))] shrink-0 space-y-1.5 overflow-auto px-4 pb-2 pt-1">
+              {priceLine}
+              {identityRows}
+              {fold}
+            </div>
+            <div className="relative h-5 shrink-0 border-t border-gray-200 dark:border-gray-700" data-detail-fold-line="">
+              <button type="button" aria-expanded={unfolded} aria-controls={foldId} aria-label={T('details', 'Details')} title={T('details', 'Details')} onClick={() => setUnfolded((value) => !value)}
+                className="absolute -top-px left-1/2 z-[1] flex h-5 w-[4.5rem] -translate-x-1/2 items-end justify-center text-gray-600 before:absolute before:-inset-x-4 before:-bottom-2 before:-top-4 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-gray-300">
+                <svg viewBox="0 0 72 20" preserveAspectRatio="none" aria-hidden="true" className="absolute inset-0 h-full w-full fill-white stroke-gray-200 dark:fill-gray-800 dark:stroke-gray-700"><path d="M0 .5C18 .5 14 19.5 32 19.5H40C58 19.5 54 .5 72 .5" /></svg>
+                <ChevronDown className={`relative mb-0.5 h-4 w-4 ${unfolded ? 'rotate-180' : ''}`} aria-hidden="true" />
+              </button>
+            </div>
+          </>
+        ) : null}
+
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className={`min-h-0 flex-1 space-y-2.5 overflow-auto px-4 ${folding ? 'pb-3 pt-1' : 'py-3'}`}>
+            {folding ? (renderStock ? renderStock(stockLine) : stockLine) : (
+              // Phones: one column. sm and up: identity rows left, prices and stock right, split by a thin divider; the links row spans both.
+              <div className="grid grid-cols-1 gap-y-2.5 sm:grid-cols-2 sm:gap-x-5 sm:divide-x sm:divide-gray-100 dark:sm:divide-gray-700">
+                <div className="min-w-0 space-y-2.5 sm:pr-5">{identityRows}</div>
+                <div className="min-w-0 space-y-2.5 border-t border-gray-100 pt-2.5 dark:border-gray-700 sm:border-t-0 sm:pl-5 sm:pt-0">
+                  {priceLine}
+                  {renderStock ? renderStock(stockLine) : stockLine}
+                </div>
+              </div>
+            )}
+
+            {/* The caller's own part under the product rows (Inventory's Fix stock and Sales). Absent for Products: nothing is drawn. */}
+            {children ? <div className={folding ? '' : 'border-t border-gray-100 pt-2.5 dark:border-gray-700'} data-detail-extra="">{children}</div> : null}
 
             {/* The links row, rendered ONCE at every width (it used to mount
                 the report twice, one copy hidden by CSS, so every open fetched

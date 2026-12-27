@@ -204,3 +204,9 @@ export function staleLotFigures(cause: unknown, products: ReadonlyArray<{ id: nu
   }
   return conflicts.length ? { conflicts, changed } : null
 }
+
+/** The draft as it is counted. Where a product's dates cannot tell the whole story it is counted as one total only: any figures typed on dates are not shown or judged. */
+export function draftAsCounted<D extends { lots?: LotDraft }>(product: Parameters<typeof countsByTotal>[0], draft: (D & NonNullable<Parameters<typeof countsByTotal>[1]>) | undefined, lotCounts: boolean): { draft: D | undefined; oneTotal: boolean } {
+  const oneTotal = lotCounts && countsByTotal(product, draft)
+  return { oneTotal, draft: oneTotal && draft && Object.keys(draft.lots ?? {}).length ? { ...draft, lots: undefined } : draft }
+}

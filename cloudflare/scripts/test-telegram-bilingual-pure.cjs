@@ -889,7 +889,7 @@ const lastSent = () => sent[sent.length - 1].body.text
     '· Units on hand/ឯកតាក្នុងស្តុក: 8,630',
     '=====Stock/ស្តុក=====',
     '· Low stock/ស្តុកទាប: 12',
-    '· Out of stock/អស់ស្តុក: 3',
+    '· No stock/អស់ស្តុក: 3',
   ], `/inventory does not have the shared section shape:\n${inventoryReply}`)
   assert.deepEqual(stockReply.split('\n'), [
     '📦 Low stock/ស្តុកទាប',
@@ -917,7 +917,7 @@ const lastSent = () => sent[sent.length - 1].body.text
   // And the two literally retired sentences stay retired.
   for (const [command, reply] of [['/inventory', inventoryReply], ['/stock', stockReply]]) {
     assert.ok(!reply.includes('▸'), `${command} still carries the old pointer line:\n${reply}`)
-    assert.ok(!/Low stock:.*Out of stock:/.test(reply), `${command} put both health figures back on one line:\n${reply}`)
+    assert.ok(!/Low stock:.*No stock:/.test(reply), `${command} put both health figures back on one line:\n${reply}`)
   }
 
   // The section order is now content: a strict-after loop (like

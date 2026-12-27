@@ -2,7 +2,6 @@ import { cloneElement, isValidElement, useState, useEffect, useRef, useCallback 
 import type { MouseEvent as ReactMouseEvent, ReactElement, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal.js'
-import X from 'lucide-react/dist/esm/icons/x.js'
 
 type MenuColor = 'red' | 'blue' | 'purple' | 'green' | 'orange' | 'gray'
 
@@ -46,8 +45,6 @@ export type PortalMenuProps = {
   closeOnContentClick?: boolean
   defaultOpen?: boolean
   triggerWrapperClassName?: string
-  /** The name of a close button that stands above the window's top right corner (owner, 27 Dec 2026). Absent: no button. */
-  closeAbove?: string
   onOpenChange?: ((open: boolean) => void) | null
   // Denser row padding/text size and a smaller default width -- for menus
   // that are a handful of short "quick action" lines (e.g. ExportMenu)
@@ -92,9 +89,6 @@ function isPortalMenuItem(item: PortalMenuItem | null | undefined | false): item
  * 1.2 Computes viewport-safe positioning from the trigger coordinates.
  * 1.3 Closes on outside interactions and scroll/resize events.
  */
-/** The close button (44px) and the gap under it. */
-const CLOSE_ABOVE_ROOM = 48
-
 export default function PortalMenu({
   trigger,
   items,
@@ -104,7 +98,6 @@ export default function PortalMenu({
   closeOnContentClick = false,
   defaultOpen = false,
   triggerWrapperClassName = '',
-  closeAbove = '',
   onOpenChange = null,
   compact = false,
   openOnHover = false,
@@ -112,7 +105,7 @@ export default function PortalMenu({
   hidden = false,
 }: PortalMenuProps) {
   const [open, setOpen] = useState(defaultOpen)
-  const [position, setPosition] = useState<{ top: number; left: number; right?: number; maxHeight?: number; maxWidth?: number; minWidth?: number }>({ top: 0, left: 0 })
+  const [position, setPosition] = useState<{ top: number; left: number; maxHeight?: number; maxWidth?: number; minWidth?: number }>({ top: 0, left: 0 })
   const triggerRef = useRef<HTMLDivElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const frameRef = useRef(0)
@@ -170,8 +163,7 @@ export default function PortalMenu({
     const bottomReserve = navRect && navRect.width > 0 && navRect.bottom > viewportTop && navRect.top < viewportBottom
       ? Math.max(8, viewportBottom - navRect.top + 8)
       : 8
-    const closeRoom = closeAbove ? CLOSE_ABOVE_ROOM : 0
-    const maxHeight = Math.max(1, Math.min(viewportBottom - bottomReserve - viewportTop - 8 - closeRoom, Number.isFinite(authoredMaxHeight) ? authoredMaxHeight : Infinity))
+    const maxHeight = Math.max(1, Math.min(viewportBottom - bottomReserve - viewportTop - 8, Number.isFinite(authoredMaxHeight) ? authoredMaxHeight : Infinity))
     if (menu) {
       menu.style.maxHeight = `${maxHeight}px`
       menu.style.maxWidth = `${maxWidth}px`
@@ -182,11 +174,11 @@ export default function PortalMenu({
     const menuHeight = menu?.offsetHeight || Math.min(160, maxHeight)
     const menuWidth = menu?.offsetWidth || Math.min(170, maxWidth)
 
-    let top = triggerRect.bottom + 4 + closeRoom
+    let top = triggerRect.bottom + 4
     if (top + menuHeight > viewportBottom - bottomReserve) {
       top = triggerRect.top - menuHeight - 4
     }
-    top = Math.max(viewportTop + 8 + closeRoom, Math.min(top, viewportBottom - bottomReserve - menuHeight))
+    top = Math.max(viewportTop + 8, Math.min(top, viewportBottom - bottomReserve - menuHeight))
 
     let left: number
     if (align === 'right') {
@@ -208,8 +200,8 @@ export default function PortalMenu({
     if (left + menuWidth > viewportRight - 8) left = viewportRight - menuWidth - 8
     if (left < viewportLeft + 8) left = viewportLeft + 8
 
-    setPosition({ top, left, right: left + menuWidth, maxHeight, maxWidth, minWidth })
-  }, [align, closeAbove])
+    setPosition({ top, left, maxHeight, maxWidth, minWidth })
+  }, [align])
 
   useEffect(() => {
     if (!defaultOpen) return
@@ -236,7 +228,7 @@ export default function PortalMenu({
       const target = event.target
       if (!(target instanceof Node)) return
       const insideMenu = menuRef.current?.contains(target)
-      const insideTrigger = triggerRef.current?.contains(target) || (target instanceof Element && target.closest('[data-portal-menu-close]') !== null)
+      const insideTrigger = triggerRef.current?.contains(target)
       // A menu opened *inside* this menu's content (e.g. the section-level
       // filter dropdowns nested inside FilterMenu's own popover) renders its
       // own content into a separate document.body portal, so it's not a DOM
@@ -298,22 +290,8 @@ export default function PortalMenu({
       resizeObserver.observe(menuRef.current)
     }
     scheduleReposition()
-    // A window with its close button above keeps beside its row while the screen is still settling: the app's top bar slides away on a scroll and moves the row without any event.
-    let settling = 0
-    if (closeAbove && typeof window.requestAnimationFrame === 'function') {
-      const until = Date.now() + 900
-      let seen = ''
-      const settle = () => {
-        const at = triggerRef.current?.getBoundingClientRect()
-        const place = at ? `${Math.round(at.top)} ${Math.round(at.left)}` : ''
-        if (place !== seen) { seen = place; reposition() }
-        settling = Date.now() < until ? window.requestAnimationFrame(settle) : 0
-      }
-      settling = window.requestAnimationFrame(settle)
-    }
 
     return () => {
-      if (settling) window.cancelAnimationFrame(settling)
       document.removeEventListener('mousedown', closeIfClickedOutside)
       document.removeEventListener('touchstart', closeIfClickedOutside)
       document.removeEventListener('keydown', closeIfEscape)
@@ -327,7 +305,7 @@ export default function PortalMenu({
         frameRef.current = 0
       }
     }
-  }, [open, hidden, reposition, onOutsidePress, closeAbove])
+  }, [open, hidden, reposition, onOutsidePress])
 
   const colorClassByType: Record<string, string> = {
     red: 'text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20',
@@ -376,7 +354,6 @@ export default function PortalMenu({
       </div>
 
       {open && createPortal(
-        <>
         <div
           ref={menuRef}
           data-portal-menu-content=""
@@ -418,10 +395,7 @@ export default function PortalMenu({
                   </button>
                 )
             ))}
-        </div>
-        {closeAbove ? <button type="button" data-portal-menu-close="" data-popover-action="close" className="window-close" aria-label={closeAbove} title={closeAbove} onClick={(event) => { event.stopPropagation(); setOpen(false) }}
-          style={{ position: 'fixed', top: position.top - CLOSE_ABOVE_ROOM, left: (position.right ?? position.left + 44) - 44, right: 'auto', bottom: 'auto', visibility: hidden ? 'hidden' : undefined, zIndex: 9999 }}><X className="h-5 w-5" aria-hidden="true" /></button> : null}
-        </>,
+        </div>,
         document.body,
       )}
     </>

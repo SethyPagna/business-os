@@ -167,8 +167,8 @@ async function main() {
     assert.ok(textLines[0].includes('Low stock') && textLines[0].includes('ស្តុកទាប'), textLines[0])
     assert.ok(text.includes('Glow Serum') && text.includes('LC Store') && text.includes('9'))
     for (const row of textLines.slice(1)) assert.ok(KHMER.test(row), `row has Khmer: ${row}`)
-    const out = compose({ heading: '🛑 Out of stock', lines: ['Product: Glow Serum', 'Branch: LC Store', 'On hand: 0'] })
-    assert.ok(out.split('\n')[0].includes('Out of stock') && out.split('\n')[0].includes('អស់ស្តុក'), out)
+    const out = compose({ heading: '🛑 No stock', lines: ['Product: Glow Serum', 'Branch: LC Store', 'On hand: 0'] })
+    assert.ok(out.split('\n')[0].includes('No stock') && out.split('\n')[0].includes('អស់ស្តុក'), out)
     const km = compose({ heading: '⚠️ Low stock', lines: ['Product: Glow Serum', 'Branch: LC Store', 'On hand: 9'] }, 'km')
     assert.ok(!/Low stock/.test(km) && KHMER.test(km), 'Khmer-only mode drops the English words')
     assert.ok(!KHMER.test(compose({ heading: '⚠️ Low stock', lines: ['Product: Glow Serum', 'Branch: LC Store', 'On hand: 9'] }, 'en')), 'English-only mode stays English')
@@ -177,7 +177,7 @@ async function main() {
   await check('out of stock: the same three rows, quantity 0', async () => {
     const out = await sell(103, productRow('Last One', 1), 1)
     assert.equal(out.sent, 1)
-    assert.equal(sent[0].heading, '🛑 Out of stock')
+    assert.equal(sent[0].heading, '🛑 No stock')
     assert.deepEqual(sent[0].lines, ['Product: Last One', 'Branch: LC Store', 'On hand: 0'])
   })
 
@@ -320,12 +320,12 @@ async function main() {
     const h = productRow('Jumper', 30)
     const jump = await sell(701, h, 30)
     assert.deepEqual(jump, { crossings: 1, claimed: 1, sent: 1 })
-    assert.equal(sent[0].heading, '🛑 Out of stock')
+    assert.equal(sent[0].heading, '🛑 No stock')
     assert.deepEqual(rows().filter((r) => r.product_id === h).map((r) => r.tier), ['out'])
     const raised = productRow('Raised', 9, 10, 4)
     reset()
     assert.equal((await sell(702, raised, 5)).sent, 1)
-    assert.equal(sent[0].heading, '🛑 Out of stock')
+    assert.equal(sent[0].heading, '🛑 No stock')
   })
 
   // ---- one message per branch and tier (review P3-7) ------------------------------------------------------------
@@ -347,7 +347,7 @@ async function main() {
     take(low, 3); take(out, 2)
     const result = await hook(810, [line(low, 3), line(out, 2)])
     assert.equal(result.sent, 2)
-    assert.deepEqual(sent.map((event) => event.heading), ['🛑 Out of stock', '⚠️ Low stock'])
+    assert.deepEqual(sent.map((event) => event.heading), ['🛑 No stock', '⚠️ Low stock'])
     reset()
     const many = Array.from({ length: 23 }, (_, i) => productRow(`Bulk ${String(i).padStart(2, '0')}`, 12))
     many.forEach((id) => take(id, 3))
@@ -463,7 +463,7 @@ async function main() {
         assert.equal(KHMER.test(pack[key]), lng === 'km', `${lng}.${key} is in its own language`)
       }
     }
-    for (const heading of ['⚠️ Low stock', '🛑 Out of stock']) assert.ok(KHMER.test(lang.TELEGRAM_HEADINGS[heading]), heading)
+    for (const heading of ['⚠️ Low stock', '🛑 No stock']) assert.ok(KHMER.test(lang.TELEGRAM_HEADINGS[heading]), heading)
     assert.ok(read('lib/backup.ts').includes('DELETE FROM ${qid(STOCK_CROSSING_ALERTS_TABLE)}'), 'restore clears the log (behaviour pinned in test-backup-legacy-restore-pure)')
   })
 

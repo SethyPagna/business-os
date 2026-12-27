@@ -370,7 +370,7 @@ async function buildInventorySection(env: Env, config: LowStockConfig, itemLimit
         id: `out-${product.id}`,
         tone: 'danger' as const,
         label: product.name,
-        meta: 'Out of stock',
+        meta: 'No stock',
         metaKey: 'notification_inventory_out_of_stock',
         kind: 'inventory_out_of_stock',
         pageId: 'inventory',
@@ -394,7 +394,7 @@ async function buildInventorySection(env: Env, config: LowStockConfig, itemLimit
     pageId: 'inventory',
     count,
     summary: joinSummary([
-      outCount ? `${outCount} out of stock` : null,
+      outCount ? `${outCount} with no stock` : null,
       lowCount ? `${lowCount} low stock` : null,
     ]),
     summaryKey: 'notification_inventory_summary',

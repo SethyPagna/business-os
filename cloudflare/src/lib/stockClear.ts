@@ -143,7 +143,7 @@ export async function clearStock(env: Env, user: SessionUser, wanted: StockClear
       branchQuantities.set(key, entry)
     }
     const params = { lines: slim(lines), ids: JSON.stringify(cleared), branches: JSON.stringify([...branchQuantities.values()]) }
-    const label = `Set ${cleared.length} product${cleared.length === 1 ? '' : 's'} out of stock`
+    const label = `Set ${cleared.length} product${cleared.length === 1 ? '' : 's'} to no stock`
     const statements: StockWriteStatement[] = [
       guard(`NOT EXISTS(SELECT 1 FROM json_each(@lines) j LEFT JOIN branch_batch_stock s ON s.batch_id=json_extract(j.value,'$.l') AND s.branch_id=json_extract(j.value,'$.b')
         WHERE json_extract(j.value,'$.l') IS NOT NULL AND ${APART})`, params),

@@ -368,6 +368,11 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     })
   }, [])
   const [detail, setDetail] = useState<InventoryCheckProduct | null>(null)
+  // The one window of a product: opened from its row, or from its count box (the cursor then starts in the count).
+  const [countFocus, setCountFocus] = useState(false)
+  const openDetail = useCallback((product: InventoryCheckProduct) => { setCountFocus(false); setDetail(product) }, [])
+  const openCount = useCallback((product: InventoryCheckProduct) => { setCountFocus(true); setDetail(product) }, [])
+  const [advanceRequest, setAdvanceRequest] = useState<{ id: InventoryCheckProduct['id']; token: number }>()
   const [fixStock, setFixStock] = useState<FixStockOpening | null>(null)
   const [costFor, setCostFor] = useState<InventoryCheckProduct | null>(null)
   // Products a direct Set changed in this visit: their rows stay highlighted until the list is read again.
@@ -926,9 +931,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
   async function setFromRow(product: InventoryCheckProduct): Promise<boolean> {
     const id = Number(product.id), draft = drafts[String(id)]
     if (!wiredRaw.current || !current() || !directSetOn || inFlight.current || submitAttempt.current || !rowSetReady(product, draft)) return false
-    // The reason stands in the row, not in the window: without it the window closes onto the red field.
+    // The reason stands in the window, under the count: it turns red there and takes the cursor.
     const reason = draft.note.trim()
-    if (!reason) { askReason([String(id)]); return true }
+    if (!reason) { setNeedReason(new Set([String(id)])); return false }
     inFlight.current = true; setBusy(true); setWriteError('')
     try {
       let units = rowSetDatedUnits(product, draft)
@@ -1255,7 +1260,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
 
   const facetsLimited = fresh ? data?.facetsLimited : undefined
 
-  const rowProps = { canViewStock: access.fields.stock, canViewCounts, t, onOpenProduct: setDetail } as const
+  const rowProps = { canViewStock: access.fields.stock, canViewCounts, t, onOpenProduct: openDetail } as const
   const rowRefusals: Record<string, string> = {}
   for (const id of uncounted) {
     const entry = drafts[id]
@@ -1271,11 +1276,13 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
     showing={salesShown.length > 0} days={salesDays} onDays={setSalesDays} failed={salesFigures.failed && !salesFigures.denied} onRetry={salesFigures.retry} touch={taskView} t={tr} /> : null
   const salesControls = salesControl(headerRow ? 'period' : 'all')
   const headerColumns = headerRow ? salesControl('columns') : null
+  // The window shows the row as it stands now (a Set or a read by id changes it while the window is open).
+  const detailNow = detail ? visibleProducts.find(product => product.id === detail.id) ?? detail : null
   const listRowProps = { products: visibleProducts, drafts, selecting, rowRefusals, changedHere, locked: busy || !!submitAttempt.current, ...(issuingNow ? { picks, onPick: togglePick } : {}), canViewStock: access.fields.stock, canViewCounts,
     ...(access.fields.price ? { priceText, promotionRules: data?.promotionRules, exchangeRate } : {}),
     // Cost only for a viewer canViewAcquisitionCosts allows (fields.cost); the Worker sends the cost keys to nobody else either.
-    ...(access.fields.cost ? { costText: priceText, onOpenCost: setCostFor } : {}), focusRequest, onCountEntered: onCommitted, t, onOpenProduct: setDetail, ...draftHandlers, ...(sales ? { sales } : {}), ...(headerColumns ? { columnsSlot: true } : {}),
-    ...(lotCountsOn && branchId ? { lotCounts: true, loadLots, onSetCount: directSetOn ? setFromRow : undefined } : {}), questionOpen: confirmDialog !== null, needReason }
+    ...(access.fields.cost ? { costText: priceText, onOpenCost: setCostFor } : {}), focusRequest, onCountEntered: onCommitted, t, onOpenProduct: openDetail, ...(selecting && !issuingNow ? { onOpenCount: openCount, advanceRequest } : {}), onCount: draftHandlers.onCount, onNote: draftHandlers.onNote, onConfirmMoved: draftHandlers.onConfirmMoved, ...(sales ? { sales } : {}), ...(headerColumns ? { columnsSlot: true } : {}),
+    ...(lotCountsOn && branchId ? { lotCounts: true, loadLots } : {}), needReason }
   const canCheckRows = fresh && canEdit && session?.status === 'open' && canWriteToServer && !lifecycleAttempt.current
   // One column header for the whole list, pinned with the controls: the rows below line up under it from 1024px.
   const sheetHeader = fresh && visibleProducts.length && section !== 'sessions' && !taskBoard
@@ -1655,7 +1662,10 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, heldDrafts,
             : section === 'sessions' && access.canCheck ? <button type="button" className="btn-primary inline-flex min-h-10 items-center gap-1 px-3 text-xs" title={tr('inventory_check_count_tooltip', 'Count the products listed on this page')} onClick={() => setSection('products')}><Play className="h-4 w-4" aria-hidden="true" />{tr('inventory_check_start_page', 'Count')}</button> : null}
         </div> : null}
         {pagerNode('bottom')}
-        {detail && fresh ? <Suspense fallback={null}><InventoryCheckDetail product={detail} {...(selecting && !issuingNow && !detail.is_group && detail.checkable !== false ? { draft: drafts[String(detail.id)], locked: busy || !!submitAttempt.current, onCount: draftHandlers.onCount, onNote: draftHandlers.onNote } : {})} observation={observations[String(detail.id)]} unavailable={unavailableIds.has(String(detail.id))} fields={access.fields} priceText={access.fields.price ? priceText : undefined} promotionRules={data?.promotionRules} exchangeRate={exchangeRate} fmtUSD={fmtUSD} fmtKHR={fmtKHR} navigateTo={navigateTo} t={t} onClose={() => setDetail(null)}
+        {detailNow && fresh ? <Suspense fallback={null}><InventoryCheckDetail product={detailNow} onScan={(code, origin) => { setDetail(null); setGunScan({ code, token: ++scanSeq.current, origin }) }} count={selecting && !issuingNow && !sessionId && !detailNow.is_group && detailNow.checkable !== false ? {
+          draft: drafts[String(detailNow.id)], lotCounts: lotCountsOn && !!branchId, loadLots, canViewCounts, locked: busy || !!submitAttempt.current, focus: countFocus, refused: !!rowRefusals[String(detailNow.id)], needReason: needReason.has(String(detailNow.id)), error: writeError,
+          onCount: draftHandlers.onCount, onNote: draftHandlers.onNote, onLotCount: draftHandlers.onLotCount, onClear: draftHandlers.onClear, onClearLots: draftHandlers.onClearLots,
+          onSet: lotCountsOn && directSetOn ? setFromRow : undefined, onAdvance: () => setAdvanceRequest(previous => ({ id: detailNow.id, token: (previous?.token ?? 0) + 1 })) } : undefined} observation={observations[String(detailNow.id)]} unavailable={unavailableIds.has(String(detailNow.id))} fields={access.fields} priceText={access.fields.price ? priceText : undefined} promotionRules={data?.promotionRules} exchangeRate={exchangeRate} fmtUSD={fmtUSD} fmtKHR={fmtKHR} navigateTo={navigateTo} t={t} onClose={() => setDetail(null)}
           onFixStock={fixOpening ? () => openFixStock(fixOpening) : undefined}
           onOpenRequest={offered && detail.check_pending === true && pendingSessionOf(detail) && detail.check_branch_id != null ? () => openRequest(String(detail.check_branch_id), String(pendingSessionOf(detail))) : undefined}
           onSales={offered && rights.can('sales', 'view') ? () => { queueReportsFocus(productSalesFocus(detail.name)); navigateTo('sales', hubAnchor('sales', 'reports')) } : undefined} /></Suspense> : null}
