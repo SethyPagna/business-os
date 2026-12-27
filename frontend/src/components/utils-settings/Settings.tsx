@@ -2384,6 +2384,7 @@ export default function Settings() {
                     ['telegram_topic_stock', t('telegram_topic_stock_label') || 'Stock in/out'],
                     ['telegram_topic_reports', t('telegram_topic_reports_label') || "Day's summary"],
                     ['telegram_topic_alerts', t('telegram_topic_alerts_label') || 'Test & alerts'],
+                    ['telegram_topic_system', t('telegram_topic_system_label') || 'System alarms'],
                   ].map(([key, label]) => (
                     <div key={key}>
                       <label htmlFor={`settings-${key.replace(/_/g, '-')}`} className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{label}</label>
@@ -2393,7 +2394,7 @@ export default function Settings() {
                         className="input w-full"
                         inputMode="numeric"
                         autoComplete="off"
-                        placeholder={t('telegram_topic_placeholder') || 'Empty = Group (General)'}
+                        placeholder={key === 'telegram_topic_system' ? t('telegram_topic_system_placeholder') || "Empty = Day's summary topic" : t('telegram_topic_placeholder') || 'Empty = Group (General)'}
                         value={form[key] || ''}
                         onChange={(event) => setValue(key, event.target.value)}
                         disabled={!canEditSettings}

@@ -58,6 +58,12 @@ export async function enqueueDriveSyncJob(
   return job
 }
 
+/** One Telegram message a day while the copy keeps failing (lib/systemAlarm.ts); loaded only when it does. */
+async function alarmDriveCopyFailed(env: Env): Promise<void> {
+  const { DAILY_JOB_QUIET_MINUTES, raiseSystemAlarm } = await import('./systemAlarm')
+  await raiseSystemAlarm(env, { kind: 'job', job: 'drive-copy' }, { quietMinutes: DAILY_JOB_QUIET_MINUTES })
+}
+
 export async function runQueuedDriveSync(env: Env, jobId: string): Promise<void> {
   const existing = await getSystemJob(env, jobId)
   if (!existing) throw new Error(`Google Drive sync job ${jobId} was not found.`)
@@ -82,6 +88,7 @@ export async function runQueuedDriveSync(env: Env, jobId: string): Promise<void>
       finished_at: new Date().toISOString(),
     })
     await clearActiveJob(env, jobId)
+    await alarmDriveCopyFailed(env)
     return
   }
 
@@ -105,6 +112,7 @@ export async function runQueuedDriveSync(env: Env, jobId: string): Promise<void>
       error: message,
       finished_at: new Date().toISOString(),
     })
+    await alarmDriveCopyFailed(env)
     // Throw so Cloudflare Queues applies its configured bounded retry budget.
     // The persisted failed state remains truthful if every retry is exhausted.
     throw new Error(message)

@@ -239,6 +239,13 @@ export async function consumeQuota(env: Env, resource: QuotaResource, amount = 1
         labels: [resource, status.zone, windowKey],
         values: [status.used, status.limit],
       })
+      // A DAILY limit past 70% and past 90% is one Telegram message each (lib/systemAlarm.ts). Loaded only when a zone is entered.
+      if (resource === 'kv_write') {
+        const { raiseSystemAlarmLater } = await import('./systemAlarm')
+        await raiseSystemAlarmLater(env, {
+          kind: 'limit', what: 'cache', zone: status.zone === 'warn' ? 'warn' : 'critical', percent: (status.used / status.limit) * 100, day: windowKey,
+        })
+      }
     }
     return status
   } catch {

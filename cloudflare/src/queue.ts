@@ -47,6 +47,12 @@ registerInlineImportRunner(async (env, message) => {
   else await runBulkDeleteJob(env, message.jobId)
 })
 
+/** Says in Telegram that a queued job ended failed (lib/systemAlarm.ts: at most one message per job per hour, never throws). Loaded only then. */
+async function alarmJobFailed(env: Env, job: 'backup' | 'import' | 'bulk-delete'): Promise<void> {
+  const { raiseSystemAlarm } = await import('./lib/systemAlarm')
+  await raiseSystemAlarm(env, { kind: 'job', job })
+}
+
 export async function handleImportQueue(batch: MessageBatch<ImportJobMessage>, env: Env): Promise<void> {
   for (const [index, message] of batch.messages.entries()) {
     if (index > 0) {
@@ -177,6 +183,7 @@ export async function handleImportDeadLetterQueue(batch: MessageBatch<ImportJobM
         // the maintenance fence, which retries this message).
         await purgeImportIncomingFiles(env, db, jobId)
       }
+      await alarmJobFailed(env, kind === 'bulk-delete' ? 'bulk-delete' : 'import')
     } catch (error) {
       if (isImportMaintenanceFenceError(error)) {
         message.retry()
@@ -266,7 +273,9 @@ export async function handleBackupQueue(batch: MessageBatch<BackupQueueMessage |
         await runQueuedDriveRestoreStage(env, message.body.jobId)
       } else {
         const { backupName, nextIndex } = message.body
-        await continueCloudflareBackupAssetCopy(env, backupName, nextIndex)
+        const outcome = await continueCloudflareBackupAssetCopy(env, backupName, nextIndex)
+        // The slice that ends the set as failed is the one that says so; a set already closed is skipped above and says nothing again.
+        if (!outcome.skipped && outcome.status === 'failed') await alarmJobFailed(env, 'backup')
       }
       message.ack()
     } catch (error) {

@@ -447,13 +447,18 @@ export async function reapStalledImportJobs(env: Env): Promise<void> {
   if (!candidates) return
 
   if (Number(candidates.active_stale || 0) > 0) {
-    await db.prepare(`
+    const reaped = await db.prepare(`
       UPDATE import_jobs
       SET status = 'failed', phase = 'failed', finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP,
           last_error = 'Stalled: no progress update received for over ${STALLED_IMPORT_JOB_REAP_MINUTES} minutes (the background worker likely crashed or was reset mid-import). Safe to retry.'
       WHERE status IN ('queued', 'analyzing', 'running', 'applying', 'approved')
         AND updated_at < datetime('now', '-${STALLED_IMPORT_JOB_REAP_MINUTES} minutes')
-    `).run().catch(() => { /* best-effort housekeeping -- a failed reap shouldn't break the list endpoint */ })
+    `).run().catch(() => null) // best-effort housekeeping -- a failed reap shouldn't break the list endpoint
+    // A stalled import died without a word (no queue on Free, so no dead-letter visit either): this is the first code that knows.
+    if (Number(reaped?.changes ?? 0) > 0) {
+      const { raiseSystemAlarmLater } = await import('../lib/systemAlarm')
+      await raiseSystemAlarmLater(env, { kind: 'job', job: 'import' })
+    }
   }
   if (Number(candidates.never_started_stale || 0) > 0) {
     await db.prepare(`

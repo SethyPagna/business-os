@@ -79,6 +79,8 @@ type TelegramUpdate = { message?: TelegramMessage }
 export const TELEGRAM_TOPIC_KEYS = [
   'telegram_topic_shift', 'telegram_topic_sales', 'telegram_topic_status', 'telegram_topic_returns',
   'telegram_topic_expenses', 'telegram_topic_stock', 'telegram_topic_reports', 'telegram_topic_alerts',
+  // Failed jobs, repeated errors and limits (lib/systemAlarm.ts); empty falls back to the summary topic.
+  'telegram_topic_system',
 ] as const
 export type TelegramTopicKey = typeof TELEGRAM_TOPIC_KEYS[number]
 
@@ -357,7 +359,8 @@ export function splitTelegramMessage(text: string): string[] {
   return chunks
 }
 
-function sendTelegramApi(config: TelegramConfig, chatId: string, part: string, messageThreadId?: number, timeoutMs?: number): Promise<Response> {
+type TelegramSender = Pick<TelegramConfig, 'token' | 'chatId'>
+function sendTelegramApi(config: TelegramSender, chatId: string, part: string, messageThreadId?: number, timeoutMs?: number): Promise<Response> {
   return fetch(`https://api.telegram.org/bot${config.token}/sendMessage`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -396,7 +399,7 @@ async function transientRetryWaitMs(response: Response): Promise<number> {
 // behaviour -- it throws, unretried.
 const DELETED_TOPIC_MESSAGE = /message thread not found|topic_deleted|topic closed/i
 
-async function postTelegram(config: TelegramConfig, text: string, chatId = config.chatId, messageThreadId?: number, topicKey?: TelegramTopicKey, options: TelegramSendOptions = {}): Promise<void> {
+async function postTelegram(config: TelegramSender, text: string, chatId = config.chatId, messageThreadId?: number, topicKey?: TelegramTopicKey, options: TelegramSendOptions = {}): Promise<void> {
   const timeoutMs = options.retryOnce ? RETRYING_ATTEMPT_TIMEOUT_MS : undefined
   for (const part of splitTelegramMessage(text)) {
     let retriesLeft = options.retryOnce ? 1 : 0
@@ -1943,12 +1946,98 @@ export async function sendTelegramGovernorAlert(env: Env, input: GovernorAlertIn
     const config = await getTelegramConfig(env)
     if (!config.enabled || configurationProblem(config)) return false
     const name = await shopName(env)
-    await postTelegram(config, withLanguage(config.language, () => formatGovernorAlert(name, input)), config.chatId, config.topics.telegram_topic_alerts, 'telegram_topic_alerts', { retryOnce: true })
+    // With a System alarms topic every allowance warning sits together there; without one this alert stays in the Alerts topic, where it always was.
+    const topicKey: TelegramTopicKey = config.topics.telegram_topic_system ? 'telegram_topic_system' : 'telegram_topic_alerts'
+    await postTelegram(config, withLanguage(config.language, () => formatGovernorAlert(name, input)), config.chatId, config.topics[topicKey], topicKey, { retryOnce: true })
     return true
   } catch (error) {
     console.error('[telegram] the allowance alert could not be sent', error)
     return false
   }
+}
+
+// ---- System alarms (lib/systemAlarm.ts decides when; this is the wording and the send) -----------
+// A failed job, repeated server errors, a daily limit nearly used, a database that refuses. Like the two owner alerts above they have no switch of their
+// own. They go to the System alarms topic, or to the summary topic while none is set. No error text, no figure of money, no name: only what happened,
+// where, and what to do.
+export type SystemJob = 'backup' | 'drive-copy' | 'import' | 'bulk-delete' | 'pictures' | 'cleanup' | 'daily-totals'
+export type SystemAlarm =
+  | { kind: 'job'; job: SystemJob }
+  | { kind: 'server-errors'; count: number; area: string | null }
+  /** A daily limit past 70% (warn) or 90% (critical); `day` is the UTC day it is counted in. */
+  | { kind: 'limit'; what: 'cache'; zone: 'warn' | 'critical'; percent: number; day: string }
+  | { kind: 'database-limit'; daily: boolean }
+/** Everything a send needs apart from the bot token, so it can be kept where a database failure does not reach it. */
+export type SystemAlarmTarget = { chatId: string; threadId?: number; topicKey: TelegramTopicKey; language: TelegramLanguage; shop: string }
+
+type Words = { en: string; km: string }
+const RETRIES_ALONE: Words = { en: 'It tries again by itself.', km: 'វានឹងព្យាយាមម្ដងទៀតដោយខ្លួនឯង។' }
+const SYSTEM_JOB_WORDS: Record<SystemJob, { name: Words; next: Words }> = {
+  backup: { name: { en: 'Backup', km: 'បម្រុងទុក' }, next: { en: 'It tries again by itself. The last good backup is kept.', km: 'វានឹងព្យាយាមម្ដងទៀតដោយខ្លួនឯង។ ការបម្រុងទុកល្អចុងក្រោយនៅរក្សាទុក។' } },
+  'drive-copy': { name: { en: 'Google Drive copy', km: 'ការចម្លងទៅ Google Drive' }, next: { en: 'Open Backup and check Google Drive.', km: 'បើក បម្រុងទុក ហើយពិនិត្យ Google Drive។' } },
+  import: { name: { en: 'Import', km: 'នាំចូល' }, next: { en: 'Open the import and try again.', km: 'បើកការនាំចូល ហើយព្យាយាមម្ដងទៀត។' } },
+  'bulk-delete': { name: { en: 'Deleting many products', km: 'ការលុបផលិតផលច្រើន' }, next: { en: 'The rest was not deleted. Try again.', km: 'អ្វីដែលនៅសល់មិនត្រូវបានលុបទេ។ សូមព្យាយាមម្ដងទៀត។' } },
+  pictures: { name: { en: 'Picture check', km: 'ការពិនិត្យរូបភាព' }, next: RETRIES_ALONE },
+  cleanup: { name: { en: 'Clean-up of old records', km: 'ការសម្អាតកំណត់ត្រាចាស់' }, next: RETRIES_ALONE },
+  'daily-totals': { name: { en: 'Daily sales totals', km: 'សរុបការលក់ប្រចាំថ្ងៃ' }, next: RETRIES_ALONE },
+}
+const SYSTEM_AREA_WORDS: Record<string, Words> = {
+  sales: { en: 'Sales', km: 'ការលក់' }, pos: { en: 'Sales', km: 'ការលក់' }, returns: { en: 'Returns', km: 'ការប្រគល់មកវិញ' },
+  products: { en: 'Products', km: 'ផលិតផល' }, batches: { en: 'Products', km: 'ផលិតផល' }, inventory: { en: 'Inventory', km: 'ស្តុក' },
+  'inventory-checks': { en: 'Inventory', km: 'ស្តុក' }, reports: { en: 'Reports', km: 'របាយការណ៍' }, settings: { en: 'Settings', km: 'ការកំណត់' },
+  portal: { en: 'Website', km: 'គេហទំព័រ' }, auth: { en: 'Sign in', km: 'ការចូល' }, backups: { en: 'Backup', km: 'បម្រុងទុក' },
+  'import-jobs': { en: 'Import', km: 'នាំចូល' }, files: { en: 'Library', km: 'បណ្ណាល័យ' }, shifts: { en: 'Shift', km: 'វេន' }, fees: { en: 'Expenses', km: 'ចំណាយ' },
+}
+const SYSTEM_LIMIT_WORDS: Record<'cache', { name: Words; effect: Words }> = {
+  cache: { name: { en: 'cache', km: 'ឃ្លាំងបណ្ដោះអាសន្ន' }, effect: { en: 'Nothing stops: the app uses the database instead.', km: 'គ្មានអ្វីឈប់ទេ៖ កម្មវិធីប្រើមូលដ្ឋានទិន្នន័យជំនួសវិញ។' } },
+}
+const words = (text: Words): string => bi(text.en, text.km)
+
+export function formatSystemAlarm(shopLabel: string, alarm: SystemAlarm): string {
+  const shop = labeled('shop', cleanLine(shopLabel || 'Business OS', 80))
+  if (alarm.kind === 'job') {
+    const job = SYSTEM_JOB_WORDS[alarm.job]
+    return [`⚠️ ${bi('A job failed', 'ការងារមួយបរាជ័យ')}`, shop, words(job.name), words(job.next)].join('\n')
+  }
+  if (alarm.kind === 'server-errors') {
+    const area = alarm.area ? SYSTEM_AREA_WORDS[alarm.area] ?? { en: cleanLine(alarm.area, 30), km: cleanLine(alarm.area, 30) } : null
+    return [
+      `⚠️ ${bi(`The app failed ${Math.floor(alarm.count)} times in a row`, `កម្មវិធីបរាជ័យ ${Math.floor(alarm.count)} ដងជាប់គ្នា`)}`,
+      shop,
+      ...(area ? [`${bi('Where', 'កន្លែង')}: ${words(area)}`] : []),
+      bi('Open the app and check that saving works.', 'បើកកម្មវិធី ហើយពិនិត្យថាអាចរក្សាទុកបាន។'),
+    ].join('\n')
+  }
+  if (alarm.kind === 'limit') {
+    const percent = Math.max(0, Math.min(100, Math.floor(Number(alarm.percent) || 0)))
+    const limit = SYSTEM_LIMIT_WORDS[alarm.what]
+    return [
+      `⚠️ ${bi(`Today's ${limit.name.en} allowance is ${percent}% used`, `បានប្រើ ${percent}% នៃដែនកំណត់${limit.name.km}ថ្ងៃនេះ`)}`,
+      shop,
+      words(limit.effect),
+    ].join('\n')
+  }
+  return [
+    `⛔ ${bi('The database stopped. The shop cannot save.', 'មូលដ្ឋានទិន្នន័យបានឈប់។ ហាងមិនអាចរក្សាទុកបានទេ។')}`,
+    shop,
+    alarm.daily
+      ? bi("Today's limit is used up. It works again at 07:00.", 'ដែនកំណត់ថ្ងៃនេះអស់ហើយ។ វាដំណើរការវិញនៅម៉ោង 07:00។')
+      : bi('The limit is used up. Raise it to go on.', 'ដែនកំណត់អស់ហើយ។ សូមដំឡើងវាដើម្បីបន្ត។'),
+  ].join('\n')
+}
+
+/** Where alarms go today; null while Telegram is off or not set up. */
+export async function systemAlarmTarget(env: Env): Promise<SystemAlarmTarget | null> {
+  const config = await getTelegramConfig(env)
+  if (!config.enabled || configurationProblem(config)) return null
+  const topicKey: TelegramTopicKey = config.topics.telegram_topic_system ? 'telegram_topic_system' : 'telegram_topic_reports'
+  return { chatId: config.chatId, threadId: config.topics[topicKey], topicKey, language: config.language, shop: await shopName(env) }
+}
+
+export async function sendSystemAlarm(env: Env, target: SystemAlarmTarget, alarm: SystemAlarm): Promise<void> {
+  const token = String(env.TELEGRAM_BOT_TOKEN || '').trim()
+  if (!token) throw new TelegramError('telegram_token_missing', 'Telegram bot token is not configured on this Worker.')
+  await postTelegram({ token, chatId: target.chatId }, withLanguage(target.language, () => formatSystemAlarm(target.shop, alarm)), target.chatId, target.threadId, target.topicKey, { retryOnce: true })
 }
 
 // ---- T10: the Reports overview, one minute after a shift closes -----------
@@ -2739,7 +2828,8 @@ const TOPIC_ID_LABEL = () => bi('Topic ID', 'លេខសម្គាល់ប�
 export function formatTopicsOverview(topics: Partial<Record<TelegramTopicKey, number | undefined>>): string {
   return [
     `📌 ${bi('Forum topics', 'ប្រធានបទក្នុងវេទិកា')}`,
-    ...TELEGRAM_TOPIC_FAMILIES.map((entry) => row(topicFamilyName(entry), topics[entry.key] ?? topicGroupName())),
+    // An empty System alarms topic is the summary topic's (systemAlarmTarget), not the group.
+    ...TELEGRAM_TOPIC_FAMILIES.map((entry) => row(topicFamilyName(entry), topics[entry.key] ?? (entry.family === 'system' ? topics.telegram_topic_reports : undefined) ?? topicGroupName())),
     '',
     `${bi('Change it inside the topic', 'ប្ដូរនៅក្នុងប្រធានបទនោះ')}: /settopic sales`,
     `${bi('Back to the group', 'ត្រឡប់ទៅក្រុមវិញ')}: /settopic sales general`,

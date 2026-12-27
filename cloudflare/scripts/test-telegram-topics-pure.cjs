@@ -158,9 +158,9 @@ const baseSettings = [
   // (returns joined 27 Sep 2026: customer returns got their own family)
   assert.deepEqual([...bare.TELEGRAM_TOPIC_KEYS].sort(), [
     'telegram_topic_alerts', 'telegram_topic_expenses', 'telegram_topic_reports', 'telegram_topic_returns',
-    'telegram_topic_sales', 'telegram_topic_shift', 'telegram_topic_stock', 'telegram_topic_status',
+    'telegram_topic_sales', 'telegram_topic_shift', 'telegram_topic_stock', 'telegram_topic_status', 'telegram_topic_system',
   ].sort())
-  console.log('PASS TELEGRAM_TOPIC_KEYS: the eight settings keys the UI, backend validation, and config reader all share')
+  console.log('PASS TELEGRAM_TOPIC_KEYS: the nine settings keys the UI, backend validation, and config reader all share')
 
   // ---- 3-5. every outbound send path carries the right topic, or none -----
   const realFetch = globalThis.fetch
