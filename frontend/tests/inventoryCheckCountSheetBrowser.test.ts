@@ -13,6 +13,8 @@ const fixture = String.raw`
   import { createRoot } from 'react-dom/client'
   import * as RowsModule from '/src/components/inventory/InventoryCheckRows.tsx'
   import * as ListModule from '/src/components/inventory/InventoryCheckListRows.tsx'
+  import CountWindowHost from '/tests/CountWindowHost.tsx'
+  import { AppContext, FALLBACK_APP_CONTEXT } from '/src/app/AppContextCore.tsx'
   import { offsetDate } from '/src/utils/dateHelpers.ts'
   import en from '/src/lang/en.json'
   import km from '/src/lang/km.json'
@@ -97,22 +99,20 @@ const fixture = String.raw`
     const selectable = listProducts.filter(product => !product.is_group)
     const selectedCount = Object.values(drafts).filter(draft => draft.selected).length
     return <>
-      {editable ? <ListModule.InventoryCheckSelectionBar selectedCount={selectedCount} blocked="" busy={false} canMarkChecked={showStock}
-        onMarkChecked={() => setDrafts(previous => Object.fromEntries(selectable.map(product => [String(product.id), previous[String(product.id)]?.count ? previous[String(product.id)] : { ...(previous[String(product.id)] ?? { note: '' }), selected: true, count: String(product.quantity), checked: true }])))} onClear={() => setDrafts({})} onSubmit={() => { window.__submitted = (window.__submitted || 0) + 1 }} t={t} /> : null}
+      {editable ? <ListModule.InventoryCheckSelectionBar selectedCount={selectedCount} blocked="" busy={false}
+        onClear={() => setDrafts({})} onSubmit={() => { window.__submitted = (window.__submitted || 0) + 1 }} t={t} /> : null}
       <ListModule.InventoryCheckListHeader selecting={editable} canViewStock={showStock} canViewCounts={showStock} t={t} />
-      <ListModule.default products={listProducts} drafts={drafts} selecting={editable} canViewStock={showStock} canViewCounts={showStock} focusRequest={focusRequest} t={t} onOpenProduct={() => {}}
+      <CountWindowHost products={listProducts} drafts={drafts} selecting={editable} canViewStock={showStock} canViewCounts={showStock} focusRequest={focusRequest} t={t} onOpenProduct={() => {}}
         priceText={usd => '$' + Number(usd).toFixed(2)} promotionRules={[]} exchangeRate={4100}
         onCount={(product, value) => patch(product, current => ({ count: value, checked: false, selected: value.trim() !== '' ? true : current.selected }))}
-        onMatches={product => patch(product, () => ({ count: String(product.quantity), checked: true, selected: true }))}
-        onDiffers={product => patch(product, () => ({ count: '', checked: false, selected: true }))}
         onClear={product => patch(product, () => ({ count: '', checked: false, selected: false, note: '' }))}
         onNote={(product, value) => patch(product, () => ({ note: value }))} />
     </>
   }
-  createRoot(document.getElementById('root')).render(<div style={{ display: 'flex', height: '100vh' }}>
+  createRoot(document.getElementById('root')).render(<AppContext.Provider value={{ ...FALLBACK_APP_CONTEXT, t, user: { id: 1, role_code: 'admin', permissions: {} }, getPermissionTier: () => 'full', can: () => true }}><div style={{ display: 'flex', height: '100vh' }}>
     {sidebar ? <aside style={{ width: sidebar, flex: 'none', background: '#e5e7eb' }} /> : null}
     <div className="page-scroll min-w-0 flex-1 p-3" data-fixture-scroller>{list ? <ListFixture /> : <Fixture />}</div>
-  </div>)
+  </div></AppContext.Provider>)
 `
 
 const packs = Object.fromEntries(['en', 'km'].map(lang => [lang, JSON.parse(readFileSync(new URL(`../src/lang/${lang}.json`, import.meta.url), 'utf8')) as Record<string, string>]))
@@ -122,6 +122,8 @@ const ready = `document.querySelector('[data-inventory-check-row="1"]')`
 const visible = `(node) => node.getClientRects().length > 0`
 const focusedIn = (selector: string) => `(() => { const node = document.querySelector(${JSON.stringify(selector)}); return !!node && node === document.activeElement })()`
 const type = async (text: string) => { await browser.send('Input.insertText', { text }) }
+// A click aimed while the window still moves lands beside it, so wait until it stands still.
+const popoverStands = () => waitFor('popover open and standing still', "(() => { const total = document.querySelector('[data-inventory-check-popover] [data-popover-total]'); if (!total) return false; const box = total.getBoundingClientRect(); const at = box.left + ' ' + box.top; const now = performance.now(); if (!window.__stands || window.__stands.at !== at) { window.__stands = { at, since: now }; return false } return now - window.__stands.since >= 100 })()")
 const saves = () => browser.evaluate<Array<{ id: number; patch: Record<string, unknown>; expectedRevision: number }>>('window.__saves')
 const waitFor = async (label: string, expression: string) => { await browser.waitFor(label, async () => (await browser.evaluate<boolean>(expression)) ? true : null, 8000) }
 const lefts = (selector: string) => browser.evaluate<number[]>(`Array.from(document.querySelectorAll(${JSON.stringify(selector)})).filter(${visible}).map(node => Math.round(node.getBoundingClientRect().left * 10) / 10)`)
@@ -309,57 +311,51 @@ await browser.run('PASS Inventory count sheet and list: aligned columns, count e
   assert.equal(await browser.evaluate("document.querySelector('" + row(5) + " [data-check-counted]').hasAttribute('data-differed')"), true, 'marked when it differed')
   assert.equal(await browser.evaluate("document.querySelector('" + row(5) + " [data-check-note]').textContent"), 'Counted twice', 'the typed note shows under a waiting count')
   assert.equal(await browser.evaluate("document.querySelectorAll('[data-check-note]').length"), 1, 'and only a waiting count has one')
-  assert.equal(await browser.evaluate("document.querySelectorAll('[data-check-action=\"status\"]').length"), 16, 'a status icon on every real product, none on the family header')
+  assert.equal(await browser.evaluate("document.querySelectorAll('[data-count-box]').length"), 16, 'a count box on every real product, none on the family header')
   assert.equal(await browser.evaluate("document.querySelectorAll('" + row(20) + " [data-check-action], " + row(20) + " [data-check-count]').length"), 0)
-  // A count typed in the row picks it; the status popover's tick fills the stock; a differing count asks for a note; the bar's mark answers the whole page.
-  await browser.mouseClick(row(1) + ' [data-check-count]')
+  // A count typed in the product's window, or from the keyboard in the row's own box, picks it; a differing count asks for a note; there is no whole-page mark.
+  const countOf = (id: number) => row(id) + ' [data-check-count]'
+  const openPopover = async (id: number) => { await browser.mouseClick(countOf(id)); await popoverStands() }
+  const focusIs = (selector: string) => "document.activeElement === document.querySelector('" + selector + "')"
+  const shut = (how: string) => waitFor('window closed by ' + how, "document.querySelector('[data-inventory-check-popover]') === null")
+  await openPopover(1)
+  await waitFor('the cursor starts in the count of the window', focusIs('[data-popover-total]'))
   await type('10')
   await waitFor('row 1 picked', 'window.__drafts[1] && window.__drafts[1].selected === true && window.__drafts[1].count === "10"')
   assert.equal(await browser.evaluate("document.querySelector('[data-selected-count]').textContent"), '1 counted')
   assert.equal(await browser.evaluate("document.querySelector('" + row(1) + "').hasAttribute('data-selected')"), true, 'typing a count picks the row')
-  await browser.mouseClick(row(3) + ' [data-check-action="status"]')
-  await waitFor('popover open', "document.querySelector('[data-inventory-check-popover]') !== null")
-  await browser.mouseClick('[data-popover-action="matches"]')
-  await waitFor('row 3 checked', 'window.__drafts[3] && window.__drafts[3].checked === true')
-  assert.equal(await browser.evaluate("document.querySelector('" + row(3) + " [data-check-count]').value"), '10', 'the tick fills the stock')
-  await browser.mouseClick('[data-popover-action="close"]')
-  await waitFor('popover closed', "document.querySelector('[data-inventory-check-popover]') === null")
-  // Focus (14 Nov round 2b, review F4): every way out of the popover hands focus back to the status icon it opened from, unless the person tapped into another input.
-  const statusOf = (id: number) => row(id) + ' [data-check-action="status"]'
-  const focusIs = (selector: string) => "document.activeElement === document.querySelector('" + selector + "')"
-  const openPopover = async (id: number) => { await browser.mouseClick(statusOf(id)); await waitFor('popover open', "document.querySelector('[data-inventory-check-popover]') !== null") }
-  await waitFor('X returned focus to the status icon', focusIs(statusOf(3)))
-  assert.equal(await browser.evaluate("document.querySelector('[data-inventory-check-popover]')"), null)
+  await browser.mouseClick('.window-close')
+  await shut('its X')
+  await waitFor('X returned focus to the row, not to a box that opens a phone keyboard', focusIs(row(1)))
   await openPopover(3)
-  assert.equal(await browser.evaluate("document.querySelector('[data-inventory-check-popover]').getAttribute('role')"), 'dialog', 'the popover is a dialog')
-  assert.ok((await browser.evaluate<string>("document.querySelector('[data-inventory-check-popover]').getAttribute('aria-label')")).length > 0, 'with a name')
-  await browser.mouseClick('[data-popover-total]')
+  await type('10')
+  await waitFor('row 3 counted', 'window.__drafts[3] && window.__drafts[3].count === "10"')
+  assert.equal(await browser.evaluate("document.querySelector('" + countOf(3) + "').value"), '10', 'the window writes the count of its row')
+  assert.ok((await browser.evaluate<string>("document.querySelector('[data-inventory-check-popover]').closest('[role=dialog]').getAttribute('aria-label')")).length > 0, 'the window is a dialog with a name')
+  assert.ok(await browser.evaluate("(() => { const x = document.querySelector('.window-close').getBoundingClientRect(); const seen = document.elementFromPoint(x.left + x.width / 2, x.top + x.height / 2); return !!seen && !!seen.closest('.window-close') })()"), 'its X can be pressed')
   await browser.press('Escape')
-  await waitFor('popover closed by Escape', "document.querySelector('[data-inventory-check-popover]') === null")
-  await waitFor('Escape returned focus to the status icon', focusIs(statusOf(3)))
+  await shut('Escape')
+  await waitFor('Escape returned focus to the row', focusIs(row(3)))
   await openPopover(3)
+  await browser.mouseClick('[data-popover-action="clear"]')
+  await waitFor('Reset clears the count of the row', "document.querySelector('" + countOf(3) + "').value === ''")
   await browser.mouseClick('[data-popover-total]')
-  await browser.mouseClick('[data-inventory-check-sheet-header]') // a neutral spot outside the popover (the count text became sr-only, a pill on Submit)
-  await waitFor('popover closed by an outside tap', "document.querySelector('[data-inventory-check-popover]') === null")
-  await waitFor('an outside tap returned focus to the status icon', focusIs(statusOf(3)))
-  await openPopover(3)
-  await browser.mouseClick(row(1) + ' [data-check-count]')
-  await waitFor('popover closed by a tap into another input', "document.querySelector('[data-inventory-check-popover]') === null")
-  await waitFor('and focus is in that input, not taken back', focusIs(row(1) + ' [data-check-count]'))
-  await openPopover(3)
-  await browser.mouseClick('[data-popover-total]')
+  await type('10')
+  await waitFor('row 3 counted again', 'window.__drafts[3] && window.__drafts[3].count === "10"')
   await browser.press('Enter')
-  await waitFor('popover closed by Enter in the last entry', "document.querySelector('[data-inventory-check-popover]') === null")
-  await waitFor('Enter moved on to the next row', "document.activeElement && document.activeElement.hasAttribute('data-check-count') && document.activeElement.closest('[data-inventory-check-row]').getAttribute('data-inventory-check-row') === '4'")
-  await browser.mouseClick(row(2) + ' [data-check-count]')
+  const next = "document.activeElement && document.activeElement.hasAttribute('data-check-count') && document.activeElement.closest('[data-inventory-check-row]').getAttribute('data-inventory-check-row') === '4'"
+  if (await browser.evaluate("document.querySelector('[data-check-reason]') !== null && document.activeElement === document.querySelector('[data-inventory-check-popover] [data-check-reason]')")) { await type('Counted twice'); await browser.press('Enter') }
+  await shut('Enter in the last field')
+  await waitFor('Enter moved on to the next row', next)
+  await openPopover(2)
   await type('7')
   await waitFor('difference note', "document.querySelector('" + row(2) + " [data-check-draft-note]') !== null")
+  assert.equal(await browser.evaluate("document.querySelectorAll('[data-inventory-check-popover] [data-check-reason]').length"), 1, 'its reason is asked for in the window')
+  await browser.press('Escape')
+  await shut('Escape again')
   assert.equal(await browser.evaluate("document.querySelector('" + row(2) + " [data-check-difference]').textContent"), '−5', 'the difference is shown with its sign')
   await noSidewaysScroll('1280 list with a note open')
-  await browser.mouseClick('[data-selection-action="mark"]')
-  await waitFor('page marked', 'document.querySelector("[data-selected-count]").textContent === "16 counted"')
-  assert.equal(await browser.evaluate("document.querySelectorAll('[data-inventory-check-row][data-selected]').length"), 16, 'every real product on the page is answered')
-  assert.equal(await browser.evaluate("document.querySelector('" + row(2) + " [data-check-count]').value"), '7', 'a count already typed is never overwritten by the page mark')
+  assert.equal(await browser.evaluate("document.querySelectorAll('[data-selection-action=mark]').length"), 0, 'no whole-page mark')
   await browser.mouseClick('[data-selection-action="submit"]')
   assert.equal(await browser.evaluate('window.__submitted'), 1, 'Submit reaches the page')
   await browser.mouseClick('[data-selection-action="clear"]')
@@ -385,20 +381,29 @@ await browser.run('PASS Inventory count sheet and list: aligned columns, count e
   assert.equal(phonePrices.shown, '$12.50 | $10.00 | $11.25', 'a phone row (long name) carries selling, wholesale and the live promotion price, values only (' + phonePrices.shown + ')')
   assert.equal(phonePrices.named, packs.en.selling_price + ' | ' + packs.en.wholesale_price + ' | ' + packs.en.promotion, 'each value keeps its name for a screen reader')
   assert.equal(phonePrices.titles, packs.en.selling_price + ' | ' + packs.en.wholesale_price + ' | ' + packs.en.promotion, 'and as a tooltip')
-  const listFacts = await browser.evaluate<string>("document.querySelector('" + row(1) + " [data-inventory-check-meta]').textContent.replace(/\\s+/g, ' ').trim()")
-  assert.ok(listFacts.includes('Before 9') && listFacts.includes('Last checked @amy') && !listFacts.includes('Counted'), 'a phone reads the same facts in one line: Before, Now, Last checked, and no Counted on a checked row (' + listFacts + ')')
+  const listFacts = await browser.evaluate<string>("document.querySelector('" + row(1) + "').textContent.replace(/\\s+/g, ' ').trim()")
+  assert.ok(listFacts.includes('Before 9') && listFacts.includes('Last checked @amy') && !listFacts.includes('Counted'), 'a phone reads the same facts: Before, Now, Last checked, and no Counted on a checked row (' + listFacts + ')')
   const tall = await browser.evaluate<{ image: number[]; info: number[]; side: number[]; count: boolean }>("(() => { const r = document.querySelector('" + row(2) + "'); const box = node => { const b = node.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom), Math.round(b.left), Math.round(b.right)] }; const meta = r.querySelector('[data-inventory-check-meta]'); return { image: box(r.querySelector('[data-check-image]')), info: box(meta.parentElement), side: box(r.querySelector('[data-inventory-check-side]')), count: r.querySelector('[data-check-count]').getClientRects().length > 0 } })()")
   assert.ok(Math.abs((tall.image[1] - tall.image[0]) - (tall.image[3] - tall.image[2])) <= 1, 'the image keeps its square, never stretched to the facts (' + JSON.stringify(tall) + ')')
-  assert.ok(tall.side[2] >= tall.info[3] - 1 || tall.side[0] < tall.image[1], 'the status icon and count input sit beside the text, not under it (' + JSON.stringify(tall) + ')')
+  assert.ok(tall.side[2] >= tall.info[3] - 1 || tall.side[0] < tall.image[1], 'the count box sits beside the text, not under it (' + JSON.stringify(tall) + ')')
   assert.equal(tall.count, true, 'the count input is on the phone row')
-  const small = await browser.evaluate<string[]>("Array.from(document.querySelectorAll('[data-inventory-check-row] button, [data-inventory-check-row] input, [data-inventory-check-selection-bar] button')).filter(node => !node.closest('[data-cell=\"now\"]')).filter(node => { const r = (node.closest('label') || node).getBoundingClientRect(); return r.width > 0 && (r.width < 40 || r.height < 40) }).map(node => node.getAttribute('aria-label') || node.tagName)")
+  const small = await browser.evaluate<string[]>("Array.from(document.querySelectorAll('[data-inventory-check-row] button, [data-inventory-check-row] input, [data-inventory-check-selection-bar] button')).filter(node => !node.closest('[data-cell=\"now\"]')).filter(node => { const box = node.closest('[data-count-box]'); const r = (box || node.closest('label') || node).getBoundingClientRect(); const reach = box ? 8 : 0; return r.width > 0 && (r.width + reach < 40 || r.height + reach < 40) }).map(node => node.getAttribute('aria-label') || node.tagName)")
   assert.deepEqual(small, [], 'every tap target on the phone list is at least 40px each way')
+  assert.deepEqual(await browser.evaluate("(() => { const box = document.querySelector('" + row(1) + " [data-count-box]'); const r = box.getBoundingClientRect(); return [r.top - 3.5, r.bottom + 3.5].map(y => box.contains(document.elementFromPoint(r.left + r.width / 2, y))) })()"), [true, true], 'the count box is 36px high and takes a press 4px above and below')
   const smallButtons = await browser.evaluate<string[]>("Array.from(document.querySelectorAll('[data-inventory-check-row] button, [data-inventory-check-selection-bar] button')).filter(node => !node.closest('[data-cell=\"now\"]')).filter(node => { const r = node.getBoundingClientRect(); return r.width > 0 && (r.width < 44 || r.height < 44) }).map(node => node.getAttribute('aria-label') || node.textContent)")
   assert.deepEqual(smallButtons, [], 'and every button is 44px')
   await browser.mouseClick(row(2) + ' [data-check-count]')
   await type('7')
   await waitFor('phone note', "document.querySelector('" + row(2) + " [data-check-draft-note]') !== null")
   await noSidewaysScroll('en 360 list with a note open')
+  await popoverStands()
+  assert.ok(await browser.evaluate("document.querySelector('" + row(2) + "').getBoundingClientRect().top < document.querySelector('.window-close').getBoundingClientRect().top"), 'the product stays in sight above its window')
+  // An iPhone keyboard takes the lower part of the screen without changing the page's height: only the visual viewport shrinks.
+  await browser.evaluate("(() => { Object.defineProperty(window.visualViewport, 'height', { configurable: true, get: () => 400 }); window.visualViewport.dispatchEvent(new Event('resize')); return true })()")
+  await browser.pause(300)
+  const typing = await browser.evaluate<{ window: number; count: number; x: number }>("(() => { const at = (selector, side) => document.querySelector(selector).getBoundingClientRect()[side]; return { window: at('.window-close-above', 'bottom'), count: at('[data-popover-total]', 'bottom'), x: at('.window-close', 'top') } })()")
+  assert.ok(typing.window <= 400 && typing.count < typing.window, 'the window stands above the keyboard (' + JSON.stringify(typing) + ')')
+  assert.ok(typing.x >= 0, 'with its X still in sight (' + JSON.stringify(typing) + ')')
   await browser.open(1280, 'lang=km&sidebar=220&mode=list', ready, 760)
   await noSidewaysScroll('km 1280 list')
   assert.equal(await browser.evaluate("Array.from(document.querySelector('[data-inventory-check-sheet-header]').children).filter(node => node.scrollWidth > node.clientWidth + 1).length"), 0, 'km list: every column title fits its column')

@@ -1,4 +1,5 @@
-import RefreshCcw from 'lucide-react/dist/esm/icons/refresh-ccw.js'
+import Sentences from '../shared/Sentences.tsx'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import Save from 'lucide-react/dist/esm/icons/save.js'
 import ShieldCheck from 'lucide-react/dist/esm/icons/shield-check.js'
 import TestTube2 from 'lucide-react/dist/esm/icons/test-tube-2.js'
@@ -41,6 +42,13 @@ interface ProviderMeta {
   safeMaxCompletionTokens?: number
   safeTimeoutMs?: number
   safeCooldownSeconds?: number
+  models?: Array<{ id: string; label: string }>
+}
+
+export function providerModelOptions(meta: ProviderMeta | null | undefined, current: string): AppSelectOption[] {
+  const options = (meta?.models || []).map((model) => ({ value: model.id, label: model.label }))
+  if (current && !options.some((option) => option.value === current)) options.push({ value: current, label: current })
+  return options
 }
 
 function toProviderSelectOptions(providerOptions: Array<[string, ProviderMeta]> = []): AppSelectOption[] {
@@ -167,7 +175,7 @@ export default function FilesProvidersTab({
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{tr('ai_providers_hint', 'Store provider keys securely, keep them masked after save, and test each connection before using it on the website.', 'រក្សាទុកសោ provider ឲ្យមានសុវត្ថិភាព លាក់វាបន្ទាប់ពីរក្សាទុក ហើយសាកល្បងមុនប្រើនៅលើគេហទំព័រ។')}</p>
           </div>
           <button type="button" className="btn-secondary shrink-0 whitespace-nowrap text-sm" onClick={loadProviders}>
-            <RefreshCcw className="mr-2 inline h-4 w-4" />
+            <RefreshCw className="mr-2 inline h-4 w-4" />
             {tr('refresh', 'Refresh', 'ស្រស់ថ្មី')}
           </button>
         </div>
@@ -194,7 +202,7 @@ export default function FilesProvidersTab({
                     <span className="rounded-full bg-white px-2.5 py-1">{provider.max_input_chars} chars</span>
                     <span className="rounded-full bg-white px-2.5 py-1">{provider.timeout_ms} ms timeout</span>
                   </div>
-                  {provider.last_error ? <div className="ui-error-field mt-2">{provider.last_error}</div> : null}
+                  {provider.last_error ? <div className="ui-error-field mt-2"><Sentences text={provider.last_error} /></div> : null}
                   {provider.notes ? <div className="mt-2 text-sm text-slate-600">{provider.notes}</div> : null}
                 </div>
                 <div className="flex gap-2 overflow-x-auto pb-1">
@@ -289,7 +297,20 @@ export default function FilesProvidersTab({
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="provider-form-model" className="block text-sm font-medium text-slate-700">{providerText.defaultModel}</label>
-              <input id="provider-form-model" name="provider_form_model" className="input mt-1" value={providerForm.default_model} onChange={(event) => setProviderForm((current) => ({ ...current, default_model: event.target.value }))} placeholder={selectedProviderMeta?.defaultModel || ''} />
+              {selectedProviderMeta?.models ? (
+                <AppSelect
+                  id="provider-form-model"
+                  name="provider_form_model"
+                  className="mt-1 w-full"
+                  buttonClassName="h-10 w-full rounded-xl text-sm"
+                  value={providerForm.default_model || selectedProviderMeta.defaultModel || ''}
+                  onChange={(nextModel) => setProviderForm((current) => ({ ...current, default_model: nextModel }))}
+                  ariaLabel={providerText.defaultModel}
+                  options={providerModelOptions(selectedProviderMeta, providerForm.default_model)}
+                />
+              ) : (
+                <input id="provider-form-model" name="provider_form_model" className="input mt-1" value={providerForm.default_model} onChange={(event) => setProviderForm((current) => ({ ...current, default_model: event.target.value }))} placeholder={selectedProviderMeta?.defaultModel || ''} />
+              )}
             </div>
             <div>
               <label htmlFor="provider-form-endpoint" className="block text-sm font-medium text-slate-700">{providerText.endpointOverride}</label>

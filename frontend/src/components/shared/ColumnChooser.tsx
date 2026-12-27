@@ -4,7 +4,7 @@
 // surface only offers extra columns on large screens (the intended use).
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import MoreVertical from 'lucide-react/dist/esm/icons/more-vertical.js'
+import Columns3 from 'lucide-react/dist/esm/icons/columns-3.js'
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import type { TableColumnDef } from './columnPreferences.ts'
 
@@ -101,7 +101,7 @@ export default function ColumnChooser({ columns, isVisible, toggle, reset, label
         className="inline-flex h-7 w-7 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-100"
         title={label}
       >
-        <MoreVertical className="h-4 w-4" />
+        <Columns3 className="h-4 w-4" />
         <span className="sr-only">{label} ({shownCount}/{columns.length})</span>
       </button>
       {open ? createPortal((

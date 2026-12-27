@@ -775,11 +775,13 @@ async function main() {
     const t = cases()
     for (const [path, label] of [['/', 'POST /'], ['/variant', 'POST /variant']]) {
       const name = `NoAdjust ${path}`
-      const refused = await request(w, 'products', 'POST', path, { name, selling_price_usd: 3, stock_quantity: 5 }, 5)
+      const requestId = what => `p2b_${what}_${path === '/' ? 'create' : 'variant'}`
+      // The id is sent so that the refusal below can only be the missing inventory:adjust grant.
+      const refused = await request(w, 'products', 'POST', path, { name, selling_price_usd: 3, stock_quantity: 5, client_request_id: requestId('refused') }, 5)
       t.check(`${label} stock 5 refused`, refused.status === 403 && refused.body?.code === 'permission_denied' && productCount(w, name) === 0, refused)
       const zero = await request(w, 'products', 'POST', path, { name: `${name} zero`, selling_price_usd: 3, stock_quantity: 0 }, 5)
       t.check(`${label} stock 0 allowed`, zero.status === 200 && addMovements(w, `${name} zero`).length === 0, zero)
-      const ok = await request(w, 'products', 'POST', path, { name: `Adjust ${path}`, selling_price_usd: 3, stock_quantity: 5 }, 6)
+      const ok = await request(w, 'products', 'POST', path, { name: `Adjust ${path}`, selling_price_usd: 3, stock_quantity: 5, client_request_id: requestId('granted') }, 6)
       t.check(`${label} with adjust created`, ok.status === 200, ok)
       const moves = addMovements(w, `Adjust ${path}`)
       t.check(`${label} one add movement`, moves.length === 1 && moves[0].quantity === 5 && moves[0].user_id === 6 && moves[0].batch_id != null && moves[0].branch_id === 1 && /^Stock received/.test(moves[0].reason), moves)

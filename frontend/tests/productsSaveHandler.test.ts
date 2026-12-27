@@ -6,6 +6,7 @@ import { omitUnauthorizedCatalogCosts } from '../src/utils/acquisitionCostAccess
 import { normalizeProductGallery } from '../src/components/products/helpers/productGalleryHelpers.ts'
 import { cloneHistorySnapshot, extractHistoryResultId, resolveCreatedHistorySnapshot } from '../src/utils/historyHelpers.ts'
 import { UNDO_HIDDEN_VALUE_FALLBACK, undoNeedsHiddenValue } from '../src/utils/hiddenValueUndo.ts'
+import { createClientRequestId } from '../src/api/requestIds.ts'
 
 // Execute the actual wired closure and its actual gallery uploader. Only the
 // network and surrounding React state are fixtures; no copied save algorithm.
@@ -54,7 +55,9 @@ function fixture(options: { edit?: boolean; granted?: boolean; pending?: boolean
     if (options.folded === 'plain') return { success: true, id: 12, folded_into: 12, item: { id: 12, name: 'Existing' } }
     return options.failure === 'response' ? { success: false, error: 'write refused' } : { success: true, id: 12 }
   }
+  const createRequest = { current: '' }
   const scope = {
+    productCreateRequestRef: createRequest, createClientRequestId,
     user, isActive: true, can: () => true, productSaveAuthorityRef: authority, productSaveFormRef: formIdentity,
     captureProductWriteGuard: (extra?: () => void) => { const captured = actor; return () => { if (actor !== captured) throw new Error('stale actor'); extra?.() } },
     selected: options.edit ? { id: 12, name: 'Before' } : null,
@@ -219,3 +222,16 @@ await tick(); changedForm.closeForm(); formUpload.resolve()
 await assert.rejects(formSave)
 assert.equal(changedForm.calls.some(call => call.kind === 'update'), false, 'form change before commit must still block write')
 console.log('PASS actual render normal-close enrichment, post-close revocation and pre-commit form fencing')
+
+// One request id over several presses of Add product until it saves, so the Worker can refuse a second stock-in.
+const retry: { failure?: 'api' } = { failure: 'api' }
+const retried = fixture(retry)
+await assert.rejects(retried.save(form))
+await assert.rejects(retried.save(form))
+delete retry.failure
+await retried.save(form)
+await retried.save(form)
+const ids = retried.calls.map(call => String(call.payload!.client_request_id))
+assert.equal(new Set(ids.slice(0, 3)).size, 1, 'one id until the save succeeds')
+assert.notEqual(ids[3], ids[0], 'a new id after a success')
+console.log('PASS add product keeps one request id over presses')

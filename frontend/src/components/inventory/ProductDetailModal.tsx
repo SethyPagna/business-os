@@ -1,11 +1,13 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useApp } from '../../AppContext'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
+import { canViewSupplier } from '../../utils/supplierAccess.ts'
 import ProductNameRail from '../shared/ProductNameRail'
 import History from 'lucide-react/dist/esm/icons/history.js'
 import { createPortal } from 'react-dom'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
-import SlidersHorizontal from 'lucide-react/dist/esm/icons/sliders-horizontal.js'
+import Boxes from 'lucide-react/dist/esm/icons/boxes.js'
 import ArrowRightLeft from 'lucide-react/dist/esm/icons/arrow-right-left.js'
 import Layers from 'lucide-react/dist/esm/icons/layers.js'
 import { useCopyFloat } from '../shared/CopyFloat.tsx'
@@ -22,10 +24,9 @@ import { effectiveLowStockThreshold, stockLevelState } from '../../utils/lowStoc
 import StockQty from './StockQty.tsx'
 import { TOOLBAR_BUTTON_BASE, toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 import CostCalculationFloat from '../shared/CostCalculationFloat.tsx'
-import ScrollText from 'lucide-react/dist/esm/icons/scroll-text.js'
 import { Fragment, Suspense, useEffect, useState, type ReactNode } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
-import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { branchStockLinesWorthShowing } from '../../utils/branchScope.ts'
 import { productCost } from '../../utils/costDisplay.ts'
@@ -241,8 +242,8 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
 
   return createPortal(
     <>
-    <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={onClose}>
-      <div className="modal-panel-safe flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-lg sm:rounded-2xl" onClick={(event) => event.stopPropagation()}>
+    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={onClose}>
+      <div className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-lg sm:rounded-2xl" onClick={(event) => event.stopPropagation()}>
         <div className="flex flex-shrink-0 items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700">
           <div className="min-w-0 flex-1">
             <div className="min-w-0 font-bold text-gray-900 dark:text-white" {...copy(p.name)}><ProductNameRail name={String(p.name ?? '')} /></div>
@@ -260,7 +261,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
               </div>
             ) : null}
           </div>
-          <button type="button" onClick={onClose} className={toolbarIconButtonClassName} aria-label={T('close', 'Close')}><X className="h-4 w-4" /></button>
+          <button type="button" onClick={onClose} className="window-close" aria-label={T('close', 'Close')}><X className="h-4 w-4" /></button>
         </div>
 
         <div className="modal-scroll space-y-3 p-4">
@@ -312,7 +313,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
                 className="mt-1 flex w-full items-center justify-between rounded-lg bg-white/80 px-2.5 py-1.5 text-left text-xs text-gray-500 transition-colors hover:bg-white hover:text-gray-700 dark:bg-slate-800/60 dark:text-gray-400 dark:hover:bg-slate-800 dark:hover:text-gray-200"
               >
                 <span className="flex items-center gap-1.5">
-                  <ScrollText className="h-3.5 w-3.5" />
+                  <History className="h-3.5 w-3.5" />
                   {/* leading-relaxed: Khmer subscripts clip in a Latin line box. */}
                   <span className="leading-relaxed">{T('field_history', 'Records')}</span>
                 </span>
@@ -380,7 +381,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
               // showing them twice.
               // Supplier is the one row here that is a copyable product
               // field; SKU is an identifier and description is prose.
-              { label: T('label_supplier', 'Supplier'), value: p.supplier, copyable: true },
+              { label: T('label_supplier', 'Supplier'), value: canViewSupplier(user) ? p.supplier : undefined, copyable: true },
               { label: T('label_description', 'Description'), value: p.description },
             ] as Array<{ label: string; value?: string; copyable?: boolean }>).filter((row) => row.value).map((row) => (
               <div key={row.label} className="flex gap-2 text-sm">
@@ -395,7 +396,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
               <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">{T('performance', 'Performance')} ({T('net_of_returns', 'net of returns')})</div>
               {figuresError != null ? (
                 <div role="alert" className="ui-error flex items-center justify-between gap-2">
-                  <span className="min-w-0 flex-1 leading-relaxed">{figuresError || T('failed_to_load_data', 'Not loaded')}</span>
+                  <span className="min-w-0 flex-1 leading-relaxed"><Sentences text={figuresError || T('failed_to_load_data', 'Not loaded')} /></span>
                   <button
                     type="button"
                     className={toolbarIconButtonClassName}
@@ -403,7 +404,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
                     aria-label={T('retry', 'Retry')}
                     title={T('retry', 'Retry')}
                   >
-                    <RotateCcw className="h-4 w-4" />
+                    <RefreshCw className="h-4 w-4" />
                   </button>
                 </div>
               ) : figuresLoading || !figures ? (
@@ -452,7 +453,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
               <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">{T('batches', 'Received dates')}</div>
               {lotsError != null ? (
                 <div role="alert" className="ui-error flex items-center justify-between gap-2">
-                  <span className="min-w-0 flex-1 leading-relaxed">{lotsError || T('failed_to_load_data', 'Not loaded')}</span>
+                  <span className="min-w-0 flex-1 leading-relaxed"><Sentences text={lotsError || T('failed_to_load_data', 'Not loaded')} /></span>
                   <button
                     type="button"
                     className={toolbarIconButtonClassName}
@@ -460,7 +461,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
                     aria-label={T('retry', 'Retry')}
                     title={T('retry', 'Retry')}
                   >
-                    <RotateCcw className="h-4 w-4" />
+                    <RefreshCw className="h-4 w-4" />
                   </button>
                 </div>
               ) : lotsLoading ? (
@@ -529,7 +530,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
               onClick={() => { onClose(); onAdjust(p) }}
               className={`btn-primary ${TOOLBAR_BUTTON_BASE} min-w-0 flex-1 sm:flex-none`}
             >
-              <SlidersHorizontal className="h-4 w-4 shrink-0" />
+              <Boxes className="h-4 w-4 shrink-0" />
               <span className="truncate">{T('adjust_stock', 'Adjust Stock')}</span>
             </button>
           ) : null}

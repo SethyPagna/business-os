@@ -8,7 +8,7 @@ import type { ChooserColumn } from '../../shared/ColumnChooser.tsx'
 import { COLUMN_STORAGE_PREFIX, defaultVisibleColumns, parseStoredColumns, type TableColumnDef } from '../../shared/columnPreferences.ts'
 
 export type ProductColumnKey =
-  | 'barcode' | 'category' | 'brand' | 'unit' | 'stock' | 'selling' | 'wholesale' | 'supplier'
+  | 'category' | 'stock' | 'price' | 'supplier'
   | 'cost' | 'margin' | 'sku' | 'discount' | 'lots' | 'lowStock' | 'description' | 'updated'
 
 // `label` is the LANGUAGE-PACK KEY for the header and the chooser entry.
@@ -18,22 +18,22 @@ export interface ProductColumn extends TableColumnDef {
   align: 'left' | 'right'
   /** Only users who may see acquisition costs get the column at all. */
   requiresCost?: boolean
+  /** Only users who may see a product's supplier get the column at all. */
+  requiresSupplier?: boolean
   /** Shown read-only with a lock until the user may edit it. */
   lock?: 'price' | 'supplier'
 }
 
 export const PRODUCT_COLUMNS: readonly ProductColumn[] = [
-  { key: 'barcode', label: 'barcode', widthRem: 9, align: 'left' },
+  // Brand and barcode are a line above the name, the unit stands with the stock figure, and Price holds selling over wholesale.
   { key: 'category', label: 'category', widthRem: 8, align: 'left' },
-  { key: 'brand', label: 'brand', widthRem: 7, align: 'left' },
-  { key: 'unit', label: 'unit', widthRem: 4.5, align: 'left' },
-  { key: 'stock', label: 'stock', widthRem: 6, align: 'right' },
-  { key: 'selling', label: 'selling_price_label', widthRem: 6.5, align: 'right', lock: 'price' },
-  { key: 'wholesale', label: 'wholesale_price', widthRem: 6, align: 'right', lock: 'price' },
-  { key: 'supplier', label: 'supplier', widthRem: 8, align: 'left', lock: 'supplier' },
+  { key: 'stock', label: 'stock', widthRem: 7, align: 'right' },
+  { key: 'price', label: 'price', widthRem: 7, align: 'right', lock: 'price', replaces: ['selling', 'wholesale'] },
   { key: 'cost', label: 'cost', widthRem: 5.5, align: 'right', requiresCost: true },
-  { key: 'margin', label: 'margin', widthRem: 5, align: 'right', requiresCost: true },
-  { key: 'sku', label: 'sku', widthRem: 7, align: 'left', defaultVisible: false },
+  { key: 'supplier', label: 'supplier', widthRem: 8, align: 'left', lock: 'supplier', requiresSupplier: true },
+  // Wide enough for its name beside the Columns button: it is the last heading by default.
+  { key: 'margin', label: 'margin', widthRem: 8, align: 'right', requiresCost: true },
+  { key: 'sku',label: 'sku', widthRem: 7, align: 'left', defaultVisible: false },
   { key: 'discount', label: 'discount', widthRem: 7, align: 'left', defaultVisible: false },
   { key: 'lots', label: 'batches', widthRem: 11, align: 'left', defaultVisible: false },
   { key: 'lowStock', label: 'low_stock_threshold', widthRem: 6, align: 'right', defaultVisible: false },
@@ -54,9 +54,9 @@ export function isProductColumnLocked(column: ProductColumn, access: { canEditPr
   return false
 }
 
-/** What this user may be offered. Cost and Margin do not exist for a user without cost access. */
-export function productColumnsFor(options: { canViewCosts: boolean }): ProductColumn[] {
-  return PRODUCT_COLUMNS.filter((column) => options.canViewCosts || !column.requiresCost)
+/** What this user may be offered. Cost and Margin do not exist without cost access, nor Supplier without "View supplier". */
+export function productColumnsFor(options: { canViewCosts: boolean; canViewSupplier?: boolean }): ProductColumn[] {
+  return PRODUCT_COLUMNS.filter((column) => (options.canViewCosts || !column.requiresCost) && (options.canViewSupplier === true || !column.requiresSupplier))
 }
 
 /** Per-user AND per-device (localStorage), so one person's choice never reaches another sign-in. */
@@ -149,7 +149,7 @@ export function buildStockCellModel(
 export function productChooserColumns(columns: readonly ProductColumn[], t: (key: string) => string): ChooserColumn[] {
   return [
     { key: 'image', label: t('image'), required: true },
-    { key: 'name', label: t('product_name'), required: true },
+    { key: 'name', label: t('product'), required: true },
     ...columns.map((column) => ({ key: column.key, label: t(column.label) })),
   ]
 }

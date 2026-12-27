@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import Repeat from 'lucide-react/dist/esm/icons/repeat.js'
@@ -47,7 +48,7 @@ export default function ReplacementChoiceList({ items, loading, failed, canTakeB
   if (failed) {
     return (
       <div role="alert" className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
-        <span className="min-w-0 flex-1">{tr('return_cancel_replacement_load_failed', 'The replacement items could not be checked. Try again, or apply and the server will ask.', 'មិនអាចពិនិត្យទំនិញជំនួសបានទេ។ សូមសាកម្ដងទៀត ឬអនុវត្ត ហើយម៉ាស៊ីនមេនឹងសួរ។')}</span>
+        <span className="min-w-0 flex-1"><Sentences text={tr('return_cancel_replacement_load_failed', 'The replacement items could not be checked. Try again, or apply and the server will ask.', 'មិនអាចពិនិត្យទំនិញជំនួសបានទេ។ សូមសាកម្ដងទៀត ឬអនុវត្ត ហើយម៉ាស៊ីនមេនឹងសួរ។')} /></span>
         <button type="button" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-amber-100 disabled:opacity-50 dark:hover:bg-amber-800/40" disabled={disabled}
           onClick={onRetry} aria-label={tr('retry', 'Retry', 'សាកល្បងម្តងទៀត')} title={tr('retry', 'Retry', 'សាកល្បងម្តងទៀត')}>
           <RefreshCw className="h-4 w-4" aria-hidden="true" />
@@ -90,13 +91,13 @@ export default function ReplacementChoiceList({ items, loading, failed, canTakeB
               </ul>
             ) : null}
             {!canTakeBack ? (
-              <p className="text-xs text-emerald-800 dark:text-emerald-200">{tr('return_cancel_replacement_need_add', 'Taking replacement items back needs permission to add returns. They stay with the customer.', 'ការយកទំនិញជំនួសមកវិញត្រូវការសិទ្ធិបន្ថែមការប្រគល់មកវិញ។ ទំនិញនៅជាមួយអតិថិជន។')}</p>
+              <p className="text-xs text-emerald-800 dark:text-emerald-200"><Sentences text={tr('return_cancel_replacement_need_add', 'Taking replacement items back needs permission to add returns. They stay with the customer.', 'ការយកទំនិញជំនួសមកវិញត្រូវការសិទ្ធិបន្ថែមការប្រគល់មកវិញ។ ទំនិញនៅជាមួយអតិថិជន។')} /></p>
             ) : null}
             {answer.cancel && !ready ? (
               <p role="alert" className="ui-error-field">{tr('return_cancel_replacement_pick_one', 'Tick at least one replacement item, or untick the box to keep them all.', 'សូមធីកទំនិញជំនួសយ៉ាងហោចណាស់មួយ ឬដោះធីកប្រអប់ដើម្បីទុកទាំងអស់។')}</p>
             ) : null}
             {locked ? (
-              <p className="text-xs text-emerald-800 dark:text-emerald-200">{tr('return_cancel_replacement_taken', 'These items are already returned. Apply again to finish the cancel.', 'ទំនិញទាំងនេះបានប្រគល់មកវិញរួចហើយ។ អនុវត្តម្ដងទៀតដើម្បីបញ្ចប់ការបោះបង់។')}</p>
+              <p className="text-xs text-emerald-800 dark:text-emerald-200"><Sentences text={tr('return_cancel_replacement_taken', 'These items are already returned. Apply again to finish the cancel.', 'ទំនិញទាំងនេះបានប្រគល់មកវិញរួចហើយ។ អនុវត្តម្ដងទៀតដើម្បីបញ្ចប់ការបោះបង់។')} /></p>
             ) : null}
           </div>
         )

@@ -11,7 +11,7 @@ import {
 import { hasSuspiciousCatalogText } from '../lib/catalogText'
 import { getBuildStamp } from '../lib/buildStamp'
 import { getPlanLimits, resolvePlanTier } from '../lib/planTier'
-import { planHasFeature } from '../lib/productPlan'
+import { planHasFeature, planUnreadable } from '../lib/productPlan'
 import { evaluateCronHealth, parseRotationState, CRON_STATE_KEY, CRON_HEAVY_STATE_KEY, CRON_HEAVY_TICK_MS, CRON_ROTATION_TICK_MS } from '../lib/cronRotation'
 import { ROTATION_STEP_IDS, HEAVY_STEP_IDS, HEAVY_STEP_INTERVAL_MS } from '../lib/cronStepIds'
 import type { Env } from '../index'
@@ -112,6 +112,8 @@ app.get('/cron-health', async (c) => {
       pending: rotation.pending || heavy.pending,
       steps: [...rotation.steps, ...heavy.steps].map((row) => (stepNotInPlan(c.env, row.id) ? { ...row, lastOkAt: null, notInPlan: true } : row)),
       heavy: { stateUpdatedAt: heavy.stateUpdatedAt, stale: heavy.stale },
+      // "Plan unreadable": the stored grant cannot be used, so the shop is refused nothing it says.
+      ...(planUnreadable(c.env) ? { planUnreadable: true } : {}),
     })
   } catch (error) {
     // The detail stays in the Worker log; the response carries nothing from the database or runtime.

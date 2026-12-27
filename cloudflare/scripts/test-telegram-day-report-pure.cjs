@@ -433,7 +433,7 @@ check('is_active = 0 still excludes a product from /stock entirely', !stockMsg.i
 check('a product above both thresholds is not listed', !stockMsg.includes('Healthy item'))
 check('/inventory counts only the active catalogue (14 qualifying + 1 healthy = 15), never the inactive row',
   /Product count\/[^\n]*: 15$/m.test(inventoryMsg) && /Units on hand\/[^\n]*: 124$/m.test(inventoryMsg)
-  && /Low stock\/[^\n]*: 8$/m.test(inventoryMsg) && /Out of stock\/[^\n]*: 6$/m.test(inventoryMsg))
+  && /Low stock\/[^\n]*: 8$/m.test(inventoryMsg) && /No stock\/[^\n]*: 6$/m.test(inventoryMsg))
 
 // The section shape itself (Sep 23 2026): a title line, then
 // `=====<title>=====` headers -- no drawn rule, no number and no `•` row
@@ -497,7 +497,7 @@ check('all three /inventory renderings carry the same number of sections',
 // them back.
 for (const [name, msg] of [['/stock', stockMsg], ['/inventory', inventoryMsg]]) {
   check(`${name}: the retired pointer sentence stays out`, !msg.includes('▸'))
-  check(`${name}: the retired combined health line stays out`, !/Low stock:.*Out of stock:/.test(msg))
+  check(`${name}: the retired combined health line stays out`, !/Low stock:.*No stock:/.test(msg))
 }
 console.log('PASS /stock and /inventory: `=====` sections, a real LIMIT 12, strict order with a positive control, all three language modes')
 

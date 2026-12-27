@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useState } from 'react'
 import { supplierDisplay } from '../../utils/supplierDisplay.ts'
 import Modal from '../shared/Modal.tsx'
@@ -237,7 +238,7 @@ function GroupReviewCard({ group, choice, choicesFrozen, authority, onChoice, t 
                   {lotRows.map((lot) => (
                     <div key={`${lot.batch_id}-${lot.branch_id}`} className="rounded bg-gray-100 p-1.5 dark:bg-zinc-800">
                       {tr('batch', 'Received date')} {batchDisplayLabel({ id: lot.batch_id, lot_code: lot.lot_code || lot.batch_key || null, received_at: lot.received_at || null }, tr('batch', 'Received date'))} · {lot.branch_id == null ? tr('unknown', 'Unknown') : (stockRows.find((row) => row.branch_id === lot.branch_id)?.branch_name || `#${lot.branch_id}`)} · {lot.quantity ?? tr('unknown', 'Unknown')}
-                      <br />{tr('supplier', 'Supplier')}: {supplierDisplay(lot.supplier_name, tr)} · {tr('received_date', 'Received date')}: {lot.received_at || tr('unknown', 'Unknown')} · {tr('expiry_date', 'Expiry date')}: {lot.expiry_date || tr('unknown', 'Unknown')}
+                      <br />{lot.supplier_name === undefined ? null : <>{tr('supplier', 'Supplier')}: {supplierDisplay(lot.supplier_name, tr)} · </>}{tr('received_date', 'Received date')}: {lot.received_at || tr('unknown', 'Unknown')} · {tr('expiry_date', 'Expiry date')}: {lot.expiry_date || tr('unknown', 'Unknown')}
                       <br />{tr('selected_conflict_received_quantity', 'Received quantity')}: {lot.received_quantity ?? tr('unknown', 'Unknown')}{canViewCosts ? <> · {tr('selected_conflict_received_cost', 'Received cost')}: {optionalMoney(lot.received_cost_usd ?? lot.unit_cost_usd, fmtUSD, tr('unknown', 'Unknown'))}</> : null}
                       <br />{tr('selected_conflict_payment_status', 'Payment status')}: {lot.payment_status || tr('unknown', 'Unknown')} · {tr('due_date', 'Due date')}: {lot.credit_due_date || tr('unknown', 'Unknown')} · {lot.is_active ? tr('active', 'Active') : tr('inactive', 'Inactive')}
                     </div>
@@ -272,7 +273,7 @@ function GroupReviewCard({ group, choice, choicesFrozen, authority, onChoice, t 
             <GroupSourceSelect label={tr('brand', 'Brand')} field="brand_source_id" ids={group.options.brand_source_ids} group={group} choice={choice} disabled={disabled} onChoice={onChoice} t={t} />
             <GroupSourceSelect label={tr('unit', 'Unit')} field="unit_source_id" ids={group.options.unit_source_ids} group={group} choice={choice} disabled={disabled} onChoice={onChoice} t={t} />
           </div>
-          <p className="text-[11px] text-blue-800 dark:text-blue-200">{tr('selected_conflict_source_only_note', 'Choose an existing product as the source for each field. Manual barcode editing is not part of this review.')}</p>
+          <p className="text-[11px] text-blue-800 dark:text-blue-200"><Sentences text={tr('selected_conflict_source_only_note', 'Choose an existing product as the source for each field. Manual barcode editing is not part of this review.')} /></p>
           <GroupMoneyRows group={group} authority={authority} frozen={choicesFrozen} t={t} />
           <div className="space-y-0.5 text-[11px] text-gray-600 dark:text-gray-300">
             {group.stock.projected_by_branch.map((row) => <div key={row.branch_id}>{row.branch_name || `#${row.branch_id}`}: {row.quantity}</div>)}
@@ -318,11 +319,11 @@ function RemovalReviewCard({ removal, t }: {
         <div className="rounded-lg bg-gray-50 p-2 dark:bg-zinc-900">
           <p className="font-semibold">{tr('selected_conflict_lots', 'Received dates')}</p>
           {removal.batches.length ? removal.batches.map((batch, index) => (
-            <p key={index}>{String(batch.lot_code || batch.batch_key || `#${batch.id || '?'}`)} · {supplierDisplay(batch.supplier_name, tr)} · {String(batch.received_at || tr('unknown', 'Unknown'))} · {String(batch.expiry_date || tr('unknown', 'Unknown'))}</p>
+            <p key={index}>{String(batch.lot_code || batch.batch_key || `#${batch.id || '?'}`)}{batch.supplier_name === undefined ? null : <> · {supplierDisplay(batch.supplier_name, tr)}</>} · {String(batch.received_at || tr('unknown', 'Unknown'))} · {String(batch.expiry_date || tr('unknown', 'Unknown'))}</p>
           )) : <p>{tr('selected_conflict_no_lots', 'No received dates')}</p>}
         </div>
       </div>
-      <p className="mt-2 text-[11px] text-rose-700 dark:text-rose-300">{tr('selected_conflict_remove_effect', 'This clears current stock and deactivates the product while preserving transaction and history records. Undo restores the same product identity.')}</p>
+      <p className="mt-2 text-[11px] text-rose-700 dark:text-rose-300"><Sentences text={tr('selected_conflict_remove_effect', 'This clears current stock and deactivates the product while preserving transaction and history records. Undo restores the same product identity.')} /></p>
     </section>
   )
 }
@@ -384,7 +385,8 @@ export function SelectedConflictGroupReviewModal({
       }}
       label={tr('actions', 'Actions')}
       t={t}
-      layout="centered"
+      compact
+      rangeAsPageSize
       editablePageInput={false}
       className={working ? 'pointer-events-none opacity-50' : ''}
     />
@@ -404,7 +406,7 @@ export function SelectedConflictGroupReviewModal({
       >
         <div className="space-y-3">
           <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900 dark:border-blue-900/50 dark:bg-blue-950/30 dark:text-blue-100">
-            <p>{tr('selected_conflict_group_review_intro', 'This is one server-saved review for every selected merge and independent removal. Inspect every page before applying.')}</p>
+            <p><Sentences text={tr('selected_conflict_group_review_intro', 'This is one server-saved review for every selected merge and independent removal. Inspect every page before applying.')} /></p>
             <p className="mt-1 text-xs font-medium">{tr('selected_conflict_one_confirmation_notice', 'After every page and choice is complete, one confirmation applies the frozen review through bounded resumable steps.')}</p>
           </div>
           <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-5">
@@ -435,7 +437,7 @@ export function SelectedConflictGroupReviewModal({
               <strong>{applyError.code === 'review_reversed' ? tr('selected_conflict_review_reversed', 'Review reversed') : tr('selected_conflict_apply_interrupted', 'Apply stopped')}</strong>
               <p>{applyError.message}</p>
               {applyError.code === 'review_reversed' ? <p className="mt-1">{tr('selected_conflict_review_reversed_help', 'Redo the visible group action from History or close this review and start a new one.')}</p> : null}
-              {unknownOutcome ? <p className="mt-1">{tr('selected_conflict_unknown_outcome', 'The last request may have committed. Resume uses the same review receipt and request ID.')}</p> : null}
+              {unknownOutcome ? <p className="mt-1"><Sentences text={tr('selected_conflict_unknown_outcome', 'The last request may have committed. Resume uses the same review receipt and request ID.')} /></p> : null}
             </div>
           ) : null}
 

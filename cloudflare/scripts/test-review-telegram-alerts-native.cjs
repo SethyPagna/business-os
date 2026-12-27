@@ -1298,7 +1298,7 @@ async function main() {
       await reset()
       // The approval also moves stock, and the stock writers send their own message: only the review alerts are counted here.
       const reviewCalls = async () => (await H.tg.calls()).filter(call => /Review (requested|approved|rejected)/.test(String(call.body && call.body.text)))
-      const submit = (requestId, lines) => H.api('POST', '/api/inventory-checks/submissions', { branchId: 1, requestId, lines }, { as: 'counter' })
+      const submit = (requestId, lines) => H.api('POST', '/api/inventory-checks/submissions', require('./harness/explained-counts.cjs')({ branchId: 1, requestId, lines }), { as: 'counter' })
       const made = await submit('count-alert-submit-1', [{ productId: first, countedQuantity: 3, seenQuantity: 5, checked: false }, { productId: second, countedQuantity: 5, seenQuantity: 5, checked: true }])
       t.eq('submitted', made.status, 201)
       const created = only(await reviewCalls(), t, 'created')
@@ -1330,7 +1330,7 @@ async function main() {
       await reset()
       t.eq('a count of the product waits', (await submit('count-alert-submit-4', [{ productId: third, countedQuantity: 3, seenQuantity: 5, checked: false }])).status, 201)
       await reset()
-      const newer = await H.api('POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: 'count-alert-submit-5', lines: [{ productId: third, countedQuantity: 2, seenQuantity: 5, checked: false }] }, { as: 'approver' })
+      const newer = await H.api('POST', '/api/inventory-checks/submissions', require('./harness/explained-counts.cjs')({ branchId: 1, requestId: 'count-alert-submit-5', lines: [{ productId: third, countedQuantity: 2, seenQuantity: 5, checked: false }] }), { as: 'approver' })
       t.eq('a newer count of the same product replaces it', newer.status, 201)
       const afterReplace = await reviewCalls()
       t.eq('two reviews are announced: the newer count requested, the older one replaced', afterReplace.map(call => /Review requested/.test(String(call.body.text)) ? 'requested' : 'rejected').sort(), ['rejected', 'requested'])

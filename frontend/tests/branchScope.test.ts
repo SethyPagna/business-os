@@ -305,7 +305,7 @@ await runTest('Dashboard: the branch card and its export entry come from the bra
 
 await runTest('Reports: the branch filter keeps the retired branch (labelled), and the Branches view follows the rows', () => {
   const hub = src('components', 'sales', 'ReportsHub.tsx')
-  assert.match(hub, /showsBranchHistoryFilter\(branchRows\) \? <AppSelect value=\{branchFilter\}/)
+  assert.match(hub, /showsBranchHistoryFilter\(branchRows\) \? \[pickRow\('branch'/)
   assert.match(hub, /branchHistoryLabel\(branch, trh\('inactive', 'Inactive'\)\)/)
   assert.match(hub, /\.\.\.\(branchRows \?\? \[\]\)\.map/, 'every row, active or not, is offered')
   assert.match(hub, /branchComparison: branchRows === null \|\| showsBranchHistoryFilter\(branchRows\)/)
@@ -372,7 +372,7 @@ await runTest('create stock tab displays the settled sole branch without a dropd
 })
 
 const availability = await load('components/shared/AvailabilityFilterOptions.tsx') as {
-  buildAvailabilityFilterSection: (props: Record<string, unknown>) => { summary: string; render: () => React.ReactNode }
+  buildAvailabilityFilterSection: (props: Record<string, unknown>) => { summary: string; parts: Array<{ label: string; options: Array<{ label: string; active: boolean }> }> }
 }
 await runTest('Availability renders the sole branch and preserves selected scope in EN/KM', () => {
   for (const branchWord of ['Branch', 'សាខា']) {
@@ -381,9 +381,8 @@ await runTest('Availability renders the sole branch and preserves selected scope
       branches: [{ id: 1, name: 'Current Shop' }], branchFilter: '1', setBranchFilter() {},
       stockFilter: 'all', setStockFilter() {}, groupFilter: 'all', setGroupFilter() {},
     })
-    const html = quietLayoutEffectWarning(() => renderToStaticMarkup(section.render()))
-    assert.match(html, /Current Shop/)
-    assert.ok(html.includes(branchWord))
+    const branch = section.parts.find((part) => part.label === branchWord)!
+    assert.deepEqual(branch.options.filter((option) => option.active).map((option) => option.label), ['Current Shop'])
     assert.equal(section.summary, 'Current Shop')
   }
 })

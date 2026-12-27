@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Modal from '../shared/Modal'
 import StatsRangeRow from '../shared/StatsRangeRow.tsx'
@@ -119,7 +120,7 @@ export default function DeliveryContactReportModal({ contactId, contactName, t, 
 
         {error ? (
           <div className="ui-error">
-            {error}
+            <Sentences text={error} />
             <button type="button" className="ml-2 font-medium underline underline-offset-2" onClick={() => load()}>{tr(t, 'try_again', 'Try again')}</button>
           </div>
         ) : loading ? (
@@ -158,7 +159,7 @@ export default function DeliveryContactReportModal({ contactId, contactName, t, 
             ) : null}
             {showsCourierCost(row) && (row.actual_cost_count ?? 0) < row.deliveries ? (
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {tr(t, 'delivery_cost_partial_hint', 'Some deliveries have no actual delivery cost. Totals include recorded costs only; missing costs are not zero.')}
+                <Sentences text={tr(t, 'delivery_cost_partial_hint', 'Some deliveries have no actual delivery cost. Totals include recorded costs only; missing costs are not zero.')} />
               </p>
             ) : null}
           </>

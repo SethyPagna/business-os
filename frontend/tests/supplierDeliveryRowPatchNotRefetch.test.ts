@@ -71,12 +71,12 @@ runTest('SuppliersTab: patchSupplierRow exists and merges the write response ove
 })
 
 runTest('SuppliersTab: an update patches in place, gated on useUpdate (not just `selected`)', () => {
-  assert.match(suppliers, /if \(useUpdate && result && typeof result === 'object'\) \{\s*const patched = patchSupplierRow\(suppliers, \(selected as \{ id: number \| string \}\)\.id, result as Record<string, unknown>\)/, 'the patch call must gate on useUpdate so a rename-copy (selected truthy, but a NEW row was created) still falls through to the full load()')
+  assert.match(suppliers, /if \(useUpdate && !folded && result && typeof result === 'object'\) \{\s*const patched = patchSupplierRow\(suppliers, \(selected as \{ id: number \| string \}\)\.id, result as Record<string, unknown>\)/, 'the patch call must gate on useUpdate so a rename-copy (selected truthy, but a NEW row was created) still falls through to the full load()')
   assert.match(suppliers, /if \(patched\) \{\s*setSuppliers\(patched\)\s*\} else \{\s*await load\(\{ silent: true, label: 'Suppliers after save' \}\)\s*\}/)
 })
 
 runTest('SuppliersTab: create (and rename-copy) still runs the full load', () => {
-  const gateIndex = suppliers.indexOf("if (useUpdate && result && typeof result === 'object')")
+  const gateIndex = suppliers.indexOf("if (useUpdate && !folded && result && typeof result === 'object')")
   const tail = suppliers.slice(gateIndex, gateIndex + 700)
   assert.match(tail, /\} else \{\s*await load\(\{ silent: true, label: 'Suppliers after save' \}\)\s*\}/)
 })

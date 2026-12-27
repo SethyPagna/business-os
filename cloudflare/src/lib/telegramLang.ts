@@ -249,7 +249,7 @@ const LABELS = {
   activeProducts: { en: 'Product count', km: 'ចំនួនផលិតផល' },
   unitsOnHand: { en: 'Units on hand', km: 'ឯកតាក្នុងស្តុក' },
   lowStock: { en: 'Low stock', km: 'ស្តុកទាប', localizeValue: true },
-  outOfStock: { en: 'Out of stock', km: 'អស់ស្តុក', localizeValue: true },
+  outOfStock: { en: 'No stock', km: 'អស់ស្តុក', localizeValue: true },
   cashiers: { en: 'Cashiers', km: 'អ្នកគិតប្រាក់' },
   latestReceipts: { en: 'Latest receipts', km: 'វិក្កយបត្រចុងក្រោយ' },
   yourChatId: { en: 'This chat id', km: 'លេខឆាតនេះ' },
@@ -430,7 +430,7 @@ const HEADINGS = {
   // A sale took a product across its low or out-of-stock threshold (owner, 6 Oct 2026; lib/stockCrossingAlert.ts).
   // The Khmer is the packs' own `low_stock` and `out_of_stock`.
   '⚠️ Low stock': 'ស្តុកទាប',
-  '🛑 Out of stock': 'អស់ស្តុក',
+  '🛑 No stock': 'អស់ស្តុក',
 } as const
 /** Exported for the pure test. */
 export const TELEGRAM_HEADINGS: Record<string, string> = HEADINGS
@@ -893,7 +893,7 @@ export const TELEGRAM_COMMANDS: readonly CommandDoc[] = [
   },
   {
     command: '/stock', icon: '📦',
-    en: 'Low and out of stock',
+    en: 'Low stock and no stock',
     km: 'ស្តុកទាប និងអស់ស្តុក',
   },
   {

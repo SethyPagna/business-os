@@ -3986,6 +3986,15 @@ const APPLIERS: Record<string, UndoApplierDef> = {
   [CUSTOMER_GENDER_RESTORATION_KIND]: { permission: 'contacts', action: 'edit', run: replayCustomerGenderRestoration },
   // 6.0.992 update of a locked return's money details: full Returns access with Edit, checked again inside the replay.
   [RETURN_LEGACY_CONVERT_KIND]: { permission: 'returns', action: 'edit', run: replayLegacyReturnConversion },
+  // Set Out of Stock (lib/stockClear.ts): every unit goes back to its own date, or all are taken again.
+  'stock.clear': {
+    permission: 'inventory', action: 'adjust',
+    run: async (payload, ctx) => {
+      if (!ctx.user || !ctx.historyId) throw new UndoConflictError('Stock correction history context is required.')
+      const { replayStockClear } = await import('./stockClear')
+      await replayStockClear(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload)
+    },
+  },
   // Scoped Set (lib/stockLotAdjustment.ts): the server moves exactly the
   // recorded lot and branch delta of one generation and refuses 409 when the
   // lot or branch can no longer cover it.
@@ -4507,6 +4516,21 @@ const APPLIERS: Record<string, UndoApplierDef> = {
       const productId = await replayProductConflictMark(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, canEditAcquisitionCosts(ctx.user), ctx.direction, payload)
       await bumpChange(ctx, ['products'])
       await announceChange(ctx, 'products', { action: 'update', id: productId })
+    },
+  },
+  // Filled brands or categories (lib/productFillDetails.ts). The payload holds each product's fields before and after; a later change to
+  // any of them refuses the whole replay. Same right as the fill itself.
+  'product.fill_details': {
+    permission: 'products',
+    action: 'manage_lookups',
+    run: async (payload, ctx) => {
+      if (!ctx.user) throw new UndoConflictError('The signed-in user is required to replay this action.')
+      const { BRAND_LIBRARY_CHANGED, replayProductFill } = await import('./productFillDetails')
+      const { actorId } = await import('./actorSnapshot')
+      const ids = await replayProductFill(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, ctx.direction, payload)
+      await bumpChange(ctx, payload.library ? ['products', 'settings'] : ['products'])
+      await announceChange(ctx, 'products', { action: 'update', id: ids[0] })
+      if (payload.library) await announceChange(ctx, 'settings', BRAND_LIBRARY_CHANGED)
     },
   },
   // Payload shape: { applier: 'supplier.backfill', snapshot_id }. The snapshot

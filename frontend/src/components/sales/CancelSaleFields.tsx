@@ -2,6 +2,7 @@
 // fee -- shared by the single-sale dialog and every row of the bulk review, so
 // the two can never ask different questions.
 import { rielCashAmountValid } from '../../utils/saleStatusResolution.ts'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
 
 export type CancelReason = 'mistake' | 'buyer_refused' | 'other'
 
@@ -52,11 +53,12 @@ export default function CancelSaleFields({ value, onChange, disabled = false, wi
   tr: Translate
 }) {
   const noteRequired = value.cancel_reason === 'other'
-  const noteLabel = noteRequired ? tr('cancel_note_required', 'What happened? (required)') : tr('cancel_note_placeholder', 'Optional details')
-  const feeLabel = tr('cancel_lost_fee', 'Money lost on this sale (optional)')
+  const noteLabel = noteRequired ? `${tr('cancel_note_required', 'What happened?')} *` : tr('cancel_note_placeholder', 'Details')
+  const feeLabel = tr('cancel_lost_fee', 'Money lost on this sale')
   return (
     <div className="space-y-2">
-      <div role="radiogroup" aria-label={tr('cancel_reason_label', 'Why is it cancelled?')} className="grid grid-cols-3 gap-1">
+      <div aria-hidden="true" className="text-xs font-medium leading-relaxed text-gray-600 dark:text-gray-300">{tr('cancel_reason_label', 'Why is it cancelled?')}<RequiredMark /></div>
+      <div role="radiogroup" aria-required="true" aria-label={tr('cancel_reason_label', 'Why is it cancelled?')} className="grid grid-cols-3 gap-1">
         {REASONS.map(([reason, key, fallback]) => (
           <button
             key={reason}

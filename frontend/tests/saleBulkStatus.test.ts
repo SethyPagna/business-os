@@ -36,16 +36,16 @@ const run = async(status:string,extra?:Record<string,unknown>|null,confirmed?:bo
 await run('completed')
 assert.ok(statusPrompt);assert.equal(calls.length,0)
 selected[0].updated_at='background-refresh'
-await run('completed',{skip_stock:true},true)
-assert.equal(calls.length,1);assert.equal(calls[0].skip_stock,true)
+await run('completed',null,true)
+assert.equal(calls.length,1);assert.ok(!('skip_stock' in calls[0]),'the retired tick is never sent')
 assert.equal((calls[0].items as Array<{expected_updated_at:string}>)[0].expected_updated_at,'v1')
 assert.equal(loads,1);assert.equal(historyLoads,1)
 assert.ok(selection instanceof Set && selection.size===0)
 assert.match(notices.at(-1)!,/Updated 1 sales; 1 unchanged/)
-console.log('PASS confirmation freezes displayed states; one request retains skip; exact counts and one refresh')
+console.log('PASS confirmation freezes displayed states; one request with no skip flag; exact counts and one refresh')
 
 reject=true;selection='retained';loads=0;historyLoads=0;calls=[]
-await run('completed',{skip_stock:true},true)
+await run('completed',null,true)
 const retryId=calls[0].client_request_id
 const originalBody=JSON.stringify(calls[0])
 // Normal reopen after websocket refresh must not create another request.
@@ -89,6 +89,14 @@ console.log('PASS 50-row selection blocked before confirmation; 25 rows can conf
   assert.equal((context.pendingBulkRequest as Record<string, unknown> | null)?.client_request_id, frozenId, 'a refused Retry proves nothing about the earlier send')
   context.savePendingBulkRequest(null)
   console.log('PASS a refused first bulk send is released and reloaded; unknown and retried sends stay frozen')
+  // A request saved before the update can carry the retired tick: the Worker refuses it, so the Retry card must go.
+  refuse = Error('lost')
+  await run('completed', null, true)
+  assert.ok(context.pendingBulkRequest)
+  refuse = Object.assign(Error('Stock cannot be left out of a status change. Nothing was changed.'), { status: 400, code: 'sale_skip_stock_retired' })
+  await run('completed', null, true, true)
+  assert.equal(context.pendingBulkRequest, null, 'a refused saved request is cleared')
+  console.log('PASS a saved request refused as sale_skip_stock_retired is cleared')
 }
 
 const transport=fs.readFileSync(path.join(root,'src/api/salesTransport.ts'),'utf8')

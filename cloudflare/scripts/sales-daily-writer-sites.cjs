@@ -28,6 +28,8 @@ module.exports = {
   'src/lib/importRetention.ts DYNAMIC delete': 'no kernel table: import staging retention -- never names a kernel table',
   'src/lib/inventoryCheckSessions.ts DYNAMIC update': 'no kernel table: inventory check sessions -- never names a kernel table',
   'src/lib/legacySubtotalRepair.ts sales update': 'edit: legacy subtotal repair -- revision trigger on the sale',
+  'src/lib/moveCapture.ts DYNAMIC delete': 'no kernel table: the change capture deletes only from its own key map and gap list, named by constants (_move_key, _move_gap), also inside the trigger text it creates -- never names a kernel table',
+  'src/lib/moveCapture.ts DYNAMIC insert': 'no kernel table: the change capture inserts only into its own tables, named by constants (_move_route, _move_log, _move_key, _move_gap), also inside the trigger text it creates -- never names a kernel table',
   'src/lib/productWrites.ts DYNAMIC insert': 'no kernel table: product row writes (every caller passes the products table; checked by grep) -- never names a kernel table',
   'src/lib/productWrites.ts DYNAMIC update': 'no kernel table: product row writes (every caller passes the products table; checked by grep) -- never names a kernel table',
   'src/lib/returnBulkAction.ts returns update': 'returns: cancel and restore, replacement-sale credit -- revision triggers on the return and the sale',

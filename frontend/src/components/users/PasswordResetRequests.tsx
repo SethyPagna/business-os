@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import KeyRound from 'lucide-react/dist/esm/icons/key-round.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
@@ -114,7 +115,7 @@ export default function PasswordResetRequests({ t, notify, refreshKey, onReset }
         <span className="min-w-0 break-words">{tr(t, 'password_reset_requests_title', 'Password reset requests')}</span>
       </div>
       {error ? <div role="alert" className="ui-error flex items-center gap-2">
-        <span className="min-w-0 flex-1 break-words">{error}</span>
+        <span className="min-w-0 flex-1 break-words"><Sentences text={error} /></span>
         <button type="button" className="btn-secondary min-h-11 min-w-11 shrink-0" aria-label={tr(t, 'retry', 'Retry')} title={tr(t, 'retry', 'Retry')} onClick={() => { void load() }}><RefreshCw className="h-4 w-4" aria-hidden="true" /></button>
       </div> : null}
       {requests.map((request) => (

@@ -77,7 +77,7 @@ for (const { key } of cases) assert.ok(/[ក-៿]/.test(packs.km[key]), `km ${ke
 assert.ok(html('en', { qty: 4, product, className: 'font-bold' }).includes('class="stock-qty stock-qty-low font-bold"'))
 // null / undefined quantity prints 0 and is "out", like the server's COALESCE(qty, 0).
 assert.ok(html('en', { qty: null, product }).includes('data-stock-state="out"'))
-assert.equal(html('en', { qty: undefined, product }).replace(/<[^>]*>/g, ''), '0 Out of Stock')
+assert.equal(html('en', { qty: undefined, product }).replace(/<[^>]*>/g, ''), '0 No Stock')
 
 // Settings drive the state: alerts off removes "low"; global mode ignores the product's own number.
 const off: LowStockConfig = { enabled: false, mode: 'product', threshold: 10 }

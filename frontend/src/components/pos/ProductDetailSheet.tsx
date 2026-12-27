@@ -26,6 +26,7 @@ import ProductImage from './ProductImage'
 import CostCalculationFloat from '../shared/CostCalculationFloat.tsx'
 import CostValue from '../shared/CostValue.tsx'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
+import { canViewSupplier } from '../../utils/supplierAccess.ts'
 import { branchStepMatters } from '../../utils/branchScope.ts'
 import SoleBranchLabel from '../shared/SoleBranchLabel.tsx'
 
@@ -738,7 +739,7 @@ export default function ProductDetailSheet({
       onClick={() => confirmPick(row)}
     >
       {pickBlockedReason === 'out_of_stock'
-        ? (t('out_of_stock') || 'Out of stock')
+        ? (t('out_of_stock') || 'No stock')
         : pickBlockedReason === 'received_date'
           ? (t('pick_received_date_first') || 'Pick a received date first')
           : pickButtonLabel}
@@ -809,8 +810,8 @@ export default function ProductDetailSheet({
 
   const sheet = (
     <>
-    <div className={`modal-viewport-safe fixed inset-0 bg-black/50 ${portal ? 'z-[1080]' : 'z-50'} flex items-end sm:items-center justify-center p-0 sm:p-4`} onClick={onClose}>
-      <div className={`bg-white dark:bg-gray-800 rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-md max-h-modal-80 flex flex-col pb-[env(safe-area-inset-bottom)] sm:pb-0 ${posPresentation ? '[&_.btn-primary]:min-h-9 [&_.btn-primary]:px-2 [&_.btn-primary]:py-1.5 [&_.btn-primary]:text-xs [&_.btn-primary]:whitespace-normal [&_.btn-secondary]:min-h-9 [&_.btn-secondary]:px-2 [&_.btn-secondary]:py-1.5 [&_.btn-secondary]:text-xs [&_.btn-secondary]:whitespace-normal [&_button]:min-w-0 [&_button]:break-words' : ''}`} onClick={(event) => event.stopPropagation()}>
+    <div className={`modal-viewport-safe window-close-room fixed inset-0 bg-black/50 ${portal ? 'z-[1080]' : 'z-50'} flex items-end sm:items-center justify-center p-0 sm:p-4`} onClick={onClose}>
+      <div className={`window-close-above bg-white dark:bg-gray-800 rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-md max-h-modal-80 flex flex-col pb-[env(safe-area-inset-bottom)] sm:pb-0 ${posPresentation ? '[&_.btn-primary]:min-h-9 [&_.btn-primary]:px-2 [&_.btn-primary]:py-1.5 [&_.btn-primary]:text-xs [&_.btn-primary]:whitespace-normal [&_.btn-secondary]:min-h-9 [&_.btn-secondary]:px-2 [&_.btn-secondary]:py-1.5 [&_.btn-secondary]:text-xs [&_.btn-secondary]:whitespace-normal [&_button]:min-w-0 [&_button]:break-words' : ''}`} onClick={(event) => event.stopPropagation()}>
         <div className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -827,14 +828,14 @@ export default function ProductDetailSheet({
               {product.sku ? <div className="text-xs text-gray-400 font-mono">{product.sku}</div> : null}
             </div>
           </div>
-          <button type="button" onClick={onClose} aria-label={t('close') || 'Close'} className="flex h-8 w-8 items-center justify-center text-gray-400 hover:text-gray-600">
+          <button type="button" onClick={onClose} aria-label={t('close') || 'Close'} className="window-close">
             <X className="h-4 w-4" />
           </button>
         </div>
         <div className="flex-1 overflow-auto p-4 space-y-2 text-sm">
           {([
             [t('label_category') || 'Category', product.category],
-            [t('label_supplier') || 'Supplier', supplierDisplay(product.supplier, (key, fallback) => t(key) || fallback)],
+            [t('label_supplier') || 'Supplier', canViewSupplier(user) ? supplierDisplay(product.supplier, (key, fallback) => t(key) || fallback) : ''],
             [t('label_barcode') || 'Barcode', product.barcode],
             [t('label_description') || 'Description', product.description],
           ] as Array<[string, string | number | undefined]>).map(([label, val]) => val ? (

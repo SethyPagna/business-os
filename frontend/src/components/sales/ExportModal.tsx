@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useRef, useState } from 'react'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import Eye from 'lucide-react/dist/esm/icons/eye.js'
@@ -262,7 +263,7 @@ export default function ExportModal({ onClose, t, fmtUSD }: ExportModalProps) {
           <div className="space-y-4">
             {preview.truncated ? (
               <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200">
-                {tr('sales_export_truncated_warning', 'This date range has {total} matching sales, but only the first 5,000 are included in this preview and the CSV export. Narrow the date range to get everything.').replace('{total}', String(preview.total_matching ?? ''))}
+                <Sentences text={tr('sales_export_truncated_warning', 'This date range has {total} matching sales, but only the first 5,000 are included in this preview and the CSV export. Narrow the date range to get everything.').replace('{total}', String(preview.total_matching ?? ''))} />
               </div>
             ) : null}
             <div className="rounded-xl bg-gray-50 p-4 dark:bg-gray-700/50">

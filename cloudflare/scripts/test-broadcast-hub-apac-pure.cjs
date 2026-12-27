@@ -106,7 +106,7 @@ const NOTIFIERS = {
 const THREADED = {
   'generalCustomerMembershipRepair.ts': ['refreshGeneralCustomerMembershipRepair'],
   'generalCustomerRepair.ts': ['refreshGeneralCustomerRepair'],
-  'createFold.ts': ['foldCreateWithStockInWrite'],
+  'createFold.ts': ['foldCreateWithStockInWrite', 'foldCreateWithStockInResponse'],
   // checkDeviceTrust hands the admin bell's device_pending alert to the sign-in request's waitUntil (routes/auth.ts passes it).
   'deviceTrust.ts': ['notifyDevicePending'],
   'reviewApply.ts': ['notify'],

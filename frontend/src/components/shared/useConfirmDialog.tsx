@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp as useAppHook } from '../../app/AppContextCore.tsx'
 import ConfirmDialog, { type ConfirmDialogLayer, type ConfirmReviewItem } from './ConfirmDialog'
+import Sentences from './Sentences.tsx'
 
 // The awaitable form of the shared ConfirmDialog -- the drop-in replacement
 // for `if (!window.confirm(text)) return` (FX-ui, 27 Sep 2026). The owner
@@ -115,18 +116,20 @@ export function useConfirmDialog(t?: Translate) {
 
   // Escape answers no. Here, not in ConfirmDialog: the dialog sits in
   // app-shared, which the public catalog loads; this hook is admin-only.
+  // On the way down, and it stops there: the window that asked listens on the document too and would close under the question.
   const open = pending !== null
   useEffect(() => {
     if (!open) return undefined
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       event.preventDefault()
+      event.stopPropagation()
       // Mid-attempt the write may still commit, so Escape must not report "cancelled" (the X and Cancel are disabled too).
       if (workingRef.current) return
       settle(false)
     }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
   }, [open, settle])
 
   const submitPassword = async () => {
@@ -184,7 +187,7 @@ export function useConfirmDialog(t?: Translate) {
             onChange={(event) => { passwordRef.current = event.target.value; setPassword(event.target.value) }}
             onKeyDown={(event) => { if (event.key === 'Enter' && passwordRef.current) { event.preventDefault(); void submitPassword() } }}
           />
-          {passwordError ? <p role="alert" className="ui-error-field mt-1">{passwordError}</p> : null}
+          {passwordError ? <p role="alert" className="ui-error-field mt-1"><Sentences text={passwordError} /></p> : null}
         </div>
       ) : null}
     </ConfirmDialog>

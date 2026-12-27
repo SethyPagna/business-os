@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import type { ChangeEvent, ReactNode } from 'react'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
@@ -327,10 +328,6 @@ function InfoTab({ syncUrl, syncConnected, active = true }: InfoTabProps) {
           </div>
         </div>
       ) : null}
-
-      <div className="space-y-0.5 border-t border-gray-100 pt-2 text-gray-400 dark:border-gray-700">
-        <p>Default login: admin / admin</p>
-      </div>
     </div>
   )
 }
@@ -672,7 +669,7 @@ export default function ServerPage() {
           icon={Server}
           tone="blue"
           title={t('sync_server_title') || 'Sync Server'}
-          subtitle={t('sync_server_desc') || 'Business OS runs on Cloudflare and is always on — there is no local server to start or keep running.'}
+          subtitle={t('sync_server_desc') || 'The app runs on Cloudflare and is always on. Every device opens it in a browser.'}
         />
 
         <div className={`card flex items-center gap-4 p-4 ${
@@ -696,7 +693,7 @@ export default function ServerPage() {
             </div>
             {hasServer ? <div className="mt-0.5 truncate font-mono text-xs text-gray-500 dark:text-gray-400">{syncUrl}</div> : null}
             {onlineCount !== null ? <div className="mt-0.5 text-xs text-blue-600 dark:text-blue-400">{(t('sync_online_devices') || '{n} device(s) currently online').replace('{n}', String(onlineCount))}</div> : null}
-            {!hasServer ? <div className="mt-0.5 text-xs text-gray-400">{t('sync_local_only_desc') || 'Data stored locally on this device only.'}</div> : null}
+            {!hasServer ? <div className="mt-0.5 text-xs text-gray-400"><Sentences text={t('sync_local_only_desc') || 'Data stored locally on this device only.'} /></div> : null}
           </div>
           {hasServer ? <button onClick={handleDisconnect} className="btn-danger flex-shrink-0 px-3 py-1 text-xs">{t('sync_disconnect') || 'Disconnect'}</button> : null}
         </div>
@@ -708,12 +705,9 @@ export default function ServerPage() {
               <div>
                 <p className="mb-1 font-semibold text-green-800 dark:text-green-200">{t('sync_you_are_set') || 'You are all set!'}</p>
                 <p className="text-sm text-green-700 dark:text-green-300">
-                  {t('sync_auto_connected_desc') || 'This device auto-connected because you opened the app directly from the server URL.'}
+                  {t('sync_auto_connected_desc') || 'This device connected by itself because you opened the app from its address.'}
                   {' '}
                   <span className="break-all font-mono font-medium">{syncUrl}</span>
-                </p>
-                <p className="mt-2 text-xs text-green-600 dark:text-green-400">
-                  {t('sync_default_login') || 'Default login:'} <code className="rounded bg-green-100 px-1 dark:bg-green-900/40">admin / admin</code>
                 </p>
               </div>
             </div>
@@ -725,22 +719,21 @@ export default function ServerPage() {
               <li className="flex gap-2">
                 <span className="flex-shrink-0 font-bold text-blue-800 dark:text-blue-200">1.</span>
                 <div>
-                  <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step1_title') || 'Open the Business OS URL'}</p>
-                  <p className="mt-0.5">{t('sync_step1_desc') || 'Business OS is always on at its Cloudflare address — there is nothing to start. Open the app there and this device connects automatically.'}</p>
+                  <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step1_title') || 'Open the app address'}</p>
+                  <p className="mt-0.5"><Sentences text={t('sync_step1_desc') || 'The app is always on at its web address. Open it there and this device connects by itself.'} /></p>
                 </div>
               </li>
               <li className="flex gap-2">
                 <span className="flex-shrink-0 font-bold text-blue-800 dark:text-blue-200">2.</span>
                 <div>
-                  <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step2_title') || 'Not connecting automatically?'}</p>
-                  <p className="mt-0.5">{t('sync_step2_desc') || "Open Advanced / manual server settings below, paste in the server URL, then Save and Reconnect."}</p>
+                  <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step2_title') || 'Not connected?'}</p>
+                  <p className="mt-0.5"><Sentences text={t('sync_step2_desc') || 'Open the manual server settings below, paste the address, then save and reconnect.'} /></p>
                 </div>
               </li>
               <li className="flex gap-2">
                 <span className="flex-shrink-0 font-bold text-blue-800 dark:text-blue-200">3.</span>
                 <div>
                   <p className="font-medium text-blue-800 dark:text-blue-200">{t('sync_step3_title') || 'Log in'}</p>
-                  <p className="mt-0.5">{t('sync_step3_desc') || 'Default: admin / admin. Change this password after first login in Users.'}</p>
                 </div>
               </li>
             </ol>
@@ -760,7 +753,7 @@ export default function ServerPage() {
             <div className="card mt-2 space-y-4 p-5">
               {autoDetected ? (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-700 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-300">
-                  {t('sync_auto_detected_note') || 'Your server was auto-detected from the page URL. Only change these settings if you need to connect to a different server.'}
+                  <Sentences text={t('sync_auto_detected_note') || 'Your server was auto-detected from the page URL. Only change these settings if you need to connect to a different server.'} />
                 </div>
               ) : null}
 
@@ -776,13 +769,13 @@ export default function ServerPage() {
                   placeholder="https://admin.example.com"
                   className="input text-sm"
                 />
-                <p className="mt-1 text-xs text-gray-400">{t('sync_manual_url_hint') || 'No trailing slash.'}</p>
+                <p className="mt-1 text-xs text-gray-400"><Sentences text={t('sync_manual_url_hint') || 'No trailing slash.'} /></p>
               </div>
 
               {securityConfig ? (
                 <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-xs text-gray-600 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-300">
                   <p><strong>Detected mode:</strong> {securityConfig.accessMode || 'local'}</p>
-                  <p><strong>Sign-in:</strong> Browser sessions now use your normal Business OS login after the page loads.</p>
+                  <p><strong>Sign-in:</strong> Browser sessions now use your normal app login after the page loads.</p>
                   <p><strong>Trusted path:</strong> {securityConfig.accessMode === 'tailscale-private' ? 'Legacy private tunnel identity' : 'Cloudflare or direct browser access'}</p>
                 </div>
               ) : null}

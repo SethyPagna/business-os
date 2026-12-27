@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import Clock3 from 'lucide-react/dist/esm/icons/clock-3.js'
 import { useApp } from '../../AppContext.tsx'
 import { fmtDateTime24, parseServerTimestampMs } from '../../utils/formatters.ts'
@@ -140,8 +141,8 @@ export default function ShiftSummary({ shift: receivedShift, detail = false, clo
             <div className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs leading-relaxed text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">
               <div className="font-semibold">{tr('shift_status_cancelled', 'Cancelled / closed out')} · {fmtDateTime24(shift.cancelled_at)}</div>
               <div className="mt-1">{tr('shift_cancelled_by', 'Cancelled by')}: {shift.cancelled_by_user_name || tr('shift_staff', 'Staff')}</div>
-              <div className="mt-1 break-words">{tr('shift_cancel_reason', 'Reason')}: {shift.cancel_reason || '—'}</div>
-              <p className="mt-1 text-[11px]">{tr('shift_cancel_preserved_hint', 'The recorded times and cash counts above are retained; cancellation does not delete or replace them.')}</p>
+              <div className="mt-1 break-words">{tr('shift_reason_label', 'Reason')}: {shift.cancel_reason || '—'}</div>
+              <p className="mt-1 text-[11px]"><Sentences text={tr('shift_cancel_preserved_hint', 'The recorded times and cash counts above are retained; cancellation does not delete or replace them.')} /></p>
             </div>
           ) : null}
         </div>

@@ -327,6 +327,29 @@ body:has([data-page-bg])      { background-color: var(--ui-page-bg) !important; 
   --dm-text-3: #d4d4d4;    /* neutral-300, portal's 600 override */
   --dm-text-4: #a3a3a3;    /* neutral-400, portal's 500 override */
 }
+/* The kit's sheet (shared/kit/Fold.tsx) also opens outside Reports, where the lazily loaded reports-surface.css has not arrived and the sheet would be see-through.
+   Its values at zero weight, so that file's own declarations always win. */
+:where(:root) {
+  --ui-surface: #ffffff;
+  --ui-surface-2: #f3f4f6;
+  --ui-ink: #111827;
+  --ui-ink-2: #4b5563;
+  --ui-line: rgba(17, 24, 39, .10);
+  --ui-line-2: rgba(17, 24, 39, .20);
+  --ui-radius-lg: 12px;
+  --ui-shadow-3: 0 12px 32px rgba(17, 24, 39, .22);
+  --ui-backdrop: rgba(0, 0, 0, .5);
+  --ui-size-h3: 15px;
+  --z-fold: 1020;
+}
+:where(.dark) {
+  --ui-surface: var(--dm-card, #262626);
+  --ui-surface-2: var(--dm-card-hover, #303030);
+  --ui-ink: var(--dm-text, #fafafa);
+  --ui-ink-2: var(--dm-text-3, #d4d4d4);
+  --ui-line: var(--dm-border, rgba(82, 82, 82, .6));
+  --ui-line-2: var(--dm-border-strong, #404040);
+}
 .dark body                   { background-color: var(--dm-page); color: var(--dm-text); }
 .dark .card                  { background-color: var(--dm-card) !important; border-color: var(--dm-border) !important; box-shadow: 0 8px 22px rgba(0,0,0,0.32) !important; }
 .dark .input                 { background-color: var(--dm-input) !important; border-color: var(--dm-border-strong) !important; color: var(--dm-text) !important; }
@@ -845,6 +868,14 @@ body:has([data-page-bg])      { background-color: var(--ui-page-bg) !important; 
     max-height: calc(100 * var(--app-vh) - 1.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - var(--kb-inset, 0px));
     max-width: calc(100vw - 1.5rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
   }
+  /* The X of a window stands above its top right corner (owner, 27 Dec), so the title has the whole row. The panel leaves room for it. */
+  .window-close-room { padding-top: calc(3.5rem + env(safe-area-inset-top, 0px)) !important; }
+  .window-close-above { position: relative; max-height: calc(100 * var(--app-vh) - 4.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - var(--kb-inset, 0px)); }
+  .window-close { position: absolute; right: 0; bottom: calc(100% + .25rem); z-index: 1; display: inline-flex; height: 2.75rem; width: 2.75rem; align-items: center; justify-content: center; border-radius: 9999px; border: 1px solid rgb(229 231 235); background: #fff; color: rgb(31 41 55); }
+  .window-close:disabled { cursor: not-allowed; opacity: .4; }
+  .window-close:hover { background: rgb(243 244 246); }
+  .window-close:focus-visible { outline: 2px solid rgb(59 130 246); outline-offset: 2px; }
+  .dark .window-close { border-color: rgb(75 85 99); background: rgb(31 41 55); color: #fff; }
   .scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 
   /* Barcode scanner sheet (BarcodeScannerModal.tsx): the camera view is the
@@ -1202,7 +1233,7 @@ body:has([data-page-bg])      { background-color: var(--ui-page-bg) !important; 
    what this ask says not to do. th/td now only ever set border-bottom;
    border-collapse still applies so that bottom rule reads as a single
    line between rows rather than doubling up. */
-.table-bordered { border-collapse:collapse; border:1px solid #e5e7eb; }
+.table-bordered { border-collapse:collapse; border:1px solid var(--list-row-line, #e5e7eb); }
 .dark .table-bordered { border-color:#3f3f46; }
 .table-bordered th, .table-bordered td { border:0; border-bottom:1px solid #e5e7eb; }
 .table-bordered tbody tr:last-child > td { border-bottom:0; }
@@ -1355,7 +1386,7 @@ body.lang-km .price-strip { line-height: var(--km-line-height, 1.6); }
 
 .dense-data-shell {
   overflow:hidden;
-  border:1px solid #e2e8f0;
+  border:1px solid var(--list-row-line);
   border-radius:.75rem;
   background:#fff;
   box-shadow:0 1px 2px rgb(15 23 42 / .04);
@@ -1400,13 +1431,13 @@ body.lang-km .price-strip { line-height: var(--km-line-height, 1.6); }
   height:2.15rem;
   min-width:0;
   padding:.3rem .5rem;
-  border-bottom:1px solid #f1f5f9;
+  border-bottom:1px solid var(--list-row-line);
   color:#334155;
   font-size:.75rem;
   line-height:1rem;
   vertical-align:middle;
 }
-.dark .dense-data-table td { border-color:#27272a; color:#d4d4d8; }
+.dark .dense-data-table td { color:#d4d4d8; }
 .dense-data-table tbody tr[data-clickable='true'] { cursor:pointer; }
 .dense-data-table tbody tr[data-clickable='true']:hover { background:#eff6ff; }
 .dark .dense-data-table tbody tr[data-clickable='true']:hover { background:rgb(30 58 138 / .15); }
@@ -1422,6 +1453,29 @@ body.lang-km .price-strip { line-height: var(--km-line-height, 1.6); }
   text-transform:uppercase;
 }
 .dark .dense-data-table .dense-day-row td { background:#202024; color:#a1a1aa; }
+/* One table look for every staff list (owner A231, 26 Dec 2026): a grey heading band with a darker line under it, one row line and one frame.
+   A list takes it by class (.list-table, .table-bordered, .dense-data-table; .list-head and .list-row where it is not a table) and never paints its own.
+   The colour a few single headings carry (data-tone) stays. */
+:root { --list-head-bg:#f1f5f9; --list-head-line:#cbd5e1; --list-head-ink:#475569; --list-row-line:#e5e7eb; }
+.dark { --list-head-bg:#1f1f23; --list-head-line:#52525b; --list-head-ink:#a1a1aa; --list-row-line:#3f3f46; }
+/* Inventory pins its heading with the controls: the list below joins it, as in a table. */
+@media (min-width:1024px) { [data-inventory-check-pinned]:has(.list-head) ~ * .list-frame, [data-inventory-check-pinned]:has(.list-head) ~ .list-frame { border-top:0; border-top-left-radius:0; border-top-right-radius:0; } }
+.list-table { border-collapse:collapse; }
+.list-table thead th, .table-bordered thead th, .dense-data-table thead th, .list-head, [data-reports-hub] table thead th, [data-reports-fold] table thead th {
+  background:var(--list-head-bg); border-bottom:2px solid var(--list-head-line); color:var(--list-head-ink); font-size:.8125rem; font-weight:600; letter-spacing:normal; text-transform:none;
+}
+.table-bordered.text-sm thead th { font-size:.875rem; }
+.list-table thead th[data-tone='blue'], .table-bordered thead th[data-tone='blue'] { color:#1d4ed8; background:#eff6ff; }
+.list-table thead th[data-tone='emerald'], .table-bordered thead th[data-tone='emerald'] { color:#047857; background:#ecfdf5; }
+.list-table thead th[data-tone='red'], .table-bordered thead th[data-tone='red'] { color:#dc2626; background:#fef2f2; }
+.list-table thead th[data-tone='violet'], .table-bordered thead th[data-tone='violet'] { color:#6d28d9; background:#f5f3ff; }
+.dark .list-table thead th[data-tone='blue'], .dark .table-bordered thead th[data-tone='blue'] { color:#93c5fd; }
+.dark .list-table thead th[data-tone='emerald'], .dark .table-bordered thead th[data-tone='emerald'] { color:#6ee7b7; }
+.dark .list-table thead th[data-tone='red'], .dark .table-bordered thead th[data-tone='red'] { color:#f87171; }
+.dark .list-table thead th[data-tone='violet'], .dark .table-bordered thead th[data-tone='violet'] { color:#c4b5fd; }
+.list-table tbody td, .list-row { border-bottom:1px solid var(--list-row-line); }
+.list-table tbody tr:last-child > td, .list-row:last-child { border-bottom:0; }
+.list-frame { border:1px solid var(--list-row-line); border-radius:.75rem; }
 /* -webkit-touch-callout: press-and-hold on a clipped one of these opens the
    reveal panel (textAffordances.ts's touchstart gate), and iOS would
    otherwise raise its own selection callout on top of it. The controller
@@ -1800,6 +1854,23 @@ body[data-density='spacious'] th, body[data-density='spacious'] td { padding-top
 [data-folded] { display: none !important; }
 /* Rows that fold are tapped, not clicked: a 40px target. */
 @media (max-width: 1023.98px) { :where(.chip-rail) { --chip-rail-h: 2.5rem; } }
+/* Time presets are smaller than the date box beside them (owner, 24 Dec). On touch the space around a chip is part of
+   its target, so 32px of chip still takes a 40px tap. */
+[data-date-presets],
+[data-reports-presets],
+[data-date-time-range-presets] .chip-rail { --chip-rail-h: 1.75rem; }
+:is([data-date-presets], [data-reports-presets], [data-date-time-range-presets]) .chip-rail-item {
+  font-size: min(var(--ui-chip-size, 12px), 12px);
+  font-weight: 500;
+}
+@media (pointer: coarse), (max-width: 1023.98px) {
+  [data-date-presets],
+  [data-reports-presets],
+  [data-date-time-range-presets] .chip-rail { --chip-rail-h: 2rem; padding-block: 0.25rem; }
+  .chip-rail[data-date-presets] { margin-top: 0; }
+  :is([data-date-presets], [data-reports-presets], [data-date-time-range-presets]) .chip-rail-item { position: relative; }
+  :is([data-date-presets], [data-reports-presets], [data-date-time-range-presets]) .chip-rail-item::after { content: ''; position: absolute; inset: calc(-0.25rem - 1px) -1px; }
+}
 .chip-rail-badge {
   display: inline-flex;
   flex: none;

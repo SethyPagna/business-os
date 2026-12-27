@@ -93,7 +93,8 @@ function mount(source = REPORT) {
     if (id.includes('reportTypes')) return { exportMenuItems: () => [] }
     if (id.includes('/csv')) return { downloadCSV: () => {} }
     if (id.includes('ShiftGate')) return { SHIFT_STATE_CHANGED_EVENT: 'shift:test' }
-    if (id.includes('/kit')) return { Button: 'Button', OverflowMenu: 'Menu', Skeleton: 'Skeleton', EmptyState: 'Empty' }
+    if (id.includes('/kit')) return { Button: 'Button', Skeleton: 'Skeleton', EmptyState: 'Empty' }
+    if (id.includes('ReportExportMenu')) return { __esModule: true, default: 'Menu' }
     return { __esModule: true, default: id }
   }, mod, mod.exports)
   const props: any = { filters: { startDate: '', endDate: '', branchId: '' }, tr: (key: string) => key, view: { labelKey: 'shift', fallback: 'Shift' }, canExport: () => true }

@@ -6,6 +6,7 @@ const { createProductsRouteHarness } = require('./harness/load_products_route.cj
 const role = grants => ({ id: 31, username: 'staff', name: 'Staff', role_code: 'staff', role_permissions: JSON.stringify(grants), permissions: '{}' })
 const admin = { id: 7, username: 'admin', name: 'Admin', role_code: 'admin', permissions: JSON.stringify({ all: true }) }
 
+const BY_SUPPLIER = 'product supplier purchases'
 const READS = [
   ['stock ledger', '/stock-ledger?pageSize=2'],
   ['stock ledger balance', '/stock-ledger/1/balance'],
@@ -47,8 +48,10 @@ async function check(name, fn) {
 const expectRefused = (seen, who) => {
   for (const [name] of READS) assert.equal(seen[name], 403, `${who}: ${name} answered ${seen[name]}`)
 }
-const expectServed = (seen, who) => {
-  for (const [name] of READS) assert.notEqual(seen[name], 403, `${who}: ${name} was refused`)
+// What came from a supplier needs "View supplier" on top of the history right.
+const expectServed = (seen, who, seesSupplier = false) => {
+  for (const [name] of READS) if (name !== BY_SUPPLIER) assert.notEqual(seen[name], 403, `${who}: ${name} was refused`)
+  assert.equal(seen[BY_SUPPLIER] !== 403, seesSupplier, `${who}: ${BY_SUPPLIER} answered ${seen[BY_SUPPLIER]}`)
   for (const name of ['stock ledger', 'stock-in sessions', 'product detail report', 'product sales detail']) {
     assert.equal(seen[name], 200, `${who}: ${name} answered ${seen[name]}`)
   }
@@ -68,6 +71,10 @@ async function main() {
   await check('history On is served: Employee shape with the switch restored', async () => {
     expectServed(await statuses(role({ products: true, inventory: 'review' })), 'employee, history on')
   })
+  await check('View supplier opens the supplier purchases, never past a history Off', async () => {
+    expectServed(await statuses(role({ products: true, product_supplier_view: true })), 'full, sees suppliers', true)
+    expectRefused(await statuses(role({ products: true, 'products:history': false, product_supplier_view: true })), 'history off, sees suppliers')
+  })
   await check('history On is served at Products Partial and Full', async () => {
     expectServed(await statuses(role({ products: 'review' })), 'partial')
     expectServed(await statuses(role({ products: true })), 'full')
@@ -84,7 +91,7 @@ async function main() {
     expectRefused(await statuses(role({ pos: true })), 'pos only')
   })
   await check('an administrator is served', async () => {
-    expectServed(await statuses(admin), 'admin')
+    expectServed(await statuses(admin), 'admin', true)
   })
   if (failed) throw new Error(failed + ' history read checks failed')
   console.log('products history read gate PASS')

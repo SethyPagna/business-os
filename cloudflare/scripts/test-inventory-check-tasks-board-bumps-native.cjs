@@ -8,6 +8,7 @@
 //   F1     an open task whose counted product is deactivated afterwards: that product leaves the total and is not done, it is removed.
 //   F2     a task the auto-close closes while it holds a deactivated product: the close records the removed product, and the board shows it.
 // Run: node scripts/test-inventory-check-tasks-board-bumps-native.cjs [--mutant=<name>]   (a mutant plants a source edit in memory: every mutant must make at least one check fail)
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const { buildWorld } = require('./harness/count-tasks-world.cjs')
 
@@ -49,13 +50,13 @@ function kit({ redirect = false, narrow = false } = {}) {
     /** A lot count that differs (counted 2, seen 3), rejected: its difference stays until a Set closes it. */
     lotDiffers: async (product = 130) => {
       await sleep(4)
-      const s = await ic('emp1', 'POST', '/submissions', { branchId: 1, requestId: w.rid('sub'), lines: [{ productId: product, lots: [{ batchId: product * 10 + 1, scope: 'lot', counted: 2, seen: 3 }, { batchId: product * 10 + 2, scope: 'lot', counted: 7, seen: 7 }] }] })
+      const s = await ic('emp1', 'POST', '/submissions', explained({ branchId: 1, requestId: w.rid('sub'), lines: [{ productId: product, lots: [{ batchId: product * 10 + 1, scope: 'lot', counted: 2, seen: 3 }, { batchId: product * 10 + 2, scope: 'lot', counted: 7, seen: 7 }] }] }))
       assert.equal(s.status, 201, JSON.stringify(s.json))
       const rj = await ic('admin', 'POST', `/sessions/${s.json.item.id}/approval/lines`, { productId: product, action: 'reject', requestId: w.rid('rj') }); assert.equal(rj.status, 200, JSON.stringify(rj.json))
     },
     plainDiffers: async (product = 100) => {
       await sleep(4)
-      const s = await ic('emp1', 'POST', '/submissions', { branchId: 1, requestId: w.rid('sub'), lines: [{ productId: product, countedQuantity: 9, seenQuantity: 10 }] })
+      const s = await ic('emp1', 'POST', '/submissions', explained({ branchId: 1, requestId: w.rid('sub'), lines: [{ productId: product, countedQuantity: 9, seenQuantity: 10 }] }))
       assert.equal(s.status, 201, JSON.stringify(s.json))
       const rj = await ic('admin', 'POST', `/sessions/${s.json.item.id}/approval/lines`, { productId: product, action: 'reject', requestId: w.rid('rj') })
       assert.ok(rj.status === 200 || rj.status === 409 || rj.status === 404, JSON.stringify(rj.json))
@@ -142,7 +143,7 @@ async function main() {
   })
   await check('F1 an open task whose counted product is deactivated afterwards: the product leaves the total, is not done, and is removed', async () => {
     const k = kit(), t = await k.issue([100, 101])
-    const s = await k.ic('emp1', 'POST', '/submissions', { branchId: 1, requestId: k.w.rid('sub'), lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] }); assert.equal(s.status, 201, JSON.stringify(s.json))
+    const s = await k.ic('emp1', 'POST', '/submissions', explained({ branchId: 1, requestId: k.w.rid('sub'), lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] })); assert.equal(s.status, 201, JSON.stringify(s.json))
     const before = await k.task(t); assert.deepEqual([before.status, before.total, before.done, before.removed], ['open', 2, 1, 0])
     await k.deactivate(100)
     const after = await k.task(t); assert.deepEqual([after.status, after.total, after.done, after.removed], ['open', 1, 0, 1], 'total, done and removed')
@@ -150,7 +151,7 @@ async function main() {
   await check('F2 a task the auto-close closes while it holds a deactivated product: the close records the removed product (not 0), and the board shows it', async () => {
     const k = kit(), t = await k.issue([100, 101, 102])
     await k.deactivate(102)
-    for (const p of [100, 101]) { const s = await k.ic('emp1', 'POST', '/submissions', { branchId: 1, requestId: k.w.rid('sub'), lines: [{ productId: p, countedQuantity: 10, seenQuantity: 10 }] }); assert.equal(s.status, 201, JSON.stringify(s.json)); await sleep(4) }
+    for (const p of [100, 101]) { const s = await k.ic('emp1', 'POST', '/submissions', explained({ branchId: 1, requestId: k.w.rid('sub'), lines: [{ productId: p, countedQuantity: 10, seenQuantity: 10 }] })); assert.equal(s.status, 201, JSON.stringify(s.json)); await sleep(4) }
     assert.equal(k.status(t), 'waiting', 'the last countable product made the task wait'); const ok = await k.ic('admin', 'POST', `/tasks/${t}/approve`, { requestId: k.w.rid('apr') }); assert.equal(ok.status, 200, JSON.stringify(ok.json))
     const event = JSON.parse(k.w.row("SELECT after_json FROM inventory_check_events WHERE session_id=? AND action='close' ORDER BY id DESC LIMIT 1", t).after_json)
     assert.deepEqual([event.total, event.done, event.removed], [2, 2, 1], 'the close event records one removed product')

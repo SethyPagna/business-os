@@ -57,13 +57,3 @@ export function patchProductFromStockAnswer<T extends StockPatchable>(product: T
 export function patchProductFromStockConflict<T extends StockPatchable>(product: T, conflict: StockConflictAnswer): T {
   return applyFigures(product, conflict.productId, conflict.branchId, conflict.batchId, conflict.current)
 }
-
-/** Reads `current` out of an error the transport threw for a 409 stock_conflict (error.body or the error itself), or null when it carries none (an older server). */
-export function stockConflictFigures(error: unknown): StockFigures | null {
-  const candidates = [error, (error as { body?: unknown } | null)?.body, (error as { data?: unknown } | null)?.data]
-  for (const candidate of candidates) {
-    const current = (candidate as { current?: Partial<StockFigures> } | null)?.current
-    if (current && finite(current.lotQuantity) && finite(current.branchQuantity)) return { lotQuantity: current.lotQuantity, branchQuantity: current.branchQuantity }
-  }
-  return null
-}

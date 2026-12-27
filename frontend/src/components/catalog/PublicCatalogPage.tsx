@@ -1,5 +1,6 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { resolveProductNames } from './productDetailSections.ts'
+import Sentences from '../shared/Sentences.tsx'
 import { portalRowFromProduct } from './portalProductNames.ts'
 import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
 import type { Dispatch, RefObject, SetStateAction } from 'react'
@@ -46,7 +47,7 @@ import InstallAppButton from '../install/InstallAppButton.tsx'
 import { installStandaloneExternalLinkGuard } from '../../utils/standaloneNavigation.ts'
 import { clearPortalReopenAccount, consumePortalReopenAccount, isGoogleLanguageChoice, markPortalReopenAccount, markPortalGoogleAsked, normalizePortalChoice, portalCopyLanguage, portalTranslateAllowed, portalGoogleWasAsked, readPublicStorefrontChoice, settlePortalReopenAccount, storePortalLanguage } from './portalLanguageOptions.ts'
 import { isAdminHostname, isStorefrontSignInPath } from '../../app/pathRouting.ts'
-import { aiProviderState } from './legal/aiProviderDisclosure.ts'
+import { aiAgreedProviders, aiProviderState, saveAiConsent } from './legal/aiProviderDisclosure.ts'
 import { PORTAL_DARK_SURFACE, PORTAL_LIGHT_SURFACE } from './portalContrast.ts'
 import type { AiProviderState } from './legal/aiProviderDisclosure.ts'
 
@@ -1134,11 +1135,24 @@ export default function PublicCatalogPage() {
     }
     setAssistantLoading(true)
     setAssistantError('')
-    withLoaderTimeout(() => getCatalogApi().askPortalAi?.({ question, profile: assistantProfile, dataUseConsent: true }) || Promise.reject(new Error('AI assistant API unavailable')), 'AI assistant', PUBLIC_PORTAL_AI_TIMEOUT_MS)
+    let consentStore: Storage | null = null
+    try { consentStore = window.localStorage } catch { /* storage blocked: the agreement is kept in memory */ }
+    withLoaderTimeout(() => getCatalogApi().askPortalAi?.({ question, profile: assistantProfile, dataUseConsent: true, agreedProviders: aiAgreedProviders(consentStore) }) ||Promise.reject(new Error('AI assistant API unavailable')), 'AI assistant', PUBLIC_PORTAL_AI_TIMEOUT_MS)
       .then((result) => setAssistantResponse((result || null) as LooseRecord | null))
-      .catch((error) => setAssistantError((error as { code?: unknown } | null)?.code === 'portal_ai_budget_exhausted'
-        ? copy('assistantDailyLimit', 'The assistant has reached today\'s limit. Please try again tomorrow.', 'ជំនួយការបានដល់ចំនួនកំណត់សម្រាប់ថ្ងៃនេះហើយ។ សូមព្យាយាមម្តងទៀតនៅថ្ងៃស្អែក។')
-        : getErrorMessage(error, 'AI assistant failed')))
+      .catch((error) => {
+        const code = (error as { code?: unknown } | null)?.code
+        if (code === 'ai_data_use_consent_required') {
+          // The companies changed since the visitor agreed: drop the answer and ask again with today's names.
+          saveAiConsent(consentStore, false)
+          setAssistantDataUseConsent(false)
+          getCatalogApi().getPortalAiStatus?.()?.then((result) => setAssistantDisclosure(aiProviderState(result))).catch(() => {})
+          setAssistantError(copy('assistantConsentRequired', 'Confirm the AI data-use notice before sending your question.', 'សូមបញ្ជាក់ការជូនដំណឹងអំពីការប្រើប្រាស់ទិន្នន័យ AI មុនពេលផ្ញើសំណួរ។'))
+          return
+        }
+        setAssistantError(code === 'portal_ai_budget_exhausted'
+          ? copy('assistantDailyLimit', 'The assistant has reached today\'s limit. Please try again tomorrow.', 'ជំនួយការបានដល់ចំនួនកំណត់សម្រាប់ថ្ងៃនេះហើយ។ សូមព្យាយាមម្តងទៀតនៅថ្ងៃស្អែក។')
+          : getErrorMessage(error, 'AI assistant failed'))
+      })
       .finally(() => setAssistantLoading(false))
   }
 
@@ -1273,7 +1287,7 @@ export default function PublicCatalogPage() {
   const loadFailedText = copy('portalLoadFailed', "We couldn't open the shop. Check your connection and try again.", 'យើងមិនអាចបើកហាងបានទេ។ សូមពិនិត្យការតភ្ជាប់អ៊ីនធឺណិត ហើយព្យាយាមម្ដងទៀត។')
   const loadFailedPanel = (
     <div role="alert" data-portal-load-failed="true" className="mx-auto my-8 flex max-w-md flex-col items-center gap-4 rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm leading-6 text-slate-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200">
-      <p>{loadFailedText}</p>
+      <p><Sentences text={loadFailedText} /></p>
       <button type="button" className="btn-primary inline-flex items-center gap-2 text-sm" onClick={retryLoad}>
         <RotateCw className="h-4 w-4" />
         {copy('retry', 'Try again', 'ព្យាយាមម្ដងទៀត')}

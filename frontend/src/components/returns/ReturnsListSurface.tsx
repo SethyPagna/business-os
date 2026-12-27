@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Fragment, useEffect, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { supplierDisplay } from '../../utils/supplierDisplay.ts'
 import { consumeLongPressClick, createLongPressHandlers, type LongPressState } from '../../utils/longPress.ts'
@@ -211,7 +212,7 @@ export default function ReturnsListSurface({
       <div className="desktop-dense-only dense-data-shell">
         <div className="overflow-x-auto">
           <table className="dense-data-table min-w-[720px]">
-            <thead className="sticky top-0 z-10 bg-gray-50 dark:bg-gray-700/50">
+            <thead className="sticky top-0 z-10">
               <tr>
                 <th className={`${selectionModeActive ? 'w-10' : 'w-0'} ${selectCellPad} py-3`}>
                   {selectionModeActive ? (
@@ -242,7 +243,7 @@ export default function ReturnsListSurface({
               {loading ? (
                 <ReturnsDesktopSkeletonRows />
               ) : filtered.length === 0 ? (
-                <tr><td colSpan={columnCount} className="py-10 text-center text-gray-400">{tr('no_returns_found', 'No returns found.')}</td></tr>
+                <tr><td colSpan={columnCount} className="py-10 text-center text-gray-400"><Sentences text={tr('no_returns_found', 'No returns found.')} /></td></tr>
               ) : returnSections.map((section) => {
                 const isCollapsed = collapsedReturnSections.has(section.id)
                 // Money-counting count (cancelled returns excluded), so the
@@ -407,7 +408,7 @@ export default function ReturnsListSurface({
         {loading ? (
           <ReturnsMobileSkeletonCards />
         ) : filtered.length === 0 ? (
-          <div className="py-10 text-center text-gray-400">{tr('no_returns_found', 'No returns found.')}</div>
+          <div className="py-10 text-center text-gray-400"><Sentences text={tr('no_returns_found', 'No returns found.')} /></div>
         ) : returnSections.map((section) => {
           const isCollapsed = collapsedReturnSections.has(section.id)
           const countedCount = section.items.filter(isCountedReturn).length

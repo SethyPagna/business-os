@@ -1,3 +1,4 @@
+import Sentences from './components/shared/Sentences.tsx'
 import { replaceAssetBaseFromBootstrap } from './utils/uploadUrlKernel.ts'
 import { canEditAcquisitionCosts, canViewAcquisitionCosts } from './utils/acquisitionCostAccess.ts'
 import { getHubPageFromLocation, navigationHash, needsNavigationGuard } from './components/shared/hubNavigation.ts'
@@ -713,7 +714,7 @@ function AccessDenied({ t }: { t: (key: string) => string }) {
     <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
       <div className="text-6xl mb-4">🚫</div>
       <h2 className="text-2xl font-bold text-gray-800 dark:text-white mb-2">{t('access_denied')}</h2>
-      <p className="text-gray-500 dark:text-gray-400 max-w-sm">{t('access_denied_desc')}</p>
+      <p className="text-gray-500 dark:text-gray-400 max-w-sm"><Sentences text={t('access_denied_desc')} /></p>
     </div>
   )
 }

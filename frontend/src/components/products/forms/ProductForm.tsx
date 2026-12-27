@@ -1,3 +1,4 @@
+import Sentences from '../../shared/Sentences.tsx'
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, Dispatch, DragEvent, SetStateAction } from 'react'
 import { lazyRetry, preloadLazy } from '../../../utils/lazyImport.ts'
@@ -19,6 +20,7 @@ import { ModalCloseContext } from '../../shared/modalCloseContext.ts'
 import MinimizeButton from '../../shared/MinimizeButton.tsx'
 import ChipRail, { RailChip } from '../../shared/kit/ChipRail.tsx'
 import AppSelect, { type AppSelectOption } from '../../shared/AppSelect.tsx'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../../shared/fieldMarks.tsx'
 import DateEntryInput from '../../shared/DateEntryInput.tsx'
 import SuggestionTextInput, { type SuggestionOption } from '../../shared/SuggestionTextInput.tsx'
 import { suggestionEmptyState } from '../../../utils/suggestionMatching.ts'
@@ -40,7 +42,8 @@ import { parseServerTimestampMs } from '../../../utils/formatters.ts'
 import { isDraftAuthorityCurrent } from '../../../utils/draftAuthority.ts'
 import { useFrozenDraftAuthority } from '../../../utils/useFrozenDraftAuthority.ts'
 import DraftAuthorityNotice from '../../shared/DraftAuthorityNotice.ts'
-import { readWorkDraft, scheduleWorkDraftWrite, clearWorkDraft, flushPendingWorkDraft, scopedWorkDraftKey, hasUnscopedWorkDraft, clearUnchangedWorkDraft } from '../../../utils/workDrafts.ts'
+import { readWorkDraft, scheduleWorkDraftWrite, writeWorkDraft, clearWorkDraft, flushPendingWorkDraft, scopedWorkDraftKey, hasUnscopedWorkDraft, clearUnchangedWorkDraft } from '../../../utils/workDrafts.ts'
+import { createClientRequestId } from '../../../api/requestIds.ts'
 import { searchProducts as searchProductsForMatch, getProductFilters } from '../../../api/methods.ts'
 import { buildCacheBustedMediaPath, canonicalizePersistedMediaPath } from '../../../utils/mediaUpload.ts'
 import { pickFiles } from '../../../utils/filePicker.ts'
@@ -52,6 +55,7 @@ import {
 } from '../../../utils/loaders.ts'
 import { ADMIN_MAX_PRODUCT_GALLERY_IMAGES, MAX_PRODUCT_GALLERY_IMAGES } from '../helpers/productGalleryHelpers.ts'
 import { effectivePermissions, isAdminControlUser } from '../../../utils/permissions.ts'
+import { canViewSupplier } from '../../../utils/supplierAccess.ts'
 import { canChangeProductPrices } from '../../../utils/productMergePriceAccess.ts'
 import { isProductSupplierLocked } from '../../../utils/productSupplierAccess.ts'
 import { canViewAcquisitionCosts, canEditAcquisitionCosts, omitUnauthorizedCatalogCosts } from '../../../utils/acquisitionCostAccess.ts'
@@ -121,6 +125,8 @@ interface SupplierOption {
 }
 
 export interface ProductFormState extends GroupCandidate {
+  /** Create only: put on the save payload from the draft's request id. */
+  client_request_id?: string
   name?: string
   barcode?: string
   category?: string
@@ -280,6 +286,8 @@ interface PendingImage {
 type ProductFormDraftPayload = {
   form: Partial<ProductFormState>
   imageList: string[]
+  /** Create only: the request id of this draft's save attempt, kept beside the form so that no rebuild of the form drops it. */
+  requestId?: string
 }
 
 interface NumericInputOptions {
@@ -341,11 +349,12 @@ function normalizeGallery(product?: ProductFormState | null, limit = MAX_PRODUCT
   return list
 }
 
-export function normalizeProductFormDraft(value: unknown): { form: Partial<ProductFormState>; imageList?: string[] } {
+export function normalizeProductFormDraft(value: unknown): { form: Partial<ProductFormState>; imageList?: string[]; requestId?: string } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { form: {} }
   const record = value as Record<string, unknown>
   if (record.form && typeof record.form === 'object' && !Array.isArray(record.form)) {
     return {
+      ...(typeof record.requestId === 'string' ? { requestId: record.requestId } : {}),
       form: record.form as Partial<ProductFormState>,
       imageList: Array.isArray(record.imageList)
         ? normalizeGallery({ image_gallery: record.imageList }, ADMIN_MAX_PRODUCT_GALLERY_IMAGES)
@@ -511,6 +520,8 @@ function ProductFormContent({
   // Owner, 19 Oct 2026: the supplier of an existing product is its own action (off for the Employee default). A new
   // product's supplier follows Add, as the Worker does.
   const supplierLocked = isProductSupplierLocked(user, isCreateMode)
+  // The Worker leaves the supplier of a product out for someone without "View supplier": an empty box would look like "no supplier".
+  const supplierHidden = !isCreateMode && !canViewSupplier(user)
   const imageLimit = isAdminControlUser(user) ? ADMIN_MAX_PRODUCT_GALLERY_IMAGES : MAX_PRODUCT_GALLERY_IMAGES
   const draftKey = scopedWorkDraftKey(productFormDraftBaseKey(product?.id, draftScope))
   // The account and server this form was opened under (the form remounts on a new draft key, so this is its own).
@@ -591,6 +602,10 @@ function ProductFormContent({
   const imageHydrationKeyRef = useRef(draftKey)
   const [activeTab, setActiveTab] = useState<ProductFormTab>(initialTab || 'basic')
   const lastTabResetKeyRef = useRef<string>(`${draftKey}:${initialTab || 'basic'}`)
+  // One id per new product draft, minted at the first Save and retired only with the draft (saved, or discarded). It is not
+  // part of the form state: the form object is rebuilt on every edit, and by the name question in the middle of a save.
+  const createRequestIdRef = useRef('')
+  const requestIdInDraft = (): { requestId?: string } => (createRequestIdRef.current ? { requestId: createRequestIdRef.current } : {})
   const [supplierList, setSupplierList] = useState<SupplierOption[]>([])
   // Distinguishes "the names read came back and there are none" from "it has
   // not come back yet"; only the first may say "Nothing saved yet".
@@ -600,6 +615,8 @@ function ProductFormContent({
   const [scannerField, setScannerField] = useState<ScannerField | ''>('')
   const [scannerLaunchingField, setScannerLaunchingField] = useState<ScannerField | ''>('')
   const [saving, setSaving] = useState(false)
+  // A save was refused for an empty needed field: it turns red until it is filled.
+  const [saveRefused, setSaveRefused] = useState(false)
   const [saveAuthorityWarning, setSaveAuthorityWarning] = useState<string | null>(null)
   const currentFormDraftKeyRef = useRef(draftKey)
   currentFormDraftKeyRef.current = draftKey
@@ -884,6 +901,7 @@ function ProductFormContent({
 
   function clearCurrentProductDraft(): void {
     formDirtyRef.current = false
+    createRequestIdRef.current = ''
     clearWorkDraft(draftKey)
     // Do not erase an ambiguous deployed-version draft merely because a newer
     // standalone draft exists. It belongs to this form only after fallback
@@ -1033,8 +1051,10 @@ function ProductFormContent({
         ? readWorkDraft<Partial<ProductFormState> | ProductFormDraftPayload>(legacyDraftKey, { notOlderThanMs: serverEditedAt || 0 })
         : null
       const restoredDraft = draft || legacyDraft
+      createRequestIdRef.current = ''
       if (restoredDraft?.data) {
         const restored = normalizeProductFormDraft(restoredDraft.data)
+        createRequestIdRef.current = restored.requestId || ''
         setForm((current) => ({ ...current, ...restored.form, ...(!canViewCosts ? { cost_price_usd: '', cost_price_khr: '', purchase_price_usd: '', purchase_price_khr: '' } : {}) }))
         if (canManageImages && restored.imageList) {
           imageListRef.current = restored.imageList
@@ -1072,6 +1092,7 @@ function ProductFormContent({
     return scheduleWorkDraftWrite<ProductFormDraftPayload>(draftKey, {
       form,
       imageList: normalizeGallery({ image_gallery: imageList }, ADMIN_MAX_PRODUCT_GALLERY_IMAGES),
+      ...requestIdInDraft(),
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form, imageList, draftKey])
@@ -1087,7 +1108,7 @@ function ProductFormContent({
     formDirtyRef.current = true
     setImageList(next)
     if (options.persistImmediately) {
-      scheduleWorkDraftWrite<ProductFormDraftPayload>(draftKey, { form: formRef.current, imageList: next })
+      scheduleWorkDraftWrite<ProductFormDraftPayload>(draftKey, { form: formRef.current, imageList: next, ...requestIdInDraft() })
       flushPendingWorkDraft(draftKey)
     }
     return next
@@ -1288,6 +1309,8 @@ function ProductFormContent({
     if (refuseWhileAPhotoFailed()) return
     if (!String(form.name || '').trim()) {
       notify(tr('name_required_alert', 'Name is required', 'ត្រូវការឈ្មោះ'), 'error')
+      setSaveRefused(true)
+      nameInputRef.current?.focus()
       return
     }
     // P7-b: a barcode reading as scientific notation is an Excel export
@@ -1314,6 +1337,9 @@ function ProductFormContent({
     // 'new' keeps a different typed name where that is actually possible;
     // 'back' returns to editing.
     //
+    // The draft's request id exists before this question, so nothing the answer changes can leave a second Save without it.
+    if (isCreateMode && !createRequestIdRef.current) createRequestIdRef.current = createClientRequestId('product')
+    //
     // Sep 16 2026 owner ruling: an EXACT twin (same name + identity barcode,
     // leading zeros folded) is never a dead-end prompt -- the server folds
     // the create straight into the existing row (POST /products now returns
@@ -1338,6 +1364,8 @@ function ProductFormContent({
     }
     if (isCreateMode && branches.length > 0 && !form.branch_id) {
       notify(tr('branch_required_alert', 'Please choose a branch for this product.', 'សូមជ្រើសរើសសាខាសម្រាប់ផលិតផលនេះ។'), 'error')
+      setSaveRefused(true)
+      document.getElementById('product-initial-branch')?.focus()
       return
     }
     if (canEditCosts && [canViewCosts ? form.cost_price_usd : blindCostInputs.usd, canViewCosts ? form.cost_price_khr : blindCostInputs.khr].some(value => !isValidCostInput(value))) {
@@ -1446,7 +1474,12 @@ function ProductFormContent({
     const confirmedSave = await askSaveConfirm()
     if (!canContinueSave()) return
     if (!confirmedSave) { saveInFlightRef.current = false; return }
-    flushPendingWorkDraft(draftKey)
+    // The id is saved in the draft before the request leaves: another Save after a lost answer, even after the form was
+    // closed or the app reloaded, repeats the same request.
+    if (isCreateMode) {
+      payload.client_request_id = createRequestIdRef.current
+      writeWorkDraft<ProductFormDraftPayload>(draftKey, { form, imageList: normalizeGallery({ image_gallery: imageListRef.current }, ADMIN_MAX_PRODUCT_GALLERY_IMAGES), ...requestIdInDraft() })
+    } else flushPendingWorkDraft(draftKey)
     const submittedDraft = readWorkDraft<unknown>(draftKey)
     const submittedLegacyKey = restoredLegacyDraftKeyRef.current
     const submittedLegacyDraft = submittedLegacyKey ? readWorkDraft<unknown>(submittedLegacyKey) : null
@@ -1576,7 +1609,7 @@ function ProductFormContent({
       )}
       unsavedChanges={{ workKey: dirtyWorkKey }}>
       {saveAuthorityWarning === draftKey && !draftAuthority.current ? <DraftAuthorityNotice t={t} className="mb-3" /> : null}
-      {unscopedDraftAvailable ? <p role="status" className="mb-3 text-xs text-amber-700 dark:text-amber-300">{tr('product_draft_unknown_authority', 'An older draft is preserved on this device. Its server cannot be verified, so it has not been opened here.', 'សេចក្ដីព្រាងចាស់នៅតែរក្សាទុកលើឧបករណ៍នេះ។ មិនអាចផ្ទៀងផ្ទាត់ម៉ាស៊ីនមេរបស់វាបានទេ ដូច្នេះវាមិនត្រូវបានបើកនៅទីនេះទេ។')}</p> : null}
+      {unscopedDraftAvailable ? <p role="status" className="mb-3 text-xs text-amber-700 dark:text-amber-300"><Sentences text={tr('product_draft_unknown_authority', 'An older draft is preserved on this device. Its server cannot be verified, so it has not been opened here.', 'សេចក្ដីព្រាងចាស់នៅតែរក្សាទុកលើឧបករណ៍នេះ។ មិនអាចផ្ទៀងផ្ទាត់ម៉ាស៊ីនមេរបស់វាបានទេ ដូច្នេះវាមិនត្រូវបានបើកនៅទីនេះទេ។')} /></p> : null}
       <div ref={productFormContentRef} className="mb-5 -mx-5 border-b border-gray-200 px-5 pb-2 dark:border-gray-700">
         <ChipRail label={tr('sections', 'Sections')} className="chip-rail-tall">
           {tabs.map((tab) => (
@@ -1606,11 +1639,11 @@ function ProductFormContent({
                  outright -- otherwise the uploader simply vanishes with no
                  reason given, which reads as a bug. */
               <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
-                {tr(
+                <Sentences text={tr(
                   'images_managed_on_group',
                   'Photos belong to the whole group, not to this row. Add or change them from the group title above the rows. Give this row its own name to make it a separate product with its own photos.',
                   'រូបភាពជាកម្មសិទ្ធិរបស់ក្រុមទាំងមូល មិនមែនជួរនេះទេ។ សូមបន្ថែម ឬប្តូរពីចំណងជើងក្រុមខាងលើ។ ដាក់ឈ្មោះផ្សេងឲ្យជួរនេះ ដើម្បីធ្វើឲ្យវាក្លាយជាផលិតផលដាច់ដោយឡែក ដែលមានរូបភាពផ្ទាល់ខ្លួន។',
-                )}
+                )} />
               </p>
             ) : canManageImages ? (
             <div className="flex flex-wrap gap-2">
@@ -1631,7 +1664,7 @@ function ProductFormContent({
             )}
             {failedImageMessages.length ? (
               <p role="alert" className="ui-error">
-                {failedImageMessages.join(' ')}
+                <Sentences text={failedImageMessages.join(' ')} />
               </p>
             ) : null}
             {(imageList.length > 0 || pendingImages.length > 0) && !imagesOwnedByGroupLead ? (
@@ -1756,7 +1789,7 @@ function ProductFormContent({
 
           <div data-testid="product-basic-fields" className="grid min-w-0 grid-cols-1 gap-x-3 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="min-w-0 sm:col-span-2 lg:col-span-4">
-              <label htmlFor="product-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('name')} *</label>
+              <label htmlFor="product-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('name')}<RequiredMark /></label>
               <div className="relative">
                 {nameLocked ? (
                   // A grouped product's name is a lock, not a text field: it
@@ -1790,6 +1823,7 @@ function ProductFormContent({
                     filter="none"
                     onChange={(value) => setField('name', value)}
                     ariaLabel={t('name') || 'Name'}
+                    inputClassName={`input min-h-11 w-full min-w-0 ${saveRefused && !String(form.name || '').trim() ? INVALID_INPUT_CLASS : ''}`}
                   />
                 )}
                 {nameLocked ? (
@@ -1849,11 +1883,11 @@ function ProductFormContent({
               ) : null}
               {nameLocked ? (
                 <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
-                  {tr(
+                  <Sentences text={tr(
                     'name_locked_grouped_hint',
                     'Locked because this product is grouped with others by name. Click the field to unlock and rename it (this removes it from the group).',
                     'ជាប់សោ ព្រោះផលិតផលនេះស្ថិតនៅក្នុងក្រុមតាមឈ្មោះ។ ចុចលើប្រអប់ដើម្បីដោះសោ ហើយប្តូរឈ្មោះ (វានឹងដកផលិតផលនេះចេញពីក្រុម)។',
-                  )}
+                  )} />
                 </p>
               ) : (isGroupedProduct ? (
                 <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
@@ -1875,7 +1909,7 @@ function ProductFormContent({
                 className="input min-h-11 w-full min-w-0 text-sm"
                 value={(form.tag_label as string) || ''}
                 onChange={(event) => setField('tag_label', event.target.value)}
-                placeholder={t('tag_label_placeholder') || 'Short label (optional)'}
+                placeholder={t('tag_label_placeholder') || 'Your own short label'}
                 maxLength={40}
                 autoComplete="off"
               />
@@ -1955,7 +1989,7 @@ function ProductFormContent({
                 emptyHint={emptyHintFor(unitSuggestionsSourced, unitSuggestionOptions.length)}
               />
             </div>
-            <div className="min-w-0" title={supplierLockTip}>
+            {supplierHidden ? null : <div className="min-w-0" title={supplierLockTip}>
               <label htmlFor="product-supplier" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('supplier', 'Supplier', 'អ្នកផ្គត់ផ្គង់')}</label>
               {/* Was a private copy of this control whose match list was
                   `form.supplier ? filter(...) : []` -- so focusing the empty
@@ -1974,7 +2008,7 @@ function ProductFormContent({
                 ariaLabel={tr('supplier', 'Supplier', 'អ្នកផ្គត់ផ្គង់')}
                 emptyHint={emptyHintFor(supplierSuggestionsSourced, supplierSuggestionOptions.length)}
               />
-            </div>
+            </div>}
             <div className="min-w-0 sm:col-span-2 lg:col-span-4">
               <label htmlFor="product-description" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('description')}</label>
               <textarea id="product-description" name="product_description" className="input resize-none" rows={2} value={form.description || ''} onChange={(event) => setField('description', event.target.value)} />
@@ -2051,7 +2085,7 @@ function ProductFormContent({
           <fieldset disabled={!canEditPrices} title={priceReadOnlyTip} className="min-w-0 rounded-xl border border-indigo-100 bg-indigo-50 p-3 dark:border-indigo-800 dark:bg-indigo-900/10">
             <div className="mb-2">
               <p className="text-sm font-bold text-indigo-700 dark:text-indigo-400">{tr('wholesale_price', 'Wholesale price', 'តម្លៃបោះដុំ')}</p>
-              <p className="text-xs text-indigo-600 dark:text-indigo-500">{tr('wholesale_price_hint', "The shop's bulk price. Selectable at the POS, and applied on its own above a quantity when that setting is on.", 'តម្លៃបោះដុំរបស់ហាង។ អាចជ្រើសនៅ POS និងប្រើដោយខ្លួនឯងពេលបរិមាណលើសកម្រិត ប្រសិនបើបានបើកការកំណត់នោះ។')}</p>
+              <p className="text-xs text-indigo-600 dark:text-indigo-500"><Sentences text={tr('wholesale_price_hint', "The shop's bulk price. Selectable at the POS, and applied on its own above a quantity when that setting is on.", 'តម្លៃបោះដុំរបស់ហាង។ អាចជ្រើសនៅ POS និងប្រើដោយខ្លួនឯងពេលបរិមាណលើសកម្រិត ប្រសិនបើបានបើកការកំណត់នោះ។')} /></p>
             </div>
             <DualPriceInput
               labelUsd={tr('wholesale_price_usd_full', 'Wholesale (USD)', 'បោះដុំ (USD)')}
@@ -2136,11 +2170,11 @@ function ProductFormContent({
               ) : null}
               {isEditMode ? (
                 <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  {tr(
+                  <Sentences text={tr(
                     'product_stock_quantity_locked_hint',
                     'Total across all branches. Use the separate Adjust stock action to change it.',
                     'ចំនួនសរុបគ្រប់សាខា។ ប្រើសកម្មភាព លៃតម្រូវស្តុក ដាច់ដោយឡែកដើម្បីផ្លាស់ប្តូរ។',
-                  )}
+                  )} />
                 </p>
               ) : null}
             </div>
@@ -2151,7 +2185,7 @@ function ProductFormContent({
               </div>
             ) : isCreateMode && branches.length > 0 && !initialBranchSettled ? (
               <div className="min-w-0 lg:col-span-2">
-                <label htmlFor="product-initial-branch" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('assign_initial_branch', 'Assign Initial Stock to Branch *', 'កំណត់ស្តុកដំបូងទៅសាខា *')}</label>
+                <label htmlFor="product-initial-branch" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('assign_initial_branch', 'Assign Initial Stock to Branch', 'កំណត់ស្តុកដំបូងទៅសាខា')}<RequiredMark /></label>
                 <AppSelect
                   id="product-initial-branch"
                   name="product_initial_branch"
@@ -2160,7 +2194,7 @@ function ProductFormContent({
                   onChange={(value) => setField('branch_id', value)}
                   ariaLabel={tr('assign_initial_branch', 'Assign Initial Stock to Branch', 'កំណត់ស្តុកដំបូងទៅសាខា')}
                   className="w-full min-w-0"
-                  buttonClassName="input min-h-11 w-full min-w-0"
+                  buttonClassName={`input min-h-11 w-full min-w-0 ${saveRefused && !form.branch_id ? INVALID_INPUT_CLASS : ''}`}
                 />
               </div>
             ) : null}
@@ -2379,9 +2413,9 @@ function ProductFormContent({
               <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
               <div className="space-y-1 text-amber-800 dark:text-amber-300">
                 <p>
-                  {createVerdict.kind === 'name_match'
+                  <Sentences text={createVerdict.kind === 'name_match'
                     ? tr('create_match_name_body', 'A product with this exact name already exists. Saving adds another ordinary row under the same automatic group title.', 'ផលិតផលដែលមានឈ្មោះដូចគ្នាបេះបិទមានរួចហើយ។ ការរក្សាទុកនឹងបន្ថែមជួរផលិតផលធម្មតាមួយទៀតក្រោមចំណងជើងក្រុមស្វ័យប្រវត្តិដូចគ្នា។')
-                    : tr('create_match_barcode_body', 'This barcode already belongs to "{name}". Use that same name to wrap this row under the same automatic group title, or keep your different name as a separate product.', 'បាកូដនេះជារបស់ "{name}" រួចហើយ។ ប្រើឈ្មោះដូចគ្នា ដើម្បីឲ្យជួរនេះត្រូវបានរុំក្រោមចំណងជើងក្រុមស្វ័យប្រវត្តិដូចគ្នា ឬរក្សាឈ្មោះផ្សេងរបស់អ្នកជាផលិតផលដាច់ដោយឡែក។').replace('{name}', createVerdict.canonicalName)}
+                    : tr('create_match_barcode_body', 'This barcode already belongs to "{name}". Use that same name to wrap this row under the same automatic group title, or keep your different name as a separate product.', 'បាកូដនេះជារបស់ "{name}" រួចហើយ។ ប្រើឈ្មោះដូចគ្នា ដើម្បីឲ្យជួរនេះត្រូវបានរុំក្រោមចំណងជើងក្រុមស្វ័យប្រវត្តិដូចគ្នា ឬរក្សាឈ្មោះផ្សេងរបស់អ្នកជាផលិតផលដាច់ដោយឡែក។').replace('{name}', createVerdict.canonicalName)} />
                 </p>
                 {createVerdict.priceMatches ? (
                   <p className="text-xs">
@@ -2434,11 +2468,11 @@ function ProductFormContent({
             <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-900/40 dark:bg-amber-950/30">
               <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
               <p className="text-amber-800 dark:text-amber-300">
-                {tr(
+                <Sentences text={tr(
                   'unlock_name_confirm_body',
                   'This product\'s name is locked because it\'s grouped with other products by name. Unlocking and saving a different name will remove it from that group. Continue?',
                   'ឈ្មោះផលិតផលនេះជាប់សោ ព្រោះវាស្ថិតនៅក្នុងក្រុមជាមួយផលិតផលផ្សេងទៀតតាមឈ្មោះ។ ការដោះសោ ហើយរក្សាទុកឈ្មោះផ្សេង នឹងដកវាចេញពីក្រុមនោះ។ បន្ត?',
-                )}
+                )} />
               </p>
             </div>
             <div className="flex gap-3">

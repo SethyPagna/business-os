@@ -68,7 +68,7 @@ runTest('S3/S4: one Received date select, one Tag select, and the reason row wit
   assert.match(entry, /variant="select"/, 'the tag is one select')
   assert.match(tagRow, /variant === 'select'/)
   assert.match(tagRow, /'stock_tag_sellable'/)
-  assert.match(entry, /onClick=\{onManageReasons\}[\s\S]{0,500}<Settings2/, 'the reason row keeps its manage icon button')
+  assert.match(entry, /onClick=\{onManageReasons\}[\s\S]{0,500}<Tags/, 'the reason row keeps its manage icon button')
   assert.match(entry, /next\.slice\(0, REASON_MAX_LENGTH\)/, 'the reason box keeps the 500-character clamp')
   assert.match(modal, /StockReasonsManagerModal/, 'manage opens the stock reasons manager')
   assert.match(modal, /reloadReasons/, 'closing the manager reloads the options')

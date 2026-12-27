@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import { actionIn, createTasksWorld, hasAction, open, pack, task, taskRowOf, viewerUser, type BoardTask, type Viewer } from './inventoryCheckTasksWorld.ts'
+import { actionIn, createTasksWorld, hasAction, open, openSheet, openTask, pack, task, taskRowOf, viewerUser, type BoardTask, type Surface, type Viewer } from './inventoryCheckTasksWorld.ts'
 
-// The Tasks board, run as four viewers over one fixture board. The server decides each row's buttons (can_pickup / can_release / can_close) and whether issued_by is sent; the page draws what it is told.
+// The Tasks board, run as four viewers over one fixture board. The server decides each task's buttons (can_pickup / can_release / can_close) and whether issued_by is sent; the page draws what it is told:
+// one main action and "..." on the row, the rest in the task's sheet.
 const world = await createTasksWorld()
 const fill = (text: string, values: Record<string, string | number>) => Object.entries(values).reduce((out, [key, value]) => out.replace(`{${key}}`, String(value)), text)
 // t1 free · t2 picked up by someone else · t3 mine · t4 everything counted · t5 two products removed · t6 closed
@@ -18,6 +19,15 @@ const boardFor = (viewer: Viewer): BoardTask[] => {
   ]
 }
 const settle = async (surface: { settle: () => Promise<void> }) => { await surface.settle() }
+/** The progress sentence of a row: the row draws the figure, the words are its accessible name and tooltip. */
+const progressName = (surface: Surface, id: string) => taskRowOf(surface, id).querySelector('[data-task-progress]')!.getAttribute('aria-label')
+/** Opens a task's sheet, reads it, closes it again. */
+async function fromSheet<T>(surface: Surface, id: string, close: string, read: (sheet: ReturnType<typeof taskRowOf>) => T): Promise<T> {
+  const answer = read(await openSheet(surface, id))
+  await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === close, 'close'))
+  return answer
+}
+const actionsOf = (sheet: ReturnType<typeof taskRowOf>) => sheet.querySelectorAll('[data-task-action]').map(node => node.getAttribute('data-task-action'))
 
 for (const language of ['en', 'km'] as const) {
   const words = pack(language)
@@ -35,32 +45,34 @@ for (const language of ['en', 'km'] as const) {
     assert.equal(taskRowOf(surface, 't6').getAttribute('data-task-status'), 'closed', `${where}: the closed task is drawn, marked closed`)
     // texts, in the viewer's language
     assert.ok(text.includes(fill(words.inventory_check_task_picked_up_by, { name: '@dara' })), `${where}: "Picked up by @dara"`)
-    assert.ok(text.includes(fill(words.inventory_check_task_progress, { done: 1, total: 4 })), `${where}: "1/4 counted"`)
-    assert.ok(taskRowOf(surface, 't4').textContent.includes(words.inventory_check_task_all_counted), `${where}: "All counted" on the finished open task`)
-    assert.ok(!taskRowOf(surface, 't6').textContent.includes(words.inventory_check_task_all_counted), `${where}: a closed task shows its figures, not "All counted"`)
-    assert.ok(taskRowOf(surface, 't5').textContent.includes(fill(words.inventory_check_task_removed, { count: 2 })), `${where}: "2 removed"`)
+    assert.equal(progressName(surface, 't3'), fill(words.inventory_check_task_progress, { done: 1, total: 4 }), `${where}: "1/4 counted"`)
+    assert.ok(taskRowOf(surface, 't3').textContent.includes('1/4'), `${where}: drawn as the figure`)
+    assert.equal(progressName(surface, 't4'), words.inventory_check_task_all_counted, `${where}: "All counted" on the finished open task`)
+    assert.ok(!progressName(surface, 't6')!.includes(words.inventory_check_task_all_counted), `${where}: a closed task shows its figures, not "All counted"`)
+    assert.ok(progressName(surface, 't5')!.includes(fill(words.inventory_check_task_removed, { count: 2 })), `${where}: "2 removed"`)
+    assert.ok(taskRowOf(surface, 't5').textContent.includes('−2'), `${where}: drawn as −2`)
     if (language === 'km') assert.ok(KHMER.test(taskRowOf(surface, 't2').textContent), 'km: the row is in Khmer')
     // the picker marks my row
     assert.equal(taskRowOf(surface, 't3').getAttribute('data-task-mine') !== null, viewer === 'employee', `${where}: my own pickup is marked`)
-    // the issuer
-    const issuers = surface.findAll(node => node.getAttribute('data-task-issuer') !== null)
-    if (viewer === 'employee') {
-      assert.equal(issuers.length, 0, `${where}: no issuer drawn`)
-      assert.ok(!text.includes('@boss') && !text.includes('—') && !text.includes('undefined'), `${where}: no @issuer, no placeholder, nothing in its place`)
-    } else assert.equal(issuers.length, 6, `${where}: the issuer shows on every row that names one`); if (viewer !== 'employee') assert.ok(issuers.every(node => node.textContent === `${words.inventory_check_created_by} @boss`), `${where}: the issuer is labelled`)
-    // the buttons
+    // the issuer: never on a row; the sheet names the creator where the Worker sends it
+    assert.ok(!text.includes('@boss') && !text.includes(words.inventory_check_created_by) && !text.includes('—') && !text.includes('undefined'), `${where}: no creator on the board, no placeholder`)
+    const creator = await fromSheet(surface, 't1', words.close, sheet => sheet.querySelectorAll('[data-task-detail-row]').find(node => node.getAttribute('data-task-detail-row') === 'created_by')?.textContent ?? null)
+    assert.equal(creator, viewer === 'employee' ? null : `${words.inventory_check_created_by}@boss`, `${where}: the sheet names the creator, labelled`)
+    // the buttons: the row holds Pick up (when nobody holds the task) and "..."; the sheet holds the rest
     assert.equal(hasAction(surface, 't1', 'pickup'), viewer !== 'issuer', `${where}: Pick up only for someone who may work tasks`)
     assert.equal(hasAction(surface, 't2', 'pickup'), false, `${where}: nobody picks up what someone else holds`)
-    assert.equal(hasAction(surface, 't3', 'release'), true, `${where}: Hand back on a held task for the picker or an issuer`)
-    assert.equal(hasAction(surface, 't2', 'release'), viewer !== 'employee', `${where}: an employee cannot hand back someone else's pickup`)
-    assert.equal(hasAction(surface, 't1', 'close'), viewer !== 'employee', `${where}: Close task only for an issuer`)
-    assert.equal(hasAction(surface, 't1', 'release'), false, `${where}: nothing to hand back on a free task`)
-    assert.equal(surface.findAll(node => node.getAttribute('data-task-action') !== null && node.getAttribute('data-task-action') !== 'details' && taskRowOf(surface, 't6').contains(node)).length, 0, `${where}: a closed task has no actions (the details icon is not an action on the task)`)
+    for (const id of ['t1', 't2', 't3', 't6']) assert.equal(hasAction(surface, id, 'release') || hasAction(surface, id, 'close'), false, `${where} ${id}: Hand back and Close task are not on the row`)
+    const t1 = await fromSheet(surface, 't1', words.close, actionsOf), t2 = await fromSheet(surface, 't2', words.close, actionsOf), t3 = await fromSheet(surface, 't3', words.close, actionsOf)
+    assert.equal(t3.includes('release'), true, `${where}: Hand back on a held task for the picker or an issuer`)
+    assert.equal(t2.includes('release'), viewer !== 'employee', `${where}: an employee cannot hand back someone else's pickup`)
+    assert.equal(t1.includes('close'), viewer !== 'employee', `${where}: Close task only for an issuer`)
+    assert.equal(t1.includes('release'), false, `${where}: nothing to hand back on a free task`)
+    assert.deepEqual(await fromSheet(surface, 't6', words.close, actionsOf), ['details', 'history'], `${where}: a closed task has no actions on the task (Details and History only read it)`)
     assert.equal(surface.findAll(node => node.getAttribute('data-task-issue') !== null).length, viewer === 'employee' ? 0 : 1, `${where}: the labelled Issue button only for an issuer`)
     if (viewer !== 'employee') assert.ok(surface.find(node => node.getAttribute('data-task-issue') !== null, 'Issue').textContent.includes(words.inventory_check_task_issue))
-    // Pick up is the one labelled action of a row; Hand back and Close are icons named by their tooltip
+    // Pick up is the one labelled action of a row; in the sheet every button carries its word
     if (viewer !== 'issuer') assert.ok(actionIn(surface, taskRowOf(surface, 't1'), 'pickup')!.textContent.includes(words.inventory_check_task_pickup), `${where}: Pick up carries its word`)
-    if (viewer !== 'employee') assert.equal(actionIn(surface, taskRowOf(surface, 't1'), 'close')!.getAttribute('aria-label'), words.inventory_check_task_close, `${where}: Close task is an icon with its name as tooltip`)
+    if (viewer !== 'employee') assert.equal(await fromSheet(surface, 't1', words.close, sheet => actionIn(surface, sheet, 'close')!.textContent), words.inventory_check_task_close, `${where}: Close task carries its word`)
     await surface.unmount()
   }
 }
@@ -75,7 +87,7 @@ for (const anchor of ['tasks', 'issues']) {
   assert.equal(surface.button(pack('en').inventory_check_tasks).getAttribute('aria-pressed'), 'true', `view-only (#${anchor}): the link lands on Tasks`)
   assert.ok(world.count('tasks') >= 1, `view-only (#${anchor}): the board is read`)
   assert.ok(surface.findAll(node => node.getAttribute('data-inventory-check-task') !== null).length >= 5, `view-only (#${anchor}): the tasks are listed`)
-  assert.equal(surface.findAll(node => (node.getAttribute('data-task-action') !== null && node.getAttribute('data-task-action') !== 'details') || node.getAttribute('data-task-issue') !== null).length, 0, `view-only (#${anchor}): no action is offered`)
+  assert.equal(surface.findAll(node => (node.getAttribute('data-task-action') !== null && node.getAttribute('data-task-action') !== 'more') || node.getAttribute('data-task-issue') !== null).length, 0, `view-only (#${anchor}): no action is offered`)
   await surface.unmount()
 }
 
@@ -131,23 +143,20 @@ for (const language of ['en', 'km'] as const) {
   world.reset(); world.board = bothTasks; world.taskProducts.set('c1', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]); world.taskProducts.set('c2', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]); world.taskProducts.set('o1', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
   open('tasks')
   let surface = await world.mount()
-  assert.ok(taskRowOf(surface, 'c1').textContent.includes(closedText), `${language}: the closed row reads "${closedText}"`)
-  assert.ok(!taskRowOf(surface, 'c1').textContent.replace(closedText, '').includes(liveText), `${language}: and not the live sentence`)
-  assert.ok(taskRowOf(surface, 'c2').textContent.includes(liveText), `${language}: a legacy closed row (no flag) reads "${liveText}"`)
-  assert.ok(!taskRowOf(surface, 'c2').textContent.includes(closedText), `${language}: and never the at-close sentence`)
-  assert.ok(taskRowOf(surface, 'o1').textContent.includes(liveText), `${language}: the open row reads "${liveText}"`)
-  assert.ok(!taskRowOf(surface, 'o1').textContent.includes(closedText), `${language}: and not the at-close sentence`)
+  assert.equal(progressName(surface, 'c1'), closedText, `${language}: the closed row reads "${closedText}", not the live sentence`)
+  assert.equal(progressName(surface, 'c2'), liveText, `${language}: a legacy closed row (no flag) reads "${liveText}", never at close`)
+  assert.equal(progressName(surface, 'o1'), liveText, `${language}: the open row reads "${liveText}"`)
 
   // the task view bar of the closed task, and of the open one
-  await surface.click(surface.find(node => node.getAttribute('data-task-open') !== null && taskRowOf(surface, 'c1').contains(node), 'closed row'))
+  await openTask(surface, 'c1')
   const closedBar = surface.find(node => node.getAttribute('data-inventory-check-task-bar') !== null, 'task bar').textContent
   assert.ok(closedBar.includes(closedText), `${language}: the closed task's view bar reads "${closedText}"`)
   await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === words.back, 'Back'))
-  await surface.click(surface.find(node => node.getAttribute('data-task-open') !== null && taskRowOf(surface, 'c2').contains(node), 'legacy closed row'))
+  await openTask(surface, 'c2')
   const legacyBar = surface.find(node => node.getAttribute('data-inventory-check-task-bar') !== null, 'task bar').textContent
   assert.ok(legacyBar.includes(liveText) && !legacyBar.includes(closedText), `${language}: a legacy closed task's view bar reads "${liveText}", not at close`)
   await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === words.back, 'Back'))
-  await surface.click(surface.find(node => node.getAttribute('data-task-open') !== null && taskRowOf(surface, 'o1').contains(node), 'open row'))
+  await openTask(surface, 'o1')
   const openBar = surface.find(node => node.getAttribute('data-inventory-check-task-bar') !== null, 'task bar').textContent
   assert.ok(openBar.includes(liveText) && !openBar.includes(closedText), `${language}: the open task's view bar reads "${liveText}"`)
   await surface.unmount()

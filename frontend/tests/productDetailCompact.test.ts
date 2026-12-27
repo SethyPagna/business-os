@@ -43,12 +43,14 @@ function headerMeta(source: string): string {
 function sheetMetaProblems(source: string): string[] {
   const meta = headerMeta(source)
   const problems: string[] = []
-  if (!meta.includes('data-detail-meta-row="brand-category"') || !meta.includes('scroll-x-clean')) problems.push('no single scroll-x-clean meta row')
+  if (!meta.includes('data-detail-meta-row="barcode-brand-category"') || !meta.includes('scroll-x-clean')) problems.push('no single scroll-x-clean meta row')
   if (/flex-wrap/.test(meta)) problems.push('the meta row wraps')
   if (meta.includes('max-w-[1')) problems.push('per-item width caps')
   const brand = meta.indexOf('focus={{ brand: p.brand }}')
   const category = meta.indexOf('focus={{ category: p.category }}')
   if (!(brand > 0 && category > brand)) problems.push('brand does not lead category')
+  const barcode = meta.indexOf('search={p.barcode}')
+  if (!(barcode > 0 && barcode < brand)) problems.push('the barcode does not come first')
   if (meta.includes('p.sku')) problems.push('SKU is still in the header')
   return problems
 }
@@ -56,7 +58,7 @@ function sheetMetaProblems(source: string): string[] {
 const hasStatusRow = (source: string): boolean => source.includes("Row label={T('status'")
 
 function stockRow(source: string): string {
-  const start = source.indexOf("<Row label={T('label_stock'")
+  const start = source.search(/<Row label=\{(folding \? )?T\('(label_)?stock'/)
   assert.ok(start > 0, 'Stock row not found')
   return source.slice(start, source.indexOf('</Row>', start))
 }
@@ -220,10 +222,11 @@ const SHIPPED_PANE = `
 
 // ---- the sheet -----------------------------------------------------------
 
-runTest('header: one scrolling meta row, brand before category, no width caps, no SKU', () => {
+runTest('header: one scrolling meta row, barcode, brand, category, no width caps, no SKU', () => {
   assert.deepEqual(sheetMetaProblems(sheet), [])
   assert.ok(sheetMetaProblems(SHIPPED_SHEET).length >= 4, 'control: the shipped header fails the judge')
-  assert.match(sheet, /<ProductNameRail name=\{productName\} className="\[text-wrap:balance\]" \/>/, 'balanced wrap on the title in this header')
+  assert.match(sheet, /<ProductNameRail name=\{productName\} \/>/, 'the name uses the whole row (owner, 27 Dec)')
+  assert.match(sheet, /className="window-close"/, 'and the close button stands above the window, not beside the name')
   assert.doesNotMatch(rail, /text-wrap/, 'the shared rail itself is unchanged')
   assert.match(sheet, /sm:max-w-3xl/, 'two columns of about 360px on desktop, no empty band')
 })
@@ -262,7 +265,7 @@ runTest('links row: Received dates and Records lead the report chips in one wrap
   assert.match(sheet, /canReadFieldHistory && productId > 0/, 'Records keeps its audit_log full gate')
   const root = report.indexOf('<div className="flex flex-wrap gap-1.5">\n      {leadingPills}')
   assert.ok(root > 0 && root < report.indexOf('<Pill section="movements"'), 'the report renders the leading chips first inside its own wrapping root')
-  assert.match(report, /basis-full[^"]*">\{loadError\}/, 'a load error takes its own line')
+  assert.match(report, /basis-full[^"]*"><Sentences text=\{loadError\} \/>/, 'a load error takes its own line')
   assert.doesNotMatch(report, /ChevronRight/, 'chips carry no chevron')
   // Content-sized chips, bounded by the row; a label longer than the row scrolls inside its chip.
   const chip = "const LINK_CHIP = 'inline-flex h-8 max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs transition-colors'"
@@ -297,7 +300,7 @@ runTest('Branches pane header: brand · category · barcode, then SKU, on one sc
 })
 
 runTest('Branches pane footer: one row, Adjust stock labelled, Transfer and Received dates icon-only', () => {
-  const now = footer(pane, '<SlidersHorizontal className=')
+  const now = footer(pane, '<Boxes className=')
   assert.doesNotMatch(now.row, /grid-cols|flex-wrap/)
   assert.equal(now.buttons, 3)
   assert.equal(now.labelled, 1)

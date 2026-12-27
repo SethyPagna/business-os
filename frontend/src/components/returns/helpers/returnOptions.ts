@@ -24,7 +24,6 @@ export type DamagedDisposition = 'keep' | 'remove'
 
 export interface StockActionOption {
   value: ReturnStockAction
-  icon: string
   labelKey: string
   labelEn: string
   descKey: string
@@ -33,9 +32,9 @@ export interface StockActionOption {
 
 // The ONE chooser (11.13): each option carries what happens to stock.
 export const STOCK_ACTION_OPTIONS: StockActionOption[] = [
-  { value: 'restock', icon: '↩️', labelKey: 'stock_action_restock', labelEn: 'Restock', descKey: 'stock_action_restock_desc', descEn: 'Back to sellable stock (same received date when known)' },
-  { value: 'damaged', icon: '🟠', labelKey: 'stock_action_damaged', labelEn: 'Damaged', descKey: 'stock_action_damaged_desc', descEn: 'Tracked as damaged stock, not sellable' },
-  { value: 'none', icon: '🚫', labelKey: 'stock_action_none', labelEn: 'No restock', descKey: 'stock_action_none_desc', descEn: 'No stock change (write-off / refund only)' },
+  { value: 'restock', labelKey: 'stock_action_restock', labelEn: 'Restock', descKey: 'stock_action_restock_desc', descEn: 'Back to sellable stock (same received date when known)' },
+  { value: 'damaged', labelKey: 'stock_action_damaged', labelEn: 'Damaged', descKey: 'stock_action_damaged_desc', descEn: 'Tracked as damaged stock, not sellable' },
+  { value: 'none', labelKey: 'stock_action_none', labelEn: 'No restock', descKey: 'stock_action_none_desc', descEn: 'No stock change (write-off / refund only)' },
 ]
 
 // Mirror of the backend kernel's normalizeStockAction, byte for byte in

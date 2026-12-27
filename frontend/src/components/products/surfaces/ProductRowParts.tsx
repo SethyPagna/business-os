@@ -1,12 +1,10 @@
 import type { HTMLAttributes, ReactNode } from 'react'
 import Lock from 'lucide-react/dist/esm/icons/lock.js'
-import Store from 'lucide-react/dist/esm/icons/store.js'
 import { useCopyFloat } from '../../shared/CopyFloat.tsx'
-import { calculateProductDiscount, priceText } from '../../../utils/pricing.ts'
+import { calculateProductDiscount, priceText, shownPrice } from '../../../utils/pricing.ts'
 import { buildBatchPreview } from '../../../utils/productBatches.ts'
 import { batchDisplayLabel } from '../../../utils/batchLabel.ts'
 import EntityLink, { type EntityNavigate } from '../../shared/EntityLink.tsx'
-import { getKhmerTextProps } from '../../../utils/scriptTypography.ts'
 import { branchStockLinesWorthShowing } from '../../../utils/branchScope.ts'
 import type { StockCellModel } from '../config/productTableColumns.ts'
 
@@ -80,8 +78,8 @@ export function ProductDiscountBadge({
   const promo = promotion || calculateProductDiscount(product)
   if (!promo?.active) return null
   const className = overlay
-    ? 'absolute right-1 top-1 inline-flex max-w-[9rem] truncate rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 ring-1 ring-rose-100 dark:bg-rose-950/40 dark:text-rose-200 dark:ring-rose-900/60'
-    : 'inline-flex max-w-[10rem] truncate rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 ring-1 ring-rose-100 dark:bg-rose-950/40 dark:text-rose-200 dark:ring-rose-900/60'
+    ? 'absolute inset-x-0 top-[calc(50%+0.5rem)] truncate rounded-b-xl bg-rose-50 px-0.5 text-center text-[10px] font-bold leading-4 text-rose-700 ring-1 ring-rose-100 dark:bg-rose-950/40 dark:text-rose-200 dark:ring-rose-900/60'
+    : 'inline-flex max-w-[10rem] truncate rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 ring-1 ring-rose-100 dark:bg-rose-950/40 dark:text-rose-200 dark:ring-rose-900/60'
   // G1: a rule's shown title beats the generic label; a quantity rule
   // ("buy >= X") advertises its deal instead of a price it isn't cutting
   // yet. Extra fields are optional so pre-G1 promotion objects render
@@ -91,9 +89,11 @@ export function ProductDiscountBadge({
   const text = extra.isQuantityHint
     ? (extra.title || `${label} ${extra.minQuantity || 0}+`)
     : [shownLabel, priceText(fmtUSD, promo.applied_price_usd || 0)].filter(Boolean).join(' ')
+  // On the 48px picture only the figure fits; the words are beside the price and in the title.
+  const short = extra.isQuantityHint ? `${extra.minQuantity || 0}+` : priceText(fmtUSD, promo.applied_price_usd || 0)
   return (
     <span className={className} title={text} data-reveal-text={text}>
-      {text}
+      {overlay ? short : text}
     </span>
   )
 }
@@ -118,7 +118,7 @@ export function ProductBatchPreview({
         return (
           <span
             key={`${product?.id || 'product'}-batch-${batchId}`}
-            className="inline-flex max-w-[13rem] items-center rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-100 dark:bg-amber-950/30 dark:text-amber-200 dark:ring-amber-900/50"
+            className="inline-flex max-w-[13rem] items-center rounded bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-100 dark:bg-amber-950/30 dark:text-amber-200 dark:ring-amber-900/50"
             title={`${lotCode} / ${expiryDate} / ${quantity}`}
           >
             <span className="detail-scroll-text">{lotCode} / {expiryDate} / {quantity}</span>
@@ -126,7 +126,7 @@ export function ProductBatchPreview({
         )
       })}
       {preview.extraCount ? (
-        <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+        <span className="inline-flex rounded bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
           +{preview.extraCount}
         </span>
       ) : null}
@@ -243,29 +243,31 @@ export function PriceValue({ tone, label, className = '', children, ...rest }: P
   return <span {...rest} className={ink} title={label}><span className="sr-only">{label} </span>{children}</span>
 }
 
-type ProductPriceCellProps = {
+type ProductPriceStackProps = {
   usd: number
+  wholesaleUsd: number
+  /** A price kept in riel only is shown in riel, never as $0.00. */
   khr: number
-  tone: 'selling' | 'wholesale'
-  /** Set when the user cannot change prices: the value turns muted and gains a lock. */
+  wholesaleKhr: number
+  fmtKHR: MoneyFormatter
+  /** The word the wholesale figure is titled with (read by screen readers, shown on hover). */
+  wholesaleLabel: string
+  /** Set when the user cannot change prices: the values turn muted and gain a lock. */
   lockTip?: string
   fmtUSD: MoneyFormatter
-  fmtKHR: MoneyFormatter
   children?: ReactNode
 }
 
-/** USD on the first line, riel on the second. A wholesale price nobody set reads as a dash. */
-export function ProductPriceCell({ usd, khr, tone, lockTip, fmtUSD, fmtKHR, children }: ProductPriceCellProps) {
-  if (tone === 'wholesale' && !(usd > 0) && !(khr > 0)) {
-    return <div className="flex items-center justify-end gap-1 text-gray-300">{lockTip ? <ReadOnlyMark tip={lockTip} /> : null}<span>—</span></div>
-  }
+/** The Price column: selling in bold, wholesale smaller under it. Dollars; riel is in the product's details, or here when there is no dollar price. */
+export function ProductPriceStack({ usd, wholesaleUsd, khr, wholesaleKhr, wholesaleLabel, lockTip, fmtUSD, fmtKHR, children }: ProductPriceStackProps) {
+  const shown = (dollars: number, riel: number) => shownPrice(fmtUSD, fmtKHR, dollars, riel)
   return (
     <div className="min-w-0">
       <div className="flex items-center justify-end gap-1">
         {lockTip ? <ReadOnlyMark tip={lockTip} /> : null}
-        <PriceValue tone={lockTip ? 'muted' : tone}>{fmtUSD(usd)}</PriceValue>
+        <PriceValue tone={lockTip ? 'muted' : 'selling'} className="font-bold">{shown(usd, khr)}</PriceValue>
       </div>
-      {khr > 0 ? <div {...getKhmerTextProps(fmtKHR(khr), 'text-xs text-gray-400')}>{fmtKHR(khr)}</div> : null}
+      {wholesaleUsd > 0 || wholesaleKhr > 0 ? <div data-price-wholesale="" className="text-[11px] leading-4"><PriceValue tone={lockTip ? 'muted' : 'wholesale'} label={wholesaleLabel}>{shown(wholesaleUsd, wholesaleKhr)}</PriceValue></div> : null}
       {children}
     </div>
   )
@@ -313,8 +315,7 @@ export function ProductStockCell({ qty, qtyClassName, unitChip, model, totalLabe
         {unitChip}
       </div>
       {model.chip ? (
-        <div data-stock-branch-chip="" title={model.chip} className="mt-0.5 flex min-w-0 items-center justify-end gap-1 text-[10px] text-gray-500 dark:text-gray-400">
-          <Store className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <div data-stock-branch-chip="" title={model.chip} className="mt-0.5 flex min-w-0 items-center justify-end text-[10px] text-gray-500 dark:text-gray-400">
           <span className="detail-scroll-text min-w-0">{model.chip}</span>
         </div>
       ) : null}

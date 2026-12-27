@@ -29,5 +29,7 @@ export function bulkDialogDependency(id: string, shim: (id: string) => unknown):
     return { __esModule: true, default: ({ title, headerExtra, children }: { title: unknown; headerExtra?: unknown; children?: unknown }) => React.createElement('div', { 'data-modal': '' }, title, headerExtra, children) }
   }
   if (id.endsWith('/InfoHint.tsx') || id.endsWith('/SearchInput.tsx')) return { __esModule: true, default: () => null }
+  // The words as written, without the numbered rows (sentencesShown.test.ts covers those).
+  if (id.endsWith('/Sentences.tsx')) return { __esModule: true, default: ({ text }: { text?: unknown }) => text ?? null }
   return NOT_BULK_DIALOG_DEPENDENCY
 }

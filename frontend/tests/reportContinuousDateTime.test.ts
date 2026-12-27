@@ -114,10 +114,15 @@ test('actual Reports hub validation renders an alert without mounting request/ex
   assert.equal(invalid.endTime, '25:00', 'validation preserves the entered draft')
   let mounts = 0
   const SalesListReport = () => { mounts++; return React.createElement('div', null, 'valid-report') }
-  const env = { React, view, viewProps: {}, rangeError, trh: (_key: string, fallback: string) => fallback, SalesListReport }
-  assert.match(renderToStaticMarkup(evaluate(body, env)), /role="alert"/)
+  const env = { React, view, viewProps: { view }, rangeError, trh: (_key: string, fallback: string) => fallback, SalesListReport }
+  // The report renderer is shared by the page and the report window, so it is evaluated once with the same guard.
+  const render = (guarded: string) => {
+    const scope = { ...env, rangeError: guarded, windowed: false, overviewBehind: null }
+    return renderToStaticMarkup(evaluate(body, { ...scope, report: evaluate(initializers.get('report')!.getText(ast), scope) }))
+  }
+  assert.match(render(rangeError), /role="alert"/)
   assert.equal(mounts, 0, 'invalid range mounts no fetching or export-capable child')
-  assert.match(renderToStaticMarkup(evaluate(body, { ...env, rangeError: '' })), /valid-report/)
+  assert.match(render(''), /valid-report/)
   assert.equal(mounts, 1, 'valid selection restores the existing report')
 })
 

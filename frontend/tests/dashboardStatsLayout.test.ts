@@ -47,8 +47,8 @@ assert.doesNotMatch(
 
 assert.match(statsRangeRow, /data-stats-range-controls/, 'the shared control row exposes one stable toolbar surface')
 assert.match(statsRangeRow, /<ChipRail label=\{rangeLabel/,'the scrolling Stats/date/action row is one shared rail that does not wrap')
-assert.match(statsRangeRow, /data-date-presets/, 'date presets render immediately below the control row')
-assert.match(statsRangeRow, /<ChipRail label=\{presetLabel\} className="mt-1" data-date-presets>/,'date presets remain one horizontally scrollable rail, the shared one')
+assert.match(statsRangeRow, /data-date-presets/, 'date presets render with the control row')
+assert.match(statsRangeRow, /<ChipRail label=\{presetLabel\} className=\{beside \? 'min-w-0 flex-1 basis-56' : 'mt-1'\} data-date-presets>/,'date presets remain one horizontally scrollable rail, the shared one')
 assert.match(mainCss, /\.page-scroll[\s\S]{0,520}touch-action: pan-x pan-y/, 'the page scroll surface permits nested horizontal touch gestures')
 assert.match(mainCss, /:where\(\.chip-rail\)[\s\S]{0,900}touch-action: manipulation/,'the shared rail pans natively on touch and leaves a vertical swipe to the page')
 assert.match(

@@ -177,6 +177,26 @@ codeFiles.forEach((f) => {
   if (/\bon(?:click|input|change|load|error|submit|pointer\w*|key\w*)\s*=\s*["']/i.test(text) && /\.html$/i.test(f)) refProblems.push(rel(f) + ' inline event handler')
   if (/\b(?:alert|confirm|prompt)\(|window\.open\(/.test(text) && /\.js$/i.test(f)) refProblems.push(rel(f) + ' pop-up or dialog call')
 })
+{
+  // The only downloads and added tags there are. The page policy is the real barrier: this reads text.
+  const own = allFiles.map(rel).filter((f) => /^[^/]+\.js$/i.test(f))
+  const calls = allFiles.filter((f) => /\.js$/i.test(f)).flatMap((f) => [...read(f).matchAll(/\bfetch\b(\([^)]*\)?\)?)?/g)].map((m) => rel(f) + ' ' + m[0]))
+  const allowed = ["demo.js fetch('demo-data.json')", 'demo.js fetch(file)', "site.js fetch(asset('plans.json'))", "site.js fetch(asset('security.json'))", "site.js fetch(asset('site-info.json'))"]
+  if (calls.sort().join('|') !== allowed.join('|')) refProblems.push('downloads are ' + calls.join('|'))
+  const dj = read(path.join(SITE, 'demo.js'))
+  for (const line of ["const file = 'demo-' + pack + '.json'", "tagIn(document.head, 'link', { rel: 'stylesheet', href: 'demo-more.css' })", "tagIn(document.body, 'script', { src: 'demo-' + pack + '.js' })"]) if (dj.split(line).length !== 2) refProblems.push('the loader must hold once: ' + line)
+  if (!/const PACKS = \{ [a-z]+: \[/.test(dj) || (dj.match(/\btagIn\(/g) || []).length !== 2) refProblems.push('the loader adds one style sheet and one script')
+  for (const n of own) {
+    const s = read(path.join(SITE, n))
+    if ((s.match(/['"`](?:script|link)['"`]/g) || []).length !== (n === 'demo.js' ? 2 : 0)) refProblems.push(n + ' names a script or link tag')
+    if (n !== 'site.js' && /\bnew (?:window\.)?Image\b|(?:\bh|\bcreateElement)\(\s*['"`](?:form|iframe|img)['"`]/.test(s)) refProblems.push(n + ' adds a picture address, a form or a frame')
+    if (/['"`]password['"`]|type=["']?password/.test(s)) refProblems.push(n + ' has a password field')
+  }
+  // One data file for each pack and nothing else, so a pack nobody listed is seen.
+  const packs = [...((dj.match(/const PACKS = \{([^}]*)\}/) || [])[1] || '').matchAll(/([a-z]+): \[/g)].map((m) => 'demo-' + m[1] + '.json')
+  const packData = allFiles.map(rel).filter((f) => /^demo-.*\.json$/i.test(f)).sort()
+  if (packData.join('|') !== ['demo-data.json', ...packs].sort().join('|')) refProblems.push('demo data files are ' + packData.join('|'))
+}
 check('html, css, js: only relative links, local fetch, no import, url(), inline handler, alert or pop-up', refProblems)
 
 const wordProblems = []
@@ -226,9 +246,9 @@ for (const m of demoSrc.matchAll(/\bhint: '([a-z_]+)'/g)) demoKeys.add(m[1])
 for (const m of demoSrc.matchAll(/\[\s*'([a-z_]+)'\s*,\s*'(?:[a-z_]+|dash|pos|box|clip|cash|users|receipt|folder|null)'/g)) if (demoData.strings[m[1]]) demoKeys.add(m[1])
 const areaIds = []
 const acts = {}
-for (const m of demoSrc.matchAll(/\{ id: '([a-z]+)', icon: '[a-z]+',(?: (?:pro|loy): true,)? acts: \[([^\]]+)\]/g)) { areaIds.push(m[1]); acts[m[1]] = m[2].split(',').map((s) => s.replace(/['\s]/g, '')) }
+for (const m of demoSrc.matchAll(/\{ id: '([a-z]+)', icon: '[a-z]+',(?: (?:pro|loy): true,| tag: '[a-z_]+',)? acts: \[([^\]]+)\]/g)) { areaIds.push(m[1]); acts[m[1]] = m[2].split(',').map((s) => s.replace(/['\s]/g, '')) }
 areaIds.forEach((a) => { demoKeys.add('a_' + a); demoKeys.add('l_' + a); acts[a].forEach((x) => demoKeys.add('p_' + a + '_' + x)) })
-;['dashboard', 'pos', 'products', 'inventory', 'sales', 'contacts', 'receipt_settings', 'library', 'from_pro', 'loyalty_pro', 'hints', 'hints_toggle', 'rpt_overview', 'rpt_sales_list', 'rpt_payments', 'today', 'yesterday', 'last_7_days', 'last_30_days', 'this_month', 't_till', 't_receipts', 't_count', 't_reports', 't_customers'].forEach((k) => demoKeys.add(k))
+;['dashboard', 'pos', 'products', 'inventory', 'sales', 'contacts', 'receipt_settings', 'library', 'from_pro', 'loyalty_pro', 'hints', 'hints_toggle', 'rpt_overview', 'rpt_sales_list', 'rpt_payments', 'today', 'yesterday', 'last_7_days', 'last_30_days', 'this_month', 't_till', 't_receipts', 't_count', 't_reports', 't_customers', 't_backup'].forEach((k) => demoKeys.add(k))
 if (/T\('m_' \+/.test(demoSrc)) ['m_cash', 'm_card', 'm_khqr'].forEach((k) => demoKeys.add(k))
 ;['demo', 'overview'].forEach((k) => demoKeys.delete(k))
 Array.from(demoKeys).forEach((k) => { if (k.endsWith('_')) demoKeys.delete(k) })
@@ -238,28 +258,31 @@ demoKeys.forEach((k) => {
   if (!s) demoProblems.push('demo string missing ' + k)
   else if (!nonEmpty(s.en) || !nonEmpty(s.km) || !nonEmpty(s.src)) demoProblems.push('demo string ' + k + ' needs en, km and src')
 })
-Object.keys(demoData.strings).forEach((k) => { if (!demoKeys.has(k) && !demoSrc.includes("'" + k + "'") && !/^rpt_|^rc_|^h_|^mon_(1[0-2]|[1-9])$/.test(k)) demoProblems.push('demo string unused ' + k) })
+// A pack downloaded later uses some of these words too (a tag shown inside its screen).
+const packSrc = read(path.join(SITE, 'demo-shop.js'))
+Object.keys(demoData.strings).forEach((k) => { if (!demoKeys.has(k) && !(demoSrc + packSrc).includes("'" + k + "'") && !/^rpt_|^rc_|^h_|^mon_(1[0-2]|[1-9])$/.test(k)) demoProblems.push('demo string unused ' + k) })
 const manageSrc = read(path.join(SITE, 'demo-manage.js'))
 if (!/core\.histUndo\(st\.hist/.test(manageSrc) || !/core\.histRedo\(st\.hist/.test(manageSrc) || !/core\.histPush\(st\.hist/.test(manageSrc)) demoProblems.push('the customer screen must undo, redo and log through the core history stack')
 if (/\.undone|st\.log\b|st\.seq\b/.test(manageSrc) || !/hist: core\.histNew\(\)/.test(demoSrc)) demoProblems.push('the customer screen must not keep its own undo log')
-if (areaIds.length !== 5) demoProblems.push('demo needs 5 areas, found ' + areaIds.length)
+if (areaIds.join(',') !== 'till,receipts,count,reports,customers,backup') demoProblems.push('demo areas are ' + areaIds.join(','))
 if (!/id: 'count', icon: 'clip', pro: true/.test(demoSrc)) demoProblems.push('the stock count area must carry the From Pro tag')
 if (!/id: 'till', icon: 'pos', loy: true/.test(demoSrc) || !/id: 'customers', icon: 'users', loy: true/.test(demoSrc)) demoProblems.push('POS and Customers must carry the Loyalty: from Pro tag')
 if (!demoData.strings.loyalty_pro || !/Pro/.test(demoData.strings.loyalty_pro.en) || !/Pro/.test(demoData.strings.loyalty_pro.km)) demoProblems.push('loyalty_pro must name Pro in both languages')
-check('demo: every label key used exists in both languages with a source; five areas; stock count says From Pro', [...new Set(demoProblems)])
+check('demo: every label key used exists in both languages with a source; the areas in order; stock count says From Pro', [...new Set(demoProblems)])
 
 const labelProblems = []
 const words = {
   a_till: ['POS', 'POS'], stock: ['Stock', '\u179F\u17D2\u178F\u17BB\u1780'], count_tasks: ['Tasks', '\u1780\u17B7\u1785\u17D2\u1785\u1780\u17B6\u179A\u179A\u17B6\u1794\u17CB'], cart_empty: ['Cart is empty', '\u1780\u1793\u17D2\u178F\u17D2\u179A\u1780\u1791\u1791\u17C1'],
   pdf: ['Download PDF', '\u1791\u17B6\u1789\u1799\u1780 PDF'], new_order: ['New order', '\u1780\u17B6\u179A\u1794\u1789\u17D2\u1787\u17B6\u1791\u17B7\u1789\u1790\u17D2\u1798\u17B8'],
   more_actions: ['More', '\u1785\u17D2\u179A\u17BE\u1793\u1791\u17C0\u178F'], record_sale_as: ['Record Sale As', '\u1780\u178F\u17CB\u178F\u17D2\u179A\u17B6\u1780\u17B6\u179A\u179B\u1780\u17CB\u1787\u17B6'],
-  cu_search: ['Search by name, phone, email, company, or membership #', '\u179F\u17D2\u179C\u17C2\u1784\u179A\u1780\u178F\u17B6\u1798\u1788\u17D2\u1798\u17C4\u17C7 \u179B\u17C1\u1781\u1791\u17BC\u179A\u179F\u17D0\u1796\u17D2\u1791 \u17A2\u17CA\u17B8\u1798\u17C2\u179B \u1780\u17D2\u179A\u17BB\u1798\u17A0\u17CA\u17BB\u1793 \u17AC\u179B\u17C1\u1781\u179F\u17B6\u1798\u17B6\u1787\u17B7\u1780']
+  // Shorter than the app's text on purpose: the long one is cut in the demo's search box.
+  cu_search: ['Name or phone', 'ស្វែងរកឈ្មោះ ឬទូរស័ព្ទ']
 }
 Object.keys(words).forEach((k) => {
   const row = demoData.strings[k]
   if (!row) { labelProblems.push('missing ' + k); return }
   if (row.en !== words[k][0]) labelProblems.push(k + ' English is not the app word')
-  if (k !== 'cu_search' && row.km !== words[k][1]) labelProblems.push(k + ' Khmer is not the app word')
+  if (row.km !== words[k][1]) labelProblems.push(k + ' Khmer is not the app word')
 })
 if (/\bTill\b/.test(JSON.stringify(Object.keys(demoData.strings).map((k) => demoData.strings[k].en).filter((v) => /^Till$/.test(v))))) labelProblems.push('an area is still called Till')
 ;['rc_full', 'rc_compact', 'rc_size', 'rc_note_full', 'rc_note_compact', 'h_compact', 'loyalty_points'].forEach((k) => { if (demoData.strings[k]) labelProblems.push('string ' + k + ' should be gone') })
@@ -402,7 +425,8 @@ codeFiles.forEach((f) => {
   if (/\.(?:css)$/.test(name) && /\.(?:dot|point-n|step-no|showcase)\s*[{,.:]/.test(text)) markupProblems.push(name + ' still styles numbered pointers')
 })
 const stageSrc = demoSrc
-if (/\.dot\b|String\((?:i|n) \+ 1\)/.test(stageSrc)) markupProblems.push('demo builds a numbered dot')
+// An order chip's short word is its number: a chip in a row, not a dot over a picture. Only that one line is let by.
+if (/\.dot\b|String\((?:i|n) \+ 1\)/.test(stageSrc.replace("T('pos_order_n', { n: i + 1 }), short: String(i + 1)", ''))) markupProblems.push('demo builds a numbered dot')
 allFiles.forEach((f) => { if (/\.png$/i.test(f)) markupProblems.push('old screenshot still shipped: ' + rel(f)) })
 check('no numbered-pointer markup and no old screenshots remain', markupProblems)
 
@@ -439,7 +463,7 @@ everyPlanKeys.forEach((k) => {
 plans.every_plan.forEach((e) => {
   ;['en', 'km'].forEach((l) => NOT_IN_EVERY_PLAN[l].forEach((re) => { if (re.test(e.label[l])) everyPlanProblems.push(l + ' every_plan ' + e.key + ' mentions ' + re) }))
 })
-const everyDemoKeys = ['a_till', 'a_receipts', 'a_reports', 'a_customers', 'l_till', 'l_receipts', 'l_reports', 'l_customers']
+const everyDemoKeys = ['a_till', 'a_receipts', 'a_reports', 'a_customers', 'l_till', 'l_receipts', 'l_reports', 'l_customers', 'a_backup', 'l_backup']
 everyDemoKeys.forEach((k) => {
   ;['en', 'km'].forEach((l) => NOT_IN_EVERY_PLAN[l].forEach((re) => { if (re.test(demoData.strings[k][l])) everyPlanProblems.push(l + ' ' + k + ' mentions ' + re) }))
 })
@@ -496,7 +520,13 @@ if (!/"Kantumruy Pro", "Noto Sans Khmer", "Khmer OS Battambang", "Leelawadee UI"
 const rootBlock = (css.match(/:root\s*\{([^}]*)\}/) || [])[1] || ''
 ;['--bg', '--surface', '--surface-2', '--ink', '--ink-2', '--ink-3', '--line', '--line-2', '--line-3', '--accent', '--accent-ink', '--accent-soft', '--on-accent', '--band', '--on-band', '--on-band-2', '--band-hover', '--shadow-card', '--shadow-raised'].forEach((tok) => { if (!new RegExp(tok + ':').test(rootBlock)) fontProblems.push('light theme lacks ' + tok) })
 for (const m of css.concat(demoCss).matchAll(/font-size:\s*([0-9.]+)rem/g)) if (parseFloat(m[1]) < 0.9) fontProblems.push('font-size under 0.9rem: ' + m[0])
-for (const m of demoCss.matchAll(/font-size:\s*([0-9.]+)px/g)) if (parseFloat(m[1]) < 11) fontProblems.push('stage text under 11px: ' + m[0])
+// The one exception is the line of "=" signs on the drawn receipt.
+const pxSizes = (body) => [...body.matchAll(/(?:font-size:\s*|(?:^|;)\s*font:[^;]*?)([0-9.]+)px/g)].map((m) => m[1])
+if (pxSizes('font: 600 10px/1 a; font-size: 11px').length !== 2) fontProblems.push('the size check does not read the font shorthand')
+for (const m of demoCss.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+  if (m[1].trim() === '.rp-paper .rp-eq') continue
+  for (const s of pxSizes(m[2])) if (parseFloat(s) < 12) fontProblems.push('stage text under 12px: ' + m[1].trim() + ' ' + s)
+}
 if (!/prefers-reduced-motion/.test(css) || !/prefers-reduced-motion/.test(demoCss)) fontProblems.push('both style sheets need a reduced-motion rule')
 check('fonts and tokens: Kantumruy Pro link on every page, only the two font hosts, design tokens, no small text, reduced motion handled', fontProblems)
 
@@ -510,7 +540,7 @@ cssRules(css).forEach((r) => {
   if (isTokenBlock(r)) return
   r.decls.forEach(([p, v]) => {
     if (PAGE_COLOUR_PROPS.test(p) && COLOUR.test(v.replace(/var\([^)]*\)/g, ''))) systemProblems.push('colour outside a token block: ' + r.sel + ' { ' + p + ': ' + v + ' }')
-    if (/radius$/.test(p) && !/^(0|inherit|var\(--r-(control|card|round)\))( |$)/.test(v) && !/^(var\(--r-(control|card|round)\)|0)( (var\(--r-(control|card|round)\)|0))*$/.test(v)) systemProblems.push('radius not a token: ' + r.sel + ' ' + v)
+    if (/radius$/.test(p) && !/^(0|inherit|var\(--r-(control|card|round|chip)\))( |$)/.test(v) && !/^(var\(--r-(control|card|round|chip)\)|0)( (var\(--r-(control|card|round|chip)\)|0))*$/.test(v)) systemProblems.push('radius not a token: ' + r.sel + ' ' + v)
     if (p === 'font-size' && !/^(var\(--t-(12|14|16|20|28|display)\)|inherit|100%)$/.test(v)) systemProblems.push('font-size not a token: ' + r.sel + ' ' + v)
     if (p === 'font-weight' && !/^(400|600|700|inherit)$/.test(v)) systemProblems.push('font-weight not 400, 600 or 700: ' + r.sel + ' ' + v)
     if (/^(height|min-height|max-height)$/.test(p) && /(^|[\s>+~,])\.(btn|opt|seg)\b/.test(r.sel) && !/^(var\(--ctl\)|var\(--icon\)|auto|none|0|100%|inherit)$/.test(v) && !/\.device\b/.test(r.sel)) systemProblems.push('control sets its own height: ' + r.sel + ' ' + p + ': ' + v)
@@ -525,7 +555,7 @@ htmlFiles.forEach((f) => {
   const needsEqual = !['404.html', 'privacy.html'].includes(rel(f))
   if ((needsEqual && !/\bdata-equal\b/.test(text)) || !/\bdata-one-row\b/.test(text)) systemProblems.push(rel(f) + ' needs data-equal and data-one-row marks')
 })
-const tabKeys = ['till', 'receipts', 'count', 'reports', 'customers']
+const tabKeys = ['till', 'receipts', 'count', 'reports', 'customers', 'backup']
 tabKeys.forEach((k) => {
   const s = demoData.strings['t_' + k]
   if (!s) systemProblems.push('missing tab label t_' + k)
@@ -623,14 +653,35 @@ const aboutProblems = []
 if (!('about' in plans)) aboutProblems.push('plans.json needs an about entry (null until filled)')
 else if (plans.about !== null) {
   const a = plans.about
-  if (!nonEmpty(a.name) || !bilingual(a.role) || !bilingual(a.bio)) aboutProblems.push('about name, role and bio')
+  if (!nonEmpty(a.name)) aboutProblems.push('about name')
+  for (const k of ['role', 'bio']) if (a[k] !== null && !bilingual(a[k])) aboutProblems.push('about ' + k + ' is null or in both languages')
   if (!(a.photo === null || nonEmpty(a.photo))) aboutProblems.push('about photo')
   if (!Array.isArray(a.projects)) aboutProblems.push('about projects')
   else a.projects.forEach((p, i) => { if (!nonEmpty(p.name) || !bilingual(p.what)) aboutProblems.push('about project ' + i) })
   if (a.first_client !== null && !(a.first_client && nonEmpty(a.first_client.name) && bilingual(a.first_client.note))) aboutProblems.push('about first_client')
 }
 if (!/<section[^>]*id="about"[^>]*hidden/.test(indexHtmlText)) aboutProblems.push('about section must start hidden')
-check('about: the slot exists, is null or complete, and the section starts hidden', aboutProblems)
+{ // Only what was given is drawn: a part left empty leaves no blank line, list or box behind.
+  const code = siteJsText.replace(/\r\n/g, '\n')
+  const body = code.slice(code.indexOf('  const initials = (name) =>'), code.indexOf('  const safeUrl = (value) =>'))
+  const node = (tag, cls, text) => ({ tag, cls: cls || '', text: text || '', kids: [], attrs: {}, hidden: false, set textContent (v) { this.text = v }, appendChild (n) { this.kids.push(n) }, replaceChildren () { this.kids = [] }, setAttribute (k, v) { this.attrs[k] = v } })
+  const draw = (about) => {
+    const at = { about: node('section'), 'about-card': node('div'), 'h-about': node('h2') }
+    const doc = { getElementById: (id) => at[id], createElement: (tag) => node(tag), createTextNode: (text) => node('#text', '', text) }
+    new Function('document', 'plansData', 't', 'pick', 'el', body + '\nrenderAbout()')(doc, { about, product: { name: 'P' } }, (k) => k, (v) => v.en, node)
+    const all = []
+    const walk = (n) => { all.push(n); n.kids.forEach(walk) }
+    at['about-card'].kids.forEach(walk)
+    return { hidden: at.about.hidden, all, empty: all.filter((n) => !n.text && !n.kids.length && n.tag !== 'img').length, classes: all.map((n) => n.cls).filter(Boolean).join(' ') }
+  }
+  const two = (en) => ({ en, km: en })
+  const only = draw({ name: 'Sample Maker', role: null, bio: null, photo: null, projects: [], first_client: null })
+  if (only.hidden || only.empty || only.classes !== 'about-id about-initials about-name') aboutProblems.push('a name alone draws ' + only.classes + ', ' + only.empty + ' empty')
+  const full = draw({ name: 'Sample Maker', role: two('role'), bio: two('bio'), photo: null, projects: [{ name: 'x', what: two('y') }], first_client: { name: 'z', note: two('n') } })
+  if (full.empty || full.classes !== 'about-id about-initials about-name about-role about-sub about-list about-first' || !full.all.some((n) => n.text === 'bio')) aboutProblems.push('a full entry draws ' + full.classes)
+  if (!draw(null).hidden) aboutProblems.push('no entry must keep the section hidden')
+}
+check('about: the slot exists, is null or has a name, draws only what was given, and the section starts hidden', aboutProblems)
 
 const pageProblems = []
 htmlFiles.forEach((f) => {
@@ -665,7 +716,7 @@ else {
   const items = Array.from(navRow[1].matchAll(/\['([a-z_]+)', '([a-z]+)', (null|'[a-z]+')\]/g))
   if (items.length !== 13) navProblems.push('the demo sidebar should have the 13 items of the system')
   if (items.map((m) => m[1]).join(',') !== 'dashboard,notes,web_editor,promotions,pos,products,inventory,branches,sales,contacts,review,receipt_settings,library') navProblems.push('the demo sidebar order differs from the system')
-  const screensDefined = ['till', 'receipts', 'receiptsettings', 'count', 'reports', 'customers', 'dashboard', 'products', 'sales']
+  const screensDefined = ['till', 'receipts', 'receiptsettings', 'count', 'reports', 'customers', 'dashboard', 'products', 'sales', 'backup']
   items.forEach((m) => { if (m[3] !== 'null' && !screensDefined.includes(m[3].replace(/'/g, ''))) navProblems.push('sidebar item ' + m[1] + ' opens an unknown screen') })
   if (items.filter((m) => m[3] === 'null').length !== 6) navProblems.push('only the five parts without a demo screen and Library may answer with the toast')
 }
@@ -773,7 +824,8 @@ check('test-file fact: the number on the page is a floor the repository still re
 const barProblems = []
 const headJs = read(path.join(SITE, 'head.js'))
 if (/theme|dark|localStorage/i.test(headJs)) barProblems.push('head.js must only add the js class')
-if (/data-theme|theme-toggle|prefers-color-scheme|isDark|setTheme|paintTheme|THEME_KEY|theme_to_/.test(siteSrc + css + htmlFiles.map(read).join(''))) barProblems.push('no theme attribute, toggle, string or media query may remain on the pages')
+const demoSheets = demoCss + read(path.join(SITE, 'demo-more.css'))
+if (/data-theme|theme-toggle|prefers-color-scheme|isDark|setTheme|paintTheme|THEME_KEY|theme_to_/.test(siteSrc + css + demoSheets + htmlFiles.map(read).join(''))) barProblems.push('no theme attribute, toggle, string or media query may remain on the pages')
 if (!/removeItem\('bos-site-theme'\)/.test(siteSrc) || /getItem\('bos-site-theme'\)|setItem\('bos-site-theme'/.test(siteSrc)) barProblems.push('the old theme key is removed once on load and never read or written')
 if (/theme_to_|moon|sun:/.test(JSON.stringify(STRINGS)) || /\bmoon\b|\bsun:/.test(siteSrc)) barProblems.push('no theme strings or icons in site.js')
 if ('sign_in_url' in plans.product) barProblems.push('product.sign_in_url is no longer used')
@@ -834,7 +886,7 @@ else {
   if (!/language/.test(STRINGS.en.priv_3) || /theme/i.test(STRINGS.en.priv_3 + STRINGS.en.priv_7) || !/demo view/.test(STRINGS.en.priv_3)) privProblems.push('priv_3 must name the two things kept besides the shop address, and no theme')
   if (!/fonts\.googleapis\.com/.test(text) || !/Google Fonts/.test(STRINGS.en.priv_5)) privProblems.push('the font statement needs the font link it describes')
   const csp = read(path.join(SITE, '_headers'))
-  if (!/connect-src 'self'/.test(csp) || !/script-src 'self'/.test(csp)) privProblems.push('the policy must keep connect-src and script-src to the site itself')
+  if (!/connect-src 'self';/.test(csp) || !/script-src 'self';/.test(csp)) privProblems.push('the policy must keep connect-src and script-src to the site itself')
 }
 const pinProblems = []
 const secText = read(secFile)
@@ -877,6 +929,59 @@ check('privacy page: at most 150 words, no hedge words, a date, in both language
   if (run.status !== 0) problems.push('exit code ' + run.status + (run.stderr ? ' ' + String(run.stderr).trim().split('\n')[0] : ''))
   if (!out.includes('demo core checks passed')) problems.push('final line "demo core checks passed" missing')
   check('demo behaviour: report totals, split payments, membership, delivery fee, line price, discount limits', problems)
+}
+
+{
+  const run = require('node:child_process').spawnSync(process.execPath, [path.join(__dirname, 'demo-fold.test.cjs')], { encoding: 'utf8' })
+  const out = String(run.stdout || '')
+  const problems = out.split('\n').filter((l) => l.startsWith('FAIL'))
+  if (run.error) problems.push('could not run: ' + run.error.message)
+  if (run.status !== 0) problems.push('exit code ' + run.status + (run.stderr ? ' ' + String(run.stderr).trim().split('\n')[0] : ''))
+  if (!out.includes('demo fold checks passed')) problems.push('final line "demo fold checks passed" missing')
+  check('demo rows: what does not fit folds into a "..." menu, and no converted row scrolls or wraps', problems)
+}
+
+{
+  const problems = []
+  const demoCss = read(path.join(SITE, 'demo.css'))
+  const siteCss = read(path.join(SITE, 'styles.css'))
+  for (const step of [4, 8, 12, 16, 24]) if (!new RegExp('--s-' + step + ':\\s*' + step + 'px;').test(siteCss)) problems.push('styles.css lacks --s-' + step + ': ' + step + 'px')
+  const exceptions = new Set(['.bubble i|-5px', '.inp-wrap .inp|34px', '.sd-sub|116px', '.sh-body .sd-sub|96px'])
+  const seen = new Set()
+  const plain = demoCss.replace(/\/\*[\s\S]*?\*\//g, '')
+  for (const rule of plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selector = rule[1].trim()
+    for (const decl of rule[2].split(';')) {
+      const m = decl.match(/^\s*((?:margin|padding)(?:-[a-z-]+)?|gap|row-gap|column-gap)\s*:\s*(.+?)\s*$/)
+      if (!m) continue
+      const rest = m[2].replace(/var\(--s-(4|8|12|16|24)\)/g, '').replace(/!important/g, '')
+      for (const value of rest.match(/-?\d*\.?\d+(px|rem|em|pt)\b/g) || []) {
+        if (value === '1px' || value === '2px') continue
+        if (exceptions.has(selector + '|' + value)) { seen.add(selector + '|' + value); continue }
+        problems.push(selector + ' { ' + m[1] + ': ' + m[2] + ' } is off the spacing scale')
+      }
+    }
+  }
+  for (const e of exceptions) if (!seen.has(e)) problems.push('spacing exception no longer used: ' + e)
+  if (!/--app-field:\s*36px;/.test(demoCss) || !/--app-field-sm:\s*32px;/.test(demoCss)) problems.push('the field height must be 36px and the lone small button 32px')
+  const heightOf = (selector) => {
+    const hit = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((r) => r[1].trim() === selector).map((r) => (r[2].match(/(?:^|;)\s*(?:min-)?height:\s*([^;]+)/) || [])[1]).filter(Boolean)
+    return hit.length ? hit[hit.length - 1].trim() : ''
+  }
+  for (const selector of ['.ibtn', '.inp', '.btn-line, .btn-blue, .btn-go, .btn-send', '.mbox', '.cnt', '.stbtn']) {
+    if (heightOf(selector) !== 'var(--app-field)') problems.push(selector + ' height is ' + (heightOf(selector) || 'not set') + ', not the one field height')
+  }
+  check('demo spacing: one scale (4, 8, 12, 16, 24) with listed exceptions, one field height', problems)
+}
+
+{
+  const run = require('node:child_process').spawnSync(process.execPath, [path.join(__dirname, 'demo-areas.test.cjs')], { encoding: 'utf8' })
+  const out = String(run.stdout || '')
+  const problems = out.split('\n').filter((l) => l.startsWith('FAIL'))
+  if (run.error) problems.push('could not run: ' + run.error.message)
+  if (run.status !== 0) problems.push('exit code ' + run.status + (run.stderr ? ' ' + String(run.stderr).trim().split('\n')[0] : ''))
+  if (!out.includes('demo areas checks passed')) problems.push('final line "demo areas checks passed" missing')
+  check('demo areas: a pack downloads on first opening, the old screen stays until then, and Backup works', problems)
 }
 if (failed) {
   console.log(failed + ' check group(s) failed')

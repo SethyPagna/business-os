@@ -1,7 +1,5 @@
-// Export = data leaving the app outward to a file, so the icon's arrow
-// points outward/up (mirrors the Import icon's inward/down arrow -- see
-// the Import buttons across the app that use the down-pointing icon).
-import Upload from 'lucide-react/dist/esm/icons/upload.js'
+// Export downloads a file, so it draws the download arrow; Import and upload draw the upload arrow (owner, 24 Dec 2026).
+import Download from 'lucide-react/dist/esm/icons/download.js'
 import type { PortalMenuItem } from './PortalMenu'
 import { isBrokenLocalizedString, useApp } from '../../AppContext.tsx'
 import { useIntentLoadedPortalMenu } from './LazyPortalMenu.tsx'
@@ -61,7 +59,7 @@ export default function ExportMenu({
       onFocus={PortalMenu ? undefined : preload}
       onClick={PortalMenu ? undefined : requestOpen}
     >
-      <Upload className={iconClassName} />
+      <Download className={iconClassName} />
       {iconOnly ? null : (
         <span className={`${compact ? 'shrink-0 whitespace-nowrap' : 'min-w-0 truncate whitespace-nowrap'} ${mobileIconOnly ? 'hidden sm:inline' : ''}`}>{resolvedLabel}</span>
       )}

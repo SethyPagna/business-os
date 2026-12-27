@@ -371,7 +371,7 @@ test('Products: one loader per page, and every product write that is answered "q
 test('Products Add button: a pending-create count badge inside the button\'s own box', () => {
   assert.match(header, /import \{ PendingReviewCountBadge, usePendingReviewName \} from '\.\.\/\.\.\/shared\/PendingReviewTag'/)
   const add = header.slice(header.indexOf('{onAdd ? ('), header.indexOf('{primaryActionSlot}'))
-  assert.match(add, /className=\{`\$\{primaryToolbarButtonClassName\} relative min-w-max`\}/)
+  assert.match(add, /className=\{`\$\{primaryToolbarButtonClassName\} relative min-w-max max-sm:px-2`\}/)
   assert.match(add, /<PendingReviewCountBadge section="products" entityType="product" \/>/)
   assert.match(header, /const addName = usePendingReviewName\('products', 'product', addLabel\)/)
   assert.match(add, /aria-label=\{addName\}/, 'the badge is announced because the count is in the button\'s name')

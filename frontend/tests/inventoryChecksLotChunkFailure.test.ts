@@ -41,6 +41,7 @@ let ranked: { hits: Array<{ id: number; tier: number }>; total: number } | null 
 const listBody = (items: Row[], extra: Row = {}) => ({ items, total: items.length, page: 1, pageSize: 20, totalPages: 1, wired: true, projected: false, summary: { ok: 0, issue: 0, not_checked: items.length, total: items.length }, ...extra })
 
 const app = (permissions: Record<string, boolean>) => ({
+  getPermissionTier: () => 'full', can: () => true,
   user: { id: 7, role_code: 'employee', permissions: { inventory: true, inventory_checks: true, ...permissions } as Record<string, boolean> },
   page: 'inventory', authReady: true, canWriteToServer: true, t: (key: string) => key, notify: () => {},
   settings: { navigation_mode: 'sections' }, language: 'en', AccessDenied: () => 'Access denied',
@@ -99,9 +100,10 @@ const withLots = (row: Row): Row => ({ ...row, lots: [
   { id: 7, received_at: '2026-10-01', branches: [{ branch_id: 1, quantity: 5 }] }, { id: 9, received_at: '2026-10-09', branches: [{ branch_id: 1, quantity: 3 }] }] })
 const capabilities = { fixStock: true, approveCounts: false, lotCounts: true, directSet: true }
 const rowOf = (surface: Awaited<ReturnType<typeof mount>>, id: string) => surface.find(node => node.getAttribute('data-inventory-check-row') === id, 'row ' + id)
-// 14 Nov: the status icon of a row opens the count popover, which reads that product's batches (one request) and holds a count box per batch.
-const statusButton = (surface: Awaited<ReturnType<typeof mount>>, id: string) => surface.find(node => node.getAttribute('data-check-action') === 'status' && rowOf(surface, id).contains(node), 'status button ' + id)
-const openCount = async (surface: Awaited<ReturnType<typeof mount>>, id: string) => { await surface.click(statusButton(surface, id)); await new Promise(resolve => setTimeout(resolve, 20)) }
+// The count box of a row opens the product's window, which reads that product's batches (one request) and holds a count box per batch.
+const statusButton = (surface: Awaited<ReturnType<typeof mount>>, id: string) => surface.find(node => node.getAttribute('data-count-box') !== null && rowOf(surface, id).contains(node), 'count box ' + id)
+const unfold = async (surface: Awaited<ReturnType<typeof mount>>) => { const fold = surface.findAll(node => node.getAttribute('data-popover-action') === 'toggle-dates' && node.getAttribute('aria-expanded') === 'false')[0]; if (fold) await surface.click(fold) }
+const openCount = async (surface: Awaited<ReturnType<typeof mount>>, id: string) => { await surface.click(statusButton(surface, id)); await new Promise(resolve => setTimeout(resolve, 20)); await unfold(surface) }
 const dateInput = (surface: Awaited<ReturnType<typeof mount>>, batch: number) => surface.find(node => node.getAttribute('data-popover-lot-count') === String(batch), `date ${batch}`)
 const rowCount = (surface: Awaited<ReturnType<typeof mount>>, id: string) => surface.find(node => node.getAttribute('data-check-count') !== null && rowOf(surface, id).contains(node), 'row count ' + id) as unknown as { value: string; getAttribute: (name: string) => string | null }
 const rowInput = (surface: Awaited<ReturnType<typeof mount>>, id: string) => surface.find(node => node.getAttribute('data-check-count') !== null && rowOf(surface, id).contains(node), 'row count ' + id)
@@ -117,7 +119,6 @@ try {
   const surface = await mount()
   await surface.type(rowInput(surface, '13'), '3')
   await openCount(surface, '12')
-  await surface.click(surface.find(node => node.getAttribute('data-popover-action') === 'differs', 'differs'))
   await new Promise(resolve => setTimeout(resolve, 100))
   console.error = savedError
   assert.ok(attempts >= 1)
@@ -125,13 +126,14 @@ try {
   assert.equal(rowCount(surface, '13').value, '3', 'the unsubmitted count survived')
   assert.equal(surface.findAll(node => node.getAttribute('data-inventory-check-popover') !== null).length, 1, 'the popover stays open')
   assert.equal(surface.findAll(node => node.getAttribute('data-popover-chunk-failed') !== null).length, 1, 'a compact inline message is shown')
-  assert.equal(surface.findAll(node => node.getAttribute('data-popover-action') === 'differs').length, 1, 'the quick answers still work')
+  assert.equal(surface.findAll(node => node.getAttribute('data-popover-action') === 'clear').length, 1, 'Reset still works')
   delete (doubles as Record<string, unknown>)[chunkKey]
   await surface.click(surface.find(node => node.getAttribute('data-popover-action') === 'retry-entries', 'retry'))
   await new Promise(resolve => setTimeout(resolve, 100))
   assert.equal(surface.findAll(node => node.getAttribute('data-popover-chunk-failed') !== null).length, 0)
+  await unfold(surface)
   await surface.type(dateInput(surface, 7), '4')
-  assert.equal(rowCount(surface, '12').value, '4', 'after the retry the entries work')
+  assert.equal((dateInput(surface, 7) as unknown as { value: string }).value, '4', 'after the retry the entries work')
   assert.equal(rowCount(surface, '13').value, '3')
   await surface.unmount()
   console.log('inventoryChecksLotChunkFailure passed: a chunk that fails to load shows an inline retry, keeps the page and the counts, and the retry brings the entries back')

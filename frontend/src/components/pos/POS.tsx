@@ -15,6 +15,7 @@
  * Layout (mobile  < md):   Tab bar toggles between Products and Cart views.
  */
 
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
 import SavingBlockedNote from '../shared/SavingBlockedNote.tsx'
@@ -220,6 +221,7 @@ type AppContextValue = {
   user: { id?: string | number; name?: string; permissions?: string | Record<string, unknown>; role_permissions?: string | Record<string, unknown>; role_code?: string; organization_id?: number } | null
   authReady: boolean
   canWriteToServer?: boolean
+  loadSettings: (options?: { force?: boolean }) => Promise<unknown>
 }
 
 type SyncContextValue = {
@@ -374,6 +376,7 @@ type DeliveryContactRecord = Record<string, unknown> & {
 
 type CustomerFormState = {
   address: string
+  gender?: string
   membership_number: string
   name: string
   phone: string
@@ -760,7 +763,7 @@ function paymentMethodSummary(details: PaymentDetail[]): string {
 const POS_CHECKOUT_SYNC_SOURCE = 'pos-checkout'
 
 export default function POS() {
-  const { t, user, authReady, notify, settings, fmtUSD, fmtKHR, usdSymbol, khrSymbol, exchangeRate: currentExchangeRate, can } = useApp() as AppContextValue
+  const { t, user, authReady, notify, settings, fmtUSD, fmtKHR, usdSymbol, khrSymbol, exchangeRate: currentExchangeRate, can, loadSettings } = useApp() as AppContextValue
   const { blocked: savingBlocked, reason: savingBlockedText } = useSavingGate()
   const canAddCustomer = can('contacts', 'add')
   const canEditCustomer = can('contacts', 'edit')
@@ -1097,6 +1100,7 @@ export default function POS() {
   const [showAddCustomer,  setShowAddCustomer]  = useState(false)
   const [editingCustomerId, setEditingCustomerId] = useState<string | number | null>(null)
   const [newCustomerForm,  setNewCustomerForm]  = useState<CustomerFormState>({ name: '', membership_number: '', phone: '', address: '' })
+  const [customerGenderRefused, setCustomerGenderRefused] = useState(false)
   const [savingCustomer,   setSavingCustomer]   = useState(false)
   const [customerDuplicateCheck, setCustomerDuplicateCheck] = useState<ContactDuplicateCheck | null>(null)
 
@@ -1411,7 +1415,7 @@ export default function POS() {
     if (stockFilter === 'all' && !hasProductDiscoveryQuery) return t('products') || 'products'
     if (stockFilter === 'positive' || stockFilter === 'in_stock') return t('products') || 'products'
     if (stockFilter === 'low') return t('low_stock') || 'low-stock products'
-    if (stockFilter === 'out' || stockFilter === 'out_of_stock') return t('out_of_stock') || 'out-of-stock products'
+    if (stockFilter === 'out' || stockFilter === 'out_of_stock') return t('out_of_stock') || 'no-stock products'
     return t('products') || 'products'
   }, [hasProductDiscoveryQuery, stockFilter, t])
 
@@ -2073,6 +2077,11 @@ export default function POS() {
   const submitNewCustomer = async (duplicateDecision: ContactDuplicateDecision | null = null) => {
     if (savingBlocked) return notify(savingBlockedText, 'error')
     if (!newCustomerForm.name.trim()) return notify(t('name_required'), 'error')
+    if (newCustomerForm.gender === undefined) {
+      setCustomerGenderRefused(true)
+      document.getElementById('pos-quick-customer-gender')?.focus()
+      return
+    }
     if (savingCustomerRef.current) return
     savingCustomerRef.current = true
     setSavingCustomer(true)
@@ -2448,7 +2457,9 @@ export default function POS() {
         return stockStates.some((state) => {
           if (state === 'out')      return qty <= asNumber(p.out_of_stock_threshold)
           if (state === 'low')      return qty > asNumber(p.out_of_stock_threshold) && qty <= effectiveLowStockThreshold(lowStockConfig, p.low_stock_threshold)
-          if (state === 'in_stock') return qty > asNumber(p.out_of_stock_threshold) && qty > effectiveLowStockThreshold(lowStockConfig, p.low_stock_threshold)
+          // In stock counts a low product too, as on the server; healthy is the part above the low line.
+          if (state === 'in_stock') return qty > asNumber(p.out_of_stock_threshold)
+          if (state === 'healthy')  return qty > asNumber(p.out_of_stock_threshold) && qty > effectiveLowStockThreshold(lowStockConfig, p.low_stock_threshold)
           return true
         })
       }
@@ -2475,6 +2486,7 @@ export default function POS() {
     catalogRanked,
     categoryFilter,
     hasProductDiscoveryQuery,
+    lowStockConfig,
     products,
     searchMode,
     searchTerms,
@@ -3622,6 +3634,9 @@ export default function POS() {
       const { getProductsByIds } = await import('../../api/productReadTransport.ts')
       assertActorSessionDispatchAllowed(scope)
       moneyCapability.assertReady()
+      // The shop's rate may be what changed: the cart is quoted at the one read now.
+      await loadSettings({ force: true })
+      if (!isActorReadScopeCurrent(scope)) return
       const response = await getProductsByIds(order.cart.map(item => item.id), { surface: 'pos', money_precision_version: 1, metadata: '1', pricing_review: Date.now() }) as { items?: ProductRecord[]; promotion_rules?: PromotionRule[] }
       if (!isActorReadScopeCurrent(scope)) return
       if (!Array.isArray(response.items) || !Array.isArray(response.promotion_rules)) throw new Error('money_precision_unavailable')
@@ -3822,7 +3837,7 @@ export default function POS() {
                     t('refreshing') || 'Refreshing...'
                   ) : catalogLoadError ? (
                     <div className="flex flex-col items-center gap-2">
-                      <p role="alert" className="ui-error">{catalogLoadError}</p>
+                      <p role="alert" className="ui-error"><Sentences text={catalogLoadError} /></p>
                       <button
                         type="button"
                         onClick={() => void loadCatalogData('POS catalog retry', { forceMetadata: true })}
@@ -3983,7 +3998,7 @@ export default function POS() {
                 </div>
               ) : (
                 <>
-                  {active.checkoutRequestId ? <div role="status" className="px-3 py-2 text-xs text-amber-800 dark:text-amber-300"><p>{t('money_checkout_recovery_required')}</p>{active.checkoutReviewRequestId === active.checkoutRequestId ? <button type="button" className="btn-secondary mt-2" disabled={loading} onClick={reviewCheckoutPrices}>{posCopy('Review prices', 'ពិនិត្យតម្លៃ')}</button> : null}</div> : null}
+                  {active.checkoutRequestId ? <div role="status" className="px-3 py-2 text-xs text-amber-800 dark:text-amber-300"><p><Sentences text={t('money_checkout_recovery_required')} /></p>{active.checkoutReviewRequestId === active.checkoutRequestId ? <button type="button" className="btn-secondary mt-2" disabled={loading} onClick={reviewCheckoutPrices}>{posCopy('Review prices', 'ពិនិត្យតម្លៃ')}</button> : null}</div> : null}
                   <div className="flex items-center justify-between px-3 pt-2 pb-1">
                     <span className="text-xs text-gray-400 font-medium">
                       {(active.cart.length === 1 ? (t('pos_item_line') || '{count} item') : (t('pos_item_lines') || '{count} items')).replace('{count}', String(active.cart.length))}
@@ -4044,7 +4059,7 @@ export default function POS() {
                   <span>{t('pos_customer')||t('customer')||'Customer'}</span>
                   {active.customer.name
                     ? <span className="text-blue-600 detail-scroll-text max-w-[120px]">{active.customer.name}</span>
-                    : <span className="text-gray-400">({t('optional')||'optional'})</span>}
+                    : null}
                   <span className="ml-auto text-[10px] text-gray-400">{showCustomer ? t('hide') : t('show')}</span>
                 </button>
                 {canEditCustomer && active.customer.id ? (
@@ -4052,7 +4067,7 @@ export default function POS() {
                     <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 ) : null}
-                {canAddCustomer ? <button onClick={() => { resetQuickCustomerAddressPreset(); setShowAddCustomer(true) }} className="ml-2 text-xs text-blue-500 hover:text-blue-700 font-medium whitespace-nowrap">{t('add_new')||'+ New'}</button> : null}
+                {canAddCustomer ? <button onClick={() => { resetQuickCustomerAddressPreset(); setCustomerGenderRefused(false); setShowAddCustomer(true) }} className="ml-2 text-xs text-blue-500 hover:text-blue-700 font-medium whitespace-nowrap">{t('add_new')||'+ New'}</button> : null}
               </div>
               {showCustomer && (
                 <div className="px-3 pb-3 space-y-2">
@@ -4066,7 +4081,7 @@ export default function POS() {
                     {showCustomerDrop && customerSuggestions.length > 0 && (
                       <div className="absolute top-full left-0 right-0 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg z-20 max-h-[min(15rem,40dvh)] overflow-y-auto overscroll-contain mt-0.5">
                         {customerSuggestions.length >= POS_CUSTOMER_PAGE_SIZE && (
-                          <div className="sticky top-0 border-b border-gray-100 bg-white px-3 py-1.5 text-[11px] text-gray-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400">{t('pos_customer_list_capped').replace('{count}', String(POS_CUSTOMER_PAGE_SIZE))}</div>
+                          <div className="sticky top-0 border-b border-gray-100 bg-white px-3 py-1.5 text-[11px] text-gray-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400"><Sentences text={t('pos_customer_list_capped').replace('{count}', String(POS_CUSTOMER_PAGE_SIZE))} /></div>
                         )}
                         {customerSuggestions.map(c => (
                           <button key={c.id} className="w-full text-left px-3 py-2 hover:bg-blue-50 dark:hover:bg-blue-900/20 text-xs" onClick={() => { void selectCustomer(c) }}>
@@ -4140,7 +4155,7 @@ export default function POS() {
                   ) : membershipLoading ? (
                     <p className="text-xs text-emerald-700">{t('pos_membership_checking_points')}</p>
                   ) : membershipError ? (
-                    <p role="alert" className="ui-error-field">{membershipError}</p>
+                    <p role="alert" className="ui-error-field"><Sentences text={membershipError} /></p>
                   ) : (
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -4327,7 +4342,7 @@ export default function POS() {
             <div className="border-t border-gray-200 dark:border-gray-700 px-3 pt-3 pb-2 space-y-3">
               {/* Order summary */}
               <div className="bg-gray-50 dark:bg-gray-700/50 rounded-xl p-2.5 space-y-1 text-xs">
-                {moneyVersion === 1 && v1Basket.error && active.cart.length > 0 ? <div role="alert" className="ui-error">{pricingRefusalText(v1Basket.error)}</div> : null}
+                {moneyVersion === 1 && v1Basket.error && active.cart.length > 0 ? <div role="alert" className="ui-error"><Sentences text={pricingRefusalText(v1Basket.error)} /></div> : null}
                 <div className="flex justify-between text-gray-500"><span>{t('subtotal')}</span><span>{fmtUSD(subtotalUsd)}</span></div>
                 {discUsd > 0 && <div className="flex justify-between text-red-500"><span>{t('discount')}</span><span>-{fmtUSD(discUsd)}</span></div>}
                 {membershipDiscUsd > 0 && <div className="flex justify-between text-emerald-600"><span>{posCopy('Membership discount', 'បញ្ចុះតម្លៃសមាជិក')}</span><span>-{fmtUSD(membershipDiscUsd)}</span></div>}
@@ -4515,7 +4530,7 @@ export default function POS() {
               <button onClick={closeStatusPicker} disabled={loading} className="text-gray-400 hover:text-gray-600 text-sm leading-none w-8 h-8 flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed">{t('close')||'Close'}</button>
             </div>
             <div className="p-4 space-y-2">
-              <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">{t('pos_status_choose_desc')||'Choose how this sale is being processed. This will appear in Sales history.'}</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mb-3"><Sentences text={t('pos_status_choose_desc')||'Choose how this sale is being processed. This will appear in Sales history.'} /></p>
               {savingBlocked ? <SavingBlockedNote text={savingBlockedText} className="mb-3" /> : null}
               <CashShiftNote gate={posCashGate} state={posShift.state} branchId={primaryBranchFilterId} branchName={primaryBranchName} canOpenHere={false} className="mb-3" />
               {([
@@ -4561,6 +4576,7 @@ export default function POS() {
             closeAddCustomerModal={closeAddCustomerModal}
             closeAddDeliveryModal={closeAddDeliveryModal}
             customerDuplicateCheck={customerDuplicateCheck}
+            customerGenderError={customerGenderRefused && newCustomerForm.gender === undefined ? (t('gender_required') || 'Choose a gender') : ''}
             deliveryDuplicateCheck={deliveryDuplicateCheck}
             handleAddCustomer={handleAddCustomer}
             handleAddDelivery={handleAddDelivery}

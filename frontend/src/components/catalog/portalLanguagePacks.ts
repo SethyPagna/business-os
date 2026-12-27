@@ -75,7 +75,6 @@ const PORTAL_TEXT_BY_LANGUAGE: Partial<Record<PortalLanguage, PortalTextMap>> = 
     membershipId: 'លេខសមាជិក',
     membershipPoints: 'ពិន្ទុ',
     membershipPointsComingSoon: 'នឹងមកដល់ឆាប់ៗនេះ',
-    membershipIdOptional: 'លេខសមាជិក (ស្រេចចិត្ត)',
     nameOrMembershipId: 'ឈ្មោះ ឬលេខសមាជិក',
     saved: 'បានរក្សាទុក',
     signIn: 'ចូលគណនី',

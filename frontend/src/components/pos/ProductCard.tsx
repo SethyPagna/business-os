@@ -168,6 +168,9 @@ function ProductCardComponent({
       {!posPresentation ? <ProductDiscountBadge product={product} exchangeRate={exchangeRate} fmtUSD={fmtUSD} label={copy('Discounts', 'ការបញ្ចុះតម្លៃ')} promotionRules={promotionRules} /> : null}
     </>
   )
+  const stockTone = !inStock ? 'text-red-500' : stock <= effectiveLowStockThreshold(lowStockConfig, product.low_stock_threshold) ? 'text-yellow-500' : 'text-emerald-500'
+  // The till's default card prints a flat product's quantity at the right end of its price row (owner A230).
+  const quantityBesidePrice = posPresentation && !groupProduct
   return (
     <div
       role="button"
@@ -210,10 +213,11 @@ function ProductCardComponent({
           wholesale tier instead of advertising a tier label on
           the outside grid. Grouped cards still show the highest
           option selling price. */}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+      <div data-card-price-row className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
         <span className="text-sm font-bold text-blue-600">
           {priceText(fmtUSD, groupProduct ? (groupMeta?.maxSellingPriceUsd || asNumber(product.selling_price_usd)) : asNumber(product.selling_price_usd))}
         </span>
+        {quantityBesidePrice ? <p {...getKhmerTextProps(unit, `detail-scroll-text ml-auto min-w-0 max-w-full text-[11px] font-medium ${stockTone}`)} title={`${stock} ${unit}`}>{`${stock} ${unit}`}</p> : null}
       </div>
       {!posPresentation && asNumber(product.selling_price_khr) > 0 && !groupProduct ? <p className="text-xs text-gray-400">{priceText(fmtKHR, asNumber(product.selling_price_khr))}</p> : null}
       {!posPresentation && promoBadge.active ? (
@@ -236,8 +240,8 @@ function ProductCardComponent({
           stock in the same red/amber/emerald convention a flat
           product's "qty unit" uses, judged against the group's
           total. A flat product keeps its coloured "qty unit". */}
-      <div className="mt-0.5 flex min-w-0 items-center gap-1">
-      <p {...getKhmerTextProps(groupProduct ? choiceLabel : unit, `min-w-0 flex-1 ${posPresentation ? 'detail-scroll-text text-[11px]' : 'text-xs'} font-medium ${groupProduct ? 'text-gray-400 font-normal' : !inStock ? 'text-red-500' : stock <= effectiveLowStockThreshold(lowStockConfig, product.low_stock_threshold) ? 'text-yellow-500' : 'text-emerald-500'}`)} title={groupProduct ? `${choiceLabel}: ${variants.length}${groupMeta?.stockTotal != null ? ` | ${copy('Total', 'សរុប')}: ${groupMeta.stockTotal}` : ''}` : `${stock} ${unit}`}>
+      {quantityBesidePrice && !promoBadge.active ? null : <div className="mt-0.5 flex min-w-0 items-center gap-1">
+      {quantityBesidePrice ? <span className="flex-1" /> : <p {...getKhmerTextProps(groupProduct ? choiceLabel : unit, `min-w-0 flex-1 ${posPresentation ? 'detail-scroll-text text-[11px]' : 'text-xs'} font-medium ${groupProduct ? 'text-gray-400 font-normal' : stockTone}`)} title={groupProduct ? `${choiceLabel}: ${variants.length}${groupMeta?.stockTotal != null ? ` | ${copy('Total', 'សរុប')}: ${groupMeta.stockTotal}` : ''}` : `${stock} ${unit}`}>
         {groupProduct ? (
           <>
             {choiceLabel}: <span className="font-semibold text-primary-600 dark:text-primary-400">{variants.length}</span>
@@ -248,13 +252,13 @@ function ProductCardComponent({
             ) : null}
           </>
         ) : `${stock} ${unit}`}
-      </p>
+      </p>}
       {posPresentation && promoBadge.active ? (
         <span className="max-w-[45%] shrink-0 truncate rounded px-1.5 py-0.5 text-[10px] font-bold text-white" style={{ backgroundColor: promoBadge.badge_color || '#e11d48' }} title={compactPromotionTitle} aria-label={compactPromotionTitle} data-reveal-text={compactPromotionTitle}>
           {copy('Deal', 'ប្រូម៉ូសិន')}
         </span>
       ) : null}
-      </div>
+      </div>}
       {expiryInfo && expiryInfo.status !== 'ok' ? (
         <p className={`text-[11px] font-semibold ${expiryInfo.status === 'expired' ? 'text-red-600' : 'text-yellow-600'}`}>
           {expiryInfo.status === 'expired' ? (t('expired') || 'Expired') : (t('expiring_soon') || 'Expiring soon')}

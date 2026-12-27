@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { fmtDateOnly } from '../../utils/formatters'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { useCloseGuard } from '../../utils/useCloseGuard.ts'
+import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
@@ -176,6 +177,7 @@ export default function ManageBatchesModal({
   // row currently open in edit mode with a draft in it. Nothing else in
   // this modal is authored -- the branch picker and the day drill-down are
   // navigation.
+  useVisualViewportInset()
   const closeGuard = useCloseGuard({ dirty: editingId !== null }, onClose)
 
   if (!product) return null
@@ -301,15 +303,15 @@ export default function ManageBatchesModal({
 
   return createPortal(
     <>
-    <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={closeIfIdle}>
-      <div className="modal-panel-safe flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-lg sm:rounded-2xl" onClick={(event) => event.stopPropagation()}>
+    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={closeIfIdle}>
+      <div className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-lg sm:rounded-2xl" onClick={(event) => event.stopPropagation()}>
         <div className="flex items-center justify-between gap-3 border-b border-gray-200 p-4 dark:border-gray-700">
           <div className="min-w-0">
             <h2 className="font-bold text-gray-900 dark:text-white">{tr('manage_batches', 'Manage Received Dates')}</h2>
             <div className="mt-0.5 detail-scroll-text text-xs text-gray-400">{product.name}</div>
             {soleBranchName ? <SoleBranchLabel name={soleBranchName} label={t('branch') || 'Branch'} className="mt-0.5 text-xs text-gray-500 dark:text-gray-400" /> : null}
           </div>
-          <button type="button" onClick={closeIfIdle} className="flex h-8 w-8 flex-shrink-0 items-center justify-center text-gray-400 hover:text-gray-600" disabled={!!savingId} title={t('close') || 'Close'} aria-label={t('close') || 'Close'}>
+          <button type="button" onClick={closeIfIdle} className="window-close" disabled={!!savingId} title={t('close') || 'Close'} aria-label={t('close') || 'Close'}>
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -507,7 +509,7 @@ export default function ManageBatchesModal({
                             </button>
                           ) : null,
                           <span>{tr('expiry', 'Expiry')} {batch.expiry_date ? fmtDateOnly(batch.expiry_date) : tr('no_expiry', 'No expiry')}</span>,
-                          <span className={`max-w-[9rem] detail-scroll-text ${hasSupplier(batch.supplier_name) ? '' : 'text-gray-400'}`} title={supplierDisplay(batch.supplier_name, tr)}>{supplierDisplay(batch.supplier_name, tr)}</span>,
+                          batch.supplier_name === undefined ? null : <span className={`max-w-[9rem] detail-scroll-text ${hasSupplier(batch.supplier_name) ? '' : 'text-gray-400'}`} title={supplierDisplay(batch.supplier_name, tr)}>{supplierDisplay(batch.supplier_name, tr)}</span>,
                           !batch.is_active ? <span className="font-medium text-gray-400">{tr('deactivated', 'Deactivated')}</span> : null,
                         ].filter(Boolean).map((node, i) => (
                           <span key={i} className="inline-flex min-w-0 items-center gap-1.5">

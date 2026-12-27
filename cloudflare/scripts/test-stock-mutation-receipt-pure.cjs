@@ -348,7 +348,7 @@ async function run() {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const refused = await runAdjustAction(c, bodyWithoutId)
       assert.equal(refused.status, 400, 'an unidentified line is refused')
-      assert.equal((await jsonOf(refused)).code, 'client_request_id_required', 'and says why')
+      assert.deepEqual(await jsonOf(refused), { code: 'client_request_id_required', error: 'Not saved. Reload the app and try again.' }, 'and says why, in plain words')
     }
     assert.equal(branchStock(db), 0, 'an unidentified line moves no stock, however often it is sent')
     assert.equal(movementCount(db), 0)
@@ -514,7 +514,7 @@ async function run() {
     const c = makeContext(db)
     const short = await runAdjustAction(c, addBody('abc'))
     assert.equal(short.status, 400, 'a too-short id is refused')
-    assert.equal((await jsonOf(short)).code, 'invalid_client_request_id', 'and says why')
+    assert.deepEqual(await jsonOf(short), { code: 'invalid_client_request_id', error: 'Not saved. Reload the app and try again.' }, 'and says why, in plain words')
     assert.equal(branchStock(db), 0, 'no stock moved')
     assert.equal(receiptCount(db), 0, 'and no receipt was written')
     const empty = await runAdjustAction(c, { ...addBody('ignored'), client_request_id: '' })

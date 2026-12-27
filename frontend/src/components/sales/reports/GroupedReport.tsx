@@ -12,7 +12,8 @@ import Printer from 'lucide-react/dist/esm/icons/printer.js'
 import { getReportGrouped } from '../../../api/reportsTransport.ts'
 import { downloadCSV } from '../../../utils/csv.ts'
 import { openPrintExport } from '../../../utils/exportOptions.ts'
-import { Fold, IconButton, OverflowMenu } from '../../shared/kit'
+import { Fold, IconButton } from '../../shared/kit'
+import ReportExportMenu from './ReportExportMenu.tsx'
 import ReceiptSheet, { type ReceiptLine } from './ReceiptSheet.tsx'
 import ReportFrame, { useReportData } from './ReportFrame.tsx'
 import ReportTable, { csvColumnsFor, type ReportColumn } from './ReportTable.tsx'
@@ -201,7 +202,7 @@ export default function GroupedReport(p: ReportViewProps) {
   const anchorRef = useRef<HTMLElement | null>(null)
   const [openKey, setOpenKey] = useState<string | null>(null)
   const exportMenu = (onCsv: () => void, onPrint: () => void) => p.canExport()
-    ? <OverflowMenu label={tr('export', 'Export')} items={exportMenuItems(tr, p.canExport, onCsv, onPrint, { csv: <Download className="h-3.5 w-3.5" />, print: <Printer className="h-3.5 w-3.5" /> })} />
+    ? <ReportExportMenu label={tr('export', 'Export')} items={exportMenuItems(tr, p.canExport, onCsv, onPrint, { csv: <Download className="h-3.5 w-3.5" />, print: <Printer className="h-3.5 w-3.5" /> })} />
     : null
   const printTitle = `${tr('reports', 'Reports')} · ${title}`
   const subtitle = rangeSubtitle(filters, tr)

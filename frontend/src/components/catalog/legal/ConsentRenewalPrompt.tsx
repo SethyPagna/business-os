@@ -5,6 +5,7 @@
 // way out (Sign out) and a way to keep browsing as a guest (Close). Browsing
 // never waits on it; only the account features do.
 import { useState } from 'react'
+import Sentences from '../../shared/Sentences.tsx'
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import LogOut from 'lucide-react/dist/esm/icons/log-out.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
@@ -66,7 +67,7 @@ export default function ConsentRenewalPrompt({
         </div>
         <div className="space-y-3 px-5 py-4">
           <p className="text-xs leading-6 text-slate-600 dark:text-neutral-300">
-            {copy('portal_legal_renew_body', 'Our terms now set a minimum age of 16. Please confirm to keep using your account.', 'លក្ខខណ្ឌរបស់យើងកំណត់អាយុអប្បបរមា ១៦ ឆ្នាំ។ សូមបញ្ជាក់ដើម្បីបន្តប្រើគណនីរបស់អ្នក។')}
+            <Sentences text={copy('portal_legal_renew_body', 'Our terms now set a minimum age of 16. Please confirm to keep using your account.', 'លក្ខខណ្ឌរបស់យើងកំណត់អាយុអប្បបរមា ១៦ ឆ្នាំ។ សូមបញ្ជាក់ដើម្បីបន្តប្រើគណនីរបស់អ្នក។')} />
           </p>
           <SignupConsentField copy={copy} checked={checked} onChange={(next) => { setChecked(next); if (next) setMissing('') }} error={missing || error} id="portal-consent-renewal" />
           <button

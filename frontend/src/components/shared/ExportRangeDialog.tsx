@@ -1,3 +1,4 @@
+import Sentences from './Sentences.tsx'
 import { useState } from 'react'
 import Modal from './Modal'
 import StatsRangeRow from './StatsRangeRow'
@@ -66,7 +67,7 @@ export default function ExportRangeDialog({
             className="w-full min-w-0"
           />
           <p className="mt-1 text-xs text-gray-400">
-            {tr('export_range_hint', 'Starts from the range shown on the page — change it to export a different window. Empty = everything.')}
+            <Sentences text={tr('export_range_hint', 'Starts from the range shown on the page — change it to export a different window. Empty = everything.')} />
           </p>
         </div>
         <div className="flex gap-2">

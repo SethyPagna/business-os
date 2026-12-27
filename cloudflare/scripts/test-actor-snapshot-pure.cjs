@@ -224,12 +224,12 @@ ok(true, 'POST /api/sales derives BOTH cashier_id and cashier_name from the sess
 // renders cancelled_by_name, so one sale cancelled from the detail modal and
 // one cancelled from a group selection cannot read "Za Sethy" and "za".
 assert.ok(!/cancelled_by_name\s*=\s*user\??\.name/.test(salesCode), 'sales.ts PATCH /:id/status stamps cancelled_by_name with the full name')
-assert.ok(!/stock_skipped_by_name\s*=\s*user\??\.name/.test(salesCode), 'sales.ts PATCH /:id/status stamps stock_skipped_by_name with the full name')
+assert.ok(!/stock_skipped(?:_at|_by_name)?\s*=(?!=)/.test(salesCode), 'sales.ts writes the stock_skipped mark: only the sales import and migrations may set it')
 assert.ok(/cancelled_by_name = actorSnapshot\(user\)/.test(salesCode), 'sales.ts PATCH /:id/status does not stamp cancelled_by_name from the session username')
-assert.ok(/stock_skipped_by_name = actorSnapshot\(user\)/.test(salesCode), 'sales.ts PATCH /:id/status does not stamp stock_skipped_by_name from the session username')
 const bulkStatusSrc = read('src/lib/saleBulkStatus.ts')
 assert.ok(/cancelled_by_name:\s*actorSnapshot\(user\)/.test(bulkStatusSrc), 'saleBulkStatus.ts (the group path for the same column) must stamp the username too')
-ok(true, 'cancelled_by_name / stock_skipped_by_name carry ONE identity whether the sale is changed singly or in a group')
+assert.ok(!/stock_skipped(?:_at|_by_name)?\s*=(?!=)/.test(bulkStatusSrc), 'saleBulkStatus.ts writes the stock_skipped mark: only the sales import and migrations may set it')
+ok(true, 'cancelled_by_name carries ONE identity whether the sale is changed singly or in a group, and neither path writes the stock_skipped mark')
 
 // Search blobs are actor snapshots too. sales.ts folds actorSnapshot(user)
 // into search_normalized; if returns.ts folds the full name instead, the same

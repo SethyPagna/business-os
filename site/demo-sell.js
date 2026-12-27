@@ -1,11 +1,10 @@
 'use strict'
 
 ;(function (root) {
-  const { h, ic, art, tick, win, popover, popOptions, customerDialog } = root.BOSUI
+  const { h, ic, art, tick, win, popover, popOptions, foldRow, customerDialog, req } = root.BOSUI
   const core = root.BOSCore
   const screens = root.BOSScreens || (root.BOSScreens = {})
 
-  const SHORT = { en: 'EN', km: 'KM', both: 'EN/KM' }
   const methodName = (ctx, m) => ctx.raw('m_' + m)
 
   const lotsOf = (ctx, pid) => {
@@ -18,6 +17,9 @@
 
   const till = (ctx, host) => {
     const { S, T, data } = ctx
+    // The picture at the top draws tills too: every id after the first till carries its number.
+    const uid = listSeq ? '-' + listSeq : ''
+    listSeq += 1
     const st = S.till
     const phone = ctx.phone
     const tiles = {}
@@ -154,15 +156,29 @@
       const unit = () => { const l = lineNow(); return l ? core.unitOf(l, data.products) : price }
       const usdIn = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', autocomplete: 'off', 'aria-label': T('price') + ' $: ' + p.name, data: { act: 'price-' + pid }, on: { keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur() } }, blur: () => commitPrice('usd') } })
       const khrIn = h('input', { class: 'mb-in', type: 'text', inputmode: 'numeric', autocomplete: 'off', 'aria-label': T('price') + ' \u17DB: ' + p.name, data: { act: 'riel-' + pid }, on: { keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur() } }, blur: () => commitPrice('khr') } })
-      const showPrice = () => { usdIn.value = (unit() / 100).toFixed(2); khrIn.value = String(Math.round(unit() * core.RATE / 100)) }
+      const errId = 'price-err-' + pid + uid
+      const priceErr = h('p', { class: 'err price-err', id: errId, role: 'alert', hidden: true }, T('price_wrong'))
+      // One drawn row serves every order, so it remembers which line it shows and what it wrote in the boxes.
+      let shownLine = null
+      const shown = {}
+      // A price box holding text that is not a number keeps it, marked, until it is typed again.
+      const mark = (input, bad) => {
+        input.parentElement.classList.toggle('bad', bad)
+        if (bad) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', errId) } else { input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby') }
+        priceErr.hidden = ![usdIn, khrIn].some((x) => x.getAttribute('aria-invalid'))
+      }
+      const showPrice = () => { usdIn.value = shown.usd = (unit() / 100).toFixed(2); khrIn.value = shown.khr = String(Math.round(unit() * core.RATE / 100)); mark(usdIn, false); mark(khrIn, false) }
       const commitPrice = (field) => {
         const l = lineNow()
         if (!l) return
-        const raw = (field === 'usd' ? usdIn : khrIn).value.trim().replace(',', '.')
+        const input = field === 'usd' ? usdIn : khrIn
+        // Passing through a box changes nothing and keeps the other box's mistake in view.
+        if (input.value === shown[field]) return
+        const raw = input.value.trim().replace(',', '.')
         if (!raw) { showPrice(); return }
-        if (!/^(\d+\.?\d*|\.\d+)$/.test(raw)) { ctx.toast('money_precision_unavailable'); showPrice(); return }
+        if (!/^(\d+\.?\d*|\.\d+)$/.test(raw)) { mark(input, true); return }
         const cents = field === 'usd' ? Math.ceil(Number(raw) * 100 - 1e-9) : Math.ceil(Number(raw) * 100 / core.RATE - 1e-9)
-        if (l.ld && l.ld.type === 'usd' && l.ld.value && core.toCents(l.ld.value) > cents) { ctx.toast('sale_discount_exceeds_price', p.name); showPrice(); return }
+        if (l.ld && l.ld.type === 'usd' && l.ld.value && core.toCents(l.ld.value) > cents) { ctx.toast('disc_line_big'); showPrice(); return }
         l.price = cents === price ? null : cents
         ctx.changed()
         showPrice()
@@ -174,16 +190,18 @@
         const next = Object.assign({}, cur, patch)
         if (next.type === 'pct' && Number(next.value) > 100) next.value = '100'
         if (core.lineDiscBad(unit(), next)) {
-          ctx.toast('sale_discount_exceeds_price', p.name)
+          ctx.toast('disc_line_big')
           ldIn.value = cur.value
           return
         }
         l.ld = next
         ctx.changed()
       }
-      const ldClear = h('button', { type: 'button', class: 'link-grey', hidden: true, data: { act: 'ld-clear-' + pid }, on: { click: () => { const l = lineNow(); if (l) { l.ld = null; ctx.changed() } } } }, T('clear'))
+      const ldClear = h('button', { type: 'button', class: 'ibtn flat sm', 'aria-label': T('clear'), title: T('clear'), hidden: true, data: { act: 'ld-clear-' + pid }, on: { click: () => { const l = lineNow(); if (l) { l.ld = null; ctx.changed() } } } }, ic('x'))
       const ldSave = h('small', { class: 'line-save' })
-      const ldErr = h('p', { class: 'err disc-err', role: 'alert', hidden: true }, T('sale_discount_exceeds_price'))
+      const ldErr = h('p', { class: 'err disc-err', id: 'disc-err-' + pid + uid, role: 'alert', hidden: true }, T('disc_line_big'))
+      usdIn.addEventListener('input', () => mark(usdIn, false))
+      khrIn.addEventListener('input', () => mark(khrIn, false))
       const ldBtn = (type, label) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'ld-' + type + '-' + pid }, on: { click: () => { const l = lineNow(); setLd({ type, value: l && l.ld && l.ld.type === type ? l.ld.value : '' }) } } }, label)
       const ldSeg = h('div', { class: 'seg2', role: 'group', 'aria-label': T('discount') }, ldBtn('pct', '%'), ldBtn('usd', '$'))
       const ldIn = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': T('discount') + ': ' + p.name, data: { act: 'ldisc-' + pid }, on: { blur: () => { const l = lineNow(); ldIn.value = l && l.ld ? l.ld.value : '' }, input: (e) => { const v = e.target.value.replace(',', '.').replace(/[^\d.]/g, ''); setLd({ value: v }) } } })
@@ -192,8 +210,8 @@
       const el = h('li', { class: 'line', data: { pid } },
         h('div', { class: 'line-top' },
           h('span', { class: 'line-name' }, p.name, lotEl),
-          h('span', { class: 'line-shop' }, T('shop') + ' *'),
-          h('button', { type: 'button', class: 'rm', 'aria-label': T('remove') + ': ' + p.name, data: { act: 'rm-' + pid }, on: { click: () => removeLine(pid) } }, ic('x'))),
+          h('span', { class: 'line-shop' }, T('shop'), req()),
+          h('button', { type: 'button', class: 'rm', 'aria-label': T('remove') + ': ' + p.name, title: T('remove') + ': ' + p.name, data: { act: 'rm-' + pid }, on: { click: () => removeLine(pid) } }, ic('x'))),
         h('div', { class: 'line-mid' },
           h('div', { class: 'stepper' },
             h('button', { type: 'button', 'aria-label': T('less') + ': ' + p.name, data: { act: 'qty-minus-' + pid }, on: { click: () => setQty(pid, -1) } }, '-'),
@@ -201,6 +219,7 @@
             h('button', { type: 'button', 'aria-label': T('more') + ': ' + p.name, data: { act: 'qty-plus-' + pid, hint: idx === 0 ? 'h_qty' : null }, on: { click: () => setQty(pid, 1) } }, '+')),
           h('label', { class: 'mbox' }, h('i', null, '$'), usdIn),
           h('label', { class: 'mbox' }, khrIn, h('i', { class: 'sfx' }, '\u17DB'))),
+        priceErr,
         h('div', { class: 'line-disc' },
           h('span', null, T('discount')),
           ldSeg,
@@ -215,7 +234,8 @@
           const net = l.qty * core.unitOf(l, data.products) - off
           const ld = l.ld
           if (document.activeElement !== qty) qty.value = String(l.qty)
-          if (document.activeElement !== usdIn && document.activeElement !== khrIn) showPrice()
+          if (l !== shownLine || (document.activeElement !== usdIn && document.activeElement !== khrIn && priceErr.hidden)) showPrice()
+          shownLine = l
           lotEl.textContent = l.lot || ''
           tick(total, net, core.usd)
           lr.textContent = core.riel(net)
@@ -227,6 +247,8 @@
           const bad = core.lineDiscBad(core.unitOf(l, data.products), ld)
           ldBox.classList.toggle('bad', bad)
           ldIn.setAttribute('aria-invalid', String(bad))
+          if (bad) ldIn.setAttribute('aria-describedby', 'disc-err-' + pid + uid)
+          else ldIn.removeAttribute('aria-describedby')
           ldErr.hidden = !bad
           ldSave.hidden = !off
           ldSave.textContent = off ? '\u2212' + core.usd(off) + ' ' + T('discount') : ''
@@ -256,18 +278,23 @@
 
     const custHead = h('div', { class: 'cust-head' })
     const custIn = h('input', { class: 'inp', type: 'text', autocomplete: 'off', placeholder: T('search_customer'), 'aria-label': T('customer'), data: { act: 'cust-search', hint: 'h_customer' }, on: { input: (e) => { st.customer = null; st.custQ = e.target.value; ctx.changed() } } })
-    const custClear = h('button', { type: 'button', class: 'cust-clear', data: { act: 'cust-clear' }, on: { click: () => { st.customer = null; st.custQ = ''; ctx.changed() } } }, T('clear'))
+    const custClear = h('button', { type: 'button', class: 'ibtn flat sm cust-x', 'aria-label': T('clear'), title: T('clear'), data: { act: 'cust-clear' }, on: { click: () => { st.customer = null; st.custQ = ''; ctx.changed() } } }, ic('x'))
     const custList = h('ul', { class: 'cust-list', role: 'listbox', 'aria-label': T('customer'), hidden: true })
     const phoneIn = h('input', { class: 'inp', type: 'text', readonly: true, placeholder: T('phone'), 'aria-label': T('phone') })
     const addrIn = h('input', { class: 'inp', type: 'text', readonly: true, placeholder: T('address'), 'aria-label': T('address') })
     const custForm = h('div', { class: 'cust-form' }, h('div', { class: 'cust-search' }, custIn, custClear, custList), h('div', { class: 'cust-two', hidden: true }, phoneIn, addrIn))
-    const showBtn = h('button', { type: 'button', class: 'link-grey', on: { click: () => { st.custShow = !st.custShow; ctx.changed() } } })
+    const showBtn = h('button', { type: 'button', class: 'ibtn flat sm', data: { act: 'cust-show' }, on: { click: () => { st.custShow = !st.custShow; ctx.changed() } } })
+    const headBtn = (act, name, icon, run) => h('button', { type: 'button', class: 'ibtn flat sm', 'aria-label': name, title: name, data: { act }, on: { click: run } }, ic(icon))
     const paintCust = () => {
       const c = st.customer ? ctx.customer(st.customer) : null
-      custHead.replaceChildren(h('strong', null, T('customer')), ' ', c ? h('span', { class: 'cust-pick' }, c.name) : h('span', { class: 'opt-note' }, '(' + T('optional') + ')'), h('span', { class: 'grow' }), showBtn,
-        ...(c ? [h('button', { type: 'button', class: 'ibtn flat sm', 'aria-label': T('edit_customer'), data: { act: 'cust-edit' }, on: { click: () => customerDialog(ctx, c, () => ctx.changed()) } }, ic('pencil'))] : []),
-        h('button', { type: 'button', class: 'link-blue', data: { act: 'cust-new' }, on: { click: () => customerDialog(ctx, null, (n) => { st.customer = n.id; st.custQ = ''; ctx.changed(); const e = document.querySelector('.stage [data-act="cust-edit"]'); if (e) e.focus({ preventScroll: true }) }) } }, T('add_new')))
-      showBtn.textContent = st.custShow ? T('hide') : T('show')
+      // One line: the title, or the chosen name in its place, then icon buttons.
+      custHead.replaceChildren(c ? h('span', { class: 'cust-pick', title: c.name }, c.name) : h('strong', null, T('customer')), h('span', { class: 'grow' }), showBtn,
+        ...(c ? [headBtn('cust-edit', T('edit_customer'), 'pencil', () => customerDialog(ctx, c, () => ctx.changed()))] : []),
+        headBtn('cust-new', T('add_new').replace(/^\+ /, ''), 'plus', () => customerDialog(ctx, null, (n) => { st.customer = n.id; st.custQ = ''; ctx.changed(); const e = document.querySelector('.stage [data-act="cust-edit"]'); if (e) e.focus({ preventScroll: true }) })))
+      const show = st.custShow ? T('hide') : T('show')
+      showBtn.replaceChildren(ic(st.custShow ? 'chevU' : 'chevD'))
+      showBtn.setAttribute('aria-label', show)
+      showBtn.setAttribute('title', show)
       custForm.hidden = !st.custShow
       if (document.activeElement !== custIn) custIn.value = c ? c.name : st.custQ
       custClear.hidden = !(c || st.custQ)
@@ -326,13 +353,15 @@
       return d.raw == null ? '' : d.raw
     }
     const discKhrBox = h('label', { class: 'mbox' }, discKhr, h('i', { class: 'sfx' }, '\u17DB'))
-    const discErr = h('p', { class: 'err disc-err', role: 'alert', hidden: true }, T('disc_too_big'))
+    const discErr = h('p', { class: 'err disc-err', id: 'disc-total-err' + uid, role: 'alert', hidden: true }, T('disc_too_big'))
     const discNote = h('p', { class: 'disc-note' }, T('disc_note_pct'))
     const grossNow = () => core.cartTotals(st.cart, { type: 'pct', value: '' }, data.products).gross
     const checkDisc = (typed) => {
       const bad = core.discountTooBig(grossNow(), { type: st.discount.type, value: typed })
       discInput.parentElement.classList.toggle('bad', bad)
       discInput.setAttribute('aria-invalid', String(bad))
+      if (bad) discInput.setAttribute('aria-describedby', 'disc-total-err' + uid)
+      else discInput.removeAttribute('aria-describedby')
       discErr.hidden = !bad
       return bad
     }
@@ -351,7 +380,7 @@
     const dvChips = h('span', { class: 'dv-chips' })
     const dvHead = h('div', { class: 'cart-sec row' }, h('strong', null, T('delivery_row')), dvChips, h('span', { class: 'grow' }), dvShow, deliverySw)
     const dvSearch = h('input', { class: 'inp', type: 'text', autocomplete: 'off', placeholder: T('search') + '...', 'aria-label': T('rider_contact'), data: { act: 'dv-rider' }, on: { input: (e) => { dvOf().rider = e.target.value; dvDrop.open = true; ctx.changed() }, focus: () => { dvDrop.open = true; ctx.changed() } } })
-    const dvClear = h('button', { type: 'button', class: 'cust-clear', data: { act: 'dv-clear' }, on: { click: () => { dvOf().rider = ''; ctx.changed() } } }, T('clear'))
+    const dvClear = h('button', { type: 'button', class: 'ibtn flat sm cust-x', 'aria-label': T('clear'), title: T('clear'), data: { act: 'dv-clear' }, on: { click: () => { dvOf().rider = ''; ctx.changed() } } }, ic('x'))
     const dvDrop = { open: false }
     const dvList = h('ul', { class: 'cust-list', role: 'listbox', 'aria-label': T('rider_contact'), hidden: true })
     const dvFee = h('input', { class: 'mb-in', type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '0.00', 'aria-label': T('delivery_fee'), data: { act: 'dv-fee' }, on: { input: (e) => { const v = e.target.value.replace(',', '.').replace(/[^\d.]/g, ''); e.target.value = v; dvOf().fee = v; ctx.changed() } } })
@@ -359,8 +388,9 @@
     const dvSeg = h('div', { class: 'seg2', role: 'group', 'aria-label': T('fee_paid_by') }, dvBy('customer', T('fee_by_customer')), dvBy('store', T('fee_by_store')))
     const dvNote = h('p', { class: 'dv-note' })
     const dvPanel = h('div', { class: 'dv-panel' },
-      h('div', { class: 'dv-lab' }, h('span', null, T('rider_contact')), h('span', null, T('delivery_fee'))),
-      h('div', { class: 'dv-line' }, h('div', { class: 'cust-search' }, dvSearch, dvClear, dvList), h('label', { class: 'mbox dv-fee' }, h('i', null, '$'), dvFee)),
+      h('div', { class: 'dv-lab' }, h('span', null, T('rider_contact')), h('span', { class: 'dv-lab-fee' }, T('delivery_fee'))),
+      // The second fee label shows only when the fee has its own line.
+      h('div', { class: 'dv-line dv-who' }, h('div', { class: 'cust-search' }, dvSearch, dvClear, dvList), h('span', { class: 'dv-fee-lab' }, T('delivery_fee')), h('label', { class: 'mbox dv-fee' }, h('i', null, '$'), dvFee)),
       h('div', { class: 'dv-line' }, h('span', { class: 'dv-lab1' }, T('fee_paid_by')), dvSeg, null),
       dvNote)
     const feeCents = () => { const d = dvOf(); return d.on && d.by === 'customer' ? core.toCents(d.fee) : 0 }
@@ -371,7 +401,8 @@
       deliverySw.setAttribute('aria-checked', String(d.on))
       dvShow.hidden = !d.on
       dvShow.textContent = d.open ? T('hide') : T('show')
-      dvChips.replaceChildren(...(d.on && d.rider ? [h('span', { class: 'dv-chip' }, d.rider)] : []), ...(d.on && fee > 0 ? [h('span', { class: 'dv-chip ' + (d.by === 'customer' ? 'cus' : 'sto') }, core.usd(fee))] : []))
+      // Only the fee: the rider shows in the panel just below.
+      dvChips.replaceChildren(...(d.on && fee > 0 ? [h('span', { class: 'dv-chip ' + (d.by === 'customer' ? 'cus' : 'sto') }, core.usd(fee))] : []))
       dvPanel.hidden = !(d.on && d.open) || st.view === 'products'
       dvSeg.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String((i === 0 ? 'customer' : 'store') === d.by)))
       if (document.activeElement !== dvSearch) dvSearch.value = d.rider
@@ -408,8 +439,7 @@
       totR.textContent = '(' + core.riel(t.total) + ')'
     }
 
-    const listId = 'demo-pay-methods' + (listSeq ? '-' + listSeq : '')
-    listSeq += 1
+    const listId = 'demo-pay-methods' + uid
     const methodLabel = (m) => T('m_' + m)
     const methodList = h('datalist', { id: listId }, core.METHODS.map((m) => h('option', { value: methodLabel(m) })))
     const payRowsEl = h('div', { class: 'pay-rows' })
@@ -460,7 +490,7 @@
     const noBox = h('div', { class: 'tn-no' }, h('span', null, T('change') + ':'), shortV)
     const tender = h('div', { class: 'tender', hidden: true, 'aria-live': 'polite' }, okBox, noBox)
     const payBlock = h('div', { class: 'pay' },
-      h('div', { class: 'pay-head' }, h('strong', null, T('payment_methods')), h('button', { type: 'button', class: 'link-blue', data: { act: 'pay-add' }, on: { click: addPay } }, '+ ' + T('add_payment_method'))),
+      h('div', { class: 'pay-head' }, h('strong', null, T('payment_methods')), h('button', { type: 'button', class: 'link-blue', 'aria-label': T('add_payment_method'), data: { act: 'pay-add' }, on: { click: addPay } }, '+ ' + T(ctx.phone ? 'add' : 'add_payment_method'))),
       methodList, payRowsEl,
       h('div', { class: 'pay-exact' }, h('button', { type: 'button', data: { act: 'pay-exact-usd' }, on: { click: exact('usd') } }, T('exact') + ' $'), h('i'), h('button', { type: 'button', data: { act: 'pay-exact-khr' }, on: { click: exact('khr') } }, T('exact') + ' \u17DB')),
       tender)
@@ -481,6 +511,7 @@
         r.usd.setAttribute('aria-label', T('payment_methods') + ' $' + nth)
         r.khr.setAttribute('aria-label', T('payment_methods') + ' \u17DB' + nth)
         r.x.setAttribute('aria-label', T('remove') + ' ' + methodLabel(p.method) + nth)
+        r.x.setAttribute('title', r.x.getAttribute('aria-label'))
         r.x.disabled = st.pays.length === 1
         if (document.activeElement !== r.method) r.method.value = methodLabel(p.method)
         if (document.activeElement !== r.usd) r.usd.value = p.usd == null ? (i === 0 && t ? (t / 100).toFixed(2) : '') : p.usd
@@ -488,6 +519,9 @@
         const bad = p.method === 'cash' && !core.rielCashValid(p.khr)
         r.khrBox.classList.toggle('bad', bad)
         r.err.hidden = !bad
+        const errId = 'pay-err' + uid + '-row' + (i + 1)
+        r.err.setAttribute('id', errId)
+        if (bad) { r.khr.setAttribute('aria-invalid', 'true'); r.khr.setAttribute('aria-describedby', errId) } else { r.khr.removeAttribute('aria-invalid'); r.khr.removeAttribute('aria-describedby') }
         if (payRowsEl.children[i] !== r.row) payRowsEl.insertBefore(r.row, payRowsEl.children[i] || null)
       })
       rowMap.forEach((r, p) => { if (!seen.has(p)) { r.row.remove(); rowMap.delete(p) } })
@@ -515,7 +549,7 @@
         h('div', { class: 'scan-list' }, data.products.map((p) => h('button', { type: 'button', class: 'btn-line', data: { act: 'scan-' + p.id }, on: { click: () => { ctx.closeModal(); st.search = p.barcode; searchBox.value = p.barcode; buildGrid() } } }, h('span', { class: 'mono' }, p.barcode), ' ', p.name))))
       ctx.modal({ raw: win(ctx, T('scan_barcode'), body, null), label: T('scan_barcode'), cls: 'win-back', focus: null })
     }
-    const filterBtn = h('button', { type: 'button', class: 'ibtn', 'aria-label': T('filters'), data: { act: 'filter' } }, ic('filter'))
+    const filterBtn = h('button', { type: 'button', class: 'ibtn', 'aria-label': T('filters'), title: T('filters'), data: { act: 'filter' } }, ic('filter'))
     const filterMenu = popover(filterBtn, (close, paint) => {
       const cats = data.products.map((p) => p.category).filter((c, i, a) => a.indexOf(c) === i)
       const pick = (key) => (v) => { st.f[key] = v; filterBtn.classList.toggle('on', st.f.stock !== 'all' || st.f.cat !== 'all'); buildGrid(); paint() }
@@ -526,10 +560,11 @@
 
     const searchBox = h('input', { class: 'inp', type: 'text', placeholder: comp(ctx, 'search', 'products') + '...', 'aria-label': comp(ctx, 'search', 'products'), value: st.search, data: { act: 'search', hint: 'h_search' }, on: { input: (e) => { st.search = e.target.value; buildGrid() } } })
     const pgRange = h('span', { class: 'pg-range' })
-    const pager = h('div', { class: 'pager', 'aria-hidden': 'true' }, h('button', { type: 'button', tabindex: '-1', disabled: true }, ic('chevL'), T('back')), pgRange, h('span', { class: 'pg-box' }, '1'), h('span', null, '/ 1'), h('button', { type: 'button', tabindex: '-1', disabled: true }, T('next'), ic('chevR')))
+    const pageBtn = (key, kids) => h('button', { type: 'button', tabindex: '-1', disabled: true, 'aria-label': ctx.phone ? T(key) : null, title: ctx.phone ? T(key) : null }, kids)
+    const pager = h('div', { class: 'pager', 'aria-hidden': 'true' }, pageBtn('back', [ic('chevL'), ctx.phone ? null : T('back')]), pgRange, h('span', { class: 'pg-box' }, '1'), h('span', null, '/ 1'), pageBtn('next', [ctx.phone ? null : T('next'), ic('chevR')]))
     const productsPane = h('div', { class: 'tl-products' },
       h('div', { class: 'tl-search' }, searchBox,
-        h('button', { type: 'button', class: 'ibtn', 'aria-label': T('scan'), data: { act: 'scan' }, on: { click: openScan } }, ic('scan')),
+        h('button', { type: 'button', class: 'ibtn', 'aria-label': T('scan'), title: T('scan'), data: { act: 'scan' }, on: { click: openScan } }, ic('scan')),
         filterMenu),
       pager, grid)
 
@@ -552,15 +587,24 @@
       loadOrder(Math.min(i === st.cur ? Math.max(0, i - 1) : (i < st.cur ? st.cur - 1 : st.cur), st.orders.length - 1))
       ctx.changed()
     }
+    const orderQty = (i) => (i === st.cur ? st.cart : (st.orders[i].snap ? st.orders[i].snap.cart : [])).reduce((s, l) => s + l.qty, 0)
+    const closeName = () => T('close') + ' ' + T('pos_order_n', { n: st.cur + 1 })
+    const addBtn = h('button', { type: 'button', class: 'order-add', 'aria-label': T('new_order'), title: T('new_order'), data: { act: 'order-add' }, on: { click: addOrder } }, ic('plus'))
+    const closeBtn = h('button', { type: 'button', class: 'otab-x', on: { click: () => closeOrder(st.cur) } }, ic('x'))
+    let orderRow = null
+    let orderCount = 0
+    // Rebuilt only when an order is added or closed, so an open menu and focus survive other repaints.
     const paintOrders = () => {
-      const nodes = st.orders.map((o, i) => {
-        const n = (i === st.cur ? st.cart : (o.snap ? o.snap.cart : [])).reduce((s, l) => s + l.qty, 0)
-        const on = i === st.cur
-        const chip = h('button', { type: 'button', class: 'order-chip' + (on ? '' : ' idle'), 'aria-pressed': String(on), data: { act: 'order-' + (i + 1) }, on: { click: () => switchOrder(i) } }, T('pos_order_n', { n: i + 1 }), ' ', h('span', { class: 'badge b-in', hidden: n === 0 }, String(n)))
-        return h('span', { class: 'otab' }, chip, st.orders.length > 1 ? h('button', { type: 'button', class: 'otab-x', 'aria-label': T('close') + ' ' + T('pos_order_n', { n: i + 1 }), data: { act: 'order-close-' + (i + 1) }, on: { click: () => closeOrder(i) } }, ic('x')) : null)
-      })
-      nodes.push(h('button', { type: 'button', class: 'order-add', 'aria-label': T('new_order'), data: { act: 'order-add' }, on: { click: addOrder } }, ic('plus')))
-      orderStrip.replaceChildren(...nodes)
+      closeBtn.setAttribute('aria-label', closeName())
+      closeBtn.setAttribute('data-act', 'order-close-' + (st.cur + 1))
+      if (orderCount === st.orders.length) { orderRow.paint(st.cur); return }
+      orderCount = st.orders.length
+      const many = orderCount > 1
+      const closeItem = many ? [{ get text () { return closeName() }, icon: 'x', act: 'order-close', run: () => closeOrder(st.cur) }] : []
+      orderRow = foldRow({ label: T('orders_label'), more: T('more_actions'), onText: T('fold_on'), act: 'orders', btn: 'order-chip', fill: phone, current: st.cur, onPick: switchOrder,
+        items: st.orders.map((o, i) => ({ v: i, text: T('pos_order_n', { n: i + 1 }), short: String(i + 1), act: 'order-' + (i + 1), n: () => orderQty(i) || '' })),
+        extras: phone ? closeItem.concat({ text: T('shift'), icon: 'cash', act: 'shift', run: openShift }) : [] })
+      orderStrip.replaceChildren(...[orderRow, many && !phone ? closeBtn : null, addBtn].filter(Boolean))
     }
     const fmtPair = (pair) => core.group(pair[0]) + '\u17DB \u00B7 ' + core.usd(pair[1] * 100)
     const openShift = () => {
@@ -610,7 +654,7 @@
       ctx.modal({ raw: box, label: T('shift_history'), cls: 'win-back', focus: null })
     }
     const shiftBtn = h('button', { type: 'button', class: 'btn-line', data: { act: 'shift' }, on: { click: openShift } }, T('shift'))
-    const cartHead = h('div', { class: 'cart-head' }, orderStrip, shiftBtn)
+    const cartHead = h('div', { class: 'cart-head' }, orderStrip, phone ? null : shiftBtn)
     const subTabs = h('div', { class: 'sub-tabs', role: 'group' }, [['products', 'products'], ['all', 'all'], ['details', 'details']].map(([v, k]) => h('button', { type: 'button', 'aria-pressed': String(st.view === v), data: { act: 'view-' + v }, on: { click: () => { st.view = v; ctx.changed() } } }, T(k))))
     const paintView = () => {
       subTabs.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(['products', 'all', 'details'][i] === st.view)))
@@ -631,7 +675,7 @@
           h('div', { class: 'tot-main' }, h('span', null, T('total')), h('div', { class: 'tot-vals' }, h('span', null, totV, ' ', totR)))),
         payBlock))
     const cartFoot = h('div', { class: 'cart-foot' },
-      h('div', { class: 'cue' }, T('stock_effect'), popover(h('button', { type: 'button', class: 'info', 'aria-label': T('stock_effect'), data: { act: 'stock-effect' } }, ic('info')), () => [h('p', { class: 'popm-p' }, T('completed') + ': ' + T('status_done_desc')), h('p', { class: 'popm-p' }, T('not_paid') + ': ' + T('status_unpaid_desc')), h('p', { class: 'popm-p' }, T('awaiting_delivery') + ': ' + T('status_deliv_desc'))], 'above')),
+      h('div', { class: 'cue' }, T('stock_effect'), popover(h('button', { type: 'button', class: 'info', 'aria-label': T('stock_effect'), title: T('stock_effect'), data: { act: 'stock-effect' } }, ic('info')), () => [h('p', { class: 'popm-p' }, T('completed') + ': ' + T('status_done_desc')), h('p', { class: 'popm-p' }, T('not_paid') + ': ' + T('status_unpaid_desc')), h('p', { class: 'popm-p' }, T('awaiting_delivery') + ': ' + T('status_deliv_desc'))], 'above')),
       complete)
     const cartPane = h('div', { class: 'tl-cart' }, cartHead, subTabs, cartBody, cartFoot)
 
@@ -680,7 +724,7 @@
     buildGrid()
     host.append(root0)
     paint()
-    return { refresh: paint, bump: () => { const t = phone ? badge : (orderStrip.querySelector('.order-chip[aria-pressed="true"] .badge') || badge); t.classList.remove('bump'); void t.offsetWidth; t.classList.add('bump') } }
+    return { refresh: paint, bump: () => { const t = phone ? badge : (orderStrip.querySelector('.order-chip[aria-pressed="true"] .n') || badge); t.classList.remove('bump'); void t.offsetWidth; t.classList.add('bump') } }
   }
 
   let listSeq = 0
@@ -751,7 +795,7 @@
     if (show.it_qty) cols.push('qty')
     if (show.it_price) cols.push('price')
     cols.push('total')
-    const grid = (el) => { el.style.gridTemplateColumns = '1fr' + cols.slice(1).map((k) => (k === 'qty' ? ' 34px' : k === 'price' ? ' 54px' : ' 58px')).join(''); return el }
+    const grid = (el) => { el.style.gridTemplateColumns = 'minmax(0, 1fr)' + cols.slice(1).map((k) => (k === 'qty' ? ' 34px' : k === 'price' ? ' 54px' : ' 58px')).join(''); return el }
     const sec = {}
     sec.header = () => {
       const out = []
@@ -772,7 +816,7 @@
       if (show.date) out.push(row(L('rc_date') + ':', date))
       if (show.cashier || show.rate) {
         const rate = show.rate ? h('small', null, '1 USD = ' + c.group(c.RATE) + '\u17DB') : null
-        out.push(row(show.cashier ? L('rc_cashier') + ':' : '', show.cashier ? h('span', null, data.cashier, rate ? ' \u00B7 ' : '', rate) : rate))
+        out.push(row(show.cashier ? L('rc_cashier') + ':' : '', show.cashier ? h('span', null, data.cashier, rate ? h('i', { class: 'rp-dot' }, ' \u00B7 ') : '', rate) : rate, 'rp-wrap'))
       }
       return out
     }
@@ -1034,8 +1078,10 @@
     const rc = S.receipt
     const base = till(ctx, host)
     const stage = h('div', { class: 'rc-stage' })
-    const langBtns = [['en', 'english', 'rc-en'], ['km', 'khmer', 'rc-km'], ['both', 'both', 'rc-both']].map(([v, k, act]) => h('button', { type: 'button', 'aria-pressed': 'false', 'aria-label': T(k), data: { act, hint: v === 'en' ? 'h_rclang' : null }, on: { click: () => { rc.lang = v; ctx.changed() } } }, ctx.phone ? SHORT[v] : T(k)))
-    const iconBtn = (act, icon, label, primary, run) => h('button', { type: 'button', class: primary ? 'rc-ib primary' : 'rc-ib', 'aria-label': label, data: { act }, on: { click: run } }, ic(icon), ctx.phone ? null : h('span', null, label))
+    const LANGS = [['en', 'english', 'rc-en'], ['km', 'khmer', 'rc-km'], ['both', 'both', 'rc-both']]
+    const setLang = (v) => { rc.lang = v; ctx.changed() }
+    const langBtns = ctx.phone ? [] : LANGS.map(([v, k, act]) => h('button', { type: 'button', 'aria-pressed': 'false', 'aria-label': T(k), data: { act, hint: v === 'en' ? 'h_rclang' : null }, on: { click: () => setLang(v) } }, T(k)))
+    const iconBtn = (act, icon, label, primary, run) => h('button', { type: 'button', class: primary ? 'rc-ib primary' : 'rc-ib', 'aria-label': label, title: label, data: { act }, on: { click: run } }, ic(icon), ctx.phone ? null : h('span', null, label))
     const tplNow = rc.tpl
     const widthMm = tplNow.paper === '58' ? 58 : tplNow.paper === '72' ? 72 : tplNow.paper === 'a4' ? 210 : tplNow.paper === 'letter' ? 216 : 80
     const fullPaper = () => stage.querySelector('.rp-paper:not(.rp-compact)')
@@ -1049,23 +1095,30 @@
       one(0)
     }
     const menu = (act, icon, label, primary, items) => {
-      const trig = h('button', { type: 'button', class: primary ? 'rc-ib primary' : 'rc-ib', 'aria-label': label, data: { act } }, ic(icon), ctx.phone ? null : h('span', null, label), ctx.phone ? null : ic('chevD'))
+      const trig = h('button', { type: 'button', class: primary ? 'rc-ib primary' : 'rc-ib', 'aria-label': label, title: label, data: { act } }, ic(icon), ctx.phone ? null : h('span', null, label), ctx.phone ? null : ic('chevD'))
       return popover(trig, (close) => items.map(([v, text, run]) => h('button', { type: 'button', class: 'popm-opt', data: { act: act + '-' + v }, on: { click: () => { close(); trig.focus({ preventScroll: true }); run() } } }, text)), 'rc-menu')
     }
-    const bar = h('div', { class: 'rc-tool' },
-      h('button', { type: 'button', class: 'rc-ib', 'aria-label': T('back'), data: { act: 'rc-back' }, on: { click: () => ctx.go('till').then(() => { const t = document.querySelector('.stage .tile'); if (t) t.focus({ preventScroll: true }) }) } }, ic('arrowL'), ctx.phone ? null : h('span', null, T('back'))),
+    const giveBack = () => ctx.toast('msg_return')
+    // Phone: the PDF sizes, the languages and Return live in "...".
+    const more = () => {
+      const pdfs = rc.tpl.compact ? [['full', widthMm + ' mm'], ['compact', '80 \u00D7 50 mm'], ['all', T('rc_all')]].map(([v, text], i) => ({ head: i ? null : T('pdf'), text, act: 'rc-pdf-' + v, run: () => doPdf(v) })) : [{ text: T('pdf'), icon: 'pdf', act: 'rc-pdf', run: () => doPdf('full') }]
+      const row = foldRow({ label: T('receipt'), more: T('more_actions'), onText: T('fold_on'), act: 'rc', items: [], extras: pdfs.concat(
+        LANGS.map(([v, k, act], i) => ({ head: i ? null : T('language'), text: T(k), act, radio: () => rc.lang === v, run: () => setLang(v) })),
+        { text: T('rc_return'), icon: 'undo', tone: 'return', act: 'rc-return', run: giveBack }) })
+      row.querySelector('.fold-more').setAttribute('data-hint', 'h_rclang')
+      return row
+    }
+    const printing = rc.tpl.compact ? menu('rc-print', 'print', T('print'), true, [['all', T('rc_all'), () => doPrint('all')], ['compact', '80 \u00D7 50 mm', () => doPrint('compact')], ['full', T('rc_print_default') + ' \u00B7 ' + widthMm + ' mm', () => doPrint('full')]]) : iconBtn('rc-print', 'print', T('print'), true, () => doPrint('full'))
+    const imaging = rc.tpl.compact ? menu('rc-img', 'imgdown', T('receipt_image'), false, [['full', widthMm + ' mm', () => doImg('full')], ['compact', '80 \u00D7 50 mm', () => doImg('compact')], ['all', T('rc_all'), () => doImg('all')]]) : iconBtn('rc-img', 'imgdown', T('receipt_image'), false, () => doImg('full'))
+    const pdfBtn = () => (rc.tpl.compact ? menu('rc-pdf', 'pdf', T('pdf'), false, [['full', widthMm + ' mm', () => doPdf('full')], ['compact', '80 \u00D7 50 mm', () => doPdf('compact')], ['all', T('rc_all'), () => doPdf('all')]]) : iconBtn('rc-pdf', 'pdf', T('pdf'), false, () => doPdf('full')))
+    const backBtn = h('button', { type: 'button', class: 'rc-ib', 'aria-label': T('back'), title: T('back'), data: { act: 'rc-back' }, on: { click: () => Promise.resolve(ctx.go('till')).then(() => { const t = document.querySelector('.stage .tile'); if (t) t.focus({ preventScroll: true }) }) } }, ic('arrowL'), ctx.phone ? null : h('span', null, T('back')))
+    const bar = h('div', { class: 'rc-tool' }, ctx.phone ? [backBtn, h('span', { class: 'grow' }), printing, imaging, more()] : [
+      backBtn,
       h('div', { class: 'rc-langs' }, langBtns),
-      h('button', { type: 'button', class: 'rc-ib rc-return', 'aria-label': T('rc_return'), data: { act: 'rc-return' }, on: { click: () => ctx.toast('msg_return') } }, ic('undo'), ctx.phone ? null : h('span', null, T('rc_return'))),
+      h('button', { type: 'button', class: 'rc-ib rc-return', 'aria-label': T('rc_return'), data: { act: 'rc-return' }, on: { click: giveBack } }, ic('undo'), h('span', null, T('rc_return'))),
       h('span', { class: 'grow' }),
-      ...(rc.tpl.compact ? [
-        menu('rc-print', 'print', T('print'), true, [['all', T('rc_all'), () => doPrint('all')], ['compact', '80 \u00D7 50 mm', () => doPrint('compact')], ['full', T('rc_print_default') + ' \u00B7 ' + widthMm + ' mm', () => doPrint('full')]]),
-        menu('rc-pdf', 'pdf', T('pdf'), false, [['full', widthMm + ' mm', () => doPdf('full')], ['compact', '80 \u00D7 50 mm', () => doPdf('compact')], ['all', T('rc_all'), () => doPdf('all')]]),
-        menu('rc-img', 'imgdown', T('receipt_image'), false, [['full', widthMm + ' mm', () => doImg('full')], ['compact', '80 \u00D7 50 mm', () => doImg('compact')], ['all', T('rc_all'), () => doImg('all')]])
-      ] : [
-        iconBtn('rc-print', 'print', T('print'), true, () => doPrint('full')),
-        iconBtn('rc-pdf', 'pdf', T('pdf'), false, () => doPdf('full')),
-        iconBtn('rc-img', 'imgdown', T('receipt_image'), false, () => doImg('full'))
-      ]))
+      printing, pdfBtn(), imaging
+    ])
     const box = h('div', { class: ctx.phone ? 'rc-box rc-ph' : 'rc-box' }, bar, h('div', { class: 'rc-scroll' }, stage, h('p', { class: 'rc-note' }, ic('pdf'), T('pdf_note'))))
     const paint = () => {
       langBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(['en', 'km', 'both'][i] === rc.lang)))
@@ -1193,7 +1246,7 @@
           qr.portal ? textIn('rq-label', T('rc_qr_portal_label_label'), qr.label, (v) => { qr.label = v }, { placeholder: T('rc_qr_scan_shop') }) : null,
           qr.portal ? note('amber', T('rc_qr_public_url_safety_note')) : null))
         out.push(group(T('rc_receipt_qr_social_title'), swBtn('rq-social', T('rc_show_qr_social'), T('rc_rfd_show_qr_social'), qr.social, (v) => { qr.social = v }),
-          qr.social ? (qr.links.length ? qr.links.map((k, i) => h('div', { class: 'rs-fld-row' }, textIn('rq-slabel-' + i, T('rc_qr_social_label_placeholder'), k.label, (v) => { k.label = v }), textIn('rq-surl-' + i, T('rc_qr_portal_url_label'), k.url, (v) => { k.url = v }),
+          qr.social ? (qr.links.length ? qr.links.map((k, i) => h('div', { class: 'rs-fld-row rs-link' }, textIn('rq-slabel-' + i, T('rc_qr_social_label_placeholder'), k.label, (v) => { k.label = v }), textIn('rq-surl-' + i, T('rc_qr_portal_url_label'), k.url, (v) => { k.url = v }),
             h('button', { type: 'button', class: 'ibtn flat sm', 'aria-label': T('remove'), data: { act: 'rq-sdel-' + i }, on: { click: () => { qr.links.splice(i, 1); ctx.changed() } } }, ic('x')))) : [h('p', { class: 'rs-hint' }, T('rc_qr_no_social_links'))]) : null,
           qr.social ? h('button', { type: 'button', class: 'btn-line', data: { act: 'rq-sadd' }, on: { click: () => { qr.links.push({ label: '', url: '' }); ctx.changed() } } }, ic('plus'), ' ', T('rc_qr_add_social_link')) : null))
       }
@@ -1209,34 +1262,39 @@
       const mg = (k, label) => h('label', { class: 'rs-fld sm' }, h('span', null, label), h('input', { class: 'inp', type: 'text', inputmode: 'decimal', value: String(tpl.margins[k]), data: { act: 'rp-m-' + k }, on: { input: (e) => { tpl.margins[k] = e.target.value.replace(/[^\d.]/g, '') } } }))
       return [
         group(T('rc_print_paper_size'), cards('rp-paper', [['58', T('rc_print_narrow_thermal')], ['80', T('rc_print_standard_thermal')], ['72', T('rc_print_medium_thermal')], ['a4', T('rc_print_standard_office')], ['letter', T('rc_print_us_standard')]], tpl.paper, (v) => { tpl.paper = v }, 'three')),
-        group(T('rc_print_margins'), h('div', { class: 'rs-fld-row' }, mg('top', T('rc_print_top')), mg('bottom', T('rc_print_bottom')), mg('left', T('rc_print_left')), mg('right', T('rc_print_right')))),
+        group(T('rc_print_margins'), h('div', { class: 'rs-fld-row rs-margins' }, mg('top', T('rc_print_top')), mg('bottom', T('rc_print_bottom')), mg('left', T('rc_print_left')), mg('right', T('rc_print_right')))),
         group(T('rc_print_dark_bold_title'), swBtn('rp-dark', T('rc_print_dark_bold_enabled'), T('rc_print_dark_bold_desc'), tpl.dark, (v) => { tpl.dark = v })),
         group(T('rc_print_test_title'), h('p', { class: 'rs-hint' }, T('rc_print_test_desc_pdf')), h('button', { type: 'button', class: 'btn-line', data: { act: 'rp-test' }, on: { click: () => printReceipt(ctx, preview, paper(ctx, sampleSale(ctx))) } }, ic('pdf'), ' ', T('rc_open_test_pdf')), h('p', { class: 'rs-hint' }, T('rc_print_auto_save_note')))
       ]
     }
 
     const TABS = [['receipt_fields', 'list', paintFields], ['rs_order', 'list', paintOrder], ['rs_delivery', 'truck', paintDelivery], ['rs_style', 'palette', paintStyle], ['rs_language', 'globe', paintLang], ['rs_footer', 'type', paintFooter], ['rs_qr', 'qr', paintQr], ['print', 'print', paintPrint]]
-    const tabBtns = TABS.map(([k, icon], i) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'rs-tab-' + i }, on: { click: () => { S.rsTab = i; ctx.changed() } } }, ic(icon), T(k)))
-    const tabBar = h('div', { class: 'rs-tabs', role: 'group', on: { keydown: (e) => {
-      const at = tabBtns.indexOf(document.activeElement)
+    const tabRow = foldRow({ label: T('receipt_settings'), more: T('more_actions'), onText: T('fold_on'), act: 'rs-tab', fill: true, current: S.rsTab || 0, onPick: (i) => { S.rsTab = i; ctx.changed() },
+      items: TABS.map(([k, icon], i) => ({ v: i, text: T(k), short: T(k), icon, act: 'rs-tab-' + i })) })
+    const tabBtns = TABS.map((t, i) => tabRow.button(i))
+    tabRow.addEventListener('keydown', (e) => {
+      const seen = tabBtns.filter((b) => b.parentNode && b.parentNode.classList.contains('fold-row'))
+      const at = seen.indexOf(document.activeElement)
       if (at < 0) return
-      const to = e.key === 'ArrowRight' ? (at + 1) % tabBtns.length : e.key === 'ArrowLeft' ? (at + tabBtns.length - 1) % tabBtns.length : e.key === 'Home' ? 0 : e.key === 'End' ? tabBtns.length - 1 : -1
+      const to = e.key === 'ArrowRight' ? (at + 1) % seen.length : e.key === 'ArrowLeft' ? (at + seen.length - 1) % seen.length : e.key === 'Home' ? 0 : e.key === 'End' ? seen.length - 1 : -1
       if (to < 0) return
       e.preventDefault()
-      tabBtns[to].focus({ preventScroll: true })
-      S.rsTab = to
+      const next = seen[to]
+      next.focus({ preventScroll: true })
+      S.rsTab = tabBtns.indexOf(next)
       ctx.changed()
-    } } }, tabBtns)
+    })
     const saveBtn = h('button', { type: 'button', class: 'btn-blue rs-save', data: { act: 'rs-save' }, on: { click: () => ctx.toast('msg_save_settings') } }, ic('save'), ' ', T('save'))
     const langBtns = [['en', 'english'], ['km', 'khmer'], ['both', 'both']].map(([v, k]) => h('button', { type: 'button', 'aria-pressed': 'false', data: { act: 'rs-lang-' + v }, on: { click: () => { rc.lang = v; ctx.changed() } } }, T(k)))
     const side = h('aside', { class: 'rs-side' }, h('div', { class: 'rs-shead' }, h('strong', null, ic('eye'), ' ', T('receipt_preview')), h('div', { class: 'rs-l3' }, langBtns)), preview)
     const previewBtn = h('button', { type: 'button', class: 'btn-line rs-pbtn', data: { act: 'rs-preview' }, on: { click: () => ctx.modal({ raw: h('div', { class: 'rc-box' }, h('div', { class: 'rc-tool' }, h('strong', null, T('receipt_preview')), h('span', { class: 'grow' }), h('button', { type: 'button', class: 'rc-ib', 'aria-label': T('close'), on: { click: () => ctx.closeModal() } }, ic('x'))), h('div', { class: 'rc-scroll' }, h('div', { class: 'rc-stage' }, paper(ctx, sampleSale(ctx))))), label: T('receipt_preview'), cls: 'rc-back' }) } }, ic('eye'), ' ', T('preview'))
     const rootEl = h('div', { class: 'rs ' + (ctx.phone ? 'rs-phone' : 'rs-desk') },
-      h('div', { class: 'rs-main' }, h('div', { class: 'rs-top' }, tabBar, saveBtn), body, ctx.phone ? previewBtn : null),
+      h('div', { class: 'rs-main' }, h('div', { class: 'rs-top' }, tabRow, ctx.phone ? null : saveBtn), ctx.phone ? h('div', { class: 'rs-two' }, previewBtn, saveBtn) : null, body),
       ctx.phone ? null : side)
     const paint = () => {
       const i = S.rsTab || 0
-      tabBtns.forEach((b, n) => { b.setAttribute('aria-pressed', String(n === i)); b.tabIndex = n === i ? 0 : -1 })
+      tabRow.paint(i)
+      tabBtns.forEach((b, n) => { b.tabIndex = n === i ? 0 : -1 })
       langBtns.forEach((b, n) => b.setAttribute('aria-pressed', String(['en', 'km', 'both'][n] === rc.lang)))
       const active = document.activeElement
       const keep = active && body.contains(active) && active.dataset ? active.dataset.act : null

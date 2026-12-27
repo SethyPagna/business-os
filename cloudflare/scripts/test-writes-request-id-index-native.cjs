@@ -28,7 +28,7 @@ check('no bare client_request_id=@key / @supplier_write_key lookup remains in th
     const bare = [...text.matchAll(BARE)].map((m) => text.slice(Math.max(0, m.index - 50), m.index + 70).replace(/\s+/g, ' '))
     assert.deepEqual(bare, [], file)
   }
-  assert.equal([...read('src/lib/productWrites.ts').matchAll(/client_request_id=@(key|createdProductKey) AND (?:p\.)?client_request_id<>''/g)].length, 9)
+  assert.equal([...read('src/lib/productWrites.ts').matchAll(/client_request_id=@(key|createdProductKey) AND (?:p\.)?client_request_id<>''/g)].length, 10)
   assert.equal([...read('src/routes/returns.ts').matchAll(/client_request_id=@supplier_write_key AND client_request_id<>''/g)].length, 2)
 })
 

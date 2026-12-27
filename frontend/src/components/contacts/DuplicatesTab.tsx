@@ -581,7 +581,7 @@ export default function DuplicatesTab({ t, notify, active = true, includeSupplie
             return { id: severity, label: `${t(key) || fallback}${severity !== 'all' ? ` · ${counts[severity]}` : ''}`, active: severityFilter === severity, onClick: () => setSeverityFilter(severity) }
           }) },
           { id: 'show-kept', label: t('show_kept') || 'Show kept', options: [
-            { id: 'all', label: t('no') || 'No', active: !controls.showKept, onClick: () => controls.setShowKept(false) },
+            { id: 'no', label: t('no') || 'No', active: !controls.showKept, onClick: () => controls.setShowKept(false) },
             { id: 'kept', label: t('show_kept') || 'Show kept', active: controls.showKept, onClick: () => controls.setShowKept(true) },
           ] },
         ]} />

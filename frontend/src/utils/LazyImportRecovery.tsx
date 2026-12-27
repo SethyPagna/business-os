@@ -4,6 +4,7 @@ import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { FALLBACK_APP_CONTEXT, useApp, type AppContextCoreValue } from '../app/AppContextCore.tsx'
 import { useDialogKeyboard } from '../components/shared/useDialogKeyboard.ts'
+import Sentences from '../components/shared/Sentences.tsx'
 import { useVisualViewportInset } from './useVisualViewportInset.ts'
 
 export default function LazyImportRecovery({ componentProps, retry }: {
@@ -50,7 +51,7 @@ export default function LazyImportRecovery({ componentProps, retry }: {
   const retryLabel = text('retry', 'Retry', 'ព្យាយាមម្ដងទៀត')
   const closeLabel = text('close', 'Close', 'បិទ')
   const content = <div ref={panelRef} role={modal ? 'dialog' : 'alert'} aria-modal={modal || undefined} aria-label={text('lazy_load_retryable', 'This part could not load. Retry or close it; your work stays here.', 'មិនអាចផ្ទុកផ្នែកនេះបានទេ។ សូមព្យាយាមម្ដងទៀត ឬបិទវា។ ការងាររបស់អ្នកនៅតែមាន។')} data-lazy-recovery aria-busy={loading} className="modal-panel-safe rounded-lg border bg-white p-4 dark:bg-gray-900">
-    <p>{text('lazy_load_retryable', 'This part could not load. Retry or close it; your work stays here.', 'មិនអាចផ្ទុកផ្នែកនេះបានទេ។ សូមព្យាយាមម្ដងទៀត ឬបិទវា។ ការងាររបស់អ្នកនៅតែមាន។')}</p>
+    <p><Sentences text={text('lazy_load_retryable', 'This part could not load. Retry or close it; your work stays here.', 'មិនអាចផ្ទុកផ្នែកនេះបានទេ។ សូមព្យាយាមម្ដងទៀត ឬបិទវា។ ការងាររបស់អ្នកនៅតែមាន។')} /></p>
     <div className="mt-3 flex items-center gap-2">
       <button type="button" data-lazy-retry disabled={loading} aria-label={retryLabel} title={retryLabel} className="btn-primary inline-flex items-center gap-2" onClick={retryLoad}>
         <RotateCcw className="h-4 w-4" aria-hidden="true" /><span className="hidden sm:inline">{retryLabel}</span>

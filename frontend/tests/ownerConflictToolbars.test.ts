@@ -7,6 +7,7 @@ import { build } from 'esbuild'
 import postcss from 'postcss'
 import tailwindcss from 'tailwindcss'
 import config from '../tailwind.config.ts'
+import { splitSentences } from '../src/utils/sentences.ts'
 import { chromium, type Page } from '@playwright/test'
 
 declare global { interface Window { calls: Array<{ kind: string; table?: string; includeDismissed?: boolean }>; setFixtureIdentity: (page: string, actor: number) => void } }
@@ -96,7 +97,7 @@ try {
       assert.equal(geometry.wrap,'nowrap');assert.ok(['auto','scroll'].includes(geometry.overflow));assert.ok(Math.max(...geometry.tops)-Math.min(...geometry.tops)<8,JSON.stringify(geometry));assert.equal(geometry.pageOverflow,false)
       if(kind==='products'){const select=page.getByRole('button',{name:packs[lang].type,exact:true});await select.click();await page.locator('[data-app-select-option="leading_zero"]').click();const scroll=await row.evaluate(el=>({scroll:el.scrollWidth,width:el.clientWidth}));if(width===375)assert.ok(scroll.scroll>scroll.width,'long selected filter scrolls locally');await select.focus();await page.keyboard.press('Enter');await page.keyboard.press('Escape')}
       else{
-        assert.equal(await page.getByText(packs[lang].duplicates_tab_hint.replace('{table}',packs[lang].customers.toLowerCase()),{exact:true}).count(),0)
+        assert.equal(await page.getByText(splitSentences(packs[lang].duplicates_tab_hint.replace('{table}',packs[lang].customers.toLowerCase()))[0]).count(),0,'the retired hint, drawn plain or as numbered rows')
         const options=page.getByRole('button',{name:packs[lang].options,exact:true}),filters=page.getByRole('button',{name:packs[lang].filters,exact:true});assert.equal(await options.count(),1);assert.equal(await filters.count(),1)
         await options.focus();await page.keyboard.press('Enter');await page.getByRole('button',{name:packs[lang].delivery_contacts_tab,exact:true}).last().click();await page.waitForFunction(()=>window.calls.some(c=>c.table==='delivery_contacts'))
         await options.click();await page.getByRole('button',{name:packs[lang].link_conflicts_section,exact:true}).last().click();await page.waitForFunction(()=>window.calls.some(c=>c.kind==='links'))

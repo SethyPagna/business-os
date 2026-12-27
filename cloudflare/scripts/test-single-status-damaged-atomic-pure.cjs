@@ -186,6 +186,13 @@ async function run() {
   console.log('PASS mixed damaged/regular/batch/partial-return cancel and resume preserves stock parity with foreign keys enabled')
 
   f = mixedFixture()
+  // The tick is retired (6.0.3818): refused on an unmarked sale; a marked sale still moves nothing.
+  const unmarked = snapshot(f)
+  const retired = await single(f, 1, 'cancelled', { skip_stock: true })
+  assert.equal(retired.status, 400, JSON.stringify(retired))
+  assert.equal(retired.body.code, 'sale_skip_stock_retired')
+  assert.equal(snapshot(f), unmarked)
+  f.sql.exec('UPDATE sales SET stock_skipped=1 WHERE id=1')
   assert.equal((await single(f, 1, 'cancelled', { skip_stock: true })).status, 200)
   assert.equal((await single(f, 1, 'awaiting_payment')).status, 200)
   assert.equal(stock(f), 0)

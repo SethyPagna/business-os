@@ -57,7 +57,8 @@ type EffectRow = {
  * stock session has many lines and is described by its line count instead.
  */
 export async function revertEffect(db: D1Compat, movementId: number, revert: StockMovementRevertPreview): Promise<StockRevertEffect | null> {
-  if (revert.kind === 'stock_session') return null
+  // Several received dates set together are described by their line count, like a session: one date's change would not be the whole Revert.
+  if (revert.kind === 'stock_session' || (revert.kind === 'stock_set' && revert.lineCount > 1)) return null
   const row = await db.prepare(`SELECT m.movement_type, m.quantity, m.batch_id, m.branch_id, b.received_at, b.lot_code,
       (SELECT name FROM branches WHERE id = m.branch_id) AS branch_name,
       (SELECT quantity FROM branch_stock WHERE product_id = m.product_id AND branch_id = m.branch_id) AS branch_quantity

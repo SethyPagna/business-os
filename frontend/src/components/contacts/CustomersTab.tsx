@@ -603,7 +603,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
         { id: 'gender-male', label: tr(t, 'male', 'Male'), active: genderFilter === 'male', onClick: () => setGenderFilter('male') },
         { id: 'gender-female', label: tr(t, 'female', 'Female'), active: genderFilter === 'female', onClick: () => setGenderFilter('female') },
         { id: 'gender-other', label: tr(t, 'other', 'Other'), active: genderFilter === 'other', onClick: () => setGenderFilter('other') },
-        { id: 'gender-unspecified', label: tr(t, 'unspecified', 'Unspecified'), active: genderFilter === 'unspecified', onClick: () => setGenderFilter('unspecified') },
+        { id: 'gender-unspecified', label: tr(t, 'no_gender', 'No gender'), active: genderFilter === 'unspecified', onClick: () => setGenderFilter('unspecified') },
       ],
     },
 
@@ -1087,7 +1087,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
           Export into one Manage menu leaves more room for each remaining
           button's label at narrow widths. */}
       <div className="flex min-w-0 items-stretch gap-1.5 overflow-x-auto pb-1">
-        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} summaryMode="compact" t={t} className="min-w-0 flex-1" showLabel dense />
+        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} summaryMode="compact" t={t} className="shrink-0 sm:min-w-0 sm:flex-1" showLabel dense />
         {(canImportContacts || canExportContacts || canRestoreCustomerGender) ? (
         <LazyPortalMenu
           align="auto"
@@ -1491,10 +1491,10 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
             ['Membership', selected.membership_number],
             ...(pointsOn ? [
               [tr(t, 'loyalty_points', 'Points'), Number(selected.points_balance || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
-              ['Points earned', Number(selected.points_earned || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
-              ['Points redeemed', Number(selected.points_redeemed || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
-              ['Reward points', Number(selected.points_rewarded || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
-              ['Points deducted', Number(selected.points_deducted || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
+              [tr(t, 'points_earned', 'Points earned'), Number(selected.points_earned || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
+              [tr(t, 'points_redeemed', 'Points Redeemed'), Number(selected.points_redeemed || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
+              [tr(t, 'points_reward', 'Reward points'), Number(selected.points_rewarded || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
+              [tr(t, 'points_deducted', 'Points deducted'), Number(selected.points_deducted || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
             ] as Array<[string, string]> : []),
             [tr(t, 'phone', 'Phone'), selected.phone],
             [tr(t, 'email', 'Email'), selected.email],

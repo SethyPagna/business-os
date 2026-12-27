@@ -127,7 +127,7 @@ function makeDb(products: Spec[]): DatabaseSync {
   const db = new DatabaseSync(':memory:')
   db.exec(`CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, name_key TEXT, category TEXT, unit TEXT, is_active INTEGER NOT NULL DEFAULT 1,
       is_group INTEGER, parent_id INTEGER, stock_quantity REAL, low_stock_threshold REAL, out_of_stock_threshold REAL, cost_price_usd REAL, cost_price_khr REAL);
-    CREATE TABLE branch_stock (product_id INTEGER, quantity REAL);
+    CREATE TABLE branch_stock (product_id INTEGER, quantity REAL, branch_id INTEGER DEFAULT 1);
     CREATE TABLE product_batches (id INTEGER, variant_product_id INTEGER);
     CREATE TABLE branch_batch_stock (batch_id INTEGER, quantity REAL);
     CREATE TABLE damaged_stock_lots (product_id INTEGER, quantity_remaining REAL);
@@ -378,12 +378,14 @@ async function failuresOf(read: Read, fe: any, firstOnly = false): Promise<strin
     for (const [label, rel, states] of filters) {
       const source = read2(rel)
       // The stock figure the filter compares is the route's own `stockExpr` (selected branch / whole-catalog sum), read from its
-      // source and run in both forms; branches.ts writes COALESCE(bs.quantity, 0) inline, so it runs as written.
+      // source and run in each form (Products also sums several ticked branches); branches.ts writes COALESCE(bs.quantity, 0) inline, so it runs as written.
       const exprs: Array<[string, string]> = /const stockExpr = /.test(source)
         ? (() => {
-            const found = /const stockExpr = params\.branchId \? '([^']*)'\s*:\s*'([^']*)'/.exec(source)
+            const found = /const stockExpr = (?:branchIds\.length > 1 \? '([^']*)'\s*:\s*)?params\.branchId \? '([^']*)'\s*:\s*'([^']*)'/.exec(source)
             assert.ok(found, `${label}: could not find stockExpr (its shape changed: update the extraction, do not delete the check)`)
-            return [['branch', found[1]], ['catalog', found[2]]] as Array<[string, string]>
+            assert.equal(Boolean(found[1]), label === 'products.ts', `${label}: only Products sums several ticked branches`)
+            const several: Array<[string, string]> = found[1] ? [['branches', found[1].replace('@branchId', "'[1,2]'")]] : []
+            return [...several, ['branch', found[2]], ['catalog', found[3]]] as Array<[string, string]>
           })()
         : [['inline', '']]
       for (const [variant, expr] of exprs) {

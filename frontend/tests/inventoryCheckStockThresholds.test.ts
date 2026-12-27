@@ -30,7 +30,7 @@ const unmountAll = async () => { for (const surface of live.splice(0)) await sur
 const track = async (surface: Promise<MountedSurface>) => { const mounted = await surface; live.push(mounted); return mounted }
 
 // The three states the detail badge can say, as the words the modal prints.
-const badgeOf = (surface: MountedSurface) => ['Out of stock', 'Low stock', 'In stock'].find(word => text(surface).includes(word)) ?? 'none'
+const badgeOf = (surface: MountedSurface) => ['No stock', 'Low stock', 'In stock'].find(word => text(surface).includes(word)) ?? 'none'
 const inventoryBadge = async (row: Record<string, unknown>, mode: Mode) => {
   await unmountAll()
   return badgeOf(await track(harness.mount({ component: 'components/inventory/InventoryCheckDetail.tsx',
@@ -87,7 +87,7 @@ const cases: Array<[string, () => Promise<void>]> = [
       }
     }
     // Positive controls: the fixtures really reach every state, and the modes really differ (a sweep that answered "In stock" everywhere would prove nothing).
-    for (const wanted of ['product:Low stock', 'product:In stock', 'product:Out of stock', 'global:In stock', 'off:In stock']) assert.ok(seen.has(wanted), `${wanted} is exercised: ${[...seen].join(', ')}`)
+    for (const wanted of ['product:Low stock', 'product:In stock', 'product:No stock', 'global:In stock', 'off:In stock']) assert.ok(seen.has(wanted), `${wanted} is exercised: ${[...seen].join(', ')}`)
     assert.equal(await inventoryBadge({ quantity: 12, low_stock_threshold: 15 }, 'product'), 'Low stock')
     assert.equal(await inventoryBadge({ quantity: 12, low_stock_threshold: 15 }, 'global'), 'In stock', 'global mode: the Settings number (3) overrides the product\'s own')
   }],

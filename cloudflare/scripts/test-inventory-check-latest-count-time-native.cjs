@@ -11,6 +11,7 @@
 //   4. the plans of the three "latest" reads (index 0332, no sort, no scan).
 // Each scenario is replayed against the planted old flip and must fail there.
 // Run: node scripts/test-inventory-check-latest-count-time-native.cjs
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -39,7 +40,7 @@ function kit(sourceEdits) {
     return f
   }
   const reset = () => planTier.__resetPlanTierCacheForTests()
-  const submit = (f, requestId, lines) => { reset(); return w.call(f, 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId, lines }) }
+  const submit = (f, requestId, lines) => { reset(); return w.call(f, 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId, lines })) }
   const decide = (f, id, body) => { reset(); return w.call(f, 'POST', `/api/inventory-checks/sessions/${id}/approval`, body) }
   const approvals = f => f.raw.prepare('SELECT * FROM inventory_check_approvals ORDER BY submitted_at, rowid').all()
   const latestRows = f => f.raw.prepare(list.LATEST_ITEMS_SQL).all({ organization: null, branchId: 1, limit: 100 })

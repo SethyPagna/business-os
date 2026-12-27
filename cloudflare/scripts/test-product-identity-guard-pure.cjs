@@ -243,7 +243,7 @@ assert.match(source, /return findSameIdentityProduct\(getDb\(env\), name, barcod
 // DISCRIMINATING (Sep 16 2026, N-P10-5): an identity match on create now
 // folds into the existing row (foldCreateIntoExisting) and returns 200 --
 // it must NOT hit the merge-duplicates 409 refusal any more.
-assert.match(source, /foldCreateIntoExisting\(c\.env, user, duplicate, name, body\)/,
+assert.match(source, /foldCreateIntoExisting\(c\.env, user, duplicate, name, body, user,/,
   'create: an identity match folds into the existing row instead of refusing')
 // The helper moved to lib/createFold.ts (13 Oct 2026) so the review applier folds a queued create the same way.
 const createFoldSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'createFold.ts'), 'utf8')

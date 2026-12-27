@@ -14,7 +14,8 @@ export const viewerUser = (viewer: Viewer) => viewer === 'admin' ? { id: 1, user
       : { id: 9, username: 'vann', role_code: 'employee', permissions: { inventory: true, inventory_checks: true, 'inventory_checks:tasks': false, ...FIELDS } }
 
 export type BoardTask = { id: string; branch_id: number; title: string; status: 'open' | 'closed'; revision: number; issued_at: string; issued_by?: string; closed_at: string | null; total: number; done: number; at_close?: true; removed: number
-  selection: { kind: 'ids' } | { kind: 'filters'; filters: Record<string, string> } | null; picked_up_by: string | null; picked_up_at: string | null; mine: boolean; pickup_session_id?: string; can_pickup: boolean; can_release: boolean; can_close: boolean }
+  selection: { kind: 'ids' } | { kind: 'filters'; filters: Record<string, string> } | null; picked_up_by: string | null; picked_up_at: string | null; mine: boolean; pickup_session_id?: string; can_pickup: boolean; can_release: boolean; can_close: boolean
+  task_no?: number; approval_state?: 'waiting' | 'approved' | null; waiting_at?: string | null; can_approve?: boolean; approve_blocked?: 'own_count' }
 export const task = (id: string, over: Partial<BoardTask> = {}): BoardTask => ({ id, branch_id: 1, title: '', status: 'open', revision: 0, issued_at: '2026-11-18T03:00:00.000Z', issued_by: 'boss', closed_at: null, total: 4, done: 0, removed: 0, selection: { kind: 'ids' },
   picked_up_by: null, picked_up_at: null, mine: false, can_pickup: true, can_release: false, can_close: false, ...over })
 
@@ -31,8 +32,9 @@ function installWindow() {
   document.addEventListener = (type: string, listener: unknown) => { if (listener) { if (!docListeners.has(type)) docListeners.set(type, new Set()); docListeners.get(type)!.add(listener as EventListener) } }
   document.removeEventListener = (type: string, listener: unknown) => { if (listener) docListeners.get(type)?.delete(listener as EventListener) }
   document.dispatchEvent = (event: Event) => { for (const listener of [...docListeners.get(event.type) ?? []]) listener.call(document, event); return true }
-  window.history.pushState = (_s, _u, url) => { applyLocation(String(url)) }
-  window.history.replaceState = (_s, _u, url) => { applyLocation(String(url)) }
+  // As in a browser: pushState without a url keeps the address (the bottom sheet pushes one so that Back closes it).
+  window.history.pushState = (_s, _u, url) => { if (url != null) applyLocation(String(url)) }
+  window.history.replaceState = (_s, _u, url) => { if (url != null) applyLocation(String(url)) }
 }
 export const open = (section: string) => applyLocation(`https://admin.example.test/inventory#hub:inventory:${section}`)
 
@@ -52,6 +54,8 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
     /** What the server knows of each product's latest count: its time. */
     checks: new Map<number, { at: string; state: 'done' | 'issue'; counted_quantity: number }>(),
     failures: {} as Record<string, unknown>,
+    /** What a details read answers beyond the board row, by task id: the units that differ, the history, how it closed. */
+    details: new Map<string, { stock_differences?: Array<Record<string, unknown>> | null; events?: Array<Record<string, unknown>>; closed?: Record<string, unknown> | null }>(),
     notices: [] as Array<{ text: string; tone: string }>,
     guard: null as null | ReturnType<typeof dirtyWork.getDirtyWork>,
     user: viewerUser('employee') as ReturnType<typeof viewerUser>,
@@ -146,6 +150,19 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
         mark(id, { picked_up_by: null, mine: false, can_pickup: true, can_release: false })
         return { item: { id: 'pickup-1' }, receipt: {}, released: true }
       },
+      readInventoryCheckTaskDetails: async (id: string) => {
+        record('details', { id }); fail('details')
+        const row = world.board.find(candidate => candidate.id === id)
+        if (!row) throw Object.assign(new Error('gone'), { status: 404, code: 'inventory_check_task_not_found' })
+        const extra = world.details.get(id) ?? {}
+        return JSON.parse(JSON.stringify({ task: row, issued: { by: row.issued_by ?? null, at: row.issued_at }, picked_up: row.picked_up_by ? { by: row.picked_up_by, at: row.picked_up_at ?? row.issued_at } : null,
+          approval: { state: row.approval_state ?? null, waiting_at: row.waiting_at ?? null, approved_by: null, approved_at: null }, closed: extra.closed ?? null, events: extra.events ?? [], stock_differences: extra.stock_differences ?? [], can_approve: row.can_approve === true }))
+      },
+      approveInventoryCheckTask: async (_scope: unknown, id: string, requestId: string) => {
+        record('approve', { id, requestId }); fail('approve')
+        mark(id, { status: 'closed', approval_state: 'approved', can_approve: false, can_pickup: false, can_release: false, can_close: false, closed_at: '2026-11-19T05:00:00.000Z' })
+        return { item: { id }, approved: true }
+      },
       closeInventoryCheckTask: async (_scope: unknown, id: string, revision: number, requestId: string) => {
         record('close', { id, revision, requestId }); fail('close')
         mark(id, { status: 'closed', can_pickup: false, can_release: false, can_close: false, closed_at: '2026-11-19T05:00:00.000Z' })
@@ -172,5 +189,14 @@ export const rowOf = (surface: Surface, id: number) => surface.find(node => node
 export const countInput = (surface: Surface, id: number) => surface.find(node => node.getAttribute('data-check-count') !== null && rowOf(surface, id).contains(node), `count of ${id}`)
 export const taskRowOf = (surface: Surface, id: string) => surface.find(node => node.getAttribute('data-inventory-check-task') === id, `task ${id}`)
 export const actionIn = (_surface: Surface, scope: ReturnType<typeof taskRowOf>, action: string) => scope.querySelectorAll('[data-task-action]').filter(node => node.getAttribute('data-task-action') === action)[0] ?? null
+/** The sheet of one task (a bottom sheet on a phone, the shared dialog on a PC). */
+export const sheetOf = (surface: Surface, id: string) => surface.find(node => node.getAttribute('data-task-details') === id, `sheet of ${id}`)
+export const sheetOpen = (surface: Surface) => surface.findAll(node => node.getAttribute('data-task-details') !== null).length > 0
+/** A press on a row opens its sheet. */
+export const openSheet = async (surface: Surface, id: string) => { await surface.click(surface.find(node => node.getAttribute('data-task-open') !== null && taskRowOf(surface, id).contains(node), `row ${id}`)); return sheetOf(surface, id) }
+/** The row's sheet, then its Details button: the task's own products (what a press on the row did before). */
+export const openTask = async (surface: Surface, id: string) => { const sheet = await openSheet(surface, id); await surface.click(actionIn(surface, sheet, 'details')!) }
+/** The task's sheet, then one of its buttons (Hand back, Close task, ... are not on the row). */
+export const sheetAction = async (surface: Surface, id: string, action: string) => { const sheet = sheetOpen(surface) ? sheetOf(surface, id) : await openSheet(surface, id); await surface.click(actionIn(surface, sheet, action)!) }
 export const hasAction = (surface: Surface, id: string, action: string) => !!actionIn(surface, taskRowOf(surface, id), action)
 export function resetWindow() { installWindow() }

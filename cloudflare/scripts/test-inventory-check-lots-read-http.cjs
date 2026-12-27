@@ -4,6 +4,7 @@
 // and the batches it lists are exactly the ones the submission writer accepts (the server re-checks batch + branch identity, a frontend list is never trusted).
 //
 // Run: node scripts/test-inventory-check-lots-read-http.cjs
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -83,7 +84,7 @@ async function send(route, method, url, body, actor = ADMIN, env = {}) {
 }
 const products = (query = '', actor = ADMIN) => send(productsRoute, 'GET', `/${query ? `?${query}` : ''}`, undefined, actor)
 const sessions = (method, url, body, actor = ADMIN) => send(sessionsRoute, method, url, body, actor)
-const submit = (lines, over = {}, actor = COUNTER) => sessions('POST', '/submissions', { branchId: 1, requestId: 'submit-request-01', lines, ...over }, actor)
+const submit = (lines, over = {}, actor = COUNTER) => sessions('POST', '/submissions', explained({ branchId: 1, requestId: 'submit-request-01', lines, ...over }), actor)
 const physical = () => ['products', 'product_batches', 'branch_stock', 'branch_batch_stock', 'damaged_stock_lots', 'sales', 'sale_items', 'inventory_movements', 'audit_logs'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row })))
 // Every table a count can write to: the session, its items and events, the per-batch lines and the approvals. A refusal must leave all five exactly as they were.
 const metadata = () => ['inventory_check_sessions', 'inventory_check_items', 'inventory_check_events', 'inventory_check_lot_lines', 'inventory_check_approvals'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row })))
@@ -100,7 +101,7 @@ const addLot = (id, productId, { received = '2026-10-25', expiry = null, quantit
 }
 const lotSubmit = async (lines, actor = COUNTER) => {
   planTier.__resetPlanTierCacheForTests()
-  try { return await send(sessionsRoute, 'POST', '/submissions', { branchId: 1, requestId: 'lots-read-request-1', lines }, actor) } finally { planTier.__resetPlanTierCacheForTests() }
+  try { return await send(sessionsRoute, 'POST', '/submissions', explained({ branchId: 1, requestId: 'lots-read-request-1', lines }), actor) } finally { planTier.__resetPlanTierCacheForTests() }
 }
 const batchReads = response => response.queries.filter(sql => /FROM product_batches/.test(sql))
 

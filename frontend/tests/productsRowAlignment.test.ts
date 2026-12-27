@@ -106,10 +106,10 @@ runTest('desktop columns fit the available width and overflow remains reachable'
   // Name stays the ONE auto column; every data column is a bounded rem width
   // from config/productTableColumns.ts, rendered by one <col> per column, and
   // the table declares its own minimum width from that same list.
-  assert.match(colgroup, /<col \/>\s*\{columns\.map\(\(column\) => <col key=\{column\.key\} style=\{\{ width: `\$\{column\.widthRem\}rem` \}\} \/>\)\}/)
+  assert.match(colgroup, /<col \/>\s*\{sizedColumns\.map\(\(column\) => <col key=\{column\.key\} style=\{\{ width: `\$\{column\.widthRem\}rem` \}\} \/>\)\}/)
   assert.strictEqual((colgroup.match(/<col\b/g) || []).length, 4, 'select, image, name and the one mapped data <col>')
   assert.match(surface, /<div className="relative overflow-x-auto">/)
-  assert.match(surface, /<table className="w-full table-fixed[^"]*" style=\{\{ minWidth: `\$\{productTableMinWidthRem\(columns\)\}rem` \}\}/)
+  assert.match(surface, /<table className="w-full table-fixed[^"]*" style=\{\{ minWidth: `\$\{productTableMinWidthRem\(sizedColumns\)\}rem` \}\}/)
   assert.match(surface, /card hidden min-w-0 max-w-full overflow-hidden xl:flex/)
   assert.match(surface, /min-w-0 max-w-full space-y-2 xl:hidden/)
 })

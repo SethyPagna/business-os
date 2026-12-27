@@ -75,7 +75,7 @@ assert.match(records, /const source = namesNoRecord \? receipt : receipt \|\|/)
 const { STOCK_REVERT_ERRORS, STOCK_REPLAY_ONLY_ERRORS, stockRevertErrorText } = await import('../src/utils/stockRevertError.ts')
 const transport = readFileSync(new URL('../src/api/actionHistoryTransport.ts', import.meta.url), 'utf8')
 assert.match(transport, /STOCK_REPLAY_ONLY_ERRORS, stockRevertErrorText \} = await import\('\.\.\/utils\/stockRevertError\.ts'\)/)
-const session = readFileSync(new URL('../../cloudflare/src/lib/stockSession.ts', import.meta.url), 'utf8')
+const session = ['stockSession.ts', 'stockClear.ts'].map((file) => readFileSync(new URL(`../../cloudflare/src/lib/${file}`, import.meta.url), 'utf8')).join('\n')
 for (const code of Object.keys(STOCK_REPLAY_ONLY_ERRORS)) {
   assert.ok(session.includes(`'${code}'`), `the Worker returns ${code}`)
   assert.ok(!(code in STOCK_REVERT_ERRORS), `${code} is replay-only`)

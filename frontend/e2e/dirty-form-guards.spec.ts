@@ -351,7 +351,7 @@ const FORMS: ModalForm[] = [
       // The scope lives in the filter menu (returns/Returns.tsx:1556).
       await page.getByRole('button', { name: say(lang, 'filters', 'Filters') }).first().click()
       const scope = page.getByRole('option', { name: say(lang, 'supplier_returns', 'Supplier Returns'), exact: true })
-      if (!(await scope.isVisible())) await page.getByRole('button', { name: say(lang, 'scope', 'Scope'), exact: true }).click()
+      if (!(await scope.isVisible())) await page.locator('[data-filter-value="scope"]').click()
       await scope.click()
       await page.keyboard.press('Escape')
       await page.getByRole('button', { name: say(lang, 'add_supplier_return', 'Add Supplier Return'), exact: true }).click()

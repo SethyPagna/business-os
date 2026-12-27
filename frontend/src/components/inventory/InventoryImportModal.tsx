@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useRef, useState } from 'react'
 import Modal from '../shared/Modal'
 import { useApp as useAppHook } from '../../AppContext.tsx'
@@ -309,7 +310,7 @@ export default function InventoryImportModal({ onClose, onDone }: ImportModalPro
         />
       ) : <div className="space-y-4">
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          {tr('inventory_import_help', 'Pick one action, then download that action\'s template. Each action only imports what it says -- nothing is mixed together.', 'ជ្រើសសកម្មភាពមួយ រួចទាញយកគំរូរបស់សកម្មភាពនោះ។')}
+          <Sentences text={tr('inventory_import_help', 'Pick one action, then download that action\'s template. Each action only imports what it says -- nothing is mixed together.', 'ជ្រើសសកម្មភាពមួយ រួចទាញយកគំរូរបស់សកម្មភាពនោះ។')} />
         </p>
         <div className="grid grid-cols-3 gap-2">
           {(['add', 'remove', 'set'] as InventoryImportAction[]).map((action) => {
@@ -368,7 +369,7 @@ export default function InventoryImportModal({ onClose, onDone }: ImportModalPro
             </div>
             {result.errors?.length ? (
               <div className="ui-error mt-2 space-y-1">
-                {result.errors.map((message, index) => <div key={`${message}-${index}`}>{message}</div>)}
+                {result.errors.map((message, index) => <div key={`${message}-${index}`}><Sentences text={message} /></div>)}
               </div>
             ) : null}
           </div>

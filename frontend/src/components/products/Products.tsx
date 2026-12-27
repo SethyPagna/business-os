@@ -1,9 +1,12 @@
+import Sentences from '../shared/Sentences.tsx'
 import type { MergeCostReview } from '../../api/productWriteTransport.ts'
 import { loadErrorClass } from '../../api/readBudgetShed.ts'
-import { priceText } from '../../utils/pricing.ts'
+import { priceText, shownPrice } from '../../utils/pricing.ts'
+import { createClientRequestId } from '../../api/requestIds.ts'
 import ProductNameRail from '../shared/ProductNameRail'
 import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
 import { canViewAcquisitionCosts, canEditAcquisitionCosts, omitUnauthorizedCatalogCosts } from '../../utils/acquisitionCostAccess.ts'
+import { canViewSupplier } from '../../utils/supplierAccess.ts'
 // Products
 // Main Products page; all sub-modals are imported from sibling files.
 
@@ -77,7 +80,7 @@ import type { StockChangeHeaderActions } from './StockChangeSection'
 import {
   ProductBatchPreview,
   ProductDiscountBadge,
-  ProductPriceCell,
+  ProductPriceStack,
   ProductStockCell,
   ProductSupplierCell,
 } from './surfaces/ProductRowParts'
@@ -93,6 +96,7 @@ import { cloneHistorySnapshot, extractHistoryResultId, resolveCreatedHistorySnap
 import { UNDO_HIDDEN_VALUE_FALLBACK, undoNeedsHiddenValue, undoNeedsHiddenValueIn } from '../../utils/hiddenValueUndo.ts'
 import { createProductHistoryRequestId, orderProductRestoreSnapshots } from './history/productHistoryHelpers.ts'
 import { toggleIdSet } from '../../utils/recordFilters.ts'
+import { toggleMultiValue } from '../../utils/multiSelect.ts'
 import { aggregateInitialOptions, compareInitialKeys } from '../../utils/initials.ts'
 import { runConcurrentTasks } from '../../utils/bulkOps.ts'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
@@ -225,8 +229,6 @@ const ActionHistoryBar = lazyRetry(() => import('../shared/ActionHistoryBar'), '
 type EntityId = string | number
 type Loader<T = unknown> = () => Promise<T>
 type ProductWriteHelpers = typeof import('./helpers/productWriteHelpers.ts')
-type RecordedStockRemoval = import('./helpers/productWriteHelpers.ts').RecordedStockRemoval
-type RecordedStockTransfer = import('./helpers/productWriteHelpers.ts').RecordedStockTransfer
 type NotificationTone = 'error' | 'info' | 'success' | 'warning' | string
 type SearchMode = 'AND' | 'OR'
 type ProductSortDirection = 'asc' | 'desc' | 'name_asc' | 'name_desc'
@@ -437,7 +439,7 @@ type InventoryWriteModule = typeof import('../../api/inventoryWriteTransport.ts'
 type ProductImageUploadModule = typeof import('../../api/productImageUploadTransport.ts')
 
 type ProductApi = {
-  adjustStock: (payload: Record<string, unknown>) => Promise<ProductApiResponse | undefined>
+  clearStock: (payload: Record<string, unknown>) => Promise<ProductApiResponse | undefined>
   createProduct: (payload: Record<string, unknown>, assertCurrent?: () => void) => Promise<ProductApiResponse | undefined>
   deleteProduct: (id: EntityId, reason?: string, expectedUpdatedAt?: string | null) => Promise<ProductApiResponse | undefined>
   startBulkDeleteJob: (ids: EntityId[], reason: string) => Promise<{ jobId: string; totalCount: number }>
@@ -457,7 +459,7 @@ type ProductApi = {
   unwireImages: (productIds: number[]) => Promise<ProductApiResponse | undefined>
   invalidateProductReadCacheForReconciliation: () => Promise<void>
   searchProducts: (query: Record<string, unknown>) => Promise<ProductSearchResponse | ProductRecord[] | undefined>
-  transferStock: (payload: Record<string, unknown>) => Promise<ProductApiResponse | undefined>
+  transferStockBulk: (payload: Record<string, unknown>) => Promise<ProductApiResponse | undefined>
   updateProduct: (id: EntityId, payload: Record<string, unknown>, assertCurrent?: () => void) => Promise<ProductApiResponse | undefined>
   uploadProductImage: (payload: Record<string, unknown>, assertCurrent?: () => void) => Promise<ProductApiResponse | undefined>
 }
@@ -557,7 +559,7 @@ function captureProductWriteGuard(assertCurrent?: () => void): () => void {
 }
 
 const productApi: ProductApi = {
-  adjustStock: async (payload) => toProductApiResponse(await (await loadInventoryWriteModule()).adjustStock(payload)),
+  clearStock: async (payload) => toProductApiResponse(await (await loadInventoryWriteModule()).clearStock(payload)),
   createProduct: async (payload, assertCurrent) => {
     const check = captureProductWriteGuard(assertCurrent)
     const module = await loadProductWriteModule()
@@ -601,7 +603,7 @@ const productApi: ProductApi = {
     const module = await loadProductReadModule()
     return (await module.searchProducts(query as Parameters<ProductReadModule['searchProducts']>[0])) as ProductSearchResponse | ProductRecord[]
   },
-  transferStock: async (payload) => toProductApiResponse(await (await loadBranchModule()).transferStock(payload)),
+  transferStockBulk: async (payload) => toProductApiResponse(await (await loadBranchModule()).transferStockBulk(payload)),
   updateProduct: async (id, payload, assertCurrent) => {
     const check = captureProductWriteGuard(assertCurrent)
     const module = await loadProductWriteModule()
@@ -818,7 +820,7 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
     branchFilter, branchNameById, catMap, copy, exchangeRate, fmtKHR, fmtUSD,
     getBranchQty, getBranchSummaryLabel, getBrandColor, getLongPressState,
     isSelectionScopeFullySelected, isSelectionScopePartiallySelected, openLightbox,
-    promotionRules, lowStockConfig, renderMetaPill, renderUnitChip, selectionModeActive,
+    promotionRules, lowStockConfig, renderMetaPill, selectionModeActive,
     t, toggleSelectionScope, tr, exactDuplicateIndex, dupResolverBusyKey,
     canMergeDuplicates, handleDuplicateKeepThis, handleDuplicateKeepBoth, navigateTo,
     setDetailProduct, openCostFloat, columns, canEditPrices, canEditSupplier, soleBranchName, scanHitId,
@@ -827,20 +829,17 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
     const scanHit = scanHitId !== null && p.id === scanHitId
     const productName = String(p.name || '')
     const sellingUsd = Number(p.selling_price_usd || 0)
-    const sellingKhr = Number(p.selling_price_khr || 0)
     // Was specialUsd/specialKhr off special_price_*, rendered as "VIP". The
     // 2026-09-04 ruling deleted that tier: it was the wholesale price all
     // along, and migration 0111 moved the very same numbers into
     // wholesale_price_*, so this row keeps showing the same figures under the
     // name they should always have had.
     const wholesaleUsd = Number(p.wholesale_price_usd || 0)
-    const wholesaleKhr = Number(p.wholesale_price_khr || 0)
     const {
       compactMeta,
       marginPct,
       marginUsd,
       promotion,
-      costKhr,
       costUsd,
       qty,
       selectedBranchName,
@@ -907,42 +906,37 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
       }
       toggleSelectionScope(rowScopeIds, !rowSelected)
     }
-    // Barcode, brand and category are columns when chosen; when a column is
-    // hidden its value moves back to the name cell's tag line so nothing
-    // disappears from the row.
     const shownColumns = new Set<string>(columns.map((column) => column.key))
     const pinClass = `${PINNED_CELL} ${rowSelected || scanHit ? PINNED_BG_SELECTED : PINNED_BG}`
-    // Barcode and brand are two of the four copyable product fields.
-    // renderMetaPill stringifies its label, so the affordance cannot go inside
-    // the pill -- this is the same wrapper ProductRowParts uses for the
-    // supplier pill: an inline-flex span with no box of its own.
-    const renderIdentityPill = (item: (typeof compactMeta)[number]) => {
-      const pill = renderMetaPill(item ? {
-        key: String(item.key),
-        label: String(item.label || ''),
-        color: typeof item.color === 'string' ? item.color : undefined,
-        className: typeof item.className === 'string' ? item.className : undefined,
-      } : null)
-      const metaKey = String(item?.key || '')
-      if (!pill || (metaKey !== 'barcode' && metaKey !== 'brand' && metaKey !== 'category')) return pill
-      const focus = metaKey === 'brand'
-        ? { brand: String(item?.label || '') }
-        : metaKey === 'category'
-          ? { category: String(item?.label || '') }
-          : undefined
+    // The grey line above the name: brand, barcode, and the category only while its own column is off.
+    const identityLine = ['brand', 'barcode', ...(shownColumns.has('category') ? [] : ['category'])]
+      .map((key) => compactMeta.find((entry) => String(entry?.key) === key))
+      .filter((item): item is NonNullable<typeof item> => Boolean(item))
+    const dash = <span className="text-gray-300">—</span>
+    // The Category cell: the pill keeps the category's colour. renderMetaPill stringifies its label, so the copy gesture sits on a wrapper.
+    const categoryPill = () => {
+      const item = compactMeta.find((entry) => String(entry?.key) === 'category')
+      const label = String(item?.label || '')
+      if (!item || !label) return dash
       return (
-        <span key={`${metaKey}-copy`} className={`inline-flex min-w-0 ${metaKey === 'barcode' ? 'shrink-0' : 'max-w-full'}`} {...copy(item?.label)}>
-          <EntityLink className="text-inherit no-underline hover:text-inherit hover:no-underline" page="products" anchor="hub:products:products" search={metaKey === 'barcode' ? String(item?.label || '') : undefined} focus={focus} navigate={navigateTo} title={tr('open_product', 'Open product', 'បើកផលិតផល')}>
-            {pill}
+        <span className="inline-flex min-w-0 max-w-full" {...copy(label)}>
+          <EntityLink className="text-inherit no-underline hover:text-inherit hover:no-underline" page="products" anchor="hub:products:products" focus={{ category: label }} navigate={navigateTo} title={tr('open_product', 'Open product', 'បើកផលិតផល')}>
+            {renderMetaPill({ key: 'category', label, color: typeof item.color === 'string' ? item.color : undefined, className: typeof item.className === 'string' ? item.className : undefined })}
           </EntityLink>
         </span>
       )
     }
-    const nameMeta = compactMeta.filter((item) => !shownColumns.has(String(item?.key)))
-    const dash = <span className="text-gray-300">—</span>
-    const identityCell = (key: string) => {
-      const item = compactMeta.find((entry) => String(entry?.key) === key)
-      return item ? renderIdentityPill(item) : dash
+    const identityLink = (item: (typeof identityLine)[number]) => {
+      const key = String(item.key)
+      const label = String(item.label || '')
+      const focus = key === 'brand' ? { brand: label } : key === 'category' ? { category: label } : undefined
+      return (
+        <span key={key} className={`inline-flex min-w-0 ${key === 'barcode' ? 'shrink-0' : 'max-w-full'}`} {...copy(label)}>
+          <EntityLink className="text-inherit no-underline hover:text-inherit hover:no-underline" page="products" anchor="hub:products:products" search={key === 'barcode' ? label : undefined} focus={focus} navigate={navigateTo} title={tr('open_product', 'Open product', 'បើកផលិតផល')}>
+            <span {...getKhmerTextProps(label, key === 'barcode' ? 'whitespace-nowrap font-mono' : 'detail-scroll-text')}>{label}</span>
+          </EntityLink>
+        </span>
+      )
     }
     const priceLockTip = canEditPrices ? undefined : tr('product_price_read_only', 'You do not have permission to change product prices. Adjust the price per sale in the cart instead.', 'អ្នកគ្មានសិទ្ធិប្ដូរតម្លៃផលិតផលទេ។ សូមកែតម្លៃក្នុងការលក់នីមួយៗនៅក្នុងកន្ត្រកជំនួសវិញ។')
     // The table never edits a supplier: it changes in the product sheet, for a user whose supplier action is on.
@@ -954,24 +948,24 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
     ) : null
     const renderDataCell = (column: ProductColumn): ReactNode => {
       switch (column.key) {
-        case 'barcode': return identityCell('barcode')
-        case 'category': return identityCell('category')
-        case 'brand': return identityCell('brand')
-        case 'unit': return renderUnitChip(typeof p.unit === 'string' ? p.unit : undefined) || dash
+        case 'category': return categoryPill()
         case 'stock': return (
           <ProductStockCell
             qty={qty}
             qtyClassName={stockStatusTextClass}
-            unitChip={shownColumns.has('unit') ? null : renderUnitChip(typeof p.unit === 'string' ? p.unit : undefined)}
+            unitChip={p.unit ? (
+              <EntityLink className="text-inherit no-underline hover:text-inherit" page="products" anchor="hub:products:products" focus={{ unit: String(p.unit) }} navigate={navigateTo} title={tr('open_unit_products', 'Open products using this unit', 'បើកផលិតផលដែលប្រើឯកតានេះ')}>
+                <span {...getKhmerTextProps(String(p.unit), 'whitespace-nowrap')}>{String(p.unit)}</span>
+              </EntityLink>
+            ) : null}
             model={buildStockCellModel(p, { branchFilter, selectedBranchName: selectedBranchName ? String(selectedBranchName) : '', soleBranchName })}
             totalLabel={t('total')}
             inactiveLabel={t('inactive')}
           />
         )
-        case 'selling': return (
-          <ProductPriceCell usd={sellingUsd} khr={sellingKhr} tone="selling" lockTip={priceLockTip} fmtUSD={fmtUSD} fmtKHR={fmtKHR}>{promotionLine}</ProductPriceCell>
+        case 'price': return (
+          <ProductPriceStack usd={sellingUsd} wholesaleUsd={wholesaleUsd} khr={Number(p.selling_price_khr || 0)} wholesaleKhr={Number(p.wholesale_price_khr || 0)} fmtKHR={fmtKHR} wholesaleLabel={tr('wholesale_title', 'Wholesale', 'បោះដុំ')} lockTip={priceLockTip} fmtUSD={fmtUSD}>{promotionLine}</ProductPriceStack>
         )
-        case 'wholesale': return <ProductPriceCell usd={wholesaleUsd} khr={wholesaleKhr} tone="wholesale" lockTip={priceLockTip} fmtUSD={fmtUSD} fmtKHR={fmtKHR} />
         case 'supplier': return <ProductSupplierCell supplier={p.supplier || undefined} lockTip={supplierLockTip} tr={tr} navigateTo={navigateTo} />
         case 'cost': return (
           // The cost opens its own calculation, straight from the list (owner,
@@ -989,7 +983,6 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
             onClick={(event) => { event.stopPropagation(); openCostFloat(p) }}
           >
             <span className="block font-medium text-red-700 dark:text-red-400">{costUsd === null ? '—' : fmtUSD(costUsd)}</span>
-            {costKhr !== null && <span {...getKhmerTextProps(fmtKHR(costKhr), 'block text-xs text-gray-400')}>{fmtKHR(costKhr)}</span>}
             {p.cost_needs_review === true ? <span className="block text-xs text-amber-700 dark:text-amber-400">{tr('merge_cost_needs_review', 'Cost needs review')}</span> : null}
           </button>
         )
@@ -1007,7 +1000,7 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
     }
     const dataCellClass = (column: ProductColumn) => {
       const locked = isProductColumnLocked(column, { canEditPrices, canEditSupplier })
-      const tone = column.key === 'cost' ? ' col-highlight-red' : column.key === 'selling' && !locked ? ' col-highlight-green' : ''
+      const tone = column.key === 'cost' ? ' col-highlight-red' : column.key === 'price' && !locked ? ' col-highlight-green' : ''
       return `overflow-hidden px-3 py-2 ${column.align === 'right' ? 'text-right' : 'text-left'}${tone}`
     }
     return (
@@ -1104,21 +1097,14 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
               above the name correctly, it just centers as one unit
               vertically within the row rather than pinning to the top. */}
           <div className="flex min-h-10 flex-col justify-center">
-            {nameMeta.length ? (
-              <div className="mb-1 flex max-w-[18rem] flex-wrap gap-1 lg:max-w-none lg:flex-nowrap lg:overflow-hidden">
-                {nameMeta.map((item) => renderIdentityPill(item))}
+            {identityLine.length ? (
+              <div data-product-identity className="flex min-w-0 flex-wrap gap-x-2 text-[11px] leading-4 text-gray-500 dark:text-gray-400">
+                {identityLine.map((item) => identityLink(item))}
               </div>
             ) : null}
             <div className="flex min-w-0 items-center gap-1.5">
-              {/* Standalone rows (indented === false, i.e. not a child under
-                  an expanded group) now match the group header's own title
-                  weight (font-semibold) instead of font-medium, so a
-                  standalone product reads as the same visual tier as a group
-                  row rather than one step below it -- per the Aug 19 2026
-                  ask. Child rows under a group keep font-medium, same as
-                  before. */}
               {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}
-              <div {...getKhmerTextProps(productName, `min-w-0 text-gray-900 dark:text-white ${indented ? 'font-medium' : 'font-semibold'}`)} {...copy(productName)}>
+              <div {...getKhmerTextProps(productName, 'min-w-0 font-bold text-gray-900 dark:text-white')} {...copy(productName)}>
                 {/* No link here (owner, 25 Sep 2026): the name opens the product sheet
                     through the row, like every other bare part of the row. A link that
                     filtered the list by this name made the name the one region that did
@@ -1156,10 +1142,13 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
 /** Memoized: see the file-level comment above ProductRowCtx. */
 const ProductDesktopRow = memo(ProductDesktopRowComponent)
 
+// Two lines by height, so the floated count badge takes the first line's corner only.
+const CORNER_NAME_STYLE = { display: 'block', maxHeight: '2lh' }
+
 function ProductMobileCardComponent({ product: p, indented = false, ctx }: { product: ProductRecord; indented?: boolean; ctx: ProductRowCtx }) {
   const canViewCosts = canViewAcquisitionCosts(useProductsApp().user)
   const {
-    branchFilter, branchNameById, copy, exchangeRate, fmtUSD,
+    branchFilter, branchNameById, copy, exchangeRate, fmtKHR, fmtUSD,
     getBranchQty, getBranchSummaryLabel, getBrandColor, getLongPressState,
     isSelectionScopeFullySelected, isSelectionScopePartiallySelected, openLightbox,
     promotionRules, lowStockConfig, renderUnitChip, selectionModeActive,
@@ -1246,6 +1235,18 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
       toggleSelectionScope(rowScopeIds, !rowSelected)
     }
 
+    const batchCount = Number((p as { batch_count?: number }).batch_count || 0)
+    const countBadge = batchCount > 0 ? (
+      <span className="float-right ml-2 flex">
+        <span
+          className="inline-flex shrink-0 items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold leading-[0.875rem] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+          title={`${batchCount} ${t('batches') || 'received dates'}`}
+        >
+          {batchCount}
+        </span>
+      </span>
+    ) : null
+
     return (
       <div
         key={productId}
@@ -1316,29 +1317,15 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
             </button>
           )}
           <div className="flex-1 min-w-0">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}
-                <div {...getKhmerTextProps(productName, 'min-w-0 text-sm font-semibold text-gray-900 dark:text-white')} {...copy(productName)}>
-                  {/* No link here (owner, 25 Sep 2026): the name opens the product sheet
-                      through the row, like every other bare part of the row. A link that
-                      filtered the list by this name made the name the one region that did
-                      something different from its row. */}
-                  <ProductNameRail name={productName} />
-                </div>
-              </div>
-              {/* Batch count rides the name row as a small YELLOW badge
-                  (user, Aug 30: "add number of batches yellow next to the
-                  standalone product rows and child rows"); the truncating
-                  name above can never touch it. */}
-              {Number((p as { batch_count?: number }).batch_count || 0) > 0 ? (
-                <span
-                  className="mt-0.5 inline-flex shrink-0 items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
-                  title={`${Number((p as { batch_count?: number }).batch_count || 0)} ${t('batches') || 'received dates'}`}
-                >
-                  {Number((p as { batch_count?: number }).batch_count || 0)}
-                </span>
-              ) : null}
+            {/* Product names wrap into two lines; the shared rail keeps the remaining text reachable. */}
+            <div {...getKhmerTextProps(productName, 'min-w-0 text-sm font-semibold text-gray-900 dark:text-white')} {...copy(productName)}>
+              {/* No link here (owner, 25 Sep 2026): the name opens the product sheet
+                  through the row, like every other bare part of the row. A link that
+                  filtered the list by this name made the name the one region that did
+                  something different from its row. */}
+              {/* The batch count is a small YELLOW badge in the first line's corner
+                  (user, Aug 30); the name's second line runs under it (owner, 24 Dec). */}
+              <ProductNameRail name={productName} corner={countBadge} style={countBadge ? CORNER_NAME_STYLE : undefined} />
             </div>
             {/* min-h matches one chip's height (text-[10px] line ~15px +
                 py-0.5 = 19px) so a product with NO barcode/brand keeps the
@@ -1355,7 +1342,7 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
                   useful on the card face. Brand stays. */}
               {barcode ? (
                 <span
-                  className="inline-flex shrink-0 whitespace-nowrap rounded-full bg-slate-100 px-1 py-0.5 font-mono text-[10px] tracking-tight text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                  className="inline-flex shrink-0 whitespace-nowrap rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] tracking-tight text-slate-600 dark:bg-slate-800 dark:text-slate-300"
                   {...copy(barcode)}
                   title={barcode}
                 >
@@ -1364,7 +1351,7 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
               ) : null}
               {brandName ? (
                 <span
-                  className={`inline-block max-w-[4.5rem] detail-scroll-text rounded-full px-1 py-0.5 text-[10px] font-medium sm:max-w-[6rem] ${getBrandColor(brandName) ? '' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}
+                  className={`inline-block max-w-[4.5rem] detail-scroll-text rounded px-1 py-0.5 text-[10px] font-medium sm:max-w-[6rem] ${getBrandColor(brandName) ? '' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}
                   style={getBrandColor(brandName) ? {
                     background: getBrandColor(brandName),
                     color: getContrastingTextColor(getBrandColor(brandName)),
@@ -1376,8 +1363,7 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
                 </span>
               ) : null}
               {selectedBranchName || branchSummaryLabel ? (
-                <span data-product-branch-summary className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold leading-relaxed text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-200">
-                  <Boxes className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span data-product-branch-summary className="inline-flex min-w-0 max-w-full items-center gap-1 rounded bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold leading-relaxed text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-200">
                   <span className="min-w-0 break-words">{selectedBranchName ? `${selectedBranchName}: ${qty || 0}` : branchSummaryLabel}</span>
                 </span>
               ) : null}
@@ -1411,7 +1397,7 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
                 digit size (tabular-nums, tighter tracking) rather than in a
                 second line; no value is dropped or hidden. */}
             <div className="price-strip mt-1">
-              <span className="font-semibold text-green-700 dark:text-green-400">{priceText(fmtUSD, sellingUsd)}</span>
+              <span className="font-semibold text-green-700 dark:text-green-400">{shownPrice(fmtUSD, fmtKHR, sellingUsd, Number(p.selling_price_khr || 0))}</span>
               {wholesaleUsd > 0 ? (
                 // The wholesale price (wholesale_price_usd). This used to read
                 // special_price_usd and be labelled "VIP"; the 2026-09-04
@@ -1493,6 +1479,7 @@ const ProductMobileCard = memo(ProductMobileCardComponent)
 function ProductsFullEditor() {
   const { can, t, user, settings, notify, fmtUSD, fmtKHR, usdSymbol, khrSymbol, exchangeRate, getPermissionTier, hasPermission, navigateTo } = useProductsApp()
   const canViewCosts = canViewAcquisitionCosts(user)
+  const seesSupplier = canViewSupplier(user)
   const canEditCosts = canEditAcquisitionCosts(user)
   // Settings > Stock Alerts. One config for the badges on every row, the Low
   // filter pill and the same-page re-filter -- so the pill and the badge can
@@ -1939,6 +1926,8 @@ function ProductsFullEditor() {
   const pendingLoadRef = useRef<{ silent: boolean } | null>(null)
   const latestLoadRef = useRef<((silent?: boolean) => Promise<void>) | null>(null)
   const productSaveInFlightRef = useRef(false)
+  const productCreateRequestRef = useRef('')
+  useEffect(() => { if (modal !== 'form') productCreateRequestRef.current = '' }, [modal])
   const [, setCatalogPricePending] = useState(listCatalogPriceAttempts)
   const catalogPricePending = listCatalogPriceAttempts()
   const catalogPriceInFlightRef = useRef(false)
@@ -1968,6 +1957,8 @@ function ProductsFullEditor() {
   // matching "stays until I search again" rather than "stays forever" or
   // "disappears on the very next silent refresh."
   const pinnedEditedProductsRef = useRef<Map<number, ProductRecord>>(new Map())
+  const pendingClearRef = useRef<Map<string, string>>(new Map())
+  const pendingMovesRef = useRef<Map<string, string>>(new Map())
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   // The code of a scan whose exact match has not been revealed yet; typing clears it.
   const pendingScanRef = useRef<string | null>(null)
@@ -2039,6 +2030,8 @@ function ProductsFullEditor() {
   ), [])
 
   const load = useCallback(async (silent = false) => {
+    pendingClearRef.current.clear()
+    pendingMovesRef.current.clear()
     if (loadPromiseRef.current) {
       const currentPending = pendingLoadRef.current || { silent: true }
       currentPending.silent = currentPending.silent && silent
@@ -2594,8 +2587,10 @@ function ProductsFullEditor() {
       const galleryInput = normalizeProductGallery(form.image_gallery, form.image_path || null)
       const uploadedGallery = await uploadGalleryImages(selected?.id || null, galleryInput, assertCurrent)
       assertCurrent()
-      const createClientRequestId = !selected
-        ? `product_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+      // One id per Add product form until it saves: another press after a lost answer adds no second stock-in. The form
+      // keeps its own id in its draft, so it wins; the ref covers a form that sends none.
+      const createRequestId = !selected
+        ? (productCreateRequestRef.current = String(form.client_request_id || '') || productCreateRequestRef.current || createClientRequestId('product'))
         : ''
       const payload = {
         ...form,
@@ -2608,7 +2603,7 @@ function ProductsFullEditor() {
         // changed since refused as "changed on another device", with no way
         // forward but a full reload.
         expectedUpdatedAt: selected?.updated_at || undefined,
-        client_request_id: createClientRequestId || form.client_request_id || undefined,
+        client_request_id: createRequestId || form.client_request_id || undefined,
         userId: user?.id,
         userName: user?.name,
       }
@@ -2636,6 +2631,7 @@ function ProductsFullEditor() {
         const res = await runProductWriteMutation(() => productApi.createProduct(payload, assertCurrent), 'Create product')
         assertCurrent()
         if (!res?.success) throw new Error(res?.error || 'Failed to create product')
+        productCreateRequestRef.current = ''
         pendingReview = (res as { pending?: unknown })?.pending === true
         createdProductId = extractHistoryResultId(res)
         if ((res as { folded_into?: unknown })?.folded_into) {
@@ -2692,7 +2688,7 @@ function ProductsFullEditor() {
             : resolveCreatedHistorySnapshot({
                 result: { id: createdProductId },
                 latestItems: latestProducts,
-                clientRequestId: createClientRequestId,
+                clientRequestId: createRequestId,
                 fallbackSnapshot: { ...payload, id: createdProductId },
               }).snapshot
 
@@ -2899,56 +2895,79 @@ function ProductsFullEditor() {
     // selection's total on hand.
     const stockBefore = selectedVisibleIds.reduce((sum, id) => sum + (Number(productsById.get(Number(id))?.stock_quantity) || 0), 0)
     if (!(await askToConfirm({
-      title: tr('bulk_out_of_stock', 'Set Out of Stock'),
+      title: tr('bulk_out_of_stock', 'Set No Stock'),
       items: [
         { label: tr('products', 'Products'), value: selectedVisibleCount },
         { label: tr('quantity', 'Quantity'), value: `${stockBefore.toLocaleString()} → 0` },
       ],
-      confirmLabel: tr('bulk_out_of_stock', 'Set Out of Stock'),
+      confirmLabel: tr('bulk_out_of_stock', 'Set No Stock'),
       danger: true,
     }))) return
     const snapshots = snapshotProductsByIds(selectedVisibleIds)
+    const wanted = selectedVisibleIds.map((id) => ({ productId: Number(id), shown: Number(productsById.get(Number(id))?.stock_quantity) || 0 }))
     setBulkActionBusy(true)
     try {
-      const idsToClear = selectedVisibleIds.map(Number)
-      // Pin before the call, not after -- clearProductStockByIds already
-      // awaits its own load(true) internally, so by the time it returns the
-      // refresh has already happened. Same pinning rationale as
-      // runBulkProductUpdates: zeroing stock is exactly what an active
-      // stock-status filter (e.g. "In stock") would otherwise immediately
-      // drop the row for.
+      const { stockWriteRefusalText } = await loadProductWriteHelpers()
+      // The server takes 100 products at a time (a page of name groups can hold more). Each part is emptied whole or
+      // not at all, has its own History entry, and keeps its id until the server answers for certain.
+      let done = 0
+      let changed = 0
+      let replayed = false
+      let refusal = ''
+      let answered = true
+      for (let at = 0; at < wanted.length && !refusal; at += 100) {
+        const part = wanted.slice(at, at + 100)
+        const key = JSON.stringify(part)
+        const id = pendingClearRef.current.get(key) || createClientRequestId('clear')
+        pendingClearRef.current.set(key, id)
+        try {
+          const result = await runProductStockMutation(
+            () => productApi.clearStock({ client_request_id: id, reason: 'Bulk set out of stock', products: part }),
+            'Set products to no stock',
+          )
+          pendingClearRef.current.delete(key)
+          done += part.length
+          changed += Number(result?.changed) || 0
+          replayed = replayed || !!result?.replayed
+        } catch (error) {
+          const failure = error as { status?: number; code?: string }
+          const status = Number(failure?.status) || 0
+          answered = status >= 400 && status < 500 && failure.code !== 'stock_request_in_flight'
+          // A reload may have dropped the id while this request was out: an unknown outcome keeps it.
+          if (answered) pendingClearRef.current.delete(key)
+          else pendingClearRef.current.set(key, id)
+          refusal = stockWriteRefusalText(error, tr)
+        }
+      }
+      const doneIds = new Set(wanted.slice(0, done).map((entry) => entry.productId))
+      // Pin before the reload: an active "In stock" filter would otherwise drop the rows at once.
       for (const snapshot of snapshots) {
-        if (!snapshot?.id || !idsToClear.includes(Number(snapshot.id))) continue
+        if (!snapshot?.id || !doneIds.has(Number(snapshot.id))) continue
         const zeroedBranchStock = Array.isArray(snapshot.branch_stock)
           ? snapshot.branch_stock.map((entry) => ({ ...entry, quantity: 0 }))
           : snapshot.branch_stock
-        pinnedEditedProductsRef.current.set(Number(snapshot.id), {
-          ...snapshot,
-          stock_quantity: 0,
-          branch_stock: zeroedBranchStock,
-        } as ProductRecord)
+        pinnedEditedProductsRef.current.set(Number(snapshot.id), { ...snapshot, stock_quantity: 0, branch_stock: zeroedBranchStock } as ProductRecord)
       }
-      const { removed, failedIds } = await clearProductStockByIds(idsToClear, 'Bulk set out of stock')
-      const failed = failedIds.length
-      const done = idsToClear.length - failed
-      const removedProducts = new Set(removed.map((entry) => entry.productId)).size
-      setSelectedIds(new Set(failedIds))
-      if (removed.length) {
-        // REVERT-SET: Undo puts back exactly what this removed, per branch;
-        // Redo takes exactly that again -- never "back to the snapshot" (which
-        // erased deliveries received since) nor "whatever is there now".
-        const recorded = removed
-        actionHistory.pushAction({
-          label: `Set ${removedProducts} product${removedProducts === 1 ? '' : 's'} out of stock`,
-          undo: () => replayRecordedRemovals(recorded, 'undo', 'Undo out-of-stock action'),
-          redo: () => replayRecordedRemovals(recorded, 'redo', 'Redo out-of-stock action'),
-        })
+      if (done) setSelectedIds(new Set(wanted.slice(done).map((entry) => entry.productId)))
+      // No reload after an unknown outcome: it would drop the id a repeat needs.
+      if (answered) await load(true)
+      if (changed) {
+        // The page's own Undo must not reach past this to an earlier action.
+        actionHistory.forgetPageActions()
+        await actionHistory.refreshServerItems()
+      }
+      if (refusal) {
+        notify(done
+          ? tr('product_clear_partly_done', '{done} product(s) done. {left} not done and still selected: {error}', 'បានធ្វើ {done} ផលិតផល។ {left} មិនទាន់បានធ្វើ ហើយនៅតែជ្រើស៖ {error}')
+            .replace('{done}', String(done)).replace('{left}', String(wanted.length - done)).replace('{error}', refusal)
+          : refusal, 'warning')
+        return
       }
       notify(
-        failed
-          ? `${done} product(s) set to out-of-stock, ${failed} failed`
-          : `${done} product(s) set to out-of-stock`,
-        failed ? 'warning' : 'success',
+        changed || replayed
+          ? `${changed} product(s) set to no stock`
+          : tr('product_already_out_of_stock', 'Stock is already 0.', 'អស់ស្តុករួចហើយ។'),
+        'success',
       )
     } finally {
       setBulkActionBusy(false)
@@ -2965,10 +2984,10 @@ function ProductsFullEditor() {
     const sourceBranchNames = new Set<string>()
     let skippedCount = 0
     for (const id of selectedVisibleIds) {
-      const plan = buildProductBranchMovePlan(productsById.get(Number(id)) || {}, branchId, { canInitialize: canAdjustInventoryStock })
+      const plan = buildProductBranchMovePlan(productsById.get(Number(id)) || {}, branchId)
       if (plan?.action === 'transfer') sourceBranchNames.add(String(branchesById.get(String(plan.fromBranchId))?.name || `#${plan.fromBranchId}`))
-      // No stock anywhere and no Adjust / receive: the Worker would refuse the zero-quantity add, so the row is left out, not failed.
-      if (plan?.action === 'skip') skippedCount += 1
+      // No stock anywhere: nothing to move, so the row is left out, not failed.
+      if (plan?.action === 'initialize') skippedCount += 1
     }
     if (!(await askToConfirm({
       title: tr('bulk_change_branch', 'Change Branch'),
@@ -2982,29 +3001,30 @@ function ProductsFullEditor() {
     }))) return
     setBulkActionBusy(true)
     try {
-      const { done, failed, failedIds, skippedIds, transfers } = await moveProductsToBranch(selectedVisibleIds, branchId, 'Bulk branch change')
+      const { done, failedIds, skippedIds, groups } = await moveProductsToBranch(selectedVisibleIds, branchId, 'Bulk branch change')
+      const failed = failedIds.length
       // A failed row and a skipped one both stay selected, so the person sees which products did not move.
       setSelectedIds(new Set([...failedIds, ...skippedIds]))
-      if (done > 0 && transfers.length) {
-        // REVERT-SET: Undo transfers exactly the moved units back; Redo moves
-        // exactly those again -- a transfer both ways, never add/remove
-        // corrections back to the snapshot's per-branch figures.
-        actionHistory.pushAction({
-          label: `Move ${done} product${done === 1 ? '' : 's'} to ${branch.name}`,
-          undo: () => replayRecordedTransfers(transfers, 'undo', 'Undo branch move'),
-          redo: () => replayRecordedTransfers(transfers, 'redo', 'Redo bulk branch change'),
-        })
-      }
-      const movedMessage = failed
-        ? `${done} product(s) moved to "${branch.name}", ${failed} failed`
+      const movedAny = groups.some((group) => group.moved)
+      // The page's own Undo must not reach past this to an earlier action.
+      if (movedAny) actionHistory.forgetPageActions()
+      const sourceName = (id: number) => String(branchesById.get(String(id))?.name || `#${id}`)
+      // With two source branches, or a refusal, say what moved and what did not, by branch.
+      const movedMessage = groups.length > 1 || failed
+        ? groups.flatMap((group) => [
+          group.moved ? tr('product_branch_moved_from', '{count} product(s) moved from {branch}.', 'ផលិតផល {count} បានផ្ទេរពី {branch}។')
+            .replace('{count}', String(group.moved)).replace('{branch}', sourceName(group.fromBranchId)) : '',
+          group.left ? tr('product_branch_not_moved_from', '{count} product(s) not moved from {branch}: {error}', 'ផលិតផល {count} មិនបានផ្ទេរពី {branch}៖ {error}')
+            .replace('{count}', String(group.left)).replace('{branch}', sourceName(group.fromBranchId)).replace('{error}', group.error) : '',
+        ]).filter(Boolean).join(' ') || `${done} product(s) moved to "${branch.name}", ${failed} failed`
         : `${done} product(s) branch updated to "${branch.name}"`
       const skippedMessage = skippedIds.length
-        ? tr('bulk_branch_skipped_note', '{count} product(s) with no stock were skipped -- adding them to a branch needs Adjust / receive stock.').replace('{count}', String(skippedIds.length))
+        ? tr('bulk_branch_skipped_note', '{count} product(s) with no stock were skipped.').replace('{count}', String(skippedIds.length))
         : ''
-      notify(
-        skippedMessage && !done && !failed ? skippedMessage : [movedMessage, skippedMessage].filter(Boolean).join(' '),
-        failed || skippedIds.length ? 'warning' : 'success',
-      )
+      const summary = skippedMessage && !done && !failed ? skippedMessage : [movedMessage, skippedMessage].filter(Boolean).join(' ')
+      // The Undo of a transfer is the server's own entry, listed under Branches: say so.
+      const where = tr('product_undo_where_branch_history', 'Undo the stock transfer from Branches → History.', 'ត្រឡប់ការផ្ទេរស្តុកវិញពី សាខា → ប្រវត្តិ។')
+      notify([summary, movedAny ? where : ''].filter(Boolean).join(' '), failed || skippedIds.length ? 'warning' : 'success')
     } finally {
       setBulkActionBusy(false)
     }
@@ -3707,7 +3727,10 @@ function ProductsFullEditor() {
     // the secondary brand/category tags compact so barcode values get the
     // space first, instead of wrapping or losing their final digits.
     const fullDetailKeys = new Set(['branch', 'branches', 'sku', 'supplier'])
-    const widthClass = item.key === 'barcode'
+    // The category column wraps between words; it is never cut inside one.
+    const widthClass = item.key === 'category'
+      ? 'inline-block max-w-full whitespace-normal [overflow-wrap:normal] [word-break:normal]'
+      : item.key === 'barcode'
       ? 'shrink-0 whitespace-nowrap'
       : fullDetailKeys.has(item.key)
         ? 'max-w-full whitespace-normal break-words'
@@ -3716,7 +3739,7 @@ function ProductsFullEditor() {
       return (
         <span
           key={item.key}
-          {...getKhmerTextProps(label, `${widthClass} rounded-full px-1.5 py-0.5 text-[10px] font-semibold`)}
+          {...getKhmerTextProps(label, `${widthClass} rounded px-1.5 py-0.5 text-[10px] font-semibold`)}
           style={{ background: color, color: getContrastingTextColor(color) }}
           title={label}
         >
@@ -3727,7 +3750,7 @@ function ProductsFullEditor() {
     return (
       <span
         key={item.key}
-        {...getKhmerTextProps(label, `${widthClass} rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${item.className || 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300'}`)}
+        {...getKhmerTextProps(label, `${widthClass} rounded px-1.5 py-0.5 text-[10px] font-semibold ${item.className || 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300'}`)}
         title={label}
       >
         {label}
@@ -3748,7 +3771,7 @@ function ProductsFullEditor() {
     if (!color) return <EntityLink page="products" anchor="hub:products:products" focus={{ unit: unitName }} navigate={navigateTo} title={tr('open_unit_products', 'Open products using this unit', 'បើកផលិតផលដែលប្រើឯកតានេះ')} className="ml-1 text-inherit no-underline hover:text-inherit"><span {...getKhmerTextProps(unitName, 'shrink-0 whitespace-nowrap text-xs font-normal text-gray-400')}>{unitName}</span></EntityLink>
     return (
       <EntityLink page="products" anchor="hub:products:products" focus={{ unit: unitName }} navigate={navigateTo} title={tr('open_unit_products', 'Open products using this unit', 'បើកផលិតផលដែលប្រើឯកតានេះ')} className="ml-1 text-inherit no-underline hover:text-inherit">
-        <span {...getKhmerTextProps(unitName, 'inline-flex shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold')} style={{ background: color, color: getContrastingTextColor(color) }}>{unitName}</span>
+        <span {...getKhmerTextProps(unitName, 'inline-flex shrink-0 whitespace-nowrap rounded px-2 py-0.5 text-[10px] font-semibold')} style={{ background: color, color: getContrastingTextColor(color) }}>{unitName}</span>
       </EntityLink>
     )
   }, [navigateTo, tr, unitMap])
@@ -3802,7 +3825,7 @@ function ProductsFullEditor() {
   // shared print view; CSV exists for re-import/machine use.
   const exportProductsCsv = useCallback(async (rowsToExport = filtered, filePrefix = 'products', groups?: import('./helpers/productExport.ts').ExportFieldGroup[], branchId?: string, format: 'csv' | 'xlsx' | 'pdf' = 'xlsx') => {
     const { buildProductExportRows } = await import('./helpers/productExport.ts')
-    const rows = buildProductExportRows(rowsToExport, { canViewCosts, ...(groups ? { groups } : {}), ...(branchId ? { branchId } : {}) })
+    const rows = buildProductExportRows(rowsToExport, { canViewCosts, canViewSupplier: seesSupplier, ...(groups ? { groups } : {}), ...(branchId ? { branchId } : {}) })
     // Business-day stamp, not the raw UTC date -- an export taken between
     // 00:00 and 06:59 Phnom Penh time is still UTC "yesterday", so slicing
     // toISOString() here named the file and print title a day early.
@@ -4298,45 +4321,6 @@ function ProductsFullEditor() {
     await load(true)
   }, [buildProductWritePayload, fetchProductsByIds, load, runProductWriteMutation])
 
-  // REVERT-SET: the Undo (put back) / Redo (take again) of a recorded
-  // out-of-stock action -- exactly the units it removed, per branch.
-  const replayRecordedRemovals = useCallback(async (removals: RecordedStockRemoval[], direction: 'undo' | 'redo', reason: string) => {
-    const { recordedRemovalReplay, buildProductStockAdjustmentPayload, sendRecordedReplay } = await loadProductWriteHelpers()
-    await sendRecordedReplay(removals, direction, recordedRemovalReplay(removals, direction), (write, clientRequestId) => (
-      runProductStockMutation(
-        () => productApi.adjustStock({
-          ...buildProductStockAdjustmentPayload({ id: write.productId }, {
-            productId: write.productId, type: write.type, quantity: write.quantity, branchId: write.branchId, reason,
-            // Putting back what this action removed is a correction, not a receipt.
-            ...(write.type === 'add' ? { attribution: 'correction' } : {}),
-            user: { id: user?.id, name: user?.name },
-          }),
-          client_request_id: clientRequestId,
-        }),
-        direction === 'undo' ? 'Restore product branch stock' : 'Clear product stock',
-      )
-    ))
-    await load(true)
-  }, [load, runProductStockMutation, user?.id, user?.name])
-
-  // REVERT-SET: the Undo (move back) / Redo (move again) of a recorded branch
-  // move -- exactly the units it transferred, as a transfer.
-  const replayRecordedTransfers = useCallback(async (transfers: RecordedStockTransfer[], direction: 'undo' | 'redo', reason: string) => {
-    const { recordedTransferReplay, buildProductTransferStockPayload, sendRecordedReplay } = await loadProductWriteHelpers()
-    await sendRecordedReplay(transfers, direction, recordedTransferReplay(transfers, direction), (move, clientRequestId) => (
-      runProductStockMutation(
-        () => productApi.transferStock({
-          ...buildProductTransferStockPayload({ id: move.productId }, move, {
-            productId: move.productId, reason, user: { id: user?.id, name: user?.name },
-          }),
-          client_request_id: clientRequestId,
-        }),
-        'Move product branch stock',
-      )
-    ))
-    await load(true)
-  }, [load, runProductStockMutation, user?.id, user?.name])
-
   // The owner's refusal pattern (5 Oct 2026): say WHY Undo is not allowed and
   // WHERE to reverse it instead, with the way there built in. Shown instead of
   // writing anything; the history entry stays as it was.
@@ -4463,109 +4447,71 @@ function ProductsFullEditor() {
     setModal('form')
   }, [])
 
-  // Returns what it actually removed, per product and branch (REVERT-SET: the
-  // action's Undo/Redo replays exactly that, never "whatever is there now").
-  const clearProductStockByIds = useCallback(async (productIds: EntityId[] = [], reason = 'Set products out of stock'): Promise<{ removed: RecordedStockRemoval[]; failedIds: number[] }> => {
-    const removed: RecordedStockRemoval[] = []
-    if (!productIds.length) return { removed, failedIds: [] }
-    const {
-      buildProductClearStockAdjustments,
-      buildProductStockAdjustmentPayload,
-    } = await loadProductWriteHelpers()
-    const latestProducts = await fetchProductsByIds(productIds)
-    const latestMap = new Map((latestProducts || []).map((product) => [Number(product?.id || 0), product]))
-    const clearRun = await runConcurrentTasks<EntityId, void>(productIds, async (productId: EntityId) => {
-      const currentProduct = latestMap.get(Number(productId))
-      if (!currentProduct) return
-      const adjustments = buildProductClearStockAdjustments(currentProduct)
-      const branchRun = await runConcurrentTasks(adjustments, async (adjustment: { branchId: EntityId; quantity: unknown; unitCostUsd?: unknown; unitCostKhr?: unknown }) => {
-        await runProductStockMutation(
-          () => productApi.adjustStock(buildProductStockAdjustmentPayload(currentProduct, {
-            productId,
-            type: 'remove',
-            quantity: adjustment.quantity,
-            branchId: adjustment.branchId,
-            unitCostUsd: adjustment.unitCostUsd,
-            unitCostKhr: adjustment.unitCostKhr,
-            reason,
-            user: { id: user?.id, name: user?.name },
-          })),
-          'Clear product stock',
-        )
-        removed.push({ productId: Number(productId), branchId: Number(adjustment.branchId), quantity: Number(adjustment.quantity) || 0 })
-      })
-      if (branchRun.failures.length) throw (branchRun.failures[0]?.error || new Error('Failed to clear branch stock'))
-    })
-    // A failed line is reported, not thrown: the lines already removed must still reach History so they can be undone.
-    const failedIds = clearRun.failures.map((failure) => Number(failure.item))
-    for (const id of failedIds) pinnedEditedProductsRef.current.delete(id)
-    await load(true)
-    return { removed, failedIds }
-  }, [fetchProductsByIds, load, user?.id, user?.name])
-
+  // One transfer per source branch: answers what moved and what did not, by branch.
   const moveProductsToBranch = useCallback(async (productIds: EntityId[] = [], branchId: unknown, reason = 'Bulk branch change') => {
     const numericBranchId = Number(branchId || 0)
     if (!productIds.length || !Number.isFinite(numericBranchId) || numericBranchId <= 0) {
-      return { done: 0, failed: 0, failedIds: [] as number[], updatedIds: [] as number[], skippedIds: [] as number[], transfers: [] as RecordedStockTransfer[] }
+      return { done: 0, failedIds: [] as number[], skippedIds: [] as number[], groups: [] as Array<{ fromBranchId: number; moved: number; left: number; error: string }> }
     }
-    const {
-      buildProductBranchMovePlan,
-      buildProductStockAdjustmentPayload,
-      buildProductTransferStockPayload,
-    } = await loadProductWriteHelpers()
+    const { buildProductBranchMovePlan, stockWriteRefusalText } = await loadProductWriteHelpers()
 
     const latestProducts = await fetchProductsByIds(productIds)
     const latestMap = new Map((latestProducts || []).map((product) => [Number(product?.id || 0), product]))
-    const transfers: RecordedStockTransfer[] = []
     const skippedIds: number[] = []
-
-    const moveRun = await runConcurrentTasks<EntityId, number>(productIds, async (productId: EntityId) => {
-      const product = latestMap.get(Number(productId))
-      if (!product) {
-        throw new Error('Product not found')
-      }
-      const movePlan = buildProductBranchMovePlan(product, numericBranchId, { canInitialize: canAdjustInventoryStock })
-      if (movePlan?.action === 'skip') {
-        // No stock anywhere and no Adjust / receive: initialising the branch is a POST /api/inventory/adjust the Worker refuses (403).
-        skippedIds.push(Number(productId))
-      } else if (movePlan?.action === 'transfer') {
-        await runProductStockMutation(
-          () => productApi.transferStock(buildProductTransferStockPayload(product, movePlan, {
-            productId,
-            reason,
-            user: { id: user?.id, name: user?.name },
-          })),
-          'Move product branch stock',
-        )
-        transfers.push({ productId: Number(productId), fromBranchId: Number(movePlan.fromBranchId), toBranchId: Number(movePlan.toBranchId), quantity: Number(movePlan.quantity) || 0 })
-      } else if (movePlan?.action === 'initialize') {
-        await runProductStockMutation(
-          () => productApi.adjustStock(buildProductStockAdjustmentPayload(product, {
-            productId,
-            type: 'add',
-            quantity: 0,
-            branchId: movePlan.branchId,
-            reason,
-            user: { id: user?.id, name: user?.name },
-          })),
-          'Initialize product branch stock',
-        )
-      }
-      return Number(productId)
-    })
-    const summary = summarizeProductRun(moveRun)
-
-    await load(true)
-    // A skipped row ran no call: it is neither done nor failed.
-    const skipped = new Set(skippedIds)
-    return {
-      ...summary,
-      done: summary.done - skippedIds.length,
-      updatedIds: summary.updatedIds.filter((id) => !skipped.has(id)),
-      skippedIds,
-      transfers,
+    const failedIds: number[] = []
+    // One transfer per source branch: each moves whole or not at all, and has one History entry with the exact dates.
+    const bySource = new Map<number, Array<{ productId: number; quantity: number }>>()
+    let done = 0
+    for (const productId of productIds.map(Number)) {
+      const product = latestMap.get(productId)
+      const movePlan = product ? buildProductBranchMovePlan(product, numericBranchId) : null
+      if (!product) failedIds.push(productId)
+      // No stock anywhere: there is nothing to move (the Worker refuses a zero-quantity add).
+      else if (movePlan?.action === 'initialize') skippedIds.push(productId)
+      else if (movePlan?.action === 'transfer') {
+        const items = bySource.get(movePlan.fromBranchId) || []
+        items.push({ productId, quantity: movePlan.quantity })
+        bySource.set(movePlan.fromBranchId, items)
+      } else done += 1
     }
-  }, [canAdjustInventoryStock, fetchProductsByIds, load, runProductStockMutation, user?.id, user?.name])
+
+    const groups: Array<{ fromBranchId: number; moved: number; left: number; error: string }> = []
+    let answered = true
+    for (const [fromBranchId, all] of bySource) {
+      let moved = 0
+      let refusal = ''
+      // The server takes 200 products at a time.
+      for (let at = 0; at < all.length && !refusal; at += 200) {
+        const items = all.slice(at, at + 200)
+        const body = { fromBranchId, toBranchId: numericBranchId, reason, items }
+        // The id is kept until the server answers for certain, so a repeat after a lost answer is the same transfer.
+        const key = JSON.stringify(body)
+        const id = pendingMovesRef.current.get(key) || createClientRequestId('transfer-bulk')
+        pendingMovesRef.current.set(key, id)
+        try {
+          await runProductStockMutation(() => productApi.transferStockBulk({ ...body, client_request_id: id }), 'Move product branch stock')
+          pendingMovesRef.current.delete(key)
+          moved += items.length
+        } catch (error) {
+          const failure = error as { status?: number; code?: string }
+          const status = Number(failure?.status) || 0
+          if (status >= 400 && status < 500 && failure.code !== 'stock_request_in_flight') pendingMovesRef.current.delete(key)
+          else {
+            answered = false
+            pendingMovesRef.current.set(key, id)
+          }
+          refusal = stockWriteRefusalText(error, tr)
+        }
+      }
+      done += moved
+      failedIds.push(...all.slice(moved).map((item) => item.productId))
+      groups.push({ fromBranchId, moved, left: all.length - moved, error: refusal })
+    }
+
+    // No reload after an unknown outcome: it would drop the id a repeat needs.
+    if (answered) await load(true)
+    return { done, failedIds, skippedIds, groups }
+  }, [fetchProductsByIds, load, runProductStockMutation, tr])
 
   const runBulkProductUpdates = useCallback(async (updates: Record<string, unknown>) => {
     if (!selectedVisibleIds.length || bulkActionBusy) return
@@ -4882,9 +4828,10 @@ function ProductsFullEditor() {
       t,
       branches,
       stockFilter,
-      setStockFilter,
+      setStockFilter: (value) => setStockFilter(toggleMultiValue(stockFilter, value)),
       groupFilter,
-      setGroupFilter,
+      setGroupFilter: (value) => setGroupFilter(toggleMultiValue(groupFilter, value)),
+      // One branch at a time: it also decides whose stock figures and received dates the rows show.
       branchFilter,
       setBranchFilter,
     }),
@@ -4949,7 +4896,7 @@ function ProductsFullEditor() {
   // access -> no Cost or Margin column, not even from a saved choice); the
   // per-user, per-device choice decides which of those are shown. Nothing here
   // reaches the request: hiding a column never changes a search, a filter or an include.
-  const productColumnDefs = useMemo(() => productColumnsFor({ canViewCosts }), [canViewCosts])
+  const productColumnDefs = useMemo(() => productColumnsFor({ canViewCosts, canViewSupplier: seesSupplier }), [canViewCosts, seesSupplier])
   const columnPrefs = useColumnPreferences(productColumnsSurfaceKey(user?.id), productColumnDefs)
   const productColumns = useMemo(() => visibleProductColumns(productColumnDefs, columnPrefs.isVisible), [productColumnDefs, columnPrefs.isVisible])
   const productColumnKeys = useMemo(() => productColumns.map((column) => column.key), [productColumns])
@@ -5071,11 +5018,11 @@ function ProductsFullEditor() {
     // get it back, and lives in a hint rather than inline prose.
     const hiddenRows = Number(group.hiddenZeroStockRowCount || 0)
     const hiddenBadge = hiddenRows > 0 ? (
-      <span className="flex shrink-0 items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
+      <span className="flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
         {`${hiddenRows} ${tr('hidden', 'hidden')}`}
         <InfoHint
-          label={tr('hide_out_of_stock_rows', 'Hide out-of-stock rows')}
-          text={`${tr('hidden_out_of_stock_rows_hint', 'Rows in this group that are out of stock at every branch are hidden. Turn off "Hide out-of-stock rows" in Filters to see them.')}`}
+          label={tr('hide_out_of_stock_rows', 'Hide rows with no stock')}
+          text={`${tr('hidden_out_of_stock_rows_hint', 'Rows in this group with no stock at every branch are hidden. Turn off "Hide rows with no stock" in Filters to see them.')}`}
         />
       </span>
     ) : null
@@ -5263,11 +5210,12 @@ function ProductsFullEditor() {
             onZeroQuantityCleanup={canZeroQuantityCleanup ? openZeroQuantityCleanup : undefined}
             onWireImages={canWireImages ? openWireImages : undefined}
             historySlot={historyReady ? (
-              <Suspense fallback={<div className="h-9 min-w-0 flex-1 sm:flex-none sm:min-w-[6.5rem]" aria-hidden="true" />}>
-                <ActionHistoryBar history={actionHistory} className="min-w-0 flex-1 sm:flex-none sm:min-w-[6.5rem]" showLabel t={t} />
+              <Suspense fallback={<div className="h-9 w-20 shrink-0 sm:w-auto sm:min-w-[6.5rem]" aria-hidden="true" />}>
+                {/* Below 310px the English word does not fit, so it is dropped whole; Khmer always fits. */}
+                <ActionHistoryBar history={actionHistory} className="shrink-0 sm:min-w-[6.5rem] [&_button>span]:hidden min-[310px]:[&_button>span]:inline [&:lang(km)_button>span]:inline" showLabel t={t} />
               </Suspense>
             ) : (
-              <div className="h-9 min-w-0 flex-1 sm:flex-none sm:min-w-[6.5rem]" aria-hidden="true" />
+              <div className="h-9 w-20 shrink-0 sm:w-auto sm:min-w-[6.5rem]" aria-hidden="true" />
             )}
             /* Stock Changes' primary "Adjust" rides the header row (user, Aug 31).
                One button, straight into the session in Add: the float's own
@@ -5276,13 +5224,13 @@ function ProductsFullEditor() {
               activeProductSection === 'stock_changes' && ledgerActions?.canAdjust ? (
                 <button
                   type="button"
-                  className={primaryToolbarButtonClassName}
+                  className={`${primaryToolbarButtonClassName} min-w-max max-sm:px-2`}
                   onClick={() => ledgerActions?.openFastStockIn('add')}
                   aria-label={tr('adjust', 'Adjust')}
                   title={tr('adjust', 'Adjust')}
                 >
                   <Boxes className="h-4 w-4 shrink-0" />
-                  <span className="min-w-0 truncate">{tr('adjust', 'Adjust')}</span>
+                  <span className="whitespace-nowrap">{tr('adjust', 'Adjust')}</span>
                 </button>
               ) : null
             }
@@ -5495,7 +5443,7 @@ function ProductsFullEditor() {
               />
             </div>
             {/* A changed supplier needs products:supplier (the Employee default has it off); the Worker refuses the whole save otherwise. */}
-            {canEditSupplier ? (
+            {canEditSupplier && seesSupplier ? (
               <div><label className="text-xs text-gray-500 block mb-1">{tr('supplier', 'Supplier')}</label>
                 <input className="input text-xs py-1" value={bulkEditForm.supplier||''} onChange={e=>setBulkEditForm(f=>({...f,supplier:e.target.value}))} placeholder={tr('leave_blank_to_keep', 'Leave blank to keep')} />
               </div>
@@ -5652,7 +5600,7 @@ function ProductsFullEditor() {
             </div>
             {canManageLookups && can('products', 'edit') && catalogPricePending.length > 0 ? (
               <div className="mt-2 text-xs text-amber-700 dark:text-amber-300">
-                <p>{tr('bulk_price_pending_recovery', 'This saved adjustment may already have completed. Recover the original request without applying it again.')}</p>
+                <p><Sentences text={tr('bulk_price_pending_recovery', 'This saved adjustment may already have completed. Recover the original request without applying it again.')} /></p>
                 {catalogPricePending.map(saved => <button key={saved.payload.client_request_id} disabled={bulkActionBusy} className="btn-secondary mt-1 mr-2 px-3 py-1 text-xs" onClick={() => runBulkPriceAdjustAllProducts(saved)}>
                   {tr('bulk_price_recover_saved', 'Recover saved adjustment')}: {saved.payload.direction === 'decrease' ? '−' : '+'}{saved.payload.amount} · {saved.payload.fields.map(bulkFieldLabel).join(', ')}
                 </button>)}
@@ -5747,6 +5695,7 @@ function ProductsFullEditor() {
           allVisibleIds={visibleIds}
           columns={productColumns}
           columnChooser={columnChooser}
+          userId={user?.id}
           loading={loading}
           productSections={productSections}
           productTotal={searchTooShort ? 0 : productTotal}
@@ -6075,6 +6024,7 @@ function ProductsFullEditor() {
         <Suspense fallback={null}>
           <ExportFieldsModal
             rowCount={filtered.length}
+            omit={seesSupplier ? undefined : ['supplier']}
             scopes={productExportScopes.map((scope) => ({ id: scope.id, label: scope.label, count: scope.count }))}
             selectedScopeId={exportScopeId}
             onScopeChange={setExportScopeId}

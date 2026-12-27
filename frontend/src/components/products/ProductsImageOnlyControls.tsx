@@ -6,8 +6,8 @@
 // hand the whole taxonomy to a role that was not granted it.
 import { useRef } from 'react'
 import Boxes from 'lucide-react/dist/esm/icons/boxes.js'
-import Layers from 'lucide-react/dist/esm/icons/layers.js'
-import Tag from 'lucide-react/dist/esm/icons/tag.js'
+import FolderTree from 'lucide-react/dist/esm/icons/folder-tree.js'
+import Award from 'lucide-react/dist/esm/icons/award.js'
 import ArrowDownWideNarrow from 'lucide-react/dist/esm/icons/arrow-down-wide-narrow.js'
 import AppSelect, { type AppSelectOption } from '../shared/AppSelect.tsx'
 import StatsRangeRow from '../shared/StatsRangeRow.tsx'
@@ -88,10 +88,10 @@ export default function ProductsImageOnlyControls({
           { value: 'out', label: t('out_of_stock') },
           { value: 'healthy', label: t('healthy_stock') },
         ], (value) => onScopeChange({ stockState: value as ImageOnlyScope['stockState'] })) : null}
-        {showCategory ? select('category', t('category'), Layers, scope.category,
+        {showCategory ? select('category', t('category'), FolderTree, scope.category,
           [all, ...withChosen(categories, scope.category).map((value) => ({ value, label: value }))],
           (value) => onScopeChange({ category: value })) : null}
-        {showBrand ? select('brand', t('brand'), Tag, scope.brand,
+        {showBrand ? select('brand', t('brand'), Award, scope.brand,
           [all, ...withChosen(brands, scope.brand).map((value) => ({ value, label: value }))],
           (value) => onScopeChange({ brand: value })) : null}
         {select('sort', t('sort_by'), ArrowDownWideNarrow, scope.sort, [

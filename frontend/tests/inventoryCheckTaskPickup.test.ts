@@ -16,14 +16,15 @@ let surface = await world.mount()
 await surface.click(actionIn(surface, taskRowOf(surface, 't1'), 'pickup')!)
 assert.equal(world.count('pickup'), 0, 'nothing is sent before the review is answered')
 const dialog = surface.text()
-assert.ok(dialog.includes(words.inventory_check_task_pickup_review_title) && dialog.includes('Main') && dialog.includes(words.products) && dialog.includes('0/4 counted'), 'the review shows the task, its products, its progress and the branch from its first paint')
+const facts = surface.find(node => node.tagName === 'DL', 'review facts').textContent
+assert.ok(dialog.includes(words.inventory_check_task_pickup_review_title) && dialog.includes(words.products) && facts.includes(`${words.inventory_check_counted}0/4`) && facts.includes(`${words.branch}Main`), `the review shows the task, its products, its progress and the branch from its first paint (${facts})`)
 await confirm(surface, words.inventory_check_task_pickup)
 assert.equal(world.count('pickup'), 1); assert.equal(world.ofRoute('pickup')[0].params.id, 't1')
 assert.match(String(world.ofRoute('pickup')[0].params.requestId), /^[A-Za-z0-9_-]{8,120}$/, 'the request carries a request id')
 const list = world.ofRoute('list').at(-1)!.params
 assert.equal(list.taskId, 't1', 'the view reads the task\'s own list'); assert.equal(String(list.branchId), '1'); assert.equal(list.summary, 0, 'with no branch-wide summary'); assert.equal('ids' in list, false)
 assert.ok(surface.findAll(node => node.getAttribute('data-inventory-check-row') !== null).length === 4, 'exactly the task\'s four products')
-assert.ok(surface.find(node => node.getAttribute('data-inventory-check-task-bar') !== null, 'task bar').textContent.includes('0/4 counted'))
+assert.ok(surface.find(node => node.getAttribute('data-task-progress-text') !== null, 'task line').textContent.includes('0/4 counted'))
 await surface.unmount()
 
 // ---- 409 with mine: true is the success this asked for ----

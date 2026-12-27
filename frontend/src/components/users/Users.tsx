@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
@@ -29,6 +30,7 @@ import ConfirmDialog, { type ConfirmReviewItem } from '../shared/ConfirmDialog.t
 import PortalMenu, { type PortalMenuItem } from '../shared/PortalMenu'
 import ActionHistoryBar from '../shared/ActionHistoryBar'
 import { fmtDate } from '../../utils/formatters'
+import { isMultiActive, matchesMulti, toggleMultiValue } from '../../utils/multiSelect'
 import { useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
 import { summarizeRoleChangesByModule, type RoleChangeRow } from './roleDiff.ts'
 import { levelWord } from './rolePermissionLabel.ts'
@@ -50,6 +52,7 @@ import { copyPasswordToClipboard, passwordNoticeKey, requestPasswordSave } from 
 import { newPasswordProblem, newPasswordRefusalMessage, passwordProblemMessage } from '../../utils/passwordRules.ts'
 import type { PasswordIdentity } from '../../utils/passwordSuggest.ts'
 import NewPasswordFields from '../auth/password/NewPasswordFields.tsx'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import {
   beginTrackedRequest,
   invalidateTrackedRequest,
@@ -484,7 +487,7 @@ function PasswordHandover({ tr, name, password, onDone }: { tr: Translate; name:
     <div className="space-y-3">
       <div>
         <p className="text-sm font-semibold text-gray-900 dark:text-white">{tr('password_admin_handover_title', 'New password for {name}').replace('{name}', name)}</p>
-        <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{tr('password_admin_handover_body', 'Give it to them now. It is shown only this once.')}</p>
+        <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400"><Sentences text={tr('password_admin_handover_body', 'Give it to them now. It is shown only this once.')} /></p>
       </div>
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1 select-all break-all rounded-md bg-gray-50 px-2 py-1.5 font-mono text-sm text-gray-800 dark:bg-slate-900 dark:text-gray-100">{password}</div>
@@ -492,7 +495,7 @@ function PasswordHandover({ tr, name, password, onDone }: { tr: Translate; name:
           <Copy className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
-      {copyNotice ? <p className="text-xs text-gray-600 dark:text-gray-300" role="status">{copyNotice}</p> : null}
+      {copyNotice ? <p className="text-xs text-gray-600 dark:text-gray-300" role="status"><Sentences text={copyNotice} /></p> : null}
       <div className="flex justify-end">
         <button type="button" className={MAIN_ACTION_BUTTON_CLASS} onClick={onDone}>
           <Check className="h-4 w-4" aria-hidden="true" />
@@ -615,6 +618,14 @@ export default function Users() {
   // Part 563: the user-save review dialog is open (handleSaveUser validated +
   // opened it; commitSaveUser writes on confirm).
   const [userConfirmOpen, setUserConfirmOpen] = useState(false)
+  // Which form was saved with a needed field empty or wrong: its fields turn red until they are filled.
+  const [refusedForm, setRefusedForm] = useState<'user' | 'role' | null>(null)
+  const refuseField = (fieldId: string) => {
+    setRefusedForm(fieldId.startsWith('role-') ? 'role' : 'user')
+    document.getElementById(fieldId)?.focus()
+  }
+  const userRefused = refusedForm === 'user'
+  useEffect(() => { setRefusedForm(null) }, [modal])
   // Reset that flag whenever the user modal is not open, so a stale "open" flag
   // can't resurface the dialog the next time the modal is opened.
   useEffect(() => { if (modal !== 'editUser') setUserConfirmOpen(false) }, [modal])
@@ -875,7 +886,7 @@ export default function Users() {
     const query = search.trim().toLowerCase()
     const matched = users.filter((user) => {
       if (query && !`${user.name} ${user.username} ${user.phone || ''} ${user.email || ''} ${user.role_name || ''}`.toLowerCase().includes(query)) return false
-      if (roleFilter !== 'all' && String(user.role_id ?? '') !== roleFilter) return false
+      if (!matchesMulti(roleFilter, user.role_id)) return false
       if (statusFilter !== 'all' && Boolean(user.is_active) !== (statusFilter === 'active')) return false
       return true
     })
@@ -895,14 +906,15 @@ export default function Users() {
     {
       id: 'role',
       label: tr('role', 'Role'),
+      multiple: true,
       searchable: roles.length > 6,
       options: [
         { id: 'all', label: tr('all', 'All'), active: roleFilter === 'all', onClick: () => setRoleFilter('all') },
         ...roles.map((role) => ({
           id: String(role.id),
           label: role.name || `Role ${role.id}`,
-          active: roleFilter === String(role.id),
-          onClick: () => setRoleFilter(String(role.id)),
+          active: isMultiActive(roleFilter, String(role.id)),
+          onClick: () => setRoleFilter(toggleMultiValue(roleFilter, String(role.id))),
         })),
       ],
     },
@@ -995,8 +1007,10 @@ export default function Users() {
    * 4.3 Role create/update/delete.
    */
   const handleSaveUser = async () => {
+    setRefusedForm(null)
     if (!userForm.name.trim() || !userForm.username.trim()) {
       notify(tr('name_username_required', 'Name and username are required'), 'error')
+      refuseField(!userForm.name.trim() ? 'user-name' : 'user-username')
       return
     }
     const newUserPasswordError = selectedUser
@@ -1004,6 +1018,7 @@ export default function Users() {
       : passwordEntryError(userForm.password, userForm.passwordConfirm, tr('password_required_new_user', 'Password is required for new users'), tr)
     if (newUserPasswordError) {
       notify(newUserPasswordError, 'error')
+      refuseField(`new-user-password-${!userForm.password || newPasswordProblem(userForm.password) ? 'new' : 'confirm'}`)
       return
     }
     if (selectedUser && !canManageTargetUser(selectedUser)) {
@@ -1012,6 +1027,7 @@ export default function Users() {
     }
     if (!selectedUser && !userForm.role_id) {
       notify(tr('role_required_new_user', 'Choose a role for the new user'), 'error')
+      refuseField('user-role')
       return
     }
     // Part 563: everything validated -- open the review dialog. commitSaveUser
@@ -1302,6 +1318,7 @@ export default function Users() {
   const handleSaveRole = async () => {
     if (!roleForm.name.trim()) {
       notify(tr('role_name_required', 'Role name is required'), 'error')
+      refuseField('role-name')
       return
     }
     // An edit that changes nothing is not sent: the Worker would write nothing
@@ -1449,7 +1466,7 @@ export default function Users() {
     <div className="page-scroll flex flex-col p-3 sm:p-6">
       {!canManage ? (
           <div className="mb-4 rounded-xl border border-yellow-200 bg-yellow-50 p-3 text-sm text-yellow-700 dark:border-yellow-700 dark:bg-yellow-900/20 dark:text-yellow-300">
-            {tr('users_view_only_note', 'View-only mode for shared users. Account details and OTP can still be managed from your profile button.')}
+            <Sentences text={tr('users_view_only_note', 'View-only mode for shared users. Account details and OTP can still be managed from your profile button.')} />
           </div>
       ) : null}
 
@@ -1745,12 +1762,12 @@ export default function Users() {
           <div className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="user-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('full_name', 'Full name')}</label>
-                <input id="user-name" name="name" autoComplete="name" className="input" value={userForm.name} onChange={(e) => setUserForm((prev) => ({ ...prev, name: e.target.value }))} />
+                <label htmlFor="user-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('full_name', 'Full name')}<RequiredMark /></label>
+                <input id="user-name" name="name" autoComplete="name" className={`input ${userRefused && !userForm.name.trim() ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(userRefused && !userForm.name.trim()) || undefined} value={userForm.name}onChange={(e) => setUserForm((prev) => ({ ...prev, name: e.target.value }))} />
               </div>
               <div>
-                <label htmlFor="user-username" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('username', 'Username')}</label>
-                <input id="user-username" name="new_user_username" autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" className="input" value={userForm.username} onChange={(e) => setUserForm((prev) => ({ ...prev, username: e.target.value }))} />
+                <label htmlFor="user-username" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('username', 'Username')}<RequiredMark /></label>
+                <input id="user-username" name="new_user_username" autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" className={`input ${userRefused && !userForm.username.trim() ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(userRefused && !userForm.username.trim()) || undefined}value={userForm.username} onChange={(e) => setUserForm((prev) => ({ ...prev, username: e.target.value }))} />
               </div>
               <div>
                 <label htmlFor="user-phone" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('phone', 'Phone')}</label>
@@ -1777,11 +1794,14 @@ export default function Users() {
                 identity={{ username: userForm.username, name: userForm.name, phone: userForm.phone }}
                 inputClassName="input"
                 layout="columns"
+                needed
+                passwordInvalid={userRefused && (!userForm.password || Boolean(newPasswordProblem(userForm.password)))}
+                confirmInvalid={userRefused && (!userForm.passwordConfirm || userForm.passwordConfirm !== userForm.password)}
               />
             ) : null}
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="user-role" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('role', 'Role')}</label>
+                <label htmlFor="user-role" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{tr('role', 'Role')}<RequiredMark show={!selectedUser} /></label>
                 <AppSelect
                   id="user-role"
                   name="role_id"
@@ -1789,7 +1809,7 @@ export default function Users() {
                   onChange={(nextValue) => setUserForm((prev) => ({ ...prev, role_id: nextValue }))}
                   ariaLabel={tr('role', 'Role')}
                   className="w-full"
-                  buttonClassName="h-10 w-full"
+                  buttonClassName={`h-10 w-full ${userRefused && !selectedUser && !userForm.role_id ? INVALID_INPUT_CLASS : ''}`}
                   menuClassName="min-w-[12rem]"
                   options={[
                     ...(selectedUser ? [{ value: '', label: t('no_role') || 'No role' }] : [{ value: '', label: tr('choose_role', 'Choose a role') }]),
@@ -1923,7 +1943,7 @@ export default function Users() {
           <div className="space-y-3">
             <div className="flex items-center gap-2">
               <label htmlFor="role-name" className="sr-only">{tr('role_name', 'Role name')}</label>
-              <input id="role-name" name="role_name" autoComplete="off" className="input h-10 min-w-0 flex-1 [@media(pointer:coarse)]:h-11" placeholder={tr('role_name', 'Role name')} value={roleForm.name} onChange={(e) => setRoleForm((prev) => ({ ...prev, name: e.target.value }))} />
+              <input id="role-name" name="role_name" autoComplete="off" className={`input h-10 min-w-0 flex-1 [@media(pointer:coarse)]:h-11 ${refusedForm === 'role' && !roleForm.name.trim() ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(refusedForm === 'role' && !roleForm.name.trim()) || undefined} placeholder={`${tr('role_name', 'Role name')} *`} value={roleForm.name} onChange={(e) => setRoleForm((prev) => ({ ...prev, name: e.target.value }))} />
               {selectedRole ? (
                 roleResetCode ? (
                   <button

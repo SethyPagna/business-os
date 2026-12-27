@@ -5,6 +5,7 @@
 //                             access: admins and managers) or "ask a manager or admin to update it" (everyone else).
 //   ReturnLegacyLockTag    -- the list row's lock icon with the reason; with full Returns access, the Update button (same RefreshCcw
 //                             icon as the panel and the bulk bar).
+import Sentences from '../shared/Sentences.tsx'
 import { useCallback, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import Lock from 'lucide-react/dist/esm/icons/lock.js'
 import RefreshCcw from 'lucide-react/dist/esm/icons/refresh-ccw.js'
@@ -137,10 +138,10 @@ export function ReturnLegacyLockPanel({ ret, onClose, fmtUSD, notify, onConverte
       <div data-return-legacy-lock={access || ''}>
         <p className="mb-3 flex items-start gap-2 text-sm leading-relaxed" role="status">
           <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
-          <span>{T('return_legacy_lock_reason', 'This return was recorded under older money rules. Update its money details to edit it.')}</span>
+          <span><Sentences text={T('return_legacy_lock_reason', 'This return was recorded under older money rules. Update its money details to edit it.')} /></span>
         </p>
         <div className="mb-3 flex justify-between text-sm"><span>{T('refund', 'Refund')}</span><span>{fmtUSD(Number(ret.total_refund_usd) || 0)}</span></div>
-        {refusal ? <p className="ui-error mb-3" role="alert">{refusal}</p> : null}
+        {refusal ? <p className="ui-error mb-3" role="alert"><Sentences text={refusal} /></p> : null}
         {access === 'convert' ? (
           <button type="button" className="btn-primary inline-flex w-full items-center justify-center gap-1.5" disabled={busy}
             onClick={() => { void startConvert([Number(ret.id)]).then(setRefusal) }} title={T('return_convert_title', 'Update money details')}>

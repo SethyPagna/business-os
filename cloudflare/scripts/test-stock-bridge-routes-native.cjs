@@ -101,7 +101,7 @@ async function main() {
   })
   await check('move-row physical, destination identity and history are one guarded transaction', async () => {
     await load('lib/productBatches.ts').receiveBatchStock(db,{ productId:1001, branchId:1, batchId:1001, quantity:5, historicalReceiptReplay:true })
-    const request = { sourceProductId:1001, destinationProductId:1002, branchId:1, quantity:1, reason:'Fixture movement' }
+    const request = { client_request_id:'bridge-move-row-1', sourceProductId:1001, destinationProductId:1002, branchId:1, quantity:1, reason:'Fixture movement' }
     const before = physical(), beforeTotal = total()
     assert.notEqual((await send('/inventory/move-row',request,frozen)).status,200); assert.equal(physical(),before)
     const saved = await send('/inventory/move-row',request)

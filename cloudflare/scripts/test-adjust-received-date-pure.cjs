@@ -380,7 +380,7 @@ const fakeExecutionCtx = { waitUntil: (p) => { p?.catch?.(() => {}) }, passThrou
 let adjustProbeSeq = 0
 const withAdjustId = (body) => (body && !('client_request_id' in body) && !('clientRequestId' in body) ? { client_request_id: 'fixture_probe_' + (++adjustProbeSeq) + '_abcdefgh', ...body } : body)
 async function req(method, url, body, targetApp = app) {
-  if (url === '/adjust') body = withAdjustId(body)
+  if (url === '/adjust' || url === '/move-row') body = withAdjustId(body)
   const res = await targetApp.request(url, {
     method,
     headers: { 'Content-Type': 'application/json' },

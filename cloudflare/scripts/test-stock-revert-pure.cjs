@@ -47,17 +47,17 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stock-revert-'))
 try {
   execSync(
     `npx tsc "${path.join(cloudflareRoot, 'src', 'lib', 'stockRevert.ts')}" ` +
-      `--outDir "${tmpDir}" --rootDir "${path.join(cloudflareRoot, 'src', 'lib')}" ` +
+      `--outDir "${tmpDir}" --rootDir "${path.join(cloudflareRoot, 'src')}" ` +
       `--module commonjs --target es2022 --moduleResolution node --esModuleInterop --skipLibCheck --noEmitOnError false${ignoreConfigFlag}`,
     { cwd: cloudflareRoot, stdio: 'pipe' },
   )
 } catch (err) {
-  if (!fs.existsSync(path.join(tmpDir, 'stockRevert.js'))) {
+  if (!fs.existsSync(path.join(tmpDir, 'lib', 'stockRevert.js'))) {
     console.error('tsc did not emit stockRevert.js:', String(err && err.stdout || err))
     throw err
   }
 }
-const kernel = require(path.join(tmpDir, 'stockRevert.js'))
+const kernel = require(path.join(tmpDir, 'lib', 'stockRevert.js'))
 ok(typeof kernel.applyMovementRevert === 'function', 'kernel compiled and exports applyMovementRevert')
 
 // ---- pure decision --------------------------------------------------------

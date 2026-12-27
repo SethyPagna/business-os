@@ -427,7 +427,7 @@ function clearMovementFailure() {
 let adjustProbeSeq = 0
 const probeId = () => ({ client_request_id: 'fixture_probe_' + (++adjustProbeSeq) + '_abcdefgh' })
 const REMOVE = (extra) => ({ ...probeId(), productId: 1, type: 'remove', quantity: 1, reason: 'count fix', branchId: 1, ...extra })
-const MOVE = (extra) => ({ sourceProductId: 1, destinationProductId: 2, quantity: 1, branchId: 1, reason: 'relabel', ...extra })
+const MOVE = (extra) => ({ ...probeId(), sourceProductId: 1, destinationProductId: 2, quantity: 1, branchId: 1, reason: 'relabel', ...extra })
 const TAGGED = (extra) => ({ ...probeId(), productId: 1, branchId: 1, conditionTag: 'opened', quantity: 5, reason: 'checked', ...extra })
 const hold = async (tag, quantity) => {
   const res = await req('POST', '/adjust', REMOVE({ quantity, reason: 'shelf damage', conditionTag: tag }))

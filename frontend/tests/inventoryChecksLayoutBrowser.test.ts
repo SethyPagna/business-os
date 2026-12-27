@@ -128,19 +128,19 @@ await browser.run('PASS Inventory page layout: Products, Sessions and an open se
       const bar = document.querySelector('[data-inventory-check-selection-bar]'), row = document.querySelector('[data-inventory-check-row]')
       const submit = document.querySelector('[data-selection-action="submit"]')
       return { present: !!bar, height: bar ? bar.getBoundingClientRect().height : 0, overflow: bar ? bar.scrollWidth - bar.clientWidth : 0, submit: submit ? submit.textContent : '', submitHeight: submit ? submit.getBoundingClientRect().height : 0,
-        statusIcons: document.querySelectorAll('[data-check-action="status"]').length, checkBoxes: document.querySelectorAll('[data-check-select], input[type="checkbox"]').length,
+        statusIcons: document.querySelectorAll('[data-count-box]').length, checkBoxes: document.querySelectorAll('[data-check-select], input[type="checkbox"]').length,
         squares: Array.from(document.querySelectorAll('[data-check-image]')).every(image => Math.abs(image.getBoundingClientRect().width - image.getBoundingClientRect().height) <= 1),
-        beside: Array.from(document.querySelectorAll('[data-inventory-check-row]')).every(item => { const input = item.querySelector('[data-check-count]').getBoundingClientRect(), image = item.querySelector('[data-check-image]').getBoundingClientRect(), status = item.querySelector('[data-check-action="status"]').getBoundingClientRect(); return input.top < image.bottom && status.top < image.bottom && input.left > image.right }),
+        beside: Array.from(document.querySelectorAll('[data-inventory-check-row]')).every(item => { const input = item.querySelector('[data-check-count]').getBoundingClientRect(), image = item.querySelector('[data-check-image]').getBoundingClientRect(), status = item.querySelector('[data-count-box]').getBoundingClientRect(); return input.top < image.bottom && status.top < image.bottom && input.left > image.right }),
         noRefresh: !Array.from(document.querySelectorAll('button')).some(node => node.getAttribute('aria-label') === ${JSON.stringify(pack.refresh)}),
         noCount: !Array.from(document.querySelectorAll('button')).some(node => (node.getAttribute('aria-label') || '').startsWith(${JSON.stringify(pack.inventory_check_start_page + ' (')})) }
     })()`)
     assert.ok(listBar.present && listBar.height <= 48 && listBar.overflow <= 0, `${lang} ${width} list: the selection bar is one line of at most 48px (${JSON.stringify(listBar)})`)
     assert.equal(listBar.submit, pack.inventory_check_submit, `${lang} ${width} list: the main action keeps its word`)
     assert.ok(listBar.submitHeight >= (width < 1024 ? 44 : 40), `${lang} ${width} list: Submit is a touch-sized button (${listBar.submitHeight})`)
-    assert.equal(listBar.statusIcons, 3, `${lang} ${width} list: a status icon on each product`)
+    assert.equal(listBar.statusIcons, 3, `${lang} ${width} list: a count box on each product`)
     assert.equal(listBar.checkBoxes, 0, `${lang} ${width} list: nothing is ticked by default and there is no check box`)
     assert.ok(listBar.squares, `${lang} ${width} list: every product image keeps its square (never stretched)`)
-    assert.ok(listBar.beside, `${lang} ${width} list: the count input and the status icon sit beside the name, level with the image, not on a row of their own`)
+    assert.ok(listBar.beside, `${lang} ${width} list: the count box sits beside the name, level with the image, not on a row of their own`)
     assert.ok(listBar.noRefresh && listBar.noCount, `${lang} ${width} list: there is no Refresh or Count (n) button (${JSON.stringify(listBar)})`)
     const listRowsFit = await browser.evaluate<boolean>(`Array.from(document.querySelectorAll('[data-inventory-check-row]')).every(row => row.scrollWidth <= row.clientWidth + 1)`)
     assert.ok(listRowsFit, `${lang} ${width} list: rows wrap inside their own box`)

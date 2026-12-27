@@ -1,10 +1,12 @@
-import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { REVEAL_ATTR, ensureTextAffordances, isClipped } from './textAffordances.ts'
 
 export type ProductNameRailProps = {
   name: string
   className?: string
   style?: CSSProperties
+  /** A floated badge for the first line's corner. A float cannot sit in a clamp box, so pass `style` with a height cap too. */
+  corner?: ReactNode
 }
 
 // Two readable lines, plain word wrap, no fixed row height.
@@ -29,7 +31,7 @@ export type ProductNameRailProps = {
 // hover, click/tap or long-press exactly like every other truncated cell,
 // and the row/card underneath keeps its own click when the name itself
 // fits and is not clipped.
-export default function ProductNameRail({ name, className = '', style }: ProductNameRailProps) {
+export default function ProductNameRail({ name, className = '', style, corner }: ProductNameRailProps) {
   const [clipped, setClipped] = useState(false)
   const railRef = useRef<HTMLSpanElement | null>(null)
 
@@ -62,7 +64,6 @@ export default function ProductNameRail({ name, className = '', style }: Product
       tabIndex={clipped ? 0 : undefined}
       role={clipped ? 'button' : undefined}
       style={{
-        ...style,
         display: '-webkit-box',
         WebkitLineClamp: 2,
         WebkitBoxOrient: 'vertical',
@@ -72,8 +73,10 @@ export default function ProductNameRail({ name, className = '', style }: Product
         whiteSpace: 'normal',
         wordBreak: 'break-word',
         overflowWrap: 'anywhere',
+        ...style,
       } as CSSProperties}
     >
+      {corner}
       {name}
     </span>
   )

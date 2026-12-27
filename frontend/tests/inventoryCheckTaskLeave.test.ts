@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { act } from 'react'
 import { APP_NAVIGATION_EVENT } from '../src/app/pathRouting.ts'
-import { countInput, createTasksWorld, open, pack, task, taskRowOf, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
+import { countInput, createTasksWorld, open, openTask, pack, task, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
 import { forgetDeviceDrafts } from './inventoryCheckDeviceDrafts.ts'
 
 // Leaving a task view (by a section chip, or by the hardware Back button) leaves the task: counts typed afterwards on Inventory belong to the plain list's key, never to the task's.
@@ -16,7 +16,7 @@ const reset = () => {
   forgetDeviceDrafts(); world.calls.length = 0; world.notices.length = 0; world.checks.clear()
   world.taskProducts.set('t1', [2, 4, 6, 8]); world.board = [task('t1', { picked_up_by: 'sok', mine: true, can_pickup: false, can_release: true })]
 }
-const openView = async () => { open('tasks'); const surface = await world.mount(); await surface.click(surface.find(node => node.getAttribute('data-task-open') !== null && taskRowOf(surface, 't1').contains(node), 'task row')); return surface }
+const openView = async () => { open('tasks'); const surface = await world.mount(); await openTask(surface, 't1'); return surface }
 const inTaskView = (surface: Surface) => surface.findAll(node => node.getAttribute('data-inventory-check-task-bar') !== null).length === 1
 const rowsShown = (surface: Surface) => surface.findAll(node => node.getAttribute('data-inventory-check-row') !== null).map(node => node.getAttribute('data-inventory-check-row'))
 

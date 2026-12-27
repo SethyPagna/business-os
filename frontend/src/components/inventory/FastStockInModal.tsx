@@ -11,6 +11,7 @@ import { ACTOR_GUARD_KEYS } from '../../api/branchRefusalLanguage.ts'
 import { createPortal } from 'react-dom'
 import { useApp } from '../../AppContext'
 import { canEditAcquisitionCosts, canViewAcquisitionCosts, omitUnauthorizedCatalogCosts } from '../../utils/acquisitionCostAccess.ts'
+import { canViewSupplier } from '../../utils/supplierAccess.ts'
 import { effectivePermissions } from '../../utils/permissions.ts'
 import { useProtectedCostEntry } from '../../utils/useProtectedCostEntry.ts'
 import type { SupplierChoice } from '../shared/SupplierPickerField.tsx'
@@ -1248,7 +1249,7 @@ export default function FastStockInModal({
   // ---- review ----
   const branchName = branchOptions.find((option) => String(option.value) === String(branchId))?.label || ''
   const reviewSummary = (() => {
-    const first = [branchName, supplier.supplierName.trim()].filter(Boolean).join(' · ')
+    const first = [branchName, mode === 'add' || canViewSupplier(user) ? supplier.supplierName.trim() : ''].filter(Boolean).join(' · ')
     if (!received.some((line) => line.mode === 'add')) return [first].filter(Boolean)
     const typedPaid = paidAmount.trim() === '' ? itemsTotal : Number(paidAmount)
     const amount = canViewCosts ? ` ${usdSymbol}${(Number.isFinite(typedPaid) ? typedPaid : itemsTotal).toFixed(2)}` : ''
@@ -1359,13 +1360,13 @@ export default function FastStockInModal({
     {/* The option sheet and the reasons manager are SIBLINGS of this backdrop:
         React bubbles synthetic events through portals, so a press inside them
         would otherwise ask the float to close (tests/overlayNestedFloatBubbling.test.ts). */}
-    <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={closeBackdropIfIdle}>
+    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={closeBackdropIfIdle}>
       <div
         ref={parentPanelRef}
         role="dialog"
         aria-modal="true"
         aria-label={sessionLabel}
-        className="modal-panel-safe flex w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-w-2xl sm:rounded-2xl dark:bg-gray-800"
+        className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-w-2xl sm:rounded-2xl dark:bg-gray-800"
         onClick={(event) => event.stopPropagation()}
       >
         <StockSessionHeader
@@ -1395,6 +1396,7 @@ export default function FastStockInModal({
                   setSupplier(next)
                   if (supplierRefused && next.supplierName.trim()) { setSupplierRefused(false); setLinesInvalidKey('') }
                 }}
+                showSupplier={mode === 'add' || canViewSupplier(user)}
                 supplierInvalid={invalidField === 'supplier' || (supplierRefused && !supplier.supplierName.trim())}
                 branchId={branchId}
                 onBranch={changeBranch}

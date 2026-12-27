@@ -93,7 +93,7 @@ for (const [name, source] of [['sale detail', saleDetail], ['return detail', ret
       assert.match(source, /<ProductNameRail name=\{productName\} \/>/, 'sale lines must delegate the complete name to the shared rail')
       assert.match(rail, /title=\{clipped \? name : undefined\}/, 'the full product name is available via title once clipped')
       assert.match(rail, /WebkitLineClamp: 2/, 'the product rail must expose two readable text lines')
-      assert.match(rail, />\s*\{name\}\s*<\/span>/, 'the rail must render the original full text')
+      assert.match(rail, />\s*\{corner\}\s*\{name\}\s*<\/span>/,'the rail must render the original full text')
       assert.doesNotMatch(source, /line-clamp-2[^\n]*product|data-sale-line-name=""[\s\S]{0,500}line-clamp-2/, 'the full product name must not be hidden by a visual clamp')
       const priceCell = source.slice(source.indexOf('data-sale-line-price=""'), source.indexOf('data-sale-line-total=""'))
       assert.match(priceCell, /<span className="inline-flex items-baseline gap-1">[\s\S]*?<span className="text-\[10px\]/, 'read-only price and discount share one compact line')

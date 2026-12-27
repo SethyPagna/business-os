@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import CheckCircle2 from 'lucide-react/dist/esm/icons/check-circle-2.js'
@@ -201,7 +202,7 @@ export default function CustomerGenderRestorationModal({ t, notify, user, onClos
         <div className="space-y-4">
           <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
             <p className="font-semibold">{tr('customer_gender_restore_session_refreshed', 'The secure session refreshed')}</p>
-            <p className="mt-1">{tr('customer_gender_restore_session_refreshed_help', 'The selected file was cleared and no new request will be sent. Close and reopen this tool, check saved status, then reselect the approved file to continue.')}</p>
+            <p className="mt-1"><Sentences text={tr('customer_gender_restore_session_refreshed_help', 'The selected file was cleared and no new request will be sent. Close and reopen this tool, check saved status, then reselect the approved file to continue.')} /></p>
           </div>
           <div className="flex justify-end">
             <button type="button" className="btn-secondary" onClick={onClose}>{tr('close', 'Close')}</button>
@@ -223,7 +224,7 @@ export default function CustomerGenderRestorationModal({ t, notify, user, onClos
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
           <div className="flex items-start gap-2">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <p>{tr('customer_gender_restore_help', 'Use only the approved restoration manifest. The app sends one bounded chunk at a time and changes customer gender only. Names, phones, addresses, membership, balances, notes, and dates are not displayed here or changed.')}</p>
+            <p><Sentences text={tr('customer_gender_restore_help', 'Use only the approved restoration manifest. The app sends one bounded chunk at a time and changes customer gender only. Names, phones, addresses, membership, balances, notes, and dates are not displayed here or changed.')} /></p>
           </div>
         </div>
 
@@ -258,13 +259,13 @@ export default function CustomerGenderRestorationModal({ t, notify, user, onClos
         ) : null}
 
         {busy ? <p role="status" className="text-sm font-medium text-blue-700 dark:text-blue-300">{currentChunk ? tr('customer_gender_restore_applying_chunk', 'Previewing and applying chunk {current} of {total}').replace('{current}', String(currentChunk)).replace('{total}', String(CUSTOMER_GENDER_RESTORATION_CHUNKS)) : tr('loading', 'Loading...')}</p> : null}
-        {error ? <div role="alert" className={unknown ? 'ui-notice is-warn py-2' : 'ui-error'}>{error}</div> : null}
-        {reversed.length ? <div role="alert" className="rounded-xl bg-amber-100 p-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">{tr('customer_gender_restore_reversed_stop', 'A completed chunk was undone. Use Records to redo it before continuing.')}</div> : null}
+        {error ? <div role="alert" className={unknown ? 'ui-notice is-warn py-2' : 'ui-error'}><Sentences text={error} /></div> : null}
+        {reversed.length ? <div role="alert" className="rounded-xl bg-amber-100 p-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"><Sentences text={tr('customer_gender_restore_reversed_stop', 'A completed chunk was undone. Use Records to redo it before continuing.')} /></div> : null}
 
         {manifest && !complete ? (
           <label className="flex items-start gap-2 text-sm text-slate-700 dark:text-slate-200">
             <input type="checkbox" className="mt-0.5" checked={confirmed} disabled={busy} onChange={(event) => setConfirmed(event.target.checked)} />
-            <span>{tr('customer_gender_restore_confirm', 'I confirm this is the approved manifest and want to apply the remaining chunks. Each chunk will be previewed again by the server before it is changed.')}</span>
+            <span><Sentences text={tr('customer_gender_restore_confirm', 'I confirm this is the approved manifest and want to apply the remaining chunks. Each chunk will be previewed again by the server before it is changed.')} /></span>
           </label>
         ) : null}
 

@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Locator, type Page, type Route, type TestInfo } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { ADMIN_ORIGIN, seedDeviceSettings } from './support/harness'
+import { shown } from './support/shown'
 import { ROLES, type RoleDef } from './support/roleMatrix'
 import { openAsRole, type RoleSession } from './support/roleSession'
 
@@ -155,11 +156,12 @@ async function employeeSubmits(browser: Browser, testInfo: TestInfo, world: Worl
   await expect(row(page, 11)).toBeVisible({ timeout: 30_000 })
   await row(page, 11).locator('[data-check-count]').fill(String(STOCK))
   await row(page, 12).locator('[data-check-count]').fill(String(world.counted12))
+  for (const reason of await page.locator('[data-check-reason]').all()) await reason.fill('Counted again')
   await page.locator('[data-selection-action="submit"]').click()
   await confirm(page, EN.inventory_check_submit)
   await expect.poll(() => world.submissions.length).toBe(1)
   expect(world.submissions[0].taskId, 'an ordinary count names no task').toBeUndefined()
-  await expect(page.getByText(EN.inventory_check_submitted_waiting).first()).toBeVisible()
+  await expect(page.getByText(shown(EN.inventory_check_submitted_waiting)).first()).toBeVisible()
   await session.close()
 }
 
@@ -263,7 +265,7 @@ test.describe('Count approval', () => {
     await page.locator('[data-count-approval="waiting"]').getByRole('button', { name: EN.inventory_check_task_approve, exact: true }).click()
     await expect(dialog(page)).toContainText('2 counted · 0 differ')
     await confirm(page, EN.inventory_check_task_approve)
-    await expect(page.getByText(EN.inventory_check_approved_nothing_to_set).first()).toBeVisible()
+    await expect(page.getByText(shown(EN.inventory_check_approved_nothing_to_set)).first()).toBeVisible()
     await expect(dialog(page)).toHaveCount(0)
     expect(world.sets).toHaveLength(0)
     await session.close()

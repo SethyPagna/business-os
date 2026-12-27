@@ -598,7 +598,12 @@ export interface HarnessOptions {
   observe?: readonly string[]
   /** Test-only mutation: given a source module (key relative to src/) and its raw text, returns the text to load. Used to prove a test fails when the fix is undone. */
   mutateSource?: (key: string, code: string) => string
+  /** Draw several sentences as the app does, numbered rows. Left off, a surface reads its words as written, so a test names a message by its words; sentencesShown.test.ts covers the numbering. */
+  numberedSentences?: boolean
 }
+
+const SENTENCES_MODULE = 'components/shared/Sentences.tsx'
+const PLAIN_SENTENCES = 'export default function Sentences(props) { return props.text ?? null }\n'
 
 function callingSourceModule(): string | null {
   for (const frame of (new Error().stack ?? '').split('\n').slice(2)) {
@@ -638,7 +643,10 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       // ws: false is what lets a test that forgets harness.close() still exit: hmr: false leaves Vite's WebSocket server listening on port 24678, and an open listener keeps the process alive for ever.
       server: { middlewareMode: true, hmr: false, ws: false, watch: null },
       optimizeDeps: { noDiscovery: true, include: [] },
-      plugins: [harnessPlugin(observed), ...(options.mutateSource ? [mutationPlugin(options.mutateSource)] : []), react(), transformDonePlugin()],
+      plugins: [harnessPlugin(observed), mutationPlugin((key, code) => {
+        const source = key === SENTENCES_MODULE && !options.numberedSentences ? PLAIN_SENTENCES : code
+        return options.mutateSource ? options.mutateSource(key, source) : source
+      }), react(), transformDonePlugin()],
     })
   } catch (error) {
     restoreGlobals()

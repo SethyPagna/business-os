@@ -1,7 +1,7 @@
 import { getHubDestinations, useHubSection } from '../shared/hubNavigation.ts'
 import { Suspense } from 'react'
 import BadgeDollarSign from 'lucide-react/dist/esm/icons/badge-dollar-sign.js'
-import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
+import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
 import HandCoins from 'lucide-react/dist/esm/icons/hand-coins.js'
 import BarChart3 from 'lucide-react/dist/esm/icons/bar-chart-3.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
@@ -69,7 +69,7 @@ export default function SalesHubPage() {
 
   const tabs: HubSectionDef[] = [
     { id: 'sales', label: trh('sales', 'Sales'), icon: BadgeDollarSign, hidden: !canSales, description: trh('hub_desc_sales_sales', 'Ring up and record sales') },
-    { id: 'returns', label: trh('returns', 'Returns'), icon: RotateCcw, hidden: !canReturns, description: trh('hub_desc_sales_returns', 'Process customer returns') },
+    { id: 'returns', label: trh('returns', 'Returns'), icon: Undo2, hidden: !canReturns, description: trh('hub_desc_sales_returns', 'Process customer returns') },
     { id: 'fees', label: trh('fees', 'Expenses'), icon: HandCoins, hidden: !canFees, description: trh('hub_desc_sales_fees', 'Track business expenses') },
     { id: 'reports', label: trh('reports', 'Reports'), icon: BarChart3, hidden: !canReports, description: trh('hub_desc_sales_reports', 'Sales, returns and expense reports') },
   ]

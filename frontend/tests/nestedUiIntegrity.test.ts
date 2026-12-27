@@ -80,7 +80,7 @@ const pagination = read('components/shared/PaginationControls.tsx')
 // Owner 14 Nov: one dense pager row on a phone. Back/Next keep their word from 400px up; below
 // that (320-375px phones) they are icon-only, with the translated word as tooltip and accessible
 // name, so the item range and page number still fit on the same row (button policy).
-assert.match(pagination, /const edgeTextClass = .whitespace-nowrap max-\[399px\]:hidden./, 'the word hides only below 400px')
+assert.match(pagination, /const edgeTextClass = compact \? 'whitespace-nowrap max-\[339px\]:hidden' : 'whitespace-nowrap max-\[399px\]:hidden'/, 'staff pagers keep the words from 340px; the public-shop pager hides them below 400px')
 for (const [name, from, to] of [
   ['compact range-as-page-size', '  if (compact && rangeAsPageSize)', '  if (compact)'],
 ] as const) {

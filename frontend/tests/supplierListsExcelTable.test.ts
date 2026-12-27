@@ -38,9 +38,9 @@ const src = (rel: string) => readFileSync(new URL(`../src/${rel}`, import.meta.u
 runTest('StockInInvoicesSection renders a real <table> with a header row on large screens', () => {
   const file = src('components/contacts/StockInInvoicesSection.tsx')
   // A desktop table block, hidden on phones, matching its AP sibling's split.
-  assert.match(file, /hidden max-w-full overflow-x-auto overscroll-x-contain rounded-xl border border-gray-200 dark:border-gray-700 md:block/)
-  assert.match(file, /<table className="w-full min-w-\[860px\] text-left text-xs tabular-nums">/)
-  assert.match(file, /<thead className="bg-gray-50 text-\[11px\] uppercase tracking-wide text-gray-500 dark:bg-gray-800 dark:text-gray-400">/)
+  assert.match(file, /list-frame hidden max-w-full overflow-x-auto overscroll-x-contain md:block/)
+  assert.match(file, /<table className="list-table w-full min-w-\[860px\] text-left text-xs tabular-nums">/)
+  assert.match(file, /<thead>/)
   // The row-per-invoice body, still opening the same detail float on click.
   assert.match(file, /<tbody>\s*\{invoices\.map\(\(group\) => \{/)
   assert.match(file, /onClick=\{\(\) => openGroup\(group\)\}/)

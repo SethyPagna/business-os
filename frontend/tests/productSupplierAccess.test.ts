@@ -94,14 +94,14 @@ test('PARITY: the frontend refuses exactly the saves the Worker refuses, on a sh
 
 test('TABLE: the Supplier column locks only for a user without the switch; the price lock is unchanged', () => {
   const supplier = PRODUCT_COLUMNS.find((column) => column.key === 'supplier')!
-  const selling = PRODUCT_COLUMNS.find((column) => column.key === 'selling')!
-  const barcode = PRODUCT_COLUMNS.find((column) => column.key === 'barcode')!
+  const price = PRODUCT_COLUMNS.find((column) => column.key === 'price')!
+  const stock = PRODUCT_COLUMNS.find((column) => column.key === 'stock')!
   assert.equal(isProductColumnLocked(supplier, { canEditPrices: true, canEditSupplier: true }), false)
   assert.equal(isProductColumnLocked(supplier, { canEditPrices: true, canEditSupplier: false }), true)
   assert.equal(isProductColumnLocked(supplier, { canEditPrices: false, canEditSupplier: true }), false, 'the price switch does not lock the supplier')
-  assert.equal(isProductColumnLocked(selling, { canEditPrices: false, canEditSupplier: true }), true)
-  assert.equal(isProductColumnLocked(selling, { canEditPrices: true, canEditSupplier: false }), false)
-  assert.equal(isProductColumnLocked(barcode, { canEditPrices: false, canEditSupplier: false }), false)
+  assert.equal(isProductColumnLocked(price, { canEditPrices: false, canEditSupplier: true }), true)
+  assert.equal(isProductColumnLocked(price, { canEditPrices: true, canEditSupplier: false }), false)
+  assert.equal(isProductColumnLocked(stock, { canEditPrices: false, canEditSupplier: false }), false)
   const cell = (lockTip?: string) => renderToStaticMarkup(React.createElement(ProductSupplierCell as React.ComponentType<Record<string, unknown>>, { supplier: 'Acme', lockTip, tr: (_k: string, f: string) => f }))
   assert.doesNotMatch(cell(undefined), /role="img"/, 'an editor sees no lock')
   assert.match(cell('No supplier permission'), /aria-label="No supplier permission"/)

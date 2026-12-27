@@ -16,6 +16,7 @@ import { fmtTime } from '../../utils/formatters'
 import { todayStr } from '../../utils/dateHelpers'
 import { buildEquation, revenueTerms, profitTerms } from '../../utils/statsFormulas'
 import Download from 'lucide-react/dist/esm/icons/download.js'
+import X from 'lucide-react/dist/esm/icons/x.js'
 // Pinned by tests/performanceLoadingUx.test.ts: this component must keep a
 // direct lucide-react/dist/esm/icons/layout-dashboard.js module import
 // (not the app-wide barrel) even though the icon itself isn't rendered here.
@@ -373,14 +374,14 @@ function DashboardListModal({ open, title, subtitle, closeLabel, onClose, childr
 }) {
   if (!open || typeof document === 'undefined') return null
   return createPortal((
-    <div className="modal-viewport-safe fixed inset-0 z-[1040] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" onClick={onClose}>
-      <div className="modal-panel-safe flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-lg sm:rounded-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0" onClick={(event) => event.stopPropagation()}>
+    <div className="modal-viewport-safe window-close-room fixed inset-0 z-[1040] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" onClick={onClose}>
+      <div className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-lg sm:rounded-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0" onClick={(event) => event.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700">
           <div className="min-w-0">
             <h2 className="font-bold text-gray-900 dark:text-white">{title}</h2>
             {subtitle ? <div className="mt-0.5 text-xs text-gray-400">{subtitle}</div> : null}
           </div>
-          <button type="button" onClick={onClose} className="flex h-8 w-8 shrink-0 items-center justify-center text-sm text-gray-400 hover:text-gray-600">{closeLabel}</button>
+          <button type="button" onClick={onClose} className="window-close" aria-label={closeLabel} title={closeLabel}><X className="h-5 w-5" aria-hidden="true" /></button>
         </div>
         <div className="modal-scroll divide-y divide-gray-100 dark:divide-gray-700">{children}</div>
       </div>
@@ -1082,7 +1083,7 @@ export default function Dashboard() {
     try {
       const data = await withLoaderTimeout(
         () => getDashboardApi().getDashboardStockAlerts({ state, page, pageSize: DASHBOARD_STOCK_ALERT_PAGE_SIZE }),
-        state === 'low' ? 'Low-stock alerts' : 'Out-of-stock alerts',
+        state === 'low' ? 'Low-stock alerts' : 'No-stock alerts',
         DASHBOARD_SUMMARY_TIMEOUT_MS,
       ) as { items?: unknown[]; page?: number; hasMore?: boolean } | null
       if (!isTrackedRequestCurrent(requestRef, requestId)) return null
@@ -1646,7 +1647,7 @@ export default function Dashboard() {
         { label: translateOr('products_total', 'Products'), value: summary?.product_count || 0 },
         { label: translateOr('in_stock', 'In stock'), value: summary?.in_stock_count || 0 },
         { label: translateOr('low_stock', 'Low stock'), value: lowStockCount },
-        { label: translateOr('out_of_stock', 'Out of stock'), value: outOfStockCount },
+        { label: translateOr('out_of_stock', 'No stock'), value: outOfStockCount },
         { label: translateOr('product_expiry_alerts', 'Expiry alerts'), value: summary?.expiring_count ?? summary?.expiring_products?.length ?? 0 },
       ],
     },
@@ -1664,7 +1665,7 @@ export default function Dashboard() {
         { label: translateOr('stock_value', 'Stock value'), value: fmtUSD(aStockValue) },
         { label: translateOr('avg_value_per_product', 'Avg value / product'), value: fmtUSD(aAvgStockValue) },
         { label: translateOr('low_stock', 'Low stock'), value: lowStockCount },
-        { label: translateOr('out_of_stock', 'Out of stock'), value: outOfStockCount },
+        { label: translateOr('out_of_stock', 'No stock'), value: outOfStockCount },
       ],
     }] : []),
     {
@@ -2426,7 +2427,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
         {/* Out Of Stock */}
         <div className="card flex flex-col">
           <div className="p-3 sm:p-4 border-b border-gray-100 dark:border-gray-700 flex items-center justify-between">
-            <h2 className="font-semibold text-gray-900 dark:text-white">{t('out_of_stock') || 'Out of stock'}</h2>
+            <h2 className="font-semibold text-gray-900 dark:text-white">{t('out_of_stock') || 'No stock'}</h2>
             {outOfStockCount > 0 && (
               <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-medium text-red-700 dark:bg-red-900/30 dark:text-red-300">{outOfStockCount}</span>
             )}
@@ -2730,14 +2731,14 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
       </DashboardListModal>
 
       {recentSaleDetail && typeof document !== 'undefined' ? createPortal((
-        <div className="modal-viewport-safe fixed inset-0 z-[1050] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" onClick={() => setRecentSaleDetail(null)}>
-          <div className="modal-panel-safe flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-sm sm:rounded-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0" onClick={(event) => event.stopPropagation()}>
+        <div className="modal-viewport-safe window-close-room fixed inset-0 z-[1050] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" onClick={() => setRecentSaleDetail(null)}>
+          <div className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-sm sm:rounded-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0" onClick={(event) => event.stopPropagation()}>
             <div className="flex items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700">
               <div>
                 <h2 className="font-bold text-gray-900 dark:text-white">{t('sale') || 'Sale'}</h2>
                 <div className="detail-scroll-text mt-0.5 max-w-56 text-xs text-gray-400">{recentSaleDetail.receipt_number || `#${recentSaleDetail.id}`}</div>
               </div>
-              <button onClick={() => setRecentSaleDetail(null)} className="text-gray-400 hover:text-gray-600 text-sm w-8 h-8 flex items-center justify-center">{closeLabel}</button>
+              <button type="button" onClick={() => setRecentSaleDetail(null)} className="window-close" aria-label={closeLabel} title={closeLabel}><X className="h-5 w-5" aria-hidden="true" /></button>
             </div>
             <div className="modal-scroll grid grid-cols-2 gap-2 p-4">
               {([
@@ -2784,8 +2785,8 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
           covering the screen the moment any wrapper gains a transform. The
           shared Modal and InfoHint already portal for exactly this reason. */}
       {productDetail && createPortal(
-        <div className="modal-viewport-safe fixed inset-0 z-[1050] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" onClick={() => setProductDetail(null)}>
-          <div className="modal-panel-safe flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-sm sm:rounded-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0" onClick={e=>e.stopPropagation()}>
+        <div className="modal-viewport-safe window-close-room fixed inset-0 z-[1050] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" onClick={() => setProductDetail(null)}>
+          <div className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-sm sm:rounded-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0" onClick={e=>e.stopPropagation()}>
             <div className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700">
               <div className="min-w-0 flex-1">
                 <h2 className="font-bold text-gray-900 dark:text-white">
@@ -2795,7 +2796,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
                 </h2>
                 <div className="break-words text-xs text-gray-400 mt-0.5">{productDetail.product_name || productDetail.name}</div>
               </div>
-              <button onClick={() => setProductDetail(null)} className="text-gray-400 hover:text-gray-600 text-sm w-8 h-8 flex items-center justify-center">{closeLabel}</button>
+              <button type="button" onClick={() => setProductDetail(null)} className="window-close" aria-label={closeLabel} title={closeLabel}><X className="h-5 w-5" aria-hidden="true" /></button>
             </div>
             <div className="p-4 space-y-3 overflow-y-auto">
               <div className="grid grid-cols-2 gap-2">
@@ -2803,7 +2804,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
                   productDetail.insightType === 'low_stock' || productDetail.insightType === 'out_of_stock'
                     ? [
                         { label: translateOr('current_stock', 'Current stock'), value: `${productDetail.stock_quantity || 0} ${productDetail.unit || ''}`.trim(), cls:'text-blue-600', bg:'bg-blue-50 dark:bg-blue-900/20' },
-                        { label: translateOr('stock_status', 'Stock status'), value: productDetail.insightType === 'low_stock' ? translateOr('low_stock', 'Low stock') : translateOr('out_of_stock', 'Out of stock'), cls: productDetail.insightType === 'low_stock' ? 'text-amber-600' : 'text-red-600', bg: productDetail.insightType === 'low_stock' ? 'bg-amber-50 dark:bg-amber-900/20' : 'bg-red-50 dark:bg-red-900/20' },
+                        { label: translateOr('stock_status', 'Stock status'), value: productDetail.insightType === 'low_stock' ? translateOr('low_stock', 'Low stock') : translateOr('out_of_stock', 'No stock'), cls: productDetail.insightType === 'low_stock' ? 'text-amber-600' : 'text-red-600', bg: productDetail.insightType === 'low_stock' ? 'bg-amber-50 dark:bg-amber-900/20' : 'bg-red-50 dark:bg-red-900/20' },
                         { label: translateOr('low_stock_threshold', 'Low threshold'), value: effectiveLowStockThreshold(lowStockConfig, productDetail.low_stock_threshold), cls:'text-slate-700 dark:text-slate-200', bg:'bg-slate-100 dark:bg-slate-800' },
                         { label: translateOr('out_of_stock_threshold', 'Out threshold'), value: productDetail.out_of_stock_threshold ?? 0, cls:'text-slate-700 dark:text-slate-200', bg:'bg-slate-100 dark:bg-slate-800' },
                       ]
@@ -2852,14 +2853,14 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
 
       {/* Customer detail modal -- portaled, see the product detail note. */}
       {customerDetail && createPortal(
-        <div className="modal-viewport-safe fixed inset-0 z-[1050] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" onClick={() => setCustomerDetail(null)}>
-          <div className="modal-panel-safe flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-sm sm:rounded-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0" onClick={e=>e.stopPropagation()}>
+        <div className="modal-viewport-safe window-close-room fixed inset-0 z-[1050] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" onClick={() => setCustomerDetail(null)}>
+          <div className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-sm sm:rounded-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0" onClick={e=>e.stopPropagation()}>
             <div className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700">
               <div className="min-w-0 flex-1">
                 <h2 className="font-bold text-gray-900 dark:text-white">{t('customer_details')}</h2>
                 <div className="detail-scroll-text text-xs text-gray-400 mt-0.5">{customerDetail.customer_name || t('walk_in') || 'General'}</div>
               </div>
-              <button onClick={() => setCustomerDetail(null)} className="text-gray-400 hover:text-gray-600 text-sm w-8 h-8 flex items-center justify-center">{closeLabel}</button>
+              <button type="button" onClick={() => setCustomerDetail(null)} className="window-close" aria-label={closeLabel} title={closeLabel}><X className="h-5 w-5" aria-hidden="true" /></button>
             </div>
             <div className="p-4 space-y-3 overflow-y-auto">
               <div className="grid grid-cols-2 gap-2">
@@ -2901,14 +2902,14 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
       )}
       {/* KPI drill panel -- portaled, see the product detail note. */}
       {kpiDetail && createPortal(
-        <div className="modal-viewport-safe fixed inset-0 z-[1050] flex items-end justify-center bg-black/50 sm:items-center" onClick={() => setKpiDetail(null)}>
-          <div className="modal-panel-safe flex w-full flex-col rounded-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-sm" onClick={(event) => event.stopPropagation()}>
+        <div className="modal-viewport-safe window-close-room fixed inset-0 z-[1050] flex items-end justify-center bg-black/50 sm:items-center" onClick={() => setKpiDetail(null)}>
+          <div className="modal-panel-safe window-close-above flex w-full flex-col rounded-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-sm" onClick={(event) => event.stopPropagation()}>
             <div className="flex items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700">
               <div>
                 <h2 className="font-bold text-gray-900 dark:text-white">{kpiDetail.label}</h2>
                 <p className="text-xs text-gray-400 mt-1">{kpiDetail.sub ?? periodShort}</p>
               </div>
-              <button onClick={() => setKpiDetail(null)} className="text-gray-400 hover:text-gray-600 text-sm w-8 h-8 flex items-center justify-center">{closeLabel}</button>
+              <button type="button" onClick={() => setKpiDetail(null)} className="window-close" aria-label={closeLabel} title={closeLabel}><X className="h-5 w-5" aria-hidden="true" /></button>
             </div>
             <div className="modal-scroll p-4 space-y-2">
               {Array.isArray(kpiDetail.details) && kpiDetail.details.length ? kpiDetail.details.map((row, index) => (

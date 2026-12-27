@@ -4,6 +4,7 @@
 // is final, is idempotent, and is refused for the wrong person, the wrong product and the wrong moment.
 //
 // Run: node scripts/test-inventory-check-submissions-http.cjs
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -82,7 +83,7 @@ async function send(route, method, url, body, actor = ADMIN) {
 }
 const products = (query = '', actor = ADMIN) => send(productsRoute, 'GET', `/${query ? `?${query}` : ''}`, undefined, actor)
 const sessions = (method, url, body, actor = ADMIN) => send(sessionsRoute, method, url, body, actor)
-const submit = (lines, over = {}, actor = COUNTER) => sessions('POST', '/submissions', { branchId: 1, requestId: 'submit-request-01', lines, ...over }, actor)
+const submit = (lines, over = {}, actor = COUNTER) => sessions('POST', '/submissions', explained({ branchId: 1, requestId: 'submit-request-01', lines, ...over }), actor)
 const physical = () => ['products', 'product_batches', 'branch_stock', 'branch_batch_stock', 'damaged_stock_lots', 'sales', 'sale_items', 'inventory_movements', 'audit_logs'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row })))
 const metadata = () => ['inventory_check_sessions', 'inventory_check_items', 'inventory_check_events'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row })))
 const counts = () => metadata().map(rows => rows.length)

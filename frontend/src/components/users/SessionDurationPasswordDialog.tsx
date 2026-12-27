@@ -1,4 +1,5 @@
 import ConfirmDialog from '../shared/ConfirmDialog.tsx'
+import Sentences from '../shared/Sentences.tsx'
 
 type Translate = (key: string, fallback: string) => string
 
@@ -62,7 +63,7 @@ export default function SessionDurationPasswordDialog({
             onSubmit()
           }}
         />
-        {error ? <p role="alert" className="ui-error">{error}</p> : null}
+        {error ? <p role="alert" className="ui-error"><Sentences text={error} /></p> : null}
       </div>
     </ConfirmDialog>
   )

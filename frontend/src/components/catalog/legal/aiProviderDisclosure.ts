@@ -57,6 +57,15 @@ export const AI_PROVIDER_DISCLOSURE: Readonly<Record<string, ProviderDisclosure>
     },
     policyUrl: 'https://ai.google.dev/gemini-api/terms',
   },
+  // Read 25 Dec 2026: retention from the policyUrl; training from privacy.claude.com article 7996868.
+  anthropic: {
+    displayName: 'Anthropic Claude',
+    retention: {
+      en: 'Anthropic, the maker of Claude, deletes API inputs and outputs within 30 days. It keeps them longer only to enforce its Usage Policy or to comply with the law, and does not train its models on them unless the account opts in.',
+      km: 'Anthropic ដែលជាអ្នកបង្កើត Claude លុបទិន្នន័យបញ្ចូល និងលទ្ធផលតាម API ក្នុងរយៈពេល ៣០ ថ្ងៃ។ វារក្សាទុកយូរជាងនេះតែដើម្បីអនុវត្តគោលការណ៍ប្រើប្រាស់របស់ខ្លួន ឬដើម្បីគោរពច្បាប់ប៉ុណ្ណោះ ហើយមិនប្រើទិន្នន័យទាំងនោះដើម្បីបង្ហាត់គំរូទេ លុះត្រាតែគណនីយល់ព្រម។',
+    },
+    policyUrl: 'https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data',
+  },
 }
 
 export type AiProviderState =
@@ -113,27 +122,52 @@ export function fillAiProviderTemplate(template: string, state: AiProviderState,
 }
 
 /**
- * What the visitor agreed to is stored per browser (localStorage) and per consent version. Change
- * AI_CONSENT_VERSION whenever the assistant's disclosure wording or a provider's terms change: the stored
- * value then no longer matches and the panel asks once more.
+ * What the visitor agreed to is stored per browser (localStorage): the consent version and the ids of the
+ * companies named to them ("ai-2026-12-25|google,groq"). A company added later was not agreed to, so the panel
+ * asks once more. Change AI_CONSENT_VERSION whenever the disclosure wording or a provider's terms change.
  */
-export const AI_CONSENT_VERSION = 'ai-2026-11-20'
+export const AI_CONSENT_VERSION = 'ai-2026-12-25'
 export const AI_CONSENT_STORAGE_KEY = 'business-os-portal-ai-consent-v1'
 
 type AiConsentStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
-export function aiConsentGiven(store: AiConsentStore | null): boolean {
+const namedIds = (state: AiProviderState): string[] => (state.kind === 'named' ? state.providers.map((provider) => provider.id).sort() : [])
+
+/** The company ids of a stored answer to this version; null when there is none (or storage is blocked). */
+function agreedIds(store: AiConsentStore | null): string[] | null {
   try {
-    return store?.getItem(AI_CONSENT_STORAGE_KEY) === AI_CONSENT_VERSION
+    const [version, ids] = (store?.getItem(AI_CONSENT_STORAGE_KEY) || '').split('|')
+    return version === AI_CONSENT_VERSION && ids !== undefined ? ids.split(',') : null
   } catch {
     // Private windows and "block site data" browsers throw on access; the visitor is asked again.
-    return false
+    return null
   }
 }
 
-export function saveAiConsent(store: AiConsentStore | null, on: boolean): void {
+/** While the companies are not known, only an answer that was itself given without names counts: a company may have been added. */
+export function aiConsentGiven(store: AiConsentStore | null, state: AiProviderState = { kind: 'unknown' }): boolean {
+  const agreed = agreedIds(store)
+  if (agreed === null) return false
+  return state.kind === 'unknown' ? agreed[0] === '' : namedIds(state).every((id) => agreed.includes(id))
+}
+
+/** The visitor agreed, but not to every company named now. */
+export function aiConsentOutdated(store: AiConsentStore | null, state: AiProviderState): boolean {
+  return agreedIds(store) !== null && !aiConsentGiven(store, state)
+}
+
+// The ids named at the last agreement of this page, for a browser that stores nothing.
+let namedInMemory: string[] = []
+
+/** The companies to send with a question; empty when the visitor agreed to the general wording only. */
+export function aiAgreedProviders(store: AiConsentStore | null): string[] {
+  return (agreedIds(store) ?? namedInMemory).filter(Boolean)
+}
+
+export function saveAiConsent(store: AiConsentStore | null, on: boolean, state: AiProviderState = { kind: 'unknown' }): void {
+  namedInMemory = on ? namedIds(state) : []
   try {
-    if (on) store?.setItem(AI_CONSENT_STORAGE_KEY, AI_CONSENT_VERSION)
+    if (on) store?.setItem(AI_CONSENT_STORAGE_KEY, `${AI_CONSENT_VERSION}|${namedIds(state).join(',')}`)
     else store?.removeItem(AI_CONSENT_STORAGE_KEY)
   } catch {
     // Storage blocked: the in-memory flag still gates Send for this page.

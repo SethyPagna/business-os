@@ -838,6 +838,10 @@ async function handlePasswordChange(c: Ctx, options: { requireCurrent: boolean; 
   if (options.requireSelf && Number(actor?.id || 0) !== Number(targetId || 0)) {
     return c.json({ success: false, error: 'Use the administrator password-reset action for another account' }, 403)
   }
+  // Your own password needs the old one, or another administrator: a session left open must not be enough to take the account over.
+  if (options.requireAdminControl && Number(actor?.id || 0) === Number(targetId || 0)) {
+    return c.json({ success: false, error: 'Current password required', code: 'current_password_required' }, 400)
+  }
   const targetSecurity = await getUserSecurityContext(c, targetId)
   if (!targetSecurity) return c.json({ success: false, error: 'User not found' }, 404)
   if (!canManageTarget(actor, targetSecurity)) return c.json({ success: false, error: 'Cannot manage another admin account' }, 403)

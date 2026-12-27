@@ -88,7 +88,7 @@ function actual(file: string, name: string, env: Record<string, unknown>) {
 }
 
 const sales = fs.readFileSync(new URL('../src/components/sales/Sales.tsx', import.meta.url), 'utf8')
-assert.match(sales, /unpaid \|\| \(!retryRequest && directMutationRefusedBeforeWrite\(error\)\)\) \{\s*savePendingBulkRequest\(null\)\s*void loadSales\(true\)/, 'bulk status releases a refused first send and reloads the rows it was built from')
+assert.match(sales, /unpaid \|\| retired \|\| \(!retryRequest && directMutationRefusedBeforeWrite\(error\)\)\) \{\s*savePendingBulkRequest\(null\)\s*void loadSales\(true\)/, 'bulk status releases a refused first send and reloads the rows it was built from')
 assert.match(sales, /cancelled \|\| \(!retryRequest && directMutationRefusedBeforeWrite\(error\)\)\) \{\s*savePendingBulkFieldRequest\(null\)\s*setBulkChangePrompt\(null\)\s*void loadSales\(true\)/, 'driver, customer and payment-method group changes release a refused first send and close the stale group dialog')
 const modal = fs.readFileSync(new URL('../src/components/sales/SaleDetailModal.tsx', import.meta.url), 'utf8')
 assert.match(modal, /if \(settlementVersionRef\.current === version \|\| paymentEntryOpen \|\| statusSaving \|\| pendingStatus\) return/, 'an opened, saving or pending payment keeps its reviewed version')

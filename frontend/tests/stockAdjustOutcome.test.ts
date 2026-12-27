@@ -30,6 +30,8 @@ assert.equal(stockFailureText({ code: 'stock_session_query_budget_exceeded', mes
 assert.equal(stockFailureText({ code: 'vendor_unknown', message: 'Original error' }, (_key, fallback) => fallback, 'Fallback'), 'Original error')
 assert.equal(stockFailureText({ code: 'stock_session_query_budget_exceeded', message: 'Saved Worker English' }, (_key, fallback) => fallback, 'Fallback'), 'Saved Worker English')
 let failed = 0
+// A plain Set that lost its race answers stock_conflict: the stock screens say it in the reader's language, not in the server's English.
+assert.equal(stockFailureText({ code: 'stock_conflict', message: 'Stock changed while this was being saved.' }, (key, fallback) => key === 'stock_changed_retry' ? 'ខ្មែរ' : fallback, 'Fallback'), 'ខ្មែរ')
 assert.equal(stockFailureText({ code: 'stock_receipt_unavailable' }, (key, fallback) => key === 'stock_receipt_unavailable' ? 'ខ្មែរ' : fallback, 'Fallback'), 'ខ្មែរ')
 assert.equal(classifyStockAdjustFailure({ code: 'stock_receipt_unavailable', status: 503 }).retryable, true)
 function runTest(name: string, fn: () => void): void {

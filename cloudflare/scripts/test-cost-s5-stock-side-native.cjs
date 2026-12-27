@@ -53,14 +53,14 @@ const ignoreConfigFlag = /^Version\s+(?:[6-9]|\d{2,})\./.test(tscVersion) ? ' --
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cost-s5-'))
 try {
   execSync(
-    `npx tsc "${path.join(cloudflareRoot, 'src', 'lib', 'stockRevert.ts')}" --outDir "${tmpDir}" --rootDir "${path.join(cloudflareRoot, 'src', 'lib')}" ` +
+    `npx tsc "${path.join(cloudflareRoot, 'src', 'lib', 'stockRevert.ts')}" --outDir "${tmpDir}" --rootDir "${path.join(cloudflareRoot, 'src')}" ` +
       `--module commonjs --target es2022 --moduleResolution node --esModuleInterop --skipLibCheck --noEmitOnError false${ignoreConfigFlag}`,
     { cwd: cloudflareRoot, stdio: 'pipe' },
   )
 } catch (err) {
-  if (!fs.existsSync(path.join(tmpDir, 'stockRevert.js'))) throw err
+  if (!fs.existsSync(path.join(tmpDir, 'lib', 'stockRevert.js'))) throw err
 }
-const revert = require(path.join(tmpDir, 'stockRevert.js'))
+const revert = require(path.join(tmpDir, 'lib', 'stockRevert.js'))
 const FREE_GOODS_NOTE = 'Free goods (no cost)'
 const actor = { userId: 7, userName: 'tester' }
 const redirectNone = () => null

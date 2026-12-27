@@ -68,8 +68,8 @@ export default function UserDetailSheet({ user, roles, canManage, canRecoverOtp,
   const rowData = buildRowData(user, role, t)
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" onClick={onClose}>
-      <div className="flex max-h-modal-85 w-full max-w-md flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:rounded-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0" onClick={(event) => event.stopPropagation()}>
+    <div className="window-close-room fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" onClick={onClose}>
+      <div className="window-close-above flex max-h-modal-85 w-full max-w-md flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:rounded-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0" onClick={(event) => event.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-blue-100 text-lg font-bold text-blue-600 dark:bg-blue-900/40 dark:text-blue-300">
@@ -83,7 +83,7 @@ export default function UserDetailSheet({ user, roles, canManage, canRecoverOtp,
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center text-gray-400 hover:text-gray-600 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11"
+            className="window-close"
             aria-label={translateLabel(t, 'close', 'Close')}
           >
             <X className="h-4 w-4" />

@@ -91,7 +91,7 @@ try {
   assert.equal(bare.findAll((node) => node.tagName === 'BUTTON' && /^Add$/.test(node.textContent.trim())).length, 0)
 
   // ---- D2: the stock label follows the owner's switch ----
-  const stockWords = /In Stock|Low Stock|Out of Stock/
+  const stockWords = /In Stock|Low Stock|No Stock/
   for (const status of ['in_stock', 'low_stock', 'out_of_stock']) {
     const off = await mountFlyout({ view: { ...baseView, status, showStockStatus: false } })
     assert.doesNotMatch(off.text(), stockWords, `${status}: stock wording is hidden when showStockStatus is false`)

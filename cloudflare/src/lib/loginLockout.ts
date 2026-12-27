@@ -50,6 +50,12 @@ export function perNetworkLockoutKey(key: string, ip: string | null | undefined)
   return `${lockoutKey(key)}@${ip ? clientNetworkKey(String(ip)) : 'unknown'}`
 }
 
+// Wrong sign-in codes, counted on their own. The two keys above are cleared by a right password, so typing the password again between codes would
+// start the wait anew; this one is cleared by a finished sign-in only.
+export function otpLockoutKey(userId: number | string): string {
+  return `#otp:${Number(userId)}`
+}
+
 function computeWaitSeconds(failedCount: number): number {
   if (failedCount <= FREE_ATTEMPTS) return 0
   const doublings = failedCount - FREE_ATTEMPTS - 1

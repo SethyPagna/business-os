@@ -77,6 +77,7 @@ await browser.run('PASS Inventory pinned controls: [Search][Scan][Filters] only,
       await browser.mouseClick('[data-filter-menu-section="sort"] [role="option"]:nth-of-type(3)')
       await browser.waitFor('sort chosen', async () => await browser.evaluate(`${output}.filters.sortBy === 'stock' && ${output}.filters.sortDirection === 'desc'`) ? true : null)
       assert.equal(await browser.evaluate(filtersTitle), `${pack.filters} (2)`, 'a non-default Sort counts in the Filters badge, next to the chosen brand')
+      await browser.pause(300) // the menu places itself again after a pick
       await browser.mouseClick('[data-filter-menu-section="sort"] [role="option"]:nth-of-type(1)')
       await browser.waitFor('default sort restored', async () => await browser.evaluate(`${output}.filters.sortBy === 'name' && ${output}.filters.sortDirection === 'asc'`) ? true : null)
       assert.equal(await browser.evaluate(filtersTitle), `${pack.filters} (1)`, 'the default Sort adds nothing to the badge')
@@ -97,7 +98,7 @@ await browser.run('PASS Inventory pinned controls: [Search][Scan][Filters] only,
     await browser.waitFor('Enter submits', async () => await browser.evaluate(`${output}.submitted.length === 1`) ? true : null)
     assert.deepEqual(await browser.evaluate(`${output}.submitted`), ['Synthetic query'], 'Enter hands the box text to the page as a scan')
   }
-  for (const [session, expected] of [['false', 4], ['true', 3]] as const) {
+  for (const [session, expected] of [['false', 5], ['true', 4]] as const) { // the All row included
     await browser.open(390, `lang=en&session=${session}`, `document.querySelector('#inventory-check-search')`, 480)
     await browser.mouseClick('[data-inventory-check-search-row] button[title$="(1)"]')
     await browser.waitFor('filter menu', async () => await browser.evaluate(`document.querySelector('[data-filter-menu-section="checkState"]') !== null`) ? true : null)

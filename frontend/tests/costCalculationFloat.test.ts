@@ -201,6 +201,7 @@ function renderBreakdown(payload: unknown, canViewCosts = true): string {
   const mockedRequire = (id: string): any => {
     if (id === 'react') return { ...React, useState: () => [states[stateIndex++], () => {}], useEffect: () => {}, useRef: () => ({ current: true }) }
     if (id === 'react/jsx-runtime') return require(id)
+    if (id.endsWith('/Sentences.tsx')) return { __esModule: true, default: ({ text }: { text?: unknown }) => text ?? null }
     if (id.includes('AppContext')) return { useApp: () => ({ user }) }
     if (id.includes('acquisitionCostAccess')) return acquisitionCostAccess
     if (id.includes('permissions')) return permissions

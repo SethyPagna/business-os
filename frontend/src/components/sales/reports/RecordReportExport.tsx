@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ReportSlotsContext } from './reportSlots.ts'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import FileSpreadsheet from 'lucide-react/dist/esm/icons/file-spreadsheet.js'
 import Printer from 'lucide-react/dist/esm/icons/printer.js'
@@ -53,11 +54,13 @@ export default function RecordReportExport({ exporter, p, kind }: {
  exporter: ReturnType<typeof useRecordReportExporter>; p: ReportViewProps; kind: RecordExportKind
 }) {
   const [limit, setLimit] = useState(250)
+ const [previewColumns, setPreviewColumns] = useState<HTMLElement | null>(null)
   const completed = exporter.document, tr = p.tr
   return <>
     {exporter.busy ? <div aria-busy="true" aria-label={tr('rpt_export_preparing', 'Preparing the complete report…')}><Skeleton rows={4} /></div> : null}
     {completed ? <Modal title={`${tr('rpt_export_preview', 'Export preview')} · ${countLabel(completed.rowCount, kind === 'returns' ? REPORT_NOUNS.return : REPORT_NOUNS.expense, tr)}`}
       onClose={exporter.close} size="xl" unsavedChanges="read-only" headerExtra={<span className="flex shrink-0 items-center">
+        <span ref={setPreviewColumns} />
         <InfoHint label={tr('rpt_export_preview', 'Export preview')} text={kind === 'returns'
           ? tr('rpt_export_money_note', 'Excel amounts are in USD. Preview and print use the selected currency.') : `${tr('currency', 'Currency')} · USD / KHR`} />
         <button type="button" className={toolbarIconButtonClassName} aria-label={tr('export_csv', 'Export CSV')} title={tr('export_csv', 'Export CSV')} onClick={exporter.csv}><Download className="h-4 w-4" aria-hidden="true" /></button>
@@ -66,9 +69,11 @@ export default function RecordReportExport({ exporter, p, kind }: {
       </span>}>
       <div data-reports-fold className="min-w-0">
         <p className="mb-2 text-xs">{[completed.subtitle, ...completed.metadata].join(' · ')}</p>
-        <ReportTable surfaceKey={`reports-${kind}-export`} columns={completed.columns} rows={completed.rows.slice(0, limit)} rowKey={row => String(row.id)}
-          style="excel" fmtMoney={completed.fmtMoney} labels={tableLabels(tr)} totalsRow={completed.totals} maxHeight="calc(50 * var(--app-vh))"
-          footer={completed.rowCount > limit ? <Button size="sm" className="min-h-11 min-w-11" variant="secondary" onClick={() => setLimit(n => n + 250)}>{tr('load_more', 'Load more')} ({fmtInt(Math.min(limit, completed.rowCount))}/{fmtInt(completed.rowCount)})</Button> : null} />
+        <ReportSlotsContext.Provider value={{ columns: previewColumns }}>
+          <ReportTable surfaceKey={`reports-${kind}-export`} columns={completed.columns} rows={completed.rows.slice(0, limit)} rowKey={row => String(row.id)}
+            style="excel" fmtMoney={completed.fmtMoney} labels={tableLabels(tr)} totalsRow={completed.totals} maxHeight="calc(50 * var(--app-vh))"
+            footer={completed.rowCount > limit ? <Button size="sm" className="min-h-11 min-w-11" variant="secondary" onClick={() => setLimit(n => n + 250)}>{tr('load_more', 'Load more')} ({fmtInt(Math.min(limit, completed.rowCount))}/{fmtInt(completed.rowCount)})</Button> : null} />
+        </ReportSlotsContext.Provider>
       </div>
     </Modal> : null}
   </>

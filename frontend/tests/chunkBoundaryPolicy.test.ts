@@ -63,6 +63,9 @@ const boundaries: Array<[string, string]> = [
   ['components/shared/ResolveGrid.tsx', 'resolve-grid'],
   ['components/shared/ResolveModal.tsx', 'resolve-grid'],
   ['components/shared/InfoHint.tsx', 'shared-ui'],
+  // The hint pop-up draws numbered sentences; left to the shared catch-all the component closes an app-shared / shared-ui cycle.
+  ['components/shared/Sentences.tsx', 'shared-ui'],
+  ['utils/sentences.ts', 'shared-ui'],
   ['components/shared/TruncatedText.tsx', 'shared-ui'],
   ['components/shared/AlphaIndexRail.tsx', 'shared-ui'],
   ['utils/alphaRail.ts', 'shared-ui'],

@@ -99,7 +99,7 @@ runTest('shift counts: the riel field is marked and the submit row blocked; a st
 })
 
 runTest('cancel lost fee: 39,950 riel blocks the confirm and is marked inline', () => {
-  const cancel = load('../src/components/sales/CancelSaleFields.tsx', { saleStatusResolution: require('../src/utils/saleStatusResolution.ts') })
+  const cancel = load('../src/components/sales/CancelSaleFields.tsx', { saleStatusResolution: require('../src/utils/saleStatusResolution.ts'), fieldMarks: load('../src/components/shared/fieldMarks.tsx', {}) })
   const { cancelFieldsComplete, EMPTY_CANCEL_FIELDS } = cancel
   const ready = { ...EMPTY_CANCEL_FIELDS, cancel_reason: 'mistake' as const }
   assert.equal(cancelFieldsComplete({ ...ready, cancel_fee_khr: '39950' }), false)

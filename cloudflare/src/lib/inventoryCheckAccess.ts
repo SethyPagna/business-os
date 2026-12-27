@@ -42,6 +42,9 @@ export function canApproveInventoryCountTasks(user: PermissionUser): boolean {
   return getInventoryCheckAccess(user).canView && hasPermission(user, 'inventory_check_approve')
 }
 
+/** The own-count rule (a person does not approve what they counted while another approver exists) holds for everyone but an administrator (owner, 25 Dec 2026). */
+export const ownCountBars = (user: PermissionUser): boolean => !isAdminControlUser(user)
+
 /**
  * Issuing count tasks, closing any task and handing back someone else's pickup is its own extra of the count sessions (owner, 18 Nov 2026): off unless granted, admins always pass, and it never implies counting.
  * It needs the count grant too: every writer does, so a role with the extra and no count grant would be offered what the Worker refuses.

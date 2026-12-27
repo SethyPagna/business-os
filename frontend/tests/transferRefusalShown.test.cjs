@@ -173,7 +173,7 @@ async function main() {
   }
   assert.match(inventory, /notify\(error instanceof Error \? error\.message : tr\('stock_transfer_failed', 'Stock transfer failed'\), 'error'\)/,
     'the Inventory submit handler notifies the localized message it was rethrown with')
-  assert.match(inventory, /\{transferRetryError \? <p className="ui-error mt-1">\{transferRetryError\}<\/p> : null\}/)
+  assert.match(inventory, /\{transferRetryError \? <p className="ui-error mt-1"><Sentences text=\{transferRetryError\} \/><\/p> : null\}/)
 
   // 5. Control: an unrelated server error is shown as sent, never swapped for
   //    a transfer sentence.

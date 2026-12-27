@@ -354,7 +354,6 @@ function everyTsxFile(): string[] {
 // may shrink, never grow: a new file appearing here is a new `70vh` that will
 // measure the "chrome hidden" viewport on an iPhone.
 const RAW_VH_ALLOWLIST = new Set([
-  'components/shared/AvailabilityFilterOptions.tsx',
   'components/shared/BackgroundImportTracker.tsx',
   'components/shared/FilterMenu.tsx',
   'components/shared/ImageGalleryLightbox.tsx',

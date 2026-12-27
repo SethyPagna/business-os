@@ -40,7 +40,7 @@ export function buildIssuesFilterSection({
   }
 
   const issueLabels: Record<typeof ISSUE_KEYS[number], string> = {
-    out_of_stock: T('out_of_stock', 'Out of Stock'),
+    out_of_stock: T('out_of_stock', 'No Stock'),
     no_image: T('no_image', 'No Image'),
     no_barcode: T('no_barcode', 'No Barcode'),
     no_category: T('no_category', 'No Category'),
@@ -69,6 +69,7 @@ export function buildIssuesFilterSection({
     label: T('issues', 'Issues'),
     summary,
     active,
+    multiple: true,
     options,
   }
 }

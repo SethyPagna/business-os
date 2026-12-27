@@ -3,7 +3,7 @@
 //
 //   1. the manifest: every file in cloudflare/migrations is listed with its
 //      sha256 (append-only enforced), a class, and a one-line reason
-//   2. the lint, run on every file numbered 270 or later (42 files so far, five with a reasoned exemption)
+//   2. the lint, run on every file numbered 270 or later (43 files so far, six with a reasoned exemption)
 //   3. positive controls: a fixture that breaks each rule must be refused, and a
 //      fixture that is clean must pass, so a lint that refuses everything or
 //      nothing cannot pass
@@ -57,14 +57,14 @@ check('the legacy class split is pinned: 137 SCHEMA, 57 GENERIC-DATA, 21 CLIENT-
   assert.deepEqual(client, CLIENT_SPECIFIC, 'reclassifying a legacy migration is a decision: edit this list in the same commit and say why')
 })
 
-check('from 0270 on only 0310 is CLIENT-SPECIFIC-DATA (it forces a role policy), and the 42 files written before the lint existed are classified and linted', () => {
-  assert.equal(lateEntries.length, 42)
+check('from 0270 on only 0310 is CLIENT-SPECIFIC-DATA (it forces a role policy), and the 43 files written before the lint existed are classified and linted', () => {
+  assert.equal(lateEntries.length, 43)
   assert.deepEqual(lateEntries.filter((m) => m.class === 'CLIENT-SPECIFIC-DATA').map((m) => m.name.slice(0, 4)), ['0310'], 'a new forced client policy is a decision: edit this list in the same commit and say why')
   const policy = lateEntries.find((m) => m.name.startsWith('0310'))
   assert.ok(policy.clientPolicy && /FORCES/.test(policy.reason), 'the reason says the file forces the policy and clientPolicy names the ruling')
   const count = (cls) => lateEntries.filter((m) => m.class === cls).length
   assert.equal(count('SCHEMA'), 29)
-  assert.equal(count('GENERIC-DATA'), 12)
+  assert.equal(count('GENERIC-DATA'), 13)
 })
 
 // D1 and workerd refuse a compound SELECT of more than 5 terms; better-sqlite3 allows 500, so a longer one passes every
@@ -92,7 +92,7 @@ check('no statement of any migration has a compound SELECT over D1\'s 5-term cap
   assert.deepEqual(over, [], 'a compound SELECT of more than 5 terms stops every new D1 database')
 })
 
-check('the known exceptions in 0270+ are exactly five files and these lines, each for one rule and each with a reason', () => {
+check('the known exceptions in 0270+ are exactly six files and these lines, each for one rule and each with a reason', () => {
   const exempt = Object.fromEntries(lateEntries.filter((m) => m.exemptions && m.exemptions.length).map((m) => [m.name.slice(0, 4), m.exemptions.map((x) => `${x.rule}@${x.lines.join(',')}`)]))
   assert.deepEqual(exempt, {
     '0308': ['unconditional-write@85'],
@@ -100,7 +100,8 @@ check('the known exceptions in 0270+ are exactly five files and these lines, eac
     '0313': ['literal-id@97,101,104,109,112'],
     '0317': ['pinned-id@28,34,41'],
     '0323': ['unconditional-write@20'],
-  }, 'a new exemption is a decision: add it here in the same commit and say why')
+    '0337': ['identity-literal@15'],
+  },'a new exemption is a decision: add it here in the same commit and say why')
   for (const m of lateEntries) {
     const bare = lintMigration({ name: m.name, sql: files.get(m.name).toString('utf8'), cls: m.class })
     const found = [...new Set(bare.map((v) => `${v.rule}@${v.line}`))].sort()

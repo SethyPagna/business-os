@@ -97,15 +97,13 @@ const cases: Array<[string, () => Promise<void>]> = [
     asButton.appendChild(inner); outer.appendChild(asButton)
     assert.equal(nestedInteractive(outer as unknown as MemoryNode).length, 1, 'positive control: a role=button wrapper around a button is reported')
   }],
-  ['the inner controls stay reachable: status and count are tab stops; the image button is not (the row itself is)', async () => {
+  ['the inner controls stay reachable: the count is a tab stop and the only count control; the image button is not (the row itself is)', async () => {
     const s = await mountList(en)
     for (const row of rowsOf(s)) {
-      const status = row.querySelectorAll('[data-check-action="status"]')
-      assert.equal(status.length, 1)
-      assert.notEqual(status[0].getAttribute('tabindex'), '-1', 'the status button is reachable by keyboard')
+      assert.equal(row.querySelectorAll('[data-count-box] button').length, 0)
       const count = row.querySelectorAll('[data-check-count]')
       assert.equal(count.length, 1)
-      assert.notEqual(count[0].getAttribute('tabindex'), '-1', 'so is the count input')
+      assert.notEqual(count[0].getAttribute('tabindex'), '-1', 'the count box is reachable by keyboard')
       assert.equal(row.querySelectorAll('[data-check-image]')[0].getAttribute('tabindex'), '-1', 'the image button is a second way to the same action: out of the tab order')
     }
   }],

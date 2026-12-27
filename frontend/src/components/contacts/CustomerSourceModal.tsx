@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useState } from 'react'
 import Modal from '../shared/Modal.tsx'
 import CustomerFormModal from './CustomerFormModal'
@@ -71,7 +72,7 @@ export default function CustomerSourceModal({ customerId = null, source, t, noti
     return (
       <Modal title={tr(t, 'edit_customer', 'Edit Customer')} onClose={onClose} unsavedChanges="read-only" size="sm">
         {loadError
-          ? <div role="alert" className="ui-error">{loadError}</div>
+          ? <div role="alert" className="ui-error"><Sentences text={loadError} /></div>
           : <p role="status" className="text-sm text-gray-500">{tr(t, 'loading', 'Loading...')}</p>}
       </Modal>
     )

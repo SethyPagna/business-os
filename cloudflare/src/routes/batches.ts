@@ -1,7 +1,7 @@
 import { productStockGuardError } from '../lib/productStockGuard'
 import { requireReceivingBranch, isReceivingBranchError, RECEIVING_BRANCH_INACTIVE } from '../lib/receivingBranch'
 import { Hono, type Context } from 'hono'
-import { acquisitionCostResponses, canEditAcquisitionCosts, hasAcquisitionCostInput } from '../lib/acquisitionCostAccess'
+import { acquisitionCostResponses, canEditAcquisitionCosts, dropUnseenBlankSupplier, hasAcquisitionCostInput } from '../lib/acquisitionCostAccess'
 import { getDb } from '../lib/db'
 import { requireAuth, type SessionUser } from '../lib/auth'
 import { audit, changedFields } from '../lib/audit'
@@ -484,6 +484,7 @@ app.patch('/:id', async (c) => {
   if (!existing) return c.json({ error: 'Received date not found' }, 404)
   // Owner, 19 Oct 2026: re-attributing a received lot to another supplier is a supplier change (as the backfill route is).
   // The editor posts the stored supplier back on every save; only a different one is refused.
+  dropUnseenBlankSupplier(body, user)
   if (getActionTier(user, 'products', 'supplier') === 'none') {
     if (lotSupplierChanged(existing, body as Record<string, unknown>)) return c.json(PRODUCT_SUPPLIER_REFUSAL, 403)
     delete (body as Record<string, unknown>).supplier_name

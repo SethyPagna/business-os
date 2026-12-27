@@ -6,6 +6,7 @@
 //   High 2  a newer count of ANOTHER product ended an approval that still held the offsetting line, with the false reason "Replaced by a newer count".
 // Real submissions through the real routes over the real migrations (in-memory SQLite, no workerd). Each scenario is also replayed against a planted mutant (the old reader text) and must fail there.
 // Run: node scripts/test-inventory-check-line-set-native.cjs
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const { createLotSetWorld } = require('./harness/lot_set_world.cjs')
 
@@ -41,7 +42,7 @@ function kit(sourceEdits) {
     f.raw.exec('UPDATE users SET is_active=0 WHERE id=8') // the sole approver may decide the count he submitted
     return f
   }
-  const submit = (f, requestId, lines) => { planTier.__resetPlanTierCacheForTests(); return w.call(f, 'POST', '/api/inventory-checks/submissions', { branchId: 1, requestId, lines }) }
+  const submit = (f, requestId, lines) => { planTier.__resetPlanTierCacheForTests(); return w.call(f, 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId, lines })) }
   const decide = (f, id, body) => { planTier.__resetPlanTierCacheForTests(); return w.call(f, 'POST', `/api/inventory-checks/sessions/${id}/approval`, body) }
   const line = (f, id, body) => { planTier.__resetPlanTierCacheForTests(); return w.call(f, 'POST', `/api/inventory-checks/sessions/${id}/approval/lines`, body) }
   const approvals = f => f.raw.prepare('SELECT * FROM inventory_check_approvals ORDER BY submitted_at, rowid').all()

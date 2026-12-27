@@ -4,7 +4,7 @@ import { lazyRetry } from '../../utils/lazyImport.ts'
 import { Suspense, useEffect, useState } from 'react'
 import Truck from 'lucide-react/dist/esm/icons/truck.js'
 import Users from 'lucide-react/dist/esm/icons/users.js'
-import Warehouse from 'lucide-react/dist/esm/icons/warehouse.js'
+import Factory from 'lucide-react/dist/esm/icons/factory.js'
 import { ConflictIcon } from '../shared/ConflictIcon.ts'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { useIsPageActive } from '../shared/pageActivity'
@@ -46,7 +46,7 @@ const useApp = useAppHook as () => AppContextValue
 
 const TABS = (t: TranslateFn): ContactTabDefinition[] => [
   { id: 'customers', label: t('customers') || 'Customers', icon: Users },
-  { id: 'suppliers', label: t('suppliers') || 'Suppliers', icon: Warehouse },
+  { id: 'suppliers', label: t('suppliers') || 'Suppliers', icon: Factory },
   { id: 'delivery', label: t('pos_delivery') || 'Delivery', icon: Truck },
   { id: 'duplicates', label: t('possible_duplicates') || 'Conflicts', icon: ConflictIcon },
 ]

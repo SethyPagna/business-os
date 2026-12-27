@@ -1,6 +1,6 @@
 import type { ComponentType, ReactNode } from 'react'
 import Award from 'lucide-react/dist/esm/icons/award.js'
-import Truck from 'lucide-react/dist/esm/icons/truck.js'
+import Factory from 'lucide-react/dist/esm/icons/factory.js'
 import Store from 'lucide-react/dist/esm/icons/store.js'
 import CalendarDays from 'lucide-react/dist/esm/icons/calendar-days.js'
 import AppSelect from '../shared/AppSelect.tsx'
@@ -66,7 +66,7 @@ export function InsetNumberField({ label, value, onChange, disabled = false, inv
 }
 
 /**
- * Supplier as one box: the Truck icon and the placeholder name it. The names
+ * Supplier as one box: the Factory icon and the placeholder name it. The names
  * read and the exact-name resolver are SupplierPickerField's own hook; the
  * box lives here so components/shared (the catalog's app-shared) stays as it was.
  */
@@ -81,7 +81,7 @@ function CompactSupplierField({ value, onChange, tr, disabled, invalid }: {
   const label = tr('supplier', 'Supplier')
   const shown = value.supplierName.trim()
   return (
-    <IconField icon={Truck} title={shown ? `${label}: ${shown}` : label}>
+    <IconField icon={Factory} title={shown ? `${label}: ${shown}` : label}>
       <SuggestionTextInput
         id="stock-session-supplier"
         value={value.supplierName}
@@ -110,6 +110,8 @@ type SharedDetailsProps = {
   supplier: SupplierChoice
   onSupplier: (next: SupplierChoice) => void
   supplierInvalid?: boolean
+  /** Off in Remove and Set for a person who cannot see which supplier a received date came from: it could narrow nothing. */
+  showSupplier?: boolean
   branchId: string
   onBranch: (next: string) => void
   branchOptions: Array<{ value: string; label: string }>
@@ -126,7 +128,7 @@ type SharedDetailsProps = {
  * Brand | Supplier, Branch | Received date -- so the float never changes shape.
  */
 export default function StockSessionSharedDetails({
-  tr, packLookup, brand, onBrand, brandOptions, onRequestBrands, supplier, onSupplier, supplierInvalid = false,
+  tr, packLookup, brand, onBrand, brandOptions, onRequestBrands, supplier, onSupplier, supplierInvalid = false, showSupplier = true,
   branchId, onBranch, branchOptions, branchInvalid = false, submissionLocked = false, submissionMessage, receivedDate, onReceivedDate, disabled = false,
 }: SharedDetailsProps) {
   const brandLabel = tr('brand', 'Brand')
@@ -157,7 +159,7 @@ export default function StockSessionSharedDetails({
             onChange={(next) => onBrand(next)}
           />
         </IconField>
-        <CompactSupplierField value={supplier} onChange={onSupplier} tr={tr} disabled={disabled} invalid={supplierInvalid} />
+        {showSupplier ? <CompactSupplierField value={supplier} onChange={onSupplier} tr={tr} disabled={disabled} invalid={supplierInvalid} /> : null}
         {soleBranch ? (
           <IconField icon={Store} title={`${branchLabel}: ${soleBranch.label}`}>
             <div role="group" aria-label={`${branchLabel}: ${soleBranch.label}`} data-stock-session-sole-branch className="input flex h-10 w-full min-w-0 cursor-default items-center pl-8 pr-2 text-sm">

@@ -3,6 +3,7 @@ import { supplierDisplay } from '../../../utils/supplierDisplay.ts'
 import { createPortal } from 'react-dom'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { useCloseGuard } from '../../../utils/useCloseGuard.ts'
+import { useVisualViewportInset } from '../../../utils/useVisualViewportInset.ts'
 import UnsavedChangesPrompt from '../../shared/UnsavedChangesPrompt.tsx'
 import SupplierPickerField, { type SupplierChoice } from '../../shared/SupplierPickerField.tsx'
 import { backfillProductSupplier } from '../../../api/productWriteTransport.ts'
@@ -94,6 +95,7 @@ export default function AttributeSupplierModal({
 
   // S4-21: the picked supplier is the authored bit; the lot ticks default to
   // all and are not work someone typed.
+  useVisualViewportInset()
   const closeGuard = useCloseGuard(
     { dirty: choice.supplierId != null || choice.supplierName.trim().length > 0 },
     onClose,
@@ -102,9 +104,9 @@ export default function AttributeSupplierModal({
   const requestClose = () => { if (!busy) closeGuard.requestClose() }
 
   const modal = (
-    <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1060] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={requestClose}>
+    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1060] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={requestClose}>
       <div
-        className="modal-panel-safe flex w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:max-w-md sm:rounded-2xl dark:bg-gray-800"
+        className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-w-md sm:rounded-2xl dark:bg-gray-800"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2 border-b border-gray-200 px-3 py-1.5 dark:border-gray-700">
@@ -114,7 +116,7 @@ export default function AttributeSupplierModal({
               type="button"
               onClick={requestClose}
               aria-label={tr('close', 'Close')}
-              className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+              className="window-close"
             >
               <X className="h-4 w-4" />
             </button>

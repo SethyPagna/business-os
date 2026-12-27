@@ -140,7 +140,7 @@ assert.match('Google\'s translation script may also write it', EN_HEDGE, 'contro
 assert.match('ក៏អាចសរសេរវាដែរ', KM_CAN_ALSO, 'control: the Khmer can-also pattern catches the retired wording')
 assert.match(PORTAL_LEGAL_EN[googtrans.lifetimeKey], /translation is paused/)
 assert.equal(rowByName.get(AI_CONSENT_STORAGE_KEY)?.kindKey, 'portal_legal_kind_local', 'the assistant-consent key has a local-storage row')
-assert.match(PORTAL_LEGAL_EN[rowByName.get(AI_CONSENT_STORAGE_KEY)!.purposeKey], /Stores whether you agreed to send questions to the AI assistant\. It is kept on this device only/)
+assert.match(PORTAL_LEGAL_EN[rowByName.get(AI_CONSENT_STORAGE_KEY)!.purposeKey], /Stores whether you agreed to send questions to the AI assistant, and which AI companies were named to you\. It is kept on this device only/)
 assert.match(PORTAL_LEGAL_EN[rowByName.get('business-os-portal-list-images-v1')!.purposeKey], /Pictures for the products in your list, on this device/)
 
 // 3. Every storage key the storefront names in code has a row, and every row names a key that exists.
@@ -189,7 +189,7 @@ for (const file of storefrontModules()) {
     assert.ok(retiredKeyUseProblems(withExtra(extra)).length > 0, `control: a first-paint file that ${label} is reported, so the removal-only exemption would not apply`)
   }
 }
-const CODE_FREE_ROWS = new Set(['bos_portal', 'googtrans', 'Business OS app-shell/static caches', 'businessos_device_settings', 'businessos_public_asset_base_url'])
+const CODE_FREE_ROWS = new Set(['bos_portal', 'googtrans', 'App-shell/static caches', 'businessos_device_settings', 'businessos_public_asset_base_url'])
 const everyKeyInSrc = new Set(keysInCode.keys())
 for (const row of LEGAL_STORAGE_ROWS) {
   if (CODE_FREE_ROWS.has(row.name)) continue

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import InfoHint from './InfoHint.tsx'
+import Sentences from './Sentences.tsx'
 
 export interface ButtonGuideEntry {
   icon?: ReactNode
@@ -29,7 +30,7 @@ export default function ButtonGuidePopover({ title, entries, align = 'auto', tri
           <li key={index} className="min-w-0 pl-0.5">
             {entry.icon ? <span aria-hidden="true" className="mr-1 inline-flex align-middle text-gray-400 dark:text-gray-500">{entry.icon}</span> : null}
             <strong className="font-semibold text-gray-800 dark:text-gray-100">{entry.label}</strong>
-            {' — '}{entry.description}
+            {' — '}<Sentences text={entry.description} />
           </li>
         ))}
       </ul>

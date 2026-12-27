@@ -1,15 +1,19 @@
 import type { InventoryCheckStockDifference, InventoryCheckTask, InventoryCheckTaskDetails } from '../../api/inventoryChecksTransport.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
-import { approveReview, isStockMovedRefusal, productCount, refusalCode, type FailedUnit, splitDifferences, stockSetBody, stockSetResultReview, stockSetResultText, stockSetReview, unitKey, type SetTally } from './inventoryCheckTaskApproval.ts'
+import { approveReview, isStockMovedRefusal, isUnknownResult, sendSetAgain, productCount,refusalCode, type FailedUnit, splitDifferences, stockSetBody, stockSetDatesBody, type StockSetRequestBody,stockSetResultReview, stockSetResultText, stockSetReview, unitKey, type SetTally } from './inventoryCheckTaskApproval.ts'
 import type { TaskOutcome } from './useInventoryCheckTasks.ts'
 import type { TaskReview } from './inventoryCheckTaskText.ts'
 
 type Translator = (key: string) => string | null | undefined
 
-/** The Set of a unit (task, product, lot) keeps its request id until it went through, so asking again after a lost answer never sets twice. */
+/** The Set of a product (task, product, lots) keeps its request id until it went through, so asking again after a lost answer never sets twice. */
 const setRequestIds = new Map<string, string>()
-const setRequestKey = (taskId: string, row: InventoryCheckStockDifference) => `${taskId}:${unitKey(row)}`
+// Several dates in one request: other figures are another request, which the server would refuse under the first id.
+const spreadSign = (row: InventoryCheckStockDifference) => (row.spread ?? []).map(line => `${line.batch_id}=${line.from}>${line.to}`).join(',')
+const setRequestKey = (taskId: string, rows: readonly InventoryCheckStockDifference[]) => rows.length === 1 && !rows[0].spread
+  ? `${taskId}:${unitKey(rows[0])}`
+  : `${taskId}:${rows.map(row => `${unitKey(row)}:${row.counted}:${row.stock_now}:${row.branch_now}:${spreadSign(row)}`).join('|')}`
 const setRequestId = (key: string) => {
   let id = setRequestIds.get(key)
   if (!id) { id = createClientRequestId('inventory_set'); setRequestIds.set(key, id) }
@@ -22,7 +26,7 @@ type CommonDeps = {
   tr: (key: string, fallback: string) => string
   askToConfirm: (request: ConfirmRequest) => Promise<boolean>
   /** The existing Set quantity path (`adjustStock`). */
-  setStock: (body: ReturnType<typeof stockSetBody>) => Promise<unknown>
+  setStock: (body: StockSetRequestBody) => Promise<unknown>
   /** This account may set stock (the Set permission); without it the second step does not exist. */
   canSet: boolean
   notify: (message: string, tone?: 'success' | 'warning' | 'error') => void
@@ -72,7 +76,7 @@ export function approveThenOfferSet(deps: ApproveFlowDeps): Promise<TaskOutcome>
 
 /**
  * Approve a waiting task or count, then ask AGAIN whether to set the stock of the products whose count differs from the stock now.
- * Declining leaves it approved and stock unchanged. Stock is written only by `setStock`, one product at a time, each under its own request id.
+ * Declining leaves it approved and stock unchanged. Stock is written only by `setStock`, one request for each product, each under its own request id.
  * With nothing to set, one toast says so; without the Set permission the second step does not exist.
  */
 export async function approveThenOfferSubject(subject: ApproveSubject, deps: CommonDeps): Promise<TaskOutcome> {
@@ -112,37 +116,35 @@ export async function approveThenOfferSubject(subject: ApproveSubject, deps: Com
   const branchId = fresh.branchId
   if (typeof branchId !== 'number' || !Number.isSafeInteger(branchId) || branchId < 1) return unread()
   const reason = tr('inventory_check_fix_stock_reason', 'Inventory check')
-  const byProduct = new Map<number, { ok: number; moved: number; failed: number }>()
-  const moved = [...recount], failed: FailedUnit[] = []
-  for (const row of settable) {
-    const key = setRequestKey(task.id, row)
-    const count = byProduct.get(row.product_id) ?? { ok: 0, moved: 0, failed: 0 }
-    byProduct.set(row.product_id, count)
+  // One request for each product: all its dates are written together or not at all.
+  const byProduct = new Map<number, InventoryCheckStockDifference[]>()
+  for (const row of settable) byProduct.set(row.product_id, [...(byProduct.get(row.product_id) ?? []), row])
+  const moved = [...recount], failed: FailedUnit[] = [], unknown: InventoryCheckStockDifference[] = []
+  const tally: SetTally = { done: 0, failed: 0, recount: productCount(recount), unknown: 0 }
+  for (const rows of byProduct.values()) {
+    const key = setRequestKey(task.id, rows)
     try {
-      await deps.setStock(stockSetBody(row, branchId, reason, setRequestId(key)))
+      const send = () => deps.setStock(rows.length === 1 ? stockSetBody(rows[0], branchId, reason, setRequestId(key)) : stockSetDatesBody(rows, branchId, reason, setRequestId(key)))
+      try { await send() } catch (cause) { if (!isUnknownResult(cause)) throw cause; await sendSetAgain(send) }
       setRequestIds.delete(key)
-      count.ok += 1
+      tally.done += 1
     } catch (cause) {
-      if (isStockMovedRefusal(cause)) { setRequestIds.delete(key); count.moved += 1; moved.push(row) } else { count.failed += 1; failed.push({ row, code: refusalCode(cause) }) }
+      if (isStockMovedRefusal(cause)) { setRequestIds.delete(key); tally.recount += 1; moved.push(...rows) }
+      // The request id stays, so trying again repeats the same request.
+      else if (isUnknownResult(cause)) { tally.unknown += 1; unknown.push(...rows) }
+      else { tally.failed += 1; failed.push(...rows.map(row => ({ row, code: refusalCode(cause) }))) }
     }
     if (!deps.current()) return outcome
   }
-  const outcomes = [...byProduct.values()]
-  const tally: SetTally = {
-    done: outcomes.filter(p => !p.moved && !p.failed).length,
-    partly: outcomes.filter(p => p.ok && (p.moved || p.failed)).length,
-    failed: outcomes.filter(p => !p.ok && p.failed).length,
-    recount: outcomes.filter(p => !p.ok && !p.failed).length + productCount(recount.filter(row => !byProduct.has(row.product_id))),
-  }
-  const clean = !tally.partly && !tally.failed && !tally.recount
-  deps.notify(stockSetResultText(t, tally.done, tally.failed, tally.recount, tally.partly), clean ? 'success' : 'warning')
-  const result = stockSetResultReview(t, tally, moved, failed)
+  const clean = !tally.failed && !tally.recount && !tally.unknown
+  deps.notify(stockSetResultText(t, tally.done, tally.failed, tally.recount, tally.unknown), clean ? 'success' : 'warning')
+  const result = stockSetResultReview(t, tally, moved, failed, unknown)
   if (result) await deps.askToConfirm(result)
   return outcome
 }
 
 /** The same settable units with the same figures and lots (order does not matter). */
 function sameUnits(a: readonly InventoryCheckStockDifference[], b: readonly InventoryCheckStockDifference[]): boolean {
-  const sign = (rows: readonly InventoryCheckStockDifference[]) => rows.map(row => `${unitKey(row)}:${row.scope}:${row.counted}:${row.stock_now}`).sort().join('|')
+  const sign = (rows: readonly InventoryCheckStockDifference[]) => rows.map(row => `${unitKey(row)}:${row.scope}:${row.counted}:${row.stock_now}:${spreadSign(row)}`).sort().join('|')
   return a.length === b.length && sign(a) === sign(b)
 }

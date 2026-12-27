@@ -35,7 +35,7 @@ assert.match(modal, /if \(editLock\) return createPortal\(/, 'the locked panel r
 // 6.0.992 ships with this lane: every legacy_return_on_exact_sale lock opens the Update money details panel first
 // (tests/returnLegacyConvert.test.ts), so this panel only ever shows the exact-return lock.
 assert.match(modal, /if \(editLock === 'legacy_return_on_exact_sale'\) return <ReturnLegacyLockPanel /)
-assert.match(modal, /data-return-edit-lock=\{editLock\}>\{T\('return_v1_edit_unavailable'/)
+assert.match(modal, /data-return-edit-lock=\{editLock\}><Sentences text=\{T\('return_v1_edit_unavailable'/)
 assert.ok(!/Number\(ret\.money_precision_version\) === 1/.test(modal), 'no second, narrower lock check left behind')
 const en = JSON.parse(read('../src/lang/en.json')) as Record<string, string>
 const km = JSON.parse(read('../src/lang/km.json')) as Record<string, string>

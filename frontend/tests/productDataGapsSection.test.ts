@@ -176,7 +176,7 @@ await runTest('wiring: the tab mounts the section with its Refresh token, the se
   const tab = read('components/products/ProductDuplicatesTab.tsx')
   assert.match(tab, /<ProductDataGapsSection t=\{t\} notify=\{notify\} onPreviewProduct=\{onPreviewProduct\} refreshToken=\{gapsRefreshToken\} \/>/)
   assert.match(tab, /setGapsRefreshToken\(\(token\) => token \+ 1\); void load\(\)/)
-  assert.doesNotMatch(section, /refresh-cw/, 'no second Refresh button beside the tab title action')
+  assert.equal((section.match(/<RefreshCw /g) || []).length, 1, 'no second Refresh button beside the tab title action: the one RefreshCw is the Retry of a failed load')
   assert.match(section, /syncChannel\?\.channel === 'products'/, 'an edit saved from the preview refreshes the list')
   assert.match(section, /<PaginationControls/, 'the shared Previous/Next pager, not a Load more button')
   assert.doesNotMatch(section, /load_more/)

@@ -4,6 +4,7 @@
 //   perms     the Tasks action and the issue extra taken away: every route refuses at once, warm cache or not; the writers re-read the actor
 //   gates     the maintenance and restore gate covers every task write
 //   t2        the fields and 409 shapes the T2 spec relies on
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const { buildWorld } = require('./harness/count-tasks-world.cjs')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -16,7 +17,7 @@ function kit() {
   const issue = async (products, who = 'admin', branchId = 1) => { const r = await ic(who, 'POST', '/tasks', { branchId, requestId: w.rid('iss'), productIds: products }); assert.equal(r.status, 201, JSON.stringify(r.json)); await sleep(3); return r.json.item.id }
   const board = async (who = 'admin', b = 1) => (await ic(who, 'GET', `/tasks?branchId=${b}`)).json
   const task = async (id, who = 'admin', b = 1) => (await board(who, b)).items.find((t) => t.id === id)
-  const submit = async (lines, extra = {}, who = 'emp1') => { await sleep(3); const r = await ic(who, 'POST', '/submissions', { branchId: 1, requestId: w.rid('sub'), lines, ...extra }); assert.equal(r.status, 201, JSON.stringify(r.json)); return r.json }
+  const submit = async (lines, extra = {}, who = 'emp1') => { await sleep(3); const r = await ic(who, 'POST', '/submissions', explained({ branchId: 1, requestId: w.rid('sub'), lines, ...extra })); assert.equal(r.status, 201, JSON.stringify(r.json)); return r.json }
   const lotSet = async (p, batch, quantity, expected, route = 'adjust') => { await sleep(3); return route === 'adjust'
     ? w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: p, branchId: 1, batchId: batch, quantity, expectedLotQuantity: expected, reason: 'Physical count', client_request_id: 'inventory_set_' + w.rid('a') })
     : w.call('admin', 'PATCH', `/api/batches/${batch}/branches/1`, { quantity, expectedLotQuantity: expected, reason: 'Physical count', client_request_id: 'batches_set_' + w.rid('b') }) }
@@ -36,7 +37,7 @@ async function main() {
     assert.equal(s.approval.status, 'pending'); assert.equal((await k.task(t)).done, 2, 'a count waiting for approval is final (its session is closed): it ticks')
     const late = await k.issue([101, 103])
     const rj = await k.ic('admin', 'POST', `/sessions/${s.item.id}/approval/lines`, { productId: 101, action: 'reject', requestId: k.w.rid('rj') }); assert.equal(rj.status, 200, JSON.stringify(rj.json))
-    const md = await k.ic('admin', 'POST', `/sessions/${s.item.id}/approval/lines`, { productId: 103, action: 'modify', counted: 7, requestId: k.w.rid('md') }); assert.equal(md.status, 200, JSON.stringify(md.json))
+    const md = await k.ic('admin', 'POST', `/sessions/${s.item.id}/approval/lines`, { productId: 103, action: 'modify', note: 'Checked again', counted: 7, requestId: k.w.rid('md') }); assert.equal(md.status, 200, JSON.stringify(md.json))
     const ap = await k.ic('admin', 'POST', `/sessions/${s.item.id}/approval`, { decision: 'approve', requestId: k.w.rid('ap') })
     const v = await k.task(t), vl = await k.task(late)
     assert.equal(v.done, 2); assert.equal(v.status, 'open'); assert.equal(vl.done, 0, 'decisions on a count made before the issue never tick a later task')
@@ -93,8 +94,8 @@ async function main() {
     seen.board = (await k.ic('emp1', 'GET', '/tasks?branchId=1')).status
     seen.list = (await k.ic('emp1', 'GET', `/list?branchId=1&taskId=${t}`)).status
     seen.pickup = (await k.ic('emp1', 'POST', `/tasks/${t2}/pickup`, { requestId: k.w.rid('pk') })).json.code
-    seen.submitTask = (await k.ic('emp1', 'POST', '/submissions', { branchId: 1, requestId: k.w.rid('sub'), taskId: t, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] })).json.code
-    const plainSub = await k.ic('emp1', 'POST', '/submissions', { branchId: 1, requestId: k.w.rid('sub'), lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] }); seen.submitNoTask = plainSub.status
+    seen.submitTask = (await k.ic('emp1', 'POST', '/submissions', explained({ branchId: 1, requestId: k.w.rid('sub'), taskId: t, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] }))).json.code
+    const plainSub = await k.ic('emp1', 'POST', '/submissions', explained({ branchId: 1, requestId: k.w.rid('sub'), lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] })); seen.submitNoTask = plainSub.status
     seen.releaseOwn = (await k.ic('emp1', 'POST', `/tasks/${t}/release`, { requestId: k.w.rid('rel') })).status
     assert.equal(seen.board, 200, 'owner 4 Dec: every viewer of the page reads the board'); assert.equal(seen.list, 403); assert.equal(seen.pickup, 'inventory_check_tasks_required'); assert.equal(seen.submitTask, 'inventory_check_tasks_required')
     // the issue extra: the manager may issue; then not
@@ -149,9 +150,9 @@ async function main() {
     const t2 = await k.issue([102]); const bd = await k.ic('admin', 'GET', '/tasks?branchId=1'); assert.equal(bd.status, 200, JSON.stringify(bd.json)); const rev = bd.json.items.find((x) => x.id === t2).revision
     const stale = await k.ic('admin', 'PATCH', `/sessions/${t2}`, { expectedRevision: rev + 1, requestId: k.w.rid('c'), action: 'close' }); assert.deepEqual([stale.status, stale.json.code], [409, 'inventory_check_conflict'])
     const ok = await k.ic('admin', 'PATCH', `/sessions/${t2}`, { expectedRevision: rev, requestId: k.w.rid('c'), action: 'close' }); assert.equal(ok.status, 200)
-    const reused = await k.ic('emp1', 'POST', '/submissions', { branchId: 1, requestId: s1.receipt.requestId, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] }); assert.deepEqual([reused.status, reused.json.code], [409, 'inventory_check_request_reused'])
-    const wrongTask = await k.ic('emp1', 'POST', '/submissions', { branchId: 2, requestId: k.w.rid('sub'), taskId: t2, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] }); assert.deepEqual([wrongTask.status, wrongTask.json.code], [404, 'inventory_check_task_not_found'])
-    const closedOk = await k.ic('emp1', 'POST', '/submissions', { branchId: 1, requestId: k.w.rid('sub'), taskId: t2, lines: [{ productId: 102, countedQuantity: 10, seenQuantity: 10 }] }); assert.equal(closedOk.status, 201); assert.deepEqual(closedOk.json.task, { id: t2, closed: false, waiting: false, ordinary: true })
+    const reused = await k.ic('emp1', 'POST', '/submissions', explained({ branchId: 1, requestId: s1.receipt.requestId, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] })); assert.deepEqual([reused.status, reused.json.code], [409, 'inventory_check_request_reused'])
+    const wrongTask = await k.ic('emp1', 'POST', '/submissions', explained({ branchId: 2, requestId: k.w.rid('sub'), taskId: t2, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] })); assert.deepEqual([wrongTask.status, wrongTask.json.code], [404, 'inventory_check_task_not_found'])
+    const closedOk = await k.ic('emp1', 'POST', '/submissions', explained({ branchId: 1, requestId: k.w.rid('sub'), taskId: t2, lines: [{ productId: 102, countedQuantity: 10, seenQuantity: 10 }] })); assert.equal(closedOk.status, 201); assert.deepEqual(closedOk.json.task, { id: t2, closed: false, waiting: false, ordinary: true })
     for (let i = 0; i < 30; i++) await k.ic('admin', 'POST', '/tasks', { branchId: 1, requestId: k.w.rid('iss'), productIds: [103] })
     const capped = await k.ic('admin', 'POST', '/tasks', { branchId: 1, requestId: k.w.rid('iss'), productIds: [104] }); assert.deepEqual([capped.status, capped.json.code, capped.json.open, capped.json.limit], [409, 'inventory_check_task_limit', 30, 30])
     const sess = await k.ic('emp1', 'GET', '/sessions'); assert.equal((sess.json.items || []).some((x) => x.scope?.membership === 'task'), false, 'no task row under Count sessions')

@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
@@ -467,7 +468,7 @@ export default function CatalogProductsSection(props: CatalogProductsSectionProp
   const stockLabels: Record<string, string> = {
     in_stock: copy('inStock', 'In Stock'),
     low_stock: copy('lowStock', 'Low Stock'),
-    out_of_stock: copy('outOfStock', 'Out of Stock'),
+    out_of_stock: copy('outOfStock', 'No Stock'),
   }
   const activeFilterChips = buildPortalActiveFilterChips({
     categoryFilter,
@@ -591,7 +592,7 @@ export default function CatalogProductsSection(props: CatalogProductsSectionProp
             {[
               ['in_stock', copy('inStock', 'In Stock')],
               ['low_stock', copy('lowStock', 'Low Stock')],
-              ['out_of_stock', copy('outOfStock', 'Out of Stock')],
+              ['out_of_stock', copy('outOfStock', 'No Stock')],
             ].map(([value, label]) => {
               const active = stockFilter.includes(value)
               return (
@@ -967,7 +968,7 @@ export default function CatalogProductsSection(props: CatalogProductsSectionProp
 
       {portalError ? (
         <div role="alert" className="ui-error mb-4 flex flex-wrap items-center justify-between gap-3">
-          <span className="min-w-0 break-words">{portalError}</span>
+          <span className="min-w-0 break-words"><Sentences text={portalError} /></span>
           {onRetry ? (
             <button type="button" data-portal-retry="true" onClick={onRetry} className={BUTTON_QUIET_CLASS}>
               <RotateCcw className="h-4 w-4" aria-hidden="true" />

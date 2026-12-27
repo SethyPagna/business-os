@@ -7,6 +7,7 @@
 // against a brute-force oracle over the raw tables. Then every named mutant is planted and must be killed by the scenario that targets it.
 //
 // Run: node scripts/test-inventory-check-tasks-native.cjs [--only=scenarioName] (with --only, just that scenario and the mutants that target it)
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const path = require('node:path')
 const { createInvApp, USERS, person } = require('./harness/inv-app.cjs')
@@ -83,7 +84,7 @@ function build(sourceEdits = {}, { extraProducts = 0, families = 0, familyBrand 
   const release = async (task, who = 'checker') => { as(who); return api('POST', `/tasks/${task}/release`, { requestId: rid('rel') }) }
   const count = async (lines, { task, who = 'checker', branchId = 1 } = {}) => {
     as(who)
-    return api('POST', '/submissions', { branchId, requestId: rid('sub'), ...(task ? { taskId: task } : {}), lines: lines.map((line) => (typeof line === 'number' ? { productId: line, countedQuantity: 10, seenQuantity: 10 } : line)) })
+    return api('POST', '/submissions', explained({ branchId, requestId: rid('sub'), ...(task ? { taskId: task } : {}), lines: lines.map((line) => (typeof line === 'number' ? { productId: line, countedQuantity: 10, seenQuantity: 10 } : line)) }))
   }
   const board = async (who = 'admin', branch = 1) => { await productsVersionReady; as(who); return get(`/tasks?branchId=${branch}`) }
   const close = async (task, who = 'admin') => { as(who); return api('PATCH', `/sessions/${task}`, { expectedRevision: row('SELECT revision FROM inventory_check_sessions WHERE id=?', task).revision, requestId: rid('close'), action: 'close' }) }
@@ -335,7 +336,7 @@ async function autoClose(w, { lotWriter = true } = {}) {
   assert.equal(w.row('SELECT status FROM inventory_check_sessions WHERE id=?', pickup).status, 'open', 'the pickup stays open while the task waits')
   assert.deepEqual(w.rows("SELECT session_id FROM inventory_check_events WHERE action='close'"), [], 'nothing closed')
   assert.equal(JSON.parse(w.row("SELECT after_json FROM inventory_check_events WHERE session_id=? AND request_id LIKE '%-task-waiting-%'", task).after_json).waiting, 1)
-  const replay = await w.api('POST', '/submissions', { branchId: 1, requestId: last.json.receipt.requestId, taskId: task, lines: [counted] })
+  const replay = await w.api('POST', '/submissions', explained({ branchId: 1, requestId: last.json.receipt.requestId, taskId: task, lines: [counted] }))
   assert.equal(replay.status, 200); assert.equal(replay.json.created, false); assert.equal(w.rows("SELECT * FROM inventory_check_events WHERE request_id LIKE '%-task-waiting-%'").length, 1, 'a replay marks nothing again')
   w.app.setSwitch('ic_wired', 'on')
   const view = await taskOf(w, task); assert.equal(view.status, 'open'); assert.equal(view.approval_state, 'waiting'); assert.equal(view.done, 2); assert.equal(view.total, 2); assert.equal(view.can_close, true); assert.equal(view.can_pickup, false)
@@ -361,9 +362,9 @@ async function manualClose(w) {
   const other = (await w.api('POST', '/tasks', { branchId: 2, requestId: w.rid('i'), productIds: [100] })).json.item.id
   const wrongBranch = await w.count([100], { task: other }); assert.equal(wrongBranch.status, 404, 'a task of another branch is not found')
   const sameId = w.rid('same'); as0(w)
-  const a = await w.api('POST', '/submissions', { branchId: 1, requestId: sameId, taskId: task, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] }); assert.equal(a.status, 201)
-  const b = await w.api('POST', '/submissions', { branchId: 1, requestId: sameId, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] }); assert.equal(b.status, 409); assert.equal(b.json.code, 'inventory_check_request_reused', 'the task is part of the request')
-  const badType = await w.api('POST', '/submissions', { branchId: 1, requestId: w.rid('t'), taskId: 5, lines: [{ productId: 102, countedQuantity: 10, seenQuantity: 10 }] }); assert.equal(badType.status, 400)
+  const a = await w.api('POST', '/submissions', explained({ branchId: 1, requestId: sameId, taskId: task, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] })); assert.equal(a.status, 201)
+  const b = await w.api('POST', '/submissions', explained({ branchId: 1, requestId: sameId, lines: [{ productId: 100, countedQuantity: 10, seenQuantity: 10 }] })); assert.equal(b.status, 409); assert.equal(b.json.code, 'inventory_check_request_reused', 'the task is part of the request')
+  const badType = await w.api('POST', '/submissions', explained({ branchId: 1, requestId: w.rid('t'), taskId: 5, lines: [{ productId: 102, countedQuantity: 10, seenQuantity: 10 }] })); assert.equal(badType.status, 400)
 }
 function as0(w) { w.as('checker') }
 
@@ -515,7 +516,7 @@ async function countBy(w, writer, productId, { branchId = 1, who = 'checker', st
   {
     const requestId = w.rid('sub'), line = { productId, countedQuantity: state === 'issue' ? 9 : 10, seenQuantity: 10 }
     // the older writer answers while ic_wired is OFF, a replay included (the action is part of the request's identity)
-    const send = async () => { w.as(who); if (writer === 'plain') w.app.setSwitch('ic_wired', undefined); try { return await w.api('POST', '/submissions', { branchId, requestId, lines: [line] }) } finally { if (writer === 'plain') w.app.setSwitch('ic_wired', 'on') } }
+    const send = async () => { w.as(who); if (writer === 'plain') w.app.setSwitch('ic_wired', undefined); try { return await w.api('POST', '/submissions', explained({ branchId, requestId, lines: [line] })) } finally { if (writer === 'plain') w.app.setSwitch('ic_wired', 'on') } }
     const measured = around ? await around(send) : null, r = measured ? measured.answer : await send()
     assert.equal(r.status, 201, JSON.stringify(r.json))
     return { answer: r.json, at: r.json.item.started_at, replay: send, measured }
@@ -1082,13 +1083,33 @@ async function approveFlow(w) {
   w.as('admin'); const bad = await w.api('POST', `/tasks/${open}/approve`, { requestId: 'x' }); assert.equal(bad.status, 400); assert.equal(bad.json.code, 'inventory_check_request_id_required')
 }
 
-/** The own-count rule, both forms: a count that names the task, and a count made outside it that is the one in effect. A sole approver may approve their own count. */
+/** An administrator approves a task they counted while other approvers exist (owner, 25 Dec 2026), in both forms: a count that names the task, and a count made outside it. */
+async function adminOwnCount(w) {
+  const named = await waitingTask(w, { counter: 'admin', pickedBy: null })
+  assert.equal(await canApproveOn(w, named, 'admin'), true, 'the board offers Approve'); w.as('admin'); const shown = (await w.get(`/tasks/${named}`)).json
+  assert.deepEqual([shown.can_approve, shown.task.can_close], [true, true], 'the details offer Approve and Close')
+  const done = await approve(w, named, 'admin'); assert.equal(done.status, 200, JSON.stringify(done.json)); assert.equal(w.row('SELECT approved_by FROM inventory_check_sessions WHERE id=?', named).approved_by, w.app.users.admin.id)
+  const outside = (await w.issue([100, 101])).json.item.id
+  await sleep(4)
+  assert.equal((await w.count([100], { who: 'checker' })).status, 201); assert.equal((await w.count([101], { who: 'admin' })).status, 201); assert.equal(approvalOf(w, outside), 'waiting')
+  assert.equal(await canApproveOn(w, outside, 'admin'), true); assert.equal((await approve(w, outside, 'admin')).status, 200)
+}
+
+/** The own-count rule of an approver who is no administrator, both forms: a count that names the task, and a count made outside it that is the one in effect. A sole approver may approve their own count. */
 async function ownCount(w) {
   // form 1: the approver submitted a count naming the task
   const named = await waitingTask(w, { counter: 'approver' })
   assert.equal(await canApproveOn(w, named, 'approver'), false, 'the board says so too'); const refused = await approve(w, named, 'approver')
   assert.equal(refused.status, 403); assert.equal(refused.json.code, 'inventory_check_self_approval'); assert.equal(approvalOf(w, named), 'waiting')
+  // the page is told why Approve is off (owner A195: T-4 had no Approve and said nothing), and only the account the rule stops is told
+  const blocked = async (id, who) => (await taskOf(w, id, who)).approve_blocked
+  assert.equal(await blocked(named, 'approver'), 'own_count', 'the board says why')
+  w.as('approver'); assert.equal((await w.get(`/tasks/${named}`)).json.task.approve_blocked, 'own_count', 'and so do the details')
+  assert.equal(await blocked(named, 'admin'), undefined, 'an approver who did not count it has no reason'); assert.equal(await blocked(named, 'picker2'), undefined, 'nor does an account that may not approve at all')
+  const open = (await w.issue([110])).json.item.id
+  assert.equal(await blocked(open, 'approver'), undefined, 'an open task that does not wait has none')
   assert.equal(await canApproveOn(w, named, 'admin'), true); assert.equal((await approve(w, named, 'admin')).status, 200, 'another approver may')
+  assert.equal(await blocked(named, 'approver'), undefined, 'and a closed task has none')
   // form 2: counts made outside the task by the approver complete it
   const outside = (await w.issue([100, 101])).json.item.id
   await sleep(4)
@@ -1098,12 +1119,14 @@ async function ownCount(w) {
   assert.equal((await taskOf(w, outside, 'approver')).can_approve, false); assert.equal((await w.get(`/tasks/${outside}`)).json.can_approve, false)
   w.as('approver'); assert.equal((await w.get(`/tasks/${outside}`)).json.can_approve, false, 'the details agree with the board and the route')
   assert.equal(await canApproveOn(w, outside, 'admin'), true)
+  assert.equal(await blocked(outside, 'approver'), 'own_count', 'a count made outside the task blocks the same way, and says so')
   // a count that another person made later is the one in effect: the approver no longer stands behind the figure
   const replaced = (await w.issue([100])).json.item.id
   await sleep(4)
   assert.equal((await w.count([100], { who: 'approver' })).status, 201); assert.equal(approvalOf(w, replaced), 'waiting'); assert.equal(await canApproveOn(w, replaced, 'approver'), false)
   await sleep(4); assert.equal((await w.count([100], { who: 'checker' })).status, 201)
   assert.equal(await canApproveOn(w, replaced, 'approver'), true, 'a later count by someone else is the one in effect')
+  assert.equal(await blocked(replaced, 'approver'), undefined, 'so there is no reason to give')
   assert.equal((await approve(w, replaced, 'approver')).status, 200)
   // a sole approver may approve their own count
   const sole = await waitingTask(w, { products: [104, 105], counter: 'approver' })
@@ -1268,7 +1291,11 @@ async function waitingHandClose(w) {
   const refused = await w.close(task, 'issuer'); assert.equal(refused.status, 409, JSON.stringify(refused.json)); assert.equal(refused.json.code, 'inventory_check_task_waiting')
   assert.equal(status(w, task), 'open'); assert.equal(approvalOf(w, task), 'waiting'); assert.equal(w.row('SELECT revision FROM inventory_check_sessions WHERE id=?', task).revision, before); assert.equal(w.rows('SELECT id FROM inventory_check_events WHERE session_id=?', task).length, events, 'a refusal writes nothing')
   const own = await waitingTask(w, { products: [102, 103], counter: 'admin', pickedBy: null })
-  const barred = await w.close(own, 'admin'); assert.equal(barred.status, 409, 'an approver who counted it is barred while another approver exists'); assert.equal(barred.json.code, 'inventory_check_task_waiting'); assert.equal(status(w, own), 'open')
+  assert.equal((await w.close(own, 'admin')).status, 200, 'an administrator may close a waiting task they counted'); assert.equal(status(w, own), 'closed')
+  const both = JSON.stringify({ ...COUNTER, inventory_check_approve: true, inventory_check_issue: true }), approver = w.app.users.approver
+  approver.permissions = both; approver.role_permissions = both; w.app.raw.prepare('UPDATE roles SET permissions=? WHERE id=?').run([both, approver.role_id ?? approver.id]); w.app.raw.prepare('UPDATE users SET permissions=? WHERE id=?').run([both, approver.id])
+  const theirs = await waitingTask(w, { products: [102, 103], counter: 'approver', pickedBy: null })
+  const barred = await w.close(theirs, 'approver'); assert.equal(barred.status, 409, 'an approver who is no administrator and counted it is barred while another approver exists'); assert.equal(barred.json.code, 'inventory_check_task_waiting'); assert.equal(status(w, theirs), 'open')
   const done = await w.close(task, 'admin'); assert.equal(done.status, 200, JSON.stringify(done.json))
   const row = w.row('SELECT * FROM inventory_check_sessions WHERE id=?', task)
   assert.equal(row.status, 'closed'); assert.equal(row.approval_state, null); assert.equal(row.waiting_at, null); assert.equal(row.approved_by, null); assert.equal(row.approved_at, null)
@@ -1386,7 +1413,7 @@ const SCENARIOS = {
   random: (w) => randomWorld(w, 20261118, 50),
   randomTwo: (w) => randomWorld(w, 20261119, 90),
   budget,
-  approveFlow, ownCount, takeBackWhileWaiting, boardViewOnly, closedPaging, taskDetails, sessionsTaskRows, numbersUnique, movedSince, racingIssues, waitingHandClose, completeness,
+  approveFlow, adminOwnCount, ownCount, takeBackWhileWaiting, boardViewOnly, closedPaging, taskDetails, sessionsTaskRows, numbersUnique, movedSince, racingIssues, waitingHandClose, completeness,
 }
 const WORLD = { issueFilterHeaderChildren: { summer: true }, issueFilterNothing: { summer: true }, issueFilters: { extraProducts: 310 }, budget: { extraProducts: 70 }, issueFilterFamilies: { families: 280 } }
 
@@ -1468,6 +1495,9 @@ async function main() {
     ['a task without the approve permission can be approved', edit('lib/inventoryCheckSessions.ts', "  if (!canApproveInventoryCountTasks(actor)) fail(403, 'inventory_check_approve_required')\n  const key = requestId(body.requestId), hash = await inventoryCheckDigest(JSON.stringify({ action: 'approve', task: taskId }))", "  const key = requestId(body.requestId), hash = await inventoryCheckDigest(JSON.stringify({ action: 'approve', task: taskId }))"), ['approveFlow']],
     ['the own-count rule is missing from the approve writer', edit('lib/inventoryCheckSessions.ts', "  if (!await mayApproveTaskNow(db, actor, taskId)) fail(403, 'inventory_check_self_approval')", ''), ['ownCount']],
     ['the own-count rule is missing from the board and the details', edit('routes/inventoryChecks.ts', 'if (counted.size && await anotherTaskApproverExists(db, { id: user.id, organization_id: user.organization_id ?? null })) return', 'if (false) return'), ['ownCount']],
+    ['an administrator is barred by the own-count rule in the writers', edit('lib/inventoryCheckSessions.ts', '  if (!ownCountBars(actor)) return true\n', ''), ['adminOwnCount', 'waitingHandClose']],
+    ['an administrator is barred by the own-count rule on the board', edit('routes/inventoryChecks.ts', 'if (!ownCountBars(user)) return new Set(waiting)\n', '\n'), ['adminOwnCount']],
+    ['nobody is barred by the own-count rule', edit('lib/inventoryCheckAccess.ts', '=> !isAdminControlUser(user)', '=> false'), ['ownCount', 'waitingHandClose']],
     ['the last count closes the task at once (waiting skipped)', edit('lib/inventoryCheckTasks.ts', "SET approval_state='waiting',waiting_at=@now,revision=revision+1,updated_at=@now", "SET status='closed',closed_at=@now,approval_state='waiting',waiting_at=@now,revision=revision+1,updated_at=@now"), ['approveFlow', 'random']],
     ['moved_since_count is always false', edit('lib/inventoryCheckTasks.ts', 'movedAfter || seen === null || Math.abs(seen - stockNow) > 1e-9', 'false'), ['movedSince']],
     ['moved_since_count ignores the movement ledger', edit('lib/inventoryCheckTasks.ts', 'movedAfter = Number(row.moved) === 1', 'movedAfter = false'), ['movedSince']],

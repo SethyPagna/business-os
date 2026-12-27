@@ -37,7 +37,7 @@ function kit(sourceEdits, triggers) {
 async function setThenRevert(k, { revert = true } = {}) {
   const { w, ic } = k
   await sleep(4)
-  const s0 = await ic('emp1', 'POST', '/submissions', { branchId: 1, requestId: w.rid('sub'), lines: [{ productId: 105, countedQuantity: 8, seenQuantity: 10 }] }); assert.equal(s0.status, 201, JSON.stringify(s0.json))
+  const s0 = await ic('emp1', 'POST', '/submissions', require('./harness/explained-counts.cjs')({ branchId: 1, requestId: w.rid('sub'), lines: [{ productId: 105, countedQuantity: 8, seenQuantity: 10 }] })); assert.equal(s0.status, 201, JSON.stringify(s0.json))
   const rj = await ic('admin', 'POST', `/sessions/${s0.json.item.id}/approval/lines`, { productId: 105, action: 'reject', requestId: w.rid('rj') }); assert.equal(rj.status, 200, JSON.stringify(rj.json))
   const t = await k.issue([105])
   k.install()

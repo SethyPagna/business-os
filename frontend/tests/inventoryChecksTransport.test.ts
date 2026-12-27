@@ -131,7 +131,7 @@ const beforeLine = calls.length
 await exports.decideInventoryCheckLine(capture(), { productId: 4, action: 'modify', counted: 7, requestId: 'line-aaaaaa' })
 assert.equal(calls.length, beforeLine + 1, 'one line decision is one request')
 assert.equal(calls.at(-1)?.method, 'POST'); assert.equal(calls.at(-1)?.path, '/api/inventory-checks/sessions/sub%201/approval/lines')
-assert.deepEqual(calls.at(-1)?.body, { productId: 4, action: 'modify', counted: 7, requestId: 'line-aaaaaa' })
+assert.deepEqual(calls.at(-1)?.body, { productId: 4, action: 'modify', counted: 7, requestId: 'line-aaaaaa', reasons: 1 }, 'the page says it asks for reasons')
 assert.equal(routes.at(-1)?.options.isWrite, true, 'a line decision is a write under the same fences')
 const lineScope = capture()
 current = { ...current, epoch: 11 }
@@ -148,7 +148,7 @@ assert.throws(() => exports.decideInventoryCheckApproval(capture(), { decision: 
 // The owner's submission goes to the list-level path and never from inside a session.
 current = { branchId: '1', sessionId: '', epoch: 13 }
 await exports.submitInventoryCheckCounts(capture(), { branchId: 1, requestId: 'submit-eeee', lines: [{ productId: 7, countedQuantity: 2, seenQuantity: 3, checked: false }] })
-assert.equal(calls.at(-1)?.path, '/api/inventory-checks/submissions'); assert.equal(calls.at(-1)?.body.lines[0].productId, 7)
+assert.equal(calls.at(-1)?.path, '/api/inventory-checks/submissions'); assert.equal(calls.at(-1)?.body.lines[0].productId, 7); assert.equal(calls.at(-1)?.body.reasons, 1, 'a submission carries the mark')
 current = { branchId: '1', sessionId: 's', epoch: 14 }
 assert.throws(() => exports.submitInventoryCheckCounts(capture(), { branchId: 1, requestId: 'submit-ffff', lines: [] }), /not inside a session|submitted from the list/)
 // ---- count tasks (docs/contracts/inventory-check-tasks-20261119.md) ----

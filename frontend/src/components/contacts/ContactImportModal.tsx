@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { visibleTimeout } from '../../utils/visibilityPolling.ts'
 import ModalBase from '../shared/Modal'
@@ -569,7 +570,7 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
           <div className="flex flex-col items-center justify-center gap-3 py-10 text-center text-gray-500 dark:text-gray-400">
             <div className="h-6 w-6 animate-spin rounded-full border-2 border-gray-300 border-t-blue-500 dark:border-zinc-700" />
             <p className="text-sm">{tr('contacts_import_checking_conflicts', 'Checking for name conflicts...')}</p>
-            <p className="text-xs">{tr('contacts_import_checking_conflicts_hint', 'This can take a moment for a large contact list. You can keep waiting, or let it finish in the background.')}</p>
+            <p className="text-xs"><Sentences text={tr('contacts_import_checking_conflicts_hint', 'This can take a moment for a large contact list. You can keep waiting, or let it finish in the background.')} /></p>
           </div>
           <div className="flex justify-center">
             <button
@@ -586,7 +587,7 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
         // ready, so this is a brief progress state, not a manual approve step.
         <div className="space-y-3 py-6 text-center">
           <p className="text-sm font-semibold text-gray-800 dark:text-gray-100">{tr('import_applying_now', 'Importing…')}</p>
-          <p className="text-xs text-gray-500 dark:text-gray-400">{rowCount > 0 ? `${rowCount.toLocaleString()} ${tr('rows', 'rows')}` : tr('import_applying_hint', 'Applying your reviewed import. This closes when it starts.')}</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400"><Sentences text={rowCount > 0 ? `${rowCount.toLocaleString()} ${tr('rows', 'rows')}` : tr('import_applying_hint', 'Applying your reviewed import. This closes when it starts.')} /></p>
           <button
             type="button"
             className="btn-secondary text-sm"
@@ -599,7 +600,7 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
       ) : (
       <div className="space-y-4">
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          {tr('contacts_import_help', 'Large files are processed in the background. Choose a conflict policy now; the server will validate, match, import, and report row errors without rendering every row.')}
+          <Sentences text={tr('contacts_import_help', 'Large files are processed in the background. Choose a conflict policy now; the server will validate, match, import, and report row errors without rendering every row.')} />
         </p>
         <div className="rounded-xl bg-blue-50 p-4 text-sm text-blue-700 dark:bg-blue-900/20 dark:text-blue-300">
           <p className="mb-1 font-semibold">{tr('csv_columns_header', 'Columns')}</p>
@@ -728,23 +729,23 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
               ]}
             />
             <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              {conflictMode === 'merge'
+              <Sentences text={conflictMode === 'merge'
                 ? tr('contacts_import_detail_hint', 'A contact counts as "matching" by same name, phone, email, or membership number. This choice only affects what happens to the fields on that existing contact - it never creates a duplicate.')
-                : tr('contacts_import_detail_hint_inactive', 'This only applies when the conflict action above is set to "Merge into empty fields".')}
+                : tr('contacts_import_detail_hint_inactive', 'This only applies when the conflict action above is set to "Merge into empty fields".')} />
             </p>
           </div>
         </div>
 
         {result ? (
           <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm dark:border-zinc-700 dark:bg-zinc-800/70">
-            {result?.queued ? <div>{tr('contacts_import_queued_count', 'Queued: {count} row(s) for analysis. Review and approve it from the top progress bar.').replace('{count}', String(Number(result.queued || 0)))}</div> : null}
+            {result?.queued ? <div><Sentences text={tr('contacts_import_queued_count', 'Queued: {count} row(s) for analysis. Review and approve it from the top progress bar.').replace('{count}', String(Number(result.queued || 0)))} /></div> : null}
             <div>{tr('contacts_import_imported_count', 'Imported: {count}').replace('{count}', String(Number(result?.imported || 0)))}</div>
             <div>{tr('contacts_import_updated_count', 'Updated: {count}').replace('{count}', String(Number(result?.updated || 0)))}</div>
             <div>{tr('contacts_import_failed_count', 'Failed: {count}').replace('{count}', String(Number(result?.failed || 0)))}</div>
             {result?.jobId ? <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">{tr('contacts_import_job_id_label', 'Job: {id}').replace('{id}', String(result.jobId))}</div> : null}
             {Array.isArray(result?.errors) && result.errors.length ? (
               <div className="ui-error mt-2 max-h-32 overflow-y-auto">
-                {result.errors.map((message, index) => <div key={`${message}-${index}`}>{message}</div>)}
+                {result.errors.map((message, index) => <div key={`${message}-${index}`}><Sentences text={message} /></div>)}
               </div>
             ) : null}
           </div>

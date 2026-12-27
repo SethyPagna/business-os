@@ -123,7 +123,7 @@ check('Expenses keeps reliable filtered paging and responsive dense rows', () =>
   assert.match(feesPageSource, /if \(nextPage !== page\)[\s\S]*setPage\(nextPage\)[\s\S]*return[\s\S]*setResult\(nextResult\)/, 'valid-page loading must happen before accepting stale empty rows')
   assert.match(feesPageSource, /rangeAsPageSize[\s\S]*page=\{page\}[\s\S]*totalItems=\{result\.total\}/, 'Back, Next, page and page-size must use filtered totals')
   assert.match(feesPageSource, /\.\.\.\(branchFilter \? \{ branchId: branchFilter \} : \{\}\)/, 'report totals must follow the branch filter')
-  assert.match(feesPageSource, /className="dense-data-table min-w-\[720px\]"/, 'desktop must use the shared dense table')
+  assert.match(feesPageSource, /className="dense-data-table min-w-\[720px\] table-fixed"/, 'desktop must use the shared dense table')
   assert.match(feesPageSource, /dense-data-shell hidden overflow-x-auto md:block/, 'the table must start at the safe desktop breakpoint')
   assert.match(feesPageSource, /space-y-3 md:hidden/, 'mobile must retain dedicated cards')
   const primary = feesPageSource.slice(feesPageSource.indexOf('data-expense-line="primary"'), feesPageSource.indexOf('data-expense-line="secondary"'))

@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
@@ -172,7 +173,7 @@ export default function AddressPresetPicker({ actorKey, currentAddress, previous
 
         {error ? (
           <div role="alert" className="ui-error">
-            <div className="break-words">{error}</div>
+            <div className="break-words"><Sentences text={error} /></div>
             <button type="button" className="mt-1 font-semibold underline" disabled={loading || saving} onClick={() => void load()}>{tr('address_preset_reload', 'Reload')}</button>
           </div>
         ) : null}

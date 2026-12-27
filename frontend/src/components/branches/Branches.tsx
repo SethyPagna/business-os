@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import ProductNameRail from '../shared/ProductNameRail'
 import type { ComponentProps, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -1556,7 +1557,7 @@ export default function Branches({ embedded = false, view, showSectionNavigation
                                 { key: 'in', label: tr('in_stock_short', 'In Stock'), value: stockCount, color: 'text-green-600 dark:text-green-300', detail: tr('branch_stock_in_detail', 'Products in this branch with positive stock (includes both healthy and low stock; {n} of these are healthy, above the low stock threshold).').replace('{n}', String(healthyCount)) },
                                 { key: 'healthy', label: tr('healthy_stock_short', 'Healthy'), value: healthyCount, color: 'text-teal-600 dark:text-teal-300', detail: tr('branch_stock_healthy_detail', 'Products in this branch above their low stock threshold (a strict subset of In Stock).') },
                                 { key: 'low', label: tr('low_stock_short', 'Low'), value: lowStockCount, color: 'text-amber-600 dark:text-amber-300', detail: tr('branch_stock_low_detail', 'Products in this branch at or below low stock threshold.') },
-                                { key: 'out', label: tr('out_of_stock_short', 'Out'), value: outStockCount, color: 'text-red-600 dark:text-red-300', detail: tr('branch_stock_out_detail', 'Products in this branch at or below out of stock threshold.') },
+                                { key: 'out', label: tr('out_of_stock_short', 'Out'), value: outStockCount, color: 'text-red-600 dark:text-red-300', detail: tr('branch_stock_out_detail', 'Products in this branch at or below the no-stock threshold.') },
                                 // Quantity x cost: shown only to a viewer the server sends it to (product_cost_view).
                                 ...(canViewCosts ? [{ key: 'value', label: tr('stock_value_short', 'Value'), value: fmtUSD(totalValue), color: 'text-blue-600 dark:text-blue-300', detail: tr('branch_stock_value_detail', 'Estimated value for positive branch stock.') }] : []),
                               ].map(({ key, label, value, color, detail }) => (
@@ -1597,9 +1598,9 @@ export default function Branches({ embedded = false, view, showSectionNavigation
 
                           {inStock.length === 0 ? (
                             <p className="rounded-lg bg-gray-50 py-4 text-center text-sm text-gray-400 dark:bg-gray-700/30">
-                              {getBranchStockQuery(branch.id)
+                              <Sentences text={getBranchStockQuery(branch.id)
                                 ? tr('branch_stock_search_no_matches', 'No products in this branch match the search.')
-                                : tr('no_branch_stock', 'No stock in this branch. Use Transfer or Adjust Stock to add items.')}
+                                : tr('no_branch_stock', 'No stock in this branch. Use Transfer or Adjust Stock to add items.')} />
                             </p>
                           ) : (
                             <>
@@ -1777,11 +1778,11 @@ export default function Branches({ embedded = false, view, showSectionNavigation
             <table className="table-bordered w-full text-xs" style={{ minWidth: 680 }}>
               <thead className="sticky top-0 z-10">
                 <tr>
-                  <th className="whitespace-nowrap bg-violet-50/70 px-2.5 py-2 text-left font-semibold text-violet-700 dark:bg-violet-950/25 dark:text-violet-300">{tr('reference', 'Reference')}</th>
+                  <th data-tone="violet" className="whitespace-nowrap px-2.5 py-2 text-left">{tr('reference', 'Reference')}</th>
                   <th className="whitespace-nowrap px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('date', 'Date')}</th>
                   <th className="px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('product_name', 'Product')}</th>
                   <th className="whitespace-nowrap px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('route', 'Route')}</th>
-                  <th className="bg-blue-50/60 px-2.5 py-2 text-right font-semibold text-blue-700 dark:bg-blue-950/20 dark:text-blue-300">{tr('quantity', 'Qty')}</th>
+                  <th data-tone="blue" className="px-2.5 py-2 text-right">{tr('quantity', 'Qty')}</th>
                   <th className="px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('transfer_note', 'Note')}</th>
                   <th className="px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('user', 'User')}</th>
                 </tr>
@@ -1890,7 +1891,7 @@ export default function Branches({ embedded = false, view, showSectionNavigation
                 </div>
               ))}
             </dl>
-            <p className="text-xs text-slate-500 dark:text-slate-400">{tr('transfer_immutable_hint', 'Posted transfers stay unchanged for stock and audit accuracy. Use a new transfer to correct the movement.')}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400"><Sentences text={tr('transfer_immutable_hint', 'Posted transfers stay unchanged for stock and audit accuracy. Use a new transfer to correct the movement.')} /></p>
             <div className="flex justify-end gap-2">
               <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setTransferDetail(null)}>{tr('close', 'Close')}</button>
               {canTransferStock ? <span title={transferBlocked ? transferBlockedReason : undefined}><button type="button" className="btn-primary px-3 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-50" disabled={transferBlocked} onClick={() => { setTransferDetail(null); setModal('transfer') }}><ArrowRightLeft className="mr-1 inline h-4 w-4" />{tr('new_transfer', 'New transfer')}</button></span> : null}
@@ -1939,7 +1940,7 @@ export default function Branches({ embedded = false, view, showSectionNavigation
               <div className="text-xs font-semibold uppercase text-slate-400">{statDetail.title}</div>
               <div className="mt-1 text-2xl font-bold text-slate-900 dark:text-white">{statDetail.value}</div>
             </div>
-            <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">{statDetail.detail}</p>
+            <p className="text-sm leading-6 text-slate-600 dark:text-slate-300"><Sentences text={statDetail.detail} /></p>
             <div className="flex justify-end">
               <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setStatDetail(null)}>
                 {tr('close', 'Close')}

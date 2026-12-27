@@ -155,9 +155,8 @@ assert.equal(
   2,
   'the product name is copyable on the desktop row AND on the mobile card',
 )
-assert.ok(productsPage.includes('{...copy(item?.label)}'), 'the desktop meta line carries the affordance')
-assert.match(productsPage, /metaKey !== 'barcode' && metaKey !== 'brand'/,
-  'exactly barcode and brand opt in there -- category and SKU are not product fields the user copies')
+assert.match(productsPage, /const identityLink = [\s\S]{0,900}\{\.\.\.copy\(label\)\}/, 'the brand and barcode line above the name carries the affordance')
+assert.match(productsPage, /const identityLine = \['brand', 'barcode'/, 'brand and barcode are on that line -- SKU is not a product field the user copies')
 assert.ok(productsPage.includes('{...copy(barcode)}'), 'the mobile card barcode chip is copyable')
 assert.ok(productsPage.includes('{...copy(brandName)}'), 'the mobile card brand chip is copyable')
 

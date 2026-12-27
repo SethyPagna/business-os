@@ -3,15 +3,22 @@
 # With target forward it instead deploys the script-free forwarding pages (ops/site-forward/) on the old
 # Worker name "home", so the old address sends visitors to the new one.
 #
-# Runs ONLY when someone presses "Run workflow", and refuses to start unless the confirm box
-# holds the word site-deploy. It uses the secrets of the `bm` environment (the account the
+# Runs ONLY when someone presses "Run workflow" from main, and refuses to start unless the confirm box
+# holds the word site-deploy. The chosen ref must be the current tip of main, and a re-run is refused.
+# It uses the secrets of the `bm` environment (the account the
 # site lives in) and touches nothing else: no D1 database, no R2 bucket, no other Worker,
 # no secret, no route and no domain. ops/scripts/site-deploy-guard.mjs stops the run when a
 # Worker with the target's name already exists and is not this site (the forwarding deploy may replace
 # only the old home page), and checks the public address afterwards (the files that must be public, the
 # files that must not, the security headers).
-# Order: deploy target site first. The forward run refuses to touch home until the FlexOS address serves the site
-# and the account subdomain matches the address written in the forwarding pages. After either deploy the guard
+# About the two Cloudflare secrets: when the environment lacks one, GitHub silently uses a repository-level secret of the same
+# name, and a job cannot see which level a value came from. Other workflows here use the same two names for another account.
+# So the guard does not trust where the secrets came from: before anything is made it asks Cloudflare for the account's
+# workers.dev subdomain, which belongs to exactly one account, and refuses every account but the expected one. A missing name
+# stops it too.
+# For the repository owner: keep both secrets set in the environment bm, and no repository-level copy that no workflow needs.
+# Order: deploy target site first. The forward run refuses to touch home until the FlexOS address serves the site.
+# After either deploy the guard
 # compares the live index.html with the one in the checked-out ref.
 # Settings live in ops/site/wrangler.toml and ops/site-forward/wrangler.toml; site/_headers and
 # site/.assetsignore ship with the site, ops/site-forward/_headers with the forwarding pages.
@@ -50,19 +57,35 @@ concurrency:
 # same ordinal check as ops.yml is used here.
 jobs:
   gate:
-    name: Check the confirm word
+    name: Check the confirm word and the branch
     runs-on: ubuntu-latest
     timeout-minutes: 5
     defaults:
       run:
         shell: pwsh
     steps:
-      - name: Check the confirm word
+      # GitHub's "Re-run" repeats an old run with its old commit, so it is refused here and in each deploy job.
+      - name: Refuse a re-run
+        shell: bash
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ "$RUN_ATTEMPT" != "1" ]; then
+            echo '::error::This is a re-run. Start a new run from main.'
+            exit 1
+          fi
+
+      - name: Check the confirm word and the branch
         env:
           CONFIRM: ${{ inputs.confirm }}
+          DISPATCHED_FROM: ${{ github.ref }}
         run: |
           if (-not [string]::Equals($env:CONFIRM, 'site-deploy', [System.StringComparison]::Ordinal)) {
             Write-Output '::error::Type site-deploy in the confirm box to run this workflow.'
+            exit 1
+          }
+          if (-not [string]::Equals($env:DISPATCHED_FROM, 'refs/heads/main', [System.StringComparison]::Ordinal)) {
+            Write-Output '::error::Run this workflow from main.'
             exit 1
           }
 
@@ -74,11 +97,31 @@ jobs:
     environment: bm
     timeout-minutes: 15
     steps:
+      - name: Refuse a re-run
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ "$RUN_ATTEMPT" != "1" ]; then
+            echo '::error::This is a re-run. Start a new run from main.'
+            exit 1
+          fi
+
       - name: Check out the chosen ref
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: 0
           persist-credentials: false
+
+      # Before anything from the ref runs: the deploy token only ever meets the current tip of main,
+      # asked of the repository now, after any wait for approval.
+      - name: Refuse anything but the current tip of main
+        run: |
+          tip="$(git ls-remote origin refs/heads/main | awk '$2 == "refs/heads/main" { print $1 }')" || tip=''
+          if [ -z "$tip" ] || [ "$(git rev-parse HEAD)" != "$tip" ]; then
+            echo '::error::This is not the current tip of main. Start a new run from main.'
+            exit 1
+          fi
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -122,11 +165,29 @@ jobs:
     environment: bm
     timeout-minutes: 15
     steps:
+      - name: Refuse a re-run
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ "$RUN_ATTEMPT" != "1" ]; then
+            echo '::error::This is a re-run. Start a new run from main.'
+            exit 1
+          fi
+
       - name: Check out the chosen ref
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Refuse anything but the current tip of main
+        run: |
+          tip="$(git ls-remote origin refs/heads/main | awk '$2 == "refs/heads/main" { print $1 }')" || tip=''
+          if [ -z "$tip" ] || [ "$(git rev-parse HEAD)" != "$tip" ]; then
+            echo '::error::This is not the current tip of main. Start a new run from main.'
+            exit 1
+          fi
 
       - name: Set up Node
         uses: actions/setup-node@v4

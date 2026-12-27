@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { Fragment, useState } from 'react'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import Check from 'lucide-react/dist/esm/icons/check.js'
@@ -324,7 +325,7 @@ export default function PermissionEditor({ permissions, baseline, onChange, t }:
       <div id={`perm-panel-${row.id}`} className="mx-1 mb-1.5 rounded-lg bg-gray-50 p-2 dark:bg-zinc-800/70">
         <div className="flex items-start gap-1.5">
           <div className="min-w-0 flex-1 space-y-2">
-            {admin ? <p className="text-xs text-gray-600 dark:text-gray-300">{translate('perm_admin_locked', 'Administrator has every permission. Turn it off to set each module.')}</p> : null}
+            {admin ? <p className="text-xs text-gray-600 dark:text-gray-300"><Sentences text={translate('perm_admin_locked', 'Administrator has every permission. Turn it off to set each module.')} /></p> : null}
             {!admin && row.id === 'sales' && state.level !== 'none' ? (
               <label className="block text-xs text-gray-700 dark:text-gray-200">
                 {translate('perm_sales_customer_mode', 'Edit customer mode')}

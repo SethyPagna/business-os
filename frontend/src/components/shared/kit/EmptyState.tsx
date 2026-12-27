@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import Sentences from '../Sentences.tsx'
 
 export type EmptyStateProps = {
   icon: ReactNode
@@ -24,7 +25,7 @@ export default function EmptyState({ icon, title, text, action, className = '' }
       <p className="font-[family-name:var(--ui-font-display)] text-[length:var(--ui-size-h3)] font-semibold leading-[var(--ui-lh-heading)] text-[var(--ui-ink)]">
         {title}
       </p>
-      {text ? <p className="max-w-xs text-[length:var(--ui-size-meta)] leading-[var(--ui-lh-body)] text-[var(--ui-ink-2)]">{text}</p> : null}
+      {text ? <p className="max-w-xs text-[length:var(--ui-size-meta)] leading-[var(--ui-lh-body)] text-[var(--ui-ink-2)]"><Sentences text={text} /></p> : null}
       {action ? <div className="mt-1">{action}</div> : null}
     </div>
   )

@@ -225,7 +225,7 @@ runTest('the hook keeps native confirm() semantics: Enter confirms, Escape and e
   assert.match(hook, /cancelPending\(pendingRef\.current\)(?:\s*(?:passwordRef\.current = ''|setPassword\(''\)|setPasswordError\(''\)|setPasswordWorking\(false\)))*\s*const next = /, 'a superseded ask resolves false, never hangs')
   assert.match(hook, /useEffect\(\(\) => \(\) => \{\s*cancelPending\(pendingRef\.current\)/, 'unmounting the host resolves false')
   assert.match(dialog, /keyboard\?: boolean/, 'focus on open is an opt-in prop')
-  assert.match(hook, /const open = pending !== null\s+useEffect\(\(\) => \{\s*if \(!open\) return undefined\s+const onKeyDown = \(event: KeyboardEvent\) => \{\s*if \(event\.key !== 'Escape' \|\| event\.defaultPrevented\) return\s+event\.preventDefault\(\)\s+(?:\/\/[^\n]*\s+)?if \(workingRef\.current\) return\s+settle\(false\)\s*\}\s*document\.addEventListener\('keydown', onKeyDown\)\s*return \(\) => document\.removeEventListener\('keydown', onKeyDown\)\s*\}, \[open, settle\]\)/, 'Escape answers no, and only while a question is open')
+  assert.match(hook, /const open = pending !== null\s+useEffect\(\(\) => \{\s*if \(!open\) return undefined\s+const onKeyDown = \(event: KeyboardEvent\) => \{\s*if \(event\.key !== 'Escape' \|\| event\.defaultPrevented\) return\s+event\.preventDefault\(\)\s+event\.stopPropagation\(\)\s+(?:\/\/[^\n]*\s+)?if \(workingRef\.current\) return\s+settle\(false\)\s*\}\s*document\.addEventListener\('keydown', onKeyDown, true\)\s*return \(\) => document\.removeEventListener\('keydown', onKeyDown, true\)\s*\}, \[open, settle\]\)/, 'Escape answers no, and only while a question is open')
   assert.doesNotMatch(dialog, /addEventListener|useEffect|'Escape'/, 'the dialog, in the storefront-loaded app-shared chunk, carries no keyboard listener')
   assert.match(viteConfig, /normalized\.includes\('\/src\/components\/shared\/useConfirmDialog\.tsx'\)\) return 'confirm-dialog-hook'/, 'the hook, and so its Escape listener, stays in its own admin-only chunk')
 })
@@ -243,6 +243,7 @@ function loadConfirmDialog(): React.ComponentType<Record<string, unknown>> {
   const stubbedRequire = (id: string): unknown => {
     if (id === './Modal') return { __esModule: true, default: ({ children }: { children?: React.ReactNode }) => React.createElement(React.Fragment, null, children) }
     if (id.startsWith('lucide-react/')) return { __esModule: true, default: () => null }
+    if (id === './Sentences.tsx') return { __esModule: true, default: ({ text }: { text?: React.ReactNode }) => text ?? null }
     return require(id)
   }
   new Function('require', 'module', 'exports', outputText)(stubbedRequire, loaded, loaded.exports)

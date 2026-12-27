@@ -1,8 +1,8 @@
 import type { ComponentType } from 'react'
 import BadgeDollarSign from 'lucide-react/dist/esm/icons/badge-dollar-sign.js'
 import Package from 'lucide-react/dist/esm/icons/package.js'
-import Receipt from 'lucide-react/dist/esm/icons/receipt.js'
-import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
+import HandCoins from 'lucide-react/dist/esm/icons/hand-coins.js'
+import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
 import TrendingUp from 'lucide-react/dist/esm/icons/trending-up.js'
 import Users from 'lucide-react/dist/esm/icons/users.js'
 import InfoHint from '../shared/InfoHint.tsx'
@@ -28,8 +28,8 @@ export default function TelegramSummarySections({ form, setValue, disabled, t }:
     { key: 'telegram_summary_sales_enabled', Icon: BadgeDollarSign, label: t('telegram_summary_sales'), detail: t('telegram_summary_sales_desc') },
     { key: 'telegram_summary_cashiers_enabled', Icon: Users, label: t('telegram_summary_cashiers'), detail: t('telegram_summary_cashiers_desc') },
     { key: 'telegram_summary_products_enabled', Icon: Package, label: t('telegram_summary_products'), detail: t('telegram_summary_products_desc') },
-    { key: 'telegram_summary_returns_enabled', Icon: RotateCcw, label: t('telegram_summary_returns'), detail: t('telegram_summary_returns_desc') },
-    { key: 'telegram_summary_expenses_enabled', Icon: Receipt, label: t('telegram_summary_expenses'), detail: t('telegram_summary_expenses_desc') },
+    { key: 'telegram_summary_returns_enabled', Icon: Undo2, label: t('telegram_summary_returns'), detail: t('telegram_summary_returns_desc') },
+    { key: 'telegram_summary_expenses_enabled', Icon: HandCoins, label: t('telegram_summary_expenses'), detail: t('telegram_summary_expenses_desc') },
     { key: 'telegram_summary_compare_enabled', Icon: TrendingUp, label: t('telegram_summary_compare'), detail: t('telegram_summary_compare_desc') },
   ]
   const title = t('telegram_summary_sections')

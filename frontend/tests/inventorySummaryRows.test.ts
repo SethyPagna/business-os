@@ -166,7 +166,7 @@ try {
     const surface = await mount()
     await surface.waitFor(() => chipNumber(surface, 'Not checked') !== null, 'the Not checked figure')
     assert.equal(chipNumber(surface, 'Not checked'), 5, 'the Not checked chip says 5 (3 names x 3 rows, 4 rows checked), not 0')
-    assert.equal(chipNumber(surface, 'Waiting for approval'), 4)
+    assert.equal(chipNumber(surface, 'Attention!'), 4)
     assert.equal(lists.length, 1, 'one list read on open')
     assert.equal(lists[0].has('branchId'), false, 'which names no branch (the list stays the read of Products)')
     assert.equal(overlays.length, 1, 'and one overlay read: the figures add no round trip')
@@ -195,7 +195,7 @@ try {
     await surface.waitFor(() => overlays.length === 2, 'the overlay of page 2')
     assert.equal(overlays[1].get('summary'), '0', 'the step asks the overlay for no summary')
     await wait(50)
-    assert.deepEqual([chipNumber(surface, 'Not checked'), chipNumber(surface, 'Waiting for approval')], [5, 4], 'the cards still show the one answer they held, none of them from a newer one')
+    assert.deepEqual([chipNumber(surface, 'Not checked'), chipNumber(surface, 'Attention!')], [5, 4], 'the cards still show the one answer they held, none of them from a newer one')
     await surface.unmount()
   }
   console.log('inventorySummaryRows passed: sole-branch open, Products-held, no made-up 0, one answer per card set, page step, days and tooLarge')

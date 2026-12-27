@@ -25,8 +25,9 @@ const transform = (html: string, bundle?: OutputBundle) => {
 // I6-3: app-shared is a static import of both roots, so all three startup
 // lists name it rather than leaving it to be discovered after the root parses.
 const admin = ['AdminRoot', 'vendor-react', 'app-routing', 'app-shell', 'app-shared', 'Sidebar',
-  'shared-ui', 'api-http-core', 'api-http-state', 'app-api', 'app-auth', 'app-bootstrap']
-const login = ['AdminRoot', 'app-shared', 'auth-login', 'app-auth', 'app-bootstrap']
+  'shared-ui', 'api-http-core', 'api-http-state', 'app-api', 'app-auth', 'app-bootstrap', 'notes-widget']
+// notes-widget: App imports NotesProvider statically, so the staff app cannot start without the chunk.
+const login = ['AdminRoot', 'app-shared', 'auth-login', 'app-auth', 'app-bootstrap', 'notes-widget']
 const publicChunks = ['PublicCatalogRoot', 'app-shell', 'app-shared', 'catalog-public-core', 'catalog-public-utils',
   'catalog-public', 'catalog-icons', 'catalog-products', 'route-sync-utils', 'app-portal', 'portal-tools']
 const productShared = ['product-read-api', 'product-shared', 'productDisplayHelpers',

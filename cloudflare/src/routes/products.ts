@@ -3,7 +3,7 @@ import { previewMergeCosts, MergeCostPreviewUnavailableError, type MergeCostStep
 import { assertProductStatusInput, assertProductsActive, catalogProductSql, productStockGuardStatement, productHasStockSql, productStockGuardError } from '../lib/productStockGuard'
 import { Hono, type Context } from 'hono'
 import { executeStockTransaction, stockTransactionRefusal, stockTransactionStatementCount } from '../lib/stockTransaction'
-import { acquisitionCostResponses, canEditAcquisitionCosts, canViewAcquisitionCosts, hasCatalogCostWrite } from '../lib/acquisitionCostAccess'
+import { acquisitionCostResponses, canEditAcquisitionCosts, canViewAcquisitionCosts, hasCatalogCostWrite, SUPPLIER_VIEW_REFUSAL, canViewSupplier, copyUnseenSupplier, dropUnseenBlankSupplier } from '../lib/acquisitionCostAccess'
 import { roundMoney4 } from '../lib/moneyPrecision'
 import { PRODUCT_SUPPLIER_REFUSAL, productSupplierChanged } from '../lib/productSupplierGate'
 import { PRODUCT_DISCOUNT_PRICE_FIELDS, PRODUCT_DISCOUNT_PRICE_REFUSAL, PRODUCT_DISCOUNT_SELECT, keepStoredDiscountRendering, normalizeProductDiscountBody, productDiscountChanged, productDiscountWindowNeedsStored, productDiscountWindowRefusal } from '../lib/productDiscountGate'
@@ -40,6 +40,7 @@ import { admitRequestBody } from '../lib/requestBodyGuard'
 import { audit, buildAuditStatement, changedFields, isSecretShapedAuditKey } from '../lib/audit'
 import { getPlanLimits } from '../lib/planTier'
 import { countProductDataGaps, findOpenConflictMarkRequest, listProductDataGaps, parseProductConflictMarkInput, parseProductDataGapKind, preflightProductConflictMark, ProductConflictMarkError, readConfirmedValue, setProductConflictMark } from '../lib/productDataGaps'
+import { fillProductDetails, listMissingDetails, BRAND_LIBRARY_CHANGED, mergeBrandSpellings, parseBrandMergeBody, parseProductFillBody, ProductFillError } from '../lib/productFillDetails'
 import type { PossiblySameProductCluster, PossiblySameProductEntry } from '../lib/productIdentity'
 import { absorbedBarcodes, keeperFollowsBarcode, listTwinDismissals, productIdsInOneCluster } from '../lib/productIdentity'
 import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGroups, findPossiblySameProductClusters, findSameIdentityProduct, identityBarcodeKey, identityBarcodeLeadingZeroFoldSql, isRealBarcode, normalizeProductClusterKey, sqliteNameKey, productsShareExactIdentity, resolveProductIdentityEdit } from '../lib/productIdentity'
@@ -1359,13 +1360,22 @@ const checkTermsOf = (options: { restrictIdsJson?: string; excludeIdsJson?: stri
 }
 const withCheckTerms = (sql: string, terms: readonly string[]): string => (terms.length ? `${sql} AND ${terms.join(' AND ')}` : sql)
 
+/** "low,out" → ['low', 'out']; '' and 'all' pick nothing. */
+function pickedValues(raw: unknown): string[] {
+  return [...new Set(String(raw || '').toLowerCase().split(',').map((value) => value.trim()).filter((value) => value && value !== 'all'))]
+}
+
 function buildSearchFilters(query: Record<string, string>, lowStock: LowStockConfig, options: ProductSearchOptions = {}) {
   const where: string[] = [`${catalogProductSql()}`]
   const params: Record<string, unknown> = {}
   const joins: string[] = []
 
   const branchId = Number.parseInt(String(query.branchId || query.branch_id || ''), 10)
-  if (Number.isFinite(branchId) && branchId > 0) {
+  // The till can tick several branches ("1,2"): their stock is added up, as the till's own cards do.
+  const branchIds = [...new Set(pickedValues(query.branchId || query.branch_id).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))]
+  if (branchIds.length > 1) {
+    params.branchId = JSON.stringify(branchIds)
+  } else if (Number.isFinite(branchId) && branchId > 0) {
     params.branchId = branchId
     joins.push('LEFT JOIN branch_stock selected_bs ON selected_bs.product_id = p.id AND selected_bs.branch_id = @branchId')
   }
@@ -1373,7 +1383,8 @@ function buildSearchFilters(query: Record<string, string>, lowStock: LowStockCon
   // exclude inactive branches here: only the displayed branch choices are
   // active-only. The product_id-leading unique index bounds this correlated
   // lookup without joining/fanning out the product-family pagination rows.
-  const stockExpr = params.branchId ? 'COALESCE(selected_bs.quantity, 0)'
+  const stockExpr = branchIds.length > 1 ? '(SELECT COALESCE(SUM(picked_bs.quantity), 0) FROM branch_stock picked_bs WHERE picked_bs.product_id = p.id AND picked_bs.branch_id IN (SELECT value FROM json_each(@branchId)))'
+    : params.branchId ? 'COALESCE(selected_bs.quantity, 0)'
     : '(SELECT COALESCE(SUM(catalog_bs.quantity), 0) FROM branch_stock catalog_bs WHERE catalog_bs.product_id = p.id)'
 
   // `ids` is the by-id lookup the client transport has always sent
@@ -1501,19 +1512,26 @@ function buildSearchFilters(query: Record<string, string>, lowStock: LowStockCon
     }
   }
 
-  const stockState = String(query.stockState || query.stock_state || '').toLowerCase()
-  if (stockState === 'low') where.push(`${stockExpr} > COALESCE(p.out_of_stock_threshold, 0) AND ${stockExpr} <= ${lowStockThresholdSql(lowStock, 'p.low_stock_threshold')}`)
-  if (stockState === 'out') where.push(`${stockExpr} <= COALESCE(p.out_of_stock_threshold, 0)`)
-  if (stockState === 'in_stock' || stockState === 'positive') where.push(`${stockExpr} > COALESCE(p.out_of_stock_threshold, 0)`)
-  // 'healthy' is a stricter subset of 'in_stock'/'positive' -- above the
-  // low stock threshold specifically, not just above zero/out threshold.
-  // Lets the stock-status filter isolate the same "healthy" bucket the
-  // stats tiles already report separately from low/out.
-  // The out-of-stock half of this clause is not redundant: it used to be
-  // carried implicitly by the low threshold always being >= the out one, an
-  // assumption the owner's switch breaks (alerts off makes the low fragment
-  // -1, and every out-of-stock row is above -1). Stated, it holds either way.
-  if (stockState === 'healthy') where.push(`${stockExpr} > COALESCE(p.out_of_stock_threshold, 0) AND ${stockExpr} > ${lowStockThresholdSql(lowStock, 'p.low_stock_threshold')}`)
+  // The till and Products send several picks as one text ("low,out"): a product matching any of them is shown.
+  const stockStates = pickedValues(query.stockState || query.stock_state)
+  const everyLevel = stockStates.includes('out') && (stockStates.some((state) => state === 'in_stock' || state === 'positive') || (stockStates.includes('low') && stockStates.includes('healthy')))
+  const stockClauses = everyLevel ? [] : stockStates.flatMap((stockState) => {
+    const where: string[] = []
+    if (stockState === 'low') where.push(`${stockExpr} > COALESCE(p.out_of_stock_threshold, 0) AND ${stockExpr} <= ${lowStockThresholdSql(lowStock, 'p.low_stock_threshold')}`)
+    if (stockState === 'out') where.push(`${stockExpr} <= COALESCE(p.out_of_stock_threshold, 0)`)
+    if (stockState === 'in_stock' || stockState === 'positive') where.push(`${stockExpr} > COALESCE(p.out_of_stock_threshold, 0)`)
+    // 'healthy' is a stricter subset of 'in_stock'/'positive' -- above the
+    // low stock threshold specifically, not just above zero/out threshold.
+    // Lets the stock-status filter isolate the same "healthy" bucket the
+    // stats tiles already report separately from low/out.
+    // The out-of-stock half of this clause is not redundant: it used to be
+    // carried implicitly by the low threshold always being >= the out one, an
+    // assumption the owner's switch breaks (alerts off makes the low fragment
+    // -1, and every out-of-stock row is above -1). Stated, it holds either way.
+    if (stockState === 'healthy') where.push(`${stockExpr} > COALESCE(p.out_of_stock_threshold, 0) AND ${stockExpr} > ${lowStockThresholdSql(lowStock, 'p.low_stock_threshold')}`)
+    return where
+  })
+  if (stockClauses.length) where.push(stockClauses.length === 1 ? stockClauses[0] : `(${stockClauses.map((clause) => `(${clause})`).join(' OR ')})`)
 
   // "Issues" quick filter -- see buildIssueStateClauses' own comment in
   // lib/searchMatch.ts for the exact scoped set and why each candidate
@@ -1541,8 +1559,10 @@ function buildSearchFilters(query: Record<string, string>, lowStock: LowStockCon
   // subquery on every request. is_group/parent_id are already plain indexed
   // column reads (cheap, always current, no cache needed), so only the
   // name-duplicate check is replaced here.
-  const groupState = String(query.groupState || query.group_state || '').toLowerCase()
-  if (groupState && groupState !== 'all') {
+  const groupStates = pickedValues(query.groupState || query.group_state)
+  // Grouped and standalone together are every product: no clause.
+  const groupState = groupStates.length > 1 && groupStates.includes('standalone') ? '' : groupStates[0] ?? ''
+  if (groupState) {
     const groupedExpr = `(
       COALESCE(p.is_group, 0) = 1
       OR COALESCE(p.parent_id, 0) > 0
@@ -2161,6 +2181,7 @@ app.get('/:id/sales-detail', async (c) => {
 app.get('/:id/supplier-purchases', async (c) => {
   const user = c.get('user')
   if (!canReadProductDetail(user)) return c.json({ error: 'You do not have permission to perform this action' }, 403)
+  if (!canViewSupplier(user)) return c.json(SUPPLIER_VIEW_REFUSAL, 403)
   const productId = Number(c.req.param('id')) || 0
   if (!productId) return c.json({ error: 'Product not found' }, 404)
   const supplierKey = String(c.req.query('supplierKey') || '').trim()
@@ -2198,6 +2219,7 @@ app.post('/:id/suppliers/backfill', async (c) => {
     return c.json({ error: 'You do not have permission to perform this action' }, 403)
   }
   // Attributing lots to a supplier is a supplier change: the same switch as PUT /:id (owner, 19 Oct 2026).
+  if (!canViewSupplier(user)) return c.json(SUPPLIER_VIEW_REFUSAL, 403)
   if (getActionTier(user, 'products', 'supplier') === 'none') return c.json(PRODUCT_SUPPLIER_REFUSAL, 403)
   const productId = Number(c.req.param('id')) || 0
   if (!productId) return c.json({ error: 'Product not found' }, 404)
@@ -2266,7 +2288,8 @@ app.get('/stock-in-sessions', async (c) => {
   const page = clampInt(c.req.query('page'), 1, 1, 100000)
   const pageSize = clampInt(c.req.query('pageSize'), 30, 1, 100)
   const [{ phoneSearchAccessOf }, { searchableColumnSql }] = await Promise.all([import('../lib/phoneAccess'), import('../lib/phoneSearchGuard')])
-  const { groupedSql, params } = buildStockInSessionListQuery(c.req.query('search'), (sql, key) => searchableColumnSql({ sql, key }, phoneSearchAccessOf(user)))
+  const seesSupplier = canViewSupplier(user)
+  const { groupedSql, params } = buildStockInSessionListQuery(c.req.query('search'), (sql, key) => !seesSupplier && key === 'supplier_name' ? "''" : searchableColumnSql({ sql, key }, phoneSearchAccessOf(user)))
   const db = getDb(c.env)
   // The old page did the full legacy grouping twice at the same time: once
   // for COUNT(*) and once for the visible rows. That doubles the D1 work for
@@ -2677,6 +2700,7 @@ async function findSameProductIdentityProduct(
 // it) lives in lib/createFold.ts so the review applier folds a queued create the same way. Owner ruling 16 (13 Oct
 // 2026): a starting quantity typed on a fold is recorded as a normal stock-in, never dropped.
 import { foldCreateIntoExisting, foldCreateWithStockInResponse, foldStockInPermissionRefusal, startingStockFingerprint } from '../lib/createFold'
+import { normalizeStockMutationRequestId, STOCK_MUTATION_INVALID_ID, STOCK_MUTATION_REQUEST_ID_REQUIRED } from '../lib/stockMutationReceipt'
 
 // Opening stock on a new product is a stock-in, so it takes the inventory:adjust grant a fold's starting quantity takes.
 const openingStockRefusal = (user: SessionUser, body: Record<string, unknown>) =>
@@ -2735,6 +2759,10 @@ app.post('/', async (c) => {
     if (response) return c.json(response.body, response.status)
     throw error
   }
+  // Starting stock needs the caller's request id, so that a repeat of this request cannot add it twice.
+  if (destination.quantity > 0 && !normalizeStockMutationRequestId(body.client_request_id)) {
+    return c.json(String(body.client_request_id ?? '').trim() ? STOCK_MUTATION_INVALID_ID : STOCK_MUTATION_REQUEST_ID_REQUIRED, 400)
+  }
   // Owner, 13 Oct 2026: review is queue-first. The fold is a DIRECT write, so
   // a Review Required create that matches an existing product is queued like
   // any other create below, and the existing product is not changed until a
@@ -2754,7 +2782,15 @@ app.post('/', async (c) => {
       })
       return c.json(normalProductWriteResponse(folded.body), folded.status as 200 | 400 | 403 | 409 | 503)
     }
-    return c.json(normalProductWriteResponse(await foldCreateIntoExisting(c.env, user, duplicate, name, body)))
+    const requestId = normalizeStockMutationRequestId(body.client_request_id)
+    try {
+      return c.json(normalProductWriteResponse(await foldCreateIntoExisting(c.env, user, duplicate, name, body, user,
+        requestId ? { actorId: user.id, requestId, fingerprint: startingStockFingerprint(body, destination) } : undefined)))
+    } catch (error) {
+      const response = productCreateErrorResponse(error)
+      if (response) return c.json(response.body, response.status)
+      throw error
+    }
   }
 
   const imageLimitError = await validateImageGalleryPayload(c.env, user, body)
@@ -2818,9 +2854,11 @@ app.post('/', async (c) => {
     if (response) return c.json(response.body, response.status)
     throw error
   }
-  const { item, id } = created
+  const { item, id, replayed } = created
   await bumpVersion(c.env, 'products')
-  c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'create', id }))
+  c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: replayed ? 'update' : 'create', id }))
+  // The first attempt of this request added its stock to an existing product: its answer, as the fold path replays it.
+  if (replayed) return c.json(normalProductWriteResponse({ ...replayed, replayed: true, item, product: item }))
   return c.json(normalProductWriteResponse({ item, id, success: true }))
 })
 
@@ -3095,6 +3133,7 @@ app.put('/:id', async (c) => {
   // here, before the image, identity-fold and review-queue steps, so a refusal has no side effect. The form posts
   // the stored supplier back on every save: an unchanged one (any letter case or spacing) is dropped from the body
   // so the stored spelling stays, and the rest of the edit goes through.
+  dropUnseenBlankSupplier(body, user)
   if (getActionTier(user, 'products', 'supplier') === 'none' && Object.prototype.hasOwnProperty.call(body, 'supplier')) {
     const storedSupplier = await getDb(c.env).prepare('SELECT supplier FROM products WHERE id = @id').get<{ supplier: string | null }>({ id })
     if (storedSupplier) {
@@ -3651,6 +3690,7 @@ app.post('/variant', async (c) => {
   if (getActionTier(user, 'products', 'price') === 'none' && productDiscountChanged(null, body)) return c.json(PRODUCT_DISCOUNT_PRICE_REFUSAL, 403)
   const name = String(body.name || '').trim()
   if (!name) return c.json({ error: 'Product name is required' }, 400)
+  await copyUnseenSupplier(body, user, name, (id) => getDb(c.env).prepare('SELECT name, supplier FROM products WHERE id = @id').get<{ name: string; supplier: string | null }>({ id }))
   try {
     await resolveProductImageFields(getDb(c.env), body)
   } catch (error) {
@@ -6887,6 +6927,55 @@ app.get('/data-gaps/counts', async (c) => {
   if (canViewAcquisitionCosts(c.get('user'))) return c.json({ success: true, counts })
   const { unknown_cost: _hidden, ...visible } = counts
   return c.json({ success: true, counts: visible })
+})
+
+// Products with no brand or category, with the value the shop's own products suggest (lib/productFillDetails.ts). Cached like the counts.
+app.get('/data-gaps/missing', async (c) => {
+  const denied = denyDataGaps(c)
+  if (denied) return denied
+  const missing = await cachedJsonResponse(new Request(c.req.url, { method: 'GET' }), c.executionCtx,
+    await catalogReadVersion(c.env, ['products', 'stock']), 300, () => listMissingDetails(getDb(c.env)), cacheIdentity(c))
+  return c.json({ success: true, ...missing })
+})
+
+// Fills only a field that is still empty; a product changed meanwhile is skipped and named. Same right as the other lookup changes.
+app.post('/data-gaps/fill', async (c) => {
+  const user = c.get('user')
+  if (getActionTier(user, 'products', 'manage_lookups') !== 'full') {
+    return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
+  }
+  try {
+    const { field, items } = parseProductFillBody(await c.req.json().catch(() => null))
+    const result = await fillProductDetails(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, field, items)
+    if (result.filled) {
+      await bumpVersion(c.env, 'products')
+      c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'fill-details' }))
+    }
+    return c.json({ success: true, ...result })
+  } catch (error) {
+    if (error instanceof ProductFillError) return c.json({ success: false, error: error.message, code: error.code }, error.statusCode)
+    throw error
+  }
+})
+
+// One brand written in several ways, merged into one spelling: one batch with the brand library, audit row and undo record.
+app.post('/data-gaps/merge-brands', async (c) => {
+  const user = c.get('user')
+  if (getActionTier(user, 'products', 'manage_lookups') !== 'full') {
+    return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
+  }
+  try {
+    const { from, to } = parseBrandMergeBody(await c.req.json().catch(() => null))
+    const result = await mergeBrandSpellings(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, from, to)
+    if (result.products) {
+      await bumpVersions(c.env, ['products', 'settings'])
+      c.executionCtx.waitUntil(Promise.all([broadcast(c.env, 'products', { action: 'rename-brand' }), broadcast(c.env, 'settings', BRAND_LIBRARY_CHANGED)]))
+    }
+    return c.json({ success: true, ...result })
+  } catch (error) {
+    if (error instanceof ProductFillError) return c.json({ success: false, error: error.message, code: error.code }, error.statusCode)
+    throw error
+  }
 })
 
 app.get('/data-gaps', async (c) => {
@@ -10873,7 +10962,7 @@ app.post('/lookups/replace', async (c) => {
   const field = ({ brand: 'brand', category: 'category', unit: 'unit', supplier: 'supplier' } as Record<string, string>)[type]
   if (!field) return c.json({ success: false, error: 'Invalid lookup type' }, 400)
   // Renaming, merging or clearing a supplier rewrites products.supplier on every matching product: a supplier change.
-  if (type === 'supplier' && getActionTier(user, 'products', 'supplier') === 'none') {
+  if (type === 'supplier' && (!canViewSupplier(user) || getActionTier(user, 'products', 'supplier') === 'none')) {
     return c.json({ success: false, ...PRODUCT_SUPPLIER_REFUSAL }, 403)
   }
 

@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import Bot from 'lucide-react/dist/esm/icons/bot.js'
 import InfoHint from '../shared/InfoHint'
 import { buildLogoImageStyle } from './logoImageStyle'
@@ -303,7 +304,7 @@ function withinColumns(value: DraftPrimitive, [min, max]: ColumnRange): string {
 
 // One role=alert line under a field a refused Save named.
 function FieldAlert({ id, message }: { id: string; message: string }) {
-  return message ? <p id={`${id}-error`} role="alert" className="ui-error-field mt-1">{message}</p> : null
+  return message ? <p id={`${id}-error`} role="alert" className="ui-error-field mt-1"><Sentences text={message} /></p> : null
 }
 
 // The field itself, or for a picture (no text input when links are refused) the first control in its picker.
@@ -868,7 +869,7 @@ function CatalogEditorSurfaceContent() {
               <div>
                 <div className="flex items-center gap-1.5">
                   <label htmlFor="portal-address-link" className="text-sm font-medium text-slate-700">{copy('addressLink', 'Address link')}</label>
-                  <InfoHint label={copy('addressLink', 'Address link')} text={copy('addressLinkHint', 'Optional external map or directions link opened when customers tap the address.')} />
+                  <InfoHint label={copy('addressLink', 'Address link')} text={copy('addressLinkHint', 'External map or directions link opened when customers tap the address.')} />
                 </div>
                 <input
                   id="portal-address-link"
@@ -906,10 +907,10 @@ function CatalogEditorSurfaceContent() {
                   </span>
                   {sellerIdentityGap ? (
                     <span data-testid="portal-seller-identity-warning" className="mt-1 block">
-                      {copy(
+                      <Sentences text={copy(
                         'portalSellerIdentityWarning',
                         "The footer's seller details show the registered business name, the address and an e-mail. Fill in the ones left empty; without an e-mail, the line for concerns about site content shows your Telegram or phone instead.",
-                      )}
+                      )} />
                     </span>
                   ) : null}
                 </p>
@@ -950,22 +951,22 @@ function CatalogEditorSurfaceContent() {
               <div className="space-y-2">
                 <label htmlFor="portal-website" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><Globe className="h-3.5 w-3.5 text-slate-500" />{ed('web_editor_website', 'Website', 'គេហទំព័រ')}</label>
                 <input id="portal-website" name="customer_portal_website" autoComplete="url" className="input" value={editorDraft.customer_portal_website || ''} onChange={(event) => setDraft('customer_portal_website', event.target.value)} />
-                <input id="portal-website-label" name="customer_portal_website_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Optional label shown to customers')} value={editorDraft.customer_portal_website_label || ''} onChange={(event) => setDraft('customer_portal_website_label', event.target.value)} />
+                <input id="portal-website-label" name="customer_portal_website_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_website_label || ''} onChange={(event) => setDraft('customer_portal_website_label', event.target.value)} />
               </div>
               <div className="space-y-2">
                 <label htmlFor="portal-facebook" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><FacebookIcon className="h-3.5 w-3.5 text-[#1877F2]" />{ed('web_editor_facebook', 'Facebook', 'Facebook')}</label>
                 <input id="portal-facebook" name="customer_portal_facebook" autoComplete="url" className="input" value={editorDraft.customer_portal_facebook || ''} onChange={(event) => setDraft('customer_portal_facebook', event.target.value)} />
-                <input id="portal-facebook-label" name="customer_portal_facebook_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Optional label shown to customers')} value={editorDraft.customer_portal_facebook_label || ''} onChange={(event) => setDraft('customer_portal_facebook_label', event.target.value)} />
+                <input id="portal-facebook-label" name="customer_portal_facebook_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_facebook_label || ''} onChange={(event) => setDraft('customer_portal_facebook_label', event.target.value)} />
               </div>
               <div className="space-y-2">
                 <label htmlFor="portal-instagram" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><InstagramIcon className="h-3.5 w-3.5 text-[#E1306C]" />{ed('web_editor_instagram', 'Instagram', 'Instagram')}</label>
                 <input id="portal-instagram" name="customer_portal_instagram" autoComplete="url" className="input" value={editorDraft.customer_portal_instagram || ''} onChange={(event) => setDraft('customer_portal_instagram', event.target.value)} />
-                <input id="portal-instagram-label" name="customer_portal_instagram_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Optional label shown to customers')} value={editorDraft.customer_portal_instagram_label || ''} onChange={(event) => setDraft('customer_portal_instagram_label', event.target.value)} />
+                <input id="portal-instagram-label" name="customer_portal_instagram_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_instagram_label || ''} onChange={(event) => setDraft('customer_portal_instagram_label', event.target.value)} />
               </div>
               <div className="space-y-2">
                 <label htmlFor="portal-telegram" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><Send className="h-3.5 w-3.5 text-[#26A5E4]" />{ed('web_editor_telegram', 'Telegram', 'Telegram')}</label>
                 <input id="portal-telegram" name="customer_portal_telegram" autoComplete="url" className="input" value={editorDraft.customer_portal_telegram || ''} onChange={(event) => setDraft('customer_portal_telegram', event.target.value)} />
-                <input id="portal-telegram-label" name="customer_portal_telegram_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Optional label shown to customers')} value={editorDraft.customer_portal_telegram_label || ''} onChange={(event) => setDraft('customer_portal_telegram_label', event.target.value)} />
+                <input id="portal-telegram-label" name="customer_portal_telegram_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_telegram_label || ''} onChange={(event) => setDraft('customer_portal_telegram_label', event.target.value)} />
               </div>
             </div>
 
@@ -1018,27 +1019,27 @@ function CatalogEditorSurfaceContent() {
                 <div className="space-y-2">
                   <label htmlFor="portal-contact-messenger" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><MessengerIcon className="h-3.5 w-3.5 text-amber-600" />{ed('web_editor_messenger', 'Messenger', 'Messenger')}</label>
                   <input id="portal-contact-messenger" name="customer_portal_contact_messenger" autoComplete="off" className="input" placeholder="username or m.me/username" value={editorDraft.customer_portal_contact_messenger || ''} onChange={(event) => setDraft('customer_portal_contact_messenger', event.target.value)} />
-                  <input id="portal-contact-messenger-label" name="customer_portal_contact_messenger_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Optional label shown to customers')} value={editorDraft.customer_portal_contact_messenger_label || ''} onChange={(event) => setDraft('customer_portal_contact_messenger_label', event.target.value)} />
+                  <input id="portal-contact-messenger-label" name="customer_portal_contact_messenger_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_contact_messenger_label || ''} onChange={(event) => setDraft('customer_portal_contact_messenger_label', event.target.value)} />
                 </div>
                 <div className="space-y-2">
                   <label htmlFor="portal-contact-telegram" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><Send className="h-3.5 w-3.5 text-[#26A5E4]" />{ed('web_editor_telegram', 'Telegram', 'Telegram')}</label>
                   <input id="portal-contact-telegram" name="customer_portal_contact_telegram" autoComplete="off" className="input" placeholder="username or t.me/username" value={editorDraft.customer_portal_contact_telegram || ''} onChange={(event) => setDraft('customer_portal_contact_telegram', event.target.value)} />
-                  <input id="portal-contact-telegram-label" name="customer_portal_contact_telegram_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Optional label shown to customers')} value={editorDraft.customer_portal_contact_telegram_label || ''} onChange={(event) => setDraft('customer_portal_contact_telegram_label', event.target.value)} />
+                  <input id="portal-contact-telegram-label" name="customer_portal_contact_telegram_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_contact_telegram_label || ''} onChange={(event) => setDraft('customer_portal_contact_telegram_label', event.target.value)} />
                 </div>
                 <div className="space-y-2">
                   <label htmlFor="portal-contact-instagram" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><InstagramIcon className="h-3.5 w-3.5 text-[#E1306C]" />{ed('web_editor_instagram', 'Instagram', 'Instagram')}</label>
                   <input id="portal-contact-instagram" name="customer_portal_contact_instagram" autoComplete="off" className="input" placeholder="username or instagram.com/username" value={editorDraft.customer_portal_contact_instagram || ''} onChange={(event) => setDraft('customer_portal_contact_instagram', event.target.value)} />
-                  <input id="portal-contact-instagram-label" name="customer_portal_contact_instagram_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Optional label shown to customers')} value={editorDraft.customer_portal_contact_instagram_label || ''} onChange={(event) => setDraft('customer_portal_contact_instagram_label', event.target.value)} />
+                  <input id="portal-contact-instagram-label" name="customer_portal_contact_instagram_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_contact_instagram_label || ''} onChange={(event) => setDraft('customer_portal_contact_instagram_label', event.target.value)} />
                 </div>
                 <div className="space-y-2">
                   <label htmlFor="portal-contact-whatsapp" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><PhoneCall className="h-3.5 w-3.5 text-[#25D366]" />{copy('whatsapp', 'WhatsApp')}</label>
                   <input id="portal-contact-whatsapp" name="customer_portal_contact_whatsapp" autoComplete="off" className="input" placeholder="phone number or wa.me link" value={editorDraft.customer_portal_contact_whatsapp || ''} onChange={(event) => setDraft('customer_portal_contact_whatsapp', event.target.value)} />
-                  <input id="portal-contact-whatsapp-label" name="customer_portal_contact_whatsapp_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Optional label shown to customers')} value={editorDraft.customer_portal_contact_whatsapp_label || ''} onChange={(event) => setDraft('customer_portal_contact_whatsapp_label', event.target.value)} />
+                  <input id="portal-contact-whatsapp-label" name="customer_portal_contact_whatsapp_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_contact_whatsapp_label || ''} onChange={(event) => setDraft('customer_portal_contact_whatsapp_label', event.target.value)} />
                 </div>
                 <div className="space-y-2">
                   <label htmlFor="portal-contact-phone" className="flex items-center gap-1.5 text-sm font-medium text-slate-700"><PhoneCall className="h-3.5 w-3.5 text-emerald-600" />{ed('web_editor_call', 'Call', 'ហៅទូរស័ព្ទ')}</label>
                   <input id="portal-contact-phone" name="customer_portal_contact_phone" autoComplete="off" className="input" placeholder="phone number" value={editorDraft.customer_portal_contact_phone || editorDraft.business_phone || ''} onChange={(event) => setDraft('customer_portal_contact_phone', event.target.value)} />
-                  <input id="portal-contact-phone-label" name="customer_portal_contact_phone_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Optional label shown to customers')} value={editorDraft.customer_portal_contact_phone_label || ''} onChange={(event) => setDraft('customer_portal_contact_phone_label', event.target.value)} />
+                  <input id="portal-contact-phone-label" name="customer_portal_contact_phone_label" autoComplete="off" className="input" placeholder={copy('socialLabelPlaceholder', 'Label shown to customers')} value={editorDraft.customer_portal_contact_phone_label || ''} onChange={(event) => setDraft('customer_portal_contact_phone_label', event.target.value)} />
                 </div>
               </div>
               <div className="mt-3 grid min-w-0 gap-2 sm:grid-cols-2 2xl:grid-cols-5">
@@ -1112,12 +1113,12 @@ function CatalogEditorSurfaceContent() {
                     <input id="portal-show-prices" name="customer_portal_show_prices" type="checkbox" checked={!!editorDraft.customer_portal_show_prices} onChange={(event) => setDraft('customer_portal_show_prices', event.target.checked)} />
                   </label>
                   <label className="flex min-h-11 min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
-                    <span className="text-sm font-medium text-slate-700">{copy('showOutOfStockProducts', 'Show out-of-stock products')}</span>
+                    <span className="text-sm font-medium text-slate-700">{copy('showOutOfStockProducts', 'Show products with no stock')}</span>
                     <input id="portal-show-out-of-stock-products" name="customer_portal_show_out_of_stock_products" type="checkbox" checked={editorDraft.customer_portal_show_out_of_stock_products !== false} onChange={(event) => setDraft('customer_portal_show_out_of_stock_products', event.target.checked)} />
                   </label>
                   <label className="flex min-h-11 min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
                     <div>
-                      <HintLabel title={copy('showStockStatus', 'Show stock status')} hint={copy('showStockStatusHint', 'The In Stock / Low Stock / Out of Stock badge on each product, and the matching filter above the catalog. Turning this off hides both.')} />
+                      <HintLabel title={copy('showStockStatus', 'Show stock status')} hint={copy('showStockStatusHint', 'The In Stock / Low Stock / No Stock badge on each product, and the matching filter above the catalog. Turning this off hides both.')} />
                     </div>
                     <input id="portal-show-stock-status" name="customer_portal_show_stock_status" type="checkbox" checked={editorDraft.customer_portal_show_stock_status !== false} onChange={(event) => setDraft('customer_portal_show_stock_status', event.target.checked)} />
                   </label>
@@ -1162,7 +1163,7 @@ function CatalogEditorSurfaceContent() {
                 <label htmlFor="portal-grid-auto" className="col-span-full flex min-h-11 min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
                   <span className="min-w-0">
                     <span className="block text-sm font-medium text-slate-700">{copy('gridColumnsAuto', 'Automatic columns')}</span>
-                    <span className="block text-xs text-slate-500">{copy('gridColumnsAutoHint', 'On: 2 on phones, 3 on tablets, then 4, 5 and 6 as the screen gets wider. Off: set the columns yourself.')}</span>
+                    <span className="block text-xs text-slate-500"><Sentences text={copy('gridColumnsAutoHint', 'On: 2 on phones, 3 on tablets, then 4, 5 and 6 as the screen gets wider. Off: set the columns yourself.')} /></span>
                   </span>
                   <input id="portal-grid-auto" name="customer_portal_grid_columns_auto" type="checkbox" checked={editorDraft.customer_portal_grid_columns_auto !== false} onChange={(event) => setDraft('customer_portal_grid_columns_auto', event.target.checked)} />
                 </label>
@@ -1321,7 +1322,7 @@ function CatalogEditorSurfaceContent() {
                   )
                 ) : (
                   <div className="mt-3 rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400">
-                    {products.length ? ed('web_editor_search_products', 'Search products', 'ស្វែងរកផលិតផល') : copy('noRecommendedProducts', 'No products loaded yet. Save products first, then come back here.')}
+                    <Sentences text={products.length ? ed('web_editor_search_products', 'Search products', 'ស្វែងរកផលិតផល') : copy('noRecommendedProducts', 'No products loaded yet. Save products first, then come back here.')} />
                   </div>
                 )}
               </div>
@@ -1382,18 +1383,18 @@ function CatalogEditorSurfaceContent() {
                       <input id="portal-low-stock-threshold" name="customer_portal_low_stock_threshold" className="input" type="number" min="0" step="0.01" value={editorDraft.customer_portal_low_stock_threshold ?? ''} placeholder={copy('stockThresholdEmpty', 'Shop setting')} onChange={(event) => setDraft('customer_portal_low_stock_threshold', event.target.value)} />
                     </div>
                     <div>
-                      <label htmlFor="portal-out-stock-threshold" className="block text-sm font-medium text-slate-700">{copy('outOfStockThreshold', 'Out of stock threshold')}</label>
+                      <label htmlFor="portal-out-stock-threshold" className="block text-sm font-medium text-slate-700">{copy('outOfStockThreshold', 'No-stock threshold')}</label>
                       <input id="portal-out-stock-threshold" name="customer_portal_out_of_stock_threshold" className="input" type="number" min="0" step="0.01" value={editorDraft.customer_portal_out_of_stock_threshold ?? ''} placeholder={copy('stockThresholdEmpty', 'Shop setting')} onChange={(event) => setDraft('customer_portal_out_of_stock_threshold', event.target.value)} />
                     </div>
                   </>
                 ) : (
-                  <p data-testid="portal-stock-threshold-product-note" className="text-xs leading-relaxed text-slate-500 sm:col-span-1 xl:col-span-2 sm:self-end sm:pb-2">{copy('stockThresholdProductNote', "The shop's thresholds are used. Choose website-wide thresholds to set the website's own levels.")}</p>
+                  <p data-testid="portal-stock-threshold-product-note" className="text-xs leading-relaxed text-slate-500 sm:col-span-1 xl:col-span-2 sm:self-end sm:pb-2"><Sentences text={copy('stockThresholdProductNote', "The shop's thresholds are used. Choose website-wide thresholds to set the website's own levels.")} /></p>
                 )}
               </div>
             </div>
 
             {canEditConfig ? (
-              <p className="text-xs text-slate-500">{copy('syncSpeedHint', 'Lower values refresh faster but create more requests. Internal preview still reacts to sync events immediately.')}</p>
+              <p className="text-xs text-slate-500"><Sentences text={copy('syncSpeedHint', 'Lower values refresh faster but create more requests. Internal preview still reacts to sync events immediately.')} /></p>
             ) : null}
           </div>
 
@@ -1421,19 +1422,19 @@ function CatalogEditorSurfaceContent() {
                   </div>
                   <div className="mt-3 grid min-w-0 gap-3 md:grid-cols-3">
                     <div>
-                      <label htmlFor="portal-announcement-link" className="block text-sm font-medium text-slate-700">{copy('announcementBarLink', 'Link (optional)')}</label>
+                      <label htmlFor="portal-announcement-link" className="block text-sm font-medium text-slate-700">{copy('announcementBarLink', 'Link')}</label>
                       <input id="portal-announcement-link" name="customer_portal_announcement_link" type="url" inputMode="url" autoComplete="off" className="input mt-1" placeholder="https://" aria-invalid={announcementIssues.link || undefined} value={editorDraft.customer_portal_announcement_link || ''} onChange={(event) => setDraft('customer_portal_announcement_link', event.target.value)} />
                     </div>
                     <div>
-                      <label htmlFor="portal-announcement-start" className="block text-sm font-medium text-slate-700">{copy('announcementBarStart', 'Show from (optional)')}</label>
+                      <label htmlFor="portal-announcement-start" className="block text-sm font-medium text-slate-700">{copy('announcementBarStart', 'Show from')}</label>
                       <DateEntryInput id="portal-announcement-start" name="customer_portal_announcement_start" t={t} value={editorDraft.customer_portal_announcement_start || ''} onChange={(iso) => setDraft('customer_portal_announcement_start', iso)} />
                     </div>
                     <div>
-                      <label htmlFor="portal-announcement-end" className="block text-sm font-medium text-slate-700">{copy('announcementBarEnd', 'Show until (optional)')}</label>
+                      <label htmlFor="portal-announcement-end" className="block text-sm font-medium text-slate-700">{copy('announcementBarEnd', 'Show until')}</label>
                       <DateEntryInput id="portal-announcement-end" name="customer_portal_announcement_end" t={t} value={editorDraft.customer_portal_announcement_end || ''} onChange={(iso) => setDraft('customer_portal_announcement_end', iso)} />
                     </div>
                   </div>
-                  <p className="mt-2 text-xs text-slate-500">{copy('announcementBarDaysHint', 'Both days are included, in Cambodia time. The preview shows the message whatever the days say.')}</p>
+                  <p className="mt-2 text-xs text-slate-500"><Sentences text={copy('announcementBarDaysHint', 'Both days are included, in Cambodia time. The preview shows the message whatever the days say.')} /></p>
                   {announcementIssues.link ? <p role="alert" data-testid="portal-announcement-link-issue" className="ui-error-field mt-1">{copy('announcementBarLinkInvalid', 'The link must start with http:// or https:// and have no spaces.')}</p> : null}
                   {announcementIssues.range ? <p role="alert" data-testid="portal-announcement-range-issue" className="ui-error-field mt-1">{copy('announcementBarRangeInvalid', 'The end day is before the start day.')}</p> : null}
                 </div>
@@ -1602,7 +1603,7 @@ function CatalogEditorSurfaceContent() {
                               aria-describedby={linkRefused(`promo_items[${index}].linkUrl`, item.linkUrl) ? `portal-promo-link-${item.id}-error` : undefined}
                             />
                             {linkRefused(`promo_items[${index}].linkUrl`, item.linkUrl) ? (
-                              <p id={`portal-promo-link-${item.id}-error`} role="alert" className="ui-error-field mt-1">{linkInvalid}</p>
+                              <p id={`portal-promo-link-${item.id}-error`} role="alert" className="ui-error-field mt-1"><Sentences text={linkInvalid} /></p>
                             ) : null}
                           </div>
                         </div>
@@ -1636,7 +1637,7 @@ function CatalogEditorSurfaceContent() {
                   )
                 }) : (
                   <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400">
-                    {copy('noPromotionCards', 'No promotion cards yet. Add one to feature discounts, events, or new arrivals.')}
+                    <Sentences text={copy('noPromotionCards', 'No promotion cards yet. Add one to feature discounts, events, or new arrivals.')} />
                   </div>
                 )}
               </div>
@@ -1795,7 +1796,7 @@ function CatalogEditorSurfaceContent() {
                         <label htmlFor={`portal-about-block-media-${block.id}`} className="block text-sm font-medium text-slate-700">{block.type === 'video' ? copy('videoUrl', 'Video URL') : copy('imageUrl', 'Image URL')}</label>
                         <input id={`portal-about-block-media-${block.id}`} className="input" value={block.mediaUrl || ''} placeholder={block.type === 'video' ? 'https://...' : 'https://... or upload below'} aria-invalid={linkRefused(`about_blocks[${index}].mediaUrl`, block.mediaUrl)} aria-describedby={linkRefused(`about_blocks[${index}].mediaUrl`, block.mediaUrl) ? `portal-about-block-media-${block.id}-error` : undefined} onChange={(event) => updateAboutBlock(block.id, 'mediaUrl', event.target.value)} />
                         {linkRefused(`about_blocks[${index}].mediaUrl`, block.mediaUrl) ? (
-                          <p id={`portal-about-block-media-${block.id}-error`} role="alert" className="ui-error-field">{linkInvalid}</p>
+                          <p id={`portal-about-block-media-${block.id}-error`} role="alert" className="ui-error-field"><Sentences text={linkInvalid} /></p>
                         ) : null}
                         <div className="flex flex-wrap gap-2">
                           <button type="button" className="btn-secondary text-sm" onClick={() => uploadAboutBlockMedia(block.id)} disabled={blockUpload.status === 'uploading'}>
@@ -1835,14 +1836,14 @@ function CatalogEditorSurfaceContent() {
                         ) : null}
                         {blockUpload.processingStatus && blockUpload.processingStatus !== 'idle' && blockUpload.status === 'uploaded' ? (
                           <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
-                            {blockUpload.processingStatus === 'queued'
+                            <Sentences text={blockUpload.processingStatus === 'queued'
                               ? copy('portalUploadQueued', 'Uploaded. Background optimization is running now.')
-                              : copy('portalUploadReady', 'Uploaded and ready.')}
+                              : copy('portalUploadReady', 'Uploaded and ready.')} />
                           </div>
                         ) : null}
                         {blockUpload.error ? (
                           <div role="alert" className="ui-error-field">
-                            {blockUpload.error}
+                            <Sentences text={blockUpload.error} />
                           </div>
                         ) : null}
                         {block.mediaUrl ? (
@@ -1982,7 +1983,7 @@ function CatalogEditorSurfaceContent() {
               <div>
                 <div className="flex items-center gap-1.5">
                   <label htmlFor="portal-ai-prompt" className="text-sm font-medium text-slate-700">{copy('assistantPrompt', 'Extra prompt instructions')}</label>
-                  <InfoHint label={copy('assistantPrompt', 'Extra prompt instructions')} text={copy('assistantPromptHint', 'Optional store-specific rules, such as tone or what categories to prioritize.')} />
+                  <InfoHint label={copy('assistantPrompt', 'Extra prompt instructions')} text={copy('assistantPromptHint', 'Store-specific rules, such as tone or what categories to prioritize.')} />
                 </div>
                 <textarea id="portal-ai-prompt" className="input mt-1 resize-none" rows={4} value={editorDraft.customer_portal_ai_prompt || ''} disabled={privateAiLocked} placeholder={privateAiLocked ? privateAiNotice : undefined} onChange={(event) => setDraft('customer_portal_ai_prompt', event.target.value)} />
               </div>
@@ -2038,7 +2039,7 @@ function CatalogEditorSurfaceContent() {
               <div className="mt-3 rounded-2xl border border-slate-200 bg-white p-4">
                 <HintLabel
                   title={copy('translationOverrides', 'Dynamic content translations')}
-                  hint={copy('translationOverridesHint', 'Optional JSON for About, FAQ, assistant, submission, social labels, and product description translations. Business name, short tagline, and website intro stay original.')}
+                  hint={copy('translationOverridesHint', 'JSON for About, FAQ, assistant, submission, social labels, and product description translations. Business name, short tagline, and website intro stay original.')}
                 />
                 <textarea
                   id="portal-translations-json" aria-invalid={failedField('customer_portal_translations') ? true : undefined} aria-describedby={failedField('customer_portal_translations') ? 'portal-translations-json-error' : undefined}
@@ -2117,7 +2118,7 @@ function CatalogEditorSurfaceContent() {
                 <div>
                   <div className="flex items-center gap-1.5">
                     <label htmlFor="portal-submission-instructions" className="text-sm font-medium text-slate-700">{copy('submissionInstructions', 'Submission instructions')}</label>
-                    <InfoHint label={copy('submissionInstructions', 'Submission instructions')} text={copy('submissionInstructionsHint', 'Customers can only submit screenshots. Staff reviews and awards points inside Business OS.')} />
+                    <InfoHint label={copy('submissionInstructions', 'Submission instructions')} text={copy('submissionInstructionsHint', 'Customers can only submit screenshots. Staff reviews and awards points inside the app.')} />
                   </div>
                   <textarea id="portal-submission-instructions" name="customer_portal_submission_instructions" autoComplete="off" className="input mt-1 resize-none" rows={4} value={editorDraft.customer_portal_submission_instructions || ''} onChange={(event) => setDraft('customer_portal_submission_instructions', event.target.value)} />
                 </div>

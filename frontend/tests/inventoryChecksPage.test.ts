@@ -213,7 +213,7 @@ try {
   await chooseFilter(surface, 'brand', 'Off-page brand')
   assert.ok(surface.find(node => node.getAttribute('data-filter-menu-section') === 'brand', 'brand section').textContent.includes('inventory_check_filter_options_limited'), 'a capped list says so inside its own Filters section, where the person is choosing')
   assert.ok(surface.text().includes('Off-page brand'), 'filter options come from the complete cohort facet response, never the visible products')
-  await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.textContent === 'all' && surface.find(n => n.getAttribute('data-filter-menu-section') === 'brand', 'brand section').contains(node), 'brand All row'))
+  await surface.click(surface.find(node => node.getAttribute('role') === 'option' && node.textContent === 'all' && surface.find(n => n.getAttribute('data-filter-menu-section') === 'brand', 'brand section').contains(node), 'brand All row'))
   assert.ok(!surface.text().includes('913.27') && !surface.text().includes('Sold') && !surface.text().includes('Cust'), 'no cost, price or sales figure on the list, though the role still stores those grants and the answer carries them')
   assert.equal(surface.findAll(node => node.tagName === 'BUTTON' && node.textContent.trim() === 'Today').length, 0, 'the list has no sales date range')
   await openSession(surface)
@@ -245,7 +245,7 @@ try {
   assert.ok(modalText.includes('Stock') && modalText.includes('8') && modalText.includes('pcs') && /Expiry15\/03\/2027 \d+d/.test(modalText) && !modalText.includes('2027-03-15'), 'the product rows show the stock with its unit and the next expiry as dd/mm/yyyy with a days-left suffix: ' + modalText)
   assert.equal(surface.find(node => node.getAttribute('data-detail-meta-row') !== null, 'brand and category line').textContent, 'Test brand', 'the brand sits in the header, as on Products')
   assert.ok(!modalText.includes('Product Test variant') && surface.findAll(node => node.tagName === 'H2' && node.textContent.trim() === 'Product').length === 0, 'the name is the title: no Product heading')
-  assert.ok(!/Cost|Price|Sold|Customers/.test(detailText) && modalText.includes('Selling price$17.00') && !modalText.includes('913.27') && !/Cost|Margin/.test(modalText), 'an employee with the price grant sees the selling price but never the cost or the margin: ' + modalText)
+  assert.ok(!/Cost|Price|Sold|Customers/.test(detailText) && modalText.includes('Selling$17.00') && !modalText.includes('913.27') && !/Cost|Margin/.test(modalText), 'an employee with the price grant sees the selling price but never the cost or the margin: ' + modalText)
   await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === 'Close', 'detail close'))
   await surface.click(surface.button('Close session'))
   assert.ok(surface.text().includes('Close this count session?'), 'Close first shows the shared review')
@@ -523,11 +523,9 @@ try {
   ]
   const listed = await mount()
   const rowText = (id: number) => listed.find(node => node.getAttribute('data-inventory-check-row') === String(id), `row ${id}`).textContent
-  // The status is an ICON now (14 Nov): its words are its tooltip, and the date of the count sits beside it.
-  const statusWords = (id: number) => listed.find(node => node.getAttribute('data-check-status-kind') !== null && listed.find(row => row.getAttribute('data-inventory-check-row') === String(id), `row ${id}`).contains(node), `status ${id}`).getAttribute('title') ?? ''
-  assert.ok(!rowText(12).includes('Checked OK') && !rowText(12).includes('Counted') && rowText(12).includes(`@amy · ${fmtDateTime24('2026-10-30 08:15:00')}`), 'a checked product shows who checked it when, and no status word or Counted: ' + rowText(12))
-  assert.ok(statusWords(13).startsWith('Waiting for approval') && rowText(13).includes('Counted 3') && rowText(13).includes('Two boxes crushed') && rowText(13).includes('@ben') && !rowText(13).includes('Differs'), 'a waiting count shows Counted and its note: ' + rowText(13))
-  assert.ok(statusWords(14).startsWith('Check and count') && !rowText(14).includes('Counted') && !rowText(14).includes('@'), 'a product nobody checked has no count and no checker: ' + rowText(14))
+  assert.ok(!rowText(12).includes('Checked OK') && !rowText(12).includes('Counted') && rowText(12).replace(/\u00a0/g, ' ').includes(`@amy · ${fmtDateTime24('2026-10-30 08:15:00')}`), 'a checked product shows who checked it when, and no status word or Counted: ' + rowText(12))
+  assert.ok(rowText(13).includes('Attention!') && rowText(13).includes('Counted 3') && rowText(13).includes('Two boxes crushed') && rowText(13).includes('@ben') && !rowText(13).includes('Differs'), 'a waiting count shows Counted and its note: ' + rowText(13))
+  assert.ok(!rowText(14).includes('Counted') && !rowText(14).includes('@'), 'a product nobody checked has no count and no checker: ' + rowText(14))
   assert.ok(listed.text().includes('Last checked') && listed.text().includes('Counted') && !listed.text().includes('Status'), 'the pinned header names the columns, with no Status column')
   await listed.unmount()
   productOverride = null
@@ -541,29 +539,33 @@ try {
   const inside = (id: number, attribute: string) => counting.find(node => node.getAttribute(attribute) !== null && rowOf(id).contains(node), `${attribute} of ${id}`)
   const barAction = (name: string) => counting.find(node => node.getAttribute('data-selection-action') === name, name)
   const selectedText = () => counting.find(node => node.getAttribute('data-selected-count') !== null, 'selected count').textContent
-  // 14 Nov: no check box. A row is picked by answering it: typing a count, or the status icon's popover (tick = matches stock, x = does not match).
-  const answer = async (id: number, which: 'matches' | 'differs') => {
-    await counting.click(inside(id, 'data-check-action'))
-    await counting.click(counting.find(node => node.getAttribute('data-popover-action') === which, which))
-    await counting.click(counting.find(node => node.getAttribute('data-popover-action') === 'close', 'close'))
-  }
+  // 14 Nov: no check box. A row is picked by typing its count; 24 Dec: the popover has no matches / does-not-match buttons, so a picked row with no number is a count typed and erased again.
+  const typeThenErase = async (id: number) => { await counting.type(inside(id, 'data-check-count'), '1'); await counting.type(inside(id, 'data-check-count'), '') }
   const noWork = () => dirtyWork.getDirtyWork().filter(entry => entry.pageId === 'inventory').length
   const buttonsLabelled = (label: string) => counting.findAll(node => node.tagName === 'BUTTON' && (node.getAttribute('aria-label') ?? '').startsWith(label))
   assert.equal(buttonsLabelled('Count (').length, 0, 'no Count (n) button: the rows count themselves')
   assert.equal(buttonsLabelled('refresh').length, 0, 'and no refresh button')
   assert.equal(counting.findAll(node => node.getAttribute('data-check-select') !== null || node.getAttribute('type') === 'checkbox').length, 0, 'no check box: nothing is ticked by default')
-  assert.equal(counting.findAll(node => node.getAttribute('data-check-action') === 'status').length, 3, 'a status icon on each product')
+  assert.equal(counting.findAll(node => node.getAttribute('data-count-box') !== null).length, 3, 'a count box on each product')
   assert.equal(barAction('submit').getAttribute('aria-disabled'), 'true', 'Submit waits for an answer')
   await counting.type(inside(12, 'data-check-count'), '8')
-  await answer(13, 'differs'); await answer(14, 'differs')
-  assert.equal(selectedText(), '3 counted', 'typing a count, or answering does-not-match, picks the row')
+  await typeThenErase(13); await typeThenErase(14)
+  assert.equal(selectedText(), '3 counted', 'typing a count picks the row, and it stays picked when the number is erased')
   assert.equal(barAction('submit').getAttribute('title'), 'Enter a count for every selected product.', 'Submit says why it cannot go yet')
   await counting.type(inside(13, 'data-check-count'), '4')
-  await answer(14, 'matches')
-  assert.equal((inside(14, 'data-check-count') as unknown as { value: string }).value, '9', 'the tick fills the stock the person saw')
+  await counting.type(inside(14, 'data-check-count'), '9')
+  assert.equal((inside(14, 'data-check-count') as unknown as { value: string }).value, '9', 'the figure typed is the stock the person saw')
   assert.equal(barAction('submit').getAttribute('aria-disabled'), null, 'every picked row has a count: Submit is ready')
   assert.equal(rowOf(12).querySelectorAll('[data-check-draft-note]').length, 0, 'a count that matches asks for no note')
-  await counting.type(counting.find(node => node.tagName === 'INPUT' && rowOf(13).contains(node) && node.getAttribute('aria-label') === 'Note (optional): Second product', 'note of 13'), 'Two missing')
+  const reasonOf13 = () => counting.find(node => node.tagName === 'INPUT' && rowOf(13).contains(node) && node.getAttribute('aria-label') === 'Reason: Second product', 'reason of 13')
+  assert.deepEqual([reasonOf13().getAttribute('placeholder'), reasonOf13().getAttribute('aria-required'), reasonOf13().getAttribute('aria-invalid')], ['Reason *', 'true', null], 'needed, and not red before anything')
+  const before13 = submissions.length
+  await counting.click(barAction('submit'))
+  assert.equal(reasonOf13().getAttribute('aria-invalid'), 'true', 'a differing row with no reason wears the red rectangle')
+  assert.ok(!counting.text().includes('Submit these counts?') && counting.text().includes('Enter why the count differs.'), 'no question and the sentence: ' + counting.text().slice(0, 300))
+  assert.equal(submissions.length, before13, 'nothing is sent')
+  await counting.type(reasonOf13(), 'Two missing')
+  assert.equal(reasonOf13().getAttribute('aria-invalid'), null)
   assert.equal(noWork(), 1, 'counts in progress register with the shared guard, so leaving the page asks first')
   const beforeGuard = window.location.hash
   await counting.click(counting.button('sessions'))
@@ -586,7 +588,7 @@ try {
   assert.deepEqual(firstSubmission.lines, [
     { productId: 12, countedQuantity: 8, seenQuantity: 8, checked: false },
     { productId: 13, countedQuantity: 4, seenQuantity: 5, checked: false, note: 'Two missing' },
-    { productId: 14, countedQuantity: 9, seenQuantity: 9, checked: true },
+    { productId: 14, countedQuantity: 9, seenQuantity: 9, checked: false },
   ], 'every picked product with its count, the stock the person saw, whether it was marked checked, and the note of a difference')
   assert.deepEqual([saves.length, creates.length], [savesBefore, createsBefore], 'no session is opened and no observation saved: the list submits once')
   assert.deepEqual(notices.at(-1), ['Counts submitted. Waiting for approval.', 'success'])
@@ -597,6 +599,7 @@ try {
 
   // an answer that never came: the same request is sent again, the same lines, and the rows stay as they were
   await counting.type(inside(12, 'data-check-count'), '6')
+  await counting.type(inside(12, 'data-check-reason'), 'Two short')
   submitFailure = 'unknown'
   await counting.click(barAction('submit')); await confirmInDialog(counting, 'Submit')
   assert.ok(counting.text().includes('Save result unknown'), 'an unconfirmed submit says so')
@@ -609,7 +612,7 @@ try {
   assert.equal(selectedText(), '')
 
   // a product marked checked while stock moved: the server refuses the whole submission, the marks are cleared
-  await answer(14, 'matches')
+  await counting.type(inside(14, 'data-check-count'), '9')
   await counting.type(inside(13, 'data-check-count'), '5')
   submitFailure = 'stale'
   await counting.click(barAction('submit')); await confirmInDialog(counting, 'Submit')
@@ -621,7 +624,7 @@ try {
   submitFailure = 'known'
   await counting.type(inside(14, 'data-check-count'), '9')
   await counting.click(barAction('submit')); await confirmInDialog(counting, 'Submit')
-  assert.ok(counting.text().includes('A note is too long'), 'a refusal is said in words')
+  assert.ok(counting.text().includes('A reason is too long'), 'a refusal is said in words')
   assert.equal(propsOf(inside(13, 'data-check-count')).readOnly, false, 'and the rows are editable again')
   // a product whose earlier count is being applied right now: said in words with the product named, and the counts are kept (nothing about them is stale)
   submitFailure = 'pending'
@@ -670,9 +673,9 @@ try {
   window.history.replaceState(null, '', '/inventory#hub:inventory:products')
   const blindCounting = await mount()
   const blindRow = blindCounting.find(node => node.getAttribute('data-inventory-check-row') === '12', 'blind row 12')
-  await blindCounting.click(blindCounting.find(node => node.getAttribute('data-check-action') === 'status' && blindRow.contains(node), 'blind status icon'))
-  assert.equal(blindCounting.findAll(node => node.getAttribute('data-popover-action') === 'matches').length, 0, 'blind: no way to say "matches stock"')
-  await blindCounting.click(blindCounting.find(node => node.getAttribute('data-popover-action') === 'close', 'close'))
+  await blindCounting.click(blindCounting.find(node => node.getAttribute('data-count-box') !== null && blindRow.contains(node), 'blind count box'))
+  assert.equal(blindCounting.find(node => node.getAttribute('data-popover-single') !== null, 'count line').textContent.replace(/[^0-9]/g, ''), '', 'blind: no stock figure in the window')
+  await blindCounting.click(blindCounting.find(node => node.className.split(/\s+/).includes('window-close'), 'close'))
   assert.equal(blindCounting.findAll(node => node.getAttribute('data-selection-action') === 'mark').length, 0)
   await blindCounting.type(blindCounting.find(node => node.getAttribute('data-check-count') !== null && blindRow.contains(node), 'blind count'), '5')
   await blindCounting.click(blindCounting.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit'))
@@ -695,8 +698,8 @@ try {
   const answerOf = (applied: number, remaining: number, over: Partial<InventoryCheckApproval> = {}): InventoryCheckApprovalDecision =>
     ({ approval: { ...pendingApproval, status: remaining === 0 ? 'approved' : 'pending', applied: 2 - remaining, ...(remaining === 0 ? { decided_at: '2026-10-19T03:00:00Z', decided_by_name: 'boss' } : {}), ...over }, applied, remaining, done: remaining === 0 })
   const submittedItems: InventoryCheckSessionItem[] = [
-    { product_id: 12, state: 'issue', revision: 1, counted_quantity: 12, reason: 'Count differs from stock', baseline_quantity: 7, current_quantity: 7, current_stock: { recorded_damaged_quantity: 2 }, product_snapshot: { ...product, id: 12, name: 'Serum A' } },
-    { product_id: 13, state: 'issue', revision: 1, counted_quantity: 3, reason: 'Count differs from stock', baseline_quantity: 5, current_quantity: 5, product_snapshot: { ...product, id: 13, name: 'Cream B' } },
+    { product_id: 12, state: 'issue', revision: 1, counted_quantity: 12, reason: 'Broken box', baseline_quantity: 7, current_quantity: 7, current_stock: { recorded_damaged_quantity: 2 }, product_snapshot: { ...product, id: 12, name: 'Serum A' } },
+    { product_id: 13, state: 'issue', revision: 1, counted_quantity: 3, reason: 'Broken box', baseline_quantity: 5, current_quantity: 5, product_snapshot: { ...product, id: 13, name: 'Cream B' } },
     { product_id: 14, state: 'done', revision: 1, counted_quantity: 5, reason: null, baseline_quantity: 5, current_quantity: 5, product_snapshot: { ...product, id: 14, name: 'Soap C' } },
   ]
   const savedSession = selected
@@ -710,7 +713,7 @@ try {
   const sessionRow = approving.find(node => node.getAttribute('data-inventory-check-session') === 'check-1', 'submitted session row')
   const rowChip = sessionRow.querySelectorAll('[data-approval-status]')
   assert.equal(rowChip.length, 1, 'the Count sessions list tags a submitted count with its approval state')
-  assert.equal(rowChip[0].getAttribute('data-approval-status'), 'pending'); assert.ok(rowChip[0].textContent.includes('Waiting for approval'))
+  assert.equal(rowChip[0].getAttribute('data-approval-status'), 'pending'); assert.ok(rowChip[0].textContent.includes('Attention!'))
   selected = { ...selected, approval: { ...pendingApproval, status: 'approved' } }
   await approving.click(approving.button('inventory')); await approving.click(approving.button('sessions'))
   assert.equal(approving.find(node => node.getAttribute('data-inventory-check-session') === 'check-1', 'row again').querySelectorAll('[data-approval-status="approved"]').length, 1, 'and shows it once decided')
@@ -721,7 +724,7 @@ try {
   const panelOf = () => approving.find(node => node.getAttribute('data-inventory-check-approval') !== null, 'approval panel')
   const approvalAction = (name: string) => approving.findAll(node => node.getAttribute('data-approval-action') === name)[0]
   assert.equal(panelOf().getAttribute('data-inventory-check-approval'), 'pending')
-  assert.ok(approving.text().includes('Waiting for approval'), 'the submitted count is tagged pending')
+  assert.ok(approving.text().includes('Attention!'), 'the submitted count is tagged pending')
   assert.ok(panelOf().textContent.includes('Set to 10'), 'count 12 with 2 damaged units is Set to 10')
   assert.ok(approvalAction('approve') && approvalAction('reject'), 'someone who may decide sees both actions')
   const decidedBefore = decisions.length

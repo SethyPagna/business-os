@@ -6,9 +6,39 @@ import { APP_ROOT, E2E_ACCOUNTS, signIn } from './support/session'
 // authorization. Auth safety is separately tested with the native SW enabled.
 test.use({ serviceWorkers: 'block' })
 
+// From 1280 px the list stands at the side; below it, a report opens in a window over the Overview and a chip that
+// does not fit is behind "...".
+async function closeReportWindow(page: Page) {
+  const open = page.locator('.reports-report-window')
+  if (await open.count()) {
+    await open.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(open).toHaveCount(0)
+  }
+}
+
+async function allTime(page: Page) {
+  await closeReportWindow(page)
+  const chip = page.getByRole('button', { name: 'All time', exact: true })
+  if (!(await chip.isVisible())) await page.getByRole('button', { name: 'More ranges', exact: true }).click()
+  await chip.click()
+}
+
 async function selectView(page: Page, name: string) {
-  await page.getByRole('button', { name: /^View:/ }).click()
-  await page.getByRole('option', { name, exact: true }).click()
+  await closeReportWindow(page)
+  const chip = page.locator('[data-reports-list] button').filter({ hasText: new RegExp(`^${name}$`) })
+  await expect(chip).toHaveCount(1)
+  if (await chip.isVisible()) await chip.click()
+  else {
+    await page.locator('[data-reports-list] [data-rail-more]').click()
+    await page.locator('[data-portal-menu-content]').getByText(name, { exact: true }).click()
+  }
+}
+
+const rangeButton = (page: Page) => {
+  const inWindow = page.locator('.reports-report-window')
+  return inWindow.getByRole('button', { name: 'Date & time range', exact: true })
+    .or(page.locator('[data-reports-hub]:not(:has(~ .reports-report-window))').getByRole('button', { name: 'Date & time range', exact: true }))
+    .last()
 }
 
 async function overnight(page: Page) {
@@ -76,20 +106,20 @@ for (const staff of [false, true]) {
     await page.evaluate(() => localStorage.setItem('bos:reports:view', JSON.stringify('sales')))
     narrowIdentity = true
     await page.goto(`${ADMIN_ORIGIN}/sales#hub:sales:reports`)
-    await expect(page.getByRole('button', { name: /^View:/ })).toBeVisible()
-    await page.getByRole('button', { name: 'All time', exact: true }).click()
+    await expect(page.locator('[data-reports-list]')).toBeVisible()
+    await allTime(page)
     await selectView(page, 'Shift Report')
     await expect(page.locator('.report-shift-plain')).toContainText('SYNTHETIC-901')
     await expect.poll(() => reads.some(url => url.pathname === '/api/shifts' && !url.searchParams.has('from') && !url.searchParams.has('to'))).toBe(true)
     if (staff) await expect(page.locator('.report-shift-plain')).not.toContainText('9,876.54')
     else await expect(page.locator('.report-shift-plain')).toContainText('9,876.54')
     await selectView(page, 'Each receipt')
-    await expect(page.getByRole('button', { name: 'View: Each receipt', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Each receipt', exact: true })).toBeVisible()
     await expect(page.getByRole('alert')).toHaveCount(0)
     await expect.poll(() => reads.some(url => url.pathname === '/api/reports/business-summary/sales'
       && !url.searchParams.has('startDate') && !url.searchParams.has('endDate') && !url.searchParams.has('createdFrom'))).toBe(true)
     await selectView(page, 'Shift Report')
-    await page.getByRole('button', { name: 'Date & time range', exact: true }).click()
+    await rangeButton(page).click()
     const panel = page.getByRole('dialog', { name: 'Date & time range', exact: true })
     // Inverted 3 Nov 2026. This used to assert NO "Start time" field, because the Shift Report was a date-only view.
     // Since 6e81cfa2e (1 Oct 2026, "select complete shifts by latest opening time") it selects shifts by their opening
@@ -109,7 +139,7 @@ for (const staff of [false, true]) {
     await expect(page.locator('.report-shift-plain')).toContainText('SYNTHETIC-901')
     // The new rule, positively: a typed Start time becomes an opening-time window (22:00 to the end of the day in
     // Phnom Penh is 15:00 to 17:00 UTC) on the shift list.
-    await page.getByRole('button', { name: 'Date & time range', exact: true }).click()
+    await rangeButton(page).click()
     await panel.getByLabel('Start time', { exact: true }).fill('22:00')
     await panel.getByLabel('Start time', { exact: true }).press('Enter')
     await panel.getByRole('button', { name: 'Close', exact: true }).click()

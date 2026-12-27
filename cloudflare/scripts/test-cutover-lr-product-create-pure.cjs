@@ -58,7 +58,8 @@ async function main() {
     await W.check(`after: POST ${url}: refused without a valid confirmation; with it the opening stock lands at LC Store`, async () => {
       const db = W.build('after')
       await W.assertRefusals(db, (redirect) => W.call(products(fresh), db, 'POST', url, createBody(2), { redirect }), url)
-      const ok = await W.call(products(fresh), db, 'POST', url, createBody(2), { redirect: 1 })
+      // Starting stock on POST / needs the caller's request id.
+      const ok = await W.call(products(fresh), db, 'POST', url, createBody(2, { client_request_id: 'lr-product-create' }), { redirect: 1 })
       assert.equal(ok.status, 200, JSON.stringify(ok.body))
       assert.deepEqual(opening(db), [{ branch_id: 1, quantity: 5, lots: 5 }], 'stock and its lot at LC Store; no row at Old Shop')
       assert.deepEqual(W.oldShop(db), [{ t: 'branch_batch_stock', k: 500, quantity: 0 }, { t: 'branch_stock', k: 10, quantity: 0 }])
@@ -79,7 +80,7 @@ async function main() {
     const db = W.build('after')
     W.seed(db, () => db.prepare("INSERT INTO branches(id,name,role,is_default,is_active) VALUES(3,'Annex','shop',0,1)").run())
     const before = W.ledger(db)
-    const res = await W.callWith(products(fresh), W.raceBinding(db, () => W.seed(db, () => db.exec('UPDATE branches SET is_active=0 WHERE id=1'))), 'POST', '/', createBody(2), 1)
+    const res = await W.callWith(products(fresh), W.raceBinding(db, () => W.seed(db, () => db.exec('UPDATE branches SET is_active=0 WHERE id=1'))), 'POST', '/', createBody(2, { client_request_id: 'lr-product-create-race' }), 1)
     W.seed(db, () => db.exec('UPDATE branches SET is_active=1 WHERE id=1'))
     assert.equal(res.status, 409, JSON.stringify(res.body))
     assert.equal(res.body.code, 'branch_redirect_target_invalid')

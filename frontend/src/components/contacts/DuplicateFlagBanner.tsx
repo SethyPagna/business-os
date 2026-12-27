@@ -1,4 +1,5 @@
 import type { ContactDuplicateMatch, ContactDuplicateSeverity } from './contactDuplicates'
+import Sentences from '../shared/Sentences.tsx'
 
 interface DuplicateFlagBannerProps {
   matches: ContactDuplicateMatch[]
@@ -53,7 +54,7 @@ export default function DuplicateFlagBanner({ matches, entityLabel, onUseExistin
   const showChoices = onUseExisting && (!autoResolves || top.severity === 'phone_conflict')
   return (
     <div className={`rounded-xl border px-3 py-2 text-xs ${SEVERITY_STYLE[top.severity]}`}>
-      <p className="leading-relaxed">{messageFor(top, entityLabel, t, autoResolves)}</p>
+      <p className="leading-relaxed"><Sentences text={messageFor(top, entityLabel, t, autoResolves)} /></p>
       {showChoices ? (
         <div className="mt-2 flex flex-wrap gap-2" aria-label={tr(t, 'contact_duplicate_existing_choices', 'Existing records')}>
           {matches.map((match) => (

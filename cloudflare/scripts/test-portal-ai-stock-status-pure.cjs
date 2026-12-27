@@ -119,7 +119,7 @@ async function main() {
   await check('POST /ai/chat resolves the rule from the request settings (the call-site wiring)', async () => {
     for (const [index, settings] of [G('5', '2'), { low_stock_threshold_mode: 'global', low_stock_threshold_default: '3' }, { low_stock_alert_enabled: 'false' }, {}].entries()) {
       build(settings)
-      const res = await h.request('/ai/chat', 'POST', { question: 'fixture', dataUseConsent: true }, { ip: `203.0.113.${20 + index}` })
+      const res = await h.request('/ai/chat', 'POST', { question: 'fixture', dataUseConsent: true, agreedProviders: ['groq'] }, { ip: `203.0.113.${20 + index}` })
       assert.equal(res.status, 200, `the assistant answers (${res.status} ${res.body && res.body.code})`)
       assert.equal(h.aiCalls.length, index + 1)
       const sent = h.aiCalls[index].products

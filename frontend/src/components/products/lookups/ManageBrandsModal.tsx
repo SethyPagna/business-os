@@ -1,3 +1,4 @@
+import Sentences from '../../shared/Sentences.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
 import Modal from '../../shared/Modal'
@@ -151,12 +152,9 @@ function parseBrandColorMap(raw: unknown): BrandColorMap {
   }
 }
 
-function toTitleCase(value: unknown): string {
-  return String(value || '')
-    .trim()
-    .split(/\s+/)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ')
+// A typed brand keeps its letters exactly: brands such as d'Alba or e.l.f. are spelled that way.
+function cleanName(value: unknown): string {
+  return String(value || '').trim()
 }
 
 function getBrandReviewRule(name: unknown): BrandReviewRule | null {
@@ -182,7 +180,7 @@ function buildSavedLibrary(
 ): SavedBrandLibrary {
   const normalizedMap = new Map<string, string>()
   ;(brands || [])
-    .map((entry) => toTitleCase(entry))
+    .map((entry) => cleanName(entry))
     .filter(Boolean)
     .forEach((entry) => {
       const key = normalizeLookup(entry)
@@ -345,7 +343,7 @@ export default function ManageBrandsModal({
   }
 
   const addLibraryBrand = async (): Promise<void> => {
-    const clean = toTitleCase(newBrand)
+    const clean = cleanName(newBrand)
     if (!clean) return
     if (!beginNamedAction(actionInFlightRef, 'add-brand', { blocked: busy })) return
     if (allKnownBrandNames.some((entry) => normalizeLookup(entry) === normalizeLookup(clean))) {
@@ -398,7 +396,7 @@ export default function ManageBrandsModal({
 
   const renameBrand = async (fromName: unknown, toNameRaw: unknown): Promise<void> => {
     const from = String(fromName || '').trim()
-    const to = toTitleCase(toNameRaw)
+    const to = cleanName(toNameRaw)
     if (!from || !to) return
     const fromLookup = normalizeLookup(from)
     const toLookup = normalizeLookup(to)
@@ -613,7 +611,7 @@ export default function ManageBrandsModal({
   return (
     <Modal title={`${t('brand') || 'Brand'} ${t('manage') || 'Manage'}`} onClose={onClose} unsavedChanges={{ dirty: Boolean(newBrand.trim()) || Boolean(renamingBrand) }}>
       <div className="space-y-4">
-        {error ? <div role="alert" className="ui-error">{error}</div> : null}
+        {error ? <div role="alert" className="ui-error"><Sentences text={error} /></div> : null}
         <ActionHistoryBar history={actionHistoryForBar} t={t} />
 
         <div className="flex items-end gap-2">

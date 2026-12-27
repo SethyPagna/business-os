@@ -13,14 +13,14 @@ import { InventoryCheckSessionError, object, requestId as requestIdOf, submissio
  */
 
 export type LineAction = 'reject' | 'modify' | 'reopen'
-export type LineInput = { productId: number; action: LineAction; counted?: number; lots?: Array<{ batchId: number; counted: number }>; note: string | null; requestId: string }
+export type LineInput = { productId: number; action: LineAction; counted?: number; lots?: Array<{ batchId: number; counted: number }>; note: string | null; requestId: string; /** The page asks for reasons (see DEFAULT_COUNT_NOTE's release note in inventoryCheckSessions.ts). */ asksReasons?: true }
 /** What the count itself says about the line: whether it was typed per received date, and which dates it holds. */
 export type LineShape = { dated: boolean; batchIds: number[] }
 export type LineVerdict = { ok: true; input: LineInput } | { ok: false; status: 400 | 409; code: string }
 
 export const LINE_NOTE_MAX = 500
 const ACTIONS: readonly string[] = ['reject', 'modify', 'reopen']
-const KEYS = new Set(['productId', 'action', 'counted', 'lots', 'note', 'requestId'])
+const KEYS = new Set(['productId', 'action', 'counted', 'lots', 'note', 'requestId', 'reasons'])
 const fail = (status: InventoryCheckSessionError['status'], code: string): never => { throw new InventoryCheckSessionError(status, code) }
 const EPSILON = 0.000000001
 
@@ -46,7 +46,8 @@ export function parseLineDecisionInput(input: unknown): LineInput {
   }
   if (hasCounted && hasLots) fail(400, 'inventory_check_invalid_request')
   if (!hasCounted && !hasLots) fail(400, 'inventory_check_quantity_required')
-  if (hasCounted) return { productId, action, counted: wholeQuantity(body.counted), note, requestId: key }
+  const mark = body.reasons === 1 ? { asksReasons: true as const } : {}
+  if (hasCounted) return { productId, action, counted: wholeQuantity(body.counted), note, requestId: key, ...mark }
   if (!Array.isArray(body.lots) || body.lots.length < 1 || body.lots.length > 500) return fail(400, 'inventory_check_invalid_request')
   const seen = new Set<number>()
   const lots = body.lots.map(value => {
@@ -57,7 +58,7 @@ export function parseLineDecisionInput(input: unknown): LineInput {
     seen.add(batchId)
     return { batchId, counted: wholeQuantity(lot.counted) }
   })
-  return { productId, action, lots, note, requestId: key }
+  return { productId, action, lots, note, requestId: key, ...mark }
 }
 
 /** What the line allows: a dated line is edited by its dates (and only the dates it holds), any other line by one figure. */

@@ -21,7 +21,7 @@ import { requireJsonSameOriginCredentialPost } from '../lib/requestBodyGuard'
 // The OTP login-challenge binding -- see lib/otpChallenge.ts's comment for
 // the Part-77 finding it closes.
 import { issueOtpChallenge, isLiveOtpChallenge, consumeOtpChallenge } from '../lib/otpChallenge'
-import { recordFailedLogin, getLoginLockoutState, clearLoginLockout, userIdLockoutKey, worstLockoutState, perNetworkLockoutKey } from '../lib/loginLockout'
+import { recordFailedLogin, getLoginLockoutState, clearLoginLockout, otpLockoutKey, userIdLockoutKey, worstLockoutState, perNetworkLockoutKey } from '../lib/loginLockout'
 import { requiresDeviceApproval, checkDeviceTrust, type DeviceTrustWaitUntil } from '../lib/deviceTrust'
 import { adoptSessionDeviceCookie, isCookieVerifiedDevice, issueDeviceTicket, pinDeviceAfterGate, readDeviceTicket, resolveDeviceId } from '../lib/deviceCookie'
 import {
@@ -879,11 +879,14 @@ app.post('/otp/verify', async (c) => {
   // are scoped to this network like /login (S-auth4d).
   const usernameLockoutKey = perNetworkLockoutKey(user.username, ip)
   const accountLockoutKey = perNetworkLockoutKey(userIdLockoutKey(user.id), ip)
+  // A right password clears the two above; the codes keep a count that only a finished sign-in clears.
+  const codeLockoutKey = perNetworkLockoutKey(otpLockoutKey(user.id), ip)
   const typedState = await getLoginLockoutState(c.env, usernameLockoutKey)
   if (typedState.moving) return c.json(MOVE_REFUSAL, 503)
   const lockoutState = worstLockoutState(
     typedState,
     await getLoginLockoutState(c.env, accountLockoutKey),
+    await getLoginLockoutState(c.env, codeLockoutKey),
   )
   if (lockoutState.locked) {
     return c.json({
@@ -904,6 +907,7 @@ app.post('/otp/verify', async (c) => {
     const failure = worstLockoutState(
       await recordFailedLogin(c.env, usernameLockoutKey),
       await recordFailedLogin(c.env, accountLockoutKey),
+      await recordFailedLogin(c.env, codeLockoutKey),
     )
     if (failure.locked) {
       return c.json({
@@ -954,6 +958,7 @@ app.post('/otp/verify', async (c) => {
 
   await clearLoginLockout(c.env, usernameLockoutKey)
   await clearLoginLockout(c.env, accountLockoutKey)
+  await clearLoginLockout(c.env, codeLockoutKey)
   await markOtpStepUsed(c.env, user.id, matchedStep as number)
   await consumeOtpChallenge(c.env, body.otpChallenge)
   await audit(c.env, user.id, user.username, 'login', 'user', user.id, { username: user.username, method: 'otp' })

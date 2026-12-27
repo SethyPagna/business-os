@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import ProductNameRail from '../shared/ProductNameRail'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -6,9 +7,11 @@ import MinimizeButton from '../shared/MinimizeButton.tsx'
 import { transferDraftKey, readTransferDraft, writeTransferDraft, discardTransferDraft, completeTransferDraft, parkTransferDraft, markRestoreHandled } from '../../utils/minimizedWork.ts'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { useCloseGuard } from '../../utils/useCloseGuard.ts'
+import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import { registerDirtyWork } from '../../utils/dirtyWork.ts'
 import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import {
   beginTrackedRequest,
   invalidateTrackedRequest,
@@ -39,7 +42,7 @@ import { batchDisplayLabel } from '../../utils/batchLabel.ts'
 import { fmtDate } from '../../utils/formatters.ts'
 import { unmergedTwinHint } from '../products/unmergedTwinHint.ts'
 import UnmergedTwinTag from '../products/UnmergedTwinTag.tsx'
-import Calendar from 'lucide-react/dist/esm/icons/calendar.js'
+import CalendarDays from 'lucide-react/dist/esm/icons/calendar-days.js'
 import { sortLotsForDisplay } from '../../utils/lotDisplayOrder.ts'
 import ScanSearchButton from '../shared/ScanSearchButton.tsx'
 import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
@@ -311,6 +314,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
   // The transfer's documented cause. Required -- see requireTransferReason.
   const [reason, setReason] = useState(initialDraft?.reason || '')
   const [saving, setSaving] = useState(false)
+  const [reasonRefused, setReasonRefused] = useState(false)
   const [loadingProducts, setLoadingProducts] = useState(false)
   const [loadingMoreProducts, setLoadingMoreProducts] = useState(false)
   const [singleStockPage, setSingleStockPage] = useState(1)
@@ -473,6 +477,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
     parkTransferDraft('branch_transfer', user?.id, draftKey, t('stock_transfer'))
     onClose()
   }
+  useVisualViewportInset()
   const closeGuard = useCloseGuard({ workKey: draftKey }, () => {
     if (saving || savingBulk) return
     if (!savedRun) draftFinishedRef.current = discardTransferDraft('branch_transfer', user?.id, draftKey)
@@ -1013,6 +1018,8 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
   const requireTransferReason = (): boolean => {
     if (reason.trim()) return true
     notify(t('transfer_reason_required') || 'A transfer reason is required.', 'error')
+    setReasonRefused(true)
+    ;(document.getElementById('transfer-reason') || document.getElementById('transfer-reason-multi'))?.focus()
     return false
   }
 
@@ -1397,8 +1404,8 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
         component tree: inside this <div onClick={requestClose}> every press
         in the confirm also asked to close the transfer (see
         tests/overlayNestedFloatBubbling.test.ts). */}
-    <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={() => { if (!saving && !savingBulk) closeGuard.requestClose() }}>
-      <div className="modal-panel-safe fade-in flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-2xl sm:rounded-2xl" onClick={(event) => event.stopPropagation()}>
+    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={() => { if (!saving && !savingBulk) closeGuard.requestClose() }}>
+      <div className="modal-panel-safe window-close-above fade-in flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-2xl sm:rounded-2xl" onClick={(event) => event.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700 sm:p-5">
           <h2 className="min-w-0 truncate text-lg font-bold text-gray-900 dark:text-white">{t('stock_transfer') || 'Stock Transfer'}</h2>
           <div className="flex shrink-0 items-center gap-1">
@@ -1407,7 +1414,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
               type="button"
               onClick={requestClose}
               disabled={saving || savingBulk}
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-600 disabled:opacity-50 dark:hover:bg-gray-700"
+              className="window-close"
               aria-label={t('close') || 'Close'}
             >
               <X className="h-4 w-4" />
@@ -1417,7 +1424,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
 
         {savedRun || retryError || retryStorageError ? (
           <div role="status" className="m-4 space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
-            <p className="min-w-0 break-words">{savedRun ? (refusedRun ? t('transfer_run_refused') : t('sale_bulk_pending')) : retryError || retryStorageError}</p>
+            <p className="min-w-0 break-words"><Sentences text={savedRun ? (refusedRun ? t('transfer_run_refused') : t('sale_bulk_pending')) : retryError || retryStorageError} /></p>
             {savedRun ? <>
               <p className="break-words text-xs">{t('from_branch')}: {branchNameById(String(savedRun.requests[0].body.fromBranchId))} → {branchNameById(String(savedRun.requests[0].body.toBranchId))} · {t('transfer_reason')}: {String(savedRun.requests[0].body.reason || '')}</p>
               <p className="text-xs">{t('transfer_chunk_progress').replace('{done}', String(savedRun.next)).replace('{total}', String(savedRun.requests.length))}</p>
@@ -1612,7 +1619,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
               {hasBatchLots ? (
                 <div>
                   <label className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    {t('transfer_pick_batch_optional') || 'Received date (optional)'}
+                    {t('transfer_pick_batch_optional') || 'Received date'}
                   </label>
                   {loadingBatches ? (
                     <p className="py-3 text-center text-sm text-gray-400">{t('loading') || 'Loading'}...</p>
@@ -1659,7 +1666,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
                       })}
                       </div>
                       <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                        {t('transfer_optional_lot_hint') || 'Choose a specific received date only when needed. Otherwise, stock is allocated FIFO from available received dates.'}
+                        <Sentences text={t('transfer_optional_lot_hint') || 'Choose a specific received date only when needed. Otherwise, stock is allocated FIFO from available received dates.'} />
                       </p>
                     </>
                   )}
@@ -1702,12 +1709,13 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
 
                 <div className="min-w-0">
                   <label htmlFor="transfer-reason" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    {t('transfer_reason') || 'Transfer reason'} ({t('required') || 'Required'})
+                    {t('transfer_reason') || 'Transfer reason'}<RequiredMark />
                   </label>
                   <input
                     id="transfer-reason"
                     name="transfer_reason"
-                    className="input"
+                    className={`input ${reasonRefused && !reason.trim() ? INVALID_INPUT_CLASS : ''}`}
+                    aria-invalid={(reasonRefused && !reason.trim()) || undefined}
                     value={reason}
                     onChange={(event) => setReason(event.target.value)}
                     placeholder={t('transfer_stock_note_placeholder') || 'e.g. Restocking branch 2'}
@@ -1846,7 +1854,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
                               {product.__unmergedTwin ? <UnmergedTwinTag label={t('product_duplicate_badge') || 'Duplicate'} hint={unmergedTwinHint(t, can('products', 'merge_duplicates'))} /> : null}
                               {product.__unmergedTwin && product.created_at ? (
                                 <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap leading-relaxed" title={t('date_added') || 'Date added'} data-twin-date="true">
-                                  <Calendar className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <CalendarDays className="h-3 w-3 shrink-0" aria-hidden="true" />
                                   {fmtDate(product.created_at)}
                                 </span>
                               ) : null}
@@ -1919,12 +1927,13 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
 
               <div className="mt-3">
                 <label htmlFor="transfer-reason-multi" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-                  {t('transfer_reason') || 'Transfer reason'} ({t('required') || 'Required'})
+                  {t('transfer_reason') || 'Transfer reason'}<RequiredMark />
                 </label>
                 <input
                   id="transfer-reason-multi"
                   name="transfer_reason_multi"
-                  className="input"
+                  className={`input ${reasonRefused && !reason.trim() ? INVALID_INPUT_CLASS : ''}`}
+                  aria-invalid={(reasonRefused && !reason.trim()) || undefined}
                   value={reason}
                   onChange={(event) => setReason(event.target.value)}
                   placeholder={t('transfer_bulk_note_placeholder') || 'e.g. Restocking branch 2'}

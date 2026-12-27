@@ -70,7 +70,7 @@ const FIXTURE: Record<string, string> = {
   portal_legal_store_reopen_p: "This site uses it to reopen the account panel once after translation is switched off. This site deletes this item as soon as it reads it.",
   portal_legal_store_device_p: "Stores your light or dark theme choice for this device.",
   portal_legal_store_announcement_p: "Remembers which shop announcement you closed on this device, so that it stays closed until the shop changes it.",
-  portal_legal_store_ai_consent_p: "Stores whether you agreed to send questions to the AI assistant. It is kept on this device only.",
+  portal_legal_store_ai_consent_p: "Stores whether you agreed to send questions to the AI assistant, and which AI companies were named to you. It is kept on this device only.",
   portal_legal_store_page_size_p: "Stores how many products you show on each page.",
   portal_legal_store_signedin_l: "Deleted when you sign out or when you clear site data",
 }

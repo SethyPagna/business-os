@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { getHubDestinations, useHubSection } from '../shared/hubNavigation.ts'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, SVGProps } from 'react'
@@ -21,6 +22,7 @@ import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import DateEntryInput from '../shared/DateEntryInput.tsx'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import { DATE_WINDOW_REVERSED_MESSAGE, dateWindowReversed } from '../../utils/dateWindowOrder.ts'
 import ScanSearchButton from '../shared/ScanSearchButton.tsx'
 import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
@@ -40,6 +42,7 @@ import { searchProducts, getProductFilters, updateProduct } from '../../api/meth
 import { productSearchSendParams, useProductSearchIndex } from '../../api/productSearchIndex.ts'
 import { promotionAutoLabel, normalizePromotionRule } from '../../utils/promotionRules.ts'
 import { calculateProductDiscount, isProductDiscountActive, priceText } from '../../utils/pricing.ts'
+import KeyboardRoom from '../shared/KeyboardRoom.tsx'
 import { noteQueuedForReview } from '../../utils/pendingReviewTargets.ts'
 
 // Same minimal-context cast pattern as FeesPage/LoyaltyPointsPage --
@@ -121,6 +124,23 @@ type DiscountDraft = {
   discount_badge_color: string
   discount_starts_at: string
   discount_ends_at: string
+}
+
+/** The empty fields the Worker refuses a rule without (routes/promotions.ts ruleWriteError), in form order. */
+function promotionRuleGaps(draft: RuleDraft): string[] {
+  const type = draft.rule_type
+  const none = (value: unknown) => !(Number(value) > 0)
+  const noSave = none(draft.save_usd) && none(draft.save_khr)
+  const gaps: string[] = []
+  if ((type === 'quantity_save' || type === 'quantity_percent' || type === 'next_item') && !(Number(draft.min_quantity) >= 1)) gaps.push('min-qty')
+  if (type === 'spend_save' && none(draft.min_spend_usd) && none(draft.min_spend_khr)) gaps.push('spend')
+  if (((type === 'percent_off' || type === 'quantity_percent') && none(draft.percent_off)) || (type === 'next_item' && none(draft.percent_off) && noSave)) gaps.push('percent')
+  if ((type === 'quantity_save' || type === 'fixed_off' || type === 'spend_save') && noSave) gaps.push('save')
+  const scope = draft.scope_type
+  if (scope === 'products' && !draft.products.length) gaps.push('products')
+  if (scope === 'category' && !draft.category.trim()) gaps.push('category')
+  if (scope === 'brand' && !draft.brand.trim()) gaps.push('brand')
+  return gaps
 }
 
 // A stored window value can be date-only or carry a time; <input type=date>
@@ -205,6 +225,7 @@ export default function PromotionsPage() {
   const [rulesError, setRulesError] = useState('')
   const [draft, setDraft] = useState<RuleDraft | null>(null)
   const [savingRule, setSavingRule] = useState(false)
+  const [ruleRefused, setRuleRefused] = useState(false)
   const [categories, setCategories] = useState<string[]>([])
   const [brands, setBrands] = useState<string[]>([])
 
@@ -305,7 +326,7 @@ export default function PromotionsPage() {
 
   const openNewRule = () => {
     if (!canManagePromotions) return
-    setPickerQuery(''); setPickerResults([]); setDraft({ ...EMPTY_RULE })
+    setPickerQuery(''); setPickerResults([]); setRuleRefused(false); setDraft({ ...EMPTY_RULE })
   }
 
   const openEditRule = (row: PromotionRuleRow) => {
@@ -314,6 +335,7 @@ export default function PromotionsPage() {
     if (!rule) return
     setPickerQuery('')
     setPickerResults([])
+    setRuleRefused(false)
     setDraft({
       id: rule.id,
       title: rule.title,
@@ -355,6 +377,12 @@ export default function PromotionsPage() {
   const saveRule = async () => {
     if (!canManagePromotions) { notify(t('perm_view_only_generic') || 'View access: you do not have permission to make this change.', 'error'); return }
     if (!draft || savingRule) return
+    const [firstGap] = promotionRuleGaps(draft)
+    if (firstGap) {
+      setRuleRefused(true)
+      document.getElementById(`promo-rule-${firstGap}`)?.focus()
+      return
+    }
     if (dateWindowReversed(draft.starts_at, draft.ends_at)) { notify(t('date_window_reversed') || DATE_WINDOW_REVERSED_MESSAGE, 'error'); return }
     const payload: PromotionRuleWrite = {
       title: draft.title.trim(),
@@ -483,6 +511,11 @@ export default function PromotionsPage() {
 
   const inputCls = 'input text-sm w-full'
   const labelCls = 'block text-xs font-medium text-gray-500 mb-1'
+  const ruleGaps = ruleRefused && draft ? promotionRuleGaps(draft) : []
+  const needed = (name: string) => ({
+    className: ruleGaps.includes(name) ? `${inputCls} ${INVALID_INPUT_CLASS}` : inputCls,
+    'aria-invalid': ruleGaps.includes(name) || undefined,
+  })
 
   const statusLabel = (status: PromoStatusKey): string => ({
     live: t('promo_status_live') || 'Live',
@@ -575,11 +608,11 @@ export default function PromotionsPage() {
             {rulesLoading ? (
               <p className="py-6 text-center text-sm text-gray-400">{t('loading') || 'Loading'}...</p>
             ) : rulesError ? (
-              <p role="alert" className="ui-error text-center">{rulesError}</p>
+              <p role="alert" className="ui-error text-center"><Sentences text={rulesError} /></p>
             ) : rules.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-gray-200 py-10 text-center dark:border-gray-800">
                 <BadgePercent className="mx-auto mb-2 h-8 w-8 text-gray-300 dark:text-gray-600" />
-                <p className="text-sm text-gray-500">{t('promo_no_rules') || 'No promotion rules yet. Create one to put a deal on the storefront and POS.'}</p>
+                <p className="text-sm text-gray-500"><Sentences text={t('promo_no_rules') || 'No promotion rules yet. Create one to put a deal on the storefront and POS.'} /></p>
                 {canManagePromotions ? (
                   <button type="button" className="btn btn-primary btn-sm mt-3 inline-flex items-center gap-1" onClick={openNewRule}>
                     <Plus className="h-4 w-4" /> {t('promo_new_rule') || 'New rule'}
@@ -588,9 +621,9 @@ export default function PromotionsPage() {
               </div>
             ) : (
               <>
-                <div className="hidden overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 md:block">
-                  <table className="w-full min-w-[760px] border-collapse text-xs">
-                    <thead className="bg-slate-50 text-left text-[11px] uppercase tracking-wide text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
+                <div className="list-frame hidden overflow-x-auto md:block">
+                  <table className="list-table w-full min-w-[760px] text-xs">
+                    <thead className="text-left">
                       <tr>
                         <th className="px-3 py-2 font-semibold">Ref</th>
                         <th className="px-3 py-2 font-semibold">{t('promotions') || 'Promotion'}</th>
@@ -601,7 +634,7 @@ export default function PromotionsPage() {
                         <th className="px-2 py-2 text-right font-semibold">{t('actions') || 'Actions'}</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    <tbody>
                       {ruleViews.map(({ row, status }) => {
                         const rule = row.normalized
                         const schedule = [rule?.starts_at ? fmtDate(rule.starts_at) : '', rule?.ends_at ? fmtDate(rule.ends_at) : ''].filter(Boolean).join(' – ')
@@ -723,12 +756,12 @@ export default function PromotionsPage() {
               </div>
             ) : (
               <>
-                <div className="hidden overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 md:block">
-                  <table className="w-full min-w-[680px] border-collapse text-xs">
-                    <thead className="bg-slate-50 text-left text-[11px] uppercase tracking-wide text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
+                <div className="list-frame hidden overflow-x-auto md:block">
+                  <table className="list-table w-full min-w-[680px] text-xs">
+                    <thead className="text-left">
                       <tr><th className="px-3 py-2 font-semibold">Ref</th><th className="px-3 py-2 font-semibold">{t('product') || 'Product'}</th><th className="px-3 py-2 font-semibold">{t('price') || 'Price'}</th><th className="px-3 py-2 font-semibold">{t('promo_until') || 'Until'}</th><th className="px-3 py-2 font-semibold">{t('status') || 'Status'}</th><th className="px-2 py-2 text-right font-semibold">{t('actions') || 'Actions'}</th></tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    <tbody>
                       {discountViews.map(({ product, promo, live }) => {
                         const status: PromoStatusKey = computePromoStatus(Boolean(product.discount_enabled), live, product.discount_ends_at)
                         return <tr key={`desktop-${String(product.id)}`} className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50" onClick={() => openDiscountEditor(product)}>
@@ -798,6 +831,7 @@ export default function PromotionsPage() {
 
         {draft && canManagePromotions ? (
           <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1050] flex items-start justify-center overflow-y-auto bg-black/40" onClick={requestCloseRule}>
+            <KeyboardRoom />
             <div className="modal-panel-safe my-auto w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl bg-white p-4 shadow-xl dark:bg-gray-900" onClick={(event) => event.stopPropagation()}>
               <h2 className="text-base font-semibold">
                 {draft.id ? (t('promo_edit_rule') || 'Edit promotion') : (t('promo_new_rule') || 'New rule')}
@@ -846,21 +880,22 @@ export default function PromotionsPage() {
                     {draft.rule_type === 'next_item'
                       ? (t('promo_buy_count') || 'Buy this many (the NEXT one gets the deal)')
                       : (t('promo_min_qty') || 'Buy at least')}
+                    <RequiredMark />
                   </label>
-                  <input className={inputCls} inputMode="numeric" value={draft.min_quantity}
+                  <input id="promo-rule-min-qty" {...needed('min-qty')} inputMode="numeric" value={draft.min_quantity}
                     onChange={(event) => setDraft({ ...draft, min_quantity: event.target.value })} />
                 </div>
               )}
               {draft.rule_type === 'spend_save' && (
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className={labelCls}>{t('promo_min_spend_usd') || 'Spend at least (USD)'}</label>
-                    <input className={inputCls} inputMode="decimal" value={draft.min_spend_usd}
+                    <label className={labelCls}>{t('promo_min_spend_usd') || 'Spend at least (USD)'}<RequiredMark show={!(Number(draft.min_spend_khr) > 0)} /></label>
+                    <input id="promo-rule-spend" {...needed('spend')} inputMode="decimal" value={draft.min_spend_usd}
                       onChange={(event) => setDraft({ ...draft, min_spend_usd: event.target.value })} />
                   </div>
                   <div>
-                    <label className={labelCls}>{t('promo_min_spend_khr') || 'Spend at least (KHR)'}</label>
-                    <input className={inputCls} inputMode="numeric" value={draft.min_spend_khr}
+                    <label className={labelCls}>{t('promo_min_spend_khr') || 'Spend at least (KHR)'}<RequiredMark show={!(Number(draft.min_spend_usd) > 0)} /></label>
+                    <input {...needed('spend')} inputMode="numeric" value={draft.min_spend_khr}
                       onChange={(event) => setDraft({ ...draft, min_spend_khr: event.target.value })} />
                   </div>
                 </div>
@@ -871,8 +906,9 @@ export default function PromotionsPage() {
                     {draft.rule_type === 'next_item'
                       ? (t('promo_next_percent') || 'Next item: percent off (%) — leave 0 to use an amount')
                       : (t('promo_percent_label') || 'Percent off (%)')}
+                    <RequiredMark show={draft.rule_type !== 'next_item' || !(Number(draft.save_usd) > 0 || Number(draft.save_khr) > 0)} />
                   </label>
-                  <input className={inputCls} inputMode="decimal" value={draft.percent_off}
+                  <input id="promo-rule-percent" {...needed('percent')} inputMode="decimal" value={draft.percent_off}
                     onChange={(event) => setDraft({ ...draft, percent_off: event.target.value })} />
                 </div>
               )}
@@ -883,13 +919,14 @@ export default function PromotionsPage() {
                       {draft.rule_type === 'next_item'
                         ? (t('promo_next_amount_usd') || 'Next item: amount off (USD)')
                         : (t('promo_save_usd') || 'Save (USD)')}
+                      <RequiredMark show={!(Number(draft.save_khr) > 0 || (draft.rule_type === 'next_item' && Number(draft.percent_off) > 0))} />
                     </label>
-                    <input className={inputCls} inputMode="decimal" value={draft.save_usd}
+                    <input id="promo-rule-save" {...needed('save')} inputMode="decimal" value={draft.save_usd}
                       onChange={(event) => setDraft({ ...draft, save_usd: event.target.value })} />
                   </div>
                   <div>
-                    <label className={labelCls}>{t('promo_save_khr') || 'Save (KHR)'}</label>
-                    <input className={inputCls} inputMode="numeric" value={draft.save_khr}
+                    <label className={labelCls}>{t('promo_save_khr') || 'Save (KHR)'}<RequiredMark show={!(Number(draft.save_usd) > 0 || (draft.rule_type === 'next_item' && Number(draft.percent_off) > 0))} /></label>
+                    <input {...needed('save')} inputMode="numeric" value={draft.save_khr}
                       placeholder={draft.save_usd ? (t('promo_khr_auto') || 'auto from USD') : ''}
                       onChange={(event) => setDraft({ ...draft, save_khr: event.target.value })} />
                   </div>
@@ -961,8 +998,8 @@ export default function PromotionsPage() {
                   )}
                   <div className="flex min-w-0 items-start gap-1.5">
                     <div className="relative min-w-0 flex-1">
-                      <input ref={pickerSearchRef} className={inputCls} value={pickerQuery}
-                        placeholder={t('promo_pick_products_placeholder') || 'Search products to add...'}
+                      <input ref={pickerSearchRef} id="promo-rule-products" {...needed('products')} value={pickerQuery}
+                        placeholder={`${t('promo_pick_products_placeholder') || 'Search products to add...'}${draft.products.length ? '' : ' *'}`}
                         onChange={(event) => setPickerQuery(event.target.value)} />
                       {pickerResults.length > 0 && (
                         <ul className="absolute z-20 mt-1 max-h-48 w-full overflow-auto rounded-lg border border-gray-200 bg-white shadow-lg dark:border-gray-700 dark:bg-gray-900">
@@ -989,33 +1026,35 @@ export default function PromotionsPage() {
               )}
               {draft.scope_type === 'category' && (
                 <SuggestionTextInput
-                  id="promo-scope-category"
+                  id="promo-rule-category"
+                  inputClassName={needed('category').className}
                   value={draft.category}
                   onChange={(value: string) => setDraft({ ...draft, category: value })}
                   options={categories}
-                  placeholder={t('promo_pick_category') || 'Choose a category...'}
+                  placeholder={`${t('promo_pick_category') || 'Choose a category...'} *`}
                   ariaLabel={t('promo_pick_category') || 'Choose a category...'}
                 />
               )}
               {draft.scope_type === 'brand' && (
                 <SuggestionTextInput
-                  id="promo-scope-brand"
+                  id="promo-rule-brand"
+                  inputClassName={needed('brand').className}
                   value={draft.brand}
                   onChange={(value: string) => setDraft({ ...draft, brand: value })}
                   options={brands}
-                  placeholder={t('promo_pick_brand') || 'Choose a brand...'}
+                  placeholder={`${t('promo_pick_brand') || 'Choose a brand...'} *`}
                   ariaLabel={t('promo_pick_brand') || 'Choose a brand...'}
                 />
               )}
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className={labelCls}>{t('promo_starts') || 'Starts (optional)'}</label>
+                  <label className={labelCls}>{t('promo_starts') || 'Starts'}</label>
                   <DateEntryInput className={inputCls} bare t={t} ariaLabel={t('promo_starts') || 'Starts'} value={draft.starts_at}
                     onChange={(iso) => setDraft({ ...draft, starts_at: iso })} />
                 </div>
                 <div>
-                  <label className={labelCls}>{t('promo_ends') || 'Ends (optional)'}</label>
+                  <label className={labelCls}>{t('promo_ends') || 'Ends'}</label>
                   <DateEntryInput className={inputCls} bare t={t} ariaLabel={t('promo_ends') || 'Ends'} value={draft.ends_at}
                     onChange={(iso) => setDraft({ ...draft, ends_at: iso })} />
                 </div>
@@ -1042,6 +1081,7 @@ export default function PromotionsPage() {
 
         {discountDraft && canManageDiscounts ? (
           <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1050] flex items-start justify-center overflow-y-auto bg-black/40" onClick={requestCloseDiscount}>
+            <KeyboardRoom />
             <div className="modal-panel-safe my-auto w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl bg-white p-4 shadow-xl dark:bg-gray-900" onClick={(event) => event.stopPropagation()}>
               <h2 className="detail-scroll-text text-base font-semibold">
                 {(t('promo_discount_for') || 'Discount for')} {String(discountDraft.product.name || `#${discountDraft.product.id}`)}
@@ -1089,7 +1129,7 @@ export default function PromotionsPage() {
 
               <div className="grid grid-cols-[1fr_auto] gap-2">
                 <div>
-                  <label className={labelCls}>{t('promo_discount_label') || 'Label (badge text, optional)'}</label>
+                  <label className={labelCls}>{t('promo_discount_label') || 'Label (badge text)'}</label>
                   <input className={inputCls} value={discountDraft.discount_label} maxLength={60}
                     onChange={(event) => setDiscountDraft({ ...discountDraft, discount_label: event.target.value })} />
                 </div>
@@ -1102,12 +1142,12 @@ export default function PromotionsPage() {
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className={labelCls}>{t('promo_starts') || 'Starts (optional)'}</label>
+                  <label className={labelCls}>{t('promo_starts') || 'Starts'}</label>
                   <DateEntryInput className={inputCls} bare t={t} ariaLabel={t('promo_starts') || 'Starts'} value={discountDraft.discount_starts_at}
                     onChange={(iso) => setDiscountDraft({ ...discountDraft, discount_starts_at: iso })} />
                 </div>
                 <div>
-                  <label className={labelCls}>{t('promo_ends') || 'Ends (optional)'}</label>
+                  <label className={labelCls}>{t('promo_ends') || 'Ends'}</label>
                   <DateEntryInput className={inputCls} bare t={t} ariaLabel={t('promo_ends') || 'Ends'} value={discountDraft.discount_ends_at}
                     onChange={(iso) => setDiscountDraft({ ...discountDraft, discount_ends_at: iso })} />
                 </div>

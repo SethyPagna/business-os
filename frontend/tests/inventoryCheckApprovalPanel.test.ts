@@ -8,7 +8,7 @@ import type { InventoryCheckApproval, InventoryCheckSessionItem, InventoryCheckS
 
 const pending: InventoryCheckApproval = { status: 'pending', lines: 2, applied: 0, submitted_at: '2026-11-02T01:00:00Z', can_approve: true, applied_lines: {} }
 const item = (id: number, name: string, counted: number, baseline: number, extra: Partial<InventoryCheckSessionItem> = {}): InventoryCheckSessionItem => ({
-  product_id: id, state: counted === baseline ? 'done' : 'issue', counted_quantity: counted, reason: counted === baseline ? null : 'Count differs from stock', revision: 1,
+  product_id: id, state: counted === baseline ? 'done' : 'issue', counted_quantity: counted, reason: counted === baseline ? null : 'Broken box', revision: 1,
   baseline_quantity: baseline, current_quantity: baseline, product_snapshot: { id, name }, ...extra })
 const items = [
   item(1, 'Serum A', 12, 7, { current_stock: { recorded_damaged_quantity: 2 }, current_quantity: 7 }),
@@ -33,7 +33,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     const root = panel.find(node => node.getAttribute('data-inventory-check-approval') !== null, 'panel')
     assert.equal(root.getAttribute('data-inventory-check-approval'), 'pending')
     const chip = panel.find(node => node.getAttribute('data-approval-status') !== null, 'status chip')
-    assert.equal(chip.getAttribute('data-approval-status'), 'pending'); assert.match(text(chip), /Waiting for approval/)
+    assert.equal(chip.getAttribute('data-approval-status'), 'pending'); assert.match(text(chip), /Attention!/)
     assert.match(text(root), /Differences 2/)
     assert.deepEqual(panel.findAll(node => node.getAttribute('data-approval-line') !== null).map(node => node.getAttribute('data-approval-line')), ['1', '2'], 'the matching product is not a line')
   }],
@@ -237,6 +237,18 @@ const cases: Array<[string, () => Promise<void>]> = [
     await panel.render({ ...base, approval: { ...decided, line_decisions: { 1: { decision: 'reject', at: '2026-11-02T02:00:00Z' } } }, canClose: true, onReopen: () => {} })
     assert.doesNotMatch(text(chip(1)), /@/, 'a viewer who may not see staff names gets no name')
   }],
+  ['modify a line that has no reason of the counter: the approver must give one; it goes with the figure', async () => {
+    const saved: unknown[] = []
+    const panel = await mount({ items: [item(2, 'No words', 3, 5, { reason: 'Count differs from stock' })], approval: { ...pending, lines: 1, line_ids: [2] }, onModify: async (_id: number, figures: unknown) => { saved.push(figures); return true } })
+    await panel.click(panel.findAll(node => node.getAttribute('data-approval-line-action') === 'modify')[0])
+    const confirm = () => panel.findAll(node => node.getAttribute('data-approval-line-action') === 'confirm')[0]
+    const reason = () => panel.find(node => node.getAttribute('data-approval-reason') === '2', 'reason box')
+    assert.equal(reason().getAttribute('aria-invalid'), null, 'not red before anything is pressed')
+    await panel.click(confirm())
+    assert.deepEqual(saved, []); assert.equal(reason().getAttribute('aria-invalid'), 'true')
+    await panel.type(reason(), 'Two broken'); await panel.click(confirm())
+    assert.deepEqual(saved, [{ counted: 3, note: 'Two broken' }])
+  }],
   ['modify: the box opens at the counter figure, Set to follows what is typed, a figure the Worker would refuse says why and cannot be saved, and a good figure saves with its product id', async () => {
     const saved: Array<[number, unknown]> = []
     const panel = await mount({ onModify: async (id: number, figures: unknown) => { saved.push([id, figures]); return true } })
@@ -269,7 +281,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.match(text(panel.find(node => node.getAttribute('data-approval-line-error') === '1', 'line error')), /changed while you were working/, 'the refusal is on the line')
   }],
   ['a line counted by received date edits only its counted dates: one box per date, and the figures go out as lots; the chip shows the total and each date the approver figure beside the counter one', async () => {
-    const dated = item(4, 'Dated D', 9, 9, { lot_lines: [{ batch_id: 7, scope: 'lot', counted: 6, seen: 5, received_at: '2026-10-01' }, { batch_id: 9, scope: 'lot', counted: 3, seen: 4, received_at: '2026-10-09' }] })
+    const dated = item(4, 'Dated D', 9, 9, { lot_lines: [{ batch_id: 7, scope: 'lot', counted: 6, seen: 5, received_at: '2026-10-01' }, { batch_id: 9, scope: 'lot', counted: 3, seen: 4, received_at: '2026-10-09' }], reason: 'Broken box' })
     const saved: unknown[] = []
     const panel = await mount({ items: [dated], approval: { ...pending, lines: 1, line_ids: [4] }, onModify: async (_id: number, figures: unknown) => { saved.push(figures); return true } })
     await panel.click(panel.findAll(node => node.getAttribute('data-approval-line-action') === 'modify')[0])

@@ -231,8 +231,8 @@ const isIconOnly = (button: string): boolean =>
 
 runTest('ProductDetailModal footer: one row, Edit labelled and legible at 320, the others icon-only 40px targets', () => {
   const source = read('components/products/surfaces/ProductDetailModal.tsx')
-  const row = rowClassAround(source, '<PlusCircle className=')
-  const markers = ['<PlusCircle className=', '<SlidersHorizontal className=', '<Pencil className=']
+  const row = rowClassAround(source, '<Plus className=')
+  const markers = ['<Plus className=', '<Boxes className=', '<Pencil className=']
   const rawButtons = markers.map((marker) => templateClassNear(source, marker))
   const buttons = rawButtons.map(expandSharedToolbarClass)
   assert.match(TOOLBAR_BUTTON_BASE, /\bh-10\b[\s\S]*\bmin-h-10\b/, 'the shared Manage-aligned toolbar contract is exactly 40px high')

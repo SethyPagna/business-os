@@ -93,7 +93,7 @@ const readHost = (host: string) => `(() => {
     button: { right: b.right, left: b.left, width: b.width, clipped: button.scrollWidth > button.clientWidth + 1, height: b.height },
     page: { scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth },
     trackGap: parseFloat(getComputedStyle(track).columnGap) || 0,
-    rowTops: [...document.querySelectorAll('[data-host="${host}"] [data-stats-range-controls] > *')].map((n) => Math.round(n.getBoundingClientRect().top)) }
+    rowTops: [...document.querySelectorAll('[data-host="${host}"] [data-stats-range-controls] > *')].map((n) => n.getBoundingClientRect()).map((r) => Math.round(r.top + r.height / 2)) }
 })()`
 
 // Hosts whose controls fit one row from 360px up; the rest may drop their action buttons under the dates.
@@ -133,7 +133,7 @@ await browser.run('PASS the closed range trigger shows date and time on one line
       check(report.page.scroll === report.page.client, `${label}: the page scrolls sideways`)
       const expected = EXPECTED[host]
       if (expected) check(JSON.stringify([report.start.date, report.start.time, report.end.date, report.end.time]) === JSON.stringify(expected), `${label}: values read ${report.start.text} / ${report.end.text}`)
-      if (width >= 360 && lang !== 'wide' && ONE_ROW_HOSTS.includes(host)) check(new Set(report.rowTops).size === 1, `${label}: the controls share one row (tops ${report.rowTops})`)
+      if (width >= 360 && lang !== 'wide' && ONE_ROW_HOSTS.includes(host)) check(new Set(report.rowTops).size === 1, `${label}: the controls share one row (middles ${report.rowTops})`)
       measured[`${host}@${width}${lang}`] = `${Math.round(report.button.width)} ep=${Math.round(report.start.width)} need=${report.start.need} font=${report.start.font}`
       rowTops[`${host}@${width}${lang}`] = report.rowTops.join(',')
     }

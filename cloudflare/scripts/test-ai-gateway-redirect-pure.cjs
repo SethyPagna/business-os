@@ -1,9 +1,9 @@
 // lib/aiGateway.ts: every outbound AI request refuses redirects.
 // netSecurity judges the URL before the request, so a provider endpoint that
 // answers 3xx must not be followed to a host the guard would have refused
-// (a 307/308 keeps the POST body and the key header). The three fetch sites
-// (chat for groq/mistral/cerebras, google, and the cohere embedding test) must
-// all pass redirect: 'error', as lib/googleDrive.ts does.
+// (a 307/308 keeps the POST body and the key header). The four fetch sites
+// (chat for groq/mistral/cerebras, anthropic, google, and the cohere embedding
+// test) must all pass redirect: 'error', as lib/googleDrive.ts does.
 //
 // Drives the REAL aiGateway.ts and netSecurity.ts with a stub fetch that
 // follows a redirect unless the caller asked for 'error'.
@@ -62,6 +62,12 @@ async function main() {
       assert.equal(seen[0].redirect, 'error')
     })
   }
+  await check("anthropic messages passes redirect: 'error'", async () => {
+    seen.length = 0
+    await chat('anthropic', '')
+    assert.equal(seen.length, 1)
+    assert.equal(seen[0].redirect, 'error')
+  })
   await check("google generateContent passes redirect: 'error'", async () => {
     seen.length = 0
     await chat('google', '')
@@ -89,7 +95,7 @@ async function main() {
   await check('every fetch( in aiGateway.ts is followed by redirect: error', () => {
     const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'aiGateway.ts'), 'utf8')
     const sites = [...source.matchAll(/\bfetch\(endpoint, \{[\s\S]*?\n\s*\}\)/g)]
-    assert.equal(sites.length, 3)
+    assert.equal(sites.length, 4)
     for (const site of sites) assert.match(site[0], /redirect: 'error'/)
   })
   if (failed) { console.error(`\n${failed} check(s) failed`); process.exitCode = 1 } else console.log('\nAll AI gateway redirect checks passed')

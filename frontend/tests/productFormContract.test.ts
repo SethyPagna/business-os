@@ -13,7 +13,7 @@ assert.match(form, /data-testid="product-basic-fields"[^>]*grid-cols-1[^>]*sm:gr
 assert.match(form, /data-testid="product-pricing-grid"[^>]*grid-cols-1[^>]*xl:grid-cols-2/, 'Pricing panels must share a two-column large-screen row without forcing narrow overflow')
 assert.match(form, /data-testid="product-stock-fields"[^>]*grid-cols-1[^>]*sm:grid-cols-2/, 'Stock and expiry fields must use a responsive compact grid')
 assert.match(form, /h-11 w-11 flex-shrink-0[\s\S]*onClick=\{\(\) => openScanner\('barcode'\)\}/, 'Barcode scanner must remain icon-only with a 44px touch target')
-assert.match(form, /buttonClassName="input min-h-11 w-full min-w-0"/, 'Initial branch stays in the compact stock row with a 44px control')
+assert.match(form, /buttonClassName=\{`input min-h-11 w-full min-w-0 \$\{saveRefused && !form\.branch_id \? INVALID_INPUT_CLASS : ''\}`\}/, 'Initial branch stays in the compact stock row with a 44px control')
 assert.match(form, /btn-primary min-h-11 flex-1/, 'Primary save action must preserve a 44px touch target')
 
 for (const id of ['product-category', 'product-brand', 'product-unit']) {

@@ -2,7 +2,7 @@ import type { Context } from 'hono'
 import type { Env } from '../index'
 import type { SessionUser } from './auth'
 import { isInventoryCheckGrouping, type InventoryCheckGrouping } from './inventoryCheckGrouping'
-import { projectAcquisitionCosts } from './acquisitionCostAccess'
+import { projectAcquisitionCosts, projectSupplier } from './acquisitionCostAccess'
 import { cacheIdentity, cachedJsonResponse, getVersionWithFallback, isUnsafeVersion } from './cache'
 import { unsafeVersionToken } from './cacheKey'
 import { getDb } from './db'
@@ -311,14 +311,15 @@ function projectRow(row: Record<string, unknown>, access: InventoryCheckAccess, 
 
 /**
  * The shared Products payload for this viewer. `projected` is false only when the viewer may also read the Products page and nothing at all was cut from what that page
- * would have answered them (the shared cost projection applied first): then the rows are Products' rows, and the page may hand them to Products' own store.
+ * would have answered them (the shared cost and supplier projections applied first): then the rows are Products' rows, and the page may hand them to Products' own store.
  */
 export function projectInventoryList(payload: Record<string, unknown>, user: SessionUser, access: InventoryCheckAccess, productsPage: boolean): { body: Record<string, unknown>; projected: boolean } {
   const items = Array.isArray(payload.items) ? payload.items as Array<Record<string, unknown>> : []
-  const body: Record<string, unknown> = { ...payload, items: items.map((row) => projectRow(row, access, productsPage)) }
+  let body: Record<string, unknown> = { ...payload, items: items.map((row) => projectRow(row, access, productsPage)) }
   if (!access.fields.price && !productsPage) delete body.promotion_rules
   if (!access.fields.stock) delete body.tagged_lots
-  const asProducts = projectAcquisitionCosts(payload, user) as Record<string, unknown>
+  body = projectSupplier(body, user)
+  const asProducts = projectSupplier(projectAcquisitionCosts(payload, user) as Record<string, unknown>, user)
   const identity = productsPage && JSON.stringify(body) === JSON.stringify(asProducts)
   return { body, projected: !identity }
 }

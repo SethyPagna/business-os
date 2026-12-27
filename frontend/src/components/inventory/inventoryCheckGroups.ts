@@ -27,5 +27,22 @@ export function groupedParams<T extends Record<string, unknown>>(params: T, by: 
   return { ...rest, groupBy: by }
 }
 
-/** A row with a count typed but not submitted: a soft see-through blue, softer than a selected row's ring and tint, in both themes. It clears when the count is saved (the draft is gone). */
+/** The one blue of a row (or a per-date entry) that holds something a person did: a soft see-through tint in both themes. */
 export const UNSAVED_ROW_CLASS = 'bg-sky-500/10 dark:bg-sky-400/10'
+
+export type RowActions = {
+  drafts: Readonly<Record<string, unknown>>
+  /** The viewer is counting here. Off in Issue mode, where `picks` says the typed counts are only hidden. */
+  selecting: boolean
+  picks?: ReadonlySet<number>
+  /** Products a direct Set changed in this visit; emptied when the list is read again. */
+  changedHere?: ReadonlySet<number>
+  rowRefusals?: Readonly<Record<string, string>>
+}
+
+/** Does this row hold an action (owner, 24 Dec)? A typed or dated count, a note, stock moved, a refusal, an Issue tick, or a Set just written. The group heading's cue counts exactly these rows. */
+export function rowHoldsAction(product: { id: string | number; checkable?: boolean; is_group?: boolean }, { drafts, selecting, picks, changedHere, rowRefusals }: RowActions): boolean {
+  if (product.checkable === false || product.is_group) return false
+  const id = String(product.id)
+  return (!!drafts[id] && (selecting || !!picks)) || !!picks?.has(Number(product.id)) || !!changedHere?.has(Number(product.id)) || !!rowRefusals?.[id]
+}

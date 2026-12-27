@@ -26,11 +26,12 @@ function loadReceivedWindow() {
   return mod.exports.pushReceivedWindow
 }
 
-const BASE = { products_image_only: true }
+// Every user here sees suppliers, so a refused supplier filter is the image-only rule and not the missing "View supplier".
+const BASE = { products_image_only: true, product_supplier_view: true }
 const GRANT = (...names) => Object.fromEntries(names.map((name) => [`products_image_only_show_${name}`, true]))
 const USERS = {
   full: { all: true },
-  pos: { pos: true },
+  pos: { pos: true, product_supplier_view: true },
   io_none: BASE,
   io_all: { ...BASE, ...GRANT('price', 'barcode', 'category', 'brand', 'stock', 'branch_stock', 'batches') },
   io_stock: { ...BASE, ...GRANT('stock') },

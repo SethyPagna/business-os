@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>FlexOS Shops</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/shops.css">
+<script src="/text.js" defer></script>
+<script src="/shops.js" defer></script>
+</head>
+<body data-page="shops">
+<header class="site"><strong>FlexOS</strong><nav><a href="/home" data-shops="home"></a><a href="/shops" data-shops="shops_title" aria-current="page"></a><a href="/plans" data-shops="plans"></a></nav><button type="button" id="lang">ខ្មែរ</button></header>
+<main class="list">
+<div class="top">
+<h1 id="title" tabindex="-1"><span data-shops="shops_title"></span></h1>
+<div class="tabs">
+<button type="button" id="tab-waiting"><span data-shops="waiting_title"></span> <span id="count"></span></button>
+<button type="button" id="tab-decided"><span data-shops="decided_title"></span></button>
+<button type="button" id="tab-shops"><span data-shops="shops_title"></span> <span id="shop-count"></span></button>
+</div>
+<p id="done" role="status"></p>
+</div>
+<p id="loading" data-shops="loading"></p>
+<section id="panel-waiting" class="waiting" hidden>
+<div class="head" id="head-waiting" aria-hidden="true"><span data-shops="shop"></span><span><span data-shops="address"></span> <span class="end">.khshop.workers.dev</span></span><span data-shops="plan"></span><span class="wide" data-shops="contact"></span><span class="wide" data-shops="phone"></span><span class="wide" data-shops="day"></span><span class="wide" data-shops="reference"></span><span></span><span class="more"></span></div>
+<div id="waiting"></div>
+</section>
+<section id="panel-decided" class="decided" hidden>
+<div class="head" id="head-decided" aria-hidden="true"><span data-shops="shop"></span><span><span data-shops="address"></span> <span class="end">.khshop.workers.dev</span></span><span data-shops="plan"></span><span class="wide" data-shops="contact"></span><span class="wide" data-shops="phone"></span><span data-shops="decided_title"></span><span class="wide" data-shops="reference"></span><span class="wide" data-shops="note"></span><span class="more"></span></div>
+<div id="decided"></div>
+</section>
+<section id="panel-shops" class="shops" hidden>
+<div class="head" id="head-shops" aria-hidden="true"><span data-shops="shop"></span><span><span data-shops="address"></span> <span class="end">.khshop.workers.dev</span></span><span data-shops="plan"></span><span data-shops="state"></span></div>
+<div id="shops"></div>
+</section>
+<button type="button" id="more" data-shops="more" hidden></button>
+<p id="message" role="alert"></p>
+</main>
+</body>
+</html>

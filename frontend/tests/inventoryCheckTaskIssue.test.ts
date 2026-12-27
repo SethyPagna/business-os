@@ -1,3 +1,4 @@
+import { dayChoices, dayOf, openDayFilter } from './inventoryDayFilter.ts'
 import assert from 'node:assert/strict'
 import { createTasksWorld, open, pack, rowOf, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
 import { forgetDeviceDrafts } from './inventoryCheckDeviceDrafts.ts'
@@ -12,7 +13,7 @@ const ticks = (surface: Surface) => surface.findAll(node => node.getAttribute('d
 // A checkbox answers its change event (the memory DOM does not turn a click into one).
 const tick = async (surface: Surface, id: number) => { await surface.call(surface.find(node => node.getAttribute('data-check-pick') !== null && rowOf(surface, id).contains(node), `tick ${id}`), 'onChange', [{ target: { checked: true } }]) }
 const confirm = async (surface: Surface, label: string) => { await surface.click(surface.findAll(node => node.tagName === 'BUTTON' && node.textContent === label).at(-1)!) }
-const enter = async (surface: Surface) => { await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === words.inventory_check_task_issue && !node.hasAttribute('data-issue-action'), 'Issue entry')) }
+const enter = async (surface: Surface) => { await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.hasAttribute('data-issue-entry') && node.textContent === words.inventory_check_task_issue, 'Issue entry')) }
 
 reset(); open('products')
 let surface = await world.mount()
@@ -43,7 +44,7 @@ await surface.unmount()
 // ---- the date chosen before Issue mode stays visible in it (Issue by filter sends it, so it may never be hidden) ----
 reset(); open('products')
 surface = await world.mount()
-await surface.click(surface.find(node => node.getAttribute('data-day-chip') === '2026-11-18', 'day chip'))
+await openDayFilter(surface); await surface.click(dayChoices(surface).find(node => dayOf(node) === '2026-11-18')!)
 assert.equal(world.ofRoute('list').at(-1)?.params.checkedOn, '2026-11-18', 'the list is filtered by the day')
 await enter(surface)
 const chip = () => surface.find(node => node.getAttribute('data-day-chip') === '2026-11-18', 'day chip in Issue mode')

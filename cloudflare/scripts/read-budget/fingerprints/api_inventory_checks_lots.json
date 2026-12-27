@@ -8,5 +8,23 @@
    "01c080f94896",
    "SELECT pb.id AS id, pb.received_at AS received_at, pb.expiry_date AS expiry_date, pb.lot_code AS lot_code, pb."
   ]
+ ],
+ "inventory-checks-lots-what-a-set-of-one-total-would-write": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "0af71e9880e8",
+   "B| SELECT COALESCE(SUM(quantity),0) AS quantity FROM branch_stock WHERE product_id=?1 AND branch_id=?2"
+  ],
+  [
+   "3ebe38749c7b",
+   "B| SELECT pb.variant_product_id AS product_id, pb.id AS batch_id, pb.received_at AS received_at, pb.expiry_dat"
+  ],
+  [
+   "f8923cf25987",
+   "SELECT b.id AS batch_id, b.received_at AS received_at FROM (SELECT product_id,id FROM (SELECT b.variant_produc"
+  ]
  ]
 }

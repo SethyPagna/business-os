@@ -142,7 +142,7 @@ runTest('an EntityLink owns its whole press: start AND release stop at the link'
 
 runTest('product names open the product through the row, never through a link', () => {
   const products = read('components/products/Products.tsx')
-  const rails = [...products.matchAll(/<ProductNameRail name=\{productName\} \/>/g)]
+  const rails = [...products.matchAll(/<ProductNameRail name=\{productName\}(?: corner=\{countBadge\} style=\{countBadge \? CORNER_NAME_STYLE : undefined\})? \/>/g)]
   assert.equal(rails.length, 2, 'desktop row and mobile card both render the name rail')
   for (const rail of rails) {
     // Everything between the name's copy wrapper and its rail.

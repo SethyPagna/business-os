@@ -1,4 +1,5 @@
 // ?€?€ DeliveryTab ?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€
+import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { deliveryBulkDeleteMessage, isDeliveryHasSalesRefusal, localizeDeliveryHasSalesRefusal } from './deliveryRefusal'
 import { lazyRetry } from '../../utils/lazyImport.ts'
@@ -20,6 +21,7 @@ import type { QueryParams } from '../../api/query.ts'
 import { isWriteConflictError } from '../../api/http.ts'
 import { fmtDateTime24 } from '../../utils/formatters'
 import Modal from '../shared/Modal'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import RenameCascadeModal, { type RenameCascadeChoice, type RenameCascadeRequest } from '../shared/RenameCascadeModal.tsx'
 import { useFormDirty } from '../../utils/formDirty.ts'
 import ConfirmDialog, { type ConfirmReviewItem } from '../shared/ConfirmDialog.tsx'
@@ -338,12 +340,20 @@ function DeliveryForm({ contact, onSave, onUseExisting, onClose, t }: DeliveryFo
   const duplicateMatches = activeDuplicateCheck.matches
   const exactMatch = duplicateMatches.find((match) => match.severity === 'exact_match')
   const pendingExactMatch = pendingDuplicateCheck?.matches.find((match) => match.severity === 'exact_match')
+  // The Worker refuses a delivery contact without a name; the name may be typed here or on the first option.
+  const [nameRefused, setNameRefused] = useState(false)
+  const nameMissing = nameRefused && !String(livePrimaryOption.name || form.name || '').trim()
 
   // Part 563: validate, then open the review dialog; commitDelivery saves on
   // confirm. The exact-duplicate window.confirm() is folded into the dialog
   // (danger note) instead of a separate native popup.
   const handleSave = () => {
     if (saving) return
+    if (!String(livePrimaryOption.name || form.name || '').trim()) {
+      setNameRefused(true)
+      document.getElementById('delivery-form-name')?.focus()
+      return
+    }
     const phoneConflict = duplicateMatches.find((match) => match.severity === 'phone_conflict')
     if (phoneConflict) {
       setLocalError(`This phone number already belongs to "${phoneConflict.name}". Each phone number can only be used by one delivery contact.`)
@@ -410,9 +420,10 @@ function DeliveryForm({ contact, onSave, onUseExisting, onClose, t }: DeliveryFo
       <div className="space-y-3">
         <div>
           <label htmlFor="delivery-form-name" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            {t('name')} <span className="text-xs font-normal text-gray-400">({t('delivery_driver_or_rider')})</span>
+            {t('name')}<RequiredMark /> <span className="text-xs font-normal text-gray-400">({t('delivery_driver_or_rider')})</span>
           </label>
-          <input id="delivery-form-name" name="delivery_name" autoComplete="name" className="input" value={form.name || ''} onChange={e => set('name', e.target.value)} autoFocus placeholder={t('driver_name')} />
+          <input id="delivery-form-name" name="delivery_name" autoComplete="name" className={`input ${nameMissing ? INVALID_INPUT_CLASS : ''}`} value={form.name || ''} onChange={e => set('name', e.target.value)} autoFocus placeholder={t('driver_name')} aria-required="true" aria-invalid={nameMissing || undefined} />
+          {nameMissing ? <p role="alert" className="ui-error-field mt-1"><Sentences text={t('name_required') || 'Name is required'} /></p> : null}
         </div>
         <div>
           <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -465,7 +476,7 @@ function DeliveryForm({ contact, onSave, onUseExisting, onClose, t }: DeliveryFo
 
         {localError ? (
           <div className="ui-error">
-            {localError}
+            <Sentences text={localError} />
           </div>
         ) : null}
 
@@ -889,9 +900,9 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
 
   const handleSave = async (form: DeliveryPayload, untouched: UntouchedPhoneFields = ALL_PHONE_FIELDS_SENT) => {
     if (!beginSingleAction(saveInFlightRef)) return
-    if (!String(form.name || '').trim() && !String(form.phone || '').trim()) {
+    if (!String(form.name || '').trim()) {
       finishSingleAction(saveInFlightRef)
-      return notify('Driver name or phone is required', 'error')
+      return notify(t('name_required') || 'Name is required', 'error')
     }
     try {
       const existingSnapshot = selected ? cloneHistorySnapshot(selected) : null
@@ -1134,7 +1145,7 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
           Products.tsx uses) / History / Add Delivery -- History before
           Manage per the ordering used on Products. */}
       <div className="flex min-w-0 items-stretch gap-1.5 overflow-x-auto pb-1">
-        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} t={t} className="min-w-0 flex-1" showLabel dense />
+        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} t={t} className="shrink-0 sm:min-w-0 sm:flex-1" showLabel dense />
         {(canImportContacts || canExportContacts) ? (
         <LazyPortalMenu
           align="auto"

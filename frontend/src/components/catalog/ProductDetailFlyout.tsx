@@ -122,7 +122,7 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
 
 function StockBadge({ status, copy }: { status: StockStatus; copy: CopyFn }) {
   const label = status === 'out_of_stock'
-    ? copy('outOfStock', 'Out of Stock')
+    ? copy('outOfStock', 'No Stock')
     : status === 'low_stock'
       ? copy('lowStock', 'Low Stock')
       : copy('inStock', 'In Stock')

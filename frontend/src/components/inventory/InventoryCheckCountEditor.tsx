@@ -2,7 +2,7 @@ import { useEffect, useRef, type KeyboardEvent } from 'react'
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import Minus from 'lucide-react/dist/esm/icons/minus.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
-import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import Save from 'lucide-react/dist/esm/icons/save.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import type { InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
@@ -140,7 +140,7 @@ export default function InventoryCheckCountEditor({ productName, groupLabel, cou
       <button type="button" disabled={busy} aria-label={cancel} title={cancel} className={boxButton} onClick={onCancel}><X className="h-4 w-4" aria-hidden="true" /></button>
       <button type="button" data-check-submit={failed ? 'retry' : done ? 'done' : 'issue'} disabled={busy} aria-label={submitName} title={submitName}
         className="btn-primary inline-flex h-11 min-h-11 shrink-0 items-center gap-1 px-3 text-xs lg:h-10 lg:min-h-10" onClick={onSubmit}>
-        {failed ? <RotateCcw className="h-4 w-4" aria-hidden="true" /> : done ? <Check className="h-4 w-4" aria-hidden="true" /> : <Save className="h-4 w-4" aria-hidden="true" />}
+        {failed ? <RefreshCw className="h-4 w-4" aria-hidden="true" /> : done ? <Check className="h-4 w-4" aria-hidden="true" /> : <Save className="h-4 w-4" aria-hidden="true" />}
         {failed ? retryLabel : done ? doneLabel : tr('save', 'Save')}
       </button>
     </div>

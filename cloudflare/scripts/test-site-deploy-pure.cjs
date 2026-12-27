@@ -9,6 +9,7 @@ const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
 const { pathToFileURL } = require('url')
+const { runGuards } = require('./workflow-main-check.cjs')
 
 const ROOT = path.resolve(__dirname, '..', '..')
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8').replace(/\r\n/g, '\n')
@@ -113,7 +114,9 @@ function deployJobProblems(job, label, wanted, firstCheck) {
   if (!/\n {4}runs-on: ubuntu-latest\n/.test(job)) p.push(label + ' runs on ubuntu-latest')
   if (!/\n {4}environment: bm\n/.test(job)) p.push(label + ' uses environment bm')
   if (!/\n {4}timeout-minutes: 15\n/.test(job)) p.push(label + ' timeout 15 minutes')
-  if (!/uses: actions\/checkout@v4\n {8}with:\n {10}ref: \$\{\{ inputs\.ref \}\}\n {10}persist-credentials: false\n/.test(job)) p.push(label + ' checkout of inputs.ref with persist-credentials: false')
+  if (!/uses: actions\/checkout@v4\n {8}with:\n {10}ref: \$\{\{ inputs\.ref \}\}\n {10}fetch-depth: 0\n {10}persist-credentials: false\n/.test(job)) p.push(label + ' checkout of inputs.ref with full history and persist-credentials: false')
+  const onTip = job.indexOf('git ls-remote origin refs/heads/main')
+  if (onTip < 0 || onTip < job.indexOf('actions/checkout@v4') || onTip > job.indexOf('actions/setup-node@v4')) p.push(label + ': refuse anything but the tip of main before anything from the ref runs')
   if (!/uses: actions\/setup-node@v4\n {8}with:\n {10}node-version: 24\n/.test(job)) p.push(label + ' setup-node@v4 with Node 24')
   let at = -1
   wanted.forEach((cmd) => {
@@ -147,6 +150,7 @@ function workflowProblems(text) {
   if (!/runs-on: ubuntu-latest/.test(gate)) p.push('gate runs on ubuntu-latest')
   if (!/\[string\]::Equals\(\$env:CONFIRM, 'site-deploy', \[System\.StringComparison\]::Ordinal\)/.test(gate)) p.push('gate compares the confirm word ordinally with site-deploy')
   if (/\s-[ci]?(ne|eq|like|match)\b/i.test(gate)) p.push('gate uses a culture-aware operator')
+  if (!/DISPATCHED_FROM: \$\{\{ github\.ref \}\}/.test(gate) || !/\[string\]::Equals\(\$env:DISPATCHED_FROM, 'refs\/heads\/main', \[System\.StringComparison\]::Ordinal\)/.test(gate)) p.push('gate requires the run to be started from main')
   if (!/CONFIRM: \$\{\{ inputs\.confirm \}\}/.test(gate)) p.push('gate reads confirm through env')
   if (!/\n {6}target:\n {8}description: [^\n]*\n {8}required: true\n {8}default: site\n {8}type: choice\n {8}options:\n {10}- site\n {10}- forward\n/.test(text)) p.push('input target is a choice, site or forward, default site')
   const deploy = jobOf(text, 'deploy')
@@ -213,11 +217,11 @@ function headerProblems(text) {
 
 async function main() {
   const mod = await import(pathToFileURL(path.join(ROOT, 'ops', 'scripts', 'site-deploy-guard.mjs')).href)
-  // The fake public address serves a fixed index page, so the runs get that text to compare with, and the forward address of the fake account.
+  // The fake public address serves a fixed index page, so the runs get that text to compare with, and the fake account is the expected one.
   const guard = {
     ...mod,
-    runBefore: (env, o = {}) => mod.runBefore(env, { forwardHost: FWD_HOST, ...o }),
-    runAfter: (env, o = {}) => mod.runAfter(env, { indexText: o.target === 'forward' ? FWD_ROOT_TEXT : SITE_ROOT_TEXT, ...o })
+    runBefore: (env, o = {}) => mod.runBefore(env, { expectedSub: SUB, ...o }),
+    runAfter: (env, o = {}) => mod.runAfter(env, { expectedSub: SUB, indexText: o.target === 'forward' ? FWD_ROOT_TEXT : SITE_ROOT_TEXT, ...o })
   }
 
   await check('guard: the address is flexos.<subdomain>.workers.dev (home for the forwarding target) and only a plain subdomain is accepted', () => {
@@ -309,21 +313,57 @@ async function main() {
     assert.strictEqual(await guard.runBefore(ENV, { target: 'site', fetch: fakeFetch({ '/workers/subdomain': SUB_OK, '/workers/scripts/flexos/settings': MISSING }), log: () => {} }), 0, 'the site target never asks for the forward precondition')
   })
 
-  await check('guard before (forward): the account subdomain must match the address written in the forwarding pages, checked before home is read', async () => {
-    assert.strictEqual(mod.FORWARD_TARGET_HOST, 'flexos.khshop.workers.dev')
-    for (const [host, ok] of [[FWD_HOST, true], ['flexos.khshop.workers.dev', false], ['flexos.other.workers.dev', false]]) {
-      const o = logger()
-      const seen = []
-      const code = await mod.runBefore(ENV, { target: 'forward', forwardHost: host, fetch: fakeFetch(fwdRoutes(EXISTS, reply(200, 'business-os-home\n')), seen), log: o.log })
-      assert.strictEqual(code, ok ? 0 : 1, host)
-      if (!ok) {
-        assert.deepStrictEqual(o.lines, [guard.SUBDOMAIN_MISMATCH])
-        assert.ok(!seen.some((s) => /scripts\/home\//.test(s.url) || /site-id/.test(s.url)), 'refused before anything else is read')
+  // A workers.dev subdomain belongs to exactly one Cloudflare account, so comparing it tells the accounts apart whatever
+  // the secrets hold. GitHub falls back to a repository-level secret when the environment lacks one, and says nothing about
+  // it; without this comparison a deploy could create a Worker in another account.
+  const otherAccount = async (g) => {
+    for (const target of ['site', 'forward']) {
+      for (const settings of [MISSING, EXISTS]) {
+        for (const run of ['runBefore', 'runAfter']) {
+          const o = logger()
+          const seen = []
+          const routes = { ...fwdRoutes(settings, reply(200, target === 'site' ? 'flexos-site\n' : 'flexos-forward\n')), '/workers/scripts/flexos/settings': settings }
+          // No override: the real constant is compared, and the fake account (example-sub) is another one.
+          await assert.rejects(g[run](ENV, { target, fetch: fakeFetch(routes, seen), log: o.log, sleep: async () => {}, now: (() => { let t = 0; return () => { t += 60000; return t } })() }),
+            /^Error: This is not the account of the FlexOS sites/, `${target} ${run}`)
+          assert.deepStrictEqual(seen.map((s) => s.url.split(ACCOUNT)[1]), ['/workers/subdomain'], 'nothing but the subdomain is asked')
+          assert.deepStrictEqual(o.lines, [])
+        }
       }
     }
-    // with no override the real constant is used: the fake account (example-sub) is not khshop
-    const real = await mod.runBefore(ENV, { target: 'forward', fetch: fakeFetch(fwdRoutes(EXISTS, reply(200, 'business-os-home\n'))), log: () => {} })
-    assert.strictEqual(real, 1)
+  }
+  await check('guard: another account is refused for both targets, before and after, whether the Worker exists or not; nothing else is asked', () => otherAccount(mod))
+  await check('guard: the account check is killed by its mutants', async () => {
+    const source = read('ops', 'scripts', 'site-deploy-guard.mjs')
+    const broken = async (find, put) => {
+      assert.ok(source.includes(find), 'mutant text not found: ' + find)
+      return import('data:text/javascript;base64,' + Buffer.from(source.split(find).join(put)).toString('base64'))
+    }
+    for (const [find, put] of [
+      ['if (sub !== expected) throw', 'if (false) throw'],
+      ["const sub = await ownSubdomain(api, expectedSub, 'Nothing was changed.')", "const sub = subdomainFrom(await api('/workers/subdomain'))"],
+      ["const sub = await ownSubdomain(api, expectedSub, 'Its public address was not checked.')", "const sub = subdomainFrom(await api('/workers/subdomain'))"]
+    ]) {
+      const g = await broken(find, put)
+      await assert.rejects(otherAccount(g), assert.AssertionError, find)
+    }
+  })
+  await check('guard: the expected account is the one of the forwarding address, and it passes', async () => {
+    assert.strictEqual(mod.FORWARD_TARGET_HOST, 'flexos.' + mod.EXPECTED_SUBDOMAIN + '.workers.dev')
+    const own = reply(200, { result: { subdomain: mod.EXPECTED_SUBDOMAIN } })
+    assert.strictEqual(await mod.runBefore(ENV, { fetch: fakeFetch({ '/workers/subdomain': own, '/workers/scripts/flexos/settings': MISSING }), log: () => {} }), 0)
+    assert.strictEqual(await mod.runBefore(ENV, { target: 'forward', fetch: fakeFetch({ ...fwdRoutes(MISSING, reply(404, 'nf')), '/workers/subdomain': own }), log: () => {} }), 0)
+  })
+  await check('guard: a missing or empty Cloudflare name stops the run before anything is asked', async () => {
+    for (const env of [{}, { CLOUDFLARE_API_TOKEN: TOKEN }, { CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, { ...ENV, CLOUDFLARE_API_TOKEN: '' }, { ...ENV, CLOUDFLARE_ACCOUNT_ID: '' }]) {
+      for (const target of ['site', 'forward']) {
+        for (const run of ['runBefore', 'runAfter']) {
+          const seen = []
+          await assert.rejects(guard[run](env, { target, fetch: fakeFetch({}, seen), log: () => {} }), /CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must be set/)
+          assert.deepStrictEqual(seen, [])
+        }
+      }
+    }
   })
 
   await check('guard before: no Worker named flexos prints first deploy and exits 0', async () => {
@@ -520,6 +560,49 @@ async function main() {
     }
   })
 
+  // "Re-run failed jobs" repeats a deploy job without the gate, so each job asks for itself.
+  const noRerun = (text) => {
+    for (const name of ['gate', 'deploy', 'deploy-forward']) {
+      const job = jobOf(text, name)
+      assert.strictEqual(runGuards(job, 'tip').passed, true, name)
+      assert.strictEqual(runGuards(job, 'tip', { attempt: 2 }).passed, false, `${name}: a re-run is refused`)
+      assert.ok(job.indexOf('Start a new run') > 0 && job.indexOf('Start a new run') < job.indexOf('\n      - name: ', job.indexOf('- name: ') + 1), `${name}: it is the first step`)
+    }
+  }
+  await check('workflow: a re-run of an old run is refused by the gate and by each deploy job', () => noRerun(WF_TEXT))
+
+  const onlyTip = (text) => {
+    for (const name of ['deploy', 'deploy-forward']) {
+      for (const state of ['moved', 'old', 'branch', 'tag', 'unreachable']) {
+        assert.strictEqual(runGuards(jobOf(text, name), state).passed, false, `${name} ${state}`)
+      }
+    }
+  }
+  await check('workflow: neither deploy job runs anything but the current tip of main, whatever ref was chosen or named', () => onlyTip(WF_TEXT))
+
+  await check('workflow: the main checks are killed by their mutants', () => {
+    for (const [name, find, replace, scenario] of [
+      ['re-run check gone', /"\$RUN_ATTEMPT" != "1"/g, '"$RUN_ATTEMPT" = "x"', noRerun],
+      ['tip not compared', /"\$\(git rev-parse HEAD\)" != "\$tip"/g, '"x" = "y"', onlyTip],
+      ['the event\'s commit instead of the live tip', /tip="\$\([^\n]*/g, 'tip="${{ github.sha }}"', onlyTip]
+    ]) {
+      const changed = WF_TEXT.replace(find, replace)
+      assert.notStrictEqual(changed, WF_TEXT, `mutant "${name}" changed nothing`)
+      assert.throws(() => scenario(changed), assert.AssertionError, `mutant "${name}" was not caught`)
+    }
+    const mutants = {
+      'main not required': (t) => t.replace("'refs/heads/main'", "'refs/heads/x'"),
+      'history not fetched': (t) => t.replace('          fetch-depth: 0\n', ''),
+      'site job has no check': (t) => t.replace('git ls-remote origin', 'git log -1'),
+      'forward job has no check': (t) => t.replace(/(deploy-forward:[\s\S]*?)git ls-remote origin/, '$1git log -1')
+    }
+    for (const name of Object.keys(mutants)) {
+      const changed = mutants[name](WF_TEXT)
+      assert.notStrictEqual(changed, WF_TEXT, `mutant "${name}" changed nothing`)
+      assert.ok(workflowProblems(changed).length > 0, `mutant "${name}" was not caught`)
+    }
+  })
+
   await check('site/_headers: one /* rule with the security headers and a CSP without unsafe-inline or unsafe-eval', () => {
     const text = read('site', '_headers')
     assert.deepStrictEqual(headerProblems(text), [])
@@ -612,7 +695,7 @@ async function main() {
     }
     const others = fs.readdirSync(dir).filter((n) => !pages.includes(n)).sort()
     assert.deepStrictEqual(others, ['.assetsignore', '_headers', 'site-id.txt', 'wrangler.toml'])
-    assert.ok(!/flexos\.khshop\.workers\.dev/.test(read('ops', 'scripts', 'site-deploy-guard.mjs').replace(/export const FORWARD_TARGET_HOST[^\n]*/, '')), 'the host is spelled once in the guard')
+    assert.strictEqual(read('ops', 'scripts', 'site-deploy-guard.mjs').split('khshop').length, 2, 'the account subdomain is spelled once in the guard')
   })
 
   await check('ops/site-forward: _headers noindex with a CSP that allows nothing, wrangler.toml name home assets-only, marker, .assetsignore', () => {

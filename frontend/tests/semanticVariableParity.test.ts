@@ -55,7 +55,7 @@ const canonical: Record<string, [string, string]> = {
   delivery_fee_position_after: ['After items', 'ក្រោយបញ្ជីទំនិញ'],
   delivery_fee_position_after_desc: ['Delivery fee shown after the items, before totals', 'បង្ហាញក្រោយបញ្ជីទំនិញ មុនចំនួនសរុប'],
   delivery_fee_position_totals_desc: ['Delivery fee shown inside the totals section', 'បង្ហាញក្នុងផ្នែកចំនួនសរុប (សរុបរង ការបញ្ចុះតម្លៃ និងពន្ធ — ណែនាំ)'],
-  sales_import_stock_help: ['This just records history and links each line to a product -- it never changes stock on its own. The one exception is sale_status "returned" / "partial_return": that restocks the returned_quantity (batch_label optional, to restock a specific received date).', 'វាគ្រាន់តែកត់ត្រាប្រវត្តិ និងភ្ជាប់ជួរនីមួយៗទៅផលិតផល — វាមិនកែស្តុកដោយខ្លួនឯងទេ។ ករណីលើកលែងតែមួយគត់គឺ sale_status «returned» / «partial_return»៖ វានឹងបញ្ចូល returned_quantity ទៅស្តុកវិញ (batch_label ជាជម្រើស សម្រាប់បញ្ចូលទៅថ្ងៃចូលជាក់លាក់)។'],
+  sales_import_stock_help: ['This just records history and links each line to a product -- it never changes stock on its own. The one exception is sale_status "returned" / "partial_return": that restocks the returned_quantity (batch_label restocks a specific received date).', 'វាគ្រាន់តែកត់ត្រាប្រវត្តិ និងភ្ជាប់ជួរនីមួយៗទៅផលិតផល — វាមិនកែស្តុកដោយខ្លួនឯងទេ។ ករណីលើកលែងតែមួយគត់គឺ sale_status «returned» / «partial_return»៖ វានឹងបញ្ចូល returned_quantity ទៅស្តុកវិញ (batch_label បញ្ចូលទៅថ្ងៃចូលជាក់លាក់)។'],
   payment: ['Payment', 'ការទូទាត់'],
   delivery: ['Delivery', 'ការដឹកជញ្ជូន'],
 }

@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -9,6 +10,7 @@ import {
   withLoaderTimeout,
 } from '../../utils/loaders.ts'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
+import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import InfoHint from '../shared/InfoHint.tsx'
 
 type OtpMode = 'setup' | 'disable' | 'recover'
@@ -68,6 +70,7 @@ function normalizeOtpQrDataUrl(value: unknown): string | null {
 }
 
 export default function OtpModal({ mode, userId, targetName, targetUsername, otpCurrentlyEnabled = false, onClose, onDone, t }: OtpModalProps) {
+  useVisualViewportInset()
   const app = useApp()
   const tr = t || app.t || ((key: string) => key)
   // Every password here is the signed-in person's own (in recovery, the
@@ -298,8 +301,17 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
   // and unmounted the moment the profile closed. Portaling + z-[1060] fixes
   // both: it paints on top of everything and its lifecycle is its own.
   return createPortal((
-    <div className="modal-viewport-safe pointer-events-auto fixed inset-0 z-[1060] flex items-start justify-center overflow-y-auto bg-black/50 p-2 sm:items-center sm:p-4">
-      <div className="modal-panel-safe flex w-full max-w-md flex-col rounded-xl bg-white shadow-2xl dark:bg-gray-800 fade-in">
+    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1060] flex items-start justify-center overflow-y-auto bg-black/50 p-2 sm:items-center sm:p-4">
+      <div className="modal-panel-safe window-close-above flex w-full max-w-md flex-col rounded-xl bg-white shadow-2xl dark:bg-gray-800 fade-in">
+      <button
+        type="button"
+        onClick={handleClose}
+        disabled={loading}
+        aria-label={tr('close') || 'Close'}
+        className="window-close"
+      >
+        <X className="h-4 w-4" />
+      </button>
       <div className="modal-scroll p-3 sm:p-4">
         <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
           <h2 className="min-w-0 flex-1 truncate text-base font-bold text-gray-900 dark:text-white">
@@ -309,15 +321,6 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
                 ? (tr('otp_recovery_reset', 'Reset another user’s 2FA'))
                 : (tr('otp_disable') || 'Disable 2FA')}
           </h2>
-          <button
-            type="button"
-            onClick={handleClose}
-            disabled={loading}
-            aria-label={tr('close') || 'Close'}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-700"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
 
         {step === 'reauth' && (
@@ -371,7 +374,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
                 />
               </div>
             ) : null}
-            {error && <div role="alert" className="ui-error">{error}</div>}
+            {error && <div role="alert" className="ui-error"><Sentences text={error} /></div>}
             <div className="grid grid-cols-2 gap-2">
               <button type="submit" className="btn-primary min-w-0 px-2 text-xs" disabled={loading || !password || (otpCurrentlyEnabled && currentCode.length !== 6)}>
                 {tr('continue') || 'Continue'}
@@ -386,7 +389,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
         {step === 'loading' && <div className="py-8 text-center text-gray-400">{tr('loading') || 'Loading...'}</div>}
 
         {step === 'error' && (
-          <div role="alert" className="ui-error">{error}</div>
+          <div role="alert" className="ui-error"><Sentences text={error} /></div>
         )}
 
         {step === 'scan' && (
@@ -442,7 +445,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
                 autoFocus
               />
             </div>
-            {error && <div role="alert" className="ui-error">{error}</div>}
+            {error && <div role="alert" className="ui-error"><Sentences text={error} /></div>}
             <div className="grid grid-cols-2 gap-2">
               <button type="button" className="btn-primary min-w-0 px-2 text-xs" onClick={handleConfirm} disabled={loading || code.length !== 6}>
                 {loading ? (tr('verifying') || 'Verifying...') : (tr('confirm_enable') || 'Confirm & Enable')}
@@ -501,7 +504,7 @@ export default function OtpModal({ mode, userId, targetName, targetUsername, otp
                 />
               </div>
             ) : null}
-            {error && <div role="alert" className="ui-error">{error}</div>}
+            {error && <div role="alert" className="ui-error"><Sentences text={error} /></div>}
             <div className="grid grid-cols-2 gap-2">
               <button type="button" className="btn-danger min-w-0 px-2 text-xs" onClick={mode === 'recover' ? handleRecoveryReset : handleDisable} disabled={loading || !password || (mode === 'recover' && recoveryConfirmation.trim().toUpperCase() !== 'RESET 2FA')}>
                 {loading

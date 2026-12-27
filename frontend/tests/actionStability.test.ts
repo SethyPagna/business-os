@@ -583,7 +583,7 @@ await runTest('sales status and customer actions use shared guards and bounded m
   assert.match(bulk, /if \(!canChangeSaleStatus\)/, 'bulk changes retain the sales.status permission gate')
   assert.match(bulk, /items: bulkStatusSelectionRef\.current/, 'one bulk request carries the selection frozen for confirmation')
   assert.match(bulk, /target_status: nextStatus/, 'bulk request retains the confirmed target status')
-  assert.match(bulk, /skip_stock:[^\n]*=== true/, 'skip-stock is an explicit boolean choice')
+  assert.doesNotMatch(bulk, /skip_stock\s*:/, 'the retired skip-stock tick is never sent')
   assert.match(bulk, /nextStatus === 'cancelled' \? \{ cancel_reason:/, 'cancellation fields only accompany cancellation')
   assert.equal((bulk.match(/await updateSalesBulkStatus\(/g) || []).length, 1, 'bulk confirmation submits one grouped request')
   assert.match(bulk, /const request: BulkSaleStatusPayload = retryRequest \|\| \{[\s\S]*client_request_id: crypto.randomUUID\(\)/, 'new requests mint one key; retries retain the original frozen body')
@@ -797,15 +797,14 @@ await runTest('product page save and delete actions use shared guards and bounde
   assert.match(source, /runProductWriteMutation\([\s\S]*\(\) => productApi\.updateProduct\([\s\S]*'Redo product bulk update'/)
   // REVERT-SET: stock goes back only by replaying the action's RECORDED removal, never from a snapshot figure.
   {
-    const outside = source.replace(/const replayRecordedRemovals = useCallback[\s\S]*?\n  \}, \[load, runProductStockMutation/, '')
-    assert.doesNotMatch(outside, /'Restore product branch stock'/, 'RET-B F2: no Undo writes stock back from a snapshot')
+    assert.doesNotMatch(source, /'Restore product branch stock'/, 'RET-B F2: no Undo writes stock back from a snapshot')
   }
-  assert.match(source, /runProductStockMutation\([\s\S]*\(\) => productApi\.adjustStock\([\s\S]*'Clear product stock'/)
+  assert.match(source, /runProductStockMutation\([\s\S]*\(\) => productApi\.clearStock\([\s\S]*'Set products to no stock'/)
   // The select-mode stock panel queues Items in the Stock Session; the page's
   // own bulk add (and its client-side redo) retired with BulkAddStockModal.
   assert.doesNotMatch(source, /'Bulk add product stock'|addStockToProducts/)
-  assert.match(source, /runProductStockMutation\([\s\S]*\(\) => productApi\.transferStock\([\s\S]*'Move product branch stock'/)
-  assert.match(source, /runProductStockMutation\([\s\S]*\(\) => productApi\.adjustStock\([\s\S]*'Initialize product branch stock'/)
+  assert.match(source, /runProductStockMutation\([\s\S]*\(\) => productApi\.transferStockBulk\([\s\S]*'Move product branch stock'/)
+  assert.doesNotMatch(source, /'Initialize product branch stock'/)
   assert.doesNotMatch(source, /await\s+(?:window\.api|productApi)\.(adjustStock|transferStock|createProduct|updateProduct|deleteProduct)\(/)
   assert.match(source, /finally \{[\s\S]*finishSingleAction\(productSaveInFlightRef\)/)
   // Delete now goes through DeleteConfirmModal (progress.md part 202: "show

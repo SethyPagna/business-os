@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import ImagePlus from 'lucide-react/dist/esm/icons/image-plus.js'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
@@ -169,10 +170,10 @@ export default function WireImagesReviewModal({
         <div className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-900/50 dark:bg-blue-950/20">
           <ImagePlus className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
           <p className="text-blue-800 dark:text-blue-300">
-            {T(
+            <Sentences text={T(
               'wire_images_summary',
               'Matches photos already in your Library to products by filename. "Rose Serum.jpg" goes to Rose Serum; add _1, _2 and _3 to give one product up to three photos. Only exact name matches are used -- nothing is attached on a guess, and nothing is attached until you confirm below.',
-            )}
+            )} />
           </p>
         </div>
 
@@ -211,15 +212,15 @@ export default function WireImagesReviewModal({
 
         {!previewLoading && !previewError && changes.length === 0 && (
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-gray-600 dark:border-gray-700 dark:bg-gray-800/40 dark:text-gray-400">
-            {T('wire_images_none', 'Every library photo that matches a product is already attached to it. Nothing to do.')}
+            <Sentences text={T('wire_images_none', 'Every library photo that matches a product is already attached to it. Nothing to do.')} />
           </div>
         )}
 
         {!previewLoading && !previewError && changes.length > 0 && (
           <section className="space-y-2">
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              {T('wire_images_count', '{count} product(s) would get photos. Uncheck any you want to leave alone.')
-                .replace('{count}', String(changes.length))}
+              <Sentences text={T('wire_images_count', '{count} product(s) would get photos. Uncheck any you want to leave alone.')
+                .replace('{count}', String(changes.length))} />
             </p>
             <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
               {changes.map((change) => (
@@ -290,7 +291,7 @@ export default function WireImagesReviewModal({
                   {T('wire_images_ambiguous', '{count} photo(s) matched more than one product').replace('{count}', String(counts.ambiguous))}
                 </summary>
                 <p className="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
-                  {T('wire_images_ambiguous_hint', 'These are left alone on purpose -- attaching one of several same-named products would be a guess. Merge the duplicates, or rename them apart, first.')}
+                  <Sentences text={T('wire_images_ambiguous_hint', 'These are left alone on purpose -- attaching one of several same-named products would be a guess. Merge the duplicates, or rename them apart, first.')} />
                 </p>
                 <ul className="mt-1 space-y-0.5">{fileList(preview?.ambiguous || [])}</ul>
               </details>
@@ -323,8 +324,8 @@ export default function WireImagesReviewModal({
           <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-300">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <p>
-              {T('wire_images_replace_warning', '{count} of the checked products already have a photo, which will be replaced. The old file stays in your Library.')
-                .replace('{count}', String(selectedReplaceCount))}
+              <Sentences text={T('wire_images_replace_warning', '{count} of the checked products already have a photo, which will be replaced. The old file stays in your Library.')
+                .replace('{count}', String(selectedReplaceCount))} />
             </p>
           </div>
         )}
@@ -359,10 +360,10 @@ export default function WireImagesReviewModal({
             {showUnwire && (
               <div className="mt-2 space-y-2">
                 <p className="text-xs text-gray-500 dark:text-gray-400">
-                  {T(
+                  <Sentences text={T(
                     'wire_images_unwire_hint',
                     'Removes the link between the checked products and their photos. The files stay in your Library, so you can fix the filenames and wire them again.',
-                  )}
+                  )} />
                 </p>
                 <button
                   type="button"

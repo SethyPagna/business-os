@@ -68,7 +68,7 @@ export default function StockSessionHeader({ mode, onModeChange, modeLocked, fix
         disabled={disabled}
         aria-label={tr('close', 'Close')}
         title={tr('close', 'Close')}
-        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-600 disabled:opacity-50 dark:hover:bg-gray-700"
+        className="window-close"
       >
         <X className="h-5 w-5" />
       </button>

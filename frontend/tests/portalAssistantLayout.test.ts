@@ -7,6 +7,8 @@ import {
   AI_CONSENT_STORAGE_KEY,
   AI_CONSENT_VERSION,
   aiConsentGiven,
+  aiConsentOutdated,
+  aiProviderState,
   saveAiConsent,
 } from '../src/components/catalog/legal/aiProviderDisclosure.ts'
 
@@ -34,7 +36,7 @@ run('consent is remembered per browser and per consent version, and can be withd
   const store = new MemoryStore()
   assert.equal(aiConsentGiven(store), false, 'nobody has agreed yet')
   saveAiConsent(store, true)
-  assert.equal(store.getItem(AI_CONSENT_STORAGE_KEY), AI_CONSENT_VERSION, 'the version is what is stored, not a bare yes')
+  assert.equal(store.getItem(AI_CONSENT_STORAGE_KEY), `${AI_CONSENT_VERSION}|`, 'the version is what is stored, not a bare yes; no company was named')
   assert.equal(aiConsentGiven(store), true, 'a later visit is not asked again')
   store.setItem(AI_CONSENT_STORAGE_KEY, 'ai-1999-01-01')
   assert.equal(aiConsentGiven(store), false, 'an older consent version asks once more')
@@ -44,6 +46,23 @@ run('consent is remembered per browser and per consent version, and can be withd
   saveAiConsent(store, false)
   assert.equal(aiConsentGiven(store), false, 'withdrawn')
   assert.equal(store.getItem(AI_CONSENT_STORAGE_KEY), null)
+})
+
+run('a company added after the visitor agreed asks once more; fewer companies do not', () => {
+  const store = new MemoryStore(), named = (...ids: string[]) => aiProviderState({ providers: ids.map((id) => ({ id })) })
+  saveAiConsent(store, true, named('groq', 'google'))
+  assert.equal(store.getItem(AI_CONSENT_STORAGE_KEY), `${AI_CONSENT_VERSION}|google,groq`)
+  assert.deepEqual([aiConsentGiven(store, named('groq')), aiConsentOutdated(store, named('groq'))], [true, false], 'one company fewer')
+  assert.deepEqual([aiConsentGiven(store, named('google', 'groq')), aiConsentOutdated(store, named('google', 'groq'))], [true, false], 'the order does not matter')
+  assert.deepEqual([aiConsentGiven(store, named('groq', 'anthropic')), aiConsentOutdated(store, named('groq', 'anthropic'))], [false, true], 'Anthropic was not named to this visitor')
+  assert.deepEqual([aiConsentGiven(store, { kind: 'unknown' }), aiConsentOutdated(store, { kind: 'unknown' })], [false, true], 'companies not known: one may have been added, so the visitor is asked')
+  saveAiConsent(store, true, named('groq', 'anthropic'))
+  assert.equal(aiConsentGiven(store, named('groq', 'anthropic')), true, 'agreed again')
+  store.setItem(AI_CONSENT_STORAGE_KEY, AI_CONSENT_VERSION)
+  assert.equal(aiConsentGiven(store, named('groq')), false, 'an answer stored without its companies asks once more')
+  assert.equal(aiConsentOutdated(new MemoryStore(), named('groq')), false, 'no stored answer: a consent kept in memory only is not taken back')
+  assert.match(ai, /if \(!assistantDataUseConsent && aiConsentGiven\(consentStore\(\), aiState\)\) setAssistantDataUseConsent\(true\)\s*else if \(assistantDataUseConsent && aiConsentOutdated\(consentStore\(\), aiState\)\) setAssistantDataUseConsent\(false\)[\s\S]{0,200}\}, \[namedCompanies\]\)/, 'the page compares again whenever the named companies change')
+  assert.match(ai, /saveAiConsent\(consentStore\(\), next, aiState\)/)
 })
 
 run('blocked storage never throws and never counts as consent', () => {
@@ -56,7 +75,7 @@ run('blocked storage never throws and never counts as consent', () => {
 
 run('the request still carries the explicit consent flag, and nothing is sent without it', () => {
   assert.match(page, /if \(!assistantDataUseConsent\) \{[\s\S]*?return\s*\}/, 'the page still refuses to send without consent')
-  assert.match(page, /askPortalAi\?\.\(\{ question, profile: assistantProfile, dataUseConsent: true \}\)/, 'the request carries dataUseConsent: true')
+  assert.match(page, /askPortalAi\?\.\(\{ question, profile: assistantProfile, dataUseConsent: true, agreedProviders: aiAgreedProviders\(consentStore\) \}\)/, 'the request carries dataUseConsent: true')
   assert.match(ai, /const send = \(\) => \{[\s\S]*?if \(!assistantDataUseConsent && assistantQuestion\.trim\(\)\) \{\s*setConsentPanel\(true\)\s*return\s*\}\s*askAssistant\(\)/, 'the first Send with a question opens the consent panel instead of sending')
   assert.match(ai, /const agreeAndSend = \(\) => \{\s*changeConsent\(true\)\s*setConsentPanel\(false\)\s*setSendAfterConsent\(true\)/)
   assert.match(ai, /useEffect\(\(\) => \{\s*if \(!sendAfterConsent \|\| !assistantDataUseConsent\) return\s*setSendAfterConsent\(false\)\s*askAssistant\(\)/, 'Agree and send sends from the render that already holds the flag')

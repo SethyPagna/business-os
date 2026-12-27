@@ -12,7 +12,7 @@ export function buildProductSearchTerms(search: unknown): string[] {
 // arbitrary "stock < 5" expressions -- this is a convenience shortcut for
 // the one specific edge case the user asked about (stock is 0), not a
 // general query language.
-const ZERO_STOCK_SEARCH_TOKEN = /^(stock\s*[:=]?\s*0|zero\s*stock|out\s*of\s*stock|stockzero)$/i
+const ZERO_STOCK_SEARCH_TOKEN = /^(stock\s*[:=]?\s*0|zero\s*stock|(?:out\s*of|no)\s*stock|stockzero)$/i
 
 export interface ParsedProductSearch {
   /** The comma-separated search text with any recognized stock token removed, ready for buildProductSearchTerms / the server `query` param. */

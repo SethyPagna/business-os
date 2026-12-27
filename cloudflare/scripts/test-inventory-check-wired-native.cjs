@@ -96,14 +96,15 @@ const GROUPS = {
     'discount_label', 'discount_badge_color', 'discount_starts_at', 'discount_ends_at'],
   received: ['batch_count', 'expiry_date', 'expiry_alert_days'],
 }
-function expectedRow(row, fields, productsPage) {
+function expectedRow(row, fields, productsPage, seesSupplier) {
   const out = { ...row }
   if (!fields.cost) for (const key of COST) delete out[key]
   for (const [group, keys] of Object.entries(GROUPS)) if (!fields[group]) for (const key of keys) delete out[key]
-  if (!productsPage) { delete out.supplier; delete out.description }
+  if (!productsPage || !seesSupplier) delete out.supplier
+  if (!productsPage) delete out.description
   if (!fields.stock) out.branch_stock = out.branch_stock.map(({ quantity: _q, ...entry }) => entry)
   if (!fields.received) { delete out.lots; delete out.lots_more }
-  else if (out.lots) out.lots = out.lots.map((lot) => ({ ...lot, ...(productsPage ? {} : { supplier_name: undefined }), branches: lot.branches.map(({ quantity, ...entry }) => (fields.stock ? { ...entry, quantity } : entry)) }))
+  else if (out.lots) out.lots = out.lots.map((lot) => ({ ...lot, ...(productsPage && seesSupplier ? {} : { supplier_name: undefined, supplier_id: undefined }), branches: lot.branches.map(({ quantity, ...entry }) => (fields.stock ? { ...entry, quantity } : entry)) }))
   return JSON.parse(JSON.stringify(out))
 }
 const FIELDS = {
@@ -166,7 +167,7 @@ const ledger = /recorded_ordinary_quantity|ordinary_totals|stock_schema_epoch|in
       ledgerSeen.push(...app.since(mark).filter((sql) => ledger.test(sql)))
       check(`${name} / ${viewer}: the wired list answers 200 and is marked wired`, wired.status === 200 && wired.json.wired === true)
       if (sharesKey) check(`${name} / ${viewer}: both routes together cost one cold read (${coldCost} page statement(s)) in either order: the second is a cache hit`, coldCost >= 1 && app.counters.pageQueries - pageBefore === coldCost && (productsFirst || afterWired - pageBefore === coldCost), () => JSON.stringify({ coldCost, pair: app.counters.pageQueries - pageBefore, afterWired: afterWired - pageBefore, productsFirst, wiredStatus: wired.status }))
-      const expected = productsAfter.json.items.map((row) => expectedRow(row, FIELDS[viewer], PAGE[viewer]))
+      const expected = productsAfter.json.items.map((row) => expectedRow(row, FIELDS[viewer], PAGE[viewer], viewer === 'admin'))
       check(`${name} / ${viewer}: rows are Products' rows with exactly the documented cut`, JSON.stringify(itemsOf(wired)) === JSON.stringify(expected), () => firstDiff(itemsOf(wired), expected))
       check(`${name} / ${viewer}: total, page and size are Products'`, wired.json.total === productsAfter.json.total && wired.json.page === productsAfter.json.page && (!sharesKey || wired.json.pageSize === productsAfter.json.pageSize))
       if (viewer === 'checker') {

@@ -1242,7 +1242,7 @@ app.post('/', async (c) => {
   const badStockLevelKey = invalidPortalStockLevelKey(body)
   if (badStockLevelKey) {
     return c.json({
-      error: 'The website Low stock and Out of stock levels must be empty or a number from 0 up.',
+      error: 'The website Low stock and No stock levels must be empty or a number from 0 up.',
       code: 'invalid_portal_stock_level',
       key: badStockLevelKey,
     }, 400)

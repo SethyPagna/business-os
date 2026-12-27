@@ -254,7 +254,7 @@ await test('exchange-rate note: the line sits under the rate editor, neutral, no
   const note = settings.indexOf("t('exchange_rate_forward_only_note')")
   const tax = settings.indexOf("t('tax_enabled') ||")
   assert.ok(rate > 0 && note > rate && note < tax, 'rendered after the rate fields, in the same section')
-  assert.match(settings, /<p data-testid="exchange-rate-forward-only-note"[^>]*>\{t\('exchange_rate_forward_only_note'\)\}<\/p>/)
+  assert.match(settings, /<p data-testid="exchange-rate-forward-only-note"[^>]*><Sentences text=\{t\('exchange_rate_forward_only_note'\)\} \/><\/p>/)
 })
 
 await test('packs: the note in both languages, no Show-all strings left', () => {

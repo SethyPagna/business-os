@@ -25,8 +25,8 @@ export const TARGET_FIELDS: { key: string; label: string; required: boolean; hin
   { key: 'productName', label: 'Product name', required: false, hint: 'At least one of Product name / SKU / Barcode is required.' },
   { key: 'sku', label: 'SKU', required: false, hint: 'Matched first if present.' },
   { key: 'barcode', label: 'Barcode', required: false, hint: 'Matched second, after SKU.' },
-  { key: 'sellingPriceUsd', label: 'Selling price (USD)', required: false, hint: 'Optional -- only used to flag a price conflict for review.' },
-  { key: 'sellingPriceKhr', label: 'Selling price (KHR)', required: false, hint: 'Optional -- only used to flag a price conflict for review.' },
+  { key: 'sellingPriceUsd', label: 'Selling price (USD)', required: false, hint: 'Only used to flag a price conflict for review.' },
+  { key: 'sellingPriceKhr', label: 'Selling price (KHR)', required: false, hint: 'Only used to flag a price conflict for review.' },
 ]
 
 // Loose fuzzy match so a header like "Branch Name" or "branch_name" still

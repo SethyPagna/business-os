@@ -85,7 +85,7 @@ const { outputText } = ts.transpileModule(combined, {
 })
 type ModuleShape = {
   isAllOptionId: (id: string | number) => boolean
-  summarizeOptions: (options: FilterOptionLike[], t?: (key: string) => string) => string
+  summarizeOptions: (options: FilterOptionLike[], t?: (key: string) => string, several?: boolean) => string
   sectionIsActive: (options: FilterOptionLike[]) => boolean
 }
 const moduleObj: { exports: Partial<ModuleShape> } = { exports: {} }
@@ -119,6 +119,14 @@ const sortSection: FilterOptionLike[] = [
 ]
 runTest('DEFECT 1 case 1 (RED on old code): a section without a real All reports its active label, not All', () => {
   assert.equal(summarizeOptions(sortSection), 'Newest first')
+})
+runTest('an All inside a one-choice list is not counted; a picked name ending in "-all" is', () => {
+  const sortWithPeriod = [...sortSection, { id: 'period-all', label: 'All time', active: true }]
+  assert.equal(summarizeOptions(sortWithPeriod), 'Newest first')
+  const brands = (...picked: string[]) => [{ id: 'all', label: 'All', active: !picked.length }, ...['Cover-all', 'MAC'].map((name) => ({ id: name, label: name, active: picked.includes(name) }))]
+  assert.equal(summarizeOptions(brands('Cover-all'), undefined, true), 'Cover-all')
+  assert.equal(summarizeOptions(brands('Cover-all', 'MAC'), undefined, true), 'Cover-all +1')
+  assert.equal(summarizeOptions(brands(), undefined, true), 'All')
 })
 runTest('sectionIsActive: a no-real-All section at its default (first option) is not active', () => {
   assert.equal(sectionIsActive(sortSection), false)
@@ -154,7 +162,7 @@ const stockTwoPicked: FilterOptionLike[] = [
 runTest('DEFECT 1 case 2: a section with a real All option keeps every prior summary shape', () => {
   assert.equal(summarizeOptions(stockAllActive), 'All')
   assert.equal(summarizeOptions(stockOnePicked), 'In Stock')
-  assert.equal(summarizeOptions(stockTwoPicked), '2 selected')
+  assert.equal(summarizeOptions(stockTwoPicked), 'In Stock +1')
 })
 runTest('DEFECT 1 case 2: a section with a real All option keeps every prior isActive shape', () => {
   assert.equal(sectionIsActive(stockAllActive), false)
@@ -162,9 +170,9 @@ runTest('DEFECT 1 case 2: a section with a real All option keeps every prior isA
   assert.equal(sectionIsActive(stockTwoPicked), true)
 })
 
-runTest('summarizeOptions localizes the N-selected summary through the optional t() argument', () => {
-  const fakeT = (key: string) => (key === 'filter_selected_count' ? 'ខ្មែរ {count}' : key)
-  assert.equal(summarizeOptions(stockTwoPicked, fakeT), 'ខ្មែរ 2')
+runTest('summarizeOptions localizes the All word through the optional t() argument', () => {
+  const fakeT = (key: string) => (key === 'all' ? 'ទាំងអស់' : key)
+  assert.equal(summarizeOptions(stockAllActive, fakeT), 'ទាំងអស់')
 })
 
 // --- SectionOptionList rendering: JSX, so checked as source text (same
@@ -252,7 +260,7 @@ runTest('buildPeriodFilterOptions switches month names with the language argumen
   }
 })
 
-const usedKeys = ['search', 'noMatches', 'clear', 'all', 'default_label', 'filter_selected_count']
+const usedKeys = ['search', 'noMatches', 'clear', 'all', 'default_label']
 runTest('both language packs carry every key this fix reuses or adds, with real (non-English) Khmer text', () => {
   for (const key of usedKeys) {
     assert.ok(Object.prototype.hasOwnProperty.call(en, key), `en.json missing '${key}'`)

@@ -32,7 +32,7 @@ assert.match(read('../src/components/inventory/FastStockInModal.tsx'), /label: `
 // The transfer keeps the shared 40px button contracts.
 assert.match(stockModals, /TOOLBAR_BUTTON_BASE, toolbarIconButtonClassName/, 'the transfer must consume the shared 40px button contracts')
 assert.match(stockModals, /onClick=\{onTransfer\} className=\{`btn-primary \$\{TOOLBAR_BUTTON_BASE\} w-full`\}/, 'Transfer must use the shared toolbar height')
-assert.match(stockModals, /onClick=\{requestCloseTransfer\} disabled=\{transferSaving\} className=\{toolbarIconButtonClassName\}/, 'Close must use the shared 40px icon target')
+assert.match(stockModals, /onClick=\{requestCloseTransfer\} disabled=\{transferSaving\} className="window-close"/, 'Close is the shared 44px button above the corner of the window')
 
 assert.equal(
   batchDisplayLabel({ id: 7, lot_code: '09112026', received_at: null }),

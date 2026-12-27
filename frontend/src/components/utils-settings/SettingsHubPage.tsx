@@ -1,7 +1,7 @@
 import { getHubDestinations, useHubSection } from '../shared/hubNavigation.ts'
 import { Suspense, lazy } from 'react'
 import SettingsIcon from 'lucide-react/dist/esm/icons/settings.js'
-import UsersIcon from 'lucide-react/dist/esm/icons/users.js'
+import UserCog from 'lucide-react/dist/esm/icons/user-cog.js'
 import DatabaseBackup from 'lucide-react/dist/esm/icons/database-backup.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import HubSectionNav, { type HubSectionDef, readStoredHubSection } from '../shared/HubSectionNav.tsx'
@@ -62,7 +62,7 @@ export default function SettingsHubPage() {
 
   const tabs: HubSectionDef[] = [
     { id: 'settings', label: t('settings') || 'Settings', icon: SettingsIcon, hidden: !canSettings, description: t('hub_desc_settings_settings') || 'Business and app preferences' },
-    { id: 'users', label: t('users') || 'Users', icon: UsersIcon, hidden: !canUsers, description: t('hub_desc_settings_users') || 'Manage staff accounts' },
+    { id: 'users', label: t('users') || 'Users', icon: UserCog, hidden: !canUsers, description: t('hub_desc_settings_users') || 'Manage staff accounts' },
     { id: 'backup', label: t('backup') || 'Backup', icon: DatabaseBackup, hidden: !canBackup, description: t('hub_desc_settings_backup') || 'Backup and restore data' },
   ]
 

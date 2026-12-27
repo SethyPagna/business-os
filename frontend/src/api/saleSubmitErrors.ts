@@ -45,11 +45,18 @@ const SALE_SUBMIT_REFUSAL_OWN_KEY: readonly string[] = [
  * result carrying `code`), or null for anything else, so each checkout path
  * keeps its own localizing for every other error.
  */
+/** The shop's rate is not the one the till quoted. The till's review step reads the settings again and quotes the cart anew. */
+function saleRateChanged(error: unknown): boolean {
+  const refusal = error as { code?: unknown; params?: { exchange_rate?: unknown } | null } | null | undefined
+  return refusal?.code === 'sale_pricing_quote_conflict' && Number(refusal.params?.exchange_rate) > 0
+}
+
 export function saleSubmitRefusalText(error: unknown, t: (key: string) => string | undefined, options: CashShiftRefusalOptions = {}): string | null {
   const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : null
   if (code === 'shift_required_for_cash') return cashShiftRefusalText(error as CashShiftRefusalFields, t, options)
   // includes() is false for anything that is not one of the listed strings, so a missing or non-string code needs no separate check.
   if (code === 'insufficient_stock_for_item') return insufficientStockText(error, t)
+  if (saleRateChanged(error)) return t('sale_mutation_rate_changed') || null
   const key = code === 'sale_created_at_too_old' ? 'server_sale_kept_on_device' : SALE_SUBMIT_REFUSAL_OWN_KEY.includes(code as string) ? code as string : null
   const text = key ? t(key) : null
   return typeof text === 'string' && text.trim() ? text : null

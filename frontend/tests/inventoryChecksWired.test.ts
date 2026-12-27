@@ -1,3 +1,4 @@
+import { dayChoices, dayChosen, dayOf, openDayFilter } from './inventoryDayFilter.ts'
 import assert from 'node:assert/strict'
 import { createHarness } from './mountedComponentHarness.ts'
 import { APP_NAVIGATION_EVENT } from '../src/app/pathRouting.ts'
@@ -219,27 +220,27 @@ try {
   {
     const days = [{ day: '2026-11-10', count: 1 }, { day: '2026-11-12', count: 3 }]
     listAnswer = () => listBody([productRow(12, 'Sequence product', 8)], { summary: { ok: 3, issue: 1, waiting: 2, not_checked: 5, total: 9, days } })
-    const surface = await mount()
-    const chips = () => surface.findAll(node => node.getAttribute('data-day-chip') !== null)
-    assert.deepEqual(chips().map(node => node.getAttribute('data-day-chip')), ['', '2026-11-12', '2026-11-10'], 'All, then newest first whatever order the server sent')
-    assert.deepEqual(chips().map(node => node.textContent), ['All', '12/11/20263', '10/11/20261'], 'dd/mm/yyyy and the count')
+    const surface = await mount(); await openDayFilter(surface)
+    const chips = () => dayChoices(surface)
+    assert.deepEqual(chips().map(dayOf), ['all', '2026-11-12', '2026-11-10'], 'All, then newest first whatever order the server sent')
+    assert.deepEqual(chips().map(node => node.textContent), ['all', '12/11/2026 · 3', '10/11/2026 · 1'], 'dd/mm/yyyy and the count')
     await surface.click(chips()[1])
     await surface.waitFor(() => lists.length === 2, 'the dated read')
     assert.equal(lists[1].get('checkedOn'), '2026-11-12'); assert.equal(lists[1].get('branchId'), '1')
-    await surface.waitFor(() => chips().find(node => node.getAttribute('data-day-chip') === '2026-11-12')?.getAttribute('aria-pressed') === 'true', 'the chip is pressed')
+    await surface.waitFor(() => dayChosen(chips().find(node => dayOf(node) === '2026-11-12')), 'the date is marked')
     assert.equal(chips().length, 3, 'the rail keeps every date')
     await surface.click(chips()[0])
-    await surface.waitFor(() => chips()[0].getAttribute('aria-pressed') === 'true', 'All is pressed again')
+    await surface.waitFor(() => dayChosen(chips()[0]), 'All is marked again')
     assert.ok(lists.every((query, index) => index === 1 ? query.get('checkedOn') === '2026-11-12' : !query.has('checkedOn')), 'every other read carries no date')
     await surface.unmount()
     listAnswer = () => listBody([productRow(12, 'Sequence product', 8)], { summary: { tooLarge: true } })
     const large = await mount()
-    assert.equal(large.findAll(node => node.getAttribute('data-day-chip') !== null).length, 0, 'tooLarge (the Worker answer { tooLarge: true }): no chips')
+    assert.equal(await openDayFilter(large), false, 'tooLarge (the Worker answer { tooLarge: true }): no chips')
     assert.equal(large.findAll(node => node.getAttribute('data-inventory-check-status-rail') !== null).length, 0, 'and no status chips with counts that do not exist')
     await large.unmount()
     listAnswer = () => listBody([productRow(12, 'Sequence product', 8)])
     const none = await mount()
-    assert.equal(none.findAll(node => node.getAttribute('data-day-chip') !== null).length, 0, 'no days: no chips')
+    assert.equal(await openDayFilter(none), false, 'no days: no chips')
     await none.unmount()
   }
   // ---- too many products: an answer that says so clears the chips and counts the page already holds; a page step that brings no summary keeps them ----
@@ -247,8 +248,8 @@ try {
     const days = [{ day: '2026-11-10', count: 1 }, { day: '2026-11-12', count: 3 }]
     const rows = (name: string) => [productRow(12, name, 8)]
     listAnswer = () => listBody(rows('Sequence product'), { summary: { ok: 3, issue: 1, waiting: 2, not_checked: 5, total: 9, days } })
-    const surface = await mount()
-    const chips = () => surface.findAll(node => node.getAttribute('data-day-chip') !== null)
+    const surface = await mount(); await openDayFilter(surface)
+    const chips = () => dayChoices(surface)
     const statusRail = () => surface.findAll(node => node.getAttribute('data-inventory-check-status-rail') !== null)
     assert.equal(chips().length, 3, 'control: the rail is drawn from the first summary')
     assert.ok(statusRail().length === 1 && statusRail()[0].textContent.includes('5'), 'control: the status chips carry their counts')
@@ -263,13 +264,13 @@ try {
     // A page step asks for no summary and the server sends none: the days stay exactly as they are (the contract's "missing summary" case).
     const pages = (query: URLSearchParams) => listBody(rows(query.get('page') === '2' ? 'Page two product' : 'Page one product'), { total: 45, totalPages: 3, page: Number(query.get('page') || 1), ...(query.get('summary') === '0' ? { summary: undefined } : { summary: { ok: 3, issue: 1, not_checked: 5, total: 9, days } }) })
     listAnswer = pages
-    const stepper = await mount()
-    const stepChips = () => stepper.findAll(node => node.getAttribute('data-day-chip') !== null)
+    const stepper = await mount(); await openDayFilter(stepper)
+    const stepChips = () => dayChoices(stepper)
     assert.equal(stepChips().length, 3, 'control: chips on page 1')
     await stepper.click(stepper.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === 'next', 'next page'))
     await stepper.waitFor(() => stepper.text().includes('Page two product'), 'page 2 is drawn')
     assert.equal(lists[1].get('summary'), '0', 'the page step asked for no summary')
-    assert.deepEqual(stepChips().map(node => node.getAttribute('data-day-chip')), ['', '2026-11-12', '2026-11-10'], 'and the chips stay')
+    assert.deepEqual(stepChips().map(dayOf), ['all', '2026-11-12', '2026-11-10'], 'and the chips stay')
     await stepper.unmount()
   }
 
@@ -281,13 +282,13 @@ try {
         if (query.get('checkedOn')) throw Object.assign(new Error('refused'), refusal)
         return listBody([productRow(12, 'Sequence product', 8)], { summary: { ok: 3, issue: 1, not_checked: 5, total: 9, days } })
       }
-      const surface = await mount()
-      const chips = () => surface.findAll(node => node.getAttribute('data-day-chip') !== null)
+      const surface = await mount(); await openDayFilter(surface)
+      const chips = () => dayChoices(surface)
       await surface.click(chips()[1])
       await surface.waitFor(() => lists.length >= 2, 'the dated read')
       assert.equal(lists[1].get('checkedOn'), '2026-11-12')
       // The list of every date comes back (from Products' held answer or a new read: either way it carries no date).
-      await surface.waitFor(() => chips()[0]?.getAttribute('aria-pressed') === 'true', `All is the chosen chip again after ${refusal.code}`)
+      await surface.waitFor(() => dayChosen(chips()[0]), `All is the chosen chip again after ${refusal.code}`)
       assert.ok(lists.slice(2).every(query => !query.has('checkedOn')), 'no read after the refusal carries the date')
       assert.ok(!surface.text().includes('Inventory not loaded'), `${refusal.code}: no "unavailable" with the date still set`)
       assert.ok(surface.text().includes('Sequence product'), 'the list is drawn')
@@ -300,7 +301,7 @@ try {
       return listBody([productRow(12, 'Sequence product', 8)], { summary: { ok: 3, issue: 1, not_checked: 5, total: 9, days } })
     }
     const other = await mount()
-    await other.click(other.findAll(node => node.getAttribute('data-day-chip') !== null)[1])
+    await openDayFilter(other); await other.click(dayChoices(other)[1])
     await other.waitFor(() => other.text().includes('Inventory not loaded'), 'a refusal naming another parameter still shows the load error')
     assert.equal(lists.filter(query => !query.get('checkedOn')).length, 1, 'and does not retry without the date')
     await other.unmount()
@@ -311,7 +312,8 @@ try {
     const days = [{ day: '2026-11-10', count: 1 }, { day: '2026-11-12', count: 3 }]
     listAnswer = () => listBody([productRow(12, 'Sequence product', 8)], { summary: { ok: 3, issue: 1, waiting: 2, not_checked: 5, total: 9, days } })
     const surface = await mount()
-    const dayChip = (day: string) => surface.find(node => node.getAttribute('data-day-chip') === day, `day chip ${day}`)
+    await openDayFilter(surface)
+    const dayChip = (day: string) => dayChoices(surface).find(node => dayOf(node) === (day || 'all'))!
     const statusChip = () => surface.find(node => node.tagName === 'BUTTON' && node.textContent.startsWith('Not checked'), 'Not checked chip')
     const last = () => lists[lists.length - 1]
     await surface.click(dayChip('2026-11-12'))
@@ -321,16 +323,16 @@ try {
     await surface.click(statusChip())
     await surface.waitFor(() => lists.length === 3, 'the Not checked read')
     assert.equal(last().get('checkState'), 'not_checked', 'the status is asked for'); assert.equal(last().has('checkedOn'), false, 'and the date is gone')
-    await surface.waitFor(() => dayChip('').getAttribute('aria-pressed') === 'true', 'All is the chosen date chip')
+    await surface.waitFor(() => dayChosen(dayChip('')), 'All is the chosen date')
     assert.equal(statusChip().getAttribute('aria-pressed'), 'true', 'Not checked is pressed')
     // A date while Not checked is chosen: the status goes (the read has the date and no status), and Not checked is no longer pressed.
     await surface.click(dayChip('2026-11-10'))
     await surface.waitFor(() => lists.length === 4, 'the second dated read')
     assert.equal(last().get('checkedOn'), '2026-11-10', 'the date is asked for'); assert.equal(last().has('checkState'), false, 'and the status is gone')
     await surface.waitFor(() => statusChip().getAttribute('aria-pressed') === 'false', 'Not checked is not pressed')
-    assert.equal(dayChip('2026-11-10').getAttribute('aria-pressed'), 'true')
+    assert.ok(dayChosen(dayChip('2026-11-10')))
     // Another status keeps a chosen date (only Not checked, which has no date, excludes it).
-    await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.textContent.startsWith('Waiting for approval'), 'Waiting chip'))
+    await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.textContent.startsWith('Attention!'), 'Waiting chip'))
     await surface.waitFor(() => lists.length === 5, 'the Waiting read')
     assert.deepEqual([last().get('checkState'), last().get('checkedOn')], ['waiting', '2026-11-10'], 'Waiting on a date is a real question and keeps both')
     await surface.unmount()

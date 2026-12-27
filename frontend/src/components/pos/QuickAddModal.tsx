@@ -26,8 +26,8 @@ export default function QuickAddModal({ title, children, onSave, onClose, saving
   const requestClose = guard.requestClose
   const T = (key: string, fallback: string) => (typeof t === 'function' ? t(key) : fallback)
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-      <div className="flex max-h-modal-90 w-full max-w-md flex-col rounded-2xl bg-white shadow-2xl dark:bg-gray-800 fade-in">
+    <div className="window-close-room fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div className="window-close-above flex max-h-modal-90 w-full max-w-md flex-col rounded-2xl bg-white shadow-2xl dark:bg-gray-800 fade-in">
         <div className="flex items-center justify-between px-5 pt-5 pb-4 border-b border-gray-200 dark:border-gray-700">
           <h2 id={titleId} className="text-base font-bold text-gray-900 dark:text-white">{title}</h2>
           <button
@@ -35,7 +35,7 @@ export default function QuickAddModal({ title, children, onSave, onClose, saving
             onClick={requestClose}
             disabled={saving}
             aria-label={T('close', 'Close')}
-            className="text-gray-400 hover:text-gray-600 w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className="window-close"
           >
             <X className="h-4 w-4" />
           </button>

@@ -41,7 +41,7 @@ async function check(name, fn) {
   try { await fn(); passed += 1; console.log(`PASS ${name}`) } catch (error) { process.exitCode = 1; console.log(`FAIL ${name}: ${error.message}`) }
 }
 
-const ask = (h, ip) => h.request('/ai/chat', 'POST', { question: 'serum for dry skin', dataUseConsent: true }, { ip })
+const ask = (h, ip) => h.request('/ai/chat', 'POST', { question: 'serum for dry skin', dataUseConsent: true, agreedProviders: ['groq'] }, { ip })
 
 function harness(env, source = portalSource) {
   return createPortalHarness({ env, sources: { [PORTAL_REL]: source } })

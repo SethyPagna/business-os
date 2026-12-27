@@ -9,6 +9,7 @@
 // Then a mutant drops one filter (brand) from the issue's read and the comparison must catch it.
 //
 // Run (under the native-test lock): node scripts/test-inventory-check-issue-ids-match-native.cjs
+const explained = require('./harness/explained-counts.cjs')
 const assert = require('node:assert/strict')
 const { createInvApp, person } = require('./harness/inv-app.cjs')
 
@@ -128,7 +129,7 @@ async function run({ ranked, extraEdits = {} }) {
     app.setUser(app.users.admin)
     const creams = P.filter((p) => p.brand === 'Acme' && p.active && p.q1 === 50).slice(0, 40)
     const lines = creams.map((p, i) => ({ productId: p.id, countedQuantity: i < 30 ? 50 : 45, seenQuantity: 50 }))
-    const sub = await app.send('POST', '/api/inventory-checks/submissions', { branchId: 1, requestId: 'ids-match-seed-submission-1', lines }, envOf('paid'))
+    const sub = await app.send('POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: 'ids-match-seed-submission-1', lines }), envOf('paid'))
     assert.equal(sub.status, 201, sub.text.slice(0, 400))
     const today = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10)
     let differences = 0, checks = 0

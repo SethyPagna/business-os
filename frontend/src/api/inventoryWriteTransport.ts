@@ -135,6 +135,17 @@ export function adjustStock(payload: InventoryPayload = {}): Promise<unknown> {
   )
 }
 
+// Set Out of Stock: the whole selection in one request. The caller owns client_request_id and keeps it until the server
+// gives a definite answer, so a second press after a lost answer is the same request.
+export function clearStock(payload: InventoryPayload): Promise<unknown> {
+  return route(
+    'products:clearStock',
+    () => apiFetch('POST', '/api/inventory/clear', payload),
+    null,
+    true,
+  )
+}
+
 // P4-B: one input line for the batched fast stock-in commit. `wire` picks
 // which single-line kernel the Worker runs the line through (see
 // cloudflare/src/routes/stockInCommit.ts) -- 'adjust' carries the same
@@ -349,9 +360,11 @@ export function transferInventoryStock(payload: InventoryPayload = {}): Promise<
 }
 
 export function moveStockRow(payload: InventoryPayload = {}): Promise<unknown> {
+  // The Worker refuses a move without a request id; a caller that retries passes its own.
+  const body = ensureClientRequestId({ ...getDevicePayload(), ...(payload || {}) }, 'move-row')
   return route(
     'inventory:moveRow',
-    () => apiFetch('POST', '/api/inventory/move-row', { ...getDevicePayload(), ...(payload || {}) }),
+    () => apiFetch('POST', '/api/inventory/move-row', body),
     null,
     true,
   )

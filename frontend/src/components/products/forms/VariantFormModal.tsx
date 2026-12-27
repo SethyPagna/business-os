@@ -5,17 +5,20 @@ import { useFormDirty } from '../../../utils/formDirty.ts'
 import { parseNumericInput, sanitizeNumericInput } from '../shared/primitives'
 import { costInputToPayload, editableCostText, isValidCostInput } from '../helpers/productWriteHelpers.ts'
 import { canEditAcquisitionCosts, canViewAcquisitionCosts, omitUnauthorizedCatalogCosts } from '../../../utils/acquisitionCostAccess.ts'
+import { canViewSupplier } from '../../../utils/supplierAccess.ts'
 import { formatPriceNumber, normalizePriceValue } from '../../../utils/pricing.ts'
 import { extractHistoryResultId } from '../../../utils/historyHelpers.ts'
 import { beginSingleAction, finishSingleAction } from '../../../utils/actionGuards.ts'
 import { withLoaderTimeout } from '../../../utils/loaders.ts'
 import AppSelect, { type AppSelectOption } from '../../shared/AppSelect.tsx'
 import SoleBranchLabel from '../../shared/SoleBranchLabel.tsx'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../../shared/fieldMarks.tsx'
 import SuggestionTextInput from '../../shared/SuggestionTextInput.tsx'
 import { loadSupplierNames } from '../../shared/SupplierPickerField.tsx'
 import { suggestionEmptyState } from '../../../utils/suggestionMatching.ts'
 import { normalizeProductGroupName } from '../../../utils/productGrouping.ts'
 import { branchChoiceSettled } from '../../../utils/branchScope.ts'
+import { createClientRequestId } from '../../../api/requestIds.ts'
 
 const PRODUCT_VARIANT_MUTATION_TIMEOUT_MS = 12000
 
@@ -132,6 +135,7 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
   }
   const canViewCosts = canViewAcquisitionCosts(user)
   const canEditCosts = canEditAcquisitionCosts(user)
+  const seesSupplier = canViewSupplier(user)
   const [form, setForm] = useState<VariantFormState>({
     // Previously defaulted to `${parent.name} (Variant)` -- but every
     // family/variant grouping check in the app (buildProductGroups here,
@@ -192,6 +196,8 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
   // S4-21: dismissing this modal with edits raises the discard prompt.
   const { dirty: formDirty } = useFormDirty(form, String(parent?.id ?? 'new'))
   const saveInFlightRef = useRef(false)
+  // One id from opening the form until a save succeeds, so another press after a lost answer adds no second variant.
+  const requestIdRef = useRef('')
   const { notify } = useApp()
 
   const setField = <Key extends keyof VariantFormState>(key: Key, value: VariantFormState[Key]): void => {
@@ -234,6 +240,7 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
     if (!beginSingleAction(saveInFlightRef, { blocked: saving })) return
     if (!form.name.trim()) {
       setErr(tr('variant_name_required', 'Variant name is required', 'ត្រូវការឈ្មោះវ៉ារីយ៉ង់'))
+      document.getElementById('variant-form-name')?.focus()
       finishSingleAction(saveInFlightRef)
       return
     }
@@ -246,10 +253,12 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
     setSaving(true)
     setErr('')
     try {
-      const clientRequestId = `variant_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+      const clientRequestId = requestIdRef.current || (requestIdRef.current = createClientRequestId('variant'))
       const response = await runVariantMutation(() => getProductVariantApi().createProductVariant(omitUnauthorizedCatalogCosts({
         client_request_id: clientRequestId,
         ...form,
+        // Without "View supplier" the box starts empty; left empty, the Worker copies the supplier of this product.
+        ...(seesSupplier ? {} : { supplier_from_product_id: parent.id }),
         // Name is the only grouping key. Every created row stays ordinary;
         // matching names are wrapped by the virtual group title in the UI.
         selling_price_usd: normalizePriceValue(parseNumericInput(form.selling_price_usd)),
@@ -267,6 +276,7 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
         setErr(response.error || tr('failed', 'Failed', 'បរាជ័យ'))
         return
       }
+      requestIdRef.current = ''
 
       notify(
         tr('variant_added_to_parent', 'Variant "{variant}" added to {product}', 'បានបន្ថែមវ៉ារីយ៉ង់ "{variant}" ទៅ {product}')
@@ -314,12 +324,14 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
         <div data-testid="variant-fields" className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="min-w-0 sm:col-span-2">
             <label htmlFor="variant-form-name" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-              {tr('variant_name', 'Variant Name', 'ឈ្មោះវ៉ារីយ៉ង់')} *
+              {tr('variant_name', 'Variant Name', 'ឈ្មោះវ៉ារីយ៉ង់')}<RequiredMark />
             </label>
             <input
               id="variant-form-name"
               name="variant_name"
-              className="input min-h-11 min-w-0"
+              className={`input min-h-11 min-w-0 ${err && !form.name.trim() ? INVALID_INPUT_CLASS : ''}`}
+              aria-required="true"
+              aria-invalid={(Boolean(err) && !form.name.trim()) || undefined}
               value={form.name}
               onChange={(event) => setField('name', event.target.value)}
               placeholder={tr('variant_name_placeholder', 'e.g. Product A - Blue, 500ml, Size L', 'ឧ. ផលិតផល A - ពណ៌ខៀវ 500ml ទំហំ L')}

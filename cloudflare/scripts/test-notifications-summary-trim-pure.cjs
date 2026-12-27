@@ -124,6 +124,8 @@ let kvReads = 0
 const env = {
   DB: raw,
   PLAN_TIER: process.env.TEST_PLAN_TIER === 'free' ? 'free' : 'paid',
+  // A shop without a Google client gets no Drive notice; this one can connect.
+  GOOGLE_DRIVE_CLIENT_ID: 'client-id.apps.googleusercontent.com',
   CACHE: {
     async get(key) { kvReads += 1; return kv.has(key) ? kv.get(key) : null },
     async put(key, value) { kv.set(key, String(value)) },
@@ -188,7 +190,7 @@ function baselineInventory(config) {
     outCount: out.length,
     lowCount: low.length,
     items: [
-      ...out.map((p) => ({ id: `out-${p.id}`, label: p.name, meta: 'Out of stock' })),
+      ...out.map((p) => ({ id: `out-${p.id}`, label: p.name, meta: 'No stock' })),
       ...low.map((p) => ({ id: `low-${p.id}`, label: p.name, meta: `Low stock (${Number(p.stock_quantity || 0)})` })),
     ],
   }
@@ -222,7 +224,7 @@ async function main() {
     assert.equal(inventory.items.length, 50)
     assert.equal(inventory.truncated, true)
     assert.equal(inventory.itemsTotal, 330)
-    assert.equal(inventory.summary, '120 out of stock - 210 low stock')
+    assert.equal(inventory.summary, '120 with no stock - 210 low stock')
     assert.deepEqual(inventory.items.map(pick), baseline.items.slice(0, 50).map(pick), 'the first 50 are the first 50 the old route listed, in order')
     assert.equal(first.json.unreadCount, first.json.sections.reduce((total, entry) => total + entry.count, 0))
   })
@@ -280,7 +282,7 @@ async function main() {
     assert.equal(statements('expiry'), 1, 'so did expiry: one fresh request refreshes every plan-lifetime section')
     assert.equal(statements('loyalty'), 0, 'loyalty keeps its own version-keyed entry')
     assert.equal(section(fresh, 'inventory').count, 331)
-    assert.equal(section(fresh, 'inventory').summary, '121 out of stock - 210 low stock')
+    assert.equal(section(fresh, 'inventory').summary, '121 with no stock - 210 low stock')
     assert.ok(Date.parse(fresh.json.generatedAt) >= Date.parse(first.json.generatedAt))
     const other = await summary(STOCK_ONLY)
     assert.equal(statements('inventory'), 0, 'another user is served the refreshed entry')
@@ -430,7 +432,7 @@ async function main() {
     const inventory = section(off, 'inventory')
     assert.equal(statements('inventory'), 1, 'a different config is a different cache entry')
     assert.equal(inventory.count, 121 + 0, 'alerts off: only out-of-stock rows remain (the OR keeps them)')
-    assert.equal(inventory.summary, '121 out of stock')
+    assert.equal(inventory.summary, '121 with no stock')
     seedStockFixture(raw.db, () => raw.db.prepare("DELETE FROM settings WHERE key = 'low_stock_alert_enabled'").run())
     lowStock.invalidateLowStockConfigMemo()
     assert.equal(section(await summary(), 'inventory').count, 331, 'switching back returns the earlier numbers')

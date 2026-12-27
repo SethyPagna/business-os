@@ -1,3 +1,4 @@
+import { dayChoices, dayChosen, dayOf, openDayFilter } from './inventoryDayFilter.ts'
 import assert from 'node:assert/strict'
 import { createHarness } from './mountedComponentHarness.ts'
 import { APP_NAVIGATION_EVENT } from '../src/app/pathRouting.ts'
@@ -195,8 +196,9 @@ try {
   daysOn = true
   const dated = await openPage([{ id: 1, name: 'Only branch' }], true, true)
   assert.equal(listCalls.length, 1, 'the rail adds no request to the open: still one list'); assert.equal(overlayCalls.length, 1, 'and one overlay')
-  const chipsOf = () => dated.findAll(node => node.getAttribute('data-day-chip') !== null)
-  assert.deepEqual(chipsOf().map(node => node.getAttribute('data-day-chip')), ['', '2026-11-12', '2026-11-10'], 'All, then the days newest first (they come with the summary the list already reads)')
+  await openDayFilter(dated)
+  const chipsOf = () => dayChoices(dated)
+  assert.deepEqual(chipsOf().map(dayOf), ['all', '2026-11-12', '2026-11-10'], 'All, then the days newest first (they come with the summary the list already reads)')
   const requestsOf = () => ({ lists: listCalls.length, overlays: overlayCalls.length, older: calls.length })
   const afterTap = async (tap: () => Promise<void>) => {
     const before = requestsOf()
@@ -206,24 +208,24 @@ try {
     const after = requestsOf()
     return { lists: after.lists - before.lists, overlays: after.overlays - before.overlays, older: after.older - before.older }
   }
-  const statusTap = await afterTap(() => dated.click(dated.button('Waiting for approval')))
+  const statusTap = await afterTap(() => dated.click(dated.button('Attention!')))
   assert.deepEqual(statusTap, { lists: 1, overlays: 1, older: 0 }, 'a status chip tap: one list, one overlay')
   assert.equal(listCalls.at(-1)!.query.get('checkState'), 'waiting')
-  const dayTap = await afterTap(() => dated.click(chipsOf().find(node => node.getAttribute('data-day-chip') === '2026-11-12')!))
+  const dayTap = await afterTap(() => dated.click(chipsOf().find(node => dayOf(node) === '2026-11-12')!))
   assert.deepEqual(dayTap, statusTap, 'a date chip tap costs exactly what a status chip tap costs')
   assert.equal(listCalls.at(-1)!.query.get('checkedOn'), '2026-11-12', 'and asks for that day')
   assert.equal(listCalls.at(-1)!.query.get('branchId'), '1', 'with the branch (the date is per branch)')
   assert.equal(listCalls.at(-1)!.query.get('checkState'), 'waiting', 'beside the status already chosen')
-  assert.equal(chipsOf().find(node => node.getAttribute('data-day-chip') === '2026-11-12')!.getAttribute('aria-pressed'), 'true', 'the chosen chip is pressed')
+  assert.ok(dayChosen(chipsOf().find(node => dayOf(node) === '2026-11-12')), 'the chosen date is marked')
   assert.equal(chipsOf().length, 3, 'the rail keeps every date while one is chosen')
-  const allTap = await afterTap(() => dated.click(chipsOf().find(node => node.getAttribute('data-day-chip') === '')!))
+  const allTap = await afterTap(() => dated.click(chipsOf().find(node => dayOf(node) === 'all')!))
   assert.deepEqual(allTap, statusTap, 'All costs the same')
   assert.equal(listCalls.at(-1)!.query.has('checkedOn'), false, 'and sends no date')
   await dated.unmount()
   daysOn = false
   // no days in the summary (nothing counted yet, or too many products to list them): no rail at all
   const undated = await openPage([{ id: 1, name: 'Only branch' }], true, true)
-  assert.equal(undated.findAll(node => node.getAttribute('data-day-chip') !== null).length, 0, 'no days, no chips')
+  assert.equal(await openDayFilter(undated), false, 'no days, no date choice in Filters')
   await undated.unmount()
 
   // ---- ic_wired OFF: today's behaviour, exactly ----

@@ -96,6 +96,8 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
     'max-w-2xl'
 
   const [offset, setOffset] = useState({ x: 0, y: 0 })
+  // The X stands above the window's corner (owner, 27 Dec). A window that can be dragged keeps it inside: dragged to the top, it would leave the screen.
+  const closeAbove = closeAffordance === 'visible' && !draggable && !bare
   const dragRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   useDialogKeyboard(panelRef, { enabled: keyboard, promptOpen: closeGuard.promptOpen, onEscape: requestClose, onPromptEscape: closeGuard.dismissPrompt })
@@ -183,14 +185,14 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
     // -- a toast confirming an action taken while a modal is open should
     // stay visible on top of it, not get hidden behind the backdrop.
     <div
-      className={`modal-viewport-safe pointer-events-auto fixed inset-0 bg-black/50 flex items-start sm:items-center justify-center ${layer === 'top' ? 'z-[1090]' : layer === 'nested' ? 'z-[1070]' : 'z-[1050]'} overflow-y-auto sm:p-4`}
+      className={`modal-viewport-safe ${closeAbove ? 'window-close-room' : ''} pointer-events-auto fixed inset-0 bg-black/50 flex items-start sm:items-center justify-center ${layer === 'top' ? 'z-[1090]' : layer === 'nested' ? 'z-[1070]' : 'z-[1050]'} overflow-y-auto sm:p-4`}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
     >
       <div
         ref={panelRef}
-        className={`modal-panel-safe bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full ${widthClass} flex flex-col fade-in my-auto${bare ? ' overflow-hidden' : ''}`}
+        className={`modal-panel-safe ${closeAbove ? 'window-close-above' : ''} bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full ${widthClass} flex flex-col fade-in my-auto${bare ? ' overflow-hidden' : ''}`}
         style={draggable && (offset.x || offset.y) ? { transform: `translate(${offset.x}px, ${offset.y}px)` } : undefined}
       >
         {bare ? <h2 id={titleId} className="sr-only">{title}</h2> : null}
@@ -220,8 +222,8 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
                  6 px back on every side, so the header keeps the 32 px
                  footprint it always had: the same title position and dialog
                  height, with the icon where it was. */
-              className="-m-1.5 text-gray-600 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-40 dark:text-gray-300 dark:hover:text-white w-11 h-11 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"
-            ><X className="h-4 w-4" /></button>
+              className={closeAbove ? 'window-close' : "-m-1.5 text-gray-600 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-40 dark:text-gray-300 dark:hover:text-white w-11 h-11 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"}
+            ><X className={closeAbove ? 'h-5 w-5' : 'h-4 w-4'} aria-hidden="true" /></button>
           ) : null}
           </div>
         </div>

@@ -213,9 +213,9 @@ export default function StockInInvoicesSection({ t }: StockInInvoicesSectionProp
                 its own sibling (Supplier AP Invoices, immediately below in
                 the same chip switcher) already uses. Matching that sibling's
                 exact table/card split rather than inventing a third shape. */}
-            <div data-invoice-ledger-scroll className="hidden max-w-full overflow-x-auto overscroll-x-contain rounded-xl border border-gray-200 dark:border-gray-700 md:block">
-              <table className="w-full min-w-[860px] text-left text-xs tabular-nums">
-                <thead className="bg-gray-50 text-[11px] uppercase tracking-wide text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+            <div data-invoice-ledger-scroll className="list-frame hidden max-w-full overflow-x-auto overscroll-x-contain md:block">
+              <table className="list-table w-full min-w-[860px] text-left text-xs tabular-nums">
+                <thead>
                   <tr>
                     <th className="px-3 py-2">{tr('received_date', 'Received date')}</th>
                     <th className="px-3 py-2">{tr('supplier', 'Supplier')}</th>
@@ -233,7 +233,7 @@ export default function StockInInvoicesSection({ t }: StockInInvoicesSectionProp
                     return (
                       <tr
                         key={key}
-                        className="cursor-pointer border-t border-gray-100 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-700/40"
+                        className="cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40"
                         onClick={() => openGroup(group)}
                         aria-haspopup="dialog"
                       >
@@ -348,8 +348,8 @@ export default function StockInInvoicesSection({ t }: StockInInvoicesSectionProp
                       </div>
                     ) : null}
                     <div data-invoice-ledger-scroll className="max-w-full overflow-x-auto overscroll-x-contain">
-                      <table className="w-full min-w-[860px] text-left text-xs tabular-nums">
-                        <thead className="bg-gray-50 text-[11px] uppercase tracking-wide text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+                      <table className="list-table w-full min-w-[860px] text-left text-xs tabular-nums">
+                        <thead>
                           <tr>
                             <th className="px-3 py-2">{tr('product', 'Product')}</th>
                             <th className="px-3 py-2">{tr('barcode', 'Barcode')}</th>
@@ -365,7 +365,7 @@ export default function StockInInvoicesSection({ t }: StockInInvoicesSectionProp
                         </thead>
                         <tbody>
                           {linesState.lines.map((line) => (
-                            <tr key={line.id} className="border-t border-gray-100 dark:border-gray-800">
+                            <tr key={line.id}>
                               <td className="px-3 py-2 leading-6 text-gray-800 dark:text-gray-100">{line.product_name || '--'}</td>
                               <td className="px-3 py-2 leading-6 text-gray-500">
                                 {line.barcode ? (

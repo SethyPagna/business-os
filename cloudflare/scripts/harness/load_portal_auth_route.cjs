@@ -68,6 +68,7 @@ function createPortalHarness(options = {}) {
     '../durable-objects/broadcastHub': { broadcast: async () => {} },
     '../lib/r2': { serveObject: async () => new Response(null, { status: 404 }) },
     '../lib/portalAi': {
+      listAgreedChatProviders: async () => [],
       generatePortalAiResponse: async (_env, args) => {
         aiCalls.push(args)
         return { summary: 'ok', recommendations: [], requestPolicy: {} }

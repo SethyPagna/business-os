@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import { useEffect, useRef, useState } from 'react'
 import Modal from '../shared/Modal.tsx'
 
@@ -89,13 +90,13 @@ export default function SaleCustomerActionModal({
         <div className="rounded-lg bg-gray-50 p-3 text-sm dark:bg-gray-800">
           <span className="font-medium">{currentCustomerName || translate('walk_in', 'General')}</span>
           <p className="mt-1 text-gray-500 dark:text-gray-400">
-            {translate('sale_customer_assignment_scope', 'Choose another customer for this sale and its linked returns. The old customer profile and unrelated transactions stay unchanged.')}
+            <Sentences text={translate('sale_customer_assignment_scope', 'Choose another customer for this sale and its linked returns. The old customer profile and unrelated transactions stay unchanged.')} />
           </p>
         </div>
 
         {pendingOutcome ? (
           <div role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">
-            <p>{translate('sale_customer_link_unknown', 'The previous assignment has an unknown outcome. New edits are paused so the frozen request cannot be replaced.')}</p>
+            <p><Sentences text={translate('sale_customer_link_unknown', 'The previous assignment has an unknown outcome. New edits are paused so the frozen request cannot be replaced.')} /></p>
             <div className="mt-2 flex flex-wrap gap-2">
               {onRetryPending ? <button type="button" className="btn-secondary" disabled={saving} onClick={onRetryPending}>{translate('sale_bulk_retry', 'Retry original request')}</button> : null}
               {onDiscardPending ? <button type="button" className="btn-secondary" disabled={saving} onClick={onDiscardPending}>{translate('sale_bulk_discard', 'Discard retry')}</button> : null}
@@ -118,7 +119,7 @@ export default function SaleCustomerActionModal({
                 autoFocus
                 disabled={blocked}
               />
-              <p className="mt-1 text-xs text-gray-500">{translate('sale_customer_lookup_hint', 'Phone is the primary match. You can also search by name and choose the matching customer.')}</p>
+              <p className="mt-1 text-xs text-gray-500"><Sentences text={translate('sale_customer_lookup_hint', 'Phone is the primary match. You can also search by name and choose the matching customer.')} /></p>
             </div>
             <div className="max-h-52 space-y-1 overflow-auto">
               {matchingChoices.map((customer) => (
@@ -139,9 +140,9 @@ export default function SaleCustomerActionModal({
                 </button>
               ))}
               {loading ? <p role="status" className="px-2 py-3 text-sm text-gray-500">{translate('loading', 'Loading...')}</p> : null}
-              {errorMatchesQuery ? <div role="alert" className="ui-error">{error}<button type="button" className="btn-secondary ml-2" disabled={blocked} onClick={() => runSearch(query.trim())}>{translate('retry', 'Retry')}</button></div> : null}
+              {errorMatchesQuery ? <div role="alert" className="ui-error"><Sentences text={error} /><button type="button" className="btn-secondary ml-2" disabled={blocked} onClick={() => runSearch(query.trim())}>{translate('retry', 'Retry')}</button></div> : null}
               {hasQuery && query.trim() === resultsQuery && !loading && !error && !matchingChoices.length && !onCreateCustomer ? (
-                <p className="px-2 py-3 text-sm text-gray-500">{translate('sale_customer_create_contacts', 'No existing customer was found. Creating a new customer requires Contacts add access, as in POS. Add the customer in Contacts, then search again.')}</p>
+                <p className="px-2 py-3 text-sm text-gray-500"><Sentences text={translate('sale_customer_create_contacts', 'No existing customer was found. Creating a new customer requires Contacts add access, as in POS. Add the customer in Contacts, then search again.')} /></p>
               ) : null}
             </div>
             {onCreateCustomer ? (

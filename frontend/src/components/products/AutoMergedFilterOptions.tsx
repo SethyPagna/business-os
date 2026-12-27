@@ -9,7 +9,7 @@ import type { FilterSection } from '../shared/FilterMenu'
 // log (the losing rows' original values) is readable at
 // GET /api/products/auto-merges/:productId.
 //
-// Its own JSX file for the same reason as CreatedDateFilterOptions.tsx:
+// Its own file for the same reason as CreatedDateFilterOptions.tsx:
 // productMenuHelpers.ts stays JSX-free so its tests run under plain node.
 
 export interface BuildAutoMergedFilterSectionParams {
@@ -34,27 +34,15 @@ export function buildAutoMergedFilterSection({
     label: T('auto_merged', 'Auto-merged'),
     summary: active ? activeLabel : T('all', 'All'),
     active,
-    render: () => (
-      <div className="space-y-1 p-2">
-        <p className="px-1 text-[11px] text-gray-400 dark:text-gray-500">
-          {T('auto_merged_hint', 'Products that absorbed duplicate rows during an import (same identity, merged automatically).')}
-        </p>
-        {([
-          ['all', T('all', 'All')],
-          ['auto', activeLabel],
-        ] as Array<[string, string]>).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            onClick={() => setMergedFilter(value)}
-            className={`block w-full rounded-lg px-2 py-1.5 text-left text-sm transition-colors ${mergedFilter === value
-              ? 'bg-blue-100/70 font-semibold text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
-              : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700'}`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-    ),
+    description: T('auto_merged_hint', 'Products that absorbed duplicate rows during an import (same identity, merged automatically).'),
+    options: ([
+      ['all', T('all', 'All')],
+      ['auto', activeLabel],
+    ] as Array<[string, string]>).map(([value, label]) => ({
+      id: value,
+      label,
+      active: mergedFilter === value,
+      onClick: () => setMergedFilter(value),
+    })),
   }
 }

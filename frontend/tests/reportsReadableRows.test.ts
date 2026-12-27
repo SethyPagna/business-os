@@ -106,7 +106,7 @@ check('report rows, row details, the hub and the kit fold never ellipsise a name
   // its only text IS the range it exists to report.
   assert.match(hub, /className="detail-scroll-text min-w-0 text-\[length:var\(--ui-size-meta\)\]/, 'the folded filters handle scrolls the active range')
   // An error message is prose: it wraps rather than scrolls or ellipsises.
-  assert.match(frame, /className="min-w-0 flex-1 whitespace-normal break-words">\{error\}/, 'a report error is readable in full')
+  assert.match(frame, /className="min-w-0 flex-1 whitespace-normal break-words"><Sentences text=\{error\} \/>/, 'a report error is readable in full')
   assert.match(mainCss, /\.detail-scroll-text\s*\{[^}]*overflow-x:\s*auto[^}]*white-space:\s*nowrap/, 'the shared scroller is a real horizontal scroller')
   // The `title` tooltip that used to be the only reveal is gone with the
   // ellipsis: a native tooltip vanishes the moment the pointer moves, which
@@ -228,7 +228,7 @@ check('the anchored panel re-measures when the open row changes', () => {
   // The history effect deliberately stays keyed on `open` alone: re-arming it
   // on every row change would push a second entry per row (Part 143767f4).
   assert.doesNotMatch(fold, /\}, \[open, anchorKey\]\)/, 'the history entry is not re-armed per row')
-  for (const [label, source] of [['GroupedReport', grouped], ['PeriodReport', period], ['SalesListReport', salesList], ['ReturnsReport', returns], ['ExpensesReport', expenses], ['OverviewReport', overview]] as const) {
+  for (const [label, source] of [['GroupedReport', grouped], ['PeriodReport', period], ['SalesListReport', salesList], ['ReturnsReport', returns], ['ExpensesReport', expenses]] as const) {
     assert.match(source, /anchorKey=\{/, `${label} passes the open row's identity to its fold`)
   }
 })

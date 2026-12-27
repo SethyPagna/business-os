@@ -60,9 +60,10 @@ function load(file) {
   return mod.exports
 }
 const app = load(path.resolve(__dirname, '../src/routes/batches.ts')).default
-const asUser = (id, own) => ({ id, username: 'u' + id, name: 'u' + id, role_code: 'manager', permissions: JSON.stringify({ inventory: true, products: true, ...own }) })
+const asUser = (id, own) => ({ id, username: 'u' + id, name: 'u' + id, role_code: 'manager', permissions: JSON.stringify({ inventory: true, products: true, product_supplier_view: true, ...own }) })
 const NO_SUPPLIER = asUser(51, { 'products:supplier': false })
 const WITH_SUPPLIER = asUser(52, {})
+const SEES_NONE = asUser(53, { product_supplier_view: false })
 const lot = () => ({ ...raw.prepare('SELECT supplier_id, supplier_name, notes FROM product_batches WHERE id = 1').get() })
 const patch = async (user, body) => {
   state.user = user
@@ -89,6 +90,13 @@ const patch = async (user, body) => {
   assert.equal(nameOnly.status, 200, JSON.stringify(nameOnly.body))
   assert.equal(lot().supplier_id, 5, 'an unchanged name posted without the id does not clear the attribution')
   console.log('PASS the editor posting the SAME supplier back still saves the other fields and keeps the attribution')
+
+  // A person who does not see the supplier sends it blank: that is not a wish to clear it, whatever else they may change.
+  const unseen = await patch(SEES_NONE, { notes: 'blank sent', supplier_name: '', supplier_id: null })
+  assert.equal(unseen.status, 200, JSON.stringify(unseen.body))
+  assert.deepEqual(lot(), { supplier_id: 5, supplier_name: 'Acme Trading', notes: 'blank sent' })
+  assert.equal((await patch(NO_SUPPLIER, { notes: 'again' })).status, 200)
+  console.log('PASS a blank supplier from someone who does not see it keeps the stored one')
 
   const allowed = await patch(WITH_SUPPLIER, { supplier_name: 'Other Co', supplier_id: 6 })
   assert.equal(allowed.status, 200, JSON.stringify(allowed.body))

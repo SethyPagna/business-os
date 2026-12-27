@@ -907,11 +907,11 @@ if (typeof document !== 'undefined') {
     }
     const who = el('div')
     who.appendChild(el('h3', 'about-name', about.name))
-    who.appendChild(el('p', 'about-role', pick(about.role)))
+    if (about.role) who.appendChild(el('p', 'about-role', pick(about.role)))
     id.appendChild(who)
     left.appendChild(id)
     const right = el('div')
-    right.appendChild(el('p', null, pick(about.bio)))
+    if (about.bio) right.appendChild(el('p', null, pick(about.bio)))
     if (about.projects && about.projects.length) {
       right.appendChild(el('h3', 'about-sub', t('about_projects')))
       const list = el('ul', 'about-list')
@@ -933,7 +933,7 @@ if (typeof document !== 'undefined') {
       right.appendChild(box)
     }
     card.appendChild(left)
-    card.appendChild(right)
+    if (about.bio || (about.projects && about.projects.length) || about.first_client) card.appendChild(right)
   }
 
   const safeUrl = (value) => {

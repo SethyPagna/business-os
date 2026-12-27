@@ -310,7 +310,7 @@ runTest('AI: a recommendation is one compact row: image, name, stock badge, Add;
   assert.equal(added, null, 'nothing is added by rendering')
   const out = html(aiProps({ assistantResponse: { ...response, recommendations: [{ ...response.recommendations[0], stock_status: 'out_of_stock' }] }, onAddRecommendation: () => {} }))
   assert.match(out, /disabled=""[^>]*>[\s\S]*?Add</, 'an out-of-stock product cannot be added')
-  assert.match(out, /Out of Stock/)
+  assert.match(out, /No Stock/)
 })
 
 // ---- About ---------------------------------------------------------------

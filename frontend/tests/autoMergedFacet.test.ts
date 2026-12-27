@@ -31,7 +31,7 @@ runTest('9.2: the section is a real two-state facet whose chip clears back to al
   // would read differently. The section renders both options through the one
   // setter (clicking 'all' clears); Products' clear-all also calls
   // setMergedFilter('all') (asserted below), so 'all' is the only reset value.
-  assert.match(sectionSource, /onClick=\{\(\) => setMergedFilter\(value\)\}/)
+  assert.match(sectionSource, /onClick: \(\) => setMergedFilter\(value\)/)
   // both options render through the one setter
   assert.match(sectionSource, /\['all', T\('all', 'All'\)\],\s+\['auto', activeLabel\],/)
 })

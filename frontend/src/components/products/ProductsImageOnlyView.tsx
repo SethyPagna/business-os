@@ -1,3 +1,4 @@
+import Sentences from '../shared/Sentences.tsx'
 import ProductNameRail from '../shared/ProductNameRail'
 import { priceText } from '../../utils/pricing.ts'
 // ProductsImageOnlyView
@@ -22,8 +23,8 @@ import Upload from 'lucide-react/dist/esm/icons/upload.js'
 import Camera from 'lucide-react/dist/esm/icons/camera.js'
 import FolderOpen from 'lucide-react/dist/esm/icons/folder-open.js'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
-import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
-import X from 'lucide-react/dist/esm/icons/x.js'
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
+import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
 import { useApp, useLowStockConfig } from '../../AppContext'
 import { effectiveLowStockThreshold } from '../../utils/lowStockSettings.ts'
 import ProductsImageOnlyControls, { type ImageOnlyScope } from './ProductsImageOnlyControls'
@@ -476,7 +477,7 @@ export default function ProductsImageOnlyView() {
       <div className="mb-3 flex justify-center"><TopPager>{pager}</TopPager></div>
       {loadError ? (
         <div className="flex flex-col items-center justify-center gap-3 p-8">
-          <p role="alert" className="ui-error">{loadError}</p>
+          <p role="alert" className="ui-error"><Sentences text={loadError} /></p>
           <button type="button" className="btn-primary" onClick={load}>{t('retry') || 'Retry'}</button>
         </div>
       ) : (
@@ -588,7 +589,7 @@ export default function ProductsImageOnlyView() {
                       <span className="detail-scroll-text text-xs text-gray-400 dark:text-gray-500">{metaParts.join(' · ')}</span>
                     ) : null}
                     {showStock ? (
-                      <span className={`inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold ring-1 ${stockTone}`}>
+                      <span className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] font-semibold ring-1 ${stockTone}`}>
                         {t('stock') || 'Stock'}: {stockQty ?? '—'}
                       </span>
                     ) : null}
@@ -640,7 +641,7 @@ export default function ProductsImageOnlyView() {
                   // Inline, never a native popup: the reason, the way to try the same photo again, and the way to
                   // give it up. The line wraps and grows with the text, so Khmer is not clipped.
                   <div className="ui-error flex basis-full items-start gap-2">
-                    <p role="alert" className="min-w-0 flex-1 break-words leading-relaxed">{photo.error}</p>
+                    <p role="alert" className="min-w-0 flex-1 break-words leading-relaxed"><Sentences text={photo.error} /></p>
                     {/* Icon-only 44 px targets (owner button policy); the words are the tooltip and the aria-label. */}
                     <button
                       type="button"
@@ -649,7 +650,7 @@ export default function ProductsImageOnlyView() {
                       title={t('retry') || 'Retry'}
                       aria-label={t('retry') || 'Retry'}
                     >
-                      <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                      <RefreshCw className="h-4 w-4" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
@@ -658,7 +659,7 @@ export default function ProductsImageOnlyView() {
                       title={t('discard') || 'Discard'}
                       aria-label={t('discard') || 'Discard'}
                     >
-                      <X className="h-4 w-4" aria-hidden="true" />
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
                   </div>
                 ) : null}
@@ -754,7 +755,7 @@ export default function ProductsImageOnlyView() {
                     {(() => {
                       const { qty, tone } = stockReading(detailsProduct.stock_quantity, lowStockConfig, detailsProduct)
                       return (
-                        <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ${tone}`}>{qty ?? '—'}</span>
+                        <span className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold ring-1 ${tone}`}>{qty ?? '—'}</span>
                       )
                     })()}
                   </dd>

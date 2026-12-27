@@ -186,8 +186,8 @@ export default function SalesListSurface({
     <>
       <div className="card hidden overflow-hidden md:block">
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-xs" style={{ minWidth: 760 }}>
-            <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
+          <table className="list-table w-full text-xs" style={{ minWidth: 760 }}>
+            <thead>
               <tr>
                 <th className={`${selectionModeActive ? 'w-10' : 'w-0'} ${selectCellPad} py-3`}>
                   {selectionModeActive ? (

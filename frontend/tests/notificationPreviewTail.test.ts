@@ -28,7 +28,7 @@ assert.match(source, /const badgeCount = open \? 0 : badgeVisibleCount \+ tailBa
 assert.match(source, /unseenTailCount\(tail\.size, seenTails\[tail\.id\], now, realertMs\)/)
 assert.match(source, /getNotificationSectionItemsRequest\(sectionId\)/)
 assert.match(source, /section\.truncated && !fullSectionItems\[section\.id\] && section\.unloadedCount > 0/)
-assert.match(source, /!normalizedNotificationSearch && toneFilter === 'all'\)\) return/, 'search or a tone filter loads the rest of a preview section')
+assert.match(source, /!normalizedNotificationSearch && kindFilter === 'all'\)\) return/, 'search or a kind filter loads the rest of a preview section')
 const api = fs.readFileSync(new URL('../src/api/notificationSummary.ts', import.meta.url), 'utf8')
 assert.match(api, /\/api\/notifications\/summary\/items\?section=\$\{encodeURIComponent\(sectionId\)\}/)
 

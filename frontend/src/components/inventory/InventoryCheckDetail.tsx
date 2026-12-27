@@ -1,4 +1,9 @@
-import { useCallback, type ReactNode } from 'react'
+import { keepRowInSight, releaseRow } from './rowBesideWindow.ts'
+import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
+import { draftAsCounted } from './inventoryCheckLots.ts'
+import InventoryCheckCountPanel, { type InventoryCheckCountPanelProps } from './InventoryCheckCountPanel.tsx'
+import Sentences from '../shared/Sentences.tsx'
+import { useCallback, useEffect, useRef, type ReactNode } from 'react'
 import BarChart3 from 'lucide-react/dist/esm/icons/bar-chart-3.js'
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js'
 import Wrench from 'lucide-react/dist/esm/icons/wrench.js'
@@ -13,6 +18,9 @@ import { finiteQuantity, signedDelta } from './InventoryCheckCountEditor.tsx'
 import { COST_KEYS, costFact, PRICE_KEYS, priceFacts } from './inventoryPriceFacts.ts'
 import { STOCK_THRESHOLD_KEYS } from './inventoryStockFacts.ts'
 import { DEFAULT_COUNT_NOTE, momentOf } from './inventoryCheckStatus.ts'
+
+/** What counting needs: the panel's own props, except those this window gives it. */
+export type InventoryCheckDetailCount = Omit<InventoryCheckCountPanelProps, 'product' | 'stockLine' | 'byBatch' | 'canViewStock' | 't' | 'onClose'> & { lotCounts: boolean }
 
 type Props = {
   product: InventoryCheckProduct
@@ -31,6 +39,12 @@ type Props = {
   navigateTo?: EntityNavigate
   t: InventoryCheckTranslator
   onClose: () => void
+  /** Counting this product here, in the same draft as its row in the list. Absent when this viewer cannot count it. */
+  count?: InventoryCheckDetailCount
+  /** The page's own question stands over this window. */
+  covered?: boolean
+  /** A barcode scanned while this window is open: the count box gets its figure back and the code goes to the page's search, as with the window shut. */
+  onScan?: (code: string, origin: ScanOrigin) => void
   /** Fix stock (ic_fix_stock): opens the Set session with the counted quantity. Absent when the viewer may not, or the product has no counted issue. */
   onFixStock?: () => void
   /** Opens this product's sales in Reports. Absent without Sales view. */
@@ -44,7 +58,7 @@ const STATE_LABELS = {
   done: ['inventory_check_done', 'Done'],
   issue: ['inventory_check_issue', 'Differs'],
 } as const
-const LIST_LABELS = { not_checked: ['inventory_check_status_not_checked', 'Not checked'], in_check: ['inventory_check_status_in_check', 'In check'], waiting: ['inventory_check_approval_pending', 'Waiting for approval'], checked: ['', ''] } as const
+const LIST_LABELS = { not_checked: ['inventory_check_status_not_checked', 'Not checked'], in_check: ['inventory_check_status_in_check', 'In check'], waiting: ['inventory_check_approval_pending', 'Attention!'], checked: ['', ''] } as const
 
 /** The fields of the Inventory row that ProductDetailModal reads, in the shape it reads them. Only what the viewer's grants left on the row crosses: nothing is guessed, nothing is re-read. */
 export function detailRecord(product: InventoryCheckProduct, fields: InventoryCheckAccess['fields']): Record<string, unknown> {
@@ -81,7 +95,7 @@ export function detailVisibility(product: InventoryCheckProduct, fields: Invento
  * The Inventory product detail: Products' own detail modal (name as the title, brand · category and barcode in the header, coloured prices, cost for a viewer who may see it) with
  * Inventory's facts in its children slot, and its report switched off: opening a product re-reads nothing (no detail report, no stock ledger).
  */
-export default function InventoryCheckDetail({ product, observation, unavailable, fields, promotionRules, exchangeRate = 4100, priceText, fmtUSD, fmtKHR, navigateTo, t, onClose, onFixStock, onSales, onOpenRequest }: Props) {
+export default function InventoryCheckDetail({ product, observation, unavailable, fields, promotionRules, exchangeRate = 4100, priceText, fmtUSD, fmtKHR, navigateTo, t, onClose, count, covered, onScan, onFixStock, onSales, onOpenRequest }: Props) {
   const tr = useCallback((key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }, [t])
   const now = fields.stock && finiteQuantity(product.quantity) ? product.quantity : null
   const start = fields.stock && observation && finiteQuantity(observation.baseline_quantity) ? observation.baseline_quantity : null
@@ -109,20 +123,46 @@ export default function InventoryCheckDetail({ product, observation, unavailable
     listStatus === 'checked' && before !== null ? [tr('before_qty', 'Before'), before] : null,
     state ? [tr('inventory_check_state', 'Check status'), <span key="state">{tr(STATE_LABELS[state][0], STATE_LABELS[state][1])}{state === 'issue' && observation?.reason ? <> · <span className={amber}>{observation.reason}</span></> : null}</span>] : null,
     listStatus && listStatus !== 'checked' ? [tr('inventory_check_state', 'Check status'), <span key="status">{tr(LIST_LABELS[listStatus][0], LIST_LABELS[listStatus][1])}{listStatus === 'waiting' && product.check_note && product.check_note !== DEFAULT_COUNT_NOTE ? <> · {product.check_note}</> : null}</span>] : null,
-    listStatus && product.check_at ? [tr('inventory_check_last_checked', 'Last checked'), [lastBy, fmtDateTime24(product.check_at)].filter(Boolean).join(' · ')] : null,
+    listStatus && product.check_at ? [tr('inventory_check_last_checked', 'Last checked'), <span key="last" className="scroll-x-clean block whitespace-nowrap">{[lastBy, fmtDateTime24(product.check_at)].filter(Boolean).join(' · ')}</span>] : null,
     // The overlay already computes the last recorded stock movement; until now nothing showed it. Only for a viewer who sees stock.
     fields.stock && product.last_change_at ? [tr('inventory_check_last_change', 'Last stock change'), fmtDateTime24(product.last_change_at)] : null,
     ruleOnly && priceText ? [tr('product_discount', 'Discounts'), <span key="promotion" className="text-rose-600 dark:text-rose-300">{priceText(ruleOnly.usd, ruleOnly.khr ?? undefined)}</span>] : null,
     fields.received && received ? [tr('received_date', 'Received date'), fmtDateOnly(received)] : null,
   ]
   const shown = rows.flatMap(entry => entry ? [entry] : [])
+  const { lotCounts, loadLots, draft: typedDraft, ...counting } = count ?? {}
+  const { draft, oneTotal } = draftAsCounted(product, typedDraft, lotCounts === true)
+  const anchorRef = useRef<HTMLDivElement | null>(null)
+  useScannerWedge({ enabled: !!onScan, searchRef: anchorRef, onScan: (code, origin) => onScan?.(code, origin) })
+  // The product's row stays in sight above the window: again when the window grows, and when the phone keyboard takes its part of the screen (the window itself moves up over it first).
+  useEffect(() => {
+    let frame = 0
+    const show = () => {
+      const top = (selector: string) => document.querySelector(selector)?.getBoundingClientRect?.().top
+      const close = top('.window-close'), panel = top('.window-close-above')
+      if (typeof close === 'number' && typeof panel === 'number') keepRowInSight(String(product.id), close - 4, panel - 4)
+    }
+    const later = () => { window.cancelAnimationFrame(frame); frame = window.requestAnimationFrame(() => { frame = window.requestAnimationFrame(show) }) }
+    show()
+    const screen = window.visualViewport
+    screen?.addEventListener('resize', later)
+    const panel = document.querySelector('.window-close-above')
+    const grows = typeof ResizeObserver === 'undefined' || !panel ? null : new ResizeObserver(later)
+    if (panel) grows?.observe(panel)
+    return () => { screen?.removeEventListener('resize', later); grows?.disconnect(); if (frame) window.cancelAnimationFrame(frame); releaseRow() }
+  }, [product.id])
 
-  return <ProductDetailModal p={detailRecord(product, fields)} visible={detailVisibility(product, fields)} report={false} fmtUSD={fmtUSD} fmtKHR={fmtKHR} navigateTo={navigateTo} t={key => t(key) ?? undefined} onClose={onClose}>
-    {unavailable ? <p className={`mb-2 text-xs leading-relaxed ${amber}`}>{tr('inventory_check_unavailable_member_hint', 'This original product is unavailable. Its saved check remains read-only.')}</p> : null}
-    {shown.length ? <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-xs leading-relaxed" data-inventory-check-detail>
-      {shown.flatMap(([label, value]) => [<dt key={`${label}-label`} className="text-gray-500 leading-relaxed">{label}</dt>, <dd key={`${label}-value`} className="min-w-0 break-words text-right font-medium tabular-nums text-gray-800 dark:text-gray-100">{value}</dd>])}
-    </dl> : null}
-    {onFixStock || onSales || onOpenRequest ? <div className="mt-3 flex min-w-0 flex-wrap items-center justify-end gap-2" data-inventory-check-detail-actions>
+  return <ProductDetailModal p={detailRecord(product, fields)} visible={detailVisibility(product, fields)} report={false} fmtUSD={fmtUSD} fmtKHR={fmtKHR} navigateTo={navigateTo} t={key => t(key) ?? undefined} onClose={onClose}
+    covered={covered}
+    renderStock={stock => <div ref={anchorRef} className="min-w-0">{count ? <InventoryCheckCountPanel key={String(product.id)} product={product} stockLine={stock} draft={draft} byBatch={lotCounts === true && fields.stock && !!loadLots && !oneTotal} loadLots={loadLots} canViewStock={fields.stock} t={t} onClose={onClose} {...counting as Omit<InventoryCheckDetailCount, 'draft' | 'lotCounts' | 'loadLots'>} /> : stock}</div>}
+    fold={shown.length || unavailable ? <>
+      {/* Each fact is its word and its value side by side; short ones share a line. */}
+      {shown.length ? <dl className="flex min-w-0 flex-wrap gap-x-4 gap-y-0.5 text-xs leading-relaxed" data-inventory-check-detail>
+        {shown.map(([label, value]) => <div key={label} className="flex min-w-0 max-w-full items-baseline gap-1.5"><dt className="shrink-0 leading-relaxed text-gray-500 dark:text-gray-400">{label}</dt><dd className="min-w-0 break-words font-medium tabular-nums text-gray-800 dark:text-gray-100">{value}</dd></div>)}
+      </dl> : null}
+    </> : null}>
+    {unavailable ? <p className={`mb-2 text-xs leading-relaxed ${amber}`}><Sentences text={tr('inventory_check_unavailable_member_hint', 'This original product is unavailable. Its saved check remains read-only.')} /></p> : null}
+    {onFixStock || onSales || onOpenRequest ? <div className="flex min-w-0 flex-wrap items-center justify-end gap-2" data-inventory-check-detail-actions>
       {onOpenRequest ? <button type="button" data-check-open-request onClick={onOpenRequest} className="mr-auto inline-flex min-h-8 max-w-full items-center gap-1 rounded-full bg-slate-100 px-3 text-[11px] font-semibold leading-relaxed text-slate-700 dark:bg-zinc-800 dark:text-slate-200"
         aria-label={tr('inventory_check_open_request', 'Open request')} title={tr('inventory_check_open_request', 'Open request')}><ClipboardList className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="min-w-0 break-words">{tr('inventory_check_open_request', 'Open request')}</span></button> : null}
       {onSales ? <button type="button" data-check-sales-link onClick={onSales} aria-label={tr('inventory_check_sales_tooltip', 'Sales of this product, last 30 days')} title={tr('inventory_check_sales_tooltip', 'Sales of this product, last 30 days')}
