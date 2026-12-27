@@ -287,8 +287,7 @@ const NO_READER_YET = [
   // Shopper Telegram sign-in (G38): the slice that adds a reader deletes its lines here.
   ...['portalTelegramPollWindowMs', 'portalTelegramPendingAttemptsMax', 'portalTelegramPendingWindowSeconds',
     'portalTelegramSessionsPerMemberMax', 'portalTelegramSessionsPerMemberWindowSeconds', 'portalTelegramJoinsPerWindowMax',
-    'portalTelegramJoinsWindowSeconds', 'portalTelegramGateMemoSeconds', 'portalMemberSeenIntervalSeconds',
-    'portalSessionTouchIntervalSeconds'].map((field) => ({ field, row: 14, why: 'G38 S3a library: its reader comes with a later slice' })),
+    'portalTelegramJoinsWindowSeconds', 'portalTelegramGateMemoSeconds', 'portalMemberSeenIntervalSeconds'].map((field) => ({ field, row: 14, why: 'G38 S3a library: its reader comes with a later slice' })),
 ]
 
 // ---- Checks ---------------------------------------------------------------
