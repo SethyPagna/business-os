@@ -2727,13 +2727,11 @@ function ProductsFullEditor() {
             const { carriedRenameSnapshots } = await loadProductWriteHelpers()
             const others = carried ? carriedRenameSnapshots(renamedRows, targetProductId, latestProductSnapshot.name) : { before: [], after: [] }
             const only = (productId: number) => productId === targetProductId ? sent() : ['name']
-            actionHistory.pushAction({
+            if (others) actionHistory.pushAction({
               label: `Edit product ${previousSnapshot.name || latestProductSnapshot.name || ''}`.trim(),
-              undoRefused: undoBlocked || !others,
-              undo: undoBlocked ? () => { throw new Error(tr('contact_undo_phone_hidden', UNDO_HIDDEN_VALUE_FALLBACK)) }
-                : !others ? () => { throw new Error(tr('product_undo_group_rename', 'This rename also changed other products of the same name, so it cannot be undone here. Rename them again instead.')) }
-                  : () => restoreProductSnapshots([previousSnapshot, ...others.before], [latestProductSnapshot, ...others.after], only),
-              redo: () => restoreProductSnapshots([latestProductSnapshot, ...(others?.after || [])], [previousSnapshot, ...(others?.before || [])], only),
+              undoRefused: undoBlocked,
+              undo: undoBlocked ? () => { throw new Error(tr('contact_undo_phone_hidden', UNDO_HIDDEN_VALUE_FALLBACK)) } : () => restoreProductSnapshots([previousSnapshot, ...others.before], [latestProductSnapshot, ...others.after], only),
+              redo: () => restoreProductSnapshots([latestProductSnapshot, ...others.after], [previousSnapshot, ...others.before], only),
             })
           } else if (latestProductSnapshot?.id && !foldedIntoName) {
             // Not for a create that folded into an existing product: nothing was created, and the create's Undo is a

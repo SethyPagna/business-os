@@ -271,12 +271,12 @@ const RESTORE_EXTRA_FIELDS = ['discount_enabled', 'discount_type', 'discount_per
 
 // The other products a carried rename renamed, as the server listed them with the names they had: Undo gives each its own
 // back, only while it still holds the new one. Null when the server listed none, so no Undo can put them all back.
-export function carriedRenameSnapshots(rows: unknown, editedId: number, newName: unknown): { before: ProductRecord[]; after: ProductRecord[] } | null {
+export function carriedRenameSnapshots(rows: unknown, editedId: number, newName: unknown): { before: Array<{ id: number; name: string }>; after: Array<{ id: number; name: string }> } | null {
   if (!Array.isArray(rows)) return null
   const others = (rows as Array<{ id?: unknown; name?: unknown }>).filter((row) => Number(row?.id) > 0 && Number(row.id) !== editedId)
   return {
-    before: others.map((row) => ({ id: Number(row.id), name: String(row.name ?? '') }) as ProductRecord),
-    after: others.map((row) => ({ id: Number(row.id), name: String(newName ?? '') }) as ProductRecord),
+    before: others.map((row) => ({ id: Number(row.id), name: String(row.name ?? '') })),
+    after: others.map((row) => ({ id: Number(row.id), name: String(newName ?? '') })),
   }
 }
 

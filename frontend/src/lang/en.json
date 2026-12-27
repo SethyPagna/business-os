@@ -24,7 +24,6 @@
   "reset_password_hint": "Enter your current password to confirm. A fresh backup is taken before anything is deleted.",
   "product_has_stock": "Products with stock cannot be removed. Stock can only be added to products that have not been removed.",
   "product_in_stock_in": "A stock-in in History can still be undone for this product. Undo it there first.",
-  "product_undo_group_rename": "This rename also changed other products of the same name, so it cannot be undone here. Rename them again instead.",
   "product_in_open_sale": "This product is on a sale that is not finished. Finish or cancel the sale first.",
   "loyalty_points_disabled": "Points were not added. Loyalty must be on, and the activity must be eligible. Activity from before the reset or while loyalty was off cannot earn points.",
   "masked_phone_input": "A phone number in this request is incomplete (it shows ***). Type the full number, or leave the phone unchanged.",

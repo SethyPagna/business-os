@@ -128,7 +128,7 @@ await runTest('a carried rename is undone for every product it renamed', async (
   const payload = buildProductRestorePayload(others.before[0], others.after[0], makeServer(start).deps.buildPayload, ['name'])
   assert.deepEqual([payload?.name, payload?.seen], ['OLD', { name: 'New' }], 'each gets its own name back, only while it holds the new one')
   const page = readFileSync(new URL('../src/components/products/Products.tsx', import.meta.url), 'utf8')
-  assert.match(page, /undoRefused: undoBlocked \|\| !others,/)
+  assert.match(page, /if \(others\) actionHistory\.pushAction\(/, 'no list from the server: no Undo entry at all')
   assert.match(page, /restoreProductSnapshots\(\[previousSnapshot, \.\.\.others\.before\], \[latestProductSnapshot, \.\.\.others\.after\], only\)/)
 })
 
