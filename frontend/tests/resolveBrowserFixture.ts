@@ -58,10 +58,13 @@ export async function launchResolveFixture(slug: string, fixtureSource: string):
   const appPort = await freePort()
   const moduleName = `virtual:${slug}`
   const fixtureId = `\0${slug}`
+  // Vite's prepared packages, kept in this checkout (ignored by git): in node_modules, which several checkouts may share, another one's server replaces them
+  // under this one and the page never finishes loading.
+  const cacheDir = path.join(root, '.vite-lane-cache/fixtures')
   const vite = await createServer({
     // node_modules may be a junction into another checkout; the Khmer font
     // files are served from wherever it really lives.
-    root, logLevel: 'error', server: { host: '127.0.0.1', port: appPort, strictPort: true, fs: { allow: [root, fs.realpathSync(path.join(root, 'node_modules'))] } },
+    root, cacheDir, logLevel: 'error', server: { host: '127.0.0.1', port: appPort, strictPort: true, fs: { allow: [root, cacheDir, fs.realpathSync(path.join(root, 'node_modules'))] } },
     plugins: [{
       name: slug, enforce: 'pre',
       resolveId(id) { return id === moduleName ? fixtureId : null },
@@ -182,4 +185,15 @@ export async function launchResolveFixture(slug: string, fixtureSource: string):
     return await closeBrowserFixture(exitCode, () => closeCdpBrowser(browser, browserExit, socket), () => vite.close(), () => removeBrowserProfile(profile))
   }
   return { send, evaluate, press, mouseClick, waitFor, pause, open, khmerRoom, run }
+}
+
+/** The first load of a scene that brings many modules with it: on a busy machine it outlasts one wait, and every further load goes on from what Vite has ready. */
+export async function openCold(browser: ResolveBrowser, ...[width, query, ready, height]: Parameters<ResolveBrowser['open']>): Promise<void> {
+  for (let load = 1; ; load += 1) {
+    try { return await browser.open(width, `${query}&load=${load}`, ready, height) } catch (error) {
+      const seen = await browser.evaluate<string>("JSON.stringify({ files: performance.getEntriesByType('resource').length, last: performance.getEntriesByType('resource').slice(-3).map(entry => entry.name.slice(-70)), error: document.body.dataset.fixtureError || null })")
+      if (load === 5 || !seen.includes('"error":null')) throw error
+      console.warn(`load ${load} was not ready in time: ${seen}`)
+    }
+  }
 }
