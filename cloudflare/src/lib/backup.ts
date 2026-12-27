@@ -291,6 +291,61 @@ export const BACKUP_TABLES = [
   'custom_fields',
 ] as const
 
+// The migration that created each table above, so a restore can tell a table an older set never could hold from one it lost.
+// scripts/test-backup-restore-older-pure.cjs derives it from the migrations folder.
+export const BACKUP_TABLE_BORN: Record<string, number> = Object.fromEntries(Object.entries({
+  1: 'settings roles users branches categories units suppliers customers customer_share_submissions delivery_contacts products '
+    + 'product_batches branch_stock branch_batch_stock rfid_tags product_images file_assets ai_provider_configs sales sale_items '
+    + 'sale_item_batch_allocations returns return_items return_item_batch_allocations inventory_movements stock_transfers stock_row_moves '
+    + 'import_jobs import_job_files import_job_batches import_job_errors google_drive_sync_entries action_history audit_logs custom_tables custom_fields',
+  2: 'promotions',
+  13: 'user_notes',
+  18: 'fees',
+  25: 'pending_actions',
+  28: 'loyalty_point_adjustments',
+  34: 'contact_duplicate_dismissals',
+  35: 'dated_stock_count_batch_actions',
+  56: 'import_stock_action_commits',
+  57: 'import_stock_action_guards',
+  60: 'import_sales_commits',
+  63: 'import_stock_action_groups',
+  71: 'promotion_rules',
+  74: 'damaged_stock_lots return_replacement_items',
+  76: 'import_auto_merges',
+  83: 'product_duplicate_dismissals',
+  88: 'supplier_invoices',
+  94: 'customer_receivables',
+  97: 'undo_snapshots',
+  115: 'sale_amendments',
+  116: 'shift_sessions',
+  118: 'shift_session_amendments',
+  120: 'sale_write_revisions sale_bulk_operations sale_bulk_members',
+  124: 'stock_session_revisions stock_session_operations stock_session_members',
+  125: 'return_write_revisions return_bulk_operations return_bulk_members',
+  126: 'sale_mutation_receipts sale_mutation_members',
+  136: 'product_conflict_merge_runs product_conflict_merge_run_cases',
+  138: 'product_conflict_action_reviews product_conflict_action_groups product_conflict_action_group_members product_remove_operations',
+  140: 'return_mutation_receipts sale_record_events',
+  142: 'return_create_receipts',
+  145: 'sale_incident_recovery_receipts sale_incident_recovery_members',
+  146: 'sale_not_paid_stock_recovery_receipts sale_not_paid_stock_recovery_members',
+  148: 'transfer_operation_receipts',
+  150: 'fee_operation_receipts',
+  151: 'transfer_operation_members',
+  192: 'stock_mutation_receipts',
+  193: 'stock_lot_adjustment_operations',
+  224: 'branch_cutovers',
+  235: 'imported_sale_stock_skip_0235 imported_sale_stock_skip_guard_0235',
+  237: 'shift_close_figures',
+  259: 'inventory_check_sessions inventory_check_items inventory_check_events',
+  263: 'sale_status_normalization_ledger',
+  271: 'sale_payment_events',
+  273: 'product_conflict_marks',
+  286: 'inventory_check_approvals',
+  292: 'fee_types fee_labels',
+  294: 'inventory_check_lot_lines',
+}).flatMap(([migration, tables]) => tables.split(' ').map((table) => [table, Number(migration)])))
+
 type BackupTable = {
   columns: string[]
   rows: Array<Record<string, unknown>>
@@ -1781,9 +1836,41 @@ async function discoverRestoreSchema(env: Env): Promise<RestoreSchema> {
   return { tables: new Set(references.map(row => row.table_name)), references, hasCostReview: references.some(row => row.has_cost_review === 1) }
 }
 
-function restoreDependencyError(schema: RestoreSchema, documentTables: ReadonlySet<string>): string | null {
+/**
+ * Live tables a set could not hold because they did not exist when it was made (`newer`), and the ones of them its restore
+ * empties. A whole-database set empties them all; a smaller one only those whose rows hang on what it restores.
+ */
+function tablesNewerThanSet(schema: RestoreSchema, documentTables: ReadonlySet<string>, setMigration: number | null) {
+  const newer = new Set<string>(setMigration == null ? [] : BACKUP_TABLES.filter((table) =>
+    schema.tables.has(table) && !documentTables.has(table) && BACKUP_TABLE_BORN[table] > setMigration))
+  if (documentTables.has('settings') && documentTables.has('users')) return { newer, emptied: newer }
+  const restoresBundle = SALE_REPLAY_RESTORE_BUNDLE.some((table) => documentTables.has(table))
+  const emptied = new Set([...newer].filter((table) => restoresBundle && (SALE_REPLAY_RESTORE_BUNDLE as readonly string[]).includes(table)))
+  let size = -1
+  while (size !== emptied.size) {
+    size = emptied.size
+    for (const { table_name: table, parent_table: parent } of schema.references) {
+      if (parent && newer.has(table) && (documentTables.has(parent) || emptied.has(parent))) emptied.add(table)
+    }
+  }
+  return { newer, emptied }
+}
+
+/**
+ * Everything a restore of this set empties without refilling. `optional`: a sales set from before the payment ledger still
+ * clears the live ledger, or its rows would sit against sales the restore rolls back.
+ */
+function tablesRestoreEmpties(schema: RestoreSchema, documentTables: ReadonlySet<string>, setMigration: number | null) {
+  const optional: string[] = SALE_REPLAY_OPTIONAL_TABLES.filter((t) => schema.tables.has(t) && !documentTables.has(t)
+    && SALE_REPLAY_RESTORE_BUNDLE.some((table) => documentTables.has(table)))
+  const newer = [...tablesNewerThanSet(schema, documentTables, setMigration).emptied].filter((t) => !optional.includes(t))
+  return { optional, newer, all: [...optional, ...newer] }
+}
+
+function restoreDependencyError(schema: RestoreSchema, documentTables: ReadonlySet<string>, setMigration: number | null = null): string | null {
   const liveTables = new Set<string>(BACKUP_TABLES.filter(table => schema.tables.has(table)))
-  const restored = new Set([...liveTables].filter(table => documentTables.has(table)))
+  const { newer, emptied } = tablesNewerThanSet(schema, documentTables, setMigration)
+  const restored = new Set([...liveTables].filter(table => documentTables.has(table) || emptied.has(table)))
   if (restored.size === liveTables.size) return null
   const missing = new Set<string>()
   if ([...SALE_REPLAY_RESTORE_BUNDLE, ...SALE_REPLAY_OPTIONAL_TABLES].some(table => restored.has(table))) {
@@ -1801,12 +1888,38 @@ function restoreDependencyError(schema: RestoreSchema, documentTables: ReadonlyS
   for (const reference of schema.references) {
     const table = reference.table_name, parent = reference.parent_table
     if (!liveTables.has(table) || !parent || !liveTables.has(parent) || restored.has(table) === restored.has(parent)) continue
+    // A newer parent can stay: the restored rows were written before it existed and cannot point at it.
+    if (restored.has(table) && newer.has(parent)) continue
     missing.add(restored.has(table) ? parent : table)
   }
   if (!missing.size) return null
   return `Cannot restore this backup: missing dependency tables: ${[...missing].sort().join(', ')}. `
     + 'Choose a complete backup containing the related sales, stock and replay history, or recover this older backup in a separate compatible database. '
     + 'No database rows have been changed; unbacked live history will not be discarded.'
+}
+
+export type RemovedRows = { table: string; label: string; rows: number }
+
+const TABLE_WORDS: Record<string, string> = {
+  sale_payment_events: 'payment records',
+  inventory_check_approvals: 'count approvals',
+  inventory_check_lot_lines: 'counted received dates',
+  fee_types: 'expense types',
+  fee_labels: 'expense labels',
+}
+
+async function countRemovedRows(env: Env, tables: readonly string[]): Promise<RemovedRows[]> {
+  if (!tables.length) return []
+  const results = await env.DB.batch<{ n: number }>(tables.map((table) => env.DB.prepare(`SELECT COUNT(*) AS n FROM ${qid(table)}`)))
+  countRawRows(results)
+  return tables.map((table, index) => ({ table, label: TABLE_WORDS[table] ?? table.replace(/_/g, ' '), rows: Number(results[index].results?.[0]?.n || 0) }))
+    .filter((entry) => entry.rows > 0)
+}
+
+function removedRowsReport(removed: RemovedRows[], done: boolean) {
+  if (!removed.length) return {}
+  const list = removed.map((entry) => `${entry.rows} ${entry.label}`).join(', ')
+  return { removedRows: removed, removedRowsMessage: `Not in this backup, so ${done ? 'the restore removed' : 'restoring it removes'}: ${list}.` }
 }
 
 // ------------------------------------------------- restored asset bytes
@@ -2076,15 +2189,12 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
   // ledger describing stock the restored branch_stock no longer has. Refuse
   // unsafe dependency gaps below; report any unrelated omitted tables rather
   // than letting a scoped restore read as complete.
-  // A document that restores the sales replay bundle but lacks an optional member (a pre-0271 backup) clears the
-  // live table in the delete plan below instead of leaving its rows against rolled-back sales.
-  const clearedOptionalTables = (SALE_REPLAY_OPTIONAL_TABLES as readonly string[]).filter((t) => liveSchema.tables.has(t) && !documentTables.has(t)
-    && SALE_REPLAY_RESTORE_BUNDLE.some((table) => documentTables.has(table)))
-  const tablesNotInBackup = (BACKUP_TABLES as readonly string[]).filter((t) => !documentTables.has(t) && !clearedOptionalTables.includes(t))
+  const emptied = tablesRestoreEmpties(liveSchema, documentTables, backupMigrationNumber)
+  const tablesNotInBackup = (BACKUP_TABLES as readonly string[]).filter((t) => !documentTables.has(t) && !emptied.all.includes(t))
 
   // Recheck against the live schema even if the caller already validated the
   // document. This MUST precede progress callbacks and every DELETE/write.
-  const dependencyError = restoreDependencyError(liveSchema, documentTables)
+  const dependencyError = restoreDependencyError(liveSchema, documentTables, backupMigrationNumber)
   if (dependencyError) throw new Error(dependencyError)
 
   // Order by BACKUP_TABLES (the writer's dependency order) so the reverse
@@ -2108,11 +2218,13 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
     // Not a backup table, so the schema discovery above does not list it: ask for it directly (older databases lack it).
     const hasCrossingLog = orderedTables.includes('inventory_movements')
       && (await presentTableNames(env, [STOCK_CROSSING_ALERTS_TABLE])).has(STOCK_CROSSING_ALERTS_TABLE)
-    for (const table of clearedOptionalTables) deletes.push(env.DB.prepare(`DELETE FROM ${qid(table)}`))
+    const removed = await countRemovedRows(env, emptied.all)
+    for (const table of emptied.optional) deletes.push(env.DB.prepare(`DELETE FROM ${qid(table)}`))
     // 0272: the crossing log is not backed up, but its claim keys embed movement and sale ids that this restore rolls back;
     // leaving its rows would let an old key swallow the first crossing after the restore. Cleared whenever the movements are.
     if (hasCrossingLog) deletes.push(env.DB.prepare(`DELETE FROM ${qid(STOCK_CROSSING_ALERTS_TABLE)}`))
-    for (const table of [...orderedTables].reverse()) {
+    const deleteOrder = BACKUP_TABLES.filter((t) => orderedTables.includes(t) || emptied.newer.includes(t))
+    for (const table of [...deleteOrder].reverse()) {
       if (table === 'products') {
         // This is the existing snapshot-replacement path: child ledgers have
         // been cleared in this same transaction. Recompute their derived cache
@@ -2257,6 +2369,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
       permissionRowsMaterialized: permissionRowsMaterialized || undefined,
       schemaMismatch: schemaMismatch || undefined,
       tablesNotInBackup: tablesNotInBackup.length ? tablesNotInBackup : undefined,
+      ...removedRowsReport(removed, true),
     }
   } finally {
     // Includes callback/SQL/parser failures; never mask the original failure.
@@ -2268,7 +2381,11 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
 export async function validateCloudflareBackup(env: Env, source: string) {
   const key = resolveBackupKey(source)
   const streamed = await inspectCloudflareBackupStream(await openBackupStream(env, key))
-  const dependencyError = restoreDependencyError(await discoverRestoreSchema(env), new Set(streamed.tableNames))
+  const schema = await discoverRestoreSchema(env)
+  const documentTables = new Set(streamed.tableNames)
+  const setMigration = migrationNumber(streamed.summary?.schemaMigration)
+  const dependencyError = restoreDependencyError(schema, documentTables, setMigration)
+  const removed = dependencyError ? [] : await countRemovedRows(env, tablesRestoreEmpties(schema, documentTables, setMigration).all)
   const backupName = key.slice(CLOUDFLARE_BACKUP_PREFIX.length).replace(/\.json$/, '')
   const lifecycle = await getCloudflareBackupState(env, backupName)
   const copiedCount = lifecycle?.copiedKeys.length ?? streamed.r2?.copiedKeys?.length ?? streamed.summary?.assetsBackedUp ?? 0
@@ -2287,6 +2404,7 @@ export async function validateCloudflareBackup(env: Env, source: string) {
     failedAssets: lifecycle?.failedKeys.length || 0,
     restorable: (!lifecycle || lifecycle.status === 'finalized') && !dependencyError,
     restoreError: dependencyError || undefined,
+    ...removedRowsReport(removed, false),
   }
 }
 

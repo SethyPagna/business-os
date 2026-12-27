@@ -138,7 +138,7 @@ console.log('PASS: historical finance and durable reversal backup coverage')
     })))()
   } } }
   const ownership = await maintenance.beginMaintenance(env, { backupKey: 'fixture.json', startedBy: 'replay restore fixture' })
-  assert.match(source, /for \(const table of \[\.\.\.orderedTables\]\.reverse\(\)\)/)
+  assert.match(source, /for \(const table of \[\.\.\.deleteOrder\]\.reverse\(\)\)/)
   const statements = [...bundle].reverse().map(({ table }) => prepare(`DELETE FROM "${table}"`))
   for(const {table,rows} of bundle) for(const row of rows) {
     const columns=Object.keys(row)

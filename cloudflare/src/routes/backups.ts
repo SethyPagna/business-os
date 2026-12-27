@@ -68,6 +68,9 @@ app.use('*', async (c, next) => {
   return next()
 })
 
+const withRemovedRows = (message: string, result: { removedRowsMessage?: string }) =>
+  result.removedRowsMessage ? `${message}. ${result.removedRowsMessage}` : message
+
 function completedJob(message: string, result: Record<string, unknown>) {
   const id = crypto.randomUUID()
   return {
@@ -226,7 +229,7 @@ app.post('/', async (c) => {
         // deciding whether a backup file is valid isn't yet doing anything
         // destructive.
         const validation = await validateCloudflareBackup(c.env, sourceDir)
-        const job = await storeSystemJob(c.env, completedJob('Cloudflare backup validated', {
+        const job = await storeSystemJob(c.env, completedJob(withRemovedRows('Cloudflare backup validated', validation), {
           success: true,
           packageId: validation.key.replace(/^backups\/cloudflare\//, ''),
           validation,
@@ -349,7 +352,7 @@ app.post('/', async (c) => {
           created_at: new Date().toISOString(), updated_at: new Date().toISOString() })
         return c.json({ job_id: job.id, item: job, error: message, code: 'maintenance_not_released', data_restored: true }, 409)
       }
-      const job = await storeSystemJob(c.env, completedJob('Cloudflare backup restored', {
+      const job = await storeSystemJob(c.env, completedJob(withRemovedRows('Cloudflare backup restored', restore), {
         success: true,
         packageId: restore.key.replace(/^backups\/cloudflare\//, ''),
         restore,
