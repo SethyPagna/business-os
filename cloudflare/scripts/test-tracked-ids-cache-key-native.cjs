@@ -172,7 +172,7 @@ async function main() {
   const stockOnly = staticCallSiteScan()
   assert.deepEqual(stockOnly, [
     "lib/saleBulkStatus.ts: ['sales', 'stock', ...productListVersions(moved)]", // stock-only unless a removed product came back or went again
-    "routes/sales.ts: ['stock', 'sales']",
+    "routes/sales.ts: ['stock', 'sales', ...productListVersions(productNotes)]", // the cancel of one sale: the same
     "routes/sales.ts: ['stock', 'sales']",
     "routes/sales.ts: ['stock', 'sales']",
     "routes/sales.ts: ['stock', 'sales']",

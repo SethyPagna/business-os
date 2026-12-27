@@ -34,6 +34,7 @@ const COMPUTED = {
   MAINTENANCE_CACHE_NAMESPACES: 'lib/cache.ts list; every member is KNOWN (checked below)',
   RETURN_WRITE_CACHE_NAMESPACES: 'lib/returnCacheVersions.ts list; every member is KNOWN (checked below)',
   'productListVersions(moved)': 'lib/removedProducts.ts: products when a removed product came back or went again, else nothing (checked below)',
+  'productListVersions(productNotes)': 'routes/sales.ts, the cancel of one sale: the same',
   'productListVersions()': 'the same for a stored answer, which cannot say it: products',
   namespaces: 'routes/actionHistory.ts and lib/undoAppliers.ts: lists built from KNOWN literals (test-undo-redo-one-bump-native.cjs)',
   bumpNamespaces: 'routes/batches.ts: list built from KNOWN literals',
