@@ -37,7 +37,7 @@ async function history(world) {
     const ids = (await world.all(`SELECT id FROM products WHERE is_active=1 AND COALESCE(is_group,0)=0 AND id>=${first} ORDER BY id LIMIT 20`)).map((row) => row.id)
     const stock = new Map((await world.all(`SELECT product_id, quantity FROM branch_stock WHERE branch_id=${branch} AND product_id IN (${ids.join(',')})`)).map((row) => [row.product_id, row.quantity]))
     await send('/api/inventory-checks/submissions', { branchId: branch, requestId: `rows-sub-${branch}`, reasons: 1,
-      lines: ids.map((id, at) => ({ productId: id, countedQuantity: (stock.get(id) || 0) + (at % 3 === 0 ? 1 : 0), ...(at % 3 === 0 ? { note: 'Shelf differs' } : {}) })) })
+      lines: ids.map((id, at) => ({ productId: id, countedQuantity: (stock.get(id) || 0) + (at % 3 === 0 ? 1 : 0), seenQuantity: stock.get(id) || 0, ...(at % 3 === 0 ? { note: 'Shelf differs' } : {}) })) })
     for (let k = 0; k < 3; k++) await send('/api/inventory-checks/sessions', { branchId: branch, title: `Open ${k}`, productIds: ids.slice(k, k + 3), scope: {}, requestId: `rows-open-${branch}-${k}` })
     for (let k = 0; k < 3; k++) await send('/api/inventory-checks/tasks', { branchId: branch, title: `Task ${k}`, productIds: ids.slice(3 + k * 3, 6 + k * 3), requestId: `rows-task-${branch}-${k}` })
   }
