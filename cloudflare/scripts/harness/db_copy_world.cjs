@@ -60,7 +60,7 @@ const lock = (db, jobId) => permitted(db, () => db.prepare("INSERT INTO system_f
  */
 const SHOP_SEED = [
   "INSERT INTO branches(id, name, is_active) VALUES (990001, 'Copy shop floor', 1), (990002, 'Copy store room', 1)",
-  "INSERT INTO customers(id, name, phone) VALUES (990001, 'សុខា Copy', '012990001'), (990002, 'Dara Copy', '012990002')",
+  "INSERT INTO customers(id, name, phone) VALUES (990001, 'អតិថិជន Copy', '012990001'), (990002, 'Dara Copy', '012990002')",
   "INSERT INTO suppliers(id, name) VALUES (990001, 'Copy supplier A'), (990002, 'Copy supplier B')",
   "INSERT INTO roles(id, name, code) VALUES (990001, 'Copy role', 'copy_role')",
   "INSERT INTO users(id, username, name, password, role_id, is_active) VALUES (990101, 'copy_clerk', 'Copy Clerk', 'stored-hash', 990001, 1)",
