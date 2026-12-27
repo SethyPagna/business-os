@@ -215,6 +215,41 @@ export function withSeen(payload: ProductUpdates, opened: ProductRecord | null |
   return { ...payload, seen: Object.fromEntries(Object.keys(payload).filter((key) => Object.prototype.hasOwnProperty.call(opened, key)).map((key) => [key, (opened as ProductUpdates)[key]])) }
 }
 
+export interface ProductClash { field: string; mine: unknown; theirs: unknown }
+
+// Saves an edit; when the server says somebody else changed a field it writes, the person sees both values and chooses:
+// theirs stay and the rest is saved, or theirs are replaced by theirs own choice. Answers with what was finally sent.
+export async function saveResolvingClashes<T>(
+  payload: ProductUpdates,
+  opened: ProductRecord | null,
+  deps: {
+    send: (body: ProductUpdates) => Promise<T>
+    latest: () => Promise<ProductRecord | null | undefined>
+    choose: (clashes: ProductClash[], keep: 'mine' | 'theirs') => Promise<boolean>
+  },
+): Promise<{ response: T; body: ProductUpdates; seen: ProductRecord | null }> {
+  let body = payload
+  let seen = opened
+  for (let round = 0; ; round++) {
+    try {
+      return { response: await deps.send(withSeen(body, seen)), body, seen }
+    } catch (error) {
+      const changed = (error as { changed?: Array<{ field: string }> } | null)?.changed
+      if (!seen || !changed?.length || round >= 3) throw error
+      const current = await deps.latest() as ProductUpdates | null | undefined
+      if (!current) throw error
+      const clashes = changed.map(({ field }) => ({ field, mine: body[field], theirs: current[field] }))
+      const theirs = Object.fromEntries(changed.map(({ field }) => [field, current[field]]))
+      if (changed.some(({ field }) => field === 'image_gallery')) theirs.image_path = current.image_path
+      if (await deps.choose(clashes, 'mine')) seen = { ...seen, ...theirs }
+      else if (await deps.choose(clashes, 'theirs')) {
+        seen = { ...seen, ...theirs }
+        body = { ...body, ...theirs }
+      } else throw error
+    }
+  }
+}
+
 // The row as a bulk action left it: the fields it sent (the server keeps a cost and its purchase twin as one figure).
 export function withUpdates<T extends object>(snapshot: T, updates: ProductUpdates): T {
   const next: ProductUpdates = { ...(snapshot as ProductUpdates), ...updates }

@@ -14,6 +14,7 @@ import {
   buildProductWritePayload,
   PRODUCT_RESTORE_STOCK_KEYS,
   restoreProductSnapshotFields,
+  saveResolvingClashes,
   snapshotHoldsStock,
   stripProductStockFields,
   withSeen,
@@ -134,6 +135,33 @@ await runTest('only the fields the action changed are sent', async () => {
   const discount = buildProductRestorePayload({ ...before, discount_enabled: 0 }, { ...before, discount_enabled: 1 }, server.deps.buildPayload)
   assert.equal(discount?.discount_enabled, 0)
   assert.deepEqual(withSeen({ name: 'X', expectedUpdatedAt: 'v1' }, before).seen, { name: 'Lipstick' })
+})
+
+await runTest('a real clash shows both values and lets the person keep either, never a dead end', async () => {
+  const opened = { id: 5, name: 'Lipstick', selling_price_usd: 10, description: 'a' }
+  const payload = { selling_price_usd: 14, description: 'mine' }
+  const run = async (answers: boolean[]) => {
+    const sent: Array<Record<string, unknown>> = []
+    const asked: unknown[] = []
+    const result = await saveResolvingClashes(payload, opened, {
+      send: async (body) => {
+        sent.push(body)
+        const seen = body.seen as Record<string, unknown>
+        if (body.selling_price_usd !== 15 && seen.selling_price_usd !== 15) throw Object.assign(new Error('clash'), { changed: [{ field: 'selling_price_usd' }] })
+        return 'saved'
+      },
+      latest: async () => ({ ...opened, selling_price_usd: 15 }),
+      choose: async (clashes, keep) => { asked.push([keep, clashes]); return answers.shift() === true },
+    }).catch((error: Error) => error.message)
+    return { sent, asked, result }
+  }
+  const mine = await run([true])
+  assert.deepEqual(mine.asked, [['mine', [{ field: 'selling_price_usd', mine: 14, theirs: 15 }]]])
+  assert.deepEqual([mine.sent[1].selling_price_usd, (mine.sent[1].seen as Record<string, unknown>).selling_price_usd], [14, 15])
+  const theirs = await run([false, true])
+  assert.deepEqual([theirs.sent[1].selling_price_usd, theirs.sent[1].description], [15, 'mine'])
+  const neither = await run([false, false])
+  assert.deepEqual([neither.result, neither.sent.length], ['clash', 1])
 })
 
 await runTest('positive control: the retired snapshot-minus-current restore puts 3 phantom units back', async () => {

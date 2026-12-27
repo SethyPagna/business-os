@@ -613,6 +613,8 @@ function createApiError(status: number, parsed: LooseRecord | null, text: string
   // A Library delete refused as still in use (409 forceable) names what uses
   // the file, so the dialog can switch to its locked / unlock-anyway form.
   error.usage = parsed?.usage || null
+  // A product edit refused because somebody else changed these fields (PUT /api/products/:id), so the form can show both values.
+  error.changed = Array.isArray(parsed?.changed) ? parsed.changed : null
   error.forceable = parsed?.forceable === true
   error.operationId = parsed?.operationId || null
   // A refusal that names products (an Inventory count whose stock moved since it was counted, an approval line that cannot be applied) keeps the list and, for an approval, the reason of each line.

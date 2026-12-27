@@ -784,11 +784,11 @@ await runTest('product page save and delete actions use shared guards and bounde
   const saveEnd = source.indexOf('  // Opens DeleteConfirmModal', saveStart)
   assert.ok(saveStart >= 0 && saveEnd > saveStart, 'wired gallery save must be found independently')
   const save = source.slice(saveStart, saveEnd)
-  assert.match(source, /onSave=\{\(payload\) => handleSaveWithGallery\(/, 'ProductForm must use the tested handler')
+  assert.match(source, /onSave=\{\(payload, opened\?: unknown\) => handleSaveWithGallery\(/, 'ProductForm must use the tested handler')
   assert.match(save, /if \(!beginSingleAction\(productSaveInFlightRef\)\) throw new Error/)
   assert.match(save, /runProductWriteMutation\(\(\) => productApi\.createProduct\(payload, assertCurrent\), 'Create product'\)/)
   assert.match(save, /finally \{\s*finishSingleAction\(productSaveInFlightRef\)/)
-  assert.match(save, /runProductWriteMutation\(\(\) => productApi\.updateProduct\(selected\.id \|\| 0, withSeen\(payload, opened\), assertCurrent\), 'Update product'\)/)
+  assert.match(save, /runProductWriteMutation\(\(\) => productApi\.updateProduct\(selected\.id \|\| 0, body, assertCurrent\), 'Update product'\)/)
   assert.match(source, /runProductWriteMutation\([\s\S]*\(\) => productApi\.uploadProductImage\(\{ productId, filePath: entry, fileName \}, assertCurrent\),[\s\S]*PRODUCT_IMAGE_UPLOAD_TIMEOUT_MS/)
   // RET-B F2: Undo/Redo restores product fields only, through the shared helper.
   assert.match(source, /restoreProductSnapshotFields\(targets, written, \{[\s\S]*runProductWriteMutation\(\(\) => productApi\.updateProduct\(productId, payload\), 'Restore product'\)/)

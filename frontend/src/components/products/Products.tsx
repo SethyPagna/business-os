@@ -2562,7 +2562,8 @@ function ProductsFullEditor() {
     }
   }
 
-  const handleSaveWithGallery = async (form: ProductRecord) => {
+  // `formOpened`: the row a restored draft was typed over, when the form kept it.
+  const handleSaveWithGallery = async (form: ProductRecord, formOpened?: ProductRecord | null) => {
     const revision = productSaveAuthorityRef.current.revision
     const formRevision = productSaveFormRef.current.revision
     const assertAuthority = captureProductWriteGuard(() => {
@@ -2581,8 +2582,8 @@ function ProductsFullEditor() {
     if (!form.name?.trim()) throw new Error(t('name') + ' required')
     if (!beginSingleAction(productSaveInFlightRef)) throw new Error(t('saving_label') || 'Saving…')
     try {
-      const opened = selected ? openedProductRef.current : null
-      const previousSnapshot = opened ? cloneHistorySnapshot(opened) : null
+      let opened = selected ? (formOpened?.id === selected.id ? formOpened : openedProductRef.current) : null
+      let previousSnapshot = opened ? cloneHistorySnapshot(opened) : null
       const galleryInput = normalizeProductGallery(form.image_gallery, form.image_path || null)
       const uploadedGallery = await uploadGalleryImages(selected?.id || null, galleryInput, assertCurrent)
       assertCurrent()
@@ -2591,7 +2592,7 @@ function ProductsFullEditor() {
       const createRequestId = !selected
         ? (productCreateRequestRef.current = String(form.client_request_id || '') || productCreateRequestRef.current || createClientRequestId('product'))
         : ''
-      const payload = {
+      let payload = {
         ...form,
         image_gallery: uploadedGallery,
         image_path: uploadedGallery[0] || null,
@@ -2638,8 +2639,27 @@ function ProductsFullEditor() {
           foldedStockInQuantity = Number((res as { stock_in?: { quantity?: unknown } })?.stock_in?.quantity) || 0
         }
       } else {
-        const { withSeen } = await loadProductWriteHelpers()
-        const res = await runProductWriteMutation(() => productApi.updateProduct(selected.id || 0, withSeen(payload, opened), assertCurrent), 'Update product')
+        const { saveResolvingClashes } = await loadProductWriteHelpers()
+        const shown = (value: unknown) => Array.isArray(value) ? String(value.length) : value === null || value === undefined || value === '' ? '—' : String(value)
+        const saved = await saveResolvingClashes(payload, opened, {
+          send: (body) => runProductWriteMutation(() => productApi.updateProduct(selected.id || 0, body, assertCurrent), 'Update product'),
+          latest: async () => (await fetchProductsByIds([selected.id || 0]))[0],
+          // Both values by field name; the person keeps their own, or keeps the other's and saves the rest.
+          choose: async (clashes, keep) => askToConfirm({
+            title: keep === 'mine'
+              ? tr('product_clash_title', 'Somebody else changed this product', 'មានអ្នកផ្សេងបានប្ដូរផលិតផលនេះ')
+              : tr('product_clash_keep_title', 'Keep their values and save the rest?', 'រក្សាតម្លៃរបស់គេ ហើយរក្សាទុកអ្វីដែលនៅសល់?'),
+            items: clashes.map((clash) => ({
+              label: t(clash.field) && t(clash.field) !== clash.field ? t(clash.field) : bulkFieldLabel(clash.field),
+              value: tr('product_clash_values', 'Yours: {mine} · Theirs: {theirs}', 'របស់អ្នក៖ {mine} · របស់គេ៖ {theirs}').replace('{mine}', shown(clash.mine)).replace('{theirs}', shown(clash.theirs)),
+            })),
+            confirmLabel: keep === 'mine' ? tr('product_clash_mine', 'Save mine', 'រក្សាទុករបស់ខ្ញុំ') : tr('product_clash_theirs', 'Keep theirs', 'រក្សារបស់គេ'),
+          }),
+        })
+        payload = saved.body as typeof payload
+        opened = saved.seen
+        previousSnapshot = opened ? cloneHistorySnapshot(opened) : null
+        const res = saved.response
         assertCurrent()
         if (res?.success === false) throw new Error(res.error || 'Failed to update product')
         pendingReview = (res as { pending?: unknown })?.pending === true
@@ -5920,7 +5940,7 @@ function ProductsFullEditor() {
               name: String(product.name || ''),
             }))}
             initialTab={formInitialTab}
-            onSave={(payload) => handleSaveWithGallery((payload || {}) as unknown as ProductRecord)}
+            onSave={(payload, opened?: unknown) => handleSaveWithGallery((payload || {}) as unknown as ProductRecord, opened as ProductRecord | undefined)}
             onClose={()=>{setModal(null);setSelected(null);setFormInitialTab('basic')}}
             // S4-20: minimizing is silent otherwise -- the form just
             // vanishes, which reads as lost work. Say where it went.
