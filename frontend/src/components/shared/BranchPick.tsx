@@ -4,6 +4,7 @@ import Check from 'lucide-react/dist/esm/icons/check.js'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import LazyPortalMenu from './LazyPortalMenu'
+import SoleBranchLabel from './SoleBranchLabel.tsx'
 import { branchPickIds, toggleBranchPick } from '../../utils/productBranchChoice.ts'
 
 export type BranchOption = { id: number; name: string }
@@ -59,7 +60,7 @@ function BranchPickList({ branches, value, onChange, allLabel, closeMenu, focusT
           {active ? <Check className="h-3 w-3" /> : null}
         </span>
       ) : null}
-      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span className="detail-scroll-text min-w-0 flex-1">{label}</span>
       {!ticked && active ? <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : null}
     </button>
   )
@@ -81,7 +82,7 @@ export default function BranchPick({ branches, value, onChange, t, className = '
   const wrapRef = useRef<HTMLSpanElement | null>(null)
   if (!branches.length) return null
   if (branches.length === 1) {
-    return <span data-branch-pick="sole" className={`min-w-0 truncate text-xs font-normal leading-relaxed text-gray-500 dark:text-gray-400 ${className}`}>{branches[0].name}</span>
+    return <SoleBranchLabel name={branches[0].name} label={word(t, 'branch', 'Branch')} className={`max-w-[9rem] text-xs font-normal text-gray-500 dark:text-gray-400 ${className}`} />
   }
   const ids = branchPickIds(value, branches.map((entry) => entry.id))
   const allLabel = word(t, 'all_branches', 'All Branches')
@@ -99,7 +100,7 @@ export default function BranchPick({ branches, value, onChange, t, className = '
             aria-label={`${word(t, 'branch', 'Branch')}: ${label}`}
             className={`relative inline-flex h-8 max-w-[11rem] items-center gap-1 rounded-lg border px-2 text-xs font-semibold leading-relaxed before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${ids.length ? 'border-primary-600 text-primary-700 dark:text-primary-300' : 'border-slate-300 text-slate-600 dark:border-slate-600 dark:text-slate-300'}`}
           >
-            <span className="min-w-0 truncate">{label}</span>
+            <span className="detail-scroll-text min-w-0">{label}</span>
             <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
           </button>
         )}

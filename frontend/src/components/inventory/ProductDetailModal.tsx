@@ -31,11 +31,11 @@ import { lazyRetry } from '../../utils/lazyImport.ts'
 import { branchStockLinesWorthShowing } from '../../utils/branchScope.ts'
 import { productCost } from '../../utils/costDisplay.ts'
 
-// Loaded when the float is opened. The field history is a rare read behind a
-// permission tier; imported statically it joins this page's startup closure
+// Loaded when the window is opened. Stock records is a rare read behind
+// permissions; imported statically it joins this page's startup closure
 // (tests/performanceBudgets.test.ts measures exactly that closure), so every
-// operator would pay to download a float most of them never open.
-const EntityRecordsFloat = lazyRetry(() => import('../shared/EntityRecordsFloat.tsx'), 'inventory-records-float')
+// operator would pay to download a window most of them never open.
+const StockRecordsFloat = lazyRetry(() => import('../products/surfaces/ProductDetailStockRecords.tsx'), 'inventory-records-float')
 
 type TranslateFn = (key: string) => string | undefined
 type MoneyFormatter = (value: number) => string
@@ -112,7 +112,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
   // added this component's first hook below `if (!p) return null`, which was
   // unreachable from every current call site but a latent violation.
   const lowStockConfig = useLowStockConfig()
-  const { user, getPermissionTier } = useApp() as { user: any; getPermissionTier: (key: string) => string }
+  const { user, getPermissionTier, can } = useApp() as { user: any; getPermissionTier: (key: string) => string; can?: (key: string, action: string) => boolean }
   const canViewCosts = canViewAcquisitionCosts(user)
   // Same four copyable product fields as the Products-side detail modal
   // (name, brand, supplier, barcode), same shared float. Declared with the
@@ -121,13 +121,11 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
   // P10-6: the calculated-cost float. Declared with the other hooks, above
   // the early return.
   const [costFloatOpen, setCostFloatOpen] = useState(false)
-  // The product's field history. Its rows come from the audit trail, which is
-  // read through the audit_log permission -- and at the 'view' tier that
-  // endpoint answers with the CALLER'S OWN entries only. A list scoped to one
-  // reader, presented as "this product's history", is a wrong answer, so the
-  // affordance appears only where the reader would get the whole trail.
-  const [fieldHistoryOpen, setFieldHistoryOpen] = useState(false)
-  const canReadFieldHistory = getPermissionTier('audit_log') === 'full'
+  // Stock records: movements need Products history; the product's edits come from
+  // the audit trail, which at the 'view' tier answers with the CALLER'S OWN
+  // entries only -- not this product's history -- so they need the full tier.
+  const [stockRecordsOpen, setStockRecordsOpen] = useState(false)
+  const canReadStockRecords = !!can?.('products', 'history') || getPermissionTier('audit_log') === 'full'
   // GET /api/batches is per branch, so a product's lots are read once for each
   // branch it has a stock line at and merged by lot. The answer is kept under
   // the key it was asked for, and dropped when the product, the branches, the
@@ -300,22 +298,19 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
                 <ChevronRight className="h-3.5 w-3.5 flex-shrink-0" />
               </button>
             ) : null}
-            {/* Field history sits beside the stock history, because they are
-                the two halves of one question. "View stock history" answers
-                what MOVED; this answers what was EDITED -- the price, the
-                barcode, the category -- who did it and what it was before.
-                Until now a plain price edit left no trail any screen showed. */}
-            {canReadFieldHistory && Number((p as { id?: unknown }).id) > 0 ? (
+            {/* The same Stock records as the Products window: what moved and
+                what was edited, who did it and what it was before. */}
+            {canReadStockRecords && productId > 0 ? (
               <button
                 type="button"
-                data-product-field-history=""
-                onClick={() => setFieldHistoryOpen(true)}
+                data-product-stock-records=""
+                onClick={() => setStockRecordsOpen(true)}
                 className="mt-1 flex w-full items-center justify-between rounded-lg bg-white/80 px-2.5 py-1.5 text-left text-xs text-gray-500 transition-colors hover:bg-white hover:text-gray-700 dark:bg-slate-800/60 dark:text-gray-400 dark:hover:bg-slate-800 dark:hover:text-gray-200"
               >
                 <span className="flex items-center gap-1.5">
                   <History className="h-3.5 w-3.5" />
                   {/* leading-relaxed: Khmer subscripts clip in a Latin line box. */}
-                  <span className="leading-relaxed">{T('field_history', 'Records')}</span>
+                  <span className="leading-relaxed">{T('stock_records', 'Stock records')}</span>
                 </span>
                 <ChevronRight className="h-3.5 w-3.5 flex-shrink-0" />
               </button>
@@ -547,16 +542,15 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
         t={(key, fallback) => T(key, fallback)}
       />
     ) : null}
-    {fieldHistoryOpen ? (
+    {stockRecordsOpen ? (
       <Suspense fallback={null}>
-        <EntityRecordsFloat
-          entity="product"
-          entityId={Number((p as { id?: unknown }).id) || 0}
+        <StockRecordsFloat
+          productId={productId}
           subject={String(p.name || '')}
           createdAt={(p as { created_at?: string | null }).created_at}
           canViewCosts={canViewCosts}
-          onClose={() => setFieldHistoryOpen(false)}
-          t={(key) => (typeof t === 'function' ? (t(key) ?? key) : key)}
+          onClose={() => setStockRecordsOpen(false)}
+          t={(key) => (typeof t === 'function' ? t(key) : undefined)}
           fmtUSD={(value) => fmtUSD(Number(value))}
           fmtKHR={(value) => fmtKHR(Number(value))}
         />

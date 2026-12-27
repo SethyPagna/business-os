@@ -1076,6 +1076,15 @@ function manualChunks(id: string): string | undefined {
     ) {
       return 'product-detail'
     }
+    // The branch choice and the pure helpers of the product windows: admin only, so never in app-shared (the storefront closure).
+    if (
+      normalized.endsWith('/src/components/shared/BranchPick.tsx')
+      || normalized.endsWith('/src/utils/productBranchChoice.ts')
+      || normalized.endsWith('/src/utils/stockRecords.ts')
+      || normalized.endsWith('/src/utils/receivedDatesView.ts')
+    ) {
+      return 'product-windows'
+    }
     if (normalized.includes('/src/components/shared/NotificationCenter.tsx')) return 'notification-center'
     // Only the bell imports the announcer (which items pop up, and the memory of what did). Under the catch-all it rode app-shared, which the storefront loads.
     if (normalized.endsWith('/src/components/shared/notificationAlerts.ts')) return 'notification-center'

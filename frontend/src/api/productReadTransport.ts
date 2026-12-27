@@ -266,12 +266,13 @@ export function getProductDetailReport(productId: number | string, params: Query
 // sales of a product within one day/month, and the batches one supplier
 // delivered for this product. Fetched on demand when a row is opened, so kept
 // off the cached path like the report/ledger above.
-export function getProductSalesDetail(productId: number | string, period: string, mode: 'day' | 'month'): Promise<unknown> {
-  const query = buildQueryString({ period, mode })
+// `branchIds` is a comma-separated list; absent means every branch.
+export function getProductSalesDetail(productId: number | string, period: string, mode: 'day' | 'month', branchIds = ''): Promise<unknown> {
+  const query = buildQueryString({ period, mode, branchIds })
   return apiFetch('GET', appendQuery(`/api/products/${encodeURIComponent(String(productId))}/sales-detail`, query))
 }
-export function getProductSupplierPurchases(productId: number | string, supplierKey: string): Promise<unknown> {
-  const query = buildQueryString({ supplierKey })
+export function getProductSupplierPurchases(productId: number | string, supplierKey: string, branchIds = ''): Promise<unknown> {
+  const query = buildQueryString({ supplierKey, branchIds })
   return apiFetch('GET', appendQuery(`/api/products/${encodeURIComponent(String(productId))}/supplier-purchases`, query))
 }
 

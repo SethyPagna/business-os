@@ -52,31 +52,31 @@ test('the float is the shared one, keyed on the record it shows', () => {
 })
 
 test('BOTH product detail panes carry Field history, on the same terms', () => {
-  const panes = [
-    read('../src/components/inventory/ProductDetailModal.tsx'),
-    read('../src/components/products/surfaces/ProductDetailModal.tsx'),
-  ]
-  for (const pane of panes) {
-    assert.match(pane, /data-product-field-history=""/)
+  // Since 27 Dec 2026 a product's edits are part of its Stock records, on both
+  // panes, read from the same audit trail under the same full tier.
+  const inventory = read('../src/components/inventory/ProductDetailModal.tsx')
+  const products = read('../src/components/products/surfaces/ProductDetailModal.tsx')
+  for (const pane of [inventory, products]) {
     assert.match(pane, /getPermissionTier\('audit_log'\) === 'full'/)
-    assert.match(pane, /entity="product"/)
-    assert.match(pane, /field_history/)
-    // Khmer subscripts clip in a Latin line box.
-    assert.match(pane, /leading-relaxed[^]{0,80}field_history/)
-    // It sits with the other per-product history affordance, not in a corner
-    // of its own.
-    assert.match(pane, /stock_history|batches|view_batches/i)
+    assert.doesNotMatch(pane, /data-product-field-history/, 'the separate Records button is gone')
   }
+  assert.match(inventory, /data-product-stock-records=""/)
+  // Khmer subscripts clip in a Latin line box.
+  assert.match(inventory, /leading-relaxed[^]{0,80}stock_records/)
+  assert.match(inventory, /<StockRecordsFloat/)
+  assert.match(products, /audit=\{canReadFieldHistory\}/)
+  const records = read('../src/components/products/surfaces/ProductDetailStockRecords.tsx')
+  assert.match(records, /getEntityAuditRecords\('product', productId/)
+  assert.match(records, /getPermissionTier\('audit_log'\) === 'full'/)
 })
 
 test('the phone gets it too: the product pane renders it in the one links row at every width', () => {
   // UI-DETAIL 2.3: the pane used to place its links in a desktop column and a
   // phone block (one hidden by CSS). Now there is ONE links row, shown at every
-  // width; the Records chip leads it with Received dates, both in leadingPills.
+  // width; Received dates leads it, and the report draws Stock records in it
+  // for a reader with either right.
   const pane = read('../src/components/products/surfaces/ProductDetailModal.tsx').replace(/\r\n/g, '\n')
-  assert.equal(pane.split('data-product-field-history=""').length - 1, 1, 'one Records link')
-  const pills = pane.slice(pane.indexOf('const leadingPills = ('), pane.indexOf('const modal = ('))
-  assert.match(pills, /canReadFieldHistory && productId > 0 \? \(\s*<button\s+type="button"\s+data-product-field-history=""/)
+  assert.match(pane, /showHistory \|\| \(canReadFieldHistory && productId > 0\) \?/)
   const row = pane.slice(pane.lastIndexOf('<div', pane.indexOf('data-detail-links-row')), pane.indexOf('data-detail-links-row'))
   assert.doesNotMatch(row, /\bhidden\b|sm:hidden/, 'the links row is not hidden at any width')
   assert.match(pane, /<Suspense fallback=\{<div className="flex flex-wrap gap-1\.5">\{leadingPills\}<\/div>\}>/, 'the chip shows while the report chunk loads')
@@ -92,9 +92,10 @@ test('the phone gets it too: the product pane renders it in the one links row at
 // every page (measured on a real build: catalog-products 31 -> 32 chunks, past
 // the tests/performanceBudgets.test.ts budget).
 test('the float is never on a page\'s startup path: lazy at the consumer AND its own chunk', () => {
+  const inventory = read('../src/components/inventory/ProductDetailModal.tsx')
+  assert.match(inventory, /const StockRecordsFloat = lazyRetry\(\(\) => import\('[^']*ProductDetailStockRecords\.tsx'\)/)
+  assert.doesNotMatch(inventory, /^import StockRecordsFloat from/m)
   const consumers = [
-    '../src/components/inventory/ProductDetailModal.tsx',
-    '../src/components/products/surfaces/ProductDetailModal.tsx',
     '../src/components/contacts/CustomersTab.tsx',
     '../src/components/contacts/SuppliersTab.tsx',
     '../src/components/contacts/DeliveryTab.tsx',

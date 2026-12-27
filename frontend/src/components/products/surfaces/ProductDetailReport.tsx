@@ -8,43 +8,34 @@ import History from 'lucide-react/dist/esm/icons/history.js'
 import TrendingUp from 'lucide-react/dist/esm/icons/trending-up.js'
 import Factory from 'lucide-react/dist/esm/icons/factory.js'
 import type { LucideIcon } from 'lucide-react'
-import { getProductDetailReport, getStockLedger, getProductSalesDetail, getProductSupplierPurchases } from '../../../api/productReadTransport.ts'
-import { movementColorClass, translateMovementRowType } from '../../inventory/movementGroups.ts'
+import { getProductDetailReport, getProductSalesDetail, getProductSupplierPurchases } from '../../../api/productReadTransport.ts'
+import { getBranches } from '../../../api/branchTransport.ts'
 import { fmtDate, fmtDateTime24 } from '../../../utils/formatters'
 import { batchDisplayLabel } from '../../../utils/batchLabel.ts'
-// N13: this report's movement rows come from the same /stock-ledger kernel the
-// Stock Change ledger reads, so "Source" names the same record the ledger
-// does. It printed "Sale #742" -- the raw sales.id, which identifies nothing
-// to a person and is not the receipt they would search for.
-import { formatHistoryReference, historyReference } from '../../../utils/historyRowModel.ts'
-import { isStockSetMovement, revertsMovementId } from '../../../utils/stockMovementDetail.ts'
 import { useApp } from '../../../AppContext'
 import { canViewAcquisitionCosts } from '../../../utils/acquisitionCostAccess.ts'
 import { canViewSupplier } from '../../../utils/supplierAccess.ts'
 import type { PermissionUser } from '../../../utils/permissions.ts'
+import { branchPickIds, useProductBranchChoice } from '../../../utils/productBranchChoice.ts'
 import AttributeSupplierModal from './AttributeSupplierModal.tsx'
+import { StockRecordsList, useStockRecords } from './ProductDetailStockRecords.tsx'
+import BranchPick, { type BranchOption } from '../../shared/BranchPick.tsx'
 import EntityLink from '../../shared/EntityLink.tsx'
 import { saleLinkTarget } from '../../sales/salesFocus.ts'
 import ChipRail, { RailChip } from '../../shared/kit/ChipRail.tsx'
 
-// D3 (Part 422; reworked Part 563): the detail page's report sections, per
-// the user's Aug-28 spec -- movement history WITH the running balance, sales
-// breakdown (per day / per month), and the Suppliers section (every distinct
-// supplier with totals). All read-only: /products/:id/detail-report (one round
-// trip for batches+suppliers+sales) and the D1 /stock-ledger scoped to this
-// product for movements, so the numbers here can never disagree with the
-// Products-page ledger.
+// D3 (Part 422; reworked Part 563): the detail page's report sections -- Stock
+// records (stock movements with the running balance, plus the product's own
+// edits), sales breakdown (per day / per month), and the Suppliers section
+// (every distinct supplier with totals). All read-only: /products/:id/detail-report
+// (one round trip for batches+suppliers+sales) and the D1 /stock-ledger scoped to
+// this product, so the numbers here can never disagree with the Products-page
+// ledger.
 //
-// Part-563 change (user ask): these three are no longer folded expand-in-place
-// SectionCards. They are colored summary chips -- one per section, in the
-// detail sheet's one links row after its Received dates and Records chips
-// (UI-DETAIL 2.3) -- that open a click-to-view FLOAT (a modal on top of the
-// detail sheet) rather than expanding inline. The Part-563 ask
-// also reported these sections "showing nothing" -- the old code swallowed a
-// failed report/ledger fetch into a silent empty/Loading state; this version
-// surfaces the actual error inline (loadError banner) and gives each float an
-// honest loading / empty / populated state so a real failure is diagnosable
-// instead of looking like "no data".
+// They are colored summary chips -- one per section, in the detail sheet's one
+// links row after its Received dates chip (UI-DETAIL 2.3) -- that open a
+// click-to-view FLOAT on top of the detail sheet. A failed read shows its error
+// inline and each float has an honest loading / empty / populated state.
 //
 // The spec's movement-table Batch column: migration 0084 records the lot on
 // every movement where ONE lot is truthfully known (writers stamp
@@ -79,31 +70,10 @@ type BreakdownRow = { period: string; qty: number; revenue_usd: number; sale_cou
 
 type DetailReport = {
   batches?: LotRow[]
+  /** Every received date of the product, with or without stock; a server from before the branch choice sends none. */
+  batch_total?: number
   suppliers?: SupplierRow[]
   sales?: { by_day?: BreakdownRow[]; by_month?: BreakdownRow[] }
-}
-
-type LedgerRow = {
-  id: number
-  movement_type: string
-  signed_quantity: number
-  reason: string | null
-  created_at: string
-  before_qty: number
-  after_qty: number
-  reference_id?: number | string | null
-  // REVERT-SET: the ledger's own links (Worker stockLedgerQuery.ts) -- the row
-  // a Revert reverts, the Revert that reverted this row, and whether it is
-  // reverted now -- so this float shows both ends like Stock Changes does.
-  reverts_movement_id?: number | null
-  reverted_by_movement_id?: number | null
-  reverted_now?: number | null
-  // N13: resolved server-side (cloudflare/src/lib/movementReference.ts).
-  reference_kind?: 'sale' | 'return' | null
-  reference_label?: string | null
-  batch_id?: number | null
-  batch_lot_code?: string | null
-  batch_received_at?: string | null
 }
 
 // Drill-down rows: the individual sales in a period, and the lots one supplier
@@ -121,7 +91,7 @@ type OpenSection = 'movements' | 'sales' | 'suppliers' | null
 // SECTION_KIND_COLORS (stock=orange, sales=red, suppliers=purple) so the
 // section-kind color still carries meaning. Tailwind needs literal class
 // strings, so each kind lists its own.
-// The same chip shape as the detail sheet's LINK_CHIP (Received dates, Records).
+// The same chip shape as the detail sheet's LINK_CHIP (Received dates).
 const LINK_CHIP = 'inline-flex h-8 max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs transition-colors'
 
 const SECTION_PILL: Record<Exclude<OpenSection, null>, { icon: LucideIcon; pill: string; accent: string }> = {
@@ -142,9 +112,13 @@ const SECTION_PILL: Record<Exclude<OpenSection, null>, { icon: LucideIcon; pill:
   },
 }
 
-export default function ProductDetailReport({ productId, barcode, t, fmtUSD, leadingPills }: {
+const readBranchOptions = (answer: unknown): BranchOption[] => (Array.isArray(answer) ? answer : [])
+  .filter((branch) => branch && branch.is_active !== 0 && branch.is_active !== false && Number(branch.id) > 0)
+  .map((branch) => ({ id: Number(branch.id), name: String(branch.name || branch.id) }))
+
+export default function ProductDetailReport({ productId, barcode, t, fmtUSD, fmtKHR, leadingPills, history = true, audit = false, createdAt = null, onBatchTotal, canViewCosts: costsAllowed }: {
   productId: number
-  // The sheet's own links (Received dates, Records), rendered first in this
+  // The sheet's own links (Received dates), rendered first in this
   // component's chip row so the whole links row is one wrapping line.
   leadingPills?: ReactNode
   // Shown in each float's compact title so you can see WHICH product's changes
@@ -152,25 +126,29 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
   barcode?: string
   t: Translate
   fmtUSD: (value: unknown) => string
+  fmtKHR?: (value: unknown) => string
+  /** Products history: the report, the stock movements, sales and suppliers. */
+  history?: boolean
+  /** The audit right at its full tier: the product's edits in Stock records. */
+  audit?: boolean
+  createdAt?: string | null
+  /** The product's received dates at every branch, once known. */
+  onBatchTotal?: (count: number) => void
+  /** The caller's own narrowing of the cost right. */
+  canViewCosts?: boolean
 }) {
   // Supplier attribution (item 3) is a product edit; notify surfaces the result.
   const { can, notify, navigateTo, user } = useApp() as { user: PermissionUser; can: (section: string, action: string) => boolean; notify: (message: unknown, type?: string) => void; navigateTo?: (page: string, anchor?: string) => void }
-  const canViewCosts = canViewAcquisitionCosts(user)
-  const canAttributeSupplier = can('products', 'edit')
+  const canViewCosts = canViewAcquisitionCosts(user) && costsAllowed !== false
+  const canAttributeSupplier = history && can('products', 'edit')
   const [attributeOpen, setAttributeOpen] = useState(false)
   // Bumped after a backfill to re-pull the detail report so the Suppliers/
   // Batches numbers reflect the new attribution without a full remount.
   const [reportReloadKey, setReportReloadKey] = useState(0)
   const [report, setReport] = useState<DetailReport | null>(null)
-  const [movements, setMovements] = useState<LedgerRow[] | null>(null)
-  const [movementsTotal, setMovementsTotal] = useState(0)
   const [salesMode, setSalesMode] = useState<'by_day' | 'by_month'>('by_day')
   const [loadError, setLoadError] = useState('')
   const [openSection, setOpenSection] = useState<OpenSection>(null)
-  // Which stock-change row is expanded to its full name/value detail in place
-  // (user ask: rows are too spread out; click to open the change's detail --
-  // the source movement + its reference -- as compact label/value pairs).
-  const [openMovementId, setOpenMovementId] = useState<number | null>(null)
   // Sales / supplier rows expand IN PLACE to their deeper detail (user ask):
   // a sales row -> the individual sales in that period; a supplier row -> the
   // lots that supplier delivered for this product. Each fetches on first open
@@ -179,15 +157,22 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
   const [salesDrill, setSalesDrill] = useState<DrillCache<SaleDetailRow>>({})
   const [openSupplierKey, setOpenSupplierKey] = useState<string | null>(null)
   const [supplierDrill, setSupplierDrill] = useState<DrillCache<PurchaseRow>>({})
+  const [branches, setBranches] = useState<BranchOption[]>([])
+  // Only a server that answers batch_total reads `branchIds`; an older one would answer for every branch under a chosen one.
+  const [serverBranches, setServerBranches] = useState(false)
+  const [branchChoice, setBranchChoice] = useProductBranchChoice(productId)
+  const chosen = serverBranches ? branchPickIds(branchChoice, branches.map((branch) => branch.id)) : []
+  const branchIds = chosen.join(',')
+  const records = useStockRecords({ productId, history, audit, open: openSection === 'movements', branchIds, createdAt, reloadKey: reportReloadKey })
 
   const toggleSalesRow = (period: string) => {
     const apiMode = salesMode === 'by_month' ? 'month' : 'day'
-    const key = `${apiMode}:${period}`
+    const key = `${branchIds}|${apiMode}:${period}`
     if (openSalesKey === key) { setOpenSalesKey(null); return }
     setOpenSalesKey(key)
     if (salesDrill[key]) return
     setSalesDrill((prev) => ({ ...prev, [key]: 'loading' }))
-    getProductSalesDetail(productId, period, apiMode)
+    getProductSalesDetail(productId, period, apiMode, branchIds)
       .then((res) => {
         const rows = (res as { sales?: SaleDetailRow[] })?.sales
         setSalesDrill((prev) => ({ ...prev, [key]: Array.isArray(rows) ? rows : [] }))
@@ -196,16 +181,17 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
   }
 
   const toggleSupplierRow = (supplierKey: string) => {
-    if (openSupplierKey === supplierKey) { setOpenSupplierKey(null); return }
-    setOpenSupplierKey(supplierKey)
-    if (supplierDrill[supplierKey]) return
-    setSupplierDrill((prev) => ({ ...prev, [supplierKey]: 'loading' }))
-    getProductSupplierPurchases(productId, supplierKey)
+    const key = `${branchIds}|${supplierKey}`
+    if (openSupplierKey === key) { setOpenSupplierKey(null); return }
+    setOpenSupplierKey(key)
+    if (supplierDrill[key]) return
+    setSupplierDrill((prev) => ({ ...prev, [key]: 'loading' }))
+    getProductSupplierPurchases(productId, supplierKey, branchIds)
       .then((res) => {
         const rows = (res as { purchases?: PurchaseRow[] })?.purchases
-        setSupplierDrill((prev) => ({ ...prev, [supplierKey]: Array.isArray(rows) ? rows : [] }))
+        setSupplierDrill((prev) => ({ ...prev, [key]: Array.isArray(rows) ? rows : [] }))
       })
-      .catch(() => setSupplierDrill((prev) => ({ ...prev, [supplierKey]: 'error' })))
+      .catch(() => setSupplierDrill((prev) => ({ ...prev, [key]: 'error' })))
   }
 
   const tr = (key: string, fallback = ''): string => {
@@ -214,40 +200,43 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
   }
 
   useEffect(() => {
+    if (!history) return undefined
     let cancelled = false
+    Promise.resolve()
+      .then(() => getBranches())
+      .then((answer) => { if (!cancelled) setBranches(readBranchOptions(answer)) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [history])
+
+  useEffect(() => {
     setReport(null)
-    setMovements(null)
-    setMovementsTotal(0)
     setLoadError('')
-    getProductDetailReport(productId)
-      .then((response) => { if (!cancelled) setReport((response || {}) as DetailReport) })
-      .catch((error) => { if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error)) })
-    getStockLedger({ productId, page: 1, pageSize: 30 })
+    if (!history) return undefined
+    let cancelled = false
+    getProductDetailReport(productId, branchIds ? { branchIds } : {})
       .then((response) => {
         if (cancelled) return
-        const payload = response as { items?: LedgerRow[]; total?: number }
-        const rows = payload?.items
-        setMovements(Array.isArray(rows) ? rows : [])
-        setMovementsTotal(Number(payload?.total || (Array.isArray(rows) ? rows.length : 0)))
+        const next = (response || {}) as DetailReport
+        setReport(next)
+        if (next.batch_total !== undefined) setServerBranches(true)
+        // The chip counts the product's dates at every branch, whatever is chosen.
+        if (!branchIds) {
+          const count = next.batch_total ?? next.batches?.length
+          if (count !== undefined) onBatchTotal?.(Number(count) || 0)
+        }
       })
-      .catch((error) => {
-        if (cancelled) return
-        setMovements([])
-        // Movements have their own transport (not the report round trip), so a
-        // ledger-only failure still gets surfaced instead of reading as "no
-        // stock changes." Functional updater keeps whichever error landed
-        // first (report vs ledger) rather than reading a stale closure value.
-        setLoadError((prev) => prev || (error instanceof Error ? error.message : String(error)))
-      })
+      .catch((error) => { if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error)) })
     return () => { cancelled = true }
-  }, [productId, reportReloadKey])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [productId, history, reportReloadKey, branchIds])
 
   const salesRows = useMemo(() => {
     const rows = salesMode === 'by_day' ? report?.sales?.by_day : report?.sales?.by_month
     return Array.isArray(rows) ? rows.slice(0, 31) : []
   }, [report, salesMode])
 
-  // Summary counts shown on each pill (like the Batches "(N)"). Sales counts
+  // Summary counts shown on each pill (like the Received dates "(N)"). Sales counts
   // the transactions this product appeared in, summed over the day breakdown
   // (the same rows the daily float shows), so the number matches what opens.
   const suppliersCount = report?.suppliers?.length || 0
@@ -256,33 +245,6 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
     [report],
   )
 
-  const signed = (row: LedgerRow): string => `${row.signed_quantity > 0 ? '+' : row.signed_quantity < 0 ? '−' : ''}${Math.abs(row.signed_quantity)}`
-
-  // The FULL movement history is reachable from this detail (user, Aug 31:
-  // "make sure you copy the stock movement history into products page view
-  // detail") -- Load more appends 30-row pages until the ledger total is
-  // exhausted.
-  const [movementsLoadingMore, setMovementsLoadingMore] = useState(false)
-  const loadMoreMovements = async () => {
-    if (movementsLoadingMore || movements === null) return
-    setMovementsLoadingMore(true)
-    try {
-      const nextPage = Math.floor(movements.length / 30) + 1
-      const response = await getStockLedger({ productId, page: nextPage, pageSize: 30 }) as { items?: LedgerRow[]; total?: number }
-      const rows = Array.isArray(response?.items) ? response.items : []
-      setMovements((current) => {
-        const seen = new Set((current || []).map((row) => row.id))
-        return [...(current || []), ...rows.filter((row) => !seen.has(row.id))]
-      })
-      if (response?.total != null) setMovementsTotal(Number(response.total) || 0)
-    } catch {
-      // Keep what already loaded; the button stays for a retry.
-    } finally {
-      setMovementsLoadingMore(false)
-    }
-  }
-
-  const movementsLoading = movements === null
   const reportLoading = report === null
 
   // One chip. `count` is shown in parens when > 0 (matching Received dates);
@@ -299,11 +261,13 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
     return (
       <button
         type="button"
+        data-product-report-chip={section}
         onClick={() => setOpenSection(section)}
         className={`${LINK_CHIP} ${meta.pill}`}
       >
         <Icon className="h-3.5 w-3.5 shrink-0" />
-        <span className="detail-scroll-text min-w-0">{label}</span>
+        {/* leading-relaxed: Khmer subscripts clip in a Latin line box. */}
+        <span className="detail-scroll-text min-w-0 leading-relaxed">{label}</span>
         {loading ? (
           <span className={meta.accent}>...</span>
         ) : count > 0 ? (
@@ -313,109 +277,24 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
     )
   }
 
-  const movementsBody: ReactNode = (
-    <div className="space-y-1">
-      {movements === null ? (
-        <p className="py-2 text-center text-xs text-gray-400">{tr('loading', 'Loading')}...</p>
-      ) : (
-        <>
-          {movements.map((row) => {
-            const expanded = openMovementId === row.id
-            // RET-D: the row's own label (a stock-in correction or a Revert), as the Stock Changes ledger words it.
-            const typeLabel = translateMovementRowType(row, t as (key: string) => string)
-            // The record this movement belongs to, worded exactly as the Stock
-            // Change ledger words it. Falls back to the raw id only for the
-            // rows that name no record (stock-in session tokens, reverts).
-            const receipt = formatHistoryReference(historyReference(row), {
-              sale: tr('sale', 'Sale'),
-              return: tr('return', 'Return'),
-            })
-            const revertsId = revertsMovementId(row)
-            const revertedById = Number(row.reverted_by_movement_id) > 0 ? Number(row.reverted_by_movement_id) : null
-            // A Revert and a Set name no record a person recognises: their link
-            // (or nothing) replaces the raw "revert:48026" / "stock-set:..." token.
-            const namesNoRecord = revertsId != null || isStockSetMovement(row.reference_id) || row.reference_id == null
-            const source = namesNoRecord ? receipt : receipt || `${typeLabel} #${row.reference_id}`
-            const linkTo = (id: number, text: string) => {
-              return (movements ?? []).some((other) => other.id === id)
-                ? <button type="button" className="font-semibold text-blue-700 underline-offset-2 hover:underline dark:text-blue-300" onClick={() => setOpenMovementId(id)}>{text}</button>
-                : <span className="font-semibold">{text}</span>
-            }
-            const batchLabel = row.batch_id
-              // batchWord is the fallback prefix for a pre-redesign row that has
-              // neither a received_at nor a date-shaped lot code; omitting it
-              // renders the English default 'Batch' to a Khmer user.
-              ? batchDisplayLabel({ id: row.batch_id, lot_code: row.batch_lot_code, received_at: row.batch_received_at }, tr('batch', 'Received date'))
-              : null
-            return (
-              <div key={row.id}>
-                {/* Compact clickable row: date + change + before->after packed
-                    left (not spread), the reason truncates, a chevron marks it
-                    as openable. Click reveals the full name/value detail. */}
-                <button
-                  type="button"
-                  onClick={() => setOpenMovementId(expanded ? null : row.id)}
-                  className="flex w-full items-center gap-2 rounded-lg bg-gray-50 px-2 py-1 text-left text-[11px] transition-colors hover:bg-gray-100 dark:bg-gray-800/60 dark:hover:bg-gray-800"
-                >
-                  <span className="w-[84px] shrink-0 whitespace-nowrap text-gray-400">{fmtDateTime24(row.created_at)}</span>
-                  <span className={`shrink-0 rounded px-1 py-0.5 font-semibold ${movementColorClass(row.movement_type, row.signed_quantity)}`}>
-                    {signed(row)} {typeLabel}{revertsId != null ? <span className="font-normal opacity-80"> #{revertsId}</span> : null}
-                  </span>
-                  {Number(row.reverted_now) ? <span data-revert-tag="reverted" className="shrink-0 rounded bg-gray-200 px-1 text-[10px] font-semibold text-gray-600 dark:bg-gray-700 dark:text-gray-300">{tr('movement_reverted_chip', 'Reverted')}</span> : null}
-                  <span className="shrink-0 tabular-nums text-gray-500">{row.before_qty}→{row.after_qty}</span>
-                  {/* The receipt leads, the free text follows -- the same
-                      order the Stock Change ledger's Reason cell uses. */}
-                  <span className="detail-scroll-text min-w-0 flex-1 text-gray-400" title={[receipt, row.reason || ''].filter(Boolean).join(' · ')}>{[receipt, row.reason || ''].filter(Boolean).join(' · ')}</span>
-                  <ChevronDown className={`h-3 w-3 shrink-0 text-gray-300 transition-transform ${expanded ? 'rotate-180' : ''}`} />
-                </button>
-                {expanded ? (
-                  <div className="mt-0.5 rounded-lg bg-gray-100/70 px-2.5 py-1.5 text-[11px] dark:bg-gray-800/40">
-                    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-                      <dt className="text-gray-400">{tr('date', 'Date')}</dt>
-                      <dd className="text-gray-700 dark:text-gray-200">{fmtDateTime24(row.created_at)}</dd>
-                      <dt className="text-gray-400">{tr('label_change', 'Change')}</dt>
-                      <dd className={`font-semibold ${row.signed_quantity > 0 ? 'text-green-600 dark:text-green-300' : row.signed_quantity < 0 ? 'text-red-600 dark:text-red-300' : 'text-gray-600'}`}>{signed(row)} {typeLabel}</dd>
-                      <dt className="text-gray-400">{tr('before_after', 'Before → After')}</dt>
-                      <dd className="tabular-nums text-gray-700 dark:text-gray-200">{row.before_qty} → {row.after_qty}</dd>
-                      {batchLabel ? (<><dt className="text-gray-400">{tr('batch', 'Received date')}</dt><dd className="text-amber-700 dark:text-amber-300">{batchLabel}</dd></>) : null}
-                      {source ? (<><dt className="text-gray-400">{tr('source', 'Source')}</dt><dd className="text-gray-700 dark:text-gray-200">{source}</dd></>) : null}
-                      {revertsId != null ? (<><dt className="text-gray-400">{tr('revert', 'Revert')}</dt><dd data-revert-links="true">{linkTo(revertsId, tr('movement_reverts_link', 'Reverts #{id}').replace('{id}', String(revertsId)))}</dd></>) : null}
-                      {revertedById != null ? (<><dt className="text-gray-400">{tr('movement_reverted_chip', 'Reverted')}</dt><dd data-revert-links="true">{linkTo(revertedById, tr('movement_reverted_by_link', 'Reverted by #{id}').replace('{id}', String(revertedById)))}</dd></>) : null}
-                      {row.reason ? (<><dt className="text-gray-400">{tr('reason', 'Reason')}</dt><dd className="text-gray-700 dark:text-gray-200">{row.reason}</dd></>) : null}
-                    </dl>
-                  </div>
-                ) : null}
-              </div>
-            )
-          })}
-          {!movements.length ? <p className="py-2 text-center text-gray-400">{tr('no_data_found', 'No data found')}</p> : null}
-          {movements.length < movementsTotal ? (
-            <button
-              type="button"
-              onClick={() => void loadMoreMovements()}
-              disabled={movementsLoadingMore}
-              className="w-full rounded-lg border border-dashed border-gray-200 py-1.5 text-center text-xs text-gray-500 transition hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-400 dark:hover:bg-gray-800"
-            >
-              {movementsLoadingMore
-                ? `${tr('loading', 'Loading')}...`
-                : `${tr('load_more', 'Load more')} (${movements.length}/${movementsTotal})`}
-            </button>
-          ) : null}
-        </>
-      )}
-    </div>
-  )
+  const branchPick = serverBranches ? <BranchPick branches={branches} value={branchChoice} onChange={setBranchChoice} t={t} /> : null
 
   const salesBody: ReactNode = (
     <div>
-      <ChipRail label={tr('sales', 'Sales')} className="mb-1.5">
-        <RailChip selected={salesMode === 'by_day'} onClick={() => setSalesMode('by_day')}>{tr('daily', 'Daily')}</RailChip>
-        <RailChip selected={salesMode === 'by_month'} onClick={() => setSalesMode('by_month')}>{tr('monthly', 'Monthly')}</RailChip>
-      </ChipRail>
+      {/* The branch choice shares the Daily / Monthly row. */}
+      <div className="mb-1.5 flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <ChipRail label={tr('sales', 'Sales')}>
+            <RailChip selected={salesMode === 'by_day'} onClick={() => setSalesMode('by_day')}>{tr('daily', 'Daily')}</RailChip>
+            <RailChip selected={salesMode === 'by_month'} onClick={() => setSalesMode('by_month')}>{tr('monthly', 'Monthly')}</RailChip>
+          </ChipRail>
+        </div>
+        {branchPick}
+      </div>
       <div className="space-y-1">
         {salesRows.map((row) => {
           const apiMode = salesMode === 'by_month' ? 'month' : 'day'
-          const key = `${apiMode}:${row.period}`
+          const key = `${branchIds}|${apiMode}:${row.period}`
           const open = openSalesKey === key
           const drill = salesDrill[key]
           return (
@@ -484,8 +363,8 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
         </div>
       ) : null}
       {(report?.suppliers || []).map((supplier) => {
-        const open = openSupplierKey === supplier.supplier_key
-        const drill = supplierDrill[supplier.supplier_key]
+        const open = openSupplierKey === `${branchIds}|${supplier.supplier_key}`
+        const drill = supplierDrill[`${branchIds}|${supplier.supplier_key}`]
         return (
           <div key={supplier.supplier_key}>
             {/* Click a supplier to open the lots it delivered for THIS product. */}
@@ -535,20 +414,22 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
     </div>
   )
 
-  const floats: Record<Exclude<OpenSection, null>, { title: string; count: number; body: ReactNode }> = {
-    movements: { title: tr('stock_change_ledger', 'Stock Changes'), count: movementsTotal, body: movementsBody },
-    sales: { title: tr('sales', 'Sales'), count: salesTxCount, body: salesBody },
-    suppliers: { title: tr('suppliers', 'Suppliers'), count: suppliersCount, body: suppliersBody },
+  const stockRecordsLabel = tr('stock_records', 'Stock records')
+  const floats: Record<Exclude<OpenSection, null>, { title: string; count: number; body: ReactNode; pick: ReactNode }> = {
+    movements: { title: stockRecordsLabel, count: records.count, pick: branchPick, body: <StockRecordsList data={records} t={t} fmtUSD={fmtUSD} fmtKHR={fmtKHR} canViewCosts={canViewCosts} /> },
+    sales: { title: tr('sales', 'Sales'), count: salesTxCount, pick: null, body: salesBody },
+    suppliers: { title: tr('suppliers', 'Suppliers'), count: suppliersCount, pick: branchPick, body: suppliersBody },
   }
   const active = openSection ? floats[openSection] : null
+  const error = loadError || (openSection === 'movements' ? '' : records.error)
 
   return (
     <div className="flex flex-wrap gap-1.5">
       {leadingPills}
-      <Pill section="movements" label={tr('stock_change_ledger', 'Stock Changes')} count={movementsTotal} loading={movementsLoading} />
-      <Pill section="sales" label={tr('sales', 'Sales')} count={salesTxCount} loading={reportLoading} />
-      {canViewSupplier(user) ? <Pill section="suppliers" label={tr('suppliers', 'Suppliers')} count={suppliersCount} loading={reportLoading} /> : null}
-      {loadError ? <p role="alert" className="ui-error basis-full"><Sentences text={loadError} /></p> : null}
+      {history || audit ? <Pill section="movements" label={stockRecordsLabel} count={history ? records.total : 0} loading={history && records.movements === null} /> : null}
+      {history ? <Pill section="sales" label={tr('sales', 'Sales')} count={salesTxCount} loading={reportLoading} /> : null}
+      {history && canViewSupplier(user) ? <Pill section="suppliers" label={tr('suppliers', 'Suppliers')} count={suppliersCount} loading={reportLoading} /> : null}
+      {error ? <p role="alert" className="ui-error basis-full"><Sentences text={error} /></p> : null}
 
       {active && typeof document !== 'undefined' ? createPortal((
         <div
@@ -563,13 +444,14 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, lea
                 the product barcode beneath it for context, tighter padding than
                 the old p-4 so the header stops eating the pane. */}
             <div className="flex items-center justify-between gap-2 border-b border-gray-200 px-3 py-1.5 dark:border-gray-700">
-              <div className="min-w-0">
-                <p className="detail-scroll-text text-xs font-semibold text-gray-900 dark:text-white">
+              <div className="min-w-0 flex-1">
+                <p className="detail-scroll-text text-xs font-semibold leading-relaxed text-gray-900 dark:text-white">
                   {active.title}
                   {active.count > 0 ? <span className="ml-1 font-normal text-gray-400">({active.count})</span> : null}
                 </p>
                 {barcode ? <p className="detail-scroll-text font-mono text-[10px] leading-tight text-gray-400">{barcode}</p> : null}
               </div>
+              {active.pick}
               <button
                 type="button"
                 onClick={() => setOpenSection(null)}

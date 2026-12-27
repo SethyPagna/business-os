@@ -259,18 +259,18 @@ runTest('footer: one row, exactly one labelled button (Edit)', () => {
   assert.ok(/flex-wrap/.test(shipped.row) && shipped.labelled === 3, 'control: the shipped footer wrapped three labelled buttons')
 })
 
-runTest('links row: Received dates and Records lead the report chips in one wrapping row', () => {
+runTest('links row: Received dates leads the report chips in one wrapping row, with no separate Records chip', () => {
   assert.match(sheet, /leadingPills=\{leadingPills\}/)
-  assert.ok(sheet.indexOf("T('batches', 'Received dates')") < sheet.indexOf('data-product-field-history'), 'Received dates, then Records')
-  assert.match(sheet, /canReadFieldHistory && productId > 0/, 'Records keeps its audit_log full gate')
+  assert.doesNotMatch(sheet, /data-product-field-history|field_history/, 'the edits are part of Stock records')
+  assert.match(sheet, /canReadFieldHistory && productId > 0/, 'the edits keep their audit_log full gate')
   const root = report.indexOf('<div className="flex flex-wrap gap-1.5">\n      {leadingPills}')
   assert.ok(root > 0 && root < report.indexOf('<Pill section="movements"'), 'the report renders the leading chips first inside its own wrapping root')
-  assert.match(report, /basis-full[^"]*"><Sentences text=\{loadError\} \/>/, 'a load error takes its own line')
+  assert.match(report, /basis-full[^"]*"><Sentences text=\{error\} \/>/, 'a load error takes its own line')
   assert.doesNotMatch(report, /ChevronRight/, 'chips carry no chevron')
   // Content-sized chips, bounded by the row; a label longer than the row scrolls inside its chip.
   const chip = "const LINK_CHIP = 'inline-flex h-8 max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs transition-colors'"
   assert.ok(report.includes(chip) && sheet.includes(chip), 'one chip shape on both sides')
-  assert.match(report, /<span className="detail-scroll-text min-w-0">\{label\}<\/span>/)
+  assert.match(report, /<span className="detail-scroll-text min-w-0 leading-relaxed">\{label\}<\/span>/)
 })
 
 // ---- CSS and packs -------------------------------------------------------
