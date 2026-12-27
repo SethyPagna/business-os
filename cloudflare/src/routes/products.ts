@@ -4707,12 +4707,8 @@ export async function foldDuplicateProductInto(
   // product_id both read the keeper id -- a true statement: the merchandise,
   // now identified as the keeper, moved between those two branches.
   //
-  // The one case that STAYS refused: a REVERSED (undone) transfer
-  // (transfer_operation_receipts.replay_state <> 'applied'). A reversed
-  // transfer's live branch_stock/batches no longer necessarily reflect what
-  // its allocations_json describes -- silently repointing product identity
-  // there would paper over a reconciliation gap a human should look at
-  // directly, not something a merge should resolve as a side effect.
+  // An undone transfer is rewritten the same way: its stock is back where it was. Only its Redo is refused while the
+  // merge stands (replayTransferOperation). Any other state stays refused.
   const transferMemberRows = await db.prepare(`
     SELECT m.receipt_id, m.ordinal, m.source_product_id, m.destination_product_id, r.replay_state
     FROM transfer_operation_members m
@@ -4721,8 +4717,8 @@ export async function foldDuplicateProductInto(
   `).all<{ receipt_id: number; ordinal: number; source_product_id: number; destination_product_id: number; replay_state: string }>({ keeper: canonical.id, duplicate: dup.id })
   const transferredSides = transferMemberRows.filter((row) => row.source_product_id === dup.id || row.destination_product_id === dup.id)
     .map((row) => ({ receiptId: row.receipt_id, ordinal: row.ordinal, source: row.source_product_id === dup.id, destination: row.destination_product_id === dup.id }))
-  if (transferMemberRows.some((row) => String(row.replay_state) !== 'applied')) {
-    throw new Error('merge_state_conflict: Product has a reversed transfer pending reconciliation and cannot be merged yet.')
+  if (transferMemberRows.some((row) => !['applied', 'reversed'].includes(String(row.replay_state)))) {
+    throw new Error('merge_state_conflict: Product has a transfer pending reconciliation and cannot be merged yet.')
   }
   // Every product_batches lot this transfer's allocations_json names (on
   // either side) -- only these are blocked by transfer_batch_identity_update
@@ -6106,15 +6102,11 @@ function leadingZeroScopeAtomicAssertions(
     )) THEN 1 ELSE json_extract('', '$') END AS leading_zero_product_guard`,
     params: { rows: JSON.stringify(productState) },
   }, {
-    // Transfer-aware (see foldDuplicateProductInto's header comment): a
-    // product referenced by a committed, still-APPLIED transfer no longer
-    // fails this guard -- foldDuplicateProductInto rewrites that provenance
-    // onto the keeper itself. Only a REVERSED (undone) transfer still blocks
-    // the leading-zero approved-plan path, same carve-out as the direct fold.
+    // Transfer-aware, as the direct fold: an applied or undone transfer is rewritten onto the keeper; any other state blocks.
     sql: `SELECT CASE WHEN
       NOT EXISTS(SELECT 1 FROM transfer_operation_members m JOIN transfer_operation_receipts r ON r.id=m.receipt_id
         WHERE (m.source_product_id IN (@keeper,@duplicate) OR m.destination_product_id IN (@keeper,@duplicate))
-          AND r.replay_state<>'applied')
+          AND r.replay_state NOT IN ('applied','reversed'))
       THEN 1 ELSE json_extract('', '$') END AS leading_zero_authority_guard`,
     params: { keeper: group.canonical.id, duplicate: duplicate.id },
   },

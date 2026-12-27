@@ -359,6 +359,11 @@ export async function replayTransferOperation(env: Env, user: SessionUser, direc
   if (operation.generation !== generation || payload.generation !== generation || operation.replay_state !== oldState) throw new TransferConflictError('This transfer generation is stale. Refresh its history.')
   const members = await db.prepare(`SELECT * FROM transfer_operation_members WHERE receipt_id=@receipt ORDER BY ordinal`).all<Member>({ receipt: operation.id })
   if (!members.length) throw new TransferConflictError('This transfer has no exact allocation mapping.')
+  // A merge gives the record the kept product's id; the picture taken at the transfer keeps its own.
+  if (direction === 'redo' && members.some(member => Number(JSON.parse(member.source_snapshot).id) !== Number(member.source_product_id)
+    || Number(JSON.parse(member.destination_snapshot).id) !== Number(member.destination_product_id))) {
+    throw new TransferConflictError('These products were merged, so this transfer cannot be redone. Undo the merge first.')
+  }
   const params = { operation: payload.operation_id, history: historyId, generation, next: generation+1, oldState, target, status: direction === 'undo' ? 'redoable' : 'undoable', previousStatus: direction === 'undo' ? 'undoable' : 'redoable', payload: JSON.stringify(payload) }
   const statements: Statement[] = [canonicalTransferAuthorityGuardStatement(members[0].source_branch_id, members[0].destination_branch_id),
     assert(`EXISTS(SELECT 1 FROM transfer_operation_receipts r JOIN action_history h ON h.id=r.action_history_id
