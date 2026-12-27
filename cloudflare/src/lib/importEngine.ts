@@ -3248,6 +3248,7 @@ export async function planInventoryImportReceiptGroups(
   db: D1Compat,
   results: ImportRowResult[],
   rowGuardStatement: (rowNumber: number) => { sql: string; params: Record<string, unknown> },
+  noteActor?: { id: number | null; name: string | null },
 ): Promise<Array<Array<{ sql: string; params: Record<string, unknown> }>>> {
   if (!results.length) return []
   type Lot = ReceiptLotCandidate & { received_cost_usd: number | null }
@@ -3287,7 +3288,8 @@ export async function planInventoryImportReceiptGroups(
     const reservedBatchId = existing ? undefined : ++nextId
     const plan = planReceiveBatchStock({
       productId, branchId: Number(data.branch_id), quantity: Number(data.quantity),
-      receivedDate, notes: String(data.reason || 'import'), unitCostUsd: cost,
+      // A sheet without a reason has no words of its own: it never replaces the note of a received date that exists.
+      receivedDate, notes: existing && String(data.reason || 'import') === 'import' ? null : String(data.reason || 'import'), noteActor, unitCostUsd: cost,
       receiptLotTarget: target, reservedBatchId,
       receiptCostPreimage: { batchExists: !!existing, receivedCostUsd: existing?.received_cost_usd ?? null },
     })
@@ -7937,7 +7939,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
     } else if (job.type === 'inventory') {
       const receiptRows = actionable.filter(row => (row.data as Record<string, unknown>).inventory_receipt_plan_version === INVENTORY_RECEIPT_PLAN_VERSION
         && !appliedRowGuards.has(`row:${row.rowNumber}`))
-      guardedGroups.push(...await planInventoryImportReceiptGroups(db, receiptRows, rowGuardStatement))
+      guardedGroups.push(...await planInventoryImportReceiptGroups(db, receiptRows, rowGuardStatement, importCostActor))
       // Remove / Set / legacy rows: each row's redelivery guard and movement in
       // the same atomic group as the lot, branch and product writes, planned
       // above (planInventoryImportStockGroups). A guarded row composes nothing.
