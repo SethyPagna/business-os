@@ -1,0 +1,83 @@
+import { botIdFromToken, isUsableSecret, parseWebhookCidrs, webhookSecretConfigured, type PortalTelegramEnv } from './portalTelegramToken'
+import { getPlanLimits } from './planTier'
+import { governorCounter } from './readBudgetCount'
+import type { D1Compat } from './db'
+import type { Env } from '../index'
+
+// G38 S3c: "is Telegram sign-in available", and the per-isolate memo of its switch.
+// Design: AMEND-g38-lean-writes-1.2 sections 2.9, 8.1 and 8.3. Nothing imports this file until S3e mounts the routes.
+// Only the exact text 'true' turns the switch on (ruling, wave 2).
+
+export const TELEGRAM_SIGNIN_SWITCH_KEY = 'customer_portal_telegram_signin_enabled'
+
+// S-G1 (section 7): the one read the gate does.
+const GATE_SQL = "SELECT value FROM settings WHERE key = 'customer_portal_telegram_signin_enabled'"
+
+export type PortalTelegramGate = { enabled: boolean }
+
+const GATE_OFF: PortalTelegramGate = { enabled: false }
+
+type GateDb = Pick<D1Compat, 'prepare'>
+
+type Memo = { value: PortalTelegramGate; at: number; graceUsed: boolean }
+let memo: Memo | null = null
+
+export function resetPortalTelegramGateMemo(): void {
+  memo = null
+}
+
+// One S-G1 per memo period per isolate, once a value has resolved. A failed read keeps the previous value for one more period; with no previous
+// value, or after that one period, the switch counts as off.
+export async function readPortalTelegramGate(env: PortalTelegramEnv, db: GateDb, nowMs: number = Date.now()): Promise<PortalTelegramGate> {
+  const periodMs = getPlanLimits(env).portalTelegramGateMemoSeconds * 1000
+  if (memo && nowMs >= memo.at && nowMs - memo.at < periodMs) return memo.value
+  // Only a resolved value is shared between requests. A read in flight belongs to the request that started it: awaiting
+  // another request's promise can hang for good once that request answered or was cancelled (workerd), so a request that
+  // finds no fresh value runs its own S-G1.
+  // The memo object is its own version: every write makes a new one. A failure decides the grace only if the memo is still the
+  // one this request found; if another outcome landed first (a success, or a failure that already took the grace), this one changes nothing.
+  const seen = memo
+  try {
+    const row = await db.prepare(GATE_SQL).get<{ value: unknown }>()
+    const value = { enabled: row?.value === 'true' }
+    memo = { value, at: nowMs, graceUsed: false }
+    return value
+  } catch {
+    if (memo !== seen) return memo ? memo.value : GATE_OFF
+    if (memo && !memo.graceUsed) memo = { value: memo.value, at: nowMs, graceUsed: true }
+    else memo = { value: GATE_OFF, at: nowMs, graceUsed: true }
+    return memo.value
+  }
+}
+
+// On the last stage of the day's database allowance only the till's own work goes on, so new Telegram sign-ins wait for the
+// next day. The stage is what this isolate already knows (readBudgetCount.ts): no query, and an unknown stage pauses nothing.
+export function telegramSigninPaused(env: Env): boolean {
+  if (governorCounter.modeNow() !== 'on' || !getPlanLimits(env).governorEnforces) return false
+  return governorCounter.reading(env)?.zone === 'black'
+}
+
+const USERNAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{4,31}$/
+
+export function normalizeBotUsername(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const bare = value.startsWith('@') ? value.slice(1) : value
+  return USERNAME_PATTERN.test(bare) ? bare : null
+}
+
+export type TelegramSigninEnv = PortalTelegramEnv & { PORTAL_TELEGRAM_BOT_USERNAME?: string }
+
+// Everything the shop must have set up before the switch means anything (section 2.9). No default for any of them: a client
+// that sets none stays dark.
+export async function telegramSigninConfigured(env: TelegramSigninEnv): Promise<boolean> {
+  if (!(await webhookSecretConfigured(env))) return false
+  if (normalizeBotUsername(env.PORTAL_TELEGRAM_BOT_USERNAME) === null) return false
+  if (!isUsableSecret(env.PORTAL_ABUSE_HMAC_SECRET)) return false
+  if (botIdFromToken(env.PORTAL_TELEGRAM_BOT_TOKEN) === null) return false
+  if (parseWebhookCidrs(env.PORTAL_TELEGRAM_WEBHOOK_CIDRS) === null) return false
+  return true
+}
+
+export async function telegramSigninAvailable(env: TelegramSigninEnv, gate: PortalTelegramGate): Promise<boolean> {
+  return gate?.enabled === true && (await telegramSigninConfigured(env))
+}
