@@ -275,7 +275,7 @@ import {
 } from '../lib/productWrites'
 import { actorSnapshot, actorId } from '../lib/actorSnapshot'
 import { branchRedirectTarget } from '../lib/branchRedirectWrite'
-import { createProductWithInitialStock, productCreateDestination, productCreateErrorResponse, prepareProductMoneyWrite, readProductMoneyPlan, ProductMoneyWriteError, PRODUCT_MONEY_PLAN, PRODUCT_MONEY_VERSION, keepProductEditChanges, productFieldClashes, productClashSentence, keepRestorableProductFields, seenFromOwnLastEdit, productEditIsCovered, sameProductValue, type ProductFieldChange } from '../lib/productWrites'
+import { createProductWithInitialStock, productCreateDestination, productCreateErrorResponse, prepareProductMoneyWrite, readProductMoneyPlan, ProductMoneyWriteError, PRODUCT_MONEY_PLAN, PRODUCT_MONEY_VERSION, keepProductEditChanges, productFieldClashes, productClashSentence, keepRestorableProductFields, seenFromOwnLastEdit, productEditIsCovered, sameProductValue, PRODUCT_EDIT_PAIRS,type ProductFieldChange } from '../lib/productWrites'
 export {
   PRODUCT_SKIP_KEYS, nowIso, tableColumns, clampNegativeStockQuantity,
   cleanPayload, insertRow, updateRow, syncProductImageGallery, defaultBranchId,
@@ -3382,10 +3382,9 @@ app.put('/:id', async (c) => {
         const productColumns = await tableColumns(c.env, 'products')
         const typed: Record<string, unknown> = Object.fromEntries(Object.entries(body)
           .filter(([field, value]) => !productColumns.has(field) || !editedBefore || !sameProductValue(value, editedBefore[field], field)))
-        // A price goes with its riel twin.
-        for (const price of ['selling_price', 'wholesale_price']) {
-          const twins = [`${price}_usd`, `${price}_khr`]
-          if (twins.some((field) => field in typed)) for (const field of twins) if (field in body) typed[field] = body[field]
+        // A price goes with its riel twin, and a discount is one thing: one field typed brings all of it.
+        for (const group of PRODUCT_EDIT_PAIRS.filter(([first]) => /^(selling|wholesale|discount)_/.test(first))) {
+          if (group.some((field) => field in typed)) for (const field of group) if (field in body) typed[field] = body[field]
         }
         if (await foldSurvivorPriceChangeDenied(c.env, user, duplicate.id, typed)) return c.json(PRODUCT_DISCOUNT_PRICE_REFUSAL, 403)
         const typedMergePrices = Object.fromEntries(PRODUCT_DEFAULT_PRICE_FIELDS.filter((field) => field in typed && Number.isFinite(Number(typed[field] ?? NaN)))

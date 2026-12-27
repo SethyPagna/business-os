@@ -213,7 +213,7 @@ export function hasProductMoneyPolicy(body: unknown): boolean {
 // `seen` = the value each field had when the person opened the product.
 export type ProductFieldChange = { field: string; from: unknown; to: unknown }
 // Fields that are one thing: one of a group changed keeps all of it, and an Undo puts back all of it or none.
-const PRODUCT_EDIT_PAIRS = [['category', 'categories'], ['brand', 'brands'], ['image_path', 'image_gallery'],
+export const PRODUCT_EDIT_PAIRS = [['category', 'categories'], ['brand', 'brands'], ['image_path', 'image_gallery'],
   ['discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_starts_at', 'discount_ends_at'],
   ['selling_price_usd', 'selling_price_khr'], ['wholesale_price_usd', 'wholesale_price_khr'],
   ['cost_price_usd', 'purchase_price_usd'], ['cost_price_khr', 'purchase_price_khr']]

@@ -177,6 +177,19 @@ const cases = {
     assert.equal(again.status, 200, JSON.stringify(again.json))
     assert.deepEqual([row(edited).name, row(edited).barcode, row(edited).is_active], [opened.name, opened.barcode, 1])
   },
+  async mergeDiscountWhole() {
+    // P-4: one discount field typed in the merging edit brings the whole discount, so the till gives what the form showed.
+    for (const keptHas of ['discount_enabled=0', "discount_enabled=1, discount_type='fixed', discount_amount_usd=2"]) {
+      const kept = product(), edited = product()
+      seedStockFixture(raw, () => run(`UPDATE products SET stock_quantity=0 WHERE id IN (${kept},${edited})`))
+      seedStockFixture(raw, () => run(`UPDATE products SET discount_enabled=1, discount_percent=10 WHERE id=${edited}`))
+      seedStockFixture(raw, () => run(`UPDATE products SET ${keptHas} WHERE id=${kept}`))
+      const opened = open(edited), target = row(kept)
+      const res = await put(edited, form(opened, { name: target.name, barcode: target.barcode, discount_percent: 20 }))
+      assert.equal(res.status, 200, JSON.stringify(res.json))
+      assert.deepEqual([row(kept).discount_enabled, row(kept).discount_type, row(kept).discount_percent, row(kept).discount_amount_usd], [1, 'percent', 20, 0], keptHas)
+    }
+  },
   async mergeUndoBarcodeTaken() {
     // Another product took the old barcode since: the Undo is refused, never two products with one barcode.
     const kept = product(), edited = product(), later = product()
