@@ -8,13 +8,33 @@ import { createHarness, propsOf, type MemoryNode, type MountedSurface } from './
 
 const ssr = (import.meta as { env?: { SSR?: boolean } }).env?.SSR
 let useStockKindNoteDialog: typeof import('../src/components/inventory/useStockKindNoteDialog.tsx').useStockKindNoteDialog
-if (ssr) ({ useStockKindNoteDialog } = await import('../src/components/inventory/useStockKindNoteDialog.tsx'))
+let StockKindNote: unknown, ResolveModal: unknown
+if (ssr) {
+  ({ useStockKindNoteDialog } = await import('../src/components/inventory/useStockKindNoteDialog.tsx'))
+  StockKindNote = (await import('../src/components/inventory/StockKindNote.tsx')).default
+  ResolveModal = (await import('../src/components/shared/ResolveModal.tsx')).default
+}
 
 export function AskingPage({ tr, initial }: { tr: (key: string, fallback?: string) => string; initial?: { kind: 'lost'; note: string } }) {
   const { askStockKindNote, stockKindNoteDialog } = useStockKindNoteDialog(tr)
   const [answer, setAnswer] = useState('not asked')
   const ask = () => { void askStockKindNote({ title: 'Set No Stock', items: [{ label: 'Quantity', value: '14 → 0' }], confirmLabel: 'Set No Stock now', initial }).then((given) => setAnswer(JSON.stringify(given))) }
   return createElement('div', null, createElement('button', { onClick: ask }, 'Ask'), createElement('output', { 'data-answer': '' }, answer), stockKindNoteDialog)
+}
+
+type Words = { kind: string; note: string }
+export function ResolvingPage({ tr, written }: { tr: (key: string, fallback?: string) => string; written: unknown[] }) {
+  const [adapter] = useState(() => ({
+    load: async () => ({}), initialSelection: () => ({ selection: {}, columns: {} }), isStale: () => false,
+    columns: () => ['1', '2'].map((id) => ({ id, title: `Serum ${id}`, disposition: 'include', dispositions: ['include'] })),
+    rows: () => [{ key: 'stock', label: 'Stock', kind: 'computed', cells: { 1: { text: '3' }, 2: { text: '4' } }, final: { text: '3' }, identical: false }],
+    review: async () => ({ changes: [], token: { request: 'frozen' }, undoable: true, question: {
+      initial: { kind: '', note: '' }, missing: (value: unknown) => !(value as Words).kind || !(value as Words).note, answered: (token: object, value: unknown) => ({ ...token, words: value }),
+      render: (props: object) => createElement(StockKindNote as never, { ...props, asks: 'kind-note', offers: ['broken', 'lost'], tr } as never),
+    } }),
+    apply: async (token: unknown) => { written.push(token); return { after: [], done: 1, total: 1 } },
+  }))
+  return createElement(ResolveModal as never, { title: 'Serum', adapter, onClose() {} })
 }
 
 if (!ssr) {
@@ -80,6 +100,30 @@ if (!ssr) {
       assert.match(hook, /mergePossiblySameProducts\(keeper\.id, other\.id, answer\.choice, undefined, answer\.costReview, answer\.removal\)/, 'and the words go out with the merge')
     }
     console.log('PASS a merge that removes stock asks Broken or Lost and a note')
+
+    {
+      // The resolve window with an adapter whose review asks the two fields, as the product one does (productResolveAdapter.test.ts).
+      const written: unknown[] = []
+      const surface = await harness.mount({ component: '../tests/stockKindShortConfirms.test.ts', exportName: 'ResolvingPage', props: { tr, written }, app, doubles: {} })
+      await surface.waitFor(() => surface.findAll((node) => node.tagName === 'BUTTON' && node.textContent === en.resolve).length === 1, 'the grid')
+      const review = async () => { await surface.click(surface.button(en.resolve)); await surface.waitFor(() => surface.text().includes(en.resolve_confirm_title), 'the review') }
+      const write = () => surface.click(surface.findAll((node) => node.tagName === 'BUTTON' && node.textContent === en.resolve).at(-1)!)
+      await review()
+      assert.deepEqual(kinds(surface), ['broken', 'lost'])
+      await write()
+      assert.deepEqual([written.length, says(surface, 'stock_kind_required_loss')], [0, true], 'nothing is written without them')
+      await choose(surface, 'lost'); await surface.type(note(surface), 'Not found')
+      await surface.click(surface.button(en.back))
+      await review()
+      assert.equal(propsOf(note(surface)).value, 'Not found', 'Back and review again keeps the words')
+      await write()
+      await surface.waitFor(() => written.length === 1, 'the write')
+      assert.deepEqual(written, [{ request: 'frozen', words: { kind: 'lost', note: 'Not found' } }])
+      await surface.unmount()
+      const tab = readFileSync(new URL('../src/components/products/ProductDuplicatesTab.tsx', import.meta.url), 'utf8')
+      assert.match(tab, /removalFields: \(fields\) => <StockKindNote \{\.\.\.fields\} asks="kind-note" offers=\{LOSS_STOCK_KINDS\}/, 'the Duplicates tab gives the product adapter the shared fields')
+    }
+    console.log('PASS Resolve asks them beside its review, and keeps them over Back')
 
     {
       const sent: Array<Record<string, unknown>> = [], notices: string[] = []
