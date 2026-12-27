@@ -9,6 +9,13 @@ export function driveCopiesToChoose(job: { status?: string; code?: string; files
   return job?.status === 'failed' && job.code === 'drive_copy_choice_needed' && Array.isArray(job.files) && job.files.length ? job.files : null
 }
 
+/** The sentence for a prepared copy: it says so when the copy is not surely this shop's, for the restore window shows only a file name. */
+export function driveCopyReadyText(shop: unknown, copy: Copy): string {
+  const ready = copy('drive_restore_stage_complete', 'Drive backup staged and validated')
+  if (shop !== 'other' && shop !== 'unknown') return ready
+  return `${ready}: ${shop === 'other' ? copy('drive_copy_other_shop', 'Another shop') : copy('drive_copy_unknown_shop', 'Shop not known')}`
+}
+
 function sizeText(bytes: number): string {
   if (!(bytes > 0)) return '—'
   const mb = bytes / 1024 / 1024

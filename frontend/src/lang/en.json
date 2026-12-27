@@ -6638,6 +6638,7 @@
   "drive_copy_other_shop": "Another shop",
   "drive_copy_unknown_shop": "Shop not known",
   "drive_copy_prepare": "Prepare",
+  "drive_copy_busy": "Another copy is being prepared. Try again when it is done.",
   "drive_restore_stage": "Stage latest for restore",
   "drive_restore_stage_complete": "Drive backup staged and validated",
   "drive_restore_stage_failed": "Drive restore staging failed",

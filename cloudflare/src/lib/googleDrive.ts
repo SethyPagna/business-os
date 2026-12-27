@@ -470,11 +470,12 @@ export async function pushBackupToDrive(env: Env): Promise<{ success: boolean; e
     if (!backup) throw new Error('No finalized R2 backup is available to mirror yet.')
     const fileName = backup.name || `backup-${Date.now()}.json`
     const mark = driveShopMark(env)
-    const ownKeys = new Set(backups.map((item) => item.key))
+    const ownBackups = new Map(backups.map((item) => [item.key, item.size]))
     const existingFiles = await listDriveBackups(token, folderId)
-    const existing = existingFiles.find((file) => file.appProperties?.backupKey === backup.key && file.appProperties?.status === 'finalized' && driveCopyShop(file, mark, ownKeys) === 'this')
+    const existing = existingFiles.find((file) => file.appProperties?.backupKey === backup.key && file.appProperties?.status === 'finalized' && driveCopyShop(file, mark, ownBackups) === 'this'
+      && sameSize(file, backup.size))
     if (existing) {
-      await pruneDriveBackups(token, existingFiles, DRIVE_BACKUP_KEEP, mark, ownKeys)
+      await pruneDriveBackups(token, existingFiles, DRIVE_BACKUP_KEEP, mark, ownBackups)
       await setSettings(env, [['drive_sync_last_synced_at', new Date().toISOString()], ['drive_sync_last_backup_key', driveSyncMarker(settings.drive_sync_account_email, folderId, backup.key)], ['drive_sync_last_error', driveStaleSkipMessage(skippedStale, backup)]])
       return { success: true, fileId: existing.id, fileName }
     }
@@ -525,7 +526,7 @@ export async function pushBackupToDrive(env: Env): Promise<{ success: boolean; e
     if (!uploadRes.ok || !uploaded.id) throw new Error(typeof uploaded.error === 'string' ? uploaded.error : 'Google Drive upload failed.')
     if (uploaded.size && Number(uploaded.size) !== object.size) throw new Error('Google Drive upload size verification failed.')
 
-    await pruneDriveBackups(token, [{ id: uploaded.id, appProperties: metadata.appProperties }, ...existingFiles], DRIVE_BACKUP_KEEP, mark, ownKeys)
+    await pruneDriveBackups(token, [{ id: uploaded.id, size: String(object.size), mimeType: driveContentType, appProperties: metadata.appProperties }, ...existingFiles], DRIVE_BACKUP_KEEP, mark, ownBackups)
     await setSettings(env, [['drive_sync_last_synced_at', new Date().toISOString()], ['drive_sync_last_backup_key', driveSyncMarker(settings.drive_sync_account_email, folderId, backup.key)], ['drive_sync_last_error', driveStaleSkipMessage(skippedStale, backup)]])
     return { success: true, fileId: uploaded.id, fileName: driveFileName }
   } catch (error) {
@@ -685,11 +686,19 @@ export function driveShopMark(env: Env): string {
 
 export type DriveCopyShop = 'this' | 'other' | 'unknown'
 
-// A copy made before the marks is ours while our own storage lists its backup.
-function driveCopyShop(file: DriveBackupFile, mark: string, ownKeys: ReadonlySet<string>): DriveCopyShop {
+/** Backup key to size, as our own storage lists them. */
+type OwnBackups = ReadonlyMap<string, number>
+
+// The copy is the stored backup byte for byte.
+const sameSize = (file: DriveBackupFile, size: number | undefined) => !file.size || Number(file.size) === size
+
+// A copy made before the marks is ours while our own storage lists its backup: two shops can make one in the same second, so
+// the name alone does not say it.
+function driveCopyShop(file: DriveBackupFile, mark: string, ownBackups: OwnBackups): DriveCopyShop {
   const marked = trim(file.appProperties?.shop)
   if (marked) return marked === mark ? 'this' : 'other'
-  return ownKeys.has(trim(file.appProperties?.backupKey)) ? 'this' : 'unknown'
+  const key = trim(file.appProperties?.backupKey)
+  return ownBackups.has(key) && sameSize(file, ownBackups.get(key)) ? 'this' : 'unknown'
 }
 
 async function listDriveBackups(token: string, folderId: string): Promise<DriveBackupFile[]> {
@@ -719,6 +728,7 @@ export type DriveRestoreStageResult = {
   driveFileId: string
   driveFileName: string
   originalBackupKey: string
+  shop: DriveCopyShop
   size: number
   reused: boolean
   manifestOnly: true
@@ -763,7 +773,17 @@ export class DriveCopyChoiceNeeded extends Error {
 // on top of the real ones.
 const DRIVE_MUCH_SMALLER_SHARE = 0.5
 
-function chooseDriveCopy(files: DriveBackupFile[], fileId: string, mark: string, ownKeys: ReadonlySet<string>): DriveBackupFile {
+// A backup packs to between a fifth and a twentieth of its plain text, so a packed and a plain copy are only told apart when no
+// packing could explain the difference.
+function isMuchSmaller(file: DriveBackupFile, other: DriveBackupFile): boolean {
+  const packed = isGzipMime(file.mimeType)
+  const otherPacked = isGzipMime(other.mimeType)
+  const atMost = Number(file.size || 0) * (packed && !otherPacked ? 20 : 1)
+  const atLeast = Number(other.size || 0) * (otherPacked && !packed ? 5 : 1)
+  return atMost < atLeast * DRIVE_MUCH_SMALLER_SHARE
+}
+
+function chooseDriveCopy(files: DriveBackupFile[], fileId: string, mark: string, ownBackups: OwnBackups): DriveBackupFile {
   const copies = files.filter((candidate) => {
     const properties = candidate.appProperties || {}
     return properties.businessOsBackup === 'true'
@@ -779,10 +799,8 @@ function chooseDriveCopy(files: DriveBackupFile[], fileId: string, mark: string,
     return chosen
   }
   const [newest, ...older] = copies
-  const ours = driveCopyShop(newest, mark, ownKeys) === 'this'
-  // Compressed and plain copies of the same data differ many times in size.
-  const muchSmaller = older.some((candidate) => isGzipMime(candidate.mimeType) === isGzipMime(newest.mimeType)
-    && Number(newest.size || 0) < Number(candidate.size || 0) * DRIVE_MUCH_SMALLER_SHARE)
+  const ours = driveCopyShop(newest, mark, ownBackups) === 'this'
+  const muchSmaller = older.some((candidate) => driveCopyShop(candidate, mark, ownBackups) !== 'other' && isMuchSmaller(newest, candidate))
   if (ours && !muchSmaller) return newest
   const why = ours ? 'is much smaller than an older one' : 'is not marked as this shop\u2019s'
   throw new DriveCopyChoiceNeeded(
@@ -792,7 +810,7 @@ function chooseDriveCopy(files: DriveBackupFile[], fileId: string, mark: string,
       name: trim(candidate.name),
       createdTime: trim(candidate.createdTime),
       size: Number(candidate.size || 0),
-      shop: driveCopyShop(candidate, mark, ownKeys),
+      shop: driveCopyShop(candidate, mark, ownBackups),
     })),
   )
 }
@@ -819,8 +837,9 @@ async function stageDriveCopy(env: Env, options: { fileId?: string }): Promise<D
   if (!folderId) throw new Error('No app-owned Google Drive backup folder is registered. Run Drive sync first.')
 
   const files = await listDriveBackups(tokenResult.token, folderId)
-  const ownKeys = new Set((await listCloudflareBackups(env)).map((item) => item.key))
-  const file = chooseDriveCopy(files, trim(options.fileId), driveShopMark(env), ownKeys)
+  const ownBackups = new Map((await listCloudflareBackups(env)).map((item) => [item.key, item.size]))
+  const file = chooseDriveCopy(files, trim(options.fileId), driveShopMark(env), ownBackups)
+  const shop = driveCopyShop(file, driveShopMark(env), ownBackups)
 
   const size = Number(file.size || 0)
   if (!Number.isSafeInteger(size) || size <= 0 || size > DRIVE_STAGED_BACKUP_MAX_BYTES) {
@@ -845,6 +864,7 @@ async function stageDriveCopy(env: Env, options: { fileId?: string }): Promise<D
         driveFileId: file.id,
         driveFileName: trim(file.name),
         originalBackupKey: String(file.appProperties?.backupKey || ''),
+        shop,
         size,
         reused: true,
         manifestOnly: true,
@@ -911,6 +931,7 @@ async function stageDriveCopy(env: Env, options: { fileId?: string }): Promise<D
     driveFileId: file.id,
     driveFileName: trim(file.name),
     originalBackupKey: String(file.appProperties?.backupKey || ''),
+    shop,
     size,
     reused: false,
     manifestOnly: true,
@@ -919,10 +940,12 @@ async function stageDriveCopy(env: Env, options: { fileId?: string }): Promise<D
 }
 
 // Only this shop's copies count and only they leave, to Drive's bin (kept
-// there for 30 days), never deleted outright.
-async function pruneDriveBackups(token: string, files: DriveBackupFile[], keep: number, mark: string, ownKeys: ReadonlySet<string>): Promise<void> {
+// there for 30 days), never deleted outright. An emptied shop uploads small
+// copies every night: the newest few that are much larger than tonight's stay.
+const DRIVE_LARGER_KEEP = 3
+async function pruneDriveBackups(token: string, files: DriveBackupFile[], keep: number, mark: string, ownBackups: OwnBackups): Promise<void> {
   const ours = files.filter((file) => file.appProperties?.businessOsBackup === 'true' && file.appProperties?.status === 'finalized'
-    && driveCopyShop(file, mark, ownKeys) === 'this')
+    && driveCopyShop(file, mark, ownBackups) === 'this')
   // One backup is one copy: a retry can overlap an upload that Drive finished late.
   const seen = new Set<string>()
   const single: DriveBackupFile[] = []
@@ -933,7 +956,8 @@ async function pruneDriveBackups(token: string, files: DriveBackupFile[], keep: 
     else single.push(file)
     seen.add(key)
   }
-  for (const file of [...single.slice(Math.max(0, keep)), ...spare]) {
+  const larger = single.filter((file) => isMuchSmaller(single[0], file)).slice(0, DRIVE_LARGER_KEEP)
+  for (const file of [...single.slice(Math.max(0, keep)).filter((candidate) => !larger.includes(candidate)), ...spare]) {
     const response = await fetchWithin(DRIVE_CALL_MS, `${DRIVE_FILES_URL}/${encodeURIComponent(file.id)}`, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },

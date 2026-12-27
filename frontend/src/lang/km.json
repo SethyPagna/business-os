@@ -6634,6 +6634,7 @@
   "drive_copy_other_shop": "ហាងផ្សេង",
   "drive_copy_unknown_shop": "មិនស្គាល់ហាង",
   "drive_copy_prepare": "រៀបចំ",
+  "drive_copy_busy": "កំពុងរៀបចំច្បាប់ចម្លងមួយផ្សេងទៀត។ សូមព្យាយាមម្ដងទៀត ពេលវាចប់។",
   "drive_restore_stage": "រៀបចំកំណែថ្មីបំផុតសម្រាប់ស្ដារ",
   "drive_restore_stage_complete": "បានរៀបចំ និងផ្ទៀងផ្ទាត់បម្រុងទុក Drive",
   "drive_restore_stage_failed": "ការរៀបចំស្ដារពី Drive បានបរាជ័យ",

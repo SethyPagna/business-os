@@ -36,7 +36,7 @@ import ActionHistoryBar from '../shared/ActionHistoryBar'
 import SectionSwitcher from '../shared/SectionSwitcher'
 import { resolveBackupSection } from '../../utils/productPlan.ts'
 import LoadingWatchdog from '../shared/LoadingWatchdog'
-import DriveCopyChoice, { driveCopiesToChoose, type DriveCopy } from './DriveCopyChoice.tsx'
+import DriveCopyChoice, { driveCopiesToChoose, driveCopyReadyText, type DriveCopy } from './DriveCopyChoice.tsx'
 import { BACKUP_RESTORE_UI_TIMEOUT_MS, clearBackupMaintenance, getBackupMaintenance, isRestoreAuditNotRecordedError, isRestoreAuditNotRecordedState, type RestoreMaintenanceState } from '../../api/systemJobs.ts'
 
 type TranslateFn = (key: string) => string
@@ -108,6 +108,7 @@ interface BackupJobMetrics {
 
 interface BackupJobResult {
   packageId?: string
+  shop?: string
   localPath?: string
   objectPrefix?: string
   manifest?: unknown
@@ -1457,7 +1458,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
               label: copy('drive_restore_stage_complete', 'Drive backup staged and validated'),
               undo_payload: { backupKey },
             })
-            notify(copy('drive_restore_stage_complete', 'Drive backup staged and validated'), 'success')
+            notify(driveCopyReadyText(job?.result?.shop, copy), 'success')
             onRestoreStaged?.(backupKey)
           },
           onError: (error, job) => {
@@ -1467,6 +1468,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
         })
       }, 0)
     } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 'drive_copy_busy') return notify(copy('drive_copy_busy', 'Another copy is being prepared. Try again when it is done.'), 'warning')
       notify(`${copy('drive_restore_stage_failed', 'Drive restore staging failed')}: ${getErrorMessage(error, copy('unknown_error', 'Unknown error'))}`, 'error')
     } finally {
       finishAction('stage-restore')

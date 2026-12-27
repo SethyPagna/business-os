@@ -137,7 +137,7 @@ const lib = load('googleDrive', {
   './planTier': { getPlanLimits: () => ({ driveStaleMirrorHours: 24 }) },
   './backup': {
     DRIVE_STAGED_BACKUP_PREFIX: 'backups/cloudflare/drive-staged-',
-    listCloudflareBackups: async () => [{ key: 'backups/cloudflare/today.json', name: 'today.json', finalized: true }],
+    listCloudflareBackups: async () => [{ key: 'backups/cloudflare/today.json', name: 'today.json', finalized: true, size: 8 }],
     inspectCloudflareBackupStream: async (stream) => { await new Response(stream).arrayBuffer(); return {} },
     validateCloudflareBackup: async () => ({ restorable: true }),
   },

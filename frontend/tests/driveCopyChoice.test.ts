@@ -13,9 +13,9 @@ const bundle = await build({
   entryPoints: [fileURLToPath(new URL('../src/components/utils-settings/DriveCopyChoice.tsx', import.meta.url))],
   bundle: true, platform: 'node', format: 'cjs', write: false, external: ['react', 'react-dom'], jsx: 'automatic',
 })
-const loaded = { exports: {} as { default: React.ComponentType<any>; driveCopiesToChoose: (job: unknown) => unknown[] | null } }
+const loaded = { exports: {} as { default: React.ComponentType<any>; driveCopiesToChoose: (job: unknown) => unknown[] | null; driveCopyReadyText: (shop: unknown, copy: (key: string) => string) => string } }
 new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(createRequire(import.meta.url), loaded, loaded.exports)
-const { default: DriveCopyChoice, driveCopiesToChoose } = loaded.exports
+const { default: DriveCopyChoice, driveCopiesToChoose, driveCopyReadyText } = loaded.exports
 
 const copies = [
   { id: 'new-1', name: 'backup-new.json', createdTime: '2026-12-26T17:00:00.000Z', size: 40_000, shop: 'unknown' },
@@ -32,6 +32,10 @@ for (const job of [null, { status: 'failed', error: 'No answer' }, { status: 'ru
 for (const language of ['en', 'km'] as const) {
   const pack = JSON.parse(read(`../src/lang/${language}.json`)) as Record<string, string>
   const copy = (key: string): string => { assert.equal(typeof pack[key], 'string', `${language}.json has no ${key}`); return pack[key] }
+  assert.ok(copy('drive_copy_busy'))
+  assert.equal(driveCopyReadyText('this', copy), pack.drive_restore_stage_complete)
+  assert.equal(driveCopyReadyText('other', copy), `${pack.drive_restore_stage_complete}: ${pack.drive_copy_other_shop}`)
+  assert.equal(driveCopyReadyText('unknown', copy), `${pack.drive_restore_stage_complete}: ${pack.drive_copy_unknown_shop}`)
   const chosen: string[] = []
   const element = React.createElement(DriveCopyChoice, { copies, copy, disabled: false, onChoose: (id: string) => chosen.push(id), onClose: () => {} })
   const html = renderToStaticMarkup(element)
@@ -47,6 +51,8 @@ for (const language of ['en', 'km'] as const) {
 const page = read('../src/components/utils-settings/Backup.tsx')
 assert.match(page, /onChoose=\{\(fileId\) => \{ void stageForRestore\(fileId\) \}\}/)
 assert.match(page, /data-testid="backup-drive-stage-restore" onClick=\{\(\) => \{ void stageForRestore\(\) \}\}/)
+assert.match(page, /notify\(driveCopyReadyText\(job\?\.result\?\.shop, copy\)/)
+assert.match(page, /code === 'drive_copy_busy'\) return notify\(copy\('drive_copy_busy'/, 'another copy is being prepared: said in the language of the screen')
 assert.match(read('../src/api/driveSync.ts'), /restore-stage\/jobs', fileId \? \{ fileId \} : \{\}/)
 assert.match(read('../src/api/methods.ts'), /queueGoogleDriveRestoreStageRequest\(fileId\)/)
 

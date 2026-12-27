@@ -224,6 +224,51 @@ check('a smaller compressed copy is not measured against an older plain one', as
   assert.equal((await lib.stageLatestDriveBackupToR2(env)).driveFileId, 'packed')
 })
 
+check('a tiny plain copy on top of packed ones is doubtful, and so is a packed one no packing explains', async () => {
+  copy('packed', { shop: SHOP, size: 8_000_000, mimeType: 'application/gzip' }).name = 'packed.json.gz'
+  copy('tiny', { shop: SHOP, size: 900 })
+  await assert.rejects(lib.stageLatestDriveBackupToR2(env), { code: 'drive_copy_choice_needed' })
+  drive = []
+  copy('plain', { shop: SHOP, size: 90_000_000 })
+  copy('tiny-packed', { shop: SHOP, size: 900, mimeType: 'application/gzip' }).name = 'tiny.json.gz'
+  await assert.rejects(lib.stageLatestDriveBackupToR2(env), { code: 'drive_copy_choice_needed' })
+})
+
+check('a small shop is not measured against the big shop that shares the folder', async () => {
+  copy('big-other', { shop: OTHER_SHOP, size: 9_000_000 })
+  copy('mine', { shop: SHOP, size: 50_000 })
+  const result = await lib.stageLatestDriveBackupToR2(env)
+  assert.deepEqual([result.driveFileId, result.shop], ['mine', 'this'])
+})
+
+check('an emptied shop does not push its last three big copies into the bin', async () => {
+  for (let day = 1; day <= 10; day += 1) copy(`full-${day}`, { shop: SHOP, size: 5_000_000 })
+  for (let night = 1; night <= 20; night += 1) {
+    ownBackups = []
+    own(`empty-${night}`, 8)
+    assert.equal((await lib.pushBackupToDrive(env)).success, true)
+    copy(`empty-${night}`, { shop: SHOP, size: 8 })
+  }
+  assert.deepEqual(kept().filter((id) => id.startsWith('full-')), ['full-8', 'full-9', 'full-10'])
+})
+
+check('once the shop is as large again, the older ones go as before', async () => {
+  for (let day = 1; day <= 3; day += 1) copy(`old-${day}`, { shop: SHOP, size: 5_000_000 })
+  for (let day = 1; day <= 10; day += 1) copy(`new-${day}`, { shop: SHOP, size: 4_000_000 })
+  own('today', 8)
+  assert.equal((await lib.pushBackupToDrive(env)).success, true)
+  assert.deepEqual(binned(), ['old-1', 'old-2', 'old-3', 'new-1'])
+})
+
+check('a copy of the same name and another size is not tonight\'s backup, and an unmarked one is left alone', async () => {
+  own('tonight', 8)
+  copy('cut-short', { shop: SHOP, key: 'backups/cloudflare/tonight.json', size: 3 })
+  copy('unmarked', { key: 'backups/cloudflare/tonight.json', size: 700 })
+  const result = await lib.pushBackupToDrive(env)
+  assert.equal(result.fileId, 'uploaded', 'uploaded again')
+  assert.deepEqual(binned(), ['cut-short'])
+})
+
 // ---- the job the page watches -----------------------------------------------
 function queueWorld(stage) {
   const jobs = new Map()
@@ -263,6 +308,19 @@ check('the chosen copy travels with the job', async () => {
   const job = await queue.enqueueDriveRestoreStageJob(jobEnv, 'chosen-id')
   await queue.runQueuedDriveRestoreStage(jobEnv, job.id)
   assert.deepEqual(asked, [{ fileId: 'chosen-id' }])
+})
+
+check('a chosen copy is never swapped for the one that is being prepared', async () => {
+  const { queue, jobs, jobEnv } = queueWorld(async (_env, options) => ({ backupKey: options.fileId || 'newest' }))
+  const first = await queue.enqueueDriveRestoreStageJob(jobEnv)
+  await assert.rejects(queue.enqueueDriveRestoreStageJob(jobEnv, 'chosen-id'), { code: 'drive_copy_busy' })
+  assert.equal((await queue.enqueueDriveRestoreStageJob(jobEnv)).id, first.id, 'the same wish joins the running job')
+  assert.equal(jobs.size, 1)
+  await queue.runQueuedDriveRestoreStage(jobEnv, first.id)
+  const chosen = await queue.enqueueDriveRestoreStageJob(jobEnv, 'chosen-id')
+  await assert.rejects(queue.enqueueDriveRestoreStageJob(jobEnv), { code: 'drive_copy_busy' })
+  await queue.runQueuedDriveRestoreStage(jobEnv, chosen.id)
+  assert.equal(jobs.get(chosen.id).result.backupKey, 'chosen-id')
 })
 
 async function main() {

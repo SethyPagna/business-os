@@ -1066,6 +1066,7 @@ app.post('/system/drive-sync/restore-stage/jobs', requireAuth, async (c) => {
     return c.json({ job_id: job.id, item: job }, 202)
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Could not queue Google Drive restore staging.'
+    if ((error as { code?: string })?.code === 'drive_copy_busy') return c.json({ error: message, code: 'drive_copy_busy' }, 409)
     return c.json({ error: message }, 503)
   }
 })

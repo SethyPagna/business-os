@@ -138,13 +138,22 @@ export async function runQueuedDriveSync(env: Env, jobId: string, lastTry = true
   await clearActiveJob(env, jobId)
 }
 
+/** One copy is prepared at a time, and joining that job would hand the person another copy than the one they chose. */
+export class DriveCopyBusy extends Error {
+  readonly code = 'drive_copy_busy'
+  constructor() { super('Another copy is being prepared. Try again when it is done.') }
+}
+
 /** `fileId`: the copy a person chose after `drive_copy_choice_needed`; without it, the newest. */
 export async function enqueueDriveRestoreStageJob(env: Env, fileId = ''): Promise<Record<string, unknown>> {
   if (!env.BACKUP_QUEUE) throw new Error('Google Drive restore staging queue is not configured.')
   const activeId = await env.CACHE.get(ACTIVE_DRIVE_RESTORE_STAGE_JOB_KEY)
   if (activeId) {
     const active = await getSystemJob(env, activeId)
-    if (active && (active.status === 'queued' || active.status === 'running')) return active
+    if (active && (active.status === 'queued' || active.status === 'running')) {
+      if (String(active.drive_file_id || '') !== fileId) throw new DriveCopyBusy()
+      return active
+    }
   }
   const now = new Date().toISOString()
   const job = await storeSystemJob(env, {
