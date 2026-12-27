@@ -27,7 +27,7 @@ import {
   normalizeStockAction, resolveRefundUnitPrice, matchRefundSaleLine, recordedSoldLinesForReplacement, RefundSaleLineError, type RefundSaleLine, damagedReturnParts, planReturnedDates, ReturnLotRequiredError,
   reverseDamagedLots, planReplacementStock, listOpenDamagedLots,
   ConsumedDamagedStockError, DAMAGE_IN_MOVEMENT, DAMAGE_REVERSAL_MOVEMENT,
-  REPLACEMENT_OUT_MOVEMENT, resolveDamagedReturnChoice, planDamagedReturnLine, wentBackToDamagedStock,
+  REPLACEMENT_OUT_MOVEMENT, resolveDamagedReturnChoice, planDamagedReturnLine, raisesReturnWithoutSale, wentBackToDamagedStock,
 } from '../lib/returnsStock'
 import { uniqueBusinessDateTimeNumber } from '../lib/receiptNumber'
 import { computeSaleTotals } from '../lib/saleTotals'
@@ -501,6 +501,9 @@ const MONEY_PRECISION_REVIEW_NEEDED = {
   error: 'Keep this return and review it with the current app before recording it.',
   code: 'money_precision_review_needed',
 } as const
+
+const RETURN_SALE_REQUIRED = { error: 'Choose the sale this return belongs to.', code: 'return_sale_required' } as const
+const RETURN_WITHOUT_SALE_LOWER_ONLY = { error: 'This return has no sale, so it can only be lowered.', code: 'return_without_sale_lower_only' } as const
 
 /** The sale's recorded money precision version, or null when there is no such
  * sale (a manual return with no sale_id has no version to inherit). */
@@ -1611,6 +1614,8 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
   if (occupiedRequestId != null) {
     return c.json({ error: 'client_request_id is already owned by another return.', code: 'idempotency_conflict' }, 409)
   }
+  // Every return belongs to a sale (owner, 5 Oct 2026): the sale alone says what was bought and paid. A return recorded without one is still read and cancelled.
+  if (!requestedSaleId) return c.json(RETURN_SALE_REQUIRED, 400)
   // A request id 'rtb-<exchange return id>_...' marks a TAKE-BACK of that exchange (6.0.966): the cancel of the exchange finds its take-backs by this mark
   // (lib/returnBulkAction.ts withFoundTakeBacks). The server only sets it for what it is: a return of the replacement sale of that completed exchange, with
   // no replacement lines of its own. Anything else with the mark is refused, so an ordinary return can never be mistaken for a take-back.
@@ -1911,18 +1916,11 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
   const v1QuoteBySaleItem = new Map(customerReturnV1Plan?.quote.items.map(item => [item.sale_item_id, item]) || [])
   // A return against a sale is priced from that sale's own lines, matched the
   // same way the quantity cap matched them: by sale_item_id, else by product_id.
-  // Only a return with no sale at all falls back to the posted price.
   let refundPrices: Array<{ unitUsd: number; unitKhr: number; fromSaleLine: boolean }>
   try {
     refundPrices = returnItems.map((item) => {
       const exact = v1QuoteBySaleItem.get(Number(item.sale_item_id))
       if (exact) return { unitUsd: exact.applied_price_usd, unitKhr: exact.applied_price_khr, fromSaleLine: true }
-      if (!saleMeta) {
-        return resolveRefundUnitPrice({
-          saleLine: item.sale_item_id ? saleItemBatchInfo.get(Number(item.sale_item_id)) || null : null,
-          postedUsd: toNumber(item.applied_price_usd), postedKhr: toNumber(item.applied_price_khr),
-        })
-      }
       const match = matchRefundSaleLine(soldLines, item)
       return resolveRefundUnitPrice({
         saleLine: match?.line ?? null, matchedBy: match?.matchedBy,
@@ -3282,7 +3280,7 @@ app.patch('/:id', async (c) => {
   const existingItems = await db.prepare('SELECT * FROM return_items WHERE return_id = ? ORDER BY id').all<{
     id: number; sale_item_id: number | null; product_id: number | null; product_name: string | null; quantity: number
     return_to_stock: number; stock_action: string | null; branch_id: number | null; cost_price_usd: number | null; cost_price_khr: number | null
-    batch_id: number | null
+    batch_id: number | null; applied_price_usd: number | null; applied_price_khr: number | null
   }>([id])
   let newItems: ReturnItemInput[] = Array.isArray(body.items) ? body.items : existingItems
   if (Array.isArray(body.items)) {
@@ -3404,15 +3402,13 @@ app.patch('/:id', async (c) => {
     ? await db.prepare('SELECT id,product_id,applied_price_usd,applied_price_khr FROM sale_items WHERE sale_id=? ORDER BY id')
       .all<{ id: number; product_id: number | null; applied_price_usd: number | null; applied_price_khr: number | null }>([existing.sale_id])
     : []
+  // A return recorded without a sale has only its own lines to go by: an edit may lower it, never raise it.
+  if (!existing.sale_id && raisesReturnWithoutSale(existingItems, newItems)) return c.json(RETURN_WITHOUT_SALE_LOWER_ONLY, 400)
   let editRefundPrices: Array<{ unitUsd: number; unitKhr: number; fromSaleLine: boolean }>
   try {
     editRefundPrices = newItems.map((item) => {
       if (!existing.sale_id) {
-        return resolveRefundUnitPrice({
-          saleLine: item.sale_item_id ? saleItemBatchInfoForEdit.get(Number(item.sale_item_id)) ?? null : null,
-          postedUsd: toNumber(item.applied_price_usd, 0),
-          postedKhr: toNumber(item.applied_price_khr, 0),
-        })
+        return resolveRefundUnitPrice({ saleLine: null, postedUsd: toNumber(item.applied_price_usd, 0), postedKhr: toNumber(item.applied_price_khr, 0) })
       }
       // Same rule POST / enforces through its quantity cap: a posted line on
       // a sale must name a sale item or a product, or there is no recorded

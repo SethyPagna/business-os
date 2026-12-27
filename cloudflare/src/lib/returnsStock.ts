@@ -94,9 +94,9 @@ export function resolveDamagedReturnChoice(item: { condition_tag?: unknown; dama
 
 // What one returned line refunds. The ONLY authority is the price the
 // ORIGINAL sale line charged -- not the product's current selling price, and
-// not whatever the client posted. A manual return (no sale on file at all)
-// has no such authority and falls back to the posted price, which is the only
-// number that exists for it.
+// not whatever the client posted. An old return without a sale (no new one is
+// accepted) has no such authority: its edit posts the price, held to what the
+// return recorded by raisesReturnWithoutSale.
 //
 // matchedBy says how the caller found the sale line (see matchRefundSaleLine):
 //   'sale_item' -- the line named its sale_item_id: the recorded price, as is.
@@ -125,6 +125,21 @@ export function resolveRefundUnitPrice(input: {
     return { unitUsd: recordedUsd, unitKhr: recordedKhr, fromSaleLine: true }
   }
   return { unitUsd: Number(input.postedUsd) || 0, unitKhr: Number(input.postedKhr) || 0, fromSaleLine: false }
+}
+
+type ReturnMoneyLine = { product_id?: number | null; product_name?: string | null; quantity?: number | null; applied_price_usd?: number | null; applied_price_khr?: number | null }
+
+/** Whether an edit asks for more of an item, a higher price or another item than the return recorded. Items without a product are known by their name. */
+export function raisesReturnWithoutSale(recorded: readonly ReturnMoneyLine[], edited: readonly ReturnMoneyLine[]): boolean {
+  const itemOf = (line: ReturnMoneyLine) => Number(line.product_id) > 0 ? `#${Number(line.product_id)}` : String(line.product_name ?? '').trim()
+  const units = (lines: readonly ReturnMoneyLine[], item: string) => lines.filter((line) => itemOf(line) === item).reduce((sum, line) => sum + (Number(line.quantity) || 0), 0)
+  return edited.some((line) => {
+    const item = itemOf(line)
+    const same = recorded.filter((candidate) => itemOf(candidate) === item)
+    const highest = (price: 'applied_price_usd' | 'applied_price_khr') => Math.max(0, ...same.map((candidate) => Number(candidate[price]) || 0))
+    return !same.length || units(edited, item) > units(recorded, item)
+      || (Number(line.applied_price_usd) || 0) > highest('applied_price_usd') || (Number(line.applied_price_khr) || 0) > highest('applied_price_khr')
+  })
 }
 
 export type RefundSaleLine = {

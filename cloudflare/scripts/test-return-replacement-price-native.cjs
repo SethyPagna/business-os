@@ -23,7 +23,7 @@
 //   5b (6.0.949, P3-1). "the price on the original sale" is the RECORDED line of that sale, never a figure the caller posted: a return
 //      line matched by product (no sale_item_id) may post a lower refund price, and that refund figure used to become the floor, so a
 //      product-matched return posted at 0 plus a replacement at 0 passed. Held for the dollar and the riel leg, a named and a
-//      product-matched line, mixed lines, and a manual return naming some other sale's line.
+//      product-matched line, and mixed lines; a return without a sale that names some other sale's line is refused.
 // 6.0.960 section 8 (release review c2f27dce6, P1-1): a product on SEVERAL returned lines at different recorded prices pairs each covered unit with its
 //      own line, highest recorded price first -- 2 x $5 + 1 x $0 back (refund $10) cannot be swapped for three units at $0 -- for the dollar and the riel leg.
 // Checks marked "base:" are red on the commit before them (run with BASE_COMMIT=<sha> to bundle the modified Worker files as that
@@ -277,12 +277,12 @@ async function main() {
       forbidden(pickedUnder, 821)
     })
 
-    // A manual return (no sale) has no "sale being returned": a sale_item_id that names a line of some OTHER sale is not an authority for the price.
+    // A return that names no sale is refused before any price is asked, even when a line names an item of some other sale.
     const foreignLine = await h.call('POST', '/api/returns', {
       client_request_id: `rp-${++seq}`, reason: 'RP foreign sale line', return_type: 'restock',
       items: [{ sale_item_id: floorSales.plain.items[0].id, product_id: 822, product_name: 'RP Promo', quantity: 1, applied_price_usd: 10, applied_price_khr: 40000, stock_action: 'restock', branch_id: 1 }],
-      replacement_items: [{ product_id: 822, quantity: 1, branch_id: 1, applied_price_usd: 3, applied_price_khr: 12000 }] }, 'floor: manual return naming a foreign sale line (sold $3), replacement of a $10 product at $3', { cookie: returnsOnly })
-    r.check(`base: a manual return that names another sale's $3 line does not floor a $10 product's replacement at $3 -- ${foreignLine.status}`, () => forbidden(foreignLine, 822))
+      replacement_items: [{ product_id: 822, quantity: 1, branch_id: 1, applied_price_usd: 3, applied_price_khr: 12000 }] }, 'floor: a return without a sale naming a foreign sale line (sold $3), replacement of a $10 product at $3', { cookie: returnsOnly })
+    r.check(`base: a return without a sale that names another sale's $3 line is refused -- ${foreignLine.status}`, () => assert.deepEqual([foreignLine.status, foreignLine.body.code], [400, 'return_sale_required'], JSON.stringify(foreignLine.body)))
 
     // Whoever may set a price on a sale may still post the product-matched zero.
     const salesGrantZero = await onSale(floorSales.plain, [productMatched(821, 'RP Source', { applied_price_usd: 0, applied_price_khr: 0 })],

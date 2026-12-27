@@ -5004,6 +5004,8 @@
   "customer_return_owed_unreadable": "The sale money cannot be read, so the debt this return lowers is unknown.",
   "return_refund_khr_unavailable": "This return has no riel price to refund in riel. Refund it in dollars.",
   "return_reopens_paid_sale_debt": "This return lowered what the customer owed, and the sale has been paid since. Taking it back would leave a paid sale owing money. Reopen the sale for payment first.",
+  "return_sale_required": "Choose the sale this return belongs to.",
+  "return_without_sale_lower_only": "This return has no sale, so it can only be lowered.",
   "return_stock_skipped_sale": "This sale never took stock off the shelf (e.g. an import), so nothing was changed.",
   "return_search_hint": "Enter a receipt number or sale ID. You can also skip and do a manual return.",
   "return_status": "Status",
