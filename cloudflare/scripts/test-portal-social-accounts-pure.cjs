@@ -73,7 +73,7 @@ const UNDERSTOOD = [
   ['page', 'telegram', 'https://t.me/+AbCdEf12345', 'https://t.me/+AbCdEf12345'],
   ['page', 'telegram', 'https://t.me/joinchat/AbCdEf12345', 'https://t.me/joinchat/AbCdEf12345'],
   ['page', 'telegram', 'https://leangcosmetic.t.me', 'https://t.me/leangcosmetic'],
-  ['chat', 'telegram', '012 345 678', 'https://t.me/+85512345678'],
+  ['chat', 'telegram', '+44 20 7946 0958', 'https://t.me/+442079460958'],
   ['chat', 'messenger', 'leanggirlactik', 'https://m.me/leanggirlactik'],
   ['chat', 'messenger', 'https://www.messenger.com/t/leanggirlactik', 'https://m.me/leanggirlactik'],
   ['chat', 'messenger', 'https://m.facebook.com/leanggirlactik', 'https://m.me/leanggirlactik'],
@@ -84,11 +84,12 @@ const UNDERSTOOD = [
   ['chat', 'whatsapp', 'wa.me/85512345678', 'https://wa.me/85512345678'],
   ['chat', 'whatsapp', 'https://wa.me/message/ABCDEF123456', 'https://wa.me/message/ABCDEF123456'],
   ['chat', 'phone', '012 345 678', '012345678'],
-  ['chat', 'phone', '\u202A+855 12 345 678\u202C', '+85512345678'],
-  ['chat', 'phone', '(+855) 12-345-678', '+85512345678'],
-  ['chat', 'phone', '+855 (0)12 345 678', '+85512345678'],
-  ['chat', 'phone', '00855 12 345 678', '+85512345678'],
-  ['chat', 'phone', 'tel:+85512345678', '+85512345678'],
+  // +44 20 7946 0958 is reserved for examples: nobody's phone.
+  ['chat', 'phone', '\u202A+44 20 7946 0958\u202C', '+442079460958'],
+  ['chat', 'phone', '(+44) 20-7946-0958', '+442079460958'],
+  ['chat', 'phone', '+44 (0)20 7946 0958', '+442079460958'],
+  ['chat', 'phone', '0044 20 7946 0958', '+442079460958'],
+  ['chat', 'phone', 'tel:+442079460958', '+442079460958'],
   ['chat', 'phone', '\u17E0\u17E1\u17E2 \u17E3\u17E4\u17E5 \u17E6\u17E7\u17E8', '012345678'],
   ['page', 'website', 'leang.example', 'https://leang.example'],
   ['page', 'website', 'https://leang.example/shop?a=1', 'https://leang.example/shop?a=1'],
@@ -196,7 +197,7 @@ const LIST = [
   item('n', 'page', 'facebook', 'https://www.facebook.com/leangnew', { name: 'New shop' }),
   item('t', 'page', 'tiktok', 'https://www.tiktok.com/@leang_shop'),
   item('c', 'chat', 'telegram', 'https://t.me/Leangcosmetic', { name: 'Orders' }),
-  item('p', 'chat', 'phone', '+85512345678', { hidden: true }),
+  item('p', 'chat', 'phone', '+442079460958', { hidden: true }),
 ]
 
 check('visitors receive the shown accounts in the owner\'s order, never a hidden one', () => {
@@ -205,7 +206,7 @@ check('visitors receive the shown accounts in the owner\'s order, never a hidden
   assert.deepEqual(config.socialAccounts.map((account) => account.id), ['m', 'n', 't', 'c'])
   assert.deepEqual(config.socialAccounts[0], { id: 'm', use: 'page', app: 'facebook', name: 'Main shop', link: 'https://www.facebook.com/leang' })
   assert.equal(JSON.stringify(config).includes('leangwholesale'), false, 'a hidden page is not in the public answer')
-  assert.equal(JSON.stringify(config).includes('12345678'), false, 'nor is a hidden number, in the older fields either')
+  assert.equal(JSON.stringify(config).includes('79460958'), false, 'nor is a hidden number, in the older fields either')
 })
 
 check('a page from before the list still shows the first shown account of each app', () => {
@@ -222,7 +223,7 @@ check('a page from before the list still shows the first shown account of each a
 check('a server from before the list finds the same accounts in its own fields, the hidden one switched off', () => {
   const rows = oldFieldsOf(LIST)
   assert.equal(rows.customer_portal_facebook, 'https://www.facebook.com/leang')
-  assert.deepEqual([rows.customer_portal_contact_phone, rows.customer_portal_show_contact_phone], ['+85512345678', 'false'])
+  assert.deepEqual([rows.customer_portal_contact_phone, rows.customer_portal_show_contact_phone], ['+442079460958', 'false'])
   assert.equal(Object.keys(rows).length, 27, 'link, label and switch of the nine older accounts')
   assert.equal(oldFieldsOf([item('g', 'chat', 'whatsapp', 'https://wa.me/message/ABC123')]).customer_portal_contact_whatsapp, '', 'an old page would read other digits out of this link')
 })
