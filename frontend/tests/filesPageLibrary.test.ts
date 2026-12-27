@@ -187,12 +187,12 @@ try {
     assert.equal(surface.text().includes('quite new'), true)
   })
 
-  await check('"Use another image" says how many of the images it offers', async () => {
+  await check('"Use another image" says that it offers only the first images', async () => {
     const { surface } = await mountPage()
     await surface.click(tiles(surface)[0].querySelector('[data-file-open]')!)
     await surface.waitFor(() => surface.text().includes('Rose Serum'), 'the usage')
     await surface.click(surface.button(/Use another image/))
-    await surface.waitFor(() => /11 of 29/.test(surface.text()), 'the count of offered images')
+    await surface.waitFor(() => /First 11/.test(surface.text()), 'the count of offered images')
   })
 } finally {
   await harness.close()

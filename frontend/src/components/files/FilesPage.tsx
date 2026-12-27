@@ -344,7 +344,7 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
   const [rewireOpen, setRewireOpen] = useState(false)
   const [rewireSearch, setRewireSearch] = useState('')
   const [rewireCandidates, setRewireCandidates] = useState<FileAsset[]>([])
-  const [rewireTotal, setRewireTotal] = useState(0)
+  const [rewireHasMore, setRewireHasMore] = useState(false)
   const [rewireTargetId, setRewireTargetId] = useState<string | number | null>(null)
   const [rewiring, setRewiring] = useState(false)
 
@@ -378,11 +378,9 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
           seen.add(String(row.id))
           return true
         })
-        // The server's total counts this file too when it matches what was typed.
-        const countsItself = asset.media_type === 'image' && String(asset.original_name || '').toLowerCase().includes(rewireSearch.trim().toLowerCase())
         setRewireCandidates(others)
-        setRewireTotal((Number((response as { total?: unknown })?.total) || 0) - (countsItself ? 1 : 0))
-      } catch { if (!cancelled) { setRewireCandidates([]); setRewireTotal(0) } }
+        setRewireHasMore((Number((response as { total?: unknown })?.total) || 0) > items.length)
+      } catch { if (!cancelled) { setRewireCandidates([]); setRewireHasMore(false) } }
     }, 250)
     return () => { cancelled = true; window.clearTimeout(timer) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -546,8 +544,8 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
                     <div className="col-span-full py-4 text-center text-xs text-slate-400">{tr('files_no_other_images', 'No other images.', 'គ្មានរូបភាពផ្សេងទេ។')}</div>
                   ) : null}
                 </div>
-                {rewireTotal > rewireCandidates.length ? (
-                  <div className="text-xs text-slate-500 dark:text-slate-400">{tr('search_results_shown', '{shown} of {total}', '{shown} នៃ {total}').replace('{shown}', String(rewireCandidates.length)).replace('{total}', rewireTotal.toLocaleString('en-US'))}</div>
+                {rewireHasMore ? (
+                  <div className="text-xs text-slate-500 dark:text-slate-400">{tr('files_first_n', 'First {count}', '{count} ដំបូង').replace('{count}', String(rewireCandidates.length))}</div>
                 ) : null}
                 <div className="flex gap-2">
                   <button type="button" className="btn-secondary flex-1 text-xs" onClick={() => { setRewireOpen(false); setRewireTargetId(null) }}>{tr('cancel', 'Cancel', 'បោះបង់')}</button>
