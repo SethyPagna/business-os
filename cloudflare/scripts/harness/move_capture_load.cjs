@@ -41,7 +41,7 @@ async function loadMove(changes = []) {
   const broken = { name: 'mutant', setup(build) {
     build.onLoad({ filter: /[\\/]src[\\/]lib[\\/][^\\/]+\.ts$/ }, (args) => texts.has(path.basename(args.path)) ? { contents: texts.get(path.basename(args.path)), loader: 'ts', resolveDir: path.dirname(args.path) } : undefined)
   } }
-  const names = ['dbCopyCore', 'moveCapture', 'moveState', 'moveTriggers', 'moveApply'].filter((name) => fs.existsSync(path.join(ROOT, `src/lib/${name}.ts`)))
+  const names = ['dbCopyCore', 'moveCapture', 'moveState', 'moveTriggers', 'moveSchema', 'moveApply'].filter((name) => fs.existsSync(path.join(ROOT, `src/lib/${name}.ts`)))
   const out = await require('esbuild').build({
     stdin: {
       contents: [...names.map((name) => `export * from './src/lib/${name}'`), "export { createD1Driver } from './src/lib/sql/d1Driver'",
