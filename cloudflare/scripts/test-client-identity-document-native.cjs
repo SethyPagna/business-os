@@ -204,8 +204,12 @@ async function boot(script, config, vars, assetOverrides = {}) {
 }
 
 const NAVIGATE = { accept: 'text/html,application/xhtml+xml,*/*;q=0.8', 'sec-fetch-mode': 'navigate' }
+// dispatchFetch writes "cors" over Sec-Fetch-Mode; Miniflare restores the value
+// named in MF-Sec-Fetch-Mode. So a request without the header cannot be sent
+// from here (test-client-identity-pure.cjs covers that client).
 async function get(mf, url, headers = NAVIGATE, method = 'GET') {
-  const response = await mf.dispatchFetch(url, { method, headers, redirect: 'manual' })
+  const mode = headers['sec-fetch-mode']
+  const response = await mf.dispatchFetch(url, { method, headers: mode ? { ...headers, 'MF-Sec-Fetch-Mode': mode } : headers, redirect: 'manual' })
   return { status: response.status, headers: response.headers, text: await response.text() }
 }
 
@@ -255,8 +259,8 @@ async function assertFirstShop(script, config) {
         assert.equal(served.headers.get('cache-control'), DOCUMENT_CACHE)
       }
     }
-    // What the service worker's install and a link preview ask for.
-    for (const route of ['/', '/index.html', '/privacy']) {
+    // What the service worker's install asks for.
+    for (const route of ['/', '/index.html']) {
       assert.equal(headOf((await get(mf, `https://${SHOP}${route}`, { accept: '*/*' })).text).title, 'Leang Cosmetics', route)
     }
     const first = await get(mf, `https://${SHOP}/privacy`)
@@ -572,25 +576,30 @@ async function main() {
 
   const script = await bundle()
   assert.doesNotMatch(fs.readFileSync(path.join(site, 'index.html'), 'utf8'), FIRST_SHOP, 'the committed document names no shop')
-  for (const config of ['wrangler.toml', 'wrangler.free.toml']) await assertFirstShop(script, config)
-  console.log('  ok  the first shop serves the head, loading titles and manifests it served before, under both configs')
-  await assertOnlyPagesGetTheDocument(script)
-  console.log('  ok  unknown addresses give the named document to a page request and 404 to everything else')
-  await assertNoLongLived404AndSameAnswers(script)
-  console.log('  ok  no 404 carries a long cache, and the Worker answers the same under both fallback settings')
-  await measureRefusal(script)
-  await assertNeutral(script)
-  console.log('  ok  without settings nothing of the first shop is served; one missing setting is neutral alone')
-  await assertHostileNames(script)
-  console.log('  ok  hostile names change no tag or attribute and are shown as typed')
-  await assertSecondShop(script)
-  console.log('  ok  a made-up second shop is served its own name, the neutral icons and nothing of the first shop')
-  await assertSameScriptsAndOwnAddresses(script)
-  console.log('  ok  every shop is served the same scripts, and pictures and manifests from its own address')
-  await assertNoRedirectReachesTheBrowser(script)
-  await assertFailureHandsBackTheAsset()
-  console.log('  ok  no redirect reaches the browser, and a failing document step hands back the asset unchanged')
-  await measure(script)
+  // Every part runs, and the failed ones are named together at the end.
+  const failures = []
+  const part = async (label, run) => {
+    try {
+      await run()
+      console.log(`  ok  ${label}`)
+    } catch (error) {
+      failures.push(`FAILED ${label}: ${String(error.message).split('\n')[0].slice(0, 300)}`)
+    }
+  }
+  await part('the first shop serves the head, loading titles and manifests it served before, under both configs', async () => {
+    for (const config of ['wrangler.toml', 'wrangler.free.toml']) await assertFirstShop(script, config)
+  })
+  await part('unknown addresses give the named document to a page request and 404 to everything else', () => assertOnlyPagesGetTheDocument(script))
+  await part('no 404 carries a long cache, and the Worker answers the same under both fallback settings', () => assertNoLongLived404AndSameAnswers(script))
+  await part('a refused request is small and reads no database', () => measureRefusal(script))
+  await part('without settings nothing of the first shop is served; one missing setting is neutral alone', () => assertNeutral(script))
+  await part('hostile names change no tag or attribute and are shown as typed', () => assertHostileNames(script))
+  await part('a made-up second shop is served its own name, the neutral icons and nothing of the first shop', () => assertSecondShop(script))
+  await part('every shop is served the same scripts, and pictures and manifests from its own address', () => assertSameScriptsAndOwnAddresses(script))
+  await part('no redirect reaches the browser', () => assertNoRedirectReachesTheBrowser(script))
+  await part('a failing document step hands back the asset unchanged', () => assertFailureHandsBackTheAsset())
+  await part('the rewrite is cheap', () => measure(script))
+  assert.equal(failures.length, 0, failures.join(' | '))
 }
 
 async function inOwnFolder() {
@@ -603,6 +612,8 @@ async function inOwnFolder() {
 }
 
 inOwnFolder().then(() => console.log('PASS test-client-identity-document-native')).catch((error) => {
-  console.error(error)
+  // One failed part per line, last, where a shortened log still shows it.
+  console.error(error.stack)
+  for (const line of String(error.message).split(' | ')) console.error(line.slice(0, 390))
   process.exitCode = 1
 })
