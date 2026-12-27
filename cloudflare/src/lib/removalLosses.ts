@@ -104,6 +104,22 @@ export const REMOVAL_LOSS_MOVEMENT_TYPES = ['remove', 'write_off', 'delete'] as 
  */
 export const REMOVAL_LOSS_EXCLUDED_REASONS = ['Dated stock count import'] as const
 
+/**
+ * What a person says a lowered figure was (inventory_movements.removal_kind, migration 0343; the rule is lib/stockKindRule.ts).
+ * 'count' is a correction and no loss; every other value is a loss with a group of its own. A new group is one more word here.
+ * An empty value is an old removal nobody sorted: it stays a loss, "not sorted".
+ */
+export const REMOVAL_KINDS = ['count', 'broken', 'lost'] as const
+export type RemovalKind = typeof REMOVAL_KINDS[number]
+export type LossKind = Exclude<RemovalKind, 'count'>
+export type LossGroup = LossKind | 'unsorted'
+export const LOSS_KINDS = REMOVAL_KINDS.filter((kind): kind is LossKind => kind !== 'count')
+export const LOSS_GROUPS: readonly LossGroup[] = [...LOSS_KINDS, 'unsorted']
+
+export function lossGroupOf(removalKind: unknown): LossGroup {
+  return LOSS_KINDS.find((kind) => kind === removalKind) ?? 'unsorted'
+}
+
 function quoted(values: readonly string[]): string {
   return values.map((value) => `'${value.replace(/'/g, "''")}'`).join(', ')
 }
@@ -148,12 +164,14 @@ function quoted(values: readonly string[]): string {
  *                                   keyed on numeric id) is completely
  *                                   unchanged.
  *
- *  plus the excluded-reason set above.
+ *  plus the excluded-reason set above, and a removal a person called a count
+ *  (removal_kind 'count'): a corrected figure, not goods that were lost.
  */
 export function removalLossMovementWhere(alias = 'm'): string {
   return [
     `${alias}.movement_type IN (${quoted(REMOVAL_LOSS_MOVEMENT_TYPES)})`,
     `${alias}.quantity > 0`,
+    `${alias}.removal_kind IS NOT 'count'`,
     `(${alias}.reference_id IS NULL OR CAST(${alias}.reference_id AS TEXT) NOT LIKE 'revert:%')`,
     `COALESCE(${alias}.reason, '') NOT IN (${quoted(REMOVAL_LOSS_EXCLUDED_REASONS)})`,
     `NOT EXISTS (
@@ -189,6 +207,8 @@ export const REMOVAL_LOSS_SELECT = `
   m.quantity AS quantity,
   m.unit_cost_usd AS unit_cost_usd,
   m.total_cost_usd AS total_cost_usd,
+  m.removal_kind AS removal_kind,
+  m.branch_id AS branch_id,
   pb.unit_cost_usd AS own_lot_unit_cost_usd
 `
 
@@ -205,9 +225,14 @@ export type RemovalLossRow = {
   unit_cost_usd?: number | string | null
   total_cost_usd?: number | string | null
   own_lot_unit_cost_usd?: number | string | null
+  removal_kind?: string | null
+  branch_id?: number | string | null
 }
 
-export type RemovalLossSummary = {
+/** Units and value at cost of each group. The groups always add up to removal_loss_usd and removal_loss_qty. */
+export type RemovalLossGroupFigures = Record<`removal_loss_${LossGroup}_${'usd' | 'qty'}`, number>
+
+export type RemovalLossSummary = RemovalLossGroupFigures & {
   /** Cost value of the stock removed in the window. Never negative. */
   removal_loss_usd: number
   /** Units removed. */
@@ -217,10 +242,17 @@ export type RemovalLossSummary = {
   removal_loss_unvalued_rows: number
 }
 
+function groupFigures(usd: readonly number[], qty: readonly number[]): RemovalLossGroupFigures {
+  return Object.fromEntries(LOSS_GROUPS.flatMap((group, index) => [
+    [`removal_loss_${group}_usd`, usd[index]], [`removal_loss_${group}_qty`, qty[index]],
+  ])) as RemovalLossGroupFigures
+}
+
 export const EMPTY_REMOVAL_LOSS: RemovalLossSummary = {
   removal_loss_usd: 0,
   removal_loss_qty: 0,
   removal_loss_unvalued_rows: 0,
+  ...groupFigures(LOSS_GROUPS.map(() => 0), LOSS_GROUPS.map(() => 0)),
 }
 
 function round2(value: number): number {
@@ -266,23 +298,44 @@ export function removalRowLossUsd(row: RemovalLossRow): number | null {
   return null
 }
 
-/** Reduce priced removal rows to one summary. */
+/** Round the parts so that they add up to the rounded total: the cent rounding leaves over goes to the largest part. */
+function roundParts(parts: readonly number[], total: number, places: 2 | 4): number[] {
+  const rounded = parts.map((part) => roundTo(part, places))
+  const left = roundTo(total - rounded.reduce((sum, part) => sum + part, 0), places)
+  if (left !== 0) {
+    const largest = parts.indexOf(Math.max(...parts))
+    rounded[largest] = roundTo(rounded[largest] + left, places)
+  }
+  return rounded
+}
+
+/** Reduce priced removal rows to one summary: the sum, and each group of it. */
 export function summarizeRemovalLosses(rows: readonly RemovalLossRow[] | null | undefined, places: 2 | 4 = 2): RemovalLossSummary {
   let usd = 0
   let qty = 0
   let unvalued = 0
+  const groupUsd = LOSS_GROUPS.map(() => 0)
+  const groupQty = LOSS_GROUPS.map(() => 0)
   for (const row of rows || []) {
     const quantity = finite(row.quantity) ?? 0
     if (!(quantity > 0)) continue
+    const group = LOSS_GROUPS.indexOf(lossGroupOf(row.removal_kind))
     qty += quantity
+    groupQty[group] += quantity
     const value = removalRowLossUsd(row)
     if (value == null) unvalued += 1
-    else usd += value
+    else {
+      usd += value
+      groupUsd[group] += value
+    }
   }
+  const totalUsd = roundTo(Math.max(0, usd), places)
+  const totalQty = round2(qty)
   return {
-    removal_loss_usd: roundTo(Math.max(0, usd), places),
-    removal_loss_qty: round2(qty),
+    removal_loss_usd: totalUsd,
+    removal_loss_qty: totalQty,
     removal_loss_unvalued_rows: unvalued,
+    ...groupFigures(roundParts(groupUsd, totalUsd, places), roundParts(groupQty, totalQty, 2)),
   }
 }
 
@@ -307,6 +360,20 @@ export function removalLossesByBucket(
   const out = new Map<string, RemovalLossSummary>()
   for (const [key, list] of grouped) out.set(key, summarizeRemovalLosses(list, places))
   return out
+}
+
+export type RemovalLossDay = RemovalLossSummary & { day: string; branch_id: number | null }
+
+/** The same rows once more, per business day and branch, in day order. `dayOf` is the caller's business day of a stored time. */
+export function removalLossesByDayAndBranch(
+  rows: readonly RemovalLossRow[] | null | undefined,
+  dayOf: (createdAt: string | null | undefined) => string,
+  places: 2 | 4 = 4,
+): RemovalLossDay[] {
+  const branchOf = (row: RemovalLossRow) => finite(row.branch_id)
+  return [...removalLossesByBucket(rows, (row) => JSON.stringify([dayOf(row.created_at), branchOf(row)]), places)]
+    .map(([key, summary]) => { const [day, branch_id] = JSON.parse(key) as [string, number | null]; return { day, branch_id, ...summary } })
+    .sort((a, b) => a.day.localeCompare(b.day) || (a.branch_id ?? 0) - (b.branch_id ?? 0))
 }
 
 export type RemovalLossTotals = RemovalLossSummary & {
@@ -335,10 +402,10 @@ export function removalLossTotals(
 ): RemovalLossTotals {
   const revenue = finite(revenueUsd) ?? 0
   const profit = finite(profitUsd) ?? 0
+  // Exactly the known figures, whatever else the caller's object holds: every key starts with removal_loss_, which the cost right hides.
+  const figures = Object.fromEntries(Object.keys(EMPTY_REMOVAL_LOSS).map((key) => [key, loss[key as keyof RemovalLossSummary] ?? 0])) as RemovalLossSummary
   return {
-    removal_loss_usd: loss.removal_loss_usd,
-    removal_loss_qty: loss.removal_loss_qty,
-    removal_loss_unvalued_rows: loss.removal_loss_unvalued_rows,
+    ...figures,
     revenue_after_losses_usd: roundTo(revenue - loss.removal_loss_usd, places),
     profit_after_losses_usd: roundTo(profit - loss.removal_loss_usd, places),
   }

@@ -31,6 +31,7 @@ import type { D1Compat } from './db'
 import { incrementBatchStockStatement, type StockWriteStatement } from './productBatches'
 import { createDamagedLotStatement } from './returnsStock'
 import { resolveMovementCostSnapshot, type MovementCostPair } from './movementCostSnapshot'
+import type { RemovalKind } from './removalLosses'
 import { buildInClause, selectInChunks } from './sqlBinding'
 import {
   damagedLotReference,
@@ -81,12 +82,12 @@ export function allocateTaggedLots(lots: OpenTaggedLot[], quantity: number): { t
   return { takes, uncovered: remaining }
 }
 
-const MOVEMENT_SQL = `
+const movementSql = (withKind: boolean) => `
   INSERT INTO inventory_movements (product_id, product_name, branch_id, branch_name, movement_type, quantity,
-    unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, reference_id, user_id, user_name, created_at, batch_id)
+    unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, reference_id, user_id, user_name, created_at, batch_id${withKind ? ', removal_kind' : ''})
   VALUES (@productId, @productName, @branchId, @branchName, @movementType, @quantity,
     @unitCostUsd, @unitCostKhr, @totalCostUsd, @totalCostKhr,
-    @reason, @referenceId, @userId, @userName, CURRENT_TIMESTAMP, @batchId)
+    @reason, @referenceId, @userId, @userName, CURRENT_TIMESTAMP, @batchId${withKind ? ', @removalKind' : ''})
 `
 
 function movementStatement(input: {
@@ -100,10 +101,12 @@ function movementStatement(input: {
   reason: string
   referenceId: string | number | null
   batchId: number | null
+  /** Only a disposal is a loss; units held or restored have none. */
+  removalKind?: RemovalKind
   actor: TaggedLotActor
 }): StockWriteStatement {
   return {
-    sql: MOVEMENT_SQL,
+    sql: movementSql(input.removalKind !== undefined),
     params: {
       productId: input.productId,
       productName: input.productName,
@@ -117,6 +120,7 @@ function movementStatement(input: {
       userId: input.actor.userId ?? null,
       userName: input.actor.userName ?? null,
       batchId: input.batchId,
+      ...(input.removalKind === undefined ? {} : { removalKind: input.removalKind }),
     },
   }
 }
@@ -286,6 +290,7 @@ export function planDisposeTagged(input: TaggedLotChangeInput): StockWriteStatem
       branchId: input.branchId,
       branchName: input.branchName,
       movementType: TAGGED_DISPOSAL_MOVEMENT_TYPE,
+      removalKind: 'broken',
       quantity,
       cost: costForTakes(input),
       reason: taggedReasonText(input.tag, input.reason),
