@@ -17,6 +17,8 @@ export function keepDocumentAtTop(host: Window): () => void {
   let timer = 0
   const putBack = () => {
     timer = 0
+    // Zoomed in (a Safari tab): there the scroll position is the part the person looks at.
+    if ((host.visualViewport?.scale ?? 1) > 1.01) return
     // Without the shell (sign-in, error screen) the document is what scrolls.
     if ((host.scrollY > 0 || (host.visualViewport?.offsetTop ?? 0) > 0) && host.document.getElementById('app-root') && !typing(host)) host.scrollTo(0, 0)
   }
@@ -28,11 +30,13 @@ export function keepDocumentAtTop(host: Window): () => void {
   host.addEventListener('scroll', later, { passive: true })
   host.addEventListener('focusout', later)
   viewport?.addEventListener('resize', later)
+  viewport?.addEventListener('scroll', later)
   later()
   return () => {
     if (timer) host.clearTimeout(timer)
     host.removeEventListener('scroll', later)
     host.removeEventListener('focusout', later)
     viewport?.removeEventListener('resize', later)
+    viewport?.removeEventListener('scroll', later)
   }
 }

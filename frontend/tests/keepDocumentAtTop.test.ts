@@ -1,6 +1,8 @@
 // Owner's iPad mini, 27 Dec 2026: after the keyboard closed, the fixed top bar covered the first row of Inventory.
 // The document stood 32 points down; the staff app never scrolls it, so it is put back when nobody types.
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { keepDocumentAtTop } from '../src/utils/keepDocumentAtTop.ts'
 
 type Listener = () => void
@@ -45,8 +47,13 @@ const start = (world: ReturnType<typeof host>) => { const stop = keepDocumentAtT
 }
 {
   const world = host(); start(world)
-  world.visualViewport!.offsetTop = 24; world.fire('focusout'); world.settle()
+  world.visualViewport!.offsetTop = 24; world.fire('view:scroll'); world.settle()
   assert.equal(world.visualViewport!.offsetTop, 0, 'a visible part that stayed behind is put back too')
+}
+{
+  const world = host(); start(world)
+  world.visualViewport!.scale = 2; world.visualViewport!.height = 566; world.scrollY = 400; world.fire('scroll'); world.settle()
+  assert.equal(world.scrollY, 400, 'somebody who zoomed in stays where he looks')
 }
 {
   const world = host({ shell: false }); start(world)
@@ -57,5 +64,11 @@ const start = (world: ReturnType<typeof host>) => { const stop = keepDocumentAtT
   const world = host({ viewport: false }); start(world)
   world.scrollY = 32; world.fire('scroll'); world.settle()
   assert.equal(world.scrollY, 0, 'a browser without visualViewport is covered')
+}
+{
+  // The cause itself: installed on an iPad, 100vh counts the status bar and makes the document taller than what is visible.
+  const page = fs.readFileSync(path.join(import.meta.dirname, '../index.html'), 'utf8')
+  const body = /\n\s*body \{([^}]*)\}/.exec(page)?.[1] || ''
+  assert.match(body, /min-height: 100vh;\s*min-height: 100dvh;/, 'the body is as tall as what is visible')
 }
 console.log('keepDocumentAtTop: all checks passed')
