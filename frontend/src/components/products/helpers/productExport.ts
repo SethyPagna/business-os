@@ -187,7 +187,9 @@ export function buildProductExportRows(products: ProductRecord[] = [], options: 
         const holders = (product.branch_stock || []).filter((stock) => toNumber(stock.quantity) !== 0)
         return holders.length === 1 ? String(holders[0].branch_name || '') : ''
       })(),
-      Branch_Stock_JSON: JSON.stringify((product.branch_stock || []).map((stock) => ({
+      // The branches Stock_Quantity stands for: a one-branch export lists that branch alone, so a figure somebody changed to
+      // the total of all branches is still seen as changed when the file comes back.
+      Branch_Stock_JSON: JSON.stringify((product.branch_stock || []).filter((stock) => branchId == null || String(stock.branch_id) === String(branchId)).map((stock) => ({
         branch_id: stock.branch_id,
         branch_name: stock.branch_name,
         quantity: toNumber(stock.quantity),

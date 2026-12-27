@@ -167,8 +167,23 @@ async function importStockEffects(db: D1Compat, job: ImportPlanJob): Promise<Sto
       WHERE job_row.job_id=@id AND job_row.phase='analyze' AND job_row.action IN ('create','update') AND json_extract(job_row.result_json,'$.data.productId') IS NOT NULL
         AND json_extract(job_row.result_json,'$.data.plan.kind')<>'noop' ORDER BY job_row.row_number`)
       .all<{ row_number: number; product_id: number; name: string | null; branch_id: number; direction: string; quantity: number }>({ id: job.id })
+    // A counted sheet is judged again when it is written: a product counted once at a branch ends at its count, whatever came
+    // in or was sold since the reading. Counted on several rows it takes each row's difference, as the writer does.
+    const counts = counted ? await db.staging.prepare(`SELECT job_row.row_number AS row_number, json_extract(job_row.result_json,'$.data.productId') AS product_id, json_extract(job_row.result_json,'$.data.productName') AS name,
+        json_extract(ref.value,'$.branchId') AS branch_id, SUM(json_extract(ref.value,'$.value')) AS quantity
+      FROM import_job_rows job_row, json_each(job_row.result_json,'$.data.branchRefs') ref
+      WHERE job_row.job_id=@id AND job_row.phase='analyze' AND job_row.action='update' AND json_extract(job_row.result_json,'$.data.productId') IS NOT NULL
+      GROUP BY job_row.row_number, branch_id ORDER BY job_row.row_number`)
+      .all<{ row_number: number; product_id: number; name: string | null; branch_id: number; quantity: number }>({ id: job.id }) : []
+    const rowsOf = new Map<string, number>()
+    for (const row of counts) rowsOf.set(pairKey(Number(row.product_id), Number(row.branch_id)), (rowsOf.get(pairKey(Number(row.product_id), Number(row.branch_id))) ?? 0) + 1)
+    for (const row of counts) {
+      if (rowsOf.get(pairKey(Number(row.product_id), Number(row.branch_id))) !== 1) continue
+      effects.push({ productId: Number(row.product_id), name: String(row.name ?? ''), branchId: Number(row.branch_id), kind: 'set', quantity: Number(row.quantity) || 0, counted: true })
+    }
     for (const row of rows) {
       if (decisions[String(row.row_number)]?.action === 'skip' || (row.direction !== 'add' && row.direction !== 'sale')) continue
+      if (rowsOf.get(pairKey(Number(row.product_id), Number(row.branch_id))) === 1) continue
       effects.push({ productId: Number(row.product_id), name: String(row.name ?? ''), branchId: Number(row.branch_id), kind: row.direction === 'add' ? 'add' : 'remove', quantity: Number(row.quantity) || 0, counted })
     }
   }
@@ -280,13 +295,25 @@ async function planProductFields(db: D1Compat, job: ImportPlanJob, judged: Reado
   const policy = parse(job.policy_json)
   const chosen = policy.import_mode === 'replace_columns' && Array.isArray(policy.replace_columns) ? policy.replace_columns.map(String) : null
   const fields = SHOWN_FIELDS.filter((field) => !chosen || chosen.includes(field))
-  const rows = await db.staging.prepare(`SELECT field, n, name, old_value, new_value FROM (
-      SELECT change.key AS field, COUNT(*) OVER (PARTITION BY change.key) AS n, ROW_NUMBER() OVER (PARTITION BY change.key ORDER BY job_row.row_number) AS place,
+  // A product on several rows is one line: from what is stored to what is there at the end, the last row's value, and of two
+  // prices the higher one unless the file replaces them.
+  const higher = policy.import_mode === 'replace_all' || chosen ? [] : ['selling_price_usd', 'selling_price_khr', 'wholesale_price_usd', 'wholesale_price_khr']
+  const rows = await db.staging.prepare(`WITH told AS (
+      SELECT change.key AS field, job_row.row_number AS row_number, json_extract(job_row.result_json,'$.existingId') AS product,
         json_extract(job_row.result_json,'$.data.name') AS name, json_extract(change.value,'$.from') AS old_value, json_extract(change.value,'$.to') AS new_value
       FROM import_job_rows job_row, json_each(job_row.result_json,'$.changes') change
       WHERE job_row.job_id=@id AND job_row.phase='analyze' AND job_row.action='update' AND json_extract(job_row.result_json,'$.plannedMode') IS NOT 'merge_stock'
-        AND change.key IN (SELECT value FROM json_each(@fields)) AND job_row.row_number NOT IN (SELECT value FROM json_each(@left_out)))
+        AND change.key IN (SELECT value FROM json_each(@fields)) AND job_row.row_number NOT IN (SELECT value FROM json_each(@left_out))),
+    last AS (
+      SELECT field, row_number, name, new_value, FIRST_VALUE(old_value) OVER (PARTITION BY field, product ORDER BY row_number) AS old_value,
+        ROW_NUMBER() OVER (PARTITION BY field, product ORDER BY CASE WHEN field IN (SELECT value FROM json_each(@higher)) THEN CAST(new_value AS REAL) END DESC, row_number DESC) AS pick
+      FROM told)
+    SELECT field, n, name, old_value, new_value FROM (
+      SELECT field, name, old_value, new_value, COUNT(*) OVER (PARTITION BY field) AS n, ROW_NUMBER() OVER (PARTITION BY field ORDER BY row_number) AS place
+      FROM last WHERE pick=1 AND new_value IS NOT old_value)
     WHERE place<=${SHOWN_EXAMPLES} ORDER BY n DESC, field, place`)
-    .all<{ field: string; n: number; name: string | null; old_value: unknown; new_value: unknown }>({ id: job.id, fields: JSON.stringify(fields), left_out: rowsLeftOut(policy, judged) })
+    .all<{ field: string; n: number; name: string | null; old_value: unknown; new_value: unknown }>({
+      id: job.id, fields: JSON.stringify(fields), left_out: rowsLeftOut(policy, judged), higher: JSON.stringify(higher),
+    })
   return withJudgedRows(groupByField(rows), judged, (row) => (row.plannedMode === 'merge_stock' ? [] : fields.filter((field) => row.changes[field]).map((field) => ({ field, ...row.changes[field] }))))
 }

@@ -10,9 +10,12 @@ type TranslateFn = (key: string) => string | undefined
 
 /** Whether a file that applies by itself has to wait for a yes. Fails when the step cannot be read: nobody knows then. */
 export async function importJobNeedsAYes(jobId: string): Promise<boolean> {
-  const plan = readImportPlan(await getImportJobStockPlan(jobId))
-  if (!plan) throw new Error('The step before applying could not be read')
-  return importPlanNeedsAYes(plan)
+  const answer = await getImportJobStockPlan(jobId) as { plan?: unknown } | null
+  const plan = readImportPlan(answer)
+  if (plan) return importPlanNeedsAYes(plan)
+  // Read before an update of the app: the approval makes the server read the file again, and that reading is looked at anew.
+  if (answer?.plan === null) return false
+  throw new Error('The step before applying could not be read')
 }
 
 /**

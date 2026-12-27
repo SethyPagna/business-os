@@ -144,7 +144,7 @@ export function exportedStockCell(row: Record<string, unknown>, quantity: number
   const named = String(row.branch ?? '').trim().toLowerCase()
   const own = branches.filter((branch) => String(branch?.branch_name ?? '').trim().toLowerCase() === named)
   const same = (value: number) => Math.abs(value - quantity) < 1e-9
-  return { untouched: same(held(branches)) || same(held(own)), single: branches.filter((branch) => Number(branch?.quantity) > 0).length <= 1 }
+  return { untouched: same(held(branches)) || (own.length > 0 && same(held(own))), single: branches.filter((branch) => Number(branch?.quantity) > 0).length <= 1 }
 }
 
 export function importCostSource(row: Record<string, unknown>, fields: readonly string[]): unknown {

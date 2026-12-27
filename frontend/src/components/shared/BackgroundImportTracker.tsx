@@ -1291,6 +1291,7 @@ export default function BackgroundImportTracker() {
         setWaitingJobId(jobId)
       } else if ((error as { code?: string } | null)?.code === 'import_read_again') {
         notify(t('import_read_again') || getErrorMessage(error), 'info')
+        autoApprovedJobIdsRef.current.delete(jobId) // a file that applies by itself does so after the new reading
         await loadJobs()
       } else {
         notify(getErrorMessage(error) || (t('import_apply_failed') || 'Could not approve import'), 'error')

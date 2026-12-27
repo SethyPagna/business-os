@@ -10,8 +10,13 @@ import { importUnusedCount, type ImportPlan } from '../src/components/imports/im
 // The step before an import is applied, drawn for real: also for a person who may not see suppliers or costs, for whom the server
 // replaces such a field by its bare name.
 const packs = Object.fromEntries(['en', 'km'].map((language) => [language, JSON.parse(fs.readFileSync(new URL(`../src/lang/${language}.json`, import.meta.url), 'utf8')) as Record<string, string>]))
-const load = async (path: string): Promise<any> => {
-  const bundle = await build({ entryPoints: [fileURLToPath(new URL(path, import.meta.url))], bundle: true, platform: 'node', format: 'cjs', write: false, external: ['react', 'react-dom'], logLevel: 'error' })
+const load = async (path: string, answer?: string): Promise<any> => {
+  // `answer`: what the server says to every question about the step, as source text.
+  const plugins = answer === undefined ? [] : [{ name: 'server', setup(run: any) {
+    run.onResolve({ filter: /api\/importJobsTransport$/ }, () => ({ path: 'server', namespace: 'server' }))
+    run.onLoad({ filter: /.*/, namespace: 'server' }, () => ({ contents: `export const getImportJobStockPlan = async () => { ${answer} }; export const approveImportJob = async () => ({})` }))
+  } }]
+  const bundle = await build({ entryPoints: [fileURLToPath(new URL(path, import.meta.url))], bundle: true, platform: 'node', format: 'cjs', write: false, external: ['react', 'react-dom'], logLevel: 'error', plugins })
   const module = { exports: {} as any }
   new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports)
   return module.exports
@@ -38,4 +43,18 @@ for (const language of ['en', 'km'] as const) {
   assert.ok(closed.includes('Skin') && closed.includes('Hair'), `${language}: the other fields keep their values`)
 }
 assert.equal(importUnusedCount([{ field: 'supplier', redacted: true }, { field: 'category', count: 3, examples: [] }]), 4)
+
+// A file that applies by itself: it waits only for something to say yes to. Read before an update of the app, it goes to the
+// server, which reads it again; when the step cannot be read, nobody says yes.
+const quiet = { ...plan, unused: [] }
+for (const [answer, waits] of [[`return ${JSON.stringify({ plan: quiet })}`, false], [`return ${JSON.stringify({ plan })}`, true], ['return { success: true, plan: null }', false]] as const) {
+  const { importJobNeedsAYes } = await load('../src/components/imports/ImportWaiting.tsx', answer)
+  assert.equal(await importJobNeedsAYes('job'), waits, answer.slice(0, 80))
+}
+for (const answer of ['throw new Error("no line")', 'return {}', 'return null']) {
+  const { importJobNeedsAYes } = await load('../src/components/imports/ImportWaiting.tsx', answer)
+  await assert.rejects(importJobNeedsAYes('job'), undefined, answer)
+}
+const tracker = fs.readFileSync(new URL('../src/components/shared/BackgroundImportTracker.tsx', import.meta.url), 'utf8')
+assert.match(tracker, /code === 'import_read_again'\) \{\s*notify\([^\n]+\n\s*autoApprovedJobIdsRef\.current\.delete\(jobId\)[^\n]*\n\s*await loadJobs\(\)/, 'the new reading is approved by itself again')
 console.log('PASS the step before an import, with and without the right to see suppliers')

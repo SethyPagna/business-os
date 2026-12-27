@@ -3301,6 +3301,13 @@ export function applyAnalyzedInventoryCostSnapshots(
   return results.map((result) => {
     if (result.action !== 'create') return result
     const analyzed = analyzedByRow.get(result.rowNumber)
+    // Refused when the file was read, and shown so to the person: it stays refused.
+    if (analyzed?.action === 'error') return analyzed
+    // "Set exact count": the person confirmed the count. Stock that sold or came in since the reading changes the
+    // difference to it, not the count, so the difference is the one of now.
+    const confirmed = analyzed?.stockTarget
+    if (result.stockTarget && confirmed && result.existingId === analyzed?.existingId
+      && result.stockTarget.branchId === confirmed.branchId && result.stockTarget.quantity === confirmed.quantity) return result
     if (!analyzed || analyzed.action !== 'create') {
       throw new Error(`Inventory import row ${result.rowNumber} was not an approved stock action. Analyze the import again before applying.`)
     }
@@ -4009,6 +4016,31 @@ function uniqueStockPairs(datas: ReadonlyArray<Record<string, unknown>>): Array<
   return [...seen.values()]
 }
 
+const duplicateCountText = (earlier: number, branch: string) => `Row ${earlier} already counts this product at ${branch}. Keep one count per product and branch.`
+
+/** A second count of one product and branch, also when the file was read in parts and the two rows fell into different ones. */
+async function refuseLateCounts(db: D1Compat, jobId: string, fileName: string | null): Promise<void> {
+  const late = await db.staging.prepare(`WITH counted AS (
+      SELECT row_number, MIN(row_number) OVER (PARTITION BY json_extract(result_json,'$.existingId'), json_extract(result_json,'$.stockTarget.branchId')) AS earlier
+      FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action<>'error' AND json_extract(result_json,'$.stockTarget') IS NOT NULL)
+    SELECT late.row_number AS row_number, counted.earlier AS earlier, late.result_json AS result_json FROM counted
+      JOIN import_job_rows late ON late.job_id=@id AND late.phase='analyze' AND late.row_number=counted.row_number WHERE counted.row_number>counted.earlier ORDER BY late.row_number`)
+    .all<{ row_number: number; earlier: number; result_json: string }>({ id: jobId })
+  if (!late.length) return
+  const names = new Map((await db.prepare('SELECT id, name FROM branches').all<{ id: number; name: string }>()).map((branch) => [Number(branch.id), branch.name]))
+  const refused = late.map((row) => {
+    const result = JSON.parse(row.result_json) as ImportRowResult
+    const branch = names.get(Number(result.stockTarget?.branchId)) ?? ''
+    refuseInventoryRow(result, INVENTORY_IMPORT_DUPLICATE_COUNT_CODE, duplicateCountText(row.earlier, branch), undefined, { row: row.earlier, branch })
+    return result
+  })
+  await persistChunkResults(db, jobId, 'analyze', refused)
+  await runD1BatchInChunks(db, refused.map((result) => ({
+    sql: `INSERT INTO import_job_errors (job_id, row_number, file_name, code, message, raw_json) VALUES (@job_id, @row_number, @file_name, 'validation_error', @message, @raw_json)`,
+    params: { job_id: jobId, row_number: result.rowNumber, file_name: fileName, message: result.message ?? null, raw_json: JSON.stringify(result.data || {}) },
+  })))
+}
+
 /**
  * Remove and Set rows are judged against the stock of the branch each row resolved to, never the all-branch total
  * (AL-STOCK B): a Set's movement is its target minus THAT branch's on-hand (equal -> nothing to do), and a removal
@@ -4029,7 +4061,7 @@ async function judgeAgainstBranchStock(db: D1Compat, inventoryAction: InventoryI
     if (inventoryAction === 'set') {
       const earlier = firstCountRow.get(pair)
       if (earlier != null) {
-        refuseInventoryRow(result, INVENTORY_IMPORT_DUPLICATE_COUNT_CODE, `Row ${earlier} already counts this product at ${String(data.branch_name)}. Keep one count per product and branch.`, row,
+        refuseInventoryRow(result, INVENTORY_IMPORT_DUPLICATE_COUNT_CODE, duplicateCountText(earlier, String(data.branch_name)), row,
           { row: earlier, branch: String(data.branch_name) })
         continue
       }
@@ -5681,6 +5713,7 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
       await sealUnifiedStockAnalyzeConflicts(db, jobId)
       sw.lap('sealStockActionConflictsMs')
     }
+    if (meta.type === 'inventory' && cursor > 0 && getInventoryImportAction(meta.policyJson) === 'set') await refuseLateCounts(db, jobId, meta.fileName)
     const counts = await db.staging.prepare(`SELECT action, COUNT(*) AS n FROM import_job_rows WHERE job_id = @id AND phase = 'analyze' GROUP BY action`)
       .all<{ action: RowAction; n: number }>({ id: jobId })
     const byAction: Record<RowAction, number> = { create: 0, update: 0, skip: 0, error: 0 }
@@ -6925,6 +6958,7 @@ async function applyStockActionsContinuation(
   await persistStockResults(db, jobId, touched, touchedGroupIndex)
   if (!moreRows && !deferred) stock.phase = 'finalize'
   await saveChunkState(db, jobId, cursor, state)
+  if (unitsDispatched) await showWrittenRows(env, db, 'stock_actions')
   await dispatchImportWork(env, { jobId, kind: 'apply' })
   return { applied: 0, failed: 0 }
   }
@@ -7151,6 +7185,18 @@ export async function finalizeProductReplacement(db: D1Compat, cutoff: string,
   } catch (error) { throw productStockGuardError(error) || error }
 }
 
+/**
+ * What is written shows at once, also while the rest of the file runs or when it stops half-way: cached lists follow this
+ * version. It costs up to 3 calls past the adapter; without room for them the next window, or the end, shows the rows.
+ */
+async function showWrittenRows(env: Env, db: D1Compat, type: ImportType | undefined): Promise<void> {
+  const budget = (db as BudgetDb)[STOCK_QUERY_BUDGET]
+  if (budget?.enabled && budget.used + 3 > budget.limit - 4) return
+  if (budget) budget.used += 3
+  if (type === 'customers' || type === 'suppliers' || type === 'delivery_contacts') await bumpVersions(env, [type]).catch(() => {})
+  else if (type) await bumpVersion(env, 'products').catch(() => {})
+}
+
 export function productImportStockStatements(productId: number, active: unknown, existing: boolean) {
   assertProductStatusInput({ is_active: active })
   return existing ? [productStockGuardStatement([productId], 'active')] : []
@@ -7188,6 +7234,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
   }
 
   let replacementFinalizing = false
+  let runningType: ImportType | undefined
   try {
     // Cancellation is already an authoritative request to perform no import
     // work. Honor it without requiring a now-stale approving actor; the only
@@ -7200,6 +7247,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
     }
     const job = await db.prepare(`SELECT id, type, policy_json, summary_json FROM import_jobs WHERE id = @id`).get<ImportApplyJob>({ id: jobId })
     if (!job) throw new Error('Import job not found')
+    runningType = job.type
     // The HTTP approval/retry request is only the enqueue boundary. A role
     // can be edited or revoked while the message waits, and every later
     // chunk is a fresh queue invocation. Resolve the persisted approving
@@ -8273,6 +8321,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
       await db.prepare(`UPDATE import_jobs SET processed_rows = processed_rows + @applied, failed_rows = failed_rows + @failed, updated_at = CURRENT_TIMESTAMP WHERE id = @id`)
         .run({ id: jobId, applied: appliedReceipts, failed: chunkFailed })
       console.log('[import-timing] apply chunk', jobId, { cursor, nextCursor, totalUnits, ...sw.marks })
+      if (appliedReceipts) await showWrittenRows(env, db, job.type)
       await dispatchImportWork(env, { jobId, kind: 'apply' })
       return { applied: appliedReceipts, failed: chunkFailed }
     }
@@ -8391,6 +8440,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
     const savedRefusal = ['stock_import_unit_over_tier_budget', 'stock_import_reconcile_over_tier_budget', 'import_queue_required'].includes(refusalCode)
       ? refusalCode + ': ' + (error as Error).message : null
     await markJobFailed(db, jobId, stockError ? `${stockError.code}: ${stockError.message}` : savedRefusal || (error as Error).message || 'Apply failed')
+    await showWrittenRows(env, db, runningType)
     const replacementError = stockError || (error instanceof ProductReplacementIncompleteError ? error : null)
     if (replacementError && replacementFinalizing) {
       const counts = await db.staging.prepare(`SELECT

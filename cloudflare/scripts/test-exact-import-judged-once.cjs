@@ -77,4 +77,66 @@ for (const policy of [{ import_mode: 'merge' }, {}]) {
   }
 }
 
+// Every detail a file gives is either written, and then the step names it with its new value, or it is named as not used.
+const GIVEN = { selling_price_usd: 30, category: 'Hair', supplier: 'Supplier Two', low_stock_threshold: 9 }
+const details = (w) => ({ ...w.row(`SELECT ${Object.keys(GIVEN).join(', ')} FROM products WHERE id=105`) })
+const COLUMNS = Object.keys(GIVEN)
+for (const [label, policy, action = ''] of [['no choice', {}], ['Add', { import_mode: 'merge' }], ['fill missing details', { import_mode: 'fill_blank' }], ['replace columns', { import_mode: 'replace_columns', replace_columns: COLUMNS }],
+  ['replace two columns', { import_mode: 'replace_columns', replace_columns: COLUMNS.slice(0, 2) }], ...['merge_stock', 'override_add', 'override_replace'].map((way) => [`the row's own way ${way}`, { import_mode: 'merge' }, way])]) {
+  cases[`${label}: with its own cost or another one, a row's details are written and named, or named as not used`] = async (s, w) => {
+    const before = details(w)
+    for (const cost of ['', costOf(w), 11, 60]) for (const stock of ['', 3]) for (const rules of ['', JSON.stringify({ category: 'use_imported', supplier: 'use_imported', low_stock_threshold: 'use_imported' })]) {
+      w.exec('SAVEPOINT road')
+      const id = await s.imports.prepare(products(`name,barcode,cost_price_usd,stock_quantity,branch,${COLUMNS.join(',')},_action,_field_rules\nNight Cream,8850000105,${cost},${stock},Shop,${Object.values(GIVEN).join(',')},${action},"${rules.replaceAll('"', '""')}"\n`, policy))
+      const plan = await planOf(s, id)
+      const shape = `cost ${cost || 'empty'}, stock ${stock || 'empty'}, ${rules ? 'Use imported' : 'no rules'}`
+      await apply(s, id)
+      const after = details(w)
+      const written = Object.fromEntries(COLUMNS.filter((field) => after[field] !== before[field]).map((field) => [field, after[field]]))
+      const named = Object.fromEntries(plan.fields.filter((entry) => COLUMNS.includes(entry.field)).map((entry) => [entry.field, entry.examples[0].to]))
+      assert.deepEqual(named, written, `${shape}: named as written`)
+      if (policy.import_mode === 'fill_blank' || policy.import_mode === 'replace_columns') { w.exec('ROLLBACK TO road'); w.exec('RELEASE road'); continue }
+      const unused = plan.unused.map((entry) => entry.field)
+      // "Add stock", chosen on the row by the person, leaves the details alone as it says.
+      if (action === 'merge_stock') assert.deepEqual(written, {}, shape)
+      else assert.deepEqual(COLUMNS.filter((field) => !(field in written) && !unused.includes(field)), [], `${shape}: passed over without a word`)
+      s.assertLedgers(shape)
+      w.exec('ROLLBACK TO road'); w.exec('RELEASE road')
+    }
+  }
+}
+
+cases['two prices and two categories for one product, near or far apart: the step names what is there at the end, once'] = async (s, w) => {
+  const head = 'name,barcode,selling_price_usd,category,_field_rules\n'
+  const row = (price, category) => `Night Cream,8850000105,${price},${category},"${JSON.stringify({ category: 'use_imported' }).replaceAll('"', '""')}"\n`
+  const far = Array.from({ length: 640 }, (_, at) => `Filler ${at},66${String(at).padStart(6, '0')},,,\n`).join('')
+  const price = w.row('SELECT selling_price_usd AS p FROM products WHERE id=105').p
+  for (const policy of [{ import_mode: 'merge' }, { import_mode: 'replace_columns', replace_columns: ['selling_price_usd', 'category'] }]) {
+    for (const between of ['', far]) for (const [first, second] of [[25, 30], [30, 25]]) {
+      w.exec('SAVEPOINT road')
+      const id = await s.imports.prepare(products(head + row(first, 'Hair') + between + row(second, 'Gift'), policy))
+      const plan = await planOf(s, id)
+      const label = `${policy.import_mode}, ${first} then ${second}${between ? ', far apart' : ''}`
+      await apply(s, id)
+      const now = w.row('SELECT selling_price_usd AS price, category FROM products WHERE id=105')
+      const step = Object.fromEntries(plan.fields.map((entry) => [entry.field, [entry.count, entry.examples.map((example) => [example.from, example.to])]]))
+      assert.deepEqual([step.selling_price_usd, step.category], [[1, [[price, now.price]]], [1, [['Skin', now.category]]]], label)
+      w.exec('ROLLBACK TO road'); w.exec('RELEASE road')
+    }
+  }
+}
+cases['a decision on a row cannot bring figures the step never showed'] = async (s) => {
+  for (const [type, policy, csv] of [['products', {}, HEAD + night(5)], ['inventory', { inventory_action: 'set' }, 'sku,branch,quantity\nSKU-105,Shop,5\n']]) {
+    const id = await s.imports.prepare({ type, policy, csv })
+    const before = s.imports.jobRow(id).policy_json
+    for (const overrides of [{ stock_quantity: 0 }, { quantity: 0 }, { _action: 'merge_stock', selling_price_usd: 1 }]) {
+      const answer = await s.call('PATCH', `/api/import-jobs/${id}/decisions`, { decisions: { 2: { action: 'apply', field_overrides: overrides } } })
+      assert.deepEqual([answer.status, answer.json.code], [400, 'import_decision_not_allowed'], `${type} ${JSON.stringify(overrides)}`)
+    }
+    assert.equal(s.imports.jobRow(id).policy_json, before)
+    await apply(s, id)
+    assert.deepEqual(held(s), [5, 12], type)
+  }
+}
+
 runImportCases(cases).then(() => console.log('PASS exact import, a row is judged once'), (error) => { console.error(error); process.exitCode = 1 })

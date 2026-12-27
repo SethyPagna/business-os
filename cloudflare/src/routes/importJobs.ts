@@ -784,6 +784,9 @@ app.patch('/:id/decisions', async (c) => {
       validated[rowNumber] = decision
     }
     incoming = validated
+  } else if (Object.values(incoming).some((decision) => Object.keys(decision?.field_overrides || {}).some((field) => field !== '_action'))) {
+    // The step before applying was made from the file. Another figure needs another file, not a decision on the row.
+    return c.json({ success: false, error: 'A decision can only leave a row out or choose how it is applied. Correct the file and upload it again.', code: 'import_decision_not_allowed' }, 400)
   }
   const db = await getImportFencedDb(c.env)
   const policy = safeJsonParse<Record<string, any>>(job.policy_json as string, {})
