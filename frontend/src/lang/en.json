@@ -8623,5 +8623,7 @@
   "otp_disable_password_hint": "Enter your current password to turn off 2FA.",
   "otp_2fa_reset_failed": "2FA was not reset.",
   "rate_invalid": "Use a whole number above 0.",
-  "rate_jump_question": "{from} to {to}?"
+  "rate_jump_question": "{from} to {to}?",
+  "license_number": "Licence number",
+  "rfd_license_number": "Business licence"
 }

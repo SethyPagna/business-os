@@ -234,6 +234,7 @@ const BUSINESS_IDENTITY_KEYS = new Set([
   'business_address',
   'business_email',
   'tax_id',
+  'license_number',
   'business_website',
   'ui_app_favicon_image',
   'ui_app_favicon_fit',

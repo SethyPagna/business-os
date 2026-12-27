@@ -8623,5 +8623,7 @@
   "otp_disable_password_hint": "សូមបញ្ចូលពាក្យសម្ងាត់បច្ចុប្បន្ន ដើម្បីបិទ 2FA។",
   "otp_2fa_reset_failed": "មិនបានកំណត់ 2FA ឡើងវិញទេ។",
   "rate_invalid": "សូមប្រើចំនួនគត់ធំជាង 0។",
-  "rate_jump_question": "ពី {from} ទៅ {to} មែនទេ?"
+  "rate_jump_question": "ពី {from} ទៅ {to} មែនទេ?",
+  "license_number": "លេខអាជ្ញាបណ្ណ",
+  "rfd_license_number": "អាជ្ញាបណ្ណអាជីវកម្ម"
 }

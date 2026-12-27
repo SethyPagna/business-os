@@ -1338,6 +1338,7 @@ export default function Settings() {
             {field('business_address', t('address'), 'text', '123 Main St')}
             {field('business_email', t('email'), 'email', 'info@biz.com')}
             {field('tax_id', t('tax_id'), 'text', 'TAX-000')}
+            {field('license_number', t('license_number'), 'text')}
             {field('business_website', t('business_website') || 'Public website', 'url', 'https://yourshop.example.com')}
           </div>
 
