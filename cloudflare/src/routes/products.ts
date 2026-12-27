@@ -1022,9 +1022,10 @@ function productSearchMembershipReadsStock(query: Record<string, string>): boole
 async function productSearchCacheVersions(env: Env, query: Record<string, string>, extra: readonly string[] = []): Promise<{ version: string; extra: string[]; line: LowStockConfig | null }> {
   const readsStock = productSearchMembershipReadsStock(query)
   const names = ['products', ...(readsStock ? ['stock'] : []), ...extra]
-  // One namespace is the plain read (a single-row statement); several share one statement.
   // A list filtered by stock is kept for the low-stock line it was filtered with (a setting, remembered for a few seconds per isolate): another line is another list. The caller filters with the `line` it gets here, never with a second read of it.
-  const [tokens, line] = await Promise.all([names.length === 1 ? getVersionWithFallback(env, 'products').then((token) => [token]) : getVersionsWithFallback(env, names), readsStock ? loadLowStockConfig(env) : null])
+  const line = readsStock ? await loadLowStockConfig(env) : null
+  // One namespace is the plain read (a single-row statement); several share one statement.
+  const tokens = names.length === 1 ? [await getVersionWithFallback(env, 'products')] : await getVersionsWithFallback(env, names)
   return { version: line ? `${tokens[0]}:stock:${tokens[1]}:line:${line.enabled ? 1 : 0}:${line.mode}:${line.threshold}` : tokens[0], extra: tokens.slice(readsStock ? 2 : 1), line }
 }
 
