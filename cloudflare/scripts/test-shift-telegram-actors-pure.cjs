@@ -156,7 +156,7 @@ async function main() {
     './schemaProbe': loadReal('lib/schemaProbe.ts'), './db': dbModule, './removalLosses': loadReal('lib/removalLosses.ts'),
     './businessDateWindow': businessDateWindow, ...analyticsPrecision,
   })
-  const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', {
+  const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
     './db': dbModule, './nativeSaleChange': nativeSaleChange, './salesAnalytics': salesAnalytics, './paymentMethodRegistry': paymentMethodRegistry,
   })
 
@@ -174,7 +174,7 @@ async function main() {
     './db': dbModule, './lowStockSettings': { ...lowStockRule, loadLowStockConfig: async () => lowStockRule.DEFAULT_LOW_STOCK_CONFIG },
     './saleTotals': saleTotals, './businessDateWindow': businessDateWindow, './telegramLang': lang,
     './salesAnalytics': kernelAnalytics, './nativeSaleChange': nativeSaleChange,
-    './shiftReconciliation': loadReal('lib/shiftReconciliation.ts', {
+    './shiftReconciliation': loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
       './db': dbModule, './nativeSaleChange': nativeSaleChange, './salesAnalytics': kernelAnalytics, './paymentMethodRegistry': paymentMethodRegistry,
     }),
   })

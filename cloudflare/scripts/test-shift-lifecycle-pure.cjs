@@ -133,7 +133,7 @@ const schemaProbeReal = loadReal('lib/schemaProbe.ts')
     './removalLosses': loadReal('lib/removalLosses.ts'), './businessDateWindow': businessDateWindow,
     ...analyticsPrecision,
   })
-  const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', {
+  const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
     './db': dbModule,
     './nativeSaleChange': nativeSaleChange,
     './salesAnalytics': salesAnalytics,

@@ -85,7 +85,7 @@ const reportsModule=load('routes/reports.ts',{
  }},
  '../lib/permissions':load('lib/permissions.ts'),
  // The returns overview sums drawer cash with the shift kernel's SQL (0260); load it once, with the fixture DB.
- '../lib/shiftReconciliation':load('lib/shiftReconciliation.ts',{'./db':{getDb:()=>db},'./salesAnalytics':analytics,
+ '../lib/shiftReconciliation':load('lib/shiftReconciliation.ts',{'./saleStatusResolution':require('./harness/sale_status_resolution.cjs'),'./db':{getDb:()=>db},'./salesAnalytics':analytics,
    './nativeSaleChange':nativeSaleChange,'./paymentMethodRegistry':load('lib/paymentMethodRegistry.ts')}),
 })
 const app=reportsModule.default
@@ -179,7 +179,7 @@ async function overview(query='',scope='all'){const res=await app.request('http:
  const lowStockStub = { ...lowStockRule, loadLowStockConfig: async () => lowStockRule.DEFAULT_LOW_STOCK_CONFIG }
 
  const registry=load('lib/paymentMethodRegistry.ts')
- const reconciliation=load('lib/shiftReconciliation.ts',{'./db':{getDb:()=>db},'./salesAnalytics':analytics,
+ const reconciliation=load('lib/shiftReconciliation.ts',{'./saleStatusResolution':require('./harness/sale_status_resolution.cjs'),'./db':{getDb:()=>db},'./salesAnalytics':analytics,
    './nativeSaleChange':nativeSaleChange,'./paymentMethodRegistry':registry})
  const telegram=load('lib/telegram.ts',{'./lowStockSettings':lowStockStub,'./db':{getDb:()=>db},'./businessDateWindow':dates,
    './salesAnalytics':analytics,'./saleTotals':saleTotals,'./nativeSaleChange':nativeSaleChange,

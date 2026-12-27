@@ -99,7 +99,7 @@ const saleTotals = load('lib/saleTotals.ts', { './moneyPrecision': moneyPrecisio
 const nativeSaleChange = load('lib/nativeSaleChange.ts', { './financialPrecision': load('lib/financialPrecision.ts'), './saleTotals': saleTotals })
 const salesAnalytics = load('lib/salesAnalytics.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'), './db': { getDb: () => db }, './removalLosses': load('lib/removalLosses.ts'), './schemaProbe': load('lib/schemaProbe.ts'), './businessDateWindow': businessDateWindow,
   './saleMoneyPrecision': saleMoneyPrecision, './reportMoneyPrecision': reportMoneyPrecision, './customerReturnEntitlement': customerReturnEntitlement, './refundMoneyPrecision': refundMoneyPrecision })
-const recon = load('lib/shiftReconciliation.ts', {
+const recon = load('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
   './db': { getDb: () => db }, './nativeSaleChange': nativeSaleChange, './salesAnalytics': salesAnalytics,
   './paymentMethodRegistry': load('lib/paymentMethodRegistry.ts'),
 })

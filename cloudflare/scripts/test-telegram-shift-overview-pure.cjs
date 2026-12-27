@@ -165,7 +165,7 @@ const salesAnalytics = {
   getSalesGroupedTotals: async (_env, filters, groupBy) => { kernelCalls.push(['grouped', filters, groupBy]); return KERNEL_PAYMENTS.map((row) => ({ ...row })) },
 }
 const lowStockRule = loadReal('lib/lowStockSettings.ts', { './db': dbModule })
-const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', {
+const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
   './db': dbModule, './salesAnalytics': salesAnalytics, './nativeSaleChange': nativeSaleChange,
   './paymentMethodRegistry': loadReal('lib/paymentMethodRegistry.ts'),
 })

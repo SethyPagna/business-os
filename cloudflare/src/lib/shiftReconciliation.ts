@@ -31,6 +31,9 @@
  *   * REFUNDS are subtracted, once, from the drawer of the currency they were
  *     paid in (returns.refund_currency, migration 0260); the part of a refund
  *     that lowered a Not Paid sale's debt left no drawer (see shiftRefunds).
+ *   * A CANCELLED sale is in no drawer, except for the cash its refunds had
+ *     already paid back: that part still came in, because those refunds still
+ *     went out (see cashKeptByCancelledSale).
  *   * COURIER payouts are subtracted, for the same reason: what a courier was
  *     actually paid (sales.delivery_actual_cost_usd/khr, migration 0068) is a
  *     payout with no tender column. The double-count guard is NOT re-invented
@@ -74,6 +77,7 @@ import {
   hasConfiguredCashMethod, isCashPaymentMethod, parseConfiguredMethods, parsePaymentMethodKinds,
   PAYMENT_METHOD_KINDS_SETTING, type PaymentMethodKindMap,
 } from './paymentMethodRegistry'
+import { rielCashFloor } from './saleStatusResolution'
 import type { Env } from '../index'
 
 // The cash a customer refund took out of a drawer (owner rulings 29 Sep and
@@ -93,6 +97,13 @@ export function refundDrawerKhrSql(alias: string): string {
   return `(CASE WHEN ${alias}.refund_currency = 'KHR' AND COALESCE(${alias}.total_refund_usd, 0) > 0
     THEN MAX(0, CAST(COALESCE(${alias}.total_refund_khr, 0) * ${refundCashUsdSql(alias)} / ${alias}.total_refund_usd / 100 + 1e-9 AS INTEGER)) * 100 ELSE 0 END)`
 }
+// On a `sales` scan. The cash the standing customer refunds of a sale paid back, in dollars, whichever shift, branch or currency paid it; and the sales a drawer
+// counts: every one that stands, and a cancelled one that had cash refunded (cashKeptByCancelledSale).
+const CANCELLED_SALE = "COALESCE(NULLIF(sales.sale_status, ''), 'completed') = 'cancelled'"
+const REFUNDED_CASH_USD = `(SELECT TOTAL(${refundCashUsdSql('returns')}) FROM returns WHERE returns.sale_id = sales.id
+    AND COALESCE(returns.status, 'completed') <> 'cancelled' AND COALESCE(returns.return_scope, 'customer') = 'customer')`
+const REFUNDED_IF_CANCELLED = `CASE WHEN ${CANCELLED_SALE} THEN ${REFUNDED_CASH_USD} END`
+const COUNTED_SALE = `(NOT ${CANCELLED_SALE} OR ${REFUNDED_CASH_USD} > 0)`
 
 const round2 = (value: number) => Math.round(value * 100) / 100
 const roundKhr = (value: number) => Math.round(value)
@@ -217,8 +228,8 @@ export type ShiftCashOptions = {
   configuredMethods?: string[]
 }
 
-/** `usd`/`khr` are drawer cash net of change; `digital` is every other kind of tender. */
-export type ShiftCashResult = { usd: number; khr: number; digital: ShiftMoney; needsReview: boolean; reviewCodes: string[] }
+/** `usd`/`khr` are drawer cash net of change; `digital` is every other kind of tender; `kept` the part of the cash that belongs to cancelled sales, when there is any. */
+export type ShiftCashResult = { usd: number; khr: number; digital: ShiftMoney; needsReview: boolean; reviewCodes: string[]; kept?: ShiftMoney }
 
 /**
  * Recorded tender only, split by kind. Old change columns hold equivalent
@@ -450,7 +461,11 @@ export async function expenseRowsWhere(env: Env, clauses: string[], params: Reco
   return { ...total, details }
 }
 
-type ShiftPaymentEventRow = ShiftTenderRow & { id?: unknown; sale_id?: unknown; direction?: unknown }
+type ShiftPaymentEventRow = ShiftTenderRow & {
+  id?: unknown; sale_id?: unknown; direction?: unknown
+  /** Of a cancelled sale only: the cash refunded for it, its own rate, and all its drawer events as JSON (shiftPaymentEventRows). */
+  refunded_usd?: unknown; sale_rate?: unknown; sale_events?: unknown
+}
 
 /**
  * Net tender of payment events: what came in, less what went out. The incoming rows go through the same
@@ -467,6 +482,100 @@ export function summarizeShiftCashEvents(rows: ShiftPaymentEventRow[], options: 
     digital: { usd: round2(incoming.digital.usd - outgoing.digital.usd), khr: roundKhr(incoming.digital.khr - outgoing.digital.khr) },
     needsReview: codes.length > 0, reviewCodes: codes,
   }
+}
+
+/** One movement of a sale's cash, net of change. `rielFirst`: the first cash line of that payment was riel. */
+export type SaleCashMovement = ShiftMoney & { rielFirst?: boolean }
+
+/**
+ * What stays in the drawers of a cancelled sale's cash, movement by movement (in time order): K, the smaller of the cash it took and the cash its standing refunds
+ * paid back, in dollars, riel at the sale's own rate. Every refund still counts in full in the shift and currency that paid it, so the two together take off only
+ * money that left a box. Nothing refunded: nothing stays.
+ *   (a) K is what is left once the cancel handed back the rest, the last money first and riel in whole 100-riel notes; change given in the other currency stays
+ *       given: 30.00 paid, 20,500 riel change, 12.50 refunded leaves 17.50 and -20,500 riel.
+ *   (b) Two currencies in one payment have no recorded order: the currency of its first cash line stays first, and inside one line dollars do.
+ */
+export function cashKeptByCancelledSale(movements: readonly SaleCashMovement[], refundedUsd: number, exchangeRate: unknown): ShiftMoney[] {
+  // A sale without a rate is read at the column's default, as in saleTotals; the drawer asks for a review of its riel anyway.
+  const rate = Number.isFinite(Number(exchangeRate)) && Number(exchangeRate) > 0 ? Number(exchangeRate) : 4100
+  const taken = movements.reduce((sum, move) => sum + move.usd + move.khr / rate, 0)
+  if (!(taken > 0 && refundedUsd > 0)) return movements.map(() => ({ usd: 0, khr: 0 }))
+  const kept = movements.map(({ usd, khr }) => ({ usd, khr }))
+  let handBack = Math.max(0, taken - refundedUsd)
+  for (let index = kept.length - 1; index >= 0; index -= 1) {
+    for (const currency of movements[index].rielFirst ? ['usd', 'khr'] as const : ['khr', 'usd'] as const) {
+      const there = Math.max(0, kept[index][currency])
+      if (!there || !handBack) continue
+      if (currency === 'usd') {
+        const given = Math.min(there, handBack)
+        kept[index].usd = round2(kept[index].usd - given)
+        handBack -= given
+      } else {
+        // Less than one note of what is due cannot be handed back, so it stays with the riel.
+        const due = rielCashFloor(handBack * rate)
+        const given = Math.min(there, due)
+        kept[index].khr -= given
+        handBack = given < due ? handBack - given / rate : 0
+      }
+    }
+  }
+  return kept
+}
+
+function firstCashLineIsRiel(row: ShiftTenderRow, options: ShiftCashOptions): boolean {
+  try {
+    const parsed = typeof row.payment_details === 'string' ? JSON.parse(row.payment_details) : row.payment_details
+    const first = (parsed as { method?: unknown; amount_usd?: unknown; amount_khr?: unknown }[]).find((line) =>
+      (finite(line.amount_usd) || finite(line.amount_khr)) && isCashPaymentMethod(String(line.method ?? '').trim().toLowerCase(), options.kinds ?? {}))
+    return first != null && !finite(first.amount_usd)
+  } catch { return false }
+}
+
+const NO_CASH: ShiftCashResult = { usd: 0, khr: 0, digital: { usd: 0, khr: 0 }, needsReview: false, reviewCodes: [] }
+function addCash(results: readonly ShiftCashResult[], codes: readonly string[] = []): ShiftCashResult {
+  const sum = (read: (result: ShiftCashResult) => number) => results.reduce((n, result) => n + read(result), 0)
+  const reviewCodes = [...new Set([...results.flatMap((result) => result.reviewCodes), ...codes])].sort()
+  const kept = results.some((result) => result.kept)
+    ? { kept: { usd: round2(sum((result) => result.kept?.usd ?? 0)), khr: roundKhr(sum((result) => result.kept?.khr ?? 0)) } } : {}
+  return {
+    usd: round2(sum((result) => result.usd)), khr: roundKhr(sum((result) => result.khr)),
+    digital: { usd: round2(sum((result) => result.digital.usd)), khr: roundKhr(sum((result) => result.digital.khr)) },
+    needsReview: reviewCodes.length > 0, reviewCodes, ...kept,
+  }
+}
+const keptCash = (kept: ShiftMoney, reviewCodes: string[]): ShiftCashResult => ({ ...NO_CASH, ...kept, kept, needsReview: reviewCodes.length > 0, reviewCodes })
+
+/** A cancelled version 0 sale in the drawer it was rung in. */
+function cancelledSaleCash(row: ShiftTenderRow & { refunded_usd?: unknown }, options: ShiftCashOptions): ShiftCashResult {
+  if (!(finite(row.refunded_usd) > 0)) return NO_CASH
+  const cash = summarizeShiftCashDetail([row], options)
+  const [kept] = cashKeptByCancelledSale([{ usd: cash.usd, khr: cash.khr, rielFirst: firstCashLineIsRiel(row, options) }], finite(row.refunded_usd), row.exchange_rate)
+  return keptCash(kept, cash.reviewCodes)
+}
+
+const EVENT_FIELDS = ['id', 'received_at', 'direction', 'drawer_effect', 'payment_method', 'payment_details', 'amount_paid_usd', 'amount_paid_khr',
+  'change_usd', 'change_khr', 'change_is_actual', 'change_exchange_rate', 'exchange_rate'] as const
+
+/** A cancelled version 1 sale in one drawer: `rows` are its events received there. Which money stays is decided over all its events, wherever they were received. */
+function cancelledEventCash(rows: readonly ShiftPaymentEventRow[], options: ShiftCashOptions): ShiftCashResult {
+  const [first] = rows
+  if (!(finite(first.refunded_usd) > 0)) return NO_CASH
+  const here = new Set(rows.map((row) => Number(row.id)))
+  const events = (JSON.parse(String(first.sale_events || '[]')) as unknown[][])
+    .map((values) => Object.fromEntries(EVENT_FIELDS.map((field, index) => [field, values[index]])) as ShiftPaymentEventRow & { received_at?: unknown; drawer_effect?: unknown })
+    .sort((a, b) => String(a.received_at).localeCompare(String(b.received_at)) || Number(a.id) - Number(b.id))
+    .map((event) => asDrawerEvent({ ...event, sale_status: first.sale_status, total_usd: rows.find((row) => row.total_usd != null)?.total_usd }))
+  const cash = events.map((event) => summarizeShiftCashEvents([event], options))
+  const kept = cashKeptByCancelledSale(cash.map((move, index) => ({ usd: move.usd, khr: move.khr, rielFirst: firstCashLineIsRiel(events[index], options) })),
+    finite(first.refunded_usd), first.sale_rate)
+  return addCash(events.flatMap((event, index) => (here.has(Number(event.id)) ? [keptCash(kept[index], cash[index].reviewCodes)] : [])))
+}
+
+/** Rows of cancelled sales by sale, the others in one list. */
+function splitCancelledEvents(rows: readonly ShiftPaymentEventRow[]): { standing: ShiftPaymentEventRow[]; cancelled: ShiftPaymentEventRow[][] } {
+  const bySale = new Map<number, ShiftPaymentEventRow[]>()
+  for (const row of rows) if (isCancelledSale(row.sale_status)) bySale.set(Number(row.sale_id), [...(bySale.get(Number(row.sale_id)) ?? []), row])
+  return { standing: rows.filter((row) => !isCancelledSale(row.sale_status)), cancelled: [...bySale.values()] }
 }
 
 /**
@@ -492,8 +601,8 @@ function paymentEventWindow(shift: ShiftReconciliationSession, nowMs: number): {
 /**
  * The payments_version 1 events received inside the shift's window, one row per event. The events are the driving
  * table (CROSS JOIN fixes the order) so the received_at index is the access path and sales is only a primary-key lookup.
- * An opening event written outside the drawer (the sale's payment_details was unreadable to the version 0 reader) comes
- * back with payment_details '' so it counts nothing and raises the same tender review code the version 0 reader raised.
+ * A cancelled sale is among them when cash was refunded for it (always with keepCancelled), with every drawer event it has:
+ * which of its money stays is decided over all of them (cancelledEventCash).
  */
 async function shiftPaymentEventRows(
   env: Env,
@@ -504,17 +613,28 @@ async function shiftPaymentEventRows(
 ): Promise<ShiftPaymentEventRow[]> {
   const window = paymentEventWindow(shift, nowMs)
   const clauses = ['sales.payments_version = 1', "(e.drawer_effect = 1 OR e.origin = 'opening')", ...window.clauses]
-  if (!keepCancelled) clauses.push("COALESCE(NULLIF(sales.sale_status, ''), 'completed') <> 'cancelled'")
+  if (!keepCancelled) clauses.push(COUNTED_SALE)
   const rows = await getDb(env).prepare(`SELECT e.id, e.sale_id, e.direction, e.drawer_effect, e.payment_method, e.payment_details, e.amount_paid_usd, e.amount_paid_khr,
-      e.change_usd, e.change_khr, e.change_is_actual, e.change_exchange_rate, e.exchange_rate, sales.sale_status, sales.total_usd
+      e.change_usd, e.change_khr, e.change_is_actual, e.change_exchange_rate, e.exchange_rate, sales.sale_status, sales.total_usd,
+      sales.exchange_rate AS sale_rate, ${REFUNDED_IF_CANCELLED} AS refunded_usd,
+      CASE WHEN ${CANCELLED_SALE} THEN (SELECT json_group_array(json_array(${EVENT_FIELDS.map((field) => `own.${field}`).join(', ')}))
+        FROM sale_payment_events own WHERE own.sale_id = sales.id AND (own.drawer_effect = 1 OR own.origin = 'opening')) END AS sale_events
     FROM sale_payment_events e CROSS JOIN sales ON sales.id = e.sale_id
     WHERE ${clauses.join(' AND ')} LIMIT ${limit}`).all<ShiftPaymentEventRow & { drawer_effect?: unknown }>(window.params)
-  // The sale total only means something against the money that came in (the over-tender review code); an out never carries it.
-  return rows.map((row) => ({
+  return rows.map(asDrawerEvent)
+}
+
+/**
+ * An opening event written outside the drawer (the sale's payment_details was unreadable to the version 0 reader) gets payment_details '' so it counts nothing and
+ * raises the same tender review code the version 0 reader raised. The sale total only means something against the money that came in (the over-tender review code);
+ * an out never carries it.
+ */
+function asDrawerEvent(row: ShiftPaymentEventRow & { drawer_effect?: unknown }): ShiftPaymentEventRow {
+  return {
     ...row,
     payment_details: Number(row.drawer_effect) === 0 ? '' : row.payment_details,
     total_usd: row.direction === 'out' ? undefined : row.total_usd,
-  }))
+  }
 }
 
 /**
@@ -526,6 +646,12 @@ export async function shiftCashSales(
   shift: ShiftReconciliationSession,
   nowMs: number,
   options: ShiftCashOptions,
+  memo?: ShiftReadMemo,
+): Promise<ShiftCashResult> {
+  return memoized(memo, `cash|${memoWindow(shift, nowMs)}`, () => shiftCashSalesFresh(env, shift, nowMs, options))
+}
+async function shiftCashSalesFresh(
+  env: Env, shift: ShiftReconciliationSession, nowMs: number, options: ShiftCashOptions,
 ): Promise<ShiftCashResult> {
   const { clauses, params } = shiftWindowWhere('sales', shiftFilters(shift, nowMs))
   if (shift.branch_id) { clauses.push('sales.branch_id = @branchId'); params.branchId = shift.branch_id }
@@ -534,32 +660,28 @@ export async function shiftCashSales(
   const eventRows = await shiftPaymentEventRows(env, shift, nowMs, 5001)
   // No version 1 money in the window: the version 0 answer, untouched.
   if (!eventRows.length) return created
-  const received = summarizeShiftCashEvents(eventRows.slice(0, 5000), options)
-  const codes = [...new Set([...created.reviewCodes, ...received.reviewCodes, ...(eventRows.length > 5000 ? [SHIFT_REVIEW.limit] : [])])].sort()
-  return {
-    usd: round2(created.usd + received.usd), khr: roundKhr(created.khr + received.khr),
-    digital: { usd: round2(created.digital.usd + received.digital.usd), khr: roundKhr(created.digital.khr + received.digital.khr) },
-    needsReview: codes.length > 0, reviewCodes: codes,
-  }
+  const { standing, cancelled } = splitCancelledEvents(eventRows.slice(0, 5000))
+  return addCash([created, summarizeShiftCashEvents(standing, options), ...cancelled.map((rows) => cancelledEventCash(rows, options))],
+    eventRows.length > 5000 ? [SHIFT_REVIEW.limit] : [])
 }
 
-/** Recorded tender on the sales `clauses` select (alias `sales`), cancelled sales always excluded. */
+/** Recorded tender on the sales `clauses` select (alias `sales`): every sale that stands, and what a cancelled one keeps (cashKeptByCancelledSale). */
 export async function tenderWhere(
   env: Env,
   clauses: string[],
   params: Record<string, unknown>,
   options?: ShiftCashOptions,
 ): Promise<ShiftCashResult> {
-  const where = [...clauses, "COALESCE(NULLIF(sales.sale_status, ''), 'completed') <> 'cancelled'"]
+  const where = [...clauses, COUNTED_SALE]
   const rows = await getDb(env).prepare(`SELECT payment_method, payment_details, amount_paid_usd, amount_paid_khr,
-      change_usd, change_khr, change_is_actual, change_exchange_rate, sale_status, total_usd, exchange_rate
-    FROM sales WHERE ${where.join(' AND ')} ORDER BY id LIMIT 5001`).all<ShiftTenderRow>(params)
-  const cash = summarizeShiftCashDetail(rows.slice(0, 5000), options ?? await readCashConfig(env))
+      change_usd, change_khr, change_is_actual, change_exchange_rate, sale_status, total_usd, exchange_rate, ${REFUNDED_IF_CANCELLED} AS refunded_usd
+    FROM sales WHERE ${where.join(' AND ')} ORDER BY id LIMIT 5001`).all<ShiftTenderRow & { refunded_usd?: unknown }>(params)
+  const config = options ?? await readCashConfig(env)
+  const counted = rows.slice(0, 5000)
   // Bound memory and refuse a partial drawer total rather than reporting one.
-  if (rows.length > 5000) {
-    return { ...cash, needsReview: true, reviewCodes: [...new Set([...cash.reviewCodes, SHIFT_REVIEW.limit])].sort() }
-  }
-  return cash
+  return addCash([summarizeShiftCashDetail(counted.filter((row) => !isCancelledSale(row.sale_status)), config),
+    ...counted.filter((row) => isCancelledSale(row.sale_status)).map((row) => cancelledSaleCash(row, config))],
+  rows.length > 5000 ? [SHIFT_REVIEW.limit] : [])
 }
 
 /**
@@ -664,7 +786,7 @@ export async function shiftLastActivityMs(
   const horizon = nowMs + 24 * 60 * 60 * 1000
   const sales = shiftWindowWhere('sales', shiftFilters(open, horizon))
   if (shift.branch_id) { sales.clauses.push('sales.branch_id = @branchId'); sales.params.branchId = shift.branch_id }
-  sales.clauses.push("COALESCE(NULLIF(sales.sale_status, ''), 'completed') <> 'cancelled'")
+  sales.clauses.push(COUNTED_SALE)
   const returns = shiftWindowWhere('returns', shiftFilters(open, horizon))
   if (shift.branch_id) { returns.clauses.push('returns.branch_id = @branchId'); returns.params.branchId = shift.branch_id }
   returns.clauses.push("COALESCE(returns.status, 'completed') <> 'cancelled'", "COALESCE(returns.return_scope, 'customer') = 'customer'")
@@ -681,7 +803,7 @@ export async function shiftLastActivityMs(
     part('r', `SELECT MAX(datetime(created_at)) FROM returns WHERE ${returns.clauses.join(' AND ')}`, returns.params),
     part('f', `SELECT MAX(datetime(created_at)) FROM fees WHERE ${fees.clauses.join(' AND ')}`, fees.params),
     part('e', `SELECT MAX(e.received_at) FROM sale_payment_events e CROSS JOIN sales ON sales.id = e.sale_id
-      WHERE ${['sales.payments_version = 1', 'e.drawer_effect = 1', "COALESCE(NULLIF(sales.sale_status, ''), 'completed') <> 'cancelled'", ...events.clauses].join(' AND ')}`, events.params),
+      WHERE ${['sales.payments_version = 1', 'e.drawer_effect = 1', COUNTED_SALE, ...events.clauses].join(' AND ')}`, events.params),
   ]
   const row = await getDb(env).prepare(`SELECT ${parts.map((entry, index) => `(${entry.sql}) AS at${index}`).join(', ')}`)
     .get<Record<string, string | null>>(Object.assign({}, ...parts.map((entry) => entry.params)))
@@ -749,7 +871,7 @@ export async function loadShiftReconciliation(
   const memo = options.memo
   const cashConfig = await readCashConfig(env, memo)
   const [cash, expenses, refunds, courier, timeReview] = await Promise.all([
-    shiftCashSales(env, shift, nowMs, cashConfig),
+    shiftCashSales(env, shift, nowMs, cashConfig, memo),
     shiftExpenses(env, shift, nowMs, { overflowLabel: options.overflowLabel }, memo),
     shiftRefunds(env, shift, nowMs),
     shiftCourierPayouts(env, shift, nowMs, {}, memo),
@@ -998,17 +1120,19 @@ export async function loadShiftFigures(
 // so the stored and the computed figures can never come from two formulas.
 
 /** [sale id, cash USD, cash KHR, other-tender USD, other-tender KHR]. A
- *  cancelled sale contributes zeros, exactly as tenderWhere excludes it. */
+ *  cancelled sale carries only the cash it keeps, exactly as tenderWhere counts it. */
 export type ShiftSaleTender = [number, number, number, number, number]
 /** Past this many sales in one window the per-sale fingerprint is not stored
  *  (sales: null); the component comparison still runs. */
 export const SHIFT_CLOSE_SALE_CAP = 2000
 /**
  * The drawer formula a close was stored under. 1: a courier payout also took its riel twin off the riel drawer
- * (retired 14 Oct 2026, 6.0.390); 2: one currency per payout. A stored row without `formula` is 1 and is
+ * (retired 14 Oct 2026, 6.0.390); 2: one currency per payout; 3: a cancelled sale keeps the cash its refunds had
+ * already paid back (cashKeptByCancelledSale), before that it left whole. A stored row without `formula` is 1 and is
  * never rewritten: the drift check and Telegram read it under the formula that produced it.
  */
-export const SHIFT_FIGURES_FORMULA = 2
+export const SHIFT_FIGURES_FORMULA = 3
+const FORMULA_CANCELLED_KEEPS_CASH = 3
 /** How many drifted sales one response names. The total is always given. */
 export const SHIFT_CLOSE_DRIFT_SALE_LIMIT = 20
 
@@ -1048,26 +1172,30 @@ export type ShiftCloseDrift = {
 const isCancelledSale = (status: unknown) => (status == null || status === '' ? 'completed' : String(status)) === 'cancelled'
 
 /** One sale's tender contribution, through the same summarizeShiftCashDetail as the drawer. */
-export function shiftSaleTenderEntry(row: ShiftTenderRow & { id?: unknown }, options: ShiftCashOptions = {}): ShiftSaleTender {
-  const id = Number(row.id)
-  if (isCancelledSale(row.sale_status)) return [id, 0, 0, 0, 0]
-  const cash = summarizeShiftCashDetail([row], options)
-  return [id, cash.usd, cash.khr, cash.digital.usd, cash.digital.khr]
+export function shiftSaleTenderEntry(row: ShiftTenderRow & { id?: unknown; refunded_usd?: unknown }, options: ShiftCashOptions = {}): ShiftSaleTender {
+  const cash = isCancelledSale(row.sale_status) ? cancelledSaleCash(row, options) : summarizeShiftCashDetail([row], options)
+  return tenderEntry(Number(row.id), cash)
 }
+const tenderEntry = (id: number, cash: ShiftCashResult): ShiftSaleTender => [id, cash.usd, cash.khr, cash.digital.usd, cash.digital.khr]
 
-/** The per-sale fingerprint of the window, cancelled sales included (as zeros). */
+/** The per-sale fingerprint of the window, cancelled sales included (the cash they keep, else zeros). */
 export async function shiftSaleTenders(
+  env: Env, shift: ShiftReconciliationSession, nowMs: number, options?: ShiftCashOptions,
+): Promise<ShiftSaleTender[] | null> {
+  return (await readShiftSaleTenders(env, shift, nowMs, options))?.entries ?? null
+}
+async function readShiftSaleTenders(
   env: Env,
   shift: ShiftReconciliationSession,
   nowMs: number,
   options?: ShiftCashOptions,
-): Promise<ShiftSaleTender[] | null> {
+): Promise<{ entries: ShiftSaleTender[]; cancelled: Set<number> } | null> {
   const { clauses, params } = shiftWindowWhere('sales', shiftFilters(shift, nowMs))
   if (shift.branch_id) { clauses.push('sales.branch_id = @branchId'); params.branchId = shift.branch_id }
   // ONE scan of sales: every sale rung in the window, of either version. A version 1 sale keeps the entry it always had
   // in the window it was rung in (zeros when it took no money there), so converting a sale never turns it into a removed entry.
   const rows = await getDb(env).prepare(`SELECT id, payments_version, payment_method, payment_details, amount_paid_usd, amount_paid_khr,
-      change_usd, change_khr, change_is_actual, change_exchange_rate, sale_status, total_usd, exchange_rate
+      change_usd, change_khr, change_is_actual, change_exchange_rate, sale_status, total_usd, exchange_rate, ${REFUNDED_IF_CANCELLED} AS refunded_usd
     FROM sales WHERE ${clauses.join(' AND ')} ORDER BY id LIMIT ${SHIFT_CLOSE_SALE_CAP + 1}`)
     .all<ShiftTenderRow & { id: number; payments_version?: unknown }>(params)
   if (rows.length > SHIFT_CLOSE_SALE_CAP) return null
@@ -1078,15 +1206,15 @@ export async function shiftSaleTenders(
   }
   const eventRows = await shiftPaymentEventRows(env, shift, nowMs, SHIFT_CLOSE_SALE_CAP + 1, true)
   if (eventRows.length > SHIFT_CLOSE_SALE_CAP) return null
-  // Version 1: one entry per sale, the net of the events it received inside the window (a cancelled sale as zeros).
+  // Version 1: one entry per sale, the net of the events it received inside the window (a cancelled sale: what it keeps of them).
   const bySale = new Map<number, ShiftPaymentEventRow[]>()
   for (const row of eventRows) bySale.set(Number(row.sale_id), [...(bySale.get(Number(row.sale_id)) ?? []), row])
+  const cancelled = new Set(rows.filter((row) => isCancelledSale(row.sale_status)).map((row) => Number(row.id)))
   for (const [id, saleRows] of bySale) {
-    if (isCancelledSale((saleRows[0] as { sale_status?: unknown }).sale_status)) { entries.set(id, [id, 0, 0, 0, 0]); continue }
-    const cash = summarizeShiftCashEvents(saleRows, config)
-    entries.set(id, [id, cash.usd, cash.khr, cash.digital.usd, cash.digital.khr])
+    if (isCancelledSale(saleRows[0].sale_status)) cancelled.add(id)
+    entries.set(id, tenderEntry(id, cancelled.has(id) ? cancelledEventCash(saleRows, config) : summarizeShiftCashEvents(saleRows, config)))
   }
-  return [...entries.values()].sort((x, y) => x[0] - y[0])
+  return { entries: [...entries.values()].sort((x, y) => x[0] - y[0]), cancelled }
 }
 
 function sumOtherTenders(sales: ShiftSaleTender[] | null): ShiftMoney | null {
@@ -1251,23 +1379,23 @@ export async function loadShiftReconciliationAsClosed(
 /**
  * Today's reconciliation re-read under the formula a close was stored with, so a close made before the
  * formula changed is compared with like for like and only a record can drift it. Pure for the current formula.
- * Only the courier riel line differs between formulas; expected and difference follow it exactly.
+ * Formula 1 differs in the courier riel line, 1 and 2 in the cash cancelled sales keep; expected and difference follow.
+ * `cancelledAsNow` keeps that cash: once a record did change, the report says what the records say now.
  */
 export async function reconciliationUnderFormula(
   env: Env, shift: ShiftReconciliationSession, computed: ShiftReconciliation, formula: number, nowMs: number, memo?: ShiftReadMemo,
+  options: { cancelledAsNow?: boolean } = {},
 ): Promise<ShiftReconciliation> {
   if (formula >= SHIFT_FIGURES_FORMULA) return computed
-  const courier = await shiftCourierPayouts(env, shift, nowMs, { formula }, memo)
-  const gap = courier.khr - computed.courier.khr
-  if (!gap) return { ...computed, courier }
-  const expectedKhr = computed.expected.khr == null ? null : roundKhr(computed.expected.khr - gap)
-  const countedKhr = computed.counted.khr
-  return {
-    ...computed,
-    courier,
-    expected: { usd: computed.expected.usd, khr: expectedKhr },
-    difference: { usd: computed.difference.usd, khr: countedKhr == null || expectedKhr == null ? null : roundKhr(countedKhr - expectedKhr) },
-  }
+  const [courier, cash] = await Promise.all([
+    formula < 2 ? shiftCourierPayouts(env, shift, nowMs, { formula }, memo) : computed.courier,
+    options.cancelledAsNow ? null : shiftCashSales(env, shift, nowMs, await readCashConfig(env, memo), memo),
+  ])
+  return computeShiftReconciliation({
+    opening: computed.opening, additionalCash: computed.additional_cash,
+    cashSales: { usd: computed.cash_sales.usd - (cash?.kept?.usd ?? 0), khr: computed.cash_sales.khr - (cash?.kept?.khr ?? 0) },
+    refunds: computed.refunds, expenses: computed.expenses, courier, counted: computed.counted, reviewCodes: computed.review_codes,
+  })
 }
 
 /**
@@ -1298,11 +1426,25 @@ export async function loadShiftCloseDrift(
   nowMs: number = Date.now(),
   memo?: ShiftReadMemo,
 ): Promise<ShiftCloseDrift | null> {
-  const current = await reconciliationUnderFormula(env, shift, computed, stored.formula, nowMs, memo)
-  const currentSales = await shiftSaleTenders(env, shift, nowMs, memo ? await readCashConfig(env, memo) : undefined)
-  const components = compareShiftCloseFigures(stored, current, sumOtherTenders(currentSales))
+  const likeForLike = await reconciliationUnderFormula(env, shift, computed, stored.formula, nowMs, memo)
+  const tenders = await readShiftSaleTenders(env, shift, nowMs, memo ? await readCashConfig(env, memo) : undefined)
+  const currentSales = tenders?.entries ?? null
+  const otherTenders = sumOtherTenders(currentSales)
   const salesUnavailable = !stored.sales || !currentSales
-  const drifted = salesUnavailable ? [] : diffShiftSaleTenders(stored.sales!, currentSales!)
+  let drifted = salesUnavailable ? [] : diffShiftSaleTenders(stored.sales!, currentSales!)
+  let current = computed
+  let recordMoved = true
+  if (stored.formula < SHIFT_FIGURES_FORMULA) {
+    // A close of an older formula: only what differs under its OWN formula is a change. When there is one, the note shows what the records say now.
+    recordMoved = compareShiftCloseFigures(stored, likeForLike, otherTenders).length > 0
+    current = await reconciliationUnderFormula(env, shift, computed, stored.formula, nowMs, memo, { cancelledAsNow: true })
+    if (!salesUnavailable && stored.formula < FORMULA_CANCELLED_KEEPS_CASH) {
+      const asClosed = currentSales!.map((entry): ShiftSaleTender => (tenders!.cancelled.has(entry[0]) ? [entry[0], 0, 0, 0, 0] : entry))
+      const changed = new Set(diffShiftSaleTenders(stored.sales!, asClosed).map((entry) => entry.sale_id))
+      drifted = drifted.filter((entry) => changed.has(entry.sale_id))
+    }
+  }
+  const components = recordMoved ? compareShiftCloseFigures(stored, current, otherTenders) : []
   if (!components.length && !drifted.length) return null
   const named = drifted.slice(0, SHIFT_CLOSE_DRIFT_SALE_LIMIT)
   if (named.length) {
@@ -1337,6 +1479,8 @@ export async function loadShiftCloseDrift(
 //   * sales in the window (incl. cancelled): count, ids, and the sum of their
 //     sale_write_revisions -- trigger-maintained on EVERY insert/update/delete
 //     of a sale or its lines (migration 0120), so any sale writer moves it;
+//     and the cash refunded for the cancelled ones, wherever it was paid, which
+//     decides the cash they keep (the same for the payment events below);
 //   * delivery-typed fees linked to those sales (they zero the courier payout);
 //   * the window's fees row by row (id and both amounts, so two offsetting
 //     edits still move it; the stored drawer keeps expense totals only, so a
@@ -1360,7 +1504,7 @@ export function shiftCloseInputsDigestSql(shift: ShiftReconciliationSession, now
   const salesWhere = sales.clauses.join(' AND ')
   const events = paymentEventWindow(shift, nowMs)
   const expr = `json_array(
-    (SELECT json_array(COUNT(*), TOTAL(sales.id), TOTAL(COALESCE(close_rev.revision, 0))) FROM sales
+    (SELECT json_array(COUNT(*), TOTAL(sales.id), TOTAL(COALESCE(close_rev.revision, 0)), TOTAL(${REFUNDED_IF_CANCELLED})) FROM sales
       LEFT JOIN sale_write_revisions close_rev ON close_rev.sale_id = sales.id WHERE ${salesWhere}),
     (SELECT COUNT(*) FROM fees WHERE COALESCE(fees.fee_type, '') = 'delivery'
       AND fees.sale_id IN (SELECT sales.id FROM sales WHERE ${salesWhere})),
@@ -1370,7 +1514,7 @@ export function shiftCloseInputsDigestSql(shift: ShiftReconciliationSession, now
     (SELECT json_array(COUNT(*), TOTAL(returns.id), TOTAL(${refundDrawerUsdSql('returns')}), TOTAL(${refundDrawerKhrSql('returns')})) FROM returns WHERE ${refunds.clauses.join(' AND ')}),
     (SELECT json_group_array(json_array(key, value)) FROM (SELECT key, value FROM settings
       WHERE key IN ('pos_payment_methods', '${PAYMENT_METHOD_KINDS_SETTING}') ORDER BY key)),
-    (SELECT json_array(COUNT(*), TOTAL(e.id), TOTAL(COALESCE(event_rev.revision, 0))) FROM sale_payment_events e CROSS JOIN sales ON sales.id = e.sale_id
+    (SELECT json_array(COUNT(*), TOTAL(e.id), TOTAL(COALESCE(event_rev.revision, 0)), TOTAL(${REFUNDED_IF_CANCELLED})) FROM sale_payment_events e CROSS JOIN sales ON sales.id = e.sale_id
       LEFT JOIN sale_write_revisions event_rev ON event_rev.sale_id = sales.id
       WHERE ${['sales.payments_version = 1', ...events.clauses].join(' AND ')}))`
   return { expr, params: { ...sales.params, ...fees.params, ...refunds.params, ...events.params } }
