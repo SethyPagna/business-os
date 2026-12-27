@@ -107,6 +107,7 @@ type DamagedLot = Row & {
   batch_id: number | null
   quantity: number
   quantity_remaining: number
+  write_offs: string | null
 }
 
 // A recorded cost, or null when none was recorded. Zero is a real cost.
@@ -144,6 +145,8 @@ type StockDelta = {
   addressed?: string | null
   // damagedLotId is the held lot the line was SOLD from (returnsStock.ts wentBackToDamagedStock), not one this return made.
   soldFrom?: true
+  // The return itself wrote these units off: the movement that did (writtenOffLotStatements). Nothing stands in the lot before or after.
+  writeOff?: number
 }
 
 type Member = {
@@ -364,6 +367,31 @@ function statusMovementType(scope: Member['scope'], quantity: number): string {
 const roundQuantity = (value: number): number => Math.round(value * 1e9) / 1e9
 const j = (path: string, alias = 'x'): string => `json_extract(${alias}.value,'$.${path}')`
 
+/**
+ * A line returned as "Remove entirely" put its units into a held lot and wrote them off in the same batch (returnsStock.ts planDamagedReturnLine). Taking the
+ * return back takes both back and leaves the lot empty; bringing it back books both again. Each step reverses the last one of the write-off's own chain
+ * ('revert:<movement>'), which is how the loss report knows whether the loss stands (removalLosses.ts), and copies the write-off's cost, date and branch.
+ */
+function writtenOffLotStatements(lotId: number, writeOff: number, returnId: number, quantity: number, reason: string, user: SessionUser): Statement[] {
+  const chain = `WITH RECURSIVE chain(id) AS (SELECT CAST(@writeOff AS INTEGER) UNION ALL
+    SELECT m.id FROM inventory_movements m JOIN chain ON m.reference_id='revert:' || chain.id WHERE m.id>chain.id)`
+  const takenBack = quantity < 0
+  const move = (type: string, moved: number, reference: string): Statement => ({
+    sql: `INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,addressed_branch_name,movement_type,quantity,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,batch_id)
+      SELECT product_id,product_name,branch_id,branch_name,addressed_branch_name,@type,@moved,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,@reason,${reference},@userId,@userName,batch_id FROM inventory_movements WHERE id=@writeOff`,
+    params: { type, moved, reason, userId: user.id ?? null, userName: actorSnapshot(user), writeOff, ...(reference === '@returnId' ? { returnId } : {}) },
+  })
+  const last = `(${chain} SELECT 'revert:' || MAX(id) FROM chain)`
+  return [
+    guard(`EXISTS(SELECT 1 FROM damaged_stock_lots WHERE id=@lot AND return_id=@returnId AND quantity=@units AND quantity_remaining=0)
+      AND EXISTS(SELECT 1 FROM inventory_movements WHERE id=@writeOff AND movement_type='write_off' AND reference_id=@returnId AND quantity=@units)
+      AND (${chain} SELECT COUNT(*) FROM chain)%2=@standing`, { lot: lotId, returnId, units: Math.abs(quantity), writeOff, standing: takenBack ? 1 : 0 }),
+    ...(takenBack
+      ? [move('damage_in', -quantity, last), move('damage_reversal', quantity, '@returnId')]
+      : [move('damage_in', quantity, '@returnId'), move('write_off', quantity, last)]),
+  ]
+}
+
 function stockStatements(members: readonly Member[], direction: 1 | -1, user: SessionUser, stamp: string): Statement[] {
   type Plain = { product: number; name: string | null; branch: number; branchName: string | null; addressed: string | null; batch: number | null; q: number; usd: number | null; khr: number | null; type: string; returnId: number }
   const plain: Plain[] = []
@@ -378,7 +406,7 @@ function stockStatements(members: readonly Member[], direction: 1 | -1, user: Se
   }
   const positive = new Set<number>()
   for (const row of plain) if (row.q > 0) positive.add(row.product)
-  for (const lot of lots) if (lot.quantity > 0 && !lot.delta.soldFrom) positive.add(Number(lot.delta.productId))
+  for (const lot of lots) if (lot.quantity > 0 && !lot.delta.soldFrom && !lot.delta.writeOff) positive.add(Number(lot.delta.productId))
   const out: Statement[] = []
   if (positive.size) out.push(productStockGuardStatement([...positive], 'active'))
   if (plain.length) {
@@ -449,6 +477,10 @@ function stockStatements(members: readonly Member[], direction: 1 | -1, user: Se
         reason: `${direction > 0 ? 'Apply' : 'Undo'} grouped return status`, reference: member.id, userId: user.id ?? null, userName: actorSnapshot(user),
         ...(delta.addressed ? { effect: { branchName: delta.branchName ?? null, addressedName: delta.addressed } } : {}),
       }) as Statement[])
+      continue
+    }
+    if (delta.writeOff) {
+      out.push(...writtenOffLotStatements(Number(delta.damagedLotId), delta.writeOff, member.id, quantity, `${direction > 0 ? 'Apply' : 'Undo'} grouped return status`, user))
       continue
     }
     const params = { product: delta.productId, branch: delta.branchId, batch: delta.batchId, lot: delta.damagedLotId, quantity, stamp }
@@ -1226,8 +1258,17 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
   const datedLines = [...new Set(allocations.filter((row) => Number(row.line_dates) > 1).map((row) => Number(row.sale_item_id)))]
   const stillOut = datesStillOut(datedLines.length ? await rowsForIds<SoldDateRow>(db, datedLines, (marks) => `SELECT ${soldDateColumnsSql('a')}
     FROM sale_item_batch_allocations a WHERE a.sale_item_id IN (${marks}) ORDER BY a.id`) : [])
-  const damaged = await rowsForIds<DamagedLot>(db, matchingIds, (marks) => `SELECT * FROM damaged_stock_lots WHERE return_id IN (${marks}) ORDER BY id LIMIT 301`)
+  const damaged = await rowsForIds<DamagedLot>(db, matchingIds, (marks) => `SELECT d.*,CASE WHEN d.quantity_remaining=0 THEN (SELECT json_group_array(m.id) FROM inventory_movements m
+      WHERE m.reference_id=d.return_id AND m.movement_type='write_off' AND m.product_id=d.product_id AND m.quantity=d.quantity) END AS write_offs
+    FROM damaged_stock_lots d WHERE d.return_id IN (${marks}) ORDER BY d.id LIMIT 301`)
   if (damaged.length > 300) fail('Select fewer damaged-stock rows.', 400)
+  // The lots a return emptied itself, each with its own write-off. One emptied later (sold, thrown away, put back) has none under the return's number.
+  const writtenOff = new Map<number, number>()
+  const writeOffsUsed = new Set<number>()
+  for (const lot of damaged) {
+    const own = (JSON.parse(lot.write_offs || '[]') as number[]).sort((a, b) => a - b).find((id) => !writeOffsUsed.has(id))
+    if (own) { writeOffsUsed.add(own); writtenOff.set(Number(lot.id), own) }
+  }
   const trackedProducts = new Set<number>()
   if (matchingIds.length) {
     const tracked = await rowsForIds<{ id: number }>(db, matchingIds, (marks) => `SELECT DISTINCT pb.variant_product_id AS id FROM product_batches pb JOIN return_items ri ON ri.product_id=pb.variant_product_id WHERE ri.return_id IN (${marks})`)
@@ -1342,7 +1383,8 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
         const branchId = landing?.redirected ? landing.effectBranchId : recordedBranchId
         if (landing?.redirected) {
           // Held (damaged) units still at the retired branch refuse; units the cutover moved to the successor are found at the landing branch below.
-          if (scope === 'customer' && stockAction === 'damaged' && !damaged.some((lot) => Number(lot.return_id) === expected.id && Number(lot.product_id) === productId && Number(lot.branch_id) === branchId)) fail(BRANCH_RETIRED_DAMAGED_ERROR, 409, BRANCH_RETIRED_DAMAGED_CODE)
+          if (scope === 'customer' && stockAction === 'damaged' && !damaged.some((lot) => Number(lot.return_id) === expected.id && Number(lot.product_id) === productId
+            && (Number(lot.branch_id) === branchId || (writtenOff.has(Number(lot.id)) && Number(lot.branch_id) === recordedBranchId)))) fail(BRANCH_RETIRED_DAMAGED_ERROR, 409, BRANCH_RETIRED_DAMAGED_CODE)
           const ownLabel = Number(row.branch_id) === landing.addressedBranchId && typeof row.branch_name === 'string' && row.branch_name ? row.branch_name : null
           landings.set(branchId, { effectName: landing.effectName, label: ownLabel ?? landing.addressedName ?? landing.effectName })
         }
@@ -1353,7 +1395,10 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
           const groupedItems = ownItems.filter((candidate) => Number(candidate.product_id) === productId
             && (resolver.effectId(Number(candidate.branch_id || row.branch_id)) ?? Number(candidate.branch_id || row.branch_id)) === branchId
             && normalize(candidate.stock_action, Number(candidate.return_to_stock) === 1 ? 'restock' : 'none') === 'damaged')
-          const lots = damaged.filter((lot) => Number(lot.return_id) === expected.id && Number(lot.product_id) === productId && Number(lot.branch_id) === branchId)
+          // An empty lot stayed at the branch it was recorded at when that branch was retired; held units moved with it.
+          const recordedAt = new Set(groupedItems.map((candidate) => Number(candidate.branch_id || row.branch_id)))
+          const lots = damaged.filter((lot) => Number(lot.return_id) === expected.id && Number(lot.product_id) === productId
+            && (Number(lot.branch_id) === branchId || (writtenOff.has(Number(lot.id)) && recordedAt.has(Number(lot.branch_id)))))
           if (!lots.length) fail(`Return ${expected.id} has no damaged-stock provenance and cannot change status safely.`, 400)
           const itemQuantity = groupedItems.reduce((sum, candidate) => sum + (Number(candidate.quantity) || 0), 0)
           const lotQuantity = lots.reduce((sum, lot) => sum + (Number(lot.quantity) || 0), 0)
@@ -1368,6 +1413,11 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
           const costUsd = groupedRecordedCost(groupedItems, 'cost_price_usd', itemQuantity)
           const costKhr = groupedRecordedCost(groupedItems, 'cost_price_khr', itemQuantity)
           for (const lot of lots) {
+            const writeOff = writtenOff.get(Number(lot.id))
+            if (writeOff) {
+              member.stock.push({ productId, productName: item.product_name, branchId: Number(lot.branch_id), batchId: lot.batch_id, damagedLotId: lot.id, writeOff, quantity: cancelling ? -Number(lot.quantity) : Number(lot.quantity), costUsd: null, costKhr: null, movementType: '' })
+              continue
+            }
             if ((cancelling || linked) && Number(lot.quantity_remaining) !== Number(lot.quantity)) fail(`Damaged stock from return ${expected.id} has already been consumed.`, 409)
             if (restoring && !linked && Number(lot.quantity_remaining) !== 0) fail(`Damaged stock from return ${expected.id} is not fully cancelled.`, 409)
             member.stock.push({ productId, productName: item.product_name, branchId, batchId: lot.batch_id, damagedLotId: lot.id, quantity: cancelling ? -Number(lot.quantity) : Number(lot.quantity), costUsd, costKhr, movementType: '' })

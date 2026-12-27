@@ -408,13 +408,13 @@ export class ConsumedDamagedStockError extends Error {
 // records the return, then the SAME row is opened and drained to zero in one
 // batch, with a write_off booking the loss (removalLosses.ts counts
 // 'write_off' at cost). Opening the row rather than skipping it is
-// deliberate: reverseDamagedLots (return edit/cancel) finds it exactly like
-// an already-disposed remove-stock row -- quantity_remaining(0) <
+// deliberate: reverseDamagedLots (return edit) finds it exactly like an
+// already-disposed remove-stock row -- quantity_remaining(0) <
 // quantity(original) -- and refuses the edit with the SAME
 // ConsumedDamagedStockError a sold-from lot gets, rather than silently
 // leaving an unreversed loss with nothing in `damaged_stock_lots` to key off.
-// This mirrors DISPOSE's own "no undo path" rule (removalLosses.ts): once
-// destroyed, a separate adjustment is the only way to correct it.
+// Cancelling the return takes the write-off back with it
+// (returnBulkAction.ts writtenOffLotStatements), found by its reference_id.
 export function planDamagedReturnLine(input: {
   productId: number
   productName: string | null
