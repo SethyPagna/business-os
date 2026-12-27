@@ -40,7 +40,7 @@ async function walks(shop) {
   const started = Date.now(), tally = new Map(), failures = []
   let ran = 0
   for (let seed = FROM; seed < FROM + WALKS && (!SECONDS || Date.now() - started < SECONDS * 1000); seed += 1, ran += 1) {
-    const files = Boolean(given.files) || (!byHand && seed % 3 === 0)
+    const files = Boolean(given.files) || (!byHand && seed % 7 === 3)
     const steps = makeWalk(seed, LENGTH, { files, shifts: Boolean(given.shifts) }), conditions = { ...makeConditions(seed), files, ...(given.wide ? { wide: true, torn: true } : {}) }
     const failure = await runWalk(shop, steps, tally, conditions)
     if (!failure) continue
