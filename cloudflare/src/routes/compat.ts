@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { ACQUISITION_COST_TEXT_PATTERNS, acquisitionCostResponses, canViewAcquisitionCosts } from '../lib/acquisitionCostAccess'
 import { getDb } from '../lib/db'
+import { anyOfSql, filterIds } from '../lib/filterPicks'
 import { cacheIdentity } from '../lib/cacheKey'
 import { requireAuth } from '../lib/auth'
 import type { Env } from '../index'
@@ -1160,8 +1161,15 @@ app.get('/transfers', async (c) => {
     }
     if (!validDay(startDate) || !validDay(endDate) || (startDate && endDate && startDate > endDate)) return c.json({ error: 'Invalid transfer date range' }, 400)
   }
-  const fromBranchId = String(query.fromBranchId || query.from_branch_id || '').trim()
-  const toBranchId = String(query.toBranchId || query.to_branch_id || '').trim()
+  let fromBranchIds: number[] | null
+  let toBranchIds: number[] | null
+  try {
+    fromBranchIds = filterIds(query.fromBranchId || query.from_branch_id)
+    toBranchIds = filterIds(query.toBranchId || query.to_branch_id)
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    return c.json({ error: error.message }, 400)
+  }
   const clauses: string[] = ['1=1']
   const bindings: Record<string, unknown> = {}
   if (!['1', 'true', 'yes'].includes(String(query.includeCutover || query.include_cutover || '').trim().toLowerCase())) {
@@ -1196,14 +1204,8 @@ app.get('/transfers', async (c) => {
     bindings.startTime = startTime
     bindings.endTime = endTime
   }
-  if (fromBranchId && /^\d+$/.test(fromBranchId)) {
-    clauses.push('st.from_branch_id = @fromBranchId')
-    bindings.fromBranchId = Number(fromBranchId)
-  }
-  if (toBranchId && /^\d+$/.test(toBranchId)) {
-    clauses.push('st.to_branch_id = @toBranchId')
-    bindings.toBranchId = Number(toBranchId)
-  }
+  if (fromBranchIds) clauses.push(anyOfSql('st.from_branch_id', 'fromBranchId', fromBranchIds, bindings))
+  if (toBranchIds) clauses.push(anyOfSql('st.to_branch_id', 'toBranchId', toBranchIds, bindings))
 
   const where = `WHERE ${clauses.join(' AND ')}`
   const db = getDb(c.env)
