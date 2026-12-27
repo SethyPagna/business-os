@@ -750,3 +750,76 @@ export function compareStored(a: string, b: string): number {
   }
   return a.length - b.length
 }
+
+// ---- Typed text order in JS (read switch products_text_order_js) -------------------------------------------------------------------------------------------------------
+//
+// A typed text the till could not match itself starts from the list of ids the text matches (candidateSql). The seek-page statement then groups those rows into families, counts the
+// families with a window and sorts them, and D1 counts the rows of each of those passes: about 9 rows read per matching product. Here the matched rows are read once, as they come, the
+// families are grouped and ordered in the Worker by the same keys, and only the page's families are read by key. Same families, order, rows and total.
+
+export interface TextFamilyRow { k: unknown; fn: unknown; c: unknown; r?: unknown; t?: unknown; pr?: unknown }
+type TextFamily = { k: string; fn: string; c: string | null; r: number; t: number; pr: number }
+type TextOrderKey = { of: (f: TextFamily) => string | number | null; desc: boolean }
+
+// The columns of `families` an order may name. Anything else is an order this function does not know, and the caller runs the statement.
+const TEXT_ORDER_COLUMNS: Record<string, (f: TextFamily) => string | number | null> = {
+  match_tier: (f) => f.t, family_promoted: (f) => f.pr, match_rank: (f) => f.r, latest_created_at: (f) => f.c, family_name: (f) => f.fn, family_root_id: (f) => f.k,
+}
+
+export function textOrderKeys(orderSql: string): TextOrderKey[] | null {
+  const keys: TextOrderKey[] = []
+  for (const part of `${orderSql}, family_root_id ASC`.split(',')) {
+    const match = /^\s*(\w+)\s+(ASC|DESC)\s*$/.exec(part)
+    const of = match ? TEXT_ORDER_COLUMNS[match[1]] : undefined
+    if (!match || !of) return null
+    keys.push({ of, desc: match[2] === 'DESC' })
+  }
+  return keys
+}
+
+// SQLite's order of two values of one column: NULL first, numbers by value, text byte by byte.
+function compareColumn(a: string | number | null, b: string | number | null): number {
+  if (a === b) return 0
+  if (a === null) return -1
+  if (b === null) return 1
+  return typeof a === 'number' ? a - (b as number) : compareStored(a, b as string)
+}
+
+const smaller = (a: string, b: string): string => (compareStored(a, b) <= 0 ? a : b)
+const larger = (a: string | null, b: string | null): string | null => (a === null ? b : b === null ? a : compareStored(a, b) >= 0 ? a : b)
+
+/** The family keys of the matched rows in page order, or null when a value or the order is not one this function reproduces exactly. */
+export function orderTextFamilies(rows: readonly TextFamilyRow[], orderSql: string): string[] | null {
+  const order = textOrderKeys(orderSql)
+  if (!order) return null
+  const families = new Map<string, TextFamily>()
+  for (const row of rows) {
+    const r = row.r === undefined ? 0 : row.r, t = row.t === undefined ? 0 : row.t, pr = row.pr === undefined ? 0 : row.pr
+    if (typeof row.k !== 'string' || typeof row.fn !== 'string' || (row.c !== null && typeof row.c !== 'string') || typeof r !== 'number' || typeof t !== 'number' || typeof pr !== 'number') return null
+    const f = families.get(row.k)
+    if (!f) families.set(row.k, { k: row.k, fn: row.fn, c: row.c, r, t, pr })
+    else { f.fn = smaller(row.fn, f.fn); f.c = larger(row.c, f.c); if (r < f.r) f.r = r; if (t < f.t) f.t = t; if (pr > f.pr) f.pr = pr }
+  }
+  return [...families.values()].sort((a, b) => {
+    for (const key of order) {
+      const side = compareColumn(key.of(a), key.of(b))
+      if (side) return key.desc ? -side : side
+    }
+    return 0
+  }).map((f) => f.k)
+}
+
+/** A typed-text page in two reads: the matched rows, then the page's rows by key. Null when the list is longer than maxRows or the order could not be reproduced; the caller then runs the statement. */
+export async function paginateTextFamilies<T = Record<string, unknown>>(options: FamilyPaginationOptions, maxRows: number): Promise<FamilyPaginationResult<T> | null> {
+  const opts = narrowRead(options, true)
+  if (!opts.candidateSql || opts.familyGroupSql || opts.familySortValueSql || opts.familyNumericSortSql || !textOrderKeys(opts.familyOrderSql)) return null
+  const { db, params, page, pageSize } = opts
+  const ctes = buildCtes({ ...opts, familyMemberBaseWhereSql: undefined, inlineFamilies: true, narrow: true })
+  const columns = ['__family_root_id AS k', '__family_name AS fn', '__created_at AS c', opts.matchRankSql ? '__match_rank AS r' : '', opts.matchTierSql ? '__match_tier AS t' : '', opts.promotedRankSql ? '__promoted AS pr' : ''].filter(Boolean).join(', ')
+  const rows = await db.prepare(`${ctes} SELECT ${columns} FROM matched LIMIT @__maxRows`).all<TextFamilyRow & Record<string, unknown>>({ ...params, __maxRows: maxRows + 1 })
+  if (rows.length > maxRows) return null
+  const keys = orderTextFamilies(rows, opts.familyOrderSql)
+  if (!keys) return null
+  const items = await pageFamiliesByKeys<T>(opts, keys.slice((page - 1) * pageSize, page * pageSize))
+  return { items, total: keys.length, page, pageSize, totalPages: Math.max(1, Math.ceil(keys.length / pageSize)) }
+}
