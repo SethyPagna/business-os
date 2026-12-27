@@ -689,12 +689,13 @@ export function resolveRestoredProductParentId(
 const FORM_EMPTY: Record<string, unknown> = { discount_enabled: 0, discount_type: 'percent', discount_percent: 0, discount_amount_usd: 0,
   discount_amount_khr: 0, discount_badge_color: '#e11d48', low_stock_threshold: 10, out_of_stock_threshold: 0, expiry_alert_days: 30 }
 // Each is one thing: one part changed by the person keeps all of theirs, so a clash is asked and never mixed.
-const ONE_THING = [['discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_starts_at', 'discount_ends_at'], ['image_path', 'image_gallery']]
+const ONE_THING = [['discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_label', 'discount_badge_color', 'discount_starts_at', 'discount_ends_at'], ['image_path', 'image_gallery']]
 // Not the row's figures: stock has its own writers, the rest only steers the save.
 const NEVER_TAKEN = new Set(['id', 'stock_quantity', 'updated_at', 'expectedUpdatedAt', 'client_request_id', 'userId', 'userName'])
 
 function leftAsOpened(typed: unknown, was: unknown, field: string): boolean {
-  if (field.includes('_price_')) return (Number(typed) || 0) === (Number(was) || 0)
+  // A sale price left empty reads 0. A cost does not: unknown and free differ.
+  if (/^(selling|wholesale)_price_/.test(field)) return (Number(typed) || 0) === (Number(was) || 0)
   const plain = (value: unknown) => value === undefined || value === null || value === '' ? FORM_EMPTY[field] ?? '' : value
   const [a, b] = [plain(typed), plain(was)]
   if (typeof a === 'object' || typeof b === 'object') return JSON.stringify(a) === JSON.stringify(b)

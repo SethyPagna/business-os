@@ -18,6 +18,10 @@ assert.deepEqual(keepNewerUntouched(draft, row, theirs), { ...kept, name: 'Green
 // The discount is one thing: a person who changed one part of it keeps all of theirs, so a clash is asked, not mixed.
 const mine = keepNewerUntouched({ ...draft, discount_percent: 5 }, row, theirs)
 assert.deepEqual([mine.discount_percent, mine.discount_enabled, mine.discount_ends_at, mine.low_stock_threshold], [5, 0, null, 3])
+// The label belongs to the discount; a free cost typed over an unknown one is a change.
+assert.equal(keepNewerUntouched({ discount_label: 'Sale', discount_percent: 0 }, { ...row, discount_label: null }, { ...theirs, discount_label: 'Theirs' }).discount_percent, 0)
+assert.equal(keepNewerUntouched({ cost_price_usd: 0 }, { ...row, cost_price_usd: null }, { ...theirs, cost_price_usd: 4 }).cost_price_usd, 0)
+assert.equal(keepNewerUntouched({ cost_price_usd: null }, { ...row, cost_price_usd: null }, { ...theirs, cost_price_usd: 4 }).cost_price_usd, 4)
 // The same version: the form's way of writing an empty figure is still not a change.
 assert.deepEqual(keepNewerUntouched(draft, row, row), { ...draft, discount_enabled: null, discount_type: null, discount_percent: null, low_stock_threshold: null, image_path: null })
 assert.match(readFileSync(new URL('../src/components/products/Products.tsx', import.meta.url), 'utf8'), /form = keepNewerUntouched\(form, opened, selected\)/)
