@@ -809,6 +809,7 @@ export type RowDecision = {
 // materialization complete and dropped its final 1,286 rows even though the
 // stock-action preflight explicitly accepts files up to 25,000 rows.
 const MAX_SYNC_ROWS = 25_000 // hard ceiling on total rows any one job will process, chunked or not
+const IMPORT_FILE_TOO_LONG = 'This file has more than 25,000 rows. Split it into files of at most 25,000 rows. Nothing was imported.'
 
 // How many rows (or, for sales, order_reference GROUPS) runImportAnalyze /
 // runImportApply classify + write per queue invocation. See migration
@@ -1523,7 +1524,6 @@ async function ensureSourceRowsMaterialized(env: Env, db: D1Compat, jobId: strin
 
   const statements: Array<{ sql: string; params: Record<string, unknown> }> = []
   let sequence = state.rowsWritten
-  let cappedEarly = false
   // Confirm, incrementally across every window this job takes, which of
   // this file's blank-header columns actually carry data -- see
   // blankHeaderColumnsWithData's own comment on MaterializeState. Only
@@ -1543,9 +1543,13 @@ async function ensureSourceRowsMaterialized(env: Env, db: D1Compat, jobId: strin
         }
       }
     }
-    if (sequence >= MAX_SYNC_ROWS) { cappedEarly = true; break } // same hard ceiling fetchDecidedRows applied via `.slice(0, MAX_SYNC_ROWS)` -- preserved here so a huge file still stops materializing rather than growing import_job_source_rows unbounded
     const parsedRow = csvValuesToRow(values, state.headers, rawIndex)
     if (!hasParsedCsvRowContent(parsedRow)) continue // matches parseCsvRows' blank-row skip -- sequence must stay contiguous over non-blank rows only
+    if (sequence >= MAX_SYNC_ROWS) {
+      // Never a part of a file as if it were the whole. The state is not saved, so another try ends here again.
+      await markJobFailed(db, jobId, IMPORT_FILE_TOO_LONG)
+      return true
+    }
     if (type === 'sales') {
       const explicitGroupKey = str(parsedRow.receipt_number || parsedRow.order_reference)
       if (explicitGroupKey) {
@@ -1576,9 +1580,7 @@ async function ensureSourceRowsMaterialized(env: Env, db: D1Compat, jobId: strin
   state.inQuotes = window.nextInQuotes
   state.rawRowIndex = rawIndex
   state.rowsWritten = sequence
-  const isDone = window.done || cappedEarly
-
-  await saveMaterializeState(db, jobId, state, isDone)
+  await saveMaterializeState(db, jobId, state, window.done)
   await dispatchImportWork(env, { jobId, kind })
   return true
 }
@@ -4182,6 +4184,9 @@ export function parseSalesImportDateTime(value: unknown): string | null {
   return new Date(Date.UTC(year, month - 1, day, hour - 7, minute, second)).toISOString()
 }
 
+const SALE_LINE_AMOUNTS = ['unit_price_usd', 'unit_price_khr', 'base_price_usd', 'base_price_khr', 'cost_price_usd', 'cost_price_khr', 'product_discount_usd', 'product_discount_khr', 'manual_discount_value', 'manual_discount_usd', 'manual_discount_khr']
+const SALE_AMOUNTS = ['exchange_rate', 'discount_usd', 'discount_khr', 'tax_usd', 'membership_discount_usd', 'membership_discount_khr', 'membership_points_redeemed', 'amount_paid_usd', 'amount_paid_khr', 'delivery_fee_usd', 'delivery_fee_khr']
+
 export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOptions: ImportBranchRequestOptions | null = {}): Promise<ImportRowResult[]> {
   const products = await db
     .prepare(`SELECT id, sku, barcode, name, stock_quantity, selling_price_usd, selling_price_khr FROM products`)
@@ -4503,7 +4508,8 @@ export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOp
           : importQuantityRefusal(quantityCell).message}`
         break
       }
-      const unreadablePrice = ['unit_price_usd', 'unit_price_khr'].find((column) => parseImportCost(row[column]) === 'invalid')
+      // The amounts of the whole receipt are read from its first line only.
+      const unreadablePrice = [...SALE_LINE_AMOUNTS, ...(row === first ? SALE_AMOUNTS : [])].find((column) => parseImportCost(row[column]) === 'invalid')
       if (unreadablePrice) {
         error = `Row ${row._rowNumber}: ${importNumberRefusal({ column: unreadablePrice, value: str(row[unreadablePrice]).slice(0, 40) }).message}`
         break

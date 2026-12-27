@@ -30,8 +30,8 @@ async function createImportShop(options = {}) {
   })
   const imports = {
     drain, messages, jobRow, rowsOf,
-    /** create + upload + start + analysis. */
-    async prepare({ type, policy = {}, csv, as = 'admin', fileName = 'file.csv' }) {
+    /** create + upload + start + analysis, or only its first `parts`. */
+    async prepare({ type, policy = {}, csv, as = 'admin', fileName = 'file.csv', parts }) {
       const made = await shop.call('POST', '/api/import-jobs', { type, policy }, { as })
       assert.equal(made.status, 200, `create: ${JSON.stringify(made.json)}`)
       const id = made.json.job.id
@@ -41,7 +41,7 @@ async function createImportShop(options = {}) {
       assert.equal(uploaded.status, 200, `csv: ${JSON.stringify(uploaded.json)}`)
       const started = await shop.call('POST', `/api/import-jobs/${id}/start`, {}, { as })
       assert.equal(started.status, 200, `start: ${JSON.stringify(started.json)}`)
-      await drain()
+      await drain(parts)
       return id
     },
     async approve(id, body = {}, as = 'admin') {
