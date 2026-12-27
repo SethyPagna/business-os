@@ -525,7 +525,8 @@ async function lostAnswerInUpload() {
 /** The job writers outside a request: a lost answer is thrown back to the queue, never recorded as the job's failure. */
 function lostAnswerInImportJobs() {
   const engine = source('lib/importEngine.ts')
-  const writers = [...engine.matchAll(/await markJobFailed\(db, jobId/g)].map((match) => engine.slice(0, match.index).split('} catch (error) {').at(-1))
+  // A file with too many rows is refused before anything is written: no answer of the database is lost there.
+  const writers = [...engine.matchAll(/await markJobFailed\(db, jobId, (?!IMPORT_FILE_TOO_LONG\))/g)].map((match) => engine.slice(0, match.index).split('} catch (error) {').at(-1))
   assert.ok(writers.length >= 2, `${writers.length} job writers`)
   for (const guard of writers) assert.match(guard, /if \([^\n]*\.code === 'outcome_unknown'[^\n]*\) throw error/, 'an import job is not failed on a lost answer')
 }

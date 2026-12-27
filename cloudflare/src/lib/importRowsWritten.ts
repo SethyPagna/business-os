@@ -5,8 +5,8 @@ import type { D1Compat } from './db'
 // rows that were written then are known by what they say (product, branch, what is done, how much, the file's date), not by the
 // file they stand in. They are left out and listed, and the person can have them written again.
 
-/** The marks stand beside the guards of the imports under a name of their own, so they stay when an import is deleted. */
-const MARKS = 'written_rows'
+/** The marks stand beside the guards of the imports, in the place of an import's id, so they stay when an import is deleted. */
+export const MARKS = 'written_rows'
 export const ROW_WRITTEN_BEFORE_CODE = 'import_row_written_before'
 /** A row without a date says "now". A week later the same row is more likely a new delivery than the old file. */
 const UNDATED_DAYS = 7

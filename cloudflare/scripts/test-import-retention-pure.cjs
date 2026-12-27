@@ -64,6 +64,7 @@ const retention = loadModule('lib/importRetention.ts', (id) => {
   if (id === './r2') return r2
   if (id === './planTier') return planTier
   if (id === './stockSheetWritten') return written
+  if (id === './importRowsWritten') return rowsWritten
   return require(id)
 })
 
@@ -264,9 +265,13 @@ async function main() {
     seedDetail(db, 'live')
     // Orphans: job-scoped rows whose import_jobs row is gone.
     seedDetail(db, 'ghost')
+    // What an import wrote stays known when the import is gone: these marks belong to no import, and are no orphans.
+    db.prepare(`INSERT INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value) VALUES ('written_rows', '7:1:add:5:2026-12-20', '2026-12-20T03:00:00|1|gone|2', 1)`).run({})
+    const ghostGuards = count(db, 'import_stock_action_guards', 'ghost')
 
     const dry = await retention.cleanOrphanImportStaging({ ASSETS: bucket }, { apply: false })
     assert.strictEqual(dry.applied, false)
+    assert.strictEqual(dry.tables.import_stock_action_guards, ghostGuards)
     assert.strictEqual(dry.tables.import_job_source_rows, 1)
     assert.strictEqual(dry.tables.import_job_files, 2)
     assert.strictEqual(dry.r2Keys, 1, 'only the unlinked ghost file is an orphan R2 key')
@@ -280,6 +285,7 @@ async function main() {
       assert.ok(count(db, table, 'live') > 0, `${table} live rows wrongly deleted`)
     }
     assert.deepStrictEqual(bucket.deletedKeys, ['imports/ghost/raw.csv'])
+    assert.strictEqual(count(db, 'import_stock_action_guards', 'written_rows'), 1)
   })
 
   await check('deleteObjectsBulk: 1000-key chunks, a failing chunk is reported while the rest proceed', async () => {

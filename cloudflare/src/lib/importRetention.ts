@@ -3,6 +3,7 @@ import { getPlanLimits } from './planTier'
 import type { Env } from '../index'
 import { audit } from './audit'
 import { deleteObjectsBulk } from './r2'
+import { MARKS } from './importRowsWritten'
 import { keepImportInHistory, noteWrittenSheetRows } from './stockSheetWritten'
 
 // K4 phase 1 (storage/jobs hardening): scheduled retention for import
@@ -330,6 +331,9 @@ export interface OrphanStagingReport {
   r2Errors?: string[]
 }
 
+// The marks of written rows (importRowsWritten.ts) belong to no import and stay.
+const ORPHANED = `job_id NOT IN (SELECT id FROM import_jobs) AND job_id <> '${MARKS}'`
+
 // Orphan staging = job-scoped rows whose import_jobs row no longer exists
 // (left behind by the pre-K4 per-job delete, which skipped half the
 // ledgers). Per the locked plan this cleanup is NEVER automatic: the
@@ -340,7 +344,7 @@ export async function cleanOrphanImportStaging(env: Env, options: { apply: boole
   const tables: Record<string, number> = {}
   for (const table of JOB_SCOPED_TABLES) {
     const row = await db.prepare(
-      `SELECT COUNT(*) AS n FROM ${table} WHERE job_id NOT IN (SELECT id FROM import_jobs)`,
+      `SELECT COUNT(*) AS n FROM ${table} WHERE ${ORPHANED}`,
     ).get<{ n: number }>()
     tables[table] = row?.n ?? 0
   }
@@ -383,7 +387,7 @@ export async function cleanOrphanImportStaging(env: Env, options: { apply: boole
   const r2 = await deleteObjectsBulk(env.ASSETS, r2Keys)
   await db.batch(
     JOB_SCOPED_TABLES.map((table) => ({
-      sql: `DELETE FROM ${table} WHERE job_id NOT IN (SELECT id FROM import_jobs)`,
+      sql: `DELETE FROM ${table} WHERE ${ORPHANED}`,
     })),
   )
   // Delete the staging-DB orphans by their explicit (already-computed) job ids,
