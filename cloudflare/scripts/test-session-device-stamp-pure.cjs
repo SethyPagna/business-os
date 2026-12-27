@@ -6,7 +6,8 @@
 // Covers: the shared helper and the write-receipt statement (real SQL against SQLite, two devices, the OTHER one seen later);
 // each raw audit INSERT of contacts (award points), pos, settings, users (source shape: the freshest-session subquery only as the
 // fallback, the request-device params passed); the contact-merge JS path; the touch interval comes from the plan, not a literal;
-// and that nothing but the Devices list and the fallbacks reads last_seen_at (no idle timeout or security decision).
+// and that nothing but the Devices list and the fallbacks reads last_seen_at (no idle timeout or sign-in decision), except the
+// start of a database move, which is refused while someone else was seen lately and only reads the sessions.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -124,8 +125,11 @@ check('the touch interval is the plan\'s, in code and in the SQL guard; no liter
   assert.equal([...plan.matchAll(/sessionTouchIntervalSeconds: 15 \* 60,/g)].length, 2, 'Paid and Free both 15 minutes')
 })
 
-check('nothing decides on last_seen_at: it is written by the touch, listed on the Devices page and used only as the freshest-session fallback', () => {
-  const allowed = new Set(['lib/auth.ts', 'routes/devices.ts', 'lib/audit.ts', 'lib/auditWriteReceipt.ts', 'routes/contacts.ts', 'routes/pos.ts', 'routes/settings.ts', 'routes/users.ts', 'routes/feesCatalog.ts', 'lib/deviceTrust.ts', 'lib/portalSession.ts', 'lib/planTier.ts'])
+check('only the start of a database move decides on last_seen_at: otherwise it is written by the touch, listed on the Devices page and used as the freshest-session fallback', () => {
+  const allowed = new Set(['lib/auth.ts', 'routes/devices.ts', 'lib/audit.ts', 'lib/auditWriteReceipt.ts', 'routes/contacts.ts', 'routes/pos.ts', 'routes/settings.ts', 'routes/users.ts', 'routes/feesCatalog.ts', 'lib/deviceTrust.ts', 'lib/portalSession.ts', 'lib/planTier.ts', 'routes/dbCopyOperator.ts'])
+  const move = read('routes/dbCopyOperator.ts')
+  assert.match(move, /FROM user_sessions/, 'control: the start of a move looks at the sessions')
+  assert.doesNotMatch(move, /\b(?:UPDATE(?:\s+OR\s+\w+)?|INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|DELETE\s+FROM)\s+user_sessions\b/i, 'the start of a database move only reads sessions')
   const hits = []
   const walk = (dir) => { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, entry.name); if (entry.isDirectory()) { if (entry.name !== 'migrations') walk(p) } else if (p.endsWith('.ts')) { const rel = path.relative(SRC, p).replace(/\\/g, '/'); if (/last_seen_at/.test(fs.readFileSync(p, 'utf8'))) hits.push(rel) } } }
   walk(SRC)
