@@ -20,7 +20,9 @@ const NEW_INNER = 'SELECT batch_id, SUM(quantity) AS qty FROM branch_batch_stock
 
 const source = fs.readFileSync(path.join(__dirname, '../src/routes/products.ts'), 'utf8')
 assert.ok(!source.includes(OLD_INNER), 'no whole-table per-lot sum remains in products.ts')
-assert.equal(source.split(NEW_INNER).length - 1, 3, 'detail-report suppliers + batches and supplier-purchases all use the restricted sum')
+// The sum is written once, in productLotScope (its branch clause narrows it further), and all three statements take it from there.
+assert.equal(source.split(NEW_INNER.replace(' GROUP BY batch_id', "${chosen('branch_id')} GROUP BY batch_id")).length - 1, 1, 'the one per-lot sum is restricted to this product')
+assert.equal(source.split('${scope.lotSums}').length - 1, 3, 'detail-report suppliers + batches and supplier-purchases all use the restricted sum')
 
 const db = new DatabaseSync(':memory:')
 for (const sql of loadAll({ through: 242 })) db.exec(sql)

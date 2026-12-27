@@ -93,7 +93,7 @@ check('the merge deactivates the duplicate only after everything is carried over
 })
 
 check('the merge carries the highest selling and WHOLESALE prices onto the keeper', () => {
-  assert.ok(/economicsOverride \?\? resolveProductMergeEconomics\(\[canonicalBefore, dupPricing\]\)/.test(mergeBlock), 'price resolution must compare both rows through the merge economics kernel')
+  assert.ok(/economicsOverride\) \?\? resolveProductMergeEconomics\(\[canonicalBefore, dupPricing\]\)/.test(mergeBlock), 'price resolution must compare both rows through the merge economics kernel')
   assert.ok(/selling_price_usd = @sellingUsd/.test(mergeBlock), 'highest USD selling price must be written to the keeper')
   // The discounted tier lives in wholesale_price_* since migration 0111.
   // While this path still named special_price_* the merge resolved max(0, 0)

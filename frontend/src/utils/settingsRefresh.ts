@@ -37,6 +37,7 @@ const SETTINGS_CHANNEL_RULES: SettingsChannelRule[] = [
       'business_email',
       'business_address',
       'tax_id',
+      'license_number',
       'customer_portal_logo_image',
       'ui_app_favicon_image',
       'currency_usd_symbol',

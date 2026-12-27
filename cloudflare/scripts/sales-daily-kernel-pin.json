@@ -1,6 +1,6 @@
 {
- "version": 14,
- "aggregate": "7d2b446199884b0dfd1b",
+ "version": 15,
+ "aggregate": "979ade919f27474cff8b",
  "history": [
   {
    "version": 1,
@@ -57,6 +57,10 @@
   {
    "version": 14,
    "aggregate": "7d2b446199884b0dfd1b"
+  },
+  {
+   "version": 15,
+   "aggregate": "979ade919f27474cff8b"
   }
  ],
  "files": {
@@ -492,6 +496,7 @@
     "function refundExcessExpr": "1b2e4ea617102fcab00f",
     "const RESTOCKED_RETURN_LINE": "b9d3e318662568bfe880",
     "const CUSTOMER_REFUND_JOIN": "43b9e26d6ddd7d1e808a",
+    "function returnSaleCancelledSql": "1fec5ec9c966a32c23de",
     "function whereActiveSales": "ea69351691383a32c151",
     "function removalLossWindowApplies": "dd4478a36748ffb9402e",
     "function whereRemovalMovements": "d5f95f917de72977852a",
@@ -624,7 +629,7 @@
     "function salesTotalsFromSnapshot": "e7f9f711a5e56fad722b",
     "function snapshotBucket": "7eef361033e25925c617",
     "function getBusinessSummarySalesRows": "ff82847d93d22b99492b",
-    "function businessSummarySalesRowsFromSnapshot": "e05afb52a992750bbb63",
+    "function businessSummarySalesRowsFromSnapshot": "55806f8280e36becbeac",
     "const ITEM_COST_COLUMNS": "b33d1a44af128209b2e9",
     "const ITEM_COST_STATUS_CLAUSE": "948796d108404858506c",
     "function cancelledCountByBucket": "8a18184ff91b1746abe8",
@@ -683,8 +688,8 @@
     "function getProductSalesRanking": "79c11db645263e7ee17f",
     "function getBusinessSummaryPeriodRows": "ce0975f83f918c98f574",
     "function getBusinessSummaryDayRows": "5b8c3e6ab5eb3342a197",
-    "ExportDeclaration #282": "4d271846e8df55814b4d",
-    "ExportDeclaration #283": "19aef09b15b02b2ac6ec"
+    "ExportDeclaration #283": "4d271846e8df55814b4d",
+    "ExportDeclaration #284": "19aef09b15b02b2ac6ec"
    }
   },
   "src/lib/salesDailyKernel.ts": {
@@ -788,7 +793,7 @@
    "imports": "ddbb1aad1044e3da0b79",
    "decls": {
     "const SALES_DAILY_SWITCH": "20bc7a43ec6fa430f24a",
-    "const SALES_DAILY_KERNEL_VERSION": "f004e7d5bb44e56a8b75",
+    "const SALES_DAILY_KERNEL_VERSION": "1234e1a3e58daacd2604",
     "const SALES_DAILY_PAYLOAD_VERSION": "054cea0f7338ae2977dc",
     "const SALES_DAILY_COVERAGE_KEY": "86f292c8431c54431371",
     "const SALES_DAILY_QUARANTINE_KEY": "f0c5320628edd96f8d89",

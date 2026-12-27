@@ -424,7 +424,8 @@ export default function Login() {
   useEffect(() => {
     const timer = setTimeout(() => {
       if (otpRequired) otpRef.current?.focus()
-      else usernameRef.current?.focus()
+      // Not from a box someone is already typing in: the password would carry on in the username box, in clear text.
+      else if (!(document.activeElement instanceof HTMLInputElement)) usernameRef.current?.focus()
     }, 150)
     return () => clearTimeout(timer)
   }, [otpRequired, showEmailReset, recoveryAccessToken])

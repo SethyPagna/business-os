@@ -851,7 +851,7 @@ export default function ProductDetailSheet({
             <span className="text-xs text-gray-400 w-24 flex-shrink-0 pt-0.5">{t('selling_price') || 'Selling'}</span>
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
               <span><span className="font-bold text-blue-600">{priceText(fmtUSD, asNumber(product.selling_price_usd))}</span>{!posPresentation && asNumber(product.selling_price_khr) > 0 ? <span className="text-xs text-gray-400 ml-1">{priceText(fmtKHR, asNumber(product.selling_price_khr))}</span> : null}</span>
-              {asNumber(product.wholesale_price_usd) > 0 || asNumber(product.wholesale_price_khr) > 0 ? (
+              {asNumber(product.wholesale_price_usd) > 0 ? (
                 <span><span className="text-xs text-gray-400 mr-1">{t('wholesale_price') || 'Wholesale price'}</span><span className="font-bold text-indigo-600">{priceText(fmtUSD, asNumber(product.wholesale_price_usd || 0))}</span>{!posPresentation && asNumber(product.wholesale_price_khr || 0) > 0 ? <span className="text-xs text-gray-400 ml-1">{priceText(fmtKHR, asNumber(product.wholesale_price_khr || 0))}</span> : null}</span>
               ) : null}
               {/* P10-11 (owner ruling, 2026-09-17): the POS sheet never showed
@@ -1092,7 +1092,7 @@ export default function ProductDetailSheet({
                     {/* The variant's VIP add-to-cart button is deleted by the
                         2026-09-04 ruling; the Wholesale button beside it now
                         carries the same numbers (migration 0111 moved them). */}
-                    {!onPick && (asNumber(effectiveVariant.wholesale_price_usd) > 0 || asNumber(effectiveVariant.wholesale_price_khr) > 0) ? (
+                    {!onPick && (asNumber(effectiveVariant.wholesale_price_usd) > 0) ? (
                       <button
                         className="btn-secondary flex-1 text-xs border-indigo-200 text-indigo-700 dark:border-indigo-800 dark:text-indigo-200"
                         disabled={!effectiveVariantInStock || !batchReadyToSell}
@@ -1206,7 +1206,7 @@ export default function ProductDetailSheet({
               ) : null}
               {/* The product's VIP add-to-cart button is deleted by the
                   2026-09-04 ruling -- same as the variant twin above. */}
-              {!onPick && (asNumber(product.wholesale_price_usd) > 0 || asNumber(product.wholesale_price_khr) > 0) ? (
+              {!onPick && (asNumber(product.wholesale_price_usd) > 0) ? (
                 <button
                   className="btn-secondary flex-1 border-indigo-200 text-indigo-700 dark:border-indigo-800 dark:text-indigo-200"
                   disabled={displayedStock <= asNumber(product.out_of_stock_threshold) || !batchReadyToSell}

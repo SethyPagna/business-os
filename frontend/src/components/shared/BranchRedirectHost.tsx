@@ -1,5 +1,5 @@
 import Sentences from './Sentences.tsx'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js'
 import CornerUpRight from 'lucide-react/dist/esm/icons/corner-up-right.js'
 import { useApp, type AppContextCoreValue } from '../../app/AppContextCore.tsx'
@@ -37,17 +37,6 @@ export default function BranchRedirectHost({ request, onAnswer }: Props) {
   const [target, setTarget] = useState(initialTarget)
   const [step, setStep] = useState<'ask' | 'confirm'>('ask')
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      if (step === 'confirm') setStep('ask')
-      else onAnswer(null)
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [step, onAnswer])
-
   const addressed = detail.addressed_branch_name || `#${detail.addressed_branch_id}`
   const disabledLabel = fill(tr('branch_redirect_disabled_option', '{branch} (disabled)'), { branch: addressed })
   const chosen = detail.targets.find((row) => row.id === target) || detail.targets[0]
@@ -81,6 +70,7 @@ export default function BranchRedirectHost({ request, onAnswer }: Props) {
       onClose={() => onAnswer(null)}
       size="sm"
       layer="nested"
+      question
       unsavedChanges="read-only"
     >
       <div data-branch-redirect-float="" className="space-y-3 text-sm text-gray-700 dark:text-gray-300">

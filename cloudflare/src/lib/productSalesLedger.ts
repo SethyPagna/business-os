@@ -156,6 +156,8 @@ export type ProductSalesLedgerOptions = {
    * `sale_count`), so a breakdown reads the same netted figures as the list.
    */
   groupExpr?: string
+  /** branchScoped over several branches: the ids bound as one JSON array, @branchIds. Each row sums them. */
+  branchListScoped?: boolean
 }
 
 /** The sale's net value in KHR -- netSaleExpr's twin, floored the same way. */
@@ -188,7 +190,9 @@ function refundBasisLineExpr(lineCol: string, subtotalCol: string, netSql: strin
  * does, so the four surfaces cannot drift apart again.
  */
 export function buildProductSalesLedgerSql(options: ProductSalesLedgerOptions = {}): string {
-  const { requestedIds = false, branchScoped = false, saleClauses = [], groupExpr } = options
+  const { requestedIds = false, saleClauses = [], groupExpr, branchListScoped = false } = options
+  const branchScoped = branchListScoped || Boolean(options.branchScoped)
+  const inBranch = (column: string) => `${column} ${branchListScoped ? 'IN (SELECT CAST(value AS INTEGER) FROM json_each(@branchIds))' : '= @branchId'}`
   // With requested ids the sold side starts from the ids and seeks their lines
   // through the product index, so its cost follows the requested products and
   // not every sale line; without ids the whole-catalogue form is unchanged.
@@ -199,7 +203,7 @@ export function buildProductSalesLedgerSql(options: ProductSalesLedgerOptions = 
   // The sale-side predicate, shared verbatim by both halves apart from the
   // branch clause (which only the sale LINE can carry).
   const saleScope = [recognizedExpr('s.'), ...saleClauses].filter(Boolean).join(' AND ')
-  const soldScope = [saleScope, branchScoped ? 'si.branch_id = @branchId' : ''].filter(Boolean).join(' AND ')
+  const soldScope = [saleScope, branchScoped ? inBranch('si.branch_id') : ''].filter(Boolean).join(' AND ')
   const storeDiscountUsd = apportionedExpr('si.total_usd', 's.subtotal_usd', 'COALESCE(s.discount_usd, 0)')
   const storeDiscountKhr = apportionedExpr('si.total_khr', 's.subtotal_khr', 'COALESCE(s.discount_khr, 0)')
   const memberDiscountUsd = apportionedExpr('si.total_usd', 's.subtotal_usd', 'COALESCE(s.membership_discount_usd, 0)')
@@ -397,7 +401,7 @@ export function buildProductSalesLedgerSql(options: ProductSalesLedgerOptions = 
           ) sb ON sb.sale_id = rg.sale_id AND sb.product_id = rg.product_id
         ) share
       ) part
-      WHERE part.branch_id = @branchId
+      WHERE ${inBranch('part.branch_id')}
       GROUP BY part.sale_id, part.product_id, part.branch_id` : `
       SELECT r.sale_id AS sale_id, ri.product_id AS product_id,
              ${returnMeasures}
@@ -456,10 +460,11 @@ export function buildProductSalesLedgerSql(options: ProductSalesLedgerOptions = 
  */
 export async function productLedgerGroups(
   db: Pick<D1Compat, 'prepare'>, productId: number, saleClauses: string[], params: Record<string, unknown>, groupExpr: string,
+  branchIds: number[] | null = null,
 ): Promise<Array<Record<string, unknown> & { grp: unknown }>> {
   const rows = await db.prepare(`WITH requested_ids(product_id) AS (SELECT @productId)
-    ${buildProductSalesLedgerSql({ requestedIds: true, saleClauses, groupExpr })}`)
-    .all<Record<string, unknown> & { grp: unknown }>({ ...params, productId })
+    ${buildProductSalesLedgerSql({ requestedIds: true, saleClauses, groupExpr, branchListScoped: Boolean(branchIds) })}`)
+    .all<Record<string, unknown> & { grp: unknown }>({ ...params, productId, ...(branchIds ? { branchIds: JSON.stringify(branchIds) } : {}) })
   return rows || []
 }
 
@@ -481,10 +486,11 @@ export async function getProductSalesBreakdown(
   productId: number,
   f: SalesFilters,
   periods: { day: string; month: string },
+  branchIds: number[] | null = null,
 ): Promise<{ by_day: ProductSalesBreakdownRow[]; by_month: ProductSalesBreakdownRow[] }> {
   const { sql: activeSql, params } = whereActiveSales('s', f)
   const run = async (periodExpr: string): Promise<ProductSalesBreakdownRow[]> => {
-    const rows = await productLedgerGroups(db, productId, [activeSql], params, periodExpr)
+    const rows = await productLedgerGroups(db, productId, [activeSql], params, periodExpr, branchIds)
     return rows.sort((a, b) => String(b.grp).localeCompare(String(a.grp))).map((row) => ({
       period: String(row.grp || ''),
       qty: Number(row.qty_sold) || 0,

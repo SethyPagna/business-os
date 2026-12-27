@@ -21,10 +21,9 @@ assert.match(source, /for \(const image of batch\) await uploadPendingImage\(ima
 assert.doesNotMatch(source, /\balert\(getErrorMessage\(error, tr\('image_upload_failed'/,
   'an upload failure is an inline alert on the failed tile, never a native popup that can freeze the installed app')
 assert.doesNotMatch(source, /stagedImages/, 'uploads are not held only in volatile batch-local state')
-assert.match(source, /closeDisabled=\{imageUploading\}/)
+assert.match(source, /closeDisabled=\{saving \|\| imageUploading\}/)
 assert.match(source, /disabled=\{saving \|\| imageUploading\}[\s\S]*?onMinimize=\{preserveAndMinimize\}/)
-assert.match(source, /<ModalCloseContext\.Consumer>[\s\S]*?onClick=\{requestClose \|\| onClose\}[\s\S]*?disabled=\{saving \|\| imageUploading\}/,
-  'Cancel uses the Modal close guard and cannot unmount an active upload')
+assert.doesNotMatch(source, />\s*\{t\('cancel'\)\}\s*<\/button>/, 'no second Cancel beside the X, which the upload lock covers')
 assert.match(modalSource, /closeDisabled\?: boolean[\s\S]*?const requestClose = closeDisabled \? \(\) => \{\} : closeGuard\.requestClose/,
   'the shared close button and context honor the upload lock')
 assert.match(source, /const savableImageList = canManageImages[\s\S]*?: normalizeGallery\(initialForm/,
