@@ -327,10 +327,10 @@ export function statusNoteState(note: unknown, limit = STATUS_NOTE_BYTES): NoteS
 
 /** What an Undo puts back: the note the last status change replaced, while the note is still the one it wrote. undefined: leave the note alone. */
 export function noteReplacedByLastStatusChange(changesJson: string | null | undefined, currentNote: unknown): string | null | undefined {
-  const changes = JSON.parse(changesJson || '[]') as Array<{ field: string; before: NoteState; after: NoteState }>
-  const change = changes.find((entry) => entry.field === 'notes')
-  if (!change || change.before.state === 'unknown' || JSON.stringify(change.after) !== JSON.stringify(statusNoteState(currentNote))) return undefined
-  return change.before.state === 'known_value' ? change.before.value : null
+  const fields = JSON.parse(changesJson || '[]') as Array<{ field: string; before: NoteState; after: NoteState }>
+  const note = fields.find((entry) => entry.field === 'notes')
+  if (!note || note.before.state === 'unknown' || JSON.stringify(note.after) !== JSON.stringify(statusNoteState(currentNote))) return undefined
+  return note.before.state === 'known_value' ? note.before.value : null
 }
 
 // A line sold from damaged stock (sale_items.damaged_lot_id) took its units from that held lot, never from the
