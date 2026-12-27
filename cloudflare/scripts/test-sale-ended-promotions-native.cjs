@@ -28,8 +28,8 @@ async function main() {
       for (let attempt = 0; ; attempt += 1) {
         const r = await world.send(method, url, body, { deadlineMs: 600_000 })
         if (r.status !== 409 || attempt === 4) return r
-        if (r.json?.code === 'sale_pricing_quote_conflict' && (r.json.pricing_quotes || r.json.pricing_quote)) {
-          const quotes = new Map((r.json.pricing_quotes ?? [r.json.pricing_quote]).map((quote) => [quote.client_line_key, quote]))
+        if (r.json?.code === 'sale_pricing_quote_conflict' && (r.json.pricing_quotes || r.json.quotes)) {
+          const quotes = new Map(r.json.quotes ? Object.entries(r.json.quotes) : r.json.pricing_quotes.map((quote) => [quote.client_line_key, quote]))
           for (const item of body.items ?? [body.replacement]) item.pricing_quote = Object.fromEntries(QUOTE.map((key) => [key, quotes.get(item.client_line_key)[key]]))
           if (body.payment_details) { const total = Math.ceil(body.items.reduce((sum, item) => sum + item.pricing_quote.total_usd, 0)); body.payment_details[0].amount_usd = total; body.amount_paid_usd = total }
         } else if (r.json?.code === 'sale_header_quote_conflict') body.expected_header_quote = r.json.header_quote
