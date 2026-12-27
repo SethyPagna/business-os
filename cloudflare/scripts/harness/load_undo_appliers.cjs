@@ -76,6 +76,7 @@ function loadUndoAppliers(d1, { audit = async () => {}, realSaleModules = false,
       SINGLE_CUSTOMER_UPDATE_KIND: 'sale.customer.single',
       SINGLE_DELIVERY_UPDATE_KIND: 'sale.delivery.single',
       replaySaleBulkUpdate: unexpected('bulk sale update'),
+      closedSaleEditWindow: async () => null,
     },
     './returnBulkAction': { RETURN_BULK_ACTION_KIND: 'return.fields.bulk', replayReturnBulkAction: unexpected('return bulk') },
     './saleSettlementAction': {

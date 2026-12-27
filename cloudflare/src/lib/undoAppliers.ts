@@ -40,7 +40,7 @@ import {
 // that outright.
 import { amendmentEntryStatement } from './saleAmendments'
 import { replaySaleBulkStatus } from './saleBulkStatus'
-import { BULK_CUSTOMER_UPDATE_KIND, BULK_UPDATE_KIND, MULTI_CUSTOMER_UPDATE_KIND, SINGLE_CUSTOMER_UPDATE_KIND, SINGLE_DELIVERY_UPDATE_KIND, replaySaleBulkUpdate } from './saleBulkUpdate'
+import { BULK_CUSTOMER_UPDATE_KIND, BULK_UPDATE_KIND, MULTI_CUSTOMER_UPDATE_KIND, SINGLE_CUSTOMER_UPDATE_KIND, SINGLE_DELIVERY_UPDATE_KIND, UNDO_SALE_WINDOW_CLOSED_CODE, closedSaleEditWindow, replaySaleBulkUpdate } from './saleBulkUpdate'
 import { RETURN_BULK_ACTION_KIND, replayReturnBulkAction, type ReturnBulkQueryBudget } from './returnBulkAction'
 import { SALE_SETTLEMENT_ACTION_KIND, replaySaleSettlementAction, saleMutationGuard, samePrecisionCompatibleState } from './saleSettlementAction'
 import { STOCK_SESSION_KIND, replayStockSession, type StockSessionQueryBudget } from './stockSession'
@@ -4140,8 +4140,11 @@ const APPLIERS: Record<string, UndoApplierDef> = {
         throw new Error('The saved details for these added items are unreadable, so they cannot be reversed.')
       }
       const saleId = Number(reversal.saleId || 0)
-      const sale = await db.prepare('SELECT id, sale_status FROM sales WHERE id = ?').get<{ id: number; sale_status: string | null }>([saleId])
+      const sale = await db.prepare('SELECT id, sale_status, receipt_number, created_at FROM sales WHERE id = ?').get<{ id: number; sale_status: string | null; receipt_number: string | null; created_at: string | null }>([saleId])
       if (!sale) throw new Error('The sale these items were added to no longer exists, so this cannot be reversed.')
+      // Taking a line off by hand asks the sale edit window, adding one does not: so only the undo asks it.
+      const closed = ctx.direction === 'undo' ? await closedSaleEditWindow(db, ctx.user, [sale]) : null
+      if (closed) throw new UndoConflictError(closed.message, UNDO_SALE_WINDOW_CLOSED_CODE)
       // The stock arithmetic recorded in the snapshot is only true for the
       // status the sale was in when the line was added -- a sale that has
       // since been cancelled has already had these units restored by the
