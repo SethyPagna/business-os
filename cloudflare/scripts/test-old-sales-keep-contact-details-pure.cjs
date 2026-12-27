@@ -11,6 +11,8 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
 ;(async () => {
   const shop = await createExactShop()
   const { world } = shop
+  const asked = [], proto = Object.getPrototypeOf(world.raw), prepare = proto.prepare
+  proto.prepare = function (sql) { if (sql.includes('family(id, phone)') && !sql.startsWith('EXPLAIN')) asked.push(sql); return prepare.call(this, sql) }
   const ok = (answer, at) => { assert.ok(answer.status >= 200 && answer.status < 300, `${at}: ${answer.status} ${answer.text.slice(0, 400)}`); return answer.json }
   const call = async (method, url, body) => ok(await shop.call(method, url, body), `${method} ${url}`)
   const customer = (fields) => call('POST', '/api/customers', fields)
@@ -79,6 +81,12 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
     assert.deepEqual(await conflicts(), [[dara.id, '12222111'], [dara.id, '12333444']], 'an earlier number of somebody else does not count')
     const all = await call('GET', '/api/customers/link-conflicts')
     assert.equal(all.pagination.mismatches.total, 2, 'the count agrees with the list')
+
+    assert.ok(asked.length >= 2, 'the list and its count read the earlier numbers')
+    for (const sql of asked) {
+      const reads = world.raw.prepare(`EXPLAIN QUERY PLAN ${sql.replace(/@\w+/g, '50')}`).all().map((row) => row.detail).filter((detail) => /^(SCAN|SEARCH) a\b/.test(detail))
+      assert.ok(reads.length >= 2 && reads.every((detail) => detail.includes('(entity=? AND entity_id=?)')), `the history is read by customer only: ${reads}`)
+    }
   })
   pass('Conflicts still lists the sales whose number the customer never had')
 

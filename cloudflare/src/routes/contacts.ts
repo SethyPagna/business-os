@@ -3147,7 +3147,8 @@ const PHONE_KEY_SQL = (column: string): string =>
   `ltrim(replace(replace(replace(replace(trim(COALESCE(${column},'')),' ',''),'-',''),'(',''),')',''),'0')`
 
 // True when g.phone_key is an earlier number of customer g.customer_id, or a number of a customer merged into it: a sale keeps
-// the phone it was made with, so such a sale is linked correctly. The numbers are read from the history of the customer (audit_logs).
+// the phone it was made with, so such a sale is linked correctly. The numbers are read from the history of the customer (audit_logs);
+// CROSS JOIN and the + keep SQLite on the customer's own rows instead of every customer's or every merge.
 const historyJson = (column: string): string => `CASE WHEN json_valid(a.${column}) THEN a.${column} ELSE '{}' END`
 const CUSTOMER_HISTORY_SQL = `audit_logs a ON a.entity = 'customer' AND a.entity_id IN (CAST(family.id AS TEXT), family.id || '.0')`
 const KNOWN_PHONE_SQL = `EXISTS (
@@ -3155,7 +3156,7 @@ const KNOWN_PHONE_SQL = `EXISTS (
     SELECT g.customer_id, NULL
     UNION
     SELECT json_extract(m.value, '$.id'), json_extract(m.value, '$.phone')
-    FROM family JOIN ${CUSTOMER_HISTORY_SQL} AND a.action = 'merge' JOIN json_each(${historyJson('old_value')}, '$.members') m
+    FROM family CROSS JOIN ${CUSTOMER_HISTORY_SQL} AND +a.action = 'merge' JOIN json_each(${historyJson('old_value')}, '$.members') m
   )
   SELECT 1 FROM family LEFT JOIN ${CUSTOMER_HISTORY_SQL}
   WHERE g.phone_key IN (${PHONE_KEY_SQL('family.phone')}, ${['old_value', 'new_value'].flatMap((column) => ['$.phone', '$.keeper.phone']
