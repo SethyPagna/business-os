@@ -392,7 +392,6 @@ async function assertOnlyPagesGetTheDocument(script) {
       [SHOP, '/assets/gone-AbCd1234.js', NAVIGATE],
       [SHOP, '/assets/gone-AbCd1234.css', { accept: '*/*' }],
       [SHOP, '/api/products', NAVIGATE],
-      [STAFF, '/api/no-such-route', NAVIGATE],
       [STAFF, '/sitemap.xml', NAVIGATE],
     ]
     for (const [host, route, headers] of cases) {
@@ -402,6 +401,8 @@ async function assertOnlyPagesGetTheDocument(script) {
       if (route.startsWith('/assets/')) assert.equal(served.headers.get('cache-control'), 'no-store', `${route} is never cached`)
     }
     assert.equal((await get(mf, `https://${SHOP}/nothing`, { accept: 'text/html' }, 'POST')).status, 404, 'POST')
+    // Behind the database on the staff host (none is bound here), and never the document.
+    assert.doesNotMatch((await get(mf, `https://${STAFF}/api/no-such-route`)).text, /business-os-identity/, 'staff API')
     assert.match((await get(mf, `https://${SHOP}/robots.txt`)).text, /Sitemap: https:\/\/leangbeauty\.com\/sitemap\.xml/)
     assert.equal((await get(mf, `https://${STAFF}/robots.txt`)).text, 'User-agent: *\nDisallow: /\n')
     // Files are still the asset layer's own.
@@ -420,11 +421,10 @@ async function assertOnlyPagesGetTheDocument(script) {
   }
 }
 
-const shortLived = (value) => value === null || value === 'no-store' || /max-age=0\b/.test(value)
+const shortLived = (value) => value === null || /\bno-store\b|\bmax-age=0\b/.test(value)
 const MISSING = [
   '/assets/gone-AbCd1234.js', '/assets/gone-AbCd1234.css', '/assets/', '/missing-icon-192.png', '/favicon-gone.ico',
   '/manifest.webmanifest', '/other-manifest.json', '/missing.js', '/images/missing.svg', '/.env', '/wp-login.php',
-  '/api/no-such-route',
 ]
 
 // No 404 may leave with a long cache (the asset layer gives a missing /assets/
@@ -436,7 +436,7 @@ async function assertNoLongLived404AndSameAnswers(script) {
     const out = {}
     try {
       for (const host of [SHOP, STAFF]) {
-        for (const route of [...MISSING, ...APP_ROUTES, `/${MADE_UP[0]}`, '/manifest.json', '/portal-manifest.json', '/robots.txt', '/sitemap.xml', '/sw.js']) {
+        for (const route of [...MISSING, '/api/no-such-route', ...APP_ROUTES, `/${MADE_UP[0]}`, '/manifest.json', '/portal-manifest.json', '/robots.txt', '/sitemap.xml', '/sw.js']) {
           for (const method of ['GET', 'HEAD']) {
             const served = await get(mf, `https://${host}${route}`, { accept: '*/*' }, method)
             out[`${method} ${host}${route}`] = `${served.status} ${served.headers.get('cache-control')} ${served.text}`
@@ -455,7 +455,7 @@ async function assertNoLongLived404AndSameAnswers(script) {
   for (const [key, value] of Object.entries(now)) {
     // Only an address that is no file and no route reaches the Worker under one setting and not the other.
     const route = key.slice(key.indexOf('/'))
-    if (MISSING.includes(route) && !route.startsWith('/assets/') && !route.startsWith('/api/')) continue
+    if (MISSING.includes(route) && !route.startsWith('/assets/')) continue
     assert.equal(old[key], value, key)
   }
 }
@@ -476,6 +476,26 @@ async function measureRefusal(script) {
     console.log(`  refused request: 404, ${bytes} bytes, ${times.sort((a, b) => a - b)[100].toFixed(2)} ms median round trip, no D1, KV or R2 bound`)
   } finally {
     await mf.dispose()
+  }
+}
+
+// What a scan costs in Worker requests (Free plan: 100,000 a day for the whole
+// shop): the old setting starts no Worker for a made-up address, "none" starts
+// it for every one. Only the Worker says "Not found" or names the shop.
+async function assertWorkerStartsForMadeUpAddresses(script) {
+  const paths = Array.from({ length: 1000 }, (_, i) => `/scan-${i}${['', '.php', '.env', '.map', '.js'][i % 5]}`)
+  for (const [setting, expected] of [['none', 1000], ['single-page-application', 0]]) {
+    const mf = await boot(script, 'wrangler.toml', wranglerVars('wrangler.toml'), { not_found_handling: setting })
+    try {
+      let started = 0
+      for (const route of paths) {
+        const served = await get(mf, `https://${SHOP}${route}`)
+        if (served.text === 'Not found' || served.text.includes('<title>Leang Cosmetics</title>')) started += 1
+      }
+      assert.equal(started, expected, `${setting}: Worker starts per 1,000 made-up addresses`)
+    } finally {
+      await mf.dispose()
+    }
   }
 }
 
@@ -592,6 +612,7 @@ async function main() {
   await part('unknown addresses give the named document to a page request and 404 to everything else', () => assertOnlyPagesGetTheDocument(script))
   await part('no 404 carries a long cache, and the Worker answers the same under both fallback settings', () => assertNoLongLived404AndSameAnswers(script))
   await part('a refused request is small and reads no database', () => measureRefusal(script))
+  await part('1,000 made-up addresses start the Worker 1,000 times, 0 times under the old setting', () => assertWorkerStartsForMadeUpAddresses(script))
   await part('without settings nothing of the first shop is served; one missing setting is neutral alone', () => assertNeutral(script))
   await part('hostile names change no tag or attribute and are shown as typed', () => assertHostileNames(script))
   await part('a made-up second shop is served its own name, the neutral icons and nothing of the first shop', () => assertSecondShop(script))
