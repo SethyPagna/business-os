@@ -788,13 +788,14 @@ await runTest('product page save and delete actions use shared guards and bounde
   assert.match(save, /if \(!beginSingleAction\(productSaveInFlightRef\)\) throw new Error/)
   assert.match(save, /runProductWriteMutation\(\(\) => productApi\.createProduct\(payload, assertCurrent\), 'Create product'\)/)
   assert.match(save, /finally \{\s*finishSingleAction\(productSaveInFlightRef\)/)
-  assert.match(save, /runProductWriteMutation\(\(\) => productApi\.updateProduct\(selected\.id \|\| 0, payload, assertCurrent\), 'Update product'\)/)
+  assert.match(save, /runProductWriteMutation\(\(\) => productApi\.updateProduct\(selected\.id \|\| 0, withSeen\(payload, opened\), assertCurrent\), 'Update product'\)/)
   assert.match(source, /runProductWriteMutation\([\s\S]*\(\) => productApi\.uploadProductImage\(\{ productId, filePath: entry, fileName \}, assertCurrent\),[\s\S]*PRODUCT_IMAGE_UPLOAD_TIMEOUT_MS/)
   // RET-B F2: Undo/Redo restores product fields only, through the shared helper.
-  assert.match(source, /restoreProductSnapshotFields\(snapshots, \{[\s\S]*runProductWriteMutation\(\(\) => productApi\.updateProduct\(productId, payload\), 'Restore product'\)/)
+  assert.match(source, /restoreProductSnapshotFields\(targets, written, \{[\s\S]*runProductWriteMutation\(\(\) => productApi\.updateProduct\(productId, payload\), 'Restore product'\)/)
   assert.match(source, /runProductWriteMutation\(\(\) => productApi\.createProduct\(createPayload\), 'Restore deleted product'\)/)
   assert.match(source, /runProductWriteMutation\([\s\S]*\(\) => productApi\.updateProduct\([\s\S]*'Bulk update product'/)
-  assert.match(source, /runProductWriteMutation\([\s\S]*\(\) => productApi\.updateProduct\([\s\S]*'Redo product bulk update'/)
+  // C-1: every Redo is the same field restore as Undo, never a second write of its own.
+  assert.doesNotMatch(source, /'Redo product bulk update'|'Redo price adjustment'/)
   // REVERT-SET: stock goes back only by replaying the action's RECORDED removal, never from a snapshot figure.
   {
     assert.doesNotMatch(source, /'Restore product branch stock'/, 'RET-B F2: no Undo writes stock back from a snapshot')

@@ -1701,6 +1701,9 @@ function ProductsFullEditor() {
     setModalState(next)
   }, [])
   const [selected,     setSelected]     = useState<ProductRecord | null>(null)
+  // The row the open form was filled from. `selected` is re-read after a conflict; what the person saw is not.
+  const openedProductRef = useRef<ProductRecord | null>(null)
+  if (!selected || openedProductRef.current?.id !== selected.id) openedProductRef.current = selected
   // 10.2 invariant: this is SET at every open (openProductFormTab and the
   // toolbar Add), never trusted from a previous open. The reported bug --
   // "Edit does not auto-move sections back to Details" -- was this value
@@ -2578,7 +2581,8 @@ function ProductsFullEditor() {
     if (!form.name?.trim()) throw new Error(t('name') + ' required')
     if (!beginSingleAction(productSaveInFlightRef)) throw new Error(t('saving_label') || 'Saving…')
     try {
-      const previousSnapshot = selected ? cloneHistorySnapshot(selected) : null
+      const opened = selected ? openedProductRef.current : null
+      const previousSnapshot = opened ? cloneHistorySnapshot(opened) : null
       const galleryInput = normalizeProductGallery(form.image_gallery, form.image_path || null)
       const uploadedGallery = await uploadGalleryImages(selected?.id || null, galleryInput, assertCurrent)
       assertCurrent()
@@ -2634,7 +2638,8 @@ function ProductsFullEditor() {
           foldedStockInQuantity = Number((res as { stock_in?: { quantity?: unknown } })?.stock_in?.quantity) || 0
         }
       } else {
-        const res = await runProductWriteMutation(() => productApi.updateProduct(selected.id || 0, payload, assertCurrent), 'Update product')
+        const { withSeen } = await loadProductWriteHelpers()
+        const res = await runProductWriteMutation(() => productApi.updateProduct(selected.id || 0, withSeen(payload, opened), assertCurrent), 'Update product')
         assertCurrent()
         if (res?.success === false) throw new Error(res.error || 'Failed to update product')
         pendingReview = (res as { pending?: unknown })?.pending === true
@@ -2690,11 +2695,13 @@ function ProductsFullEditor() {
           if (previousSnapshot && targetProductId) {
             // A field shown masked (a supplier saved under a number) that the edit changed cannot be put back from a masked snapshot.
             const undoBlocked = undoNeedsHiddenValue(previousSnapshot, latestProductSnapshot)
+            // Undo and Redo touch only what this save changed in the form.
+            const sent = () => Object.keys(payload).filter((key) => JSON.stringify((payload as ProductRecord)[key] ?? '') !== JSON.stringify(opened?.[key] ?? ''))
             actionHistory.pushAction({
               label: `Edit product ${previousSnapshot.name || latestProductSnapshot.name || ''}`.trim(),
               undoRefused: undoBlocked,
-              undo: undoBlocked ? () => { throw new Error(tr('contact_undo_phone_hidden', UNDO_HIDDEN_VALUE_FALLBACK)) } : () => restoreProductSnapshots([previousSnapshot]),
-              redo: () => restoreProductSnapshots([latestProductSnapshot]),
+              undo: undoBlocked ? () => { throw new Error(tr('contact_undo_phone_hidden', UNDO_HIDDEN_VALUE_FALLBACK)) } : () => restoreProductSnapshots([previousSnapshot], [latestProductSnapshot], sent),
+              redo: () => restoreProductSnapshots([latestProductSnapshot], [previousSnapshot], sent),
             })
           } else if (latestProductSnapshot?.id && !foldedIntoName) {
             // Not for a create that folded into an existing product: nothing was created, and the create's Undo is a
@@ -4304,17 +4311,21 @@ function ProductsFullEditor() {
   // old path also posted an /adjust "correction" of snapshot minus current per
   // branch, writing an old stock figure over every sale, receipt and transfer
   // since the snapshot. Stock is reversed only from its own ledgered record.
-  const restoreProductSnapshots = useCallback(async (snapshots: ProductRecord[] = []) => {
-    if (!snapshots.length) return
-    const { restoreProductSnapshotFields } = await loadProductWriteHelpers()
-    await restoreProductSnapshotFields(snapshots, {
+  const restoreProductSnapshots = useCallback(async (targets: ProductRecord[], written: ProductRecord[], only?: (productId: number) => string[] | undefined) => {
+    if (!targets.length) return
+    const { restoreProductSnapshotFields, buildProductWritePayload: build } = await loadProductWriteHelpers()
+    const { restored, kept } = await restoreProductSnapshotFields(targets, written, {
       fetchProductsByIds: (ids) => fetchProductsByIds(ids),
-      buildPayload: (snapshot) => buildProductWritePayload(snapshot as ProductRecord) as Promise<Record<string, unknown>>,
-      // Undo/redo writes the snapshot's fields over the version just read.
+      buildPayload: (snapshot) => build(snapshot, { id: user?.id, name: user?.name }),
+      // The server writes each field only where the product still holds what the action wrote.
       updateProduct: (productId, payload) => runProductWriteMutation(() => productApi.updateProduct(productId, payload), 'Restore product'),
-    })
+    }, only)
     await load(true)
-  }, [buildProductWritePayload, fetchProductsByIds, load, runProductWriteMutation])
+    if (!kept.length) return
+    const list = kept.flatMap((product) => product.changes.map((change) => `${product.name}: ${bulkFieldLabel(change.field)}${change.to === undefined || change.to === null ? '' : ` ${change.to}`}`))
+    notify(tr('product_undo_kept', 'Restored: {done}. Changed by someone else and kept: {list}', 'បានដាក់វិញ៖ {done}។ អ្នកផ្សេងបានប្ដូរ ហើយរក្សាទុក៖ {list}')
+      .replace('{done}', String(restored)).replace('{list}', `${list.slice(0, 5).join('; ')}${list.length > 5 ? ` +${list.length - 5}` : ''}`), 'warning')
+  }, [bulkFieldLabel, fetchProductsByIds, load, notify, runProductWriteMutation, tr, user?.id, user?.name])
 
   // The owner's refusal pattern (5 Oct 2026): say WHY Undo is not allowed and
   // WHERE to reverse it instead, with the way there built in. Shown instead of
@@ -4513,8 +4524,10 @@ function ProductsFullEditor() {
     const {
       canonicalProductBulkUpdates,
       buildProductBulkUpdatePayload,
+      withSeen,
+      withUpdates,
     } = await loadProductWriteHelpers()
-    const nextUpdates = canonicalProductBulkUpdates(omitUnauthorizedCatalogCosts(updates, user))
+    const nextUpdates =canonicalProductBulkUpdates(omitUnauthorizedCatalogCosts(updates, user))
     if (!Object.keys(nextUpdates).length) {
       notify('No changes specified', 'warning')
       return
@@ -4541,7 +4554,7 @@ function ProductsFullEditor() {
         const result = await runProductWriteMutation(
           () => productApi.updateProduct(
             id,
-            buildProductBulkUpdatePayload(nextUpdates, current, { id: user?.id, name: user?.name }),
+            withSeen(buildProductBulkUpdatePayload(nextUpdates, current, { id: user?.id, name: user?.name }), current),
           ),
           'Bulk update product',
         )
@@ -4572,24 +4585,8 @@ function ProductsFullEditor() {
         actionHistory.pushAction({
           label: `Update ${done} product${done === 1 ? '' : 's'}`,
           undoRefused: undoBlocked,
-          undo: undoBlocked ? () => { throw new Error(tr('contact_undo_phone_hidden', UNDO_HIDDEN_VALUE_FALLBACK)) } : () => restoreProductSnapshots(restoredSnapshots),
-          redo: async () => {
-            const redoRun = await runConcurrentTasks<ProductRecord, void>(restoredSnapshots, async (snapshot: ProductRecord) => {
-              if (!snapshot.id) return
-              const snapshotId = snapshot.id
-              const current = productsById.get(Number(snapshotId))
-              const result = await runProductWriteMutation(
-                () => productApi.updateProduct(
-                  snapshotId,
-                  buildProductBulkUpdatePayload(nextUpdates, current, { id: user?.id, name: user?.name }, snapshot?.updated_at),
-                ),
-                'Redo product bulk update',
-              )
-              if (result?.success === false) throw new Error(result.error || 'Failed to reapply product update')
-            })
-            if (redoRun.failures.length) throw (redoRun.failures[0]?.error || new Error('Failed to reapply product update'))
-            await load(true)
-          },
+          undo: undoBlocked ? () => { throw new Error(tr('contact_undo_phone_hidden', UNDO_HIDDEN_VALUE_FALLBACK)) } : () => restoreProductSnapshots(restoredSnapshots, restoredSnapshots.map((snapshot) => withUpdates(snapshot, nextUpdates)), () => Object.keys(nextUpdates)),
+          redo: () => restoreProductSnapshots(restoredSnapshots.map((snapshot) => withUpdates(snapshot, nextUpdates)), restoredSnapshots, () => Object.keys(nextUpdates)),
         })
       }
       notify(
@@ -4694,6 +4691,8 @@ function ProductsFullEditor() {
       buildProductBulkPriceAdjustments,
       canonicalProductBulkUpdates,
       buildProductBulkUpdatePayload,
+      withSeen,
+      withUpdates,
     } = await loadProductWriteHelpers()
 
     const fields: string[] = []
@@ -4758,7 +4757,7 @@ function ProductsFullEditor() {
           const result = await runProductWriteMutation(
             () => productApi.updateProduct(
               entry.id,
-              buildProductBulkUpdatePayload(entry.updates, current, { id: user?.id, name: user?.name }),
+              withSeen(buildProductBulkUpdatePayload(entry.updates, current, { id: user?.id, name: user?.name }), current),
             ),
             'Bulk price adjustment',
           )
@@ -4786,27 +4785,12 @@ function ProductsFullEditor() {
 
       const restoredSnapshots = snapshots.filter((snapshot) => !failedIds.includes(Number(snapshot?.id || 0)))
       if (done > 0 && restoredSnapshots.length) {
+        const written = () => restoredSnapshots.map((snapshot) => withUpdates(snapshot, updatesById.get(Number(snapshot?.id || 0)) || {}))
+        const sentFields = (id: number) => Object.keys(updatesById.get(id) || {})
         actionHistory.pushAction({
           label: `${verb} prices on ${done} product${done === 1 ? '' : 's'}`,
-          undo: () => restoreProductSnapshots(restoredSnapshots),
-          redo: async () => {
-            const redoRun = await runConcurrentTasks<ProductRecord, void>(restoredSnapshots, async (snapshot: ProductRecord) => {
-              const snapshotId = Number(snapshot?.id || 0)
-              const entryUpdates = updatesById.get(snapshotId)
-              if (!snapshotId || !entryUpdates) return
-              const current = productsById.get(snapshotId)
-              const result = await runProductWriteMutation(
-                () => productApi.updateProduct(
-                  snapshotId,
-                  buildProductBulkUpdatePayload(entryUpdates, current, { id: user?.id, name: user?.name }, snapshot?.updated_at),
-                ),
-                'Redo price adjustment',
-              )
-              if (result?.success === false) throw new Error(result.error || 'Failed to reapply price adjustment')
-            })
-            if (redoRun.failures.length) throw (redoRun.failures[0]?.error || new Error('Failed to reapply price adjustment'))
-            await load(true)
-          },
+          undo: () => restoreProductSnapshots(restoredSnapshots, written(), sentFields),
+          redo: () => restoreProductSnapshots(written(), restoredSnapshots, sentFields),
         })
       }
       notify(

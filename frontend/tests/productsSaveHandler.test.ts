@@ -7,6 +7,7 @@ import { normalizeProductGallery } from '../src/components/products/helpers/prod
 import { cloneHistorySnapshot, extractHistoryResultId, resolveCreatedHistorySnapshot } from '../src/utils/historyHelpers.ts'
 import { UNDO_HIDDEN_VALUE_FALLBACK, undoNeedsHiddenValue } from '../src/utils/hiddenValueUndo.ts'
 import { createClientRequestId } from '../src/api/requestIds.ts'
+import { withSeen } from '../src/components/products/helpers/productWriteHelpers.ts'
 
 // Execute the actual wired closure and its actual gallery uploader. Only the
 // network and surrounding React state are fixtures; no copied save algorithm.
@@ -61,6 +62,8 @@ function fixture(options: { edit?: boolean; granted?: boolean; pending?: boolean
     user, isActive: true, can: () => true, productSaveAuthorityRef: authority, productSaveFormRef: formIdentity,
     captureProductWriteGuard: (extra?: () => void) => { const captured = actor; return () => { if (actor !== captured) throw new Error('stale actor'); extra?.() } },
     selected: options.edit ? { id: 12, name: 'Before' } : null,
+    openedProductRef: { current: options.edit ? { id: 12, name: 'Before' } : null },
+    loadProductWriteHelpers: async () => ({ withSeen }),
     omitUnauthorizedCatalogCosts, beginSingleAction, finishSingleAction, productSaveInFlightRef: guard,
     t: (key: string) => key, tr: (_key: string, fallback: string) => fallback,
     cloneHistorySnapshot, normalizeProductGallery, extractHistoryResultId, resolveCreatedHistorySnapshot,

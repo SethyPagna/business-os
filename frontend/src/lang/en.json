@@ -6112,6 +6112,7 @@
   "undo_refused_no_default_branch": "Undo was refused: it would leave no default branch. Nothing was changed.",
   "undo_refused_record_changed": "Someone changed this record after this action, so Undo was refused to protect the newer data.",
   "contact_undo_phone_hidden": "Can't undo: saved value is incomplete (***). Nothing changed. Edit it directly.",
+  "product_undo_kept": "Restored: {done}. Changed by someone else and kept: {list}",
   "product_undo_refused_title": "Can't undo",
   "product_undo_where_label": "Where",
   "product_undo_refused_stock_removed": "This action removed stock. Undo here would put back an old stock figure over newer sales and receipts, so nothing was changed.",

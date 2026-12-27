@@ -208,32 +208,91 @@ export function stripProductStockFields<T extends Record<string, unknown>>(paylo
   return next
 }
 
+// The values the person saw, for the fields an edit sends. The server judges those fields one by one instead of the
+// row's time stamp (every sale moves it), and refuses only when one of them really changed meanwhile.
+export function withSeen(payload: ProductUpdates, opened: ProductRecord | null | undefined): ProductUpdates {
+  if (!opened) return payload
+  return { ...payload, seen: Object.fromEntries(Object.keys(payload).filter((key) => Object.prototype.hasOwnProperty.call(opened, key)).map((key) => [key, (opened as ProductUpdates)[key]])) }
+}
+
+// The row as a bulk action left it: the fields it sent (the server keeps a cost and its purchase twin as one figure).
+export function withUpdates(snapshot: ProductRecord, updates: ProductUpdates): ProductRecord {
+  const next: ProductUpdates = { ...(snapshot as ProductUpdates), ...updates }
+  for (const currency of ['usd', 'khr']) if (`cost_price_${currency}` in updates) next[`purchase_price_${currency}`] = updates[`cost_price_${currency}`]
+  return next as ProductRecord
+}
+
+// Restorable fields buildProductWritePayload does not carry: without them an Undo left a discount or expiry on.
+const RESTORE_EXTRA_FIELDS = ['discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_label', 'discount_badge_color', 'discount_starts_at', 'discount_ends_at', 'expiry_date', 'expiry_alert_days']
+
+// One Undo or Redo of one product: only what the action changed (`only` narrows it to the fields the action sent), the
+// values to put back, and in `seen` the values the action wrote. Null when there is nothing to put back.
+export function buildProductRestorePayload(
+  target: ProductRecord,
+  written: ProductRecord,
+  build: (snapshot: ProductRecord) => ProductUpdates,
+  only?: string[],
+): ProductUpdates | null {
+  const read = (snapshot: ProductRecord) => stripProductStockFields({
+    ...Object.fromEntries(RESTORE_EXTRA_FIELDS.map((key) => [key, (snapshot as ProductUpdates)[key]]).filter(([, value]) => value !== undefined)),
+    ...build(snapshot),
+  })
+  const back = read(target)
+  const wrote = read(written)
+  const wanted = only && new Set(only.flatMap((key) => [key, key.replace(/^cost_price_/, 'purchase_price_'), key.replace(/^purchase_price_/, 'cost_price_'), key === 'image_path' ? 'image_gallery' : key]))
+  const changed = Object.keys(back).filter((key) => key !== 'userId' && key !== 'userName' && (!wanted || wanted.has(key))
+    && JSON.stringify(back[key] ?? null) !== JSON.stringify(wrote[key] ?? null))
+  if (!changed.length) return null
+  if (changed.includes('image_gallery') && !changed.includes('image_path')) changed.push('image_path')
+  return {
+    ...Object.fromEntries(changed.map((key) => [key, back[key]])),
+    seen: Object.fromEntries(changed.map((key) => [key, wrote[key] ?? null])),
+    restore: true,
+    userId: back.userId,
+    userName: back.userName,
+  }
+}
+
+export interface ProductRestoreKept {
+  id: number
+  name: string
+  changes: Array<{ field: string; to?: unknown }>
+}
+
 export interface ProductSnapshotFieldRestoreDeps {
   fetchProductsByIds: (ids: number[]) => Promise<ProductRecord[] | null | undefined>
-  buildPayload: (snapshot: ProductRecord) => Promise<Record<string, unknown>> | Record<string, unknown>
+  buildPayload: (snapshot: ProductRecord) => ProductUpdates
   updateProduct: (productId: number, payload: Record<string, unknown>) => Promise<unknown>
 }
 
-// Writes each snapshot's product fields back, against the version read just
-// now, and nothing else. Returns how many products were written; throws the
-// first failure after every product has been tried.
-export async function restoreProductSnapshotFields(snapshots: ProductRecord[] = [], deps: ProductSnapshotFieldRestoreDeps): Promise<number> {
-  const ids = [...new Set(snapshots.map((snapshot) => Number(snapshot?.id || 0)).filter((id) => Number.isInteger(id) && id > 0))]
-  if (!ids.length) return 0
-  const latest = await deps.fetchProductsByIds(ids)
-  const latestById = new Map((latest || []).map((product) => [Number(product?.id || 0), product]))
-  const results = await Promise.allSettled(snapshots.map(async (snapshot) => {
-    const productId = Number(snapshot?.id || 0)
-    const current = latestById.get(productId)
-    if (!current) return 0
-    const payload = stripProductStockFields(await deps.buildPayload(snapshot))
-    payload.expectedUpdatedAt = current.updated_at || undefined
-    await deps.updateProduct(productId, payload)
-    return 1
+// Undo (targets = before, written = after) or Redo (the two the other way round). The server writes a field only where the
+// product still holds what the action wrote, and answers with what it kept. Returns how many products were put back and
+// what stayed; throws the first failure after every product has been tried.
+export async function restoreProductSnapshotFields(
+  targets: ProductRecord[],
+  written: ProductRecord[],
+  deps: ProductSnapshotFieldRestoreDeps,
+  only?: (productId: number) => string[] | undefined,
+): Promise<{ restored: number; kept: ProductRestoreKept[] }> {
+  const ids = [...new Set(targets.map((snapshot) => Number(snapshot?.id || 0)).filter((id) => Number.isInteger(id) && id > 0))]
+  const kept: ProductRestoreKept[] = []
+  if (!ids.length) return { restored: 0, kept }
+  const present = new Set((await deps.fetchProductsByIds(ids) || []).map((product) => Number(product?.id || 0)))
+  const writtenById = new Map(written.map((snapshot) => [Number(snapshot?.id || 0), snapshot]))
+  const results = await Promise.allSettled(targets.map(async (target) => {
+    const productId = Number(target?.id || 0)
+    const after = writtenById.get(productId)
+    if (!present.has(productId) || !after) return 0
+    const payload = buildProductRestorePayload(target, after, deps.buildPayload, only?.(productId))
+    if (!payload) return 0
+    const response = await deps.updateProduct(productId, payload) as { success?: boolean; error?: string; unchanged?: boolean; kept?: ProductRestoreKept['changes'] } | undefined
+    if (response?.success === false) throw new Error(response.error || 'Failed to restore product')
+    if (response?.kept?.length) kept.push({ id: productId, name: String((target as ProductUpdates).name || `#${productId}`), changes: response.kept })
+    return response?.unchanged ? 0 : 1
   }))
   const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
   if (failure) throw (failure.reason || new Error('Failed to restore products'))
-  return results.reduce((sum, result) => sum + (result.status === 'fulfilled' ? result.value : 0), 0)
+  return { restored: results.reduce((sum, result) => sum + (result.status === 'fulfilled' ? result.value : 0), 0), kept }
 }
 
 export function buildProductBranchStockAdjustments(snapshot: ProductRecord = {}, currentProduct: ProductRecord = {}): BranchStockAdjustment[] {

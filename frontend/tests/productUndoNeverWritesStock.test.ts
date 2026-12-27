@@ -10,11 +10,14 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
+  buildProductRestorePayload,
   buildProductWritePayload,
   PRODUCT_RESTORE_STOCK_KEYS,
   restoreProductSnapshotFields,
   snapshotHoldsStock,
   stripProductStockFields,
+  withSeen,
+  withUpdates,
 } from '../src/components/products/helpers/productWriteHelpers.ts'
 
 type Row = { id: number; name: string; selling_price_usd: number; updated_at: string; stock_quantity: number; branch_stock: Array<{ branch_id: number; quantity: number }> }
@@ -26,14 +29,14 @@ async function runTest(name: string, fn: () => Promise<void> | void) {
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
-// A one-product server: product fields plus branch stock, with the same
-// write rule the Worker has -- a PUT writes whatever columns it is sent.
+// A one-product server with the Worker's restore rule: a field is written only where the row still holds `seen`.
 function makeServer(initial: Row) {
   const row = clone(initial)
   let version = 1
   const adjustCalls: unknown[] = []
   const putPayloads: Record<string, unknown>[] = []
   const stockOnHand = () => row.branch_stock.reduce((sum, entry) => sum + entry.quantity, 0)
+  const stored = row as Record<string, unknown>
   return {
     row,
     adjustCalls,
@@ -52,13 +55,16 @@ function makeServer(initial: Row) {
       updateProduct: async (productId: number, payload: Record<string, unknown>) => {
         assert.equal(productId, row.id)
         putPayloads.push(payload)
-        if (payload.expectedUpdatedAt !== row.updated_at) throw new Error('version conflict')
+        assert.equal(payload.restore, true)
+        const seen = payload.seen as Record<string, unknown>
+        const kept: Array<{ field: string; to: unknown }> = []
+        let wrote = 0
         for (const [key, value] of Object.entries(payload)) {
-          if (key === 'branch_stock') row.branch_stock = clone(value as Row['branch_stock'])
-          else if (key in row) (row as Record<string, unknown>)[key] = value
+          if (!(key in row) || !(key in seen)) continue
+          if (stored[key] === seen[key]) { stored[key] = value; wrote++ } else if (stored[key] !== value) kept.push({ field: key, to: stored[key] })
         }
-        row.updated_at = `v${++version}`
-        return { success: true }
+        if (wrote) row.updated_at = `v${++version}`
+        return { success: true, unchanged: !wrote, kept }
       },
       // Not part of the restore's contract; present so a regression that
       // reaches for it is caught rather than silently unavailable.
@@ -77,8 +83,8 @@ await runTest('edit while 10 on hand, sell 3, undo: stock stays 7 and the fields
   server.sell(1, 3)
   assert.equal(server.stockOnHand(), 7)
 
-  const written = await restoreProductSnapshotFields([before], server.deps)
-  assert.equal(written, 1)
+  const undone = await restoreProductSnapshotFields([before], [after], server.deps)
+  assert.deepEqual(undone, { restored: 1, kept: [] })
   assert.equal(server.stockOnHand(), 7, 'Undo must not put the 3 sold units back')
   assert.equal(server.row.stock_quantity, 7, 'nor rewrite the rollup to the snapshot figure')
   assert.equal(server.row.name, 'Lipstick')
@@ -86,17 +92,48 @@ await runTest('edit while 10 on hand, sell 3, undo: stock stays 7 and the fields
   assert.equal(server.adjustCalls.length, 0, 'no stock adjustment is posted')
   for (const key of PRODUCT_RESTORE_STOCK_KEYS) assert.ok(!(key in server.putPayloads[0]), `the PUT carries no ${key}`)
 
-  // Double apply: a second Undo writes the same fields and still no stock.
-  await restoreProductSnapshotFields([before], server.deps)
-  assert.equal(server.stockOnHand(), 7)
+  // Double apply: a second Undo writes nothing more.
+  assert.equal((await restoreProductSnapshotFields([before], [after], server.deps)).restored, 0)
   assert.equal(server.row.name, 'Lipstick')
 
   // Reversal: Redo brings the edit back; stock is still what the ledger says.
-  await restoreProductSnapshotFields([after], server.deps)
+  await restoreProductSnapshotFields([after], [before], server.deps)
   assert.equal(server.row.name, 'Lipstick Red')
   assert.equal(server.row.selling_price_usd, 12)
   assert.equal(server.stockOnHand(), 7)
   assert.equal(server.adjustCalls.length, 0)
+})
+
+await runTest('C-1: a price somebody else changed since survives Undo and Redo and is named', async () => {
+  const server = makeServer(start)
+  const before = clone(server.row)
+  server.edit({ name: 'Lipstick Red', selling_price_usd: 12 })
+  const after = clone(server.row)
+  server.edit({ selling_price_usd: 15 })
+
+  const undone = await restoreProductSnapshotFields([before], [after], server.deps)
+  assert.deepEqual([server.row.name, server.row.selling_price_usd, undone.restored], ['Lipstick', 15, 1])
+  assert.deepEqual(undone.kept, [{ id: 5, name: 'Lipstick', changes: [{ field: 'selling_price_usd', to: 15 }] }])
+  const redone = await restoreProductSnapshotFields([after], [before], server.deps)
+  assert.deepEqual([server.row.name, server.row.selling_price_usd], ['Lipstick Red', 15])
+  assert.equal(redone.kept.length, 1)
+})
+
+await runTest('only the fields the action changed are sent', async () => {
+  const server = makeServer(start)
+  const before = clone(server.row)
+  server.edit({ name: 'Lipstick Red' })
+  await restoreProductSnapshotFields([before], [clone(server.row)], server.deps)
+  assert.deepEqual(Object.keys(server.putPayloads[0]).sort(), ['name', 'restore', 'seen', 'userId', 'userName'])
+  // `only` narrows to what the action sent: another person's change already in the later snapshot is not undone.
+  const narrowed = buildProductRestorePayload(before, { ...before, name: 'New', selling_price_usd: 99 }, server.deps.buildPayload, ['name'])
+  assert.deepEqual(narrowed?.seen, { name: 'New' })
+  assert.equal(buildProductRestorePayload(before, before, server.deps.buildPayload), null)
+  // A bulk cost update is one figure in both columns; a discount the edit switched on is put back off.
+  assert.deepEqual(withUpdates({ id: 5 }, { cost_price_usd: 4 }), { id: 5, cost_price_usd: 4, purchase_price_usd: 4 })
+  const discount = buildProductRestorePayload({ ...before, discount_enabled: 0 }, { ...before, discount_enabled: 1 }, server.deps.buildPayload)
+  assert.equal(discount?.discount_enabled, 0)
+  assert.deepEqual(withSeen({ name: 'X', expectedUpdatedAt: 'v1' }, before).seen, { name: 'Lipstick' })
 })
 
 await runTest('positive control: the retired snapshot-minus-current restore puts 3 phantom units back', async () => {
@@ -119,18 +156,20 @@ await runTest('a payload builder that leaks stock keys is stripped before the PU
   const server = makeServer(start)
   const before = clone(server.row)
   server.sell(1, 3)
-  const leaky = { ...server.deps, buildPayload: (snapshot: Record<string, unknown>) => ({ name: snapshot.name, stock_quantity: 10, branch_stock: clone(start.branch_stock) }) }
-  await restoreProductSnapshotFields([before], leaky)
+  const leaky = { ...server.deps, buildPayload: (snapshot: Record<string, unknown>) => ({ name: snapshot.name, stock_quantity: snapshot.stock_quantity, branch_stock: clone(snapshot.branch_stock) }) }
+  await restoreProductSnapshotFields([before], [{ ...clone(before), name: 'Other', stock_quantity: 3, branch_stock: [] }], leaky)
   assert.equal(server.stockOnHand(), 7)
   assert.equal(server.row.stock_quantity, 7)
+  for (const key of PRODUCT_RESTORE_STOCK_KEYS) assert.ok(!(key in server.putPayloads[0]) && !(key in (server.putPayloads[0].seen as object)), key)
   assert.deepEqual(stripProductStockFields({ a: 1, stock_quantity: 4, branch_stock: [], branch_batch_stock: [], rfid_confirmed_qty: 2 }), { a: 1 })
 })
 
 await runTest('a product the server no longer returns is skipped, and a failed write is reported', async () => {
   const server = makeServer(start)
-  assert.equal(await restoreProductSnapshotFields([{ ...clone(start), id: 99 }], server.deps), 0)
+  const gone = { ...clone(start), id: 99 }
+  assert.equal((await restoreProductSnapshotFields([gone], [{ ...gone, name: 'X' }], server.deps)).restored, 0)
   const failing = { ...server.deps, updateProduct: async () => { throw new Error('boom') } }
-  await assert.rejects(() => restoreProductSnapshotFields([clone(start)], failing), /boom/)
+  await assert.rejects(() => restoreProductSnapshotFields([clone(start)], [{ ...clone(start), name: 'X' }], failing), /boom/)
   assert.equal(server.stockOnHand(), 10)
 })
 
