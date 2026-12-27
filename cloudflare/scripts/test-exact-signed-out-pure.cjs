@@ -124,6 +124,9 @@ const BODIES = {
   'POST /api/files/upload': () => { const form = new FormData(); form.append('file', new Blob([PNG], { type: 'image/png' }), 'plain.png'); return form },
 }
 
+// The empty request is turned away for what is missing; the complete one about somebody else must be refused for the right.
+const RIGHT_ASKED = new Set(['PUT /api/users/:id/profile', 'POST /api/users/:id/change-password', 'POST /api/users/:id/reset-password'])
+
 /** Runs one request, reports the tables it changed and takes everything back. */
 async function ask(world, base, { method, url, body, as, token, headers = {} }, ip) {
   const changesBefore = world.row('SELECT total_changes() AS n').n
@@ -332,7 +335,7 @@ async function signedInPass(world, routes, saleId, as, { lists, sees, viewer }) 
       const entry = lists.map((list) => list[key]).find(Boolean)
       // An account that may look reads the pages; what it may not do is save.
       const mayAnswer = refusal || (viewer && !SAVING.has(method)) || entry?.status.includes(answer.status) || PUBLIC[key]?.status.includes(answer.status)
-      if (!mayAnswer) failures.push(`${key}: answered ${said}`)
+      if (!mayAnswer || (RIGHT_ASKED.has(key) && body === bodies[1] && !refusal)) failures.push(`${key}: answered ${said}`)
       const allowed = [...(refusal ? REFUSAL_WRITES : []), ...(entry?.writes || []), ...(PUBLIC[key] ? Object.keys(SIGNED_OUT_WRITES) : []), ...(key === 'POST /api/auth/logout' ? ['user_sessions'] : [])]
       const unexpected = answer.changed.filter((table) => !allowed.includes(table))
       if (unexpected.length) failures.push(`${key}: changed ${unexpected.join(', ')} (${answer.status})`)
