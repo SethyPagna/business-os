@@ -30,7 +30,8 @@ async function main() {
     const [saved] = await world.all('SELECT p.expiry_date AS own, pb.id AS batch, pb.expiry_date AS lot FROM products p JOIN product_batches pb ON pb.variant_product_id = p.id WHERE p.id = ? AND pb.expiry_date = ?', id, day(-3))
     assert.deepEqual([saved?.own, saved?.lot], [null, day(-3)], 'the date is on the received date and nowhere on the product')
 
-    const section = await bell(), dashboard = await board(), full = (await ask('/api/dashboard/insight-list?insight=expiring_products')).json
+    const measured = await ask('/api/notifications/summary?fresh=1'), statement = (await world.last()).stmts.find((entry) => /WITH own_dates\(id, day, shown\)/.test(entry.raw))
+    const section = measured.json.sections.find((entry) => entry.id === 'expiry'), dashboard = await board(), full = (await ask('/api/dashboard/insight-list?insight=expiring_products')).json
     assert.equal(section.count, bellBefore + 1)
     assert.equal(count(dashboard), boardBefore + 1)
     const item = section.items.find((entry) => entry.id === `expiry-${id}`)
@@ -38,8 +39,6 @@ async function main() {
     for (const list of [rows(dashboard), full.items]) assert.deepEqual(list.filter((row) => row.id === id).map((row) => [row.expiry_date, row.days_until_expiry]), [[day(-3), -3]])
     console.log(`ok  the expiry typed on Add stock is in the bell, the Dashboard card and its list (${section.count} products)`)
 
-    const measured = await world.send('GET', '/api/notifications/summary?fresh=1')
-    const statement = (await world.last()).stmts.find((entry) => /WITH own_dates\(id, day, shown\)/.test(entry.raw))
     const read = Number(statement?.rr)
     console.log(`    the alert statement read ${read} rows; the whole bell ${measured.rr}`)
     assert.ok(read > 0 && read <= MAX_ROWS, `${read} rows for the alerts`)

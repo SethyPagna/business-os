@@ -1323,18 +1323,18 @@ export default function Dashboard() {
     })) as ImportFileSummary[]
   }
 
+  // Only the newest reading is shown: one that began earlier may end later.
+  const importsReadRef = useRef(0)
+  const loadRecentImportFiles = useCallback(() => {
+    const read = ++importsReadRef.current
+    listImportJobs({ limit: IMPORT_JOBS_SHARED_LIMIT })
+      .then((result) => { if (read === importsReadRef.current) setRecentImportFiles(mapRecentImportJobs(result)) })
+      .catch(() => { /* non-critical widget -- silently leave the list as-is on failure, the card itself still renders with a no-data/error-tolerant state below */ })
+      .finally(() => { if (read === importsReadRef.current) setRecentImportFilesLoading(false) })
+  }, [])
+
   useEffect(() => {
     if (!isActive) return
-    let cancelled = false
-    const loadRecentImportFiles = () => {
-      listImportJobs({ limit: IMPORT_JOBS_SHARED_LIMIT })
-        .then((result) => {
-          if (cancelled) return
-          setRecentImportFiles(mapRecentImportJobs(result))
-        })
-        .catch(() => { /* non-critical widget -- silently leave the list as-is on failure, the card itself still renders with a no-data/error-tolerant state below */ })
-        .finally(() => { if (!cancelled) setRecentImportFilesLoading(false) })
-    }
     loadRecentImportFiles()
     const onActivity = () => loadRecentImportFiles()
     window.addEventListener('import-job:activity', onActivity)
@@ -1347,22 +1347,18 @@ export default function Dashboard() {
     // the same sync-channel signal the rest of the Dashboard reacts to
     // above (see the effect right below this one).
     return () => {
-      cancelled = true
+      importsReadRef.current += 1
       window.removeEventListener('import-job:activity', onActivity)
       stopPush()
     }
-  }, [isActive])
+  }, [isActive, loadRecentImportFiles])
 
   // Imports finished on another tab or device arrive as the Worker's
   // { action: 'import' } push (effect above). Re-reading on every products/
   // inventory/sales event re-read import jobs after each sale at a till
   // (G39 item 7), so the only other catch-up is a resume after a socket gap,
   // when a push may have been missed.
-  useDashboardSync(isActive, refreshFromSync, () => {
-    listImportJobs({ limit: IMPORT_JOBS_SHARED_LIMIT })
-      .then((result) => setRecentImportFiles(mapRecentImportJobs(result)))
-      .catch(() => { /* non-critical widget -- silently leave it as-is on failure */ })
-  })
+  useDashboardSync(isActive, refreshFromSync, loadRecentImportFiles)
 
   const summaryReady = isDashboardSummaryPayload(summary)
   const analyticsReady = isDashboardAnalyticsPayload(analytics)

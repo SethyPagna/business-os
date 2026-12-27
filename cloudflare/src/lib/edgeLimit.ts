@@ -2,9 +2,9 @@
 // requests is refused before the session, the settings or any table is read. The exact counts behind them (wrong passwords per network and
 // per account, lib/rateLimit.ts and lib/loginLockout.ts) stay as they are.
 //
-// Everything is counted per network (an IPv4 address, an IPv6 /64), and each kind of try on its own, so that nothing the public does on the shop's address reaches the staff:
+// Everything is counted per network (an IPv4 address, an IPv6 /64), and each kind of try on its own, so that nothing the public does stops a sale:
 //   staff sign-in      the tries of all tills, which share one address
-//   sign-in page       what that page reads before anyone has signed in; asked with a session cookie it is counted apart, because the cookie may be made up and these answers read before it is checked
+//   sign-in page       what that page reads before anyone has signed in; asked with a session cookie it is counted apart, because the cookie may be made up and these answers read before it is checked; only a program on the shop's own address can use that count up, and an open till goes on selling
 //   customer sign-in   the website's own accounts
 //   website            its pages, whatever cookie they carry
 // Every other call that carries a session is never counted here (a staff call to the website's own addresses is): selling is not slowed by a neighbour, a visitor or an attacker on the same address. A phone network puts many visitors behind one address,

@@ -585,6 +585,21 @@ async function main() {
     assert.equal(cached.json.items.length, 331)
   })
 
+  await check('GET /summary/items returns the whole expiry list too: 5,000 at most, not the preview, for the right to see products', async () => {
+    const day = (offset) => new Date(Date.now() + 7 * 3600000 + offset * 86400000).toISOString().slice(0, 10)
+    const PRODUCTS_ONLY = { id: 4, username: 'shelf', name: 'Shelf', role_code: 'staff', permissions: JSON.stringify({ products: true }) }
+    seedStockFixture(raw.db, () => { for (let index = 0; index < 60; index += 1) raw.db.prepare('INSERT INTO products (name, stock_quantity, out_of_stock_threshold, low_stock_threshold, is_active, expiry_date) VALUES (?, 500, 0, 10, 1, ?)').run(`Dated ${index}`, day(index - 55)) })
+    const preview = section(await ownWriteFresh(), 'expiry')
+    assert.deepEqual([preview.count, preview.items.length, preview.truncated], [60, 50, true])
+    const all = await call('GET', '/summary/items?section=expiry', ADMIN)
+    assert.deepEqual([all.status, all.json.id, all.json.count, all.json.items.length], [200, 'expiry', 60, 60])
+    assert.deepEqual(all.json.items.slice(0, 50), preview.items, 'the preview is its beginning')
+    assert.deepEqual([...new Set(all.json.items.map((item) => item.kind))], ['product_expired', 'product_expiring'])
+    assert.equal((await call('GET', '/summary/items?section=expiry', PRODUCTS_ONLY)).status, 200)
+    for (const user of [CASHIER, STOCK_ONLY]) assert.equal((await call('GET', '/summary/items?section=expiry', user)).status, 403)
+    seedStockFixture(raw.db, () => raw.db.exec("UPDATE products SET expiry_date = NULL WHERE name LIKE 'Dated %'"))
+  })
+
   await check('a small shop is unchanged: under 50 flagged products there is no preview marker and every item is present', async () => {
     seedStockFixture(raw.db, () => raw.db.prepare("UPDATE products SET stock_quantity = 500 WHERE is_active=1 AND name NOT IN ('Out 000', 'Low 000', 'Low 001')").run())
     const small = await ownWriteFresh()

@@ -6,7 +6,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 const target = new EventTarget()
-Object.assign(globalThis, { window: Object.assign(target, { setTimeout: globalThis.setTimeout.bind(globalThis), clearTimeout: globalThis.clearTimeout.bind(globalThis) }) })
+const kept = new Map([['businessos_user', JSON.stringify({ id: 1, role: 'admin' })]])
+const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, String(value)) }, removeItem: (key: string) => { kept.delete(key) } }
+Object.assign(globalThis, { localStorage: storage, sessionStorage: storage })
+Object.assign(globalThis, { window: Object.assign(target, { localStorage: storage, sessionStorage: storage, location: { origin: 'https://admin.fixture.test', hostname: 'admin.fixture.test' }, setTimeout: globalThis.setTimeout.bind(globalThis), clearTimeout: globalThis.clearTimeout.bind(globalThis) }) })
 const { FOREGROUND_RESUME_SYNC_UPDATE_CHANNELS } = await import('../src/api/syncRuntime.ts')
 const { FOREGROUND_RESUME_GAP_REASON } = await import('../src/utils/permissionRefreshAccumulator.ts')
 const { createDashboardSync } = await import('../src/components/dashboard/dashboardSync.ts')
@@ -33,8 +36,14 @@ await expect('a phone wakes after a gap: one refresh, and the imports are read a
 for (const channel of FOREGROUND_RESUME_SYNC_UPDATE_CHANNELS) update(channel, { reason: 'foreground-resume' })
 await expect('a phone wakes without a gap: one refresh', 1, 0)
 const reconnected = () => target.dispatchEvent(new CustomEvent('sync:reconnected'))
+const http = await import('../src/api/http.ts')
+http.setSyncServerUrl('https://sync.example.test')
+let reads = 0
+const figure = () => http.route('dashboard:get:today', async () => { reads += 1; return { reads } })
+assert.deepEqual([await figure(), await figure()], [{ reads: 1 }, { reads: 1 }], 'a figure read a moment ago is used again')
 reconnected()
 await expect('only the live connection dropped and came back: one refresh, and the imports', 1, 1, 1200)
+assert.deepEqual(await figure(), { reads: 2 }, 'the refresh after a reconnect reads the figures again')
 reconnected()
 for (const channel of FOREGROUND_RESUME_SYNC_UPDATE_CHANNELS) update(channel, { reason: FOREGROUND_RESUME_GAP_REASON })
 await expect('a phone wakes and reconnects: one refresh for both', 1, 1, 1200)

@@ -7,7 +7,7 @@ import { __productSearchIndexTest, ensureProductSearchIndex, productSearchReques
 import { createRowSearch } from '../src/utils/rowSearch.ts'
 
 const PAGE_IDS = 2000
-type Row = { id: number; name: string; barcode: string }
+type Row = { id: number; name: string; barcode: string; brand?: string }
 const catalogue = (inside: number, leading: number): Row[] => [
   ...Array.from({ length: inside }, (_, index) => ({ id: index + 1, name: `Brand ${index} night serum`, barcode: String(8850000000000 + index) })),
   ...Array.from({ length: leading }, (_, index) => ({ id: inside + index + 1, name: `Serum ${index}`, barcode: String(8860000000000 + index) })),
@@ -21,7 +21,7 @@ async function open(rows: Row[]) {
   reset()
   transport.fetchPage = async (page: number) => ({
     format: 1, page, pageIds: PAGE_IDS, hash: `${rows.length}:${page}`, buckets: [...new Set(rows.map((row) => Math.floor(row.id / PAGE_IDS)))],
-    rows: rows.filter((row) => Math.floor(row.id / PAGE_IDS) === page).map((row): [number, string, string, string, string, string] => [row.id, row.name, '', '', row.barcode, '']),
+    rows: rows.filter((row) => Math.floor(row.id / PAGE_IDS) === page).map((row): [number, string, string, string, string, string] => [row.id, row.name, row.brand ?? '', '', row.barcode, '']),
   })
   await ensureProductSearchIndex(true)
 }
@@ -52,6 +52,14 @@ for (const text of ['serum, 8870000000001', 'serum, hand']) {
   assert.deepEqual(productSearchRequest(text, { mode: 'OR' }).params, { query: text })
 }
 assert.equal(productSearchRequest('8870000000001').params.rankIds, '1601', 'a full barcode is one product')
+
+// What the server's text search cannot find, a brand that is not in the name or a near spelling, goes as the best ids: the text would find half of them or none.
+await open(catalogue(1600, 0).map((row, index) => (index < 1600 ? { ...row, brand: 'Laneige', name: index % 2 ? row.name : `Laneige ${row.name}` } : row)))
+for (const text of ['laneige', 'serrum']) {
+  assert.ok(searchProductIndex(text)!.total >= 1600, text)
+  assert.equal(productSearchRequest(text).params.rankIds?.split(',').length, RANKED_ID_LIMIT, text)
+}
+assert.deepEqual(productSearchRequest('serum').params, { query: 'serum' })
 
 await open(catalogue(20000, 0))
 const started = performance.now()

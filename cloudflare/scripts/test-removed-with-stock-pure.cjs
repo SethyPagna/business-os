@@ -101,8 +101,14 @@ async function main() {
   env.CACHE.get = async () => { throw new Error('KV') }; env.CACHE.put = async () => { throw new Error('KV') }
   const warn = console.warn; console.warn = () => {}
   assert.deepEqual(await ask(), ['[2]', 1], 'without KV it is looked up each time')
+  delete env.CACHE
+  assert.deepEqual(await ask(), [null, 0], 'without a KV binding every removed product is asked, and the bell answers')
+  env.CACHE = { get, put }
+  const { db: working } = env
+  epoch = 'e5'; env.db = { prepare: () => ({ all: async () => { throw new Error('D1') } }) }
+  assert.deepEqual(await ask(), [null, 0], 'a list that cannot be read: every removed product is asked')
+  env.db = working; epoch = 'e3'
   console.warn = warn
-  Object.assign(env.CACHE, { get, put })
   const many = base.prepare('INSERT INTO products (id, name, is_active, stock_quantity) VALUES (?, ?, 0, 1)')
   base.exec('BEGIN'); for (let id = 1000; id < 1499; id += 1) many.run(id, `Old ${id}`)
   assert.equal(JSON.parse((await ask())[0]).length, 500)
