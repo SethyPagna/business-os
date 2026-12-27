@@ -119,6 +119,71 @@ async function figures() {
   w.server.close()
 }
 
+/** A column sum does not move when two rows of one table trade values, so each value is weighed by its row number. */
+async function places() {
+  const { w } = await copied()
+  const data = w.data
+  const target = w.target
+  const both = (sql) => { for (const db of [data, target]) quietly(db, sql) }
+  both('UPDATE sales SET subtotal_usd = total_usd WHERE id >= 990001')
+  both('UPDATE sale_items SET cost_price_usd = total_usd / 2 WHERE id >= 990001')
+  both("UPDATE returns SET return_scope = 'customer' WHERE id IN (990001, 990002)")
+  assert.deepEqual(await differing(data, target), [], 'equal before any trade')
+
+  for (const [label, table, column, a, b] of [
+    ['two sales trade customers', 'sales', 'customer_id', 990001, 990006],
+    ['two sales trade branches', 'sales', 'branch_id', 990001, 990006],
+    ['two sales of one month trade subtotals', 'sales', 'subtotal_usd', 990004, 990005],
+    ['two sale lines trade costs', 'sale_items', 'cost_price_usd', 990001, 990002],
+    ['two sale lines trade products', 'sale_items', 'product_id', 990001, 990002],
+    ['two returns trade refunds', 'returns', 'total_refund_usd', 990001, 990002],
+    ['two returns trade sales, one of them none', 'returns', 'sale_id', 990001, 990002],
+  ]) {
+    const read = (id) => target.prepare(`SELECT ${column} AS x FROM ${table} WHERE id = ?`).get(id).x
+    const trade = () => {
+      const [x, y] = [read(a), read(b)]
+      assert.notEqual(x, y, `${label}: control, the two differ`)
+      const literal = (value) => (value === null ? 'NULL' : String(value))
+      quietly(target, `UPDATE ${table} SET ${column} = CASE id WHEN ${a} THEN ${literal(y)} ELSE ${literal(x)} END WHERE id IN (${a}, ${b})`)
+    }
+    trade()
+    const found = await differing(data, target)
+    assert.ok(found.includes(table), `${label}: ${table} is not named (${found})`)
+    trade()
+    assert.deepEqual(await differing(data, target), [], `${label}: undone`)
+    console.log(`PASS named: ${label} (${found.join(', ')})`)
+  }
+  w.server.close()
+
+  // Row numbers and values at the 64-bit ends, negative row numbers, and one value of another kind.
+  const made = () => {
+    const db = new DatabaseSync(':memory:')
+    db.exec(`CREATE TABLE made_up(id INTEGER PRIMARY KEY, n, t);
+      INSERT INTO made_up VALUES (-9223372036854775807 - 1, 9223372036854775807, 'a'), (-7, 0, ''), (-3, 1, '1'), (0, -9223372036854775807 - 1, x'31'), (5, 1e999, NULL), (9223372036854775807, -1e999, 'ខ្មែរ')`)
+    return db
+  }
+  const source = made()
+  const same = async (sql) => {
+    const other = made()
+    if (sql) other.exec(sql)
+    const [part] = await parts(driver(source), driver(other), 'made_up')
+    other.close()
+    return part.same
+  }
+  assert.equal(await same(), true, 'equal made-up tables')
+  for (const [label, sql] of [
+    ['0 became an empty text', "UPDATE made_up SET n = '' WHERE id = -7"],
+    ['an empty text became 0', 'UPDATE made_up SET t = 0 WHERE id = -7'],
+    ["1 became '1'", "UPDATE made_up SET n = '1' WHERE id = -3"],
+    ["'1' became 1", 'UPDATE made_up SET t = 1 WHERE id = -3'],
+    ["the blob x'31' became the text '1'", "UPDATE made_up SET t = '1' WHERE id = 0"],
+    ['values traded between the first and the last row', 'UPDATE made_up SET n = CASE WHEN id < 0 THEN -1e999 ELSE 9223372036854775807 END WHERE id IN (-9223372036854775807 - 1, 9223372036854775807)'],
+    ['values traded between two negative rows', 'UPDATE made_up SET n = CASE id WHEN -7 THEN 1 ELSE 0 END WHERE id IN (-7, -3)'],
+  ]) assert.equal(await same(sql), false, label)
+  source.close()
+  console.log('PASS kinds differ, and trades are seen at the ends of the row numbers')
+}
+
 async function large() {
   const pair = [new DatabaseSync(':memory:'), new DatabaseSync(':memory:')]
   // Even ids leave room for an extra row inside a part.
@@ -271,11 +336,9 @@ async function largeInTheJob() {
 }
 
 ;(async () => {
-  names()
-  await figures()
-  await large()
-  await blindStatement()
-  await inTheJob()
-  await largeInTheJob()
+  const all = [names, figures, places, large, blindStatement, inTheJob, largeInTheJob]
+  // Names as arguments run those alone, so that a busy laptop can take the file in parts.
+  const named = process.argv.slice(2)
+  for (const check of all) if (!named.length || named.includes(check.name)) await check()
   console.log('\nOK')
 })().catch((error) => { process.stderr.write(`${util.inspect(error)}\n`); process.exitCode = 1 })

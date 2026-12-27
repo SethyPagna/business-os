@@ -23,9 +23,17 @@ const written = (row: Record<string, unknown>): string => JSON.stringify(Object.
 
 const RID = /^-?\d{1,19}$/
 
-/** One column in one result column: how many values are filled, and their check sum. */
-const columnFigure = (value: string): string =>
-  `count(${value}) || ':' || coalesce(sum(CASE typeof(${value}) WHEN 'integer' THEN ${value} % ${MOD} WHEN 'real' THEN CAST(round(${value} * 10000) AS INTEGER) % ${MOD} ELSE length(CAST(${value} AS BLOB)) END), 0)`
+/** A text or a blob counts by its length, each kind on a scale of its own: an empty text is not 0, and '1' is not 1. */
+const lengthOn = (value: string, scale: number): string => `(length(CAST(${value} AS BLOB)) + 1) * ${scale} % ${MOD}`
+
+/**
+ * One column in one result column: how many values are filled, and their check sum. Each value is weighed by its row
+ * number `k`, so that two rows that trade values move the sum.
+ */
+const columnFigure = (value: string): string => {
+  const number = `CASE typeof(${value}) WHEN 'integer' THEN ${value} % ${MOD} WHEN 'real' THEN CAST(round(${value} * 10000) AS INTEGER) % ${MOD} WHEN 'text' THEN ${lengthOn(value, 1000003)} ELSE ${lengthOn(value, 1000033)} END`
+  return `count(${value}) || ':' || coalesce(sum((${number}) * (abs(k % 999983) + 1) % ${MOD}), 0)`
+}
 
 function tableFigureSql(table: string, rid: string, columns: readonly string[], after: string | null, upTo: string | null): string {
   if ([after, upTo].some((bound) => bound !== null && !RID.test(bound))) throw new CopyRefusal('keyset_invalid', table)
