@@ -1015,16 +1015,21 @@ app.post('/', async (c) => {
   // stale/replayed request must not be trusted -- recompute the same
   // earned/deducted/redeemed/rewarded balance portal.ts's summarizePoints
   // uses, scoped to this customer, right before spending it.
-  // A new sale books the rate the till quoted it with; a caller that sends
-  // none gets today's Settings rate (a new record), and only an unset setting
-  // falls to the 4100 schema default (migrations/0001_init.sql).
+  // A new sale books the shop's own rate. A till that quoted another one (the rate
+  // was changed while it was open, or the request was altered) is refused before
+  // anything is written: a wrong rate would let an underpaid riel sale count as paid.
+  // The refusal is the quote conflict every till already answers with its review step.
+  // Only an unset setting takes the caller's rate, then the 4100 schema default.
   // Part 534: KHR change converts at its own configured rate. Read the
   // SETTING (not a client field) so the stored change_khr matches what the
   // POS displayed from the same setting.
   const rateSettingRows = await rateSettingRowsRead
   const rateSettings = Object.fromEntries(rateSettingRows.map((row) => [row.key, row.value]))
-  const exchangeRate = Number(body.exchange_rate) > 0 ? Number(body.exchange_rate)
-    : Number(rateSettings.exchange_rate) > 0 ? Number(rateSettings.exchange_rate) : 4100
+  const shopRate = Number(rateSettings.exchange_rate), quotedRate = Number(body.exchange_rate)
+  if (shopRate > 0 && quotedRate > 0 && quotedRate !== shopRate) {
+    return c.json({ error: 'The exchange rate changed. Review the sale before saving.', code: 'sale_pricing_quote_conflict', params: { exchange_rate: shopRate } }, 409)
+  }
+  const exchangeRate = shopRate > 0 ? shopRate : quotedRate > 0 ? quotedRate : 4100
   const changeExchangeRateSetting = rateSettings.change_exchange_rate
   let customer: { id: number; name: string | null; membership_number: string | null; is_anonymous: number; phone?: string | null; address?: string | null } | null = null
   if (customerRead) customer = await customerRead || null

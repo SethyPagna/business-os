@@ -401,6 +401,7 @@ async function reviewProbe(options: { proof?: unknown; marker?: boolean; denied?
     assertActorSessionDispatchAllowed: (scope: number) => { if (scope !== generation) throw new Error('stale actor') },
     setLoading: () => {}, moneyCapability: { assertReady: () => {} }, canonicalSaleReceipt, SaleCheckoutRecoveryRequiredError,
     getSaleWriteTransport: async () => ({ recoverSaleCreateReceipt: async () => { calls.push('receipt'); return options.proof ?? { committed: false } } }),
+    loadSettings: async (settingsOptions: { force?: boolean }) => { calls.push(settingsOptions?.force === true ? 'settings' : 'settings from the cache') },
     loadProductTransport: async () => ({ getProductsByIds: async () => { calls.push('products'); if (options.denied) throw new Error('403'); if (options.stale) generation++; return { items: [{ id: 7, selling_price_usd: 12 }], promotion_rules: capturedPool.rules } } }),
     quoteSaleCartLines, exchangeRate: 4000, checkoutRequestIdsRef: { current: new Map([['order1', 'request-1']]) },
     posOrdersStorageKey: 'actor-scoped-draft', writePosDraft: (key: string, value: string) => { calls.push('persist'); stored.set(key, value) },
@@ -416,7 +417,7 @@ async function reviewProbe(options: { proof?: unknown; marker?: boolean; denied?
   return { initial, ordersRef, calls, notices }
 }
 const reviewed = await reviewProbe()
-assert.deepEqual(reviewed.calls, ['receipt', 'products', 'persist', 'orders'], 'Review is read-only until local draft persistence; it never submits')
+assert.deepEqual(reviewed.calls, ['receipt', 'settings', 'products', 'persist', 'orders'], 'Review is read-only until local draft persistence; it never submits')
 assert.equal(reviewed.ordersRef.current[0].checkoutRequestId, '')
 assert.equal(reviewed.ordersRef.current[0].cart[0].batch_id, 9)
 assert.equal(reviewed.ordersRef.current[0].cart[0].manual_discount_value, 0.1234)

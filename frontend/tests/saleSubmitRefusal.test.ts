@@ -120,6 +120,9 @@ await runCase('a pricing change keeps its own refusal: it is still not restated 
   const t = translator(KM)
   const pricing = apiError('Pricing changed before the sale was saved. Review the current quote.', 409, 'sale_pricing_quote_conflict')
   assert.equal(helper.saleSubmitRefusalText(pricing, t), null)
+  // The same refusal with the shop's own rate in it: the rate changed. The till says so in the shop's language and reads the settings again.
+  const rate = Object.assign(new Error('The exchange rate changed.'), { status: 409, code: 'sale_pricing_quote_conflict', params: { exchange_rate: 4200 } })
+  assert.equal(helper.saleSubmitRefusalText(rate, (key: string) => key), 'sale_mutation_rate_changed')
   assert.notEqual(branchRules.localizeBranchRuleError(pricing, t), KM.sale_stock_changed)
 })
 
@@ -140,6 +143,7 @@ await runCase('any other error is left to the path\'s own localizing (null)', ()
 await runCase('both POS checkout paths restate the refusal before their own fallback', () => {
   const pos = fs.readFileSync(path.join(FRONTEND, 'src', 'components', 'pos', 'POS.tsx'), 'utf8')
   assert.match(pos, /import \{ saleSubmitRefusalText \} from '\.\.\/\.\.\/api\/saleSubmitErrors\.ts'/)
+  assert.match(pos, /await loadSettings\(\{ force: true \}\)\s+if \(!isActorReadScopeCurrent\(scope\)\) return\s+const response = await getProductsByIds/, 'the review step reads the shop\'s rate again')
   // Pending-retry path (a saved checkout request retried).
   assert.match(pos, /notify\(saleSubmitRefusalText\(error, t\) \?\? \(getErrorMessage\(error\) === 'money_checkout_recovery_required'/)
   // Fresh submit path: the code is read from the error, not from its message.

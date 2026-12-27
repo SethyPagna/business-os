@@ -231,14 +231,17 @@ async function run() {
     assert.equal(await post({}), 4100, 'no body rate and no setting: the schema default')
   })
 
-  await check('a new sale books the till rate when sent, else the live setting', async () => {
+  await check('a new sale books the live setting: a till that quotes another rate is refused, one that quotes it (or none) is not', async () => {
     const f = fixture()
     const live = await f.sales('POST', '/', newSale(undefined, 21000))
     assert.equal(live.status, 200, `no client rate, quote reviewed at the live 4200: ${JSON.stringify(live.body)}`)
     assert.equal(row(f.sql, 'SELECT exchange_rate FROM sales WHERE id=?', live.body.id).exchange_rate, 4200)
-    const till = await f.sales('POST', '/', newSale(4000, 20000))
+    const stale = await f.sales('POST', '/', newSale(4000, 20000))
+    assert.equal(stale.status, 409, JSON.stringify(stale.body))
+    assert.deepEqual([stale.body.code, stale.body.params], ['sale_pricing_quote_conflict', { exchange_rate: 4200 }])
+    const till = await f.sales('POST', '/', newSale(4200, 21000))
     assert.equal(till.status, 200, JSON.stringify(till.body))
-    assert.equal(row(f.sql, 'SELECT exchange_rate FROM sales WHERE id=?', till.body.id).exchange_rate, 4000)
+    assert.equal(row(f.sql, 'SELECT exchange_rate FROM sales WHERE id=?', till.body.id).exchange_rate, 4200)
   })
 
   if (failures) {

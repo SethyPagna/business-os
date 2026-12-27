@@ -248,6 +248,33 @@ async function assertNativeD1TriggerMetadata() {
   }
 
   {
+    // A riel payment is worth what the shop's rate says. A till that quotes another one is refused before any write; the same request goes through once it quotes the shop's rate.
+    const f = fixture()
+    f.raw.prepare("INSERT INTO settings(key,value) VALUES('exchange_rate','4100') ON CONFLICT(key) DO UPDATE SET value=excluded.value").run()
+    const wrong = await postSale(f.route, request('wrong-rate'))
+    assert.equal(wrong.status, 409, JSON.stringify(wrong.body))
+    assert.equal(wrong.body.code, 'sale_pricing_quote_conflict', 'the till answers this code with its review step')
+    assert.deepEqual(wrong.body.params, { exchange_rate: 4100 })
+    assert.deepEqual(creationState(f.raw), {
+      sales: 0, items: 0, allocations: 0, movements: 0, audits: 0, revisions: 0,
+      product: 10, branch: 10, batch: 10,
+    })
+    const right = request('wrong-rate')
+    right.exchange_rate = 4100
+    right.items[0].pricing_quote.total_khr = 38950
+    const saved = await postSale(f.route, right)
+    assert.equal(saved.status, 200, JSON.stringify(saved.body))
+    assert.equal(f.raw.prepare('SELECT exchange_rate FROM sales').get().exchange_rate, 4100)
+    // The rate changes afterwards: the answer to a repeated request is the saved sale, not a refusal.
+    f.raw.prepare("UPDATE settings SET value='4200' WHERE key='exchange_rate'").run()
+    const again = await postSale(f.route, right)
+    assert.equal(again.status, 200, JSON.stringify(again.body))
+    assert.equal(again.body.duplicate, true)
+    assert.equal(f.raw.prepare('SELECT COUNT(*) AS n FROM sales').get().n, 1)
+    console.log('PASS a rate that is not the shop\'s own is refused before every write; a repeated request still gets its saved sale')
+  }
+
+  {
     const f = fixture()
     const legacyRequest = request('unused')
     delete legacyRequest.client_request_id

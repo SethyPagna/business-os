@@ -221,6 +221,7 @@ type AppContextValue = {
   user: { id?: string | number; name?: string; permissions?: string | Record<string, unknown>; role_permissions?: string | Record<string, unknown>; role_code?: string; organization_id?: number } | null
   authReady: boolean
   canWriteToServer?: boolean
+  loadSettings: (options?: { force?: boolean }) => Promise<unknown>
 }
 
 type SyncContextValue = {
@@ -762,7 +763,7 @@ function paymentMethodSummary(details: PaymentDetail[]): string {
 const POS_CHECKOUT_SYNC_SOURCE = 'pos-checkout'
 
 export default function POS() {
-  const { t, user, authReady, notify, settings, fmtUSD, fmtKHR, usdSymbol, khrSymbol, exchangeRate: currentExchangeRate, can } = useApp() as AppContextValue
+  const { t, user, authReady, notify, settings, fmtUSD, fmtKHR, usdSymbol, khrSymbol, exchangeRate: currentExchangeRate, can, loadSettings } = useApp() as AppContextValue
   const { blocked: savingBlocked, reason: savingBlockedText } = useSavingGate()
   const canAddCustomer = can('contacts', 'add')
   const canEditCustomer = can('contacts', 'edit')
@@ -3628,6 +3629,9 @@ export default function POS() {
       const { getProductsByIds } = await import('../../api/productReadTransport.ts')
       assertActorSessionDispatchAllowed(scope)
       moneyCapability.assertReady()
+      // The shop's rate may be what changed: the cart is quoted at the one read now.
+      await loadSettings({ force: true })
+      if (!isActorReadScopeCurrent(scope)) return
       const response = await getProductsByIds(order.cart.map(item => item.id), { surface: 'pos', money_precision_version: 1, metadata: '1', pricing_review: Date.now() }) as { items?: ProductRecord[]; promotion_rules?: PromotionRule[] }
       if (!isActorReadScopeCurrent(scope)) return
       if (!Array.isArray(response.items) || !Array.isArray(response.promotion_rules)) throw new Error('money_precision_unavailable')
