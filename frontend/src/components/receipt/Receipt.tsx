@@ -138,6 +138,7 @@ type ReceiptSettings = Record<string, unknown> & {
   business_phone?: string
   business_email?: string
   tax_id?: string
+  license_number?: string
   receipt_footer?: string
   exchange_rate?: number | string
 }
@@ -278,6 +279,7 @@ const LABELS = {
     visitWebsite: 'Visit our website',
     followUs: 'Follow us',
     taxId: 'Tax ID:',
+    licenseNumber: 'Licence No:',
     receivedPayment: 'Received payment',
     refundCredit: 'Refund credit',
   },
@@ -316,6 +318,7 @@ const LABELS = {
     visitWebsite: 'ទស្សនាគេហទំព័ររបស់យើង',
     followUs: 'តាមដានពួកយើង',
     taxId: 'លេខអត្តសញ្ញាណកម្មពន្ធ:',
+    licenseNumber: 'លេខអាជ្ញាបណ្ណ:',
     receivedPayment: 'បានទទួលប្រាក់',
     refundCredit: 'ប្រាក់សងវិញ',
   },
@@ -585,6 +588,7 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
         {tpl.show_phone && settings?.business_phone ? <div data-receipt-line="true" className={`${headerAlignClass} break-words text-[11px]`}>{settings.business_phone}</div> : null}
         {tpl.show_email && settings?.business_email ? <div data-receipt-line="true" className={`${headerAlignClass} break-all text-[11px]`}>{settings.business_email}</div> : null}
         {tpl.show_tax_id && settings?.tax_id ? <div data-receipt-line="true" className={`${headerAlignClass} break-words text-[11px]`}>{labelFor(lang, 'taxId')} {settings.tax_id}</div> : null}
+        {tpl.show_license_number && settings?.license_number ? <div data-receipt-line="true" className={`${headerAlignClass} break-words text-[11px]`}>{labelFor(lang, 'licenseNumber')} {String(settings.license_number)}</div> : null}
         <div data-receipt-line="true" data-receipt-align="center" className="my-1 text-center text-[11px] text-gray-500">{headerDivider}</div>
       </div>
     ),

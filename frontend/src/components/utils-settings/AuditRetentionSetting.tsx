@@ -1,5 +1,6 @@
 import Sentences from '../shared/Sentences.tsx'
-import { useEffect, useState } from 'react'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
+import { useEffect, useRef, useState } from 'react'
 import Save from 'lucide-react/dist/esm/icons/save.js'
 import { saveAuditLogRetention } from '../../api/settingsTransport'
 
@@ -29,6 +30,8 @@ export default function AuditRetentionSetting({ t, notify, username, value, onSa
   const [days, setDays] = useState(value)
   const [currentPassword, setCurrentPassword] = useState('')
   const [saving, setSaving] = useState(false)
+  const [passwordMissing, setPasswordMissing] = useState(false)
+  const passwordRef = useRef<HTMLInputElement | null>(null)
   useEffect(() => { setDays(value) }, [value])
 
   const trimmed = days.trim()
@@ -38,6 +41,10 @@ export default function AuditRetentionSetting({ t, notify, username, value, onSa
   const save = async () => {
     if (!changed || saving) return
     if (!valid) return notify(T('invalid_audit_retention_days', 'Keep audit logs for 21 to 3650 days. Nothing was changed.'), 'error')
+    if (!currentPassword) {
+      setPasswordMissing(true)
+      passwordRef.current?.focus()
+    }
     if (!currentPassword) return notify(T('current_password_required', 'Enter your current password to confirm. No data was changed.'), 'error')
     setSaving(true)
     try {
@@ -60,7 +67,8 @@ export default function AuditRetentionSetting({ t, notify, username, value, onSa
       <input
         id="settings-audit-log-retention-days"
         name="audit_log_retention_days"
-        className="input max-w-xs"
+        className={`input max-w-xs ${changed && !valid ? INVALID_INPUT_CLASS : ''}`}
+        aria-invalid={changed && !valid ? true : undefined}
         type="number"
         min={MIN_DAYS}
         max={MAX_DAYS}
@@ -72,7 +80,7 @@ export default function AuditRetentionSetting({ t, notify, username, value, onSa
         <>
           <input type="text" name="username" autoComplete="username" value={username} readOnly className="sr-only" tabIndex={-1} aria-hidden="true" />
           <label htmlFor="settings-audit-log-retention-password" className="mt-3 block text-sm font-medium text-gray-700 dark:text-gray-300">
-            {T('current_password', 'Current password')}
+            {T('current_password', 'Current password')}<RequiredMark />
           </label>
           <input
             id="settings-audit-log-retention-password"
@@ -80,11 +88,14 @@ export default function AuditRetentionSetting({ t, notify, username, value, onSa
             type="password"
             autoComplete="current-password"
             disabled={saving}
-            className="input mt-1 max-w-xs"
+            ref={passwordRef}
+            aria-required="true"
+            aria-invalid={passwordMissing && !currentPassword ? true : undefined}
+            className={`input mt-1 max-w-xs ${passwordMissing && !currentPassword ? INVALID_INPUT_CLASS : ''}`}
             value={currentPassword}
             onChange={(event) => setCurrentPassword(event.target.value)}
           />
-          <button type="button" className="btn-primary mt-3 inline-flex items-center gap-2 px-4 py-2 text-sm" onClick={save} disabled={saving || !valid || !currentPassword}>
+          <button type="button" className="btn-primary mt-3 inline-flex items-center gap-2 px-4 py-2 text-sm" onClick={save} disabled={saving || !valid}>
             <Save className="h-4 w-4" />
             {saving ? T('saving', 'Saving...') : T('save', 'Save')}
           </button>

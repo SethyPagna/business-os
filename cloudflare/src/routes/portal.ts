@@ -2424,6 +2424,8 @@ function sanitizePortalBucketItems(raw: unknown, max: number, withQty: boolean):
     for (const field of ['name', 'category', 'brand', 'priceText'] as const) {
       if (e[field] != null) item[field] = String(e[field]).slice(0, 200)
     }
+    // The dollar price the row was saved at: a second device writes the riel from it before the product has loaded.
+    if (typeof e.priceUsd === 'number' && Number.isFinite(e.priceUsd) && e.priceUsd >= 0) item.priceUsd = e.priceUsd
     if (withQty) {
       const q = Math.floor(Number(e.qty))
       item.qty = Number.isFinite(q) ? Math.min(Math.max(q, 1), 999) : 1

@@ -16,7 +16,6 @@ import Store from 'lucide-react/dist/esm/icons/store.js'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
 import AlertTriangleIcon from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import Modal from '../../shared/Modal'
-import { ModalCloseContext } from '../../shared/modalCloseContext.ts'
 import MinimizeButton from '../../shared/MinimizeButton.tsx'
 import ChipRail, { RailChip } from '../../shared/kit/ChipRail.tsx'
 import AppSelect, { type AppSelectOption } from '../../shared/AppSelect.tsx'
@@ -26,10 +25,10 @@ import SuggestionTextInput, { type SuggestionOption } from '../../shared/Suggest
 import { suggestionEmptyState } from '../../../utils/suggestionMatching.ts'
 import { MarginCard, DualPriceInput, parseNumericInput, sanitizeNumericInput } from '../shared/primitives'
 import { costInputToPayload, costInputPreview, editableCostText, isValidCostInput } from '../helpers/productWriteHelpers.ts'
-import { editableMoneyValue, formatPriceNumber, normalizeInternalMoney, normalizePriceValue } from '../../../utils/pricing.ts'
+import { editableMoneyValue, normalizeInternalMoney, normalizePriceValue } from '../../../utils/pricing.ts'
 import RenameCascadeModal, { type RenameCascadeChoice, type RenameCascadeRequest } from '../../shared/RenameCascadeModal.tsx'
 import ConfirmDialog, { ConfirmDialogLayerContext, type ConfirmReviewItem } from '../../shared/ConfirmDialog.tsx'
-import { getRenameImpact, renameBrandEverywhere } from '../../../api/renameCascadeTransport.ts'
+import { getRenameImpact } from '../../../api/renameCascadeTransport.ts'
 import { classifyCreateMatches, type CreateMatchVerdict, type CreateMatchCandidate } from '../helpers/productCreateMatch.ts'
 import { foldNativeDigits } from '../../../utils/searchMatch.ts'
 import {
@@ -223,7 +222,7 @@ interface ProductFormProps {
   branches: BranchOption[]
   brandOptions?: string[]
   groupCandidates?: GroupCandidate[]
-  onSave: (payload?: ProductSavePayload) => unknown | Promise<unknown>
+  onSave: (payload?: ProductSavePayload, opened?: ProductFormState | null) => unknown | Promise<unknown>
   onClose: () => void
   // Optional -- only supplied by callers that already have a delete flow
   // wired (Products.tsx routes this through its DeleteConfirmModal, same
@@ -288,6 +287,8 @@ type ProductFormDraftPayload = {
   imageList: string[]
   /** Create only: the request id of this draft's save attempt, kept beside the form so that no rebuild of the form drops it. */
   requestId?: string
+  /** The row the person's values were typed over, so a restored draft is judged against what they saw. */
+  opened?: ProductFormState | null
 }
 
 interface NumericInputOptions {
@@ -349,12 +350,13 @@ function normalizeGallery(product?: ProductFormState | null, limit = MAX_PRODUCT
   return list
 }
 
-export function normalizeProductFormDraft(value: unknown): { form: Partial<ProductFormState>; imageList?: string[]; requestId?: string } {
+export function normalizeProductFormDraft(value: unknown): { form: Partial<ProductFormState>; imageList?: string[]; requestId?: string; opened?: ProductFormState } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { form: {} }
   const record = value as Record<string, unknown>
   if (record.form && typeof record.form === 'object' && !Array.isArray(record.form)) {
     return {
       ...(typeof record.requestId === 'string' ? { requestId: record.requestId } : {}),
+      ...(record.opened && typeof record.opened === 'object' ? { opened: record.opened as ProductFormState } : {}),
       form: record.form as Partial<ProductFormState>,
       imageList: Array.isArray(record.imageList)
         ? normalizeGallery({ image_gallery: record.imageList }, ADMIN_MAX_PRODUCT_GALLERY_IMAGES)
@@ -515,6 +517,15 @@ function ProductFormContent({
     || ''
   const currentProductId = Number(product?.id || 0)
   useEffect(() => { setBlindCostInputs({ usd: '', khr: '' }) }, [currentProductId, canViewCosts])
+  // A riel price follows its dollar price at today's rate on every keystroke, until the person types a riel price.
+  const rielTyped = useRef({ selling: false, wholesale: false, cost: false })
+  useEffect(() => { rielTyped.current = { selling: false, wholesale: false, cost: false } }, [currentProductId])
+  const rielFor = (usd: unknown): string => String(usd ?? '').trim() === '' ? '' : String(normalizePriceValue(parseNumericInput(usd) * exchangeRate))
+  const rielApart = (usd: unknown, khr: unknown) => {
+    const today = parseNumericInput(usd) * exchangeRate
+    if (!(today > 0 && parseNumericInput(khr) > 0 && Math.abs(parseNumericInput(khr) - normalizePriceValue(today)) > 100)) return null
+    return <p data-riel-apart="" className="mt-1 text-xs text-amber-700 dark:text-amber-300">{tr('price_khr_apart', 'At today\'s rate: {amount}', 'តាមអត្រាថ្ងៃនេះ៖ {amount}').replace('{amount}', `${Math.round(today).toLocaleString('en-US')}${khrSymbol}`)}</p>
+  }
   const isCreateMode = !product?.id
   const isEditMode = !isCreateMode
   // Owner, 19 Oct 2026: the supplier of an existing product is its own action (off for the Employee default). A new
@@ -524,6 +535,8 @@ function ProductFormContent({
   const supplierHidden = !isCreateMode && !canViewSupplier(user)
   const imageLimit = isAdminControlUser(user) ? ADMIN_MAX_PRODUCT_GALLERY_IMAGES : MAX_PRODUCT_GALLERY_IMAGES
   const draftKey = scopedWorkDraftKey(productFormDraftBaseKey(product?.id, draftScope))
+  const openedRef = useRef(product)
+  if (openedRef.current?.id !== product?.id) openedRef.current = product
   // The account and server this form was opened under (the form remounts on a new draft key, so this is its own).
   const draftAuthority = useFrozenDraftAuthority(productFormDraftBaseKey(product?.id, draftScope))
   const legacyDraftBaseKey = legacyStandaloneProductDraftBaseKey(product?.id, draftScope)
@@ -1055,6 +1068,14 @@ function ProductFormContent({
       if (restoredDraft?.data) {
         const restored = normalizeProductFormDraft(restoredDraft.data)
         createRequestIdRef.current = restored.requestId || ''
+        if (restored.opened) openedRef.current = restored.opened
+        // A restored riel price that is not the plain conversion was typed by hand.
+        const byHand = (usd: unknown, khr: unknown) => parseNumericInput(khr) > 0 && String(normalizePriceValue(parseNumericInput(usd) * exchangeRate)) !== String(parseNumericInput(khr))
+        rielTyped.current = {
+          selling: byHand(restored.form.selling_price_usd, restored.form.selling_price_khr),
+          wholesale: byHand(restored.form.wholesale_price_usd, restored.form.wholesale_price_khr),
+          cost: byHand(restored.form.cost_price_usd, restored.form.cost_price_khr),
+        }
         setForm((current) => ({ ...current, ...restored.form, ...(!canViewCosts ? { cost_price_usd: '', cost_price_khr: '', purchase_price_usd: '', purchase_price_khr: '' } : {}) }))
         if (canManageImages && restored.imageList) {
           imageListRef.current = restored.imageList
@@ -1092,6 +1113,7 @@ function ProductFormContent({
     return scheduleWorkDraftWrite<ProductFormDraftPayload>(draftKey, {
       form,
       imageList: normalizeGallery({ image_gallery: imageList }, ADMIN_MAX_PRODUCT_GALLERY_IMAGES),
+      opened: openedRef.current,
       ...requestIdInDraft(),
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1108,7 +1130,7 @@ function ProductFormContent({
     formDirtyRef.current = true
     setImageList(next)
     if (options.persistImmediately) {
-      scheduleWorkDraftWrite<ProductFormDraftPayload>(draftKey, { form: formRef.current, imageList: next, ...requestIdInDraft() })
+      scheduleWorkDraftWrite<ProductFormDraftPayload>(draftKey, { form: formRef.current, imageList: next, opened: openedRef.current, ...requestIdInDraft() })
       flushPendingWorkDraft(draftKey)
     }
     return next
@@ -1389,6 +1411,22 @@ function ProductFormContent({
     const savableImageList = canManageImages
       ? imageListRef.current
       : normalizeGallery(initialForm, ADMIN_MAX_PRODUCT_GALLERY_IMAGES)
+    // A box left empty over a price that was never set stays unset: 0 over nothing would read as a change.
+    const wholesalePrice = (key: 'wholesale_price_usd' | 'wholesale_price_khr') => {
+      const typed = normalizePriceValue(parseNumericInput(form[key]))
+      const before = openedRef.current?.[key]
+      return typed === 0 && openedRef.current?.id && (before === null || before === '') ? before as unknown as number : typed
+    }
+    // The server's rule (lib/productWrites.ts): a new riel price needs a dollar price; one already stored that way stays editable.
+    const rielAlone = (['selling', 'wholesale'] as const).some((kind) => {
+      const [usd, khr] = [`${kind}_price_usd`, `${kind}_price_khr`].map((key) => normalizePriceValue(parseNumericInput(form[key as 'selling_price_usd'])))
+      const [usdBefore, khrBefore] = [`${kind}_price_usd`, `${kind}_price_khr`].map((key) => Number(openedRef.current?.[key as 'selling_price_usd']) || 0)
+      return khr > 0 && usd <= 0 && (usd !== usdBefore || khr !== khrBefore)
+    })
+    if (rielAlone) {
+      notify(tr('price_needs_usd', 'Enter a dollar price too. A riel price alone sells for $0.'), 'error')
+      return
+    }
     const payload: ProductSavePayload = omitUnauthorizedCatalogCosts<ProductSavePayload>({
       ...manualForm,
       selling_price_usd: normalizePriceValue(parseNumericInput(form.selling_price_usd)),
@@ -1396,8 +1434,8 @@ function ProductFormContent({
       // No `?? selling` fallback -- see the load above. Whatever is in the
       // wholesale field (0 if the user left it blank) is what gets saved, so
       // an untouched wholesale price is never clobbered with the selling one.
-      wholesale_price_usd: normalizePriceValue(parseNumericInput(form.wholesale_price_usd)),
-      wholesale_price_khr: normalizePriceValue(parseNumericInput(form.wholesale_price_khr)),
+      wholesale_price_usd: wholesalePrice('wholesale_price_usd'),
+      wholesale_price_khr: wholesalePrice('wholesale_price_khr'),
       discount_enabled: form.discount_enabled ? 1 : 0,
       discount_type: form.discount_type === 'fixed' ? 'fixed' : 'percent',
       discount_percent: parseNumericInput(form.discount_percent),
@@ -1438,7 +1476,8 @@ function ProductFormContent({
     // server; if the preview endpoint is unreachable the save behaves
     // exactly as before (only this row).
     if (product?.id) {
-      const oldName = String(product.name || '').trim()
+      // Against the row as opened: a name somebody else changed is not the person's rename.
+      const oldName = String(openedRef.current?.name || '').trim()
       const newName = String(payload.name || '').trim()
       if (oldName && newName && oldName.toLowerCase() !== newName.toLowerCase()) {
         try {
@@ -1448,11 +1487,11 @@ function ProductFormContent({
             const choice = await askRenameChoice({ kind: 'product_name', from: oldName, to: newName, impact, choices: ['carry', 'only'] })
             if (!canContinueSave()) return
             if (choice === 'cancel') { saveInFlightRef.current = false; return }
-            if (choice === 'carry') (payload as unknown as Record<string, unknown>).__rename_scope = 'group'
+            if (choice === 'carry') Object.assign(payload, { __rename_scope: 'group', __rename_from: oldName })
           }
         } catch { /* preview unavailable -- old only-this-row behavior */ }
       }
-      const oldBrand = String((product as Record<string, unknown>).brand || '').trim()
+      const oldBrand = String((openedRef.current as Record<string, unknown> | null)?.brand || '').trim()
       const newBrand = String(payload.brand || '').trim()
       if (oldBrand && newBrand && oldBrand.toLowerCase() !== newBrand.toLowerCase()) {
         try {
@@ -1462,7 +1501,7 @@ function ProductFormContent({
             const choice = await askRenameChoice({ kind: 'brand', from: oldBrand, to: newBrand, impact, choices: ['carry', 'only'] })
             if (!canContinueSave()) return
             if (choice === 'cancel') { saveInFlightRef.current = false; return }
-            if (choice === 'carry') await renameBrandEverywhere(oldBrand, newBrand)
+            if (choice === 'carry') Object.assign(payload, { __brand_scope: 'all', __brand_from: oldBrand })
           }
         } catch { /* preview unavailable -- brand changes on this row only */ }
       }
@@ -1478,7 +1517,7 @@ function ProductFormContent({
     // closed or the app reloaded, repeats the same request.
     if (isCreateMode) {
       payload.client_request_id = createRequestIdRef.current
-      writeWorkDraft<ProductFormDraftPayload>(draftKey, { form, imageList: normalizeGallery({ image_gallery: imageListRef.current }, ADMIN_MAX_PRODUCT_GALLERY_IMAGES), ...requestIdInDraft() })
+      writeWorkDraft<ProductFormDraftPayload>(draftKey, { form, imageList: normalizeGallery({ image_gallery: imageListRef.current }, ADMIN_MAX_PRODUCT_GALLERY_IMAGES), opened: openedRef.current, ...requestIdInDraft() })
     } else flushPendingWorkDraft(draftKey)
     const submittedDraft = readWorkDraft<unknown>(draftKey)
     const submittedLegacyKey = restoredLegacyDraftKeyRef.current
@@ -1487,7 +1526,7 @@ function ProductFormContent({
     try {
       let savedAuthorityCurrent = false
       await clearAfterSuccessfulProductSave(
-        () => onSave(payload),
+        () => onSave(payload, openedRef.current),
         () => {
           const cleared = clearUnchangedWorkDraft(draftKey, submittedDraft)
           if (cleared && submittedLegacyKey) clearUnchangedWorkDraft(submittedLegacyKey, submittedLegacyDraft)
@@ -1583,7 +1622,7 @@ function ProductFormContent({
       title={isEditMode ? `${tr('edit_product', 'Edit Product', 'កែប្រែផលិតផល')}: ${product?.name || ''}` : tr('add_product', 'Create Products', 'បង្កើតផលិតផលថ្មី')}
       onClose={onClose}
       onMinimize={preserveAndMinimize}
-      closeDisabled={imageUploading}
+      closeDisabled={saving || imageUploading}
       keyboard
       layer={modalLayer}
       wide
@@ -2021,36 +2060,6 @@ function ProductFormContent({
         <div className="space-y-3">
           {activeTab === 'pricing' ? <>
           <div data-testid="product-pricing-grid" className="grid min-w-0 grid-cols-1 gap-3 xl:grid-cols-2">
-          {canViewCosts || canEditCosts ? <fieldset disabled={!canEditCosts} className="min-w-0 rounded-xl border border-red-100 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/10">
-            <div className="mb-2">
-              <p className="text-sm font-bold text-red-700 dark:text-red-400">{t('cost')}</p>
-              <p className="text-xs text-red-500 dark:text-red-500">{t('what_you_pay_supplier')}</p>
-            </div>
-            <DualPriceInput
-              labelUsd={t('cost_in_usd_label')}
-              labelKhr={t('cost_in_khr_label')}
-              valueUsd={canViewCosts ? form.cost_price_usd : blindCostInputs.usd}
-              valueKhr={canViewCosts ? form.cost_price_khr : blindCostInputs.khr}
-              placeholderUsd={tr('cost_input_unknown_placeholder', 'Unknown — enter cost', 'មិនស្គាល់ — បញ្ចូលថ្លៃដើម')}
-                onUsdChange={(value) => {
-                  if (!canViewCosts) { formDirtyRef.current = true; setBlindCostInputs(current => ({ ...current, usd: value, khr: current.khr || (value === '' ? '' : editableMoneyValue(parseNumericInput(value) * exchangeRate)) })); return }
-                  setField('cost_price_usd', value)
-                  if (!String(form.cost_price_khr ?? '').trim()) {
-                    const converted = parseNumericInput(value) * exchangeRate
-                    setField('cost_price_khr', value === '' ? '' : editableMoneyValue(converted))
-                  }
-                }}
-              onKhrChange={(value) => {
-                if (!canViewCosts) { formDirtyRef.current = true; setBlindCostInputs(current => ({ ...current, khr: value })); return }
-                setField('cost_price_khr', value)
-              }}
-              usdSymbol={usdSymbol}
-              khrSymbol={khrSymbol}
-              exchangeRate={exchangeRate}
-              t={t}
-            />
-          </fieldset> : null}
-
           <fieldset disabled={!canEditPrices} title={priceReadOnlyTip} className="min-w-0 rounded-xl border border-green-100 bg-green-50 p-3 dark:border-green-800 dark:bg-green-900/10">
             <div className="mb-2">
               <p className="text-sm font-bold text-green-700 dark:text-green-400">{tr('selling_price_to_customer', 'Selling price', 'តម្លៃលក់')}</p>
@@ -2063,17 +2072,15 @@ function ProductFormContent({
               valueKhr={form.selling_price_khr}
                 onUsdChange={(value) => {
                   setField('selling_price_usd', value)
-                  if (!String(form.selling_price_khr ?? '').trim()) {
-                    const converted = parseNumericInput(value) * exchangeRate
-                    setField('selling_price_khr', value === '' ? '' : formatPriceNumber(converted))
-                  }
+                  if (!rielTyped.current.selling) setField('selling_price_khr', rielFor(value))
                 }}
-              onKhrChange={(value) => setField('selling_price_khr', value)}
+              onKhrChange={(value) => { rielTyped.current.selling = value.trim() !== ''; setField('selling_price_khr', value) }}
               usdSymbol={usdSymbol}
               khrSymbol={khrSymbol}
               exchangeRate={exchangeRate}
               t={t}
             />
+            {rielApart(form.selling_price_usd, form.selling_price_khr)}
           </fieldset>
 
           {/* The "Special Price"/VIP block that stood here is deleted. The
@@ -2094,18 +2101,44 @@ function ProductFormContent({
               valueKhr={form.wholesale_price_khr}
                 onUsdChange={(value) => {
                   setField('wholesale_price_usd', value)
-                  if (!String(form.wholesale_price_khr ?? '').trim()) {
-                    const converted = normalizePriceValue(parseNumericInput(value) * exchangeRate)
-                    setField('wholesale_price_khr', value === '' ? '' : formatPriceNumber(converted))
-                  }
+                  if (!rielTyped.current.wholesale) setField('wholesale_price_khr', rielFor(value))
                 }}
-              onKhrChange={(value) => setField('wholesale_price_khr', value)}
+              onKhrChange={(value) => { rielTyped.current.wholesale = value.trim() !== ''; setField('wholesale_price_khr', value) }}
               usdSymbol={usdSymbol}
               khrSymbol={khrSymbol}
               exchangeRate={exchangeRate}
               t={t}
             />
+            {rielApart(form.wholesale_price_usd, form.wholesale_price_khr)}
           </fieldset>
+          {canViewCosts || canEditCosts ? <fieldset disabled={!canEditCosts} className="min-w-0 rounded-xl border border-red-100 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/10">
+            <div className="mb-2">
+              <p className="text-sm font-bold text-red-700 dark:text-red-400">{t('cost')}</p>
+              <p className="text-xs text-red-500 dark:text-red-500">{t('what_you_pay_supplier')}</p>
+            </div>
+            <DualPriceInput
+              labelUsd={t('cost_in_usd_label')}
+              labelKhr={t('cost_in_khr_label')}
+              valueUsd={canViewCosts ? form.cost_price_usd : blindCostInputs.usd}
+              valueKhr={canViewCosts ? form.cost_price_khr : blindCostInputs.khr}
+              placeholderUsd={tr('cost_input_unknown_placeholder', 'Unknown — enter cost', 'មិនស្គាល់ — បញ្ចូលថ្លៃដើម')}
+                onUsdChange={(value) => {
+                  if (!canViewCosts) { formDirtyRef.current = true; setBlindCostInputs(current => ({ ...current, usd: value, khr: rielTyped.current.cost ? current.khr : rielFor(value) })); return }
+                  setField('cost_price_usd', value)
+                  if (!rielTyped.current.cost) setField('cost_price_khr', rielFor(value))
+                }}
+              onKhrChange={(value) => {
+                rielTyped.current.cost = value.trim() !== ''
+                if (!canViewCosts) { formDirtyRef.current = true; setBlindCostInputs(current => ({ ...current, khr: value })); return }
+                setField('cost_price_khr', value)
+              }}
+              usdSymbol={usdSymbol}
+              khrSymbol={khrSymbol}
+              exchangeRate={exchangeRate}
+              t={t}
+            />
+            {canViewCosts ? rielApart(form.cost_price_usd, form.cost_price_khr) : rielApart(blindCostInputs.usd, blindCostInputs.khr)}
+          </fieldset> : null}
           </div>
           </> : null}
 
@@ -2319,13 +2352,6 @@ function ProductFormContent({
           <button type="button" className="btn-primary min-h-11 flex-1" onClick={saveForm} disabled={saving || imageUploading}>
             {saving ? (t('saving') || 'Saving...') : imageUploading ? (tr('uploading', 'Uploading...', 'កំពុងបង្ហោះ...')) : t('save')}
           </button>
-          <ModalCloseContext.Consumer>
-            {(requestClose) => (
-              <button type="button" className="btn-secondary min-h-11" onClick={requestClose || onClose} disabled={saving || imageUploading}>
-                {t('cancel')}
-              </button>
-            )}
-          </ModalCloseContext.Consumer>
           {/* Delete is icon-only and not flex-1, so it stays off to the side; onDelete opens Products.tsx's own DeleteConfirmModal. */}
           {isEditMode && onDelete ? (
             <button
@@ -2408,6 +2434,7 @@ function ProductFormContent({
           onClose={() => resolveCreateVerdict('back')}
           size="sm"
           keyboard
+          question
           layer={modalLayer}
           unsavedChanges="read-only">
           <div className="space-y-4 text-sm text-gray-700 dark:text-gray-300">
@@ -2465,7 +2492,7 @@ function ProductFormContent({
         </Modal>
       ) : null}
       {nameUnlockConfirmOpen ? (
-        <Modal title={tr('unlock_name_confirm_title', 'Unlock product name?', 'ដោះសោឈ្មោះផលិតផល?')} onClose={() => setNameUnlockConfirmOpen(false)} size="sm" keyboard layer={modalLayer} unsavedChanges="read-only">
+        <Modal title={tr('unlock_name_confirm_title', 'Unlock product name?', 'ដោះសោឈ្មោះផលិតផល?')} onClose={() => setNameUnlockConfirmOpen(false)} size="sm" keyboard question layer={modalLayer} unsavedChanges="read-only">
           <div className="space-y-4 text-sm text-gray-700 dark:text-gray-300">
             <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-900/40 dark:bg-amber-950/30">
               <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -2493,6 +2520,7 @@ function ProductFormContent({
               </button>
               <button
                 type="button"
+                autoFocus
                 className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-600 dark:border-gray-600 dark:text-gray-300"
                 onClick={() => setNameUnlockConfirmOpen(false)}
               >

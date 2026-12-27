@@ -64,9 +64,7 @@ try {
 
   assert.ok(unsafe("import { createServer, transformWithEsbuild } from 'vite'\nawait createServer({ root })"), 'control: the rule sees a server on the shared folder')
   assert.ok(!unsafe("import { createServer } from './viteTestServer.ts'\nawait createServer({ root })"))
-  // These two get their folder on another branch; the names go out when it is merged.
-  const later = ['resolveBrowserFixture.ts', 'foldPhoneTapOutside.test.ts']
-  const files = fs.readdirSync(import.meta.dirname).filter((name) => /\.(ts|mjs|cjs)$/.test(name) && !later.includes(name))
+  const files = fs.readdirSync(import.meta.dirname).filter((name) => /\.(ts|mjs|cjs)$/.test(name))
   assert.ok(files.length > 500, `the rule reads the test folder (${files.length} files)`)
   assert.deepEqual(files.filter((name) => unsafe(fs.readFileSync(path.join(import.meta.dirname, name), 'utf8'))), [], "these start Vite on the shared folder: import createServer from './viteTestServer.ts'")
   // A folder named in the test itself must be named in one test only.

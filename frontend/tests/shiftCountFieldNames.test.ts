@@ -24,6 +24,7 @@ function loadFields(source = read('../src/components/shifts/ShiftCountFields.tsx
     if (id.includes('InfoHint')) return { __esModule: true, default: () => null }
     // The words as written, without the numbered rows (sentencesShown.test.ts covers those).
     if (id.endsWith('/Sentences.tsx')) return { __esModule: true, default: ({ text }: { text?: unknown }) => text ?? null }
+    if (id.endsWith('/fieldMarks.tsx')) return { RequiredMark: () => null }
     if (id.startsWith('.')) return nodeRequire(new URL(id, new URL('../src/components/shifts/', import.meta.url)).pathname.replace(/^\/([A-Za-z]:)/, '$1'))
     return nodeRequire(id)
   }

@@ -280,6 +280,21 @@ async function main() {
     assert.deepEqual(h.raw.prepare('SELECT cost_price_usd AS v FROM products ORDER BY id').all([]).map((row) => Number(row.v)), [3, 5])
   })
 
+  await check('a cut that would take a price to 0 is refused at the preview and at the apply, and changes nothing', async () => {
+    fixture()
+    const cut = (amount, extra) => body({ direction: 'decrease', amount, client_request_id: 'adjust_req_zero0001', ...extra })
+    for (const preview of [true, false]) {
+      const refused = await h.request('POST', '/bulk-price-adjust', cut(5, { preview }))
+      assert.equal(refused.status, 400, JSON.stringify(refused.json))
+      assert.equal(refused.json.code, 'bulk_price_would_zero')
+      assert.equal(refused.json.count, 1)
+    }
+    assert.deepEqual(sellingPrices(), [5, 9])
+    assert.equal(receipts().length, 0)
+    assert.equal((await h.request('POST', '/bulk-price-adjust', cut(4.99))).status, 200)
+    assert.deepEqual(sellingPrices(), [0.01, 4.01])
+  })
+
   if (failed) { console.log(`${failed} FAILED`); process.exit(1) }
   console.log('bulk price adjust idempotency OK')
 }

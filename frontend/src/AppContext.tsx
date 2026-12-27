@@ -1906,6 +1906,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
         'nav.fixed',
         'nav[class*="fixed bottom"]',
         'nav[class*="bottom-0"]',
+        '.top-edge', // index.html: the strip whose colour an installed iPhone or iPad reads for the top of the page
       ]
       const allSidebarSels = [
         ...sidebarSels,

@@ -108,6 +108,7 @@ function binding(sql, capture = null) {
   return {
     prepare(text) {
       return {
+        text, params: [],
         bind(...params) {
           return {
             text, params,
