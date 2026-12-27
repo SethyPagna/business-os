@@ -239,19 +239,21 @@ async function recountPoints(shop) {
 async function recountDrawer(shop, books) {
   const { world } = shop
   if (!books.shift) return
-  let usd = 100 * 100, khr = 400000, plain = true
-  for (const sale of world.rows("SELECT * FROM sales WHERE sale_status<>'cancelled'")) {
+  const { from, float } = books.segment // what was there when this part of the shift began belongs to the part before
+  let usd = cents(float.usd), khr = float.khr, plain = true
+  for (const sale of world.rows("SELECT * FROM sales WHERE sale_status<>'cancelled' AND id>?", from.sales)) {
     const details = JSON.parse(sale.payment_details || '[]') || []
     for (const row of details) if (row.method === 'Cash') { usd += cents(row.amount_usd || 0); khr += Number(row.amount_khr || 0) }
     if (Number(sale.change_is_actual) === 1) { usd -= cents(sale.change_usd); khr -= Number(sale.change_khr) }
     if (sale.delivery_actual_cost_usd > 0) usd -= cents(sale.delivery_actual_cost_usd)
   }
-  for (const row of world.rows("SELECT * FROM returns WHERE COALESCE(status,'completed')<>'cancelled'")) {
+  for (const row of world.rows("SELECT * FROM returns WHERE COALESCE(status,'completed')<>'cancelled' AND id>?", from.returns)) {
     const cash = units4(row.total_refund_usd) - units4(row.owed_reduction_usd)
     // A cancelled sale gives back what it took. Paid in cash: this refund is part of that, and the box is where it was before the sale.
     // Paid by bank: the refund still left the box. Paid both ways: nobody can say which money came back, so the box is not judged.
     const sale = shop.saleRow(row.sale_id)
     if (sale.sale_status === 'cancelled' && cash) {
+      if (sale.id <= from.sales) return // paid in one part, given back in two: not judged
       const ways = new Set((JSON.parse(sale.payment_details || '[]') || []).map((paid) => paid.method === 'Cash'))
       if (ways.size > 1) return
       if (ways.has(true)) { plain = false; continue }
@@ -259,10 +261,14 @@ async function recountDrawer(shop, books) {
     if (row.refund_currency === 'KHR') khr -= row.total_refund_usd > 0 ? Math.floor((row.total_refund_khr * cash) / units4(row.total_refund_usd) / 100 + 1e-9) * 100 : 0
     else usd -= halfUpCents(cash)
   }
-  for (const row of world.rows('SELECT * FROM fees')) { usd -= cents(row.amount_usd); khr -= Number(row.amount_khr) }
+  for (const row of world.rows('SELECT * FROM fees WHERE id>?', from.fees)) { usd -= cents(row.amount_usd); khr -= Number(row.amount_khr) }
   if (!plain && !shop.wide) return
   world.clockMs = 5000
   const answer = await world.send('GET', `/api/shifts/${books.shift}/history`)
+  for (const part of books.ended ?? []) {
+    const now = (await world.send('GET', `/api/shifts/${part.id}/history`)).json?.shift?.reconciliation?.expected
+    if (JSON.stringify(now) !== part.expected) fail('an ended shift keeps its figures', `shift ${part.id}: ${part.expected} became ${JSON.stringify(now)}`)
+  }
   world.clockMs = 0
   const drawer = answer.json?.shift?.reconciliation
   if (!drawer) fail('the shift shows its drawer', `${answer.status} ${answer.text.slice(0, 200)}`)
@@ -541,6 +547,27 @@ const STEPS = {
     for (const [product, branch, units] of expected) move(books, product, branch, units)
     return answer
   },
+  /** The shift is ended with a count and opened again. Its times are whole seconds, so each side waits for the next one. */
+  async shift(shop, books, r) {
+    const { world } = shop
+    const nextSecond = () => new Promise((resolve) => setTimeout(resolve, 1050 - (Date.now() % 1000)))
+    const read = async (id) => (await world.send('GET', `/api/shifts/${id}/history`)).json.shift
+    await nextSecond()
+    const open = await read(books.shift), counted = { usd: Math.max(0, open.reconciliation.expected.usd + r.pick([0, 0, 1.5, -2])), khr: Math.max(0, Math.round((open.reconciliation.expected.khr + r.pick([0, 0, 500])) / 100) * 100) }
+    const ended = await shop.call('POST', '/api/shifts/close', { shift_id: books.shift, branch_id: SHOP, expected_revision: open.revision, closing_counted_usd: counted.usd, closing_counted_khr: counted.khr, client_request_id: `walk-${shop.key('shift-close')}` }, { as: 'clerk' })
+    if (!done(ended)) return ended
+    const closed = await read(books.shift), box = closed.reconciliation
+    if (box.expected.usd !== open.reconciliation.expected.usd || box.expected.khr !== open.reconciliation.expected.khr) fail('ending a shift changes nothing in it', `${JSON.stringify(open.reconciliation.expected)} became ${JSON.stringify(box.expected)}`)
+    if (cents(box.difference.usd) !== cents(counted.usd) - cents(box.expected.usd) || box.difference.khr !== counted.khr - box.expected.khr) fail('the difference is counted less expected', JSON.stringify(box))
+    ;(books.ended ??= []).push({ id: books.shift, expected: JSON.stringify(box.expected) })
+    await nextSecond()
+    const float = { usd: counted.usd, khr: counted.khr }
+    const again = await shop.call('POST', `/api/shifts/${books.shift}/reopen`, { reason: 'Exact walk', expected_revision: closed.revision, opening_float_usd: float.usd, opening_float_khr: float.khr, client_request_id: `walk-${shop.key('shift-open')}` }, { as: 'admin' })
+    if (!done(again)) return again
+    books.shift = again.json.shift.id
+    books.segment = { float, from: newest(world) }
+    return again
+  },
   async expense(shop, books, r) { return shop.expense(r.chance(0.5) ? { amount_usd: r.pick([1, 2.5, 0.35]) } : { amount_khr: r.pick([1000, 4000, 12500]) }) },
   async revertMovement(shop, books, r) {
     const rows = shop.world.rows("SELECT * FROM inventory_movements WHERE movement_type IN ('add','remove') ORDER BY id DESC LIMIT 10"); if (!rows.length) return null
@@ -550,8 +577,9 @@ const STEPS = {
     return answer
   },
 }
+const newest = (world) => Object.fromEntries(['sales', 'returns', 'fees'].map((table) => [table, world.row(`SELECT COALESCE(MAX(id),0) AS n FROM ${table}`).n]))
 const VIEWS = ['/api/sales?limit=20', '/api/sales/stats', '/api/dashboard', '/api/dashboard/startup', '/api/reports/overview', '/api/products/search?page=1&pageSize=20', '/api/inventory/products/search?page=1&pageSize=20', '/api/inventory/stats',
-  '/api/returns', '/api/branches/summary', '/api/branches/1/stock', '/api/products/stock-ledger?page=1&pageSize=20', '/api/shifts/1/history', '/api/batches?productId=103', '/api/customers?limit=20', '/api/sales/export']
+  '/api/returns', '/api/branches/summary', '/api/branches/1/stock', '/api/products/stock-ledger?page=1&pageSize=20', '/api/batches?productId=103', '/api/customers?limit=20', '/api/sales/export']
 /** A page that was opened before must show the same as one that has never been opened: a kept answer may not outlive a change. */
 async function lookAgain(shop) {
   const { world } = shop
@@ -564,7 +592,7 @@ async function lookAgain(shop) {
 const WEIGHTS = { sell: 9, pay: 3, cancel: 4, bringBack: 3, addItems: 3, edit: 7, returnPart: 5, exchange: 2, returnStatus: 4, transfer: 4, addStock: 3, removeStock: 2, setStock: 3, clearStock: 1, stockIn: 2, transferBulk: 2, bulkStatus: 3, count: 2, expense: 1, revertMovement: 2, undo: 6, redo: 3, twice: 3, together: 3, look: 3 }
 const WHEEL = Object.entries(WEIGHTS).flatMap(([kind, weight]) => Array(weight).fill(kind))
 // The first steps sell, so the rest of the walk has something to work on.
-const makeWalk = (seed, length, { files = false } = {}) => { const r = random(seed), wheel = files ? [...WHEEL, ...Array(24).fill('file')] : WHEEL; return Array.from({ length }, (_, i) => ({ kind: i < 3 ? 'sell' : r.pick(wheel), seed: r.int(1, 2 ** 31 - 1) })) }
+const makeWalk = (seed, length, { files = false, shifts = false } = {}) => { const r = random(seed), wheel = [...WHEEL, ...Array(files ? 24 : 0).fill('file'), ...Array(shifts ? 6 : 0).fill('shift')]; return Array.from({ length }, (_, i) => ({ kind: i < 3 ? 'sell' : r.pick(wheel), seed: r.int(1, 2 ** 31 - 1) })) }
 // Every speed-up that is only a faster way to the same answer; each walk has some of them on.
 const SWITCHES = ['report_atomic', 'report_atomic_long', 'call_counting', 'expense_reads', 'ic_simple', 'ic_fix_stock', 'ic_wired', 'ic_lot_counts', 'catalog_ranked_scope', 'products_parent_seek', 'ledger_keyset', 'stock_bump_narrow', 'products_typed_order_js', 'inventory_seek', 'ledger_filter_sets']
 const COUNTING = ['ic_simple', 'ic_fix_stock', 'ic_wired', 'ic_lot_counts']
@@ -675,6 +703,7 @@ async function runWalk(shop, steps, tally = new Map(), conditions = {}) {
     const books = newBooks(shop)
     const opened = await shop.call('POST', '/api/shifts/open', { branch_id: SHOP, opening_float_usd: 100, opening_float_khr: 400000 }, { as: 'clerk' })
     books.shift = opened.json?.shift?.id
+    books.segment = { float: { usd: 100, khr: 400000 }, from: newest(shop.world) }
     let index = -1
     try {
       if (!books.shift) fail('the shift opens', opened.text.slice(0, 200))
