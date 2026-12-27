@@ -21,6 +21,7 @@ export const USER_NAME_SNAPSHOTS: ReadonlyArray<{ table: string; idColumn: strin
   { table: 'ai_provider_configs', idColumn: 'created_by_id', nameColumn: 'created_by_name' },
   { table: 'ai_response_logs', idColumn: 'actor_user_id', nameColumn: 'actor_user_name' },
   { table: 'bulk_delete_jobs', idColumn: 'created_by_id', nameColumn: 'created_by_name' },
+  { table: 'fees', idColumn: 'created_by', nameColumn: 'created_by_name' },
   { table: 'file_assets', idColumn: 'created_by_id', nameColumn: 'created_by_name' },
   { table: 'import_jobs', idColumn: 'created_by_id', nameColumn: 'created_by_name' },
   { table: 'loyalty_point_adjustments', idColumn: 'created_by_id', nameColumn: 'created_by_name' },

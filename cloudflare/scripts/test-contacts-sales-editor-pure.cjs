@@ -364,11 +364,11 @@ async function test(name, fn) {
     assert.deepEqual(JSON.parse(rows[0].details), { name: 'Bopha', source: 'sale', sale_id: 21 })
   })
 
-  await test('F1 control: a plain Contacts edit (no source) keeps its best-effort audit -- the save still succeeds', async () => {
+  await test('F1: a plain Contacts edit (no source) and its history row commit together too (owner, 27 Dec 2026: no replaced note is lost)', async () => {
     breakAuditWrites()
     const response = await call('PUT', '/customers/5', ROLES.admin, { name: 'Dara', notes: 'admin note' })
-    assert.equal(response.status, 200)
-    assert.equal(customer().notes, 'admin note')
+    assert.ok(response.status >= 500, `got ${response.status}`)
+    assert.equal(customer().notes, 'old note')
   })
 
   await test('F2: the sale record names the changed fields and quotes only name and gender; phone, email, address, notes are markers', async () => {
@@ -452,17 +452,17 @@ async function test(name, fn) {
     assert.equal(db.prepare('SELECT customer_phone FROM sales WHERE id = 23').get().customer_phone, '012 345 678', 'the POS edit does not rewrite either')
   })
 
-  await test('F4 control: the same phone edit from Contacts (no source, Full) still carries to the customer\'s sales', async () => {
+  await test('F4: the same phone edit from Contacts (no source, Full) leaves the customer\'s sales alone too (owner, 27 Dec 2026)', async () => {
     const response = await call('PUT', '/customers/5', ROLES.admin, { name: 'Dara', phone: '012 999 888' })
     assert.equal(response.status, 200)
-    assert.equal(db.prepare('SELECT customer_phone FROM sales WHERE id = 23').get().customer_phone, '012 999 888')
+    assert.equal(db.prepare('SELECT customer_phone FROM sales WHERE id = 23').get().customer_phone, '012 345 678')
   })
 
-  await test('F4: a rename carried from a sale updates the saved names but still leaves the saved phone and address alone', async () => {
+  await test('F4: a carried rename leaves the name, phone and address saved on the sales alone', async () => {
     const response = await call('PUT', '/customers/5', ROLES.employee, { name: 'Dara B', __rename_cascade: 'carry', phone: '012 999 888', address: 'New street', source: 'sale', sale_id: 21 })
     assert.equal(response.status, 200, JSON.stringify(response.body))
     const sale = db.prepare('SELECT customer_name, customer_phone, customer_address FROM sales WHERE id = 23').get()
-    assert.equal(sale.customer_name, 'Dara B', 'carry renames the saved name')
+    assert.equal(sale.customer_name, 'Dara', 'the sale keeps the name it was made with')
     assert.equal(sale.customer_phone, '012 345 678')
     assert.equal(sale.customer_address, 'Old street')
   })

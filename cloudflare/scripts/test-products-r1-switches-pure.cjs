@@ -69,7 +69,7 @@ const BY_CALLER = {
   'lib/datedStockCountDecisions.ts': ['routes/inventory.ts'],
   'lib/stockActionCommit.ts': ['lib/importEngine.ts'],
   // A removed product comes back with its goods, or goes again. That the kept lists follow at once is run in test-removed-product-comes-back-pure.cjs.
-  'lib/removedProducts.ts': ['lib/returnBulkAction.ts', 'lib/returnExchangeCreate.ts', 'lib/saleBulkStatus.ts', 'routes/returns.ts'],
+  'lib/removedProducts.ts': ['lib/returnBulkAction.ts', 'lib/returnExchangeCreate.ts', 'lib/saleBulkStatus.ts', 'routes/returns.ts', 'routes/sales.ts'],
 }
 
 // Its write is assembled from CATALOG_COST_WRITES: cost columns only.
