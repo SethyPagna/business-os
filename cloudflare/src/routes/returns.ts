@@ -27,7 +27,7 @@ import {
   normalizeStockAction, resolveRefundUnitPrice, matchRefundSaleLine, recordedSoldLinesForReplacement, RefundSaleLineError, type RefundSaleLine, damagedReturnParts, planReturnedDates, ReturnLotRequiredError,
   reverseDamagedLots, planReplacementStock, listOpenDamagedLots,
   ConsumedDamagedStockError, DAMAGE_IN_MOVEMENT, DAMAGE_REVERSAL_MOVEMENT,
-  REPLACEMENT_OUT_MOVEMENT, resolveDamagedReturnChoice, planDamagedReturnLine, raisesReturnWithoutSale, wentBackToDamagedStock,
+  REPLACEMENT_OUT_MOVEMENT, backToReceivedDateStatements, resolveDamagedReturnChoice, planDamagedReturnLine, raisesReturnWithoutSale, wentBackToDamagedStock,
 } from '../lib/returnsStock'
 import { uniqueBusinessDateTimeNumber } from '../lib/receiptNumber'
 import { computeSaleTotals } from '../lib/saleTotals'
@@ -2392,8 +2392,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     }
     if (toShelf && productId && itemBranchId) {
       for (const split of plan.splits) {
-        const receive = planReceiveBatchStock({ productId, branchId: itemBranchId, quantity: split.quantity, batchId: split.batchId })
-        statements.push(...receive.statements.map((statement) => ({ sql: statement.sql, params: statement.params as Record<string, unknown> })))
+        statements.push(...backToReceivedDateStatements({ productId, branchId: itemBranchId, batchId: split.batchId, quantity: split.quantity }) as typeof statements)
       }
       if (fallbackReceive) statements.push(...fallbackReceive.statements.map((statement) => ({ sql: statement.sql, params: statement.params as Record<string, unknown> })))
       touchedProducts.add(productId)
@@ -3727,8 +3726,7 @@ app.patch('/:id', async (c) => {
       for (const split of plan.splits) {
         statements.push(bulkAssertion('EXISTS(SELECT 1 FROM product_batches WHERE id=@batchId AND variant_product_id=@productId)',
           { batchId: split.batchId, productId: item.product_id }))
-        const received = planReceiveBatchStock({ productId: item.product_id, branchId: itemBranchId, quantity: split.quantity, batchId: split.batchId })
-        statements.push(...received.statements.map((statement) => ({ sql: statement.sql, params: statement.params as Record<string, unknown> })))
+        statements.push(...backToReceivedDateStatements({ productId: item.product_id, branchId: itemBranchId, batchId: split.batchId, quantity: split.quantity }) as typeof statements)
         if (plan.splits.length === 1 && split.quantity === quantity) resolvedBatchId = split.batchId
         itemSplits.push({ batchId: split.batchId, branchId: itemBranchId, quantity: split.quantity, saleItemId: item.sale_item_id ?? null })
       }

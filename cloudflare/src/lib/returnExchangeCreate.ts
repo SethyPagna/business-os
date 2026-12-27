@@ -31,7 +31,7 @@ import { exchangeCashShiftRefusal, pickCashShiftProbe } from './shiftCurrentProb
 import { exchangeContextQuery, ExchangeContextTooLargeError, firstFreeNumber, numberCandidates, parseExchangeContext, type ExchangeContext, type ExchangeContextRow } from './returnExchangeContext'
 import { planExchangeReturnLots, planExchangeStock, type ExchangeReturnLine, type ExchangeStockAction } from './returnExchangePlan'
 import {
-  branchStockStatement, exchangePostconditionSql, exchangeSaleRows, fallbackLotStatement, lotReceivedStatement, lotStockStatement,
+  branchStockStatement, exchangePostconditionSql, exchangeSaleRows, fallbackLotStatement, lotReactivatedStatement, lotStockStatement,
   movementsStatement, productStockStatement, replacementItemsStatement, returnAllocationsStatement, returnItemsStatement,
   saleAllocationsStatement, saleItemsStatement,
   type ExchangeLotDelta, type ExchangeMovementRow, type ExchangeReturnAllocationRow, type ExchangeReturnItemRow,
@@ -535,7 +535,7 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
   push(returnItemsStatement(returnItemRows, clientRequestId))
   push(returnAllocationsStatement(returnAllocationRows, clientRequestId))
   for (const lot of stock.plan.fallbackLots) statements.push(fallbackLotStatement(lot))
-  push(lotReceivedStatement(stock.plan.lotRestocks))
+  push(lotReactivatedStatement(stock.plan.lotRestocks))
   push(lotStockStatement(lotDeltas))
   push(branchStockStatement(stock.plan.branchSnapshots))
   push(productStockStatement(stock.plan.touchedProductIds))

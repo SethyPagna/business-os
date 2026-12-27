@@ -22,12 +22,12 @@ import { productStockGuardStatement } from './productStockGuard'
 //     those columns are read-only history now -- ReturnDetailModal still
 //     renders them for old rows, nothing writes them again.)
 //
-// The pre-existing sellable-restock path (receiveBatchStock/plain bump)
-// stays in routes/returns.ts unchanged; this file owns only what 0074
-// added, so scripts/test-returns-replace-damaged-pure.cjs can drive the
-// real logic against a real sqlite database.
+// Which received dates a restock goes to is decided in routes/returns.ts;
+// this file owns the statements, so
+// scripts/test-returns-replace-damaged-pure.cjs can drive the real logic
+// against a real sqlite database.
 import type { D1Compat } from './db'
-import { planRemoveStockFromBatch, type StockWriteStatement } from './productBatches'
+import { planRemoveStockFromBatch, restoreBatchStockStatements, type StockWriteStatement } from './productBatches'
 import {
   DEFAULT_STOCK_CONDITION_TAG, parseStockConditionTag,
   TAGGED_DISPOSAL_MOVEMENT_TYPE, taggedReasonText,
@@ -49,6 +49,20 @@ export function normalizeStockAction(input: { stock_action?: unknown; return_to_
   const explicit = String(input.stock_action ?? '').trim().toLowerCase()
   if (explicit === 'none' || explicit === 'restock' || explicit === 'damaged') return explicit
   return input.return_to_stock !== false ? 'restock' : 'none'
+}
+
+/** Returned units back on the shelf under a received date they were sold from. The supplier did not deliver them again, so what that date received stays as it is. */
+export function backToReceivedDateStatements(input: { productId: number; branchId: number; batchId: number; quantity: number }): StockWriteStatement[] {
+  const { productId, branchId, batchId, quantity } = input
+  return [
+    ...restoreBatchStockStatements(batchId, branchId, quantity),
+    {
+      sql: `INSERT INTO branch_stock (product_id, branch_id, quantity) VALUES (@productId, @branchId, @quantity)
+        ON CONFLICT(product_id, branch_id) DO UPDATE SET quantity = branch_stock.quantity + excluded.quantity`,
+      params: { productId, branchId, quantity },
+    },
+    { sql: 'UPDATE products SET stock_quantity = COALESCE(stock_quantity, 0) + @quantity, updated_at = CURRENT_TIMESTAMP WHERE id = @productId', params: { productId, quantity } },
+  ]
 }
 
 // Restock of a line that was SOLD from damaged stock (sale_items.damaged_lot_id) puts the units back into that same held
