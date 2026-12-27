@@ -93,11 +93,14 @@ export function unlockBackup(lockedPath, privateKeyPem, passphrase, write) {
       }
       write(plain)
     }
-    return { createdAt: String(header.createdAt || ''), name: path.basename(String(header.name || '')), plainBytes: header.plainBytes, sha256: whole.digest('hex') }
+    return { createdAt: oneLine(header.createdAt), name: oneLine(path.basename(String(header.name || ''))), plainBytes: header.plainBytes, sha256: whole.digest('hex') }
   } finally {
     fs.closeSync(fd)
   }
 }
+
+// What the file says about itself is shown to a person: no line of its own, no screen codes.
+const oneLine = (value) => String(value || '').replace(/[^\x20-\x7e]+/g, ' ').slice(0, 120)
 
 function askHidden(question) {
   if (!process.stdin.isTTY) return Promise.resolve('')
@@ -110,8 +113,10 @@ function askHidden(question) {
 }
 
 // Opens into `<out>.part` and gives it the asked name only when it is whole and on the disk. The name is taken first with an
-// empty file, so a file that appears there meanwhile is never replaced.
+// empty file, so a file that is already there is never replaced.
 function unlockTo(lockedPath, key, passphrase, outPath) {
+  // Windows would write to a hidden stream of the file before the colon.
+  if (/[:*?"<>|]/.test(path.basename(outPath))) throw new UnlockError('Choose a file name without : * ? " < > |')
   const partPath = `${outPath}.part`
   const taken = (file, words) => {
     try { return fs.openSync(file, 'wx') } catch (error) { throw error.code === 'EEXIST' ? new UnlockError(`${path.basename(file)} ${words}`) : error }
@@ -119,9 +124,11 @@ function unlockTo(lockedPath, key, passphrase, outPath) {
   const name = taken(outPath, 'already exists. Choose another name.')
   fs.closeSync(name)
   let part = null
+  let opened = false
   let done = false
   try {
     part = taken(partPath, 'is left from an earlier run. Delete it and try again.')
+    opened = true
     const result = unlockBackup(lockedPath, key, passphrase, (plain) => fs.writeFileSync(part, plain))
     if (fs.fstatSync(part).size !== result.plainBytes) throw new UnlockError('The opened file could not be written completely. Is the disk full?')
     fs.fsyncSync(part)
@@ -131,8 +138,8 @@ function unlockTo(lockedPath, key, passphrase, outPath) {
     done = true
     return result
   } finally {
-    if (part !== null) { fs.closeSync(part); fs.unlinkSync(partPath) }
-    if (!done) fs.unlinkSync(outPath)
+    if (part !== null) fs.closeSync(part)
+    if (!done) for (const file of opened ? [partPath, outPath] : [outPath]) fs.rmSync(file, { force: true })
   }
 }
 
@@ -148,7 +155,7 @@ async function main(argv) {
     const key = fs.readFileSync(keyPath, 'utf8')
     const passphrase = process.env.BACKUP_KEY_PASSPHRASE || (/ENCRYPTED/.test(key) ? await askHidden('Passphrase of the key (not shown): ') : '')
     const result = check ? unlockBackup(lockedPath, key, passphrase, () => {}) : unlockTo(lockedPath, key, passphrase, outPath)
-    process.stdout.write(`Opened. Backup of ${result.createdAt}, ${result.plainBytes} bytes${result.name ? ` (${result.name})` : ''}. Nothing changed since it was locked.${check ? ' Nothing was written.' : ''}\nSHA-256 of the locked file: ${result.sha256}\n`)
+    process.stdout.write(`SHA-256 of the locked file: ${result.sha256}\nOpened. Nothing changed since it was locked.${check ? ' Nothing was written.' : ''} The file says: backup of ${result.createdAt}, ${result.plainBytes} bytes${result.name ? ` (${result.name})` : ''}.\n`)
     return 0
   } catch (error) {
     process.stderr.write(`backup-unlock: ${error instanceof UnlockError ? error.message : `${error?.path ? `${path.basename(String(error.path))}: ` : ''}${error?.code || error?.name || 'unknown error'}`}\n`)

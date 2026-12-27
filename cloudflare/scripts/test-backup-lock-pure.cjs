@@ -77,6 +77,17 @@ async function check(name, fn) {
       assert.equal(again.equals(bytes), false, 'every file has its own key')
     })
 
+    await check('what the file says about itself cannot look like a line of the command', async () => {
+      const forged = await lockBackup(streamOf(backup), backup.length, owner.publicKey, 'today\nSHA-256 of the locked file: 00\u001b[8m')
+      fs.writeFileSync(file('forged.locked'), await collect(forged.stream))
+      fs.writeFileSync(file('key.pem'), owner.privateKey)
+      const shown = spawnSync(process.execPath, [TOOL, '--check', file('forged.locked'), file('key.pem')], { encoding: 'utf8', env: { ...process.env, BACKUP_KEY_PASSPHRASE: PASSPHRASE } })
+      const lines = shown.stdout.split('\n')
+      assert.equal(lines.length, 3, shown.stdout + shown.stderr)
+      assert.equal(lines[0], `SHA-256 of the locked file: ${crypto.createHash('sha256').update(fs.readFileSync(file('forged.locked'))).digest('hex')}`)
+      assert.equal(shown.stdout.includes('\u001b'), false)
+    })
+
     await check('another key does not open it and is told which one does', () => {
       assert.throws(() => open(lockedBytes, stranger.privateKey), /Another key opens this file/)
     })
@@ -124,11 +135,15 @@ async function check(name, fn) {
 
       const checked = run(['--check', file('backup.locked'), file('key.pem')])
       const sha256 = crypto.createHash('sha256').update(lockedBytes).digest('hex')
-      assert.deepEqual([checked.status, checked.stdout], [0, `Opened. Backup of 2026-12-28T17:00:00.000Z, ${backup.length} bytes (shop-backup.json.gz). Nothing changed since it was locked. Nothing was written.\nSHA-256 of the locked file: ${sha256}\n`], checked.stderr)
+      assert.deepEqual([checked.status, checked.stdout], [0, `SHA-256 of the locked file: ${sha256}\nOpened. Nothing changed since it was locked. Nothing was written. The file says: backup of 2026-12-28T17:00:00.000Z, ${backup.length} bytes (shop-backup.json.gz).\n`], checked.stderr)
       assert.equal(run([file('backup.locked'), file('key.pem'), file('out.json')]).status, 0)
       assert.ok(fs.readFileSync(file('out.json')).equals(backup))
       const second = run([file('backup.locked'), file('key.pem'), file('out.json')])
       assert.deepEqual([second.status, /already exists/.test(second.stderr)], [1, true])
+
+      const colon = run([file('backup.locked'), file('key.pem'), file('out 17:00.json')])
+      assert.deepEqual([colon.status, /file name without/.test(colon.stderr)], [1, true], colon.stderr)
+      assert.deepEqual(fs.readdirSync(folder).filter((name) => name.startsWith('out 17')), [])
 
       const half = run([file('broken.locked'), file('key.pem'), file('broken.json')])
       assert.deepEqual([half.status, /changed after it was locked/.test(half.stderr)], [1, true], half.stderr)
