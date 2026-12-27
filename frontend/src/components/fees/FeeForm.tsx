@@ -725,6 +725,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
         </label>
         <DateEntryInput
           id="fee-date"
+          when="past"
           className={touched && dateInvalid ? INVALID_INPUT_CLASS : ''}
           t={t}
           ariaLabel={t('fee_date') || 'Date'}

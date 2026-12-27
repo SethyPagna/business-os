@@ -107,6 +107,12 @@ export interface DateEntryInputProps {
   /** Inclusive ISO bounds. A date outside them is treated as invalid. */
   min?: string
   max?: string
+  /**
+   * What the date means. 'past': it has happened (received, spent, sold, shift) -- never after today, and a date
+   * typed without a year is the last one. 'future': it is still to come (expiry, due) -- a date typed without a year
+   * is the next one; one typed with its year may be in the past.
+   */
+  when?: 'past' | 'future'
   /** Told whenever the readable/unreadable state flips (the range picker paints its own box). */
   onInvalidChange?: (invalid: boolean) => void
   /** Set false to let the caller render the error affordance instead. */
@@ -310,11 +316,14 @@ export default function DateEntryInput({
   autoFocus = false,
   min,
   max,
+  when,
   onInvalidChange,
   showError = true,
   advanceOnCommit = true,
 }: DateEntryInputProps) {
   const tr = translator(t)
+  const last = max ?? (when === 'past' ? todayStr() : undefined)
+  const [refused, setRefused] = useState<'after' | 'before' | null>(null)
 
   const commit = (raw: string): CommitResult => {
     const trimmed = raw.trim()
@@ -322,8 +331,11 @@ export default function DateEntryInput({
       if (value) onChange('')
       return { display: '', settled: true }
     }
-    const result = normalizeDateEntry(trimmed, businessToday())
-    const outOfBounds = Boolean(result.iso && ((min && result.iso < min) || (max && result.iso > max)))
+    const result = normalizeDateEntry(trimmed, businessToday(), { lean: when })
+    // A stored date is never refused for standing in the field: only a newly typed one.
+    const side = !result.iso || result.iso === value ? null : last && result.iso > last ? 'after' : min && result.iso < min ? 'before' : null
+    setRefused(side)
+    const outOfBounds = side !== null
     if (!result.iso || outOfBounds) return { display: trimmed, settled: false }
     if (result.iso !== value) onChange(result.iso)
     return { display: result.value as string, settled: true, advisory: Boolean(result.ambiguous) }
@@ -335,7 +347,7 @@ export default function DateEntryInput({
       syncKey={value}
       mask={(raw, deleting) => applyDateEntryMask(raw, { deleting, today: businessToday() })}
       commit={commit}
-      errorText={tr('date_entry_invalid', 'Enter the date as dd/mm/yyyy (day first).')}
+      errorText={refused === 'after' && when === 'past' ? tr('date_entry_after_today', 'This date cannot be after today.') : tr('date_entry_invalid', 'Enter the date as dd/mm/yyyy (day first).')}
       // Spells out "day first" because the SAME keystrokes that used to mean
       // 3 September now mean 9 March -- the digits do not reveal the change,
       // so this hint is the only warning a cashier's muscle memory gets.
@@ -442,6 +454,7 @@ export function TimeEntryInput({
 }
 
 export interface DateTimeEntryInputProps {
+  when?: 'past' | 'future'
   /** Stored value, the local wall clock 'YYYY-MM-DDTHH:mm'. '' when unset. */
   value: string
   /** Receives 'YYYY-MM-DDTHH:mm', or '' while either half is missing. */
@@ -490,6 +503,7 @@ export function DateTimeEntryInput({
   disabled = false,
   dateAriaLabel,
   timeAriaLabel,
+  when,
 }: DateTimeEntryInputProps) {
   const tr = translator(t)
   const [pair, setPair] = useState<LocalDateTimePair>(() => ({
@@ -530,6 +544,7 @@ export function DateTimeEntryInput({
       <span className="min-w-0 flex-1">
         <DateEntryInput
           id={id}
+          when={when}
           value={pair.date}
           onChange={(iso) => apply({ date: iso })}
           onInvalidChange={(unreadable) => apply({ dateUnreadable: unreadable })}

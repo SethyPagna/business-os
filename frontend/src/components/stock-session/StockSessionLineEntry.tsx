@@ -246,6 +246,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
                 ariaLabel={tr('expiry', 'Expiry')}
                 placeholder={tr('expiry', 'Expiry')}
                 disabled={busy || !picked}
+                when="future"
                 value={expiryDate}
                 onChange={onExpiryDate}
               />

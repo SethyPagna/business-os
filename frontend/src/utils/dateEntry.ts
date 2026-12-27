@@ -21,8 +21,8 @@
 // and the ISO string is assembled from padded parts, so a device west of
 // UTC can never shift the day (the trap Part 388 and DateTimeRangePicker's
 // header comment both call out). The only Date this module ever reads is
-// the optional `today` argument, and only its LOCAL getFullYear() -- used
-// solely to default a year the operator did not type.
+// the optional `today` argument, and only its LOCAL year, month and day --
+// used solely to choose a year the operator did not type.
 //
 // Companion: DateEntryInput.tsx (the shared field) and
 // tests/dateEntry.test.ts (the table of accepted/rejected forms).
@@ -86,6 +86,37 @@ function candidate(year: number, month: number, day: number): Ymd | null {
   return isRealDate(year, month, day) ? { year, month, day } : null
 }
 
+/** What the field means for a date typed without its year: a thing that happened ('past') or that is still to come ('future'). */
+export interface DateEntryYear {
+  lean?: 'past' | 'future'
+}
+
+/** Days since year 0, by arithmetic alone, so no time zone can move a date. */
+function dayNumber({ year, month, day }: Ymd): number {
+  let days = 365 * year + Math.floor((year - 1) / 4) - Math.floor((year - 1) / 100) + Math.floor((year - 1) / 400) + day
+  for (let m = 1; m < month; m += 1) days += daysInMonth(year, m)
+  return days
+}
+
+/**
+ * The year of a date typed without one: the one that puts it nearest to today, on the field's side of today when it
+ * has a side. So '0501' typed on 28 December is next January and '2812' typed on 4 January is last December.
+ * The search reaches four years each way for 29 February.
+ */
+function nearestYear(month: number, day: number, today: Ymd, lean: DateEntryYear['lean']): Ymd | null {
+  let best: Ymd | null = null
+  let bestScore = Infinity
+  for (let year = today.year - 4; year <= today.year + 4; year += 1) {
+    const found = candidate(year, month, day)
+    if (!found) continue
+    const distance = dayNumber(found) - dayNumber(today)
+    const wrongSide = (lean === 'past' && distance > 0) || (lean === 'future' && distance < 0)
+    const score = Math.abs(distance) + (wrongSide ? 1_000_000 : 0)
+    if (score < bestScore) { best = found; bestScore = score }
+  }
+  return best
+}
+
 function candidateFromStrings(year: string, month: string, day: string): Ymd | null {
   const y = expandYear(year)
   if (!Number.isFinite(y)) return null
@@ -104,7 +135,7 @@ function candidateFromStrings(year: string, month: string, day: string): Ymd | n
  * YYYYMMDD its month would be 20). Where both DO read, the ISO one wins --
  * the operator typed a year first, so they meant a year first.
  */
-function digitCandidates(digits: string, defaultYear: number): Array<Ymd | null> {
+function digitCandidates(digits: string, yearless: (month: number, day: number) => Ymd | null): Array<Ymd | null> {
   const d = digits
   const startsWithCentury = /^(19|20)/.test(d)
   switch (d.length) {
@@ -134,13 +165,13 @@ function digitCandidates(digits: string, defaultYear: number): Array<Ymd | null>
         candidateFromStrings(d.slice(3, 5), d.slice(2, 3), d.slice(0, 2)),
       ]
     case 4:
-      // Year defaulted from `today` -- DDMM.
-      return [candidate(defaultYear, Number(d.slice(2, 4)), Number(d.slice(0, 2)))]
+      // Year taken from `today` -- DDMM.
+      return [yearless(Number(d.slice(2, 4)), Number(d.slice(0, 2)))]
     case 3:
-      // Year defaulted from `today` -- '903' -> 9 March <this year>.
+      // Year taken from `today` -- '903' -> 9 March.
       return [
-        candidate(defaultYear, Number(d.slice(1, 3)), Number(d.slice(0, 1))),
-        candidate(defaultYear, Number(d.slice(2, 3)), Number(d.slice(0, 2))),
+        yearless(Number(d.slice(1, 3)), Number(d.slice(0, 1))),
+        yearless(Number(d.slice(2, 3)), Number(d.slice(0, 2))),
       ]
     default:
       return []
@@ -179,13 +210,14 @@ function resolve(candidates: Array<Ymd | null>): DateEntryResult {
  * garbage or silently clearing): month 13, day 32, Feb 30, years outside
  * 1970-2999, letters, and anything that does not read as a real calendar day.
  *
- * `today` is used for ONE thing: defaulting the year when the operator typed
- * no year at all (the 3/4-digit and M/D forms). Callers should pass a Date
+ * `today` is used for ONE thing: choosing the year when the operator typed
+ * no year at all (the 3/4-digit and D/M forms): the year nearest to today,
+ * on the side of today the field means (`options.lean`). Callers should pass a Date
  * whose LOCAL fields are the business-timezone wall clock -- DateEntryInput
  * builds one from dateHelpers.todayStr(). It is never used for validation,
  * so every other form is fully deterministic.
  */
-export function normalizeDateEntry(raw: string, today?: Date): DateEntryResult {
+export function normalizeDateEntry(raw: string, today?: Date, options?: DateEntryYear): DateEntryResult {
   const text = String(raw ?? '').trim()
   if (!text) return EMPTY
 
@@ -199,7 +231,9 @@ export function normalizeDateEntry(raw: string, today?: Date): DateEntryResult {
   const unified = withoutTime.replace(/[-./\\_\s]+/g, '/').replace(/^\/+|\/+$/g, '')
   if (!unified || !/^[0-9/]+$/.test(unified)) return EMPTY
 
-  const defaultYear = (today ?? new Date()).getFullYear()
+  const now = today ?? new Date()
+  const todayYmd = { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() }
+  const yearless = (month: number, day: number) => nearestYear(month, day, todayYmd, options?.lean)
 
   if (unified.includes('/')) {
     // The operator (or the as-you-type mask) put the separators in, so honour
@@ -214,12 +248,12 @@ export function normalizeDateEntry(raw: string, today?: Date): DateEntryResult {
     }
     if (parts.length === 2) {
       const [a, b] = parts
-      return resolve([candidate(defaultYear, Number(b), Number(a))])
+      return resolve([yearless(Number(b), Number(a))])
     }
     return EMPTY
   }
 
-  return resolve(digitCandidates(unified, defaultYear))
+  return resolve(digitCandidates(unified, yearless))
 }
 
 /** ISO 'YYYY-MM-DD' -> 'DD/MM/YYYY' (string surgery only, never a Date). */

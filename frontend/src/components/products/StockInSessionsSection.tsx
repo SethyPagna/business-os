@@ -666,7 +666,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
         {editing ? <div className="space-y-1.5 rounded-lg bg-gray-50 p-2.5 dark:bg-gray-800/60">
           <div className="grid grid-cols-2 gap-1.5">
             <IconField icon={CalendarDays} title={receivedDateLabel}>
-              <DateEntryInput className="h-10 w-full pl-8 text-sm" t={t} ariaLabel={receivedDateLabel} placeholder={receivedDateLabel} value={String(editDate || '').slice(0, 10)} onChange={(iso) => setEditDate(iso)} />
+              <DateEntryInput when="past" className="h-10 w-full pl-8 text-sm" t={t} ariaLabel={receivedDateLabel} placeholder={receivedDateLabel} value={String(editDate || '').slice(0, 10)} onChange={(iso) => setEditDate(iso)} />
             </IconField>
             {seesSupplier ? <CompactSupplierBox idPrefix="stock-session-edit" value={editSupplier} onChange={setEditSupplier} tr={tr} /> : null}
           </div>
@@ -679,7 +679,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
               ))}
             </div>
             <IconField icon={CalendarClock} title={dueDateLabel}>
-              <DateEntryInput className="h-10 w-full pl-8 text-sm" t={t} ariaLabel={dueDateLabel} placeholder={dueDateLabel} disabled={editPayment !== 'credit'} value={editPayment === 'credit' ? String(editCreditDueDate || '').slice(0, 10) : ''} onChange={(iso) => setEditCreditDueDate(iso)} />
+              <DateEntryInput when="future" className="h-10 w-full pl-8 text-sm" t={t} ariaLabel={dueDateLabel} placeholder={dueDateLabel} disabled={editPayment !== 'credit'} value={editPayment === 'credit' ? String(editCreditDueDate || '').slice(0, 10) : ''} onChange={(iso) => setEditCreditDueDate(iso)} />
             </IconField>
           </div>
           {selected.hasSharedBatch || selected.hasMixedHeader ? <div className="text-[11px] text-amber-700 dark:text-amber-300"><Sentences text={tr('shared_batch_session_edit_blocked', 'This session contains shared received dates or mixed linked headers. Review its receipts before editing; changing them together could rewrite another session.')} /></div> : null}
@@ -702,7 +702,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
             <InsetNumberField label={tr('quantity', 'Quantity')} value={lineEdit.draft.quantity} onChange={(next) => patchLineDraft({ quantity: next })} step="any" />
             {canEditCosts ? <InsetNumberField label={tr('unit_cost', 'Unit cost')} title={`${tr('unit_cost', 'Unit cost')} (USD)`} value={lineEdit.draft.unitCostUsd} onChange={(next) => patchLineDraft({ unitCostUsd: next })} step="any" /> : null}
             <IconField icon={CalendarDays} title={receivedDateLabel}>
-              <DateEntryInput className="h-10 w-full pl-8 text-sm" t={t} ariaLabel={receivedDateLabel} placeholder={receivedDateLabel} value={lineEdit.draft.receivedDate} onChange={(iso) => patchLineDraft({ receivedDate: iso })} />
+              <DateEntryInput when="past" className="h-10 w-full pl-8 text-sm" t={t} ariaLabel={receivedDateLabel} placeholder={receivedDateLabel} value={lineEdit.draft.receivedDate} onChange={(iso) => patchLineDraft({ receivedDate: iso })} />
             </IconField>
             {seesSupplier ? <CompactSupplierBox idPrefix="stock-in-line-edit" value={{ supplierId: lineEdit.draft.supplierId, supplierName: lineEdit.draft.supplierName }} onChange={(choice) => patchLineDraft({ supplierId: choice.supplierId ?? null, supplierName: choice.supplierName || '' })} tr={tr} /> : null}
             <IconField icon={MessageSquare} title={tr('reason', 'Reason')} className="col-span-2 sm:col-span-4">

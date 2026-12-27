@@ -188,6 +188,7 @@ export default function StockSessionSharedDetails({
             ariaLabel={dateLabel}
             placeholder={dateLabel}
             disabled={disabled}
+            when="past"
             value={receivedDate}
             onChange={onReceivedDate}
           />

@@ -2215,6 +2215,7 @@ function ProductFormContent({
                 </label>
                 <DateEntryInput
                   id="product-received-date"
+                  when="past"
                   name="product_received_date"
                   className="min-h-11 min-w-0"
                   t={t}
@@ -2260,6 +2261,7 @@ function ProductFormContent({
                   the batch and stock-adjust dates. */}
               <DateEntryInput
                 id="product-expiry-date"
+                when="future"
                 name="product_expiry_date"
                 className="min-h-11 min-w-0"
                 t={t}
