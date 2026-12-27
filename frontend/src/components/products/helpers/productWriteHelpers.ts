@@ -685,21 +685,32 @@ export function resolveRestoredProductParentId(
   return Number.isFinite(restoredParentId) && restoredParentId > 0 ? restoredParentId : 0
 }
 
-const OPENED_ROW_FIELDS = ['name', 'barcode', 'category', 'brand', 'unit', 'supplier', 'description',
-  'selling_price_usd', 'selling_price_khr', 'wholesale_price_usd', 'wholesale_price_khr',
-  'cost_price_usd', 'cost_price_khr', 'purchase_price_usd', 'purchase_price_khr'] as const
+// What the form writes for a figure the row does not hold: not a change of the person's.
+const FORM_EMPTY: Record<string, unknown> = { discount_enabled: 0, discount_type: 'percent', discount_percent: 0, discount_amount_usd: 0,
+  discount_amount_khr: 0, discount_badge_color: '#e11d48', low_stock_threshold: 10, out_of_stock_threshold: 0, expiry_alert_days: 30 }
+// Each is one thing: one part changed by the person keeps all of theirs, so a clash is asked and never mixed.
+const ONE_THING = [['discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_starts_at', 'discount_ends_at'], ['image_path', 'image_gallery']]
+// Not the row's figures: stock has its own writers, the rest only steers the save.
+const NEVER_TAKEN = new Set(['id', 'stock_quantity', 'updated_at', 'expectedUpdatedAt', 'client_request_id', 'userId', 'userName'])
+
+function leftAsOpened(typed: unknown, was: unknown, field: string): boolean {
+  if (field.includes('_price_')) return (Number(typed) || 0) === (Number(was) || 0)
+  const plain = (value: unknown) => value === undefined || value === null || value === '' ? FORM_EMPTY[field] ?? '' : value
+  const [a, b] = [plain(typed), plain(was)]
+  if (typeof a === 'object' || typeof b === 'object') return JSON.stringify(a) === JSON.stringify(b)
+  return String(a) === String(b) || (a !== '' && b !== '' && Number(a) === Number(b))
+}
 
 /** A field the person left as the form opened it takes the row's present value, so a change somebody else saved meanwhile is not written over. */
 export function keepNewerUntouched<F extends object>(form: F, opened: object | null | undefined, current: object | null | undefined): F {
   const was = opened as Record<string, unknown> | null | undefined
   const now = current as Record<string, unknown> | null | undefined
-  if (!was?.id || !now || Number(was.id) !== Number(now.id) || was.updated_at === now.updated_at) return form
+  if (!was?.id || !now || Number(was.id) !== Number(now.id)) return form
   const out = { ...form } as Record<string, unknown>
-  for (const field of OPENED_ROW_FIELDS) {
-    if (!(field in out) || !(field in now)) continue
-    const price = field.includes('_price_')
-    const same = price ? (Number(out[field]) || 0) === (Number(was[field]) || 0) : String(out[field] ?? '') === String(was[field] ?? '')
-    if (same) out[field] = now[field]
+  const touched = new Set(Object.keys(out).filter((field) => !leftAsOpened(out[field], was[field], field)))
+  for (const group of ONE_THING) if (group.some((field) => touched.has(field))) for (const field of group) touched.add(field)
+  for (const field of Object.keys(out)) {
+    if (field in now && !touched.has(field) && !NEVER_TAKEN.has(field) && !field.startsWith('__')) out[field] = now[field]
   }
   return out as F
 }
