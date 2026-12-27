@@ -168,6 +168,16 @@ async function main() {
     assert.ok(wrong.different + wrong.leaked > 0, `control not caught: ${name}`)
     console.log(`ok  control caught: ${name} (${wrong.different} different, ${wrong.leaked} leaked)`)
   }
+
+  // A database without migration 0343: no loss figure anywhere, and every other figure as it was. Never a made-up 0.
+  state = 11; fill()
+  const query = { startDate: '2026-08-29', endDate: '2026-10-31', granularity: 'day' }, sales = (answer) => JSON.stringify([answer.periodData, answer.totals.revenue_usd, answer.totals.profit_usd, answer.byPayment])
+  const before = await app.get('/analytics', query, ADMIN)
+  db.exec('ALTER TABLE inventory_movements DROP COLUMN removal_kind')
+  const old = await app.get('/analytics', query, ADMIN), report = await app.get('/reports/periods', query, ADMIN)
+  assert.ok(before.lossPeriods.length > 0 && !/removal_loss|after_losses|lossPeriods/.test(JSON.stringify([old, report.rows])), 'no loss figure without the column')
+  assert.equal(sales(old), sales(before))
+  console.log('ok  without migration 0343 the pages answer as before, without losses')
   console.log('PASS test-loss-periods-pure')
 }
 main().catch((error) => { console.error(error); process.exitCode = 1 })
