@@ -185,7 +185,7 @@ runTest('the chrome no longer guesses the last-visited section the body is not s
   // Same input, same answer, for every hub the layer offers.
   for (const [page, ids] of [
     ['sales', ['sales', 'returns', 'fees', 'reports']],
-    ['branches', ['overview', 'products', 'transfers', 'rfid']],
+    ['branches', ['overview', 'rfid']],
     ['contacts', ['customers', 'suppliers', 'delivery', 'duplicates']],
     ['promotions', ['rules', 'discounts', 'loyalty']],
     ['settings', ['settings', 'users', 'backup']],
@@ -196,6 +196,7 @@ runTest('the chrome no longer guesses the last-visited section the body is not s
       assert.equal(resolveChromeSection(page, `/${page}`, `#hub:${page}:${id}`, ids), id, `${page}:${id} follows the route`)
     }
   }
+  assert.equal(resolveChromeSection('branches', '/branches', '#hub:branches:transfers', ['overview', 'rfid']), 'overview', 'the old Transfer address marks the overview')
 })
 
 runTest('Back opens the layer without navigating, so the section it marks is the one you are in', () => {

@@ -39,7 +39,7 @@ import AppSelect, { type AppSelectOption } from '../shared/AppSelect.tsx'
 import { buildProductGroups } from '../../utils/productGrouping.ts'
 import { useTwinDismissals } from '../shared/useTwinDismissalsLoader.ts'
 import { batchDisplayLabel } from '../../utils/batchLabel.ts'
-import { fmtDate } from '../../utils/formatters.ts'
+import { fmtDate, fmtDateOnly } from '../../utils/formatters.ts'
 import { unmergedTwinHint } from '../products/unmergedTwinHint.ts'
 import UnmergedTwinTag from '../products/UnmergedTwinTag.tsx'
 import CalendarDays from 'lucide-react/dist/esm/icons/calendar-days.js'
@@ -217,6 +217,7 @@ type AppContextValue = {
   t: TranslateFunction
   settings?: { language?: string }
   can: (page: string, action: string) => boolean
+  fmtUSD: (value: number) => string
 }
 
 type TransferApi = {
@@ -277,7 +278,7 @@ function normalizeTransferStockRows(stock: unknown): TransferProduct[] {
  * - Surface transfer results through notifications.
  */
 export default function TransferModal({ branches, onClose, onDone, user, notify }: TransferModalProps) {
-  const { t, settings, can } = useApp()
+  const { t, settings, can, fmtUSD } = useApp()
   const { askToConfirm, confirmDialog } = useConfirmDialog(t)
   const canTransferStock = can('branches', 'transfer')
   const transferAuthorityRef = useRef({ allowed: canTransferStock, actorId: String(user?.id) })
@@ -433,6 +434,22 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
   // the whole-branch transfer go through this one shape, so there is exactly
   // one place that actually writes (runPendingTransfer).
   const [pendingTransfer, setPendingTransfer] = useState<PendingTransfer | null>(null)
+
+  // Escape answers no to either question below, and stops there. While the transfer is being sent it does nothing.
+  const questionOpen = Boolean((pendingTransfer && !savedRun) || (discardingRun && (savedRun || retryStorageError)))
+  useEffect(() => {
+    if (!questionOpen) return undefined
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (savingBulk) return
+      setPendingTransfer(null)
+      setDiscardingRun(false)
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [questionOpen, savingBulk])
 
   // S4-21. This modal builds its own chrome instead of using shared/Modal,
   // so it opts into the SAME guard directly -- one mechanism with two entry
@@ -1573,7 +1590,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
               product={picking.product as never}
               choices={picking.rows as never[]}
               t={(key: string) => t(key) || key}
-              fmtUSD={(value: number) => `$${Number(value || 0).toFixed(2)}`}
+              fmtUSD={fmtUSD}
               // A transfer READS from the source branch, so every branch the
               // operation permits stays selectable here; the direction rule
               // is enforced on the two branch selects above and again on the
@@ -1658,7 +1675,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
                           >
                             <span className="font-mono">{batchDisplayLabel({ id: batch.id, lot_code: (batch.lot_code as string) ?? null, received_at: (batch.received_at as string) ?? null, batch_number: (batch.batch_number as number) ?? null }, t('batch') || 'Received date')}</span>
                             <span className="text-xs text-gray-500 dark:text-gray-400">
-                              {batch.expiry_date ? `${t('expires') || 'exp'} ${batch.expiry_date} · ` : ''}
+                              {batch.expiry_date ? `${t('expires') || 'exp'} ${fmtDateOnly(batch.expiry_date)} · ` : ''}
                               {batch.quantity} {selectedProduct.unit}
                             </span>
                           </button>

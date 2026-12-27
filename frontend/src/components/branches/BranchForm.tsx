@@ -11,7 +11,6 @@ import {
 import { isDraftAuthorityCurrent, type DraftAuthority } from '../../utils/draftAuthority.ts'
 import { useFrozenDraftAuthority } from '../../utils/useFrozenDraftAuthority.ts'
 import DraftAuthorityNotice from '../shared/DraftAuthorityNotice.ts'
-import { useModalClose } from '../shared/modalCloseContext.ts'
 import { RequiredMark } from '../shared/fieldMarks.tsx'
 
 // S4-21: the registry key for this form's unsaved work. Exported so the
@@ -120,7 +119,6 @@ export default function BranchForm({ branch, onSave, onClose, draftAuthority }: 
   const savedRef = useRef(false)
   const dirtyRef = useRef(false)
   dirtyRef.current = (dirty || !!restoredDraftRef.current) && !savedRef.current
-  const requestClose = useModalClose(onClose)
   useEffect(() => registerDirtyWork({
     key: branchFormWorkKey(branch.id),
     pageId: 'branches',
@@ -263,7 +261,6 @@ export default function BranchForm({ branch, onSave, onClose, draftAuthority }: 
           <input
             id="branch-default"
             name="branch_default"
-            aria-label="Set branch as default"
             type="checkbox"
             checked={!!form.is_default}
             disabled={!form.is_active}
@@ -280,11 +277,6 @@ export default function BranchForm({ branch, onSave, onClose, draftAuthority }: 
       <div className="sticky bottom-0 -mx-5 -mb-5 flex gap-3 border-t border-gray-200 bg-white px-5 pb-5 pt-4 dark:border-gray-700 dark:bg-gray-800">
         <button className="btn-primary flex-1" type="submit" disabled={saving || !authorityCurrent}>
           {saving ? t('saving') : (t('save_branch') || 'Save Branch')}
-        </button>
-        {/* Cancel is a dismissal too, so it goes through the modal's guard
-            rather than straight to onClose -- S4-21. */}
-        <button className="btn-secondary" type="button" onClick={requestClose}>
-          {t('cancel')}
         </button>
       </div>
     </form>

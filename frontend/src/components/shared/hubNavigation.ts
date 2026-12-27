@@ -21,7 +21,6 @@ export function getHubDestinations(page: string, access: HubAccess): HubDestinat
   const inventoryChecks = access.canAccessPage ? access.canAccessPage('inventory') : can('inventory_checks')
   const rows: Array<[string, string, string, boolean]> = page === 'branches' ? [
     ['overview', 'overview', 'Overview', can('branches')],
-    ['transfers', 'transfer', 'Transfer', can('branches')],
     ['rfid', 'rfid', 'RFID', can('inventory')],
   ] : page === 'inventory' ? [
     ['products', 'inventory', 'Inventory', inventoryChecks],
@@ -119,8 +118,8 @@ const LEGACY_SECTION_PATHS: Record<string, string> = {
  * guess. The host publishes its choice a tick later (useHubSection's
  * `publish`) and the chrome follows the committed route from then on.
  */
-/** A section that was renamed: the old anchor still opens it (a bookmark, an old link). Inventory's Issues became Tasks (issuing count tasks); the old Issues list is gone. */
-export const LEGACY_SECTION_ANCHORS: Record<string, string> = { 'inventory:issues': 'tasks' }
+/** A section that was renamed or moved: the old anchor still opens it (a bookmark, an old link). Inventory's Issues became Tasks (issuing count tasks); the old Issues list is gone. Branches' Transfer records are part of its overview. */
+export const LEGACY_SECTION_ANCHORS: Record<string, string> = { 'inventory:issues': 'tasks', 'branches:transfers': 'overview' }
 
 export function resolveChromeSection(page: string, pathname: string, hash: string, allowed: readonly string[]): string {
   const prefix = `#hub:${page}:`
