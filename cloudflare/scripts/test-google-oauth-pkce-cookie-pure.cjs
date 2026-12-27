@@ -59,6 +59,7 @@ const COOKIE = 'bos_google_pkce'
 let db
 let kv
 let sessionsCreated
+let sessionLengths
 let googleCalls
 let googleSubject
 const sessionsByToken = { 'tok-cashier': { id: 2, username: 'cashier' } }
@@ -76,7 +77,7 @@ const authRoute = load('routes/auth.ts', {
   '../lib/requestBodyGuard': credentialGuardPassThrough,
   '../lib/db': { getDb: (env) => env.DB },
   '../lib/auth': {
-    createSession: async (_env, userId) => { sessionsCreated.push(userId); return { token: 't', expiresAt: new Date(Date.now() + 1e6).toISOString() } },
+    createSession: async (_env, userId, options) => { sessionsCreated.push(userId); sessionLengths.push(options.sessionDuration); return { token: 't', expiresAt: new Date(Date.now() + 1e6).toISOString() } },
     setSessionCookie: () => {}, clearSessionCookie: () => {}, hasSessionCookie: () => false,
     revokeSession: noop, revokeUserSessions: noop,
     getSessionUser: async (c) => sessionFromCookie(c),
@@ -150,6 +151,7 @@ function reset() {
   db = openDb([SCHEMA])
   kv = new Map()
   sessionsCreated = []
+  sessionLengths = []
   googleCalls = []
   googleSubject = 'g-cashier'
   db.prepare(`INSERT INTO users(id,username,name,password,google_subject) VALUES
@@ -167,10 +169,10 @@ const pkceSetCookie = (res) => setCookies(res).find((line) => line.startsWith(`$
 // test user is always the cashier); see test-google-link-profile-pure.cjs.
 const linkPassword = (mode) => (mode === 'link' ? { currentPassword: 'cashier-pass' } : {})
 
-async function start(mode, sessionToken) {
+async function start(mode, sessionToken, extra = {}) {
   const headers = { 'Content-Type': 'application/json' }
   if (sessionToken) headers.Cookie = `bos_session=${sessionToken}`
-  const res = await authRoute.request('/oauth/start', { method: 'POST', headers, body: JSON.stringify({ mode, ...linkPassword(mode) }) }, env(), ctx)
+  const res = await authRoute.request('/oauth/start', { method: 'POST', headers, body: JSON.stringify({ mode, ...linkPassword(mode), ...extra }) }, env(), ctx)
   const body = await res.json()
   const state = body.url ? new URL(body.url).searchParams.get('state') : null
   const line = pkceSetCookie(res)
@@ -240,6 +242,10 @@ async function check(name, fn) {
     assert.ok(token, 'the code was redeemed')
     assert.equal(token.body.code_verifier, decodeURIComponent(started.cookieValue).split('.')[1])
     assert.deepEqual(sessionsCreated, [3])
+    assert.deepEqual(sessionLengths, [undefined], 'a page from before sends no length: the default, as for a password')
+    const chosen = await start('login', null, { sessionDuration: 'session' })
+    await callback(chosen.state, { pkce: chosen.cookieValue })
+    assert.deepEqual(sessionLengths, [undefined, 'session'], 'a Google sign-in lasts as long as this device chose')
     assertCleared(done.cleared)
   })
 

@@ -55,6 +55,8 @@ export type OauthStatePayload = {
   // See lib/deviceTrust.ts and the callback's device-trust check.
   deviceId?: string | null
   deviceName?: string | null
+  /** The length of the sign-in chosen on this device, as POST /login gets it. */
+  sessionDuration?: string | null
 }
 
 function trim(value: unknown): string {
@@ -261,7 +263,7 @@ export function getGoogleLoginPublicConfig(env: Env) {
 
 export async function buildGoogleOauthStartUrl(
   env: Env,
-  options: { mode?: string; organization?: string; currentUserId?: number | null; returnTo?: string; deviceId?: string | null; deviceName?: string | null },
+  options: { mode?: string; organization?: string; currentUserId?: number | null; returnTo?: string; deviceId?: string | null; deviceName?: string | null; sessionDuration?: string | null },
 ): Promise<{ success: boolean; error?: string; url?: string; mode?: string; pkceBinding?: string }> {
   const clientId = trim(env.GOOGLE_LOGIN_CLIENT_ID)
   if (!clientId) return { success: false, error: 'Google login client ID is not configured.' }
@@ -283,6 +285,7 @@ export async function buildGoogleOauthStartUrl(
     createdAt: Date.now(),
     deviceId: trim(options.deviceId) || null,
     deviceName: trim(options.deviceName) || null,
+    sessionDuration: trim(options.sessionDuration).slice(0, 20) || null,
   })
   await env.CACHE.put(oauthStateKey(nonce), state.split('.')[1], { expirationTtl: OAUTH_STATE_TTL_SECONDS })
   const url = new URL(GOOGLE_AUTH_URL)

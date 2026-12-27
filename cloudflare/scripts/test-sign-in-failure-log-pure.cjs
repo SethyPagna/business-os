@@ -43,6 +43,8 @@ const tryLogin = async (h, username, extra = {}, request = {}) => {
   return res
 }
 const allText = (h) => JSON.stringify(h.raw.prepare('SELECT * FROM audit_logs').all({}))
+const everyTable = (h) => h.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all({})
+  .map(({ name }) => JSON.stringify(h.raw.prepare(`SELECT * FROM "${name}"`).all({}))).join('\n').toLowerCase()
 
 let failures = 0
 async function check(name, fn) {
@@ -114,10 +116,11 @@ async function check(name, fn) {
     assert.equal(lines(h).length, 0)
   })
 
-  await check('no password, no code and no password typed as a name reaches the history', async () => {
+  await check('no password, no code and no password typed as a name reaches the history or any other table', async () => {
     const h = harness()
     await tryLogin(h, 'dara')
     await tryLogin(h, WRONG)
+    await h.request('/password-reset/admin-request', 'POST', { identifier: WRONG })
     const first = await h.request('/login', 'POST', { username: 'sokha', password: 'right-password' })
     assert.equal(first.body.otpRequired, true)
     const wrongCode = (await h.codeAt(OTP_SECRET, 500))
@@ -126,11 +129,28 @@ async function check(name, fn) {
     assert.equal(second.status, 401)
     const text = allText(h)
     for (const secret of [WRONG, 'right-password', wrongCode, first.body.otpChallenge]) assert.ok(!text.includes(secret), 'a secret was stored')
+    assert.ok(!everyTable(h).includes(WRONG.toLowerCase()), 'the wait and the limits keep a fingerprint, not the text')
     const code = lines(h).find((line) => line.entity_id === '802')
     assert.ok(code, 'a wrong code after a right password is a failed sign-in too')
     assert.equal(code.parsed.wrong_code, 1)
     assert.equal(code.parsed.wrong_password, 0)
     assert.equal(code.device_name, 'Edge on Windows')
+  })
+
+  await check('a two-step secret from before the encryption key is encrypted by the first right code, and goes on working', async () => {
+    const h = harness({})
+    const stored = () => h.raw.prepare('SELECT otp_secret FROM users WHERE id = 802').get({}).otp_secret
+    const enter = async (at) => {
+      const first = await h.request('/login', 'POST', { username: 'sokha', password: 'right-password' })
+      return h.request('/otp/verify', 'POST', { userId: 802, token: await h.codeAt(OTP_SECRET, at), otpChallenge: first.body.otpChallenge })
+    }
+    assert.equal((await enter(500)).status, 401)
+    assert.equal(stored(), OTP_SECRET, 'a wrong code changes nothing')
+    assert.equal((await enter(0)).status, 200)
+    const locked = stored()
+    assert.ok(!locked.includes(OTP_SECRET))
+    assert.equal((await enter(1)).status, 200, 'the next code is still right')
+    assert.equal(stored(), locked, 'encrypted once')
   })
 
   await check('an account that is turned off is named as such, and answers as an unknown name does', async () => {

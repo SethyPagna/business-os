@@ -188,6 +188,7 @@ const authRoute = load('routes/auth.ts', {
     getLoginLockoutState: async () => ({ locked: false }),
     clearLoginLockout: noop,
     userIdLockoutKey: (id) => `uid:${id}`,
+    typedNameKey: async (_env, typed) => `~${typed}`,
     perNetworkLockoutKey: (key, ip) => `${key}@${ip}`,
     worstLockoutState: (...states) => states[0] || { locked: false },
   },

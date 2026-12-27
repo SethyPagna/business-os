@@ -25,6 +25,15 @@ function lockoutKey(username: string): string {
   return String(username || '').trim().toLowerCase()
 }
 
+// A person can type the password into the name box by mistake, so no table keeps what was typed: the key is its fingerprint, made
+// with this deployment's own secret (a plain one of a short password could be guessed back).
+export async function typedNameKey(env: Env, typed: string): Promise<string> {
+  const text = new TextEncoder()
+  const key = await crypto.subtle.importKey('raw', text.encode(`typed-name:${env.APP_ENCRYPTION_KEY || ''}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const digest = new Uint8Array(await crypto.subtle.sign('HMAC', key, text.encode(lockoutKey(typed))))
+  return `~${[...digest.subarray(0, 16)].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`
+}
+
 // The typed-identifier key above gives every alias of one account (its
 // username in any case, its email, its phone, its display name) a bucket of
 // its own, so an attacker rotating aliases got 5 free guesses per alias. Once

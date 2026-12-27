@@ -7,7 +7,7 @@ import type { SessionUser } from '../lib/auth'
 import { issuePasswordResetLink, consumePasswordResetLink, normalizeEmail, isEmailConfigured } from '../lib/verification'
 import { audit } from '../lib/audit'
 import { storedOrganizationStillOwns } from '../lib/offlineSaleOwnership'
-import { encryptSecret, decryptSecret, MissingEncryptionKeyError } from '../lib/secretCrypto'
+import { encryptSecret, decryptSecret, upgradeLegacySecret, MissingEncryptionKeyError } from '../lib/secretCrypto'
 import { generateTotpSecret, verifyTotpStep } from '../lib/totp'
 import { isOtpStepReplayed, markOtpStepUsed } from '../lib/otpReplay'
 import { isAdminControlUser } from '../lib/permissions'
@@ -21,7 +21,7 @@ import { requireJsonSameOriginCredentialPost } from '../lib/requestBodyGuard'
 // The OTP login-challenge binding -- see lib/otpChallenge.ts's comment for
 // the Part-77 finding it closes.
 import { issueOtpChallenge, isLiveOtpChallenge, consumeOtpChallenge } from '../lib/otpChallenge'
-import { recordFailedLogin, getLoginLockoutState, clearLoginLockout, otpLockoutKey, userIdLockoutKey, worstLockoutState, perNetworkLockoutKey } from '../lib/loginLockout'
+import { recordFailedLogin, getLoginLockoutState, clearLoginLockout, otpLockoutKey, userIdLockoutKey, worstLockoutState, perNetworkLockoutKey, typedNameKey } from '../lib/loginLockout'
 import { recordFailedSignIn, type FailedSignIn } from '../lib/signInFailureLog'
 import { requiresDeviceApproval, checkDeviceTrust, type DeviceTrustWaitUntil } from '../lib/deviceTrust'
 import { adoptSessionDeviceCookie, isCookieVerifiedDevice, issueDeviceTicket, pinDeviceAfterGate, readDeviceTicket, resolveDeviceId } from '../lib/deviceCookie'
@@ -243,7 +243,8 @@ app.post('/login', async (c) => {
   // since that window resets on its own and doesn't escalate the wait.
   // Checked before the DB credential lookup for the same reason as the IP
   // limit above -- a locked account shouldn't get a password compare at all.
-  const typedLockoutKey = perNetworkLockoutKey(body.username, ip)
+  const typedKey = await typedNameKey(c.env, body.username)
+  const typedLockoutKey = perNetworkLockoutKey(typedKey, ip)
   const lockoutState = await getLoginLockoutState(c.env, typedLockoutKey)
   // Before any account is looked up or written: every identifier gets the same answer.
   if (lockoutState.moving) return c.json(MOVE_REFUSAL, 503)
@@ -314,7 +315,7 @@ app.post('/login', async (c) => {
     if (candidates && candidates.length === 1) user = candidates[0]
   }
 
-  const userLimitKey = `user:${body.username.trim().toLowerCase()}@${network}`
+  const userLimitKey = `user:${typedKey}@${network}`
   const userLimit = await peekRateLimit(c.env, 'auth:login_user', userLimitKey, LOGIN_USER_LIMIT_MAX, LOGIN_USER_LIMIT_WINDOW_MS)
   if (!userLimit.allowed) {
     return c.json({ error: 'Too many login attempts for this account. Please try again later.', code: 'login_rate_limited_account' }, 429)
@@ -744,7 +745,7 @@ app.post('/password-reset/admin-request', async (c) => {
   const ip = getClientIp(c.req.raw)
   const ipLimit = await checkRateLimit(c.env, 'auth:password_reset_admin_ip', clientNetworkKey(ip), ADMIN_RESET_REQUEST_IP_MAX, ADMIN_RESET_REQUEST_WINDOW_MS)
   if (!ipLimit.allowed) return c.json(ADMIN_RESET_REQUEST_RESPONSE)
-  const identifierLimit = await checkRateLimit(c.env, 'auth:password_reset_admin_identifier', identifier.toLowerCase(), ADMIN_RESET_REQUEST_IDENTIFIER_MAX, ADMIN_RESET_REQUEST_WINDOW_MS)
+  const identifierLimit = await checkRateLimit(c.env, 'auth:password_reset_admin_identifier', await typedNameKey(c.env, identifier), ADMIN_RESET_REQUEST_IDENTIFIER_MAX, ADMIN_RESET_REQUEST_WINDOW_MS)
   if (!identifierLimit.allowed) return c.json(ADMIN_RESET_REQUEST_RESPONSE)
 
   const db = getDb(c.env)
@@ -850,6 +851,15 @@ app.get('/otp/status/:id', requireAuth, async (c) => {
   return c.json({ otpEnabled: !!target.otp_enabled })
 })
 
+// A two-step secret stored before the shop had its encryption key is readable in the database. The first right code encrypts it;
+// the sign-in never waits on that or fails with it.
+async function lockLegacyOtpSecret(env: Env, userId: number, stored: string): Promise<void> {
+  try {
+    const locked = await upgradeLegacySecret(stored, env.APP_ENCRYPTION_KEY)
+    if (locked) await getDb(env).prepare('UPDATE users SET otp_secret = @locked WHERE id = @id AND otp_secret = @stored').run({ locked, id: userId, stored })
+  } catch (error) { console.warn('[auth] a two-step secret stays as it was', String((error as Error)?.message || error).slice(0, 160)) }
+}
+
 // POST /api/auth/otp/verify -- second step of login for OTP-enabled
 // accounts. Public (no session yet), so it's rate-limited both per-IP and
 // per-target-user, same two-bucket shape as backend/src/routes/auth.ts.
@@ -896,7 +906,7 @@ app.post('/otp/verify', async (c) => {
   // counts like a wrong password, and a locked account waits here too. Also
   // keyed on the account id (P2-1), the key every sign-in alias shares. Both
   // are scoped to this network like /login (S-auth4d).
-  const usernameLockoutKey = perNetworkLockoutKey(user.username, ip)
+  const usernameLockoutKey = perNetworkLockoutKey(await typedNameKey(c.env, user.username), ip)
   const accountLockoutKey = perNetworkLockoutKey(userIdLockoutKey(user.id), ip)
   // A right password clears the two above; the codes keep a count that only a finished sign-in clears.
   const codeLockoutKey = perNetworkLockoutKey(otpLockoutKey(user.id), ip)
@@ -981,6 +991,7 @@ app.post('/otp/verify', async (c) => {
   await clearLoginLockout(c.env, codeLockoutKey)
   await markOtpStepUsed(c.env, user.id, matchedStep as number)
   await consumeOtpChallenge(c.env, body.otpChallenge)
+  await lockLegacyOtpSecret(c.env, user.id, user.otp_secret)
   await audit(c.env, user.id, user.username, 'login', 'user', user.id, { username: user.username, method: 'otp' })
 
   const session = await createSession(c.env, user.id, {
@@ -1392,7 +1403,7 @@ async function updateLocalUserGoogleIdentity(env: Env, userId: number, googleUse
 // cannot link at all -- this route is not behind requireAuth, so that gate
 // is repeated here and at the callback.
 app.post('/oauth/start', async (c) => {
-  const body = await c.req.json<{ provider?: string; mode?: string; organization?: string; redirectTo?: string; deviceId?: string; deviceName?: string; currentPassword?: string }>().catch(() => ({} as Record<string, string>))
+  const body = await c.req.json<{ provider?: string; mode?: string; organization?: string; redirectTo?: string; deviceId?: string; deviceName?: string; sessionDuration?: string; currentPassword?: string }>().catch(() => ({} as Record<string, string>))
   if (trim(body.provider || 'google').toLowerCase() !== 'google') {
     return c.json({ error: 'Only Google login is supported.' }, 400)
   }
@@ -1433,6 +1444,7 @@ app.post('/oauth/start', async (c) => {
     // from any unrecognized device/browser with no approval step.
     deviceId: body.deviceId,
     deviceName: body.deviceName,
+    sessionDuration: body.sessionDuration,
   })
   if (!result.success) return c.json({ error: result.error || 'Failed to start OAuth flow' }, 400)
   // The PKCE verifier stays with this browser (HttpOnly cookie), never in `state`.
@@ -1658,7 +1670,7 @@ app.get('/oauth/callback', async (c) => {
       } else {
         const synced = await updateLocalUserGoogleIdentity(c.env, localUser.id, googleUser)
         await audit(c.env, synced.id, synced.username, 'login', 'user', synced.id, { method: 'google', email: googleUser.email, google_subject: googleSubject })
-        const session = await createSession(c.env, synced.id, { deviceName: statePayload.deviceName || 'Google OAuth', deviceId: oauthDeviceId, shopDeviceId: oauthShopDeviceId, userAgent: c.req.header('user-agent') || undefined, ip: c.req.header('cf-connecting-ip') || undefined })
+        const session = await createSession(c.env, synced.id, { sessionDuration: statePayload.sessionDuration || undefined, deviceName: statePayload.deviceName || 'Google OAuth', deviceId: oauthDeviceId, shopDeviceId: oauthShopDeviceId, userAgent: c.req.header('user-agent') || undefined, ip: c.req.header('cf-connecting-ip') || undefined })
         setSessionCookie(c, session.token, session.expiresAt)
         callbackPayload = { success: true, provider: 'google', user: { ...buildUserPayload(synced), must_change_password: (await accountMustChangePassword(c.env, synced.id)) ? 1 : 0 }, sessionExpiresAt: session.expiresAt, authMode: 'cookie', ...(requiresDeviceApproval(localUser) ? { deviceId: oauthDeviceId } : {}) }
       }
