@@ -52,6 +52,20 @@ function cancelPending(pending: PendingConfirm | null) {
   pending?.resolve(false)
 }
 
+// Escape answers no to the newest question. Here, not in ConfirmDialog: the dialog sits in app-shared, which the public catalog loads; this hook is admin-only.
+// One listener, on window, added when this file loads (App.tsx imports it): the first node a key reaches, and ahead of every window that opens later. It stops
+// the key there; a window that asked and listens for Escape itself would close under its own question.
+const openQuestions: Array<() => void> = []
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', (event) => {
+    const answerNo = openQuestions.at(-1)
+    if (!answerNo || event.key !== 'Escape' || event.defaultPrevented) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    answerNo()
+  }, true)
+}
+
 export function useConfirmDialog(t?: Translate) {
   // A host that passes no t still gets Cancel/Confirm in the operator's language.
   const appT = (useAppHook() as { t?: Translate }).t
@@ -114,22 +128,13 @@ export function useConfirmDialog(t?: Translate) {
     pendingRef.current = null
   }, [])
 
-  // Escape answers no. Here, not in ConfirmDialog: the dialog sits in
-  // app-shared, which the public catalog loads; this hook is admin-only.
-  // On the way down, and it stops there: the window that asked listens on the document too and would close under the question.
   const open = pending !== null
   useEffect(() => {
     if (!open) return undefined
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      event.stopPropagation()
-      // Mid-attempt the write may still commit, so Escape must not report "cancelled" (the X and Cancel are disabled too).
-      if (workingRef.current) return
-      settle(false)
-    }
-    document.addEventListener('keydown', onKeyDown, true)
-    return () => document.removeEventListener('keydown', onKeyDown, true)
+    // Mid-attempt the write may still commit, so Escape must not report "cancelled" (the X and Cancel are disabled too).
+    const answerNo = () => { if (!workingRef.current) settle(false) }
+    openQuestions.push(answerNo)
+    return () => { openQuestions.splice(openQuestions.indexOf(answerNo), 1) }
   }, [open, settle])
 
   const submitPassword = async () => {

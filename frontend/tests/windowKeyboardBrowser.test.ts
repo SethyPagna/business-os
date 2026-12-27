@@ -65,7 +65,7 @@ assert.deepEqual(drawn.filter(({ name, mayHoldField }) => mayHoldField && !NOTHI
   'every window that can hold a field rises above a phone keyboard')
 
 const fixture = String.raw`
-  import React, { useRef, useState } from 'react'
+  import React, { useEffect, useRef, useState } from 'react'
   import { createRoot } from 'react-dom/client'
   import { AppContext, FALLBACK_APP_CONTEXT } from '/src/app/AppContextCore.tsx'
   import Modal from '/src/components/shared/Modal.tsx'
@@ -86,8 +86,10 @@ const fixture = String.raw`
     const area = useRef(null)
     useInert(area, locked)
     const [form, setForm] = useState('')
-    window.__lock = setLocked; window.__type = setTyping; window.__form = setForm
+    const [own, setOwn] = useState('')
+    window.__lock = setLocked; window.__type = setTyping; window.__form = setForm; window.__own = setOwn
     return <>
+      {own ? <OwnWindow node={own === 'window' ? window : document} onClose={() => setOwn('')} onAsk={async () => { window.__answer = await askToConfirm({ title: 'Question', message: 'Sure?' }) }} /> : null}
       {form === 'customer' ? <QuickAddModal title="Add customer" formValue="" t={t} onSave={() => {}} onClose={() => setForm('')}><input data-typed /></QuickAddModal> : null}
       {form === 'account' ? <PortalSheet label="Account" copy={(key, fallback) => fallback || key} onClose={() => setForm('')}><input data-typed /><div style={{ height: 900 }} /><button type="button">Save</button></PortalSheet> : null}
       <div ref={area}><button type="button" data-area onClick={() => { window.__presses += 1 }} style={{ position: 'fixed', top: 4, left: 4, zIndex: 9999 }}>Area</button></div>
@@ -95,6 +97,15 @@ const fixture = String.raw`
       {confirmDialog}
       {typing ? <div className="modal-viewport-safe fixed inset-0 z-[1090] flex items-end p-4"><KeyboardRoom /><div className="modal-panel-safe w-full bg-white" data-sheet><input data-field /></div></div> : null}
     </>
+  }
+  // A window that answers Escape itself, on the way down: the sale window on document, the stock session's option sheet on window.
+  function OwnWindow({ node, onClose, onAsk }) {
+    useEffect(() => {
+      const onKeyDown = event => { if (event.key !== 'Escape') return; event.preventDefault(); event.stopImmediatePropagation(); onClose() }
+      node.addEventListener('keydown', onKeyDown, true)
+      return () => node.removeEventListener('keydown', onKeyDown, true)
+    }, [])
+    return <div data-own style={{ position: 'fixed', top: 60, left: 4 }}><button type="button" data-own-ask onClick={onAsk}>Ask from here</button></div>
   }
   createRoot(document.getElementById('root')).render(<AppContext.Provider value={{ ...FALLBACK_APP_CONTEXT, t }}><Fixture /></AppContext.Provider>)
 `
@@ -111,6 +122,19 @@ await browser.run('PASS windows and the keyboard: Escape answers the question fi
   assert.equal(await browser.evaluate('window.__answer'), false, 'with no')
   await browser.press('Escape'); await browser.pause(200)
   assert.deepEqual(await dialogs(), [], 'the next one closes the window')
+
+  // The same for a window that catches Escape on the way down: "Discard retry" asked from the sale window closed the window under it.
+  for (const node of ['document', 'window']) {
+    const shown = () => browser.evaluate<[boolean, boolean]>("[Boolean(document.querySelector('[data-own]')), Array.from(document.querySelectorAll('[role=dialog]')).some(dialog => dialog.textContent.includes('Sure?'))]")
+    await browser.evaluate(`(window.__answer = null, window.__own(${JSON.stringify(node)}), true)`); await browser.pause(150)
+    await browser.mouseClick('[data-own-ask]'); await browser.pause(200)
+    assert.deepEqual(await shown(), [true, true], `control (${node}): the question stands over the window`)
+    await browser.press('Escape'); await browser.pause(200)
+    assert.deepEqual(await shown(), [true, false], `${node}: Escape answers the question and leaves the window`)
+    assert.equal(await browser.evaluate('window.__answer'), false)
+    await browser.press('Escape'); await browser.pause(200)
+    assert.deepEqual(await shown(), [false, false], `${node}: the next one is the window's own`)
+  }
 
   await browser.mouseClick('[data-area]')
   assert.equal(await browser.evaluate('window.__presses'), 1, 'control: the area answers a press')
