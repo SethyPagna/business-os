@@ -381,6 +381,8 @@ const DYNAMIC_WRITERS = [
   { file: 'routes/actionHistory.ts', entity: "existing.entity || 'action_history'", action: '{action_redo|action_undo}', cls: 'undo/redo of the history row\'s own entity', kept: 'by-entity',
     pairs: ['action_history', 'product', 'sale', 'return', 'stock_transfer', 'fee', 'branch', 'customer', 'supplier', 'delivery_contact', 'category', 'unit']
       .flatMap((entity) => [[entity, 'action_undo'], [entity, 'action_redo']]) },
+  { file: 'lib/importEngine.ts', entity: 'CONTACT_IMPORT_AUDIT_ENTITY[table]', action: "'update'", cls: 'contact edits by a file (they carry the replaced note)', kept: true,
+    pairs: [['customer', 'update'], ['supplier', 'update'], ['delivery_contact', 'update']] },
   { file: 'routes/contacts.ts', entity: 'config.entity', action: "'create'", cls: 'contact edits', kept: false, pairs: [['customer', 'create'], ['supplier', 'create'], ['delivery_contact', 'create']] },
   { file: 'routes/contacts.ts', entity: 'config.entity', action: "'update'", cls: 'contact edits (they carry the replaced note)', kept: true, pairs: [['customer', 'update'], ['supplier', 'update'], ['delivery_contact', 'update']] },
   { file: 'routes/contacts.ts', entity: 'config.entity', action: "'delete'", cls: 'contact edits (they carry the removed note)', kept: true, pairs: [['customer', 'delete'], ['supplier', 'delete'], ['delivery_contact', 'delete']] },

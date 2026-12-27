@@ -63,6 +63,19 @@ async function main() {
     assert.equal(free.status, 200, free.text)
     console.log('PASS a variant at 0 dollars and 0 riel is saved')
   })
+  await world.run(async () => {
+    // Four products, selling and wholesale riel together: a product is left out only when nothing of it changes.
+    const ids = []
+    for (const [index, name] of ['One', 'Two', 'Three', 'Four'].entries()) ids.push(await make(name, `885000000050${index}`))
+    const set = (id, usd, wholesale) => world.raw.prepare('UPDATE products SET selling_price_usd = ?, wholesale_price_usd = ?, wholesale_price_khr = 0 WHERE id = ?').run(usd, wholesale, id)
+    set(ids[0], 5, 4); set(ids[1], 5, 0); set(ids[2], 5, 0); set(ids[3], 0, 0)
+    const body = { direction: 'increase', amount: 500, fields: ['selling_price_khr', 'wholesale_price_khr'], client_request_id: 'riel_skip_request_4' }
+    const preview = await world.send('POST', '/api/products/bulk-price-adjust', { ...body, preview: true })
+    assert.deepEqual([preview.json.count, preview.json.skipped], [3, 1], preview.text)
+    const done = await world.send('POST', '/api/products/bulk-price-adjust', body)
+    assert.deepEqual([done.json.changed, done.json.skipped], [3, 1], done.text)
+    console.log('PASS products left out are counted as products, not fields')
+  })
   world.dispose()
 }
 main().catch((error) => { console.error(error); process.exit(1) })

@@ -91,7 +91,7 @@ function database() {
 }
 
 // Real pure arithmetic from lib/shiftReconciliation.ts; D1 halves stubbed.
-const recon = loadReal('lib/shiftReconciliation.ts', {
+const recon = loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
   './db': { getDb: () => { throw new Error('no database reads in this fixture') } },
   './salesAnalytics': { deliveryActualCostExpr: () => '0', shiftWindowWhere: () => ({ clauses: ['1=1'], params: {} }) },
   './nativeSaleChange': { resolveStoredNativeSaleChange: () => ({ kind: 'none', usd: 0, khr: 0 }) },

@@ -136,9 +136,12 @@ check('returns.ts POST /: one set-based snapshot preserves branch/batch identiti
   } finally { db.close() }
 })
 
-// --- batches.ts: the three remaining awaited audits deferred into waitUntil --
+// --- batches.ts: the history of a lot edit rides in the edit's own batch (no round trip of its own, and never lost); the two others are deferred into waitUntil --
+check('batches.ts: the batch_update history row is a statement of the edit\'s own batch', () => {
+  assert.match(batchesSource, /const history = buildAuditStatement\(user\?\.id \?\? null, actorSnapshot\(user\), 'batch_update'/)
+  assert.match(batchesSource, /const updateStatements = \[\s*\{ sql: updateSql, params \},\s*history,/)
+})
 const batchAuditActions = [
-  ['batch_update', /c\.executionCtx\.waitUntil\(Promise\.all\(\[\s*audit\(c\.env, user\?\.id \?\? null, actorSnapshot\(user\), 'batch_update'/],
   ['batch_quantity_correction', /c\.executionCtx\.waitUntil\(Promise\.all\(\[\s*audit\(c\.env, user\?\.id \?\? null, actorSnapshot\(user\), 'batch_quantity_correction'/],
   ['batch_deactivate', /c\.executionCtx\.waitUntil\(Promise\.all\(\[\s*audit\(c\.env, user\?\.id \?\? null, actorSnapshot\(user\), 'batch_deactivate'/],
 ]

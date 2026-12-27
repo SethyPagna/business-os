@@ -98,6 +98,7 @@ const fixture = String.raw`
     return <>
       {own ? <OwnWindow node={own === 'window' ? window : document} onClose={() => setOwn('')} onAsk={async () => { window.__answer = await askToConfirm({ title: 'Question', message: 'Sure?' }) }} /> : null}
       {form === 'customer' ? <QuickAddModal title="Add customer" formValue="" t={t} onSave={() => {}} onClose={() => setForm('')}><input data-typed /></QuickAddModal> : null}
+      {form === 'fields' ? <QuickAddModal title="Add customer" formValue="" t={t} onSave={() => {}} onClose={() => setForm('')}>{['Name', 'Phone', 'Address', 'Member', 'Note'].map(name => <div key={name}><label className="mb-1 block text-xs">{name}</label><input className="input" data-one-of-five /></div>)}</QuickAddModal> : null}
       {form === 'words' ? <><KeyboardRoom /><ProductDescriptionDetailModal productName="Serum" description={words} onClose={() => setForm('')} t={t} /></> : null}
       {form === 'account' ?<PortalSheet label="Account" copy={(key, fallback) => fallback || key} onClose={() => setForm('')}><input data-typed /><div style={{ height: 900 }} /><button type="button">Save</button></PortalSheet> : null}
       <div ref={area}><button type="button" data-area onClick={() => { window.__presses += 1 }} style={{ position: 'fixed', top: 4, left: 4, zIndex: 9999 }}>Area</button></div>
@@ -190,4 +191,32 @@ await browser.run('PASS windows and the keyboard: Escape answers the question fi
   await browser.evaluate("window.__form('words')"); await browser.pause(250)
   const closeButton = await browser.evaluate<{ top: number; bottom: number }>("(() => { const box = document.querySelector('.window-close-room .window-close').getBoundingClientRect(); return { top: box.top, bottom: box.bottom } })()")
   assert.ok(closeButton.top >= 0 && closeButton.bottom <= 460, `the X of the product description is in sight (${JSON.stringify(closeButton)})`)
+
+  // Add customer with the keyboard open: the field that takes the focus is whole and in sight, with its name. Held sideways the Save row covered it; upright a
+  // field low in the list came to rest under that row (review of release 45).
+  for (const [width, height, keyboard] of [[667, 375, 200], [844, 390, 209], [320, 568, 253]]) {
+    await browser.open(width, `size=${width}`, "document.querySelector('[data-ask]')", height)
+    await browser.press('Escape'); await browser.pause(200)
+    assert.deepEqual(await dialogs(), [], 'control: the window of the first part is closed, nothing lies over Add customer')
+    await browser.evaluate("window.__form('fields')"); await browser.pause(250)
+    await visible(height - keyboard)
+    const hidden: string[] = []
+    for (let n = 0; n < 5; n += 1) {
+      // Not covered: at its upper and lower edge the field itself is what a finger would touch.
+      const seen = await browser.evaluate<string>(`(() => {
+        const field = document.querySelectorAll('[data-one-of-five]')[${n}]; field.focus()
+        const box = field.getBoundingClientRect(), hit = y => document.elementFromPoint(box.left + 30, y) === field
+        const over = [box.top + 2, box.bottom - 2].filter(y => !hit(y)).map(y => document.elementFromPoint(box.left + 30, y)?.textContent.trim().slice(0, 20) || 'nothing')
+        const name = field.previousElementSibling, named = name.getBoundingClientRect()
+        if (document.elementFromPoint(named.left + 10, named.top + named.height / 2) !== name) over.push('its name is hidden')
+        return !over.length && box.bottom <= ${height - keyboard} ? '' : Math.round(box.top) + '..' + Math.round(box.bottom) + ' under ' + over.join(', ')
+      })()`)
+      if (seen) hidden.push(`field ${n + 1} (${seen})`)
+    }
+    assert.deepEqual(hidden, [], `${width}x${height}, keyboard ${keyboard}: every field is whole and in sight with its name when it takes the focus`)
+    const cross = await browser.evaluate<number>("document.querySelector('.window-close-room .window-close').getBoundingClientRect().top")
+    assert.ok(cross >= 0, `${width}x${height}: the X is whole (${cross})`)
+    const saveBottom = await save()
+    assert.ok(saveBottom <= height - keyboard, `${width}x${height}: Save can be brought into sight (${saveBottom})`)
+  }
 })
