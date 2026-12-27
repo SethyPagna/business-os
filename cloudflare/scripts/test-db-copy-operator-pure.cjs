@@ -10,13 +10,58 @@
 //     writes work there, and the old database stays locked.
 //  6. abort before the switch lifts the lock and stops the job.
 //  7. No answer or log line carries the address or the token, also when Turso answers with them in an error.
-//  8. begin is refused while a shift is open or anyone but the acting user was seen lately, in both directions.
+//  8. begin is refused while a shift is open or anybody was seen lately, in both directions.
+// Checks that need a finished copy start from one, made once: its world is set back to that moment for each of them.
 // Run: node scripts/test-db-copy-operator-pure.cjs
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const util = require('node:util')
-const { DatabaseSync } = require('node:sqlite')
+const sqlite = require('node:sqlite')
+
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'db-copy-operator-'))
+process.on('exit', () => { try { fs.rmSync(scratch, { recursive: true, force: true }) } catch { /* a file still open */ } })
+const Real = sqlite.DatabaseSync
+let rewinds = 0
+/** A database that can be set to a kept copy, under the hands of whoever holds it. */
+class Rewindable {
+  constructor(...args) { this.inner = new Real(...args) }
+  prepare(sql) {
+    let on = null
+    let statement = null
+    const settings = []
+    const current = () => {
+      if (on !== this.inner) {
+        on = this.inner
+        statement = on.prepare(sql)
+        for (const [method, args] of settings) statement[method](...args)
+      }
+      return statement
+    }
+    current()
+    return new Proxy({}, { get: (_, method) => (...args) => {
+      if (String(method).startsWith('set')) settings.push([method, args])
+      return current()[method](...args)
+    } })
+  }
+  exec(sql) { return this.inner.exec(sql) }
+  get isTransaction() { return this.inner.isTransaction }
+  close() { this.inner.close() }
+  keep(file) { return sqlite.backup(this.inner, file) }
+  rewind(file) {
+    const own = path.join(scratch, `rewound-${rewinds += 1}.sqlite`)
+    fs.copyFileSync(file, own)
+    this.inner.close()
+    if (this.own) fs.rmSync(this.own, { force: true })
+    this.own = own
+    this.inner = new Real(own)
+    this.inner.exec('PRAGMA synchronous = OFF')
+  }
+}
+// Set before the harness is loaded, which takes the class as it is then.
+sqlite.DatabaseSync = Rewindable
+const { DatabaseSync } = sqlite
 const { bootBackendWorld, d1Over, ORIGIN, TURSO, ROOT } = require('./harness/db_backend_world.cjs')
 
 const OPERATOR = 'operator-token-for-the-copy-0123456789abcdef'
@@ -392,11 +437,45 @@ const unreachable = (world) => {
 }
 const refusalOf = async (world, action, body) => (await world.operator(action, body)).json.refusal
 
+/** An empty KV cache, as a fresh world has. */
+function emptyCache() {
+  const store = new Map()
+  return {
+    async get(key, type) { const value = store.get(key); return value === undefined ? null : type === 'json' || type?.type === 'json' ? JSON.parse(value) : value },
+    async put(key, value) { store.set(key, String(value)) },
+    async delete(key) { store.delete(key) },
+    async list({ prefix = '' } = {}) { return { keys: [...store.keys()].filter((key) => key.startsWith(prefix)).map((name) => ({ name })), list_complete: true } },
+  }
+}
+
+/** The one finished copy: its world, the two databases as they were then, and what else a check may have changed. */
+let kept = null
+
+/**
+ * A world in which a move to Turso is verified and not yet switched. Made once; each later call sets the same world back:
+ * both databases, the environment, the cache, the clock and the Worker's memory. It is closed at the end of the run.
+ */
 async function verified() {
-  const world = await boot()
-  const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
-  await drain(world)
-  await lateVerify(world, jobId)
+  if (kept) {
+    const { world } = kept
+    world.data.rewind(kept.data)
+    world.server.db.rewind(kept.turso)
+    Date.now = kept.now
+    world.env = { ...kept.env, CACHE: emptyCache() }
+    for (const list of [world.log, world.fetched, world.queued, world.retries, world.errors]) list.length = 0
+    await world.restart()
+  } else {
+    const world = await boot()
+    const now = Date.now
+    const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
+    await drain(world)
+    await lateVerify(world, jobId)
+    kept = { world, jobId, env: world.env, now, close: world.close, data: path.join(scratch, 'data.sqlite'), turso: path.join(scratch, 'turso.sqlite') }
+    world.close = () => {}
+    await world.data.keep(kept.data)
+    await world.server.db.keep(kept.turso)
+  }
+  const { world, jobId } = kept
   assert.equal((await world.operator('status', { jobId, direction: 'to-turso' })).json.state, 'verified')
   return { world, jobId, onD1: world.env }
 }
@@ -684,5 +763,6 @@ async function secrets() {
   // Names as arguments run those alone, so that a busy laptop can take the file in parts.
   const named = process.argv.slice(2)
   for (const check of all) if (!named.length || named.includes(check.name)) await check()
+  kept?.close()
   console.log('\nOK')
 })().catch((error) => { process.stderr.write(`${util.inspect(error)}\n${lines.slice(-20).join('\n')}\n`); process.exitCode = 1 })
