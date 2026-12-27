@@ -50,7 +50,7 @@ function till(boxes: Box, options: { paid?: number; language?: string; frozen?: 
   }
   const run = (body: string): any => { env.changeCheckedText = checked; return new Function('env', `with(env) { ${changeCode}\n${openCode}\n${body} }`)(env) }
   return {
-    active, notes, focused, checkouts, get picker() { return picker },
+    active, notes, focused, checkouts, document: env.document as { activeElement?: { tagName: string; blur: () => void } }, get picker() { return picker },
     leave: () => run('leaveChangeBox()'), complete: () => run('openStatusPicker()'), marked: (): boolean => run('return changeProblemShown'),
     sent: () => run(`const actualChange = changeTyped ? typedChangeAmounts(active) : null; return ({${sentCode}})`),
   }
@@ -106,6 +106,15 @@ assert.deepEqual(till({ changeGivenUsd: '2.50', changeGivenKhr: '', changeIsActu
 const sentBefore = till({ changeGivenUsd: '3', changeGivenKhr: '', changeIsActual: true }, { frozen: true })
 sentBefore.complete()
 assert.deepEqual([sentBefore.picker, sentBefore.notes, sentBefore.checkouts], [false, [], [[]]], 'and has no status to choose: Complete asks the server about it')
+
+// A number still being typed counts before the status is asked: its box is finished first, also on a device that does not leave the box when a button is touched.
+for (const [tag, finished] of [['INPUT', 1], ['BUTTON', 0]] as const) {
+  const typing = till({ changeGivenUsd: '', changeGivenKhr: '' })
+  let left = 0
+  typing.document.activeElement = { tagName: tag, blur: () => { left += 1; assert.equal(typing.picker, false, 'before the status window opens') } }
+  typing.complete()
+  assert.deepEqual([left, typing.picker], [finished, true], tag)
+}
 
 // The same check stands in front of the freeze itself, not only in front of the status window.
 const checkout = slice('  const handleCheckout = async', '\n  }\n')

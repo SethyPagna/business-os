@@ -3356,6 +3356,9 @@ export default function POS() {
   const openStatusPicker = () => {
     if (loading || checkoutInFlightRef.current || active.cart.length === 0 || savingBlocked) return
     if (changeProblem) return refuseTypedChange()
+    // A quantity or price still being typed is taken when its box is left. Leave it here, so that the status window opens on the numbers the cashier sees.
+    const typing = document.activeElement as HTMLElement | null
+    if (typing?.tagName === 'INPUT') typing.blur()
     // A sale already sent keeps the status it was sent with: Complete asks the server about it and has nothing to choose.
     if (active.checkoutRequestId) { void handleCheckout(); return }
     setShowStatusPicker(true)
