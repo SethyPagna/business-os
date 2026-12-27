@@ -162,7 +162,8 @@ export type NewSaleLineInput = {
 
 export type ExplicitBatchResolution =
   | { ok: true; lines: NewSaleLineInput[] }
-  | { ok: false; error: string }
+  /** `short`: the line whose picked received date does not hold enough, and what that date still has for it. */
+  | { ok: false; error: string; short?: { lineIndex: number; requested: number; available: number } }
 
 /**
  * Resolve every client-selected lot against the authoritative active stock
@@ -192,15 +193,15 @@ export function resolveExplicitSaleLineBatches(
     const key = `${line.productId}:${line.branchId}`
     const batchId = Number(line.batchId)
     const lot = (lotsByKey.get(key) || []).find((entry) => entry.batchId === batchId)
+    const quantity = Math.max(0, Number(line.quantity) || 0)
     if (!lot) {
-      return { ok: false, error: `Received stock #${batchId} is not active or available for added item #${index + 1} at this branch.` }
+      return { ok: false, error: `Received stock #${batchId} is not active or available for added item #${index + 1} at this branch.`, short: { lineIndex: index, requested: quantity, available: 0 } }
     }
 
     const availabilityKey = `${key}:${batchId}`
     const available = remaining.has(availabilityKey) ? remaining.get(availabilityKey)! : lot.available
-    const quantity = Math.max(0, Number(line.quantity) || 0)
     if (quantity > available) {
-      return { ok: false, error: `Insufficient stock on that received date for added item #${index + 1}: requested ${quantity}, available ${available}.` }
+      return { ok: false, error: `Insufficient stock on that received date for added item #${index + 1}: requested ${quantity}, available ${available}.`, short: { lineIndex: index, requested: quantity, available } }
     }
     remaining.set(availabilityKey, available - quantity)
     resolved.push({
