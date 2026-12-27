@@ -465,11 +465,13 @@ async function run() {
       '../lib/destructiveStepUp': { denyUnlessCurrentPassword: async () => null, denyUnlessDefaultAdmin: async () => null },
       '../lib/backup': {
         CLOUDFLARE_BACKUP_KEEP: 2, restoreCloudflareBackup: async (_env, key) => ({ key }), storeSystemJob: async (_env, job) => job,
+        planCloudflareRestore: async () => ({ fits: true }),
       },
       '../lib/maintenance': {
         beginMaintenance: async () => ({ token: 'restore-token' }), updateMaintenance: async () => {},
         endMaintenance: async () => released, MaintenanceAdmissionConflictError: class extends Error {},
         getMaintenance: async () => ({ mode: 'restore', revision: 'r' }), maintenanceStatus: (state) => state,
+        restoreHoldStopped: () => true, // only a stopped restore is cleared or run again (test-restore-stopped-hold-pure owns that)
       },
       '../lib/cache': cache,
       '../lib/requestBodyGuard': loadReal('lib/requestBodyGuard.ts'),
