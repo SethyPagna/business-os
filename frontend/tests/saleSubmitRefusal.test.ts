@@ -200,7 +200,8 @@ for (const [language, pack] of [['en', EN], ['km', KM]] as const) {
 await runCase('the Worker answers every plain stock shortage with insufficient_stock_for_item and keeps its English', () => {
   const sales = fs.readFileSync(path.join(WORKER, 'src', 'routes', 'sales.ts'), 'utf8')
   assert.match(sales, /Insufficient stock for \$\{name\}: requested \$\{item\.quantity\}, available \$\{available\}`, code: 'insufficient_stock_for_item', params: \{ product: name, requested: item\.quantity, available \} \}, 409\)/)
-  assert.equal((sales.match(/code: 'insufficient_stock_for_item', params: \{[^}]*\} \}, 409\)/g) || []).length, 6)
+  // Six plain ones, and the one that names the received date or the damaged stock a line was picked from.
+  assert.equal((sales.match(/code: 'insufficient_stock_for_item', params: \{[^}]*\} \}, 409\)/g) || []).length, 7)
 })
 
 for (const [language, pack] of [['en', EN], ['km', KM]] as const) {
@@ -238,7 +239,16 @@ for (const [language, pack] of [['en', EN], ['km', KM]] as const) {
     assert.equal(text, pack.insufficient_stock_for_item_generic)
     assert.ok(text && text !== pack.sale_stock_changed, 'it is not the retry text')
     if (language === 'km') assert.match(String(text), /[ក-៿]/, 'km is Khmer')
-    assert.equal(helper.saleSubmitRefusalText(apiError('Insufficient stock: another sale took the last units while this one was being recorded. Refresh and try again.', 409, 'stock_conflict'), t), null)
+    assert.equal(helper.saleSubmitRefusalText(apiError('Insufficient stock: another sale took the last units while this one was being recorded. Refresh and try again.', 409, 'stock_conflict'), t), pack.insufficient_stock_for_item_generic, 'the same shortage met in the write: the till frees the order for it, so it is said in the shop\'s language too')
+  })
+  await runCase(`${language}: a shortage of one received date, of pieces without one, or of damaged stock says which`, () => {
+    const t = translator(pack)
+    const say = (params: Record<string, unknown>) => String(helper.saleSubmitRefusalText(Object.assign(apiError('x', 409, 'insufficient_stock_for_item'), { params: { product: 'Powder', requested: 2, available: 1, ...params } }), t))
+    const sentence = (product: string) => String(pack.insufficient_stock_for_item).replace('{product}', product).replace('{available}', '1')
+    assert.equal(say({ received_date: 'Batch 1: 01/12/2026' }), sentence('Powder (Batch 1: 01/12/2026)'))
+    assert.equal(say({ stock: 'no_received_date' }), sentence(`Powder (${pack.received_date_not_recorded})`))
+    assert.equal(say({ stock: 'damaged' }), sentence(`Powder (${pack.damaged})`))
+    for (const nothing of [{}, { received_date: null }, { received_date: '  ' }, { received_date: 7 }, { stock: 'other' }]) assert.equal(say(nothing), sentence('Powder'), JSON.stringify(nothing))
   })
 }
 

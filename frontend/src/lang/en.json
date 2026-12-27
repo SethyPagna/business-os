@@ -5237,6 +5237,8 @@
   "customer_state_conflict": "The selected customer changed before the sale was saved. Review the customer and try again.",
   "insufficient_stock_for_item": "Not enough stock for {product}: {available} left.",
   "insufficient_stock_for_item_generic": "Not enough stock for one item.",
+  "invalid_actual_change_total": "The change typed is not what is owed.",
+  "pos_change_should_be": "Change should be {due}, not {typed}.",
   "insufficient_payment_for_status": "Not fully paid. Take the rest, or record it as Not Paid.",
   "sale_settlement_failed": "Payment not saved. Check the sale.",
   "sort_by_total": "Total",

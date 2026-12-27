@@ -1,0 +1,198 @@
+'use strict'
+// Two tills, one received date with one piece. The second till's sale was refused with a text and no code, so its order stayed frozen on the screen:
+// the same request met the same refusal until that date got stock again. Every stock refusal before the write now carries the code the till frees an
+// order for, with the product, the stock it was taken from and what is left there; nothing is recorded; and the till's own rule
+// (frontend/src/components/pos/cashShiftRefusalRelease.ts) and sentence (frontend/src/api/saleSubmitErrors.ts) are run on the real answers.
+// Drives the real POST /api/sales and GET /api/sales/create-receipt over in-memory node:sqlite with every migration applied.
+//
+// Run: node scripts/test-sale-create-refusal-frees-order-pure.cjs
+const fs = require('node:fs')
+const path = require('node:path')
+const assert = require('node:assert/strict')
+const ts = require('typescript')
+const { DatabaseSync } = require('node:sqlite')
+const { seedStockFixture } = require('./harness/seed-stock-fixture.cjs')
+
+const root = path.join(__dirname, '..')
+let user = null
+const stubs = {
+  auth: { requireAuth: async (c, next) => { c.set('user', user); return next() } },
+  audit: { audit: async () => {}, changedFields: () => null, auditChangeColumns: () => ({ old_value: null, new_value: null }), isSecretShapedAuditKey: () => false },
+  cache: { bumpVersion: async () => {}, bumpVersions: async () => {}, getVersionWithFallback: async () => 0, getVersionsWithFallback: async (_e, names) => names.map(() => 0), cachedJsonResponse: async (_env, _key, _ttl, fn) => fn() },
+  broadcastHub: { broadcast: async () => {} },
+  telegram: { formatSaleTelegramLines: () => [], formatSaleStatusTelegramLines: () => [], sendTelegramEvent: async () => false, sendReturnTelegramEvent: async () => false },
+  undoAppliers: { recordSaleAddItemsUndoSnapshot: async () => null },
+}
+const transpile = (file) => ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }, fileName: file }).outputText
+const modules = new Map()
+function load(rel) {
+  if (modules.has(rel)) return modules.get(rel).exports
+  const mod = { exports: {} }
+  modules.set(rel, mod)
+  const req = (name) => name.startsWith('.') ? (stubs[path.posix.basename(name)] || load(`${path.posix.join(path.posix.dirname(rel), name)}.ts`)) : require(name)
+  new Function('require', 'module', 'exports', transpile(path.join(root, 'src', rel)))(req, mod, mod.exports)
+  return mod.exports
+}
+function loadPage(rel) {
+  const mod = { exports: {} }
+  new Function('require', 'module', 'exports', transpile(path.join(root, '..', 'frontend', 'src', rel)))((name) => { throw new Error(`${rel} imports ${name}`) }, mod, mod.exports)
+  return mod.exports
+}
+const salesApp = load('routes/sales.ts').default
+const ownership = load('lib/offlineSaleOwnership.ts')
+const { saleRefusalReleaseKind } = loadPage('components/pos/cashShiftRefusalRelease.ts')
+const { saleSubmitRefusalText } = loadPage('api/saleSubmitErrors.ts')
+const packs = Object.fromEntries(['en', 'km'].map((name) => [name, JSON.parse(fs.readFileSync(path.join(root, '..', 'frontend', 'src', 'lang', `${name}.json`), 'utf8'))]))
+const migrations = fs.readdirSync(path.join(root, 'migrations')).filter((name) => name.endsWith('.sql')).sort().map((name) => fs.readFileSync(path.join(root, 'migrations', name), 'utf8'))
+
+const DATE_A = 'Batch 1: 01/12/2026'
+const DATE_B = 'Batch 2: 05/12/2026'
+/** Serum: 6 on the shelf, received date A holds 1 and date B 5. Toner: 4 on the shelf, 3 of them on a received date. Mask: 5 on the shelf, no dates. */
+function shop() {
+  const sql = new DatabaseSync(':memory:')
+  sql.exec('PRAGMA foreign_keys = OFF;')
+  for (const text of migrations) sql.exec(text)
+  const meta = (result) => ({ meta: { changes: Number(result.changes), last_row_id: Number(result.lastInsertRowid) } })
+  const statement = (text, values = []) => ({
+    text, values,
+    bind: (...next) => statement(text, next.map((value) => value === undefined ? null : typeof value === 'boolean' ? Number(value) : value)),
+    first: async () => sql.prepare(text).get(...values) ?? null,
+    all: async () => ({ results: sql.prepare(text).all(...values) }),
+    run: async () => meta(sql.prepare(text).run(...values)),
+  })
+  const DB = {
+    prepare: (text) => statement(text),
+    async batch(list) {
+      sql.exec('BEGIN IMMEDIATE')
+      try {
+        const results = list.map(({ text, values }) => {
+          const prepared = sql.prepare(text)
+          if (/^\s*(SELECT|WITH)\b/i.test(text)) return { results: prepared.all(...values), meta: { changes: 0 } }
+          if (prepared.columns().length > 0) return { results: prepared.all(...values), meta: { changes: 1 } }
+          return meta(prepared.run(...values))
+        })
+        sql.exec('COMMIT')
+        return results
+      } catch (error) { sql.exec('ROLLBACK'); throw error }
+    },
+  }
+  seedStockFixture(sql, () => sql.exec(`
+    INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES ('exchange_rate','4100','s1'),('change_exchange_rate','4100','s1'),('pos_payment_methods','["ABA Bank","Cash"]','s1');
+    INSERT INTO branches(id,name,is_active,is_default) VALUES(1,'Shop',1,1);
+    INSERT INTO products(id,name,is_active,stock_quantity,selling_price_usd) VALUES(1,'Serum',1,6,5),(2,'Toner',1,4,5),(3,'Mask',1,5,5);
+    INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(1,1,6),(2,1,4),(3,1,5);
+    INSERT INTO product_batches(id,variant_product_id,batch_key,lot_code,received_at,batch_number,is_active) VALUES(11,1,'A','A','2026-12-01',1,1),(12,1,'B','B','2026-12-05',2,1),(21,2,'C','C','2026-12-05',1,1);
+    INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(11,1,1),(12,1,5),(21,1,3);
+    INSERT INTO damaged_stock_lots(id,product_id,product_name,branch_id,quantity,quantity_remaining,condition_tag,source) VALUES(71,1,'Serum',1,2,2,'damaged','remove');
+  `))
+  const ctx = { waitUntil: (promise) => { promise?.catch?.(() => {}) }, passThroughOnException() {} }
+  const send = async (url, init) => { const response = await salesApp.request(url, init, { DB }, ctx); return { status: response.status, body: await response.json() } }
+  return {
+    sql,
+    ring: (body) => send('/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+    receipt: (id) => send(`/create-receipt?client_request_id=${encodeURIComponent(id)}`, { method: 'GET' }),
+    state: () => JSON.stringify(['sales', 'sale_items', 'branch_stock', 'branch_batch_stock', 'damaged_stock_lots', 'products', 'inventory_movements', 'audit_logs'].map((table) => sql.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all())),
+  }
+}
+const till = (id) => ({ id, name: `Till ${id}`, username: `till${id}`, role_code: 'admin', permissions: { all: true }, organization_id: null })
+let seq = 0
+const line = (fields) => ({ product_id: 1, quantity: 1, branch_id: 1, client_line_key: `line-${++seq}`, pricing_source: 'selling', applied_price_usd: 5, ...fields,
+  pricing_quote: { gross_usd: 5 * (fields.quantity ?? 1), product_discount_usd: 0, manual_discount_usd: 0, total_usd: 5 * (fields.quantity ?? 1), total_khr: 20500 * (fields.quantity ?? 1) } })
+const order = (items, fields = {}) => {
+  const total = items.reduce((sum, item) => sum + item.pricing_quote.total_usd, 0)
+  return { offline_owner: ownership.canonicalOfflineSaleOwner(user, 'http://localhost/'), money_precision_version: 1, branch_id: 1, payment_currency: 'USD', exchange_rate: 4100, items,
+    payment_details: [{ method: 'ABA Bank', amount_usd: total, amount_khr: 0 }], amount_paid_usd: total, amount_paid_khr: 0, client_request_id: `till-${user.id}-${++seq}`, ...fields }
+}
+
+let passed = 0
+async function check(name, run) { await run(); passed += 1; console.log(`PASS ${name}`) }
+/** The refused order: nothing is written, the receipt check says so, and the till's own rule frees it, on every press of the same request. */
+async function refusedAndFreed(shopNow, body, expected) {
+  const before = shopNow.state()
+  for (const press of [1, 2]) {
+    const refused = await shopNow.ring(body)
+    assert.equal(refused.status, expected.status ?? 409, `press ${press}: ${JSON.stringify(refused.body)}`)
+    assert.equal(refused.body.code, expected.code ?? 'insufficient_stock_for_item', JSON.stringify(refused.body))
+    if (expected.params) assert.deepEqual(refused.body.params, expected.params)
+    assert.equal(shopNow.state(), before, 'a refused sale writes nothing')
+    assert.deepEqual((await shopNow.receipt(body.client_request_id)).body, { committed: false }, 'and the receipt check proves it')
+    const error = Object.assign(new Error(refused.body.error), { status: refused.status, code: refused.body.code, params: refused.body.params ?? null })
+    assert.equal(saleRefusalReleaseKind(error), 'definitive', 'the till frees the order')
+    for (const [language, sentence] of Object.entries(expected.says ?? {})) assert.equal(saleSubmitRefusalText(error, (key) => packs[language][key]), sentence)
+  }
+}
+
+;(async () => {
+  await check('two tills pick the last piece of one received date: the second is told the product, the date and that none is left, and its order is free', async () => {
+    const now = shop()
+    user = till(1)
+    const first = await now.ring(order([line({ batch_id: 11, batch_label: DATE_A })]))
+    assert.equal(first.status, 200, JSON.stringify(first.body))
+    user = till(2)
+    await refusedAndFreed(now, order([line({ batch_id: 11, batch_label: DATE_A })]), {
+      params: { product: 'Serum', requested: 1, available: 0, received_date: DATE_A },
+      says: { en: `Not enough stock for Serum (${DATE_A}): 0 left.`, km: `ស្តុកមិនគ្រប់គ្រាន់សម្រាប់ Serum (${DATE_A})៖ នៅសល់ 0។` },
+    })
+    const other = await now.ring(order([line({ batch_id: 12, batch_label: DATE_B })]))
+    assert.equal(other.status, 200, 'the other date still sells')
+    assert.equal(now.sql.prepare('SELECT COUNT(*) AS n FROM sales').get().n, 2, 'two sales, never three')
+  })
+  await check('more pieces than the received date holds, also split over two lines of that date', async () => {
+    const now = shop()
+    user = till(1)
+    await refusedAndFreed(now, order([line({ batch_id: 12, batch_label: DATE_B, quantity: 6 })]), { params: { product: 'Serum', requested: 6, available: 5, received_date: DATE_B } })
+    await refusedAndFreed(now, order([line({ batch_id: 12, batch_label: DATE_B, quantity: 3 }), line({ batch_id: 12, batch_label: DATE_B, quantity: 3 })]), { params: { product: 'Serum', requested: 3, available: 2, received_date: DATE_B } })
+  })
+  await check('a page that sent no label for the date still gets the product and what is left', async () => {
+    const now = shop()
+    user = till(1)
+    await refusedAndFreed(now, order([line({ batch_id: 12, quantity: 6 })]), { params: { product: 'Serum', requested: 6, available: 5, received_date: null }, says: { en: 'Not enough stock for Serum: 5 left.' } })
+  })
+  await check('pieces without a received date: one is left, two are asked', async () => {
+    const now = shop()
+    user = till(1)
+    await refusedAndFreed(now, order([line({ product_id: 2, unlotted_stock: true, quantity: 2 })]), {
+      params: { product: 'Toner', requested: 2, available: 1, stock: 'no_received_date' },
+      says: { en: 'Not enough stock for Toner (Received date not recorded): 1 left.', km: 'ស្តុកមិនគ្រប់គ្រាន់សម្រាប់ Toner (មិនបានកត់ត្រាថ្ងៃចូល)៖ នៅសល់ 1។' },
+    })
+  })
+  await check('damaged pieces: too many, gone, or split over two lines', async () => {
+    const now = shop()
+    user = till(1)
+    await refusedAndFreed(now, order([line({ damaged_lot_id: 71, quantity: 3 })]), {
+      params: { product: 'Serum', requested: 3, available: 2, stock: 'damaged' },
+      says: { en: 'Not enough stock for Serum (Damaged): 2 left.', km: 'ស្តុកមិនគ្រប់គ្រាន់សម្រាប់ Serum (ខូចខាត)៖ នៅសល់ 2។' },
+    })
+    await refusedAndFreed(now, order([line({ damaged_lot_id: 99 })]), { params: { product: 'Serum', requested: 1, available: 0, stock: 'damaged' } })
+    await refusedAndFreed(now, order([line({ damaged_lot_id: 71, quantity: 1 }), line({ damaged_lot_id: 71, quantity: 2 })]), { params: { product: 'Serum', requested: 2, available: 1, stock: 'damaged' } })
+    const sold = await now.ring(order([line({ damaged_lot_id: 71, quantity: 1 }), line({ damaged_lot_id: 71, quantity: 1 })]))
+    assert.equal(sold.status, 200, `control: both pieces over two lines still sell: ${JSON.stringify(sold.body)}`)
+  })
+  await check('two lines of one product that together pass the shelf fail in the write, the same way on every press: the till frees that order too', async () => {
+    const now = shop()
+    user = till(1)
+    await refusedAndFreed(now, order([line({ product_id: 3, quantity: 3 }), line({ product_id: 3, quantity: 3 })]), { code: 'stock_conflict', says: { en: packs.en.insufficient_stock_for_item_generic, km: packs.km.insufficient_stock_for_item_generic } })
+  })
+  await check('change that does not match what is owed', async () => {
+    const now = shop()
+    user = till(1)
+    const paidTen = { payment_details: [{ method: 'ABA Bank', amount_usd: 10, amount_khr: 0 }], amount_paid_usd: 10, change_is_actual: true }
+    await refusedAndFreed(now, order([line({})], { ...paidTen, change_usd: 3, change_khr: 0 }), { status: 400, code: 'invalid_actual_change_total', says: { en: packs.en.invalid_actual_change_total, km: packs.km.invalid_actual_change_total } })
+    await refusedAndFreed(now, order([line({})], { ...paidTen, change_usd: 0, change_khr: 0 }), { status: 400, code: 'invalid_actual_change_total' })
+    const right = await now.ring(order([line({})], { ...paidTen, change_usd: 5, change_khr: 0 }))
+    assert.equal(right.status, 200, JSON.stringify(right.body))
+  })
+  await check('another account at the till: its receipt check cannot see the sale, so the order is kept for the account that rang it', async () => {
+    const now = shop()
+    const cashier = (id) => ({ ...till(id), role_code: 'employee', permissions: '{"pos":true}' })
+    user = cashier(1)
+    const body = order([line({ batch_id: 12, batch_label: DATE_B })])
+    assert.equal((await now.ring(body)).status, 200)
+    user = cashier(2)
+    const refused = await now.ring(body)
+    assert.deepEqual([refused.status, refused.body.code], [409, 'offline_owner_mismatch'])
+    assert.deepEqual((await now.receipt(body.client_request_id)).body, { committed: false }, 'the sale is recorded, yet this account is told it is not')
+    assert.equal(saleRefusalReleaseKind({ status: refused.status, code: refused.body.code }), 'none', 'so the order stays')
+  })
+  console.log(`${passed} groups passed`)
+})().catch((error) => { console.error(error); process.exit(1) })

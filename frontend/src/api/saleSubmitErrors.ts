@@ -19,7 +19,9 @@
 //  * shift_required_for_cash - cash needs an open shift today (owner R40, 26 + 27 Nov 2026): the sale, later payment or refund moved cash with no
 //    open shift; nothing was recorded. The text names who can reopen a closed shift: its opener or an administrator.
 //  * customer_state_conflict - the customer changed (deleted, or made anonymous) between the sale's read and its write (409): nothing was recorded; review the customer.
-//  * insufficient_stock_for_item - an item is short of stock (409, before anything was written). The text names the product and what is left from the Worker's params, on every screen.
+//  * insufficient_stock_for_item - an item is short of stock (409, before anything was written). The text names the product and what is left from the Worker's params, on every screen,
+//    and the received date (or damaged stock) it was picked from when only that ran short. stock_conflict, the same shortage met in the write, names no item.
+//  * invalid_actual_change_total - the change typed at the till is not what is owed (400, nothing recorded). The till says the amounts before it sends; this restates it for an order sent earlier.
 // One code uses a different key: sale_created_at_too_old, a queued sale older than the Worker's window (B1-R) refused and kept on the device for the
 // owner (server_sale_kept_on_device).
 //  * insufficient_payment_for_status - a sale not fully paid for its status (Completed or Awaiting Delivery; 400, nothing recorded): take the rest, or record it as Not Paid.
@@ -38,6 +40,7 @@ const SALE_SUBMIT_REFUSAL_OWN_KEY: readonly string[] = [
   'membership_discount_without_points',
   'membership_points_not_whole_units',
   'membership_discount_above_points_value',
+  'invalid_actual_change_total',
 ]
 
 /**
@@ -55,7 +58,7 @@ export function saleSubmitRefusalText(error: unknown, t: (key: string) => string
   const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : null
   if (code === 'shift_required_for_cash') return cashShiftRefusalText(error as CashShiftRefusalFields, t, options)
   // includes() is false for anything that is not one of the listed strings, so a missing or non-string code needs no separate check.
-  if (code === 'insufficient_stock_for_item') return insufficientStockText(error, t)
+  if (code === 'insufficient_stock_for_item' || code === 'stock_conflict') return insufficientStockText(error, t)
   if (saleRateChanged(error)) return t('sale_mutation_rate_changed') || null
   const key = code === 'sale_created_at_too_old' ? 'server_sale_kept_on_device' : SALE_SUBMIT_REFUSAL_OWN_KEY.includes(code as string) ? code as string : null
   const text = key ? t(key) : null
@@ -65,8 +68,11 @@ export function saleSubmitRefusalText(error: unknown, t: (key: string) => string
 /** Names the product and what is left when the Worker's params carry both; otherwise the sentence with no placeholders, so "{product}" is never shown. */
 function insufficientStockText(error: unknown, t: (key: string) => string | undefined): string | null {
   const params = (error as { params?: unknown }).params
-  const fields = params && typeof params === 'object' && !Array.isArray(params) ? params as { product?: unknown; available?: unknown } : {}
-  const product = typeof fields.product === 'string' ? fields.product.trim() : ''
+  const fields = params && typeof params === 'object' && !Array.isArray(params) ? params as { product?: unknown; available?: unknown; received_date?: unknown; stock?: unknown } : {}
+  // Picked from one received date, from pieces without one, or from damaged stock: that is what ran short, not the product.
+  const source = fields.stock === 'damaged' ? t('damaged') : fields.stock === 'no_received_date' ? t('received_date_not_recorded') : fields.received_date
+  const name = typeof fields.product === 'string' ? fields.product.trim() : ''
+  const product = name && typeof source === 'string' && source.trim() ? `${name} (${source.trim()})` : name
   const available = typeof fields.available === 'number' && Number.isFinite(fields.available) ? String(fields.available) : ''
   const filled = product && available ? t('insufficient_stock_for_item') : null
   const text = typeof filled === 'string' && filled.trim() ? filled.replaceAll('{product}', product).replaceAll('{available}', available) : t('insufficient_stock_for_item_generic')

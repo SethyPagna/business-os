@@ -12,10 +12,14 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { writeRefusalHasOwnMessage } from '../src/utils/writeErrorPresentation.ts'
-import { DEFINITIVE_SALE_REFUSAL_CODES } from '../src/components/pos/cashShiftRefusalRelease.ts'
+import { saleSubmitRefusalText } from '../src/api/saleSubmitErrors.ts'
+import { saleRefusalReleaseKind } from '../src/components/pos/cashShiftRefusalRelease.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const read = (rel: string) => readFileSync(path.join(here, '..', rel), 'utf8').replace(/\r\n/g, '\n')
+/** Every code the till's own texts name, and of those the ones that free the order: what the toast already says needs no red bar. */
+const textCodes = [...new Set([...read('src/api/saleSubmitErrors.ts').matchAll(/'([a-z]+(?:_[a-z]+)+)'/g)].map((match) => match[1]))]
+const RESTATED_AT_THE_TILL = textCodes.filter((code) => saleSubmitRefusalText({ code }, (key) => key) !== null && saleRefusalReleaseKind({ code, status: 409 }) === 'definitive')
 let failed = 0
 function runTest(name: string, fn: () => void) {
   try { fn(); console.log(`PASS ${name}`) } catch (error) { failed += 1; console.error(`FAIL ${name}`); console.error(error) }
@@ -51,21 +55,24 @@ runTest('every other rejected write still shows the bar', () => {
 // (channel sales:create, the one caller of POST /api/sales that shows the text itself) skips the bar; the same code from the Sales edit, add-items,
 // status or bulk writes keeps it, because those screens do not all restate it.
 runTest('a listed POS refusal on the POS sale create has its own message', () => {
-  for (const code of DEFINITIVE_SALE_REFUSAL_CODES) assert.equal(writeRefusalHasOwnMessage({ code, channel: 'sales:create' }), true, code)
+  assert.ok(RESTATED_AT_THE_TILL.length >= 13, RESTATED_AT_THE_TILL.join(', '))
+  for (const code of RESTATED_AT_THE_TILL) assert.equal(writeRefusalHasOwnMessage({ code, channel: 'sales:create' }), true, code)
+  const packs = ['en', 'km'].map((language) => JSON.parse(read(`src/lang/${language}.json`)) as Record<string, string>)
+  for (const code of RESTATED_AT_THE_TILL) for (const pack of packs) assert.ok(saleSubmitRefusalText({ code }, (key) => pack[key]), `${code} has its sentence in both languages`)
 })
 runTest('the same codes from any other write keep the bar, and so do unlisted POS refusals', () => {
   for (const channel of ['sales:addItems', 'sales:amend', 'sales:updateStatus', 'sales:bulkStatus', 'sales:bulkUpdate', 'returns:create', 'products:update', '', null, undefined]) {
-    for (const code of DEFINITIVE_SALE_REFUSAL_CODES) assert.equal(writeRefusalHasOwnMessage({ code, channel }), false, `${code} on ${String(channel)}`)
+    for (const code of RESTATED_AT_THE_TILL) assert.equal(writeRefusalHasOwnMessage({ code, channel }), false, `${code} on ${String(channel)}`)
   }
-  for (const code of ['sale_pricing_quote_conflict', 'idempotency_conflict', 'stock_conflict', 'sale_stock_changed', 'receipt_number_conflict', 'money_precision_review_needed', 'request_timeout', 'write_outcome_unknown']) {
+  for (const code of ['sale_pricing_quote_conflict', 'idempotency_conflict', 'sale_points_off', 'branch_not_sellable', 'sale_stock_changed', 'receipt_number_conflict', 'money_precision_review_needed', 'request_timeout', 'write_outcome_unknown']) {
     assert.equal(writeRefusalHasOwnMessage({ code, channel: 'sales:create' }), false, code)
   }
   assert.equal(writeRefusalHasOwnMessage({ code: 'insufficient_stock_for_item' }), false, 'no channel, no skip')
 })
-runTest("the bar's list of POS refusals cannot drift from the release list", () => {
+runTest("the bar's list of POS refusals cannot drift from the till's own texts", () => {
   const presentation = read('src/utils/writeErrorPresentation.ts')
   const quoted = [...(presentation.match(/POS_SALE_CREATE_REFUSALS[^\]]*\]/)?.[0] ?? '').matchAll(/'([a-z_]+)'/g)].map((match) => match[1])
-  assert.deepEqual([...quoted].sort(), [...DEFINITIVE_SALE_REFUSAL_CODES].sort())
+  assert.deepEqual([...quoted].sort(), [...RESTATED_AT_THE_TILL].sort())
 })
 runTest("the bar's listener skips a refused cash write only", () => {
   const app = read('src/App.tsx')

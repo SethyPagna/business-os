@@ -33,11 +33,11 @@ const REJECTION_DETAILS: ReadonlyMap<string, RejectionDetail> = new Map<string, 
 // CashShiftNote's message). The global bar's generic text would only repeat them, so it stays away for these codes.
 const SCREEN_PRESENTED_REFUSALS: ReadonlySet<string> = new Set(['shift_required_for_cash', 'close_previous_shift_first'])
 
-// The definitive refusals the POS restates in its own toast (the same list as components/pos/cashShiftRefusalRelease.ts, pinned equal by
+// The refusals that free the order at the till and that its own toast restates in the user's language (api/saleSubmitErrors.ts; pinned complete by
 // tests/writeBannerOwnRefusal.test.ts). Only the POS sale create ('sales:create') shows them; the Sales edit, add-items, status and bulk writes
 // can answer the same codes without restating them, so they keep the bar.
 const POS_SALE_CREATE_CHANNEL = 'sales:create'
-const POS_SALE_CREATE_REFUSALS: ReadonlySet<string> = new Set(['delivery_contact_missing', 'customer_state_conflict', 'insufficient_payment_for_status', 'sale_payment_rows_mismatch', 'riel_cash_not_hundreds', 'sale_discount_exceeds_price', 'sale_discount_exceeds_subtotal', 'insufficient_stock_for_item', 'membership_discount_without_points', 'membership_points_not_whole_units', 'membership_discount_above_points_value'])
+const POS_SALE_CREATE_REFUSALS: ReadonlySet<string> = new Set(['delivery_contact_missing', 'customer_state_conflict', 'insufficient_payment_for_status', 'sale_payment_rows_mismatch', 'riel_cash_not_hundreds', 'sale_discount_exceeds_price', 'sale_discount_exceeds_subtotal', 'insufficient_stock_for_item', 'membership_discount_without_points', 'membership_points_not_whole_units', 'membership_discount_above_points_value', 'stock_conflict', 'invalid_actual_change_total'])
 
 export function writeRefusalHasOwnMessage(error: WriteErrorDetail | null | undefined): boolean {
   if (typeof error?.code !== 'string') return false

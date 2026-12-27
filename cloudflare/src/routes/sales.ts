@@ -900,11 +900,17 @@ app.post('/', async (c) => {
     `).all<{ product_id: number; branch_id: number; quantity: number }>([branchId, ...chunk]))
     for (const row of rows) knownLotQuantityByKey.set(`${row.product_id}:${row.branch_id}`, Number(row.quantity) || 0)
   }
+  // The stock a line was picked from (a received date, pieces without one, a damaged lot) is short although the branch total is not. Same code as the
+  // branch shortage above, so every till frees the order; the source says which pieces. The label is the till's own words for the date, only sent back.
+  const pickedStockShort = (error: string, productId: number, requested: number, available: number, source: { received_date: string | null } | { stock: 'no_received_date' | 'damaged' }) => {
+    const product = productMap.get(productId)?.name || `product #${productId}`
+    return c.json({ error, code: 'insufficient_stock_for_item', params: { product, requested, available, ...source } }, 409)
+  }
   for (const [key, request] of requestedUnlottedByKey.entries()) {
     const aggregate = stockByBranch.get(request.branchId)?.get(request.productId) || 0
     const knownLots = knownLotQuantityByKey.get(key) || 0
     const available = Math.max(0, aggregate - knownLots)
-    if (request.quantity > available) return c.json({ error: `Insufficient unrecorded stock: requested ${request.quantity}, available ${available}` }, 409)
+    if (request.quantity > available) return pickedStockShort(`Insufficient unrecorded stock: requested ${request.quantity}, available ${available}`, request.productId, request.quantity, available, { stock: 'no_received_date' })
   }
 
   const explicitBatchResolution = resolveExplicitSaleLineBatches(
@@ -926,7 +932,10 @@ app.post('/', async (c) => {
     lotsByProductBranch,
   )
   if (!explicitBatchResolution.ok) {
-    return c.json({ error: explicitBatchResolution.error }, 409)
+    const { error, short } = explicitBatchResolution
+    if (!short) return c.json({ error }, 409)
+    const item = normalized[short.lineIndex]
+    return pickedStockShort(error, item.product_id, short.requested, short.available, { received_date: String(item.batch_label ?? '').trim().slice(0, 120) || null })
   }
   for (const [itemIndex, resolved] of explicitBatchResolution.lines.entries()) {
     const item = normalized[itemIndex]
@@ -961,11 +970,14 @@ app.post('/', async (c) => {
       const lot = damagedLotMap.get(Number(item.damaged_lot_id))
       const name = productMap.get(item.product_id)?.name || `product #${item.product_id}`
       if (!lot || Number(lot.product_id) !== Number(item.product_id)) {
-        return c.json({ error: `The damaged lot picked for ${name} no longer exists for that product. Refresh and pick again.` }, 409)
+        return pickedStockShort(`The damaged lot picked for ${name} no longer exists for that product. Refresh and pick again.`, item.product_id, item.quantity, 0, { stock: 'damaged' })
       }
-      if (item.quantity > (Number(lot.quantity_remaining) || 0)) {
-        return c.json({ error: `Insufficient damaged stock for ${name}: requested ${item.quantity}, available ${Number(lot.quantity_remaining) || 0}` }, 409)
+      const available = Number(lot.quantity_remaining) || 0
+      if (item.quantity > available) {
+        return pickedStockShort(`Insufficient damaged stock for ${name}: requested ${item.quantity}, available ${available}`, item.product_id, item.quantity, available, { stock: 'damaged' })
       }
+      // The next line of the same damaged lot has what this one leaves.
+      lot.quantity_remaining = available - item.quantity
     }
   }
 

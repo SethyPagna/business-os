@@ -20,41 +20,34 @@ export async function cashShiftRefusalOutcome(recover: (requestId: string) => Pr
 }
 
 /**
- * Refusals of POST /api/sales that the Worker answers BEFORE it writes anything and that the cashier must act on: resending the same frozen body would
- * either repeat the refusal (most codes) or save a different sale than the one meant (customer_state_conflict; a shortage may clear when stock arrives),
- * so the order is freed for a change. Each is a 4xx with its own code; the receipt check still has to prove nothing was committed.
- *  - delivery_contact_missing (409): the delivery person was deleted; pick another.
- *  - customer_state_conflict (409): a race inside the Worker's batch (the customer was deleted or became anonymous between the request's read and its write; the batch
- *    rolled back). A plain resend would re-read the customer and pass, but would save the sale without that customer, so it is released: the cashier must review the customer.
- *  - insufficient_payment_for_status (400): not fully paid for Completed; record it as Not Paid or take the rest.
- *  - sale_payment_rows_mismatch (400): the payment rows do not add up; re-enter the payment.
- *  - riel_cash_not_hundreds (400): riel cash must be whole 100-riel notes.
- *  - sale_discount_exceeds_price / sale_discount_exceeds_subtotal (400): a discount over the price or the subtotal.
- *  - insufficient_stock_for_item (409): an item is short of stock, answered before any write; the cashier must change the cart, and a new request is minted after the receipt check.
- *  - membership_discount_without_points / membership_points_not_whole_units / membership_discount_above_points_value (400): the points discount no longer fits the point settings.
- * Left frozen on purpose: sale_stock_changed, receipt_number_conflict and stock_conflict (a plain resend can succeed), sale_pricing_quote_conflict
- * (has its own price review), money_precision_review_needed, sale_created_at_too_old and idempotency_conflict (kept for the owner), shift_required_for_cash
- * (its own release below), and every 5xx, timeout (408, 429, loader_timeout) or network loss, whose outcome is unknown.
+ * The refusals of POST /api/sales that keep the order waiting, each with what ends the wait. Every other answered 4xx frees the order for a change,
+ * also one with no code or a new one: a refusal repeats for the same request, so an order that stayed frozen could never be sold, changed or closed.
+ * A code belongs here only when pressing Complete again is the way on, or when freeing the order could record its sale twice or lose it.
  */
-export const DEFINITIVE_SALE_REFUSAL_CODES: readonly string[] = [
-  'delivery_contact_missing',
-  'customer_state_conflict',
-  'insufficient_payment_for_status',
-  'sale_payment_rows_mismatch',
-  'riel_cash_not_hundreds',
-  'sale_discount_exceeds_price',
-  'sale_discount_exceeds_subtotal',
-  'insufficient_stock_for_item',
-  'membership_discount_without_points',
-  'membership_points_not_whole_units',
-  'membership_discount_above_points_value',
-]
+export const KEPT_SALE_REFUSALS: Readonly<Record<string, 'press_again' | 'price_review' | 'original_account' | 'administrator'>> = {
+  // Stock moved, or another sale took the receipt number, in the moment of saving: the same request goes through on the next press.
+  sale_stock_changed: 'press_again',
+  receipt_number_conflict: 'press_again',
+  // A price, promotion or the exchange rate changed: the till's review step quotes the order again and frees it.
+  sale_pricing_quote_conflict: 'price_review',
+  // Another account is signed in. The receipt check answers for that account only, so its "not recorded" says nothing about this sale.
+  offline_owner_mismatch: 'original_account',
+  offline_owner_required: 'original_account',
+  // The request id already belongs to a saved or half saved sale, or the order is an old one that may be the only trace of a real sale.
+  sale_incomplete: 'administrator',
+  idempotency_conflict: 'administrator',
+  money_precision_review_needed: 'administrator',
+  sale_created_at_too_old: 'administrator',
+}
 
-/** 'shift' for the R40 cash-shift refusal (the shift gate must re-read), 'definitive' for a listed refusal, 'none' for anything whose outcome is unknown. */
+/**
+ * What a failed POST /api/sales means for the frozen order: 'shift' for the cash-shift refusal (the shift gate must re-read), 'definitive' for an answered
+ * refusal, 'none' for a kept one and for everything whose outcome is unknown (no answer, a timeout, 408, 429, 5xx). The receipt check still comes first.
+ */
 export function saleRefusalReleaseKind(error: unknown): 'shift' | 'definitive' | 'none' {
   if (!error || typeof error !== 'object') return 'none'
   const { code, status } = error as { code?: unknown; status?: unknown }
   if (code === 'shift_required_for_cash') return 'shift'
   if (typeof status !== 'number' || status < 400 || status >= 500 || status === 408 || status === 429) return 'none'
-  return typeof code === 'string' && DEFINITIVE_SALE_REFUSAL_CODES.includes(code) ? 'definitive' : 'none'
+  return typeof code === 'string' && Object.hasOwn(KEPT_SALE_REFUSALS, code) ? 'none' : 'definitive'
 }
