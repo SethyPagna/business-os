@@ -367,7 +367,7 @@ async function removal({ driver, timed, groups, db, before }) {
   await assert.rejects(core.removeCapture(driver), /move_remove_needs_confirm/)
   groups.length = 0
   started = performance.now()
-  await core.removeCapture(timed, { confirmPhase: 'left' })
+  await core.removeCapture(timed, { confirmPhase: 'left', otherRoute: { phase: 'follower' } })
   out(`Remove in phase left: ${(performance.now() - started).toFixed(0)} ms, ${groups.length} groups, longest ${Math.max(...groups).toFixed(0)} ms.`)
   assert.equal(groups.length, liveGroups)
   assert.deepEqual(await master(db), before)

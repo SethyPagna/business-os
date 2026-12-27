@@ -98,7 +98,8 @@ const isGuard = (name: string): boolean => GUARDS.some((guard) => guard.name ===
 
 const WRITABLE = `phase IN ('live','ready') OR (phase='holding' AND hold_until<=unixepoch('now','subsec'))`
 
-const NOT_APPLYING = `COALESCE((SELECT apply_pass FROM ${MOVE_ROUTE_TABLE} WHERE id=1),0)=0`
+/** Also the gate in front of a shop trigger's own condition (moveTriggers.ts). */
+export const NOT_APPLYING = `COALESCE((SELECT apply_pass FROM ${MOVE_ROUTE_TABLE} WHERE id=1),0)=0`
 
 // The log line also refuses, so the route row is read once per line. It logs nothing without that row, which
 // _move_keep_route therefore protects.
@@ -289,23 +290,35 @@ export async function clearCaptureGap(driver: SqlDriver, table: string): Promise
   await driver.atomic([stmt(`DELETE FROM ${MOVE_GAP_TABLE} WHERE tbl=?`, [table])])
 }
 
+/** Phases that do not end by themselves: an expired hold writes again, so `holding` is not among them. */
+const STAYS_SHUT: readonly MovePhase[] = ['left', 'returning', 'follower']
+
 /**
  * Drops the triggers and then the move's tables. Only a `live` database may be opened like this; any other phase has to be
  * named in `confirmPhase`. Each batch fails if the phase has changed since it was read.
  *
+ * A database that has left, is coming back or is held is opened only when the caller has read the other side's route row
+ * and it takes no saves: two databases must never both take them.
+ *
  * A confirmed removal opens the database at once: its first transaction sets the phase to `live`. The tables then go a
  * group at a time (a table's three triggers together); a removal cut off after that is finished without a confirmation.
+ *
+ * Refused while a shop trigger holds the gate: it reads _move_route, so every write of its table would fail without it.
  */
-export async function removeCapture(driver: SqlDriver, options: GroupOptions & { confirmPhase?: MovePhase } = {}): Promise<void> {
+export async function removeCapture(driver: SqlDriver, options: GroupOptions & { confirmPhase?: MovePhase; otherRoute?: { phase: MovePhase } | null } = {}): Promise<void> {
   const tablesPerGroup = tablesPerGroupOf(options)
   const master = await masterRows(driver)
   const present = moveTriggers(master)
   const tables = tableNames(master)
   if (!present.size && !MOVE_TABLES.some((table) => tables.has(table))) return
+  const gated = master.find((row) => row.type === 'trigger' && !row.name.startsWith('_move_') && row.sql?.includes(NOT_APPLYING))
+  if (gated) throw new CopyRefusal('move_gates_left', gated.tbl_name)
   const phase = tables.has(MOVE_ROUTE_TABLE) ? (await rowsOf<{ phase: MovePhase }>(driver, `SELECT phase FROM ${MOVE_ROUTE_TABLE} WHERE id=1`))[0]?.phase : undefined
   if (!phase || (phase !== 'live' && phase !== options.confirmPhase)) throw new CopyRefusal('move_remove_needs_confirm')
+  if (['left', 'returning', 'holding'].includes(phase) && !STAYS_SHUT.includes(options.otherRoute?.phase as MovePhase)) throw new CopyRefusal('move_remove_needs_other_side')
   const phaseIs = (expected: MovePhase) => `SELECT CASE WHEN EXISTS(SELECT 1 FROM ${MOVE_ROUTE_TABLE} WHERE id=1 AND phase='${expected}') THEN 1 ELSE json_extract('[1]','$[move_phase_changed]') END`
-  if (phase !== 'live') await driver.atomic([stmt(phaseIs(phase)), stmt("UPDATE _move_route SET phase='live', hold_until=NULL WHERE id=1")])
+  // The table name is written out: the daily-totals write scan reads an interpolated one as a write to any table.
+  if (phase !== 'live') await driver.atomic([stmt(phaseIs(phase)), stmt("UPDATE _move_route SET phase='live', hold_until=NULL, apply_pass=0 WHERE id=1")])
   const stillLive = phaseIs('live')
   const byTable = new Map<string, string[]>()
   for (const { name, tbl_name } of present.values()) {

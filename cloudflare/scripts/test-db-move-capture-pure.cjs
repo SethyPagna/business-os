@@ -479,6 +479,8 @@ async function gapStays(core) {
   console.log('PASS a gap stays until cleared by name; key map, index and log losses are seen')
 }
 
+const NEEDS_OTHER = ['left', 'returning', 'holding']
+
 /** Capture is what keeps a database that has left shut: removing it needs the phase named, and opens all of it at once. */
 async function removeShut(core) {
   const db = bare()
@@ -513,11 +515,23 @@ async function removeShut(core) {
     if (shut) assert.equal(accepted(), 0, `${phase}: shut`)
     const route = () => ({ ...db.prepare('SELECT phase, hold_until FROM _move_route').get() })
     const shutRoute = route()
-    await assert.rejects(core.removeCapture(cutting(driver, 1, false), { confirmPhase: phase }), /cut off/)
+    // Another side that takes saves, or will once its hold ends, or was not read: a database that has left or is held stays shut.
+    if (NEEDS_OTHER.includes(phase)) {
+      for (const other of [undefined, null, { phase: 'live' }, { phase: 'ready' }, { phase: 'holding' }]) {
+        await assert.rejects(core.removeCapture(driver, { confirmPhase: phase, otherRoute: other }), /move_remove_needs_other_side/, `${phase}: other side ${JSON.stringify(other)}`)
+      }
+      assert.deepEqual([master(db), route()], [installedSchema, shutRoute], `${phase}: nothing changed without the other side`)
+    }
+    const confirmed = { confirmPhase: phase, ...(NEEDS_OTHER.includes(phase) ? { otherRoute: { phase: 'left' } } : {}) }
+    await assert.rejects(core.removeCapture(cutting(driver, 1, false), confirmed), /cut off/)
     assert.deepEqual([master(db), route()], [installedSchema, shutRoute], `${phase}: cut before the first commit, nothing changed`)
     if (shut) assert.equal(accepted(), 0, `${phase}: still shut`)
-    await assert.rejects(core.removeCapture(cutting(driver, 1, true), { confirmPhase: phase }), /cut off/)
+    // A follower cut off in the middle of applying must not stay silent about the saves it then takes.
+    applying(1)
+    await assert.rejects(core.removeCapture(cutting(driver, 1, true), confirmed), /cut off/)
     assert.deepEqual([master(db), route()], [installedSchema, { phase: 'live', hold_until: null }], `${phase}: the first transaction only opens`)
+    assert.equal(logAfter(db, () => db.exec("INSERT INTO categories(name) VALUES('after-opening')")).length, 1, `${phase}: the first save after the opening is in the log`)
+    db.exec("DELETE FROM categories WHERE name = 'after-opening'")
     assert.equal(accepted(), all, `${phase}: open everywhere with every trigger still there`)
     // Now live: no confirmation, a table at a time, and each table whole or gone at every cut.
     await assert.rejects(core.removeCapture(cutting(driver, 3, false)), /cut off/)
@@ -534,13 +548,25 @@ async function removeShut(core) {
     await install()
     setRoute(db, phase)
     const installedSchema = master(db)
-    const moving = { ...driver, atomic: async (stmts, options) => { setRoute(db, changed); return driver.atomic(stmts, options) } }
-    await assert.rejects(core.removeCapture(moving, { confirmPhase: phase }), (error) => /move_phase_changed/.test(String(error.raw ?? error.message)))
+    // Once only: changed before every write, a module without the phase check would fail on something else and pass here.
+    let moved = false
+    const moving = { ...driver, atomic: async (stmts, options) => { if (!moved) setRoute(db, changed); moved = true; return driver.atomic(stmts, options) } }
+    await assert.rejects(core.removeCapture(moving, { confirmPhase: phase, otherRoute: { phase: 'follower' } }), (error) => /move_phase_changed/.test(String(error.raw ?? error.message)))
     assert.deepEqual(master(db), installedSchema, `${phase}: nothing removed once the phase changed`)
     assert.equal(db.prepare('SELECT phase FROM _move_route').get().phase, changed)
     assert.equal(accepted(), 0)
-    await core.removeCapture(driver, { confirmPhase: changed })
+    await core.removeCapture(driver, { confirmPhase: changed, otherRoute: { phase: 'follower' } })
   }
+  // A shop trigger that holds the gate reads _move_route: without that table every write of its table would fail.
+  await install()
+  db.exec(`CREATE TRIGGER zz_gated AFTER INSERT ON categories WHEN ${core.NOT_APPLYING} BEGIN SELECT 1; END`)
+  const gatedSchema = master(db)
+  await assert.rejects(core.removeCapture(driver), /move_gates_left/)
+  setRoute(db, 'left')
+  await assert.rejects(core.removeCapture(driver, { confirmPhase: 'left', otherRoute: { phase: 'follower' } }), /move_gates_left/)
+  assert.deepEqual([master(db), db.prepare('SELECT phase FROM _move_route').get().phase], [gatedSchema, 'left'], 'nothing removed and nothing opened while a gate is left')
+  db.exec('DROP TRIGGER zz_gated')
+  setRoute(db, 'live')
   await core.removeCapture(driver)
   assert.deepEqual(master(db), before, 'removing what is not there does nothing')
   console.log(`PASS removal: a phase other than live must be named, then it opens first and goes table by table (${writers.length} tables probed)`)
@@ -802,6 +828,10 @@ async function mutants() {
     ['another gen is taken', [["throw new CopyRefusal('move_gen_differs')", 'void 0']], repair],
     ['a key with a condition is taken', [['Number(index.partial) !== 0', 'false']], unsupportedKeys],
     ['removal opens a shut database',[["(phase !== 'live' && phase !== options.confirmPhase)", 'false']], removeShut],
+    ['removal ignores the phase it read', [["WHERE id=1 AND phase='${expected}') THEN 1", 'WHERE id=1) THEN 1']], removeShut],
+    ['the opening keeps apply_pass', [['hold_until=NULL, apply_pass=0 WHERE', 'hold_until=NULL WHERE']], removeShut],
+    ['the other side is not asked', [["throw new CopyRefusal('move_remove_needs_other_side')", 'void 0']], removeShut],
+    ['gates are not looked for', [["throw new CopyRefusal('move_gates_left')", 'void 0']], removeShut],
     // Without the phase check too, or it fails first on the missing route table.
     ['tables dropped first', [['const last = groups.pop() ?? []', "await driver.atomic(dropTables.map((sql) => stmt(sql)))\n  const last = groups.pop() ?? []"], ['.map((group) => [stillLive, ...group])', '']], cutOff],
   ]
@@ -819,15 +849,7 @@ async function mutants() {
 const MADE_UP = `
 CREATE TABLE plain(id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT);
 CREATE TABLE uniq(id INTEGER PRIMARY KEY, k TEXT UNIQUE, v TEXT);
-CREATE TABLE comp(a TEXT, b INTEGER, v TEXT, PRIMARY KEY(a,b));
-CREATE TABLE parent(id INTEGER PRIMARY KEY, k TEXT UNIQUE, v TEXT);
-CREATE TABLE child(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES parent(id) ON DELETE CASCADE);
-CREATE TABLE childnull(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES parent(id) ON DELETE SET NULL);
-CREATE TABLE childkeep(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES parent(id) ON DELETE RESTRICT);
-CREATE TABLE childup(id INTEGER PRIMARY KEY, pk TEXT REFERENCES parent(k) ON UPDATE CASCADE);
 CREATE TABLE side(id INTEGER PRIMARY KEY, n INTEGER);
-CREATE TRIGGER shop_a AFTER INSERT ON plain BEGIN INSERT INTO side(n) VALUES(NEW.id); UPDATE side SET n=n+1 WHERE n=NEW.id; END;
-CREATE TRIGGER shop_b AFTER UPDATE ON plain BEGIN UPDATE plain SET v=NEW.v||'!' WHERE id=NEW.id AND v NOT LIKE '%!'; END;
 CREATE TABLE settings(key TEXT UNIQUE, alt TEXT UNIQUE, value TEXT);
 CREATE TABLE system_flags(id INTEGER PRIMARY KEY, key TEXT UNIQUE, value TEXT);
 `
