@@ -7,6 +7,7 @@ import { normalizeProductGallery } from '../src/components/products/helpers/prod
 import { cloneHistorySnapshot, extractHistoryResultId, resolveCreatedHistorySnapshot } from '../src/utils/historyHelpers.ts'
 import { UNDO_HIDDEN_VALUE_FALLBACK, undoNeedsHiddenValue } from '../src/utils/hiddenValueUndo.ts'
 import { createClientRequestId } from '../src/api/requestIds.ts'
+import { keepNewerUntouched } from '../src/components/products/helpers/productWriteHelpers.ts'
 
 // Execute the actual wired closure and its actual gallery uploader. Only the
 // network and surrounding React state are fixtures; no copied save algorithm.
@@ -24,7 +25,7 @@ function initializer(name: string): string {
   return matches[0].initializer!.getText(ast)
 }
 assert.doesNotMatch(source, /const handleSave\s*=/, 'obsolete unwired handler must remain removed')
-assert.match(source, /onSave=\{\(payload\) => handleSaveWithGallery\(/, 'exercise the actual ProductForm callback')
+assert.match(source, /onSave=\{\(payload, opened\) => handleSaveWithGallery\(/, 'exercise the actual ProductForm callback')
 const javascript = ts.transpileModule(`const uploadGalleryImages = ${initializer('uploadGalleryImages')};
 const save = ${initializer('handleSaveWithGallery')}; return save;`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
@@ -58,6 +59,7 @@ function fixture(options: { edit?: boolean; granted?: boolean; pending?: boolean
   const createRequest = { current: '' }
   const scope = {
     productCreateRequestRef: createRequest, createClientRequestId,
+    loadProductWriteHelpers: async () => ({ keepNewerUntouched }),
     user, isActive: true, can: () => true, productSaveAuthorityRef: authority, productSaveFormRef: formIdentity,
     captureProductWriteGuard: (extra?: () => void) => { const captured = actor; return () => { if (actor !== captured) throw new Error('stale actor'); extra?.() } },
     selected: options.edit ? { id: 12, name: 'Before' } : null,
