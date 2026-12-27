@@ -3,6 +3,7 @@
 //
 // Run: node tests/dashboardSyncRefresh.test.ts
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 
 const target = new EventTarget()
 Object.assign(globalThis, { window: Object.assign(target, { setTimeout: globalThis.setTimeout.bind(globalThis), clearTimeout: globalThis.clearTimeout.bind(globalThis) }) })
@@ -31,19 +32,31 @@ for (const channel of FOREGROUND_RESUME_SYNC_UPDATE_CHANNELS) update(channel, { 
 await expect('a phone wakes after a gap: one refresh, and the imports are read again', 1, 1)
 for (const channel of FOREGROUND_RESUME_SYNC_UPDATE_CHANNELS) update(channel, { reason: 'foreground-resume' })
 await expect('a phone wakes without a gap: one refresh', 1, 0)
+const reconnected = () => target.dispatchEvent(new CustomEvent('sync:reconnected'))
+reconnected()
+await expect('only the live connection dropped and came back: one refresh, and the imports', 1, 1, 1200)
+reconnected()
+for (const channel of FOREGROUND_RESUME_SYNC_UPDATE_CHANNELS) update(channel, { reason: FOREGROUND_RESUME_GAP_REASON })
+await expect('a phone wakes and reconnects: one refresh for both', 1, 1, 1200)
 update('customers'); update('files'); update('sales', { reason: 'cache-refresh' })
 await expect('areas the page does not show, and the echo of its own reading: nothing', 0, 0)
 update('products:search')
 await expect('part of an area counts as the area', 1, 0)
 
 page.show(false)
-update('sales'); await settle(300); update('returns')
+update('sales'); await settle(300); update('returns'); reconnected()
 await expect('hidden: nothing is read', 0, 0)
 page.show(true); page.show(true)
 await expect('shown again: one refresh for all it missed', 1, 0)
 page.show(false); page.show(true)
 await expect('shown again with nothing missed: nothing', 0, 0)
+reconnected()
 page.stop()
-update('sales')
-await expect('closed: nothing', 0, 0)
+update('sales'); reconnected()
+await expect('closed: nothing', 0, 0, 1200)
+
+// The page switches it on while it is the page on screen, and off when it leaves.
+const source = readFileSync(new URL('../src/components/dashboard/dashboardSync.ts', import.meta.url), 'utf8')
+assert.match(source, /useEffect\(\(\) => \{ sync\.current\?\.show\(isActive\) \}, \[isActive\]\)/)
+assert.match(readFileSync(new URL('../src/components/dashboard/Dashboard.tsx', import.meta.url), 'utf8'), /useDashboardSync\(isActive, /)
 console.log('dashboardSyncRefresh.test.ts passed')

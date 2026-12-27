@@ -904,6 +904,8 @@ export default function Dashboard() {
   const [mobileSection, setMobileSection] = useState<DashboardMobileSection>('overview')
   const summaryRequestRef = useRef(0)
   const analyticsRequestRef = useRef(0)
+  // How often a refresh has put figures on the page: the first reading, answered later than a refresh that began after it, holds older ones.
+  const refreshedRef = useRef({ summary: 0, analytics: 0 })
   const startupRequestRef = useRef(0)
   const refreshRequestRef = useRef(0)
   const lowStockRequestRef = useRef(0)
@@ -975,6 +977,7 @@ export default function Dashboard() {
     setLoading(true)
     setAnalyticsLoading(true)
     const query = getCurrentDashboardRange()
+    const before = { ...refreshedRef.current }
     try {
       const data = await withLoaderTimeout(
         () => getDashboardApi().getDashboardStartup(query),
@@ -992,8 +995,8 @@ export default function Dashboard() {
       const normalizedSummary = normalizeDashboardSummaryPayload(payload.summary)
       const normalizedAnalytics = normalizeDashboardAnalyticsPayload(payload.analytics)
       if (!normalizedSummary || !normalizedAnalytics) throw new Error('Dashboard startup returned invalid data.')
-      setSummary({ scope: requestScope, data: normalizedSummary })
-      setAnalytics({ scope: requestScope, data: normalizedAnalytics })
+      if (refreshedRef.current.summary === before.summary) setSummary({ scope: requestScope, data: normalizedSummary })
+      if (refreshedRef.current.analytics === before.analytics) setAnalytics({ scope: requestScope, data: normalizedAnalytics })
       setSummaryError('')
       setAnalyticsError('')
       return data
@@ -1041,6 +1044,7 @@ export default function Dashboard() {
       }
       const normalized = normalizeDashboardSummaryPayload(data)
       if (!normalized) throw new Error('Dashboard summary returned invalid data.')
+      refreshedRef.current.summary += 1
       setSummary({ scope: requestScope, data: normalized })
       setSummaryError('')
       return data
@@ -1149,6 +1153,7 @@ export default function Dashboard() {
       }
       const normalized = normalizeDashboardAnalyticsPayload(data)
       if (!normalized) throw new Error('Dashboard analytics returned invalid data.')
+      refreshedRef.current.analytics += 1
       setAnalytics({ scope: requestScope, data: normalized })
       setAnalyticsError('')
       return data
