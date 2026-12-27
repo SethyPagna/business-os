@@ -22,12 +22,12 @@ import { productStockGuardStatement } from './productStockGuard'
 //     those columns are read-only history now -- ReturnDetailModal still
 //     renders them for old rows, nothing writes them again.)
 //
-// The pre-existing sellable-restock path (receiveBatchStock/plain bump)
-// stays in routes/returns.ts unchanged; this file owns only what 0074
-// added, so scripts/test-returns-replace-damaged-pure.cjs can drive the
-// real logic against a real sqlite database.
+// Which received dates a restock goes to is decided in routes/returns.ts;
+// this file owns the statements, so
+// scripts/test-returns-replace-damaged-pure.cjs can drive the real logic
+// against a real sqlite database.
 import type { D1Compat } from './db'
-import { planRemoveStockFromBatch, type StockWriteStatement } from './productBatches'
+import { planRemoveStockFromBatch, restoreBatchStockStatements, type StockWriteStatement } from './productBatches'
 import {
   DEFAULT_STOCK_CONDITION_TAG, parseStockConditionTag,
   TAGGED_DISPOSAL_MOVEMENT_TYPE, taggedReasonText,
@@ -49,6 +49,32 @@ export function normalizeStockAction(input: { stock_action?: unknown; return_to_
   const explicit = String(input.stock_action ?? '').trim().toLowerCase()
   if (explicit === 'none' || explicit === 'restock' || explicit === 'damaged') return explicit
   return input.return_to_stock !== false ? 'restock' : 'none'
+}
+
+/** Returned units back on the shelf under a received date they were sold from. The supplier did not deliver them again, so what that date received stays as it is. */
+export function backToReceivedDateStatements(input: { productId: number; branchId: number; batchId: number; quantity: number }): StockWriteStatement[] {
+  const { productId, branchId, batchId, quantity } = input
+  return [
+    ...restoreBatchStockStatements(batchId, branchId, quantity),
+    {
+      sql: `INSERT INTO branch_stock (product_id, branch_id, quantity) VALUES (@productId, @branchId, @quantity)
+        ON CONFLICT(product_id, branch_id) DO UPDATE SET quantity = branch_stock.quantity + excluded.quantity`,
+      params: { productId, branchId, quantity },
+    },
+    { sql: 'UPDATE products SET stock_quantity = COALESCE(stock_quantity, 0) + @quantity, updated_at = CURRENT_TIMESTAMP WHERE id = @productId', params: { productId, quantity } },
+  ]
+}
+
+type ReturnedLine = { product_id?: number | null; branch_id?: number | null; stock_action?: unknown; return_to_stock?: unknown; damaged_disposition?: unknown }
+
+/** The products a return gives units to: restocked or kept as damaged. Thrown away or not restocked gives none. */
+export function productsGivenBack(lines: readonly ReturnedLine[]): number[] {
+  return lines.filter((line) => {
+    const action = normalizeStockAction(line)
+    if (action !== 'damaged') return action === 'restock'
+    const choice = resolveDamagedReturnChoice(line)
+    return !choice.ok || choice.disposition !== 'remove'
+  }).map((line) => Number(line.product_id)).filter((id) => id > 0)
 }
 
 // Restock of a line that was SOLD from damaged stock (sale_items.damaged_lot_id) puts the units back into that same held
@@ -94,9 +120,9 @@ export function resolveDamagedReturnChoice(item: { condition_tag?: unknown; dama
 
 // What one returned line refunds. The ONLY authority is the price the
 // ORIGINAL sale line charged -- not the product's current selling price, and
-// not whatever the client posted. A manual return (no sale on file at all)
-// has no such authority and falls back to the posted price, which is the only
-// number that exists for it.
+// not whatever the client posted. An old return without a sale (no new one is
+// accepted) has no such authority: its edit posts the price, held to what the
+// return recorded by raisesReturnWithoutSale.
 //
 // matchedBy says how the caller found the sale line (see matchRefundSaleLine):
 //   'sale_item' -- the line named its sale_item_id: the recorded price, as is.
@@ -125,6 +151,21 @@ export function resolveRefundUnitPrice(input: {
     return { unitUsd: recordedUsd, unitKhr: recordedKhr, fromSaleLine: true }
   }
   return { unitUsd: Number(input.postedUsd) || 0, unitKhr: Number(input.postedKhr) || 0, fromSaleLine: false }
+}
+
+type ReturnMoneyLine = { product_id?: number | null; product_name?: string | null; quantity?: number | null; applied_price_usd?: number | null; applied_price_khr?: number | null }
+
+/** Whether an edit asks for more of an item, a higher price or another item than the return recorded. Items without a product are known by their name. */
+export function raisesReturnWithoutSale(recorded: readonly ReturnMoneyLine[], edited: readonly ReturnMoneyLine[]): boolean {
+  const itemOf = (line: ReturnMoneyLine) => Number(line.product_id) > 0 ? `#${Number(line.product_id)}` : String(line.product_name ?? '').trim()
+  const units = (lines: readonly ReturnMoneyLine[], item: string) => lines.filter((line) => itemOf(line) === item).reduce((sum, line) => sum + (Number(line.quantity) || 0), 0)
+  return edited.some((line) => {
+    const item = itemOf(line)
+    const same = recorded.filter((candidate) => itemOf(candidate) === item)
+    const highest = (price: 'applied_price_usd' | 'applied_price_khr') => Math.max(0, ...same.map((candidate) => Number(candidate[price]) || 0))
+    return !same.length || units(edited, item) > units(recorded, item)
+      || (Number(line.applied_price_usd) || 0) > highest('applied_price_usd') || (Number(line.applied_price_khr) || 0) > highest('applied_price_khr')
+  })
 }
 
 export type RefundSaleLine = {
@@ -326,6 +367,8 @@ export function createDamagedLotStatement(input: {
   batchId: number | null
   returnIdSql: string
   quantity: number
+  /** Units thrown away at once open an empty row. */
+  remaining?: 0
   reason: string | null
   userId: number | string | null
   userName: string | null
@@ -347,7 +390,7 @@ export function createDamagedLotStatement(input: {
       condition_tag, source, unit_cost_usd
     ) VALUES (
       @product_id,@product_name,@branch_id,@batch_id,${input.returnIdSql},@quantity,
-      @quantity,@reason,@user_id,@user_name,
+      ${input.remaining ?? '@quantity'},@reason,@user_id,@user_name,
       @condition_tag,@source,@unit_cost_usd
     )`,
     params: {
@@ -390,16 +433,17 @@ export class ConsumedDamagedStockError extends Error {
 // damaged_stock_lots without caring about `source`).
 //
 // 'remove' (new): the units are destroyed immediately -- damage_in still
-// records the return, then the SAME row is opened and drained to zero in one
-// batch, with a write_off booking the loss (removalLosses.ts counts
-// 'write_off' at cost). Opening the row rather than skipping it is
-// deliberate: reverseDamagedLots (return edit/cancel) finds it exactly like
-// an already-disposed remove-stock row -- quantity_remaining(0) <
+// records the return, and the row opens empty beside a write_off booking the
+// loss (removalLosses.ts counts 'write_off' at cost). Nothing reaches the
+// shelf, so it needs no product to stand on: a removed product stays removed.
+// Opening the row rather than skipping it is
+// deliberate: reverseDamagedLots (return edit) finds it exactly like an
+// already-disposed remove-stock row -- quantity_remaining(0) <
 // quantity(original) -- and refuses the edit with the SAME
 // ConsumedDamagedStockError a sold-from lot gets, rather than silently
 // leaving an unreversed loss with nothing in `damaged_stock_lots` to key off.
-// This mirrors DISPOSE's own "no undo path" rule (removalLosses.ts): once
-// destroyed, a separate adjustment is the only way to correct it.
+// Cancelling the return takes the write-off back with it
+// (returnBulkAction.ts writtenOffLotStatements), found by its reference_id.
 export function planDamagedReturnLine(input: {
   productId: number
   productName: string | null
@@ -420,9 +464,11 @@ export function planDamagedReturnLine(input: {
 }): StockWriteStatement[] {
   const quantity = Number(input.quantity)
   if (!Number.isFinite(quantity) || quantity <= 0) throw new Error('Damaged quantity must be positive')
+  const thrownAway = input.disposition === 'remove'
   const statements: StockWriteStatement[] = [
-    productStockGuardStatement([input.productId], 'active'),
+    ...(thrownAway ? [] : [productStockGuardStatement([input.productId], 'active')]),
     createDamagedLotStatement({
+      ...(thrownAway ? { remaining: 0 as const } : {}),
       productId: input.productId,
       productName: input.productName,
       branchId: input.branchId,
@@ -446,17 +492,8 @@ export function planDamagedReturnLine(input: {
       },
     },
   ]
-  if (input.disposition === 'remove') {
-    // The row this SAME call just opened, keyed the same way the create
-    // path's own fallback-batch subquery pattern keys a just-inserted row:
-    // by business identity within THIS batch/transaction, not a returned id.
-    const lotRefSql = `(SELECT id FROM damaged_stock_lots WHERE return_id=${input.returnIdSql} AND product_id=@dsp_product_id AND branch_id=@dsp_branch_id ORDER BY id DESC LIMIT 1)`
+  if (thrownAway) {
     statements.push(
-      {
-        sql: `UPDATE damaged_stock_lots SET quantity_remaining = quantity_remaining - @dsp_quantity, updated_at = CURRENT_TIMESTAMP
-              WHERE id = ${lotRefSql} AND quantity_remaining >= @dsp_quantity`,
-        params: { dsp_product_id: input.productId, dsp_branch_id: input.branchId, dsp_quantity: quantity },
-      },
       {
         // reference_id = the return (SAME as damage_in above), not a
         // damaged_lot: marker: routes/returns.ts's create-path postcondition

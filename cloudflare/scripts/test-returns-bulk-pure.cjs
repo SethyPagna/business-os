@@ -21,7 +21,7 @@ const actual = new Set(['branchEffect', 'branchRoles', 'sqlBinding', 'saleStatus
   // 6.0.958: a cancel asks about replacement items (price floor for the units that stay) and a grouped action is sized against the plan.
   'returnReplacementPrice', 'planTier',
   // Migration 0260: a status change splits a restored refund against the sale's debt.
-  'returnRefundSplit', 'salesStatus', 'financialPrecision'])
+  'returnRefundSplit', 'refundParts', 'returnExchangeIntent', 'salesStatus', 'financialPrecision'])
 
 function load(rel) {
   if (cache.has(rel)) return cache.get(rel).exports
