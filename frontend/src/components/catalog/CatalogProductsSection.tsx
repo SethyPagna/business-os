@@ -853,6 +853,7 @@ export default function CatalogProductsSection(props: CatalogProductsSectionProp
                   copy={copy}
                   formatPrice={(usd, khr) => formatPortalPrice(usd, khr, previewConfig)}
                   showPrices={previewConfig.showPrices === true}
+                  exchangeRate={previewConfig.exchangeRate}
                   openProductDetail={openProductDetail}
                   promoFacet={promoFacet}
                   setPromoFacet={setPromoFacet}

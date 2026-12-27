@@ -15,6 +15,8 @@ import {
   promotionAutoLabel,
   type PromotionRule,
 } from '../../utils/promotionRules.ts'
+import { tillPieceUsd } from './portalTillPrice.ts'
+import { normalizePriceValue } from '../../utils/pricing.ts'
 
 // G3 (Part 399): "one auto-scrolling row above search; '·' dots represent
 // each promoted product/promotion, click a dot to jump. Promos render
@@ -40,6 +42,7 @@ export default function PortalPromoStrip({
   copy,
   formatPrice,
   showPrices,
+  exchangeRate,
   openProductDetail,
   promoFacet = '',
   setPromoFacet,
@@ -49,6 +52,7 @@ export default function PortalPromoStrip({
   copy: (key: string, fallback?: string) => string
   formatPrice: (usd: unknown, khr: unknown) => string
   showPrices: boolean
+  exchangeRate?: unknown
   openProductDetail?: (product: PortalProduct) => void
   // The campaign chip narrows the grid to that rule's products (search
   // param promo=rule:<id>); tapping the pressed chip clears it. Optional so
@@ -77,20 +81,21 @@ export default function PortalPromoStrip({
       if (taken >= MAX_PRODUCT_ITEMS) break
       if (!isProductPromoted(product, promotionRules)) continue
       const evaluation = evaluatePromotionPricing(product, 1, promotionRules)
+      const tillUsd = tillPieceUsd(product, promotionRules, exchangeRate)
       taken++
       out.push({
         kind: 'product',
         key: `product-${product.id}`,
         product,
         label: resolveProductNames(product).heading,
-        priceText: showPrices && evaluation.active
-          ? formatPrice(evaluation.unit_price_usd, evaluation.unit_price_khr)
+        priceText: showPrices && (evaluation.active || tillUsd < normalizePriceValue(product.selling_price_usd || 0))
+          ? formatPrice(tillUsd, evaluation.unit_price_khr)
           : (evaluation.title || copy('promotionBadge', 'Promo')),
         color: evaluation.badge_color || PROMO_FALLBACK_COLOR,
       })
     }
     return out
-  }, [products, promotionRules, copy, formatPrice, showPrices])
+  }, [products, promotionRules, copy, formatPrice, showPrices, exchangeRate])
 
   // The drift: nudge scrollLeft each frame, wrap at the end, hold still
   // while the visitor interacts. Also keeps the active dot in sync with

@@ -1,5 +1,6 @@
 import { calculateProductDiscount, isProductDiscountActive, normalizePriceValue } from '../../utils/pricing.ts'
 import { rielForUsd } from '../../utils/rielCash.ts'
+import { tillPieceUsd } from './portalTillPrice.ts'
 import { promotionBadgeForProduct, evaluatePromotionPricing, isProductPromoted, type PromotionRule } from '../../utils/promotionRules.ts'
 
 type PortalProduct = Record<string, unknown>
@@ -273,7 +274,9 @@ export function buildPortalPricePresentation(
   // A quantity hint doesn't cut the qty-1 price -- show the normal price
   // (no strikethrough) and let the badge carry the deal.
   const priceCut = promotion.active && !promotion.isQuantityHint
-  const activeUsd = priceCut ? discounted.applied_price_usd : Number(product?.selling_price_usd || 0)
+  // The dollar price is the till's for one piece; the riel beside it is worked out from it.
+  const activeUsd = tillPieceUsd(product, promotionRules, config.exchangeRate)
+  const cut = priceCut || activeUsd < normalizePriceValue(product?.selling_price_usd || 0)
   const activeKhr = priceCut ? discounted.applied_price_khr : Number(product?.selling_price_khr || 0)
   // A product the server sent without any price (the store hides prices; an editor draft can still switch them
   // on) has nothing to show: blank, not "$0.00".
@@ -281,7 +284,7 @@ export function buildPortalPricePresentation(
   return {
     primaryText: priced ? formatPortalPrice(activeUsd, activeKhr, config) : '',
     priceUsd: priced ? Number(activeUsd) || 0 : undefined,
-    originalText: priceCut && priced
+    originalText: cut && priced
       ? formatPortalPrice(product?.selling_price_usd, product?.selling_price_khr, config)
       : '',
     promotion,
