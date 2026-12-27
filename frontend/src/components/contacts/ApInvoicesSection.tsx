@@ -288,7 +288,7 @@ export default function ApInvoicesSection({ t, leading, note, onSupplier }: ApIn
       ) : (
         <>
           <InvoiceLedgerSummary
-            ariaLabel={tr('ap_invoices', 'Supplier AP Invoices')}
+            ariaLabel={tr('ap_invoices', 'Supplier bills')}
             items={[
               { key: 'invoices', label: tr('stock_in_invoices_count', 'Invoices'), value: String(totals.invoices ?? 0) },
               ...(canViewCosts ? [{ key: 'paid', label: tr('paid', 'Paid'), value: money(totals.paid_usd) }] : []),
@@ -431,7 +431,7 @@ export default function ApInvoicesSection({ t, leading, note, onSupplier }: ApIn
               // ("AP rows must not manufacture stock receipts"), so there is
               // nothing to fetch. The received product lines for the same
               // supplier live in the Stock-In Invoices ledger beside this one.
-              note: tr('ap_invoice_no_lines_note', 'Supplier AP invoices are billing documents from the old system and carry no product lines. What physically arrived is in the Stock-In Invoices ledger.'),
+              note: tr('ap_invoice_no_lines_note', 'Supplier bills are billing documents from the old system and carry no product lines. What physically arrived is in the Stock-In Invoices ledger.'),
             },
           ]}
         />

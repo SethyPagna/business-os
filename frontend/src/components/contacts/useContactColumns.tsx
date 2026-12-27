@@ -26,7 +26,9 @@ export function useContactColumns(table: string) {
   return {
     rowRef,
     /** Classes the table takes once a column was dragged: the widths hold, and long text wraps instead of running over. */
-    tableClass: fixed ? 'table-fixed [&_td]:!whitespace-normal [&_td]:[overflow-wrap:anywhere]' : '',
+    // A column switched on after the drag has no noted width and would be squeezed; it takes a default one. The last column has no
+    // grip, so it keeps the spare width.
+    tableClass: fixed ? 'table-fixed [&_td]:!whitespace-normal [&_td]:[overflow-wrap:anywhere] [&_th:has([data-column-resize]):not([style])]:w-32' : '',
     style: (column: string) => (widths[column] ? { width: `${widths[column]}rem` } : undefined),
     grip: (column: string, label: string) => (
       <ColumnResizeHandle label={`${t?.('column_width') || 'Column width'}: ${label}`} edge="right" onResize={(rem) => resize(column, rem)} onReset={() => change(column, null)} />

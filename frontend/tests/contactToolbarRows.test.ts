@@ -146,6 +146,20 @@ try {
     assert.doesNotMatch(surface.text(), new RegExp(`${pack.duplicate_severity_phone_conflict || 'Phone conflict'} · 1`, 'i'))
     assert.ok(toolbar.querySelectorAll('button').some((n) => n.textContent.trim() === pack.select_all), 'Select all is in the toolbar')
     assert.equal(buttonsIn(toolbar, pack.next).length, 1)
+    // On a phone the row wraps, so the pager is not pushed off the screen; from `sm` up it is one row.
+    const classes = (toolbar.getAttribute('class') || '').split(/\s+/)
+    assert.equal(classes.includes('flex-wrap'), true, classes.join(' '))
+    assert.equal(classes.includes('sm:flex-nowrap'), true)
+    assert.equal(classes.includes('flex-nowrap'), false)
+    assert.equal(classes.includes('overflow-x-auto'), false)
+  })
+
+  await check('Supplier bills are called by the tab\'s name, never "AP"', () => {
+    const khmer = JSON.parse(readFileSync(new URL('../src/lang/km.json', import.meta.url), 'utf8')) as Record<string, string>
+    for (const words of [pack, khmer]) {
+      for (const key of ['supplier_invoices_hint', 'ap_invoices', 'ap_invoice_no_lines_note']) assert.equal(/\bAP\b/.test(words[key]), false, `${key}: ${words[key]}`)
+      assert.equal(words.supplier_invoices_hint.includes(words.supplier_bills), true)
+    }
   })
 } finally {
   await harness.close()

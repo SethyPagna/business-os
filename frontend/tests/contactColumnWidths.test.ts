@@ -50,6 +50,8 @@ try {
       const grip = head().querySelector('[data-column-resize]') as MemoryNode
       await surface.call(grip, 'onKeyDown', [{ key: 'ArrowRight', preventDefault() {}, currentTarget: grip }])
       assert.match(grid().className, /table-fixed/)
+      // A column switched on later has no noted width: every column with a grip and none of its own takes the default one.
+      assert.equal(grid().className.includes('[&_th:has([data-column-resize]):not([style])]:w-32'), true, grid().className)
       const stored = JSON.parse(window.localStorage.getItem(`bos_table_widths_${table}.v1.u7`) || '{}') as Record<string, number>
       assert.equal(Object.keys(stored).length, heads.length - 1, 'the other widths are noted as they stand')
       assert.ok(String((head().style as Record<string, unknown>).width || '').endsWith('rem'))

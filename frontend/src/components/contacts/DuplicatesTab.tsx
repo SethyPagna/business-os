@@ -565,7 +565,7 @@ export default function DuplicatesTab({ t, notify, active = true, includeSupplie
           <RefreshCw aria-hidden="true" className={`h-4 w-4 ${controls.loading ? 'animate-spin' : ''}`} />
         </button>
       </SectionTitleAction>
-      <div data-conflict-toolbar className="flex min-w-0 max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain scrollbar-none">
+      <div data-conflict-toolbar className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:flex-nowrap sm:overflow-x-auto sm:overscroll-x-contain scrollbar-none">
         {!saleLinksActive ? <div className="relative min-w-[9rem] max-w-sm flex-1 shrink-0">
           <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
           <input type="text" value={search} onChange={event => setSearch(event.target.value)} placeholder={t('search_duplicates_placeholder') || 'Filter by name or phone...'} aria-label={t('search_duplicates_placeholder') || 'Filter by name or phone...'} className="h-10 w-full rounded-xl border border-gray-200 bg-white pl-8 pr-3 text-xs text-gray-700 outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-gray-100" />
@@ -602,7 +602,7 @@ export default function DuplicatesTab({ t, notify, active = true, includeSupplie
             >
               {t('select_all') || 'Select all'}
             </button> : null}
-            <div className="ml-auto shrink-0"><TopPager>{pager}</TopPager></div>
+            <div className="ml-auto max-w-full shrink-0"><TopPager>{pager}</TopPager></div>
           </>
         ) : null}
       </div>
