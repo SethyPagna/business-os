@@ -392,7 +392,7 @@ async function buildExpirySection(env: Env, days: number, itemLimit: number): Pr
   const items: NotificationItem[] = rows.map((product) => {
     // Neither expired nor good: somebody has to look at the date.
     if (product.days_until_expiry === null) {
-      const text = String(product.expiry_date).trim().slice(0, 40)
+      const typed = String(product.expiry_date).trim().slice(0, 40), text = /^\d{4}-\d{2}-\d{2}$/.test(typed) ? formatDateDmy(typed) : typed
       return { id: `expiry-${product.id}`, label: product.name ?? '', meta: `Check this date: ${text}`, metaKey: 'notification_product_expiry_check', metaParams: { text }, kind: 'product_expiry_check', tone: 'warning' as const, pageId: 'products' }
     }
     const daysLeft = Number(product.days_until_expiry || 0)

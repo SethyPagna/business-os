@@ -391,7 +391,7 @@ export function productSearchRequest(query: string, options: SearchOptions = {})
   if (!result || !result.total) return { params: { query: text }, label: { searchFallback: result ? 'empty' : 'unready' }, result }
   if (result.total > RANKED_ID_LIMIT && state.index) {
     // A part of digits alone is a piece of a barcode, which the text finds and a count of names does not. "3CE" is a name.
-    const byName = /(^|[\s,])\p{Nd}+(?=$|[\s,])/u.test(text) ? result.total : searchTermIndex(state.index, text, { ...options, titleOnly: true }).hits.filter((hit) => hit.tier < SEARCH_TIER_FUZZY).length
+    const byName = /(^|[^\p{L}\p{M}\p{N}])\p{Nd}+(?=$|[^\p{L}\p{M}\p{N}])/u.test(text) ? result.total : searchTermIndex(state.index, text, { ...options, titleOnly: true }).hits.filter((hit) => hit.tier < SEARCH_TIER_FUZZY).length
     if (byName >= RANKED_ID_LIMIT) return { params: { query: text }, label: {}, result }
   }
   return { params: rankedIdParams(result), label: {}, result }

@@ -602,6 +602,18 @@ async function main() {
     assert.equal((await call('GET', '/summary/items?section=expiry', PRODUCTS_ONLY)).status, 200)
     for (const user of [CASHIER, STOCK_ONLY]) assert.equal((await call('GET', '/summary/items?section=expiry', user)).status, 403)
     seedStockFixture(raw.db, () => raw.db.exec("UPDATE products SET expiry_date = NULL WHERE name LIKE 'Dated %'"))
+
+    // The product says in 5 days, its only received date says in 400: to be checked, and the date reads as everywhere else in the app.
+    seedStockFixture(raw.db, () => {
+      const { id } = raw.db.prepare("SELECT id FROM products WHERE name = 'Dated by hand'").get()
+      raw.db.prepare("UPDATE products SET expiry_date = NULL WHERE name LIKE 'Dated %'").run()
+      raw.db.prepare('UPDATE products SET expiry_date = ? WHERE id = ?').run(day(5), id)
+      const lot = raw.db.prepare("INSERT INTO product_batches (variant_product_id, batch_key, received_at, expiry_date, is_active) VALUES (?, 'far', '2026-10-01', ?, 1)").run(id, day(400)).lastInsertRowid
+      raw.db.prepare('INSERT INTO branch_batch_stock (batch_id, branch_id, quantity) VALUES (?, 1, 500)').run(lot)
+    })
+    const corrected = section(await ownWriteFresh(), 'expiry').items.find((item) => item.label === 'Dated by hand')
+    assert.deepEqual([corrected.kind, corrected.metaParams.text], ['product_expiry_check', day(5).split('-').reverse().join('/')])
+    seedStockFixture(raw.db, () => raw.db.exec("UPDATE products SET expiry_date = NULL WHERE name LIKE 'Dated %'; DELETE FROM branch_batch_stock WHERE batch_id IN (SELECT id FROM product_batches WHERE batch_key = 'far'); DELETE FROM product_batches WHERE batch_key = 'far'"))
   })
 
   await check('a small shop is unchanged: under 50 flagged products there is no preview marker and every item is present', async () => {
