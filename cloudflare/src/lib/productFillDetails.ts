@@ -8,7 +8,7 @@ import { ordinaryBusinessMaintenanceGuard } from './businessMaintenanceGuard'
 import { ProductConflictReplayError, type ConflictActor } from './productDataGaps'
 import { normalizeMultiValue } from './productWrites'
 import { compactSearchText } from './searchMatch'
-import { buildBrandLibraryMutationPlan } from './renameCascade'
+import { buildBrandLibraryMutationPlan, replaceMultiMembers } from './renameCascade'
 
 type Db = ReturnType<typeof getDb>
 
@@ -438,6 +438,53 @@ export async function mergeBrandSpellings(db: Db, actor: ConflictActor, from: st
   } catch (error) {
     if (!isChangedError(error)) throw error
     if (!retried) return mergeBrandSpellings(db, actor, from, to, true)
+    throw new ProductFillError(409, 'product_changed', 'These products changed while saving. Refresh and try again.')
+  }
+  return { products: changes.length, action_history_id: Number(results[2 + plan.statements.length]?.meta?.last_row_id ?? 0) }
+}
+
+// Manage brands: rename, merge (`to` is another brand) or delete (`to` null), recorded with both brand columns of every
+// product so that Undo gives back second brands too. Null when there is nothing to record or too much for one record: the
+// caller then writes without one.
+export async function replaceBrandRecorded(db: Db, actor: ConflictActor, from: string[], to: string | null, retried = false): Promise<{ products: number; action_history_id: number } | null> {
+  const key = (value: unknown) => String(value ?? '').trim().toLowerCase()
+  const keys = new Set(from.map(key).filter(Boolean))
+  const all = await db.prepare(`SELECT id, brand, brands, brand_compact FROM products WHERE trim(COALESCE(brand, '')) <> '' OR trim(COALESCE(brands, '')) <> ''`)
+    .all<{ id: number; brand: string | null; brands: string | null; brand_compact: string | null }>()
+  const rows = all.filter((row) => keys.has(key(row.brand)) || String(row.brands ?? '').split('||').some((member) => keys.has(key(member))))
+  if (!rows.length || rows.length > PRODUCT_MERGE_MAX_PRODUCTS) return null
+  const changes: Change[] = rows.map((row) => {
+    const brand = keys.has(key(row.brand)) ? to : row.brand
+    const brands = String(row.brands ?? '').split('||').some((member) => keys.has(key(member))) ? replaceMultiMembers(row.brands, keys, to) : row.brands
+    return {
+      id: Number(row.id),
+      before: { brand: row.brand, brands: row.brands, brand_compact: row.brand_compact },
+      after: { brand, brands, brand_compact: brand === row.brand ? row.brand_compact : compactSearchText(brand) },
+    }
+  })
+  const saved = await db.prepare(`SELECT key, value FROM settings WHERE key IN ('product_brand_options', 'product_brand_color_map')`)
+    .all<{ key: string; value: string | null }>({})
+  const plan = await buildBrandLibraryMutationPlan(db, from, to)
+  const library: LibraryChange = { before: {}, after: {} }
+  for (const [setting, value] of [['product_brand_options', plan.brands], ['product_brand_color_map', plan.colorMap]] as const) {
+    library.before[setting] = saved.find((row) => row.key === setting)?.value ?? null
+    library.after[setting] = JSON.stringify(value)
+  }
+  const payload = JSON.stringify({ applier: PRODUCT_FILL_APPLIER, field: 'brand', rows: changes, library })
+  const what = to ? `brand change to ${to}` : `removal of the brand ${from.join(', ')}`
+  let results
+  try {
+    results = await db.batch([
+      ...writeStatements('brand', changes.map((change) => ({ id: change.id, from: change.before, to: change.after }))),
+      ...plan.statements,
+      { sql: `INSERT INTO action_history (scope, entity, entity_id, label, undo_label, redo_label, reversible, status, undo_payload, redo_payload, created_by_id, created_by_name)
+          VALUES ('products', 'product', NULL, @label, @undoLabel, @redoLabel, 1, 'undoable', @payload, @payload, @uid, @uname)`,
+      params: { label: `Saved the ${what}`, undoLabel: `Undo the ${what}`, redoLabel: `Redo the ${what}`, payload, uid: actor.id, uname: actor.name } },
+      ordinaryBusinessMaintenanceGuard,
+    ])
+  } catch (error) {
+    if (!isChangedError(error)) throw error
+    if (!retried) return replaceBrandRecorded(db, actor, from, to, true)
     throw new ProductFillError(409, 'product_changed', 'These products changed while saving. Refresh and try again.')
   }
   return { products: changes.length, action_history_id: Number(results[2 + plan.statements.length]?.meta?.last_row_id ?? 0) }

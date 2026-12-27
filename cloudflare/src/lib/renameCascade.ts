@@ -79,7 +79,7 @@ function splitMulti(value: unknown): string[] {
     .filter(Boolean)
 }
 
-function replaceMultiMembers(value: unknown, fromKeys: Set<string>, to: string | null): string {
+export function replaceMultiMembers(value: unknown, fromKeys: Set<string>, to: string | null): string {
   const seen = new Set<string>()
   const next: string[] = []
   for (const member of splitMulti(value)) {

@@ -40,7 +40,7 @@ import { admitRequestBody } from '../lib/requestBodyGuard'
 import { audit, buildAuditStatement, changedFields, isSecretShapedAuditKey } from '../lib/audit'
 import { getPlanLimits } from '../lib/planTier'
 import { countProductDataGaps, findOpenConflictMarkRequest, listProductDataGaps, parseProductConflictMarkInput, parseProductDataGapKind, preflightProductConflictMark, ProductConflictMarkError, readConfirmedValue, setProductConflictMark } from '../lib/productDataGaps'
-import { fillProductDetails, listMissingDetails, BRAND_LIBRARY_CHANGED, mergeBrandSpellings, parseBrandMergeBody, parseProductFillBody, ProductFillError } from '../lib/productFillDetails'
+import { fillProductDetails, listMissingDetails, BRAND_LIBRARY_CHANGED, mergeBrandSpellings, parseBrandMergeBody, parseProductFillBody, ProductFillError, replaceBrandRecorded } from '../lib/productFillDetails'
 import type { PossiblySameProductCluster, PossiblySameProductEntry } from '../lib/productIdentity'
 import { absorbedBarcodes, keeperFollowsBarcode, listTwinDismissals, productIdsInOneCluster } from '../lib/productIdentity'
 import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGroups, findPossiblySameProductClusters, findSameIdentityProduct, identityBarcodeKey, identityBarcodeLeadingZeroFoldSql, isRealBarcode, normalizeProductClusterKey, sqliteNameKey, productsShareExactIdentity, resolveProductIdentityEdit } from '../lib/productIdentity'
@@ -11114,7 +11114,14 @@ app.post('/lookups/replace', async (c) => {
   // memberships move or clear together with the primary field. The old bulk
   // UPDATE touched only products.brand/category and left stale secondary
   // values behind. Values are still exact normalized equality, never LIKE.
-  if (type === 'brand' || type === 'category' || type === 'unit') {
+  let actionHistoryId = 0
+  const recorded = type === 'brand'
+    ? await replaceBrandRecorded(db, { id: actorId(user), name: actorSnapshot(user) }, sourceEntries, normalizedTarget || null)
+    : null
+  if (recorded) {
+    updatedCount = recorded.products
+    actionHistoryId = recorded.action_history_id
+  } else if (type === 'brand' || type === 'category' || type === 'unit') {
     const changed = await buildLiveLookupMutationPlan(db, type, sourceEntries, normalizedTarget || null, new Date().toISOString())
     const statements = [...changed.statements]
     if (type === 'brand') {
@@ -11146,7 +11153,7 @@ app.post('/lookups/replace', async (c) => {
     updated_count: updatedCount,
   })
   await bumpVersions(c.env, type === 'brand' ? ['products', 'settings'] : ['products'])
-  return c.json({ success: true, updatedCount })
+  return c.json({ success: true, updatedCount, ...(actionHistoryId ? { action_history_id: actionHistoryId } : {}) })
 })
 
 // GET /api/products/stats -- REMOVED (was here, confirmed dead and broken;
