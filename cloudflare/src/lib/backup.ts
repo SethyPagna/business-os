@@ -2073,6 +2073,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
   try {
     for await (const ev of streamBackupEvents(validatedSource.body)) {
       if (ev.type === 'table') {
+        if (documentTables.has(ev.table)) throw new Error('Cannot restore this backup: a table appears twice in it. No database rows have been changed.') // each time costs calls of its own
         const index = stockTableOrder.indexOf(ev.table)
         if (index >= 0) {
           if (index < lastStockTableIndex) throw new Error('Cannot restore this backup: stock tables are not in dependency order. No database rows have been changed.')

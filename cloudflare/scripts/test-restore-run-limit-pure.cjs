@@ -77,6 +77,19 @@ async function main() {
     assert.equal(await routes.maintenanceLib.endMaintenance(world.env, hold.token), true)
   })
 
+  await check('a file that names one table hundreds of times is refused before the first delete: each time costs calls that the count does not see', async () => {
+    await nextSecond()
+    const small = await lib.createSectionBackup(world.env, ['settings'], 'manual')
+    const repeated = 'backups/cloudflare/business-os-cloudflare-repeated.json'
+    world.env.ASSETS._set(repeated, world.env.ASSETS._text(small.key).replace('"tables":{', `"tables":{${'"settings":{"columns":["key"],"rows":[]},'.repeat(400)}`), { customMetadata: { format: 'business-os-cloudflare-backup' } })
+    const before = world.fingerprint(tables)
+    const answer = await restore(world, repeated, PAID_LIMIT)
+    assert.match(answer.body.error, /a table appears twice/, answer.text)
+    assert.deepEqual(world.fingerprint(tables), before)
+    assert.equal(world.hold(), null)
+    assert.equal((await restore(world, small.key, PAID_LIMIT)).status, 200, 'control: the same section, each table once, is restored')
+  })
+
   // The largest set the guard lets through must finish inside the platform's limit, and give back exactly what was backed up.
   let largestRows = 0
   await check('the largest set the guard lets through is restored completely, inside the limit and inside what was counted', async () => {
