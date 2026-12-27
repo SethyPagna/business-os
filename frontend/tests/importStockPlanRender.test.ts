@@ -52,6 +52,13 @@ for (const language of ['en', 'km'] as const) {
     for (const key of ['import_plan_sold', 'import_plan_lowered']) assert.ok(!text.includes(packs[language][key].split('{count}').sort((a: string, b: string) => b.length - a.length)[0].split('$')[0]), `${language}: ${key}`)
   }
 }
+// The same file again: the date in Cambodia and the person, and what a yes does; without an earlier import no word of it.
+for (const language of ['en', 'km'] as const) {
+  const again = draw({ ...plan, sameFile: { id: 'job-1', at: '2026-12-27T17:30:00.000Z', by: 'Dara' } }, language)
+  assert.ok(again.includes('Dara') && /28/.test(again.slice(0, 500)) && /0?0:30/.test(again), again.slice(0, 500))
+  assert.ok(again.includes(packs[language].import_plan_same_file_again))
+  assert.ok(!draw(plan, language).includes(packs[language].import_plan_same_file_again))
+}
 assert.equal(importUnusedCount([{ field: 'supplier', redacted: true }, { field: 'category', count: 3, examples: [] }]), 4)
 
 // A file that applies by itself: it waits only for something to say yes to. Read before an update of the app, it goes to the

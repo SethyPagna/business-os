@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { getImportJobStockPlan } from '../../api/importJobsTransport'
+import { fmtDateTime24 } from '../../utils/formatters'
 import { importRowMessageText } from './importRowText.ts'
 import {
   fillCount, importFieldLabel, importFieldValue, importQuantityText, importUnusedCount, readImportPlan,
@@ -65,6 +66,12 @@ export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirme
   const unused = plan.unused || []
   return (
     <div className="space-y-3 text-left text-xs text-slate-700 dark:text-slate-200" data-import-plan="">
+      {plan.sameFile ? (
+        <section className="rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-900/60 dark:bg-amber-950/30" role="alert">
+          <h4 className="font-semibold">{fillCount(tr('import_plan_same_file', 'This file was already imported on {date} by {person}.'), { date: fmtDateTime24(plan.sameFile.at), person: plan.sameFile.by })}</h4>
+          <p className="mt-0.5">{tr('import_plan_same_file_again', 'If you confirm, its stock is written a second time.')}</p>
+        </section>
+      ) : null}
       {refused?.count ? (
         <section className="ui-error" role="alert">
           <h4 className="font-semibold">{fillCount(tr('import_plan_refused', '{count} row(s) will be left out'), { count: importQuantityText(refused.count) })}</h4>

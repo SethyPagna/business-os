@@ -11,7 +11,7 @@ import { importPollDelayMs } from '../../utils/importPoll'
 import { visibleTimeout } from '../../utils/visibilityPolling.ts'
 import { importRowDetailText, type ImportReviewWarning } from './importRowText.ts'
 import ImportStockPlan, { useImportPlan } from './ImportStockPlan.tsx'
-import { importApprovalErrorText, importPlanNeedsALook } from './importPlan.ts'
+import { importApprovalAnswers, importApprovalErrorText, importPlanNeedsALook } from './importPlan.ts'
 
 type TranslateFn = (key: string) => string | undefined
 type NotifyFn = (message: string, tone?: string) => void
@@ -167,7 +167,7 @@ export default function ServerImportReviewScreen({ jobId, label, source, t, noti
     if (!beginSingleAction(approvingRef)) return
     setApproving(true)
     try {
-      await approveImportJob(jobId, { source, ...(confirmStockActions ? { confirmStockActions: true } : {}), ...(zeroConfirmed ? { confirmZeroKey: zeroConfirmed } : {}) })
+      await approveImportJob(jobId, { source, ...(confirmStockActions ? { confirmStockActions: true } : {}), ...importApprovalAnswers(plan, zeroConfirmed) })
       if (!auto) notify(tr('import_approved_now', 'Confirmed — the import is applying now.'), 'success')
       await onApproved()
     } catch (error) {
