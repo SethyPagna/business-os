@@ -24,7 +24,7 @@ const words = (text: string): readonly string[] => Object.freeze(text.trim().spl
  *   copy    everything else, and every table this list does not know.
  */
 export const TABLE_CLASSES = Object.freeze({
-  skip: words(`login_lockouts portal_auth_lockouts portal_password_resets portal_sessions quota_usage rate_limit_events user_sessions verification_codes`),
+  skip: words(`login_lockouts portal_auth_lockouts portal_password_resets portal_sessions portal_telegram_pending quota_usage rate_limit_events user_sessions verification_codes`),
   rebuild: words(`customers_fts customers_fts_phone delivery_contacts_fts delivery_contacts_fts_phone products_fts products_fts_code products_fts_name_trigram suppliers_fts suppliers_fts_phone`),
   copy: words(`
     action_history ai_provider_configs ai_response_logs audit_logs branch_batch_stock branch_cutovers branch_stock branches
@@ -40,7 +40,7 @@ export const TABLE_CLASSES = Object.freeze({
     inventory_check_approvals inventory_check_events inventory_check_items inventory_check_lot_lines inventory_check_sessions
     inventory_movements inventory_population_token legacy_deleted_sale_items legacy_inventory_effects legacy_sale_date_corrections
     legacy_sale_item_corrections loyalty_point_adjustments loyalty_points_reset_log organization_groups organizations
-    password_reset_requests pending_actions permission_extras_0270_fix permission_extras_0270_state portal_accounts product_batches
+    password_reset_requests pending_actions permission_extras_0270_fix permission_extras_0270_state portal_accounts portal_member_events product_batches
     product_conflict_action_group_members product_conflict_action_groups product_conflict_action_reviews product_conflict_marks
     product_conflict_merge_run_cases product_conflict_merge_runs product_cost_entries product_cost_mirror_0269
     product_duplicate_dismissals product_images product_merge_map_0165 product_merge_map_0168 product_merge_map_0174
