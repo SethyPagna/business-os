@@ -6,8 +6,9 @@
 // rebuilding search indexes, int64 and NUL values through the binding, the figure statements on D1, and the rows D1 bills.
 // The way back must carry everything written after the move, with the same figures, and leave the first D1 as it was.
 // COPY_SEED=read-budget seeds the read-budget catalogue padded to the shop's real size (for measuring), and also times the
-// figure comparison alone. COPY_PART=out stops after the copy to Turso; COPY_PART=back runs the way back alone, from a
-// stand-in seeded directly: two runs where one would be too long.
+// figure comparison alone. One run would be too long there, so COPY_PART takes a part: `figures` compares two databases
+// seeded alike without copying, `out` stops after the copy to Turso, `back` runs the way back alone from a stand-in seeded
+// directly. COPY_KEEP=<folder> keeps the first D1 between runs, so it is seeded once.
 // Run: node scripts/test-db-copy-native.cjs
 const assert = require('node:assert/strict')
 const crypto = require('node:crypto')
@@ -106,12 +107,24 @@ const permitted = (db, statements) => db.batch([
   db.prepare("DELETE FROM system_flags WHERE key = 'stock_transaction_permit'"),
 ])
 
+/** How big the seeded database is: rows of every copied table, and the MB D1 reports for it. */
+async function measured(db, label) {
+  const core = loadDbCopy()
+  const tables = core.planSchema((await db.prepare('SELECT type, name, tbl_name, sql FROM sqlite_master').all()).results.filter((row) => !row.name.startsWith('_cf_'))).tables.filter((table) => table.cls === 'copy')
+  let rows = 0
+  for (const table of tables) rows += (await db.prepare(`SELECT count(*) AS n FROM "${table.name}"`).all()).results[0].n
+  const bytes = (await db.prepare('SELECT 1 AS one').all()).meta.size_after
+  console.log(`  ${label}: ${rows} rows in copied tables${bytes ? `, ${(bytes / 1e6).toFixed(0)} MB` : ''}`)
+}
+
 async function seed(db) {
   if (LARGE) {
     const { seedSql } = require('./read-budget/seed.cjs')
     await db.prepare("INSERT OR IGNORE INTO organizations(id, name, slug, public_id) VALUES (1, 'Budget Org', 'budgetorg', 'budget-public')").run()
     for (const sql of seedSql({ variant: 'base' })) await db.prepare(sql).run().catch((error) => { throw new Error(`seed: ${sql.slice(0, 120)}: ${error.message}`) })
+    await measured(db, 'read-budget seed')
     for (const sql of sizeSeed()) await permitted(db, [db.prepare(sql)])
+    await measured(db, 'padded to the real size')
   }
   const product = db.prepare('INSERT INTO products(id, name, name_key, name_normalized, barcode, sku, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)')
   const kinds = ['Cream', 'Powder', 'Serum', `${KHMER} ${KHMER}`]
@@ -230,17 +243,20 @@ async function figuresAlone(mf, direction, jobId, job) {
   const { names } = await ask(mf, direction, jobId, { action: 'figures', items: [] })
   const items = [...tables, ...names.map((shop) => ({ shop }))]
   const meter = {}
+  const differ = []
   const before = { ...turso }
   const started = Date.now()
   for (let at = 0; at < items.length; at += 20) {
     const answer = await ask(mf, direction, jobId, { action: 'figures', items: items.slice(at, at + 20) })
-    assert.deepEqual(answer.differ, [], `${direction}: figures alone`)
+    differ.push(...answer.differ)
     sumInto(meter, answer.meter.figures)
   }
   const wall = Date.now() - started
   const fake = took(before)
   const waiting = meter.ms + fake.ms
-  console.log(`FIGURES ALONE ${direction}: ${tables.length} tables and ${names.length} shop figures in ${seconds(wall)} s`)
+  // Two databases seeded apart can differ in what a clock or a random id wrote; a copy must not differ at all.
+  if (PART !== 'figures') assert.deepEqual(differ, [], `${direction}: figures alone`)
+  console.log(`FIGURES ALONE ${direction}: ${tables.length} tables and ${names.length} shop figures in ${seconds(wall)} s; differing ${JSON.stringify(differ)}`)
   console.log(`  D1 side: ${meter.calls} calls, ${meter.rowsRead} rows read, ${seconds(meter.ms)} s in the database`)
   console.log(`  Turso side: ${fake.requests} requests, ${seconds(fake.ms)} s answering (its row count is not Turso's)`)
   console.log(`  waiting for the two databases ${seconds(waiting)} s, the rest (Worker, transport) ${seconds(wall - waiting)} s`)
@@ -250,6 +266,7 @@ async function main() {
   const server = createFakeHranaServer({ token: TOKEN })
   const mf = new Miniflare({ modules: true, script: await bundle(), compatibilityDate: '2026-07-01', compatibilityFlags: ['nodejs_compat'],
     d1Databases: { DB: 'copy-old', FRESH: 'copy-fresh' }, bindings: { TURSO_DB_URL: TURSO_URL, TURSO_AUTH_TOKEN: TOKEN }, log: new Log(LogLevel.ERROR),
+    ...(process.env.COPY_KEEP ? { d1Persist: path.resolve(process.env.COPY_KEEP) } : {}),
     outboundService: async (request) => {
       if (!request.url.startsWith('https://fake-database-fake-org.turso.io/')) return new MiniflareResponse('External network refused', { status: 503 })
       const body = await request.text()
@@ -268,13 +285,27 @@ async function main() {
     const old = await mf.getD1Database('DB')
     const fresh = await mf.getD1Database('FRESH')
     await deferredForeignKeys(fresh)
-    const setup = Date.now()
     const onTurso = d1Over(server.db)
+    const prepare = async (db, label) => {
+      const setup = Date.now()
+      if ((await db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'products'").all()).results[0].n) {
+        if (LARGE) await measured(db, 'kept from an earlier run')
+      } else {
+        await migrate(db)
+        await seed(db)
+      }
+      console.log(`  ${label} ready in ${Math.round((Date.now() - setup) / 1000)} s`)
+    }
     const first = PART === 'back' ? onTurso : old
-    await migrate(first)
-    await seed(first)
+    await prepare(first, PART === 'back' ? 'Turso stand-in' : 'old database')
+    if (PART === 'figures') {
+      await prepare(onTurso, 'Turso stand-in')
+      const core = loadDbCopy()
+      const planned = core.planSchema(server.db.prepare('SELECT type, name, tbl_name, sql FROM sqlite_master').all()).tables
+      await figuresAlone(mf, 'to-turso', 'native-job-1', { order: planned.map((table) => table.name), tables: Object.fromEntries(planned.map((table) => [table.name, table])) })
+      return
+    }
     await lock(first, PART === 'back' ? 'native-job-2' : 'native-job-1')
-    console.log(`  ${PART === 'back' ? 'Turso stand-in' : 'old database'} migrated and seeded in ${Math.round((Date.now() - setup) / 1000)} s`)
     if (PART === 'back') {
       const back = await run(mf, 'to-d1', 'native-job-2')
       if (LARGE) await figuresAlone(mf, 'to-d1', 'native-job-2', back)
@@ -290,10 +321,7 @@ async function main() {
     for (const [name, t] of read) assert.ok(t.rowsRead <= 3 * t.rows,`${name}: ${t.rowsRead} rows read for ${t.rows} rows`)
     assert.equal(server.db.prepare("SELECT CAST(value AS TEXT) AS v FROM settings WHERE key='copy_int64'").get().v, '9223372036854775807')
     assert.equal(server.db.prepare("SELECT hex(value) AS h FROM settings WHERE key='copy_nul'").get().h, '610062')
-    if (LARGE) {
-      console.log(`  old database: ${((await old.prepare('SELECT 1 AS one').all()).meta.size_after / 1e6).toFixed(0)} MB`)
-      await figuresAlone(mf, 'to-turso', 'native-job-1', forward)
-    }
+    if (LARGE) await figuresAlone(mf, 'to-turso', 'native-job-1', forward)
     if (PART === 'out') return
 
     // The new database is opened and used for a day. The first one is not written again.
