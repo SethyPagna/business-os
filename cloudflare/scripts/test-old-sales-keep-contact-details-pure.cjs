@@ -108,6 +108,61 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
   })
   pass('a merge moves the sales to the kept customer; each keeps its own name, phone and address')
 
+  const changedCustomer = async () => {
+    const dara = await customer({ name: 'Dara Test', phone: '012 555 777', address: 'Street 5' })
+    const old = await sell(dara, '012 555 777', 'Street 5')
+    await call('PUT', `/api/customers/${dara.id}`, { name: 'Dara New', phone: '012 999 888', address: 'Street 9', __rename_cascade: 'carry' })
+    return { dara, old, line: shop.saleItems(old)[0] }
+  }
+  const newest = () => world.row('SELECT MAX(id) AS id FROM sales').id
+
+  await world.run(async () => {
+    const { dara, old, line } = await changedCustomer()
+    ok(await shop.returnItems(old, [{ item: line.id, quantity: 1 }], { replacements: [{ product: 102, quantity: 2 }], customer_name: 'Dara Test' }), 'exchange')
+    assert.notEqual(newest(), old)
+    assert.deepEqual(saved(newest()), [dara.id, 'Dara New', '012 999 888', 'Street 9'], 'the sale made today has the details of today')
+    assert.deepEqual(saved(old), [dara.id, 'Dara Test', '012 555 777', 'Street 5'], 'the exchanged sale keeps its own')
+  })
+  await world.run(async () => {
+    const { dara, old, line } = await changedCustomer()
+    world.raw.prepare('UPDATE sales SET money_precision_version=0 WHERE id=?').run(old)
+    await call('POST', '/api/returns', { client_request_id: 'old-exchange-0001', sale_id: old, customer_name: 'Dara Test', reason: 'Exact walk', return_type: 'restock',
+      items: [{ sale_item_id: line.id, product_id: 101, quantity: 1, applied_price_usd: 12.5, stock_action: 'restock', branch_id: 1 }],
+      replacement_items: [{ product_id: 102, quantity: 1, branch_id: 1, applied_price_usd: Number(world.row('SELECT selling_price_usd AS p FROM products WHERE id=102').p) }] })
+    assert.notEqual(newest(), old)
+    assert.deepEqual(saved(newest()), [dara.id, 'Dara New', '012 999 888', 'Street 9'], 'also on the road of an older sale')
+  })
+  pass('an exchange made today takes the present name, phone and address of the customer')
+
+  await world.run(async () => {
+    const dara = await customer({ name: 'Dara Test', phone: '012 555 777', address: 'Street 5' })
+    ok(await shop.sell({ items: [{ product: 101, quantity: 1 }], status: 'awaiting_payment', customer: dara.id, extra: { customer_name: 'Dara Test', customer_phone: '012 555 777', customer_address: 'Street 5' } }), 'open sale')
+    const open = newest()
+    await call('PUT', `/api/customers/${dara.id}`, { name: 'Dara Test', phone: '012 999 888', address: 'Street 9' })
+    assert.deepEqual(saved(open), [dara.id, 'Dara Test', '012 555 777', 'Street 5'], 'an open sale keeps its details until a person changes them')
+    const present = async () => { const [row] = await list('Dara Test'); return [row.customer_present_phone, row.customer_present_address] }
+    assert.deepEqual(await present(), ['012 999 888', 'Street 9'], 'the list gives the present phone and, for an open sale, the present address')
+    const choose = () => shop.call('POST', '/api/sales/bulk-update', { client_request_id: shop.key('same'), items: [{ id: open, expected_updated_at: shop.saleRow(open).updated_at }], action: { kind: 'customer', source_id: dara.id, target_id: dara.id } })
+    assert.equal(ok(await choose(), 'the same customer again').changedCount, 1)
+    assert.deepEqual(saved(open), [dara.id, 'Dara Test', '012 999 888', 'Street 9'], 'the same customer chosen again brings the present details')
+    const [event] = world.rows("SELECT changes_json FROM sale_record_events WHERE sale_id=? AND kind='customer_changed'", open)
+    assert.deepEqual(JSON.parse(event.changes_json), [{ field: 'customer_details', before: { state: 'known_value', value: { phone: 'not_recorded', address: 'not_recorded' } }, after: { state: 'known_value', value: { phone: 'changed', address: 'changed' } } }], 'the records of the sale name what changed, without the number')
+    const audited = () => JSON.parse(world.row("SELECT details FROM audit_logs WHERE entity='sale' AND details LIKE '%\"action\":\"customer\"%' ORDER BY id DESC LIMIT 1").details).sales
+    const [brief] = audited()
+    assert.deepEqual([brief.id, brief.before.phone, brief.before.address, brief.after.phone, brief.after.address], [open, '012 555 777', 'Street 5', '012 999 888', 'Street 9'], 'the history has the old and the new values')
+    assert.equal(ok(await choose(), 'once more').changedCount, 0, 'nothing differs any more')
+    await call('PUT', `/api/customers/${dara.id}`, { name: 'Dara Test', phone: '', address: '' })
+    assert.deepEqual(await present(), ['', ''], 'a removed phone or address is an empty answer, not a missing one')
+  })
+  await world.run(async () => {
+    const { old } = await changedCustomer()
+    const [row] = await list('Dara Test')
+    assert.deepEqual([row.id, row.customer_present_phone, row.customer_present_address], [old, '012 999 888', null], 'a finished sale does not carry the present address')
+    ok(await shop.sell({ items: [{ product: 101, quantity: 1 }], payment: [{ method: 'Cash', amount_usd: 12.5 }] }), 'general sale')
+    assert.equal((await call('GET', `/api/sales?id=${newest()}`)).map((sale) => sale.customer_present_phone)[0], null, 'no customer, no present phone')
+  })
+  pass('an open sale keeps its details, shows the present ones, and takes them when the same customer is chosen again')
+
   world.dispose()
   console.log(`\n${passed} checks passed`)
 })().catch((error) => { console.error(error); process.exitCode = 1 })

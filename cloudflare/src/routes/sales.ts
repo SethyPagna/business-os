@@ -6219,7 +6219,8 @@ app.get('/', async (c) => {
       SELECT s.*,
         CASE WHEN COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE c.membership_number END AS customer_membership_number,
         COALESCE(c.is_anonymous,0) AS customer_is_anonymous,
-        CASE WHEN COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE c.phone END AS customer_present_phone,
+        CASE WHEN c.id IS NULL OR COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE COALESCE(c.phone,'') END AS customer_present_phone,
+        CASE WHEN c.id IS NULL OR COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE COALESCE(c.address,'') END AS customer_present_address,
         dc.name AS linked_driver_name, dc.phone AS linked_driver_phone,
         CASE WHEN COALESCE(s.sale_status,'completed')='awaiting_payment'
           AND COALESCE((
@@ -6355,7 +6356,9 @@ app.get('/', async (c) => {
     ])
 
     return Promise.all(sales.map(async(sale) => {
-      const { linked_driver_name, linked_driver_phone, ...snapshot } = sale
+      const { linked_driver_name, linked_driver_phone, customer_present_address, ...snapshot } = sale
+      const state = saleStoredState(sale)
+      const waits = state.saleStatus === 'awaiting_payment' || (state.deliveryPending && state.saleStatus !== 'cancelled')
       const refund = refundsBySale.get(sale.id)
       const refundUsd = refund?.usd??ReportExactDecimal.zero()
       const refundKhr = refund?.khr??ReportExactDecimal.zero()
@@ -6388,6 +6391,8 @@ app.get('/', async (c) => {
         ...pricingIdentity,
         delivery_contact_name: String(sale.delivery_contact_name ?? '').trim() ? sale.delivery_contact_name : linked_driver_name ?? null,
         delivery_contact_phone: String(sale.delivery_contact_phone ?? '').trim() ? sale.delivery_contact_phone : linked_driver_phone ?? null,
+        // The sale keeps the address it was made with; while it still waits for payment or delivery, the page shows today's beside it.
+        customer_present_address: waits && customer_present_address != null ? contactDisplayAddress(customer_present_address) || '' : null,
         items: itemsForResponse,
         refund_usd: refundUsd.toNumber(4),
         refund_khr: refundKhr.toNumber(4),
