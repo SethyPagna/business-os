@@ -144,6 +144,58 @@ async function main() {
     assert.equal(row(), undefined, 'and only that clears the count')
   })
 
+  // 27 Dec 2026: the server's own rows are named '#uid:<id>' and '#otp:<id>', and a typed name went into the same column as it was.
+  await check('a typed name that looks like one of the server\'s own keys never reaches that row: it cannot clear a wait, set one, or fill one', async () => {
+    const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
+    const shop = () => {
+      const h = createAuthHarness()
+      h.addUser({ id: 708, username: 'owner', name: 'Owner', email: 'owner@shop.test', password: 'right-password', otpSecret: secret })
+      h.addUser({ id: 709, username: 'cashier', name: '#otp:708', email: 'c@shop.test', password: 'cashier-password' })
+      h.addUser({ id: 710, username: 'helper', name: ' #UID:708', email: 'd@shop.test', password: 'helper-password' })
+      const count = key => h.raw.prepare('SELECT failed_count FROM login_lockouts WHERE username = ?').get([`${key}@${ATTACKER}`])?.failed_count ?? 0
+      const signIn = (username, password) => h.request('/login', 'POST', { username, password }, { ip: ATTACKER })
+      const code = async token => {
+        const login = await signIn('owner', 'right-password')
+        assert.equal(login.body.otpRequired, true)
+        return h.request('/otp/verify', 'POST', { userId: 708, token, otpChallenge: login.body.otpChallenge }, { ip: ATTACKER })
+      }
+      return { h, count, signIn, code }
+    }
+    // An account with such a display name signs in: the wrong codes of the owner stay counted.
+    const clear = shop()
+    for (let i = 0; i < 5; i++) await clear.code('000000')
+    assert.equal((await clear.signIn('#otp:708', 'cashier-password')).status, 200, 'control: a display name signs in')
+    assert.equal(clear.count('#otp:708'), 5, 'the count of wrong codes is still there')
+    assert.equal((await clear.code('000000')).status, 429, 'the sixth wrong code waits')
+
+    // The same for the account-wide count of wrong passwords.
+    const fails = shop()
+    for (let i = 0; i < 5; i++) await fails.signIn('owner', 'wrong')
+    assert.equal((await fails.signIn('#uid:708', 'helper-password')).status, 200)
+    assert.equal(fails.count('#uid:708'), 5)
+
+    // A stranger who knows no password types it: the owner does not wait for that.
+    const set = shop()
+    for (const typed of ['#otp:708', ' #OTP:708 ', '#uid:708', '##otp:708', `#otp:708@${ATTACKER}`]) for (let i = 0; i < 6; i++) await set.signIn(typed, 'x')
+    assert.deepEqual([set.count('#otp:708'), set.count('#uid:708')], [0, 0], 'nothing was written under the server\'s own keys')
+    set.h.raw.prepare('DELETE FROM rate_limit_events').run([]) // the limit per network is another rule, and thirty tries reach it
+    assert.equal((await set.code(await set.h.codeAt(secret))).status, 200, 'the owner signs in')
+    // A typed name still waits by itself, and two different names never share one row.
+    assert.equal((await set.signIn('#otp:708', 'cashier-password')).status, 429)
+    const typedRows = set.h.raw.prepare('SELECT username, failed_count FROM login_lockouts WHERE failed_count >= 6').all([])
+    assert.equal(typedRows.length >= 4, true, JSON.stringify(typedRows))
+  })
+
+  await check('who waits now waits on: the rows of ordinary names, names with a # and the server\'s own rows keep their keys', async () => {
+    for (const [stored, username, id] of [['owner', 'owner', 711], ['#1 shop', '#1 shop', 712], ['#vip: dara', '#VIP: Dara', 713], ['#uid:714', 'fourteen', 714]]) {
+      const h = createAuthHarness()
+      h.addUser({ id, username, name: `Name ${id}`, email: `${id}@shop.test`, password: 'right-password' })
+      h.raw.prepare("INSERT INTO login_lockouts (username, failed_count, locked_until) VALUES (?, 7, strftime('%Y-%m-%dT%H:%M:%fZ','now','+60 seconds'))").run([`${stored}@${ATTACKER}`])
+      const answer = await h.request('/login', 'POST', { username, password: 'right-password' }, { ip: ATTACKER })
+      assert.deepEqual([answer.status, answer.body.code], [429, 'login_locked'], stored)
+    }
+  })
+
   await check('/otp/verify: calls without a live challenge do not spend the user\'s allowance', async () => {
     const h = createAuthHarness()
     const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'

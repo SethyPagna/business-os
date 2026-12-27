@@ -2792,6 +2792,9 @@ app.post('/supplier', async (c) => {
   const clientRequestId = normalizeClientRequestId(body.client_request_id)
   if (!Array.isArray(body.items) || body.items.length === 0) return c.json({ error: 'Return items required' }, 400)
   if (!body.reason) return c.json({ error: 'Reason is required' }, 400)
+  if ((body as Record<string, unknown>).refund_payments !== undefined) {
+    return c.json({ error: 'A return to a supplier names no refund methods.', code: 'return_refund_parts_invalid' }, 400)
+  }
 
   // A request with an id is recorded under the actor's immutable receipt, exactly like a customer return: the same
   // request replays, a changed one or another account's id is refused (lib/supplierReturnReceipt.ts). A request
@@ -2864,10 +2867,13 @@ app.post('/supplier', async (c) => {
   })))
   let totalCostUsd: number | null = 0
   let totalCostKhr: number | null = 0
+  let sentCostUsd: number | null = 0
   for (const [itemIndex, item] of body.items.entries()) {
     const qty = toNumber(item.quantity, 0)
     const costUsd = linePlans[itemIndex].unitCostUsd
     const costKhr = firstRecordedCost(item.cost_price_khr, item.unit_cost_khr)
+    const sentUsd = firstRecordedCost(item.cost_price_usd, item.unit_cost_usd)
+    sentCostUsd = sentCostUsd === null || sentUsd === null ? null : sentCostUsd + qty * sentUsd
     totalCostUsd = totalCostUsd === null || costUsd === null ? null : totalCostUsd + qty * costUsd
     totalCostKhr = totalCostKhr === null || costKhr === null ? null : totalCostKhr + qty * costKhr
   }
@@ -2880,7 +2886,10 @@ app.post('/supplier', async (c) => {
     const amount = Number(value)
     return Number.isFinite(amount) ? amount : 'invalid'
   }
-  const supplierCompensationUsd = compensation(body.supplier_compensation_usd, defaultCompensationUsd)
+  const sentCompensationUsd = compensation(body.supplier_compensation_usd, defaultCompensationUsd)
+  // The window knows the product's own cost, not what these dates cost. A refund of the whole cost it showed (loss 0.00) is the whole cost of the dates.
+  const refundsWholeCost = ['refund', 'credit'].includes(settlement) && typeof sentCompensationUsd === 'number' && sentCostUsd !== null && Math.abs(sentCompensationUsd - sentCostUsd) < 0.005
+  const supplierCompensationUsd = refundsWholeCost ? defaultCompensationUsd : sentCompensationUsd
   const supplierCompensationKhr = compensation(body.supplier_compensation_khr, defaultCompensationKhr)
   if (supplierCompensationUsd === 'invalid' || supplierCompensationKhr === 'invalid') return c.json({ error: 'Invalid supplier compensation', code: 'invalid_supplier_compensation' }, 400)
   const supplierLossUsd = totalCostUsd === null || supplierCompensationUsd === null ? null : Math.max(0, Number((totalCostUsd - supplierCompensationUsd).toFixed(2)))
@@ -3857,9 +3866,11 @@ app.patch('/:id', async (c) => {
   // 2026): the debt it lowers first, the rest cash in its recorded currency.
   const editRefundCurrency = existing.refund_currency === 'KHR' ? 'KHR' : 'USD'
   let editOwedReductionUsd = 0
+  let editRefundRate = positiveRate(existing.exchange_rate) ?? SCHEMA_DEFAULT_EXCHANGE_RATE
   if (linkedSale) {
     const money = (await readSalesReturnMoney(db, [linkedSale.id])).get(linkedSale.id)
     if (!money) return c.json({ error: 'Original sale not found' }, 400)
+    editRefundRate = positiveRate(money.sale.exchange_rate) ?? editRefundRate
     try {
       const plan = planReturnMoney({ sale: money.sale, recompute: [returnId], returns: money.returns.map(row => ({
         id: Number(row.id), active: row.status !== 'cancelled', owedReductionUsd: row.owed_reduction_usd,
@@ -3874,7 +3885,6 @@ app.patch('/:id', async (c) => {
   }
   // How the edited refund is paid back. A return that names its methods and would now pay back another amount names them again; one that names none stays as it was.
   const editDue = { due_usd: refundCashUsd(Number(totalRefundUsd.toFixed(2)), editOwedReductionUsd), was_usd: refundCashUsd(existing.total_refund_usd, Number(existing.owed_reduction_usd) || 0) }
-  const editRefundRate = Number(existing.exchange_rate) > 0 ? Number(existing.exchange_rate) : SCHEMA_DEFAULT_EXCHANGE_RATE
   let editRefund: CheckedRefund | null = null
   if (canonicalIntent.refund_payments !== undefined) {
     const methods = await db.prepare("SELECT (SELECT value FROM settings WHERE key='pos_payment_methods') AS methods,(SELECT value FROM settings WHERE key='pos_payment_method_kinds') AS kinds").get<{ methods: string | null; kinds: string | null }>()

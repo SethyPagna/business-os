@@ -46,17 +46,18 @@ const app = createInvApp({
 const ids = (r) => r.json.items.map((row) => row.id).sort((a, b) => a - b)
 
 ;(async () => {
-  const BASE = 'page=1&pageSize=20&sort=name_asc&include=branch_stock,images,batches,tagged_lots'
+  // Spelled as the page sends it (URLSearchParams writes a comma as %2C): the key of a kept answer keeps the spelling (6.0.3992).
+  const BASE = 'page=1&pageSize=20&sort=name_asc&include=branch_stock%2Cimages%2Cbatches%2Ctagged_lots'
   // 1. the lots token is not in the key
   let before = app.counters.pageQueries
   const plain = await app.get(`/api/products/search?${BASE}`)
   check('plain list answers with all four products', plain.status === 200 && ids(plain).join() === '10,11,12,13')
   check('the plain read ran the page query once', app.counters.pageQueries === before + 1)
-  const withLots = await app.get(`/api/products/search?${BASE},lots`)
+  const withLots = await app.get(`/api/products/search?${BASE}%2Clots`)
   check('the same request with the lots token is a cache hit (the page query did not re-run)', withLots.status === 200 && app.counters.pageQueries === before + 1)
   check('and it carries lots arrays the plain answer does not', withLots.json.items.every((r) => Array.isArray(r.lots)) && plain.json.items.every((r) => !('lots' in r)))
   app.clearCaches(); before = app.counters.pageQueries
-  await app.get(`/api/products/search?${BASE},lots`)
+  await app.get(`/api/products/search?${BASE}%2Clots`)
   await app.get(`/api/products/search?${BASE}`)
   check('reverse order: written WITH the token, served WITHOUT it from the same entry', app.counters.pageQueries === before + 1)
 

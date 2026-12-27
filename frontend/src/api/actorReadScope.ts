@@ -76,7 +76,7 @@ function removeScopeStorage(kind: ScopeStore, key: string): void {
 }
 
 function actorStorageUnavailableError(): Error {
-  return Object.assign(new Error('Sign-in needs this site\'s data to be allowed. Enable cookies and site data for this site, then try again. / ការចូលគណនីត្រូវការទិន្នន័យគេហទំព័រ។ សូមអនុញ្ញាតខូឃី និងទិន្នន័យគេហទំព័រ រួចព្យាយាមម្ដងទៀត។'), {
+  return Object.assign(new Error('Sign-in needs this site\'s data to be allowed. Enable cookies and site data for this site, then try again. / ការចូលគណនីត្រូវការទិន្នន័យគេហទំព័រ។ សូមអនុញ្ញាត Cookie និងទិន្នន័យគេហទំព័រ រួចព្យាយាមម្ដងទៀត។'), {
     code: 'auth_storage_unavailable', status: 409, outcome: 'not_dispatched',
   })
 }

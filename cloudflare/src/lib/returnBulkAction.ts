@@ -638,8 +638,9 @@ function mergeGuards(statements: readonly Statement[]): Statement[] {
  * planReturnMoney) and sets member.money. A return never moves the payment
  * state (owner, 20 Oct 2026), so a change that would leave a paid sale owing
  * again is refused instead. A return that comes back as it was keeps the
- * methods it names; one that now pays back another amount is refused with that
- * amount until the request says how it is paid (owner, 27 Dec 2026).
+ * methods it names; if it now pays back another amount it is refused with that
+ * amount until the request says how it is paid (owner, 27 Dec 2026). A return
+ * that names none is split again without a question.
  */
 async function planStatusMoney(db: D1Compat, members: Member[], rows: readonly Row[], request: BulkRequest): Promise<void> {
   const settings = request.items.some(item => item.refund_payments)
@@ -647,6 +648,10 @@ async function planStatusMoney(db: D1Compat, members: Member[], rows: readonly R
     : undefined
   const asked: Array<{ id: number; return_number: string; due_usd: number; was_usd: number; exchange_rate: number }> = []
   const touched = members.filter(member => member.changed && member.updateSale && member.saleId && member.scope === 'customer' && !member.linked)
+  // Methods are stored with a customer's return of a sale; for any other return that comes back they would be dropped in silence.
+  if (request.items.some(item => item.refund_payments && members.some(member => member.id === item.id && member.changed && !touched.includes(member)))) {
+    fail('Refund methods only apply to a customer return that belongs to a sale.', 400, 'return_refund_parts_invalid')
+  }
   for (const [saleId, money] of await readSalesReturnMoney(db, [...new Set(touched.map(member => member.saleId!))])) {
     const own = touched.filter(member => member.saleId === saleId)
     const status = new Map(own.map(member => [member.id, member.after.status]))
@@ -667,7 +672,7 @@ async function planStatusMoney(db: D1Compat, members: Member[], rows: readonly R
       const lowered = { before: Number(stored.owed_reduction_usd) || 0, after: plan.owedReductionUsd.get(id)! }
       const due = refundCashUsd(stored.total_refund_usd, lowered.after), was = refundCashUsd(stored.total_refund_usd, lowered.before)
       const row = rows.find(candidate => Number(candidate.id) === id) ?? {}
-      const rate = Number(row.exchange_rate) > 0 ? Number(row.exchange_rate) : Number(money.sale.exchange_rate)
+      const rate = Number(money.sale.exchange_rate) > 0 ? Number(money.sale.exchange_rate) : Number(row.exchange_rate)
       let refund: ReturnType<typeof requestedRefund> = null
       try {
         refund = requestedRefund(request.items.find(item => item.id === id) ?? {}, { dueUsd: due, rate, methods: settings?.methods, kinds: settings?.kinds })
@@ -675,7 +680,7 @@ async function planStatusMoney(db: D1Compat, members: Member[], rows: readonly R
         if (error instanceof RefundPartsError) fail(error.message, 400, error.code, undefined, { params: error.params })
         throw error
       }
-      if (!refund && due !== was) asked.push({ id, return_number: String(row.return_number || `#${id}`), due_usd: due, was_usd: was, exchange_rate: rate })
+      if (!refund && storedRefund(row) && due !== was) asked.push({ id, return_number: String(row.return_number || `#${id}`), due_usd: due, was_usd: was, exchange_rate: rate })
       own.find(member => member.id === id)!.money = {
         before: { owed_reduction_usd: lowered.before, refund_currency: currency, ...(refund ? { refund: storedRefund(row) } : {}) },
         after: { owed_reduction_usd: lowered.after, refund_currency: refund?.currency ?? currency ?? 'USD', ...(refund ? { refund: refund.columns } : {}) },
