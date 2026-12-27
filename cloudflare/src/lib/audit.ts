@@ -26,7 +26,8 @@ const AUDIT_LOG_RETENTION_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000
 // edit, of shift open/close and cash records, and the review decisions that apply stock or money changes.
 // An undo or redo is kept only when what it undid is kept; any other undo or redo is history that follows the
 // retention setting (13 Oct: the Undo/Redo history may be pruned). Logins, device approvals, settings changes,
-// refused step-ups and every row not named here follow the retention setting.
+// refused step-ups and every row not named here follow the retention setting. Owner, 27 Dec 2026: replaced and removed
+// notes and reasons stay as well (AUDIT_RETENTION_KEPT_WORDS_ENTITY_ACTIONS below).
 //
 // The classes are the entity and action values the writers use, not a guess:
 // scripts/harness/audit_retention_classes.cjs lists every writer and
@@ -69,14 +70,14 @@ export const AUDIT_RETENTION_KEPT_ENTITY_ACTIONS: Readonly<Record<string, readon
   delivery_contact: ['merge'],
 }
 // Review decisions: every decision on an expense is kept; an approval is kept when the section it applies
-// changes stock, prices, returns or contacts. Rejections, resubmissions and branch approvals expire.
+// changes stock, prices, returns or contacts. Every other review decision is kept by the 27 Dec rule below.
 export const AUDIT_RETENTION_KEPT_REVIEW_SECTIONS = ['fees'] as const
 export const AUDIT_RETENTION_KEPT_APPROVED_REVIEW_SECTIONS = ['products', 'inventory', 'returns', 'contacts'] as const
 // An undo or redo row names the entity of the history row it replayed, not what that row changed. Every entity kept
 // whole above already keeps its own undo and redo rows (a sale, return, stock, expense or shift replay). These are the
 // entities kept only by action whose replays may have undone a kept change (a product edit, stock or price), plus an
 // unknown or legacy entity, which stays because nothing says what it undid. An undo or redo of any other entity
-// (a brand, customer, branch or settings edit) is history that follows the retention setting.
+// (a brand or settings edit) is history that follows the retention setting; contacts and branches: the 27 Dec rule below.
 export const AUDIT_RETENTION_KEPT_UNDO_ENTITIES = ['product', 'products', 'action_history', ''] as const
 // Stock changes that are written on the product (or on a legacy row with no entity).
 export const AUDIT_RETENTION_KEPT_STOCK_ACTIONS = [
@@ -117,11 +118,30 @@ export const AUDIT_RETENTION_DELETABLE_SQL = `NOT (${AUDIT_RETENTION_KEPT_FOREVE
         AND (${AUDIT_REVIEW_SECTION_SQL} IN (${sqlList(AUDIT_RETENTION_KEPT_REVIEW_SECTIONS)})
           OR (${AUDIT_ACTION_SQL} = 'approve' AND ${AUDIT_REVIEW_SECTION_SQL} IN (${sqlList(AUDIT_RETENTION_KEPT_APPROVED_REVIEW_SECTIONS)}))))`
 
+// Owner, 27 Dec 2026: a new note or reason replaces the old one, but the old one stays in past records. These rows hold the replaced or
+// removed words (a contact's old note, phone and address, a branch note, a rejection, why a product was removed), so they are kept too.
+// Beside the predicate above and not inside it: that text must stay equal to the index of migrations/0303. The price is that each daily
+// sweep reads these rows again; put them into the index when a migration rebuilds it.
+const AUDIT_RETENTION_CONTACT_ACTIONS = ['update', 'delete', 'action_undo', 'action_redo'] as const
+export const AUDIT_RETENTION_KEPT_WORDS_ENTITY_ACTIONS: Readonly<Record<string, readonly string[]>> = {
+  customer: AUDIT_RETENTION_CONTACT_ACTIONS,
+  supplier: AUDIT_RETENTION_CONTACT_ACTIONS,
+  delivery_contact: AUDIT_RETENTION_CONTACT_ACTIONS,
+  supplier_cascade: ['rename'],
+  branch: ['update', 'delete', 'action_undo', 'action_redo'],
+  pending_action: ['approve', 'reject', 'resubmit'],
+  portal_submission: ['review'],
+  product: ['delete', 'zero_quantity_delete'],
+}
+const AUDIT_RETENTION_KEPT_WORDS_SQL = Object.entries(AUDIT_RETENTION_KEPT_WORDS_ENTITY_ACTIONS)
+  .map(([entity, actions]) => `(${AUDIT_ENTITY_KEY_SQL} = '${entity}' AND ${AUDIT_ACTION_SQL} IN (${sqlList(actions)}))`).join('\n        OR ')
+
 export function buildAuditLogRetentionDeleteSql(): string {
   return `DELETE FROM audit_logs WHERE id IN (
     SELECT id FROM audit_logs
     WHERE created_at < @cutoff
       AND ${AUDIT_RETENTION_DELETABLE_SQL}
+      AND NOT (${AUDIT_RETENTION_KEPT_WORDS_SQL})
     LIMIT 5000
   )`
 }

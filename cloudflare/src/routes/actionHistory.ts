@@ -151,6 +151,11 @@ function isServerManagedPayload(value: unknown): boolean {
 function canRecordHistory(user: SessionUser, body: Record<string, unknown>): boolean {
   if (hasAcquisitionCostInput({ undo_payload: historyPayloadObject(body.undo_payload), redo_payload: historyPayloadObject(body.redo_payload) }, user)) return false
   if ([body.undo_payload, body.redo_payload].some(isServerManagedPayload)) return false
+  // The server records its own actions, in the same batch as the action. A page records only the one kind it performs itself: a branch edit.
+  if ([body.undo_payload, body.redo_payload].some((value) => {
+    const applier = resolveUndoApplier(historyPayloadObject(value) as Record<string, unknown>)
+    return applier !== null && applier.name !== 'branch.update'
+  })) return false
   if (isAdminControlUser(user)) return true
   if (!canUseNamedAppliers(user, [body.undo_payload, body.redo_payload])) return false
   const permission = permissionForActionHistory({ entity: body.entity, scope: body.scope })
