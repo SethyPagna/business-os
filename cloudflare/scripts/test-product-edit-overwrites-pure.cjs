@@ -200,6 +200,36 @@ const cases = {
     assert.equal(res.json.code, 'review_merge_confirm_required', JSON.stringify(res.json))
     assert.deepEqual(res.json.preview.restUnapplied, ['description'])
   },
+  async mergeKeptRenamedBetween() {
+    // S-1: the kept product is renamed after it was found and before the merge reads it: nothing is merged into it.
+    const kept = product(), edited = product()
+    seedStockFixture(raw, () => run(`UPDATE products SET stock_quantity=0 WHERE id IN (${kept},${edited})`))
+    const opened = open(edited), target = row(kept)
+    raw.prepare(`CREATE TRIGGER other_person AFTER UPDATE OF name ON products WHEN NEW.id=${edited} BEGIN UPDATE products SET name='Silk', barcode='556' WHERE id=${kept}; END`).run({})
+    const res = await put(edited, form(opened, { name: target.name, barcode: target.barcode }))
+    raw.prepare('DROP TRIGGER other_person').run({})
+    assert.notEqual(res.status, 200, JSON.stringify(res.json))
+    assert.equal(row(edited).is_active, 1)
+  },
+  async mergeApprovalUndo() {
+    // S-3: the Undo of a merge approved in the Review Queue gives the edited product its name and barcode back.
+    const kept = product(), edited = product()
+    seedStockFixture(raw, () => run(`UPDATE products SET stock_quantity=0 WHERE id IN (${kept},${edited})`))
+    const opened = open(edited), target = row(kept)
+    const rights = reviewer.permissions
+    reviewer.permissions = JSON.stringify({ ...JSON.parse(rights), 'products:merge_duplicates': 'review' })
+    seedStockFixture(raw, () => run(`INSERT OR REPLACE INTO users(id,username,name,password,is_active,permissions) VALUES(2,'staff','Staff','x',1,'${reviewer.permissions}')`))
+    const pending = await queue(edited, { name: target.name, barcode: target.barcode })
+    reviewer.permissions = rights
+    const asked = await approve(pending)
+    assert.equal(asked.json.code, 'review_merge_confirm_required', JSON.stringify(asked.json))
+    const res = await send(reviews, 'POST', `/${pending}/approve`, { confirm_merge_into: asked.json.preview.survivorId, confirm_fingerprint: asked.json.preview.fingerprint })
+    assert.equal(res.status, 200, JSON.stringify(res.json))
+    const history = raw.prepare('SELECT id FROM action_history ORDER BY id DESC LIMIT 1').get({})
+    const undo = await send(h.load('routes/actionHistory.ts').default, 'POST', `/${history.id}/undo`, { require_applied: true, expected_generation: 0 })
+    assert.equal(undo.status, 200, JSON.stringify(undo.json))
+    assert.deepEqual([row(edited).name, row(edited).barcode, row(edited).is_active], [opened.name, opened.barcode, 1])
+  },
   async mergeUndoBarcodeTaken() {
     // Another product took the old barcode since: the Undo is refused, never two products with one barcode.
     const kept = product(), edited = product(), later = product()

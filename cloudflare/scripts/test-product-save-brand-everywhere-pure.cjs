@@ -22,7 +22,7 @@ const products = world.load('routes/products.ts').default
   assert.match(form, /__brand_scope: 'all', __brand_from: oldBrand/)
   // P-7: History undoes the whole brand change; the page offers no Undo of the edited product alone.
   const page = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'components', 'products', 'Products.tsx'), 'utf8')
-  assert.match(page, /const brandCarried = \(payload as ProductRecord\)\.__brand_scope === 'all' && !renamedAlone/)
+  assert.match(page, /const brandCarried = \(payload as ProductRecord\)\.__brand_scope === 'all' && !brandKept/)
   assert.match(page, /if \(others && !brandCarried\) actionHistory\.pushAction/)
   console.log('PASS the brand rename travels with the save')
 })().catch((error) => { console.error(error); process.exit(1) })

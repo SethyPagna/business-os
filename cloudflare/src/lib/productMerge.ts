@@ -69,6 +69,8 @@ export type ProductMergeEconomics = {
   typed?: Partial<Record<MergeMoneyField, number>>
   /** The edited row's own name and barcode, when an edit of them made it merge: Undo gives them back. */
   editedFrom?: { name: string | null; barcode: string | null }
+  /** A Redo of such a merge: the returned row has its own name and barcode again, so the two need not match. */
+  redo?: true
 }
 
 type NumericValue = { kind: 'missing' } | { kind: 'value'; value: number } | { kind: 'invalid'; code: 'negative' | 'malformed' }

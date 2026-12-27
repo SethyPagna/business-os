@@ -783,7 +783,7 @@ export function registerMergeFold(fn: MergeFoldFn): void {
 function savedBulkClusterEconomics(reversal: MergeReversal): ProductMergeEconomics | undefined {
   if (!Object.prototype.hasOwnProperty.call(reversal, 'bulkClusterPlan')) {
     return reversal.typedPrices || reversal.editedFrom
-      ? { merged: {}, distinctCosts: {}, issues: [], ...(reversal.typedPrices ? { typed: reversal.typedPrices } : {}), ...(reversal.editedFrom ? { editedFrom: reversal.editedFrom } : {}) }
+      ? { merged: {}, distinctCosts: {}, issues: [], ...(reversal.typedPrices ? { typed: reversal.typedPrices } : {}), ...(reversal.editedFrom ? { editedFrom: reversal.editedFrom, redo: true as const } : {}) }
       : undefined
   }
   const plan = parseProductMergeClusterPlan(reversal.bulkClusterPlan)
