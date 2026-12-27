@@ -6715,7 +6715,9 @@ async function applyStockActionsContinuation(
       const plan = resolved.plan
       if (r.action === 'error' || !plan) {
         const parsed = parseStockAction(resolved.action)
-        if (parsed.kind === 'sale' && resolved.date) windowPoisoned.add(saleGroupKeyFor(resolved.date, parsed.saleOrdinal))
+        // A numbered sale is one receipt and stays whole; the unnumbered rows of a day are not.
+        const standsAlone = resolved.refusedAlone && parsed.saleOrdinal == null
+        if (parsed.kind === 'sale' && resolved.date && !standsAlone) windowPoisoned.add(saleGroupKeyFor(resolved.date, parsed.saleOrdinal))
         continue
       }
       if (plan.kind === 'sale' && plan.saleGroupKey) {

@@ -80,6 +80,7 @@ export const IMPORT_ROW_CODES: Readonly<Record<string, readonly RowCodeSpec[]>> 
 // The exact English the Worker (and the client pre-check) joins into a row message, and the pack key that says it.
 export const IMPORT_ROW_SENTENCES: ReadonlyArray<readonly [string, string]> = [
   ['Enter a shop, warehouse or store quantity.', 'stock_import_quantity_required'],
+  ['One branch goes up and the other goes down. Put each branch on its own row.', 'stock_import_up_and_down'],
   ['Name or barcode is required.', 'stock_import_name_or_barcode_required'],
   ['Date must be mm/dd/yyyy (month first, as this column has always been) or yyyy-mm-dd.', 'stock_import_date_invalid'],
 ]

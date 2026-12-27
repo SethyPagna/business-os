@@ -80,9 +80,14 @@ const sharedBarcode = resolve([{ name: '', barcode: 'DUP', shop: '1', date: '08/
   [serum, { id: 11, name: 'A', barcode: 'DUP' }, { id: 12, name: 'B', barcode: 'DUP' }])[0]
 assert.deepStrictEqual(sharedBarcode.conflicts, [fill(en.stock_import_barcode_matches_several, { barcode: 'DUP', count: 2 })], 'shared-barcode sentence is en.stock_import_barcode_matches_several')
 
-// 5. The packs say the same thing in Khmer, with the same placeholders.
+// 5. A count that is up at one branch and down at the other.
+const twoWays = subject.resolveUnifiedStockImportRows([{ name: 'Serum', barcode: 'ABC', shop: '10', warehouse: '1', date: '08/27/2026' }],
+  'reconcile', [serum], branches, [{ productId: 10, branchId: 1, quantity: 8 }, { productId: 10, branchId: 2, quantity: 4 }])[0]
+assert.deepStrictEqual([twoWays.plan, twoWays.errors], [null, [en.stock_import_up_and_down]], 'refused whole, in the words of en.stock_import_up_and_down')
+
+// 6. The packs say the same thing in Khmer, with the same placeholders.
 const holders = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort().join(',')
-for (const key of ['stock_import_name_or_barcode_required', 'stock_import_date_invalid', 'stock_import_batch_ambiguous', 'stock_import_match_several_rows', 'stock_import_barcode_matches_several']) {
+for (const key of ['stock_import_up_and_down','stock_import_name_or_barcode_required', 'stock_import_date_invalid', 'stock_import_batch_ambiguous', 'stock_import_match_several_rows', 'stock_import_barcode_matches_several']) {
   assert.ok(/[ក-៿]/.test(km[key]) && km[key] !== en[key], `km.${key} is Khmer`)
   assert.strictEqual(holders(km[key]), holders(en[key]), `${key}: Khmer and English name the same placeholders`)
 }

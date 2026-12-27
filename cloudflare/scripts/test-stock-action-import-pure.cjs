@@ -101,8 +101,9 @@ assert.strictEqual(freeGoodsRows[2].freeGoods, false)
 const reconcile = subject.resolveUnifiedStockImportRows([
   { name: 'Serum', barcode: 'ABC', shop: '10', warehouse: '1', date: '2026-08-27', action: '' },
 ], 'reconcile', products, branches, current)
-assert.deepStrictEqual(reconcile[0].plan.branchActions, [{ branchId: 1, direction: 'add', quantity: 2 }, { branchId: 2, direction: 'sale', quantity: 3 }])
-assert.ok(reconcile[0].conflicts.some((message) => /both adds and sells/.test(message)))
+// Up at one branch, down at the other: only one of the two would be written, so the row is refused whole.
+assert.deepStrictEqual([reconcile[0].plan, reconcile[0].errors, reconcile[0].refusedAlone],
+  [null, ['One branch goes up and the other goes down. Put each branch on its own row.'], true])
 
 const created = subject.resolveUnifiedStockImportRows([
   { name: 'New Product', barcode: 'NEW', shop: '3', date: '08/27/2026', action: '' },

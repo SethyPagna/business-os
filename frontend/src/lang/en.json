@@ -824,6 +824,7 @@
   "stock_import_mode_reconcile_help": "shop/warehouse/store are the counted total on that date; the system computes the delta.",
   "stock_import_branch_routing": "Columns combined at {branch}: {columns} = {total}",
   "stock_import_quantity_required": "Enter a shop, warehouse or store quantity.",
+  "stock_import_up_and_down": "One branch goes up and the other goes down. Put each branch on its own row.",
   "stock_import_name_or_barcode_required": "Name or barcode is required.",
   "stock_import_date_invalid": "Date must be mm/dd/yyyy (month first, as this column has always been) or yyyy-mm-dd.",
   "stock_import_batch_ambiguous": "Received date \"{batch}\" belongs to {count} matching product rows; choose the exact row.",

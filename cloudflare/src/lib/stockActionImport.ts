@@ -94,6 +94,8 @@ export interface UnifiedStockResolvedRow {
   plan: StockActionPlan | null
   conflicts: string[]
   errors: string[]
+  /** Refused for what the row itself asks: the day's other sales go on without it. */
+  refusedAlone?: true
 }
 
 function text(value: unknown): string {
@@ -356,6 +358,14 @@ export function resolveUnifiedStockImportRows(
     // can provide the exact product; until then apply must have no plan.
     const unresolvedIdentity = row.productId == null && row.conflicts.length > 0
     const plan = row.errors.length || unresolvedIdentity ? null : planByRow.get(row.rowNumber) || null
+    const refusal = plan ? planRefusal(plan) : null
+    if (refusal) return { ...row, plan: null, errors: [refusal], refusedAlone: true }
     return { ...row, plan, conflicts: [...row.conflicts, ...(plan?.conflicts || [])] }
   })
+}
+
+/** A row is written whole or not at all. A rise is a delivery and a drop is part of the day's sale: two writers, so no row may hold both. */
+function planRefusal(plan: StockActionPlan): string | null {
+  const moves = (direction: 'add' | 'sale') => plan.branchActions.some((step) => step.direction === direction && step.quantity > 0)
+  return moves('add') && moves('sale') ? 'One branch goes up and the other goes down. Put each branch on its own row.' : null
 }
