@@ -58,6 +58,8 @@ async function createExactShop(options = {}) {
   const shop = { world, rate, settings, SHOP, STORE, PRODUCTS, CUSTOMERS, COURIER, as: 'admin', requests: 0, last: null }
   let sequence = 0
   shop.key = (tag = 'k') => `${tag}-${String(++sequence).padStart(6, '0')}`
+  /** Whether this run also walks a combination that is otherwise only walked by hand: `wide` is true for all of them, or a list of their names. */
+  shop.allows = (name) => shop.wide === true || (Array.isArray(shop.wide) && shop.wide.includes(name))
   shop.resetKeys = () => { sequence = 0 }
   /** Shop settings for one run (call it inside world.run, before the first request). */
   shop.configure = ({ rate: runRate = rate, changeRate = runRate, tax = false, switches = [], torn = false, points = false, wide = false, plant } = {}) => {

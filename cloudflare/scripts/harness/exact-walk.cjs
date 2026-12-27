@@ -142,7 +142,7 @@ function recountMoney(shop) {
     const bySheet = sale.calculated_total_usd === null && String(sale.receipt_number).startsWith('IMP-')
     if (!bySheet && units4(sale.calculated_total_usd) !== exact) fail('calculated total', `${at}: ${sale.calculated_total_usd} against ${exact / 1e4}`)
     if (!bySheet && units4(sale.total_usd) - units4(sale.calculated_total_usd) !== units4(sale.rounding_adjustment_usd)) fail('rounding is the difference', `${at}: ${sale.total_usd} ${sale.calculated_total_usd} ${sale.rounding_adjustment_usd}`)
-    if (!(bySheet && !shop.wide) && !near(sale.total_khr, Number(sale.total_usd) * Number(sale.exchange_rate))) fail('riel total follows the rate', `${at}: ${sale.total_khr} for ${sale.total_usd} at ${sale.exchange_rate}`)
+    if (!(bySheet && !shop.allows('sheet')) && !near(sale.total_khr, Number(sale.total_usd) * Number(sale.exchange_rate))) fail('riel total follows the rate', `${at}: ${sale.total_khr} for ${sale.total_usd} at ${sale.exchange_rate}`)
     for (const item of items) {
       const gone = back.get(item.id) ?? 0
       if (gone > item.quantity + 1e-9) fail('no more back than sold', `${at} line ${item.id}: ${gone} of ${item.quantity}`)
@@ -231,7 +231,7 @@ async function recountPoints(shop) {
   if (answer.status !== 200) fail('the server answers', `points ${answer.status} ${answer.text.slice(0, 200)}`)
   for (const row of answer.json) {
     const { points, plain } = memberPoints(shop, row.id)
-    if ((plain || shop.wide) && Math.abs(row.points_balance - Math.max(0, points)) > 0.011) fail('points are what the sales earned', `customer ${row.id}: ${row.points_balance}, the sales give ${points.toFixed(2)}`)
+    if ((plain || shop.allows('points')) && Math.abs(row.points_balance - Math.max(0, points)) > 0.011) fail('points are what the sales earned', `customer ${row.id}: ${row.points_balance}, the sales give ${points.toFixed(2)}`)
   }
 }
 
@@ -262,7 +262,7 @@ async function recountDrawer(shop, books) {
     else usd -= halfUpCents(cash)
   }
   for (const row of world.rows('SELECT * FROM fees WHERE id>?', from.fees)) { usd -= cents(row.amount_usd); khr -= Number(row.amount_khr) }
-  if (!plain && !shop.wide) return
+  if (!plain && !shop.allows('drawer')) return
   world.clockMs = 5000
   const answer = await world.send('GET', `/api/shifts/${books.shift}/history`)
   for (const part of books.ended ?? []) {
@@ -369,7 +369,7 @@ const STEPS = {
   },
   async edit(shop, books, r) {
     const sale = someSale(shop, r, "sale_status<>'cancelled'"); if (!sale) return null
-    const items = shop.saleItems(sale.id).filter((row) => shop.wide || !row.damaged_lot_id); if (!items.length) return null
+    const items = shop.saleItems(sale.id).filter((row) => shop.allows('torn') || !row.damaged_lot_id); if (!items.length) return null
     const item = r.pick(items); const place = shelf(item)
     const kind = r.pick(['up', 'down', 'price', 'both', 'discount', 'remove', 'replace', 'delivery', 'fee'])
     if (kind === 'up') { const n = r.int(1, 4); const a = await shop.amend(sale.id, { kind: 'line_quantity_increased', sale_item_id: item.id, quantity: n }); if (done(a)) move(books, item.product_id, place, -n); return a }
@@ -386,14 +386,14 @@ const STEPS = {
     const sale = someSale(shop, r, "sale_status<>'cancelled'"); if (!sale) return null
     const open = stillOut(shop, sale.id).filter((line) => line.quantity - line.back > 0); if (!open.length) return null
     const lines = open.filter(() => r.chance(0.7)).concat([]).slice(0, 4); if (!lines.length) lines.push(open[0])
-    const chosen = lines.map((line) => ({ item: line.id, product: line.product_id, quantity: r.chance(0.4) ? line.quantity - line.back : r.int(1, line.quantity - line.back), place: shelf(line), action: line.damaged_lot_id && !shop.wide ? r.pick(['damaged', 'none']) : r.pick(['restock', 'restock', 'restock', 'damaged', 'none']) }))
+    const chosen = lines.map((line) => ({ item: line.id, product: line.product_id, quantity: r.chance(0.4) ? line.quantity - line.back : r.int(1, line.quantity - line.back), place: shelf(line), action: line.damaged_lot_id && !shop.allows('torn') ? r.pick(['damaged', 'none']) : r.pick(['restock', 'restock', 'restock', 'damaged', 'none']) }))
     const answer = await shop.returnItems(sale.id, chosen, r.chance(0.3) ? { refund_currency: 'KHR' } : {})
     if (done(answer)) for (const line of chosen) if (line.action !== 'none') move(books, line.product, line.action === 'damaged' ? TORN : line.place, line.quantity)
     return answer
   },
   async exchange(shop, books, r) {
     const sale = someSale(shop, r, "sale_status<>'cancelled'"); if (!sale) return null
-    const open = stillOut(shop, sale.id).filter((line) => line.quantity - line.back > 0 && (shop.wide || !line.damaged_lot_id)); if (!open.length) return null
+    const open = stillOut(shop, sale.id).filter((line) => line.quantity - line.back > 0 && (shop.allows('torn') || !line.damaged_lot_id)); if (!open.length) return null
     const line = r.pick(open); const quantity = r.int(1, line.quantity - line.back)
     const next = r.pick(PRODUCTS); const units = r.int(1, 4)
     const answer = await shop.returnItems(sale.id, [{ item: line.id, quantity, action: 'restock' }], { replacements: [{ product: next.id, quantity: units, ...(r.chance(0.2) ? { price: r.pick([1, 5.5]) } : {}) }] })
@@ -670,7 +670,7 @@ async function takeStep(shop, books, step, tally) {
   const history = shop.world.rows('SELECT id,label,reversible,status FROM action_history WHERE id>? ORDER BY id', historyBefore).at(-1)
   const nowCounted = photograph(world, true)
   books.redo.length = 0
-  const byHand = !shop.wide && (step.kind === 'stockIn' || (step.kind === 'addItems' && shop.tax))
+  const byHand = (step.kind === 'stockIn' && !shop.allows('stockin')) || (step.kind === 'addItems' && shop.tax && !shop.allows('tax'))
   if (!byHand && history && history.reversible && history.status === 'undoable') books.undo = [{ kind: step.kind, label: history.label, history: history.id, before, after: { photo: photograph(world), stock: new Map(books.stock) }, standing: nowCounted }]
   else books.undo.length = 0
 }
