@@ -3205,9 +3205,9 @@ app.put('/:id', async (c) => {
   // without an id (the edit form strips both; a whole stored row sent back carries its id).
   const olderRestore = !seen && 'is_group' in body && 'parent_id' in body && !('id' in body)
   const restoring = body.restore === true || olderRestore
-  // Only an Undo or Redo may put back a riel price that has no dollar price. A person who may not change prices keeps
-  // the flag, so that the price gate below answers them (403) and nothing is written.
-  const restorePrices = body.restore_prices === true && (restoring || getActionTier(user, 'products', 'price') === 'none')
+  // Only an Undo or Redo may put back a riel price that has no dollar price. A person who may not change prices is not
+  // judged by the riel rule at all: the price gate below refuses any change of theirs (403) before anything is written.
+  const restorePrices = (body.restore_prices === true && restoring) || getActionTier(user, 'products', 'price') === 'none'
   // After the gates above, which judge the body as sent.
   for (const key of Object.keys(body)) if (!PRODUCT_UPDATE_FIELDS.has(key)) delete body[key]
   if (restorePrices) body.restore_prices = true
@@ -3475,7 +3475,8 @@ app.put('/:id', async (c) => {
         for (const group of PRODUCT_EDIT_PAIRS.filter(([first]) => /^(selling|wholesale|discount)_/.test(first))) {
           if (group.some((field) => field in typed)) for (const field of group) if (field in body) typed[field] = body[field]
         }
-        if (await foldSurvivorPriceChangeDenied(c.env, user, duplicate.id, typed)) return c.json(PRODUCT_DISCOUNT_PRICE_REFUSAL, 403)
+        // The right is judged on everything the request states (body, not typed): an older page sends the whole form.
+        if (await foldSurvivorPriceChangeDenied(c.env, user, duplicate.id, body)) return c.json(PRODUCT_DISCOUNT_PRICE_REFUSAL, 403)
         const typedMergePrices = Object.fromEntries(PRODUCT_DEFAULT_PRICE_FIELDS.filter((field) => field in typed && Number.isFinite(Number(typed[field] ?? NaN)))
           .map((field) => [field, Number(typed[field])]))
         try { await db.batch([productStockGuardStatement([Number(id), duplicate.id], 'active'), {
