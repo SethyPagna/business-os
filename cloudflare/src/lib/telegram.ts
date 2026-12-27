@@ -223,6 +223,23 @@ function profitValue(profitUsd: unknown, missingLines?: unknown, knownLines?: un
   return `${usd(profitUsd)} (${missing} ${unknownCostWord()})`
 }
 /** Owner, 20 Oct 2026: revenue and profit WITHOUT Not Paid sales, printed under the full figure only when Not Paid sales moved it. */
+interface RemovalLossParts { broken?: number; lost?: number; unsorted?: number; revenueInclUsd?: number; profitInclUsd?: number }
+const removalLossPartsOf = (totals: Pick<SalesTotals, 'removal_loss_broken_usd' | 'removal_loss_lost_usd' | 'removal_loss_unsorted_usd' | 'revenue_after_losses_usd' | 'profit_after_losses_usd'>): RemovalLossParts => ({
+  broken: totals.removal_loss_broken_usd, lost: totals.removal_loss_lost_usd, unsorted: totals.removal_loss_unsorted_usd,
+  revenueInclUsd: totals.revenue_after_losses_usd, profitInclUsd: totals.profit_after_losses_usd,
+})
+/** Stock removed, at cost: the sum, its parts, and revenue and profit with it taken off (owner, 27 Dec 2026). A quiet day prints nothing; so does an unknown figure. */
+const removalLossRows = (figures: { removalLossUsd?: number; removalLossUnvaluedRows?: number; removalLossParts?: RemovalLossParts } | null | undefined): string[] => {
+  if (!figures?.removalLossUsd) return []
+  const { broken, lost, unsorted, revenueInclUsd, profitInclUsd } = figures.removalLossParts ?? {}
+  const part = (key: 'lossBroken' | 'lossLost' | 'lossUnsorted', value: number | undefined) => (value ? [labeled(key, usd(value))] : [])
+  return [
+    labeled('loss', usd(figures.removalLossUsd) + unvaluedSuffix(figures.removalLossUnvaluedRows)),
+    ...part('lossBroken', broken), ...part('lossLost', lost), ...part('lossUnsorted', unsorted),
+    ...(revenueInclUsd === undefined ? [] : [labeled('revenueInclLosses', usd(revenueInclUsd))]),
+    ...(profitInclUsd === undefined ? [] : [labeled('profitInclLosses', usd(profitInclUsd))]),
+  ]
+}
 const paidOnlyRows = (key: 'revenuePaidOnly' | 'profitPaidOnly', withUsd: unknown, withoutUsd: unknown): string[] =>
   (withoutUsd == null || Number(withoutUsd) === Number(withUsd) ? [] : [labeled(key, usd(withoutUsd))])
 /** The courier cost part of a delivery row (empty when there is nothing to say). NULL is not $0: a recorded $0 prints, an unrecorded one is counted. */
@@ -581,6 +598,8 @@ type SalesBucket = {
    *  (Sep 15 2026), owner: "i see the report says row removed has 1 no cost
    *  price. this is impossible find issue and fix". Never dropped silently. */
   removalLossUnvaluedRows?: number
+  /** Broken, lost and not sorted, and revenue and profit with the loss taken off. */
+  removalLossParts?: RemovalLossParts
   /** getSalesTotals' cost_missing_snapshot_lines / cost_known_lines: profit rests on these lines. Absent = not measured. */
   costMissingLines?: number; costKnownLines?: number
 }
@@ -646,6 +665,7 @@ async function dayStats(env: Env, date: string, salesTotals: Promise<SalesTotals
       // remove + transfer_out + move_out, and a transfer is not a loss.
       removalLossUsd: totals.removal_loss_usd,
       removalLossUnvaluedRows: totals.removal_loss_unvalued_rows,
+      removalLossParts: removalLossPartsOf(totals),
       costMissingLines: totals.cost_missing_snapshot_lines, costKnownLines: totals.cost_known_lines,
     },
     fees: fees && {
@@ -922,7 +942,7 @@ export function formatDaySummary(stats: DayStats, cashiers: CashierRow[], catego
     // reports as well". One number, no sentence. Like Not Paid it is a
     // POSITIVE memo and is never subtracted from the lines above -- those stay
     // the canonical figures the app's own stats show.
-    if (stats.sales?.removalLossUsd) sales.push(labeled('loss', usd(stats.sales.removalLossUsd) + unvaluedSuffix(stats.sales.removalLossUnvaluedRows)))
+    sales.push(...removalLossRows(stats.sales))
     if (stats.sales?.refundUsd) sales.push(labeled('refunds', usd(stats.sales.refundUsd)))
     section('sales', sales)
     // Invoices -- the counts, on their own. They are the breakdown of the
@@ -1374,6 +1394,8 @@ export type ShiftReportFigures = {
   removalLossUsd?: number
   /** Same meaning as SalesBucket's field above. */
   removalLossUnvaluedRows?: number
+  /** Broken, lost and not sorted, and revenue and profit with the loss taken off. */
+  removalLossParts?: RemovalLossParts
   otherExpenseUsd: number
   otherExpenseKhr: number
   // Native tender currencies, never USD-equivalent sales totals. Null/absent
@@ -1536,7 +1558,7 @@ export function formatShiftReport(shopName: string, shift: ShiftReportSession, f
   // unpaid in reports as well"). A POSITIVE memo, one number and no sentence:
   // Revenue and Profit above stay the canonical figures and are never reduced
   // by it, exactly as Not Paid behaves.
-  if (figures.removalLossUsd) sales.push(labeled('loss', usd(figures.removalLossUsd) + unvaluedSuffix(figures.removalLossUnvaluedRows)))
+  sales.push(...removalLossRows(figures))
   if (figures.refundUsd) sales.push(labeled('refunds', usd(figures.refundUsd)))
   lines.push(sectionHeader('sales', SHIFT_SECTION_EDGE), ...sales)
 
@@ -1745,6 +1767,7 @@ async function shiftFigures(env: Env, shift: ShiftReportSession, nowMs: number, 
     // day summary and the Reports hub read, so the surfaces cannot disagree.
     removalLossUsd: totals.removal_loss_usd,
     removalLossUnvaluedRows: totals.removal_loss_unvalued_rows,
+    removalLossParts: removalLossPartsOf(totals),
     // Every fee paid out of the drawer (the reconciliation's own figure).
     otherExpenseUsd: reconciliation.expenses.usd,
     otherExpenseKhr: reconciliation.expenses.khr,

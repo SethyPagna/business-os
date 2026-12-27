@@ -332,7 +332,7 @@ async function dashboardAnalytics(env: Env, query: Record<string, string>, user:
   // Opened first: the versions it keys on must not be newer than the snapshot the rankings come from.
   const rankingsCache = await openDashboardRankingsCache(env, rankingsContext, filters)
   const [
-    { totals, periodSeries: periodData, byPayment, byBranch, topCustomers: rankedCustomers = [], hourlyDist, topProducts: rankedProducts = [], topProductsQty: rankedProductsQty = [] },
+    { totals, periodSeries: periodData, lossPeriods, byPayment, byBranch, topCustomers: rankedCustomers = [], hourlyDist, topProducts: rankedProducts = [], topProductsQty: rankedProductsQty = [] },
     prevTotals,
     periodReturns,
     periodSupplierReturns,
@@ -397,6 +397,8 @@ async function dashboardAnalytics(env: Env, query: Record<string, string>, user:
     // the same gate (AL finding L4: they used to reach every dashboard caller
     // with cost, profit and the courier cost intact). 4-place bucket rows.
     periodData: (periodData || []).map((row) => gateTotals(row as unknown as Record<string, unknown>, isAdmin, canViewCosts, BUCKET_MONEY_PLACES, canViewCourier)),
+    // Broken, lost and not sorted per period, for the graph. Cost money: absent for everyone else, so that not even the day of a loss shows.
+    ...(canViewCosts && lossPeriods ? { lossPeriods } : {}),
     byPayment: byPayment || [],
     byBranch: byBranch || [],
     topProducts: topProducts || [],

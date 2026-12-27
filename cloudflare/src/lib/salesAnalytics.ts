@@ -897,13 +897,19 @@ export function reportBusinessDay(createdAt: unknown): string {
 
 /**
  * The one loss read for Reports, Dashboard and daily totals (owner, A258 and A263): the window's sum with its groups (broken, lost, not sorted), and the same
- * rows per day and branch. One query, the rows removalLossesFor reads. null when the figure is unavailable, as there.
+ * rows per day and branch, and per period of the graph (the keys and the 4 places of the period reports). One query, the rows removalLossesFor reads. null when
+ * the figure is unavailable, as there.
  */
-export async function removalLossReportFor(env: Env, f: SalesFilters): Promise<{ total: RemovalLossSummary; days: RemovalLossDay[] } | null> {
+export type RemovalLossPeriod = RemovalLossSummary & { period: string }
+export async function removalLossReportFor(
+  env: Env, f: SalesFilters, granularity: 'day' | 'week' | 'month' = 'day',
+): Promise<{ total: RemovalLossSummary; days: RemovalLossDay[]; periods: RemovalLossPeriod[] } | null> {
   if (!removalLossWindowApplies(f)) return null
   try {
     const rows = await readRemovalLossRows(env, f)
-    return { total: summarizeRemovalLosses(rows), days: removalLossesByDayAndBranch(rows, reportBusinessDay) }
+    const periods = [...removalLossesByBucket(rows, (row) => periodKeyFor({ id: 0, created_at: row.created_at }, granularity), BUCKET_MONEY_PLACES)]
+      .map(([period, summary]) => ({ period, ...summary })).sort((a, b) => a.period.localeCompare(b.period))
+    return { total: summarizeRemovalLosses(rows), days: removalLossesByDayAndBranch(rows, reportBusinessDay), periods }
   } catch {
     return null
   }
@@ -3219,16 +3225,18 @@ export async function getSalesTotalsAndPeriodSeries(
   f: SalesFilters,
   granularity: 'day' | 'week' | 'month',
   rankingLimit = DASHBOARD_TOP_ROWS,
-): Promise<{ totals: SalesTotals; periodSeries: SalesPeriodRow[]; byPayment: DashboardPaymentRow[]; byBranch: DashboardBranchRow[] } & DashboardRankings> {
-  const fromSnapshot = (snapshot: SalesReportSnapshot, loss: RemovalLossSummary | null) => ({
-    totals: withRemovalLosses(salesTotalsFromSnapshot(snapshot), loss),
+): Promise<{ totals: SalesTotals; periodSeries: SalesPeriodRow[]; lossPeriods?: RemovalLossPeriod[]; byPayment: DashboardPaymentRow[]; byBranch: DashboardBranchRow[] } & DashboardRankings> {
+  const fromSnapshot = (snapshot: SalesReportSnapshot, loss: Awaited<ReturnType<typeof removalLossReportFor>>) => ({
+    totals: withRemovalLosses(salesTotalsFromSnapshot(snapshot), loss?.total ?? null),
     periodSeries: salesPeriodRowsFromSnapshot(snapshot, granularity),
+    // On their own, not in periodSeries: a day with a removal and no sale is a row only for who may see losses.
+    ...(loss ? { lossPeriods: loss.periods } : {}),
     ...dashboardSplitsFromSnapshot(snapshot),
     ...dashboardRankingsFromSnapshot(snapshot, rankingLimit),
   })
   return routeReportRead(env, 'totals_and_series',
     async () => {
-      const [snapshot, loss] = await Promise.all([readSalesReportSnapshotLegacy(env, f), removalLossesFor(env, f)])
+      const [snapshot, loss] = await Promise.all([readSalesReportSnapshotLegacy(env, f), removalLossReportFor(env, f, granularity)])
       return fromSnapshot(snapshot, loss)
     },
     async () => {
@@ -3238,7 +3246,7 @@ export async function getSalesTotalsAndPeriodSeries(
           : reportDashboardDateFiltersEligible(f)
             ? readSalesReportAtomicTotalsSnapshot(env, f, false, null, {}, 'dashboard', true)
             : readSalesReportSnapshotForPurpose(env, f, false, undefined, {}, 'full'),
-        removalLossesFor(env, f),
+        removalLossReportFor(env, f, granularity),
       ])
       return fromSnapshot(snapshot, loss)
     })

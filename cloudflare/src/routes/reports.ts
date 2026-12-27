@@ -256,8 +256,11 @@ export function gateTotals<T extends Record<string, unknown>>(row: T, isAdmin: b
     recognized_delivery_cost_usd, pending_delivery_cost_usd, margin_pct,
     removal_loss_usd, removal_loss_qty, removal_loss_unvalued_rows,
     revenue_after_losses_usd, profit_after_losses_usd,
-    money_precision_mode, money_complete, money_unknown_cost_lines, money_contributing_rows, ...rest
+    money_precision_mode, money_complete, money_unknown_cost_lines, money_contributing_rows, ...others
   } = row as Record<string, unknown>
+  // Broken, lost and not sorted: whatever groups the kernel knows, they leave and stay with the sum they are parts of.
+  const lossGroups = Object.entries(others).filter(([key]) => key.startsWith('removal_loss_'))
+  const rest: Record<string, unknown> = Object.fromEntries(Object.entries(others).filter(([key]) => !key.startsWith('removal_loss_')))
   // The kernel quantizes money: 2 places for a window total, 4 for a bucket row
   // (BUCKET_MONEY_PLACES, owner 13 Oct 2026). A bucket row keeps its 4 places.
   const money = (value: number): number => (places === 4 ? Math.round(value * 10_000) / 10_000 : round2(value))
@@ -293,6 +296,7 @@ export function gateTotals<T extends Record<string, unknown>>(row: T, isAdmin: b
       removal_loss_usd: money(num(removal_loss_usd)),
       removal_loss_qty: num(removal_loss_qty),
       removal_loss_unvalued_rows: num(removal_loss_unvalued_rows),
+      ...Object.fromEntries(lossGroups.map(([key, value]) => [key, key.endsWith('_usd') ? money(num(value)) : num(value)])),
       revenue_after_losses_usd: money(num(revenue_after_losses_usd)),
       profit_after_losses_usd: money(num(profit_after_losses_usd)),
     }),

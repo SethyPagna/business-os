@@ -1,0 +1,173 @@
+// Stock losses per period on the Dashboard: broken, lost, not sorted and their sum, for the graph (owner, 27 Dec 2026).
+//
+//   1. Oracle: on random sales and removals, by day, week and month, one branch and all, the real /analytics and /reports/periods answers carry the figures of a
+//      plain walk over every movement, and the periods add up to the window.
+//   2. A day with a removal and no sale is there; a count, a removal that was taken back and an unpriced one are treated as the loss rule says.
+//   3. Rights: without the cost right no answer holds a loss, not even its day; the gates of Reports and Sales drop every group by themselves.
+//   4. Cost: the removal rows are read once per answer, as before.
+//   5. Controls: five plausible wrong versions, each caught by 1 or 3.
+//
+// Run: node scripts/test-loss-periods-pure.cjs
+'use strict'
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const ts = require('typescript')
+const { Hono } = require('hono')
+const { openDb } = require('./harness/d1compat.cjs')
+const { loadAll } = require('./harness/load_migrations.cjs')
+const { seedStockFixture } = require('./harness/seed-stock-fixture.cjs')
+
+const root = path.resolve(__dirname, '../src')
+const db = openDb(loadAll())
+globalThis.caches = { default: { match: async () => undefined, put: async () => {} } }
+let user, statements = []
+const ADMIN = { id: 1, username: 'admin', role_code: 'admin' }
+const person = (permissions) => ({ id: 7, username: 'employee', role_code: 'manager', role_permissions: '{}', permissions: JSON.stringify({ dashboard: true, sales: true, reports: true, ...permissions }) })
+const COST = person({ product_cost_view: true }), NO_COST = person({ product_cost_view: false })
+
+function server(edit) {
+  const modules = new Map()
+  let edited = !edit
+  const load = (file) => {
+    if (modules.has(file)) return modules.get(file).exports
+    const mod = { exports: {} }; modules.set(file, mod)
+    let source = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
+    if (edit && file.replace(/\\/g, '/').endsWith(edit[0])) { assert.equal(source.split(edit[1]).length, 2, `the edit must match once: ${edit[1]}`); source = source.replace(edit[1], () => edit[2]); edited = true }
+    const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
+    new Function('require', 'module', 'exports', code)((name) => {
+      if (name === '../lib/auth') return { requireAuth: async (c, next) => { c.set('user', user); return next() } }
+      if (name === '../lib/db' || name === './db') return { ...load(path.join(root, 'lib/db.ts')), getDb: () => ({ ...db, prepare: (sql) => { statements.push(sql); return db.prepare(sql) } }) }
+      if (name.startsWith('.')) return load(path.resolve(path.dirname(file), `${name}.ts`))
+      return require(name)
+    }, mod, mod.exports)
+    return mod.exports
+  }
+  const app = new Hono()
+  app.onError((error) => { throw error })
+  app.route('/', load(path.join(root, 'routes/compat.ts')).default)
+  const reports = load(path.join(root, 'routes/reports.ts'))
+  app.route('/reports', reports.default)
+  assert.ok(edited, `the edit reached ${edit?.[0]}`)
+  const env = { DB: {}, CACHE: { get: async () => null, put: async () => {} } }
+  const get = async (endpoint, query, as) => {
+    user = as; statements = []
+    const waits = [], response = await app.request(`http://local.test${endpoint}?${new URLSearchParams(query)}`, {}, env, { waitUntil: (work) => waits.push(work), passThroughOnException() {} })
+    await Promise.all(waits)
+    assert.equal(response.status, 200, `${endpoint} ${JSON.stringify(query)}`)
+    return response.json()
+  }
+  return { get, gateTotals: reports.gateTotals, gateSales: () => load(path.join(root, 'routes/sales.ts')).gateSalesReportMoney }
+}
+
+let state = 11
+const rnd = () => { state = (state * 1103515245 + 12345) % 2147483648; return state / 2147483648 }
+const pick = (list) => list[Math.floor(rnd() * list.length)]
+const at = (dayOffset) => new Date(Date.parse('2026-08-28T17:00:00Z') + dayOffset * 86400e3 + Math.floor(rnd() * 86400) * 1e3).toISOString().slice(0, 19).replace('T', ' ')
+let movements = []
+
+function fill() {
+  movements = []
+  seedStockFixture(db, () => {
+    db.exec("DELETE FROM sale_items; DELETE FROM sales; DELETE FROM inventory_movements; DELETE FROM product_batches; INSERT OR IGNORE INTO branches (id, name) VALUES (1, 'Main'), (2, 'Second'); INSERT OR IGNORE INTO products (id, name, unit, is_active) VALUES (1, 'Item', 'pcs', 1)")
+    db.exec("INSERT INTO product_batches (id, variant_product_id, batch_key, received_at, unit_cost_usd) VALUES (1, 1, 'a', '2026-08-01', 3.3333)")
+    for (let id = 1; id <= 14; id += 1) {
+      const branch = pick([1, 2]), total = pick([10, 7.35, 0.99])
+      db.prepare("INSERT INTO sales (id, receipt_number, created_at, sale_status, branch_id, branch_name, subtotal_usd, total_usd, payment_method) VALUES (?,?,?,'completed',?,'B',?,?,'Cash')").run([id, `T-${id}`, at(pick([1, 2, 3, 9, 20, 40])), branch, total, total])
+      db.prepare("INSERT INTO sale_items (sale_id, product_id, product_name, quantity, applied_price_usd, total_usd, cost_price_usd) VALUES (?,1,'Item',1,?,?,0.4)").run([id, total, total])
+    }
+    for (let id = 1; id <= 40; id += 1) {
+      const row = { id, branch_id: pick([1, 1, 2]), movement_type: pick(['remove', 'remove', 'remove', 'write_off', 'sale', 'transfer_out']), quantity: pick([1, 2, 5, 0.5]), unit_cost_usd: pick([null, 0, 1.2345, 8]), batch_id: pick([null, null, 1]),
+        removal_kind: pick(['broken', 'broken', 'lost', 'lost', 'count', null]), created_at: at(pick([0, 1, 2, 2, 5, 6, 9, 21, 40, 41])), reference_id: null }
+      if (id > 30 && rnd() < 0.6) Object.assign(row, { movement_type: 'add', reference_id: `revert:${id - 30}`, removal_kind: null })
+      movements.push(row)
+      db.prepare('INSERT INTO inventory_movements (id, product_id, branch_id, movement_type, quantity, unit_cost_usd, total_cost_usd, batch_id, removal_kind, created_at, reference_id) VALUES (?,1,?,?,?,?,NULL,?,?,?,?)')
+        .run([row.id, row.branch_id, row.movement_type, row.quantity, row.unit_cost_usd, row.batch_id, row.removal_kind, row.created_at, row.reference_id])
+    }
+  })
+}
+
+const dayOf = (text) => new Date(Date.parse(`${text.replace(' ', 'T')}Z`) + 7 * 3600e3).toISOString().slice(0, 10)
+function periodOf(day, granularity) {
+  if (granularity === 'month') return day.slice(0, 7)
+  if (granularity === 'day') return day
+  const date = new Date(`${day}T00:00:00Z`)
+  return new Date(date.getTime() - ((date.getUTCDay() + 6) % 7) * 86400e3).toISOString().slice(0, 10)
+}
+function walk({ startDate, endDate, branchId, granularity }) {
+  const periods = new Map()
+  for (const row of movements) {
+    const day = dayOf(row.created_at)
+    if (!['remove', 'write_off'].includes(row.movement_type) || row.removal_kind === 'count' || day < startDate || day > endDate || (branchId && row.branch_id !== Number(branchId))) continue
+    if (movements.some((other) => other.reference_id === `revert:${row.id}`)) continue
+    const sum = periods.get(periodOf(day, granularity)) ?? { usd: 0, broken: 0, lost: 0, unsorted: 0, qty: 0, unvalued: 0 }
+    periods.set(periodOf(day, granularity), sum)
+    const unit = row.unit_cost_usd ?? (row.batch_id ? 3.3333 : null)
+    sum.qty += row.quantity
+    if (unit === null) { sum.unvalued += 1; continue }
+    sum.usd += unit * row.quantity; sum[row.removal_kind ?? 'unsorted'] += unit * row.quantity
+  }
+  return [...periods].sort(([a], [b]) => (a < b ? -1 : 1)).map(([period, sum]) => ({ period, ...sum }))
+}
+const near = (a, b, places = 4) => Math.abs((a ?? NaN) - b) <= 1.01 * 10 ** -places
+const agrees = (row, right, places) => row && near(row.removal_loss_usd, right.usd, places) && near(row.removal_loss_broken_usd, right.broken, places) && near(row.removal_loss_lost_usd, right.lost, places)
+  && near(row.removal_loss_unsorted_usd, right.unsorted, places) && near(row.removal_loss_qty, right.qty, 2) && row.removal_loss_unvalued_rows === right.unvalued
+
+async function rounds(app, count, seed) {
+  state = seed
+  const found = { compared: 0, different: 0, leaked: 0, alone: 0, reads: new Set() }
+  for (let round = 0; round < count; round += 1) {
+    fill()
+    const query = { startDate: '2026-08-29', endDate: pick(['2026-08-31', '2026-09-20', '2026-10-31']), granularity: pick(['day', 'week', 'month']), ...(rnd() < 0.4 ? { branchId: pick(['1', '2']) } : {}) }
+    const right = walk(query), sum = right.reduce((all, row) => ({ usd: all.usd + row.usd, broken: all.broken + row.broken, lost: all.lost + row.lost, unsorted: all.unsorted + row.unsorted, qty: all.qty + row.qty, unvalued: all.unvalued + row.unvalued }), { usd: 0, broken: 0, lost: 0, unsorted: 0, qty: 0, unvalued: 0 })
+    for (const as of [ADMIN, COST]) {
+      const board = await app.get('/analytics', query, as)
+      found.reads.add(statements.filter((sql) => /FROM inventory_movements m\b/.test(sql)).length)
+      const report = await app.get('/reports/periods', query, as)
+      found.compared += 1
+      const sold = new Set(board.periodData.map((row) => row.period)), rows = board.lossPeriods ?? []
+      found.alone += right.filter((row) => !sold.has(row.period)).length
+      const same = rows.length === right.length && right.every((row, index) => rows[index].period === row.period && agrees(rows[index], row))
+        && agrees(board.totals, sum, 2) && near(board.totals.profit_after_losses_usd, board.totals.profit_usd - board.totals.removal_loss_usd, 2)
+        && right.every((row) => agrees(report.rows.find((other) => other.period === row.period), row))
+        && report.rows.every((row) => right.some((other) => other.period === row.period) || row.removal_loss_usd === 0)
+      if (!same) found.different += 1
+    }
+    for (const endpoint of ['/analytics', '/reports/periods']) {
+      const answer = await app.get(endpoint, query, NO_COST)
+      const text = JSON.stringify(answer), days = (answer.periodData ?? answer.rows).filter((row) => (row.tx_count ?? row.count) === 0 && !row.void_count && !row.gross_sales_usd)
+      if (/removal_loss|after_losses|lossPeriods/.test(text) || (endpoint === '/analytics' && days.length)) found.leaked += 1
+    }
+  }
+  return found
+}
+
+async function main() {
+  const app = server()
+  const found = await rounds(app, 40, 11)
+  assert.deepEqual([found.different, found.leaked], [0, 0], JSON.stringify(found))
+  assert.ok(found.alone > 30, 'days with a loss and no sale were met')
+  assert.deepEqual([...found.reads], [1], 'the removal rows are read once for the cards and the graph')
+  console.log(`ok  ${found.compared} answers of the Dashboard and Reports equal the plain walk; ${found.alone} periods had a loss and no sale; one read of the removals each`)
+
+  const groups = { removal_loss_usd: 3, removal_loss_qty: 3, removal_loss_unvalued_rows: 0, removal_loss_broken_usd: 1, removal_loss_lost_usd: 2, removal_loss_unsorted_usd: 0, removal_loss_broken_qty: 1, removal_loss_lost_qty: 2, removal_loss_unsorted_qty: 0, revenue_after_losses_usd: 7, profit_after_losses_usd: 2 }
+  const row = { revenue_usd: 10, cost_usd: 5, profit_usd: 5, ...groups }
+  assert.deepEqual([app.gateTotals(row, false, false, 2, false), app.gateSales()(row, false, false, false)], [{ revenue_usd: 10 }, { revenue_usd: 10 }])
+  for (const [key, value] of Object.entries(groups)) assert.equal(app.gateTotals(row, false, true, 2, true)[key], value, key)
+  console.log('ok  both gates drop every group without the cost right, and keep every group with it')
+
+  const CONTROLS = {
+    'the graph shows the day of the server clock': ['lib/salesAnalytics.ts', "(row) => periodKeyFor({ id: 0, created_at: row.created_at }, granularity), BUCKET_MONEY_PLACES)]", '(row) => String(row.created_at).slice(0, 10), BUCKET_MONEY_PLACES)]'],
+    'every range is drawn by day': ['lib/salesAnalytics.ts', "(row) => periodKeyFor({ id: 0, created_at: row.created_at }, granularity), BUCKET_MONEY_PLACES)]", "(row) => periodKeyFor({ id: 0, created_at: row.created_at }, 'day'), BUCKET_MONEY_PLACES)]"],
+    'a count is a loss': ['lib/removalLosses.ts', "`${alias}.removal_kind IS NOT 'count'`", '`1 = 1`'],
+    'only days with a sale show a loss': ['routes/compat.ts', '? { lossPeriods } : {})', '? { lossPeriods: lossPeriods.filter((row) => periodData.some((sold) => sold.period === row.period)) } : {})'],
+    'the losses reach everyone': ['routes/compat.ts', '...(canViewCosts && lossPeriods ?', '...(lossPeriods ?'],
+  }
+  for (const [name, edit] of Object.entries(CONTROLS)) {
+    const wrong = await rounds(server(edit), 12, 11)
+    assert.ok(wrong.different + wrong.leaked > 0, `control not caught: ${name}`)
+    console.log(`ok  control caught: ${name} (${wrong.different} different, ${wrong.leaked} leaked)`)
+  }
+  console.log('PASS test-loss-periods-pure')
+}
+main().catch((error) => { console.error(error); process.exitCode = 1 })

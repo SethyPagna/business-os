@@ -6563,8 +6563,10 @@ export function gateSalesReportMoney(row:Record<string,unknown>,isAdmin:boolean,
     // cost of every removal by subtraction. /day-report reaches this gate with
     // the block populated (getSalesDayReport carries it), so this is a live
     // path, not a precaution.
-    removal_loss_usd,removal_loss_qty,removal_loss_unvalued_rows,revenue_after_losses_usd,profit_after_losses_usd,
-    ...publicRow}=row
+    revenue_after_losses_usd,profit_after_losses_usd,
+    ...others}=row
+  // The sum, its units and its groups (broken, lost, not sorted).
+  const publicRow=Object.fromEntries(Object.entries(others).filter(([key])=>!key.startsWith('removal_loss_')))
   return {...publicRow,...courierMoney}
 }
 /** Who may see which cost money: [administrator, product costs, the courier's actual cost]. */
