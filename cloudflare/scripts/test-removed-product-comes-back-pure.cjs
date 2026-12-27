@@ -265,6 +265,17 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
   })
   pass('the question about a twin finds it by the name')
 
+  // The last of the product's own lines says how it went: merged once, brought back, sold out and cleaned up is a clean-up. Its line must be found by the id.
+  await world.run(async () => {
+    shop.as = 'till'
+    const sale = await sellAll()
+    world.exec(`INSERT INTO audit_logs(user_name,action,entity,entity_id,details) VALUES('admin','merge_duplicate','product','${MASK}','{}')`)
+    await removeIt('clean-up')
+    assert.deepEqual(audits('zero_quantity_delete').map((row) => row.entity_id), [String(MASK)], 'the id as every other line writes it')
+    saysBack(shop.ok(await shop.returnItems(sale, [{ item: lineOf(sale), quantity: 2 }]), 'return'), 'cleaned up after an old merge')
+  })
+  pass('the clean-up writes the product id like every other line, so an older merge does not stand in the way')
+
   world.dispose()
   console.log(`\n${passed} passed (branch ${SHOP})`)
 })().catch((error) => { console.error(error); process.exit(1) })
