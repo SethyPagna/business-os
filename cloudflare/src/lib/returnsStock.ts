@@ -286,6 +286,39 @@ export function planReturnLot(input: {
   }
 }
 
+/**
+ * The received dates one returned line goes back to. Damaged units go into damaged stock, not onto the shelf, but keep the
+ * date they were taken from as well, so that "Restore to sellable" and the next return find it; a line sold from one date
+ * needs no record of that. `dates` is what the sold line still has out per date (saleTransitions.ts datesStillOut): the units
+ * planned here are taken off it, because another line of the same request may return more of the same sold line.
+ */
+export function planReturnedDates(input: {
+  action: ReturnStockAction
+  dates: Array<{ batch_id: number; outstanding: number }>
+  saleLineBatchId: number | null
+  operatorBatchId: number | null
+  quantity: number
+}): ReturnType<typeof planReturnLot> {
+  const { dates, action } = input
+  if (action === 'none' || (action === 'damaged' && dates.length < 2)) return { splits: [], plainQuantity: 0, requiresLotPick: false }
+  const plan = planReturnLot({
+    allocations: dates, saleLineBatchId: input.saleLineBatchId, operatorBatchId: action === 'damaged' ? null : input.operatorBatchId,
+    // Units without a date get a dated return-event lot of their own from the caller.
+    quantity: input.quantity, lotTracked: false,
+  })
+  for (const split of plan.splits) {
+    const date = dates.find((candidate) => Number(candidate.batch_id) === split.batchId)
+    if (date) date.outstanding = Math.max(0, date.outstanding - split.quantity)
+  }
+  return plan
+}
+
+/** One held lot per received date for a damaged return (planReturnedDates), else the line's own date. */
+export function damagedReturnParts(plan: { splits: ReturnLotSplit[]; plainQuantity: number }, lineBatchId: number | null, quantity: number): Array<{ batchId: number | null; quantity: number }> {
+  if (!plan.splits.length) return [{ batchId: lineBatchId, quantity }]
+  return plan.plainQuantity > 0 ? [...plan.splits, { batchId: null, quantity: plan.plainQuantity }] : plan.splits
+}
+
 export function createDamagedLotStatement(input: {
   productId: number
   productName: string | null

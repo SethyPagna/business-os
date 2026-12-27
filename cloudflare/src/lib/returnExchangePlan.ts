@@ -1,6 +1,6 @@
 import type { BranchEffect } from './branchEffect'
 import { allocateAcrossLots, planReceiveBatchStock, type FifoLotAvailability } from './productBatches'
-import { planReturnLot, ReturnLotRequiredError } from './returnsStock'
+import { planReturnedDates, ReturnLotRequiredError } from './returnsStock'
 import type { ExchangeContext } from './returnExchangeContext'
 
 // The stock side of a one-step exchange, decided in memory from the one context read, before any write: which lots the returned
@@ -73,15 +73,16 @@ export function planExchangeReturnLots(lines: readonly ExchangeReturnLine[], ctx
   for (const line of lines) {
     const productId = Number(line.product_id)
     const lineBranchId = Number(line.branch_id || fallbackBranchId)
-    if (line.stock_action !== 'restock' || !productId || !lineBranchId) {
+    if (!productId || !lineBranchId) {
       lotPlans.push({ splits: [], plainQuantity: 0 })
       continue
     }
-    const plan = planReturnLot({
-      allocations: ctx.allocations.get(line.sale_item_id) || [],
+    const plan = planReturnedDates({
+      action: line.stock_action,
+      dates: ctx.allocations.get(line.sale_item_id) || [],
       saleLineBatchId: line.sold_batch_id,
       operatorBatchId: Number(line.batch_id) > 0 ? Number(line.batch_id) : null,
-      quantity: line.quantity, lotTracked: false,
+      quantity: line.quantity,
     })
     if (plan.requiresLotPick) {
       const error = new ReturnLotRequiredError(line.product_name?.trim() || productNames.get(productId) || `product #${productId}`, line.quantity)
@@ -203,6 +204,8 @@ export function planExchangeStock(input: {
   let returnAllocationCount = 0
   const touched = new Set<number>()
   for (const [index, line] of input.returnLines.entries()) {
+    // Damaged units keep their dates on record, but never reach the shelf.
+    if (line.stock_action === 'damaged') returnAllocationCount += lotPlans[index].splits.length
     if (line.stock_action !== 'restock' || !line.product_id || !(line.branch_id || input.headerBranchId)) continue
     const productId = Number(line.product_id)
     const branchId = Number(line.branch_id || input.headerBranchId)

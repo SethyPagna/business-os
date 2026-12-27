@@ -37,7 +37,7 @@ import {
   type ExchangeLotDelta, type ExchangeMovementRow, type ExchangeReturnAllocationRow, type ExchangeReturnItemRow,
 } from './returnExchangeWrite'
 import { refundCashOut, saleReturnTagWrite } from './returnRefundSplit'
-import { DAMAGE_IN_MOVEMENT, planDamagedReturnLine, REPLACEMENT_OUT_MOVEMENT, resolveDamagedReturnChoice } from './returnsStock'
+import { DAMAGE_IN_MOVEMENT, damagedReturnParts, planDamagedReturnLine, REPLACEMENT_OUT_MOVEMENT, resolveDamagedReturnChoice } from './returnsStock'
 import { buildSaleCreationSnapshot } from './saleCreationSnapshot'
 import { SaleMoneyContractError } from './saleMoneyPrecision'
 import { DAMAGED_STOCK_NO_ROOM, soldDamagedLotRefusal, soldDamagedLotStatements } from './saleTransitions'
@@ -394,16 +394,19 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
     const productName = line.product_name?.trim() || (productId ? ctx.products.get(productId)?.name : null) || null
     const lotPlan = stock.plan.lotPlans[index]
     const fallback = stock.plan.fallbackLots.find((lot) => lot.lineIndex === index) ?? null
-    const recordedBatchId = lotPlan.splits.length === 1 && lotPlan.splits[0].quantity === line.quantity ? lotPlan.splits[0].batchId : null
+    const recordedBatchId = line.stock_action === 'restock' && lotPlan.splits.length === 1 && lotPlan.splits[0].quantity === line.quantity ? lotPlan.splits[0].batchId : null
     const fallbackKey = fallback && !lotPlan.splits.length ? fallback.batchKey : null
     if (line.stock_action === 'damaged' && productId && lineBranchId) {
       const choice = resolveDamagedReturnChoice(line)
-      if (choice.ok) {
+      if (choice.ok) for (const part of damagedReturnParts(lotPlan, effectiveBatchId(index, line.sold_batch_id), line.quantity)) {
         damagedStatements.push(...planDamagedReturnLine({
-          productId, productName, branchId: lineBranchId, batchId: effectiveBatchId(index, line.sold_batch_id), returnIdSql, quantity: line.quantity, reason,
+          productId, productName, branchId: lineBranchId, batchId: part.batchId, returnIdSql, quantity: part.quantity, reason,
           userId: actorId, userName: actorName, tag: choice.tag, disposition: choice.disposition, unitCostUsd: line.cost_price_usd, unitCostKhr: line.cost_price_khr,
         }).map((statement) => ({ sql: statement.sql, params: { ...(statement.params as Record<string, unknown>), returnClientRequestId: clientRequestId } })))
         movementCount += choice.disposition === 'remove' ? 2 : 1
+      }
+      for (const split of lotPlan.splits) {
+        returnAllocationRows.push({ sale_item_id: line.sale_item_id, product_id: productId, branch_id: lineBranchId, quantity: split.quantity, batch_id: split.batchId, fallback_key: null })
       }
     }
     const redirect = line.effect?.redirected ? line.effect : null

@@ -162,6 +162,7 @@ import {
   soldDamagedLotRefusal,
   soldDamagedLotStatements,
   isStatusUndo,
+  returnedToDateSql,
   noteReplacedByLastStatusChange,
   statusNoteState,
   typedStatusNote,
@@ -2573,12 +2574,13 @@ app.patch('/:id/status', async (c) => {
   const regularItemIds = regularItems.map((item) => Number(item.id)).filter((value) => value > 0)
   if (regularItemIds.length) {
     const allocRows = await selectInChunks(regularItemIds, 0, (chunk) => db
-      .prepare(`SELECT id, sale_item_id, batch_id, quantity, released_quantity FROM sale_item_batch_allocations WHERE sale_item_id IN (${chunk.map(() => '?').join(',')}) ORDER BY id ASC`)
-      .all<{ id: number; sale_item_id: number; batch_id: number; quantity: number; released_quantity: number }>(chunk))
+      .prepare(`SELECT a.id, a.sale_item_id, a.batch_id, a.quantity, a.released_quantity, ${returnedToDateSql('a')} AS returned_quantity
+        FROM sale_item_batch_allocations a WHERE a.sale_item_id IN (${chunk.map(() => '?').join(',')}) ORDER BY a.id ASC`)
+      .all<{ id: number; sale_item_id: number; batch_id: number; quantity: number; released_quantity: number; returned_quantity: number }>(chunk))
     const allocByItem = new Map<number, SaleItemAllocation[]>()
     for (const row of allocRows) {
       const list = allocByItem.get(Number(row.sale_item_id)) || []
-      list.push({ id: Number(row.id), batch_id: Number(row.batch_id), quantity: Number(row.quantity) || 0, released_quantity: Number(row.released_quantity) || 0 })
+      list.push({ id: Number(row.id), batch_id: Number(row.batch_id), quantity: Number(row.quantity) || 0, released_quantity: Number(row.released_quantity) || 0, returned_quantity: Number(row.returned_quantity) || 0 })
       allocByItem.set(Number(row.sale_item_id), list)
     }
     for (const item of regularItems) {

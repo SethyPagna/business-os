@@ -18,8 +18,8 @@ import { canSetSalePrice, firstDisallowedReplacementPrice, RETURN_REPLACEMENT_PR
 import {
   assertReturnCreateCapacity, ReturnCapacityError, type ReturnCapacityParams,
 } from './returnCreateAction'
-import { importedReturnLines, soldDamagedLotRefusal, soldDamagedLotStatements } from './saleTransitions'
-import { wentBackToDamagedStock } from './returnsStock'
+import { DAMAGED_STOCK_NO_ROOM, datesStillOut, importedReturnLines, soldDamagedLotRefusal, soldDamagedLotStatements, soldDateColumnsSql, type SoldDateRow } from './saleTransitions'
+import { wentBackToDamagedStock, type ReturnLotSplit } from './returnsStock'
 import {
   carriesRetiredReturnLabel, planReturnMoney, readSalesReturnMoney, saleReturnMoney, saleReturnMoneySql, type SaleReturnMoney, RETURN_REOPENS_PAID_SALE_DEBT, RETURN_REOPENS_PAID_SALE_DEBT_ERROR, ReturnMoneyError,
   saleReturnRecordWord, saleReturnStateSql, saleReturnTagStatement,
@@ -90,6 +90,9 @@ type ReturnItem = Row & {
 type Allocation = {
   id: number
   return_item_id: number
+  sale_item_id: number | null
+  /** How many received dates the sold line drew from; read only when a return comes back. */
+  line_dates?: number
   batch_id: number
   branch_id: number | null
   quantity: number
@@ -168,6 +171,8 @@ type Member = {
   // the sale's payments and the sale owes it again. Both sides are the exact stored columns, so undo and redo put back precisely what was there.
   // Absent on every other member and on snapshots written before 6.0.963.
   credit?: { saleId: number; usd: number; before: SaleCreditState; after: SaleCreditState }
+  // Lines of a restored return whose units go to other received dates than it recorded (datesForRestoredLine). Absent on every other member.
+  redated?: Array<{ item: number; saleItem: number; branch: number; before: ReturnLotSplit[]; after: ReturnLotSplit[] }>
 }
 
 type SaleCreditState = { payment_method: string | null; payment_details: string | null; amount_paid_usd: number; amount_paid_khr: number; sale_status: string }
@@ -195,6 +200,34 @@ export class ReturnBulkError extends Error {
 
 function fail(message: string, status: 400 | 403 | 409 = 409, code?: string, params?: ReturnCapacityParams, extra?: Record<string, unknown>): never {
   throw new ReturnBulkError(message, status, code, params, extra)
+}
+
+/**
+ * A cancelled return that comes back puts its units on the dates it recorded, unless another return of the same sold line
+ * has filled one of them since: those units go to the last-drawn date that still has units out. null = as recorded.
+ * What is placed is taken off `dates`, for the next return of the same group.
+ */
+function datesForRestoredLine(dates: Array<{ batch_id: number; outstanding: number }> | undefined, recorded: readonly Allocation[]): ReturnLotSplit[] | null {
+  if (!dates) return null
+  const placed = new Map<number, number>()
+  const place = (batchId: number, quantity: number): void => { if (quantity > 0) placed.set(batchId, roundQuantity((placed.get(batchId) ?? 0) + quantity)) }
+  let homeless = 0
+  for (const row of recorded) {
+    const date = dates.find((candidate) => candidate.batch_id === Number(row.batch_id))
+    const fits = date ? Math.min(date.outstanding, Number(row.quantity)) : Number(row.quantity)
+    if (date) date.outstanding = roundQuantity(date.outstanding - fits)
+    place(Number(row.batch_id), fits)
+    homeless = roundQuantity(homeless + Number(row.quantity) - fits)
+  }
+  if (!homeless) return null
+  for (const date of [...dates].reverse()) {
+    const fits = Math.min(date.outstanding, homeless)
+    date.outstanding = roundQuantity(date.outstanding - fits)
+    place(date.batch_id, fits)
+    homeless = roundQuantity(homeless - fits)
+  }
+  place(Number(recorded[0].batch_id), homeless)
+  return [...placed].map(([batchId, quantity]) => ({ batchId, quantity }))
 }
 
 // Units that went back into the held lot they were sold from, and that lot can no longer give or take them: its own sentence.
@@ -481,6 +514,16 @@ function creditStatements(members: readonly Member[], direction: 1 | -1, stamp: 
 function memberGroupStatements(members: readonly Member[], direction: 1 | -1, user: SessionUser, stamp: string, applying = false): Statement[] {
   const written = members.filter((member) => member.changed && !(applying && member.linked))
   const out: Statement[] = [...stockStatements(written, direction, user, stamp)]
+  const redated = written.flatMap((member) => (member.redated ?? []).flatMap((line) => (direction > 0 ? line.after : line.before)
+    .map((split) => ({ item: line.item, saleItem: line.saleItem, branch: line.branch, batch: split.batchId, q: split.quantity }))))
+  if (redated.length) {
+    const params = { dates: JSON.stringify(redated) }
+    out.push({ sql: `DELETE FROM return_item_batch_allocations WHERE return_item_id IN (SELECT ${j('item')} FROM json_each(@dates) x)`, params })
+    out.push({ sql: `INSERT INTO return_item_batch_allocations(return_item_id,sale_item_id,batch_id,branch_id,quantity)
+      SELECT ${j('item')},${j('saleItem')},${j('batch')},${j('branch')},${j('q')} FROM json_each(@dates) x ORDER BY CAST(x.key AS INTEGER)`, params })
+    out.push({ sql: `UPDATE return_items SET batch_id=(SELECT CASE WHEN COUNT(*)=1 THEN MAX(${j('batch')}) END FROM json_each(@dates) x WHERE ${j('item')}=return_items.id)
+      WHERE id IN (SELECT ${j('item')} FROM json_each(@dates) x)`, params })
+  }
   out.push(...creditStatements(written, direction, stamp))
   type ReturnRow = { id: number; full: 0 | 1; status?: string; returnType?: string; settlement?: string; money: 0 | 1; owed: number | null; currency: string | null }
   const rows = members.filter((member) => member.changed).flatMap((member): ReturnRow[] => {
@@ -1192,8 +1235,14 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
   const items = await rowsForIds<ReturnItem>(db, matchingIds, (marks) => `SELECT ri.*,CASE WHEN ri.return_to_stock=0 AND ri.stock_action='restock' THEN (SELECT damaged_lot_id FROM sale_items WHERE id=ri.sale_item_id) END AS sold_damaged_lot_id
     FROM return_items ri WHERE ri.return_id IN (${marks}) ORDER BY ri.id LIMIT 301`)
   if (items.length > 300) fail('Select fewer return lines (maximum 300).', 400)
-  const allocations = await rowsForIds<Allocation>(db, matchingIds, (marks) => `SELECT a.* FROM return_item_batch_allocations a JOIN return_items ri ON ri.id=a.return_item_id WHERE ri.return_id IN (${marks}) ORDER BY a.id LIMIT 401`)
+  const bringsBack = request.field === 'status' && request.target === 'completed'
+  const allocations = await rowsForIds<Allocation>(db, matchingIds, (marks) => `SELECT a.*${bringsBack ? ',(SELECT COUNT(*) FROM sale_item_batch_allocations s WHERE s.sale_item_id=a.sale_item_id) AS line_dates' : ''}
+    FROM return_item_batch_allocations a JOIN return_items ri ON ri.id=a.return_item_id WHERE ri.return_id IN (${marks}) ORDER BY a.id LIMIT 401`)
   if (allocations.length > 400) fail('Select fewer received-date allocations to return (maximum 400).', 400)
+  // A line sold from one date can only go back to it; only the others need to be asked what each date still has out.
+  const datedLines = [...new Set(allocations.filter((row) => Number(row.line_dates) > 1).map((row) => Number(row.sale_item_id)))]
+  const stillOut = datesStillOut(datedLines.length ? await rowsForIds<SoldDateRow>(db, datedLines, (marks) => `SELECT ${soldDateColumnsSql('a')}
+    FROM sale_item_batch_allocations a WHERE a.sale_item_id IN (${marks}) ORDER BY a.id`) : [])
   const damaged = await rowsForIds<DamagedLot>(db, matchingIds, (marks) => `SELECT * FROM damaged_stock_lots WHERE return_id IN (${marks}) ORDER BY id LIMIT 301`)
   if (damaged.length > 300) fail('Select fewer damaged-stock rows.', 400)
   const trackedProducts = new Set<number>()
@@ -1326,6 +1375,13 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
           const itemQuantity = groupedItems.reduce((sum, candidate) => sum + (Number(candidate.quantity) || 0), 0)
           const lotQuantity = lots.reduce((sum, lot) => sum + (Number(lot.quantity) || 0), 0)
           if (Math.abs(itemQuantity - lotQuantity) > 0.000001) fail(`Return ${expected.id} has incomplete damaged-stock provenance.`, 400)
+          // A held lot keeps its date, so a date another return has filled since cannot take these units again.
+          for (const row of restoring ? allocations.filter((allocation) => groupedItems.some((candidate) => candidate.id === allocation.return_item_id)) : []) {
+            const date = stillOut.get(Number(row.sale_item_id))?.find((candidate) => candidate.batch_id === Number(row.batch_id))
+            if (!date) continue
+            if (date.outstanding < Number(row.quantity)) fail(DAMAGED_STOCK_NO_ROOM.error, 409, DAMAGED_STOCK_NO_ROOM.code)
+            date.outstanding = roundQuantity(date.outstanding - Number(row.quantity))
+          }
           const costUsd = groupedRecordedCost(groupedItems, 'cost_price_usd', itemQuantity)
           const costKhr = groupedRecordedCost(groupedItems, 'cost_price_khr', itemQuantity)
           for (const lot of lots) {
@@ -1341,9 +1397,12 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
         } else if (ownAllocations.length) {
           const allocated = ownAllocations.reduce((sum, allocation) => sum + Number(allocation.quantity || 0), 0)
           if (Math.abs(allocated - quantity) > 0.000001) fail(`Return ${expected.id} has incomplete received-date provenance.`, 400)
-          for (const allocation of ownAllocations) {
-            if (Number(allocation.branch_id) !== recordedBranchId) fail(`Return ${expected.id} has a lot allocation for a different branch.`, 400)
-            member.stock.push({ productId, productName: item.product_name, branchId, batchId: Number(allocation.batch_id), damagedLotId: null, quantity: (scope === 'customer' ? (cancelling ? -1 : 1) : (cancelling ? 1 : -1)) * Number(allocation.quantity), costUsd: recordedCost(item.cost_price_usd), costKhr: recordedCost(item.cost_price_khr), movementType: '' })
+          if (ownAllocations.some((allocation) => Number(allocation.branch_id) !== recordedBranchId)) fail(`Return ${expected.id} has a lot allocation for a different branch.`, 400)
+          const recorded = ownAllocations.map((allocation): ReturnLotSplit => ({ batchId: Number(allocation.batch_id), quantity: Number(allocation.quantity) }))
+          const otherDates = restoring && scope === 'customer' ? datesForRestoredLine(stillOut.get(Number(item.sale_item_id)), ownAllocations) : null
+          if (otherDates) (member.redated ??= []).push({ item: item.id, saleItem: Number(item.sale_item_id), branch: recordedBranchId, before: recorded, after: otherDates })
+          for (const split of otherDates ?? recorded) {
+            member.stock.push({ productId, productName: item.product_name, branchId, batchId: split.batchId, damagedLotId: null, quantity: (scope === 'customer' ? (cancelling ? -1 : 1) : (cancelling ? 1 : -1)) * split.quantity, costUsd: recordedCost(item.cost_price_usd), costKhr: recordedCost(item.cost_price_khr), movementType: '' })
           }
         } else if (item.batch_id) {
           member.stock.push({ productId, productName: item.product_name, branchId, batchId: Number(item.batch_id), damagedLotId: null, quantity: (scope === 'customer' ? (cancelling ? -1 : 1) : (cancelling ? 1 : -1)) * quantity, costUsd: recordedCost(item.cost_price_usd), costKhr: recordedCost(item.cost_price_khr), movementType: '' })

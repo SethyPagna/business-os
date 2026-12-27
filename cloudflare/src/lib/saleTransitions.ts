@@ -79,6 +79,61 @@ export type SaleItemAllocation = {
   batch_id: number
   quantity: number
   released_quantity: number
+  /** Units standing returns brought back to this date (returnedToDateSql). */
+  returned_quantity?: number
+}
+
+/** Units standing returns brought back to the received date of sale_item_batch_allocations `alias`. A return from before dates were recorded per unit names its one date on the line. */
+export function returnedToDateSql(alias: string, except = ''): string {
+  return `COALESCE((SELECT SUM(COALESCE(rd.quantity,ri.quantity)) FROM return_items ri JOIN returns r ON r.id=ri.return_id AND COALESCE(r.status,'completed')<>'cancelled'
+      LEFT JOIN return_item_batch_allocations rd ON rd.return_item_id=ri.id
+      WHERE ri.sale_item_id=${alias}.sale_item_id AND COALESCE(rd.batch_id,ri.batch_id)=${alias}.batch_id${except}),0)`
+}
+
+/**
+ * What each received date of one sold line still has out, in the order drawn. Every reader that puts units back asks this, so
+ * the dates get back what they gave whatever the number of returns. Units that came back without a date (not restocked, or
+ * returned before dates were recorded) come off the last-drawn dates: together the dates never have more out than `unitsOut`.
+ */
+export function stillOutPerDate(dates: ReadonlyArray<Pick<SaleItemAllocation, 'batch_id' | 'quantity' | 'released_quantity' | 'returned_quantity'>>, unitsOut: number): number[] {
+  const round = (value: number) => Math.round(value * 1e9) / 1e9
+  const out = dates.map((date) => Math.max(0, round((Number(date.quantity) || 0) - (Number(date.released_quantity) || 0))))
+  const takeOff = (units: number, batchId?: number): void => {
+    for (let index = dates.length - 1; index >= 0 && units > 0; index -= 1) {
+      if (batchId !== undefined && Number(dates[index].batch_id) !== batchId) continue
+      const taken = Math.min(out[index], units)
+      out[index] = round(out[index] - taken)
+      units = round(units - taken)
+    }
+  }
+  const returned = new Map(dates.map((date) => [Number(date.batch_id), Number(date.returned_quantity) || 0]))
+  for (const [batchId, units] of returned) takeOff(units, batchId)
+  takeOff(round(out.reduce((sum, units) => sum + units, 0) - Math.max(0, Number(unitsOut) || 0)))
+  return out
+}
+
+/** One received date of a sold line as a return reads it (soldDateColumnsSql). */
+export type SoldDateRow = { sale_item_id: number; batch_id: number; quantity: number; released_quantity: number; returned_quantity: number; units_out: number }
+
+/** The columns of a SoldDateRow over sale_item_batch_allocations `alias`. `except` leaves returns out, over return_items `ri`. */
+export function soldDateColumnsSql(alias: string, except = ''): string {
+  return `${alias}.sale_item_id,${alias}.batch_id,${alias}.quantity,${alias}.released_quantity,${returnedToDateSql(alias, except)} AS returned_quantity,
+    COALESCE((SELECT si.quantity-${importedReturnedQuantitySql('si')} FROM sale_items si WHERE si.id=${alias}.sale_item_id),0)
+      -COALESCE((SELECT SUM(ri.quantity) FROM return_items ri JOIN returns r ON r.id=ri.return_id AND COALESCE(r.status,'completed')<>'cancelled'
+        WHERE ri.sale_item_id=${alias}.sale_item_id${except}),0) AS units_out`
+}
+
+/** Per sale line, in the order drawn, what each date still has out. A date a cancel already emptied is left out. */
+export function datesStillOut(rows: readonly SoldDateRow[]): Map<number, Array<{ batch_id: number; outstanding: number }>> {
+  const lines = new Map<number, SoldDateRow[]>()
+  for (const row of rows) {
+    if (!((Number(row.quantity) || 0) - (Number(row.released_quantity) || 0) > 0)) continue
+    lines.set(Number(row.sale_item_id), [...(lines.get(Number(row.sale_item_id)) ?? []), row])
+  }
+  return new Map([...lines].map(([lineId, dates]) => {
+    const out = stillOutPerDate(dates, dates[0].units_out)
+    return [lineId, dates.map((date, index) => ({ batch_id: Number(date.batch_id), outstanding: out[index] }))]
+  }))
 }
 
 export type TransitionItem = {
@@ -512,14 +567,14 @@ export function planSaleStockTransition(input: {
       const restoreAllocations = item.allocations || []
       if (restoreAllocations.length) {
         // Z0: put the units back into the SAME lots the sale drew from --
-        // reverse order (last-drawn units return first), each capped at the
-        // allocation's outstanding (quantity - released_quantity), so units
-        // a recorded return already restocked are never re-added.
+        // reverse order (last-drawn units return first), each capped at what
+        // that date still has out, so units a recorded return already
+        // brought back are never re-added.
+        const stillOut = stillOutPerDate(restoreAllocations, restore)
         let remaining = restore
         for (let index = restoreAllocations.length - 1; index >= 0 && remaining > 0; index -= 1) {
           const alloc = restoreAllocations[index]
-          const outstanding = Math.max(0, (Number(alloc.quantity) || 0) - (Number(alloc.released_quantity) || 0))
-          const give = Math.min(outstanding, remaining)
+          const give = Math.min(stillOut[index], remaining)
           if (give <= 0) continue
           statements.push(...restoreBatchStockStatements(alloc.batch_id, item.branch_id, give))
           restoredLots.push({ batchId: alloc.batch_id, quantity: give })

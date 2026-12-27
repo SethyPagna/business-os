@@ -6,7 +6,7 @@ import type { SessionUser } from './auth';
 import { getActionTier, isAdminControlUser } from './permissions';
 import { D1_MAX_BOUND_PARAMS } from './sqlBinding';
 import { RETURN_STATUSES, SALE_STATE_SET_SQL, VALID_SALE_STATUSES, requestedSaleState, sameSaleState, saleStateParams, saleStatusWord } from './salesStatus';
-import { addImportedReturnedQuantities, allocateReturnedQuantities, guardSaleStatusTransition, heldQuantity, normalizeCancelReason, planSaleStockTransition, SKIP_STOCK_RETIRED, skipStockRefused, soldDamagedLotGuard, soldDamagedLotRefusal, statusNoteState, typedStatusNote, type TransitionItem, type StockStatement } from './saleTransitions';
+import { addImportedReturnedQuantities, allocateReturnedQuantities, guardSaleStatusTransition, heldQuantity, normalizeCancelReason, planSaleStockTransition, returnedToDateSql, SKIP_STOCK_RETIRED, skipStockRefused, soldDamagedLotGuard, soldDamagedLotRefusal, statusNoteState, typedStatusNote, type TransitionItem, type StockStatement } from './saleTransitions';
 import { bumpVersions } from './cache';
 import { broadcast } from '../durable-objects/broadcastHub';
 import { actorSnapshot } from './actorSnapshot';
@@ -33,6 +33,7 @@ type Allocation = Row & {
     quantity: number;
     released_quantity: number;
     released_at: string | null;
+    returned_quantity?: number;
 };
 type StockDelta = {
     product: number;
@@ -420,7 +421,7 @@ export async function applySaleBulkStatus(env: Env, user: SessionUser, raw: Row,
             heldLotCostUsd.set(item.id, item.damaged_lot_unit_cost_usd ?? null);
         delete item.damaged_lot_unit_cost_usd;
     }
-    const allocations = await rowsIn<Allocation>(db, sourceMatchedIds, m => `SELECT a.* FROM sale_item_batch_allocations a JOIN sale_items si ON si.id=a.sale_item_id WHERE si.sale_id IN (${m}) ORDER BY a.id LIMIT 301`);
+    const allocations = await rowsIn<Allocation>(db, sourceMatchedIds, m => `SELECT a.*,${returnedToDateSql('a')} AS returned_quantity FROM sale_item_batch_allocations a JOIN sale_items si ON si.id=a.sale_item_id WHERE si.sale_id IN (${m}) ORDER BY a.id LIMIT 301`);
     if (allocations.length > 300)
         throw new SaleBulkError('Select fewer received-date allocations (maximum 300).', 400);
     const returns = await rowsIn<{
@@ -575,7 +576,7 @@ export async function applySaleBulkStatus(env: Env, user: SessionUser, raw: Row,
                 member.batches.push({ batch: Number(p.batchId), branch: Number(p.branchId), product: Number(item.product_id), quantity: Number(p.quantity) * (statement.sql.startsWith('UPDATE') ? -1 : 1) });
             }
             if (statement.sql.includes('UPDATE sale_item_batch_allocations') && p.id) {
-                const a = allocations.find(a => a.id === p.id)!, next = { ...a };
+                const { returned_quantity: _read, ...a } = allocations.find(a => a.id === p.id)!, next = { ...a };
                 next.released_quantity += Number(p.give || 0) - Number(p.take || 0);
                 next.released_at = next.released_quantity <= 0 ? null : next.released_quantity >= next.quantity ? stamp : a.released_at;
                 member.allocations.push({ before: { ...a }, after: next });
