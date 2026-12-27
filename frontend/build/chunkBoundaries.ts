@@ -48,6 +48,8 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/components/shared/kit/railFold.ts', 'staff-rows'],
   ['/src/components/shared/kit/RailMore.tsx', 'staff-rows'],
   ['/src/components/shared/DateTimeRangePicker.tsx', 'staff-rows'],
+  ['/src/components/shared/useTodayRange.ts', 'staff-rows'],
+  ['/src/components/pos/businessDayWatch.ts', 'staff-rows'],
   ['/src/components/shared/StatsRangeRow.tsx', 'staff-rows'],
   ['/src/components/shared/StatsStrip.tsx', 'staff-rows'],
   ['/src/components/shared/ExportRangeDialog.tsx', 'staff-rows'],
