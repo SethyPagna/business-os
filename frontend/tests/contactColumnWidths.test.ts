@@ -3,7 +3,7 @@
 // Run: node tests/contactColumnWidths.test.ts
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createHarness, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
+import { createHarness, type Double, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
 
 const pack = JSON.parse(readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')) as Record<string, string>
 const t = (key: string) => pack[key] ?? key
@@ -20,7 +20,7 @@ const invoice = { id: 1, legacy_id: 1, invoice_no: 'A-1', supplier_name: 'Kim', 
 const group = { supplier_key: 'id:3', supplier_name: 'Kim', received_day: '2026-12-20', line_count: 1, units_received: 3, cost_usd: 9, lines_without_cost: 0, credit_lines: 0 }
 const listed = { total_invoices: 1, invoices: [invoice], totals: {}, meta: {}, ledger_ready: true }
 
-const tables = [
+const tables: Array<{ component: string; named?: string; table: string; first: string; read: Record<string, Double> }> = [
   { component: 'CustomersTab', named: 'CustomersTab', table: 'contacts_customers', first: 'name', read: { getCustomers: async () => ({ items: [person], total: 1 }) } },
   { component: 'SuppliersTab', named: 'SuppliersTab', table: 'contacts_suppliers', first: 'name', read: { getSuppliers: async () => ({ items: [person], total: 1 }) } },
   { component: 'DeliveryTab', named: 'DeliveryTab', table: 'contacts_delivery', first: 'name', read: { getDeliveryContacts: async () => ({ items: [person], total: 1 }) } },

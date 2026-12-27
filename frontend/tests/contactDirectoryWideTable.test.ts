@@ -34,7 +34,7 @@ const shared = read('shared.tsx')
 runTest('the shared contact table keeps a large-screen spreadsheet and a phone card list', () => {
   const tables = shared.match(/className="list-frame hidden overflow-x-auto md:block"/g) || []
   assert.equal(tables.length, 2, 'both the skeleton and the real list render a md:block table')
-  const cards = shared.match(/className="space-y-[23] md:hidden"/g) || []
+  const cards = shared.match(/className="space-y-1\.5 md:hidden"/g) || []
   assert.equal(cards.length, 2, 'and each one still has its md:hidden card mirror for phones')
 })
 

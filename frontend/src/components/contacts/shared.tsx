@@ -381,7 +381,7 @@ export function ContactTable<T extends ContactRow>({
             </tbody>
           </table>
         </div>
-        <div className="space-y-3 md:hidden">
+        <div className="space-y-1.5 md:hidden">
           {skeletonRows.slice(0, 6).map((row) => (
             <div key={`contact-mobile-skeleton-${row}`} className="card animate-pulse p-3">
               <div className="mb-3 flex items-start justify-between gap-3">

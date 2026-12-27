@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import SupplierPickerField, { type SupplierChoice } from '../shared/SupplierPickerField.tsx'
-import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
+import type { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import { attributeSupplierLots } from '../../api/contactWriteTransport.ts'
 import { effectivePermissions, type PermissionUser } from '../../utils/permissions.ts'
 import { canViewSupplier } from '../../utils/supplierAccess.ts'
@@ -10,6 +10,7 @@ import { canViewSupplier } from '../../utils/supplierAccess.ts'
 
 type Translate = (key: string) => string | undefined
 type Notify = (message: string, tone?: string) => void
+type Ask = ReturnType<typeof useConfirmDialog>['askToConfirm']
 
 /** A stock-in group with no linked supplier: none at all, or a name only. */
 export function supplierMissing(supplierKey: string): boolean {
@@ -24,13 +25,12 @@ export function mayAttributeLots(user: PermissionUser): boolean {
 
 const NOT_PICKED: SupplierChoice = { supplierId: null, supplierName: '' }
 
-export function useLotSupplier({ t, notify, onRead }: { t: Translate; notify: Notify; onRead: () => void }) {
+export function useLotSupplier({ t, notify, onRead, askToConfirm }: { t: Translate; notify: Notify; onRead: () => void; askToConfirm: Ask }) {
   const tr = (key: string, fallback: string): string => t(key) || fallback
   const [choice, setChoice] = useState<SupplierChoice>(NOT_PICKED)
   // Lines are ticked unless taken out, so a page is ticked as it arrives.
   const [unticked, setUnticked] = useState<ReadonlySet<number>>(() => new Set())
   const [busy, setBusy] = useState(false)
-  const { askToConfirm, confirmDialog } = useConfirmDialog(t)
 
   const reset = () => { setChoice(NOT_PICKED); setUnticked(new Set()) }
   const toggle = (id: number) => setUnticked((current) => {
@@ -67,7 +67,7 @@ export function useLotSupplier({ t, notify, onRead }: { t: Translate; notify: No
     }
   }
 
-  return { choice, setChoice, ticked: (id: number) => !unticked.has(id), toggle, toggleAll, save, reset, busy, confirmDialog, dirty: choice.supplierId != null || choice.supplierName.trim() !== '' }
+  return { choice, setChoice, ticked: (id: number) => !unticked.has(id), toggle, toggleAll, save, reset, busy, dirty: choice.supplierId != null || choice.supplierName.trim() !== '' }
 }
 
 /** The row above the invoice's lines: select all on this page, the supplier, Save. */

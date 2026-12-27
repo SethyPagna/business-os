@@ -132,7 +132,7 @@ check('Expenses keeps reliable filtered paging and responsive dense rows', () =>
   assert.match(secondary, /feePerson\(fee\)[\s\S]*fee\.branch_name/, 'compact metadata keeps normal cashier then branch text')
   assert.doesNotMatch(secondary, /fee\.delivery_contact_name/, 'delivery detail no longer crowds the compact list row')
   assert.match(feesPageSource, /data-expense-detail-actions=""[\s\S]*\{canEditFee \? \([\s\S]*\{canDeleteFee \? \(/, 'Edit/Delete live in the permission-gated detail action row')
-  assert.match(feesPageSource, /data-tone="violet"[\s\S]*data-tone="blue"[\s\S]*!bg-red-500\/5/, 'type and category headings keep their tones; the Amount heading has the red tint of money going out')
+  assert.match(feesPageSource, /data-tone="violet"[\s\S]*data-tone="blue"[\s\S]*data-expense-amount-cell="" className="bg-red-500\/5/, 'type and category headings keep their tones; the Amount cells have the red tint of money going out')
 })
 
 check('saved expense labels are the one editable category source', () => {

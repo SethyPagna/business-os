@@ -19,6 +19,7 @@ import CopyableId from '../shared/CopyableId.tsx'
 import EntityLink from '../shared/EntityLink.tsx'
 import { batchDisplayLabel } from '../../utils/batchLabel.ts'
 import { stockInInvoiceBranchNames, stockInReportBranchOptions } from '../../utils/stockInInvoiceBranches.ts'
+import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import { LotSupplierBar, mayAttributeLots, supplierMissing, useLotSupplier } from './StockInSupplierSet.tsx'
 
 type TranslateFn = (key: string) => string | undefined
@@ -69,7 +70,8 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
     actorKey: JSON.stringify(user ?? null), setPage,
     errorText: tr('stock_in_invoices_failed', 'Stock-in report not loaded'),
   })
-  const lotSupplier = useLotSupplier({ t, notify, onRead: reload })
+  const { askToConfirm, confirmDialog } = useConfirmDialog(t)
+  const lotSupplier = useLotSupplier({ t, notify, onRead: reload, askToConfirm })
   const openGroup = (group: InvoiceGroup) => { lotSupplier.reset(); openInvoice(group) }
   // A supplier picked and not saved is not lost to a link: names are plain text until it is saved or discarded.
   const productName = (line: InvoiceLine) => {
@@ -431,7 +433,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
           />
         )
       })() : null}
-      {lotSupplier.confirmDialog}
+      {confirmDialog}
     </div>
   )
 }

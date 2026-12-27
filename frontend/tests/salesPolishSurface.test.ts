@@ -92,7 +92,7 @@ assert.match(salesPagerRow, /trailing=\{<ActionHistoryBar[\s\S]*?align="right"[\
 assert.doesNotMatch(salesPagerRow, /<SectionExportAction|translateOr\('manage'/, 'Export and Manage stay with the date range instead of crowding the pager')
 
 assert.match(contactsShared, /list-table w-full text-xs/)
-assert.match(contactsShared, /space-y-2 md:hidden/, 'contact mobile cards remain separate from the dense desktop table')
+assert.match(contactsShared, /space-y-1\.5 md:hidden/, 'contact mobile cards remain separate from the dense desktop table')
 for (const source of [customers, suppliers, delivery]) {
   assert.match(source, /handleContactCellClick/, 'desktop contact cells keep click-to-detail behavior')
   assert.match(source, /px-3 py-1\.5/, 'desktop contact rows use the compact cell rhythm')
