@@ -23,7 +23,7 @@ function harness(removal: Record<string, unknown>) {
     runProductDeleteMutation: (run: () => unknown) => run(),
     productApi: {
       deleteProduct: async (...args: unknown[]) => { calls.push(['delete', ...args]); return removal },
-      undoRemoval: async (historyId: unknown) => { calls.push(['restore', historyId]); return { success: true } },
+      undoRemoval: async (historyId: unknown, generation: unknown) => { calls.push(['restore', historyId, generation]); return { success: true } },
     },
     load: async () => {},
     notify: (message: string) => { calls.push(['notify', message]) },
@@ -37,13 +37,13 @@ function harness(removal: Record<string, unknown>) {
 }
 
 {
-  const { calls, entry } = harness({ success: true, action_history_id: 31 })
+  const { calls, entry } = harness({ success: true, action_history_id: 31, generation: 0 })
   await entry.undo()
   assert.equal(calls[0][0], 'delete')
   assert.equal(calls[0][1], 7)
   assert.ok(String(calls[0][2] || '').trim(), 'the Worker refuses a removal without a reason')
   await entry.redo()
-  assert.deepEqual(calls.slice(1), [['restore', 31]], 'Redo restores the removed record: supplier and all, none of it shown')
+  assert.deepEqual(calls.slice(1), [['restore', 31, 0]], 'Redo restores the removed record: supplier and all, none of it shown')
   await entry.undo()
   assert.equal(calls[2][1], 7, 'the same record again')
 }
