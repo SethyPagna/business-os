@@ -47,6 +47,9 @@ async function main() {
       ['a new product', 'POST', '/api/products', { name: '0000 New Cream', barcode: '7770001234', selling_price_usd: 3, selling_price_khr: 12000 }],
     ]
     const after = {}
+    const asItIs = (id) => async (world) => { const p = await product(world, id); return { ...p, expected_updated_at: p.updated_at, client_request_id: `speed-as-it-is-${id}-${world === on}` } }
+    // The first save of an old product also writes its category and brand in the newer columns: that moves nothing, but it is a change.
+    await both('a product saved as it is', 'PUT', `/api/products/${listed[5]}`, asItIs(listed[5]))
     for (const [label, method, url, body] of SAVES) {
       for (const list of [TILL, OPENING, PRODUCTS]) await ask(on, list)
       await both(label, method, url, body)
