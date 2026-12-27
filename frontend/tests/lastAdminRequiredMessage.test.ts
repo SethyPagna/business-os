@@ -119,7 +119,7 @@ await runTest('every Users page path that writes a user or a role maps the code'
   }
   // A refused Undo/Redo arrives as a thrown ApiError (apiFetch throws on 409),
   // so each edit's Undo and Redo request maps that path too.
-  const thrown = /\.(updateUser|updateRole)\([^\n]*'(Undo|Redo) (user|role) update'\)\n\s*\.catch\(\(error: unknown\) => \{ throw lastAdminRequiredError\(error, tr\) \}\)/g
+  const thrown = /\.(updateUser|updateRole)\([^\n]*'(Undo|Redo) (user|role) update'\)\)\n\s*\.catch\(\(error: unknown\) => \{ throw lastAdminRequiredError\(error, tr\) \}\)/g
   const mapped = [...users.matchAll(thrown)].map((m) => `${m[2]} ${m[3]}`).sort()
   assert.deepEqual(mapped, ['Redo role', 'Redo user', 'Undo role', 'Undo user'])
 })

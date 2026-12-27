@@ -261,7 +261,8 @@ async function check(name, fn) {
 
   await check('promoting a cashier is allowed', async () => {
     reset()
-    const res = await call('PUT', '/users/2', { username: 'cashier', name: 'Cashier', role_id: ADMIN_ROLE })
+    // A raise needs the own password (test-admin-handover-password-pure.cjs); the check of it is a stub here.
+    const res = await call('PUT', '/users/2', { username: 'cashier', name: 'Cashier', role_id: ADMIN_ROLE, currentPassword: 'x' })
     assert.equal(res.status, 200, JSON.stringify(res.body))
     assert.deepEqual(activeAdminIds(), [OWNER, CASHIER])
   })

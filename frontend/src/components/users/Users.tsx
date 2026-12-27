@@ -66,6 +66,7 @@ import { UserAvatarImage } from './UserAvatar.tsx'
 import { buildUserWritePayload, userEditReplayScope, type UserWritePayload } from './userWritePayload.ts'
 import { currentPasswordRateLimitMessage } from './currentPasswordErrors.ts'
 import { lastAdminRequiredError, lastAdminRequiredMessage } from './lastAdminErrors.ts'
+import { useOwnPassword } from './useOwnPassword.ts'
 import {
   changeUserPassword as changeUserPasswordRequest,
   createRole as createRoleRequest,
@@ -679,6 +680,8 @@ export default function Users() {
   const runRoleMutation = useCallback((loader: () => Promise<MutationResult>, label: string) => (
     withLoaderTimeout(loader, label, ROLE_MUTATION_TIMEOUT_MS)
   ), [])
+  const { withOwnPassword, ownPasswordDialog } = useOwnPassword(t, tr)
+  const notConfirmed = () => tr('own_password_not_entered', 'Nothing was changed: no password was entered.')
 
   /**
    * 2. Authorization Guards
@@ -1061,11 +1064,12 @@ export default function Users() {
         ...(usernameChanged && renameScope ? { __rename_cascade: renameScope } : {}),
       }
 
-      const result = selectedUser
-        ? await runUserMutation(() => getUsersApi().updateUser(selectedUser.id, payload), 'Update user')
-        : await runUserMutation(() => getUsersApi().createUser({ ...payload, password: userForm.password }), 'Create user')
+      const result = await withOwnPassword((own) => (selectedUser
+        ? runUserMutation(() => getUsersApi().updateUser(selectedUser.id, { ...payload, ...own }), 'Update user')
+        : runUserMutation(() => getUsersApi().createUser({ ...payload, ...own, password: userForm.password }), 'Create user')))
+      if (!result) return
 
-      if (result?.success === false) {
+      if (result.success === false) {
         notify(newPasswordRefusalMessage(result, tr) || lastAdminRequiredMessage(result, tr) || result.error || 'Failed to save user', 'error')
         return
       }
@@ -1081,15 +1085,17 @@ export default function Users() {
           label: tr('user_history_edit', 'Edit user {name}').replace('{name}', previousSnapshot.name || nextSnapshot.name || '').trim(),
           undoRefused: undoBlocked,
           undo: undoBlocked ? () => { throw new Error(tr('contact_undo_phone_hidden', UNDO_HIDDEN_VALUE_FALLBACK)) } : async () => {
-            const undoResult = await runUserMutation(() => getUsersApi().updateUser(previousSnapshot.id, buildUserWritePayload(previousSnapshot, actor, replayScope)), 'Undo user update')
+            const undoResult = await withOwnPassword((own) => runUserMutation(() => getUsersApi().updateUser(previousSnapshot.id, { ...buildUserWritePayload(previousSnapshot, actor, replayScope), ...own }), 'Undo user update'))
               .catch((error: unknown) => { throw lastAdminRequiredError(error, tr) })
-            if (undoResult?.success === false) throw new Error(lastAdminRequiredMessage(undoResult, tr) || undoResult.error || 'Failed to restore user')
+            if (!undoResult) throw new Error(notConfirmed())
+            if (undoResult.success === false) throw new Error(lastAdminRequiredMessage(undoResult, tr) || undoResult.error || 'Failed to restore user')
             await load({ silent: true })
           },
           redo: async () => {
-            const redoResult = await runUserMutation(() => getUsersApi().updateUser(nextSnapshot.id, buildUserWritePayload(nextSnapshot, actor, replayScope)), 'Redo user update')
+            const redoResult = await withOwnPassword((own) => runUserMutation(() => getUsersApi().updateUser(nextSnapshot.id, { ...buildUserWritePayload(nextSnapshot, actor, replayScope), ...own }), 'Redo user update'))
               .catch((error: unknown) => { throw lastAdminRequiredError(error, tr) })
-            if (redoResult?.success === false) throw new Error(lastAdminRequiredMessage(redoResult, tr) || redoResult.error || 'Failed to reapply user changes')
+            if (!redoResult) throw new Error(notConfirmed())
+            if (redoResult.success === false) throw new Error(lastAdminRequiredMessage(redoResult, tr) || redoResult.error || 'Failed to reapply user changes')
             await load({ silent: true })
           },
         })
@@ -1149,11 +1155,11 @@ export default function Users() {
     setPasswordSaving(true)
     try {
       const actor = { userId: currentUser?.id, userName: currentUser?.name }
-      const result = await runUserMutation(() => (ownAccount
-        ? getUsersApi().changeUserPassword(selectedUser.id, { currentPassword, newPassword, ...actor })
-        : getUsersApi().resetPassword(selectedUser.id, { newPassword, ...actor })
-      ), ownAccount ? 'Change user password' : 'Reset user password')
-      if (result?.success === false) {
+      const result = ownAccount
+        ? await runUserMutation(() => getUsersApi().changeUserPassword(selectedUser.id, { currentPassword, newPassword, ...actor }), 'Change user password')
+        : await withOwnPassword((own) => runUserMutation(() => getUsersApi().resetPassword(selectedUser.id, { newPassword, ...actor, ...own }), 'Reset user password'))
+      if (!result) return
+      if (result.success === false) {
         notify(newPasswordRefusalMessage(result, tr) || currentPasswordRateLimitMessage(result, tr) || result.error || 'Failed to change password', 'error')
         return
       }
@@ -1346,11 +1352,12 @@ export default function Users() {
         userId: currentUser?.id,
         userName: currentUser?.name,
       }
-      const result = selectedRole
-        ? await runRoleMutation(() => getUsersApi().updateRole(selectedRole.id, payload), 'Update role')
-        : await runRoleMutation(() => getUsersApi().createRole(payload), 'Create role')
+      const result = await withOwnPassword((own) => (selectedRole
+        ? runRoleMutation(() => getUsersApi().updateRole(selectedRole.id, { ...payload, ...own }), 'Update role')
+        : runRoleMutation(() => getUsersApi().createRole(payload), 'Create role')))
+      if (!result) return
 
-      if (result?.success === false) {
+      if (result.success === false) {
         notify(lastAdminRequiredMessage(result, tr) || result.error || 'Failed to save role', 'error')
         return
       }
@@ -1361,15 +1368,17 @@ export default function Users() {
         actionHistory.pushAction({
           label: tr('role_history_edit', 'Edit role {name}').replace('{name}', previousSnapshot.name || nextSnapshot.name || '').trim(),
           undo: async () => {
-            const undoResult = await runRoleMutation(() => getUsersApi().updateRole(previousSnapshot.id, buildRoleWritePayload(previousSnapshot)), 'Undo role update')
+            const undoResult = await withOwnPassword((own) => runRoleMutation(() => getUsersApi().updateRole(previousSnapshot.id, { ...buildRoleWritePayload(previousSnapshot), ...own }), 'Undo role update'))
               .catch((error: unknown) => { throw lastAdminRequiredError(error, tr) })
-            if (undoResult?.success === false) throw new Error(lastAdminRequiredMessage(undoResult, tr) || undoResult.error || 'Failed to restore role')
+            if (!undoResult) throw new Error(notConfirmed())
+            if (undoResult.success === false) throw new Error(lastAdminRequiredMessage(undoResult, tr) || undoResult.error || 'Failed to restore role')
             await load({ silent: true })
           },
           redo: async () => {
-            const redoResult = await runRoleMutation(() => getUsersApi().updateRole(nextSnapshot.id, buildRoleWritePayload(nextSnapshot)), 'Redo role update')
+            const redoResult = await withOwnPassword((own) => runRoleMutation(() => getUsersApi().updateRole(nextSnapshot.id, { ...buildRoleWritePayload(nextSnapshot), ...own }), 'Redo role update'))
               .catch((error: unknown) => { throw lastAdminRequiredError(error, tr) })
-            if (redoResult?.success === false) throw new Error(lastAdminRequiredMessage(redoResult, tr) || redoResult.error || 'Failed to reapply role changes')
+            if (!redoResult) throw new Error(notConfirmed())
+            if (redoResult.success === false) throw new Error(lastAdminRequiredMessage(redoResult, tr) || redoResult.error || 'Failed to reapply role changes')
             await load({ silent: true })
           },
         })
@@ -2032,6 +2041,7 @@ export default function Users() {
           />
         </Suspense>
       ) : null}
+      {ownPasswordDialog}
     </div>
   )
 }

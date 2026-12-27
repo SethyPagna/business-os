@@ -84,8 +84,8 @@ await runTest('Users.tsx feeds its undo and redo from the edit\'s own scope, nev
   const users = code(read('../src/components/users/Users.tsx'))
   assert.doesNotMatch(users, /__rename_cascade:\s*'carry'/, 'no hard-coded carry')
   assert.match(users, /const replayScope = userEditReplayScope\(previousSnapshot, nextSnapshot, renameScope\)/)
-  assert.match(users, /updateUser\(previousSnapshot\.id, buildUserWritePayload\(previousSnapshot, actor, replayScope\)\)/)
-  assert.match(users, /updateUser\(nextSnapshot\.id, buildUserWritePayload\(nextSnapshot, actor, replayScope\)\)/)
+  assert.match(users, /updateUser\(previousSnapshot\.id, \{ \.\.\.buildUserWritePayload\(previousSnapshot, actor, replayScope\), \.\.\.own \}\)/)
+  assert.match(users, /updateUser\(nextSnapshot\.id, \{ \.\.\.buildUserWritePayload\(nextSnapshot, actor, replayScope\), \.\.\.own \}\)/)
 })
 
 if (failed) {
