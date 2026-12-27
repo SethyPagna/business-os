@@ -105,7 +105,7 @@ import { sanitizeMediaPath } from './media'
 import { resolveProductImagePathIdentities } from './productImagePermission'
 import { classifyUnifiedStockActions, type StockActionImportResult } from './stockActionCatalog'
 import { countUnifiedStockConfirmationRows, sealUnifiedStockAnalyzeConflicts } from './stockActionSeal'
-import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, normalizedBatchLabel, readStockedLots, sheetRowAfterRefused, sheetRowDateUnknown, sheetRowShort, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
+import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, normalizedBatchLabel, readStockedLots, sheetRowAfterRefused, sheetRowDateUnknown, sheetSaleTooLong, sheetRowShort, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
 import { parseStockAction, saleGroupKeyFor, stockActionPlanChangesStock } from './stockActionResolver'
 import { noteWrittenSheetRows, readWrittenSheetRows, STOCK_SHEET_LOWER_ACTION, takeOverWrittenSheetRows } from './stockSheetWritten'
 import { clockOfSaleDate, fromUtcClock, isSameReceipt, readPresentReceipts, salesReceiptDiffers, salesReceiptPresent } from './salesImportPresent'
@@ -4045,6 +4045,38 @@ async function refuseLateCounts(db: D1Compat, jobId: string, fileName: string | 
   })))
 }
 
+/** A sale of a stock sheet that is too long to be written is refused over the whole file, and so are the counts that build on its rows. */
+async function refuseLongSales(db: D1Compat, jobId: string, fileName: string | null, maxLines: number): Promise<void> {
+  const open = "job_id=@id AND phase='analyze' AND action NOT IN ('error','skip')"
+  const key = "json_extract(result_json,'$.data.plan.saleGroupKey')"
+  const groups = await db.staging.prepare(`SELECT ${key} AS sale, MIN(json_extract(result_json,'$.data.date')) AS day, MIN(row_number) AS first,
+      SUM((SELECT COUNT(*) FROM json_each(result_json,'$.data.plan.branchActions') step WHERE json_extract(step.value,'$.direction')='sale' AND json_extract(step.value,'$.quantity')>0)) AS n
+    FROM import_job_rows WHERE ${open} AND ${key} IS NOT NULL GROUP BY sale`).all<{ sale: string; day: string; first: number; n: number }>({ id: jobId })
+  const long = groups.flatMap((group) => {
+    const message = sheetSaleTooLong(Number(group.n), group.sale !== saleGroupKeyFor(group.day, null), maxLines)
+    return message ? [{ key: group.sale, row: group.first, message }] : []
+  })
+  if (!long.length) return
+  const refuse = (named: string, refused: ReadonlyArray<{ key: string | number; message: string }>) => db.staging.prepare(`UPDATE import_job_rows SET action='error', result_json=json_set(result_json,'$.action','error','$.message',
+      (SELECT json_extract(value,'$.message') FROM json_each(@refused) WHERE json_extract(value,'$.key')=${named}))
+    WHERE ${open} AND ${named} IN (SELECT json_extract(value,'$.key') FROM json_each(@refused))`).run({ id: jobId, refused: JSON.stringify(refused) })
+  await refuse(key, long)
+  const errors: Array<{ row: number; message: string }> = [...long]
+  for (let round = 0; round < 10; round += 1) {
+    const later = await db.staging.prepare(`SELECT row_number, (SELECT MIN(gone.row_number) FROM import_job_rows gone WHERE gone.job_id=@id AND gone.phase='analyze' AND gone.action='error'
+        AND gone.row_number IN (SELECT value FROM json_each(later.result_json,'$.data.plan.follows'))) AS refused
+      FROM import_job_rows later WHERE ${open} AND refused IS NOT NULL`).all<{ row_number: number; refused: number }>({ id: jobId })
+    if (!later.length) break
+    const rows = later.map((row) => ({ key: row.row_number, row: row.row_number, message: sheetRowAfterRefused(row.refused) }))
+    await refuse('row_number', rows)
+    errors.push(...rows)
+  }
+  await runD1BatchInChunks(db, errors.map(({ row, message }) => ({
+    sql: `INSERT INTO import_job_errors (job_id, row_number, file_name, code, message, raw_json) VALUES (@job_id, @row_number, @file_name, 'validation_error', @message, '{}')`,
+    params: { job_id: jobId, row_number: row, file_name: fileName, message },
+  })))
+}
+
 /**
  * Remove and Set rows are judged against the stock of the branch each row resolved to, never the all-branch total
  * (AL-STOCK B): a Set's movement is its target minus THAT branch's on-hand (equal -> nothing to do), and a removal
@@ -5750,6 +5782,7 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
     // survived across the many invocations this run may have taken).
     if (meta.type === 'stock_actions') {
       await sealUnifiedStockAnalyzeConflicts(db, jobId)
+      await refuseLongSales(db, jobId, meta.fileName, limits.rowsPerImportChunk)
       sw.lap('sealStockActionConflictsMs')
     }
     if (meta.type === 'inventory' && cursor > 0 && getInventoryImportAction(meta.policyJson) === 'set') await refuseLateCounts(db, jobId, meta.fileName)

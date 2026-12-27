@@ -90,6 +90,31 @@ free['Free: parts of the import are handed over twice after the day is written: 
   assert.deepEqual([s.imports.jobRow(id).status, left(w).filter(Boolean), receipts(w).reduce((sum, row) => sum + row.n, 0)], ['completed', [], 9])
   s.assertLedgers('twice')
 }
+/** Every row of `day` is refused in the step before applying, the others go on, and the end is what the step said. */
+const tooMany = (count, day, sentence, more = []) => async (s, w) => {
+  stockUp(w, count + 1)
+  const rows = [...lines(count, day, 1), `12/21/2026,Day ${count},77${String(count).padStart(8, '0')},sale,1,,2.5,1,`, ...more]
+  const id = await s.imports.prepare(sheet('direct', rows))
+  const step = (await s.call('GET', `/api/import-jobs/${id}/stock-plan`)).json.plan
+  assert.deepEqual([step.refused.count, step.refused.rows[0].message, step.lineCount, step.sold.count], [count, sentence, 1, 1])
+  assert.deepEqual(w.rows('SELECT row_number, message FROM import_job_errors WHERE job_id=?', id).map((row) => [row.row_number, row.message]), [[2, sentence]])
+  await approve(s, id)
+  await s.imports.drain(400)
+  assert.deepEqual([refused(s, id).length, new Set(refused(s, id).map((row) => row.message)).size, left(w)], [count, 1, [...Array(count).fill(2), 1]])
+  s.assertLedgers('too many')
+}
+paid['Paid: a numbered sale of 9 products is refused before anything is written'] = tooMany(9, 'sale1', 'A numbered sale is one receipt and holds at most 8 products. Use one more number for the rest.')
+paid['Paid: a day of 601 sold rows is refused before anything is written'] = tooMany(601, 'sale', 'This day has 601 sold rows. One file holds at most 600 for one day. Put the rest in another file.')
+free['Free: a day of 151 sold rows is refused before anything is written'] = tooMany(151, 'sale', 'This day has 151 sold rows. One file holds at most 150 for one day. Put the rest in another file.')
+paid['a counted sheet: a later count that builds on a refused day is refused with it, in the step too'] = async (s, w) => {
+  stockUp(w, 10)
+  const id = await s.imports.prepare(sheet('reconcile', [...lines(9, 'sale1', 1), '12/21/2026,Day 0,7700000000,,0,,2.5,1,', '12/21/2026,Day 9,7700000009,,1,,2.5,1,']))
+  const step = (await s.call('GET', `/api/import-jobs/${id}/stock-plan`)).json.plan
+  assert.deepEqual([step.refused.count, step.lineCount, step.zero.count, step.refused.rows[9].message], [10, 1, 0, 'Row 2 counts the same product earlier and was not written, so this count was not written either.'])
+  await approve(s, id)
+  await s.imports.drain(400)
+  assert.deepEqual([refused(s, id).length, left(w)], [10, [...Array(9).fill(2), 1]])
+}
 free['Free: a counted sheet with 12 products down, 3 received dates each: corrected, not sold'] = async (s, w) => {
   stockUp(w, 12, 3)
   const id = await s.imports.prepare(sheet('reconcile', lines(12, '', 1)))
