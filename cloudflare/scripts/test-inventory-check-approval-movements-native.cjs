@@ -171,7 +171,7 @@ async function main() {
   } finally { shop.dispose() }
   // Each wrong rule planted must let its shortage be taken off twice.
   for (const [name, from, to, correct] of process.env.ONLY ? [] : [
-    ['a stock sheet that states a total counts as ordinary business', ' OR ${COUNT_SHEET_MOVEMENT_SQL}', '', () => shop.stockSheet('reconcile', 9)],
+    // A stock sheet that states a total writes an 'out' since release 45, which is no ordinary business by its type; its reason no longer decides.
     ['since the count is told by the movement time again', 'movement: movementMarkOf(row.baselines_json)', 'movement: null', () => shop.datedCount(9, 5)],
   ]) {
     shop = await createCountShop({ 'lib/inventoryCheckApprovals.ts': [[from, to]] })
