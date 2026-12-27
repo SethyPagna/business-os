@@ -2047,6 +2047,8 @@ export type ShiftOverviewFigures = {
   /** Same meaning as SalesBucket's costMissingLines / costKnownLines. */
   costMissingLines?: number; costKnownLines?: number
   deliveryFeeUsd: number; creditUsd: number; refundUsd: number
+  /** Same meaning as SalesBucket's three. */
+  removalLossUsd?: number; removalLossUnvaluedRows?: number; removalLossParts?: RemovalLossParts
   invoices: number; cancelled: number
   paymentMethods: Array<{ method: string; count: number; usd: number }>
   /** expenseTotals' three inputs for the day and branch: every fee, the fees
@@ -2181,6 +2183,7 @@ function overviewSections(shift: ShiftReportSession, figures: ShiftOverviewFigur
   sales.push(...paidOnlyRows('profitPaidOnly', figures.profitUsd, figures.profitWithoutNotPaidUsd))
   if (figures.deliveryFeeUsd) sales.push(labeled('deliveryFee', usd(figures.deliveryFeeUsd)))
   if (figures.creditUsd) sales.push(labeled('credit', notPaidValue(figures.creditUsd, extra.sales)))
+  sales.push(...removalLossRows(figures))
   if (figures.refundUsd) sales.push(labeled('refunds', usd(figures.refundUsd)))
   section('sales', sales, showSales)
   section('invoices', [countRow([['total', Number(figures.invoices) || 0], ['cancelled', Number(figures.cancelled) || 0]])], showSales)
@@ -2286,6 +2289,7 @@ export async function shiftOverviewFigures(
     costMissingLines: totals.cost_missing_snapshot_lines, costKnownLines: totals.cost_known_lines,
     itemDiscountUsd: totals.item_discount_usd, invoiceDiscountUsd: totals.discount_usd,
     deliveryFeeUsd: totals.delivery_usd, creditUsd: totals.not_paid_owed_usd, refundUsd: totals.refund_usd,
+    removalLossUsd: totals.removal_loss_usd, removalLossUnvaluedRows: totals.removal_loss_unvalued_rows, removalLossParts: removalLossPartsOf(totals),
     invoices: totals.tx_count, cancelled: totals.cancelled_tx_count,
     paymentMethods: foldRows(
       // Revenue per method: one that only paid refunds has none.

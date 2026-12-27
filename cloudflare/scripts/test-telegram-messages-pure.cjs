@@ -637,7 +637,8 @@ assert.deepEqual(partsOf({ broken: 18, lost: 12, unsorted: 0, revenueInclUsd: -5
 ])
 assert.ok(partsOf({ broken: 0, lost: 0, unsorted: 30 })[1].startsWith('· Loss, not sorted/'), partsOf({ broken: 0, lost: 0, unsorted: 30 }).join('\n'))
 assert.ok(!/Broken|Lost|incl\. losses/.test(partsOf(undefined).join('\n')))
-assert.equal((telegramSource.match(/removalLossParts: removalLossPartsOf\(totals\)/g) || []).length, 2, 'the day report and the shift report')
+assert.equal((telegramSource.match(/removalLossParts: removalLossPartsOf\(totals\)/g) || []).length, 3, 'the day report, the shift report and the overview after it')
+assert.equal((telegramSource.match(/sales\.push\(\.\.\.removalLossRows\(/g) || []).length, 3)
 
 // Zero, and ABSENT, both print nothing: a $0.00 Loss row would assert that
 // nothing was destroyed, and the kernel omits the key entirely when it could
