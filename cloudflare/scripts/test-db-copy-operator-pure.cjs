@@ -10,6 +10,7 @@
 //     writes work there, and the old database stays locked.
 //  6. abort before the switch lifts the lock and stops the job.
 //  7. No answer or log line carries the address or the token, also when Turso answers with them in an error.
+//  8. begin is refused while a shift is open or anyone but the acting user was seen lately, in both directions.
 // Run: node scripts/test-db-copy-operator-pure.cjs
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -194,6 +195,77 @@ async function move() {
   assert.equal(fresh.prepare("SELECT count(*) AS n FROM units WHERE name = 'after-the-move'").get().n, 1)
   world.close()
   console.log('PASS unlock only on the new database, abort only on the old one; writes go to Turso and the old database stays locked')
+}
+
+/** The short move starts only while the shop is closed and nobody else is signed in, as seen at that moment. */
+async function inUse() {
+  const world = await boot()
+  world.data.exec("INSERT INTO users(username, name, password, is_active, permissions, organization_id, must_change_password) SELECT 'till', 'Till Person', password, 1, '{}', organization_id, 0 FROM users WHERE username = 'admin'")
+  const till = world.data.prepare("SELECT id FROM users WHERE username = 'till'").get().id
+  // Ages are in seconds. The touch interval is 15 minutes, so a till that is busy can look up to 15 + 10 minutes idle.
+  const EDGE = 25 * 60
+  const session = (user, seen, { expires = '2099-01-01T00:00:00.000Z', revoked = null } = {}) => {
+    world.data.prepare("INSERT INTO user_sessions(user_id, token_hash, expires_at, revoked_at, last_seen_at) VALUES (?, ?, ?, ?, datetime(?, ?))")
+      .run(user, `hash-${Math.random()}`, expires, revoked, new Date(Date.now()).toISOString(), `-${seen} seconds`)
+  }
+  // The two looks, as they reach D1; the audit row's own look at the sessions is not one of them.
+  const reads = () => world.log.flatMap((entry) => (entry.kind === 'one' ? [entry.sql] : entry.statements.map((one) => one.sql))).filter((sql) => /^SELECT COUNT\([^)]*\) AS n FROM (?:user_sessions|shift_sessions)\b/.test(sql))
+  const attempt = async (direction = 'to-turso') => {
+    world.log.length = 0
+    const answer = await world.operator('begin', { direction, actorId: world.actorId })
+    assert.ok(reads().length >= 1 && reads().length <= 2, `${reads().length} statements`)
+    return answer
+  }
+  const refusedWith = async (code, count, label) => {
+    const answer = await attempt()
+    assert.deepEqual([answer.status, answer.json], [409, { ok: false, code: 'refused', refusal: code, count }], label)
+    assert.equal(world.lockOf(world.data), undefined, `${label}: nothing was locked`)
+    assert.equal(world.server.stats.pipelines, 0, `${label}: Turso was not written`)
+  }
+  const forget = () => world.data.exec(`DELETE FROM user_sessions WHERE user_id = ${till}`)
+
+  for (const [label, seen] of [['a till seen one minute ago', 60], ['a till seen at the edge of the window', EDGE - 30]]) {
+    session(till, seen)
+    await refusedWith('people_active', 1, label)
+    forget()
+  }
+  session(till, 60)
+  session(till, 120)
+  await refusedWith('people_active', 1, 'one person on two devices is one')
+  forget()
+  console.log('PASS a till seen lately stops the start, with the number of people and no name')
+
+  world.data.prepare("INSERT INTO shift_sessions(shift_code, user_id, business_date, opened_at) VALUES ('S-1', ?, '2026-12-27', '2026-12-27T02:00:00.000Z')").run(till)
+  await refusedWith('shift_open', 1, 'an open shift')
+  world.data.exec("UPDATE shift_sessions SET closed_at = '2026-12-27T11:00:00.000Z', closing_counted_usd = 0, closing_counted_khr = 0")
+  console.log('PASS an open shift stops the start')
+
+  session(till, EDGE + 60)
+  session(till, 60, { expires: '2020-01-01T00:00:00.000Z' })
+  session(till, 60, { revoked: '2026-12-27 01:00:00' })
+  session(world.actorId, 1)
+  const begun = await attempt()
+  assert.equal(begun.status, 200, JSON.stringify(begun.json))
+  assert.equal(reads().length, 2, 'control: the two looks are what was counted')
+  world.log.length = 0
+  await world.operator('status', { jobId: begun.json.jobId })
+  await drain(world)
+  assert.equal(reads().length, 0, 'asked only at begin')
+  console.log('PASS an idle, expired or revoked session, the acting user and a closed shift do not stop it')
+
+  // The way back asks the database in use, which is then Turso.
+  const onD1 = world.env
+  await lateVerify(world, begun.json.jobId)
+  await switched(world, onD1)
+  assert.equal((await world.operator('unlock', { jobId: begun.json.jobId, actorId: world.actorId })).status, 200)
+  world.env = { ...world.env, DB_COPY_TARGET: d1Over(new DatabaseSync(':memory:')) }
+  world.server.db.prepare("INSERT INTO user_sessions(user_id, token_hash, expires_at, last_seen_at) VALUES (?, 'turso-till', '2099-01-01', datetime('now'))").run(till)
+  const back = await world.operator('begin', { direction: 'to-d1', actorId: world.actorId })
+  assert.deepEqual(back.json, { ok: false, code: 'refused', refusal: 'people_active', count: 1 })
+  assert.equal(world.lockOf(world.server.db), undefined)
+  assert.ok(!JSON.stringify(answers).includes('Till Person'), 'no name in any answer')
+  world.close()
+  console.log('PASS the way back is refused the same way, from the database in use')
 }
 
 async function aborted() {
@@ -492,17 +564,9 @@ async function secrets() {
 }
 
 ;(async () => {
-  await guard()
-  await move()
-  await aborted()
-  await abortedWhileUnreachable()
-  await abortAfterGoLive()
-  await forbiddenMoves()
-  await unlockCutOff()
-  await abortDuringUnlock()
-  await cronStepFromBeforeTheLock()
-  await outage()
-  await gates()
-  await secrets()
+  const all = [guard, move, inUse, aborted, abortedWhileUnreachable, abortAfterGoLive, forbiddenMoves, unlockCutOff, abortDuringUnlock, cronStepFromBeforeTheLock, outage, gates, secrets]
+  // Names as arguments run those alone, so that a busy laptop can take the file in parts.
+  const named = process.argv.slice(2)
+  for (const check of all) if (!named.length || named.includes(check.name)) await check()
   console.log('\nOK')
 })().catch((error) => { process.stderr.write(`${util.inspect(error)}\n${lines.slice(-20).join('\n')}\n`); process.exitCode = 1 })

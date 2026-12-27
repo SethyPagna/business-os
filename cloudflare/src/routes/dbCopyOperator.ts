@@ -3,7 +3,8 @@
 // X-Database-Copy-Token header. No browser session is read; the acting user is named in the request and must hold
 // backup_restore. Answers carry ids, table names, counts and fixed codes only.
 //
-//   begin   lock writing on the database in use, start the job, queue it
+//   begin   lock writing on the database in use, start the job, queue it. Refused while a shift is open (shift_open) or
+//           another user was seen lately (people_active), with the number and no name; there is no way to force it
 //   status  where the job is
 //   resume  queue an interrupted job again
 //   verify  compare everything again
@@ -14,6 +15,7 @@
 import { Hono } from 'hono'
 import type { Env } from '../index'
 import { getDb } from '../lib/db'
+import { getPlanLimits } from '../lib/planTier'
 import { audit } from '../lib/audit'
 import type { SessionUser } from '../lib/auth'
 import { hasPermission } from '../lib/permissions'
@@ -33,7 +35,7 @@ const ACTIONS = ['begin', 'status', 'resume', 'verify', 'abort', 'unlock'] as co
 
 type Outcome = { status: number; body: Record<string, unknown> }
 const done = (job: CopyJob): Outcome => ({ status: 200, body: { ok: true, ...copySummary(job) } })
-const refused = (refusal: string): Outcome => ({ status: 409, body: { ok: false, code: 'refused', refusal } })
+const refused = (refusal: string, more: { count?: number } = {}): Outcome => ({ status: 409, body: { ok: false, code: 'refused', refusal, ...more } })
 
 async function actorOf(env: Env, id: unknown): Promise<SessionUser | null> {
   if (!Number.isSafeInteger(id) || (id as number) < 1) return null
@@ -55,6 +57,20 @@ async function queueJob(env: Env, job: CopyJob): Promise<void> {
   await env.BACKUP_QUEUE.send({ kind: 'database-copy', jobId: job.id, direction: job.direction })
 }
 
+/** Added to the touch interval: a session is written as seen only once per interval (lib/auth.ts). */
+const QUIET_SECONDS = 10 * 60
+
+/** The short move starts only while the shop is closed and nobody but the acting user is signed in and active. */
+async function shopInUse(env: Env, actorId: number): Promise<Outcome | null> {
+  const db = getDb(env)
+  const open = await db.prepare('SELECT COUNT(*) AS n FROM shift_sessions WHERE closed_at IS NULL AND cancelled_at IS NULL').get<{ n: number }>()
+  if (open?.n) return refused('shift_open', { count: open.n })
+  const seen = await db.prepare(`SELECT COUNT(DISTINCT user_id) AS n FROM user_sessions
+    WHERE revoked_at IS NULL AND expires_at > @now AND user_id <> @actor AND datetime(last_seen_at) >= datetime(@now, @window)`)
+    .get<{ n: number }>({ now: new Date().toISOString(), actor: actorId, window: `-${getPlanLimits(env).sessionTouchIntervalSeconds + QUIET_SECONDS} seconds` })
+  return seen?.n ? refused('people_active', { count: seen.n }) : null
+}
+
 async function begin(env: Env, body: Record<string, unknown>): Promise<Outcome> {
   const direction = directionOf(body.direction)
   const actor = await actorOf(env, body.actorId)
@@ -63,6 +79,8 @@ async function begin(env: Env, body: Record<string, unknown>): Promise<Outcome> 
   if (held) return held.mode === 'database-move' ? { status: 409, body: { ok: false, code: 'refused', refusal: 'move_already_started', jobId: held.jobId } } : refused('maintenance_active')
   if (!env.BACKUP_QUEUE) return refused('queue_missing')
   const ends = copyEnds(env, direction)
+  const busy = await shopInUse(env, actor.id)
+  if (busy) return busy
   const jobId = crypto.randomUUID()
   await beginDatabaseMove(env, { jobId, direction, startedBy: actor.username })
   let job: CopyJob
