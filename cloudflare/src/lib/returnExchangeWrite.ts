@@ -77,13 +77,11 @@ export function fallbackLotStatement(lot: ExchangeFallbackLot): ReturnCreateStat
   }
 }
 
-/** Units that went back into an existing lot reactivate it and count as received there, exactly as a receive of them would. */
-export function lotReceivedStatement(restocks: ExchangeStockPlan['lotRestocks']): Statement {
+/** Units that went back into an existing lot make it selectable again. The supplier did not deliver them again: what the lot received stays as it is. */
+export function lotReactivatedStatement(restocks: ExchangeStockPlan['lotRestocks']): Statement {
   if (!restocks.length) return null
   return {
-    sql: `UPDATE product_batches SET is_active = 1,
-        received_quantity = COALESCE(received_quantity, 0) + (SELECT SUM(${j('quantity')}) FROM json_each(@lots) j WHERE ${j('batch_id')} = product_batches.id),
-        updated_at = CURRENT_TIMESTAMP
+    sql: `UPDATE product_batches SET is_active = 1, updated_at = CURRENT_TIMESTAMP
       WHERE id IN (SELECT ${j('batch_id')} FROM json_each(@lots) j)`,
     params: { lots: JSON.stringify(restocks) },
   }

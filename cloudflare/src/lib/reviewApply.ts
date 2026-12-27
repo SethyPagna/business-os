@@ -27,7 +27,7 @@ import { bumpVersion, bumpVersions } from './cache'
 import { createProductWithInitialStock, productCreateDestination, updateRow, syncProductImageGallery, readProductMoneyPlan, foldBarcodeInput, PRODUCT_MONEY_VERSION, PRODUCT_SKIP_KEYS, IMAGE_ONLY_METADATA_KEYS } from './productWrites'
 import { foldCreateIntoExisting, foldCreateWithStockInWrite, type FoldDuplicate } from './createFold'
 import type { RedirectTarget } from './branchRedirectWrite'
-import { branchUpdateStatements, assertBranchExpectedState, BranchEditConflictError, isBranchEditGuardError, BranchApprovalReceiptError } from './branchWrites'
+import { branchEditHistory, branchUpdateStatements, assertBranchExpectedState, BranchEditConflictError, isBranchEditGuardError, BranchApprovalReceiptError } from './branchWrites'
 import { assertCanonicalBranchSetMutationAllowed, type BranchIdentitySnapshot } from './canonicalBranchIdentity'
 import { assertUpdatedAtMatch, getExpectedUpdatedAt } from './conflictControl'
 import { getActionTier, hasPermission } from './permissions'
@@ -722,7 +722,7 @@ registerApplier('branches', 'update', 'branch', async (env, row, reviewer, waitU
         params: { requester_id: requester.id, username: requester.username, role_id: requester.role_id,
           permissions: requester.permissions, joined_role_id: requester.guard_role_id, role_code: requester.role_code, role_permissions: requester.role_permissions } },
       ...branchUpdateStatements(id, body, current, directory),
-        buildAuditStatement(reviewer.id, reviewer.name, 'update', 'branch', id, { name: current.name }),
+        buildAuditStatement(reviewer.id, reviewer.name, 'update', 'branch', id, { name: current.name }, branchEditHistory(current, body)),
       { sql: `UPDATE pending_actions SET status='approved', reviewed_by=@reviewer_id, reviewed_by_name=@reviewer_name,
         reviewed_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=@pending_id AND status='open'`,
         params: { pending_id: row.id, reviewer_id: reviewer.id, reviewer_name: reviewer.name } },

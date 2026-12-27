@@ -34,6 +34,7 @@ const path = require('path')
 const crypto = require('crypto')
 const lib = require('./lib.cjs')
 const ex = require('./exec.cjs')
+const libsql = require('./libsql.cjs')
 
 const { log } = ex
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
@@ -488,7 +489,11 @@ async function stepSnapshot(ctx) {
   const approval = await ex.confirm(ctx, 'confirm', 'Read production to save a restore point and row counts? (This changes nothing.)')
   if (!approval.ok) { log.say('Stopped.'); return false }
   const bookmarks = {}
-  for (const db of lib.DATABASES) {
+  // Turso restores by time into a new database; D1 Time Travel would restore the old copy the shop moved from.
+  const onTurso = ex.releaseBackend(ctx) === 'libsql'
+  const tursoRestorePoint = onTurso ? new Date().toISOString() : ''
+  if (onTurso) log.say(`  restore point business-os (Turso): ${tursoRestorePoint}`)
+  for (const db of lib.DATABASES.filter((one) => !(onTurso && one.name === 'business-os'))) {
     const r = await readProduction(ctx, lib.commandCatalog.timeTravelInfo(db.name), approval)
     if (r.dry) continue
     const bm = lib.findKey(r.json, 'bookmark')
@@ -514,12 +519,16 @@ async function stepSnapshot(ctx) {
   const c = await readCounts(ctx, approval, countsMode)
   if (!c.ok) { log.say('STOP: could not read the row counts.'); return false }
   if (c.counts) log.say(lib.countsLines(lib.KEY_TABLES.map((t) => ({ table: t, pre: c.counts[t] })), { ci: ctx.ci }))
-  ctx.state.snapshot = { at: new Date().toISOString(), bookmarks, previousVersionId, preCounts: c.counts, countsMode }
+  ctx.state.snapshot = { at: new Date().toISOString(), bookmarks, previousVersionId, preCounts: c.counts, countsMode, ...(onTurso ? { tursoRestorePoint } : {}) }
   saveState(ctx)
   writeRecord(ctx, 'snapshot.json', ctx.state.snapshot)
   log.say('')
   log.say('If the release goes wrong, the database can be put back to this moment with (menu: Undo a release):')
   for (const db of lib.DATABASES) {
+    if (onTurso && db.name === 'business-os') {
+      log.say(`    business-os is on Turso: ask for a new database restored to ${tursoRestorePoint}. Never restore the old D1 database.`)
+      continue
+    }
     const spec = lib.commandCatalog.restoreDatabase(db.name, bookmarks[db.name] || '<bookmark>')
     const inv = ex.specInvocation(spec, ctx)
     log.say(`    ${ex.displayCommand(inv.cmd, inv.args)}`)
@@ -527,7 +536,7 @@ async function stepSnapshot(ctx) {
   log.say('  WARNING: a restore also removes every sale and change made after this moment.')
   summary(ctx, [
     '### Safety snapshot', '',
-    ...lib.DATABASES.map((d) => `- Restore point \`${d.name}\`: \`${bookmarks[d.name] || '-'}\``),
+    ...lib.DATABASES.map((d) => `- Restore point \`${d.name}\`: \`${bookmarks[d.name] || (onTurso && d.name === 'business-os' ? tursoRestorePoint : '-')}\``),
     `- Worker version before: \`${previousVersionId || '-'}\``, '',
     ...(ctx.ci
       ? [`Row counts read for ${lib.KEY_TABLES.length} tables, ${countsMode === 'rowid' ? 'quick: highest row id' : 'full'} (numbers kept out of this public summary).`]
@@ -570,8 +579,17 @@ async function stepMigrations(ctx) {
       log.say(`   - ${name}${sql ? `  -- ${lib.firstCommentLine(sql) || '(no comment)'}` : '  (FILE NOT IN THIS COMMIT)'}`)
     }
   }
-  ctx.state.migrations = { pending, touchedTables: [...touched] }
+  const before = ctx.state.migrations
+  ctx.state.migrations = { pending, touchedTables: [...touched], ...(before?.unknown ? { failed: before.failed, unknown: true } : {}) }
   saveState(ctx)
+  // An update with no sure answer: reading the list is not yet checking it, so the stop on Publish ends only on a yes.
+  if (before?.unknown && pending['business-os']) {
+    const checked = await ex.confirm(ctx, 'confirm', `The last database update was not confirmed. The list above shows ${pending['business-os'].length} update(s) waiting on business-os. Have you checked it? Yes ends the stop on Publish.`)
+    if (!checked.ok) { log.say('Stopped. Publish stays stopped until the list is checked.'); return false }
+    delete ctx.state.migrations.unknown
+    delete ctx.state.migrations.failed
+    saveState(ctx)
+  }
   let guardFiles, guardExpected, config
   try {
     config = fs.readFileSync(path.join(ctx.releaseDir, 'cloudflare', 'wrangler.toml'), 'utf8')
@@ -618,6 +636,21 @@ async function stepMigrations(ctx) {
     if (pending[db.name] && pending[db.name].length === 0) continue
     const r = await ex.runSpec(lib.commandCatalog.migrationsApply(db.name), ctx, write)
     if (r.code !== 0) {
+      // Turso only: the update may or may not have been saved.
+      if (r.unknown) {
+        const unknownNote = [
+          `Database update on ${db.name} at ${new Date().toISOString()}: whether it was saved is UNKNOWN.`,
+          r.out,
+          'Read the update ledger first (menu: Database updates lists what is still waiting).',
+          'Do NOT publish until it has been read. Send this log to Claude.',
+        ].join('\n')
+        writeRecord(ctx, 'migration-error.txt', `${unknownNote}\n`)
+        log.say(unknownNote)
+        Object.assign(ctx.state.migrations, { failed: db.name, unknown: true })
+        saveState(ctx)
+        summary(ctx, `**Migration result on ${db.name} is UNKNOWN. Read the ledger first.** Nothing was deployed.`)
+        return false
+      }
       const note = [
         `Database update FAILED on ${db.name} at ${new Date().toISOString()}.`,
         'What this means: updates listed before the failing one are applied; the failing one and the ones after it are not.',
@@ -756,6 +789,7 @@ async function applyGuardStage(ctx, write, read, config, files, expected) {
 async function stepDeploy(ctx) {
   heading('Publish the new version (deploy)')
   if (!needSha(ctx)) return false
+  if (ctx.state.migrations?.unknown) { log.say('STOP: whether the last database update was saved is unknown; read the ledger first (menu: Database updates).'); return false }
   if (!(await checkClean(ctx))) return false
   const fe = path.join(ctx.releaseDir, 'frontend')
   if (ctx.state.frontendBuiltFor !== ctx.sha || !fs.existsSync(path.join(fe, 'dist'))) {
@@ -915,6 +949,14 @@ async function stepRollback(ctx) {
           try { current[f] = fs.readFileSync(path.join(ctx.releaseDir, 'cloudflare', f), 'utf8') } catch { current[f] = '' }
           targetToml[f] = ex.gitRead(['show', `${prev}:cloudflare/${f}`], ctx.releaseDir)
         }
+        // A version from before or after a database move would write to the other database.
+        const backendName = (tomls) => { try { return libsql.backendOf((name) => tomls[name]) } catch { return 'unclear' } }
+        const [now, then] = [backendName(current), backendName(targetToml)]
+        if (now !== then || now === 'unclear') {
+          log.say(`STOP: refusing the version rollback: the current release uses ${now} and the target ${then} for the database.`)
+          ok = false
+          continue
+        }
         const guard = lib.cronRollbackCheck(current, targetToml)
         if (!guard.ok) {
           for (const p of guard.problems) log.say(`  PROBLEM: ${p}`)
@@ -932,6 +974,11 @@ async function stepRollback(ctx) {
       if (r.code === 0) done(ctx, 'Website rolled back.'); else log.say('Rollback FAILED. Send the log to Claude.')
     } else if (t === 'database') {
       const db = ctx.args.db || (ctx.dryRun || ctx.ci ? 'business-os' : await ex.askDefault(ctx, 'Which database (business-os or business-os-import)? ', 'business-os'))
+      if (db === 'business-os' && ex.releaseBackend(ctx) === 'libsql') {
+        log.say('STOP: business-os is on Turso. A D1 restore would act on the old database. A Turso restore makes a new database; ask for it.')
+        ok = false
+        continue
+      }
       const bookmark = ctx.args.bookmark || (snap.bookmarks && snap.bookmarks[db]) || (ctx.dryRun ? '<bookmark from snapshot.json>' : '')
       if (!bookmark) { log.say(`STOP: no saved restore point for ${db}. Give one with -Bookmark.`); ok = false; continue }
       if (!lib.DATABASES.some((d) => d.name === db)) { log.say(`STOP: unknown database ${db}.`); ok = false; continue }
@@ -1004,6 +1051,10 @@ async function stepBat(ctx, name) {
     return r.code === 0
   }
   heading('Old one-click release (full-automation.bat)')
+  if (ex.releaseBackend({ ...ctx, releaseDir: REPO_ROOT }) === 'libsql') {
+    log.say('STOP: business-os is on Turso and the old one-click release updates the D1 database. Use FULL RELEASE.')
+    return false
+  }
   log.say(`WARNING: this publishes whatever is in ${REPO_ROOT} right now (not the clean release folder),`)
   log.say('also pushes secrets, and takes no restore point. Prefer "FULL RELEASE" in this menu.')
   const approval = await ex.confirm(ctx, 'typeYES', 'Run the old one-click release anyway?')

@@ -96,11 +96,15 @@ export function quoteIdent(name: string): string {
   return `"${name}"`
 }
 
+const virtualTables = (rows: MasterRow[]): Set<string> =>
+  new Set(rows.filter((row) => row.type === 'table' && /^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(row.sql ?? '')).map((row) => row.name))
+
+const shadowOf = (virtual: Set<string>, name: string): boolean => [...virtual].some((owner) => SHADOWS.some((suffix) => name === `${owner}${suffix}`))
+
 /** sqlite_master rows to what the copy creates. Search shadow tables and the engines' own tables are left to the database. */
 export function planSchema(rows: MasterRow[]): SchemaPlan {
-  const virtual = new Set(rows.filter((row) => row.type === 'table' && /^\s*CREATE\s+VIRTUAL\s+TABLE/i.test(row.sql ?? '')).map((row) => row.name))
-  const shadow = (name: string) => [...virtual].some((owner) => SHADOWS.some((suffix) => name === `${owner}${suffix}`))
-  const hidden = (name: string) => INTERNAL.test(name) || shadow(name)
+  const virtual = virtualTables(rows)
+  const hidden = (name: string) => INTERNAL.test(name) || shadowOf(virtual, name)
   const plan: SchemaPlan = { tables: [], indexes: [], views: [], triggers: [] }
   const byName = [...rows].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   for (const row of byName) {
@@ -115,6 +119,22 @@ export function planSchema(rows: MasterRow[]): SchemaPlan {
     }
   }
   return plan
+}
+
+/**
+ * The only tables, besides search shadows and SQLite's reserved `sqlite_` names, that a copy may leave out, each by its
+ * exact name: D1's (read in workerd), Litestream's and libSQL's, and this tool's. Any other stops a start by name.
+ */
+const OWN_TABLES = /^(?:sqlite_\w*|_cf_(?:KV|METADATA|ALARM|EXTERNALS)|_litestream_(?:seq|lock)|libsql_(?:wasm_func_table|vector_meta_shadow)|_copy_job|_move_(?:route|log|key|gap))$/i
+
+/**
+ * Tables the plan does not create and nobody else made: they would be missing on the new database. Read from the database's
+ * own list, so that a wrong rule of the plan shows too.
+ */
+export function tablesNotPlanned(rows: MasterRow[]): string[] {
+  const planned = new Set(planSchema(rows).tables.map((table) => table.name))
+  const virtual = virtualTables(rows)
+  return rows.filter((row) => row.type === 'table' && !planned.has(row.name) && !shadowOf(virtual, row.name) && !OWN_TABLES.test(row.name)).map((row) => row.name).sort()
 }
 
 const REFERENCE = /\bREFERENCES\s+["`[]?([A-Za-z_]\w*)/gi
@@ -166,7 +186,7 @@ export const MOVE_LIVE_KEY = 'database_move_live'
 export const MOVE_GEN_KEY_PREFIX = 'database_move_gen:'
 
 /** Rows that are not copied or compared: the start-up check's per-build cache, and the marks one database keeps for itself. */
-const NOT_COPIED_ROWS: Readonly<Record<string, string>> = {
+export const NOT_COPIED_ROWS: Readonly<Record<string, string>> = {
   system_flags: `key NOT IN ('core_invariants_build', '${MOVE_LIVE_KEY}') AND substr(key, 1, ${MOVE_GEN_KEY_PREFIX.length}) <> '${MOVE_GEN_KEY_PREFIX}'`,
 }
 
@@ -204,6 +224,7 @@ function balancedSum(terms: string[]): string {
   return `(${balancedSum(terms.slice(0, half))}+${balancedSum(terms.slice(half))})`
 }
 
+/** `bytes` counts the letters of the literals, not bytes: it only shares a page, already bounded in bytes, into writes. */
 export interface PageRow { rid: string; values: string[]; bytes: number }
 
 export function pageRows(rows: ReadonlyArray<Record<string, unknown>>, width: number, table: string): PageRow[] {

@@ -1,5 +1,6 @@
 import { productStockGuardError } from './productStockGuard'
 import { executeStockTransaction } from './stockTransaction'
+import type { ProductNotes } from './removedProducts'
 import type { Env } from '../index'
 import type { SessionUser } from './auth'
 // Type-only on purpose: dozens of test loaders stub this module's relative
@@ -102,12 +103,22 @@ export interface UndoApplierContext {
 export interface UndoApplierEffects {
   namespaces: string[]
   broadcasts: Array<{ channel: BroadcastChannel; payload: Record<string, unknown> }>
+  /** Removed products this step brought back, removed again or left on sale, by name (lib/removedProducts.ts): the route adds them to its answer. */
+  products?: ProductNotes
 }
 
 /** Send a peer broadcast now, or record it for the route to send after its bump. */
 async function announceChange(ctx: UndoApplierContext, channel: BroadcastChannel, payload: Record<string, unknown>): Promise<void> {
   if (ctx.effects) { ctx.effects.broadcasts.push({ channel, payload }); return }
   await broadcast(ctx.env, channel, payload)
+}
+
+/** Goods that brought a removed product back, or removed it again: named in the answer, and the kept product lists go. */
+async function noteProducts(ctx: UndoApplierContext, products: ProductNotes): Promise<void> {
+  if (ctx.effects) ctx.effects.products = products
+  const { productListVersions } = await import('./removedProducts')
+  const versions = productListVersions(products)
+  if (versions.length) await bumpChange(ctx, versions)
 }
 
 /** Advance cache versions now (swallowed, as the old inline bump was), or record the namespaces for the route's single bump. */
@@ -4040,7 +4051,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
     permission: 'sales', action: 'bulk',
     run: async (payload, ctx) => {
       if (!ctx.user || !ctx.historyId) throw new UndoConflictError('Authoritative history identity required.')
-      await replaySaleBulkStatus(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload)
+      await noteProducts(ctx, await replaySaleBulkStatus(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload))
     },
   },
   [BULK_UPDATE_KIND]: {
@@ -4086,7 +4097,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
     permission: 'returns', action: 'bulk',
     run: async (payload, ctx) => {
       if (!ctx.user || !ctx.historyId) throw new UndoConflictError('Authoritative history identity required.')
-      await replayReturnBulkAction(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload, ctx.returnBulkQueryBudget)
+      await noteProducts(ctx, await replayReturnBulkAction(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload, ctx.returnBulkQueryBudget))
     },
   },
   [SALE_SETTLEMENT_ACTION_KIND]: {

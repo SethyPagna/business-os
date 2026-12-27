@@ -121,6 +121,11 @@ const BEFORE_AFTER: Array<{
   // A kill-switch flip (PUT /read-switches) audits the new state and the switch version in the same batch as the swap.
   { entity: 'read_switch', writtenBy: 'runtime.ts', before: { state: 'off', epoch: 3 }, after: { state: 'on', epoch: 4 }, expects: en.status },
   { entity: 'return', writtenBy: 'returns.ts', before: { reason: 'Damaged box' }, after: { reason: 'Wrong item' }, expects: en.reason },
+  // A second review of a customer's photo replaces the points and the note of the first.
+  { entity: 'portal_submission', writtenBy: 'portal.ts', before: { reward_points: 5 }, after: { reward_points: 10 }, expects: en.points_reward },
+  { entity: 'portal_submission', writtenBy: 'portal.ts', before: { review_note: 'Blurry' }, after: { review_note: 'Clear' }, expects: en.note },
+  // A contact file import records what it replaced, like an edit by hand.
+  { entity: 'customer', writtenBy: 'importEngine.ts', dir: 'lib', before: { notes: 'VIP' }, after: { notes: 'Pays late' }, expects: en.notes },
 ]
 
 /**
@@ -135,7 +140,7 @@ const NAMED_ONLY = ['sale', 'sale_item', 'stock', 'stock_transfer', 'stock_sessi
 test('every entity with a before/after pair is written by the Worker file it claims', () => {
   for (const item of BEFORE_AFTER) {
     const source = read(`../../cloudflare/src/${item.dir ?? 'routes'}/${item.writtenBy}`)
-    const writesEntity = item.entity === 'customer' || item.entity === 'supplier' || item.entity === 'delivery_contact'
+    const writesEntity = item.writtenBy === 'contacts.ts'
       // contacts.ts audits under config.entity; the three configs declare it.
       ? source.includes(`entity: '${item.entity}'`)
       : source.includes(`'${item.entity}'`)
@@ -166,6 +171,16 @@ test('a read-switch flip names its action and its record type in both packs, nev
   assert.notEqual(auditEntityLabel('read_switch', labelKm), 'Read Switch')
   // The control: an action nobody named still falls back to Title Case, so the equalities above are not a constant answer.
   assert.equal(auditActionLabel('read_switch_unlisted', labelKm), 'Read Switch Unlisted')
+})
+
+test('a product that comes back with its goods, and its removal again, have words in both packs', () => {
+  for (const [action, key, raw] of [['product_removal_undo', 'audit_product_back', 'Product Removal Undo'], ['product_removal_redo', 'audit_product_removed_again', 'Product Removal Redo']]) {
+    assert.equal(typeof en[key], 'string')
+    assert.notEqual(km[key], en[key])
+    assert.equal(auditActionLabel(action, label), en[key])
+    assert.equal(auditActionLabel(action, labelKm), km[key])
+    assert.notEqual(auditActionLabel(action, label), raw)
+  }
 })
 
 test('POSITIVE CONTROL: an unnamed entity reads as Title Case, never blank or raw', () => {

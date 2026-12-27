@@ -31,7 +31,9 @@ check('confirmation precedes initialization and encryption protects every produc
     .replace('          RUN_MIGRATIONS: ${{ inputs.run_migrations }}\n', (line) => line + tick)
     .replace('release.cjs @kitArgs\n', (line) => line.trimEnd() + answer)
     .replace(/(          PLAN: .*\n)(        run: node .*release\.cjs deploy .*)\n/, (_all, plan, run) => plan + tick + run + answer)
-  assert.equal(workflow.slice(workflow.indexOf('      - name: Check out the release kit')), originalSteps)
+  // Added since: the database keys, used once the config says Turso (test-db-move-tools-pure.cjs checks which step gets which).
+  const steps = workflow.slice(workflow.indexOf('      - name: Check out the release kit'))
+  assert.equal(steps.replace(/^ {10}(TURSO_(?:DB_URL|CHECK_TOKEN|MIGRATE_TOKEN)): \$\{\{ secrets\.\1 \}\}\n/gm, ''), originalSteps)
 })
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'business-os-record paths-'))
 const files = []

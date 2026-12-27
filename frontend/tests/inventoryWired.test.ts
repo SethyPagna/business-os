@@ -27,7 +27,7 @@ function productQueryInitializer(): string {
 function productsQueryString(context: Record<string, unknown>): string {
   const compiled = transformSync(`return (${productQueryInitializer()})`, { loader: 'tsx', format: 'cjs' }).code
   const base = { productPage: 1, productPageSize: 20, cleanedSearchQuery: '', searchMode: 'AND', catFilter: new Set(), brandFilter: new Set(), supplierFilter: new Set(), unitFilter: '',
-    branchFilter: 'all', effectiveStockState: 'all', groupFilter: 'all', initialFilter: 'all', issueFilter: 'all', promoFilter: 'all', mergedFilter: 'all', productSortDirection: 'name_asc', productSearchParamsKey: '{}' }
+    branchFilter: 'all', effectiveStockState: 'all', groupFilter: 'all', initialFilter: 'all', issueFilter: 'all', promoFilter: 'all', mergedFilter: 'all', productSortDirection: 'name_asc', productSearchParamsKey: '{}', searchLabelRef: { current: {} } }
   const merged = { ...base, ...context }
   return buildQueryString(new Function(...Object.keys(merged), compiled)(...Object.values(merged)) as QueryParams)
 }

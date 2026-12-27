@@ -312,6 +312,9 @@ const ENTITY_FIELD_LABEL_KEYS: Record<string, [string, string]> = {
   state: ['status', 'Status'],
   epoch: ['read_switch_epoch_label', 'Switch version'],
   session_idle_days: ['session_idle_label', 'End sign-ins not used for'],
+  // The review of a customer's photo (cloudflare/src/routes/portal.ts).
+  reward_points: ['points_reward', 'Reward points'],
+  review_note: ['note', 'Note'],
 }
 
 /**
