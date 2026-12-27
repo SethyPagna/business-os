@@ -140,11 +140,11 @@ function run(world, options = {}) {
   //         only loses rows in a column the projection masks (test-phone-search-masked-columns-pure.cjs owns that half) --------------------
   check('the present name and phone of the linked customer find the sale and the return too, with and without the grant', () => {
     const linked = freshDb(match.normalizeSearchText)
-    linked.exec("INSERT INTO customers (id, name, phone) VALUES (1, '010 444 555', '078 111 222'); UPDATE sales SET customer_id = 1 WHERE id = 2; UPDATE returns SET customer_id = 1 WHERE id = 2")
+    linked.exec("INSERT INTO customers (id, name, phone) VALUES (1, '010 444 555', '012 000 737'); UPDATE sales SET customer_id = 1 WHERE id = 2; UPDATE returns SET customer_id = 1 WHERE id = 2")
     const found = finders(linked, world)
     for (const access of [OPEN, CLOSED]) {
       for (const q of ['444', '010 444 555']) assert.deepEqual([found.sales(q, access), found.returns(q, access)], [['P28-0102'], ['P28-RET-BB']], q)
-      for (const q of ['111', '078111222', '+85578111222']) assert.deepEqual([found.sales(q, access), found.returns(q, access)], [['P28-0102'], []], q)
+      for (const q of ['737', '012000737', '+85512000737']) assert.deepEqual([found.sales(q, access), found.returns(q, access)], [['P28-0102'], []], q)
     }
   })
   check('holder: SQL and parameters equal the base commit, apart from the present name and phone; no grant: this fixture finds the same rows, a mixed word only adds rows', () => {
