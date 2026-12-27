@@ -33,7 +33,7 @@ const one = (sql, params) => db.prepare(sql).get(params)
 // Each is run below AND asserted present in the shipping route/planner source,
 // so the behavioral fixture cannot silently drift from the atomic path.
 const CUSTOMER_REPOINTS = [
-  `UPDATE sales SET customer_id = @keepId, customer_name = @keeperName, customer_phone = @keeperPhone, customer_address = @keeperAddress WHERE customer_id = @mergeId`,
+  `UPDATE sales SET customer_id = @keepId WHERE customer_id = @mergeId`,
   `UPDATE returns SET customer_id = @keepId, customer_name = @keeperName WHERE customer_id = @mergeId`,
   `UPDATE customer_share_submissions SET customer_id = @keepId, customer_name = @keeperName WHERE customer_id = @mergeId`,
   `UPDATE loyalty_point_adjustments SET customer_id = @keepId WHERE customer_id = @mergeId`,
@@ -95,7 +95,7 @@ run(`INSERT INTO fees (fee_type, amount_usd, amount_khr, fee_date, delivery_cont
 // Run the repoints exactly as the merge handler does, then delete the losers
 // (as the handler does) to prove nothing dangles afterward.
 // --------------------------------------------------------------------------
-const custParams = { keepId: 1, mergeId: 2, keeperName: 'Keeper Co', keeperPhone: '012 111 111', keeperAddress: 'Keeper address', mergedName: 'Loser Co', mergedNameLower: 'loser co' }
+const custParams = { keepId: 1, mergeId: 2, keeperName: 'Keeper Co', mergedName: 'Loser Co', mergedNameLower: 'loser co' }
 const supParams = { keepId: 11, mergeId: 22, keeperName: 'KeepSup', mergedName: 'LoseSup', mergedNameLower: 'losesup' }
 const delParams = { keepId: 31, mergeId: 32, keeperName: 'KeepDrv' }
 assert.throws(() => db.prepare('UPDATE products SET stock_quantity=stock_quantity+1').run(), /stock_transaction_required/)
@@ -119,7 +119,7 @@ check('customer merge moves sales/returns/shares/loyalty to the survivor', () =>
   assert.strictEqual(count(`SELECT COUNT(*) n FROM loyalty_point_adjustments WHERE customer_id = 2`), 0)
   assert.strictEqual(count(`SELECT COUNT(*) n FROM loyalty_point_adjustments WHERE customer_id = 1`), 1)
   const sale = one(`SELECT customer_name, customer_phone, customer_address FROM sales WHERE customer_id = 1`)
-  assert.deepStrictEqual([sale.customer_name, sale.customer_phone, sale.customer_address], ['Keeper Co', '012 111 111', 'Keeper address'], 'sale display snapshot did not follow stable customer id')
+  assert.deepStrictEqual([sale.customer_name, sale.customer_phone, sale.customer_address], ['Loser Co', '012 222 222', 'Loser address'], 'the sale keeps the name, phone and address it was made with (owner, 27 Dec 2026)')
   assert.strictEqual(one(`SELECT customer_name FROM returns WHERE customer_id = 1`).customer_name, 'Keeper Co', 'return customer snapshot stayed stale')
   assert.strictEqual(one(`SELECT customer_name FROM customer_share_submissions WHERE customer_id = 1`).customer_name, 'Keeper Co', 'share snapshot stayed stale')
 })

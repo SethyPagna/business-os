@@ -40,7 +40,7 @@ import {
   type ContactDuplicateCreateSeparateDecision,
   type ContactDuplicateCandidateSnapshot,
 } from '../lib/contactDuplicates'
-import { contactDisplayAddress, type ContactOptionMode } from '../lib/contactOptions'
+import type { ContactOptionMode } from '../lib/contactOptions'
 import { canonicalizePhone } from '../lib/phone'
 import { normalizeMembershipNumber, withMintedMembershipNumber } from '../lib/membershipNumber'
 import { revokePortalSessionsForAccount } from '../lib/portalSession'
@@ -2124,12 +2124,6 @@ function registerContactRoutes(config: ContactConfig) {
     // products disagreeing. D1 batch is transactional and fails loudly.
     // Immutable audit/event rows are deliberately not rewritten here.
     const snapshotCarry = !nameChanged || renameScope === 'carry' || !renameChoiceRequired
-    const phoneChanged = config.table === 'customers'
-      && Object.prototype.hasOwnProperty.call(payload, 'phone')
-      && String(current.phone || '') !== String(payload.phone || '')
-    const addressChanged = config.table === 'customers'
-      && Object.prototype.hasOwnProperty.call(payload, 'address')
-      && String(current.address || '') !== String(payload.address || '')
     const statements: Array<{ sql: string; params: Record<string, unknown> }> = []
     if (config.table === 'customers') statements.push(anonymousCustomerGuardStatement(id))
     if (duplicateGuard) statements.push(duplicateGuard)
@@ -2152,29 +2146,17 @@ function registerContactRoutes(config: ContactConfig) {
       statements.push(contactUpdate)
     }
 
-    // A till or sale edit is record-only for phone and address, like its rename: the
-    // edit shows on the sale's records and in the audit log, and no other sale's
-    // saved phone or address is rewritten.
-    const carryContactSnapshot = !source && (phoneChanged || addressChanged)
-    if ((nameChanged && snapshotCarry) || carryContactSnapshot) {
+    // A sale keeps the name, phone and address it was made with (owner, 27 Dec 2026); it stays linked by customer_id.
+    if (nameChanged && snapshotCarry) {
       if (config.table === 'customers') {
-        const customerPhone = Object.prototype.hasOwnProperty.call(payload, 'phone') ? payload.phone : current.phone
-        // N21: sales carry the DISPLAY address, not the Contact Options JSON
-        // the customers.address column holds -- the customer row itself keeps
-        // the full options set, which is what the Customers page edits.
-        const customerAddress = contactDisplayAddress(Object.prototype.hasOwnProperty.call(payload, 'address') ? payload.address : current.address) || null
-        const snapshotName = nameChanged && !snapshotCarry ? current.name : name
         statements.push(
-          source
-            ? { sql: `UPDATE sales SET customer_name = @name WHERE customer_id = @id`, params: { id, name: snapshotName } }
-            : { sql: `UPDATE sales SET customer_name = @name, customer_phone = @phone, customer_address = @address WHERE customer_id = @id`, params: { id, name: snapshotName, phone: customerPhone ?? null, address: customerAddress ?? null } },
-          { sql: `UPDATE returns SET customer_name = @name WHERE customer_id = @id`, params: { id, name: snapshotName } },
-          { sql: `UPDATE customer_share_submissions SET customer_name = @name WHERE customer_id = @id`, params: { id, name: snapshotName } },
+          { sql: `UPDATE returns SET customer_name = @name WHERE customer_id = @id`, params: { id, name } },
+          { sql: `UPDATE customer_share_submissions SET customer_name = @name WHERE customer_id = @id`, params: { id, name } },
         )
-        if (snapshotCarry && await hasTable(db, 'customer_receivables')) {
-          statements.push({ sql: `UPDATE customer_receivables SET customer_name = @name WHERE customer_id = @id`, params: { id, name: snapshotName } })
+        if (await hasTable(db, 'customer_receivables')) {
+          statements.push({ sql: `UPDATE customer_receivables SET customer_name = @name WHERE customer_id = @id`, params: { id, name } })
         }
-      } else if (config.table === 'suppliers' && nameChanged && snapshotCarry) {
+      } else if (config.table === 'suppliers') {
         const fromName = String(current.name || '').trim()
         // Name-only legacy rows have no stable supplier id. Carry only an
         // exact normalized old value; never use LIKE/fuzzy matching.
@@ -2190,7 +2172,10 @@ function registerContactRoutes(config: ContactConfig) {
             { sql: `UPDATE supplier_invoices SET supplier_name = @name WHERE supplier_id IS NULL AND lower(trim(COALESCE(supplier_name, ''))) = @from`, params: { name, from: fromName.toLowerCase() } },
           )
         }
-      } else if (config.table === 'delivery_contacts' && nameChanged) {
+        statements.push(buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'rename', 'supplier_cascade', id, {
+          from: fromName, to: name, scope: 'linked_live_records', historical_snapshots_preserved: true,
+        }))
+      } else if (config.table === 'delivery_contacts') {
         statements.push({ sql: `UPDATE sales SET delivery_contact_name = @name WHERE delivery_contact_id = @id`, params: { id, name } })
       }
     }
@@ -2209,12 +2194,8 @@ function registerContactRoutes(config: ContactConfig) {
         duplicate_candidate_fingerprint: duplicateDecision.decision.fingerprint,
       } : {}),
     }
-    // A till or sale edit is recorded in the same batch as the change, so it cannot
-    // land without its audit row. A source edit never mints a membership number
-    // (membership_number is not a sales column), so the diff is known before the batch.
-    const updateAuditInBatch = source
-      ? buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'update', config.entity, id, updateAuditDetails, changedFields(current, payload, { keys: contactDiffKeys }))
-      : null
+    // Recorded in the same batch as the change, so no edit lands without its old and new values.
+    const historyStatement = () => buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'update', config.entity, id, updateAuditDetails, changedFields(current, payload, { keys: contactDiffKeys }))
     let recordedOnSale = false
     if (source?.kind === 'sale' && source.saleId) {
       const saleRecord = buildCustomerDetailsSaleEvent({
@@ -2231,9 +2212,9 @@ function registerContactRoutes(config: ContactConfig) {
         recordedOnSale = true
       }
     }
-    if (updateAuditInBatch) statements.push(updateAuditInBatch)
-    // The contact UPDATE built above carries `payload` as its params, so a
-    // deferred mint (mintMembership) has to refresh them before the batch
+    const historyIndex = statements.push(historyStatement()) - 1
+    // The contact UPDATE built above carries `payload` as its params (and the history row
+    // its new values), so a deferred mint (mintMembership) has to refresh them before the batch
     // runs: withMintedMembershipNumber re-mints and calls back on a lost
     // UNIQUE race, and the retry must write the NEW number, not the one it
     // just lost. Same one retry story as the POST route above.
@@ -2242,9 +2223,10 @@ function registerContactRoutes(config: ContactConfig) {
         await withMintedMembershipNumber(db, async (membershipNumber) => {
           payload.membership_number = membershipNumber
           if (contactUpdate) contactUpdate.params = { ...payload, id }
-          if (statements.length) await db.batch(statements)
+          statements[historyIndex] = historyStatement()
+          await db.batch(statements)
         })
-      } else if (statements.length) {
+      } else {
         await db.batch(statements)
       }
     } catch (error) {
@@ -2261,19 +2243,6 @@ function registerContactRoutes(config: ContactConfig) {
         }
       }
       throw error
-    }
-    if (config.table === 'suppliers' && nameChanged && snapshotCarry) {
-      await audit(c.env, user?.id ?? null, actorSnapshot(user), 'rename', 'supplier_cascade', id, {
-        from: String(current.name || '').trim(),
-        to: name,
-        scope: 'linked_live_records',
-        historical_snapshots_preserved: true,
-      })
-    }
-    // Read AFTER the batch so a deferred membership mint records the number
-    // actually written.
-    if (!updateAuditInBatch) {
-      await audit(c.env, user?.id ?? null, actorSnapshot(user), 'update', config.entity, id, updateAuditDetails, changedFields(current, payload, { keys: contactDiffKeys }))
     }
     const updateVersions: string[] = [config.table]
     if (recordedOnSale) updateVersions.push('sales')
@@ -3180,6 +3149,22 @@ app.get('/customers/reports/ar-invoices', async (c) => {
 const PHONE_KEY_SQL = (column: string): string =>
   `ltrim(replace(replace(replace(replace(trim(COALESCE(${column},'')),' ',''),'-',''),'(',''),')',''),'0')`
 
+// True when g.phone_key is an earlier number of customer g.customer_id, or a number of a customer merged into it: a sale keeps
+// the phone it was made with, so such a sale is linked correctly. The numbers are read from the history of the customer (audit_logs).
+const historyJson = (column: string): string => `CASE WHEN json_valid(a.${column}) THEN a.${column} ELSE '{}' END`
+const CUSTOMER_HISTORY_SQL = `audit_logs a ON a.entity = 'customer' AND a.entity_id IN (CAST(family.id AS TEXT), family.id || '.0')`
+const KNOWN_PHONE_SQL = `EXISTS (
+  WITH RECURSIVE family(id, phone) AS (
+    SELECT g.customer_id, NULL
+    UNION
+    SELECT json_extract(m.value, '$.id'), json_extract(m.value, '$.phone')
+    FROM family JOIN ${CUSTOMER_HISTORY_SQL} AND a.action = 'merge' JOIN json_each(${historyJson('old_value')}, '$.members') m
+  )
+  SELECT 1 FROM family LEFT JOIN ${CUSTOMER_HISTORY_SQL}
+  WHERE g.phone_key IN (${PHONE_KEY_SQL('family.phone')}, ${['old_value', 'new_value'].flatMap((column) => ['$.phone', '$.keeper.phone']
+    .map((path) => PHONE_KEY_SQL(`json_extract(${historyJson(column)}, '${path}')`))).join(', ')})
+)`
+
 app.get('/customers/link-conflicts', async (c) => {
   // N5: spend per customer/phone is the same data contacts:financial_history
   // exists to hide from cashiers (see /customers/reports/ar-invoices). A user
@@ -3235,7 +3220,8 @@ app.get('/customers/link-conflicts', async (c) => {
       WHERE ${salePhone} <> '' AND ${salePhone} <> ${custPhone}
       GROUP BY s.customer_id, ${salePhone}
     ) g
-    ${includeDismissed ? '' : `WHERE NOT EXISTS (
+    WHERE NOT ${KNOWN_PHONE_SQL}
+    ${includeDismissed ? '' : `AND NOT EXISTS (
       SELECT 1 FROM contact_duplicate_dismissals d
       WHERE d.contact_table = 'customers' AND d.cluster_type = 'link_mismatch'
         AND d.cluster_value = g.customer_id || '|' || g.phone_key
@@ -3289,7 +3275,8 @@ app.get('/customers/link-conflicts', async (c) => {
         WHERE ${salePhone} <> '' AND ${salePhone} <> ${custPhone}
         GROUP BY s.customer_id, ${salePhone}
       ) g
-      ${includeDismissed ? '' : `WHERE NOT EXISTS (
+      WHERE NOT ${KNOWN_PHONE_SQL}
+      ${includeDismissed ? '' : `AND NOT EXISTS (
         SELECT 1 FROM contact_duplicate_dismissals d
         WHERE d.contact_table = 'customers' AND d.cluster_type = 'link_mismatch'
           AND d.cluster_value = g.customer_id || '|' || g.phone_key

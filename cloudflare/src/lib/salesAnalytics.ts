@@ -4045,9 +4045,10 @@ async function cohortCountsByGroup(env: Env, f: SalesFilters, keyExpr: string): 
   ]))
 }
 
-interface CustomerIdentity { is_new: boolean; gender: string; phone: string }
+interface CustomerIdentity { is_new: boolean; gender: string; phone: string; name: string }
 
-/** The identity three for by=customer. The phone falls back to the snapshot
+/** The identity of a by=customer row: the customer's present name and phone, because
+ *  each sale keeps the ones it was made with. The phone falls back to the snapshot
  *  on the sale, because a walk-in row has no customers record to read. */
 async function customerIdentityByGroup(env: Env, f: SalesFilters, keyExpr: string): Promise<Map<string, CustomerIdentity>> {
   const db = getDb(env)
@@ -4057,7 +4058,8 @@ async function customerIdentityByGroup(env: Env, f: SalesFilters, keyExpr: strin
     SELECT ${keyExpr} AS grp_key,
            MAX(CASE WHEN sales.customer_id IS NOT NULL AND datetime(sales.created_at) = fs.first_at THEN 1 ELSE 0 END) AS is_new,
            MAX(CASE WHEN ${identifiedCustomerExpr('sales.')} IS NULL THEN '' ELSE COALESCE(NULLIF(TRIM(c.gender), ''), '') END) AS gender,
-           MAX(CASE WHEN ${identifiedCustomerExpr('sales.')} IS NULL THEN '' ELSE COALESCE(NULLIF(TRIM(c.phone), ''), NULLIF(TRIM(sales.customer_phone), ''), '') END) AS phone
+           MAX(CASE WHEN ${identifiedCustomerExpr('sales.')} IS NULL THEN '' ELSE COALESCE(NULLIF(TRIM(c.phone), ''), NULLIF(TRIM(sales.customer_phone), ''), '') END) AS phone,
+           MAX(CASE WHEN ${identifiedCustomerExpr('sales.')} IS NULL THEN '' ELSE COALESCE(TRIM(c.name), '') END) AS name
     FROM sales
     LEFT JOIN first_sale fs ON fs.customer_id = sales.customer_id
     LEFT JOIN customers c ON c.id = sales.customer_id
@@ -4066,7 +4068,7 @@ async function customerIdentityByGroup(env: Env, f: SalesFilters, keyExpr: strin
   `).all<Record<string, unknown>>(params)
   return new Map((rows || []).map((r) => [
     r.grp_key == null ? '' : String(r.grp_key),
-    { is_new: num(r.is_new) === 1, gender: String(r.gender || ''), phone: String(r.phone || '') },
+    { is_new: num(r.is_new) === 1, gender: String(r.gender || ''), phone: String(r.phone || ''), name: String(r.name || '') },
   ]))
 }
 
@@ -4107,8 +4109,8 @@ function salesGroupExprs(alias: string, groupBy: SalesGroupKey): { key: string; 
   const created = `${a}created_at`
   switch (groupBy) {
     case 'customer':
-      // The customer id is the identity (a rename cascades to customer_name
-      // snapshots); legacy sales without an id fall back to the name.
+      // The customer id is the identity: a sale keeps the name it was made
+      // with, so the label shown is the present name (customerIdentityByGroup).
       return {
         key: `CASE WHEN ${identifiedCustomerExpr(a)} IS NOT NULL THEN 'id:' || ${a}customer_id ELSE 'general' END`,
         label: `MAX(CASE WHEN ${identifiedCustomerExpr(a)} IS NULL THEN '' ELSE COALESCE(NULLIF(trim(${a}customer_name), ''), '') END)`,
@@ -4192,7 +4194,10 @@ export async function getSalesGroupedReport(
   const joined = salesGroupExprs('s', groupBy)
   if (groupBy === 'customer') {
     const extra = await customerIdentityByGroup(env, f, level.key)
-    for (const row of rows) { const hit = extra.get(row.key) || { is_new: false, gender: '', phone: '' }; Object.assign(row, hit) }
+    for (const row of rows) {
+      const { name, ...identity } = extra.get(row.key) || { is_new: false, gender: '', phone: '', name: '' }
+      Object.assign(row, identity, name ? { label: name } : {})
+    }
   } else if (groupBy === 'cashier') {
     const extra = await cohortCountsByGroup(env, f, level.key)
     for (const row of rows) Object.assign(row, extra.get(row.key) || { new_customer_count: 0, return_customer_count: 0, unregistered_count: 0, paid_tx_count: 0 })

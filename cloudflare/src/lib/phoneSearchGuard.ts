@@ -354,13 +354,14 @@ function digitsEqualProbe(value: unknown, probe: Extract<PhoneProbe, { kind: 'fu
  * Reports > Sales search (routes/reports.ts), a filter over the report's rows in JS (the matcher is built once per request). `search` is trimmed and lower-cased. A holder
  * matches any text field or the phone by substring, as before (and a whole number in any format). Without the permission the customer's name and
  * phone are searched as stored too; a receipt, cashier, branch or payment text that is itself a number counts as empty.
+ * `linkedSaleIds` (salesOfMatchingCustomers) are the sales whose customer matches by the present name or phone.
  */
-export function salesReportSearchMatcher(search: string, access: PhoneSearchAccess): (row: Record<string, unknown>) => boolean {
+export function salesReportSearchMatcher(search: string, access: PhoneSearchAccess, linkedSaleIds: ReadonlySet<number> = new Set()): (row: Record<string, unknown>) => boolean {
   if (!search) return () => true
   const probe = phoneProbeOf(search)
   const text = (row: Record<string, unknown>, key: string): string => String(row[key] || '').toLowerCase()
   const whole = (row: Record<string, unknown>): boolean => probe.kind === 'full' && (digitsEqualProbe(row.customer_phone, probe) || digitsEqualProbe(row.customer, probe))
-  const customer = (row: Record<string, unknown>): boolean => SALES_REPORT_CUSTOMER_KEYS.some((key) => text(row, key).includes(search))
+  const customer = (row: Record<string, unknown>): boolean => linkedSaleIds.has(Number(row.id)) || SALES_REPORT_CUSTOMER_KEYS.some((key) => text(row, key).includes(search))
   if (access.fullPhone) return (row) => whole(row) || customer(row) || SALES_REPORT_TEXT_KEYS.some((key) => text(row, key).includes(search))
   // Each other key is read through the projection's rule for that key (restrictedTextOf): a cashier that is a number reads as empty.
   return (row) => whole(row) || customer(row) || SALES_REPORT_TEXT_KEYS.some((key) => restrictedTextOf(key, row[key] || '').toLowerCase().includes(search))

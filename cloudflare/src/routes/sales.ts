@@ -6064,6 +6064,8 @@ function buildSalesSearchWhere(query: Record<string, string>, params: Record<str
     "COALESCE(s.cashier_name, '')", "COALESCE(s.customer_name, '')", "COALESCE(s.customer_phone, '')",
     "COALESCE(s.branch_name, '')", "COALESCE(s.payment_method, '')", "COALESCE(s.notes, '')",
     "COALESCE(c.membership_number, '')",
+    // A sale keeps the customer's name and phone it was made with; the present ones find it through the link.
+    "COALESCE(c.name, '')", "COALESCE(c.phone, '')",
   ])
   // A digit word of an account without the grant reads the customer's name and phone as stored (a customer is found by part of their number)
   // and every other column through the projection's own rule (restrictedColumnSql): a note, cashier or branch that is itself a number
@@ -6071,6 +6073,7 @@ function buildSalesSearchWhere(query: Record<string, string>, params: Record<str
   const flatHaystackWithoutPhones = concatBalanced([
     ...restrictedHaystackParts(['s.receipt_number', 's.legacy_receipt_number', 's.cashier_name', 's.branch_name', 's.payment_method', 's.notes', 'c.membership_number']),
     customerNameLookupSql('s.customer_name'), customerPhoneLookupSql('s.customer_phone'),
+    customerNameLookupSql('c.name'), customerPhoneLookupSql('c.phone'),
   ])
   let usesRestrictedHaystack = false
   const itemHaystack = concatBalanced([
@@ -6117,9 +6120,9 @@ function buildSalesSearchWhere(query: Record<string, string>, params: Record<str
   const combined = groupClauses.length > 1 ? groupClauses.map((c) => `(${c})`).join(joiner) : groupClauses[0]
   const searched = usesRestrictedHaystack ? restrictedSearchScope(combined, flatHaystackWithoutPhones) : combined
   if (probe.kind !== 'full') return searched
-  const whole = fullPhoneColumnClause("COALESCE(s.customer_phone, '')", probe, 'salesPhoneDigits')
-  Object.assign(params, whole.params)
-  return `(${searched} OR ${whole.sql})`
+  const [onSale, present] = ['s.customer_phone', 'c.phone'].map((column) => fullPhoneColumnClause(`COALESCE(${column}, '')`, probe, 'salesPhoneDigits'))
+  Object.assign(params, onSale.params)
+  return `(${searched} OR ${onSale.sql} OR ${present.sql})`
 }
 
 // GET /api/sales -- the real list/history/receipt-lookup endpoint (there is
@@ -6216,6 +6219,7 @@ app.get('/', async (c) => {
       SELECT s.*,
         CASE WHEN COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE c.membership_number END AS customer_membership_number,
         COALESCE(c.is_anonymous,0) AS customer_is_anonymous,
+        CASE WHEN COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE c.phone END AS customer_present_phone,
         dc.name AS linked_driver_name, dc.phone AS linked_driver_phone,
         CASE WHEN COALESCE(s.sale_status,'completed')='awaiting_payment'
           AND COALESCE((

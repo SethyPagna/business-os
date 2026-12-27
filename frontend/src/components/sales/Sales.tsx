@@ -183,6 +183,7 @@ interface SaleRecord extends Record<string, unknown> {
   customer_name?: string
   customer_membership_number?: string
   customer_phone?: string
+  customer_present_phone?: string | null
   customer_address?: string
   delivery_contact_id?: number | null
   delivery_contact_name?: string | null

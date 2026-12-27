@@ -6,7 +6,7 @@ const Database = require('better-sqlite3')
 const root = path.join(__dirname, '..')
 const sql = new Database(':memory:')
 sql.exec(`
-CREATE TABLE customers(id INTEGER PRIMARY KEY, is_anonymous INTEGER DEFAULT 0);
+CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, phone TEXT, is_anonymous INTEGER DEFAULT 0);
 CREATE TABLE sales(id INTEGER PRIMARY KEY, created_at TEXT, sale_status TEXT, branch_id INTEGER, branch_name TEXT,
  cashier_name TEXT, cashier_id INTEGER, customer_id INTEGER, customer_name TEXT, customer_phone TEXT, receipt_number TEXT, payment_method TEXT,
  subtotal_usd REAL, discount_usd REAL DEFAULT 0, membership_discount_usd REAL DEFAULT 0, tax_usd REAL DEFAULT 0,
@@ -235,7 +235,7 @@ async function overview(query='',scope='all'){const res=await app.request('http:
  assert.equal(canonical.unvalued_tx_count,2,'the held-out receipts are counted rather than hidden -- R5 and the header-less id 99 inserted above')
  assert.equal(canonical.unvalued_cost_usd,45)
  await assertCanonical()
- sql.exec("INSERT INTO customers VALUES(101,1),(102,0); UPDATE sales SET customer_id=101,customer_name='Old shared name' WHERE id=1; UPDATE sales SET customer_id=102,customer_name='General' WHERE id=2; UPDATE returns SET customer_id=101 WHERE id=1")
+ sql.exec("INSERT INTO customers(id,is_anonymous) VALUES(101,1),(102,0); UPDATE sales SET customer_id=101,customer_name='Old shared name' WHERE id=1; UPDATE sales SET customer_id=102,customer_name='General' WHERE id=2; UPDATE returns SET customer_id=101 WHERE id=1")
  const identities=(await get('sales','')).body.rows
  assert.equal(identities.find(r=>r.id===1).customer,'')
  assert.equal(identities.find(r=>r.id===1).customer_phone,'0123')

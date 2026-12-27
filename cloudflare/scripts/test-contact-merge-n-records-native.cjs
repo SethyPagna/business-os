@@ -291,9 +291,9 @@ async function main() {
     const keeper = one(raw, 'SELECT name, phone, phone_normalized, email, address, gender FROM customers WHERE id = 1')
     assert.deepEqual(keeper, { name: 'Dara', phone: '012 111 111', phone_normalized: '012111111', email: 'dara@example.invalid', address: 'Street 3', gender: 'male' })
     assert.deepEqual(rows(raw, 'SELECT id, customer_id, customer_name, customer_phone, customer_address FROM sales ORDER BY id'), [
-      { id: 11, customer_id: 1, customer_name: 'Dara', customer_phone: '012 111 111', customer_address: 'Street 3' },
-      { id: 12, customer_id: 1, customer_name: 'Dara', customer_phone: '012 111 111', customer_address: 'Street 3' },
-      { id: 13, customer_id: 1, customer_name: 'Dara', customer_phone: '012 111 111', customer_address: 'Street 3' },
+      { id: 11, customer_id: 1, customer_name: 'Dara Sok', customer_phone: '012 222 222', customer_address: null },
+      { id: 12, customer_id: 1, customer_name: 'Sok Dara', customer_phone: '012 333 333', customer_address: null },
+      { id: 13, customer_id: 1, customer_name: 'Dara', customer_phone: '012 111 111', customer_address: null },
       { id: 14, customer_id: 4, customer_name: 'Bystander', customer_phone: '012 444 444', customer_address: null },
     ])
     assert.deepEqual(rows(raw, 'SELECT id, customer_id, customer_name FROM returns ORDER BY id'), [{ id: 21, customer_id: 1, customer_name: 'Dara' }, { id: 22, customer_id: 1, customer_name: 'Dara' }])
