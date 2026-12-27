@@ -63,7 +63,7 @@ async function scenario(options: { receipt?: boolean; ref?: Map<string, string> 
     setReceiptQueue: (update: (previous: unknown[]) => unknown[]) => { recorded = update([]) }, closeOrder: () => {}, loadCatalogData: () => {}, POS_CHECKOUT_SYNC_SOURCE: 'pos',
     active: activeOrder, ordersRef: { current: [activeOrder] },
   }
-  const source = `${extract(posSource, 'releaseCashShiftRefusal')}\n${extract(posSource, 'handleCheckout')}`
+  const source = `${extract(posSource, 'releaseCashShiftRefusal')}\n${extract(posSource, 'keepChangedOrder')}\n${extract(posSource, 'handleCheckout')}`
   const { handleCheckout } = evaluate(source, ['handleCheckout'], shared)
   return { handleCheckout, ref, notes, events, get orders() { return orders }, get lookedUp() { return lookedUp }, get dispatched() { return dispatched }, get recorded() { return recorded } }
 }

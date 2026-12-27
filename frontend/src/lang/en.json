@@ -5248,6 +5248,7 @@
   "pos_change_should_be": "Change should be {due}, not {typed}.",
   "pos_order_changed_elsewhere": "This order was changed in another tab. Check it, then press again.",
   "pos_order_finished_elsewhere": "This order is already finished in another tab.",
+  "pos_earlier_press_saved": "An earlier press already saved receipt {number}. Compare it with this order before you sell again.",
   "pos_ask_remove_order": "Remove {order} and its products?",
   "pos_ask_clear_order": "Remove all products from {order}?",
   "pos_customer_gone": "{name} is no longer in Customers and was taken off this order.",

@@ -13,6 +13,27 @@ export function newSaleRequestId(): string {
     : `sale_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
 }
 
+const nameOf = (value: unknown) => String(value ?? '').trim()
+
+/** How many pieces of each product: one product on two lines, or in another order, is the same. The product is read as the server reads it. */
+function piecesOf(lines: unknown): string {
+  const pieces = new Map<number, number>()
+  for (const line of Array.isArray(lines) ? lines as Record<string, unknown>[] : []) {
+    const product = Number(line.product_id || line.id)
+    pieces.set(product, (pieces.get(product) ?? 0) + Number(line.quantity))
+  }
+  return JSON.stringify([...pieces].map(([id, count]) => [id, Math.round(count * 1e6)]).sort((a, b) => a[0] - b[0]))
+}
+
+/** Whether a saved sale is the one that was sent: the same customer, the same pieces of the same products, the same total. The server answers a number it knows
+ *  with the sale it saved under it, and never looks whether the order was changed since that press. */
+export function savedSaleIsSent(saved: Record<string, unknown>, sent: Record<string, unknown>): boolean {
+  const customer = Number(sent.customer_id) || 0
+  const sameCustomer = customer ? Number(saved.customer_id) === customer : !saved.customer_id && nameOf(saved.customer_name) === nameOf(sent.customer_name)
+  const difference = Number(saved.total_usd) - Number(sent.total_usd)
+  return sameCustomer && piecesOf(saved.items) === piecesOf(sent.items) && !(Math.abs(difference) >= 0.005)
+}
+
 /** The orders the other tab saved. While this tab waits for an answer, the order it has sent stays as this tab has it, also when the other tab no longer lists it. */
 export function ordersFromOtherTab<T extends TabOrder>(mine: readonly T[], theirs: readonly T[], sending: boolean): T[] {
   const sent = sending ? mine.filter((order) => order.checkoutRequestId) : []
