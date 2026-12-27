@@ -54,6 +54,7 @@ import { createBulkDeleteJob, getBulkDeleteJob, reapStalledBulkDeleteJobs, type 
 import { bumpVersion, bumpVersions, getVersionWithFallback, getVersionsWithFallback } from '../lib/cache'
 import { cacheIdentity } from '../lib/cache'
 import { cachedPhoneJson } from '../lib/phoneCache'
+import { projectPhones } from '../lib/phoneAccess'
 import { bodyHasMaskedPhone, isMaskedPhoneInputError, MASKED_PHONE_CODE, MASKED_PHONE_MESSAGE, resolveAddressInput, resolvePhoneInput, storedPhonesOf } from '../lib/phoneWriteGuard'
 import { isMaskedPhone } from '../lib/phoneMask'
 import { localDateAtOrAfter, localDateAtOrBefore, localDateExpr, localDateOf } from '../lib/businessDateWindow'
@@ -1149,6 +1150,13 @@ function stockInBranchSql(column: string, raw: unknown, params: Record<string, u
   return ids === null ? null : anyOfSql(column, 'branchId', [...new Set(ids)], params)
 }
 
+const CONTACT_EXPORT_PAGE_MAX = 500
+const CONTACT_EXPORT_COLUMNS: Record<ContactConfig['table'], string> = {
+  customers: 'id, name, membership_number, phone, email, gender, address, notes, created_at',
+  suppliers: 'id, name, phone, email, company, contact_person, address, gender, notes, created_at',
+  delivery_contacts: 'id, name, phone, area, address, gender, notes, created_at',
+}
+
 // The WHERE of a contact list and of its export. `baseWhere` also constrains the year facet; `where` adds the chosen year or month.
 function contactListFilter(table: ContactConfig['table'], query: Record<string, string>, idClause: string | null) {
   const baseWhere: string[] = []
@@ -1369,6 +1377,42 @@ function registerContactRoutes(config: ContactConfig) {
       return { items: (await withPoints(items || [])), total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)), availableYears }
     }, cacheIdentity(c))
     return c.json(payload)
+  })
+
+  // The export of the page: every row the list's filters match, walked by id so it can never stop at the page on screen. No points, portal
+  // account or year list, and not cached. `total` comes with the first answer only.
+  app.get(`${config.path}/export`, async (c) => {
+    const user = c.get('user')
+    if (getActionTier(user, 'contacts', 'export') !== 'full') return c.json({ error: 'You do not have permission to perform this action' }, 403)
+    const query = c.req.query()
+    const whole = /^\d+$/
+    const after = query.after === undefined ? null : whole.test(query.after) ? Number(query.after) : NaN
+    const limit = query.limit === undefined ? CONTACT_EXPORT_PAGE_MAX : whole.test(query.limit) ? Number(query.limit) : NaN
+    if (Number.isNaN(after) || !(limit >= 1 && limit <= CONTACT_EXPORT_PAGE_MAX)) {
+      return c.json({ error: `after must be a whole number and limit 1 to ${CONTACT_EXPORT_PAGE_MAX}.` }, 400)
+    }
+    let filter: ReturnType<typeof contactListFilter>
+    try {
+      filter = contactListFilter(config.table, query, null)
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error
+      return c.json({ error: error.message }, 400)
+    }
+    const { where, params } = filter
+    const db = getDb(c.env)
+    const [rows, count] = await Promise.all([
+      db.prepare(`SELECT ${CONTACT_EXPORT_COLUMNS[config.table]} FROM ${config.table} WHERE ${[...where, 'id > @after'].join(' AND ')} ORDER BY id LIMIT @limit`)
+        .all<Record<string, unknown>>({ ...params, after: after ?? 0, limit: limit + 1 }),
+      after == null
+        ? db.prepare(`SELECT COUNT(*) AS count FROM ${config.table} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`).get<{ count: number }>(params)
+        : null,
+    ])
+    const items = (rows || []).slice(0, limit)
+    return c.json({
+      items: projectPhones(items, user),
+      next_after: (rows || []).length > limit ? Number(items[items.length - 1].id) : null,
+      total: count ? Number(count.count) || 0 : null,
+    })
   })
 
   // Exact, read-only rename preview. Stable ids define the live links; audit
