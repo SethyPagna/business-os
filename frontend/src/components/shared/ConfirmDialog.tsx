@@ -56,8 +56,7 @@ type ConfirmDialogProps = {
    * Enter or a scanner's trailing Enter cannot confirm a delete. Opt-in
    * because a dialog that carries its own input (a required reason) must keep
    * focus and Enter in that field.
-   * useConfirmDialog turns it on and answers Escape itself: this file sits in
-   * app-shared, which the public catalog loads.
+   * useConfirmDialog turns it on.
    */
   keyboard?: boolean
   onConfirm: () => void
@@ -101,6 +100,7 @@ export default function ConfirmDialog({
       size="sm"
       layer={resolvedLayer}
       closeDisabled={working}
+      question
       unsavedChanges="read-only">
       <div className="space-y-4 text-sm text-gray-700 dark:text-gray-300">
         {danger ? (

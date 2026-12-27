@@ -40,6 +40,11 @@ type ModalProps = {
   closeDisabled?: boolean
   /** Opt in to the dialog keyboard contract (useDialogKeyboard): focus in/out, Tab trap, Escape through the guard. */
   keyboard?: boolean
+  /**
+   * A yes/no or which-way question: no X beside its own Cancel or Back, and
+   * Escape or a tap outside answer as `onClose`, ahead of the window under it.
+   */
+  question?: boolean
   wide?: boolean
   size?: ModalSize
   // Lets the operator drag the modal window around by its header -- added
@@ -73,7 +78,7 @@ type ModalProps = {
   unsavedChanges: UnsavedChangesDeclaration
 }
 
-export default function Modal({ title, onClose, children, wide, size, draggable, headerExtra, onMinimize, closeAffordance = 'visible', closeDisabled = false, keyboard = false, layer = 'default', bare = false, unsavedChanges }: ModalProps) {
+export default function Modal({ title, onClose, children, wide, size, draggable, headerExtra, onMinimize, closeAffordance = 'visible', closeDisabled = false, keyboard = false, question = false, layer = 'default', bare = false, unsavedChanges }: ModalProps) {
   const titleId = useId()
   const { t } = useApp()
   const tr = (key: string, fallback: string): string => {
@@ -97,10 +102,12 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
 
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   // The X stands above the window's corner (owner, 27 Dec). A window that can be dragged keeps it inside: dragged to the top, it would leave the screen.
-  const closeAbove = closeAffordance === 'visible' && !draggable && !bare
+  const showClose = closeAffordance === 'visible' && !question
+  const closeAbove = showClose && !draggable && !bare
+  const pressedOutsideRef = useRef(false)
   const dragRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null)
   const panelRef = useRef<HTMLDivElement>(null)
-  useDialogKeyboard(panelRef, { enabled: keyboard, promptOpen: closeGuard.promptOpen, onEscape: requestClose, onPromptEscape: closeGuard.dismissPrompt })
+  useDialogKeyboard(panelRef, { enabled: keyboard || question, question, trap: keyboard, promptOpen: closeGuard.promptOpen, onEscape: requestClose, onPromptEscape: closeGuard.dismissPrompt })
   // Keep the whole panel inside the visible viewport whenever it fits. The
   // former 48px "still grabbable" rule allowed almost the entire analytics
   // dialog to be dragged beyond an iPhone edge.
@@ -189,6 +196,12 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
+      onPointerDown={question ? (event) => { pressedOutsideRef.current = event.target === event.currentTarget } : undefined}
+      onClick={question ? (event) => {
+        if (event.target !== event.currentTarget) return
+        event.stopPropagation()
+        if (pressedOutsideRef.current) requestClose()
+      } : undefined}
     >
       <div
         ref={panelRef}
@@ -208,7 +221,7 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
               left its hit area 2 px over a neighbouring header control such as Minimize. 8 px clears it by 2 px. */}
           <div className="flex shrink-0 items-center gap-2">
           {headerExtra}
-          {closeAffordance === 'visible' ? (
+          {showClose ? (
             <button
               type="button"
               onClick={requestClose}

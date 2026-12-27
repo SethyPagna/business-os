@@ -196,18 +196,6 @@ export default function ReviewQueue() {
   useEffect(() => {
     if (!isActive) { setRejectDraft(null); setMergeDraft(null) }
   }, [isActive])
-  useEffect(() => {
-    if (!rejectOpen && !mergeOpen) return undefined
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      setRejectDraft(null)
-      setMergeDraft(null)
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [rejectOpen, mergeOpen])
-
   // N12: the server (POST /review/:id/approve) refuses self-approval and a reviewer
   // without Full access to the request's section, with these codes. Mirrored here so the
   // Approve button is not offered where the answer is known, and so a refusal that does

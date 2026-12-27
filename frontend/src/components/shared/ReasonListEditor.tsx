@@ -72,18 +72,6 @@ export function useAskConfirm(tr: Translate) {
     setPending(next)
   }), [])
   useEffect(() => () => { pendingRef.current?.resolve(false); pendingRef.current = null }, [])
-  // Escape answers no here rather than closing the manager beneath.
-  const open = pending !== null
-  useEffect(() => {
-    if (!open) return undefined
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      settle(false)
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [open, settle])
   const confirmDialog = pending ? (
     <ConfirmDialog
       title={pending.title}

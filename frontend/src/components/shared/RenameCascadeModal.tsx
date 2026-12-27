@@ -1,5 +1,7 @@
+import { useRef } from 'react'
 import type { RenameImpact } from '../../api/renameCascadeTransport.ts'
 import { createPortal } from 'react-dom'
+import { useDialogKeyboard } from './useDialogKeyboard.ts'
 
 // D6: the before -> after rename dialog. Shows what the rename touches
 // (real counts from /api/products/rename-impact) and asks what happens to
@@ -67,6 +69,9 @@ export default function RenameCascadeModal({
   t: (key: string, fallback?: string) => string
   onChoose: (choice: RenameCascadeChoice) => void
 }) {
+  const panelRef = useRef<HTMLDivElement>(null)
+  const goBack = () => { if (!busy) onChoose('cancel') }
+  useDialogKeyboard(panelRef, { enabled: !!request, question: true, trap: false, promptOpen: false, onEscape: goBack, onPromptEscape: goBack })
   if (!request) return null
   const lines = impactSummary(request.impact, t)
   // z-[1060]: this prompt opens from INSIDE the shared Modal portal (ProductForm,
@@ -76,7 +81,7 @@ export default function RenameCascadeModal({
   // the Products page looked like "cannot save". One step above the modal
   // layer, still below App.tsx's toasts (z-[1100]) and InfoHint (z-[1200]).
   return createPortal(
-    <div role="dialog" aria-modal="true" className={`fixed inset-0 ${layer === 'nested' ? 'z-[1080]' : 'z-[1060]'} bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4`} onClick={() => !busy && onChoose('cancel')}>
+    <div ref={panelRef} role="dialog" aria-modal="true" className={`fixed inset-0 ${layer === 'nested' ? 'z-[1080]' : 'z-[1060]'} bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4`} onClick={goBack}>
       <div className="max-h-[min(88vh,34rem)] w-full overflow-y-auto rounded-t-2xl bg-white shadow-2xl pb-[env(safe-area-inset-bottom)] dark:bg-gray-800 sm:max-w-md sm:rounded-2xl sm:pb-0 fade-in" onClick={(event) => event.stopPropagation()}>
         <div className="border-b border-gray-200 p-3 dark:border-gray-700">
           <h3 className="font-bold text-gray-900 dark:text-white">{t('rename_cascade_title') || 'Rename — what happens to the rest?'}</h3>

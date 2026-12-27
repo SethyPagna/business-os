@@ -53,7 +53,11 @@ export default function UnsavedChangesPrompt({ guard, items }: { guard: CloseGua
       // inside the prompt -- "Back" included -- would ALSO re-trigger the
       // host's dismissal and the prompt could never be answered. Stopped
       // once, here, so no host has to remember.
-      onClick={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation()
+        // A tap outside answers Back: the typed work stays.
+        if (event.target === event.currentTarget) requestBack()
+      }}
     >
       <div className="w-full max-w-sm rounded-2xl bg-white p-4 shadow-2xl dark:bg-gray-800">
         <div className="flex items-start gap-3">
