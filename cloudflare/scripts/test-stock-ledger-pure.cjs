@@ -314,4 +314,24 @@ assert.equal(cSummaryOut.in_count, 1)
 assert.equal(cSummaryOut.out_count, 4)
 ok(true, 'summary ignores the selected view (In/Out split always visible)')
 
+// ---- M-10 / M-11: rows that take stock out whatever their old kind ------------
+// 9 and 6 units removed by a merge's "Remove the stock" (adjustments stored below zero), then 4 by the September import's
+// kinds. A "Move the stock" merge's own row adds no units beside the receipt it moved.
+insertProduct(9004, 'Removed By Merge', '8800000000045', 6)
+const D = (over) => ({ product_id: 9004, product_name: 'Removed By Merge', branch_id: 1, branch_name: 'Main Store', reason: '', user_name: 'tester', ...over })
+insertMovement(D({ id: 40, movement_type: 'add', quantity: 25, created_at: '2026-09-01 10:00:00' }))
+insertMovement(D({ id: 41, movement_type: 'adjustment', quantity: -9, reason: 'Merged duplicate product "X" (#2) removed -- stock written off', created_at: '2026-09-02 10:00:00' }))
+insertMovement(D({ id: 42, movement_type: 'adjustment', quantity: -6, created_at: '2026-09-03 10:00:00' }))
+insertMovement(D({ id: 43, movement_type: 'reconciliation_remove', quantity: 3, created_at: '2026-09-04 10:00:00' }))
+insertMovement(D({ id: 44, movement_type: 'delete', quantity: 1, created_at: '2026-09-05 10:00:00' }))
+insertMovement(D({ id: 45, movement_type: 'adjustment', quantity: 6, reason: 'Merged duplicate product "Y" (#3) into this product -- merge', created_at: '2026-09-06 10:00:00' }))
+const dRows = runLedger({ productId: 9004 }).items
+assert.deepEqual(dRows.map((r) => [r.id, r.ledger_bucket, r.before_qty, r.after_qty]), [
+  [45, 'in', 6, 6], [44, 'out', 7, 6], [43, 'out', 10, 7], [42, 'out', 16, 10], [41, 'out', 25, 16], [40, 'in', 0, 25],
+])
+assert.deepEqual(runLedger({ productId: 9004, view: 'out' }).items.map((r) => r.id), [44, 43, 42, 41])
+const dSummary = runSummary({ productId: 9004 })
+assert.deepEqual([dSummary.in_count, dSummary.out_count, dSummary.in_qty, dSummary.out_qty], [2, 4, 25, 19])
+ok(true, 'removals by merge and by the old import are Out; a move merge row counts no units')
+
 console.log(`\nAll ${checks} stock-ledger kernel checks passed`)

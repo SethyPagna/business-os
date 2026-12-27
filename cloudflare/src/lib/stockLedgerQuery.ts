@@ -35,6 +35,8 @@ import { STOCK_RECEIPT_MOVEMENT_TYPES, asciiCodeSearch, revertChainOpenSql } fro
 export const LEDGER_OUT_TYPES = [
   'remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out',
   'row_move_out', 'move_out', 'write_off', 'damage_out', 'replacement_out', 'out',
+  // Old kinds of the September 2026 import.
+  'reconciliation_remove', 'delete',
 ] as const
 
 // Part 553: the ledger is now a two-column In / Out split (user, Aug 31:
@@ -136,9 +138,20 @@ export function sessionReplaySql(movement: string): string {
     AND NOT EXISTS (SELECT 1 FROM stock_session_members sm WHERE sm.movement_id = ${movement}.id) THEN 1 ELSE 0 END`
 }
 
-/** A movement's quantity with the direction its type implies (see LEDGER_OUT_TYPES). */
+// Which way a row moved stock: its type, except the two kinds whose stored figure says it, below zero: a merge's "Remove
+// the stock" (adjustment) and the reversal of a damaged intake.
+export function movementIsOutSql(movement: string): string {
+  return `(${movement}.movement_type IN (${OUT_LIST}) OR (${movement}.movement_type IN ('adjustment', 'damage_reversal') AND COALESCE(${movement}.quantity, 0) < 0))`
+}
+
+// The units a row adds to a balance. A "Move the stock" merge's own row adds none: the moved receipts already count them.
+function movementMagnitudeSql(movement: string): string {
+  return `CASE WHEN ${movement}.movement_type = 'adjustment' AND ${movement}.reason LIKE '%) into this product --%' THEN 0 ELSE ABS(COALESCE(${movement}.quantity, 0)) END`
+}
+
+/** A movement's quantity with the direction it implies (movementIsOutSql). */
 export function movementSignedQuantitySql(movement: string): string {
-  return `CASE WHEN ${movement}.movement_type IN (${OUT_LIST}) THEN -ABS(COALESCE(${movement}.quantity, 0)) ELSE ABS(COALESCE(${movement}.quantity, 0)) END`
+  return `CASE WHEN ${movementIsOutSql(movement)} THEN -ABS(COALESCE(${movement}.quantity, 0)) ELSE ${movementMagnitudeSql(movement)} END`
 }
 
 // A movement's INSTANT, for ordering. inventory_movements.created_at is a mix
@@ -471,9 +484,9 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}, options:
   // falls through to 'all'.
   const view: StockLedgerView = filters.view === 'in' || filters.view === 'out' ? filters.view : 'all'
   const viewPredicate = view === 'in'
-    ? `m.movement_type NOT IN (${OUT_LIST})`
+    ? `NOT ${movementIsOutSql('m')}`
     : view === 'out'
-      ? `m.movement_type IN (${OUT_LIST})`
+      ? movementIsOutSql('m')
       : ''
   const whereClauses = viewPredicate ? [...base, viewPredicate] : base
   const whereSql = whereClauses.length ? `WHERE ${whereClauses.join(' AND ')}` : ''
@@ -582,7 +595,7 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}, options:
        FROM inventory_movements mx
        WHERE mx.batch_id = m.batch_id AND mx.movement_type IN (${RECEIPT_LIST})
          AND (mx.reference_id IS NULL OR CAST(mx.reference_id AS TEXT) NOT LIKE 'revert:%')) AS batch_receipt_session_count,
-      CASE WHEN m.movement_type IN (${OUT_LIST}) THEN 'out' ELSE 'in' END AS ledger_bucket,
+      CASE WHEN ${movementIsOutSql('m')} THEN 'out' ELSE 'in' END AS ledger_bucket,
       ${movementTotalDeltaSql('m')} AS total_delta,
       ${movementStockAfterSql('m', 'p')} AS after_qty${cursorSelect}
     FROM page pg
@@ -603,10 +616,10 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}, options:
   // so the supplier/barcode filters resolve identically.
   const summarySql = `
     ${withSets}SELECT
-      SUM(CASE WHEN m.movement_type IN (${OUT_LIST}) THEN 0 ELSE 1 END) AS in_count,
-      SUM(CASE WHEN m.movement_type IN (${OUT_LIST}) THEN 1 ELSE 0 END) AS out_count,
-      SUM(CASE WHEN m.movement_type IN (${OUT_LIST}) THEN 0 ELSE ABS(COALESCE(m.quantity, 0)) END) AS in_qty,
-      SUM(CASE WHEN m.movement_type IN (${OUT_LIST}) THEN ABS(COALESCE(m.quantity, 0)) ELSE 0 END) AS out_qty,
+      SUM(CASE WHEN ${movementIsOutSql('m')} THEN 0 ELSE 1 END) AS in_count,
+      SUM(CASE WHEN ${movementIsOutSql('m')} THEN 1 ELSE 0 END) AS out_count,
+      SUM(CASE WHEN ${movementIsOutSql('m')} THEN 0 ELSE ${movementMagnitudeSql('m')} END) AS in_qty,
+      SUM(CASE WHEN ${movementIsOutSql('m')} THEN ABS(COALESCE(m.quantity, 0)) ELSE 0 END) AS out_qty,
       COUNT(*) AS total${LEDGER_FROM}
     ${baseWhereSql}
   `
@@ -616,10 +629,10 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}, options:
   const joined = /(?<![\w.])[pb]\.\w/.test(baseWhereSql)
   const leanSummarySql = `
     ${withSets}SELECT
-      SUM(CASE WHEN m.movement_type IN (${OUT_LIST}) THEN 0 ELSE 1 END) AS in_count,
-      SUM(CASE WHEN m.movement_type IN (${OUT_LIST}) THEN 1 ELSE 0 END) AS out_count,
-      SUM(CASE WHEN m.movement_type IN (${OUT_LIST}) THEN 0 ELSE ABS(COALESCE(m.quantity, 0)) END) AS in_qty,
-      SUM(CASE WHEN m.movement_type IN (${OUT_LIST}) THEN ABS(COALESCE(m.quantity, 0)) ELSE 0 END) AS out_qty,
+      SUM(CASE WHEN ${movementIsOutSql('m')} THEN 0 ELSE 1 END) AS in_count,
+      SUM(CASE WHEN ${movementIsOutSql('m')} THEN 1 ELSE 0 END) AS out_count,
+      SUM(CASE WHEN ${movementIsOutSql('m')} THEN 0 ELSE ${movementMagnitudeSql('m')} END) AS in_qty,
+      SUM(CASE WHEN ${movementIsOutSql('m')} THEN ABS(COALESCE(m.quantity, 0)) ELSE 0 END) AS out_qty,
       COUNT(m.movement_type) AS typed,
       COUNT(*) AS total${joined ? LEDGER_FROM : MOVEMENT_ONLY_FROM}
     ${baseWhereSql}
