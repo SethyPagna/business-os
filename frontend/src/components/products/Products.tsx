@@ -1894,7 +1894,8 @@ function ProductsFullEditor() {
       case 'supplier': return tr('supplier', 'Supplier')
       case 'brand': return tr('brand', 'Brand')
       case 'low_stock_threshold': return tr('low_stock_threshold', 'Low Stock Alert At')
-      default: return tr(field, field)
+      case 'image_gallery': case 'image_path': return tr('images', 'Images', 'រូបភាព')
+      default: return tr(field, field.replace(/_/g, ' '))
     }
   }, [tr])
   const [zeroQuantityCleanupOpen, setZeroQuantityCleanupOpen] = useState(false)
@@ -2650,7 +2651,7 @@ function ProductsFullEditor() {
               ? tr('product_clash_title', 'Somebody else changed this product', 'មានអ្នកផ្សេងបានប្ដូរផលិតផលនេះ')
               : tr('product_clash_keep_title', 'Keep their values and save the rest?', 'រក្សាតម្លៃរបស់គេ ហើយរក្សាទុកអ្វីដែលនៅសល់?'),
             items: clashes.map((clash) => ({
-              label: t(clash.field) && t(clash.field) !== clash.field ? t(clash.field) : bulkFieldLabel(clash.field),
+              label: bulkFieldLabel(clash.field),
               value: tr('product_clash_values', 'Yours: {mine} · Theirs: {theirs}', 'របស់អ្នក៖ {mine} · របស់គេ៖ {theirs}').replace('{mine}', shown(clash.mine)).replace('{theirs}', shown(clash.theirs)),
             })),
             confirmLabel: keep === 'mine' ? tr('product_clash_mine', 'Save mine', 'រក្សាទុករបស់ខ្ញុំ') : tr('product_clash_theirs', 'Keep theirs', 'រក្សារបស់គេ'),
@@ -4342,7 +4343,9 @@ function ProductsFullEditor() {
     }, only)
     await load(true)
     if (!kept.length) return
-    const list = kept.flatMap((product) => product.changes.map((change) => `${product.name}: ${bulkFieldLabel(change.field)}${change.to === undefined || change.to === null ? '' : ` ${change.to}`}`))
+    const list = kept.flatMap((product) => product.changes.map((change) => change.field === 'removed'
+      ? `${product.name}: ${tr('product_undo_gone', 'removed or merged', 'បានលុប ឬបញ្ចូលគ្នា')}`
+      : `${product.name}: ${bulkFieldLabel(change.field)}${change.to === undefined || change.to === null ? '' : ` ${change.to}`}`))
     notify(tr('product_undo_kept', 'Restored: {done}. Changed by someone else and kept: {list}', 'បានដាក់វិញ៖ {done}។ អ្នកផ្សេងបានប្ដូរ ហើយរក្សាទុក៖ {list}')
       .replace('{done}', String(restored)).replace('{list}', `${list.slice(0, 5).join('; ')}${list.length > 5 ? ` +${list.length - 5}` : ''}`), 'warning')
   }, [bulkFieldLabel, fetchProductsByIds, load, notify, runProductWriteMutation, tr, user?.id, user?.name])

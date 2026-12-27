@@ -97,7 +97,8 @@ function reviewPayload(row: PendingActionRow): Record<string, unknown> {
   try {
     const value = JSON.parse(row.payload_json || '{}')
     if (!value || typeof value !== 'object' || Array.isArray(value) || value.kind === 'product.remove.pending') return {}
-    return Object.fromEntries(Object.entries(value).filter(([key]) => !key.startsWith('_') && key !== 'offline_owner'))
+    // `seen` (the values the requester saw) and `restore` are how the edit is checked, not fields it changes.
+    return Object.fromEntries(Object.entries(value).filter(([key]) => !key.startsWith('_') && !['offline_owner', 'seen', 'restore'].includes(key)))
   } catch { return {} }
 }
 

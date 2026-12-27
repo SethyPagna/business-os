@@ -317,7 +317,11 @@ export async function restoreProductSnapshotFields(
   const results = await Promise.allSettled(targets.map(async (target) => {
     const productId = Number(target?.id || 0)
     const after = writtenById.get(productId)
-    if (!present.has(productId) || !after) return 0
+    if (!after) return 0
+    if (!present.has(productId)) {
+      kept.push({ id: productId, name: String((target as ProductUpdates).name || `#${productId}`), changes: [{ field: 'removed' }] })
+      return 0
+    }
     const payload = buildProductRestorePayload(target, after, deps.buildPayload, only?.(productId))
     if (!payload) return 0
     const response = await deps.updateProduct(productId, payload) as { success?: boolean; error?: string; unchanged?: boolean; kept?: ProductRestoreKept['changes'] } | undefined

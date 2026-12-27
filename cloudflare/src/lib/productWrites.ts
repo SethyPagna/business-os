@@ -217,9 +217,17 @@ const PRODUCT_EDIT_PAIRS = [['category', 'categories'], ['brand', 'brands'], ['i
   ['selling_price_usd', 'selling_price_khr'], ['wholesale_price_usd', 'wholesale_price_khr'],
   ['cost_price_usd', 'purchase_price_usd'], ['cost_price_khr', 'purchase_price_khr']]
 const blankFree = (value: unknown) => value === undefined || value === null ? '' : typeof value === 'boolean' ? Number(value) : typeof value === 'object' ? JSON.stringify(value) : value
-function sameProductValue(left: unknown, right: unknown): boolean {
-  const a = blankFree(left)
-  const b = blankFree(right)
+// As the form states the figure: a sale price is whole cents (rounded up) and empty reads 0; a cost keeps four places, and
+// there empty (unknown) is not 0.
+function asTyped(value: unknown, field: string): unknown {
+  const plain = blankFree(value)
+  if (/^(selling|wholesale)_price_/.test(field)) return Math.ceil(Number(plain || 0) * 100 - 1e-7) / 100
+  if (/^(cost|purchase)_price_/.test(field) && plain !== '' && Number.isFinite(Number(plain))) return Math.round(Number(plain) * 10000) / 10000
+  return plain
+}
+function sameProductValue(left: unknown, right: unknown, field = ''): boolean {
+  const a = asTyped(left, field)
+  const b = asTyped(right, field)
   if (a === b) return true
   // A number against its text; two texts (barcodes with a leading zero) stay as typed.
   return a !== '' && b !== '' && (typeof a === 'number' || typeof b === 'number') && Number(a) === Number(b)
@@ -227,7 +235,7 @@ function sameProductValue(left: unknown, right: unknown): boolean {
 
 /** Drops from `body` what the person did not change, and leaves in body.seen the seen values of what stays. */
 export function keepProductEditChanges(body: Record<string, unknown>, seen: Record<string, unknown>): void {
-  const untouched = (field: string) => !owns(body, field) || (owns(seen, field) && sameProductValue(body[field], seen[field]))
+  const untouched = (field: string) => !owns(body, field) || (owns(seen, field) && sameProductValue(body[field], seen[field], field))
   const paired = new Set(PRODUCT_EDIT_PAIRS.filter((pair) => !pair.every(untouched)).flat())
   const kept: Record<string, unknown> = {}
   for (const field of Object.keys(seen)) {
@@ -259,7 +267,7 @@ export async function productFieldClashes(env: Env, id: number, body: Record<str
   const fields = Object.keys(seen).filter((field) => owns(body, field) && columns.has(field) && isJudgedField(field))
   const current = await storedProductValues(env, id, fields)
   if (!current) return { clashes: [], stored: {} }
-  const clashes = fields.filter((field) => field !== 'image_path' && !sameProductValue(current[field], seen[field]) && !sameProductValue(current[field], body[field]))
+  const clashes = fields.filter((field) => field !== 'image_path' && !sameProductValue(current[field], seen[field], field) && !sameProductValue(current[field], body[field], field))
     .map((field) => ({ field, from: seen[field], to: current[field] }))
   return { clashes, stored: current }
 }
@@ -277,8 +285,8 @@ export async function keepRestorableProductFields(env: Env, id: number, body: Re
   const stored: Record<string, unknown> = {}
   for (const field of fields) {
     if (!current || !owns(seen, field)) delete body[field]
-    else if (sameProductValue(current[field], body[field])) delete body[field]
-    else if (!sameProductValue(current[field], seen[field])) {
+    else if (sameProductValue(current[field], body[field], field)) delete body[field]
+    else if (!sameProductValue(current[field], seen[field], field)) {
       kept.push({ field, from: seen[field], to: current[field] })
       delete body[field]
     } else stored[field] = current[field]

@@ -124,6 +124,22 @@ const cases = {
     assert.equal(res.status, 409, JSON.stringify(res.json))
     assert.equal(row(id).cost_price_usd, 9)
   },
+  async formatting() {
+    // The form states an empty wholesale price as 0, a price in whole cents and a cost in four places: none of these is a change.
+    let id = product()
+    seedStockFixture(raw, () => run(`UPDATE products SET wholesale_price_usd=NULL, selling_price_usd=1.777 WHERE id=${id}`))
+    const opened = open(id)
+    otherPerson(id, 'wholesale_price_usd=3, selling_price_usd=5')
+    let res = await put(id, form(opened, { wholesale_price_usd: 0, selling_price_usd: 1.78, description: 'mine' }))
+    assert.equal(res.status, 200, JSON.stringify(res.json))
+    assert.deepEqual([row(id).wholesale_price_usd, row(id).selling_price_usd, row(id).description], [3, 5, 'mine'])
+    // A cost typed with more decimals than are stored is put back by Undo.
+    id = product()
+    const before = open(id)
+    assert.equal((await put(id, form(before, { cost_price_usd: 1.234567 }))).status, 200)
+    res = await put(id, restore(before, { ...open(id), cost_price_usd: 1.234567 }, ['cost_price_usd']))
+    assert.equal(row(id).cost_price_usd, 1, JSON.stringify(res.json.kept))
+  },
   async renameUndo() {
     // The old name now belongs to another product: Undo keeps the new name and merges nothing.
     const id = product(), other = product()
