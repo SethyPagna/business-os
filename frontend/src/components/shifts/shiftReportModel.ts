@@ -175,6 +175,7 @@ export type ShiftFiguresShape = {
   removal_loss_broken_usd?: number
   removal_loss_lost_usd?: number
   removal_loss_unsorted_usd?: number
+  removal_loss_returned_usd?: number
   revenue_after_losses_usd?: number
   profit_after_losses_usd?: number
   /** Of the rows above, how many carried no cost anywhere -- the loss is
@@ -207,7 +208,7 @@ export function shiftFiguresOf(shift: Shift): ShiftFiguresShape | null {
 
 const SHIFT_FIGURE_COST_KEYS = [
   'cogs_usd', 'profit_usd', 'profit_without_not_paid_usd', 'cost_missing_snapshot_lines',
-  'removal_loss_usd', 'removal_loss_broken_usd', 'removal_loss_lost_usd', 'removal_loss_unsorted_usd', 'revenue_after_losses_usd', 'profit_after_losses_usd', 'removal_loss_unvalued_rows',
+  'removal_loss_usd', 'removal_loss_broken_usd', 'removal_loss_lost_usd', 'removal_loss_unsorted_usd', 'removal_loss_returned_usd', 'revenue_after_losses_usd', 'profit_after_losses_usd', 'removal_loss_unvalued_rows',
 ] as const
 
 /**
@@ -409,6 +410,7 @@ export function shiftFigureRows(figures: ShiftFiguresShape | null | undefined): 
     },
     ...(typeof figures.removal_loss_broken_usd === 'number' ? [{ key: 'loss_broken', usd: figures.removal_loss_broken_usd }, { key: 'loss_lost', usd: figures.removal_loss_lost_usd ?? 0 }] : []),
     ...(figures.removal_loss_unsorted_usd ? [{ key: 'loss_unsorted', usd: figures.removal_loss_unsorted_usd }] : []),
+    ...(figures.removal_loss_returned_usd ? [{ key: 'loss_returned', usd: figures.removal_loss_returned_usd }] : []),
     { key: 'rpt_revenue_after_losses', usd: figures.revenue_after_losses_usd ?? 0 },
     ...(typeof figures.profit_after_losses_usd === 'number' ? [{
       key: 'rpt_profit_after_losses',

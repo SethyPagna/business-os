@@ -60,6 +60,9 @@ export interface LossFigures {
   unsortedQty: number
   /** Removed rows without a recorded cost: not in the money. */
   unvalued: number
+  /** Broken goods a customer brought back, thrown away: profit already carries their cost, so they are in no group and never in the sum. */
+  returnedUsd: number
+  returnedQty: number
 }
 
 const amount = (value: unknown): number => Number(value) || 0
@@ -75,6 +78,7 @@ export function lossFiguresOf(totals: unknown): LossFigures | null {
     brokenUsd: amount(row.removal_loss_broken_usd), lostUsd: amount(row.removal_loss_lost_usd), unsortedUsd: sorted ? amount(row.removal_loss_unsorted_usd) : usd,
     brokenQty: amount(row.removal_loss_broken_qty), lostQty: amount(row.removal_loss_lost_qty), unsortedQty: sorted ? amount(row.removal_loss_unsorted_qty) : qty,
     unvalued: amount(row.removal_loss_unvalued_rows),
+    returnedUsd: amount(row.removal_loss_returned_usd), returnedQty: amount(row.removal_loss_returned_qty),
   }
 }
 
@@ -84,6 +88,7 @@ export function lossLabels(tr: Translate) {
     broken: tr('loss_broken', 'Broken', 'ខូច'),
     lost: tr('loss_lost', 'Lost', 'បាត់'),
     unsorted: tr('loss_unsorted', 'Loss, not sorted', 'ខាតបង់ មិនទាន់ចាត់ប្រភេទ'),
+    returned: tr('loss_returned', 'Broken goods from returns, already counted in profit', 'ទំនិញខូចពីការប្រគល់មកវិញ គិតក្នុងចំណេញរួចហើយ'),
     losses: tr('rpt_removal_loss', 'Losses (stock removed)', 'ខាតបង់ (ស្តុកដកចេញ)'),
     revenue: tr('rpt_revenue_after_losses', 'Revenue incl. losses', 'ចំណូលរួមខាតបង់'),
     profit: tr('rpt_profit_after_losses', 'Profit incl. losses', 'ចំណេញរួមខាតបង់'),
@@ -112,6 +117,7 @@ export function lossCard(losses: LossFigures, incl: { revenueUsd: number; profit
     details: [
       ...groups.map((group) => ({ label: group.label, value: `${fmtUsd(group.usd)} · ${units(group.qty)}` })),
       { label: label.losses, value: `${fmtUsd(losses.usd)} · ${units(losses.qty)}${unvalued ? ` (${unvalued})` : ''}` },
+      ...(losses.returnedUsd || losses.returnedQty ? [{ label: label.returned, value: `${fmtUsd(losses.returnedUsd)} · ${units(losses.returnedQty)}` }] : []),
       { label: label.revenue, value: fmtUsd(incl.revenueUsd) },
       { label: label.profit, value: fmtUsd(incl.profitUsd) },
     ],

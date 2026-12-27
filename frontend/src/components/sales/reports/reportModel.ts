@@ -473,6 +473,8 @@ export interface ReportTotals {
   removal_loss_broken_usd?: number
   removal_loss_lost_usd?: number
   removal_loss_unsorted_usd?: number
+  /** Broken goods from returns: profit already carries their cost. Beside the sum, never in it. */
+  removal_loss_returned_usd?: number
   revenue_after_losses_usd?: number
   profit_after_losses_usd?: number
   // ---- AL finding L4 (13 Oct 2026) ----------------------------------------
@@ -549,7 +551,7 @@ export function normalizeTotals(raw: unknown): ReportTotals | null {
   return out
 }
 
-const LOSS_GROUP_KEYS = ['removal_loss_broken_usd', 'removal_loss_lost_usd', 'removal_loss_unsorted_usd'] as const
+const LOSS_GROUP_KEYS = ['removal_loss_broken_usd', 'removal_loss_lost_usd', 'removal_loss_unsorted_usd', 'removal_loss_returned_usd'] as const
 
 export function hasProfit(t: ReportTotals | null | undefined): t is ReportTotals & { profit_usd: number; cost_usd: number } {
   return !!t && typeof t.profit_usd === 'number'
@@ -1041,6 +1043,7 @@ function removalLossLines(t: ReportTotals, line: LineFactory, lead: boolean, hea
     line('removal_loss', 'rpt_removal_loss', 'Losses (stock removed)', 'memo', 'losses', ['rpt_hint_removal_loss', 'Stock removed entirely from inventory -- direct removals and disposed tagged (broken, damaged, expired ...) stock, including from a deleted product -- valued at its cost price. It is not a sale, so it never reduced the revenue and profit above; the two lines below show the same period with it taken off. A reverted removal is taken out of the period it was made in.'], removalLossNote(t)),
     ...(typeof t.removal_loss_broken_usd === 'number' ? [line('removal_loss_broken_usd', 'loss_broken', 'Broken', 'memo', 'losses'), line('removal_loss_lost_usd', 'loss_lost', 'Lost', 'memo', 'losses')] : []),
     ...(t.removal_loss_unsorted_usd ? [line('removal_loss_unsorted_usd', 'loss_unsorted', 'Loss, not sorted', 'memo', 'losses')] : []),
+    ...(t.removal_loss_returned_usd ? [line('removal_loss_returned_usd', 'loss_returned', 'Broken goods from returns, already counted in profit', 'memo', 'losses')] : []),
     // Same tone rule as profit_after_losses just below: a period that lost
     // more stock than it made revenue prints negative here (unclamped, by
     // design), and it must never print unstyled (F4, Sep 15 2026 -- this

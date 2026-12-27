@@ -81,6 +81,11 @@ assert.equal(card(totals).sub, 'Broken $12.00 | Lost $3.00')
 assert.deepEqual(card(totals).details.map((row: { label: string; value: string }) => `${row.label}: ${row.value}`), [
   'Broken: $12.00 · 1 unit', 'Lost: $3.00 · 1 unit', 'Losses (stock removed): $15.00 · 2 units (2 removed row(s) had no recorded cost)', 'Revenue incl. losses: $7.00', 'Profit incl. losses: $-1.00',
 ])
+// Broken goods from returns stand on a line of their own under the sum: in no group, not in the sum, and only when there are any.
+const withReturned = card({ ...totals, removal_loss_returned_usd: 6, removal_loss_returned_qty: 1 })
+assert.deepEqual([withReturned.value, withReturned.sub], [card(totals).value, card(totals).sub])
+assert.deepEqual(withReturned.details.filter((row: { label: string }) => !card(totals).details.some((other: { label: string }) => other.label === row.label)), [{ label: 'Broken goods from returns, already counted in profit', value: '$6.00 · 1 unit' }])
+assert.equal(withReturned.details[3].value, '$6.00 · 1 unit', 'below the groups and their sum')
 assert.ok(card(totals, 'km').sub.startsWith(`${packs.km.loss_broken} $12.00 | ${packs.km.loss_lost}`))
 assert.ok(card({ removal_loss_usd: 9, removal_loss_qty: 4 }).sub.endsWith('Loss, not sorted $9.00'), 'an older server: the sum is a loss that is not sorted')
 assert.deepEqual([lib.lossFiguresOf({ revenue_usd: 5 }), lib.lossFiguresOf(null)], [null, null], 'no figures, no card')
@@ -92,6 +97,7 @@ const statement = (include: boolean, from = sales) => lib.buildIncomeStatement({
 const pickLines = (list: Array<{ key: string; usd: number; kind: string; headline?: boolean }>) => list.filter((line) => /loss|gross_profit/.test(line.key)).map((line) => `${line.key} ${line.usd} ${line.kind}${line.headline ? ' leads' : ''}`)
 assert.deepEqual(pickLines(statement(false)), ['gross_profit 40 total leads', 'removal_loss 15 memo', 'removal_loss_broken_usd 12 memo', 'removal_loss_lost_usd 3 memo', 'revenue_after_losses 85 memo', 'profit_after_losses 25 memo'])
 assert.deepEqual(pickLines(statement(true)), ['gross_profit 40 total', 'removal_loss 15 memo', 'removal_loss_broken_usd 12 memo', 'removal_loss_lost_usd 3 memo', 'revenue_after_losses 85 total', 'profit_after_losses 25 total leads'])
+assert.deepEqual(pickLines(statement(false, report({ ...loss('x', 12, 3), removal_loss_returned_usd: 6 }))).filter((line) => /returned|removal_loss 15|after/.test(line)), ['removal_loss 15 memo', 'removal_loss_returned_usd 6 memo', 'revenue_after_losses 85 memo', 'profit_after_losses 25 memo'])
 const noCost = lib.normalizeTotals({ revenue_usd: 100, gross_sales_usd: 100, tx_count: 1 })
 assert.deepEqual(statement(true, noCost), statement(false, noCost), 'without the figures the switch changes nothing')
 const sum = lib.sumTotals([sales, report(loss('y', 1, 2, 4))])
@@ -101,6 +107,8 @@ assert.equal(lib.sumTotals([sales, report({ removal_loss_usd: 3 })]).removal_los
 // 5. The shift report prints the parts under the sum.
 const shift = { sales_usd: 100, delivery_fee_usd: 0, credit_usd: 0, refunds_usd: 0, delivery_cost: { usd: 0, khr: 0 }, other_expenses: { usd: 0, khr: 0 }, ...loss('x', 12, 3), revenue_after_losses_usd: 85, profit_after_losses_usd: 25 }
 assert.deepEqual(lib.shiftFigureRows(shift).map((row: { key: string }) => row.key).filter((key: string) => /loss/.test(key)), ['rpt_removal_loss', 'loss_broken', 'loss_lost', 'rpt_revenue_after_losses', 'rpt_profit_after_losses'])
+
+assert.deepEqual(lib.shiftFigureRows({ ...shift, removal_loss_returned_usd: 6 }).filter((row: { key: string }) => row.key === 'loss_returned').map((row: { usd: number }) => row.usd), [6])
 
 // 6. The switch is on the three screens, and each asks the cost right or the presence of the figures first.
 assert.equal(read('components/dashboard/Dashboard.tsx').match(/\{aHasLosses[^}]*\? <IncludeLossesSwitch/g)?.length, 2, 'above the cards and beside the graph')

@@ -457,6 +457,10 @@ export interface SalesTotals extends Partial<RemovalLossGroupFigures> {
   removal_loss_usd?: number
   removal_loss_qty?: number
   removal_loss_unvalued_rows?: number
+  /** Broken goods from returns: profit already carries their cost. Beside the sum, never in it. */
+  removal_loss_returned_usd?: number
+  removal_loss_returned_qty?: number
+  removal_loss_returned_unvalued_rows?: number
   revenue_after_losses_usd?: number
   profit_after_losses_usd?: number
 }

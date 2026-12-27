@@ -836,6 +836,8 @@ export type ShiftFigures = {
   removal_loss_broken_usd?: number
   removal_loss_lost_usd?: number
   removal_loss_unsorted_usd?: number
+  /** Broken goods from returns: profit already carries their cost. Beside the sum, never in it. */
+  removal_loss_returned_usd?: number
   /** Revenue and profit WITH the removal losses taken off. Absent together
    *  with removal_loss_usd. profit may be negative -- that is the loss view. */
   revenue_after_losses_usd?: number
@@ -865,7 +867,7 @@ export type ShiftFiguresInput = {
     delivery_usd?: unknown; not_paid_owed_usd?: unknown; refund_usd?: unknown
     revenue_without_not_paid_usd?: unknown; profit_without_not_paid_usd?: unknown
     removal_loss_usd?: unknown
-    removal_loss_broken_usd?: unknown; removal_loss_lost_usd?: unknown; removal_loss_unsorted_usd?: unknown
+    removal_loss_broken_usd?: unknown; removal_loss_lost_usd?: unknown; removal_loss_unsorted_usd?: unknown; removal_loss_returned_usd?: unknown
     revenue_after_losses_usd?: unknown; profit_after_losses_usd?: unknown
     removal_loss_unvalued_rows?: unknown
   } | null | undefined
@@ -877,7 +879,7 @@ export type ShiftFiguresInput = {
   courier: Partial<ShiftMoney> | null | undefined
 }
 
-const LOSS_GROUP_KEYS = ['removal_loss_broken_usd', 'removal_loss_lost_usd', 'removal_loss_unsorted_usd'] as const
+const LOSS_GROUP_KEYS = ['removal_loss_broken_usd', 'removal_loss_lost_usd', 'removal_loss_unsorted_usd', 'removal_loss_returned_usd'] as const
 
 /** The whole report arithmetic, pure. Every caller goes through this. */
 export function composeShiftFigures(input: ShiftFiguresInput): ShiftFigures {

@@ -359,6 +359,7 @@ const LABELS = {
   lossBroken: { en: 'Broken', km: 'ខូច' },                               // km.json loss_broken
   lossLost: { en: 'Lost', km: 'បាត់' },                                   // km.json loss_lost
   lossUnsorted: { en: 'Loss, not sorted', km: 'ខាតបង់ មិនទាន់ចាត់ប្រភេទ' }, // km.json loss_unsorted
+  lossReturned: { en: 'Broken goods from returns, already counted in profit', km: 'ទំនិញខូចពីការប្រគល់មកវិញ គិតក្នុងចំណេញរួចហើយ' }, // km.json loss_returned
   revenueInclLosses: { en: 'Revenue incl. losses', km: 'ចំណូលរួមខាតបង់' },  // km.json rpt_revenue_after_losses
   profitInclLosses: { en: 'Profit incl. losses', km: 'ចំណេញរួមខាតបង់' },    // km.json rpt_profit_after_losses
   // The owner's reference splits the cut two ways -- "Discount on Items" and

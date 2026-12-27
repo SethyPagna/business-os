@@ -222,19 +222,20 @@ function profitValue(profitUsd: unknown, missingLines?: unknown, knownLines?: un
   if (!wholeCount(knownLines)) return `${bi('Unknown', 'មិនស្គាល់')} (${missing})`
   return `${usd(profitUsd)} (${missing} ${unknownCostWord()})`
 }
-interface RemovalLossParts { broken?: number; lost?: number; unsorted?: number; revenueInclUsd?: number; profitInclUsd?: number }
-const removalLossPartsOf = (totals: Pick<SalesTotals, 'removal_loss_broken_usd' | 'removal_loss_lost_usd' | 'removal_loss_unsorted_usd' | 'revenue_after_losses_usd' | 'profit_after_losses_usd'>): RemovalLossParts => ({
-  broken: totals.removal_loss_broken_usd, lost: totals.removal_loss_lost_usd, unsorted: totals.removal_loss_unsorted_usd,
+interface RemovalLossParts { broken?: number; lost?: number; unsorted?: number; /** Broken goods from returns: in profit already, never in the sum. */ returned?: number; revenueInclUsd?: number; profitInclUsd?: number }
+const removalLossPartsOf = (totals: Pick<SalesTotals, 'removal_loss_broken_usd' | 'removal_loss_lost_usd' | 'removal_loss_unsorted_usd' | 'removal_loss_returned_usd' | 'revenue_after_losses_usd' | 'profit_after_losses_usd'>): RemovalLossParts => ({
+  broken: totals.removal_loss_broken_usd, lost: totals.removal_loss_lost_usd, unsorted: totals.removal_loss_unsorted_usd, returned: totals.removal_loss_returned_usd,
   revenueInclUsd: totals.revenue_after_losses_usd, profitInclUsd: totals.profit_after_losses_usd,
 })
 /** Stock removed, at cost: the sum, its parts, and revenue and profit with it taken off (owner, 27 Dec 2026). A quiet day prints nothing; so does an unknown figure. Removals without a recorded cost are always counted: "$0.00 (3?)". */
 const removalLossRows = (figures: { removalLossUsd?: number; removalLossUnvaluedRows?: number; removalLossParts?: RemovalLossParts } | null | undefined): string[] => {
-  if (!figures?.removalLossUsd && !(Number(figures?.removalLossUnvaluedRows) > 0)) return []
+  const returned = figures?.removalLossParts?.returned ? [labeled('lossReturned', usd(figures.removalLossParts.returned))] : []
+  if (!figures?.removalLossUsd && !(Number(figures?.removalLossUnvaluedRows) > 0)) return returned
   const { broken, lost, unsorted, revenueInclUsd, profitInclUsd } = (figures?.removalLossUsd && figures.removalLossParts) || {}
   const part = (key: 'lossBroken' | 'lossLost' | 'lossUnsorted', value: number | undefined) => (value ? [labeled(key, usd(value))] : [])
   return [
     labeled('loss', usd(figures?.removalLossUsd) + unvaluedSuffix(figures?.removalLossUnvaluedRows)),
-    ...part('lossBroken', broken), ...part('lossLost', lost), ...part('lossUnsorted', unsorted),
+    ...part('lossBroken', broken), ...part('lossLost', lost), ...part('lossUnsorted', unsorted), ...returned,
     ...(revenueInclUsd === undefined ? [] : [labeled('revenueInclLosses', usd(revenueInclUsd))]),
     ...(profitInclUsd === undefined ? [] : [labeled('profitInclLosses', usd(profitInclUsd))]),
   ]

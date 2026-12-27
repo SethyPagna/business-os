@@ -6856,6 +6856,7 @@
   "loss_lost": "Lost",
   "loss_units": "{count} units",
   "loss_units_one": "1 unit",
+  "loss_returned": "Broken goods from returns, already counted in profit",
   "loss_unsorted": "Loss, not sorted",
   "rpt_removal_loss": "Losses (stock removed)",
   "rpt_revenue_after_losses": "Revenue incl. losses",
