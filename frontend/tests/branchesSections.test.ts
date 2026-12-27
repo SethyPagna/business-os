@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test, { after, afterEach } from 'node:test'
 import { createHarness, propsOf, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
+import { APP_NAVIGATION_EVENT } from '../src/app/pathRouting.ts'
 
 const en = JSON.parse(readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')) as Record<string, string>
 
@@ -17,8 +18,28 @@ const harness = await createHarness({
 const draft = await import('../src/utils/minimizedWork.ts')
 const location = window.location as unknown as { pathname: string; hash: string }
 const shown: MountedSurface[] = []
+
+// The memory window keeps no history and calls no listener: here it does both, as the app's own navigation and Back do.
+const listeners = new Map<string, Set<(event: Event) => void>>()
+const entries: string[] = []
+const goTo = (address: string) => { const url = new URL(address, 'https://admin.example.test'); Object.assign(location, { pathname: url.pathname, hash: url.hash }) }
+Object.assign(window, {
+  addEventListener: (type: string, listener: (event: Event) => void) => { listeners.set(type, (listeners.get(type) ?? new Set()).add(listener)) },
+  removeEventListener: (type: string, listener: (event: Event) => void) => { listeners.get(type)?.delete(listener) },
+  dispatchEvent: (event: Event) => { for (const listener of [...(listeners.get(event.type) ?? [])]) listener(event); return true },
+})
+Object.assign(window.history, {
+  pushState: (_state: unknown, _title: string, address: string) => { entries.push(`${location.pathname}${location.hash}`); goTo(address) },
+  replaceState: (_state: unknown, _title: string, address: string) => goTo(address),
+})
+const announce = (anchor: string | null) => window.dispatchEvent(new CustomEvent(APP_NAVIGATION_EVENT, { detail: { page: 'branches', path: '/branches', anchor } }))
+const navigate = (anchor: string) => { window.history.pushState(null, '', `/branches#${anchor}`); announce(anchor) }
+const back = () => { goTo(entries.pop()!); announce(window.location.hash.slice(1) || null) }
+
 afterEach(async () => {
   for (const surface of shown.splice(0)) await surface.unmount()
+  entries.length = 0
+  location.pathname = '/branches'
   location.hash = ''
   window.sessionStorage.clear()
   window.localStorage.removeItem('bos:hub:branches:active')
@@ -45,7 +66,7 @@ async function openHub({ can = () => true, branches = [store, warehouse], restor
   const app = {
     page: 'branches', language: 'en', t: (key: string) => en[key] ?? key, user: operator, settings: {},
     notify: () => {}, hasPermission: () => true, can, canAccessPage: () => true, getPermissionTier: () => 'full', getPermissions: () => ({}),
-    navigateTo: (...args: unknown[]) => { went.push(args) }, fmtUSD: (value: unknown) => `$${Number(value || 0).toFixed(2)}`, fmtKHR: (value: unknown) => `${Number(value || 0)}៛`,
+    navigateTo: (...args: unknown[]) => { went.push(args); if (args[0] === 'branches') navigate(String(args[1])) }, fmtUSD: (value: unknown) => `$${Number(value || 0).toFixed(2)}`, fmtKHR: (value: unknown) => `${Number(value || 0)}៛`,
     usdSymbol: '$', khrSymbol: '៛', exchangeRate: 4100,
   }
   const surface = await harness.mount({
@@ -267,6 +288,104 @@ test('Escape answers no to the transfer question and leaves the transfer open', 
   } finally {
     Object.assign(memory, { addEventListener, removeEventListener })
   }
+})
+
+// ---- the address carries the view ----
+test('the switch writes the address, a reload keeps the records, and Back returns to the list', async () => {
+  const first = await openHub()
+  assert.equal(location.hash, '#hub:branches:overview')
+  await first.surface.click(view(first.surface, 'transfers'))
+  assert.equal(location.hash, '#hub:branches:transfers')
+  await showsRecords(first.surface)
+  await first.surface.unmount()
+  const reloaded = await openHub()
+  assert.equal(recordsOpen(reloaded.surface), true)
+  assert.equal(location.hash, '#hub:branches:transfers', 'the address is left as it is')
+  await reloaded.surface.click(view(reloaded.surface, 'branches'))
+  assert.equal(recordsOpen(reloaded.surface), false)
+  back()
+  await reloaded.surface.settle()
+  assert.equal(recordsOpen(reloaded.surface), true)
+  back()
+  await reloaded.surface.settle()
+  assert.equal(recordsOpen(reloaded.surface), false, 'Back from the records is the list')
+})
+
+test('Overview from the menu closes the records; the Branches entry of the menu keeps the view', async () => {
+  location.hash = '#hub:branches:transfers'
+  const { surface } = await openHub()
+  announce(null)
+  await surface.settle()
+  assert.equal(recordsOpen(surface), true)
+  location.hash = ''
+  announce(null)
+  await surface.settle()
+  assert.equal(location.hash, '#hub:branches:transfers')
+  navigate('hub:branches:overview')
+  await surface.settle()
+  assert.equal(recordsOpen(surface), false)
+  assert.equal(location.hash, '#hub:branches:overview')
+})
+
+// ---- a request that fails, and what the list leaves out ----
+const retryButtons = (surface: MountedSurface): MemoryNode[] => surface.findAll((node) => node.tagName === 'BUTTON' && node.textContent === en.retry)
+
+test('records that did not arrive say so with Retry, never No data', async () => {
+  let fail = true
+  const { surface } = await openHub({ records: () => { if (fail) throw new Error('The server did not answer'); return { items: [structuredClone(moved)], total: 1 } } })
+  await surface.click(view(surface, 'transfers'))
+  await surface.waitFor(() => surface.text().includes('The server did not answer'), 'the error')
+  assert.equal(surface.text().includes(en.no_data), false)
+  assert.equal(retryButtons(surface).length, 1)
+  fail = false
+  await surface.click(retryButtons(surface)[0])
+  await showsRecords(surface)
+  assert.equal(retryButtons(surface).length, 0)
+})
+
+test('a failed read under a new filter takes the old rows away', async () => {
+  let fail = false
+  const { surface } = await openHub({ records: () => { if (fail) throw new Error('The server did not answer'); return { items: [structuredClone(moved)], total: 1 } } })
+  await surface.click(view(surface, 'transfers'))
+  await showsRecords(surface)
+  fail = true
+  await openFilter(surface, 'merge_moves')
+  await surface.click(surface.find((node) => node.tagName === 'BUTTON' && node.textContent === en.show_branch_merge_moves, 'the merge-moves choice'))
+  await surface.waitFor(() => surface.text().includes('The server did not answer'), 'the error')
+  assert.equal(surface.text().includes('TRF-91'), false)
+  assert.equal(retryButtons(surface).length, 1)
+})
+
+const LEFT_OUT = 'Without the old branch-merge moves'
+
+test('an empty list and the export say that the old merge moves are left out, until they are shown', async () => {
+  const { surface } = await openHub({ records: () => ({ items: [], total: 0 }) })
+  await surface.click(view(surface, 'transfers'))
+  await surface.waitFor(() => surface.text().includes(en.no_data), 'the empty list')
+  assert.equal(surface.text().includes(LEFT_OUT), true)
+  await openExport(surface, en.export_transfer_history)
+  assert.equal(panel(surface).textContent.includes(LEFT_OUT), true)
+})
+
+test('with the old merge moves shown nothing says they are left out', async () => {
+  const { surface } = await openHub({ records: () => ({ items: [], total: 0 }) })
+  await surface.click(view(surface, 'transfers'))
+  await openFilter(surface, 'merge_moves')
+  await surface.click(surface.find((node) => node.tagName === 'BUTTON' && node.textContent === en.show_branch_merge_moves, 'the merge-moves choice'))
+  await surface.waitFor(() => surface.text().includes(en.no_data), 'the empty list')
+  assert.equal(surface.text().includes(LEFT_OUT), false)
+})
+
+test('the export names its file by the chosen dates and its columns from the language pack', async () => {
+  const { surface, saved } = await openHub()
+  await surface.click(view(surface, 'transfers'))
+  await showsRecords(surface)
+  await openExport(surface, en.export_transfer_history)
+  await saveFile(surface)
+  await surface.waitFor(() => saved.length === 1, 'the file')
+  // The page starts on today, so the chosen dates and the day of saving are told apart by the hours.
+  assert.match(saved[0].name, /^branch-transfers-\d{4}-\d{2}-\d{2}_0000_to_\d{4}-\d{2}-\d{2}_2359\.csv$/)
+  assert.deepEqual(Object.keys(saved[0].rows[0] as object), [en.date, en.product, en.from_branch, en.to_branch, en.quantity, en.note, en.user])
 })
 
 test('the branch form is closed by the window X, with no Cancel beside Save', async () => {

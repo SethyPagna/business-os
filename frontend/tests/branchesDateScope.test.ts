@@ -60,7 +60,7 @@ test('Branches retains Overview with its Transfer records, and RFID, without dup
   assert.doesNotMatch(hubSource, /hostSection="movements"/)
   assert.match(hubSource, /focus === 'movements'\) navigateTo\('products'\)/)
   assert.ok((hubSource.match(/showSectionNavigation=\{false\}/g) || []).length >= 1)
-  assert.match(hubSource, /onViewChange=\{\(next\) => setRecords\(next === 'transfers'\)\}/)
+  assert.match(hubSource, /onViewChange=\{\(next\) => navigateTo\('branches', next === 'transfers' \? RECORDS_ANCHOR : OVERVIEW_ANCHOR\)\}/, 'the switch is a navigation, so the address carries the view')
   assert.match(source, /const tab = view \?\? internalTab/)
   assert.match(source, /data-branch-view=\{id\}/)
   assert.match(inventorySource, /export type InventoryHostSection = 'all' \| 'stats' \| 'products' \| 'movements' \| 'rfid'/)

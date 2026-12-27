@@ -1,6 +1,6 @@
 import { getHubDestinations, getHubPageFromLocation, hubAnchor, useHubSection } from '../shared/hubNavigation.ts'
 import { APP_NAVIGATION_EVENT } from '../../app/pathRouting.ts'
-import { Suspense, lazy, useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import Store from 'lucide-react/dist/esm/icons/store.js'
 import Radio from 'lucide-react/dist/esm/icons/radio.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
@@ -46,15 +46,24 @@ function clearDashboardInventoryFocus(): void {
   }
 }
 
-// Transfer records had a section of their own: its address, and its stored name when the address names none, still open them.
-const OLD_RECORDS_ANCHOR = 'hub:branches:transfers'
+// Transfer records are a view of the overview with an address of their own, the one they had as a section. The address
+// says which view is open, so a reload and Back keep it; the old stored section name opens them when none is named.
+const RECORDS_ANCHOR = 'hub:branches:transfers'
+const OVERVIEW_ANCHOR = 'hub:branches:overview'
 const STORED_SECTION_KEY = 'bos:hub:branches:active'
 
 function opensRecords(): boolean {
   if (typeof window === 'undefined') return false
   const hash = window.location.hash
-  if (hash.startsWith('#hub:branches:')) return hash === `#${OLD_RECORDS_ANCHOR}`
+  if (hash.startsWith('#hub:branches:')) return hash === `#${RECORDS_ANCHOR}`
   try { return window.localStorage.getItem(STORED_SECTION_KEY) === 'transfers' } catch { return false }
+}
+
+/** Writes the records address over an address of Branches that names no view. */
+function keepRecordsAddress(): void {
+  const { pathname, search, hash } = window.location
+  if (getHubPageFromLocation(pathname, hash) !== 'branches' || (hash && !hash.startsWith('#hub:'))) return
+  if (hash !== `#${RECORDS_ANCHOR}`) window.history.replaceState(window.history.state, '', `${pathname}${search}#${RECORDS_ANCHOR}`)
 }
 
 function initialSection(canBranchList: boolean, canInventory: boolean): BranchesHubSection {
@@ -77,11 +86,18 @@ export default function BranchesHubPage() {
   useEffect(() => {
     if (canInventory && isActive && legacyProductsEntry) navigateTo('inventory', hubAnchor('inventory', 'products'))
   }, [canInventory, isActive, legacyProductsEntry, navigateTo])
-  // Read before useHubSection rewrites an old address to the overview.
   const [records, setRecords] = useState(opensRecords)
+  const recordsRef = useRef(records)
+  recordsRef.current = records
+  // Both effects stand before useHubSection, so they run before it names the section in the address.
   useEffect(() => {
+    if (recordsRef.current) keepRecordsAddress()
     const onNavigate = (event: Event) => {
-      if ((event as CustomEvent<{ anchor?: string | null }>).detail?.anchor === OLD_RECORDS_ANCHOR) setRecords(true)
+      const detail = (event as CustomEvent<{ page?: string; anchor?: string | null }>).detail
+      if (detail?.page !== 'branches') return
+      // No anchor is the Branches entry of the menu: the view stays, as a tab did.
+      if (detail.anchor) setRecords(detail.anchor === RECORDS_ANCHOR)
+      else if (recordsRef.current) keepRecordsAddress()
     }
     window.addEventListener(APP_NAVIGATION_EVENT, onNavigate)
     return () => window.removeEventListener(APP_NAVIGATION_EVENT, onNavigate)
@@ -138,7 +154,7 @@ export default function BranchesHubPage() {
               <BranchesSection
                 embedded
                 view={records ? 'transfers' : 'branches'}
-                onViewChange={(next) => setRecords(next === 'transfers')}
+                onViewChange={(next) => navigateTo('branches', next === 'transfers' ? RECORDS_ANCHOR : OVERVIEW_ANCHOR)}
                 showSectionNavigation={false}
                 dateRange={sharedDateRange}
                 onDateRangeChange={setSharedDateRange}

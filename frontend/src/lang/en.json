@@ -6078,6 +6078,7 @@
   "transfer_records": "Transfer records",
   "branch_merge_moves": "Branch-merge moves",
   "show_branch_merge_moves": "Show old branch-merge moves",
+  "transfers_without_merge_moves": "Without the old branch-merge moves",
   "transfer_merged_note": "(merged into existing product \"{name}\")",
   "transfer_mode_multiple": "Multiple products",
   "transfer_mode_single": "Single product",

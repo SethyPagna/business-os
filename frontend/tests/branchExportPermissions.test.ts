@@ -165,5 +165,5 @@ for (const format of ['csv', 'xlsx', 'pdf']) for (const revoke of ['never', 'bef
 const legacyAllowed = evaluate(variable(dialog, 'exportAllowed').initializer!.getText(), { exportAuthorityRef: { current: undefined }, mountedRef: { current: true } })
 assert.equal(legacyAllowed(), true, 'existing callers retain default export behavior')
 assert.match(branches, /const canExportBranch = can\('branches', 'export'\)/)
-assert.match(branches, /<ExportStepsDialog[\s\S]{0,900}canExport=\{\(\) => exportStillAllowed\(exportOpen\)\}/, 'the window asks again right before it makes the file')
+assert.match(branches, /<ExportStepsDialog[\s\S]{0,1500}canExport=\{\(\) => exportStillAllowed\(exportOpen\)\}/, 'the window asks again right before it makes the file')
 console.log('PASS effective admin authority, branch export tiers, hidden/missing/zero costs, actor/cost revocation races and CSV/XLSX/PDF publication guards')

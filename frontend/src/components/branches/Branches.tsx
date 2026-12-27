@@ -3,7 +3,6 @@ import ProductNameRail from '../shared/ProductNameRail'
 import EntityLink from '../shared/EntityLink.tsx'
 import type { ComponentProps, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { exportColumnLabel } from '../../utils/exportOptions.ts'
 import { exportRangeText, type ExportRequest } from '../../utils/exportSteps.ts'
 import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
@@ -379,6 +378,23 @@ function formatTransferDate(rawValue: string | null | undefined): string {
  * a compact transfer reference so the UI stays traceable without inventing a
  * receipt identifier that cannot be reconciled with the API.
  */
+// The name of each export column, for the Columns step and the file: the pack's words, with the currency after an amount.
+const BRANCH_EXPORT_NAMES: Record<string, [string, string, string?]> = {
+  Date: ['date', 'Date'],
+  Product: ['product', 'Product'],
+  From: ['from_branch', 'From Branch'],
+  To: ['to_branch', 'To Branch'],
+  Quantity: ['quantity', 'Quantity'],
+  Note: ['note', 'Note'],
+  User: ['user', 'User'],
+  Branch: ['branch', 'Branch'],
+  SKU: ['sku', 'SKU'],
+  Unit: ['unit', 'Unit'],
+  Selling_USD: ['selling_price', 'Selling price', 'USD'],
+  Cost_USD: ['cost_price', 'Cost price', 'USD'],
+  Stock_Value_USD: ['stock_value', 'Stock Value', 'USD'],
+}
+
 function formatTransferReference(id: string | number | null | undefined): string {
   const value = String(id ?? '').trim()
   return value ? `TRF-${value}` : 'TRF—'
@@ -630,6 +646,9 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
   const [statDetail, setStatDetail] = useState<StatDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
+  // The records request alone can fail while the branch list arrives; the rows kept are those of the filters they answered.
+  const [transfersError, setTransfersError] = useState<string | null>(null)
+  const shownTransfersKeyRef = useRef('')
   const [historyReady, setHistoryReady] = useState(false)
   const loadedOnceRef = useRef(false)
   const loadRequestRef = useRef(0)
@@ -712,6 +731,20 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
           const rows = Array.isArray(pageResult.items) ? pageResult.items.filter(isTransferRecord) : []
           setTransfers(rows)
           setTransferTotal(Math.max(0, Number(pageResult.total) || 0))
+        }
+
+        if (requestedMode === 'transfers') {
+          if (result.values.transfers && typeof result.values.transfers === 'object') {
+            shownTransfersKeyRef.current = requestedKey
+            setTransfersError(null)
+          } else {
+            // Rows of other dates or filters are no answer to this request.
+            if (shownTransfersKeyRef.current !== requestedKey) {
+              setTransfers([])
+              setTransferTotal(0)
+            }
+            setTransfersError(getFirstLoaderError({ transfers: result.errors.transfers }, tr('failed_to_load_data', 'Not loaded')))
+          }
         }
 
         if (!result.hasAnySuccess) {
@@ -1262,6 +1295,8 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
   const exportKeys = (tabId: BranchTab, costs: boolean): string[] => (tabId === 'transfers'
     ? ['Date', 'Product', 'From', 'To', 'Quantity', 'Note', 'User']
     : ['Branch', 'Product', 'SKU', 'Unit', 'Quantity', 'Selling_USD', ...(costs ? ['Cost_USD', 'Stock_Value_USD'] : [])])
+  // The old moves are left out unless asked for, so an empty list and a file say so.
+  const withoutMergeMoves = tr('transfers_without_merge_moves', 'Without the old branch-merge moves')
   // What the records export follows, in the page's words.
   const transferFilterText = (): string => {
     const names = (picks: string[]) => picks.map((id) => transferHistoryBranchOptions.find((branch) => String(branch.id) === id)?.name || id).join(', ')
@@ -1269,9 +1304,15 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
       exportRangeText(branchDateRange) || tr('rpt_all_dates', 'All dates'),
       transferFromFilter.length ? `${tr('from_branch', 'From')}: ${names(transferFromFilter)}` : '',
       transferToFilter.length ? `${tr('to_branch', 'To')}: ${names(transferToFilter)}` : '',
-      showConsolidationTransfers ? tr('show_branch_merge_moves', 'Show old branch-merge moves') : '',
+      showConsolidationTransfers ? tr('show_branch_merge_moves', 'Show old branch-merge moves') : withoutMergeMoves,
     ].filter(Boolean).join(' · ')
   }
+  const noRecords = (
+    <>
+      {tr('no_data', 'No data')}
+      {showConsolidationTransfers ? null : <div className="mt-1 text-xs">{withoutMergeMoves}</div>}
+    </>
+  )
 
   const branchExportButton = canExportBranch ? (
     <button
@@ -1739,12 +1780,18 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
 
       {tab === 'transfers' ? (
         <>
+          {transfersError && !(loadError && !branches.length && !transfers.length) ? (
+            <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+              <span className="min-w-0 break-words">{transfersError}</span>
+              <button type="button" className="btn-secondary min-h-10 shrink-0 px-3 py-1.5 text-sm" onClick={() => load(false)}>{tr('retry', 'Retry')}</button>
+            </div>
+          ) : null}
           <div className="mb-3 flex justify-center"><TopPager>{pager}</TopPager></div>
           <div className="space-y-2 sm:hidden">
             {loading && !transfers.length ? (
               <div className="card py-10 text-center text-gray-400">{tr('loading', 'Loading...')}</div>
             ) : transfers.length === 0 ? (
-              <div className="card py-10 text-center text-gray-400">{tr('no_data', 'No data')}</div>
+              transfersError ? null : <div className="card py-10 text-center text-gray-400">{noRecords}</div>
             ) : visibleTransfers.length === 0 ? (
               <div className="card py-10 text-center text-gray-400">{tr('no_filter_matches', 'No transfers match the current filter')}</div>
             ) : visibleTransfers.map((transfer) => (
@@ -1800,7 +1847,7 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
                 {loading && !transfers.length ? (
                   <tr><td colSpan={7} className="py-10 text-center text-gray-400">{tr('loading', 'Loading...')}</td></tr>
                 ) : transfers.length === 0 ? (
-                  <tr><td colSpan={7} className="py-10 text-center text-gray-400">{tr('no_data', 'No data')}</td></tr>
+                  transfersError ? null : <tr><td colSpan={7} className="py-10 text-center text-gray-400">{noRecords}</td></tr>
                 ) : visibleTransfers.length === 0 ? (
                   <tr><td colSpan={7} className="py-10 text-center text-gray-400">{tr('no_filter_matches', 'No transfers match the current filter')}</td></tr>
                 ) : visibleTransfers.map((transfer) => (
@@ -1825,11 +1872,11 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
               </tbody>
             </table>
           </div>
-          <div className="border-t border-gray-100 px-4 py-2 text-xs text-gray-400 dark:border-gray-700">
+          {transfersError && !transfers.length ? null : <div className="border-t border-gray-100 px-4 py-2 text-xs text-gray-400 dark:border-gray-700">
             {transferTotalCount > visibleTransfers.length
               ? `${visibleTransfers.length} / ${transferTotalCount} ${tr('transfers', 'transfers')}`
               : tr('transfers_count', '{n} transfers').replace('{n}', String(visibleTransfers.length))}
-          </div>
+          </div>}
         </div>
         <div className="mt-3 flex justify-center">
           {pager}
@@ -1858,9 +1905,13 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
               id: 'all',
               label: tr('export_all_matching', 'All matching'),
               detail: exportOpen.tab === 'transfers' ? transferFilterText() : branches.map((branch) => branch.name || `Branch ${branch.id}`).join(' · '),
+              fileRange: exportOpen.tab === 'transfers' ? branchDateRange : undefined,
               load: exportOpen.tab === 'transfers' ? readTransferExport(exportOpen) : readStockExport(exportOpen),
             }]}
-            columns={exportKeys(exportOpen.tab, exportOpen.canViewCosts).map((key) => ({ key, label: exportColumnLabel(key) }))}
+            columns={exportKeys(exportOpen.tab, exportOpen.canViewCosts).map((key) => {
+              const [name, fallback, currency] = BRANCH_EXPORT_NAMES[key]
+              return { key, label: currency ? `${tr(name, fallback)} (${currency})` : tr(name, fallback) }
+            })}
             rememberKey={exportOpen.tab === 'transfers' ? 'branch-transfers' : 'branches'}
             canExport={() => exportStillAllowed(exportOpen)}
             t={t}
