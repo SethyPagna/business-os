@@ -3080,7 +3080,7 @@ async function identityFoldRefusal(
 // send and edit, then the request's own control keys (never written to the row). Anything else in the body -- the rest of
 // the row a form re-sends, a figure, a stamp, a search or status column -- is ignored.
 const PRODUCT_EDIT_CONTROL_KEYS = new Set([
-  'expectedUpdatedAt', 'expected_updated_at', 'updated_at', 'updatedAt', 'client_request_id', 'device_name', 'device_tz', 'client_time', 'userId', 'userName', '__rename_scope',
+  'expectedUpdatedAt', 'expected_updated_at', 'updated_at', 'updatedAt', 'client_request_id', 'device_name', 'device_tz', 'client_time', 'userId', 'userName', '__rename_scope', '__brand_scope',
 ])
 const PRODUCT_UPDATE_FIELDS = new Set([
   'name', 'sku', 'barcode', 'category', 'categories', 'brand', 'brands', 'unit', 'description', 'tag_label', 'supplier', 'custom_fields',
@@ -3286,6 +3286,17 @@ app.put('/:id', async (c) => {
   // price-only, cost-only or stock-only edit never reaches the query, and
   // neither does a full-form save that re-sends the name and barcode the row
   // already has.
+  // "Rename the brand everywhere" travels with the save: nothing is written until it is confirmed, and the right is checked first.
+  let brandRename: { from: string; to: string } | null = null
+  if (body.__brand_scope === 'all' && body.brand !== undefined) {
+    const held = await getDb(c.env).prepare('SELECT brand FROM products WHERE id = @id').get<{ brand: string | null }>({ id })
+    const from = String(held?.brand || '').trim(), to = String(body.brand || '').trim()
+    if (from && to && from.toLowerCase() !== to.toLowerCase()) {
+      if (getActionTier(user, 'products', 'manage_lookups') !== 'full') return c.json({ error: 'You do not have permission to perform this action' }, 403)
+      brandRename = { from, to }
+    }
+  }
+  delete body.__brand_scope
   if (body.barcode !== undefined) {
     const nextBarcodeText = String(body.barcode ?? '').trim()
     if (SCIENTIFIC_NOTATION_BARCODE.test(nextBarcodeText)) {
@@ -3555,6 +3566,11 @@ app.put('/:id', async (c) => {
   // existence (not `changes`) as the real 404 condition; `changes === 0`
   // on an existing row (nothing to update, or an image_gallery-only body)
   // is not an error.
+  if (brandRename) {
+    await replaceBrandRecorded(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, [brandRename.from, brandRename.to], brandRename.to)
+    await bumpVersion(c.env, 'settings')
+    c.executionCtx.waitUntil(broadcast(c.env, 'settings', BRAND_LIBRARY_CHANGED))
+  }
   const item = await getDb(c.env).prepare('SELECT * FROM products WHERE id = @id').get({ id })
   if (!item) return c.json({ error: 'Product not found or unchanged' }, 404)
   // `name` is held back only when a rename row was ACTUALLY written, tracked
