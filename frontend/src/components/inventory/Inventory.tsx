@@ -524,6 +524,9 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
   const [loading,       setLoading]       = useState(true)
   const [loadError,     setLoadError]     = useState<string | null>(null)
   const [transferSaving, setTransferSaving] = useState(false)
+  // Set by a refused Transfer; another product starts clean.
+  const [transferRefused, setTransferRefused] = useState(false)
+  useEffect(() => { setTransferRefused(false) }, [transferModal?.id])
   const [pendingTransfer, setPendingTransfer] = useState<PendingInventoryTransfer | null>(null)
   const [transferRetryError, setTransferRetryError] = useState('')
   const [transferRetryReady, setTransferRetryReady] = useState(false)
@@ -1408,6 +1411,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
   const handleTransferStock = async () => {
     if (transferSaving || !transferModal || pendingTransfer || !transferRetryReady || !canTransferStock) return
     const quantity = Number(transferForm.quantity)
+    setTransferRefused(true)
     if (!transferForm.from_branch_id || !transferForm.to_branch_id) {
       notify(tr('select_transfer_branches', 'Choose both source and destination branches.'), 'error')
       return
@@ -2587,6 +2591,7 @@ ${inventoryFeesFormulaText}`,
             transferForm={transferForm}
             transferDestinationBranchOptions={transferDestinationBranchOptions}
             transferModal={transferModal}
+            transferRefused={transferRefused}
             transferSaving={transferSaving}
             transferSourceBranchOptions={transferSourceBranchOptions}
           />
