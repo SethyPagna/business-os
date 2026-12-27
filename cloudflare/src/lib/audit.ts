@@ -200,9 +200,11 @@ export const AUDIT_REDACTED_AFTER = '(hidden, changed)'
 // several kilobytes on each side, which the Audit Log cannot render usefully
 // anyway. Past this many characters the value is replaced by its length plus a
 // cheap digest -- enough to prove it changed and to tell two same-length values
-// apart, without storing the blob twice on every edit. A person's own words are
-// never cut: once replaced, the history is the only place left to read them.
+// apart, without storing the blob twice on every edit. A person's own words stay
+// whole: once replaced, the history is the only place left to read them. Their
+// limit is a length nobody types; past D1's 2 MB a row would refuse the edit itself.
 export const AUDIT_LARGE_VALUE_CHARS = 2048
+const AUDIT_OWN_WORDS_CHARS = 100_000
 const AUDIT_OWN_WORDS_KEY = /(^|_)(notes?|reason|remarks?|comment|description|address)$/i
 
 // FNV-1a 32-bit: synchronous (crypto.subtle is async, and audit() must stay a
@@ -276,7 +278,8 @@ export function changedFields(
       afterOut[key] = afterText === null ? null : AUDIT_REDACTED_AFTER
       continue
     }
-    const recorded = (text: string | null, value: unknown) => text !== null && text.length > AUDIT_LARGE_VALUE_CHARS && !AUDIT_OWN_WORDS_KEY.test(key)
+    const longest = AUDIT_OWN_WORDS_KEY.test(key) ? AUDIT_OWN_WORDS_CHARS : AUDIT_LARGE_VALUE_CHARS
+    const recorded = (text: string | null, value: unknown) => text !== null && text.length > longest
       ? summarizeLargeAuditValue(text)
       : recordedAuditValue(value)
     beforeOut[key] = recorded(beforeText, beforeValue)

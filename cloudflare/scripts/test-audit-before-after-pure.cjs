@@ -235,6 +235,7 @@ check('a long note, reason, description or address is kept whole on both sides (
     assert.deepEqual([change.before[key], change.after[key]], [before, after], key)
   }
   assert.match(String(changedFields({ footnotes_html: before }, { footnotes_html: after }).before.footnotes_html), /chars, #/, 'any other large value is still summarized')
+  assert.match(String(changedFields({ notes: 'x'.repeat(1_000_000) }, { notes: after }).before.notes), /chars, #/, 'a pasted megabyte is summarized, so the history row cannot refuse the edit')
 })
 
 check('isSecretShapedAuditKey names the shapes settings widens its own rule with', () => {
