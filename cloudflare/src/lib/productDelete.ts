@@ -67,6 +67,10 @@ export class ProductRemoveError extends Error {
   }
 }
 
+// Worked out by triggers from the name and the other products of that name (migration 0261): a removal and its Undo change it
+// by themselves, so a saved removal neither compares it nor writes it back.
+const TRIGGER_OWNED_PRODUCT_COLUMNS = new Set(['is_grouped_cached'])
+
 function byteLength(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).length
 }
@@ -419,7 +423,7 @@ export function productRemoveGraphGuards(
 ): ProductRemoveStatement[] {
   const snapshot = expected === 'source' ? plan : expectedDeletedPlan(plan, String(transitionStamp || ''))
   const damagedLots = legacyPlanDamagedLots(snapshot)
-  const productColumns = Object.keys(snapshot.product)
+  const productColumns = Object.keys(snapshot.product).filter((field) => !TRIGGER_OWNED_PRODUCT_COLUMNS.has(field))
   if (!productColumns.length) throw new Error('Product removal snapshot is missing the product row.')
   const productGuards: ProductRemoveStatement[] = []
   for (let offset = 0; offset < productColumns.length; offset += 32) {
@@ -704,7 +708,7 @@ export function parseProductRemoveSnapshot(value: unknown): ProductRemoveSnapsho
 }
 
 function restoreProductStatement(plan: ProductRemovePlan): ProductRemoveStatement {
-  const fields = Object.keys(plan.product).filter((field) => field !== 'id')
+  const fields = Object.keys(plan.product).filter((field) => field !== 'id' && !TRIGGER_OWNED_PRODUCT_COLUMNS.has(field))
   return {
     sql: `UPDATE products SET ${fields.map((field) => `${identifier(field)}=json_extract(@row,'$.${field}')`).join(',')}
       WHERE id=@product`,
