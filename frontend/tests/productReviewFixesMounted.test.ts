@@ -107,6 +107,14 @@ try {
   assert.equal(rows(inventory).length, 1, `the movements are there: ${inventory.text()}`)
   assert.ok(inventory.findAll((node) => node.getAttribute('data-branch-pick') !== null).length, 'with the branch choice')
   await inventory.unmount()
+  const blind = await harness.mount({
+    component: 'components/products/surfaces/ProductDetailModal.tsx',
+    props: { p: { id: 41, name: 'Synthetic serum' }, visible: { stock: false }, report: false, fmtUSD: (value: unknown) => `$${value}`, fmtKHR: (value: unknown) => `${value}`, onClose() {} },
+    app, doubles,
+  })
+  await blind.settle()
+  assert.equal(blind.findAll((node) => node.getAttribute('data-product-stock-records') !== null).length, 0, 'no stock figures for a viewer shown no stock')
+  await blind.unmount()
   })
   await check('a sale link in the Sales part closes the windows', async () => {
   let closed = 0

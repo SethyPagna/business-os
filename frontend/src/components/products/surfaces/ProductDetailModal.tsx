@@ -249,7 +249,8 @@ export default function ProductDetailModal({
   const [batchTotal, setBatchTotal] = useState<{ productId: number; count: number } | null>(null)
   const batchCount = batchTotal?.productId === productId ? batchTotal.count : visibleBatches.length || Number((p as { batch_count?: unknown }).batch_count || 0)
   const showHistory = report && productId > 0 && canReadProductHistory
-  const ownRecords = !report && productId > 0 && (canReadProductHistory || canReadFieldHistory)
+  // A viewer shown no stock (a blind count) gets no list of stock figures either.
+  const ownRecords = !report && showStock && productId > 0 && (canReadProductHistory || canReadFieldHistory)
   const [recordsOpen, setRecordsOpen] = useState(false)
   // Without the report nothing says whether a date with no stock exists, so the chip stays while the window can open.
   const showBatchChip = batchCount > 0 || (!showHistory && !!onManageBatches && productId > 0)

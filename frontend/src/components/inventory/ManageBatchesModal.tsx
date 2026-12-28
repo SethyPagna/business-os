@@ -599,7 +599,7 @@ export default function ManageBatchesModal({
                             <button
                               type="button"
                               className="text-blue-600 hover:underline dark:text-blue-300"
-                              onClick={() => setDayDetail(batchReceivedIsoDay(batch.received_at) || null)}
+                              onClick={() => setDayDetail(receivedDay || null)}
                             >
                               {tr('received_on', 'Received', 'បានទទួល')} {fmtDateOnly(batchReceivedIsoDay(batch.received_at))} ›
                             </button>
