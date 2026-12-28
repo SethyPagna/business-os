@@ -64,7 +64,7 @@ export default function OldLossesModal({ tr, onClose }: { tr: Translate; onClose
                       {row.sorted?.done_already ? <p role="status" className="text-xs text-gray-700 dark:text-gray-200">{tr('old_losses_already', 'Already sorted: {kind}').replace('{kind}', tr(`stock_kind_${row.sorted.removal_kind}`, row.sorted.removal_kind))}</p> : null}
                       {row.error ? <p role="alert" className="ui-error-field mt-1">{row.error}</p> : null}
                     </div>
-                    <div role="group" aria-label={`${tr('stock_kind', 'Operation')}: ${name}`} className={ROW}>
+                    <div role="group" aria-label={`${tr('stock_reason_counts_as', 'Counts as')}: ${name}`} className={ROW}>
                       {STOCK_KINDS.map((kind) => {
                         const chosen = (row.sorted?.removal_kind ?? row.busy) === kind, disabled = Boolean(row.busy || row.sorted)
                         return (

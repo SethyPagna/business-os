@@ -16,10 +16,8 @@ export type StockKindNoteValue = { reason: string; note: string }
 export type StockKindNoteAsks = 'reason-note' | 'note'
 
 export const EMPTY_STOCK_KIND_NOTE: StockKindNoteValue = { reason: '', note: '' }
-/** A record's text takes 512; undo puts 'Undo: ' in front of a full one. */
+/** The server takes 512 for the note, without the reason it writes in front; undo puts 'Undo: ' in front of a full one. */
 export const STOCK_NOTE_MAX = 500
-/** The record is written as "reason: note", so a long reason leaves less room for the note. */
-export const stockNoteRoom = (reason: string): number => STOCK_NOTE_MAX - (reason ? reason.length + 2 : 0)
 
 /** The reasons every shop starts with, in the reader's language. The stored word stays as it is. */
 const FIRST_REASONS: Record<string, [key: string, fallback: string]> = {

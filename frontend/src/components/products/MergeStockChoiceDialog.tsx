@@ -125,7 +125,7 @@ export default function MergeStockChoiceDialog({
    */
   needsChoice: boolean
   working: boolean
-  /** `removal`: Operation and Note, given when the stock is removed. */
+  /** `removal`: Reason and Note, given when the stock is removed. */
   onConfirm: (choice: MergeStockChoice, costReview?: MergeCostReview, removal?: MergeRemovalWords) => void
   onClose: () => void
   loadCost?: (choice: MergeStockChoice, signal: AbortSignal) => Promise<MergeCostQuotation>

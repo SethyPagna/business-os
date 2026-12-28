@@ -315,7 +315,8 @@ const ENTITY_FIELD_LABEL_KEYS: Record<string, [string, string]> = {
   reward_points: ['points_reward', 'Reward points'],
   review_note: ['note', 'Note'],
   // What a removal was: Count, Broken or Lost (cloudflare/src/lib/lossSorting.ts).
-  removal_kind: ['stock_kind', 'Operation'],
+  removal_kind: ['stock_reason_counts_as', 'Counts as'],
+  marks: ['stock_reason_counts_as', 'Counts as'],
 }
 
 /**
@@ -407,11 +408,20 @@ export function entityFieldLabel(field: string, label: LabelFn): string {
 
 /** Columns that store a word of a fixed list, with the pack's word for it. */
 const ENTITY_VALUE_LABEL_KEYS: Record<string, Record<string, [string, string]>> = {
-  removal_kind: { count: ['stock_kind_count', 'Count'], broken: ['stock_kind_broken', 'Broken'], lost: ['stock_kind_lost', 'Lost'] },
+  removal_kind: { count: ['stock_reason_no_loss', 'No loss'], broken: ['stock_kind_broken', 'Broken'], lost: ['stock_kind_lost', 'Lost'] },
+}
+
+/** What a saved reason counted as and counts as now, in the line the server writes: "Water damage: not set -> broken; Expired: broken -> removed" (markHistory in cloudflare/src/lib/stockReason.ts). */
+const REASON_MARK_LABEL_KEYS: Record<string, [string, string]> = {
+  none: ['stock_reason_no_loss', 'No loss'], broken: ['stock_kind_broken', 'Broken'], lost: ['stock_kind_lost', 'Lost'],
+  'not set': ['stock_reason_not_set', 'Not set'], new: ['stock_reason_not_set', 'Not set'], removed: ['deleted', 'Deleted'],
 }
 
 /** A stored value as the reader's language writes it; everything that is not such a word stays exactly as recorded. */
 export function entityFieldValue(field: string, value: string, label: LabelFn): string {
+  if (field === 'marks') {
+    return value.replace(/: (none|broken|lost|not set|new) -> (none|broken|lost|not set|removed)(?=; |$)/g, (_, was: string, is: string) => `: ${label(...REASON_MARK_LABEL_KEYS[was])} → ${label(...REASON_MARK_LABEL_KEYS[is])}`)
+  }
   const word = ENTITY_VALUE_LABEL_KEYS[field.split('.').pop() || '']?.[value]
   return word ? label(word[0], word[1]) : value
 }

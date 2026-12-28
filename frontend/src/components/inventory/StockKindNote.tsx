@@ -3,7 +3,7 @@ import AppSelect from '../shared/AppSelect'
 import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import { isImeComposingKey } from '../../utils/imeComposition.ts'
 import { SCAN_GUARD_PROPS } from '../../utils/scannerWedge.ts'
-import { stockKindNoteGaps, stockNoteRoom, stockReasonWords, type StockKindNoteAsks, type StockKindNoteValue } from '../../utils/stockKindNote.ts'
+import { STOCK_NOTE_MAX, stockKindNoteGaps, stockReasonWords, type StockKindNoteAsks, type StockKindNoteValue } from '../../utils/stockKindNote.ts'
 import { useSavedStockReasonCatalog } from '../../utils/useSavedStockReasons.ts'
 
 type Translate = (key: string, fallbackEn: string, fallbackKm?: string) => string
@@ -68,7 +68,7 @@ export default function StockKindNote({ value, onChange, asks, tr, lossOnly = fa
             buttonClassName={`min-h-11 w-full !rounded-lg ${red.reason ? INVALID_INPUT_CLASS : value.reason ? '' : '!font-normal !text-gray-500 dark:!text-gray-400'}`}
             value={value.reason}
             options={[{ value: '', label: placeholder, disabled: true }, ...offered.map((entry) => ({ value: entry.label, label: stockReasonWords(entry.label, tr) }))]}
-            onChange={(reason) => onChange({ reason, note: value.note.slice(0, stockNoteRoom(reason)) })}
+            onChange={(reason) => onChange({ ...value, reason })}
             disabled={disabled || state === 'loading' || failed}
           />
           {failed ? (
@@ -94,7 +94,7 @@ export default function StockKindNote({ value, onChange, asks, tr, lossOnly = fa
           type="text"
           className={`input mt-1 min-h-11 w-full min-w-0 text-sm ${red.note ? INVALID_INPUT_CLASS : ''}`}
           value={value.note}
-          maxLength={Math.max(0, stockNoteRoom(asks === 'reason-note' ? value.reason : ''))}
+          maxLength={STOCK_NOTE_MAX}
           placeholder={tr('stock_note_placeholder', 'What happened?', 'មានរឿងអ្វីកើតឡើង?')}
           autoComplete="off"
           disabled={disabled}

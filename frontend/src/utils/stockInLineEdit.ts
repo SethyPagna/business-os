@@ -84,7 +84,7 @@ export function stockInLineDraft(row: StockInLineEditRow): StockInLineEditDraft 
 }
 
 /**
- * A lowered line asks a Note and no Operation: it corrects what was received, so it is always a count. Broken or lost goods leave through Remove, which books the
+ * A lowered line asks a Note and no Reason: it corrects what was received, so it is always a count. Broken or lost goods leave through Remove, which books the
  * loss; the Worker refuses them here (stock_line_not_a_loss). Every other edit asks for neither.
  */
 export function stockInLineAsks(row: StockInLineEditRow, quantity: string): 'note' | null {

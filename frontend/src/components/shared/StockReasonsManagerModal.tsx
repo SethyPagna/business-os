@@ -41,6 +41,8 @@ const MARK_WORDS: Record<StockReasonMark, [key: string, fallback: string]> = {
   lost: ['stock_kind_lost', 'Lost'],
 }
 
+const MARK_WIDTH = 'w-[6.25rem] shrink-0 sm:w-[6.75rem]'
+
 export type StockReasonsManagerModalProps = {
   initialTab?: StockReasonType
   onClose: () => void
@@ -63,14 +65,16 @@ export default function StockReasonsManagerModal({ initialTab = 'adjust', onClos
   const [dirty, setDirty] = useState(false)
   const rows = useMemo(() => stockReasonsOfType(catalog.items, tab), [catalog.items, tab])
   // What stock taken out with this reason counts as (owner, A274): an administrator sets it once, everybody else reads it.
+  // Its name belongs to the mark: with two names swapped, a loss would no longer be one. The server refuses it too (stock_reason_admin_only).
+  const mayChange = (entry: StockReasonEntry) => isAdmin || !entry.counts_as
   const renderMark = (entry: StockReasonEntry) => {
-    if (!isAdmin) return entry.counts_as ? <span className="shrink-0 px-1 text-xs text-slate-500 dark:text-slate-400">{tr(...MARK_WORDS[entry.counts_as])}</span> : null
+    if (!isAdmin) return entry.counts_as ? <span className={`${MARK_WIDTH} px-[9px] text-xs text-slate-500 dark:text-slate-400`}>{tr(...MARK_WORDS[entry.counts_as])}</span> : null
     return (
       <AppSelect
         value={entry.counts_as ?? ''}
         ariaLabel={`${tr('stock_reason_counts_as', 'Counts as')}: ${stockReasonWords(entry.label, tr)}`}
-        className="shrink-0"
-        buttonClassName={`h-8 w-[6.75rem] !rounded-md !px-2 !py-0 !text-xs ${entry.counts_as ? '' : '!border-amber-500 !text-amber-700 dark:!text-amber-300'}`}
+        className={MARK_WIDTH}
+        buttonClassName={`h-8 w-full !rounded-md !px-2 !py-0 !text-xs ${entry.counts_as ? '' : '!border-amber-500 !text-amber-700 dark:!text-amber-300'}`}
         options={[
           ...(entry.counts_as ? [] : [{ value: '', label: tr('stock_reason_not_set', 'Not set'), disabled: true }]),
           ...STOCK_REASON_MARKS.map((mark) => ({ value: mark, label: tr(...MARK_WORDS[mark]) })),
@@ -123,8 +127,11 @@ export default function StockReasonsManagerModal({ initialTab = 'adjust', onClos
           onDraftChange={setDraft}
           onAdd={async (label) => { if (await catalog.add(tab, label)) setDraft('') }}
           onRename={can('inventory', 'rename_reasons') ? (entry, to) => catalog.rename(entry, to) : undefined}
+          canRename={mayChange}
           onDelete={async (entry) => { await catalog.remove(entry) }}
+          canDelete={mayChange}
           renderExtra={tab === 'adjust' ? renderMark : undefined}
+          extraHeading={tab === 'adjust' ? <span data-reason-heading="" className={`${MARK_WIDTH} px-[9px] text-[11px] font-semibold leading-relaxed text-slate-500 dark:text-slate-400`}>{tr('stock_reason_counts_as', 'Counts as')}</span> : undefined}
           labelText={tab === 'adjust' ? (entry) => stockReasonWords(entry.label, tr) : undefined}
           onDirtyChange={setDirty}
         />

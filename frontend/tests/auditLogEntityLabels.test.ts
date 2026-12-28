@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url'
 import { AUDIT_ENTITY_LABELS, auditActionLabel, auditEntityLabel, titleCaseIdentifier } from '../src/utils/auditVocabulary.ts'
 import { ENTITY_RECORDS_ADAPTER, auditRowsToRecords, entityFieldLabel, entityFieldValue } from '../src/utils/entityRecords.ts'
 import { buildAuditFieldDiff } from '../src/utils/auditLogFieldDiff.ts'
+import { markHistory } from '../../cloudflare/src/lib/stockReason.ts'
 
 const read = (relative: string): string => readFileSync(new URL(relative, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const en = JSON.parse(read('../src/lang/en.json')) as Record<string, string>
@@ -123,7 +124,7 @@ const BEFORE_AFTER: Array<{
   { entity: 'read_switch', writtenBy: 'runtime.ts', before: { state: 'off', epoch: 3 }, after: { state: 'on', epoch: 4 }, expects: en.status },
   { entity: 'return', writtenBy: 'returns.ts', before: { reason: 'Damaged box' }, after: { reason: 'Wrong item' }, expects: en.reason },
   // An administrator sorts old losses text by text; the row was empty before.
-  { entity: 'inventory', writtenBy: 'lossSorting.ts', dir: 'lib', before: { removal_kind: null }, after: { removal_kind: 'lost' }, expects: en.stock_kind },
+  { entity: 'inventory', writtenBy: 'lossSorting.ts', dir: 'lib', before: { removal_kind: null }, after: { removal_kind: 'lost' }, expects: en.stock_reason_counts_as },
   // A second review of a customer's photo replaces the points and the note of the first.
   { entity: 'portal_submission', writtenBy: 'portal.ts', before: { reward_points: 5 }, after: { reward_points: 10 }, expects: en.points_reward },
   { entity: 'portal_submission', writtenBy: 'portal.ts', before: { review_note: 'Blurry' }, after: { review_note: 'Clear' }, expects: en.note },
@@ -279,11 +280,15 @@ test('the Audit Log page labels its own Field | Before | After rows with the sam
 
   // A column that stores a word of a fixed list is read in the pack's words too: the Operation of a removal is stored as count, broken or lost.
   const [sorted] = buildAuditFieldDiff(JSON.stringify({ removal_kind: null }), JSON.stringify({ removal_kind: 'lost' }), kmField, (key, value) => entityFieldValue(key, value, labelKm))
-  assert.deepEqual([sorted.label, sorted.before, sorted.after], [km.stock_kind, null, km.stock_kind_lost])
+  assert.deepEqual([sorted.label, sorted.before, sorted.after], [km.stock_reason_counts_as, null, km.stock_kind_lost])
   const [record] = auditRowsToRecords([{ id: 9, action: 'loss_sort', entity: 'inventory', created_at: '2026-12-28 03:00:00', old_value: JSON.stringify({ removal_kind: 'count' }), new_value: JSON.stringify({ removal_kind: 'broken' }) }] as never)
   const [operation] = ENTITY_RECORDS_ADAPTER.fieldRows(record, { ...ctx, label: labelKm })
-  assert.deepEqual([operation.before, operation.after], [km.stock_kind_count, km.stock_kind_broken])
+  assert.deepEqual([operation.before, operation.after], [km.stock_reason_no_loss, km.stock_kind_broken])
   assert.equal(entityFieldValue('reason', 'lost', labelKm), 'lost', 'control: the same word in a text a person wrote stays as written')
+  // An administrator said what a reason counts as: the server's own line, read in the pack's words, the shop's reasons as they are.
+  const { marks = '' } = markHistory([{ type: 'adjust', label: 'Expired', counts_as: 'broken' }, { type: 'adjust', label: 'lost in van', counts_as: null }], [{ type: 'adjust', label: 'lost in van', counts_as: 'lost' }, { type: 'adjust', label: 'Sample', counts_as: 'none' }])
+  assert.deepEqual([entityFieldLabel('marks', labelKm), entityFieldValue('marks', marks, labelKm)], [km.stock_reason_counts_as,
+    `Expired: ${km.stock_kind_broken} → ${km.deleted}; lost in van: ${km.stock_reason_not_set} → ${km.stock_kind_lost}; Sample: ${km.stock_reason_not_set} → ${km.stock_reason_no_loss}`])
 
   // And the page hands its pack to both blocks: the pair and the context.
   const page = read('../src/components/utils-settings/AuditLog.tsx')

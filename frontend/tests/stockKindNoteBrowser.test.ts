@@ -125,6 +125,7 @@ await browser.run('PASS Reason and Note in both languages: 320 px, a phone sidew
     await browser.mouseClick('[data-app-select-option=new]'); await browser.pause(150)
     const marked = await browser.evaluate<string[]>("[...document.querySelectorAll('[data-stock-session-entry] [data-required-mark]')].map(mark => mark.parentElement.textContent)")
     assert.deepEqual(marked, [words.received_date, words.set_to, words.cost, words.stock_note].map((name) => `${name}*`), `raise ${at}: what is needed has the asterisk`)
+    assert.equal(await browser.evaluate("document.querySelectorAll('.ring-red-400').length"), 0, `raise ${at}: nothing is red before Add is pressed`)
     assert.deepEqual(await tooWide(), [], `raise ${at}: nothing is wider than its place`)
     if (lang === 'km') await browser.khmerRoom(`raise ${at}`, '[data-stock-session-entry]', 3)
     await picture(`raise ${at}`, width)
@@ -148,10 +149,22 @@ await browser.run('PASS Reason and Note in both languages: 320 px, a phone sidew
     const marks = await boxes('[data-reason-row] [data-app-select-button]'), rowBoxes = await boxes('[data-reason-row]'), names = await boxes('[data-reason-row] > div:first-child')
     assert.deepEqual(marks.map((box) => box.text), ['broken', 'no_loss', 'broken', 'not_set', 'lost', 'broken'].map((mark) => words[mark === 'broken' || mark === 'lost' ? `stock_kind_${mark}` : `stock_reason_${mark}`]), `reasons ${at}`)
     for (const [index, box] of marks.entries()) assert.ok(box.right <= rowBoxes[index].right && names[index].right <= box.left && names[index].right - names[index].left >= 70, `reasons ${at}: ${JSON.stringify([names[index], box])}`)
-    assert.deepEqual(await browser.evaluate("[...document.querySelectorAll('[data-reason-row] [data-app-select-selected]')].filter(word => word.scrollWidth > word.clientWidth + 1).map(word => word.textContent)"), [], `reasons ${at}: every word is whole`)
+    assert.deepEqual(await browser.evaluate("[...document.querySelectorAll('[data-reason-row] [data-app-select-selected], [data-reason-label], [data-reason-heading]')].filter(word => word.scrollWidth > word.clientWidth + 1 || word.scrollHeight > word.clientHeight + 1 && !word.matches('[data-app-select-selected]')).map(word => word.textContent)"), [], `reasons ${at}: every word is whole, a long reason on more lines`)
+    const [heading] = await boxes('[data-reason-heading]')
+    assert.ok(heading.text === words.stock_reason_counts_as && Math.abs(heading.left - marks[0].left) <= 1 && Math.abs(heading.right - marks[0].right) <= 1 && heading.bottom <= marks[0].top, `reasons ${at}: the heading stands over the marks ${JSON.stringify([heading, marks[0]])}`)
     assert.deepEqual(await tooWide(), [], `reasons ${at}: nothing is wider than its place`)
     if (lang === 'km') await browser.khmerRoom(`reasons ${at}`, '[data-reason-list-editor]', 5)
     await picture(`reasons ${at}`, width)
+    await browser.mouseClick('[data-reason-tab=transfer]'); await browser.pause(120)
+    assert.equal(await browser.evaluate("document.querySelectorAll('[data-reason-heading]').length"), 0, `reasons ${at}: the other tabs have no such column`)
+
+    // Somebody who is no administrator reads the marks, under the same heading; pencil and bin stand only beside the reason that has none.
+    await openCold(browser, width, `scene=reasons&staff=1&lang=${lang}`, "document.querySelectorAll('[data-reason-row]').length === 6", height)
+    const read = await boxes('[data-reason-row] > span:nth-child(2):not(:empty)'), [over] = await boxes('[data-reason-heading]')
+    assert.deepEqual([read.length, (await boxes('[data-reason-row] button')).length], [5, 2], `reasons staff ${at}`)
+    for (const box of read) assert.ok(Math.abs(box.left - over.left) <= 1 && Math.abs(box.right - over.right) <= 1, `reasons staff ${at}: under the heading ${JSON.stringify([box, over])}`)
+    assert.deepEqual(await tooWide(), [], `reasons staff ${at}: nothing is wider than its place`)
+    await picture(`reasons staff ${at}`, width)
   }
 
   // With the keyboard alone: the arrows open the list and choose, Escape closes only the list, Tab goes to the note, Escape goes back without an answer.

@@ -1234,7 +1234,7 @@ export default function FastStockInModal({
       setStep('review')
       return
     }
-    // A draft can open on this step with items from before Operation and Note were asked.
+    // A draft can open on this step with items from before Reason and Note were asked.
     const linesRefusal = linesGate()
     if (linesRefusal) { refuseLines(linesRefusal); return }
     void performCommit()

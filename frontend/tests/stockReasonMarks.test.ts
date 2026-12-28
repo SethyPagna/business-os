@@ -23,6 +23,8 @@ async function open(user: object, pack = en) {
       'api/inventoryTransport.ts': { getInventoryReasons: async () => ({ items: stored }) },
       'api/inventoryWriteTransport.ts': { saveInventoryReasons: async (items: Item[]) => {
         saved.push(structuredClone(items))
+        // A marked reason that is gone or has another name: only an administrator's save is taken.
+        if (user !== admin && stored.some((entry) => entry.counts_as && !items.some((item) => item.label === entry.label))) throw Object.assign(new Error('The server\'s own words'), { status: 403, code: 'stock_reason_admin_only' })
         stored = items.map(({ type, label, counts_as }) => ({ type, label, ...(type === 'adjust' ? { counts_as: counts_as ?? stored.find((entry) => entry.type === type && entry.label === label)?.counts_as ?? null } : {}) }))
         return { items: stored }
       } },
@@ -33,11 +35,13 @@ async function open(user: object, pack = en) {
 }
 const rows = (surface: MountedSurface): MemoryNode[] => surface.findAll((node) => node.getAttribute('data-reason-row') !== null)
 const row = (surface: MountedSurface, label: string): MemoryNode => rows(surface).find((node) => node.textContent.startsWith(label))!
+const changes = (surface: MountedSurface): string[] => rows(surface).flatMap((entry) => surface.findAll((node) => node.tagName === 'BUTTON' && node.parentElement === entry).map((node) => String(node.getAttribute('aria-label'))))
 const choice = (surface: MountedSurface, label: string): MemoryNode | undefined => surface.findAll((node) => node.getAttribute('data-app-select-button') !== null && String(node.getAttribute('aria-label')).endsWith(`: ${label}`))[0]
 
 try {
   {
     const { surface, saved, others } = await open(admin)
+    assert.equal(changes(surface).length, 6, 'an administrator can rename and delete every one')
     assert.deepEqual(['Broken', 'Correction', 'Water damage'].map((label) => choice(surface, label)?.textContent), [en.stock_kind_broken, en.stock_reason_no_loss, en.stock_reason_not_set], 'what each one counts as, at the end of its row')
     await surface.click(choice(surface, 'Water damage')!)
     assert.deepEqual(surface.findAll((node) => node.getAttribute('role') === 'option').map((node) => [node.textContent, Boolean(propsOf(node).disabled)]),
@@ -58,9 +62,16 @@ try {
     await surface.unmount()
   }
   {
-    const { surface } = await open(manager)
+    const { surface, notices, others } = await open(manager)
     assert.equal(surface.findAll((node) => node.getAttribute('data-app-select-button') !== null).length, 0, 'nobody else can change it')
     assert.deepEqual(['Broken', 'Correction', 'Water damage'].map((label) => row(surface, label).textContent), [`Broken${en.stock_kind_broken}`, `Correction${en.stock_reason_no_loss}`, 'Water damage'], 'he reads it as a word')
+    assert.deepEqual(changes(surface), [`${en.rename} Water damage`, `${en.delete} Water damage`], 'only a reason without a mark can be renamed or deleted')
+    // An administrator marks it after this list was read: the server refuses, the sentence says why, and the list shows it as it is now.
+    others(STORED.map((entry) => entry.label === 'Water damage' ? { ...entry, counts_as: 'broken' } : entry))
+    await surface.click(surface.find((node) => node.getAttribute('aria-label') === `${en.delete} Water damage`, 'the bin')); await surface.settle()
+    await surface.click(surface.findAll((node) => node.tagName === 'BUTTON' && node.textContent === en.delete && node.getAttribute('data-reason-tab') === null).at(-1)!); await surface.settle()
+    assert.deepEqual(notices, [en.stock_reason_admin_only])
+    assert.deepEqual([row(surface, 'Water damage').textContent, changes(surface)], [`Water damage${en.stock_kind_broken}`, []])
     await surface.unmount()
   }
   {

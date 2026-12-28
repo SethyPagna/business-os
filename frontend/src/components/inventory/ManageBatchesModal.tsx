@@ -127,7 +127,7 @@ export default function ManageBatchesModal({
   const [loadError, setLoadError] = useState('')
   const [editingId, setEditingId] = useState<InventoryId | null>(null)
   const [draft, setDraft] = useState<{ expiryDate: string; receivedAt: string; notes: string; quantity: string; branchId: string; supplierId: number | null; supplierName: string }>({ expiryDate: '', receivedAt: '', notes: '', quantity: '', branchId: '', supplierId: null, supplierName: '' })
-  // Operation and Note of a changed quantity: what was given, how often Save found a gap, and what the server asked beyond this page.
+  // Reason and Note of a changed quantity: what was given, how often Save found a gap, and what the server asked beyond this page.
   const [change, setChange] = useState<StockKindNoteValue>(EMPTY_STOCK_KIND_NOTE)
   const [refusals, setRefusals] = useState(0)
   const [asked, setAsked] = useState<StockRuleAsk[]>([])

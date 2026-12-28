@@ -69,7 +69,7 @@ export type ProductResolveToken = {
   steps: Array<{ mergeId: number; name: string; stock?: 'merge' | 'write_off' }>
   /** The Final column, sent on every step and every retry of the request. */
   choices: ProductResolveChoices | null
-  /** Operation and Note for the stock that is written off, one answer for all of it. */
+  /** Reason and Note for the stock that is written off, one answer for all of it. */
   removal?: MergeRemovalWords
 }
 

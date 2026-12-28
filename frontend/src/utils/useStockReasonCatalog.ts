@@ -69,6 +69,16 @@ export function useStockReasonCatalog({ notify, tr, askToConfirm, onChanged }: {
   // Once per mount: a host that re-creates notify or tr must not re-read the catalog on every render.
   useEffect(() => { void loadRef.current() }, [])
 
+  const saveFailed = useCallback((error: unknown) => {
+    // An administrator marked a reason after this list was read: read it again, so it shows what this person may still change.
+    if ((error as { code?: unknown } | null)?.code === 'stock_reason_admin_only') {
+      notify(tr('stock_reason_admin_only', 'Only an administrator can change this reason.'), 'error')
+      void loadRef.current()
+      return
+    }
+    notify(error instanceof Error ? error.message : tr('save_failed', 'Save failed'), 'error')
+  }, [notify, tr])
+
   // Only the reason marked now carries its mark: the server keeps the others, so a mark somebody else has just given is not undone.
   const save = useCallback(async (next: StockReasonEntry[], markedId?: string): Promise<boolean> => {
     setSaving(true)
@@ -84,12 +94,12 @@ export function useStockReasonCatalog({ notify, tr, askToConfirm, onChanged }: {
       onChanged?.()
       return true
     } catch (error) {
-      notify(error instanceof Error ? error.message : tr('save_failed', 'Save failed'), 'error')
+      saveFailed(error)
       return false
     } finally {
       setSaving(false)
     }
-  }, [notify, onChanged, tr])
+  }, [notify, onChanged, saveFailed, tr])
 
   const add = useCallback(async (type: StockReasonType, label: string): Promise<boolean> => {
     const next = withStockReason(itemsRef.current, type, label)
@@ -138,12 +148,12 @@ export function useStockReasonCatalog({ notify, tr, askToConfirm, onChanged }: {
       onChanged?.()
       return true
     } catch (error) {
-      notify(error instanceof Error ? error.message : tr('save_failed', 'Save failed'), 'error')
+      saveFailed(error)
       return false
     } finally {
       setSaving(false)
     }
-  }, [askToConfirm, notify, onChanged, tr])
+  }, [askToConfirm, notify, onChanged, saveFailed, tr])
 
   return { items, loading, saving, load, add, remove, rename, mark }
 }

@@ -71,7 +71,7 @@ export const AUDIT_ACTION_LABELS: Record<string, [string, string]> = {
   // A return or a cancelled sale brought a removed product back; taking its units away again removed it again.
   product_removal_undo: ['audit_product_back', 'Product back on the list'],
   product_removal_redo: ['audit_product_removed_again', 'Product removed again'],
-  // An administrator gave an old removal its Operation (cloudflare/src/lib/lossSorting.ts), took it back, or gave it again.
+  // An administrator said what an old removal counts as (cloudflare/src/lib/lossSorting.ts), took it back, or gave it again.
   loss_sort: ['audit_old_losses_sorted', 'Old losses sorted'],
   loss_sort_undo: ['undo', 'Undo'],
   loss_sort_redo: ['redo', 'Redo'],

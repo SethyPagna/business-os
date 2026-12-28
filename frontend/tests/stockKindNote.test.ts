@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createHarness, propsOf, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
 import { chooseReason, offeredReasons, reasonButton, SAVED_REASONS } from './stockReasonPick.ts'
-import { EMPTY_STOCK_KIND_NOTE, STOCK_KINDS, STOCK_NOTE_MAX, STOCK_REASON_MARKS, stockKindNoteAsks, stockKindNoteGaps, stockKindNoteRefusal, stockKindNoteWire, stockNoteRoom, stockReasonWords, type StockKindNoteValue } from '../src/utils/stockKindNote.ts'
+import { EMPTY_STOCK_KIND_NOTE, STOCK_KINDS, STOCK_NOTE_MAX, STOCK_REASON_MARKS, stockKindNoteAsks, stockKindNoteGaps, stockKindNoteRefusal, stockKindNoteWire, stockReasonWords, type StockKindNoteValue } from '../src/utils/stockKindNote.ts'
 import { movementReasonWords } from '../src/utils/movementWords.ts'
 
 const ASKS: Array<[Parameters<typeof stockKindNoteAsks>[0], ReturnType<typeof stockKindNoteAsks>]> = [
@@ -33,7 +33,6 @@ assert.deepEqual(stockKindNoteWire(both, 'reason-note'), { reason: 'Two bottles'
 assert.deepEqual(stockKindNoteWire(both, 'note'), { reason: 'Two bottles' }, 'a reason chosen earlier is not sent with a change that asks for none')
 assert.deepEqual(stockKindNoteWire(EMPTY_STOCK_KIND_NOTE, null), {}, 'nothing is written by itself')
 assert.equal(stockKindNoteWire({ reason: '', note: 'x'.repeat(900) }, 'note').reason?.length, STOCK_NOTE_MAX)
-assert.deepEqual([stockNoteRoom(''), stockNoteRoom('Expired')], [500, 491], 'the record is "Expired: note", so the reason takes its part of the room')
 assert.deepEqual([[...STOCK_KINDS], [...STOCK_REASON_MARKS]], [['count', 'broken', 'lost'], ['none', 'broken', 'lost']])
 console.log('PASS which change asks for Reason and Note, what is refused, and what is sent')
 
@@ -53,7 +52,7 @@ async function field(props: Record<string, unknown>, pack = en) {
   const state = { value: { ...EMPTY_STOCK_KIND_NOTE } as StockKindNoteValue, asks: 'reason-note', refusals: 0, entered: 0, ...props }
   const current = () => ({ ...state, tr: (key: string) => pack[key], onChange: (next: StockKindNoteValue) => { state.value = next }, onEnter: () => { state.entered += 1 } })
   const surface = await harness.mount({ component: 'components/inventory/StockKindNote.tsx', props: current(), app: {}, doubles: { 'api/inventoryTransport.ts': { getInventoryReasons: () => reasons() } } })
-  await surface.settle()
+  await surface.waitFor(() => reasonButton(surface)?.textContent !== pack.loading, 'the saved reasons, or that they did not come')
   return { surface, state, draw: () => surface.render(current()) }
 }
 const focused = () => (document as unknown as { activeElement: unknown }).activeElement

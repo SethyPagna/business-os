@@ -93,7 +93,7 @@ async function recordsScenario() {
 
 await browser.run('PASS the manager adds, archives and restores labels, adds types, fixes the built-in ones, offers Records only to an audit viewer and never deletes', async () => {
   await opened(420, 'lang=en')
-  assert.deepEqual(await evaluate<string[]>(`[...document.querySelectorAll('[data-reason-row]')].map((row) => row.querySelector('.detail-scroll-text').textContent)`), ['Packing tape', 'Landlord', 'Old courier'])
+  assert.deepEqual(await evaluate<string[]>(`[...document.querySelectorAll('[data-reason-row]')].map((row) => row.querySelector('[data-reason-label]').textContent)`), ['Packing tape', 'Landlord', 'Old courier'])
   assert.equal(await evaluate<boolean>(`document.querySelectorAll('[data-reason-row]')[2].className.includes('opacity-60')`), true, 'the archived label is faded')
   assert.equal(await evaluate<number>(`document.querySelectorAll('[aria-label^="Delete"], [aria-label^="Remove"]').length`), 0, 'no delete control')
 
