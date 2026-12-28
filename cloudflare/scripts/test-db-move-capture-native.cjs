@@ -32,7 +32,7 @@ const ROUTE_SETS = {
   'routes-a': /^w-(login|pay)|^w-sale-(delivery|1-|3-|10-|30-|not|cancel-3)/,
   'routes-b': /^w-sale-86/,
   'routes-c': /^w-return/,
-  'routes-d': /^w-stock/,
+  'routes-d': /^w-(stock|unsorted)/,
   'routes-e': /^w-(transfer|shift|adjust|batch|fast)/,
   'routes-f': /^w-(inventory|fee|delivery|customer|product|read|set|logout)/,
 }

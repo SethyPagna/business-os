@@ -1140,7 +1140,7 @@ async function main() {
       t.eq('Dispose answered and moved no sellable stock', [disposed.status, a2.lots, a2.branch, a2.product], [200, [3, 3], 6, 6])
       t.eq('the 2 disposed came off the oldest held row', (await held(H, s)).map(r => [r.b, r.r]), [[s.ids[0], 0], [s.ids[1], 2]])
     })
-    await check('M13', 'a damaged hold over lots 5+5 where lot A has no unit cost: its held row carries NO cost (never the product cost), the hold and its later Dispose are an unknown cost, and a catalog price change moves nothing', 'high', async (t) => {
+    await check('M13', 'a damaged hold over lots 5+5 where lot A has no unit cost: its held row carries NO cost (never the product cost), the hold is an unknown cost, its later Dispose is unknown for lot A alone, and a catalog price change moves nothing', 'high', async (t) => {
       const s = await seed(H, { lots: [5, 5] })
       await H.seedStock([H.db.prepare('UPDATE product_batches SET unit_cost_usd=NULL WHERE id=?').bind(s.ids[0])])
       const catalogCost = (await H.q1('SELECT cost_price_usd c FROM products WHERE id=?', s.p)).c
@@ -1154,7 +1154,8 @@ async function main() {
       await H.seedStock([H.db.prepare('UPDATE products SET cost_price_usd=9 WHERE id=?').bind(s.p)])
       const disposed = await taggedAction(H, s, 'dispose', 7, 'd')
       t.eq('Dispose answered', disposed.status, 200)
-      t.eq('the loss is unknown: neither the old catalog cost nor the new one (9 a unit) is booked', (await costs()).filter(r => r[0] === 'write_off'), [['write_off', null, null]])
+      t.eq('one row per held lot: lot A stays unknown, lot B at its own cost (2 x 4), never the old catalog cost nor the new one (9 a unit)', (await costs()).filter(r => r[0] === 'write_off'),
+        [['write_off', null, null], ['write_off', 4, 8]])
     })
     await check('M13b', 'control: a damaged hold over lots 5+5 where lot A has a RECORDED $0 cost: its held row is $0, the hold and its Dispose are known (2 x 4), and a catalog price change moves nothing', 'control', async (t) => {
       const s = await seed(H, { lots: [5, 5] })
@@ -1168,7 +1169,7 @@ async function main() {
       await H.seedStock([H.db.prepare('UPDATE products SET cost_price_usd=9 WHERE id=?').bind(s.p)])
       const disposed = await taggedAction(H, s, 'dispose', 7, 'd')
       t.eq('Dispose answered', disposed.status, 200)
-      t.eq('the loss is what the goods cost (8), not at the new catalog cost (9 a unit)', (await costs()).filter(r => r[0] === 'write_off'), [['write_off', 8]])
+      t.eq('the loss is what the goods of each lot cost (0 and 8), not at the new catalog cost (9 a unit)', (await costs()).filter(r => r[0] === 'write_off'), [['write_off', 0], ['write_off', 8]])
     })
     await check('M11c', 'control: a damaged Remove from a NAMED lot is one held row on that lot and its Restore already put the units back', 'control', async (t) => {
       const s = await seed(H, { lots: [5, 5] })
