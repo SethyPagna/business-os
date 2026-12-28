@@ -1,7 +1,7 @@
 // What the Worker does with the website's accounts: checks a save, and says what the public website may show.
 import {
   checkSocialAccounts, cleanAccountLink, cleanAccountName, MAX_ACCOUNT_LINK_LENGTH, MAX_ACCOUNT_NAME_LENGTH, MAX_SOCIAL_ACCOUNTS, OLD_ACCOUNT_FIELDS,
-  OLD_ACCOUNT_KEYS, oldFieldsOf, oldFieldsText, parseSocialAccounts, serializeSocialAccounts, SOCIAL_ACCOUNTS_KEY, withOldFieldAccounts,
+  OLD_ACCOUNT_KEYS, oldFieldsOf, parseSocialAccounts, serializeSocialAccounts, SOCIAL_ACCOUNTS_KEY, storedAccountsText, withOldFieldAccounts,
   type AccountApp, type AccountProblem, type SocialAccount,
 } from './portalSocialAccounts'
 
@@ -25,7 +25,7 @@ function problemSentence(problem: AccountProblem, app: string): string {
 
 export type SocialAccountsRefusal = {
   status: 400 | 409
-  body: { error: string; code: string; problem?: AccountProblem; position?: number; conflict?: true; currentSettings?: Record<string, string> }
+  body: { error: string; code: string; problem?: AccountProblem; position?: number; conflict?: true; entity?: 'settings'; currentSettings?: Record<string, string> }
 }
 /** `values` are the rows to write; null when the sent list is the stored one. */
 type SocialAccountsWrite = { values: Record<string, string> | null; refusal?: undefined } | { values?: undefined; refusal: SocialAccountsRefusal }
@@ -42,6 +42,7 @@ export function accountsChangedRefusal(stored: ReadStored): SocialAccountsRefusa
       error: 'The accounts were changed on another device.',
       code: 'social_accounts_changed',
       conflict: true,
+      entity: 'settings',
       currentSettings: Object.fromEntries(ACCOUNT_ROW_KEYS.map((key) => [key, stored(key) ?? ''])),
     },
   }
@@ -49,8 +50,8 @@ export function accountsChangedRefusal(stored: ReadStored): SocialAccountsRefusa
 
 /**
  * The rows one save of the list writes: the list itself and the older one-account fields that follow it. The page sends the number after the one
- * it opened, and the older fields it opened (`from`): those change without the number when an older page or version saves. A server from before
- * the list stores what it is sent, so the number has to go up in what is sent, not here.
+ * it opened, and what it opened (`from`): an older page or version changes that without the number. A server from before the list stores what it
+ * is sent, so the number has to go up in what is sent, not here.
  */
 export function planSocialAccountsWrite(sent: unknown, stored: ReadStored): SocialAccountsWrite {
   const storedList = stored(SOCIAL_ACCOUNTS_KEY)
@@ -67,7 +68,7 @@ export function planSocialAccountsWrite(sent: unknown, stored: ReadStored): Soci
   const isStored = current && JSON.stringify(current.items) === JSON.stringify(check.items) && Object.entries(oldFields).every(([key, value]) => stored(key) === value)
   if (isStored) return { values: null }
   const rev = (current?.rev ?? 0) + 1
-  if (list?.rev !== rev || list.from !== oldFieldsText(stored)) return { refusal: accountsChangedRefusal(stored) }
+  if (list?.rev !== rev || list.from !== storedAccountsText(stored)) return { refusal: accountsChangedRefusal(stored) }
   return { values: { ...oldFields, [SOCIAL_ACCOUNTS_KEY]: serializeSocialAccounts({ rev, items: check.items }) } }
 }
 

@@ -1014,9 +1014,11 @@ test.describe('Website Editor accounts: any number per app', () => {
       if (route.request().method() !== 'POST') return route.fallback()
       writes += 1
       if (writes > 1) return route.fallback()
-      return route.fulfill({ status: 409, json: { error: 'The accounts were changed on another device.', code: 'social_accounts_changed', conflict: true, currentSettings: theirs } })
+      return route.fulfill({ status: 409, json: { error: 'The accounts were changed on another device.', code: 'social_accounts_changed', conflict: true, entity: 'settings', currentSettings: theirs } })
     })
     await clickSave(page)
+    await expect(page.getByText('Another device changed the accounts too. Both changes are in the list. Check it, then save again.').first()).toBeVisible()
+    await expect(page.getByRole('dialog'), 'no window over the list, least of all one that reloads the page and drops the edits').toHaveCount(0)
     await expect(pages(page).locator('[data-portal-account="tiktok"]')).toHaveCount(1)
     await expect(facebookRows(page)).toHaveCount(2)
     await page.waitForTimeout(BROADCAST_RELOAD_SETTLE_MS)
@@ -1028,11 +1030,11 @@ test.describe('Website Editor accounts: any number per app', () => {
   })
 
   for (const language of ['en', 'km'] as const) {
-    test(`${language}: one account is one line on a wide screen and two on a phone, with room for a finger and no sideways scroll`, async ({ page, context }, testInfo) => {
+    test(`${language}: one account is one line on a wide screen and two on a phone or beside the menu of a small tablet, with room for a finger and no sideways scroll`, async ({ page, context }, testInfo) => {
       // CATCHES: rows that wrap into three or more lines, a control off the screen, or a Khmer word that pushes the row wider.
       await openEditor(page, context, { seed: { ...OLD_SHOP, customer_portal_instagram: 'https://www.instagram.com/sample_ig', customer_portal_show_instagram: 'true' }, language })
       await openSection(page, 'contact')
-      for (const [width, height, tallest] of [[320, 720, 112], [390, 844, 112], [768, 1024, 64], [1024, 768, 64], [1440, 900, 56]]) {
+      for (const [width, height, tallest] of [[320, 720, 112], [390, 844, 112], [768, 1024, 112], [1024, 768, 64], [1440, 900, 56]]) {
         await page.setViewportSize({ width, height })
         const row = accountRows(page).first()
         await row.scrollIntoViewIfNeeded()

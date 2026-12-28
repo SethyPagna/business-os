@@ -360,9 +360,9 @@ export function oldFieldsOf(items: readonly SocialAccount[]): Record<string, str
   return values
 }
 
-/** The older fields as they are stored, in one text. A save names the ones it was made from, so a change made to them meanwhile is not lost. */
-export function oldFieldsText(read: ReadField): string {
-  return JSON.stringify([...OLD_ACCOUNT_KEYS].map((key) => String(read(key) ?? '')))
+/** The accounts and the older fields as they are stored, in one text. A save names what it was made from, so a change made meanwhile is not lost. */
+export function storedAccountsText(read: ReadField): string {
+  return JSON.stringify([parseSocialAccounts(read(SOCIAL_ACCOUNTS_KEY))?.items ?? null, ...[...OLD_ACCOUNT_KEYS].map((key) => String(read(key) ?? ''))])
 }
 
 /**

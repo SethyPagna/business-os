@@ -294,6 +294,16 @@ check('the older fields of a list are fixed: a stored shop would read any other 
   assert.equal(Object.keys(fields).length, 27)
 })
 
+check('the Khmer name of an app that is switched off is not published either; beside a list no translated app name is', () => {
+  const settings = {
+    customer_portal_facebook: 'https://www.facebook.com/leang', customer_portal_show_facebook: 'false', customer_portal_telegram: 'https://t.me/leang',
+    customer_portal_translations: JSON.stringify({ km: { faqTitle: 'សំណួរ', linkLabels: { facebook: 'SECRETKM', telegram: 'តេឡេក្រាម' } }, en: { linkLabels: { facebook: 'SECRETEN' } } }),
+  }
+  assert.deepEqual(publish(settings).translations, { km: { faqTitle: 'សំណួរ', linkLabels: { telegram: 'តេឡេក្រាម' } } })
+  assert.deepEqual(publish({ ...settings, [SOCIAL_ACCOUNTS_KEY]: list(LIST) }).translations, { km: { faqTitle: 'សំណួរ' } }, 'the list has the owner\'s own names')
+  assert.equal(publish({ ...settings, customer_portal_show_facebook: 'true' }).translations.km.linkLabels.facebook, 'SECRETKM', 'control: switched on it is published')
+})
+
 check('a link stored before the rule changed is published as the rule writes it, not dropped', () => {
   const config = publish({ [SOCIAL_ACCOUNTS_KEY]: list([item('w', 'page', 'website', 'https://leang.example/')]) })
   assert.deepEqual(config.socialAccounts.map((account) => account.link), ['https://leang.example'])

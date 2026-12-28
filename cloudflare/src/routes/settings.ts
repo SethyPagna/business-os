@@ -1408,22 +1408,21 @@ app.post('/', async (c) => {
           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`,
     params: { key, value: settingsAfter[key] },
   }))
-  // Two people may save the same list at the same moment: the batch is stopped when the row is no longer the one this save was checked against.
-  const guardedRows = [
-    { key: 'pos_payment_methods', before: paymentMethodsRawBefore ?? null },
-    { key: SOCIAL_ACCOUNTS_KEY, before: accountsBefore ?? null },
-  ].filter(({ key }) => changedKeys.includes(key))
-  if (guardedRows.length) {
+  // Two people may save the same list at the same moment: the batch is stopped when a row is no longer the one this save was checked against.
+  const checkedRows: Record<string, string | null> = {}
+  if (changedKeys.includes('pos_payment_methods')) checkedRows.pos_payment_methods = paymentMethodsRawBefore ?? null
+  if (accountRows) for (const key of ACCOUNT_ROW_KEYS) checkedRows[key] = accountRowsBefore?.get(key)?.value ?? null
+  if (Object.keys(checkedRows).length) {
     statements.unshift(
       { sql: 'DELETE FROM sale_mutation_guards', params: {} },
-      ...guardedRows.map(({ key, before }, index) => ({
+      {
         sql: `INSERT INTO sale_mutation_guards(id,guard_value)
-              SELECT @guardId,CASE WHEN (
-                (@expectedMissing=1 AND NOT EXISTS(SELECT 1 FROM settings WHERE key=@guardedKey))
-                OR (@expectedMissing=0 AND EXISTS(SELECT 1 FROM settings WHERE key=@guardedKey AND value=@expectedRaw))
-              ) THEN 1 ELSE 0 END`,
-        params: { guardId: index + 1, guardedKey: key, expectedMissing: before === null ? 1 : 0, expectedRaw: before ?? '' },
-      })),
+              SELECT 1,CASE WHEN EXISTS(
+                SELECT 1 FROM json_each(@checkedRows) AS checked LEFT JOIN settings ON settings.key=checked.key
+                WHERE settings.value IS NOT checked.value
+              ) THEN 0 ELSE 1 END`,
+        params: { checkedRows: JSON.stringify(checkedRows) },
+      },
     )
     statements.push({ sql: 'DELETE FROM sale_mutation_guards', params: {} })
   }
@@ -1432,7 +1431,7 @@ app.post('/', async (c) => {
   } catch (error) {
     if (/guard_value/i.test(String(error))) {
       const accountsNow = accountRows ? await loadStoredSettingRows(c.env, [...ACCOUNT_ROW_KEYS]) : null
-      if (accountsNow && accountsNow.get(SOCIAL_ACCOUNTS_KEY)?.value !== accountsBefore) {
+      if (accountsNow && ACCOUNT_ROW_KEYS.some((key) => accountsNow.get(key)?.value !== accountRowsBefore?.get(key)?.value)) {
         const refusal = accountsChangedRefusal((key) => accountsNow.get(key)?.value)
         return c.json(refusal.body, refusal.status)
       }

@@ -198,6 +198,7 @@ test.describe('Contact panel', () => {
       for (const width of [320, 390, 768, 1024, 1440]) {
         const at = `${language} ${width}px`
         await openStorefront(page, width, several, language)
+        expect(await page.locator('header.portal-header-shell h1').evaluate((name) => name.scrollWidth - name.clientWidth), `${at}: no letter of the shop's name is cut`).toBeLessThanOrEqual(0)
         if (shots) await page.screenshot({ path: `${shots}/site-${testInfo.project.name}-${language}-${width}.png` })
         await trigger(page).click()
         await expect(rows(page), at).toHaveCount(3)
@@ -217,6 +218,11 @@ test.describe('Contact panel', () => {
         }
         if (shots) await page.screenshot({ path: `${shots}/accounts-panel-${testInfo.project.name}-${language}-${width}.png` })
         await page.keyboard.press('Escape')
+        const about = page.locator('main [data-portal-app-group="facebook"]')
+        await about.click()
+        await expect(page.locator('main a[href="https://www.facebook.com/sample.three"]'), `${at}: About opens the names too`).toBeVisible()
+        // About lists every account itself, so the footer lists them on the other screens.
+        await page.locator('[data-portal-nav-item="products"]').click()
         const footer = page.locator('footer [data-portal-app-group="facebook"]')
         await footer.scrollIntoViewIfNeeded()
         await footer.click()

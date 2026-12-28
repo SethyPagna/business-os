@@ -283,9 +283,9 @@ function normalizeTranslatedCollection(value: unknown, fields: readonly string[]
   return entries.length ? Object.fromEntries(entries) : null
 }
 
-function normalizeTranslationBlock(block: PlainRecord): PlainRecord {
+function normalizeTranslationBlock(block: PlainRecord, labelledApps: readonly string[]): PlainRecord {
   const normalized = pickTranslatedTexts(block, PORTAL_TRANSLATED_CONFIG_FIELDS)
-  const linkLabels = pickTranslatedTexts(block.linkLabels, PORTAL_TRANSLATED_LINK_LABELS)
+  const linkLabels = pickTranslatedTexts(block.linkLabels, labelledApps)
   if (hasEntries(linkLabels)) normalized.linkLabels = linkLabels
   for (const name of PORTAL_TRANSLATED_COLLECTION_NAMES) {
     const [fields, maxEntries] = PORTAL_TRANSLATED_COLLECTION_SHAPES[name]
@@ -295,7 +295,7 @@ function normalizeTranslationBlock(block: PlainRecord): PlainRecord {
   return normalized
 }
 
-function normalizePortalTranslations(value: unknown): Record<string, PlainRecord> {
+function normalizePortalTranslations(value: unknown, labelledApps: readonly string[]): Record<string, PlainRecord> {
   const translations: Record<string, PlainRecord> = {}
   const withinBound = typeof value === 'string' && value.length <= MAX_PORTAL_TRANSLATIONS_JSON_LENGTH
   const parsed = withinBound ? parseStoredJson(value) : undefined
@@ -303,7 +303,7 @@ function normalizePortalTranslations(value: unknown): Record<string, PlainRecord
   for (const [code, block] of Object.entries(parsed)) {
     const language = portalLanguageCode(code)
     if (!language || translations[language] || !isPlainRecord(block)) continue
-    const normalized = normalizeTranslationBlock(block)
+    const normalized = normalizeTranslationBlock(block, labelledApps)
     if (hasEntries(normalized)) translations[language] = normalized
   }
   return translations
@@ -504,6 +504,10 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
   const derivedPointsPerKhr = pointsPerUsd > 0 && exchangeRate > 0 ? pointsPerUsd / exchangeRate : 0
   const languageSetting = portalLanguageCode(settings.customer_portal_language) || AUTOMATIC_PORTAL_LANGUAGE
   const shown = withoutHiddenContactValues(settings)
+  const accounts = portalAccountFields(settings)
+  // A translated app name is published like the name itself: not for an app that is switched off, and none beside the list, whose names are the owner's own.
+  const showsApp: Record<string, boolean> = { website: accounts.showWebsite, facebook: accounts.showFacebook, instagram: accounts.showInstagram, telegram: accounts.showTelegram }
+  const labelledApps = accounts.socialAccounts ? [] : PORTAL_TRANSLATED_LINK_LABELS.filter((app) => showsApp[app])
 
   return {
     // Empty when the shop has not typed its name: each reader shows its own neutral wording.
@@ -599,7 +603,7 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
     translateWidgetEnabled: normalizeBoolean(settings.customer_portal_translate_widget_enabled, true),
     languageSetting,
     language: languageSetting === AUTOMATIC_PORTAL_LANGUAGE ? 'en' : languageSetting,
-    translations: normalizePortalTranslations(settings.customer_portal_translations),
+    translations: normalizePortalTranslations(settings.customer_portal_translations, labelledApps),
     aiEnabled: planHasFeature(env, 'ai') && normalizeBoolean(settings.customer_portal_ai_enabled, true),
     // G38 owner ruling (6 Oct, superseding the 5 Oct answer): phone + password
     // sign-ups are OFF until the owner turns them on. An unset setting
@@ -623,7 +627,7 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
     // portalPublicUrl neutralises. Empty when the merchant has set no override.
     publicUrlOverride: normalizeUrl(settings.customer_portal_public_url),
     publicPath: settings.customer_portal_path || '/',
-    ...portalAccountFields(settings),
+    ...accounts,
     title: settings.customer_portal_title || settings.business_name || '',
     intro: settings.customer_portal_intro || '',
     heroGradientStart: settings.customer_portal_hero_gradient_start || '#0f172a',

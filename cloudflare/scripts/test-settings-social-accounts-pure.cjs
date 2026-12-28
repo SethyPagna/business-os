@@ -112,8 +112,8 @@ const reset = () => base.prepare("DELETE FROM settings WHERE key LIKE 'customer_
 const seed = (key, value, updatedAt = '2020-01-01 00:00:00') => base.prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (@key, @value, @updatedAt)').run({ key, value, updatedAt })
 const page = (id, link, extra = {}) => ({ id, use: 'page', app: 'facebook', name: '', link, ...extra })
 const list = (rev, items) => JSON.stringify({ rev, items })
-/** What the page sends for a list it opened at number `opened`, beside the older fields as they are now. */
-const savedFrom = (opened, items) => JSON.stringify({ rev: opened + 1, items, from: load('lib/portalSocialAccounts.ts').oldFieldsText(stored) })
+/** What the page sends for a list it opened at number `opened`, made from what is stored now. */
+const savedFrom = (opened, items) => JSON.stringify({ rev: opened + 1, items, from: load('lib/portalSocialAccounts.ts').storedAccountsText(stored) })
 const storedItems = () => JSON.parse(stored(KEY)).items
 
 async function main() {
@@ -217,6 +217,7 @@ async function main() {
     const res = await save({ [KEY]: savedFrom(rev, [...items, page('mine', 'leangmine')]), customer_portal_intro: 'Written together' })
     assert.equal(res.status, 409, JSON.stringify(res.body))
     assert.equal(res.body.code, 'social_accounts_changed')
+    assert.equal(res.body.entity, 'settings', 'else the app opens its window "Item changed elsewhere", whose button reloads the page and drops the edits')
     assert.equal(res.body.currentSettings[KEY], theirs)
     assert.equal(stored(KEY), theirs)
     assert.notEqual(stored('customer_portal_intro'), 'Written together', 'all or nothing')
@@ -398,6 +399,27 @@ async function main() {
     assert.equal(refused.status, 409)
     const joined = editor.joinStoredAccounts(tab.opened, undone, { ...tab.staff, ...refused.body.currentSettings }, editor.accountsSave(landed.draft, tab.opened).list.items)
     assert.deepEqual(editor.editorAccounts(joined.draft).items.map((item) => [item.id, item.name]), [['main', '']], JSON.stringify(sent))
+  })
+
+  await check('an older tab changes one field at the moment the first list is saved: the list is refused, the change stays', async () => {
+    reset()
+    seed('customer_portal_facebook', 'https://www.facebook.com/leang')
+    beforeBatch = () => seed('customer_portal_facebook', 'https://www.facebook.com/leangnew')
+    const res = await save({ [KEY]: savedFrom(0, [page('mine', 'leang'), page('second', 'leangtwo')]) })
+    assert.deepEqual([res.status, res.body.code, stored(KEY)], [409, 'social_accounts_changed', undefined])
+    assert.deepEqual([stored('customer_portal_facebook'), res.body.currentSettings.customer_portal_facebook], ['https://www.facebook.com/leangnew', 'https://www.facebook.com/leangnew'])
+  })
+
+  await check('two tabs stored different lists under one number on the older server: the next save from the other tab is refused', async () => {
+    reset()
+    const { oldFieldsOf } = load('lib/portalSocialAccounts.ts')
+    const mine = [page('main', 'https://www.facebook.com/leang')]
+    const theirs = [...mine, { ...page('tiktok', 'https://www.tiktok.com/@leang'), app: 'tiktok' }]
+    for (const [key, value] of Object.entries(oldFieldsOf(theirs))) seed(key, value)
+    const from = editor.openedAccounts({}, { ...oldFieldsOf(mine), [KEY]: list(5, mine) }).from
+    seed(KEY, list(5, theirs))
+    const res = await save({ [KEY]: JSON.stringify({ rev: 6, from, items: [...mine, page('more', 'leangmore')] }) })
+    assert.deepEqual([res.status, res.body.code, storedItems().length], [409, 'social_accounts_changed', 2], 'the TikTok account is in none of the older fields')
   })
 
   await check('the payment method list keeps its own guard', async () => {

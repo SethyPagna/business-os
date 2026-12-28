@@ -3,8 +3,8 @@
 import { deriveInstagramLink, deriveMessengerLink, deriveTelegramLink } from '../../utils/socialLinks.ts'
 import { isDefaultSocialLabel } from '../../utils/socialHandles.ts'
 import {
-  checkSocialAccounts, cleanAccountLink, cleanAccountName, OLD_ACCOUNT_FIELDS, OLD_ACCOUNT_KEYS, oldFieldIsShown, oldFieldsOf, oldFieldsText, parseSocialAccounts,
-  serializeSocialAccounts, SOCIAL_ACCOUNTS_KEY, withOldFieldAccounts,
+  checkSocialAccounts, cleanAccountLink, cleanAccountName, OLD_ACCOUNT_FIELDS, OLD_ACCOUNT_KEYS, oldFieldIsShown, oldFieldsOf, parseSocialAccounts,
+  serializeSocialAccounts, SOCIAL_ACCOUNTS_KEY, storedAccountsText, withOldFieldAccounts,
   type AccountApp, type AccountProblem, type AccountUse, type OldAccountField, type SocialAccount, type SocialAccountList,
 } from './portalSocialAccounts.ts'
 
@@ -138,11 +138,11 @@ export function accountProblems(items: readonly SocialAccount[]): Map<string, Ac
 
 type AccountsSave = { ok: true; list: SocialAccountList; values: Record<string, string> } | { ok: false; problem: AccountProblem; id: string }
 
-/** The accounts as they were before the first unsaved edit, and the stored older fields beside them (oldFieldsText). */
+/** The accounts as they were before the first unsaved edit, and what was stored then (storedAccountsText). */
 export type OpenedAccounts = { items: readonly SocialAccount[]; from: string }
 
 export function openedAccounts(draft: Draft, staff: Draft | null): OpenedAccounts {
-  return { items: editorAccounts(draft).items, from: oldFieldsText((key) => staff?.[key]) }
+  return { items: editorAccounts(draft).items, from: storedAccountsText((key) => staff?.[key]) }
 }
 
 /** What a save of the list sends: the list with the next number and what it was made from, and the older fields a server from before it reads. */

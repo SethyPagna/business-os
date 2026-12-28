@@ -402,7 +402,7 @@ export default function CatalogPreviewSurface({
                     </div>
                   ) : null}
                   <h1
-                    className="notranslate line-clamp-2 break-normal text-base font-semibold leading-tight tracking-tight [overflow-wrap:normal] [word-break:normal] text-[#23201b] sm:truncate sm:text-2xl dark:text-neutral-100"
+                    className="notranslate line-clamp-2 break-normal text-base max-[359px]:text-[14px] font-semibold leading-tight tracking-tight [overflow-wrap:normal] [word-break:normal] text-[#23201b] sm:truncate sm:text-2xl dark:text-neutral-100"
                     style={{ fontFamily: "'Georgia', 'Times New Roman', serif" }}
                     translate="no"
                   >
