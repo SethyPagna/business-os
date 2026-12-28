@@ -1885,7 +1885,7 @@ function insertStatements(env: Env, table: string, columns: readonly string[], r
     const asked = values.map((value) => asTwo(value) ?? value), row = JSON.stringify(asked), size = row.length + 1
     if (holdsNul(values) || size > RESTORE_CHARS_PER_STATEMENT) {
       close()
-      // sql-bound-params: one parameter per column, and no table has near 100 columns.
+      // sql-bound-params: bounded by construction, one parameter per column, and no table has near 100 columns.
       statements.push(env.DB.prepare(`${into} VALUES (${columns.map(() => '?').join(', ')})`).bind(...values))
       continue
     }
