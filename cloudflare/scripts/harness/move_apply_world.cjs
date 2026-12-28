@@ -78,7 +78,7 @@ const shown = (driver) => (process.env.MOVE_APPLY_DEBUG && driver ? { ...driver,
 const CALLS_PER_RUN = 1_000
 function capped(driver, name, most) {
   let calls = 0
-  return driver && { ...driver, kind: driver.kind, atomic: (stmts, options) => { calls += 1; assert.ok(calls <= most, `more than ${most} calls to the ${name}`); return driver.atomic(stmts, options) } }
+  return driver && { ...driver, kind: driver.kind, atomic: (stmts, options) => { calls += 1; if (process.env.MOVE_APPLY_COUNTS) process.stdout.write(`CALL ${name}\n`); assert.ok(calls <= most, `more than ${most} calls to the ${name}`); return driver.atomic(stmts, options) } }
 }
 const apply = (core, from, to, options = {}, most = { source: CALLS_PER_RUN, follower: CALLS_PER_RUN }) => core.applyChanges(capped(from.driver, 'source', most.source), capped(shown(to.driver), 'follower', most.follower), { untilMs: Date.now() + 600_000, loader: capped(shown(to.loader), 'follower without foreign keys', most.follower), ...options })
 

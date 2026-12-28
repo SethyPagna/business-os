@@ -318,7 +318,7 @@ async function emptyBeat(core) {
   }
   const at = positionOf(to.db)
   assert.deepEqual(await beat(), { position: at, newest: at, rows: 0, whole: true })
-  assert.deepEqual(calls.map((call) => call.name), ['follower', 'source'])
+  assert.deepEqual(calls.map((call) => call.name), ['follower', 'source'], 'an empty beat asks each side once')
   assert.ok(!calls.some((call) => /sqlite_master|sqlite_sequence|pragma/i.test(call.sql)), 'no schema is read')
   from.db.exec('DROP TRIGGER _move_u_sales')
   assert.equal((await beat()).stopped, undefined, 'an empty beat does not count the triggers')
@@ -1081,6 +1081,7 @@ async function slowFollower(core) {
     const result = await apply(core, from, slow(60), { untilMs: now() + 3_600_000 })
     assert.equal(result.stopped, undefined, JSON.stringify(result.stopped))
     assert.equal(result.whole, true)
+    assert.ok(sizes.length + refused.length <= 20, `writes tried: ${sizes.length + refused.length}`)
     assert.ok(refused.length > 0 && new Set(refused).size === refused.length, `never twice over the limit at one size (${refused})`)
     assert.equal(sizes.reduce((a, b) => a + b, 0), 300, 'nothing lost or doubled')
     equalSides(core, from.db, to.db, 'slow follower')
@@ -1099,9 +1100,11 @@ async function stalledWrites(core) {
   many(from.db, 2_000, 'stall')
   await onClock(async (pass, now) => {
     let stalled = true
+    let tried = 0
     const sizes = []
     const slow = through(to, async (driver, stmts, options) => {
       if (writes(stmts)) {
+        tried += 1
         pass(stalled ? 10_000 : 30)
         if (stalled) throw refusal(core, 'outcome_unknown')
         sizes.push(inserted(stmts))
@@ -1118,6 +1121,7 @@ async function stalledWrites(core) {
     await applied(core, from, slow, 'after the stall')
     assert.ok(Math.max(...sizes) === 500, `and up again (${sizes.join(' ')})`)
     equalSides(core, from.db, to.db, 'stalled writes')
+    assert.ok(tried <= 25, `writes tried: ${tried}`)
     console.log(`PASS writes hang: down to ${down} rows within the call's time, afterwards ${sizes.join(' ')}`)
   })
 }
@@ -1137,6 +1141,7 @@ async function refusedSizes(core) {
     await applied(core, from, refusing, `refused with ${code}`)
     equalSides(core, from.db, to.db, code)
     assert.deepEqual(tried.slice(0, 3), [300, 150, 75], tried.join(' '))
+    assert.ok(tried.length <= 12, `writes tried: ${tried.join(' ')}`)
   }
   for (const code of ['guard', 'constraint', 'quota_blocked', 'busy']) {
     const { from, to } = await pair(core, 'd1', 'turso')
@@ -1169,7 +1174,7 @@ async function largeReads(core) {
   assert.ok(first.rows > 0 && first.rows <= 6, `${first.rows} rows in the first part: what is written stays under 256 KB`)
   limit = 0.5
   await applied(core, limited, to, 'under a limit of half a MB')
-  assert.ok(refused > 0)
+  assert.ok(refused > 0 && refused <= 60, `${refused} refusals`)
   equalSides(core, from.db, to.db, 'large reads')
   console.log(`PASS large rows: the first part ${first.rows} rows without a refusal; under a smaller limit ${refused} refusals, all rows through`)
 }
@@ -1197,14 +1202,17 @@ async function privateValues(core) {
 
 // ---- controls: a broken copy must fail the check named for it ----
 
-async function mustFail(name, changes, check) {
+/** `word` is what the check must say when it catches the broken copy: any other error is not a catch. */
+async function mustFail(name, changes, check, word) {
   const broken = await loadMove(changes)
   const quiet = console.log
   let failed = null
   console.log = () => {}
   try { await check(broken) } catch (error) { failed = error } finally { console.log = quiet }
   assert.ok(failed, `mutant "${name}" passed ${check.name}`)
-  console.log(`PASS control: mutant "${name}" fails ${check.name}: ${String(failed.message).split('\n')[0].slice(0, 100)}`)
+  const said = `${failed.message} ${JSON.stringify(failed.actual) ?? ''}`
+  assert.ok(said.includes(word), `mutant "${name}" fails ${check.name} for another reason than "${word}": ${said.slice(0, 400)}`)
+  console.log(`PASS control: mutant "${name}" fails ${check.name}: ${word}`)
 }
 
 /** The shop's own triggers left as they are while the follower applies: it must be refused or differ. */
@@ -1223,63 +1231,63 @@ async function originalTriggers(core) {
 
 async function controls() {
   await mustFail('the row is replaced instead of updated', [['moveApply.ts', 'return withRow(table, row, `UPDATE ${quoteIdent(table.name)} SET (${columns}) = (SELECT ${columns} FROM n) WHERE ${table.rid} = ${row.rid}`)',
-    "const insert = insertStmt(table.name, table.rid, table.columns, row)\n  return columns ? { ...insert, sql: insert.sql.replace('INSERT INTO', 'INSERT OR REPLACE INTO') } : insert"]], partsLinksAndHeldValues)
-  await mustFail('nothing is parked', [['moveApply.ts', 'else if (key.park) parks.push(', 'else if (key.park) void (']], partsLinksAndHeldValues)
-  await mustFail('no parents or children are taken along', [['moveApply.ts', 'enforced ? writes : []) {\n    for (const link', 'false ? writes : []) {\n    for (const link']], partsLinksAndHeldValues)
-  await mustFail('the list is never stored', [['moveApply.ts', '(unlisted ? [] : listTail(moment.later, listFrom as number))', '([])']], partsLinksAndHeldValues)
-  await mustFail('the position is not checked in the transaction', [['moveApply.ts', 'AND gen=${gen} AND position=${position})', 'AND gen=${gen})']], twoRunners)
-  await mustFail('a new log number counts as read', [['moveApply.ts', 'if (!wanted.get(entry.tbl)?.has(entry.rid)) break', 'if (!wanted.has(entry.tbl)) break']], fillingUnderWrites)
-  await mustFail('a parent that just went counts as a broken link', [['moveApply.ts', 'if (int(parents[0][0].seq) === moment) throw', 'if (moment) throw']], partsLinksAndHeldValues)
-  await mustFail('a rewritten log is not noticed', [['moveApply.ts', "throw new Stop('source_log_changed')", 'void 0']], stops)
-  await mustFail('no link check after parts', [['moveApply.ts', "if (broken) throw new Stop('link_broken', String(broken.name))", 'void broken']], brokenLink)
-  await mustFail('the gate is off the revision and daily-total mark triggers', [['moveTriggers.ts', 'export const textOnFollower = (trigger: ShopTrigger): string => (trigger.cls ===', 'export const textOnFollower = (trigger: ShopTrigger): string => (!/^(sales_daily_mark|sale_revision)/.test(trigger.name) && trigger.cls ===']], dailyTotals)
-  await mustFail('letters are counted instead of bytes', [['moveApply.ts', 'encoder.encode(value).length', '(encoder && value.length)']], limitsAndSizes)
-  await mustFail('no whole check after many rows', [['moveApply.ts', 'unchecked > CHECK_ROWS', 'unchecked < 0']], limitsAndSizes)
-  await mustFail('the parked column is not written back', [['moveApply.ts', 'parked.has(column) || ', '']], partsLinksAndHeldValues)
-  await mustFail('the holders are looked up with IN', [['moveApply.ts', "ours.map((own, i) => `(\${own}) = (SELECT \${theirs[i]} FROM n\${condition})`).join(' AND ')", "`(\${ours}) IN (SELECT \${theirs} FROM n\${condition})`"]], lookupsUseIndexes)
-  await mustFail('the condition of a partial key is forgotten', [['moveApply.ts', 'const also = key.where ? ` AND (${key.where})` : \'\'', "const also = ''"]], partialAndComputedKeys)
-  await mustFail('an empty beat reads the schema', [['moveApply.ts', 'if (result.newest === follower.position && !follower.listed', 'if (result.newest < 0 && !follower.listed']], emptyBeat)
-  await mustFail('the size does not follow the time', [['moveApply.ts', 'aim / Math.max(1, ms)', 'aim / aim']], partSizes)
-  await mustFail('the size is halved for any slow part', [['moveApply.ts', 'Math.max(0.5, aim / Math.max(1, ms))', '(ms > 1500 ? 0.5 : 2)']], partSizes)
-  await mustFail('only a lost answer makes a part smaller', [['moveApply.ts', "return !['outcome_unknown', 'network'].includes(error.code) || ms >= LATE_MS", "return ['outcome_unknown', 'network'].includes(error.code) && ms >= LATE_MS"]], refusedSizes)
-  await mustFail('a busy database makes the part smaller', [['moveApply.ts', "'quota_blocked', 'busy', 'overloaded'", "'quota_blocked', 'overloaded'"]], refusedSizes)
-  await mustFail('a call with no time left goes on trying', [['moveApply.ts', 'if (Date.now() >= options.untilMs) throw stop', 'void stop']], stalledWrites)
-  await mustFail('one refusal of one row is enough', [['moveApply.ts', "follower.state.get('oneRow') === String(follower.position) && ", '']], slowFollower)
-  await mustFail('the sizes are not asked first', [['moveApply.ts', 'if (count <= SIZED_ABOVE) return wanted', 'return wanted']], largeReads)
-  await mustFail('a read refused as too large stops the call', [['moveApply.ts', 'if (writing) throw error', 'throw error']], largeReads)
-  await mustFail('a chain of reused row numbers is read row by row', [['moveApply.ts', "found === 'grown' && ++grown > 3", "found === 'grown' && ++grown < 0"]], writtenAgain)
-  await mustFail('a source set back is told only by table and row', [['moveApply.ts', ' || String(atPosition?.at) !== anchor.at', '']], stops)
-  await mustFail('the live side\'s triggers are not all asked for', [['moveApply.ts', 'const problems = live.filter((trigger) => found.get(trigger.name) !== textOnFollower(trigger))', 'const problems = live.filter((trigger) => found.has(trigger.name) && found.get(trigger.name) !== textOnFollower(trigger))']], opening)
-  await mustFail('a trigger too many passes', [['moveApply.ts', '.filter((name) => !known.has(name))', '.filter(() => false)']], opening)
-  await mustFail('the live side\'s texts are not compared', [['moveApply.ts', 'found.get(trigger.name) !== textOnFollower(trigger))', '!found.has(trigger.name))']], opening)
-  await mustFail('a value is parked past a CHECK', [['moveSchema.ts', 'mentioned.every((check) => takesNull(check, column))', 'column']], parkedValues)
-  await mustFail('NULL moves a row under a partial key', [['moveSchema.ts', 'word(column).test(conditions.replace(', '!word(column).test(column.replace(']], parkedValues)
-  await mustFail('the numbers are not compared on a counting beat', [['moveApply.ts', 'if (stmts.length) await target.atomic', 'if (!stmts.length) await target.atomic']], ignoredInsert)
-  await mustFail('saves that are not logged pass unnoticed', [['moveApply.ts', "if (int(route.apply_pass) !== 0) throw new Stop('source_apply_pass')", 'void 0']], stops)
-  await mustFail('a link without a named column is taken for the row number', [['moveSchema.ts', "throw new Stop('link_unnamed', name)", 'void 0']], stops)
-  await mustFail('the first filling checks no link', [['moveApply.ts', 'const checkLinks = last && !enforced && (follower.listed || firstFill)', 'const checkLinks = last && !enforced && follower.listed']], brokenFirstFilling)
-  await mustFail('different columns are not noticed', [['moveSchema.ts', "throw new Stop('schema_differs', table.name)", 'void 0']], otherColumns)
-  await mustFail('only the key columns of a partial key are watched', [['moveApply.ts', 'change) => key.where || differs(one.table, key.columns, change)', 'change) => differs(one.table, key.columns, change)']], onlyTheCondition)
-  await mustFail('NULL is parked inside coalesce', [['moveSchema.ts', "test(exprs.join(' '))", "test('')"]], keyWithCoalesce)
-  await mustFail('the children of a changed key are not looked up', [['moveApply.ts', 'const leaving = [...deletes, ...moved.filter((change) => differs(table, link.to, change)).map(({ old }) => old)]', 'const leaving = [...deletes]']], textKeyedParent)
-  await mustFail('a long tail is listed with its part only', [['moveApply.ts', 'if (!last && moment.later.length > LIST_ROWS) {', 'if (!last && moment.later.length < 0) {']], longTailListed)
-  await mustFail('an own flag stays on the wanted number', [['moveApply.ts', '...(flags ? [stmt(`UPDATE system_flags SET rowid', '...(!flags && flags ? [stmt(`UPDATE system_flags SET rowid']], ownFlagInTheWay)
-  await mustFail('a counter past the source is left', [['moveApply.ts', 'if (mine.get(name) === seq && !inserted.has(name)) continue', 'if (mine.get(name) === seq) continue']], renumberedRow)
-  await mustFail('the transaction does not check gen', [['moveApply.ts', 'AND gen=${gen} AND position', 'AND position']], openedBetween)
-  await mustFail('the transaction does not check the phase', [['moveApply.ts', " AND phase IN ('follower','left')", '']], openedBetween)
-  await mustFail('the transaction does not check the gates', [['moveApply.ts', " AND EXISTS(SELECT 1 FROM ${MOVE_STATE_TABLE} WHERE key='gated' AND value='1')", '']], openedBetween)
-  await mustFail('opening does not look at apply_pass', [['moveApply.ts', "Number(route.apply_pass) !== 0) problems.push", "Number(route.apply_pass) < 0) problems.push"]], opening)
-  await mustFail('opening does not ask whether it is whole', [['moveApply.ts', "problems.push('not_whole')", 'void 0']], opening)
-  await mustFail('opening does not check the capture', [['moveApply.ts', '(await captureComplete(side)).problems.map', '[].map']], opening)
-  await mustFail('the guard does not count the triggers', [['moveApply.ts', "substr(name,1,6)<>'_move_')=${int(triggers)}", "substr(name,1,6)<>'_move_')>=0"]], opening)
-  await mustFail('the guard does not compare the trigger texts', [['moveApply.ts', " AND m.sql=json_extract(j.value,'$[1]')", '']], opening)
-  await mustFail('the guard does not look at apply_pass', [['moveApply.ts', '(SELECT apply_pass FROM ${MOVE_ROUTE_TABLE} WHERE id=1)=0 AND NOT EXISTS', 'NOT EXISTS']], opening)
-  await mustFail('the guard does not look at the tail', [['moveApply.ts', ' AND NOT EXISTS(SELECT 1 FROM ${MOVE_TAIL_TABLE})', '']], opening)
-  await mustFail('a side\'s own flags are taken along', [['moveApply.ts', 'NOT_COPIED_ROWS[table.name] ? ` AND', 'false ? ` AND']], leftOut)
-  await mustFail('the quota counts are taken along', [['moveApply.ts', '!NOT_CAPTURED.includes(table) && ', '']], leftOut)
-  await mustFail('what a database says is passed on', [['moveApply.ts', 'return `refused_${error.code}`', 'return error.message']], privateValues)
-  await mustFail('the follower raises its own list stamp', [['moveTriggers.ts', 'export const textOnFollower = (trigger: ShopTrigger): string => (trigger.cls ===', "export const textOnFollower = (trigger: ShopTrigger): string => (!trigger.name.startsWith('product_list_stamp') && trigger.cls ==="]], listStamp)
-  await mustFail('the permit triggers are gated too', [['moveTriggers.ts', "return PERMIT_BODY.test(body) ? 'permit' : 'gated'", "return 'gated'"]], triggerClasses)
+    "const insert = insertStmt(table.name, table.rid, table.columns, row)\n  return columns ? { ...insert, sql: insert.sql.replace('INSERT INTO', 'INSERT OR REPLACE INTO') } : insert"]], partsLinksAndHeldValues, "traded names")
+  await mustFail('nothing is parked', [['moveApply.ts', 'else if (key.park) parks.push(', 'else if (key.park) void (']], partsLinksAndHeldValues, "refused_constraint")
+  await mustFail('no parents or children are taken along', [['moveApply.ts', 'enforced ? writes : []) {\n    for (const link', 'false ? writes : []) {\n    for (const link']], partsLinksAndHeldValues, "user_notes")
+  await mustFail('the list is never stored', [['moveApply.ts', '(unlisted ? [] : listTail(moment.later, listFrom as number))', '([])']], partsLinksAndHeldValues, "not whole between parts")
+  await mustFail('the position is not checked in the transaction', [['moveApply.ts', 'AND gen=${gen} AND position=${position})', 'AND gen=${gen})']], twoRunners, "refused_constraint")
+  await mustFail('a new log number counts as read', [['moveApply.ts', 'if (!wanted.get(entry.tbl)?.has(entry.rid)) break', 'if (!wanted.has(entry.tbl)) break']], fillingUnderWrites, "filled under writes")
+  await mustFail('a parent that just went counts as a broken link', [['moveApply.ts', 'if (int(parents[0][0].seq) === moment) throw', 'if (moment) throw']], partsLinksAndHeldValues, "link_broken")
+  await mustFail('a rewritten log is not noticed', [['moveApply.ts', "throw new Stop('source_log_changed')", 'void 0']], stops, "source_log_changed")
+  await mustFail('no link check after parts', [['moveApply.ts', "if (broken) throw new Stop('link_broken', String(broken.name))", 'void broken']], brokenLink, "link_broken")
+  await mustFail('the gate is off the revision and daily-total mark triggers', [['moveTriggers.ts', 'export const textOnFollower = (trigger: ShopTrigger): string => (trigger.cls ===', 'export const textOnFollower = (trigger: ShopTrigger): string => (!/^(sales_daily_mark|sale_revision)/.test(trigger.name) && trigger.cls ===']], dailyTotals, "the stored day")
+  await mustFail('letters are counted instead of bytes', [['moveApply.ts', 'encoder.encode(value).length', '(encoder && value.length)']], limitsAndSizes, "a part is cut by bytes")
+  await mustFail('no whole check after many rows', [['moveApply.ts', 'unchecked > CHECK_ROWS', 'unchecked < 0']], limitsAndSizes, "more than 10,000 rows")
+  await mustFail('the parked column is not written back', [['moveApply.ts', 'parked.has(column) || ', '']], partsLinksAndHeldValues, "a batch key that moved")
+  await mustFail('the holders are looked up with IN', [['moveApply.ts', "ours.map((own, i) => `(\${own}) = (SELECT \${theirs[i]} FROM n\${condition})`).join(' AND ')", "`(\${ours}) IN (SELECT \${theirs} FROM n\${condition})`"]], lookupsUseIndexes, "catalog_card_groups")
+  await mustFail('the condition of a partial key is forgotten', [['moveApply.ts', 'const also = key.where ? ` AND (${key.where})` : \'\'', "const also = ''"]], partialAndComputedKeys, "partial key on a computed value")
+  await mustFail('an empty beat reads the schema', [['moveApply.ts', 'if (result.newest === follower.position && !follower.listed', 'if (result.newest < 0 && !follower.listed']], emptyBeat, "an empty beat asks each side once")
+  await mustFail('the size does not follow the time', [['moveApply.ts', 'aim / Math.max(1, ms)', 'aim / aim']], partSizes, "settles under the aim")
+  await mustFail('the size is halved for any slow part', [['moveApply.ts', 'Math.max(0.5, aim / Math.max(1, ms))', '(ms > 1500 ? 0.5 : 2)']], partSizes, "settles under the aim")
+  await mustFail('only a lost answer makes a part smaller', [['moveApply.ts', "return !['outcome_unknown', 'network'].includes(error.code) || ms >= LATE_MS", "return ['outcome_unknown', 'network'].includes(error.code) && ms >= LATE_MS"]], refusedSizes, "refused with unknown")
+  await mustFail('a busy database makes the part smaller', [['moveApply.ts', "'quota_blocked', 'busy', 'overloaded'", "'quota_blocked', 'overloaded'"]], refusedSizes, "busy:")
+  await mustFail('a call with no time left goes on trying', [['moveApply.ts', 'if (Date.now() >= options.untilMs) throw stop', 'void stop']], stalledWrites, "answer_lost")
+  await mustFail('one refusal of one row is enough', [['moveApply.ts', "follower.state.get('oneRow') === String(follower.position) && ", '']], slowFollower, "one row refused once")
+  await mustFail('the sizes are not asked first', [['moveApply.ts', 'if (count <= SIZED_ABOVE) return wanted', 'return wanted']], largeReads, "nothing over 10 MB")
+  await mustFail('a read refused as too large stops the call', [['moveApply.ts', 'if (writing) throw error', 'throw error']], largeReads, "under a limit of half a MB")
+  await mustFail('a chain of reused row numbers is read row by row', [['moveApply.ts', "found === 'grown' && ++grown > SINGLE_ROUNDS", "found === 'grown' && ++grown < 0"]], writtenAgain, "calls to the source")
+  await mustFail('a source set back is told only by table and row', [['moveApply.ts', ' || String(atPosition?.at) !== anchor.at', '']], stops, "source_log_changed")
+  await mustFail('the live side\'s triggers are not all asked for', [['moveApply.ts', 'const problems = live.filter((trigger) => found.get(trigger.name) !== textOnFollower(trigger))', 'const problems = live.filter((trigger) => found.has(trigger.name) && found.get(trigger.name) !== textOnFollower(trigger))']], opening, "a shop trigger missing")
+  await mustFail('a trigger too many passes', [['moveApply.ts', '.filter((name) => !known.has(name))', '.filter(() => false)']], opening, "a shop trigger too many")
+  await mustFail('the live side\'s texts are not compared', [['moveApply.ts', 'found.get(trigger.name) !== textOnFollower(trigger))', '!found.has(trigger.name))']], opening, "the gate off one")
+  await mustFail('a value is parked past a CHECK', [['moveSchema.ts', 'mentioned.every((check) => takesNull(check, column))', 'column']], parkedValues, "CHECK constraint failed")
+  await mustFail('NULL moves a row under a partial key', [['moveSchema.ts', 'word(column).test(conditions.replace(', '!word(column).test(column.replace(']], parkedValues, "UNIQUE constraint failed")
+  await mustFail('the numbers are not compared on a counting beat', [['moveApply.ts', 'if (stmts.length) await target.atomic', 'if (!stmts.length) await target.atomic']], ignoredInsert, "ignored insert: sqlite_sequence")
+  await mustFail('saves that are not logged pass unnoticed', [['moveApply.ts', "if (int(route.apply_pass) !== 0) throw new Stop('source_apply_pass')", 'void 0']], stops, "source_apply_pass")
+  await mustFail('a link without a named column is taken for the row number', [['moveSchema.ts', "throw new Stop('link_unnamed', name)", 'void 0']], stops, "link_unnamed")
+  await mustFail('the first filling checks no link', [['moveApply.ts', 'const checkLinks = last && !enforced && (follower.listed || firstFill)', 'const checkLinks = last && !enforced && follower.listed']], brokenFirstFilling, "a broken link in the first filling")
+  await mustFail('different columns are not noticed', [['moveSchema.ts', "throw new Stop('schema_differs', table.name)", 'void 0']], otherColumns, "a column more on the source")
+  await mustFail('only the key columns of a partial key are watched', [['moveApply.ts', 'change) => key.where || differs(one.table, key.columns, change)', 'change) => differs(one.table, key.columns, change)']], onlyTheCondition, "shop_devices")
+  await mustFail('NULL is parked inside coalesce', [['moveSchema.ts', "test(exprs.join(' '))", "test('')"]], keyWithCoalesce, "shift_sessions")
+  await mustFail('the children of a changed key are not looked up', [['moveApply.ts', 'const leaving = [...deletes, ...moved.filter((change) => differs(table, link.to, change)).map(({ old }) => old)]', 'const leaving = [...deletes]']], textKeyedParent, "product_conflict_merge_runs")
+  await mustFail('a long tail is listed with its part only', [['moveApply.ts', 'if (!last && moment.later.length > LIST_ROWS) {', 'if (!last && moment.later.length < 0) {']], longTailListed, "every row of a tail over 2,000 lines")
+  await mustFail('an own flag stays on the wanted number', [['moveApply.ts', '...(flags ? [stmt(`UPDATE system_flags SET rowid', '...(!flags && flags ? [stmt(`UPDATE system_flags SET rowid']], ownFlagInTheWay, "own flag makes room")
+  await mustFail('a counter past the source is left', [['moveApply.ts', 'if (mine.get(name) === seq && !inserted.has(name)) continue', 'if (mine.get(name) === seq) continue']], renumberedRow, "changed row number: sqlite_sequence")
+  await mustFail('the transaction does not check gen', [['moveApply.ts', 'AND gen=${gen} AND position', 'AND position']], openedBetween, "opened by hand")
+  await mustFail('the transaction does not check the phase', [['moveApply.ts', " AND phase IN ('follower','left')", '']], openedBetween, "turso opened:")
+  await mustFail('the transaction does not check the gates', [['moveApply.ts', " AND EXISTS(SELECT 1 FROM ${MOVE_STATE_TABLE} WHERE key='gated' AND value='1')", '']], openedBetween, "gates off")
+  await mustFail('opening does not look at apply_pass', [['moveApply.ts', "Number(route.apply_pass) !== 0) problems.push", "Number(route.apply_pass) < 0) problems.push"]], opening, "apply_pass left at 1")
+  await mustFail('opening does not ask whether it is whole', [['moveApply.ts', "problems.push('not_whole')", 'void 0']], opening, "half a tail")
+  await mustFail('opening does not check the capture', [['moveApply.ts', '(await captureComplete(side)).problems.map', '[].map']], opening, "capture:")
+  await mustFail('the guard does not count the triggers', [['moveApply.ts', "substr(name,1,6)<>'_move_')=${int(triggers)}", "substr(name,1,6)<>'_move_')>=0"]], opening, "a shop trigger too many")
+  await mustFail('the guard does not compare the trigger texts', [['moveApply.ts', " AND m.sql=json_extract(j.value,'$[1]')", '']], opening, "the gate off one")
+  await mustFail('the guard does not look at apply_pass', [['moveApply.ts', '(SELECT apply_pass FROM ${MOVE_ROUTE_TABLE} WHERE id=1)=0 AND NOT EXISTS', 'NOT EXISTS']], opening, "apply_pass left at 1")
+  await mustFail('the guard does not look at the tail', [['moveApply.ts', ' AND NOT EXISTS(SELECT 1 FROM ${MOVE_TAIL_TABLE})', '']], opening, "half a tail")
+  await mustFail('a side\'s own flags are taken along', [['moveApply.ts', 'NOT_COPIED_ROWS[table.name] ? ` AND', 'false ? ` AND']], leftOut, "each side's own")
+  await mustFail('the quota counts are taken along', [['moveApply.ts', '!NOT_CAPTURED.includes(table) && ', '']], leftOut, "each side's own")
+  await mustFail('what a database says is passed on', [['moveApply.ts', 'return `refused_${error.code}`', 'return error.message']], privateValues, "Sokha-Planted-Name")
+  await mustFail('the follower raises its own list stamp', [['moveTriggers.ts', 'export const textOnFollower = (trigger: ShopTrigger): string => (trigger.cls ===', "export const textOnFollower = (trigger: ShopTrigger): string => (!trigger.name.startsWith('product_list_stamp') && trigger.cls ==="]], listStamp, "the source's stamp")
+  await mustFail('the permit triggers are gated too', [['moveTriggers.ts', "return PERMIT_BODY.test(body) ? 'permit' : 'gated'", "return 'gated'"]], triggerClasses, "'permit'")
 }
 
 const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, emptyBeat, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, stalledWrites, refusedSizes, largeReads, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndSizes, lookupsUseIndexes, partialAndComputedKeys, partSizes, writtenAgain, ignoredInsert, brokenFirstFilling, otherColumns, onlyTheCondition, keyWithCoalesce, textKeyedParent, longTailListed, ownFlagInTheWay, renumberedRow, openedBetween, leftOut, listStamp, randomChanges]
