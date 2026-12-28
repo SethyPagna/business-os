@@ -435,22 +435,6 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
   // one place that actually writes (runPendingTransfer).
   const [pendingTransfer, setPendingTransfer] = useState<PendingTransfer | null>(null)
 
-  // Escape answers no to either question below, and stops there. While the transfer is being sent it does nothing.
-  const questionOpen = Boolean((pendingTransfer && !savedRun) || (discardingRun && (savedRun || retryStorageError)))
-  useEffect(() => {
-    if (!questionOpen) return undefined
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      event.stopPropagation()
-      if (savingBulk) return
-      setPendingTransfer(null)
-      setDiscardingRun(false)
-    }
-    document.addEventListener('keydown', onKeyDown, true)
-    return () => document.removeEventListener('keydown', onKeyDown, true)
-  }, [questionOpen, savingBulk])
-
   // S4-21. This modal builds its own chrome instead of using shared/Modal,
   // so it opts into the SAME guard directly -- one mechanism with two entry
   // points, never a second implementation. What a dismissal would lose is
