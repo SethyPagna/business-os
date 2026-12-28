@@ -13,7 +13,13 @@ export interface RefusedRow { rowNumber: number; identifier?: string | null; cod
 export interface ImportPlan extends StockChangeSummary {
   created?: number
   /** The import that already applied this same file with the same action: applying it again moves the stock again. */
-  sameFile?: { id: string; at: string; by: string }
+  sameFile?: { id: string; at: string; by: string; counted?: boolean; sales?: boolean }
+  /** Rows an earlier import wrote already, and which one. They are left out unless the person has them written again. */
+  known?: { count: number; imports: Array<{ id: string; at: string; by: string; count: number }>; rows: Array<{ rowNumber: number; name: string; id: string; set?: number; now?: number }> }
+  /** A sales file only: the receipts the shop has already. They are left out. */
+  present?: { count: number; rows: Array<{ rowNumber: number; receipt: string }> }
+  /** Lines of a sales file without a receipt number, with the new receipt they count to. */
+  attached?: { count: number; rows: Array<{ rowNumber: number; name: string; receipt: string }> }
   /** A stock sheet only: products booked as a sale and for how much, and products whose stock is corrected downward. */
   sold?: { count: number; usd: number }
   lowered?: { count: number }
@@ -30,7 +36,7 @@ export const importUnusedCount = (unused: readonly ImportFieldChange[]): number 
 
 /** An import that only adds new products, or changes nothing, goes on by itself. */
 export function importPlanNeedsALook(plan: ImportPlan | null | undefined): boolean {
-  return Boolean(plan && (plan.lineCount || plan.sameFile || plan.zero?.count || plan.refused?.count || plan.fields?.length || plan.unused?.length))
+  return Boolean(plan && (plan.lineCount || plan.sameFile || plan.known?.count || plan.present?.count || plan.attached?.count || plan.zero?.count || plan.refused?.count || plan.fields?.length || plan.unused?.length))
 }
 
 /** What the person has said yes to by confirming the plan as it is shown. */
@@ -43,7 +49,7 @@ export function importApprovalAnswers(plan: ImportPlan | null | undefined, zeroC
  * change as the file says are no such thing.
  */
 export function importPlanNeedsAYes(plan: ImportPlan | null | undefined): boolean {
-  return Boolean(plan && (plan.sameFile || plan.zero?.count || plan.refused?.count || plan.unused?.length || plan.fraction?.count))
+  return Boolean(plan && (plan.sameFile || plan.known?.count || plan.zero?.count || plan.refused?.count || plan.unused?.length || plan.fraction?.count))
 }
 
 /** The answer of GET /:id/stock-plan, or null when it is not one (an older server has no such page). */
@@ -52,16 +58,27 @@ export function readImportPlan(value: unknown): ImportPlan | null {
   return plan && Array.isArray(plan.lines) && plan.zero && plan.totals ? plan : null
 }
 
+/** What a finished import left out though its step showed it as to be written: another import wrote it meanwhile. */
+export interface ImportLeftOutSince { count: number; skipped: number; rows: Array<{ row: number; name: string; at: string; by: string }> }
+
+/** The server reads the file once more: after an update of the app, or with the rows the person has written again. */
+export const isImportReadAgain = (error: unknown): boolean => ['import_read_again', 'import_rows_again'].includes(String((error as { code?: string } | null)?.code))
+
 /** Why the server did not apply an import, in the person's language where this page knows the reason. */
 export function importApprovalErrorText(error: unknown, translate: Translate): string {
-  const { code, params } = (error ?? {}) as { code?: string; params?: { row_numbers?: unknown; date?: unknown; person?: unknown } | null }
+  const { code, params } = (error ?? {}) as { code?: string; params?: { row_numbers?: unknown; date?: unknown; person?: unknown; file?: unknown } | null }
+  if (code === 'import_sheet_running') {
+    return fillCount(translate('import_sheet_running', '{person} is importing the stock sheet {file} since {date}. Nothing was changed. Wait until it is finished, then confirm again.'),
+      { person: '', file: '', date: '', ...params })
+  }
   if (code === 'import_same_file') {
     return translate('import_same_file', 'This file was already imported on {date} by {person}. Look at the import and confirm it again.')
       .replace('{date}', String(params?.date ?? '')).replace('{person}', String(params?.person ?? ''))
   }
-  if (code === 'product_price_edit_required' && params?.row_numbers) return translate('import_price_rows', 'You do not have permission to change product prices. Leave the price empty or ask someone who may. Rows: {row_numbers}').replace('{row_numbers}', String(params.row_numbers))
   if (code === 'import_stock_to_zero') return translate('import_stock_to_zero', 'The products that go to 0 have changed. Look at the list again and confirm.')
   if (code === 'import_read_again') return translate('import_read_again', 'The app was updated after this file was read. It is being read again now. Look at it in a moment and confirm.')
+  if (code === 'import_rows_again') return translate('import_rows_again', 'The file is being read again with these rows. Look at it in a moment and confirm.')
+  if (code === 'product_price_edit_required' && params?.row_numbers) return translate('import_price_rows', 'You do not have permission to change product prices. Leave the price empty or ask someone who may. Rows: {row_numbers}').replace('{row_numbers}', String(params.row_numbers))
   return error instanceof Error && error.message ? error.message : translate('import_apply_failed', 'Could not approve import')
 }
 

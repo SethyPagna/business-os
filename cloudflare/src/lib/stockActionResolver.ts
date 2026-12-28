@@ -95,6 +95,10 @@ export interface StockActionPlan {
   contradicts?: { rowNumber: number; branchId: number }
   /** A count of a past day that is smaller than what went out after it. */
   soldSince?: { branchId: number; counted: number; out: number }
+  /** The rows whose counts this one was measured against: when one of them is not written, this one must not be either. */
+  follows?: number[]
+  /** Branches of this row that are done: this import wrote them before, or wrote a later count there. */
+  settled?: number[]
   /**
    * Human-readable reasons this row cannot be applied unattended. A
    * non-empty list means the review screen must show the row and the whole
@@ -328,6 +332,8 @@ export function resolveStockActions(
   identityKeyOf: (row: StockActionRow) => string,
   // A row that will not be written (an unreadable cell, a refusal): the rows after it meet the stock as it was.
   willBeWritten: (row: StockActionRow, plan: StockActionPlan) => boolean = () => true,
+  /** What an earlier run already wrote of this row at this branch. The stock that is there now holds it. */
+  isWritten: (row: StockActionRow, branchId: number) => boolean = () => false,
   // A count of a past day: what came in (+) and went out (-) after that day, which the count does not hold. Null: counted today.
   movedSince: (row: StockActionRow, branchId: number) => number | null = () => null,
 ): StockActionResolution {
@@ -341,35 +347,50 @@ export function resolveStockActions(
 
   // Counts follow each other: a row is judged against what the rows before it leave, in the order of their dates, so a
   // product counted twice is not lowered or raised twice.
-  const counted = new Map<string, { row: StockActionRow; value: number; fall?: BranchStockAction }>()
+  const counted = new Map<string, { row: StockActionRow; value: number; written: boolean; fall?: BranchStockAction }>()
   const planOf = new Map<StockActionRow, StockActionPlan>()
   const inOrder = mode === 'reconcile' ? rows.map((row, index) => ({ row, index })).sort((a, b) => a.row.date.localeCompare(b.row.date) || a.index - b.index).map(({ row }) => row) : rows
-  for (const row of inOrder) {
+  // A count that comes before one that is written already says nothing about the stock of now.
+  const lastWritten = new Map<string, number>()
+  if (mode === 'reconcile') {
+    inOrder.forEach((row, index) => { for (const entry of row.branchValues) if (isWritten(row, entry.branchId)) lastWritten.set(`${identityKeyOf(row)}|${entry.branchId}`, index) })
+  }
+  for (const [index, row] of inOrder.entries()) {
     const key = identityKeyOf(row)
     const branchMap = currentByProductBranch.get(key) ?? new Map<number, number>()
     currentByProductBranch.set(key, branchMap)
-    if (mode !== 'reconcile') { planOf.set(row, resolveRowStockAction(row, branchMap, mode)); continue }
-    const figures = row.branchValues.map((entry) => ({ ...entry, counted: entry.value, moved: movedSince(row, entry.branchId) }))
-      .map((entry) => ({ ...entry, value: entry.moved == null ? entry.counted : roundQty(entry.counted + entry.moved) }))
-    const plan = resolveRowStockAction({ ...row, branchValues: figures.map(({ branchId, value }) => ({ branchId, value })) }, branchMap, mode)
+    const figures = row.branchValues.map((entry) => {
+      const settled = isWritten(row, entry.branchId) || index <= (lastWritten.get(`${key}|${entry.branchId}`) ?? -1)
+      const moved = settled || mode !== 'reconcile' ? null : movedSince(row, entry.branchId)
+      return { ...entry, settled, moved, counted: entry.value, value: moved == null ? entry.value : roundQty(entry.value + moved) }
+    })
+    const open = figures.filter((entry) => !entry.settled)
+    const plan = resolveRowStockAction({ ...row, branchValues: open.map(({ branchId, value }) => ({ branchId, value })) }, branchMap, mode)
+    if (open.length < figures.length) plan.settled = figures.filter((entry) => entry.settled).map((entry) => entry.branchId)
+    if (plan.settled && !open.length) Object.assign(plan, { kind: 'noop', saleGroupKey: null, conflicts: [] })
     planOf.set(row, plan)
-    const short = figures.find((entry) => entry.value < 0)
+    if (mode !== 'reconcile') continue
+    const short = open.find((entry) => entry.value < 0)
     if (short) plan.soldSince = { branchId: short.branchId, counted: short.counted, out: roundQty(-short.moved!) }
     // Two different counts of one day cannot both be true. Typed sales may follow each other.
     const other = parseStockAction(row.action).kind === 'sale' ? undefined : row.branchValues.map((entry) => ({ entry, earlier: counted.get(`${key}|${entry.branchId}`) }))
       .find(({ entry, earlier }) => earlier && earlier.row.date === row.date && earlier.value !== entry.value)
     if (other) plan.contradicts = { rowNumber: other.earlier!.row.rowNumber, branchId: other.entry.branchId }
     if (plan.contradicts || plan.soldSince || !willBeWritten(row, plan)) continue
+    const follows = new Set<number>()
     for (const entry of figures) {
       const at = `${key}|${entry.branchId}`
+      if (entry.settled) { counted.set(at, { row, value: entry.value, written: true }); continue }
       const fall = plan.branchActions.find((action) => action.branchId === entry.branchId && action.direction === 'lower')
-      const earlier = counted.get(at)
-      if (earlier) delete earlier.fall?.target
+      const last = counted.get(at)
+      const earlier = last?.written ? undefined : last
+      if (earlier) { delete earlier.fall?.target; follows.add(earlier.row.rowNumber) }
       // Only a count of today is the figure to end at; of a past day the difference is written, whatever is sold meanwhile.
       else if (fall && entry.moved == null) fall.target = entry.value
       branchMap.set(entry.branchId, entry.value)
-      counted.set(at, { row, value: entry.counted, fall: earlier ? undefined : fall })
+      counted.set(at, { row, value: entry.counted, written: false, fall: earlier ? undefined : fall })
     }
+    if (follows.size) plan.follows = [...follows]
   }
   const plans = rows.map((row) => planOf.get(row)!)
 

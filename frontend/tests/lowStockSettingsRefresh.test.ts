@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import { getSettingsRefreshChannels } from '../src/utils/settingsRefresh.ts'
 
 const dashboard = fs.readFileSync(new URL('../src/components/dashboard/Dashboard.tsx', import.meta.url), 'utf8')
+const dashboardSync = fs.readFileSync(new URL('../src/components/dashboard/dashboardSync.ts', import.meta.url), 'utf8')
 const pos = fs.readFileSync(new URL('../src/components/pos/POS.tsx', import.meta.url), 'utf8')
 
 const channels = getSettingsRefreshChannels({
@@ -16,9 +17,10 @@ assert.ok(channels.includes('settings'), 'low-stock saves must broadcast the set
 assert.ok(channels.includes('dashboard'), 'low-stock saves must broadcast the dashboard channel')
 assert.ok(channels.includes('pos'), 'low-stock saves must broadcast the POS channel')
 
+assert.match(dashboardSync, /DASHBOARD_CHANNELS = \[[^\]]*'dashboard'[^\]]*'settings'[^\]]*\]/, 'the Dashboard listens for settings (tests/dashboardSyncRefresh.test.ts runs it)')
 assert.match(
   dashboard,
-  /ch === 'dashboard' \|\| ch === 'settings'[\s\S]{0,260}loadSummary\(\{ label: 'Dashboard summary refresh' \}\)/,
+  /const refreshFromSync = \(\) => \{[\s\S]{0,260}loadSummary\(\{ label: 'Dashboard summary refresh' \}\)[\s\S]{0,4000}useDashboardSync\(isActive, refreshFromSync,/,
   'Dashboard must refetch its server-classified alert counts and rows when settings change',
 )
 assert.match(

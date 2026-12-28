@@ -40,8 +40,9 @@ function announceServerBuild(next: string): void {
   try { window.dispatchEvent(new CustomEvent(SERVER_BUILD_EVENT, { detail: { build: next, running, ts: Date.now() } })) } catch { /* an observer never fails a response */ }
 }
 
+// 1,000 since release 45. A page of an earlier release drops a header above 400 whole, and every switch then reads as off in it.
 export function parseSwitchesHeader(value: string | null | undefined): { epoch: number; on: Set<string> } | null {
-  if (typeof value !== 'string' || !value || value.length > 400) return null
+  if (typeof value !== 'string' || !value || value.length > 1_000) return null
   const on = new Set<string>()
   let epoch: number | null = null
   for (const part of value.split(';')) {

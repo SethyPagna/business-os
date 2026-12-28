@@ -90,8 +90,11 @@ import { exportedStockCell, isStoredAmountAsShown, parseImportCost, importCostSo
 import { addRowDateEvidence, dateCellAsTyped, importDateColumns, readImportDate, rowHasShortDate, settleDateRow, type DateOrderEvidence, type ImportDate } from './importDates'
 import { addRowQuantityEvidence, importQuantityRefusal, quantityCellText, readImportQuantity, rowHasGroupedQuantity, settleQuantityRow, type QuantityEvidenceByColumn } from './importQuantities'
 import { createMembershipNumberAllocator, membershipGlob } from './membershipNumber'
-import { buildImportedContactState, contactDisplayAddress, deliveryDisplayAddress } from './contactOptions'
-import { collectAllContactPhones, collectContactPhones, contactDuplicateWriteGuardStatement, formatContactOptionPhones, formatPhoneP8, normalizeContactName } from './contactDuplicates'
+import {
+  buildImportedContactState, CONTACT_OPTION_LIMIT, contactDisplayAddress, DELIVERY_ADDRESS_LABEL, deliveryDisplayAddress, hasContactOptionData, importedDeliveryAddress, isDeliveryAddressOption,
+  normalizeContactOption, readSavedOptions, storeContactOptions, type ContactOptionMode, type ImportedContactState, type NormalizedContactOption,
+} from './contactOptions'
+import { collectAllContactPhones, collectContactPhones, contactDuplicateWriteGuardStatement, formatPhoneP8, normalizeContactName } from './contactDuplicates'
 import { canonicalizePhone } from './phone'
 import { MASKED_PHONE_MESSAGE, rowHasMaskedPhone } from './phoneWriteGuard'
 import { scrubMaskedInput } from './phoneAccess'
@@ -106,8 +109,11 @@ import { sanitizeMediaPath } from './media'
 import { resolveProductImagePathIdentities } from './productImagePermission'
 import { classifyUnifiedStockActions, type StockActionImportResult } from './stockActionCatalog'
 import { countUnifiedStockConfirmationRows, sealUnifiedStockAnalyzeConflicts } from './stockActionSeal'
-import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, normalizedBatchLabel, readStockedLots, sheetRowDateUnknown, sheetRowShort, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
+import { applyUnifiedStockAdd, applyUnifiedStockSale, ensureUnifiedStockProduct, normalizedBatchLabel, readStockedLots, sheetRowAfterRefused, sheetRowDateUnknown, sheetSaleTooLong, sheetRowShort, unifiedStockReceiptRefusal, type UnifiedStockSaleLine } from './stockActionCommit'
 import { parseStockAction, saleGroupKeyFor, stockActionPlanChangesStock } from './stockActionResolver'
+import { findWrittenRows, leaveOutWrittenRows, leftOutSince, noteUnchangedCounts, readShownWrittenRows, withWrittenMark, writtenRowOf, type WrittenBy } from './importRowsWritten'
+import { noteUnfinishedSheets, noteWrittenSheetRows, readWrittenSheetRows, sha256Hex, STOCK_SHEET_LOWER_ACTION } from './stockSheetWritten'
+import { clockOfSaleDate, fromUtcClock, hasSameLines, isSameReceipt, readPresentReceipts, readSalesAtMinutes, salesLineWithOwnDate, salesLineWithoutReceipt, salesNumberOnTwoDates, salesReceiptDiffers, salesReceiptPresent, salesSalePresent } from './salesImportPresent'
 import { applyHistoricalSaleImport, MAX_HISTORICAL_SALE_LINES, planHistoricalSaleReceiptNumbers } from './salesImportCommit'
 import { getUnifiedStockMode, stockSheetRaisesPrice, type UnifiedStockResolvedRow } from './stockActionImport'
 import { branchCanSell, branchRole } from './branchRoles'
@@ -272,6 +278,10 @@ export type ImportRowResult = {
   unused?: Array<{ field: string; kept: unknown; given: unknown }>
   // Inventory "Set exact count" only: the count this row states and where (lib/importStockPlan.ts).
   stockTarget?: { branchId: number; quantity: number }
+  // The import that already wrote what this row adds or takes away (importRowsWritten.ts); that part is left out.
+  known?: WrittenBy
+  // Contacts only: saved values that this row's empty cells would empty (contactValuesToEmpty).
+  emptied?: string[]
   // Contacts-only write snapshot. Apply reclassifies each chunk immediately
   // before writing, then verifies this exact value in the same D1 batch as
   // the UPDATE so a concurrent manual edit cannot be overwritten.
@@ -1724,14 +1734,229 @@ function normalizeContactFieldRule(value: unknown, fallback: ContactFieldRule): 
 // Mirrors resolveFieldValue exactly: merge_blank_only keeps the existing
 // value unless it's falsy (null/''/0), in which case the imported value
 // fills the gap -- it does NOT mean "never touch existing data".
-function resolveContactFieldValue(existingValue: unknown, incomingValue: unknown, rule: unknown, defaultRule: ContactFieldRule): unknown {
+function resolveContactFieldValue(key: string, existingValue: unknown, incomingValue: unknown, cell: ContactCell, rule: unknown, defaultRule: ContactFieldRule): unknown {
   const effectiveRule = normalizeContactFieldRule(rule, defaultRule)
   const existing = existingValue ?? null
   const incoming = incomingValue ?? null
+  if (cell === 'missing') return existing
   if (effectiveRule === 'clear_value') return null
+  // A new note replaces the old one, an empty cell is not a new note. Emptying notes on purpose is the 'clear_value' rule.
+  if (key === 'notes' && !str(incoming)) return existing
   if (effectiveRule === 'use_imported') return incoming
   if (effectiveRule === 'keep_existing') return existing
   return existing || incoming
+}
+
+/**
+ * What a file says about one value. 'missing': it has no such column (also: the cell was hidden, or holds something that cannot be
+ * read), so the saved value stays, whatever the rule.
+ */
+type ContactCell = 'missing' | 'empty' | 'filled'
+
+/**
+ * A saved contact (`base`) after one row of a file, value by value. The address cell holds a whole set of options. The first one goes
+ * along with a new value of the contact only where it holds the contact's own old value: another number or name in it is somebody
+ * else's. An extra option of the file changes the saved one that it means, in the parts whose columns the file has.
+ * `laterRow`: another row of this file was put into `base` before; an empty cell does not undo what that row said.
+ * `tooMany`: the options the contact would have when it has no room for them; the row is refused, nothing is cut.
+ */
+function mergeContactRow(
+  base: Record<string, unknown>, data: Record<string, unknown>, row: ParsedCsvRow, state: ImportedContactState, mode: ContactOptionMode,
+  policy: { conflictMode: ContactConflictMode; fieldRules: Record<string, unknown> }, mayEmpty: (field: string, values?: number) => boolean, laterRow = false,
+): { merged: Record<string, unknown>; tooMany: number } {
+  // Emptying a saved value takes the person's word for exactly that field (contactValuesToEmpty).
+  const settle = (key: string, saved: unknown, value: unknown) => (!str(value) && str(saved) && !mayEmpty(key) ? saved : value)
+  const defaultRule: ContactFieldRule = policy.conflictMode === 'overwrite' ? 'use_imported' : 'merge_blank_only'
+  const street = mode === 'area' ? 'area' : 'address'
+  const setRule = (str(row.contact_options) && policy.fieldRules.contact_options) || policy.fieldRules[street]
+  const take = (key: string, saved: unknown, value: unknown, fromSet = state.wholeSet): unknown => {
+    const own = key in row
+    const cell: ContactCell = value != null && value !== '' && (own || fromSet) ? 'filled' : own && !str(row[key]) && !laterRow ? 'empty' : 'missing'
+    return settle(key, saved, resolveContactFieldValue(key, saved, value, cell, own ? policy.fieldRules[key] : setRule, defaultRule))
+  }
+  const merged: Record<string, unknown> = {}
+  for (const key of Object.keys(data)) {
+    if (key !== 'address') merged[key] = take(key, base[key], data[key])
+  }
+  const { first: saved, others: savedOthers } = readSavedOptions(base, mode)
+  const same = (one: readonly NormalizedContactOption[], two: readonly NormalizedContactOption[]) => JSON.stringify(one) === JSON.stringify(two)
+  if (state.wholeSet) {
+    const [first, ...others] = state.options
+    merged.address = saved && same([saved, ...savedOthers], state.options) ? base.address
+      : resolveContactFieldValue('address', base.address, data.address, 'filled', setRule, defaultRule)
+    if (merged.address !== data.address) return { merged, tooMany: 0 }
+    // What the set has fewer of. Its first option and the address of a delivery contact are counted by name (emptiedContactFields), all but the label.
+    const has = (options: NormalizedContactOption[], part: keyof NormalizedContactOption) => options.filter((option) => option[part] && !(mode === 'area' && isDeliveryAddressOption(option))).length
+    const fewer = (['name', 'phone', 'email', 'address', 'area'] as const).reduce((sum, part) => sum + Math.max(0, has(savedOthers, part) - has(others, part)),
+      Math.max(0, has([...(saved ? [saved] : []), ...savedOthers], 'label') - has(state.options, 'label')))
+    if (emptiedContactFields(base, { ...base, address: storeContactOptions([first, ...others]) }, mode).some((field) => !mayEmpty(field)) || (fewer && !mayEmpty('contact_options', fewer))) {
+      // The set is not taken, so neither is the number, email or area that came from it: only what the columns of the file say.
+      merged.address = base.address
+      for (const key of ['phone', 'email', 'area', 'contact_person']) {
+        if (key in data) merged[key] = take(key, base[key], (key === 'phone' ? formatPhoneP8(str(row.phone)) : str(row[key])) || null, false)
+      }
+    }
+    return { merged, tooMany: merged.address === data.address && state.options.length > CONTACT_OPTION_LIMIT ? state.options.length : 0 }
+  }
+
+  const sameValue = (part: string, one: unknown, two: unknown) => (part === 'phone' ? canonicalizePhone(one) === canonicalizePhone(two) : str(one) === str(two))
+  const columns = [['phone', 'phone'], mode === 'area' ? ['area', 'area'] : ['email', 'email'], ...('contact_person' in data ? [['name', 'contact_person']] : [])] as Array<['phone' | 'email' | 'area' | 'name', string]>
+  // A contact without a saved option gets its first one from its columns, as the contact window does.
+  const first = saved ? { ...saved } : normalizeContactOption(Object.fromEntries(columns.map(([part, column]) => [part, merged[column]])), mode)
+  if (saved) {
+    const isOwn = (part: 'phone' | 'email' | 'area' | 'name', column: string) => sameValue(part, saved[part], base[column])
+    const allOwn = columns.every(([part, column]) => !saved[part] || isOwn(part, column)) && ('contact_person' in data || !saved.name)
+    for (const [part, column] of columns) {
+      if (!sameValue(part, merged[column], base[column]) && (saved[part] ? isOwn(part, column) : allOwn)) first[part] = str(merged[column]) || null
+    }
+  }
+  if (!('contact_person' in data)) first.name = str(take('contact_person', saved?.name ?? null, str(row.contact_person) || null)) || null
+  if (mode === 'address') first.address = str(take('address', saved?.address ?? null, state.place)) || null
+
+  // The address of a delivery contact is a column of its own, kept as one of the extra options.
+  const placeAt = mode === 'area' ? savedOthers.findIndex(isDeliveryAddressOption) : -1
+  const address = importedDeliveryAddress(row, mode)
+  const place = mode === 'area' ? str(take('address', savedOthers[placeAt]?.area ?? null, placeAt < 0 && address === str(first.area) ? null : address)) : ''
+  const kept = savedOthers.flatMap((option, index) => (index !== placeAt ? [option] : place ? [{ ...option, area: place }] : []))
+  const taken = takeExtraOptions(kept, first, row, mode, normalizeContactFieldRule(policy.fieldRules.contact_options, defaultRule), laterRow, (value) => settle('contact_options', value, null) as string | null)
+  const others = place && placeAt < 0 && !taken.some((option) => isDeliveryAddressOption(option) && option.area === place)
+    ? [...taken, normalizeContactOption({ label: DELIVERY_ADDRESS_LABEL, area: place }, mode)] : taken
+
+  const newOwn = !saved && Boolean((!('contact_person' in data) && first.name) || (mode === 'address' && first.address))
+  if ((saved ? same([first], [saved]) : !newOwn) && same(others, savedOthers)) {
+    merged.address = base.address ?? null
+    return { merged, tooMany: 0 }
+  }
+  // A row that brings only extra options has its phone from the first of them: that is no option of its own.
+  const [firstTaken] = taken
+  const onlyExtra = !saved && !newOwn && Boolean(firstTaken) && (['name', 'phone', 'email', 'address', 'area'] as const).every((part) => !first[part] || first[part] === firstTaken[part])
+  const options = [...(onlyExtra ? [] : [{ ...first, label: first.label ?? 'Default' }]), ...others]
+  merged.address = storeContactOptions(options)
+  // An older contact can hold more than the window has room for: it keeps them, a file only never adds to them.
+  return { merged, tooMany: options.length > Math.max(CONTACT_OPTION_LIMIT, savedOthers.length + (saved ? 1 : 0)) ? options.length : 0 }
+}
+
+/**
+ * The extra options after a row. An option of the file means the saved one that says the same, else the one with its number, else the
+ * one with its label. The N of its columns decides only when nothing in it speaks of somebody else: the window counts otherwise, and
+ * nobody sees the places while filling in a file. An option that means no saved one is added. "Merge" adds them only to a contact
+ * that has none.
+ */
+function takeExtraOptions(
+  saved: NormalizedContactOption[], own: NormalizedContactOption, row: ParsedCsvRow, mode: ContactOptionMode, rule: ContactFieldRule, laterRow: boolean, empty: (value: string | null) => string | null,
+): NormalizedContactOption[] {
+  const isAddress = (option: NormalizedContactOption) => mode === 'area' && isDeliveryAddressOption(option)
+  if (rule === 'keep_existing' || (rule === 'merge_blank_only' && !saved.every(isAddress))) return saved
+  type Part = 'label' | 'name' | 'phone' | 'email' | 'address' | 'area'
+  const parts: Part[] = mode === 'area' ? ['label', 'name', 'phone', 'area'] : ['label', 'name', 'phone', 'email', 'address']
+  const plain = (part: Part, text: string | null) => (part === 'phone' && canonicalizePhone(text)) || lower(str(text))
+  const isSame = (part: Part, one: string | null, two: string | null) => plain(part, one) === plain(part, two)
+  const said = Array.from({ length: CONTACT_OPTION_LIMIT }, (_, index) => parts.filter((part) => `contact_${part}_${index + 1}` in row)
+    .map((part): [Part, string] => [part, rule === 'clear_value' ? '' : str(row[`contact_${part}_${index + 1}`])]))
+  const filled = said.map((cells) => cells.filter(([, text]) => text))
+  const says = (cells: Array<[Part, string]>, option: NormalizedContactOption, which: readonly Part[]) => which.every((part) => cells.some(([name, text]) => name === part && isSame(part, text, option[part])))
+
+  const meant = new Map<number, number>()
+  const free = () => saved.map((_, at) => at).filter((at) => ![...meant.values()].includes(at))
+  const places = saved.map((_, at) => at).filter((at) => !isAddress(saved[at]))
+  // An option that only repeats the contact's own one, or another one of the row, brings nothing.
+  const isRepeat = (cells: Array<[Part, string]>, index: number) => cells.every(([part, text]) => isSame(part, text, own[part])) || filled.findIndex((other) => JSON.stringify(other) === JSON.stringify(cells)) < index
+  const open = new Set(filled.flatMap((cells, index) => (cells.length && !isRepeat(cells, index) ? [index] : [])))
+  const find = (isMeant: (cells: Array<[Part, string]>, option: NormalizedContactOption) => boolean, onlyOne = false) => {
+    for (const index of [...open]) {
+      const found = free().filter((at) => isMeant(filled[index], saved[at]))
+      const at = found.includes(places[index]) ? places[index] : onlyOne && found.length > 1 ? undefined : found[0]
+      if (at === undefined) continue
+      meant.set(index, at)
+      open.delete(index)
+    }
+  }
+  find((cells, option) => cells.every(([part, text]) => isSame(part, text, option[part])))
+  for (const which of [['phone', 'label'], ['phone', 'name'], ['phone']] as const) find((cells, option) => says(cells, option, which))
+  find((cells, option) => says(cells, option, ['label']), true)
+  for (const [index, cells] of filled.entries()) {
+    const at = places[index]
+    if (at === undefined || !free().includes(at) || (cells.length && !open.has(index))) continue
+    const speaksOfAnother = cells.some(([part, text]) => (part === 'phone' || (['label', 'name'].includes(part) && cells.length > 1)) && saved[at][part] && !isSame(part, text, saved[at][part]))
+    if (speaksOfAnother) continue
+    meant.set(index, at)
+    open.delete(index)
+  }
+
+  const options: NormalizedContactOption[] = saved.map((option) => ({ ...option }))
+  for (const [index, cells] of said.entries()) {
+    const at = meant.get(index)
+    if (at === undefined && !open.has(index)) continue
+    const option = at === undefined ? normalizeContactOption({}, mode) : options[at]
+    for (const [part, text] of cells) {
+      if (!text) option[part] = laterRow ? option[part] : empty(option[part])
+      else if (part !== 'phone') option[part] = text
+      else if (!isSame(part, text, option.phone)) option.phone = formatPhoneP8(text)
+    }
+    if (at === undefined) options.push(option)
+  }
+  return options.filter((option) => option.address || hasContactOptionData(option, mode))
+}
+
+/** The refusal of a row whose contact options do not fit; when only the address of a delivery contact is too much, it says so. */
+function contactOptionsRefusal(count: number, row: ParsedCsvRow, mode: ContactOptionMode): Pick<ImportRowResult, 'action' | 'code' | 'message' | 'params'> {
+  const limit = CONTACT_OPTION_LIMIT
+  const bringsOptions = Object.keys(row).some((key) => /^contact_\w+_\d$/.test(key) && str(row[key]))
+  return importedDeliveryAddress(row, mode) && !bringsOptions
+    ? { action: 'error', code: 'contact_address_no_place', message: 'This contact already has three options. Remove one, or leave the address out.', params: {} }
+    : { action: 'error', code: 'contact_options_too_many', message: `With this row the contact would have ${count} options. There is room for ${limit}. Remove some from the row.`, params: { count, limit } }
+}
+
+/** The values of a contact that are there in `before` and gone in `after`, each by the name of its field, so two numbers are 'phone' twice. (Its extra options: mergeContactRow asks for them part by part.) */
+function emptiedContactFields(before: Record<string, unknown>, after: Record<string, unknown>, mode: ContactOptionMode): string[] {
+  // A value can stand in the contact's own column and in its first option: gone from one of the two is gone.
+  const values = (record: Record<string, unknown>): Record<string, unknown[]> => {
+    const { first, others } = readSavedOptions(record, mode)
+    return {
+      phone: [record.phone, first?.phone], email: [record.email, first?.email], gender: [record.gender], company: [record.company], contact_person: [record.contact_person, first?.name],
+      area: [record.area, first?.area], address: mode === 'area' ? others.filter(isDeliveryAddressOption).map((option) => option.area) : [first?.address], notes: [record.notes],
+    }
+  }
+  const [was, is] = [values(before), values(after)]
+  return Object.keys(was).flatMap((field) => {
+    const gone = was[field].filter((value, index) => str(value) && !str(is[field][index]))
+    return [...new Set(gone.map((value) => (field === 'phone' && canonicalizePhone(value)) || str(value)))].map(() => field)
+  })
+}
+
+const EMPTIED_ROWS_SHOWN = 50
+/**
+ * The saved values that the empty cells of a contact file would empty. "Overwrite" takes the file as it stands, so an empty cell
+ * empties the value (a note never); it does so only after the person read this list and said so. A row that is left out or becomes
+ * a contact of its own empties nothing. `list` stands for exactly these rows: the person's yes names it, and counts for no other list.
+ */
+export async function contactValuesToEmpty(db: D1Compat, jobId: string, decisions: unknown): Promise<{ values: number; contacts: number; list: string; rows: Array<{ row: number; name: string; fields: string[] }> } | null> {
+  const rows = await db.staging.prepare(`WITH listed AS MATERIALIZED (
+      SELECT row_number AS row, COALESCE(json_extract(result_json,'$.data.name'), '') AS name, json_extract(result_json,'$.existingId') AS contact, json_extract(result_json,'$.emptied') AS fields
+      FROM import_job_rows WHERE ${CONTACT_ROWS_THAT_EMPTY} AND action='update' ORDER BY row_number)
+    SELECT row, name, fields, COUNT(*) OVER () AS contacts, SUM(json_array_length(fields)) OVER () AS value_count,
+      CASE WHEN ROW_NUMBER() OVER (ORDER BY row) = 1 THEN (SELECT group_concat(row || ':' || contact || ':' || length(fields)) FROM listed) END AS list
+    FROM listed ORDER BY row LIMIT ${EMPTIED_ROWS_SHOWN}`)
+    .all<{ row: number; name: string; fields: string; contacts: number; value_count: number; list: string | null }>({ id: jobId, decisions: JSON.stringify(decisions ?? {}) })
+  if (!rows.length) return null
+  return {
+    values: Number(rows[0].value_count), contacts: Number(rows[0].contacts), list: (await sha256Hex(String(rows[0].list))).slice(0, 32),
+    rows: rows.map(({ row, name, fields }) => ({ row, name: String(name), fields: JSON.parse(fields) as string[] })),
+  }
+}
+const CONTACT_ROWS_THAT_EMPTY = `job_id=@id AND phase='analyze' AND json_type(result_json,'$.emptied')='array'
+      AND COALESCE(json_extract(@decisions, '$."' || row_number || '".action'), '') NOT IN ('skip','force_create')`
+
+/** What the person let a row empty: these fields of this contact, as it was when the list was made. */
+interface ConfirmedEmpty { contact: number; savedAt: string | null; fields: string[] }
+/** Nothing without an answer, and never a value that was not in the list. */
+async function confirmedEmptyFields(db: D1Compat, jobId: string, policy: Record<string, unknown>, rowNumbers: readonly number[]): Promise<Map<number, ConfirmedEmpty>> {
+  if ((policy.empty_cells as { answer?: unknown } | undefined)?.answer !== 'empty') return new Map()
+  const rows = await db.staging.prepare(`SELECT row_number, json_extract(result_json,'$.existingId') AS contact, json_extract(result_json,'$.expectedUpdatedAt') AS saved_at,
+        json_extract(result_json,'$.emptied') AS fields FROM import_job_rows
+      WHERE ${CONTACT_ROWS_THAT_EMPTY} AND row_number IN (SELECT value FROM json_each(@rows))`)
+    .all<{ row_number: number; contact: number; saved_at: string | null; fields: string }>({ id: jobId, decisions: JSON.stringify(policy.decisionsByRowNumber ?? {}), rows: JSON.stringify(rowNumbers) })
+  return new Map(rows.map((row) => [Number(row.row_number), { contact: Number(row.contact), savedAt: row.saved_at, fields: JSON.parse(row.fields) as string[] }]))
 }
 
 function getContactMergePolicy(policyJson: string | null | undefined): { conflictMode: ContactConflictMode; fieldRules: Record<string, unknown> } {
@@ -2246,6 +2471,7 @@ export async function classifyProducts(
     // disagree with itself.
     const parsedReceivedDate = normalizeToIsoDate(rawReceivedDate, receivedDateOrder)
     data.received_date = parsedReceivedDate || todayIso()
+    data.__receivedDateGiven = parsedReceivedDate ? 1 : 0
     // The stored/displayed batch code is always derived from
     // received_date directly above, never from a separately-typed label
     // -- "lot code can be removed... batch column is just a translated
@@ -2715,7 +2941,27 @@ export function productImportChangedGuardSql(includesImage: boolean): string {
   return ` AND (${differs.join(' OR ')})`
 }
 
-export const CONTACT_IMPORT_UNCHANGED_CODE = 'contact_import_unchanged'
+const CONTACT_IMPORT_AUDIT_ENTITY = { customers: 'customer', suppliers: 'supplier', delivery_contacts: 'delivery_contact' } as const
+
+// What an import replaced on a contact stays in that contact's own history, in the same save as the change, like an edit by hand (routes/contacts.ts).
+// `changes` was judged against the stored row in this same run, and the stale guard refuses the save if the row moved since, so it is the true old text.
+export function contactImportHistoryStatement(
+  table: 'customers' | 'suppliers' | 'delivery_contacts', row: ImportRowResult, actor: { id: number | null; name: string | null }, jobId: string,
+): { sql: string; params: Record<string, unknown> } | null {
+  const before: Record<string, unknown> = {}
+  const after: Record<string, unknown> = {}
+  for (const [key, change] of Object.entries((row.changes || {}) as Record<string, { from: unknown; to: unknown }>)) {
+    before[key] = change.from
+    after[key] = change.to
+  }
+  const keys = CONTACT_IMPORT_COLUMNS[table].filter((column) => column in after && column !== 'membership_number' && column !== 'phone_normalized')
+  const change = keys.length ? changedFields(before, after, { keys }) : null
+  if (!change) return null
+  return buildAuditStatement(actor.id, actor.name, 'update', CONTACT_IMPORT_AUDIT_ENTITY[table], String(row.existingId),
+    { source: 'import', importJobId: jobId, row: row.rowNumber, name: (row.data as Record<string, unknown>).name ?? null }, change)
+}
+
+export const CONTACT_IMPORT_UNCHANGED_CODE ='contact_import_unchanged'
 export const CONTACT_IMPORT_UNCHANGED_MESSAGE = 'No changes: this row already matches the record on file.'
 
 // True when an UPDATE of these merged values would leave every written column exactly as stored (null and blank count as equal, the
@@ -2729,8 +2975,21 @@ export function contactImportUpdateIsNoop(table: 'customers' | 'suppliers' | 'de
   return Object.keys(diffFields(existing, incoming)).length === 0
 }
 
-export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppliers' | 'delivery_contacts', rows: ParsedCsvRow[], policyJson?: string | null): Promise<ImportRowResult[]> {
+/** `confirmed`: when the rows are written, the values each may empty. Without it the rows are only looked at, and name what they would empty. */
+export async function classifyContacts(
+  db: D1Compat, table: 'customers' | 'suppliers' | 'delivery_contacts', rows: ParsedCsvRow[], policyJson?: string | null, confirmed?: ReadonlyMap<number, ConfirmedEmpty>,
+): Promise<ImportRowResult[]> {
   const contactMode = table === 'delivery_contacts' ? 'area' : 'address'
+  // A contact that was changed after the list was made keeps its values: nobody was asked about the new ones.
+  const optionsAsked = new Map<number, number>()
+  const mayEmpty = (rowNumber: number, record: { id: number; updated_at?: unknown }) => (field: string, values = 1) => {
+    if (!confirmed) {
+      if (field === 'contact_options') optionsAsked.set(rowNumber, (optionsAsked.get(rowNumber) ?? 0) + values)
+      return true
+    }
+    const yes = confirmed.get(rowNumber)
+    return yes?.contact === Number(record.id) && yes.savedAt === (str(record.updated_at) || null) && yes.fields.includes(field)
+  }
   // Full rows (not just id/name/phone) so a matched row can be merged
   // field-by-field against what's actually stored, per getContactMergePolicy.
   const existing = await db.prepare(`SELECT * FROM "${table}" ORDER BY id ASC`).all<Record<string, unknown> & { id: number; name: string | null; phone: string | null }>()
@@ -2823,6 +3082,15 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
       if (!pendingCreateByPhone.has(phoneKey)) pendingCreateByPhone.set(phoneKey, { index, rowNumber, name: str(data.name) })
     }
   }
+  // The same for a number that a row brings to a saved contact. Without it both rows were judged good and the guard of the second write
+  // stopped the whole file.
+  const broughtPhones = new Map<string, { rowNumber: number; name: string; contact: number }>()
+  const phoneOfEarlierRow = (phoneKeys: readonly string[], contact: number | null) => phoneKeys.map((key) => broughtPhones.get(key)).find((owner) => owner && owner.contact !== contact)
+    ?? (contact == null ? undefined : phoneKeys.map((key) => pendingCreateByPhone.get(key)).find((owner) => owner))
+  const phoneInRow = (owner: { rowNumber: number; name: string }): Pick<ImportRowResult, 'action' | 'code' | 'message' | 'params'> => ({
+    action: 'error', code: 'contact_phone_in_row', params: { row: owner.rowNumber, name: owner.name },
+    message: `Row ${owner.rowNumber} (${owner.name}) of this file already has this phone number. This row was not written.`,
+  })
 
   // Same idea as pendingCreateByName, but for rows that DO match an
   // existing DB record: two rows in this file that both resolve to the
@@ -2848,7 +3116,7 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
     }
     const contactState = buildImportedContactState(row, contactMode)
     const phone = formatPhoneP8(contactState.primary.phone || str(row.phone))
-    const address = formatContactOptionPhones(contactState.serialized || str(row.address) || null, contactMode) as string | null
+    const address = storeContactOptions(contactState.options.map((option) => ({ ...option, phone: option.phone == null ? null : formatPhoneP8(option.phone) })))
     const phoneKey = canonicalizePhone(phone)
     const phoneKeys = collectContactPhones({ phone, address }, contactMode)
     if (!name) {
@@ -2866,6 +3134,8 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
     const compatiblePhoneMatches = phoneMatches.filter((candidate) => normalizeContactName(candidate.name) === normalizeContactName(name))
     const phoneMatch = compatiblePhoneMatches.length === 1 ? compatiblePhoneMatches[0] : null
     const rowDecision = decisions[String(row._rowNumber)]
+    // A row the person left out is judged for itself: it adds nothing to another row of the file and takes no number from one.
+    const leftOut = rowDecision?.action === 'skip'
     const selectedTargetValue = rowDecision?.target_existing_id
     const hasSelectedTarget = typeof selectedTargetValue === 'number'
       && Number.isSafeInteger(selectedTargetValue)
@@ -2959,7 +3229,7 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
       // same optional/single-value shape.
       data.gender = normalizeContactGender(row.gender)
     } else {
-      data.area = contactState.primary.area || str(row.area) || null
+      data.area = contactState.primary.area || contactState.place
       data.gender = normalizeContactGender(row.gender)
     }
     const reviewCandidates = rawNameMatches.length
@@ -3050,11 +3320,19 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
         })
         continue
       }
-      const defaultRule: ContactFieldRule = policy.conflictMode === 'overwrite' ? 'use_imported' : 'merge_blank_only'
-      const merged: Record<string, unknown> = {}
-      for (const key of Object.keys(data)) {
-        merged[key] = resolveContactFieldValue(match[key], data[key], policy.fieldRules[key], defaultRule)
+      const { merged, tooMany } = mergeContactRow(match, data, row, contactState, contactMode, policy, mayEmpty(row._rowNumber, match))
+      if (tooMany) {
+        results.push({ rowNumber: row._rowNumber, identifier: phone || name, existingId: match.id, changes: {}, data, ...contactOptionsRefusal(tooMany, row, contactMode) })
+        continue
       }
+      const held = new Set(collectAllContactPhones(match, contactMode))
+      const brought = collectAllContactPhones(merged, contactMode).filter((key) => !held.has(key))
+      const phoneOwner = phoneOfEarlierRow(brought, match.id)
+      if (phoneOwner) {
+        results.push({ rowNumber: row._rowNumber, identifier: phone || name, existingId: match.id, changes: {}, data, ...phoneInRow(phoneOwner) })
+        continue
+      }
+      if (!leftOut) for (const key of brought) if (!broughtPhones.has(key)) broughtPhones.set(key, { rowNumber: row._rowNumber, name: str(match.name) || name, contact: match.id })
       // name is required regardless of rule -- fall back to whichever side has it.
       if (!str(merged.name)) merged.name = data.name || match.name
       if (table === 'customers') {
@@ -3079,13 +3357,16 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
       // (using the same conflictMode/fieldRules resolution, treating the
       // pending row's current value as "existing") instead of shipping a
       // second update for the same record.
-      const pendingUpdateIndex = pendingUpdateByExistingId.get(match.id)
+      const pendingUpdateIndex = leftOut ? undefined : pendingUpdateByExistingId.get(match.id)
       if (pendingUpdateIndex != null) {
         const pending = results[pendingUpdateIndex]
         const pendingData = pending.data as Record<string, unknown>
-        for (const key of Object.keys(data)) {
-          pendingData[key] = resolveContactFieldValue(pendingData[key], data[key], policy.fieldRules[key], defaultRule)
+        const later = mergeContactRow(pendingData, data, row, contactState, contactMode, policy, mayEmpty(pending.rowNumber, match), true)
+        if (later.tooMany) {
+          results.push({ rowNumber: row._rowNumber, identifier: phone || name, existingId: match.id, changes: {}, data, ...contactOptionsRefusal(later.tooMany, row, contactMode) })
+          continue
         }
+        Object.assign(pendingData, later.merged)
         if (!str(pendingData.name)) pendingData.name = data.name || match.name
         if (table === 'customers') pendingData.phone_normalized = canonicalizePhone(pendingData.phone)
         pending.changes = diffFields(match as unknown as Record<string, unknown>, pendingData)
@@ -3103,7 +3384,7 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
         })
         continue
       }
-      pendingUpdateByExistingId.set(match.id, results.length)
+      if (!leftOut) pendingUpdateByExistingId.set(match.id, results.length)
       results.push({
         rowNumber: row._rowNumber,
         action: 'update',
@@ -3154,11 +3435,16 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
       })
       continue
     }
+    const phoneOwner = phoneOfEarlierRow(phoneKeys, null)
+    if (phoneOwner) {
+      results.push({ rowNumber: row._rowNumber, identifier: phone || name, existingId: null, changes: {}, data, ...phoneInRow(phoneOwner) })
+      continue
+    }
     // A reviewer's force_create decision only overrides a tentative name
     // match. Phone and membership are stronger identities, so identical
     // rows sharing either one still fold into their earlier pending create
     // instead of queuing a write that manual add would refuse.
-    const pendingIndex = pendingMembership?.index
+    const pendingIndex = leftOut ? null : pendingMembership?.index
       ?? pendingPhone?.index
       ?? (forceCreate ? null : pendingCreateByName.get(normalizeContactName(name)))
     if (pendingIndex != null) {
@@ -3166,10 +3452,17 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
       const pendingData = pending.data as Record<string, unknown>
       // merge_blank_only-style fold: only fills fields the pending row
       // doesn't already have a value for, same rule as a real DB merge --
-      // the earlier row in the file wins on anything both rows set.
-      for (const key of Object.keys(data)) {
-        if (!str(pendingData[key]) && str((data as Record<string, unknown>)[key])) pendingData[key] = (data as Record<string, unknown>)[key]
+      // the earlier row in the file wins on anything both rows set. The
+      // address cell holds several values, so it is filled part by part.
+      const later = mergeContactRow(pendingData, data, row, contactState, contactMode, { conflictMode: 'merge', fieldRules: {} }, () => false, true)
+      if (later.tooMany) {
+        results.push({ rowNumber: row._rowNumber, identifier: phone || name, existingId: null, changes: {}, data, ...contactOptionsRefusal(later.tooMany, row, contactMode) })
+        continue
       }
+      for (const key of Object.keys(data)) {
+        if (key !== 'address' && !str(pendingData[key]) && str((data as Record<string, unknown>)[key])) pendingData[key] = (data as Record<string, unknown>)[key]
+      }
+      pendingData.address = later.merged.address
       if (table === 'customers') pendingData.phone_normalized = canonicalizePhone(pendingData.phone)
       rememberPendingPhones(pendingIndex, pending.rowNumber, pendingData)
       if (table === 'customers' && str(pendingData.membership_number)) {
@@ -3187,6 +3480,10 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
       })
       continue
     }
+    if (contactState.options.length > CONTACT_OPTION_LIMIT) {
+      results.push({ rowNumber: row._rowNumber, identifier: phone || name, existingId: null, changes: {}, data, ...contactOptionsRefusal(contactState.options.length, row, contactMode) })
+      continue
+    }
     // Note when 'force_create' actually changed the outcome (there really
     // was a same-name match/collision this row bypassed) -- kept as a
     // (non-serious) warning purely for the applied-results audit trail, not
@@ -3195,9 +3492,9 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
       ? [{ kind: 'other', message: `Created as a separate contact from "${name}" on file/record, per reviewer override.` }]
       : []
     const createWarnings = [...forcedNote]
-    if (!forceCreate) pendingCreateByName.set(normalizeContactName(name), results.length)
-    rememberPendingPhones(results.length, row._rowNumber, data)
-    if (table === 'customers' && membershipKey) pendingCreateByMembership.set(membershipKey, { index: results.length, rowNumber: row._rowNumber, name })
+    if (!forceCreate && !leftOut) pendingCreateByName.set(normalizeContactName(name), results.length)
+    if (!leftOut) rememberPendingPhones(results.length, row._rowNumber, data)
+    if (table === 'customers' && membershipKey && !leftOut) pendingCreateByMembership.set(membershipKey, { index: results.length, rowNumber: row._rowNumber, name })
     results.push({
       rowNumber: row._rowNumber,
       action: 'create',
@@ -3218,7 +3515,10 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
   for (const result of results) {
     if (result.action !== 'update' || result.existingId == null) continue
     const record = existingById.get(Number(result.existingId))
-    if (!record || !contactImportUpdateIsNoop(table, record, result.data as Record<string, unknown>)) continue
+    if (!record) continue
+    const emptied = [...emptiedContactFields(record, result.data as Record<string, unknown>, contactMode), ...Array.from({ length: optionsAsked.get(result.rowNumber) ?? 0 }, () => 'contact_options')]
+    if (emptied.length) result.emptied = emptied
+    if (!contactImportUpdateIsNoop(table, record, result.data as Record<string, unknown>)) continue
     // A membership number that belongs to a differently named record asks the reviewer to confirm it is the same person: that stays visible as an update.
     if (result.warnings?.some((warning) => warning.kind === 'membership_mismatch')) continue
     result.action = 'skip'
@@ -3413,6 +3713,7 @@ export async function planInventoryImportReceiptGroups(
   db: D1Compat,
   results: ImportRowResult[],
   rowGuardStatement: (rowNumber: number) => { sql: string; params: Record<string, unknown> },
+  noteActor?: { id: number | null; name: string | null },
 ): Promise<Array<Array<{ sql: string; params: Record<string, unknown> }>>> {
   if (!results.length) return []
   type Lot = ReceiptLotCandidate & { received_cost_usd: number | null }
@@ -3452,7 +3753,8 @@ export async function planInventoryImportReceiptGroups(
     const reservedBatchId = existing ? undefined : ++nextId
     const plan = planReceiveBatchStock({
       productId, branchId: Number(data.branch_id), quantity: Number(data.quantity),
-      receivedDate, notes: String(data.reason || 'import'), unitCostUsd: cost,
+      // A sheet without a reason has no words of its own: it never replaces the note of a received date that exists.
+      receivedDate, notes: existing && String(data.reason || 'import') === 'import' ? null : String(data.reason || 'import'), noteActor, unitCostUsd: cost,
       receiptLotTarget: target, reservedBatchId,
       receiptCostPreimage: { batchExists: !!existing, receivedCostUsd: existing?.received_cost_usd ?? null },
     })
@@ -4069,6 +4371,38 @@ async function refuseLateCounts(db: D1Compat, jobId: string, fileName: string | 
   })))
 }
 
+/** A sale of a stock sheet that is too long to be written is refused over the whole file, and so are the counts that build on its rows. */
+async function refuseLongSales(db: D1Compat, jobId: string, fileName: string | null, maxLines: number): Promise<void> {
+  const open = "job_id=@id AND phase='analyze' AND action NOT IN ('error','skip')"
+  const key = "json_extract(result_json,'$.data.plan.saleGroupKey')"
+  const groups = await db.staging.prepare(`SELECT ${key} AS sale, MIN(json_extract(result_json,'$.data.date')) AS day, MIN(row_number) AS first,
+      SUM((SELECT COUNT(*) FROM json_each(result_json,'$.data.plan.branchActions') step WHERE json_extract(step.value,'$.direction')='sale' AND json_extract(step.value,'$.quantity')>0)) AS n
+    FROM import_job_rows WHERE ${open} AND ${key} IS NOT NULL GROUP BY sale`).all<{ sale: string; day: string; first: number; n: number }>({ id: jobId })
+  const long = groups.flatMap((group) => {
+    const message = sheetSaleTooLong(Number(group.n), group.sale !== saleGroupKeyFor(group.day, null), maxLines)
+    return message ? [{ key: group.sale, row: group.first, message }] : []
+  })
+  if (!long.length) return
+  const refuse = (named: string, refused: ReadonlyArray<{ key: string | number; message: string }>) => db.staging.prepare(`UPDATE import_job_rows SET action='error', result_json=json_set(result_json,'$.action','error','$.message',
+      (SELECT json_extract(value,'$.message') FROM json_each(@refused) WHERE json_extract(value,'$.key')=${named}))
+    WHERE ${open} AND ${named} IN (SELECT json_extract(value,'$.key') FROM json_each(@refused))`).run({ id: jobId, refused: JSON.stringify(refused) })
+  await refuse(key, long)
+  const errors: Array<{ row: number; message: string }> = [...long]
+  for (let round = 0; round < 10; round += 1) {
+    const later = await db.staging.prepare(`SELECT row_number, (SELECT MIN(gone.row_number) FROM import_job_rows gone WHERE gone.job_id=@id AND gone.phase='analyze' AND gone.action='error'
+        AND gone.row_number IN (SELECT value FROM json_each(later.result_json,'$.data.plan.follows'))) AS refused
+      FROM import_job_rows later WHERE ${open} AND refused IS NOT NULL`).all<{ row_number: number; refused: number }>({ id: jobId })
+    if (!later.length) break
+    const rows = later.map((row) => ({ key: row.row_number, row: row.row_number, message: sheetRowAfterRefused(row.refused) }))
+    await refuse('row_number', rows)
+    errors.push(...rows)
+  }
+  await runD1BatchInChunks(db, errors.map(({ row, message }) => ({
+    sql: `INSERT INTO import_job_errors (job_id, row_number, file_name, code, message, raw_json) VALUES (@job_id, @row_number, @file_name, 'validation_error', @message, '{}')`,
+    params: { job_id: jobId, row_number: row, file_name: fileName, message },
+  })))
+}
+
 /**
  * Remove and Set rows are judged against the stock of the branch each row resolved to, never the all-branch total
  * (AL-STOCK B): a Set's movement is its target minus THAT branch's on-hand (equal -> nothing to do), and a removal
@@ -4213,7 +4547,29 @@ export function parseSalesImportDateTime(value: unknown): string | null {
 const SALE_LINE_AMOUNTS = ['unit_price_usd', 'unit_price_khr', 'base_price_usd', 'base_price_khr', 'cost_price_usd', 'cost_price_khr', 'product_discount_usd', 'product_discount_khr', 'manual_discount_value', 'manual_discount_usd', 'manual_discount_khr']
 const SALE_AMOUNTS = ['exchange_rate', 'discount_usd', 'discount_khr', 'tax_usd', 'membership_discount_usd', 'membership_discount_khr', 'membership_points_redeemed', 'amount_paid_usd', 'amount_paid_khr', 'delivery_fee_usd', 'delivery_fee_khr']
 
-export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOptions: ImportBranchRequestOptions | null = {}): Promise<ImportRowResult[]> {
+const receiptOf = (row: ParsedCsvRow) => str(row.receipt_number || row.order_reference)
+/** The moment of a sale, once the one reader of dates knows its day. */
+function saleMoment(row: ParsedCsvRow): string | null {
+  const cell = readImportDate(row.sale_date)
+  return parseSalesImportDateTime(cell.kind === 'date' ? `${cell.date}${cell.time}` : row.sale_date)
+}
+const readSaleDate = (row: ParsedCsvRow) => { try { return saleMoment(row) } catch { return str(row.sale_date) } }
+
+/** `sale_date` in the clock its receipt number shows, else in the one the other receipts of these rows show: our own export writes UTC. */
+function saleDateReader(groups: Map<string, ParsedCsvRow[]>): (first: ParsedCsvRow) => string | null {
+  const clocks = new Map<ParsedCsvRow, 'shop' | 'utc' | null>()
+  for (const [first] of groups.values()) {
+    try { clocks.set(first, clockOfSaleDate(str(first.receipt_number), first.sale_date, saleMoment(first))) } catch { /* refused below by its line */ }
+  }
+  const seen = new Set(clocks.values())
+  const rest = seen.has('utc') && !seen.has('shop') ? 'utc' : 'shop'
+  return (first) => {
+    const at = saleMoment(first)
+    return at && !/(?:Z|[+-]\d{2}:\d{2})$/i.test(str(first.sale_date)) && (clocks.get(first) ?? rest) === 'utc' ? fromUtcClock(at) : at
+  }
+}
+
+export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOptions: ImportBranchRequestOptions | null = {}, jobId = ''): Promise<ImportRowResult[]> {
   const products = await db
     .prepare(`SELECT id, sku, barcode, name, stock_quantity, selling_price_usd, selling_price_khr FROM products`)
     .all<{ id: number; sku: string | null; barcode: string | null; name: string | null; stock_quantity: number; selling_price_usd: number; selling_price_khr: number }>()
@@ -4374,6 +4730,13 @@ export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOp
   // The shop's own rate, for a sale whose file names none.
   const [rateSetting] = rows.every((row) => str(row.exchange_rate)) ? [] : await db.prepare("SELECT value FROM settings WHERE key = 'exchange_rate'").all<{ value: string | null }>()
   const shopRate = Number(rateSetting?.value) > 0 ? Number(rateSetting?.value) : 4100
+  const saleDateOf = saleDateReader(groups)
+  const heads = [...groups.values()].map(([first]) => first)
+  const present = await readPresentReceipts(db, jobId, heads.map(receiptOf).filter(Boolean))
+  const unnumbered = heads.filter((first) => !receiptOf(first))
+  const salesAt = await readSalesAtMinutes(db, jobId, unnumbered.flatMap((first) => { try { return saleDateOf(first) ?? [] } catch { return [] } }))
+  // Lines below a number belong to its receipt; one that stands above the first number of the file belongs to nobody.
+  const fileHasNumbers = unnumbered.length > 0 && (unnumbered.length < heads.length || (jobId !== '' && Boolean((await getMaterializeState(db, jobId)).state.salesLastGroupKey)))
 
   const results: ImportRowResult[] = []
   for (const [, groupRows] of groups) {
@@ -4415,11 +4778,28 @@ export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOp
     }
     let createdAt: string | null = null
     try {
-      createdAt = parseSalesImportDateTime(saleDate.kind === 'date' ? `${saleDate.date}${saleDate.time}` : null)
+      createdAt = saleDateOf(first)
     } catch (err) {
       results.push({ rowNumber: first._rowNumber, action: 'error', identifier, existingId: null, message: (err as Error).message, changes: {}, data: first })
       continue
     }
+
+    const receipt = receiptOf(first)
+    const refuse = (why: { code: string; params: Record<string, string | number>; message: string }, action: RowAction = 'error') =>
+      results.push({ rowNumber: first._rowNumber, action, identifier, existingId: null, ...why, changes: {}, data: first })
+    if (!receipt && !str(first.sale_date) && fileHasNumbers) { refuse(salesLineWithoutReceipt(first._rowNumber)); continue }
+    const own = groupRows.find((row) => !receiptOf(row) && str(row.sale_date) && receipt)
+    if (own) { refuse(salesLineWithOwnDate(own._rowNumber, receipt)); continue }
+    const other = groupRows.find((row) => str(row.sale_date) && str(row.sale_date) !== str(first.sale_date) && readSaleDate(row) !== readSaleDate(first))
+    if (other) { refuse(salesNumberOnTwoDates(receipt, other._rowNumber)); continue }
+    const stored = present.get(receipt)
+    if (stored) {
+      const same = stored.some((sale) => isSameReceipt(groupRows, createdAt, status, sale))
+      refuse(same ? salesReceiptPresent(receipt) : salesReceiptDiffers(receipt), same ? 'skip' : 'error')
+      continue
+    }
+    const known = receipt || !createdAt ? undefined : salesAt(createdAt).find((sale) => hasSameLines(groupRows, sale))
+    if (known) { refuse(salesSalePresent(String(known.receipt_number ?? ''))); continue }
 
     const branchName = str(first.branch || first.branch_name)
     // A legacy file may omit the branch column entirely. It can safely use
@@ -4703,10 +5083,11 @@ export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOp
     // honored instead of silently defaulting to "paid in full" the way a
     // bare `Number(...) || totalUsd` would treat an explicit 0 the same as
     // a blank cell.
+    // Riel alone means it was paid in riel: the empty dollar cell is then no full payment on top.
+    const amountPaidKhr = normalizeImportMoney(first.amount_paid_khr, 0)
     const amountPaidUsd = first.amount_paid_usd != null && str(first.amount_paid_usd) !== ''
       ? normalizeImportMoney(first.amount_paid_usd)
-      : totalUsd
-    const amountPaidKhr = normalizeImportMoney(first.amount_paid_khr, 0)
+      : amountPaidKhr > 0 ? 0 : totalUsd
     const changeUsd = round2(amountPaidUsd + (exchangeRate > 0 ? amountPaidKhr / exchangeRate : 0) - totalUsd)
     const changeKhr = Math.round(changeUsd * exchangeRate)
 
@@ -5028,14 +5409,17 @@ function importCellRefusal(cell: { column: string; value: string; flag?: true })
   return { code: 'import_yes_no_unreadable', message: `${column}: "${value}" is not Yes or No. Correct it or leave the cell empty.`, params: { column, value } }
 }
 
-async function classifyRows(db: D1Compat, type: ImportType, rows: ParsedCsvRow[], jobId: string, policyJson?: string | null): Promise<ImportRowResult[]> {
+async function classifyRows(db: D1Compat, type: ImportType, rows: ParsedCsvRow[], jobId: string, policyJson?: string | null, writing = false): Promise<ImportRowResult[]> {
   if (type === 'products') return classifyProducts(db, rows, jobId, policyJson)
-  if (type === 'customers') return classifyContacts(db, 'customers', rows, policyJson)
-  if (type === 'suppliers') return classifyContacts(db, 'suppliers', rows, policyJson)
-  if (type === 'delivery_contacts') return classifyContacts(db, 'delivery_contacts', rows, policyJson)
+  if (type === 'customers' || type === 'suppliers' || type === 'delivery_contacts') {
+    return classifyContacts(db, type, rows, policyJson, writing ? await confirmedEmptyFields(db, jobId, parsePolicyObject(policyJson), rows.map((row) => row._rowNumber)) : undefined)
+  }
   if (type === 'inventory') return classifyInventory(db, rows, getInventoryImportAction(policyJson), { redirectTarget: importBranchRedirectTarget(policyJson) })
-  if (type === 'stock_actions') return classifyUnifiedStockActions(db, rows, policyJson)
-  return classifySales(db, rows, { redirectTarget: importBranchRedirectTarget(policyJson) })
+  if (type === 'stock_actions') {
+    return classifyUnifiedStockActions(db, rows, policyJson, await readWrittenSheetRows(db, jobId, rows.map((row) => row._rowNumber)),
+      (said) => findWrittenRows(db, { id: jobId, policy: parsePolicyObject(policyJson) }, said))
+  }
+  return classifySales(db, rows, { redirectTarget: importBranchRedirectTarget(policyJson) }, jobId)
 }
 
 // Plain-JSON-safe shape of the image match summary, for storage in
@@ -5156,8 +5540,8 @@ type ImportChunkState = {
     // dispatch cursor: highest row_number whose unit has been dispatched
     // (or needed no dispatch). Rows at or below it are settled.
     dispatchAfterRow: number
-    /** The rows that only lower stock: seen in the first round and left for the second, or being written now. */
-    falls?: 'wait' | 'now'
+    /** A counted sheet is written by date, then by row, in the order it was measured: the date part of the cursor. */
+    dispatchAfterDay?: string
   }
   // NOTE: the cross-chunk in-file duplicate ledger USED to live here as
   // `productSignatures`. It moved to the import_job_row_signatures table in
@@ -5268,7 +5652,9 @@ async function saveChunkState(db: D1Compat, jobId: string, cursor: number, state
 // failed/cancelled/completed attempt's leftovers never bleed into a new
 // one. See runImportAnalyze/runImportApply's own "is this a fresh start"
 // check for how a fresh run is detected.
-async function resetChunkState(db: D1Compat, jobId: string, phase: 'analyze' | 'apply'): Promise<void> {
+async function resetChunkState(db: D1Compat, jobId: string, phase: 'analyze' | 'apply', type: ImportType): Promise<void> {
+  if (type === 'stock_actions') await noteWrittenSheetRows(db, jobId)
+  if (isStockAdjustImportType(type)) await noteUnfinishedSheets(db, jobId)
   await db.staging.prepare(`DELETE FROM import_job_rows WHERE job_id = @id AND phase = @phase`).run({ id: jobId, phase })
   // The cross-chunk dedupe ledger is per-RUN, not per-file: a fresh analyze
   // must not inherit the previous run's "already seen" marks, or rows would
@@ -5388,6 +5774,10 @@ const IMPORT_LEASE_MS = 60_000
  * it. Atomic: the WHERE clause is what decides, so two racing invocations
  * cannot both see a free lease -- D1 reports how many rows the UPDATE
  * actually changed, and only one of them gets 1.
+ *
+ * A stock sheet that stopped does not go on once another sheet was confirmed
+ * (stockSheetWritten.ts otherSheetWriting): it knows nothing of the rows that
+ * one writes. Retry reads it again and leaves them out.
  */
 async function acquireImportLease(db: D1Compat, jobId: string, status: string, activeStatus: 'analyzing' | 'applying'): Promise<string | null> {
   const token = crypto.randomUUID()
@@ -5400,6 +5790,9 @@ async function acquireImportLease(db: D1Compat, jobId: string, status: string, a
       AND (status IN ('queued', 'failed', 'cancelling') OR status = @activeStatus
         OR (@activeStatus = 'applying' AND status = 'approved'))
       AND (lease_expires_at IS NULL OR lease_expires_at < @now)
+      AND (@activeStatus <> 'applying' OR type <> 'stock_actions' OR NOT EXISTS (
+        SELECT 1 FROM import_jobs later WHERE later.type = 'stock_actions' AND later.id <> import_jobs.id
+          AND json_extract(later.policy_json, '$.apply_authorized_at') > json_extract(import_jobs.policy_json, '$.apply_authorized_at')))
   `).run({
     id: jobId,
     status,
@@ -5604,7 +5997,7 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
   // ...narrowed further on a redelivery: see chunkRowsForAttempt.
   const chunkRows = chunkRowsForAttempt(limits.rowsPerImportChunk, attempt)
   const sw = makeStopwatch()
-  const jobRow = await db.prepare(`SELECT status, cancel_requested FROM import_jobs WHERE id = @id`).get<{ status: string; cancel_requested: number }>({ id: jobId })
+  const jobRow = await db.prepare(`SELECT type, status, cancel_requested FROM import_jobs WHERE id = @id`).get<{ type: ImportType; status: string; cancel_requested: number }>({ id: jobId })
   if (!jobRow) throw new Error('Import job not found')
   // See isFreshImportRun's comment for the full "why", including the
   // 'failed' case -- Cloudflare's own message.retry() re-delivery of a
@@ -5637,7 +6030,7 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
       // A fresh run replaces the previous run's ROW errors; the report of
       // skipped upload files (IMPORT_FILE_SKIPPED_ERROR_CODE) stays.
       await db.prepare(`DELETE FROM import_job_errors WHERE job_id = @id AND COALESCE(code, '') <> @skippedFileCode`).run({ id: jobId, skippedFileCode: IMPORT_FILE_SKIPPED_ERROR_CODE })
-      await resetChunkState(db, jobId, 'analyze')
+      await resetChunkState(db, jobId, 'analyze', jobRow.type)
     }
     if (jobRow.cancel_requested) {
       await db.prepare(`UPDATE import_jobs SET status = 'cancelled', phase = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = @id`).run({ id: jobId })
@@ -5718,6 +6111,7 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
     if (meta.type === 'products') {
       await applyCrossChunkProductDedupe(db, jobId, results)
     }
+    if (meta.type === 'products' || meta.type === 'inventory') await leaveOutWrittenRows(db, { id: jobId, type: meta.type, policy: parsePolicyObject(meta.policyJson) }, results, PRODUCT_IMPORT_HISTORY_COLUMNS)
 
     for (const result of results) {
       const decision = decisions[String(result.rowNumber)]
@@ -5756,6 +6150,7 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
     // survived across the many invocations this run may have taken).
     if (meta.type === 'stock_actions') {
       await sealUnifiedStockAnalyzeConflicts(db, jobId)
+      await refuseLongSales(db, jobId, meta.fileName, limits.rowsPerImportChunk)
       sw.lap('sealStockActionConflictsMs')
     }
     if (meta.type === 'inventory' && cursor > 0 && getInventoryImportAction(meta.policyJson) === 'set') await refuseLateCounts(db, jobId, meta.fileName)
@@ -5796,8 +6191,11 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
       duplicateHeaderKeys: materializeState.duplicateHeaderKeys || [],
     }
 
+    const emptied = ['customers', 'suppliers', 'delivery_contacts'].includes(meta.type) ? await contactValuesToEmpty(db, jobId, {}) : null
+
     const summary = {
       created: byAction.create, updated: byAction.update, skipped: byAction.skip, errored: byAction.error, warned, total,
+      ...(emptied ? { emptied_values: emptied.values } : {}),
       analyzed_rows: total,
       // Which reading of a file these rows come from (lib/importStockPlan.ts importAnalysisIsOld).
       analysis_rules: 2,
@@ -6255,8 +6653,9 @@ export async function finalizeImportApply(
   aggregatedSnapshotGroupCount = 0,
   skippedKeptCount = 0,
 ): Promise<{ applied: number; failed: number }> {
-  const finalCounts = await db.staging.prepare(`SELECT action, COUNT(*) AS n FROM import_job_rows WHERE job_id = @id AND phase = 'apply' GROUP BY action`)
-    .all<{ action: RowAction; n: number }>({ id: jobId })
+  const finalCounts = await db.staging.prepare(`SELECT action, COUNT(*) AS n, SUM(json_extract(result_json, '$.known') IS NOT NULL) AS known FROM import_job_rows WHERE job_id = @id AND phase = 'apply' GROUP BY action`)
+    .all<{ action: RowAction; n: number; known?: number }>({ id: jobId })
+  const leftOut = finalCounts.some((row) => Number(row.known) > 0) ? await leftOutSince(db, jobId) : null
   const byAction: Record<RowAction, number> = { create: 0, update: 0, skip: 0, error: 0 }
   for (const row of finalCounts) byAction[row.action] = row.n
   const totalApplied = byAction.create + byAction.update
@@ -6294,6 +6693,8 @@ export async function finalizeImportApply(
   // never reports a stale count.
   delete summary.skippedKept
   if (skippedKeptCount > 0) summary.skippedKept = skippedKeptCount
+  delete summary.leftOutSince
+  if (leftOut) summary.leftOutSince = leftOut
   if (unifiedGroupCount > 0) summary.groupsUnified = unifiedGroupCount
   if (aggregatedSnapshotGroupCount > 0) summary.snapshotGroupsAggregated = aggregatedSnapshotGroupCount
   summary.timings = {
@@ -6389,8 +6790,6 @@ function makeSupplierIdResolver(db: D1Compat): ResolveSupplierId {
     return id
   }
 }
-
-const STOCK_SHEET_LOWER_ACTION = 'stock_sheet_lower'
 
 /**
  * The branches a counted sheet row lowers, as the statements "Set exact count" writes: the units leave the received dates in
@@ -7017,16 +7416,29 @@ async function applyStockActionsContinuation(
   const parseRow = (json: string): StockActionImportResult | null => {
     try { return JSON.parse(json) as StockActionImportResult } catch { return null }
   }
+  /** The difference of a second count holds only when the counts before it are written. */
+  const refusedBefore = async (row: StockActionImportResult): Promise<number | null> => {
+    const follows = (row.data as unknown as UnifiedStockResolvedRow).plan?.follows ?? []
+    if (!follows.length) return null
+    const now = touched.find((other) => other.action === 'error' && follows.includes(other.rowNumber))
+    if (now) return now.rowNumber
+    const earlier = await db.staging.prepare(`SELECT MIN(row_number) AS n FROM import_job_rows WHERE job_id=@id AND phase='apply' AND action='error' AND row_number IN (SELECT value FROM json_each(@follows))`)
+      .get<{ n: number | null }>({ id: jobId, follows: JSON.stringify(follows) })
+    return earlier?.n ?? null
+  }
   let unitsDispatched = 0
-  let after = stock.dispatchAfterRow
+  // A counted sheet goes in the order it was measured, so each row meets the stock its difference was taken from.
+  const dayOf = reconcile ? "COALESCE(json_extract(result_json,'$.data.date'),'')" : "''"
+  let day = stock.dispatchAfterDay ?? ''
+  let after = reconcile && stock.dispatchAfterDay == null ? 0 : stock.dispatchAfterRow
   let moreRows = true
   let deferred = false
   while (unitsDispatched < limits.stockActionMaxUnits && !deferred) {
-    let batch: { row_number: number; group_index: number | null; result_json: string }[]
+    let batch: { row_number: number; group_index: number | null; result_json: string; day: string }[]
     try {
-      batch = await db.staging.prepare(`SELECT row_number,group_index,result_json FROM import_job_rows
-        WHERE job_id=@id AND phase='apply' AND row_number>@after ORDER BY row_number LIMIT ${STOCK_ACTION_DISPATCH_READ}`)
-        .all({ id: jobId, after })
+      batch = await db.staging.prepare(`SELECT row_number,group_index,result_json,${dayOf} AS day FROM import_job_rows
+        WHERE job_id=@id AND phase='apply' AND ${reconcile ? `(${dayOf},row_number)>(@day,@after) ORDER BY ${dayOf},row_number` : 'row_number>@after ORDER BY row_number'} LIMIT ${STOCK_ACTION_DISPATCH_READ}`)
+        .all(reconcile ? { id: jobId, day, after } : { id: jobId, after })
     } catch (error) {
       if (!(error instanceof StockQueryBudgetDeferred)) throw error
       deferred = true
@@ -7038,10 +7450,7 @@ async function applyStockActionsContinuation(
       const r = parseRow(record.result_json)
       const resolved = r?.data as unknown as UnifiedStockResolvedRow | undefined
       const plan = resolved?.plan
-      if (!r || r.action === 'error' || r.action === 'skip' || !plan) { after = record.row_number; continue }
-      // The falls of a counted sheet go in a second round: sorted newest day first, a fall may need what an earlier day brought in.
-      const falls = reconcile && (plan.kind === 'lower' || plan.kind === 'sale')
-      if (falls !== (stock.falls === 'now')) { if (falls) stock.falls = 'wait'; after = record.row_number; continue }
+      if (!r || r.action === 'error' || r.action === 'skip' || !plan) { after = record.row_number; day = record.day; continue }
       // Checked on the plans this invocation actually dispatches, before any of this unit's writes (zero reads).
       if (stockWritesDenied && stockActionPlanChangesStock(plan)) {
         throw new ImportApplyAuthorizationError('inventory:adjust', 'The user who authorized this import does not have permission to adjust stock.')
@@ -7055,7 +7464,7 @@ async function applyStockActionsContinuation(
         if (plan.kind === 'sale' && plan.saleGroupKey && record.group_index != null) {
           const first = await db.staging.prepare(`SELECT MIN(row_number) m FROM import_job_rows
             WHERE job_id=@id AND phase='apply' AND group_index=@gi`).get<{ m: number }>({ id: jobId, gi: record.group_index })
-          if (Number(first?.m) !== record.row_number) { after = record.row_number; continue }
+          if (Number(first?.m) !== record.row_number) { after = record.row_number; day = record.day; continue }
           const members = await db.staging.prepare(`SELECT result_json FROM import_job_rows
             WHERE job_id=@id AND phase='apply' AND group_index=@gi ORDER BY row_number`).all<{ result_json: string }>({ id: jobId, gi: record.group_index })
           unitRows = members.map(member => parseRow(member.result_json)).filter((row): row is StockActionImportResult => !!row && !!(row.data as unknown as UnifiedStockResolvedRow)?.plan)
@@ -7063,10 +7472,22 @@ async function applyStockActionsContinuation(
           if (poisoned.has(plan.saleGroupKey)) {
             for (const member of unitRows) { member.action = 'error'; member.message = STOCK_POISON_MESSAGE }
           } else {
-            const outcome = await dispatchStockActionSaleGroup(db, jobId, plan.saleGroupKey, unitRows, actor, limits.rowsPerImportChunk)
-            if (outcome === 'skipped') for (const member of unitRows) member.action = 'skip'
+            // A numbered sale is one receipt and stays whole; of a day only the row itself is left out.
+            const whole = plan.saleGroupKey !== saleGroupKeyFor(resolved.date, null)
+            for (const member of unitRows) {
+              const refused = await refusedBefore(member)
+              if (refused == null) continue
+              for (const left of whole ? unitRows : [member]) { left.action = 'error'; left.message = sheetRowAfterRefused(refused) }
+            }
+            const open = unitRows.filter((member) => member.action !== 'error')
+            const outcome = open.length ? await dispatchStockActionSaleGroup(db, jobId, plan.saleGroupKey, open, actor, limits.rowsPerImportChunk) : 'applied'
+            if (outcome === 'skipped') for (const member of open) member.action = 'skip'
           }
-        } else await dispatchStockActionSingle(db, jobId, r, resolveSupplierId, sheetReason)
+        } else {
+          const refused = await refusedBefore(r)
+          if (refused != null) throw new Error(sheetRowAfterRefused(refused))
+          await dispatchStockActionSingle(db, jobId, r, resolveSupplierId, sheetReason)
+        }
         touched.push(...unitRows)
         delete stock.deferredRow
       } catch (error) {
@@ -7092,20 +7513,21 @@ async function applyStockActionsContinuation(
         }
         touched.push(...unitRows); delete stock.deferredRow
       }
-      after = record.row_number; unitsDispatched++
+      after = record.row_number; day = record.day; unitsDispatched++
     }
   }
   budget.reserve = 2
   stock.dispatchAfterRow = after
+  if (reconcile) stock.dispatchAfterDay = day
   await persistStockResults(db, jobId, touched, touchedGroupIndex)
-  if (!moreRows && !deferred) {
-    if (stock.falls === 'wait') { stock.falls = 'now'; stock.dispatchAfterRow = 0 } else stock.phase = 'finalize'
-  }
+  if (!moreRows && !deferred) stock.phase = 'finalize'
   await saveChunkState(db, jobId, cursor, state)
   if (unitsDispatched) await showWrittenRows(env, db, 'stock_actions')
   await dispatchImportWork(env, { jobId, kind: 'apply' })
   return { applied: 0, failed: 0 }
   }
+  // Noted while the rows are here: they are cleaned up a day later, and the same rows may come again after that.
+  await noteWrittenSheetRows(db, jobId)
   budget.reserve = 7 // failure status2, lease release2 and raw cache fallback up to3.
   // Raw cache helpers bypass this adapter: charge their traced maximum before invoking them.
   budget.used += 3
@@ -7417,7 +7839,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
       await db.prepare(`UPDATE import_jobs SET status = 'applying', phase = 'applying', started_at = COALESCE(started_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP WHERE id = @id`).run({ id: jobId })
     }
     if (isFreshStart) {
-      await resetChunkState(db, jobId, 'apply')
+      await resetChunkState(db, jobId, 'apply', job.type)
     }
     // Unified stock actions have their own dedicated, isolated apply path --
     // each add/sale/create is committed by stockActionCommit.ts's atomic,
@@ -7507,7 +7929,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
       : deniedImagePaths
     let results = job.type === 'products'
       ? await classifyProducts(db, windowRows, jobId, job.policy_json, rowImagePaths, await readJudgedModes(db, jobId, windowRows))
-      : await classifyRows(db, job.type, windowRows, jobId, job.policy_json)
+      : await classifyRows(db, job.type, windowRows, jobId, job.policy_json, true)
     for (const result of results) {
       const decision = decisions[String(result.rowNumber)]
       if (decision?.action === 'skip') result.action = 'skip'
@@ -7533,10 +7955,11 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
       (await db.prepare(`SELECT guard_key FROM import_stock_action_guards WHERE job_id = @id AND action_key = @ak`)
         .all<{ guard_key: string }>({ id: jobId, ak: GENERIC_APPLY_GUARD_ACTION })).map((g) => g.guard_key),
     )
-    const rowGuardStatement = (rowNumber: number) => ({
+    const rowResults = new Map<number, ImportRowResult>()
+    const rowGuardStatement = (rowNumber: number) => withWrittenMark({
       sql: `INSERT INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value) VALUES (@jobId, @actionKey, @guardKey, 1)`,
       params: { jobId, actionKey: GENERIC_APPLY_GUARD_ACTION, guardKey: `row:${rowNumber}` },
-    })
+    }, rowNumber, rowResults.has(rowNumber) ? writtenRowOf(job.type, rowResults.get(rowNumber)!) : null)
     // For a file without a choice, on a shop with sales: this import put the stock there, so its later rows may add to it.
     const marksOwnStock = job.type === 'products' && statedProductImportMode(job.policy_json) === null
     const ownStockStatements = (productId: number, branchId: unknown) => (marksOwnStock && branchId != null ? [{
@@ -7544,6 +7967,12 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
       params: { jobId, actionKey: GENERIC_APPLY_GUARD_ACTION, guardKey: `own:${productId}:${Number(branchId)}` },
     }] : [])
     const nowIso = new Date().toISOString()
+    if (job.type === 'products' || job.type === 'inventory') {
+      // Asked again: another file may have written the same rows since this one was looked at.
+      const isOwn = (rowNumber: number) => appliedRowGuards.has(`row:${rowNumber}`) || appliedRowGuards.has(`made:${rowNumber}`)
+      await leaveOutWrittenRows(db, { id: jobId, type: job.type, policy: parsePolicyObject(job.policy_json) }, results, PRODUCT_IMPORT_HISTORY_COLUMNS, isOwn, await readShownWrittenRows(db, jobId, results.map((result) => result.rowNumber)))
+      if (job.type === 'inventory') await noteUnchangedCounts(db, jobId, GENERIC_APPLY_GUARD_ACTION, results, isOwn)
+    }
     if (job.type === 'inventory') {
       // Identity/availability is still revalidated against live state, but
       // historical valuation is the snapshot the operator reviewed. Do not
@@ -7561,8 +7990,9 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
         Object.assign(result, { action: 'create', existingId: null, plannedMode: undefined, unused: undefined, code: undefined, message: null, changes: {} })
       }
     }
+    for (const result of results) rowResults.set(result.rowNumber, result)
     if (['customers', 'suppliers', 'delivery_contacts'].includes(job.type)) {
-      const unresolvedTarget = results.find((result) => result.action === 'error' && result.contactMatchTargetInvalid)
+      const unresolvedTarget =results.find((result) => result.action === 'error' && result.contactMatchTargetInvalid)
       if (unresolvedTarget) {
         throw new Error(`Contact import row ${unresolvedTarget.rowNumber} has an ambiguous or changed merge target. Review the row again before applying.`)
       }
@@ -8366,9 +8796,14 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
       for (const r of actionable) {
         const d = r.data as Record<string, unknown>
         const group: Array<{ sql: string; params: Record<string, unknown> }> = []
+        // Only a number this row brings in can collide: one the contact had already, and shares with another saved contact, is not
+        // the file's doing and must not stop it. The stale guard below holds the saved numbers to what was read.
+        const mode = table === 'delivery_contacts' ? 'area' : 'address'
+        const was = (key: string) => (r.changes?.[key] ? r.changes[key].from : d[key])
+        const held = new Set(r.action === 'update' ? collectAllContactPhones({ phone: was('phone'), address: was('address') }, mode) : [])
         const duplicateGuard = contactDuplicateWriteGuardStatement(table, {
           id: r.action === 'update' ? r.existingId : null,
-          phones: collectContactPhones(d, table === 'delivery_contacts' ? 'area' : 'address'),
+          phones: collectContactPhones(d, mode).filter((phone) => !held.has(phone)),
         })
         if (duplicateGuard) group.push(duplicateGuard)
         if (r.action === 'update' && r.existingId) {
@@ -8380,6 +8815,8 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
           })
           const assignments = columns.filter((c) => c !== 'membership_number').map((c) => `"${c}"=@${c}`).join(', ')
           group.push({ sql: `UPDATE "${table}" SET ${assignments}, updated_at=@updated_at WHERE id=@id`, params: { ...d, id: r.existingId, updated_at: nowIso } })
+          const history = contactImportHistoryStatement(table, r, importCostActor, jobId)
+          if (history) group.push(history)
         } else {
           const cols = [...columns, 'created_at', 'updated_at']
           group.push({
@@ -8403,7 +8840,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
     } else if (job.type === 'inventory') {
       const receiptRows = actionable.filter(row => (row.data as Record<string, unknown>).inventory_receipt_plan_version === INVENTORY_RECEIPT_PLAN_VERSION
         && !appliedRowGuards.has(`row:${row.rowNumber}`))
-      guardedGroups.push(...await planInventoryImportReceiptGroups(db, receiptRows, rowGuardStatement))
+      guardedGroups.push(...await planInventoryImportReceiptGroups(db, receiptRows, rowGuardStatement, importCostActor))
       // Remove / Set / legacy rows: each row's redelivery guard and movement in
       // the same atomic group as the lot, branch and product writes, planned
       // above (planInventoryImportStockGroups). A guarded row composes nothing.

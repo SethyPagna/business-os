@@ -72,7 +72,7 @@ const listOf = (ids: number[], extra: Partial<WiredList> & Record<string, unknow
   tagged_lots: [{ product_id: ids[0], branch_id: 1, condition_tag: 'damaged', quantity: 2 }, { product_id: ids[0], branch_id: 1, condition_tag: 'expired', quantity: 5 }], ...extra })
 const overlayEntry = (id: number, extra: Partial<OverlayEntry> = {}): OverlayEntry => ({ product_id: id, last_change_at: '2026-11-03 14:00:00', ...extra })
 const FULL: WiredAccess = { stock: true, barcode: true, received: true }
-type Log = { lists: QueryParams[]; overlays: Array<{ branchId: number; ids: number[]; lots?: boolean; summary?: boolean }>; primed: Array<{ query: string; payload: Record<string, unknown> }> }
+type Log = { lists: QueryParams[]; overlays: Array<{ branchId: number | string; ids: number[]; lots?: boolean; summary?: boolean }>;primed: Array<{ query: string; payload: Record<string, unknown> }> }
 function deps(options: { held?: Record<string, unknown>; list?: (params: QueryParams) => WiredList | Promise<WiredList>; overlay?: (ids: number[]) => OverlayAnswer; rank?: WiredDeps['rank'] } = {}): { log: Log; deps: WiredDeps } {
   const log: Log = { lists: [], overlays: [], primed: [] }
   return { log, deps: {
@@ -221,6 +221,19 @@ const CANON = canonicalProductsQuery(wire({}))!
   const load = await loadWired({ params: params({ branchId: '1' }), skipSummary: false, access: { ...FULL, stock: false }, deps: d })
   const [only] = wiredResult(load.raw).items
   assert.equal(only.quantity, undefined, 'no quantity is shown'); assert.equal(only.check_difference, null, 'and no difference is computed'); assert.equal(only.check_counted_quantity, null)
+}
+{
+  // several branches chosen for looking: their stock added up, the overlay asked for all of them at once, and no single branch's quantities
+  const two = (quantities: Array<number | undefined>) => listOf([1], { items: [{ id: 1, name: 'Two', branch_stock: quantities.map((quantity, index) => ({ branch_id: index + 1, branch_name: `B${index + 1}`, ...(quantity === undefined ? {} : { quantity }) })) }], tagged_lots: undefined })
+  const counted = overlayEntry(1, { check: { branch_id: 2, state: 'issue', counted_quantity: 5, before_quantity: 8, approval: 'waiting', note: null, at: null, session_id: 's', revision: 1 } })
+  const { log, deps: d } = deps({ list: () => two([9, 7]), overlay: () => ({ items: [counted] }) })
+  const load = await loadWired({ params: params({ branchId: '1,2' }), skipSummary: false, access: FULL, deps: d })
+  const [only] = wiredResult(load.raw).items
+  assert.equal(log.overlays.at(-1)?.branchId, '1,2')
+  assert.equal(only.quantity, 16); assert.equal(only.check_branch_id, 2); assert.equal(only.check_status, 'issue')
+  for (const key of ['check_counted_quantity', 'check_before', 'check_difference', 'check_set_to'] as const) assert.equal(only[key], undefined, `${key} belongs to one branch`)
+  const blind = await loadWired({ params: params({ branchId: '1,2' }), skipSummary: false, access: { ...FULL, stock: false }, deps: deps({ list: () => two([undefined, undefined]), overlay: () => ({ items: [] }) }).deps })
+  assert.equal(wiredResult(blind.raw).items[0].quantity, undefined, 'no permission: no sum is invented')
 }
 {
   // summary: kept across a page step, replaced by the answer that brings one

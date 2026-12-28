@@ -11,7 +11,7 @@ import { importPollDelayMs } from '../../utils/importPoll'
 import { visibleTimeout } from '../../utils/visibilityPolling.ts'
 import { importRowDetailText, type ImportReviewWarning } from './importRowText.ts'
 import ImportStockPlan, { useImportPlan } from './ImportStockPlan.tsx'
-import { importApprovalAnswers, importApprovalErrorText, importPlanNeedsALook } from './importPlan.ts'
+import { importApprovalAnswers, importApprovalErrorText, importPlanNeedsALook, isImportReadAgain } from './importPlan.ts'
 
 type TranslateFn = (key: string) => string | undefined
 type NotifyFn = (message: string, tone?: string) => void
@@ -163,16 +163,16 @@ export default function ServerImportReviewScreen({ jobId, label, source, t, noti
     .map((key) => `${key}: ${Number(counts[key] || 0)}`)
     .join(' · '), [counts])
 
-  const confirm = async ({ auto = false }: { auto?: boolean } = {}) => {
+  const confirm = async ({ auto = false, writeAgain = false }: { auto?: boolean; writeAgain?: boolean } = {}) => {
     if (!beginSingleAction(approvingRef)) return
     setApproving(true)
     try {
-      await approveImportJob(jobId, { source, ...(confirmStockActions ? { confirmStockActions: true } : {}), ...importApprovalAnswers(plan, zeroConfirmed) })
+      await approveImportJob(jobId, { source, ...(confirmStockActions ? { confirmStockActions: true } : {}), ...importApprovalAnswers(plan, zeroConfirmed), writeAgain })
       if (!auto) notify(tr('import_approved_now', 'Confirmed — the import is applying now.'), 'success')
       await onApproved()
     } catch (error) {
       setPlanRevision((current) => current + 1)
-      if ((error as { code?: string } | null)?.code === 'import_read_again') {
+      if (isImportReadAgain(error)) {
         autoAttemptedRef.current = false
         setStatus('queued')
         setReadAgain((current) => current + 1)
@@ -202,7 +202,7 @@ export default function ServerImportReviewScreen({ jobId, label, source, t, noti
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, autoApprove, autoFellBack, planReady, needsALook])
 
-  const step = plan && needsALook ? <ImportStockPlan plan={plan} t={t} disabled={approving} zeroConfirmed={!zeroOpen} onZeroConfirmed={(yes) => setZeroConfirmed(yes ? plan.zero.key : '')} /> : null
+  const step = plan && needsALook ? <ImportStockPlan plan={plan} t={t} disabled={approving} onWriteAgain={() => void confirm({ writeAgain: true })} zeroConfirmed={!zeroOpen} onZeroConfirmed={(yes) => setZeroConfirmed(yes ? plan.zero.key : '')} /> : null
   if (step && autoApprove && !autoFellBack) {
     return (
       <div className="space-y-4">

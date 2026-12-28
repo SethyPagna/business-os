@@ -376,8 +376,8 @@ test('search finds a row by its module, a chip by its words, and rings only the 
   assert.deepEqual([...opening.chips], ['action:bulk_delete'])
   assert.equal(searchRow(row('products'), 'costs', tr).chips.has('grant:product_cost_view'), true, 'the cost grant is searchable')
   assert.equal(searchRow(row('inventory_checks'), 'recorded stock', tr).chips.has('grant:inventory_check_show_stock'), true)
-  assert.equal(searchRow(row('inventory'), 'sessions', tr).hit, false, 'a sub-row word does not light the main row')
-  assert.equal(searchRow(row('inventory_checks'), 'sessions', tr).hit, true)
+  assert.equal(searchRow(row('inventory'), 'all counts', tr).hit, false, 'a sub-row word does not light the main row')
+  assert.equal(searchRow(row('inventory_checks'), 'all counts', tr).hit, true)
 })
 
 test('the model stays free of React and of pack lookups, so the user detail can load it light', () => {

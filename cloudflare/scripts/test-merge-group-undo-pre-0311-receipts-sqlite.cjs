@@ -3,9 +3,9 @@
 // tables it reads with SELECT * (the graph receipt of every v3 merge, the full-lot fingerprint of a merge that wrote a kept lot). Migration 0311 adds
 // product_batches.merge_deactivated_at, so after the deploy the live column list differs from every saved receipt and every such merge became
 // impossible to undo or redo (undo_record_changed), single and group.
-// Rule: a receipt saved before the deploy equals live state when the ONLY difference is a column the deploy's migrations added (an explicit allow-list
-// keyed by table: product_batches.merge_deactivated_at) and that cell is NULL in every live row; live rows are projected onto the saved column order.
-// Any other column, a non-NULL allow-listed cell, or a changed real value still refuses with the coded 409. 0313's cost rounding is accepted at the same time.
+// Rule (general since 28 Dec 2026): a column the receipt did not know is not compared; live rows are projected onto the saved column order. A column that carries
+// a later state (merge_deactivated_at) must be NULL in every live row. A set state or a changed value in a known column still refuses with the coded 409.
+// 0313's cost rounding is accepted at the same time. test-saved-rows-and-new-columns-pure.cjs makes every new column a decision.
 //
 // The world is built on the production schema (migrations through 0310) with the real routes; the pre-0311 writers (which never wrote the marker) are
 // reproduced by stripping that one assignment from the statements (harness/merge-group-world.cjs); then the deploy's migrations 0311, 0312, 0313, 0315
@@ -105,7 +105,7 @@ async function main() {
   assert.ok(w.rows(rounded.d1.db, 'SELECT * FROM cost_4dp_repair_0313').length >= 1, '0313 rounded something in the rounding worlds')
 
   // --- Negative controls: every one is refused with the coded 409 and writes nothing. ---
-  await refused(await merged('control: another new column'), 'ALTER TABLE product_batches ADD COLUMN probe_marker TEXT', 'a column the deploy did not add')
+  await refused(await merged('control: a changed value beside another new column'), "ALTER TABLE product_batches ADD COLUMN probe_marker TEXT; UPDATE product_batches SET notes = 'edited' WHERE id = 99001", 'a lot note changed beside a new column')
   await refused(await merged('control: non-NULL merge_deactivated_at'), "UPDATE product_batches SET merge_deactivated_at = '2026-11-17 00:00:00' WHERE id = 99001", 'merge_deactivated_at set on an in-scope lot')
   await refused(await merged('control: a changed real value'), "UPDATE product_batches SET notes = 'edited after the merge' WHERE id = 99001", 'a lot note changed')
   await refused(await merged('control: a changed cost'), 'UPDATE product_batches SET unit_cost_usd = 9 WHERE id = 99001', 'a lot cost moved by more than rounding')
@@ -125,12 +125,13 @@ async function main() {
   ok(saved, live(['id', 'merge_deactivated_at', 'notes'], [[[['integer', 1], N, ['text', 'a']]], [[['integer', 2], N, ['text', 'b']]]]), 'projected onto the saved order even when not last')
   ok(saved, saved, 'identical')
   no(saved, live(['id', 'notes', 'merge_deactivated_at'], [[[['integer', 1], ['text', 'a'], N]], [[['integer', 2], ['text', 'b'], ['text', '2026-11-17 00:00:00']]]]), 'one row marked: refused')
-  no(saved, live(['id', 'notes', 'probe_marker'], [[[['integer', 1], ['text', 'a'], N]], [[['integer', 2], ['text', 'b'], N]]]), 'another column: refused')
-  no(saved, live(['id', 'notes', 'merge_deactivated_at', 'probe_marker'], [[[['integer', 1], ['text', 'a'], N, N]], [[['integer', 2], ['text', 'b'], N, N]]]), 'the allowed column plus another: refused')
+  ok(saved, live(['id', 'notes', 'probe_marker'], [[[['integer', 1], ['text', 'a'], N]], [[['integer', 2], ['text', 'b'], ['text', 'set']]]]), 'another new column, empty or set: not compared')
+  ok(saved, live(['id', 'notes', 'merge_deactivated_at', 'probe_marker'], [[[['integer', 1], ['text', 'a'], N, N]], [[['integer', 2], ['text', 'b'], N, N]]]), 'two new columns: not compared')
+  no(saved, live(['id', 'notes', 'merge_deactivated_at', 'probe_marker'], [[[['integer', 1], ['text', 'a'], N, N]], [[['integer', 2], ['text', 'b'], ['text', '2026-11-17 00:00:00'], N]]]), 'a set state beside another new column: refused')
   no(saved, live(['id', 'merge_deactivated_at'], [[[['integer', 1], N]], [[['integer', 2], N]]]), 'a saved column missing live: refused')
   no(saved, live(['id', 'notes', 'merge_deactivated_at'], [[[['integer', 1], ['text', 'a'], N]], [[['integer', 2], ['text', 'CHANGED'], N]]]), 'a changed value: refused')
   no(saved, live(['id', 'notes', 'merge_deactivated_at'], [[[['integer', 1], ['text', 'a'], N]]]), 'a row removed: refused')
-  no(graph('products:0', ['id', 'notes'], [[[['integer', 1], ['text', 'a']]]]), graph('products:0', ['id', 'notes', 'merge_deactivated_at'], [[[['integer', 1], ['text', 'a'], N]]]), 'the allow-list is keyed by table: products gains nothing')
+  ok(graph('linked:3:0', ['id', 'notes'], [[[['integer', 1], ['text', 'a']]]]), graph('linked:3:0', ['id', 'notes', 'probe_marker'], [[[['integer', 1], ['text', 'a'], ['text', 'set']]]]), 'every table a receipt keeps follows the same rule')
   // 15 cells per group: 15 saved columns are one group, the 16th live column must not leave a stray group behind.
   const cols15 = Array.from({ length: 15 }, (_, i) => `c${i}`)
   const row15 = cols15.map((_, i) => ['integer', i])
@@ -148,11 +149,14 @@ async function main() {
   assert.equal(mergeFingerprintDiffersOnlyByCostRounding(fp([lotRow({})]), fp([lotRow({ merge_deactivated_at: null })])), true, 'fingerprint: the added NULL column')
   assert.equal(mergeFingerprintAddedColumnsOnly(fp([lotRow({})]), fp([lotRow({ merge_deactivated_at: null })])), true, 'fingerprint schema-only')
   assert.equal(mergeFingerprintDiffersOnlyByCostRounding(fp([lotRow({})]), fp([lotRow({ merge_deactivated_at: '2026-11-17 00:00:00' })])), false, 'fingerprint: a marked lot')
-  assert.equal(mergeFingerprintDiffersOnlyByCostRounding(fp([lotRow({})]), fp([lotRow({ probe_marker: null })])), false, 'fingerprint: another column')
+  assert.equal(mergeFingerprintDiffersOnlyByCostRounding(fp([lotRow({})]), fp([lotRow({ probe_marker: 'set' })])), true, 'fingerprint: another new column is not compared')
   assert.equal(mergeFingerprintDiffersOnlyByCostRounding(fp([lotRow({})]), fp([lotRow({ merge_deactivated_at: null, notes: 'x' })])), false, 'fingerprint: a changed value')
   assert.equal(mergeFingerprintDiffersOnlyByCostRounding(fp([lotRow({})]), fp([lotRow({ merge_deactivated_at: null, unit_cost_usd: 3.1235 })])), true, 'fingerprint: column and rounding at once')
   assert.equal(mergeFingerprintAddedColumnsOnly(fp([lotRow({})]), fp([lotRow({ merge_deactivated_at: null, unit_cost_usd: 3.1235 })])), false, 'fingerprint schema-only never accepts rounding')
-  assert.equal(mergeFingerprintDiffersOnlyByCostRounding(fp([lotRow({})]), JSON.stringify({ ...JSON.parse(fp([lotRow({})])), products: [{ id: 1, cost_price_khr: 1, merge_deactivated_at: null }] })), false, 'fingerprint: the allow-list is keyed by table')
+  assert.equal(mergeFingerprintDiffersOnlyByCostRounding(fp([lotRow({})]), JSON.stringify({ ...JSON.parse(fp([lotRow({})])), products: [{ id: 1, cost_price_khr: 1, probe_marker: 'set' }] })), true, 'fingerprint: every table follows the same rule')
+  const linked = (row) => JSON.stringify({ ...JSON.parse(fp([])), linkedRows: { 'inventory_movements.product_id': [row] } })
+  assert.equal(mergeFingerprintAddedColumnsOnly(linked({ id: 7, quantity: 1 }), linked({ id: 7, quantity: 1, probe_marker: 'set' })), true, 'fingerprint: the linked rows too')
+  assert.equal(mergeFingerprintAddedColumnsOnly(linked({ id: 7, quantity: 1 }), linked({ id: 7, quantity: 2, probe_marker: 'set' })), false, 'fingerprint: a changed linked row')
   console.log('merge undo/redo of receipts saved before the deploy: every world completes, every control refused; comparators ok')
 }
 

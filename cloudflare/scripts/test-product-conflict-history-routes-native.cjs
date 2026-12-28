@@ -128,7 +128,7 @@ async function main() {
     assert.ok(marks().includes('4:zero_cost_confirmed'))
     const refused = await call(withoutCostEdit, zeroId, 'undo')
     assert.equal(refused.status, 409)
-    assert.equal(refused.json.code, 'undo_refused')
+    assert.equal(refused.json.code, 'zero_cost_rights_required')
     assert.ok(marks().includes('4:zero_cost_confirmed'))
     const barcodeId = await decide(5, 'no_barcode', actorStaff)
     assert.equal((await call(withoutCostEdit, barcodeId, 'undo')).status, 200)

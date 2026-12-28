@@ -5,7 +5,7 @@ import { shown } from './support/shown'
 import { ROLES, type RoleDef } from './support/roleMatrix'
 import { openAsRole, type RoleSession } from './support/roleSession'
 
-// Every submitted count waits for approval (a124): an employee submits a plain count (no task), is told it waits; an approver finds it in Count sessions,
+// Every submitted count waits for approval (a124): an employee submits a plain count (no task), is told it waits; an approver finds it on the Tasks page,
 // opens it, sees every counted figure (the differing line first) in the Approve dialog, approves, is asked AGAIN to set stock for the differing line, and sets it.
 // A count whose lines all match ends with one toast and no second dialog. The /api answers are page.route() handlers that follow the Worker's contract
 // (docs in HANDOVER-a124): this proves what the screen shows and sends, not the Worker.
@@ -88,6 +88,11 @@ async function attach(page: Page, world: World, approver: boolean): Promise<void
     }
     if (method === 'GET' && path === '/sessions/sub-1/units') return route.fulfill({ json: { units: world.units(url.searchParams.get('all') === '1') } })
     if (method === 'GET' && path === '/sessions/sub-1') return route.fulfill({ json: { item: world.session(), items: world.items() } })
+    if (method === 'GET' && path === '/sessions' && url.searchParams.get('view') === 'outside') {
+      const count = world.submissions.length ? [world.session()] : []
+      const waiting = world.state === 'waiting'
+      return route.fulfill({ json: { view: 'outside', active: waiting ? count : [], items: waiting ? [] : count, total: waiting ? 0 : count.length, page: 1, pageSize: 20 } })
+    }
     if (method === 'GET' && path === '/sessions') {
       const items = [world.session()]
       return route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20, totalPages: 1, ...(approver ? { count_approval: true } : {}) } })
@@ -134,13 +139,14 @@ async function openInventory(page: Page): Promise<void> {
   }
   await expect(page).toHaveURL(/\/inventory/)
 }
-async function openSessions(page: Page, sessionsLabel: string = EN.inventory_check_sessions, alreadyInInventory = false): Promise<void> {
+/** The Tasks page lists the counts too. */
+async function openCounts(page: Page, tasksLabel: string = EN.inventory_check_tasks, alreadyInInventory = false): Promise<void> {
   if (!alreadyInInventory) await openInventory(page)
   if (phoneNow(page)) {
     await page.locator('button[aria-controls="mobile-nav-layer"]').click()
-    await page.locator('#mobile-nav-layer [data-bos-section="inventory:sessions"]').click()
+    await page.locator('#mobile-nav-layer [data-bos-section="inventory:tasks"]').click()
   } else {
-    await page.getByRole('main').getByRole('button', { name: new RegExp(`^${sessionsLabel}$`) }).first().click()
+    await page.getByRole('main').getByRole('button', { name: new RegExp(`^${tasksLabel}$`) }).first().click()
   }
   const branchChip = page.getByRole('button', { name: 'Shop', exact: true })
   if (await branchChip.first().waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false)) await branchChip.first().click()
@@ -165,12 +171,18 @@ async function employeeSubmits(browser: Browser, testInfo: TestInfo, world: Worl
   await session.close()
 }
 
+/** The count's row opens its sheet; Details opens the count itself. */
+async function openCount(page: Page): Promise<void> {
+  await page.locator('[data-inventory-check-count="sub-1"] [data-task-action="more"]').click()
+  await page.locator('[data-count-details="sub-1"] [data-task-action="details"]').click()
+}
+
 async function approverOpensCount(browser: Browser, testInfo: TestInfo, world: World): Promise<Opened> {
   const opened = await openAs(browser, testInfo, ADMIN, world, true)
-  await openSessions(opened.page)
-  const item = opened.page.locator('[data-inventory-check-session="sub-1"]')
-  await expect(item.locator('[data-approval-status="pending"]'), 'the waiting count wears the waiting chip').toBeVisible({ timeout: 30_000 })
-  await item.locator('button').first().click()
+  await openCounts(opened.page)
+  const item = opened.page.locator('[data-inventory-check-count="sub-1"]')
+  await expect(item.locator('[data-task-waiting]'), 'the waiting count wears the waiting chip').toBeVisible({ timeout: 30_000 })
+  await openCount(opened.page)
   await expect(opened.page.locator('[data-count-approval="waiting"]')).toBeVisible()
   return opened
 }
@@ -234,9 +246,9 @@ test.describe('Count approval', () => {
         expect(await row(page, id).getAttribute('aria-label')).not.toContain(L.inventory_check_status_ok)
       }
       await expect(page.locator('[data-inventory-check-sheet-header]')).not.toContainText(L.inventory_check_status_ok)
-      // The approver approves in Count sessions and sets the differing line.
-      await openSessions(page, L.inventory_check_sessions, true)
-      await page.locator('[data-inventory-check-session="sub-1"]').locator('button').first().click()
+      // The approver approves the count from the Tasks page and sets the differing line.
+      await openCounts(page, L.inventory_check_tasks, true)
+      await openCount(page)
       await page.locator('[data-count-approval="waiting"]').getByRole('button', { name: L.inventory_check_task_approve, exact: true }).click()
       await confirm(page, L.inventory_check_task_approve)
       await expect.poll(() => world.approves.length).toBe(1)

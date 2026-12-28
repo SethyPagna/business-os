@@ -48,6 +48,10 @@ assert.equal(importRowDetailText({ code: 'inventory_import_zero_receipt', messag
 // B-C7: a contacts import row that changes nothing is a skip with this code; the review restates it in either language.
 assert.equal(importRowDetailText({ code: 'contact_import_unchanged', params: {}, message: 'No changes: this row already matches the record on file.' }, translate), km.contact_import_unchanged)
 assert.equal(importRowDetailText({ code: 'contact_import_unchanged', params: {}, message: 'No changes: this row already matches the record on file.' }, (key: string, fallback: string) => en[key] || fallback), en.contact_import_unchanged)
+// A contact has room for three options: the row that does not fit is refused, with what to do.
+assert.equal(importRowDetailText({ code: 'contact_address_no_place', params: {}, message: 'x' }, translate), km.contact_address_no_place)
+assert.equal(importRowDetailText({ code: 'contact_phone_in_row', params: { row: 3, name: 'Dara' }, message: 'x' }, translate), km.contact_phone_in_row.replace('{row}', '3').replace('{name}', 'Dara'))
+assert.equal(importRowDetailText({ code: 'contact_options_too_many', params: { count: 4, limit: 3 }, message: 'x' }, translate), km.contact_options_too_many.replace('{count}', '4').replace('{limit}', '3'))
 assert.equal(importRowDetailText({ code: 'inventory_import_vendor_unknown', params: { a: 1 }, message: 'Unexpected vendor failure' }, translate), 'Unexpected vendor failure', 'an unknown code keeps its message')
 // The English UI shows the pack text, which is the Worker's sentence word for word.
 const english = (key: string, fallback: string) => en[key] || fallback
@@ -71,17 +75,31 @@ assert.equal(importRowMessageText(barcodeEnglish, english), barcodeEnglish)
 assert.equal(importRowMessageText(`Name or barcode is required. Barcode {count} matches 2 products; add the product name so the right row is chosen.`, translate),
   `${km.stock_import_name_or_barcode_required} ${fill(km.stock_import_barcode_matches_several, { barcode: '{count}', count: 2 })}`)
 assert.equal(importRowMessageText('Date must be mm/dd/yyyy (month first, as this column has always been) or yyyy-mm-dd.', translate), km.stock_import_date_invalid)
-// What the writer of a day of sales refuses (cloudflare/src/lib/stockActionCommit.ts); the same sentences are in its source.
-const writer = fs.readFileSync(new URL('../../cloudflare/src/lib/stockActionCommit.ts', import.meta.url), 'utf8')
+// What the writers of a day of sales and of a sales file refuse; the same sentences are in their source.
+const writer = ['stockActionCommit', 'salesImportPresent', 'importRowsWritten'].map((name) => fs.readFileSync(new URL(`../../cloudflare/src/lib/${name}.ts`, import.meta.url), 'utf8')).join('\n')
+for (const [code, inSource] of [['sales_import_receipt_present', ' is already in the shop.'], ['sales_import_receipt_differs', ' is already in the shop with other content. Nothing was written. If it is another sale, change its number in the file, for example add the month.']] as const) {
+  const [params, sentence] = [{ receipt: '20261105-100000' }, fill(en[code], { receipt: '20261105-100000' })]
+  assert.ok(writer.includes(`'${code}'`) && writer.includes(`\${receipt}${inSource}\``) && sentence.endsWith(inSource), code)
+  assert.equal(importRowMessageText(sentence, translate, code, params), fill(km[code], params))
+}
 for (const [key, values, inSource] of [
   ['stock_import_row_short', { row: 5 }, 'takes out more than is in stock. This action was not written.'],
   ['stock_import_row_date_unknown', { row: 5 }, ': this received date was not found.'],
+  ['sales_import_receipt_arrived', { receipt: '20261105-100000' }, ' came into the shop while this file was applied. Nothing was written for it. Import the file again.'],
+  ['stock_import_row_after_refused', { row: 5 },' counts the same product earlier and was not written, so this count was not written either.'],
   ['stock_import_numbered_sale_full', { count: 8 }, 'products. Use one more number for the rest.'],
   ['stock_import_day_full', { count: 700, limit: 600 }, 'for one day. Put the rest in another file.'],
 ] as const) {
   const sentence = fill(en[key], values)
   assert.ok(writer.includes(inSource) && sentence.endsWith(inSource), key)
   assert.deepEqual([importRowMessageText(sentence, english), importRowMessageText(sentence, translate)], [sentence, fill(km[key], values)], key)
+}
+for (const [code, params] of [
+  ['sales_import_sale_present', { receipt: '20261105-100000' }], ['sales_import_number_on_two_dates', { receipt: '1', row: 3 }], ['sales_import_line_without_receipt', { row: 2 }],
+  ['sales_import_line_with_own_date', { row: 3, receipt: 'B1' }], ['import_row_written_before', { date: '2026-12-27 21:00', person: 'Dara' }],
+] as const) {
+  assert.ok(writer.includes(`'${code}'`) && writer.includes(en[code].replace(/\{(\w+)\}/g, (_token: string, name: string) => `\${${name}}`)), code)
+  assert.equal(importRowMessageText(fill(en[code], params), translate, code, params), fill(km[code], params))
 }
 // A file with too many rows is refused as a whole; the job's own reason, which the tracker shows in the person's language.
 const engine = fs.readFileSync(new URL('../../cloudflare/src/lib/importEngine.ts', import.meta.url), 'utf8')

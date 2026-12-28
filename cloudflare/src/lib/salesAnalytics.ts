@@ -707,6 +707,14 @@ export const CUSTOMER_REFUND_JOIN = `LEFT JOIN (
       WHERE COALESCE(status, 'completed') <> 'cancelled' AND COALESCE(return_scope, 'customer') = 'customer'
       GROUP BY sale_id
     ) rf ON rf.sale_id = `
+// A cancelled sale is out of every money figure, so the refunds paid on it are
+// too, and a count of returns counts only what the money counts (owner, 31 Aug
+// 2026). Every total of returns leaves these out; the lists keep the return and
+// mark it (`sale_cancelled`). The drawer is not a total of returns: what left
+// it stays counted there (lib/shiftReconciliation.ts shiftRefunds).
+export function returnSaleCancelledSql(returns: string): string {
+  return `EXISTS (SELECT 1 FROM sales returned_sale WHERE returned_sale.id = ${returns}.sale_id AND returned_sale.sale_status = 'cancelled')`
+}
 
 // Builds the shared WHERE clause + bound params for "active sales in this
 // date range (and optional branch)". `alias` lets callers use this against
@@ -2823,6 +2831,8 @@ export function businessSummarySalesRowsFromSnapshot(snapshot: SalesReportSnapsh
       customer: Number(sale.customer_is_anonymous) !== 0 ? '' : String(sale.customer_name || ''),
       customer_phone: String(sale.customer_phone || ''), payment_method: String(sale.payment_method || ''), status: reportStatus(sale),
       gross_sales_usd: reportMoney(sale, 'subtotal_usd', version).toNumber(BUCKET_MONEY_PLACES),
+      // The line discounts the subtotal already took off: with them the list's Total sales is the report's.
+      item_discount_usd: fact.itemDiscount.toNumber(BUCKET_MONEY_PLACES),
       store_discount_usd: reportMoney(sale, 'discount_usd', version).toNumber(BUCKET_MONEY_PLACES),
       membership_discount_usd: reportMoney(sale, 'membership_discount_usd', version).toNumber(BUCKET_MONEY_PLACES),
       tax_usd: reportMoney(sale, 'tax_usd', version).toNumber(BUCKET_MONEY_PLACES), delivery_usd: fact.delivery.toNumber(BUCKET_MONEY_PLACES),

@@ -70,13 +70,13 @@ const OPEN = { fullPhone: true }
 const CLOSED = { fullPhone: false }
 
 const SCHEMA = [
-  'CREATE TABLE customers (id INTEGER PRIMARY KEY, membership_number TEXT)',
+  'CREATE TABLE customers (id INTEGER PRIMARY KEY, membership_number TEXT, name TEXT, phone TEXT)',
   'CREATE TABLE products (id INTEGER PRIMARY KEY, sku TEXT, barcode TEXT, brand TEXT, name_normalized TEXT, brand_compact TEXT)',
   `CREATE TABLE sales (id INTEGER PRIMARY KEY, receipt_number TEXT, legacy_receipt_number TEXT, cashier_name TEXT, customer_name TEXT, customer_phone TEXT,
     branch_name TEXT, payment_method TEXT, notes TEXT, search_normalized TEXT, customer_id INTEGER)`,
   'CREATE TABLE sale_items (id INTEGER PRIMARY KEY, sale_id INTEGER, product_id INTEGER, product_name TEXT, sku TEXT)',
   `CREATE TABLE returns (id INTEGER PRIMARY KEY, return_number TEXT, receipt_number TEXT, cashier_name TEXT, customer_name TEXT, supplier_name TEXT, reason TEXT,
-    notes TEXT, return_type TEXT, supplier_settlement TEXT, search_normalized TEXT, return_scope TEXT, created_at TEXT)`,
+    notes TEXT, return_type TEXT, supplier_settlement TEXT, search_normalized TEXT, return_scope TEXT, created_at TEXT, customer_id INTEGER)`,
   'CREATE TABLE return_items (id INTEGER PRIMARY KEY, return_id INTEGER, product_id INTEGER, product_name TEXT)',
 ]
 

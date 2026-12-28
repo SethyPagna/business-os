@@ -48,6 +48,16 @@ export async function chooseInRow(page: Page, row: Locator, name: string): Promi
   await expect(chip).toHaveAttribute('aria-pressed', 'true')
 }
 
+/** Picks a section of a page: from the list at the left on a wide PC, otherwise from the row at the top. */
+export async function chooseSection(page: Page, label: string, name: string): Promise<void> {
+  const side = page.getByRole('navigation', { name: label, exact: true }), row = page.getByRole('group', { name: label, exact: true })
+  await expect(side.or(row)).toBeVisible()
+  if (!(await side.isVisible())) return chooseInRow(page, row, name)
+  const button = side.getByRole('button', { name, exact: true })
+  await button.click()
+  await expect(button).toHaveAttribute('aria-current', 'page')
+}
+
 /** Opens the row's "..." list and returns it; Escape must hand focus back to the button. */
 export async function openMore(page: Page, row: Locator): Promise<Locator> {
   const more = row.locator('[data-rail-more] button')

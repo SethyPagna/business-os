@@ -47,6 +47,11 @@ export type ContactOptionSource = {
 }
 
 export type ImportedContactState = {
+  /** The row carries a whole stored set in one cell (contact_options, or an exported address cell), not single columns. */
+  wholeSet: boolean
+  /** What a person typed in the address (or area) column; null when it is empty or holds text of the machine. */
+  place: string | null
+  /** Everything the row brings, not cut: more than a contact has room for is the reader's to refuse. */
   options: NormalizedContactOption[]
   serialized: string | null
   primary: NormalizedContactOption
@@ -213,7 +218,18 @@ export function contactDisplayAddress(raw: unknown, mode: 'address' | 'area' = '
 }
 
 export function deliveryDisplayAddress(raw: unknown): string {
-  return contactDisplayAddress(raw, 'address') || contactDisplayAddress(raw, 'area')
+  const street = contactDisplayAddress(raw, 'address')
+  if (street) return street
+  // An imported address is kept as the option named "Address", in its area: that one goes before the area of any other option.
+  let named: unknown[] = []
+  try {
+    const options: unknown = JSON.parse(String(raw))
+    if (Array.isArray(options)) named = options.filter((option) => option && !option.name && !option.phone && String(option.label ?? '').trim().toLowerCase() === 'address')
+  } catch (_) {
+    named = []
+  }
+  // Read once more on its own, so that a list cut in the middle is not printed.
+  return contactDisplayAddress(contactDisplayAddress(JSON.stringify(named), 'area')) || contactDisplayAddress(raw, 'area')
 }
 
 export function getPrimaryContactOption(options: ContactOptionSource[] = [], mode: ContactOptionMode = 'address'): NormalizedContactOption {
@@ -247,16 +263,74 @@ export function getPrimaryContactOption(options: ContactOptionSource[] = [], mod
 // classifyContacts (importEngine.ts), making an unrelated backup contact's
 // phone number appear as if it were this contact's own. Fixed: the plain
 // columns and the indexed columns are now combined, default first.
+/** A delivery contact has an area; the address of its file is kept beside it as the contact option of this name. */
+export const DELIVERY_ADDRESS_LABEL = 'Address'
+/** As deliveryDisplayAddress finds it: an option with a person or a number of its own is somebody, not the address. */
+export const isDeliveryAddressOption = (option: NormalizedContactOption): boolean => !option.name && !option.phone && String(option.label ?? '').trim().toLowerCase() === 'address'
+const deliveryAddressOption = (address: string): NormalizedContactOption => normalizeContactOption({ label: DELIVERY_ADDRESS_LABEL, area: address }, 'area')
+/** The address of a delivery file's row, null when the row has none or when its area says the same. */
+export function importedDeliveryAddress(row: Record<string, unknown>, mode: ContactOptionMode): string | null {
+  const address = mode === 'area' ? deliveryDisplayAddress(row.address) : ''
+  return address && address !== cleanText(row.area) ? address : null
+}
+
+/**
+ * Every option of a stored set. A delivery contact's option knows an area only, so a street that an older record holds in `address` is
+ * read as the option "Address". Without room for all of them each stays inside its own option. Stored again, none is lost.
+ */
+function readOptionSet(text: string, mode: ContactOptionMode): NormalizedContactOption[] {
+  const options = parseAllStoredContactOptions(text, mode)
+  const entries = (JSON.parse(text) as unknown[]).filter((entry): entry is ContactOptionSource => Boolean(entry) && typeof entry === 'object')
+  if (mode !== 'area' || !entries.length) return options
+  const whole = entries.map((entry) => ({ ...normalizeContactOption(entry, mode), address: typeof entry.address === 'string' ? cleanText(entry.address) : null }))
+  const streets = [...new Set(whole.map((option) => option.address))].filter((street): street is string => street != null && !options.some((option) => isDeliveryAddressOption(option) && option.area === street))
+  return streets.length && options.length + streets.length > CONTACT_OPTION_LIMIT
+    ? whole.filter((option) => option.address || hasContactOptionData(option, mode)) : [...options, ...streets.map(deliveryAddressOption)]
+}
+
+/**
+ * A cell that can hold a stored set of options. `set`: its options. `unreadable`: text of the machine that says nothing, a list cut in
+ * the middle or an empty one. Neither: what a person typed, also when it starts with a bracket ("[Shop] Street 271").
+ */
+export function readOptionSetCell(raw: unknown, mode: ContactOptionMode): { set?: NormalizedContactOption[]; unreadable?: true } {
+  const text = cleanText(raw) ?? ''
+  if (!/^[[{]/.test(text)) return {}
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch (_) {
+    return /^(?:\{|\[\s*(?:[{"\]]|$))/.test(text) ? { unreadable: true } : {}
+  }
+  if (Array.isArray(parsed) && parsed.some((entry) => typeof entry === 'number')) return {}
+  const set = Array.isArray(parsed) ? readOptionSet(text, mode) : []
+  return set.length ? { set } : { unreadable: true }
+}
+
+/**
+ * The options of a saved contact: its own one, which is the first, and the others. The address of a delivery contact is never its own
+ * option, also when a plain line or the option "Address" is all that is saved.
+ */
+export function readSavedOptions(record: { address?: unknown; area?: unknown }, mode: ContactOptionMode): { first: NormalizedContactOption | null; others: NormalizedContactOption[] } {
+  const { set } = readOptionSetCell(record.address, mode)
+  const [first = null, ...others] = set ?? parseAllStoredContactOptions(record.address, mode)
+  if (mode !== 'area') return { first, others }
+  if (!set) return { first: null, others: first?.area && first.area !== cleanText(record.area) ? [deliveryAddressOption(first.area)] : [] }
+  return first && isDeliveryAddressOption(first) ? { first: null, others: [first, ...others] } : { first, others }
+}
+
+export const storeContactOptions = (options: readonly NormalizedContactOption[]): string | null => (options.length ? JSON.stringify(options) : null)
+
 export function buildImportedContactState(source: Record<string, unknown> = {}, mode: ContactOptionMode = 'address'): ImportedContactState {
   const valueField = mode === 'area' ? 'area' : 'address'
-  const rawPrimaryValue = source.contact_options ?? source[valueField]
-  const jsonOptions = typeof rawPrimaryValue === 'string' && rawPrimaryValue.trim().startsWith('[')
-    ? parseStoredContactOptions(rawPrimaryValue, mode)
-    : []
+  const placeCell = readOptionSetCell(source[valueField], mode)
+  const place = placeCell.set || placeCell.unreadable ? null : cleanText(source[valueField])
+  const jsonOptions = (cleanText(source.contact_options) ? readOptionSetCell(source.contact_options, mode) : placeCell).set ?? []
+  const deliveryAddress = importedDeliveryAddress(source, mode)
+  const addressOption = deliveryAddress ? [deliveryAddressOption(deliveryAddress)] : []
 
   let storedOptions: NormalizedContactOption[]
   if (jsonOptions.length) {
-    storedOptions = jsonOptions
+    storedOptions = [...jsonOptions, ...addressOption]
   } else {
     // Deliberately NOT `source.contact_person ?? source.name`: falling back
     // to the row's own top-level `name` here would echo this contact's own
@@ -270,7 +344,7 @@ export function buildImportedContactState(source: Record<string, unknown> = {}, 
       name: source.contact_person,
       phone: source.phone,
       email: source.email,
-      [valueField]: source[valueField],
+      [valueField]: place,
     }, mode)
     // Labeled 'Default' (only once we know it actually carries data --
     // labeling an otherwise-empty option would make hasContactOptionData
@@ -287,13 +361,15 @@ export function buildImportedContactState(source: Record<string, unknown> = {}, 
       ? { ...defaultOptionData, label: 'Default' }
       : defaultOptionData
     const additionalOptions = parseImportContactOptions(source, mode)
-    storedOptions = hasContactOptionData(defaultOption, mode)
-      ? [defaultOption, ...additionalOptions]
-      : additionalOptions
+    // The address is never the first option: that one is the contact's own, and its area would become the contact's area.
+    storedOptions = hasContactOptionData(defaultOption, mode) || (addressOption.length && !additionalOptions.length)
+      ? [{ ...defaultOption, label: 'Default' }, ...additionalOptions, ...addressOption]
+      : [...additionalOptions, ...addressOption]
   }
-  storedOptions = storedOptions.slice(0, CONTACT_OPTION_LIMIT)
   const primary = getPrimaryContactOption(storedOptions, mode)
   return {
+    wholeSet: jsonOptions.length > 0,
+    place,
     options: storedOptions,
     serialized: serializeContactOptions(storedOptions, mode),
     primary,

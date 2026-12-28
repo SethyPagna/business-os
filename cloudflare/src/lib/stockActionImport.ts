@@ -100,6 +100,8 @@ export interface UnifiedStockResolvedRow {
   errors: string[]
   /** Refused for what the row itself asks: the day's other sales go on without it. */
   refusedAlone?: true
+  /** Branches of this row that are left out because another import wrote what it says (importRowsWritten.ts). */
+  knownBranches?: number[]
 }
 
 function text(value: unknown): string {
@@ -213,6 +215,8 @@ export function resolveUnifiedStockImportRows(
   currentStock: UnifiedStockCurrent[],
   // The landing branch the operator confirmed for a column addressed to a retired branch (CUTOVER-LR).
   branchOptions: ImportBranchRequestOptions = {},
+  // `${row}:${branch}` of what an earlier run of this import wrote.
+  written: ReadonlySet<string> = new Set(),
   // For counts of past days: what moved after the earliest of them, and which day is today.
   movedLater: { today: string; rows: readonly StockMovedOnDay[] } | null = null,
 ): UnifiedStockResolvedRow[] {
@@ -391,7 +395,7 @@ export function resolveUnifiedStockImportRows(
   const resolution = resolveStockActions(stockRows, current, mode, (row) => provisionalByRow.get(row.rowNumber)?.identityKey || `row:${row.rowNumber}`, (row, plan) => {
     const read = provisionalByRow.get(row.rowNumber)
     return Boolean(read) && !read!.errors.length && !(read!.productId == null && read!.conflicts.length > 0) && !refusalOf(plan, read!)
-  }, movedSince)
+  }, (row, branchId) => written.has(`${row.rowNumber}:${branchId}`), movedSince)
   const planByRow = new Map(resolution.plans.map((plan) => [plan.rowNumber, plan]))
   return provisional.map((row) => {
     // An ambiguous catalog identity is reviewable, but never actionable.

@@ -255,6 +255,8 @@ const catalog = loadCompiled('stockActionCatalog.ts', {
   './businessDateWindow': loadCompiled('businessDateWindow.ts', {}),
   // Asked only for a counted sheet of a past day; test-exact-import-sheet-past-day.cjs runs it for real.
   './stockMovedLater': { readMovedLater: async () => [] },
+  './importRowsWritten': {},
+  './stockSheetWritten': { sheetRowContents: () => [] }, // no row of this test was written before
 })
 
 const seenSql = []

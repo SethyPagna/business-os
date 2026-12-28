@@ -68,7 +68,7 @@ cases['a row that goes up and down is written whole or not at all, also when it 
 for (const [shape, rows, now, moved, errors] of [
   ['the same count twice', [[DAY, 35], [DAY, 35]], 35, [[5, 2]], []],
   ['two days, the later one below', [['12/10/2026', 38], [DAY, 35]], 35, [[2, 2], [3, 3]], []],
-  ['two days, the later one first in the file', [[DAY, 35], ['12/10/2026', 38]], 35, [[3, 2], [2, 3]], []],
+  ['two days, the later one first in the file', [[DAY, 35], ['12/10/2026', 38]], 35, [[2, 3], [3, 2]], []],
   ['two different counts of one day', [[DAY, 35], [DAY, 33]], 35, [[5, 2]], [[3, 'Row 2 already counts this product at Shop. Keep one count per product and branch.']]],
   ['the first of two counts cannot be read', [[DAY, 'many'], [DAY, 33]], 33, [[7, 3]], [2]],
 ]) {

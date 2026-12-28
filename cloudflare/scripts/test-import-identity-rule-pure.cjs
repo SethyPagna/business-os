@@ -21,8 +21,8 @@ const Database = require('better-sqlite3')
 const libDir = path.join(__dirname, '..', 'src', 'lib')
 
 const REAL = new Set([
-  'batchCode', 'importNumbers', 'importQuantities', 'importDates', 'datedStockCountImport', 'businessDateWindow', 'stockActionResolver', 'stockActionImport',
-  'stockActionCatalog', 'stockActionCommit', 'sqlBinding', 'productDetailRule',
+  'batchCode', 'importNumbers', 'importQuantities', 'importDates', 'datedStockCountImport', 'stockActionResolver', 'stockActionImport',
+  'stockActionCatalog', 'stockActionCommit', 'sqlBinding', 'productDetailRule', 'stockSheetWritten', 'importRowsWritten', 'importSameFile', 'businessDateWindow', 'salesImportPresent', 'saleStatusResolution', 'financialPrecision',
   'branchRoles', 'importBranchAuthority', 'stockReceiptGate',
   'phone',
   // productIdentity carries identityBarcodeKeySql -- the ONE SQL spelling of the
@@ -99,6 +99,9 @@ function makeDb() {
     CREATE TABLE delivery_contacts (id INTEGER PRIMARY KEY, name TEXT, phone TEXT);
     CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, name TEXT, is_active INTEGER DEFAULT 1);
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE sales (id INTEGER PRIMARY KEY, receipt_number TEXT, legacy_receipt_number TEXT, client_request_id TEXT, created_at TEXT, sale_status TEXT,
+      payment_method TEXT, discount_usd REAL, tax_usd REAL, amount_paid_usd REAL, amount_paid_khr REAL);
+    CREATE TABLE sale_items (id INTEGER PRIMARY KEY, sale_id INTEGER, product_id INTEGER, product_name TEXT, sku TEXT, quantity REAL, applied_price_usd REAL);
     CREATE TABLE product_batches (id INTEGER PRIMARY KEY AUTOINCREMENT, variant_product_id INTEGER,
       batch_key TEXT, lot_code TEXT, expiry_date TEXT, received_at TEXT, is_active INTEGER DEFAULT 1,
       notes TEXT, batch_number INTEGER, supplier_id INTEGER, supplier_name TEXT, unit_cost_usd REAL,

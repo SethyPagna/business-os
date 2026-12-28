@@ -41,7 +41,8 @@ import { withLoaderTimeout } from './utils/loaders.ts'
 import { refreshAppData } from './utils/appRefresh.ts'
 import { normalizeSettingsWriteOptions } from './utils/settingsWriteOptions.ts'
 import { isOwnSettingsWrite, sendChangedSettings } from './utils/settingsSave.ts'
-import { clearToasts, emitToast, getNotificationDuration, userChangeClearsToasts } from './components/shared/toastChannel.ts'
+import { clearToasts, emitToast, getNotificationDuration, NOTIFICATION_ALERT_MS, userChangeClearsToasts } from './components/shared/toastChannel.ts'
+import { PRODUCT_NOTES_EVENT, productNoteSentences } from './api/productNotes.ts'
 import { presentWriteError, type WriteErrorDetail } from './utils/writeErrorPresentation.ts'
 import { changeSessionDuration as applySessionDurationChange, normalizeSessionDuration, sessionDurationRefusalMessage, type SessionDurationOutcome } from './utils/sessionDurationChange.ts'
 import type { SettingsWriteOptions } from './types/settingsContracts.ts'
@@ -1421,6 +1422,9 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
         id: noticeId,
       })
     }
+    const onProductNotes = (e: Event) => {
+      for (const message of productNoteSentences(eventDetail(e), t)) emitToast({ message, type: 'info', duration: NOTIFICATION_ALERT_MS })
+    }
     const onUnauthorized = (e: Event) => {
       const detail = eventDetail<{ error?: string }>(e)
       const message = detail.error || 'Please sign in again to continue.'
@@ -1480,6 +1484,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     window.addEventListener('runtime:version-mismatch', onRuntimeMismatch)
     window.addEventListener('sync:conflict', onConflict)
     window.addEventListener('auth:unauthorized', onUnauthorized)
+    window.addEventListener(PRODUCT_NOTES_EVENT, onProductNotes)
     return () => {
       disposed = true
       if (permissionRefreshTimerRef.current != null) {
@@ -1497,6 +1502,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
       window.removeEventListener('runtime:version-mismatch', onRuntimeMismatch)
       window.removeEventListener('sync:conflict', onConflict)
       window.removeEventListener('auth:unauthorized', onUnauthorized)
+      window.removeEventListener(PRODUCT_NOTES_EVENT, onProductNotes)
       syncScheduler.dispose()
     }
   }, [applyBootstrapPayload, handleUnauthorizedSession, loadSettings, publicMode, readAppBootstrap, t, user])
@@ -1900,6 +1906,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
         'nav.fixed',
         'nav[class*="fixed bottom"]',
         'nav[class*="bottom-0"]',
+        '.top-edge', // index.html: the strip whose colour an installed iPhone or iPad reads for the top of the page
       ]
       const allSidebarSels = [
         ...sidebarSels,

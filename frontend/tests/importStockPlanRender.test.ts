@@ -21,7 +21,8 @@ const load = async (path: string, answer?: string): Promise<any> => {
   new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports)
   return module.exports
 }
-const { default: ImportStockPlan } = await load('../src/components/imports/ImportStockPlan.tsx')
+const { default: ImportStockPlan, ImportLeftOut } = await load('../src/components/imports/ImportStockPlan.tsx')
+const { default: ImportEmptyCells, emptyCellsSentence } = await load('../src/components/imports/ImportEmptyCells.tsx')
 const { projectSupplier } = await load('../../cloudflare/src/lib/acquisitionCostAccess.ts')
 
 const plan: ImportPlan = {
@@ -58,6 +59,41 @@ for (const language of ['en', 'km'] as const) {
   assert.ok(again.includes('Dara') && /28/.test(again.slice(0, 500)) && /0?0:30/.test(again), again.slice(0, 500))
   assert.ok(again.includes(packs[language].import_plan_same_file_again))
   assert.ok(!draw(plan, language).includes(packs[language].import_plan_same_file_again))
+  // A counted sheet writes nothing twice; sales without a number would be booked again; receipts the shop has are listed.
+  for (const [kind, key] of [['counted', 'import_plan_same_file_counted'], ['sales', 'import_plan_same_file_sales']] as const) {
+    const drawn = draw({ ...plan, sameFile: { id: 'job-1', at: '2026-12-27T17:30:00.000Z', by: 'Dara', [kind]: true } }, language)
+    assert.ok(drawn.includes(packs[language][key]) && !drawn.includes(packs[language].import_plan_same_file_again), key)
+  }
+  const known = draw({ ...plan, known: { count: 3, imports: [{ id: 'a', at: '2026-12-27T03:00:00.000Z', by: 'Dara', count: 2 }, { id: 'b', at: '2026-12-26T03:00:00.000Z', by: 'Sok', count: 1 }], rows: [{ rowNumber: 2, name: 'Night Cream', id: 'a' }, { rowNumber: 3, name: 'Oat Soap', id: 'a' }, { rowNumber: 4, name: 'Clay Mask', id: 'b' }] } }, language).replace(/<!-- -->/g, '')
+  assert.ok(known.includes(packs[language].import_plan_known.replace('{count}', '3')), known.slice(0, 800))
+  assert.ok(known.indexOf('Dara') < known.indexOf('3 · Oat Soap') && known.indexOf('3 · Oat Soap') < known.indexOf('Sok') && known.indexOf('Sok') < known.indexOf('4 · Clay Mask'), 'each row under the import that wrote it')
+  assert.ok(!known.includes(packs[language].import_plan_known_again), 'no button where nobody handles it')
+  // "Set exact count": what the earlier import set and what is there now.
+  const set = draw({ ...plan, known: { count: 1, imports: [{ id: 'a', at: '2026-12-27T03:00:00.000Z', by: 'Dara', count: 1 }], rows: [{ rowNumber: 2, name: 'Night Cream', id: 'a', set: 50, now: 47 }] } }, language).replace(/<!-- -->/g, '')
+  assert.ok(set.includes(`2 · Night Cream · ${packs[language].import_plan_known_set.replace('{set}', '50').replace('{now}', '47')}`) && !known.includes('undefined'), set.slice(0, 900))
+  // A contact file: saved values its empty cells would empty, by row and field, and the two answers.
+  const words = (key: string, values: Record<string, string>) => packs[language][key].replace(/\{(\w+)\}/g, (_token: string, name: string) => values[name])
+  const drawEmpty = (answer: string) => renderToStaticMarkup(React.createElement(ImportEmptyCells, {
+    emptied: { values: 75, contacts: 60, list: 'a', rows: [{ row: 3, name: 'Mina', fields: ['email', 'address', 'contact_options', 'contact_options'] }] }, answer, onAnswer: () => {}, t: (key: string) => packs[language][key],
+  })).replace(/<!-- -->/g, '')
+  const empties = drawEmpty('keep')
+  assert.ok(empties.includes(words('import_empty_cells_title', { values: '75', contacts: '60' })) && empties.includes(`3 · Mina · ${['email', 'address', 'resolve_contact_options'].map((key) => packs[language][key]).join(', ')}`), empties)
+  assert.ok(empties.includes(words('import_plan_more', { count: '59' })))
+  const sentence = (values: number, contacts: number) => emptyCellsSentence({ values, contacts }, (key: string) => packs[language][key])
+  assert.deepEqual([sentence(1, 1), sentence(3, 1), sentence(1200, 12)], [packs[language].import_empty_cells_title_one, words('import_empty_cells_title_one_contact', { values: '3' }), words('import_empty_cells_title', { values: '1,200', contacts: '12' })])
+  for (const [answer, on, off] of [['keep', 'import_empty_cells_keep', 'import_empty_cells_empty'], ['empty', 'import_empty_cells_empty', 'import_empty_cells_keep']]) {
+    const buttons = drawEmpty(answer).split('<button').slice(1)
+    assert.ok(buttons.find((button) => button.includes(packs[language][on]))?.includes('aria-pressed="true"') && buttons.find((button) => button.includes(packs[language][off]))?.includes('aria-pressed="false"'), answer)
+  }
+  // The result of an import: rows another import wrote after the step was shown.
+  const drawLeftOut = (leftOut: unknown) => renderToStaticMarkup(React.createElement(ImportLeftOut, { leftOut, t: (key: string) => packs[language][key] })).replace(/<!-- -->/g, '')
+  const leftOut = drawLeftOut({ count: 60, skipped: 60, rows: [{ row: 2, name: 'Night Cream', at: '2026-12-27T17:30:00.000Z', by: 'Dara' }] })
+  assert.ok(leftOut.includes(packs[language].import_left_out_since.replace('{count}', '60')) && leftOut.includes('2 · Night Cream') && leftOut.includes('Dara') && leftOut.includes(packs[language].import_plan_more.replace('{count}', '59')), leftOut)
+  for (const none of [undefined, null, { count: 0, skipped: 0, rows: [] }]) assert.equal(drawLeftOut(none), '')
+  const attached = draw({ ...plan, attached: { count: 1, rows: [{ rowNumber: 6, name: 'Night Cream', receipt: '20261105-100000' }] } }, language)
+  assert.ok(attached.includes(packs[language].import_plan_attached.replace('{count}', '1')) && /6 · Night Cream → 20261105-100000/.test(attached.replace(/<!-- -->/g, '')), attached.slice(0, 800))
+  const present = draw({ ...plan, present: { count: 60, rows: [{ rowNumber: 2, receipt: '20261105-100000' }] } }, language)
+  assert.ok(present.includes(packs[language].import_plan_present.replace('{count}', '60')) && present.includes('20261105-100000') && present.includes(packs[language].import_plan_more.replace('{count}', '59')), present.slice(0, 600))
 }
 assert.equal(importUnusedCount([{ field: 'supplier', redacted: true }, { field: 'category', count: 3, examples: [] }]), 4)
 

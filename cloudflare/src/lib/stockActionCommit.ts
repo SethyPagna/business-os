@@ -151,7 +151,12 @@ export interface UnifiedStockSaleInput {
 
 const MAX_RECEIPT_LINES = 8
 export const sheetRowShort = (rowNumber: number) => `Row ${rowNumber} takes out more than is in stock. This action was not written.`
+export const sheetRowAfterRefused = (rowNumber: number) => `Row ${rowNumber} counts the same product earlier and was not written, so this count was not written either.`
 export const sheetRowDateUnknown = (rowNumber: number) => `Row ${rowNumber}: this received date was not found.`
+/** Why a sale of a stock sheet does not fit: a numbered one is one receipt, a day is written as a whole. Asked while the file is read and again before it is written. */
+export const sheetSaleTooLong = (count: number, oneReceipt: boolean, maxLines?: number): string | null =>
+  oneReceipt && count > MAX_RECEIPT_LINES ? `A numbered sale is one receipt and holds at most ${MAX_RECEIPT_LINES} products. Use one more number for the rest.`
+    : maxLines && count > maxLines ? `This day has ${count} sold rows. One file holds at most ${maxLines} for one day. Put the rest in another file.` : null
 
 export interface UnifiedStockCreateProductInput {
   jobId: string
@@ -594,8 +599,8 @@ export async function applyUnifiedStockSale(db: D1Compat, input: UnifiedStockSal
   if (!jobId) throw new Error('Import job id is required')
   if (!saleGroupKey) throw new Error('Sale group is required')
   if (!Array.isArray(input.lines) || input.lines.length === 0) throw new Error('Sale group has no lines')
-  if (input.oneReceipt && input.lines.length > MAX_RECEIPT_LINES) throw new Error(`A numbered sale is one receipt and holds at most ${MAX_RECEIPT_LINES} products. Use one more number for the rest.`)
-  if (input.maxLines && input.lines.length > input.maxLines) throw new Error(`This day has ${input.lines.length} sold rows. One file holds at most ${input.maxLines} for one day. Put the rest in another file.`)
+  const tooLong = sheetSaleTooLong(input.lines.length, Boolean(input.oneReceipt), input.maxLines)
+  if (tooLong) throw new Error(tooLong)
   // Same: an already-ISO date carried through from the import rows.
   const soldAt = normalizeToIsoDate(input.date, 'month-first')
   if (!soldAt) throw new Error('Sale date is invalid')

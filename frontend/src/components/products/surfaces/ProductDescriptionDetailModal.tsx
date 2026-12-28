@@ -70,7 +70,7 @@ export default function ProductDescriptionDetailModal({
     // the old z-[60] only won while this was nested inside the sheet's overlay.
     <div className="modal-viewport-safe window-close-room fixed inset-0 z-[1070] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" onClick={onClose}>
       <div
-        className="window-close-above flex max-h-[calc(88*var(--app-vh))] w-full flex-col rounded-t-2xl bg-white shadow-2xl pb-[env(safe-area-inset-bottom)] sm:max-h-[calc(85*var(--app-vh))] sm:max-w-2xl sm:rounded-2xl sm:pb-0 dark:bg-gray-800"
+        className="window-close-above flex max-h-modal-85 w-full flex-col rounded-t-2xl bg-white shadow-2xl pb-[env(safe-area-inset-bottom)] sm:max-w-2xl sm:rounded-2xl sm:pb-0 dark:bg-gray-800"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700">

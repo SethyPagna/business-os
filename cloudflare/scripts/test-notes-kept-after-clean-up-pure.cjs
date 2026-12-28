@@ -3,7 +3,10 @@
 // phone and address, a removed contact, a rejection and its reason are still in the record's own history long after the retention period. Ordinary old rows still go.
 // Whole Worker, full schema, no network (harness/exact-world.cjs).
 // Run: node scripts/test-notes-kept-after-clean-up-pure.cjs
+const fs = require('node:fs')
+const path = require('node:path')
 const { createExactShop, assert } = require('./harness/exact-shop.cjs')
+const { ROWS } = require('./harness/audit_retention_classes.cjs')
 const { ADMIN_PASSWORD } = require('./harness/exact-world.cjs')
 
 let passed = 0
@@ -63,6 +66,29 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
     assert.deepEqual([kept, answer.deleted], [6, 4], 'and exactly the four ordinary rows went')
   })
   pass('a rejection, a photo review, a branch edit and a removed product keep their words; sign-ins and settings rows still expire')
+
+  // The query that counts the kept rows on a live shop (ops/queries/postflight-audit-kept-class.sql) says the same as the clean-up, for every row the Worker writes.
+  await world.run(async () => {
+    world.exec('DELETE FROM audit_logs')
+    const insert = world.raw.prepare("INSERT INTO audit_logs(user_id,user_name,action,entity,entity_id,details,table_name,created_at) VALUES(1,'admin',?,?,'1',?,?,'2026-01-05 03:00:00')")
+    const query = fs.readFileSync(path.join(__dirname, '../../ops/queries/postflight-audit-kept-class.sql'), 'utf8')
+    const wrong = []
+    for (const [entity, action, kept, details] of ROWS) {
+      insert.run(action, entity, details ?? '{}', entity)
+      const [{ class: kind }] = world.rows(query)
+      if ((kind !== 'follows_retention') !== kept) wrong.push(`${entity}/${action} ${details ?? ''} is ${kind}, the clean-up ${kept ? 'keeps' : 'deletes'} it`)
+      world.exec('DELETE FROM audit_logs')
+    }
+    assert.deepEqual(wrong, [], 'the query and the clean-up differ')
+    for (const [entity, action, , details] of ROWS) insert.run(action, entity, details ?? '{}', entity)
+    const goes = ROWS.filter(([, , kept]) => !kept).length
+    const counted = Object.fromEntries(world.rows(query).map((row) => [row.class, row.rows_older_than_21d]))
+    assert.equal(counted.follows_retention, goes)
+    assert.ok(counted.kept_words > 10, 'the rows kept for their words have their own count')
+    const answer = await call('DELETE', '/api/system/audit-logs/retention?olderThanDays=21', { confirm: true, currentPassword: ADMIN_PASSWORD }, 'clean-up')
+    assert.equal(answer.deleted, goes)
+  })
+  pass('the counting query and the clean-up agree on every kind of history row')
 
   world.dispose()
   console.log(`\n${passed} checks passed`)

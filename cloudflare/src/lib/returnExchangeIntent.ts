@@ -98,6 +98,20 @@ export function canonicalExchangeExpected(value: unknown): ExchangeQuoteV1 {
 export type ExchangeTenderRow = { method: string; amount_usd: number; amount_khr: number; refund_credit?: true }
 export type ExchangePaymentIntent = { details: ExchangeTenderRow[]; change_currency: 'USD' | 'KHR' }
 
+/** One part of a refund as the page sends it: the method and what was handed back by it (lib/refundParts.ts checks the sum). */
+export type RefundPartInput = { method: string; amount_usd: number; amount_khr: number }
+
+/** `{}` for a page that names no methods (its request keeps the digest it always had), else the parts in their one shape. An empty list says nothing is paid back. */
+export function refundPaymentsKey(body: Record<string, unknown>): { refund_payments?: RefundPartInput[] } {
+  if (body.refund_payments === undefined) return {}
+  if (!Array.isArray(body.refund_payments)) throw new ReturnExchangeError('return_refund_parts_invalid', 'The refund methods are invalid.')
+  try {
+    return { refund_payments: canonicalExchangePayment({ details: body.refund_payments }).details.map(({ method, amount_usd, amount_khr }) => ({ method, amount_usd, amount_khr })) }
+  } catch (error) {
+    throw error instanceof ReturnExchangeError ? new ReturnExchangeError('return_refund_parts_invalid', error.message) : error
+  }
+}
+
 const METHOD_MAX = 80
 
 /** The customer's payment rows and the currency an overpayment / give-back is handed back in, validated; a 400 names the row. */

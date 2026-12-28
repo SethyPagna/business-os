@@ -38,7 +38,7 @@ import { audit, buildAuditStatement } from '../lib/audit'
 import { formatTransferTelegramLines, sendTelegramEvent } from '../lib/telegram'
 import { assertUpdatedAtMatch, getExpectedUpdatedAt, writeConflictResponse, WriteConflictError } from '../lib/conflictControl'
 import { findIdentityMatch, findIdentityMatches, type ProductIdentityRow } from '../lib/productIdentity'
-import { branchUpdateStatements, branchEditEtag, assertBranchEditEtag, branchExpectedStateJson, BranchEditConflictError, isBranchEditGuardError } from '../lib/branchWrites'
+import { branchEditHistory, branchUpdateStatements, branchEditEtag, assertBranchEditEtag, branchExpectedStateJson, BranchEditConflictError, isBranchEditGuardError } from '../lib/branchWrites'
 import {
   CANONICAL_BRANCH_CONFIGURATION_CODE,
   CANONICAL_BRANCH_CONFIGURATION_ERROR,
@@ -1094,7 +1094,7 @@ app.put('/:id', async (c) => {
     })
     if (pendingId != null) return c.json({ success: true, pending: true, pendingActionId: pendingId }, 202)
     const statements = [...branchUpdateStatements(id, body, current, directory), ordinaryBusinessMaintenanceGuard,
-      buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'update', 'branch', id, { name: current.name }),
+      buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'update', 'branch', id, { name: current.name }, branchEditHistory(current, body)),
       { sql: 'SELECT * FROM branches WHERE id=@branch_response_id', params: { branch_response_id: id } }]
     let results: Awaited<ReturnType<typeof db.batchOnce>>
     try {

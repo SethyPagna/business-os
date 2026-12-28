@@ -27,7 +27,7 @@ const batches = compile(read('productBatches'), {
 const catalog = compile(read('catalogCostRecompute'), { './moneyPrecision': money })
 const importNumbers = compile(read('importNumbers'), { './moneyPrecision': money })
 const source = read('importEngine')
-const start = source.indexOf('const group: Array<{ sql: string; params: Record<string, unknown> }> = [rowGuardStatement(r.rowNumber), ...rowWriteGroup]')
+const start = source.indexOf('const group: Array<{ sql: string; params: Record<string, unknown> }> = [rowGuardStatement(r.rowNumber), ...ownStockStatements(targetId, d.branch_id), ...rowWriteGroup]')
 const end = source.indexOf('\n            }\n          } else {', start)
 assert.ok(start > 0 && end > start, 'locate actual additive receipt composer')
 const { compose } = compile(`
@@ -38,6 +38,8 @@ const { compose } = compile(`
     let { r, d, receiptUnitCostUsd, receiptLots, receiptBaselines, nextBatchId,
       rowGuardStatement, jobId, nowIso, mode } = context
     let rowWriteGroup = []
+    const targetId = r.existingId
+    const ownStockStatements = () => [] // a file with a stated choice writes no such mark
     ${source.slice(start, end)}
     return { group, nextBatchId }
   }

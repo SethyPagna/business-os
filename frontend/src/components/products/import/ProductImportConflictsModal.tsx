@@ -175,7 +175,6 @@ function ProductImportConflictsBody({ jobId, t, notify, onClose, onAllResolved }
           }) : <p className="p-8 text-center text-sm text-slate-500">{tr('products_import_conflicts_no_matches', 'No matching unresolved or reviewed product conflicts.')}</p>}
         </div>
         <div className="flex justify-center">{pager}</div>
-        <div className="flex justify-end border-t border-slate-100 pt-3 dark:border-slate-800"><button type="button" className="btn-secondary" onClick={onClose}>{tr('products_import_conflicts_done', 'Done reviewing')}</button></div>
       </div>
     </Modal>
   )

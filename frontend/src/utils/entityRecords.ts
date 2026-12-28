@@ -311,6 +311,9 @@ const ENTITY_FIELD_LABEL_KEYS: Record<string, [string, string]> = {
   // A read-switch flip (cloudflare/src/routes/runtime.ts) audits the switch state and the switch version it moved to.
   state: ['status', 'Status'],
   epoch: ['read_switch_epoch_label', 'Switch version'],
+  // The review of a customer's photo (cloudflare/src/routes/portal.ts).
+  reward_points: ['points_reward', 'Reward points'],
+  review_note: ['note', 'Note'],
 }
 
 /**

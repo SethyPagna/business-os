@@ -370,7 +370,7 @@ new Function('exports', 'require', 'module', ts.transpileModule(
   request => request === './moneyPrecision' ? moneyPrecisionModule.exports : require(request), catalogCostRecomputeModule)
 const movementCostSnapshotModule = loadPureSibling('movementCostSnapshot', request => request === './moneyPrecision' ? moneyPrecisionModule.exports : require(request))
 const originalResolve = Module._resolveFilename
-const stubbable = new Set(['../index', './db', './audit','./importCsv', './cache', './stockActionCatalog', './stockActionSeal', './stockActionCommit', './stockActionResolver', './stockActionImport', '../durable-objects/broadcastHub'])
+const stubbable = new Set(['../index', './db', './audit','./importCsv', './cache', './stockActionCatalog', './stockActionSeal', './stockActionCommit', './stockActionResolver', './stockActionImport', './stockSheetWritten', './importRowsWritten', '../durable-objects/broadcastHub'])
 const originalLoad = Module._load
 // The './db' stub below is one object so the errors.csv block can give it a getDb.
 const dbStub = { isImportMaintenanceFenceError: () => false }
@@ -429,6 +429,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
   }
   if (request === './importQuantities') return loadPureSibling('importQuantities') // real module -- the quantity reader
   if (request === './importDates') return loadPureSibling('importDates', (name) => loadPureSibling(name.slice(2))) // real module -- the date reader
+  if (request === './salesImportPresent') return { readPresentReceipts: async () => new Map(), readSalesAtMinutes: async () => () => [], clockOfSaleDate: () => null } // test-exact-import-own-sales.cjs
   if (request === './searchMatch') {
     return searchMatchModuleObj.exports // real module -- product write paths call normalizeSearchText/compactSearchText
   }
@@ -446,6 +447,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
   }
   if (request === './planTier') return planTierModule
   if (request === './actorSnapshot') return actorSnapshotModuleObj.exports
+  if (request === './audit') return loadPureSibling('audit') // real module -- the contact import writes its history row with it
   if (request === './db') return dbStub
   if (request === './queueDispatch') return queueDispatchModule
   // S-uploads: the temporary-import-file purge is R2 work, not engine logic.
@@ -1999,9 +2001,11 @@ assert.strictEqual(isD1CpuLimitError(new Error('Network request failed')), false
   // name updates, different name refuses rather than silently auto-merging.
   {
     const existing = [{ id: 21, name: 'Acme Supply', phone: '+855 70 111 222' }]
-    const same = await classifyContacts(makeFakeDb(existing), 'suppliers', [row({ name: ' acme  supply ', phone: '070111222' }, 1)], null)
+    const same = await classifyContacts(makeFakeDb(existing), 'suppliers', [row({ name: ' acme  supply ', phone: '070111222', email: 'acme@example.test' }, 1)], null)
     assert.strictEqual(same[0].action, 'update')
     assert.strictEqual(same[0].existingId, 21)
+    const nothingNew = await classifyContacts(makeFakeDb(existing), 'suppliers', [row({ name: ' acme  supply ', phone: '070111222' }, 1)], null)
+    assert.deepStrictEqual([nothingNew[0].action, nothingNew[0].code, nothingNew[0].existingId], ['skip', 'contact_import_unchanged', 21], 'the same supplier, and nothing to write')
     const different = await classifyContacts(makeFakeDb(existing), 'suppliers', [row({ name: 'Other Supply', phone: '070 111 222' }, 1)], null)
     assert.strictEqual(different[0].action, 'error')
     assert.strictEqual(different[0].existingId, 21)

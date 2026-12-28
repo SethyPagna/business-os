@@ -33,10 +33,10 @@ const migrationsDir = path.join(__dirname, '..', 'migrations')
 // and their pure helpers -- plus the same real deps importEngine needs just
 // to finish loading (mirrors test-import-engine-pure.cjs's real set).
 const REAL = new Set(['schemaObjectProbe', 'loyaltyEligibility',
-  'batchCode', 'importNumbers', 'importQuantities', 'importDates', 'datedStockCountImport', 'businessDateWindow', 'stockActionResolver',
+  'batchCode', 'importNumbers', 'importQuantities', 'importDates', 'datedStockCountImport', 'stockActionResolver', 'stockActionImport',
   // What moved after a counted day is read for real.
-  'stockMovedLater', 'stockLedgerQuery', 'movementBranchName', 'movementActorName', 'movementReference', 'stockInSessionsQuery', 'stockActionImport',
-  'stockActionCatalog', 'stockActionCommit', 'sqlBinding', 'productDetailRule',
+  'stockMovedLater', 'stockLedgerQuery', 'movementBranchName', 'movementActorName', 'movementReference', 'stockInSessionsQuery',
+  'stockActionCatalog', 'stockActionCommit', 'sqlBinding', 'productDetailRule', 'stockSheetWritten', 'importRowsWritten', 'importSameFile', 'businessDateWindow',
   // P10-4: applyUnifiedStockAdd calls recomputeCatalogCost after every add
   // receipt so products.cost_price_usd tracks the distinct-cost mean across
   // active lots (owner ruling 2026-09-16). Real here for the same reason
@@ -174,13 +174,16 @@ function makeDb() {
       started_at TEXT, materialize_state_json TEXT, materialize_done INTEGER DEFAULT 0,
       processed_rows INTEGER DEFAULT 0, failed_rows INTEGER DEFAULT 0, warning_count INTEGER DEFAULT 0,
       summary_json TEXT, finished_at TEXT, cancel_requested INTEGER DEFAULT 0, updated_at TEXT,
-      lease_token TEXT, lease_expires_at TEXT, chunk_cursor INTEGER DEFAULT 0, chunk_state_json TEXT);
+      lease_token TEXT, lease_expires_at TEXT, chunk_cursor INTEGER DEFAULT 0, chunk_state_json TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP, created_by_id INTEGER);
     CREATE TABLE import_job_source_rows (job_id TEXT, sequence INTEGER, row_number INTEGER, data_json TEXT);
     CREATE TABLE import_job_rows (job_id TEXT, phase TEXT, row_number INTEGER, group_index INTEGER,
       action TEXT, identifier TEXT, result_json TEXT, PRIMARY KEY(job_id, phase, row_number));
     CREATE TABLE product_cost_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL,
       cost_usd REAL NOT NULL, cost_khr REAL, source TEXT NOT NULL, user_id INTEGER, user_name TEXT,
       baseline_batch_id INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, username TEXT);
+    CREATE TABLE audit_logs (id INTEGER PRIMARY KEY, action TEXT, details TEXT, created_at TEXT);
   `)
   sqlite.exec(fs.readFileSync(path.join(migrationsDir, '0056_import_stock_action_commits.sql'), 'utf8'))
   sqlite.exec(fs.readFileSync(path.join(migrationsDir, '0057_import_stock_action_guards.sql'), 'utf8'))
