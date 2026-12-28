@@ -106,6 +106,12 @@ check('a chat is joined to the page of the same account, keeps the name the owne
   const pairs = (items: SocialAccount[]) => website({ socialAccounts: items }).channels.map((channel) => [channel.pageHref.split('.').at(-1), channel.messageHref.split('.').at(-1)])
   assert.deepEqual(pairs([north, south, chatSouth, chatNorth]), [['north', 'north'], ['south', 'south']], 'all have one name: the account decides')
   assert.deepEqual(pairs([north, south, chatSouth]), [['north', ''], ['south', 'south']], 'a chat is never put under another account\'s page')
+  const share = page('share', 'facebook', 'https://www.facebook.com/share/1Eu', { name: 'leang.sales' })
+  const sales = page('sales', 'facebook', 'https://www.facebook.com/leang.sales', { name: 'Sales' })
+  const chatSales = chat('c-sales', 'messenger', 'https://m.me/leang.sales')
+  for (const list of [[share, sales, chatSales], [sales, share, chatSales]]) {
+    assert.equal(website({ socialAccounts: list }).channels.find((channel) => channel.messageHref)?.pageHref, 'https://www.facebook.com/leang.sales', 'a page named like another page\'s account does not take its chat')
+  }
   const moved = website({ socialAccounts: [page('a', 'facebook', 'https://www.facebook.com/leangnew'), chat('c', 'messenger', 'https://m.me/leangold')] })
   assert.deepEqual(rows(moved.channels), [['facebook', 'leangnew', 'https://www.facebook.com/leangnew', ''], ['messenger', 'leangold', '', 'https://m.me/leangold']], 'two different names are two accounts, also when they are the only two')
   const channel = website({ socialAccounts: [page('a', 'telegram', 'https://t.me/leang'), page('b', 'telegram', 'https://t.me/leang?direct')] })

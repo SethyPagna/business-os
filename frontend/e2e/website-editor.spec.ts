@@ -955,8 +955,13 @@ test.describe('Website Editor accounts: any number per app', () => {
   const accountRows = (page: Page) => pages(page).locator('[data-portal-account]')
   const facebookRows = (page: Page) => pages(page).locator('[data-portal-account="facebook"]')
   const addFacebook = async (page: Page, link: string, name: string) => {
-    await pages(page).getByRole('button', { name: 'Add', exact: true }).click()
-    await page.getByRole('button', { name: 'Facebook', exact: true }).or(page.getByRole('menuitem', { name: 'Facebook', exact: true })).first().click()
+    const choice = page.getByRole('button', { name: 'Facebook', exact: true }).or(page.getByRole('menuitem', { name: 'Facebook', exact: true })).first()
+    // The test tool scrolls the page itself before it presses; on a slow WebKit that press can land beside the button.
+    await expect(async () => {
+      await pages(page).getByRole('button', { name: 'Add', exact: true }).click({ timeout: 5_000 })
+      await expect(choice).toBeVisible({ timeout: 2_000 })
+    }).toPass({ timeout: 30_000 })
+    await choice.click()
     const row = facebookRows(page).last()
     await expect(row.getByLabel('Link or name: Facebook'), 'the new row waits for its link').toBeFocused()
     await row.getByLabel('Link or name: Facebook').fill(link)

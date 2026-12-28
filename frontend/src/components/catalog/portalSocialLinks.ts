@@ -370,9 +370,14 @@ export function buildPortalContactEntries(input: {
       const at = unmatched.findIndex(isFor)
       return at >= 0 ? unmatched.splice(at, 1)[0] : undefined
     }
-    const rows: Array<{ page?: PortalContactEntry; message?: PortalContactEntry }> = pages.map((page) => ({ page, message: takeMessage((candidate) => isSameAccount(page, candidate, ownerList)) }))
-    // Then by the name the owner gave both, and only after every page had its own account's chat.
-    if (ownerList) for (const row of rows) row.message ??= takeMessage((candidate) => hasSameTypedName(row.page!, candidate))
+    // The owner may name a page like another page's account, so the account both links name decides for every page before a typed name does.
+    const isSamePair = [
+      (page: PortalContactEntry, message: PortalContactEntry) => Boolean(accountName(page) && accountName(message)) && isSameAccount(page, message, ownerList),
+      (page: PortalContactEntry, message: PortalContactEntry) => isSameAccount(page, message, ownerList),
+      (page: PortalContactEntry, message: PortalContactEntry) => ownerList && hasSameTypedName(page, message),
+    ]
+    const rows: Array<{ page?: PortalContactEntry; message?: PortalContactEntry }> = pages.map((page) => ({ page }))
+    for (const isPair of isSamePair) for (const row of rows) row.message ??= takeMessage((candidate) => isPair(row.page!, candidate))
     const loosePages = rows.filter((row) => !row.message)
     // One page and one chat left over are the same shop. In the owner's list only when they are the app's only two and one of the links names no
     // account: two links that name different accounts are two accounts, and a chat with a name of its own is not hidden under a page.
