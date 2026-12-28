@@ -1077,8 +1077,8 @@ type LotLine = { batchId: number; scope: 'lot' | 'branch'; counted: number; seen
 // A plain line (countedQuantity / seenQuantity, as the older writer takes it) counts the product's branch total with no received-date lines: a submission may mix both kinds.
 // A count is one total per product (owner A203): a line may carry that total AND its received dates (`plain` beside `lots`), and the dates must then add up to it.
 type LotSubmissionLine = { productId: number; checked: boolean; note: string | null; lots: LotLine[]; plain?: { counted: number; seen: number | null } } & LineCause
-const LOT_SUBMISSION_LINE_KEYS = new Set(['productId', 'lots', 'checked', 'note', ...CAUSE_KEYS])
-const PLAIN_SUBMISSION_LINE_KEYS = new Set(['productId', 'countedQuantity', 'seenQuantity', 'checked', 'note', ...CAUSE_KEYS])
+const LOT_SUBMISSION_LINE_KEYS = new Set(['productId', 'lots', 'checked', 'note', 'stock_reason', ...CAUSE_KEYS])
+const PLAIN_SUBMISSION_LINE_KEYS = new Set(['productId', 'countedQuantity', 'seenQuantity', 'checked', 'note', 'stock_reason', ...CAUSE_KEYS])
 const LOT_LINE_KEYS = new Set(['batchId', 'scope', 'counted', 'seen'])
 /** The lines one product may carry (getPlanLimits.inventoryCheckLotLinesPerProduct): more received dates than that on one product is not a count of it. */
 function lotSubmissionLine(value: unknown, sighted: boolean, perProduct: number): LotSubmissionLine {
