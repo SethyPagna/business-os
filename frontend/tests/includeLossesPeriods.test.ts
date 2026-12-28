@@ -45,6 +45,11 @@ await page.press()
 assert.deepEqual(page.table(), off, 'off again: as it was')
 await page.close()
 
+// A day with nothing but goods that came back broken and have no recorded cost: the column names them, although it can only say $0.
+const uncosted = await open([ROWS[0], { ...day('2026-12-04', 0, 0, 0, 0), removal_loss_returned_usd: 0, removal_loss_returned_qty: 1, removal_loss_returned_unvalued_rows: 1 }])
+assert.ok(en.loss_returned in uncosted.table(), JSON.stringify(uncosted.table()))
+await uncosted.close()
+
 // A person who once chose only Sales and Revenue keeps that choice, and the switch still works on it.
 const chosen = await open(ROWS, { 'bos_table_columns_reports-periods-day-revenue': JSON.stringify(['tx_count', 'revenue_usd']), 'bos:ui:include-losses': '1' })
 assert.deepEqual(Object.keys(chosen.table()), ['Period', 'Sales', 'Revenue incl. losses'])

@@ -546,6 +546,7 @@ export function normalizeTotals(raw: unknown): ReportTotals | null {
     out.removal_loss_qty = num(r.removal_loss_qty)
     out.removal_loss_unvalued_rows = num(r.removal_loss_unvalued_rows)
     for (const k of LOSS_GROUP_KEYS) if (typeof r[k] === 'number') out[k] = round4(num(r[k]))
+    if (r.removal_loss_returned_unvalued_rows) out.removal_loss_returned_unvalued_rows = num(r.removal_loss_returned_unvalued_rows)
     out.revenue_after_losses_usd = round4(num(r.revenue_after_losses_usd))
     out.profit_after_losses_usd = round4(num(r.profit_after_losses_usd))
   }
