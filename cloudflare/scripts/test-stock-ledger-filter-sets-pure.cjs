@@ -201,6 +201,11 @@ MATRIX['wide supplier + dates'] = { supplierId: 71, startDate: '2026-10-02', end
 MATRIX['wide supplier + clock window'] = { supplierId: 71, startTime: '09:00', endTime: '18:00' }
 MATRIX['search + branch 2 + dates'] = { search: 'Fs ', branchId: 2, startDate: '2026-10-01', endDate: '2026-10-07' }
 MATRIX['search barcode + product'] = { search: '8802', productId: 9201 }
+// The lists take a choice of branches since release 45 (branchIds).
+MATRIX['wide supplier + chosen branch 2'] = { supplierId: 71, branchIds: [2] }
+MATRIX['wide supplier + chosen branches 1 and 2 + dates'] = { supplierId: 71, branchIds: [1, 2], startDate: '2026-10-02', endDate: '2026-10-06' }
+MATRIX['search + chosen branch 1'] = { search: 'Fs ', branchIds: [1] }
+MATRIX['search + supplier + chosen branches 1 and 2'] = { search: '8802', supplierId: 72, branchIds: [1, 2] }
 MATRIX['id and name-only lots + product'] = { supplierId: 72, productId: 9201 }
 MATRIX['one movement by id + search'] = { search: 'Fs ', movementId: 5 }
 const withViews = []

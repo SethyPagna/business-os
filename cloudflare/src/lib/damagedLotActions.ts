@@ -31,6 +31,7 @@ import type { D1Compat } from './db'
 import { incrementBatchStockStatement, type StockWriteStatement } from './productBatches'
 import { createDamagedLotStatement } from './returnsStock'
 import { resolveMovementCostSnapshot, type MovementCostPair } from './movementCostSnapshot'
+import type { RemovalKind } from './removalLosses'
 import { buildInClause, selectInChunks } from './sqlBinding'
 import {
   damagedLotReference,
@@ -81,12 +82,12 @@ export function allocateTaggedLots(lots: OpenTaggedLot[], quantity: number): { t
   return { takes, uncovered: remaining }
 }
 
-const MOVEMENT_SQL = `
+const movementSql = (withKind: boolean) => `
   INSERT INTO inventory_movements (product_id, product_name, branch_id, branch_name, movement_type, quantity,
-    unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, reference_id, user_id, user_name, created_at, batch_id)
+    unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, reference_id, user_id, user_name, created_at, batch_id${withKind ? ', removal_kind' : ''})
   VALUES (@productId, @productName, @branchId, @branchName, @movementType, @quantity,
     @unitCostUsd, @unitCostKhr, @totalCostUsd, @totalCostKhr,
-    @reason, @referenceId, @userId, @userName, CURRENT_TIMESTAMP, @batchId)
+    @reason, @referenceId, @userId, @userName, CURRENT_TIMESTAMP, @batchId${withKind ? ', @removalKind' : ''})
 `
 
 function movementStatement(input: {
@@ -100,10 +101,12 @@ function movementStatement(input: {
   reason: string
   referenceId: string | number | null
   batchId: number | null
+  /** Only a disposal is a loss; units held or restored have none. */
+  removalKind?: RemovalKind
   actor: TaggedLotActor
 }): StockWriteStatement {
   return {
-    sql: MOVEMENT_SQL,
+    sql: movementSql(input.removalKind !== undefined),
     params: {
       productId: input.productId,
       productName: input.productName,
@@ -117,6 +120,7 @@ function movementStatement(input: {
       userId: input.actor.userId ?? null,
       userName: input.actor.userName ?? null,
       batchId: input.batchId,
+      ...(input.removalKind === undefined ? {} : { removalKind: input.removalKind }),
     },
   }
 }
@@ -274,25 +278,29 @@ function singleBatchId(takes: TaggedLotTake[]): number | null {
  * held lots shrink and a write_off movement books the loss at the cost the
  * units were carried at. Sellable stock is deliberately NOT touched; these
  * units left it when they were held.
+ *
+ * One row per held lot, with that lot's own cost: a lot without a cost hides no
+ * other, and for goods from a return the row's reference names the lot that
+ * tells whether profit already carries it (removalLosses.ts).
  */
 export function planDisposeTagged(input: TaggedLotChangeInput): StockWriteStatement[] {
-  const quantity = takenQuantity(input.takes)
-  if (!(quantity > 0)) throw new Error('Disposed quantity must be positive')
+  if (!(takenQuantity(input.takes) > 0)) throw new Error('Disposed quantity must be positive')
   return [
     ...input.takes.flatMap((take) => takeLotStatements(take.lotId, take.quantity)),
-    movementStatement({
+    ...input.takes.map((take) => movementStatement({
       productId: input.productId,
       productName: input.productName,
       branchId: input.branchId,
       branchName: input.branchName,
       movementType: TAGGED_DISPOSAL_MOVEMENT_TYPE,
-      quantity,
-      cost: costForTakes(input),
+      removalKind: 'broken',
+      quantity: take.quantity,
+      cost: costForTakes({ ...input, takes: [take] }),
       reason: taggedReasonText(input.tag, input.reason),
-      referenceId: damagedLotReference(input.takes[0].lotId),
-      batchId: singleBatchId(input.takes),
+      referenceId: damagedLotReference(take.lotId),
+      batchId: take.batchId,
       actor: input.actor,
-    }),
+    })),
   ]
 }
 

@@ -26,7 +26,7 @@ const sell = (w, product, by) => w.stockWrite(() => {
   w.raw.prepare('UPDATE products SET stock_quantity=stock_quantity-? WHERE id=?').run([by, product])
   if (product === 130) w.raw.prepare('UPDATE branch_batch_stock SET quantity=quantity-? WHERE batch_id=1302 AND branch_id=?').run([by, BRANCH])
 })
-const body = (w, product, quantity, extra = {}) => ({ type: 'set', productId: product, branchId: BRANCH, quantity, reason: 'Shelf check', supplierName: 'Supplier', unitCostUsd: 2, client_request_id: w.rid('plainset'), ...extra })
+const body = (w, product, quantity, extra = {}) => ({ type: 'set', productId: product, branchId: BRANCH, quantity, reason: 'Shelf check', stock_reason: 'Correction', receivedDate: '2026-12-01', supplierName: 'Supplier', unitCostUsd: 2, client_request_id: w.rid('plainset'), ...extra })
 const post = (w, request) => w.call('admin', 'POST', '/api/inventory/adjust', request)
 /** Runs `interleave` just before each of the next `times` atomic batches that write stock: after the route's own reads, before its write. */
 const saleBeforeWrite = (w, interleave, times = 1) => {

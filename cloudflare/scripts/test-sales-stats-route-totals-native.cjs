@@ -272,9 +272,10 @@ async function main(){
         assert.equal(a.status,200);assert.equal(b.status,200);assert.notDeepEqual(a.body,b.body)
         change(included);let beforeWrites=0
         const newer=await call(after,f,url,ADMIN,{beforeBatch({main}){if(main){beforeWrites++;change(excluded)}}})
-        // The ids were read before the write and the batch after it: the second resolution sees the move, the read is repeated on the new cohort and answers it whole
-        // (a stale cohort here would answer a.body, the very mixture the bracket exists to refuse). The repeat runs the batch hook once more, so more than one write.
-        assert.ok(beforeWrites>=1);assert.deepEqual(newer.body,b.body);assert.deepEqual(newer.log.dataImage,b.log.dataImage)
+        // The ids were read before the write and the batch after it. A write to a sale or its lines raises the sale's revision: the read is repeated on the new cohort and answers
+        // it whole. A write to the customer alone changes no sale and no money: the answer is the whole one of the moment the sales were found.
+        const right=/^UPDATE customers /.test(sql)?a:b
+        assert.ok(beforeWrites>=1);assert.deepEqual(newer.body,right.body);assert.deepEqual(newer.log.dataImage,right.log.dataImage)
         change(included);let afterWrites=0
         const older=await call(after,f,url,ADMIN,{afterBatch({main}){if(main){afterWrites++;change(excluded)}}})
         // The write lands after the batch; the bracket cannot tell that from one before it, so the read repeats and answers the newer cohort: a coherent image either way.

@@ -25,8 +25,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -45,8 +45,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -79,8 +79,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -99,8 +99,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -161,8 +161,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "1e78f3de42e9",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "2b5ca24801eb",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "23284133534f",
@@ -209,8 +209,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "1e78f3de42e9",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "2b5ca24801eb",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "23284133534f",
@@ -231,8 +231,12 @@
    "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
   ],
   [
-   "88d815527646",
-   "SELECT matched_sale.id FROM sales matched_sale LEFT JOIN customers c ON c.id=matched_sale.customer_id WHERE 1="
+   "c465479bcdec",
+   "B| SELECT matched.id, COALESCE((SELECT v.revision FROM sale_write_revisions v WHERE v.sale_id = matched.id), 0"
+  ],
+  [
+   "996e0eccaba8",
+   "B| SELECT COALESCE((SELECT value FROM system_flags WHERE key='data_epoch'),'') || '|' || COALESCE((SELECT valu"
   ],
   [
    "51360b2bda23",
@@ -251,8 +255,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "dbf229da7f27",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "e9680320139d",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "1fd7ca28c329",
@@ -275,8 +279,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "dbf229da7f27",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "e9680320139d",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "1fd7ca28c329",
@@ -287,8 +291,8 @@
    "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
   ],
   [
-   "88d815527646",
-   "SELECT matched_sale.id FROM sales matched_sale LEFT JOIN customers c ON c.id=matched_sale.customer_id WHERE 1="
+   "52aec58c6a8e",
+   "SELECT COALESCE(SUM(v.revision), 0) AS revisions, COALESCE((SELECT value FROM system_flags WHERE key='data_epo"
   ]
  ],
  "sales-stats-stored-1d": [
@@ -317,8 +321,8 @@
    "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
   ],
   [
-   "5c62affa00d6",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "c8c3da5c1550",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "d6663d4f3d0f",
@@ -337,8 +341,8 @@
    "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
   ],
   [
-   "5c62affa00d6",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "c8c3da5c1550",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "d6663d4f3d0f",
@@ -363,7 +367,7 @@
    "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
   ],
   [
-   "9e6f4e019a33",
+   "a128e6389484",
    "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
   ],
   [
@@ -379,8 +383,8 @@
    "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -399,8 +403,8 @@
    "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -411,7 +415,7 @@
    "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
   ],
   [
-   "26bdfa6fa213",
+   "0d82151beeda",
    "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
   ]
  ],
@@ -429,7 +433,7 @@
    "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
   ],
   [
-   "9e6f4e019a33",
+   "a128e6389484",
    "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
   ],
   [
@@ -445,8 +449,8 @@
    "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -465,8 +469,8 @@
    "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -477,7 +481,7 @@
    "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
   ],
   [
-   "26bdfa6fa213",
+   "0d82151beeda",
    "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
   ]
  ],
@@ -495,7 +499,7 @@
    "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
   ],
   [
-   "9e6f4e019a33",
+   "a128e6389484",
    "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
   ],
   [
@@ -511,8 +515,8 @@
    "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -531,8 +535,8 @@
    "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -543,7 +547,7 @@
    "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
   ],
   [
-   "26bdfa6fa213",
+   "0d82151beeda",
    "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
   ]
  ],
@@ -561,7 +565,7 @@
    "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
   ],
   [
-   "9e6f4e019a33",
+   "a128e6389484",
    "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
   ],
   [
@@ -577,8 +581,8 @@
    "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -597,8 +601,8 @@
    "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -609,7 +613,7 @@
    "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
   ],
   [
-   "26bdfa6fa213",
+   "0d82151beeda",
    "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
   ]
  ],
@@ -627,7 +631,7 @@
    "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
   ],
   [
-   "9e6f4e019a33",
+   "a128e6389484",
    "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
   ],
   [
@@ -643,8 +647,8 @@
    "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -663,8 +667,8 @@
    "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -675,7 +679,7 @@
    "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
   ],
   [
-   "26bdfa6fa213",
+   "0d82151beeda",
    "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
   ]
  ],
@@ -693,7 +697,7 @@
    "SELECT key, value FROM system_flags WHERE key IN ('data_epoch', 'sales_daily_coverage', 'sales_daily_quarantin"
   ],
   [
-   "9e6f4e019a33",
+   "a128e6389484",
    "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
   ],
   [
@@ -709,8 +713,8 @@
    "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -729,8 +733,8 @@
    "SELECT s.id FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, '-1 day') AND"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -741,7 +745,7 @@
    "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
   ],
   [
-   "26bdfa6fa213",
+   "0d82151beeda",
    "SELECT 'd' AS k, t.business_date AS a0, t.state AS a1, t.claim_gen AS a2, CASE WHEN t.business_date IN (SELECT"
   ]
  ],
@@ -753,10 +757,6 @@
   [
    "9d58aa10b960",
    "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
-  ],
-  [
-   "0655a3775cfb",
-   "SELECT t.value AS table_name, p.name AS name FROM json_each(?1) t JOIN pragma_table_info(t.value) p ORDER BY t"
   ],
   [
    "51360b2bda23",
@@ -771,8 +771,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "5c62affa00d6",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "c8c3da5c1550",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "d6663d4f3d0f",
@@ -791,8 +791,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "5c62affa00d6",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "c8c3da5c1550",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "d6663d4f3d0f",
@@ -825,8 +825,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "5c62affa00d6",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "c8c3da5c1550",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "d6663d4f3d0f",
@@ -845,8 +845,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "5c62affa00d6",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "c8c3da5c1550",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "d6663d4f3d0f",
@@ -879,8 +879,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "5c62affa00d6",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "c8c3da5c1550",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "d6663d4f3d0f",
@@ -899,8 +899,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "5c62affa00d6",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "c8c3da5c1550",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "d6663d4f3d0f",
@@ -937,8 +937,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "5c62affa00d6",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "c8c3da5c1550",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "d6663d4f3d0f",
@@ -961,8 +961,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "5c62affa00d6",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "c8c3da5c1550",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "d6663d4f3d0f",
@@ -1023,8 +1023,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "5c62affa00d6",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "c8c3da5c1550",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "d6663d4f3d0f",
@@ -1071,8 +1071,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
-   "5c62affa00d6",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "c8c3da5c1550",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "d6663d4f3d0f",

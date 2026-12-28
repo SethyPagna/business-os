@@ -29,7 +29,7 @@ const check = (name, fn) => { fn(); passed += 1; console.log('PASS ' + name) }
 
 const totals = {
   revenue_usd: 100, cost_usd: 60, profit_usd: 40, cost_missing_snapshot_lines: 2, delivery_usd: 3, not_paid_owed_usd: 5, refund_usd: 1,
-  revenue_without_not_paid_usd: 95, profit_without_not_paid_usd: 37, removal_loss_usd: 4, revenue_after_losses_usd: 96, profit_after_losses_usd: 36, removal_loss_unvalued_rows: 1,
+  revenue_without_not_paid_usd: 95, profit_without_not_paid_usd: 37, removal_loss_usd: 4, removal_loss_broken_usd: 2, removal_loss_lost_usd: 1, removal_loss_unsorted_usd: 1, removal_loss_returned_usd: 3, revenue_after_losses_usd: 96, profit_after_losses_usd: 36, removal_loss_unvalued_qty: 3, removal_loss_unvalued_rows: 1,
 }
 const figures = composeShiftFigures({
   opening: { usd: 10, khr: 0 }, additionalCash: { usd: 0, khr: 0 }, counted: { usd: 120, khr: 0 }, totals,

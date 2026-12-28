@@ -1005,14 +1005,21 @@ export type ShiftFigures = {
    * movement window, so the row is omitted rather than printed as $0.00.
    */
   removal_loss_usd?: number
+  /** Its parts: broken, lost, and old removals nobody sorted. They add up to removal_loss_usd. */
+  removal_loss_broken_usd?: number
+  removal_loss_lost_usd?: number
+  removal_loss_unsorted_usd?: number
+  /** Broken goods from returns: profit already carries their cost. Beside the sum, never in it. */
+  removal_loss_returned_usd?: number
   /** Revenue and profit WITH the removal losses taken off. Absent together
    *  with removal_loss_usd. profit may be negative -- that is the loss view. */
   revenue_after_losses_usd?: number
   profit_after_losses_usd?: number
-  /** Of the removal-loss rows above, how many carried no cost anywhere --
-   *  the figure is understated by whatever they were worth (p5/losses, Sep
-   *  15 2026, owner: "i see the report says row removed has 1 no cost
-   *  price. this is impossible find issue and fix"). Never dropped. */
+  /** Of the removed units above, how many carried no cost anywhere, and the
+   *  rows that hold them -- the figure is understated by whatever they were
+   *  worth (p5/losses, Sep 15 2026, owner: "i see the report says row removed
+   *  has 1 no cost price. this is impossible find issue and fix"). Never dropped. */
+  removal_loss_unvalued_qty?: number
   removal_loss_unvalued_rows?: number
   /**
    * The two halves of the window's expenses, per currency:
@@ -1034,8 +1041,9 @@ export type ShiftFiguresInput = {
     delivery_usd?: unknown; not_paid_owed_usd?: unknown; refund_usd?: unknown
     revenue_without_not_paid_usd?: unknown; profit_without_not_paid_usd?: unknown
     removal_loss_usd?: unknown
+    removal_loss_broken_usd?: unknown; removal_loss_lost_usd?: unknown; removal_loss_unsorted_usd?: unknown; removal_loss_returned_usd?: unknown
     revenue_after_losses_usd?: unknown; profit_after_losses_usd?: unknown
-    removal_loss_unvalued_rows?: unknown
+    removal_loss_unvalued_qty?: unknown; removal_loss_unvalued_rows?: unknown
   } | null | undefined
   /** Every fee in the window. */
   expenses: Partial<ShiftMoney> | null | undefined
@@ -1044,6 +1052,8 @@ export type ShiftFiguresInput = {
   /** Courier payouts read off the sales rows, already guarded against a fee. */
   courier: Partial<ShiftMoney> | null | undefined
 }
+
+const LOSS_GROUP_KEYS = ['removal_loss_broken_usd', 'removal_loss_lost_usd', 'removal_loss_unsorted_usd', 'removal_loss_returned_usd'] as const
 
 /** The whole report arithmetic, pure. Every caller goes through this. */
 export function composeShiftFigures(input: ShiftFiguresInput): ShiftFigures {
@@ -1072,8 +1082,10 @@ export function composeShiftFigures(input: ShiftFiguresInput): ShiftFigures {
     // profit side: "including the losses" is allowed to be negative.
     ...(totals.removal_loss_usd === undefined ? {} : {
       removal_loss_usd: Math.max(0, round2(finite(totals.removal_loss_usd))),
+      ...Object.fromEntries(LOSS_GROUP_KEYS.filter((key) => totals[key] !== undefined).map((key) => [key, Math.max(0, round2(finite(totals[key])))])),
       revenue_after_losses_usd: round2(finite(totals.revenue_after_losses_usd)),
       profit_after_losses_usd: round2(finite(totals.profit_after_losses_usd)),
+      ...(totals.removal_loss_unvalued_qty === undefined ? {} : { removal_loss_unvalued_qty: Math.max(0, round2(finite(totals.removal_loss_unvalued_qty))) }),
       ...(totals.removal_loss_unvalued_rows === undefined ? {} : {
         removal_loss_unvalued_rows: Math.max(0, Math.round(finite(totals.removal_loss_unvalued_rows))),
       }),
@@ -1092,7 +1104,7 @@ export function composeShiftFigures(input: ShiftFiguresInput): ShiftFigures {
 /** The keys of ShiftFigures that are product cost, profit or removal loss (priced at cost): one switch with every other cost surface (owner, 17 Nov 2026). */
 export const SHIFT_FIGURE_COST_KEYS = [
   'cogs_usd', 'profit_usd', 'profit_without_not_paid_usd', 'cost_missing_snapshot_lines',
-  'removal_loss_usd', 'revenue_after_losses_usd', 'profit_after_losses_usd', 'removal_loss_unvalued_rows',
+  'removal_loss_usd', ...LOSS_GROUP_KEYS, 'revenue_after_losses_usd', 'profit_after_losses_usd', 'removal_loss_unvalued_qty', 'removal_loss_unvalued_rows',
 ] as const
 export type ShiftFiguresWithoutCosts = Omit<ShiftFigures, typeof SHIFT_FIGURE_COST_KEYS[number]>
 /**

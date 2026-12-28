@@ -1,5 +1,6 @@
 import type { Shift, ShiftAmendment } from '../../api/shiftTransport.ts'
 import { holdsCostViewGrant } from '../../utils/acquisitionCostAccess.ts'
+import { unitsWithoutCost } from '../../utils/lossUnits.ts'
 import { isAdminControlUser, type PermissionUser } from '../../utils/permissions.ts'
 
 function jsonRecord(raw: string): Record<string, unknown> {
@@ -172,12 +173,17 @@ export type ShiftFiguresShape = {
    * the rows are omitted rather than printed as $0.00.
    */
   removal_loss_usd?: number
+  removal_loss_broken_usd?: number
+  removal_loss_lost_usd?: number
+  removal_loss_unsorted_usd?: number
+  removal_loss_returned_usd?: number
   revenue_after_losses_usd?: number
   profit_after_losses_usd?: number
   /** Of the rows above, how many carried no cost anywhere -- the loss is
    *  understated by whatever they were worth (p5/losses, Sep 15 2026, owner:
    *  "i see the report says row removed has 1 no cost price. this is
    *  impossible find issue and fix"). Never dropped silently. */
+  removal_loss_unvalued_qty?: number
   removal_loss_unvalued_rows?: number
 }
 
@@ -204,7 +210,7 @@ export function shiftFiguresOf(shift: Shift): ShiftFiguresShape | null {
 
 const SHIFT_FIGURE_COST_KEYS = [
   'cogs_usd', 'profit_usd', 'profit_without_not_paid_usd', 'cost_missing_snapshot_lines',
-  'removal_loss_usd', 'revenue_after_losses_usd', 'profit_after_losses_usd', 'removal_loss_unvalued_rows',
+  'removal_loss_usd', 'removal_loss_broken_usd', 'removal_loss_lost_usd', 'removal_loss_unsorted_usd', 'removal_loss_returned_usd', 'revenue_after_losses_usd', 'profit_after_losses_usd', 'removal_loss_unvalued_rows',
 ] as const
 
 /**
@@ -386,7 +392,7 @@ export type ShiftFigureRow = {
   khr?: number
   hintKey?: string
   tone?: 'positive' | 'negative'
-  /** Set only on the removal-loss row when some of its rows had no
+  /** Set only on the removal-loss row: its units when some had no
    *  recorded cost -- rendered as a count, never silently dropped. */
   unvaluedCount?: number
 }
@@ -402,8 +408,11 @@ export function shiftFigureRows(figures: ShiftFiguresShape | null | undefined): 
   const losses: ShiftFigureRow[] = typeof figures.removal_loss_usd !== 'number' ? [] : [
     {
       key: 'rpt_removal_loss', usd: figures.removal_loss_usd, hintKey: 'rpt_hint_removal_loss',
-      ...(figures.removal_loss_unvalued_rows ? { unvaluedCount: figures.removal_loss_unvalued_rows } : {}),
+      ...(unitsWithoutCost(figures) ? { unvaluedCount: unitsWithoutCost(figures) } : {}),
     },
+    ...(typeof figures.removal_loss_broken_usd === 'number' ? [{ key: 'loss_broken', usd: figures.removal_loss_broken_usd }, { key: 'loss_lost', usd: figures.removal_loss_lost_usd ?? 0 }] : []),
+    ...(figures.removal_loss_unsorted_usd ? [{ key: 'loss_unsorted', usd: figures.removal_loss_unsorted_usd }] : []),
+    ...(figures.removal_loss_returned_usd ? [{ key: 'loss_returned', usd: figures.removal_loss_returned_usd }] : []),
     { key: 'rpt_revenue_after_losses', usd: figures.revenue_after_losses_usd ?? 0 },
     ...(typeof figures.profit_after_losses_usd === 'number' ? [{
       key: 'rpt_profit_after_losses',

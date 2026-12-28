@@ -38,7 +38,7 @@ Module._load = function(request, parent, isMain) {
     getProductSalesReport: async () => ({ rows: [{ product_id: 1, product_name: 'P', line_sales_usd: 20, ...productSensitive }], total_groups: 1,
       totals: { line_sales_usd: 20, ...productSensitive } }),
     getDeliveryContactTotals: async () => [{ ...courier }],
-    getBusinessSummaryPeriodRows: async () => [{ period: '2026-09-13', ...totals }],
+    getBusinessSummaryPeriodRows: async () => [{ period: '2026-09-13', tx_count: 1, ...totals }],
     getBusinessSummarySalesRows: async () => [{ id: 1, cursor_at: '2026-09-13 00:00:00', receipt_number: 'R1', revenue_usd: 20, net_revenue_usd: 21, delivery_usd: 2, ...saleSensitive }],
     readSalesReportSnapshot: async () => ({ sales: [{ id: 1 }], items: [], returns: [], returnItems: [] }),
     businessSummarySalesRowsFromSnapshot: () => [{ id: 1, cursor_at: '2026-09-13 00:00:00', receipt_number: 'R1', revenue_usd: 20, net_revenue_usd: 21, delivery_usd: 2, ...saleSensitive }],
@@ -63,7 +63,8 @@ const sensitiveTotals = [
   // five leave by the cost/profit door -- including revenue_after_losses_usd,
   // because revenue_usd itself stays visible and the pair would hand a
   // non-admin the loss (and therefore the cost) by subtraction.
-  'removal_loss_usd','removal_loss_qty','removal_loss_unvalued_rows',
+  'removal_loss_usd','removal_loss_qty','removal_loss_unvalued_qty','removal_loss_unvalued_rows',
+  'removal_loss_broken_usd','removal_loss_lost_qty','removal_loss_unsorted_usd','removal_loss_returned_usd','removal_loss_returned_qty',
   'revenue_after_losses_usd','profit_after_losses_usd',
   'money_precision_mode','money_complete','money_unknown_cost_lines','money_contributing_rows',
 ]
@@ -119,7 +120,9 @@ assert.equal(Object.hasOwn(admin, 'margin_pct'), true)
   const salesSource = fs.readFileSync(path.join(root, 'src', 'routes', 'sales.ts'), 'utf8')
   const start = salesSource.indexOf('export function gateSalesReportMoney')
   assert.ok(start > 0, 'gateSalesReportMoney still exists in routes/sales.ts')
-  const body = salesSource.slice(start, salesSource.indexOf('...publicRow}=row', start))
+  const end = salesSource.indexOf('...named}=row', start)
+  assert.ok(end > start, 'the end of the list of hidden keys')
+  const body = salesSource.slice(start, end)
   for (const key of ['removal_loss_usd', 'removal_loss_qty', 'removal_loss_unvalued_rows',
     'revenue_after_losses_usd', 'profit_after_losses_usd']) {
     assert.ok(new RegExp(`\\b${key}\\b`).test(body), `routes/sales.ts gateSalesReportMoney must also strip ${key} for non-admins`)

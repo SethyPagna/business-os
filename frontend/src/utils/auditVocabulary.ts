@@ -93,6 +93,10 @@ export const AUDIT_ACTION_LABELS: Record<string, [string, string]> = {
   stock_revert_repair: ['audit_stock_repair', 'Stock repaired'],
   branch_cutover_approved_fold: ['audit_branch_fold', 'Merged in the branch change'],
   branch_cutover_inactive_fold: ['audit_branch_fold', 'Merged in the branch change'],
+  // An administrator gave an old removal its Operation (cloudflare/src/lib/lossSorting.ts), took it back, or gave it again.
+  loss_sort: ['audit_old_losses_sorted', 'Old losses sorted'],
+  loss_sort_undo: ['undo', 'Undo'],
+  loss_sort_redo: ['redo', 'Redo'],
 }
 
 /**

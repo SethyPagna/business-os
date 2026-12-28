@@ -48,7 +48,7 @@ function kit(sourceEdits = {}) {
       const rj = await ic('admin', 'POST', `/sessions/${s.json.item.id}/approval/lines`, { productId: product, action: 'reject', requestId: w.rid('rj') }); assert.equal(rj.status, 200, JSON.stringify(rj.json))
       return s.json.item.id
     },
-    lotSet: async (product = 130) => { await sleep(4); return w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: product, branchId: 1, batchId: product * 10 + 1, quantity: 2, expectedLotQuantity: 3, reason: 'Physical count', client_request_id: 'inventory_set_' + w.rid('a') }) },
+    lotSet: async (product = 130) => { await sleep(4); return w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: product, branchId: 1, batchId: product * 10 + 1, quantity: 2, expectedLotQuantity: 3, reason: 'Physical count', stock_reason: 'Correction', client_request_id: 'inventory_set_' + w.rid('a') }) },
     undo: async (hid) => { await sleep(4); return w.call('admin', 'POST', `/api/action-history/${hid}/undo`, {}) },
     redo: async (hid) => { await sleep(4); return w.call('admin', 'POST', `/api/action-history/${hid}/redo`, {}) },
   }
@@ -256,7 +256,7 @@ async function r8aSeed1BetweenUndoRedo(k) {
   const { ids: [t], set } = await setWorld(k); assert.deepEqual(set.closed_tasks, [t])
   assert.equal((await k.undo(set.action_history_id)).status, 200); assert.equal(k.status(t).status, 'open')
   await sleep(4)
-  const other = await k.w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 130, branchId: 1, batchId: 1302, quantity: 6, expectedLotQuantity: 7, reason: 'Physical count', client_request_id: 'inventory_set_' + k.w.rid('o') })
+  const other = await k.w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 130, branchId: 1, batchId: 1302, quantity: 6, expectedLotQuantity: 7, reason: 'Physical count', stock_reason: 'Correction', client_request_id: 'inventory_set_' + k.w.rid('o') })
   assert.equal(other.status, 200, JSON.stringify(other.json)); assert.equal(other.json.issue_closed, false, 'the other date closes no difference: the first date is still off')
   const d = await k.redo(set.action_history_id); assert.equal(d.status, 200, JSON.stringify(d.json))
   assert.equal(setItem(k, set.operation_id).state, 'done', 'the Redo restored the count'); assert.equal(k.status(t).status, 'waiting')
@@ -269,13 +269,13 @@ const lastMovement = (k) => k.w.row('SELECT MAX(id) AS id FROM inventory_movemen
 /** F1 + M17-M19: a plain Set that makes the latest Differs match closes it and the task it completes; its Revert takes the count back (the task reopens) and the Revert of the Revert restores it. */
 async function plainSetCycle(k) {
   await sleep(4)
-  const earlier = await k.w.call('admin', 'POST', '/api/inventory/adjust', { productId: 110, branchId: 1, quantity: 1, type: 'remove', reason: 'damaged', client_request_id: 'inventory_remove_' + k.w.rid('e') }); assert.equal(earlier.status, 200, JSON.stringify(earlier.json)) // an earlier movement: the Set's count is keyed by ITS movement, not the oldest
+  const earlier = await k.w.call('admin', 'POST', '/api/inventory/adjust', { productId: 110, branchId: 1, quantity: 1, type: 'remove', reason: 'damaged', stock_reason: 'Broken', client_request_id: 'inventory_remove_' + k.w.rid('e') }); assert.equal(earlier.status, 200, JSON.stringify(earlier.json)) // an earlier movement: the Set's count is keyed by ITS movement, not the oldest
   await sleep(4)
   const s0 = await k.ic('emp1', 'POST', '/submissions', explained({ branchId: 1, requestId: k.w.rid('sub'), lines: [{ productId: 105, countedQuantity: 8, seenQuantity: 10 }] })); assert.equal(s0.status, 201, JSON.stringify(s0.json))
   const rj = await k.ic('admin', 'POST', `/sessions/${s0.json.item.id}/approval/lines`, { productId: 105, action: 'reject', requestId: k.w.rid('rj') }); assert.equal(rj.status, 200, JSON.stringify(rj.json))
   const t = await k.issue([105]), late = await k.issue([106])
   await sleep(4)
-  const set = await k.w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', productId: 105, branchId: 1, quantity: 8, reason: 'Physical count', client_request_id: 'inventory_set_' + k.w.rid('p') })
+  const set = await k.w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', productId: 105, branchId: 1, quantity: 8, reason: 'Physical count', stock_reason: 'Correction', client_request_id: 'inventory_set_' + k.w.rid('p') })
   assert.equal(set.status, 200, JSON.stringify(set.json)); assert.equal(set.json.issue_closed, true, 'the plain Set closed the difference'); assert.deepEqual(set.json.closed_tasks, [t])
   assert.equal(k.status(t).status, 'waiting')
   const mv = lastMovement(k)
@@ -286,7 +286,7 @@ async function plainSetCycle(k) {
   const redo = await k.w.call('admin', 'POST', `/api/inventory/movements/${mv2}/revert`, {}); assert.equal(redo.status, 200, JSON.stringify(redo.json))
   assert.equal(k.status(t).status, 'waiting', 'the Revert of the Revert closes the task again'); assert.equal(k.status(issue).status, 'open', 'at the original time: a task issued after the Set is not ticked'); assert.equal(k.status(late).status, 'open')
   // a plain Set that changes no difference closes nothing and its Revert reopens nothing
-  const plain = await k.w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', productId: 107, branchId: 1, quantity: 7, reason: 'Physical count', client_request_id: 'inventory_set_' + k.w.rid('p') })
+  const plain = await k.w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', productId: 107, branchId: 1, quantity: 7, reason: 'Physical count', stock_reason: 'Correction', client_request_id: 'inventory_set_' + k.w.rid('p') })
   assert.equal(plain.status, 200, JSON.stringify(plain.json)); assert.equal(plain.json.issue_closed, false)
 }
 
@@ -315,7 +315,7 @@ async function r8aPlainSetReplay(k) {
   const s0 = await k.ic('emp1', 'POST', '/submissions', explained({ branchId: 1, requestId: k.w.rid('sub'), lines: [{ productId: 108, countedQuantity: 8, seenQuantity: 10 }] })); assert.equal(s0.status, 201, JSON.stringify(s0.json))
   const rj = await k.ic('admin', 'POST', '/sessions/' + s0.json.item.id + '/approval/lines', { productId: 108, action: 'reject', requestId: k.w.rid('rj') }); assert.equal(rj.status, 200, JSON.stringify(rj.json))
   const t = await k.issue([108]); await sleep(4)
-  const body = { type: 'set', productId: 108, branchId: 1, quantity: 8, reason: 'Physical count', client_request_id: 'inventory_set_' + k.w.rid('p') }
+  const body = { type: 'set', productId: 108, branchId: 1, quantity: 8, reason: 'Physical count', stock_reason: 'Correction', client_request_id: 'inventory_set_' + k.w.rid('p') }
   const first = await k.w.call('admin', 'POST', '/api/inventory/adjust', body); assert.equal(first.status, 200, JSON.stringify(first.json))
   assert.equal(first.json.issue_closed, true); assert.deepEqual(first.json.closed_tasks, [t])
   const again = await k.w.call('admin', 'POST', '/api/inventory/adjust', body)

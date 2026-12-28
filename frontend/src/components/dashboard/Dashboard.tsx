@@ -38,6 +38,10 @@ import { getDashboardSaleLabel, getDashboardSaleTone } from './dashboardSaleStat
 import { finishDashboardStockAlertRequest, invalidateDashboardStockAlertRequest } from './dashboardStockAlertRequests.ts'
 import { dashboardRangeQuery, dashboardRangeLabel, type DashboardRangeQuery } from './dashboardRange.ts'
 import { stockAsOfText } from './stockAsOf.ts'
+import { chartPeriods } from './chartPeriods.ts'
+import { chartRowsWithLosses, lossCard, lossFiguresOf, lossLabels, profitChartLines, revenueChartLine, useIncludeLosses } from '../../utils/lossView.ts'
+import { unitsWithoutCost, withoutCostText } from '../../utils/lossUnits.ts'
+import IncludeLossesSwitch from '../shared/IncludeLossesSwitch.tsx'
 import { showsBranchComparison } from '../../utils/branchScope.ts'
 import { useBranchRows } from '../../utils/useBranchRows.ts'
 import { soleActiveBranch } from '../../utils/branchCollapse.ts'
@@ -226,6 +230,8 @@ interface DashboardAnalytics {
   periodReturns: DashboardMetricMap
   periodSupplierReturns: DashboardMetricMap
   periodData: DashboardPeriodRow[]
+  /** Stock losses per period, only for a person who may see cost. */
+  lossPeriods?: unknown
   byPayment: DashboardPaymentRow[]
   byBranch: DashboardBranchRow[]
   topProducts: DashboardProduct[]
@@ -294,7 +300,6 @@ function getErrorMessage(error: unknown, fallback: string): string {
 }
 
 const DASHBOARD_FILTER_STORAGE_PREFIX = 'bos_dashboard_filters:'
-const DASHBOARD_CHART_POINT_LIMIT = 180
 const DASHBOARD_SUMMARY_TIMEOUT_MS = 30000
 const DASHBOARD_ANALYTICS_TIMEOUT_MS = 30000
 const DASHBOARD_STARTUP_TIMEOUT_MS = 30000
@@ -468,17 +473,6 @@ function readDashboardFilterPrefs(storageKey: string): DashboardFilterPrefs {
   } catch {
     return todayDashboardFilterPrefs()
   }
-}
-
-function downsampleChartRows(rows: DashboardPeriodRow[] = [], limit = DASHBOARD_CHART_POINT_LIMIT): DashboardPeriodRow[] {
-  const list = Array.isArray(rows) ? rows.filter(Boolean) : []
-  if (list.length <= limit) return list
-  const step = Math.ceil(list.length / limit)
-  const sampled: DashboardPeriodRow[] = []
-  for (let index = 0; index < list.length; index += 1) {
-    if (index === 0 || index === list.length - 1 || index % step === 0) sampled.push(list[index])
-  }
-  return sampled
 }
 
 function normalizeDashboardRangeId(rangeId: unknown): DashboardRangeId | null {
@@ -1430,11 +1424,15 @@ export default function Dashboard() {
   // price at all -- the owner's own example ("i see the report says row
   // removed has 1 no cost price") -- must say so beside the figure rather
   // than silently reading as "every removal was accounted for".
-  const aRemovalUnvalued = Number(analytics?.totals?.removal_loss_unvalued_rows) || 0
+  const aRemovalUnvalued = unitsWithoutCost(analytics?.totals)
   const aRemovalLossLabel = aRemovalUnvalued > 0
-    ? `${fmtUSD(aRemovalLoss)} (${translateOr('rpt_note_removal_unvalued', '{count} removed row(s) had no recorded cost').replace('{count}', String(aRemovalUnvalued))})`
+    ? `${fmtUSD(aRemovalLoss)}, ${withoutCostText(aRemovalUnvalued, translateOr)}`
     : fmtUSD(aRemovalLoss)
   const aRevenueInclLosses = analytics?.totals?.revenue_after_losses_usd ?? (aRevenue - aRemovalLoss)
+  // Owner, 27 Dec 2026: one switch shows revenue and profit with the losses taken off, under their own names. The losses stand on their own either way.
+  const includeLosses = useIncludeLosses() && aHasLosses
+  const lossLabel = useMemo(() => lossLabels(translateOr), [translateOr])
+  const aLosses = useMemo(() => (aHasLosses ? lossFiguresOf(analytics?.totals) : null), [aHasLosses, analytics?.totals])
   const aPrevRevenue = analytics?.prevTotals?.revenue_usd || 0
   const aTxCount  = analytics?.totals?.tx_count || 0
   const aPrevTxCount = analytics?.prevTotals?.tx_count || 0
@@ -1492,10 +1490,10 @@ export default function Dashboard() {
   // Supplier loss is cost money: the Worker omits it for a non-admin, so the row shows the count, never a $0.00.
   const aHasSupplierLoss = aSeesCost && typeof analytics?.periodSupplierReturns?.loss_usd === 'number'
   const chartData = useMemo(
-    () => (analytics?.periodData || []).map((row) => normalizeDashboardGrossMetrics(row) as DashboardPeriodRow),
-    [analytics?.periodData],
+    () => chartRowsWithLosses((analytics?.periodData || []).map((row) => normalizeDashboardGrossMetrics(row) as DashboardPeriodRow), aSeesCost ? analytics?.lossPeriods : null, includeLosses),
+    [aSeesCost, analytics?.lossPeriods, analytics?.periodData, includeLosses],
   )
-  const chartRenderData = useMemo(() => downsampleChartRows(chartData), [chartData])
+  const chartRenderData = useMemo(() => chartPeriods(chartData), [chartData])
   const topList   = topMode === 'qty' ? (analytics?.topProductsQty || []) : (analytics?.topProducts || [])
   const dashboardBusyHours = useMemo(() => computeDashboardBusyHours(analytics), [analytics])
   const revenueFlowLabel = translateOr('revenue_flow', 'Revenue Flow')
@@ -1514,6 +1512,11 @@ export default function Dashboard() {
   const profitRevenueLabel = translateOr('revenue', 'Revenue', 'ចំណូល')
   const cogsLabel = translateOr('cogs', 'COGS', 'តម្លៃទំនិញដែលបានលក់')
   const estProfitLabel = translateOr('profit', 'Est. Profit', 'ប្រាក់ចំណេញ')
+  const profitLines = useMemo(
+    () => profitChartLines(chartData, includeLosses, { revenue: profitRevenueLabel, cogs: cogsLabel, profit: estProfitLabel }, translateOr),
+    [chartData, cogsLabel, estProfitLabel, includeLosses, profitRevenueLabel, translateOr],
+  )
+  const revenueLine = useMemo(() => revenueChartLine(chartData, includeLosses, netRevenueLabel, translateOr), [chartData, includeLosses, netRevenueLabel, translateOr])
   const stockValueFormulaText = translateOr('dashboard_formula_stock_value', 'Stock value = quantity on hand x unit cost')
   const revenueFormulaText = translateOr('dashboard_formula_revenue', 'Net revenue = Gross sales - Discounts - Refunds')
   const collectedFormulaText = translateOr('dashboard_formula_collected_total', 'Collected total = paid sales with tax and delivery + amounts paid on Not Paid sales − cash refunds')
@@ -1656,12 +1659,14 @@ export default function Dashboard() {
       info: `${translateOr('dash_info_revenue', "Money actually kept from sales in this period: gross sales, minus discounts and refunds.")}
 
 ${buildEquation({ key: 'revenue_short', fallback: 'Revenue', usd: aRevenue }, revenueTerms(aFormulaTotals), fmtUSD, translateOr)}`,
-      label: translateOr('revenue', 'Revenue'),
-      value: fmtUSD(aRevenue),
-      sub: aShowPaidOnly ? `${revenuePaidOnlyLabel} ${fmtUSD(aRevenuePaidOnly)}`
+      label: includeLosses ? lossLabel.revenue : translateOr('revenue', 'Revenue'),
+      value: fmtUSD(includeLosses ? aRevenueInclLosses : aRevenue),
+      sub: includeLosses ? `${translateOr('revenue', 'Revenue')} ${fmtUSD(aRevenue)}`
+        : aShowPaidOnly ? `${revenuePaidOnlyLabel} ${fmtUSD(aRevenuePaidOnly)}`
         : aGrossSales !== aRevenue ? `${grossShortLabel} ${fmtUSD(aGrossSales)}` : `${translateOr('net_revenue', 'Net revenue')} ${fmtUSD(aRevenue)}`,
       color: 'text-green-600',
-      trend: calcTrend(aRevenue, aPrevRevenue),
+      // The period before is read without its losses: no comparison while they are taken off here.
+      trend: includeLosses ? null : calcTrend(aRevenue, aPrevRevenue),
       // Slimmed (user, Aug 29 -- "too many folded stats inside, i want it
       // less"): the core money-in story only. COGS + Gross profit live in
       // the Profit card; the delivery lines moved to their own outer
@@ -1724,10 +1729,10 @@ ${buildEquation({ key: 'revenue_short', fallback: 'Revenue', usd: aRevenue }, re
 
 ${buildEquation(aProfitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback: 'Profit (excl. delivery)', usd: aProfit } : { key: 'gross_profit', fallback: 'Gross profit', usd: aProfit }, profitTerms({ ...aFormulaTotals, profit_excludes_delivery: aProfitExclDelivery }), fmtUSD, translateOr)}
 ${translateOr('profit_margin', 'Margin')} = ${translateOr('gross_profit', 'Profit')} ÷ ${translateOr('revenue_short', 'Revenue')} = ${aRevenue > 0 ? ((aProfit / aRevenue) * 100).toFixed(2) : '0.00'}%`,
-      label: aProfitExclDelivery ? translateOr('rpt_profit_excl_delivery', 'Profit (excl. delivery)') : translateOr('gross_profit', 'Gross Profit'),
-      value: fmtUSD(aProfit),
-      color: aProfit >= 0 ? 'text-blue-600' : 'text-red-600',
-      sub: aRevenue > 0 ? `${((aProfit / aRevenue) * 100).toFixed(1)}% ${marginShortLabel}` : '',
+      label: includeLosses ? lossLabel.profit : aProfitExclDelivery ? translateOr('rpt_profit_excl_delivery', 'Profit (excl. delivery)') : translateOr('gross_profit', 'Gross Profit'),
+      value: fmtUSD(includeLosses ? aProfitInclLosses : aProfit),
+      color: (includeLosses ? aProfitInclLosses : aProfit) >= 0 ? 'text-blue-600' : 'text-red-600',
+      sub: includeLosses ? `${aProfitExclDelivery ? translateOr('rpt_profit_excl_delivery', 'Profit (excl. delivery)') : translateOr('gross_profit', 'Gross profit')} ${fmtUSD(aProfit)}` : aRevenue > 0 ? `${((aProfit / aRevenue) * 100).toFixed(1)}% ${marginShortLabel}` : '',
       // Evened out (user, Aug 29): dropped the duplicate "Revenue" line (it
       // headlines its own card) -- the profit formula's own parts remain.
       details: [
@@ -1748,6 +1753,12 @@ ${translateOr('profit_margin', 'Margin')} = ${translateOr('gross_profit', 'Profi
         ] : []),
       ],
     }] : []),
+    ...(aLosses ? [lossCard(aLosses, { revenueUsd: aRevenueInclLosses, profitUsd: aProfitInclLosses }, translateOr, fmtUSD)].map(({ hint, ...card }) => ({
+      id: 'losses',
+      info: hint,
+      color: aLosses.usd > 0 ? 'text-amber-600' : 'text-gray-500',
+      ...card,
+    })) : []),
     {
       id: 'transactions',
       info: translateOr('dash_info_transactions', "How many completed sales happened in this period."),
@@ -1834,6 +1845,13 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
     aDiscountRate,
     aAvgStockValue,
     aHasStockValue,
+    aLosses,
+    aHasLosses,
+    aRemovalLossLabel,
+    aRevenueInclLosses,
+    aProfitInclLosses,
+    includeLosses,
+    lossLabel,
     aCost,
     aDelivery,
     aDiscounts,
@@ -1910,10 +1928,12 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
     periodKpis,
     periodShort,
     profitLabel: t('profit') || 'Profit',
+    profitLines,
     rangeLabel,
     refundsLabel,
     revenueExampleText,
     revenueFormulaText,
+    revenueLine,
     summary,
     topList,
     topMode,
@@ -1933,10 +1953,12 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
     outOfStockCount,
     periodKpis,
     periodShort,
+    profitLines,
     rangeLabel,
     refundsLabel,
     revenueExampleText,
     revenueFormulaText,
+    revenueLine,
     summary,
     t,
     topList,
@@ -2079,6 +2101,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
           continuous
           loading={analyticsPending}
           summary={stockAsOfLine}
+          cardsControl={aHasLosses ? <IncludeLossesSwitch tr={translateOr} /> : null}
           rangeActions={hasPermission('dashboard_export') ? (
             <button
               type="button"
@@ -2147,6 +2170,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
                 </RailChip>
               ))}
             </ChipRail>
+            {aHasLosses && chartMode !== 'volume' ? <IncludeLossesSwitch tr={translateOr} className="self-end sm:self-auto" /> : null}
           </div>
           {/* P11-15: this wrapper (and each branch's chart sub-wrapper below)
               is flex-1 so the plot grows to fill whatever height the
@@ -2165,27 +2189,27 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
                   <LineChart data={chartRenderData} lines={[
                     { key:'gross_sales_usd', color:'#0891b2', label: grossSalesLabel },
                     { key:'refund_usd', color:'#f97316', label: refundsLabel },
-                    { key:'revenue_usd', color:'#2563eb', label: netRevenueLabel },
+                    revenueLine,
                   ]} />
                 </Suspense>
               </div>
               <div className="compact-analytics-legend mt-1.5 flex flex-nowrap items-center gap-1 overflow-x-auto">
                 <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-cyan-600"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{grossSalesLabel}</span></div>
                 <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-orange-500"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{refundsLabel}</span></div>
-                <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-blue-600"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{netRevenueLabel}</span></div>
+                <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-blue-600"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{revenueLine.label}</span></div>
               </div>
             </>
           ) : chartMode === 'profit' ? (
             <>
               <div className="flex-1 min-h-[13rem]">
                 <Suspense fallback={<ChartFallback />}>
-                  <LineChart data={chartRenderData} lines={[{ key:'revenue_usd', color:'#2563eb', label: profitRevenueLabel },{ key:'cost_usd', color:'#dc2626', label: cogsLabel },{ key:'profit_usd', color:'#16a34a', label: estProfitLabel }]} />
+                  <LineChart data={chartRenderData} lines={profitLines} />
                 </Suspense>
               </div>
               <div className="compact-analytics-legend mt-1.5 flex flex-nowrap items-center gap-1 overflow-x-auto">
-                <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-blue-600"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{profitRevenueLabel}</span></div>
-                <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-red-600"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{cogsLabel}</span></div>
-                <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-green-600"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{estProfitLabel}</span></div>
+                {profitLines.map((line) => (
+                  <div key={line.key} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full" style={{ background: line.color }} /><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{line.label}</span></div>
+                ))}
               </div>
             </>
           ) : (

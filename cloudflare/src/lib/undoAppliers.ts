@@ -1,6 +1,7 @@
 import { productStockGuardError } from './productStockGuard'
 import { executeStockTransaction } from './stockTransaction'
 import type { ProductNotes } from './removedProducts'
+import type { LossKind } from './removalLosses'
 import type { Env } from '../index'
 import type { SessionUser } from './auth'
 // Type-only on purpose: dozens of test loaders stub this module's relative
@@ -360,6 +361,8 @@ export interface MergeReversal {
   // What the fold did with the discarded row's stock. Absent on snapshots
   // written before the choice existed -- those were all 'merge'.
   stockDisposition?: MergeStockDisposition
+  /** WRITE-OFF only: what the person said it was. Absent on merges from before the choice existed: their redo books no loss, as the merge did. */
+  removal?: MergeRemoval
   // WRITE-OFF only: the discarded row's lots, deactivated in place with their
   // per-branch stock cleared. Undo reactivates each and re-inserts the stock.
   writtenOffBatches?: Array<{
@@ -550,6 +553,9 @@ async function mergeReplayImagesFromSnapshot(
 // There is deliberately no third, silent path: a caller that supplies neither
 // for a stocked row is rejected (see routes/products.ts's merge endpoint).
 export type MergeStockDisposition = 'merge' | 'write_off'
+
+/** What stock a merge writes off is, from the reason a person chose (stockKindRule.ts): a loss, null when nobody has said which one. A redo books the same one. */
+export type MergeRemoval = { kind: LossKind | null; note: string }
 
 // The Resolve grid's Keep merge (owner N1/N4, 23 Sep 2026): the kept product
 // keeps its name and barcode, and a permitted reviewer's chosen cost replaces
@@ -794,6 +800,7 @@ export type MergeFoldFn = (
   economicsOverride?: ProductMergeEconomics,
   keeperChoice?: ProductMergeKeeperChoice,
   reviewReplay?: { outcome: MergeCostOutcome; operationId: string; generation: number; guards: AtomicMergeStatement[]; complete: (reversal: MergeReversal) => AtomicMergeStatement[] },
+  removal?: MergeRemoval,
 ) => Promise<{ reversal: MergeReversal }>
 
 let mergeFoldFn: MergeFoldFn | null = null
@@ -935,7 +942,7 @@ function mergeFingerprintReads(reversals: MergeReversal[], lockAllBatchMetadata 
       reads.push({
         key: `adjustments:${reversalIndex}:marker`,
         sql: `SELECT * FROM inventory_movements
-              WHERE product_id=? AND movement_type='adjustment'
+              WHERE product_id=? AND movement_type IN ('adjustment','write_off')
                 AND instr(COALESCE(reason, ''), ?) > 0`,
         // The merge marker is literal data. D1 rejects some long LIKE patterns,
         // while instr preserves the intended contains check without wildcard parsing.
@@ -2529,7 +2536,7 @@ async function buildMergeReversalStatements(env: Env, r: MergeReversal, canChang
   } else if (r.adjustmentMovementMarker) {
     stmts.push({
       sql: `DELETE FROM inventory_movements
-            WHERE product_id=@keeperId AND movement_type='adjustment'
+            WHERE product_id=@keeperId AND movement_type IN ('adjustment','write_off')
               AND instr(COALESCE(reason, ''), @marker) > 0`,
       params: { keeperId, marker: String(r.adjustmentMovementMarker) },
     })
@@ -2742,6 +2749,8 @@ async function redoBulkMergeFolds(
       r.stockDisposition === 'write_off' ? 'write_off' : 'merge',
       economicsOverride,
       r.keeperChoice,
+      undefined,
+      r.removal,
     )
     preserveBulkClusterPlan(r, one)
     fresh.push(one)
@@ -4010,7 +4019,7 @@ async function replayMergeCostReview(payload: Record<string, unknown>, ctx: Undo
         { outcome, operationId: String(reversal.operationId), generation: generation + 1, guards, complete: fresh => {
           preserveBulkClusterPlan(reversal, fresh)
           return complete({ ...fresh, fingerprintPending: true })
-        } })
+        } }, reversal.removal)
       await reconcile()
     }
   }
@@ -4050,6 +4059,15 @@ const APPLIERS: Record<string, UndoApplierDef> = {
       if (!ctx.user || !ctx.historyId) throw new UndoConflictError('Stock correction history context is required.')
       const { replayStockClear } = await import('./stockClear')
       await replayStockClear(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload)
+    },
+  },
+  // Sorting of old losses (lib/lossSorting.ts): 'all' is the administrator's right, checked again inside the replay.
+  'loss.sort': {
+    permission: 'all',
+    run: async (payload, ctx) => {
+      if (!ctx.user || !ctx.historyId) throw new UndoConflictError('Loss sorting history context is required.')
+      const { replayLossSorting } = await import('./lossSorting')
+      await replayLossSorting(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload)
     },
   },
   // Scoped Set (lib/stockLotAdjustment.ts): the server moves exactly the
@@ -4476,6 +4494,8 @@ const APPLIERS: Record<string, UndoApplierDef> = {
           reversal.stockDisposition === 'write_off' ? 'write_off' : 'merge',
           economicsOverride,
           reversal.keeperChoice,
+          undefined,
+          reversal.removal,
         )
         preserveBulkClusterPlan(reversal, fresh)
         await executeStockTransaction(db, [{ sql: 'UPDATE products SET stock_quantity = (SELECT COALESCE(SUM(quantity), 0) FROM branch_stock WHERE product_id = @id), updated_at = CURRENT_TIMESTAMP WHERE id = @id', params: { id: keeperId } }], 'retry')
