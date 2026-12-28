@@ -3424,6 +3424,7 @@ export async function planInventoryImportReceiptGroups(
   results: ImportRowResult[],
   rowGuardStatement: (rowNumber: number) => { sql: string; params: Record<string, unknown> },
   noteActor?: { id: number | null; name: string | null },
+  jobId?: string,
 ): Promise<Array<Array<{ sql: string; params: Record<string, unknown> }>>> {
   if (!results.length) return []
   type Lot = ReceiptLotCandidate & { received_cost_usd: number | null }
@@ -3458,7 +3459,9 @@ export async function planInventoryImportReceiptGroups(
     const cost = data.unit_cost_usd == null ? null : Number(data.unit_cost_usd)
     const refusal = inventoryReceiptCostRefusal(cost, data.free_goods === true)
     if (refusal) throw new Error(refusal)
-    const target = resolveReceiptLotTarget(lots, receivedDate, cost, baselines.get(productId) || 0)
+    // One file is one purchase of a day: it joins no other delivery's received date (owner, 27 Dec 2026).
+    const target = resolveReceiptLotTarget(lots, receivedDate, cost, baselines.get(productId) || 0, null,
+      jobId ? { time: `import:${jobId}:${receivedDate}`, supplierName: String(data.supplier_name || data.supplier || '') } : null)
     const existing = lots.find(lot => lot.id === target.existingBatchId)
     const reservedBatchId = existing ? undefined : ++nextId
     const plan = planReceiveBatchStock({
@@ -8200,7 +8203,8 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
               const receiptTotalCostUsd = receiptUnitCostUsd == null ? null : multiplyMoney4(receiptUnitCostUsd, Number(d.stock_quantity))
               const productId = Number(r.existingId)
               const plannedLots = receiptLots.get(productId) || []
-              const target = resolveReceiptLotTarget(plannedLots, String(d.received_date), receiptUnitCostUsd, receiptBaselines.get(productId) || 0)
+              const target = resolveReceiptLotTarget(plannedLots, String(d.received_date), receiptUnitCostUsd, receiptBaselines.get(productId) || 0, null,
+                { time: `import:${jobId}:${d.received_date}`, supplierName: str(d.supplier) })
               const matchedBatch = plannedLots.find(lot => lot.id === target.existingBatchId)
               group.push({
                 sql: `SELECT CASE WHEN
@@ -8535,7 +8539,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
     } else if (job.type === 'inventory') {
       const receiptRows = actionable.filter(row => (row.data as Record<string, unknown>).inventory_receipt_plan_version === INVENTORY_RECEIPT_PLAN_VERSION
         && !appliedRowGuards.has(`row:${row.rowNumber}`))
-      guardedGroups.push(...await planInventoryImportReceiptGroups(db, receiptRows, rowGuardStatement, importCostActor))
+      guardedGroups.push(...await planInventoryImportReceiptGroups(db, receiptRows, rowGuardStatement, importCostActor, jobId))
       // Remove / Set / legacy rows: each row's redelivery guard and movement in
       // the same atomic group as the lot, branch and product writes, planned
       // above (planInventoryImportStockGroups). A guarded row composes nothing.
