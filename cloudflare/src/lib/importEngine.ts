@@ -1750,7 +1750,7 @@ type ContactCell = 'missing' | 'empty' | 'filled'
  */
 function mergeContactRow(
   base: Record<string, unknown>, data: Record<string, unknown>, row: ParsedCsvRow, state: ImportedContactState, mode: ContactOptionMode,
-  policy: { conflictMode: ContactConflictMode; fieldRules: Record<string, unknown> }, mayEmpty: (field: string) => boolean, laterRow = false,
+  policy: { conflictMode: ContactConflictMode; fieldRules: Record<string, unknown> }, mayEmpty: (field: string, values?: number) => boolean, laterRow = false,
 ): { merged: Record<string, unknown>; tooMany: number } {
   // Emptying a saved value takes the person's word for exactly that field (contactValuesToEmpty).
   const settle = (key: string, saved: unknown, value: unknown) => (!str(value) && str(saved) && !mayEmpty(key) ? saved : value)
@@ -1773,8 +1773,11 @@ function mergeContactRow(
     merged.address = saved && same([saved, ...savedOthers], state.options) ? base.address
       : resolveContactFieldValue('address', base.address, data.address, 'filled', setRule, defaultRule)
     if (merged.address !== data.address) return { merged, tooMany: 0 }
-    const fewer = (['label', 'name', 'phone', 'email', 'address', 'area'] as const).some((part) => others.filter((option) => option[part]).length < savedOthers.filter((option) => option[part]).length)
-    if (emptiedContactFields(base, { ...base, address: storeContactOptions([first, ...others]) }, mode).some((field) => !mayEmpty(field)) || (fewer && !mayEmpty('contact_options'))) {
+    // What the set has fewer of. Its first option and the address of a delivery contact are counted by name (emptiedContactFields), all but the label.
+    const has = (options: NormalizedContactOption[], part: keyof NormalizedContactOption) => options.filter((option) => option[part] && !(mode === 'area' && isDeliveryAddressOption(option))).length
+    const fewer = (['name', 'phone', 'email', 'address', 'area'] as const).reduce((sum, part) => sum + Math.max(0, has(savedOthers, part) - has(others, part)),
+      Math.max(0, has([...(saved ? [saved] : []), ...savedOthers], 'label') - has(state.options, 'label')))
+    if (emptiedContactFields(base, { ...base, address: storeContactOptions([first, ...others]) }, mode).some((field) => !mayEmpty(field)) || (fewer && !mayEmpty('contact_options', fewer))) {
       // The set is not taken, so neither is the number, email or area that came from it: only what the columns of the file say.
       merged.address = base.address
       for (const key of ['phone', 'email', 'area', 'contact_person']) {
@@ -1892,7 +1895,7 @@ function contactOptionsRefusal(count: number, row: ParsedCsvRow, mode: ContactOp
     : { action: 'error', code: 'contact_options_too_many', message: `With this row the contact would have ${count} options. There is room for ${limit}. Remove some from the row.`, params: { count, limit } }
 }
 
-/** The values of a contact that are there in `before` and gone in `after`, named as a person knows them. (Its extra options: mergeContactRow asks for them part by part.) */
+/** The values of a contact that are there in `before` and gone in `after`, each by the name of its field, so two numbers are 'phone' twice. (Its extra options: mergeContactRow asks for them part by part.) */
 function emptiedContactFields(before: Record<string, unknown>, after: Record<string, unknown>, mode: ContactOptionMode): string[] {
   // A value can stand in the contact's own column and in its first option: gone from one of the two is gone.
   const values = (record: Record<string, unknown>): Record<string, unknown[]> => {
@@ -1903,7 +1906,10 @@ function emptiedContactFields(before: Record<string, unknown>, after: Record<str
     }
   }
   const [was, is] = [values(before), values(after)]
-  return Object.keys(was).filter((field) => was[field].some((value, index) => str(value) && !str(is[field][index])))
+  return Object.keys(was).flatMap((field) => {
+    const gone = was[field].filter((value, index) => str(value) && !str(is[field][index]))
+    return [...new Set(gone.map((value) => (field === 'phone' && canonicalizePhone(value)) || str(value)))].map(() => field)
+  })
 }
 
 const EMPTIED_ROWS_SHOWN = 50
@@ -2956,10 +2962,10 @@ export async function classifyContacts(
 ): Promise<ImportRowResult[]> {
   const contactMode = table === 'delivery_contacts' ? 'area' : 'address'
   // A contact that was changed after the list was made keeps its values: nobody was asked about the new ones.
-  const optionsAsked = new Set<number>()
-  const mayEmpty = (rowNumber: number, record: { id: number; updated_at?: unknown }) => (field: string) => {
+  const optionsAsked = new Map<number, number>()
+  const mayEmpty = (rowNumber: number, record: { id: number; updated_at?: unknown }) => (field: string, values = 1) => {
     if (!confirmed) {
-      if (field === 'contact_options') optionsAsked.add(rowNumber)
+      if (field === 'contact_options') optionsAsked.set(rowNumber, (optionsAsked.get(rowNumber) ?? 0) + values)
       return true
     }
     const yes = confirmed.get(rowNumber)
@@ -3491,7 +3497,7 @@ export async function classifyContacts(
     if (result.action !== 'update' || result.existingId == null) continue
     const record = existingById.get(Number(result.existingId))
     if (!record) continue
-    const emptied = [...emptiedContactFields(record, result.data as Record<string, unknown>, contactMode), ...(optionsAsked.has(result.rowNumber) ? ['contact_options'] : [])]
+    const emptied = [...emptiedContactFields(record, result.data as Record<string, unknown>, contactMode), ...Array.from({ length: optionsAsked.get(result.rowNumber) ?? 0 }, () => 'contact_options')]
     if (emptied.length) result.emptied = emptied
     if (!contactImportUpdateIsNoop(table, record, result.data as Record<string, unknown>)) continue
     // A membership number that belongs to a differently named record asks the reviewer to confirm it is the same person: that stays visible as an update.

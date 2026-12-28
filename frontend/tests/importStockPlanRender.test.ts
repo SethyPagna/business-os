@@ -74,7 +74,7 @@ for (const language of ['en', 'km'] as const) {
   // A contact file: saved values its empty cells would empty, by row and field, and the two answers.
   const words = (key: string, values: Record<string, string>) => packs[language][key].replace(/\{(\w+)\}/g, (_token: string, name: string) => values[name])
   const drawEmpty = (answer: string) => renderToStaticMarkup(React.createElement(ImportEmptyCells, {
-    emptied: { values: 75, contacts: 60, list: 'a', rows: [{ row: 3, name: 'Mina', fields: ['email', 'address', 'contact_options'] }] }, answer, onAnswer: () => {}, t: (key: string) => packs[language][key],
+    emptied: { values: 75, contacts: 60, list: 'a', rows: [{ row: 3, name: 'Mina', fields: ['email', 'address', 'contact_options', 'contact_options'] }] }, answer, onAnswer: () => {}, t: (key: string) => packs[language][key],
   })).replace(/<!-- -->/g, '')
   const empties = drawEmpty('keep')
   assert.ok(empties.includes(words('import_empty_cells_title', { values: '75', contacts: '60' })) && empties.includes(`3 · Mina · ${['email', 'address', 'resolve_contact_options'].map((key) => packs[language][key]).join(', ')}`), empties)

@@ -96,7 +96,8 @@ for (const type of TYPES) {
     assert.deepEqual(optionsOf(contact(w, type), type), [OWN, OFFICE, ['Third', null, '012 700 003', 'Second street 3']])
     const id = await s.imports.prepare(file(type, [{ ...me, contact_label_1: 'Office', contact_name_1: '', ...Object.fromEntries(['label', 'phone', HOME[type]].map((part) => [`contact_${part}_2`, ''])) }]))
     const { emptied } = (await s.call('GET', `/api/import-jobs/${id}/review?page=1`)).json
-    assert.deepEqual([emptied?.values, emptied?.rows[0].fields], [1, ['contact_options']])
+    // Each value that would go is counted: Rith, Third, its number and its street.
+    assert.deepEqual([emptied?.values, emptied?.rows[0].fields], [4, Array(4).fill('contact_options')])
     assert.equal((await s.imports.approve(id, await yes(s, id))).status, 200)
     assert.deepEqual(optionsOf(contact(w, type), type), [OWN, ['Office', null, '012 700 002', 'Office street 2']])
   }
@@ -105,8 +106,23 @@ for (const type of TYPES) {
     const before = contact(w, type)
     const set = JSON.stringify([option(type, 'Home', null, '012 700 001', 'Set street', 'set@example.test')])
     const id = await s.imports.prepare(file(type, [{ ...me, notes: 'New note', contact_options: set }]))
+    // Office, Rith, two numbers, one street, Second, and one email where there is one.
+    const asked = (await s.call('GET', `/api/import-jobs/${id}/review?page=1`)).json.emptied
+    assert.equal(asked?.values, type === 'delivery_contacts' ? 6 : 7)
     assert.equal((await s.imports.approve(id, { empty_cells: 'keep' })).status, 200)
     assert.deepEqual({ ...contact(w, type), updated_at: 0 }, { ...before, notes: 'New note', updated_at: 0 })
+    const next = await s.imports.prepare(file(type, [{ ...me, notes: 'Newer note', contact_options: set }]))
+    assert.equal((await s.imports.approve(next, await yes(s, next))).status, 200)
+    assert.deepEqual(optionsOf(contact(w, type), type), [['Home', null, '012 700 001', 'Set street']])
+  }
+  cases[`${type}: two numbers that would go are two values, one number written twice is one`] = async (s, w) => {
+    save(w, type, person, [{ ...own, phone: '012700001' }, office])
+    save(w, type, { ...person, id: 9002, name: 'Vanna Kept', phone: '012 700 011' }, [{ ...second, phone: '012 700 012' }])
+    const home = (name) => ({ name, phone: '', notes: '', contact_options: JSON.stringify([option(type, 'Home', null, null, 'Set street')]) })
+    const id = await s.imports.prepare(file(type, [home('Mina Kept'), home('Vanna Kept')]))
+    await s.call('PATCH', `/api/import-jobs/${id}/decisions`, { decisions: { 2: { action: 'apply', target_existing_id: 9001 }, 3: { action: 'apply', target_existing_id: 9002 } } })
+    const { rows } = (await s.call('GET', `/api/import-jobs/${id}/review?page=1`)).json.emptied
+    assert.deepEqual(rows.map((line) => line.fields.filter((field) => field === 'phone').length), [1, 2])
   }
   cases[`${type}: an own number that is empty in the file is in the list also when the first option holds another one`] = async (s, w) => {
     save(w, type, person, [office])

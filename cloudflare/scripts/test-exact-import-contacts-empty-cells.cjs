@@ -149,7 +149,7 @@ cases['empty columns of extra options, and Retry: the question comes again'] = a
   save(w, 'customers')
   const extra = { name: 'Mina Kept', phone: '012 700 001', contact_label_1: '', contact_phone_1: '' }
   const id = await s.imports.prepare(file('customers', [extra]))
-  assert.deepEqual((await reviewOf(s, id)).emptied.rows[0].fields, ['contact_options'])
+  assert.deepEqual((await reviewOf(s, id)).emptied.rows[0].fields, ['contact_options', 'contact_options'], 'its label and its number')
   w.exec("CREATE TRIGGER lost_line BEFORE UPDATE ON customers BEGIN SELECT RAISE(ABORT, 'D1_ERROR: Network connection lost.'); END")
   await s.imports.approve(id, await say(s, id)).catch(() => {})
   w.exec('DROP TRIGGER lost_line')
@@ -158,7 +158,7 @@ cases['empty columns of extra options, and Retry: the question comes again'] = a
   assert.equal((await s.call('POST', `/api/import-jobs/${id}/retry`, {})).status, 200)
   await s.imports.drain()
   if (s.imports.jobRow(id).status === 'awaiting_review') {
-    asks(await s.imports.approve(id), 1, 1, 'after Retry')
+    asks(await s.imports.approve(id), 2, 1, 'after Retry')
     assert.equal((await s.imports.approve(id, await say(s, id))).status, 200)
   }
   // Its name and its street have no column in the file: they stay.

@@ -48,7 +48,7 @@ export default function ImportEmptyCells({ emptied, answer, onAnswer, t, disable
       </h4>
       <ul className="ml-4 mt-0.5 max-h-40 overflow-y-auto">
         {emptied.rows.map((row) => (
-          <li key={row.row} className="break-words">{tr('row', 'Row')} {row.row} · {row.name} · {row.fields.map((field) => tr(...(FIELDS[field] ?? [field, field]))).join(', ')}</li>
+          <li key={row.row} className="break-words">{tr('row', 'Row')} {row.row} · {row.name} · {[...new Set(row.fields)].map((field) => tr(...(FIELDS[field] ?? [field, field]))).join(', ')}</li>
         ))}
       </ul>
       {rest > 0 ? <p className="ml-4 mt-1">{fillCount(tr('import_plan_more', 'and {count} more'), { count: importQuantityText(rest) })}</p> : null}
