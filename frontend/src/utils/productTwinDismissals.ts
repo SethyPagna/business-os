@@ -1,5 +1,5 @@
 import { identityBarcodeKey } from './productDetailRule.ts'
-import { setTwinDismissalRule, type TwinDismissalRule } from './productGrouping.ts'
+import { serverNameKey, setTwinDismissalRule, type TwinDismissalRule } from './productGrouping.ts'
 
 // "Keep both" and the Duplicate tag (owner, 16 Nov 2026: a conflict choice is a ruling). The Conflicts sweep
 // (cloudflare/src/lib/productIdentity.ts findPossiblySameProductClusters) skips a cluster the person dismissed, and Resolve refuses a pair no
@@ -92,7 +92,16 @@ export function isTwinClusterDismissed(dismissals: TwinDismissals, cluster: read
   return holders.every((key) => dismissals.has(key))
 }
 
-// ---- the loaded dismissals: one set for the staff shell, read by every list --------------------------------------------------------------------------
+// A merge a person starts is never refused for a "Keep both" mark; it says so first (owner A256). Two rows share a marked value
+// when both carry the same name, barcode or leading-zero barcode and that value was ruled Keep both.
+export function mergeCrossesKeepBoth(dismissals: TwinDismissals, first: Row & { name?: unknown }, second: Row & { name?: unknown }): boolean {
+  const same = (type: string, left: string, right: string): boolean => !!left && left === right && dismissals.has(twinDismissalKey(type, left))
+  return same('name', serverNameKey(first.name), serverNameKey(second.name))
+    || same('barcode', trimmedBarcode(first), trimmedBarcode(second))
+    || same('leadingzero', identityBarcodeKey(first.barcode), identityBarcodeKey(second.barcode))
+}
+
+// ---- the loaded dismissals: one set for the staff shell, read by every list--------------------------------------------------------------------------
 // Products, Inventory, the Transfer picker and POS all flag twins from rows they loaded, and "Keep both" is a catalogue-wide ruling, so the set is one
 // value per signed-in session (the shell's loader, components/shared/useTwinDismissalsLoader.ts, keeps it current). A list that memoises its
 // groups reads it through useTwinDismissals so it regroups when the set changes.

@@ -62,12 +62,13 @@ assert.match(stockChanges, /effect: response\.effect \?\? null, laterSets: Array
 const sessions = readFileSync(new URL('../src/components/products/StockInSessionsSection.tsx', import.meta.url), 'utf8')
 assert.match(sessions, /laterSetsWarning\(laterSets, tr, fmtDate\)/)
 assert.match(sessions, /row\.later_open_sets \?\? \[\]/)
-const records = readFileSync(new URL('../src/components/products/surfaces/ProductDetailReport.tsx', import.meta.url), 'utf8')
+const records = readFileSync(new URL('../src/components/products/surfaces/ProductDetailStockRecords.tsx', import.meta.url), 'utf8')
 assert.match(records, /data-revert-tag="reverted"/)
-assert.match(records, /linkTo\(revertsId, tr\('movement_reverts_link'/)
-assert.match(records, /linkTo\(revertedById, tr\('movement_reverted_by_link'/)
+// Owner, 29 Dec 2026: no internal number in this list, so its two links name the record in words.
+assert.match(records, /linkTo\(revertsId, tr\('record_open_undone'/)
+assert.match(records, /linkTo\(revertedById, tr\('record_open_undo'/)
 assert.match(records, /namesNoRecord = revertsId != null \|\| isStockSetMovement\(row\.reference_id\)/, 'a Revert or Set row never shows its raw token as the Source')
-assert.match(records, /const source = namesNoRecord \? receipt : receipt \|\|/)
+assert.match(records, /const source = namesNoRecord \|\| !row\.reference_kind \? null : receipt/)
 
 // A History Undo/Redo of a stock record refused with a Stock Changes code reads
 // as the Revert of the same row would -- in Khmer too, numbers filled -- and

@@ -60,7 +60,9 @@ for (const value of ['details.name', 'details.legalName', 'details.registrationN
   assert.ok(sites > 0, `${value} is shown in the footer`)
 }
 assert.ok(!footerBody.includes('{telegramLink.label}'), 'the takedown sentence points at the page and no longer repeats the Telegram handle')
-assert.ok(socialColumn.includes('<span className="notranslate" translate="no"><PortalSocialText'), 'the account names in the Contact column are not translated')
+const accountRow = footer.slice(footer.indexOf('function footerAccount('), footer.indexOf('export function', footer.indexOf('function footerAccount(')))
+assert.ok(accountRow.includes('<span className="notranslate" translate="no"><PortalSocialText'), 'the account names in the Contact column are not translated')
+assert.equal(socialColumn.match(/footerAccount\(/g)?.length, 2, 'every account of the column, alone or in a group, is that row')
 assert.ok(!footerBody.includes('translate="no">{link.label}'), 'quick-link labels stay translatable')
 assert.ok(!footerBody.includes("translate=\"no\">{text("), 'footer labels and headings stay translatable')
 const identityCard = footer.slice(footer.indexOf('function BusinessIdentityCard'), footer.indexOf('function StorageTable'))

@@ -14,11 +14,11 @@ import User from 'lucide-react/dist/esm/icons/user.js'
 import { ProtectedText } from './legal/LegalPages.tsx'
 import { legalCopy } from './legal/legalContent.ts'
 import PortalContactMenu, { FocusReturnMenu } from './PortalContactMenu.tsx'
-import { PORTAL_SOCIAL_ICONS, PortalContactRows, PortalSocialText } from './PortalSocialRow.tsx'
+import { PORTAL_SOCIAL_ICONS, PortalAppGroup, PortalContactRows, PortalSocialText } from './PortalSocialRow.tsx'
 import type { SocialPlatform } from '../../utils/socialHandles.ts'
 import { PORTAL_PRIMARY_COLORS } from './portalButtons.ts'
 import type { PortalLanguageOption } from './portalLanguageOptions.ts'
-import { safeContactHref } from './portalSocialLinks.ts'
+import { groupByPlatform, safeContactHref } from './portalSocialLinks.ts'
 import type { PortalContactChannel, PortalContactEntry } from './portalSocialLinks.ts'
 
 type CopyFn = (key: string, fallback?: string, fallbackKm?: string) => string
@@ -264,6 +264,8 @@ export default function PortalDock(props: PortalDockProps) {
 const HEADER_BUTTON = `relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-stone-300 bg-white text-[#23201b] transition hover:bg-stone-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800 ${FOCUS}`
 const PANEL_ACTION = `inline-flex min-h-11 items-center justify-center rounded-full border border-stone-300 px-4 text-sm font-semibold text-[#23201b] transition hover:bg-[#f6ece0] dark:border-neutral-600 dark:text-neutral-100 dark:hover:bg-neutral-700 ${FOCUS}`
 
+const PANEL_GROUP = `flex min-h-[60px] items-center gap-3 px-4 py-2 text-sm text-[#23201b] transition hover:bg-[#f6ece0] dark:text-neutral-100 dark:hover:bg-neutral-700 ${FOCUS}`
+
 /** The Contact panel: one line per platform (icon, the real account name), then its actions: visit the page, send a direct message (a phone only calls). */
 export function ContactPanelContent({ channels, copy, onNavigate }: { channels: readonly PortalContactChannel[]; copy: CopyFn; onNavigate?: () => void }) {
   const visit = copy('contactVisitPage', 'Visit page', 'មើលទំព័រ')
@@ -288,23 +290,30 @@ export function ContactPanelContent({ channels, copy, onNavigate }: { channels: 
       </a>
     )
   }
+  const line = (channel: PortalContactChannel, withIcon: boolean) => {
+    const Icon = PORTAL_SOCIAL_ICONS[channel.platform as SocialPlatform]
+    return (
+      <li key={channel.key} data-portal-contact-platform={channel.platform} className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 ${withIcon ? 'px-4' : 'pr-4'}`}>
+        <span className="flex min-h-11 min-w-0 items-center gap-3 text-sm text-[#23201b] dark:text-neutral-100">
+          {withIcon ? <Icon className="h-4 w-4 shrink-0 text-[#9c7a3c] dark:text-amber-300" /> : null}
+          <PortalSocialText text={channel.label} latin={channel.latin} />
+        </span>
+        <span className="flex shrink-0 items-center gap-2">
+          {action(channel.pageHref, visit, channel, 'visit')}
+          {action(channel.messageHref, channel.messageKind === 'call' ? call : message, channel, channel.messageKind === 'call' ? 'call' : 'message')}
+        </span>
+      </li>
+    )
+  }
   return (
     <ul className="w-96 max-w-[92vw] divide-y divide-stone-200 py-1 dark:divide-neutral-700" aria-label={copy('contactUs', 'Contact us', 'ទាក់ទងយើង')} data-portal-contact-panel="">
-      {channels.map((channel) => {
-        const Icon = PORTAL_SOCIAL_ICONS[channel.platform as SocialPlatform]
-        return (
-          <li key={channel.key} data-portal-contact-platform={channel.platform} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-2">
-            <span className="flex min-h-11 min-w-0 items-center gap-3 text-sm text-[#23201b] dark:text-neutral-100">
-              <Icon className="h-4 w-4 shrink-0 text-[#9c7a3c] dark:text-amber-300" />
-              <PortalSocialText text={channel.label} latin={channel.latin} />
-            </span>
-            <span className="flex shrink-0 items-center gap-2">
-              {action(channel.pageHref, visit, channel, 'visit')}
-              {action(channel.messageHref, channel.messageKind === 'call' ? call : message, channel, channel.messageKind === 'call' ? 'call' : 'message')}
-            </span>
-          </li>
-        )
-      })}
+      {groupByPlatform(channels).map((group) => (group.length === 1 ? line(group[0], true) : (
+        <li key={group[0].platform}>
+          <PortalAppGroup platform={group[0].platform} platformName={group[0].platformName} count={group.length} rowClass={PANEL_GROUP}>
+            {group.map((channel) => line(channel, false))}
+          </PortalAppGroup>
+        </li>
+      )))}
     </ul>
   )
 }

@@ -150,6 +150,7 @@ async function main() {
     '../lib/portalImagePrivacy': portalImagePrivacy,
     '../lib/safeLinkUrl': load('lib/safeLinkUrl.ts'),
     '../lib/portalText': load('lib/portalText.ts'),
+    '../lib/portalSocialAccountsStore': load('lib/portalSocialAccountsStore.ts', { './portalSocialAccounts': load('lib/portalSocialAccounts.ts') }),
     '../lib/portalSession': {
       createPortalSession: async () => ({ token: '', expiresAt: '' }),
       setPortalCookie: () => {}, clearPortalCookie: () => {}, revokePortalSession: async () => {},

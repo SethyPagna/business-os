@@ -14,6 +14,7 @@ import {
   combinePortalStockStatus,
 } from '../src/components/catalog/portalCatalogDisplay.ts'
 import * as portalDisplay from '../src/components/catalog/portalCatalogDisplay.ts'
+import { accountsSave } from '../src/components/catalog/portalSocialAccountsDraft.ts'
 
 const tailwindConfig = fs.readFileSync(new URL('../tailwind.config.ts', import.meta.url), 'utf8')
 const catalogPageSource = fs.readFileSync(new URL('../src/components/catalog/CatalogPage.tsx', import.meta.url), 'utf8')
@@ -186,12 +187,16 @@ runTest('portal cover paths are rendered as image sources instead of fragile CSS
   assert.doesNotMatch(catalogEditorSource, /url\(\$\{editorDraft\.customer_portal_cover_image\}\)/, 'editor cover paths must not be interpolated into an unquoted CSS url')
 })
 
-runTest('portal contact fields are included in the settings save payload', () => {
+runTest('a changed accounts list sends every older contact field with it; an unchanged one sends none', () => {
   const payloadStart = catalogPageSource.indexOf('const fullSavePayload: Record<string, unknown> = {')
   const payloadEnd = catalogPageSource.indexOf('const savePayload = withoutAssistantSettings(Object.fromEntries(', payloadStart)
   assert.notEqual(payloadStart, -1)
   assert.notEqual(payloadEnd, -1)
   const savePayloadSource = catalogPageSource.slice(payloadStart, payloadEnd)
+  assert.match(savePayloadSource, /\.\.\.accountsChange\?\.values,/)
+  assert.match(catalogPageSource, /const accountsChange = editedKeysRef\.current\.has\(SOCIAL_ACCOUNTS_KEY\) \? accountsSave\(editorDraft, accountsOpenedRef\.current\) : null/)
+  const saved = accountsSave({ customer_portal_facebook: 'https://facebook.com/shop', customer_portal_show_facebook: true }, { from: '' })
+  assert.ok(saved.ok)
   for (const key of [
     'customer_portal_contact_messenger',
     'customer_portal_contact_telegram',
@@ -209,7 +214,8 @@ runTest('portal contact fields are included in the settings save payload', () =>
     'customer_portal_show_contact_phone',
     'customer_portal_show_contact_instagram',
   ]) {
-    assert.match(savePayloadSource, new RegExp(`\\b${key}\\s*:`), `${key} must survive Save portal settings`)
+    assert.equal(typeof saved.values[key], 'string', `${key} must survive Save portal settings`)
+    assert.doesNotMatch(savePayloadSource, new RegExp(`\\b${key}\\s*:`), `${key} is never sent on its own`)
   }
 })
 
@@ -305,8 +311,6 @@ runTest('portal editor compacts compatible controls into responsive rows with mo
   assert.match(catalogEditorSource, /data-testid="portal-layout-grid"[^>]*sm:grid-cols-2[^>]*xl:grid-cols-4/)
   assert.match(catalogEditorSource, /data-testid="portal-highlight-grid"[^>]*sm:grid-cols-2[^>]*xl:grid-cols-3/)
   assert.match(catalogEditorSource, /data-testid="portal-business-identity-grid"[^>]*sm:grid-cols-2/)
-  assert.match(catalogEditorSource, /data-testid="portal-social-links-grid"[^>]*sm:grid-cols-2[^>]*2xl:grid-cols-4/)
-  assert.match(catalogEditorSource, /data-testid="portal-contact-channel-grid"[^>]*sm:grid-cols-2[^>]*2xl:grid-cols-3/)
   assert.match(catalogEditorSource, /data-testid="portal-logo-controls-grid"[^>]*sm:grid-cols-2[^>]*xl:grid-cols-3/)
   assert.match(catalogEditorSource, /min-h-11[^>]*rounded-xl/, 'compact switch rows must retain a 44px mobile touch target')
 })
@@ -329,10 +333,8 @@ runTest('the website Low and Out inputs exist only in website-wide mode; the sho
 
 runTest('portal editor compaction keeps guidance, validation, preview, and linked account actions', () => {
   assert.match(catalogEditorSource, /<HintLabel[\s\S]*portalAssistantHint/)
-  assert.match(catalogEditorSource, /<InfoHint[\s\S]*contactChannelsHint/)
   assert.match(catalogEditorSource, /<HintLabel[\s\S]*translationOverridesHint/)
   assert.match(catalogEditorSource, /<HintLabel[\s\S]*stockThresholdHint/)
-  assert.doesNotMatch(catalogEditorSource, /<p[^>]*>\{copy\('contactChannelsHint'/)
   assert.doesNotMatch(catalogEditorSource, /<p[^>]*>\{copy\('stockThresholdHint'/)
   assert.match(catalogEditorSource, /onSave=\{requestSave\}/, 'Save goes through the review (ED-1a); the button itself is editor/EditorBar.tsx')
   assert.doesNotMatch(catalogEditorSource, /previewSectionRef|jumpToPreview/, 'the "Jump to preview" text button is gone (ED-1a); the eye button arrives with the split view (ED-1b)')
@@ -345,19 +347,9 @@ runTest('portal editor compaction preserves cover, FAQ, contact, and social draf
   assert.match(catalogEditorSource, /uploadDraftImage\('customer_portal_cover_image'\)/)
   assert.match(catalogEditorSource, /faqItems\.map[\s\S]*updateFaqItem\(item\.id, 'question'/)
   assert.match(catalogEditorSource, /faqItems\.map[\s\S]*updateFaqItem\(item\.id, 'answer'/)
-  for (const key of [
-    'customer_portal_website',
-    'customer_portal_facebook',
-    'customer_portal_instagram',
-    'customer_portal_telegram',
-    'customer_portal_contact_messenger',
-    'customer_portal_contact_telegram',
-    'customer_portal_contact_instagram',
-    'customer_portal_contact_whatsapp',
-    'customer_portal_contact_phone',
-  ]) {
-    assert.match(catalogEditorSource, new RegExp(`name="${key}"[\\s\\S]{0,320}setDraft\\('${key}'`), `${key} must keep its draft update handler`)
-  }
+  const contact = catalogEditorSource.slice(catalogEditorSource.indexOf('id="portal-section-contact"'), catalogEditorSource.indexOf('id="portal-section-products"'))
+  assert.match(contact, /<SocialAccountsPanel ed=\{ed\} language=\{language\} draft=\{editorDraft\} setDraft=\{setDraft\} failedField=\{failedField\} \/>/, 'the accounts are edited in Contact')
+  assert.doesNotMatch(catalogEditorSource, /setDraft\('customer_portal_(?:show_)?(?:contact_|website|facebook|instagram|telegram)/, 'no second place writes an older account field')
 })
 
 runTest('portal editor work leaves product filter popovers viewport-portalled', () => {

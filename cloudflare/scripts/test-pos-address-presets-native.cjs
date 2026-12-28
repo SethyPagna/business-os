@@ -47,6 +47,8 @@ const route = loadReal('routes/pos.ts', {
 }).default
 route.onError((_error, c) => c.json({ error: 'Internal Server Error' }, 500))
 const settingsRoute = loadReal('routes/settings.ts', {
+  '../lib/portalSocialAccounts': loadReal('lib/portalSocialAccounts.ts'),
+  '../lib/portalSocialAccountsStore': loadReal('lib/portalSocialAccountsStore.ts', { './portalSocialAccounts': loadReal('lib/portalSocialAccounts.ts') }),
   '../lib/addressPresets': addressPresets,
   '../lib/auditRetentionPolicy': loadReal('lib/auditRetentionPolicy.ts'),
   '../lib/actorSnapshot': { actorSnapshot: (actor) => actor?.username || null },

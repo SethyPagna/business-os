@@ -626,7 +626,7 @@ const SCROLLED_VALUES: Array<[string, string]> = [
   // The stock, return and expense managers all list their rows through the
   // one shared editor since 30 Sep 2026.
   ['components/shared/ReasonListEditor.tsx', 'item.label'],
-  ['components/inventory/InventoryMovementsSurface.tsx', 'group.reasonPrimary'],
+  ['components/inventory/InventoryMovementsSurface.tsx', 'movementReasonWords(group.reasonPrimary, t)'],
   ['components/inventory/ManageBatchesModal.tsx', 'batch.notes'],
   ['components/branches/Branches.tsx', 'branch.notes'],
   ['components/products/forms/ProductForm.tsx', 'branch.name'],

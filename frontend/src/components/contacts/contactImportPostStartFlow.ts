@@ -24,7 +24,7 @@
 
 export type ContactImportPostStartJob = {
   status?: unknown
-  summary?: { warned?: unknown } | null
+  summary?: { warned?: unknown; emptied_values?: unknown } | null
 }
 
 export type ContactImportPostStartAction =
@@ -48,6 +48,6 @@ export function decideContactImportPostStartAction(
   if (!status || STILL_ANALYZING_STATUSES.has(status)) return { kind: 'keep_polling' }
   if (TERMINAL_STATUSES.has(status)) return { kind: 'terminal' }
   if (status !== 'awaiting_review') return { kind: 'keep_polling' }
-  const warned = Number(job?.summary?.warned || 0)
-  return warned > 0 ? { kind: 'show_conflicts' } : { kind: 'ready_to_approve' }
+  // Saved values that the file's empty cells would empty are asked in the same window.
+  return Number(job?.summary?.warned || 0) > 0 || Number(job?.summary?.emptied_values || 0) > 0 ? { kind: 'show_conflicts' } : { kind: 'ready_to_approve' }
 }
