@@ -49,6 +49,7 @@ checks['the list: who joined, one proposal by the proved phone, filters and sear
     assert.deepEqual((await list(staff, query)).map((each) => each.name), names, query)
   }
   assert.equal((await staff.get(`${MEMBERS}?state=x`)).status, 400)
+  for (const address of [MEMBERS, `${MEMBERS}/${sokha.id}/history`]) assert.equal((await staff.get(address)).header('cache-control'), 'private, no-store', address)
   const { calls } = await w.measure(() => list(staff))
   assert.ok(calls.filter((call) => call.some((sql) => sql.includes('portal_accounts'))).length <= 2, 'one read for the list, one for all proposals')
 }
