@@ -30,12 +30,21 @@ product(2, 9)
 run('INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(2,91,7),(2,92,2)')
 lot(11, 2, 91, 4, 3)
 lot(12, 2, 91, 3, 2)
-lot(13, 2, 92, 2, 'NULL') // cost never recorded: that branch's removal is flagged, not priced
+lot(13, 2, 92, 2, 'NULL') // cost never recorded: those pieces are flagged, not priced
+lot(14, 2, 91, 0, 9)
+run("UPDATE product_batches SET received_at='2026-09-01' WHERE id IN (11,13)")
+run("UPDATE product_batches SET received_at='2026-09-02' WHERE id=12")
+// In one branch, 3 pieces at $3 and 2 of unknown cost: the known $9 counts.
+run("INSERT INTO branches(id,name,is_active) VALUES(93,'Shop C',1)")
+run('INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(2,93,5)')
+lot(15, 2, 93, 3, 3)
+lot(16, 2, 93, 2, 'NULL')
+run("UPDATE products SET stock_quantity=14 WHERE id=2")
 
 ;(async () => {
   const merged = await send(h.app, '/possible-duplicates/merge', { keepId: 1, mergeId: 2, stock: 'write_off' })
   assert.equal(merged.status, 200, JSON.stringify(merged.json))
-  const expected = { qty: 9, usd: 18, unvalued: 1 }
+  const expected = { qty: 14, usd: 27, unvalued: 2 }
   const read = () => { const s = lost(); return { qty: s.removal_loss_qty, usd: s.removal_loss_usd, unvalued: s.removal_loss_unvalued_rows } }
   assert.deepEqual(read(), expected)
 

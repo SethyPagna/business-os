@@ -5024,17 +5024,23 @@ export async function foldDuplicateProductInto(
     const qty = Number(row.quantity) || 0
     if (!qty) continue
     if (writeOffStock) {
-      // REMOVE: nothing lands on the keeper. One 'write_off' per branch, equal to what the discarded row held there, so it
+      // REMOVE: nothing lands on the keeper. One 'write_off' per branch and received date (and one for units on no date), together
+      // what the discarded row held there, so one unknown cost leaves only its own pieces unpriced. It
       // is a removal loss like any other (lib/removalLosses.ts). Written on the KEEPER, where the discarded row's history goes,
-      // so its ledger balances and Undo finds it by the merge marker. Cost: the lots' own, unknown unless they cover every unit.
+      // so its ledger balances and Undo finds every line by the merge marker. Cost: the lots' own, never a guess.
       quantityWrittenOff += qty
       statements.push({
         sql: `INSERT INTO inventory_movements (product_id, product_name, branch_id, branch_name, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, user_id, user_name, created_at)
-              VALUES (@productId, @productName, @branchId, @branchName, 'write_off', @quantity, NULL, NULL,
-                (SELECT CASE WHEN ABS(SUM(s.quantity) - @quantity) < 1e-9 AND COUNT(b.unit_cost_usd) = COUNT(*) THEN SUM(s.quantity * b.unit_cost_usd) END
-                 FROM branch_batch_stock s JOIN product_batches b ON b.id = s.batch_id
-                 WHERE b.variant_product_id = @dupId AND s.branch_id = @branchId AND s.quantity <> 0),
-                NULL, @reason, @userId, @userName, CURRENT_TIMESTAMP)`,
+              WITH lots AS (SELECT SUM(s.quantity) AS q, CASE WHEN b.unit_cost_usd IS NOT NULL THEN SUM(s.quantity * b.unit_cost_usd) END AS c
+                  FROM branch_batch_stock s JOIN product_batches b ON b.id = s.batch_id
+                  WHERE b.variant_product_id = @dupId AND s.branch_id = @branchId AND s.quantity <> 0
+                  GROUP BY substr(b.received_at, 1, 10), b.unit_cost_usd IS NULL),
+                -- Lots that hold more than the branch does cannot be trusted: then the whole figure is one unpriced line.
+                held AS (SELECT CASE WHEN COALESCE(SUM(q), 0) <= @quantity + 1e-9 THEN COALESCE(SUM(q), 0) ELSE 0 END AS q FROM lots),
+                lines AS (SELECT q, c FROM lots WHERE (SELECT q FROM held) > 0
+                  UNION ALL SELECT @quantity - q, NULL FROM held WHERE @quantity - q > 1e-9)
+              SELECT @productId, @productName, @branchId, @branchName, 'write_off', q, NULL, NULL, c, NULL, @reason, @userId, @userName, CURRENT_TIMESTAMP
+              FROM lines`,
         params: {
           dupId: dup.id,
           productId: canonicalId,
