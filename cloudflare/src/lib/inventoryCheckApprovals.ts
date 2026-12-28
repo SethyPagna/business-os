@@ -599,7 +599,8 @@ function planProducts(facts: Facts, products: ItemFacts[], choices: ReadonlyMap<
       // A date whose units only moved: a count. A lost one carries the reason; anything else only the words.
       const kind = lowers(unit) ? unit.kind : undefined
       const why = lowers(unit) && !unit.kind ? chosen : undefined
-      const said = why ? `${why}: ${note}` : note ?? (lowers(unit) ? undefined : counter.stock_reason ?? undefined)
+      // A line that loses nothing keeps the words as they were written.
+      const said = why ? `${why}: ${note}` : choice?.note ?? (item.reason && item.reason !== DEFAULT_COUNT_NOTE ? item.reason : undefined)
       plans.set(unit.key, { lot: unit.scope === 'lot' ? unit.batchId : (raisesTotal(unit) ? found : newest) as number, scope: unit.scope, counted: unit.counted, seen: unit.seen as number,
         ...(unit.was !== undefined ? { was: unit.was } : {}), ...(unit.said !== undefined ? { said: unit.said } : {}), ...(kind ? { kind } : {}), ...(why ? { stockReason: why } : {}), ...(said ? { note: said } : {}) })
     }
@@ -822,7 +823,8 @@ export async function decideInventoryCheckLine(db: D1Compat, principal: Inventor
     if (effective.some(entry => entry.seen === null)) fail(409, 'inventory_check_baseline_missing', { productIds: [productId] })
     // A figure that equals what the counter saw on every date applies nothing: the approver rejects the line instead.
     if (!effective.some(entry => Math.abs(entry.counted - (entry.seen as number)) > EPSILON)) fail(409, 'inventory_check_modify_matches_seen', { productIds: [productId] })
-    // Why is asked where every line is asked it: by the approval, and only of a figure that lowers stock.
+    // The counter's own reason stands; without one the person changing the figure says why.
+    if (!parsed.note && (!line.reason || line.reason === DEFAULT_COUNT_NOTE)) fail(400, 'inventory_check_reason_required')
     figure = effective.reduce((sum, entry) => sum + entry.counted, 0)
   }
   const nextDecisions = { ...decisions }

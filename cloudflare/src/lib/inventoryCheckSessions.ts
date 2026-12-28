@@ -990,13 +990,16 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
     && !item.matched && Math.abs(item.baseline.quantity - item.line.seen) > COUNT_EPSILON
   const stale = resolved.filter(item => (item.line.checked && !item.matched) || staleScreen(item)).map(item => item.line.productId)
   if (stale.length) fail(409, 'inventory_check_stock_changed', { productIds: stale })
-  // Judged against the stock of now. A line the person saw as a match is a stale screen, not a difference nobody explained.
-  const movedSince = resolved.filter(item => item.state === 'issue' && !item.reason && item.line.seen !== null && Math.abs(item.line.seen - item.line.counted) <= COUNT_EPSILON)
+  // Judged against the stock of now. A line the person saw as a match is a stale screen, not a missing reason.
+  const unexplained = resolved.filter(item => item.state === 'issue' && !item.reason)
+  const movedSince = unexplained.filter(item => item.line.seen !== null && Math.abs(item.line.seen - item.line.counted) <= COUNT_EPSILON)
   if (movedSince.length) fail(409, 'inventory_check_stock_changed', { productIds: movedSince.map(item => item.line.productId) })
-  // A counter who cannot see stock is not asked: that would tell them it differs.
-  const texts = await countReasons(db, actor, resolved.map(item => ({ productId: item.line.productId, before: access.fields.stock ? item.baseline?.quantity ?? null : null,
-    counted: item.line.counted, seen: item.line.seen, note: item.line.note, stockReason: item.line.stockReason })))
-  resolved.forEach((item, index) => { if (item.state === 'issue') item.reason = texts[index] || DEFAULT_COUNT_NOTE })
+  // A count below stock is asked for a saved reason too, by countReasons. A counter who cannot see stock is not asked: that would tell them it differs.
+  const before = (item: typeof resolved[number]): number | null => access.fields.stock ? item.baseline?.quantity ?? null : null
+  const missing = unexplained.filter(item => !(before(item) !== null && item.line.counted < (before(item) as number) - COUNT_EPSILON))
+  if (missing.length) fail(400, 'inventory_check_reason_required', { productIds: missing.map(item => item.line.productId) })
+  const texts = await countReasons(db, actor, resolved.map(item => ({ productId: item.line.productId, before: before(item), counted: item.line.counted, seen: item.line.seen, note: item.line.note, stockReason: item.line.stockReason })))
+  resolved.forEach((item, index) => { if (item.state === 'issue') item.reason = texts[index] })
   const now = new Date().toISOString(), id = crypto.randomUUID()
   const members = await Promise.all(resolved.map(async item => ({ product_id: item.line.productId, product: productById.get(item.line.productId), baseline: item.baseline,
     state: item.state, counted: item.line.counted, reason: item.reason, ...keptCause(item.line, item.baseline?.quantity != null && item.line.counted > item.baseline.quantity + COUNT_EPSILON),
@@ -1172,9 +1175,11 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
   })
   const stale = resolved.filter(item => item.line.checked && !item.matched).map(item => item.line.productId)
   if (stale.length) fail(409, 'inventory_check_stock_changed', { productIds: stale })
-  // As in the older writer: a total below what the counter saw asks the reason; dates that only swap units ask nothing.
+  // As in the older writer: a total below what the counter saw asks a saved reason too; more, or dates that only swap units, the note alone.
+  const unexplained = resolved.filter(item => item.state === 'issue' && !item.reason && !(item.seen !== null && item.counted < item.seen - COUNT_EPSILON)).map(item => item.line.productId)
+  if (unexplained.length) fail(400, 'inventory_check_reason_required', { productIds: unexplained })
   const texts = await countReasons(db, actor, resolved.map(item => ({ productId: item.line.productId, before: item.seen, counted: item.counted, seen: null, note: item.line.note, stockReason: item.line.stockReason })))
-  resolved.forEach((item, index) => { if (item.state === 'issue') item.reason = texts[index] || DEFAULT_COUNT_NOTE })
+  resolved.forEach((item, index) => { if (item.state === 'issue') item.reason = texts[index] })
   const now = new Date().toISOString(), id = crypto.randomUUID()
   const members = await Promise.all(resolved.map(async item => ({ product_id: item.line.productId, product: productById.get(item.line.productId), baseline: item.seen,
     // A blind count's seen figure is read inside the write, so here it is not known: what was sent is kept and the approval uses what fits.
