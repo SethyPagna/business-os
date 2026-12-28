@@ -19,7 +19,7 @@ const SALES = 5
 const SALE_BOUND_MS = 3000
 const HARD_END_MS = 8 * 60_000
 /** A run for the figures: they are printed by failing at the end, which is all a cloud check shows of a test. */
-const SHOW_FIGURES = true
+const SHOW_FIGURES = false
 
 const ENTRY = `
 import app from './src/index'
