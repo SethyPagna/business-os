@@ -326,12 +326,13 @@ const entriesOf = (rows: Row[]): Entry[] => rows.map((row) => ({ seq: int(row.se
 
 /** The log after the position, as far as a part of `size` rows may need it. */
 const aheadStmt = (position: number, size: number): Stmt => logStmt(position, Math.min(size * 4, LIST_ROWS))
+/** After this many rounds that found a row missing, the log is read on twice as far each round. */
+const SINGLE_ROUNDS = 3
 
 /** The rows the next part is to hold: those of the first `size` different entries. */
-function firstRows(log: Row[], size: number): Wanted {
-  const wanted: Wanted = new Map()
+function firstRows(log: Entry[], size: number, wanted: Wanted = new Map()): Wanted {
   let count = 0
-  for (const { tbl, rid } of entriesOf(log)) {
+  for (const { tbl, rid } of log) {
     if (!wanted.get(tbl)?.has(rid) && ++count > size) break
     want(wanted, tbl, rid)
   }
@@ -367,7 +368,7 @@ async function readFollowed(source: SqlDriver, follower: Follower, count: boolea
 /** Everything a part is made of, in one moment of the source. */
 async function readMoment(source: SqlDriver, follower: Follower, tables: Table[], wanted: Wanted, size: number, listFrom: number | null) {
   const { newest, rows: [log, later, counters, ...rows] } = await readFollowed(source, follower, true, [
-    logStmt(follower.position, Math.min(size * 4, LIST_ROWS)),
+    logStmt(follower.position, size * 4),
     logStmt(listFrom ?? 0, listFrom === null ? 0 : LIST_ROWS + 1),
     stmt(COUNTERS),
     ...tables.map((table) => rowsStmt(table, wanted.get(table.name) as Set<string>)),
@@ -449,7 +450,10 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
   }
   const schema = schemaOf(source, target)
   let unchecked = 0
-  let wanted: Wanted | null = firstRows(asked.rows[0], part.rows)
+  let wanted: Wanted | null = firstRows(entriesOf(asked.rows[0]), part.rows)
+  // How far into the log this part reads, and how many rounds found a row missing.
+  let reach = 0
+  let grown = 0
 
   for (let parts = 0; !parts || Date.now() < options.untilMs;) {
     const { gen, position } = follower
@@ -460,11 +464,13 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
     const listFrom = unlisted ? null : Math.max(position, int(follower.state.get('listed') ?? 0))
 
     // Read one moment. `wanted` grows until the part holds everything its writes depend on.
-    wanted ??= firstRows((await read(source, [aheadStmt(position, part.rows)]))[0], part.rows)
+    if (!wanted) reach = grown = 0
+    wanted ??= firstRows(entriesOf((await read(source, [aheadStmt(position, part.rows)]))[0]), part.rows)
+    reach ||= part.rows
     const tables = await schema.load([...wanted.keys()].filter(copied))
     // The follower's own rows can be read at the same time: the transaction refuses if anyone else wrote them.
     const [moment, [counters, ...mine]] = await Promise.all([
-      readMoment(source, follower, tables, wanted, part.rows, listFrom),
+      readMoment(source, follower, tables, wanted, reach, listFrom),
       read(target, [stmt(COUNTERS), ...tables.map((table) => rowsStmt(table, (wanted as Wanted).get(table.name) as Set<string>))]),
     ])
     result.newest = moment.newest
@@ -490,6 +496,8 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
     const writes = tables.map((table, i) => writesOf(table, (wanted as Wanted).get(table.name) as Set<string>, moment.rows.get(table.name) as Map<string, PageRow>, byNumber(mine[i], table)))
     const { parks, next: found } = await lookUp(source, target, schema, writes, wanted, moment.newest, enforced)
     if (found === 'read again') wanted = null
+    // What is missing stands further on in the log when row numbers are used again: row by row would never get there.
+    if (found === 'grown' && ++grown > SINGLE_ROUNDS) firstRows(moment.log, reach *= 2, wanted)
     if (found !== 'ready') continue
 
     // Write it in one transaction. A follower written without its link check is whole only after a check over all of it.

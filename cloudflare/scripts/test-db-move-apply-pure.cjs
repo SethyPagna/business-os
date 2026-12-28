@@ -792,6 +792,33 @@ async function partSizes(core) {
   console.log(`PASS parts by time: cost per row ${slow.join(' ')}; fixed cost ${fixed.join(' ')}`)
 }
 
+// ---- a list written again, one row short ----
+
+/**
+ * A table without a number of its own reuses its row numbers: written again without its first row, every number holds the
+ * next row's unique value, and each row's old holder is the row after it.
+ */
+async function writtenAgain(core) {
+  for (const [fromKind, toKind] of [['d1', 'turso'], ['turso', 'd1']]) {
+    for (const [rows, most] of [[1_100, { source: 14, follower: 22 }], [5_000, { source: 36, follower: 64 }]]) {
+      const { from, to } = await pair(core, fromKind, toKind)
+      const put = from.db.prepare("INSERT INTO import_job_row_signatures (job_id, signature, row_number) VALUES ('job', ?, ?)")
+      const analyse = (first) => { from.db.exec("BEGIN; DELETE FROM import_job_row_signatures WHERE job_id = 'job'"); for (let i = first; i <= rows; i += 1) put.run(`cream ${i}`, i); from.db.exec('COMMIT') }
+      analyse(1)
+      await applied(core, from, to, 'first analysis')
+      analyse(2)
+      const calls = { source: 0, follower: 0 }
+      const capped = (end, name) => {
+        const count = (driver) => driver && { ...driver, kind: driver.kind, atomic: (stmts, options) => { calls[name] += 1; assert.ok(calls[name] <= most[name], `${toKind}, ${rows} rows: more than ${most[name]} calls to the ${name}`); return driver.atomic(stmts, options) } }
+        return { ...end, driver: count(end.driver), loader: count(end.loader) }
+      }
+      await applied(core, capped(from, 'source'), capped(to, 'follower'), `${toKind}, ${rows} rows written again`)
+      equalSides(core, from.db, to.db, 'written again')
+      console.log(`PASS ${fromKind} to ${toKind}: ${rows} rows written again without the first: ${calls.source} calls to the source, ${calls.follower} to the follower`)
+    }
+  }
+}
+
 // ---- a side opened while a part is prepared; what is never taken along ----
 
 /** The follower is opened, or its gates come off, after it was read and before its transaction. */
@@ -1054,6 +1081,7 @@ async function controls() {
   await mustFail('a slow part does not halve the next', [['moveApply.ts', 'ms <= SLOW_MS) return', 'ms <= LIMIT_MS) return']], partSizes)
   await mustFail('a quick part does not grow the next', [['moveApply.ts', 'Math.min(PART_ROWS, ceiling, part.rows * 2)', 'Math.min(PART_ROWS, ceiling, part.rows)']], partSizes)
   await mustFail('a halving that did not help is kept', [['moveApply.ts', 'if (before && rows <= before.rows >> 1', 'if (!before && rows <= 0']], partSizes)
+  await mustFail('a chain of reused row numbers is read row by row', [['moveApply.ts', "found === 'grown' && ++grown > 3", "found === 'grown' && ++grown < 0"]], writtenAgain)
   await mustFail('the transaction does not check gen', [['moveApply.ts', 'AND gen=${gen} AND position', 'AND position']], openedBetween)
   await mustFail('the transaction does not check the phase', [['moveApply.ts', " AND phase IN ('follower','left')", '']], openedBetween)
   await mustFail('the transaction does not check the gates', [['moveApply.ts', " AND EXISTS(SELECT 1 FROM ${MOVE_STATE_TABLE} WHERE key='gated' AND value='1')", '']], openedBetween)
@@ -1073,7 +1101,7 @@ async function controls() {
   await mustFail('the permit triggers are gated too', [['moveTriggers.ts', "return PERMIT_BODY.test(body) ? 'permit' : 'gated'", "return 'gated'"]], triggerClasses)
 }
 
-const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, emptyBeat, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndSizes, lookupsUseIndexes, partialAndComputedKeys, partSizes, openedBetween, leftOut, listStamp, randomChanges]
+const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, emptyBeat, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndSizes, lookupsUseIndexes, partialAndComputedKeys, partSizes, writtenAgain, openedBetween, leftOut, listStamp, randomChanges]
 
 async function main() {
   const core = await loadMove()
