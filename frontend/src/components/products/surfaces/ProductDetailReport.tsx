@@ -18,7 +18,7 @@ import { canViewSupplier } from '../../../utils/supplierAccess.ts'
 import type { PermissionUser } from '../../../utils/permissions.ts'
 import { branchPickIds, useProductBranchChoice } from '../../../utils/productBranchChoice.ts'
 import AttributeSupplierModal from './AttributeSupplierModal.tsx'
-import { StockRecordsList, useStockRecords } from './ProductDetailStockRecords.tsx'
+import { readBranchOptions, StockRecordsList, useStockRecords } from './ProductDetailStockRecords.tsx'
 import BranchPick, { type BranchOption } from '../../shared/BranchPick.tsx'
 import EntityLink from '../../shared/EntityLink.tsx'
 import { saleLinkTarget } from '../../sales/salesFocus.ts'
@@ -111,10 +111,6 @@ const SECTION_PILL: Record<Exclude<OpenSection, null>, { icon: LucideIcon; pill:
     accent: 'text-purple-500/80 dark:text-purple-300/70',
   },
 }
-
-const readBranchOptions = (answer: unknown): BranchOption[] => (Array.isArray(answer) ? answer : [])
-  .filter((branch) => branch && branch.is_active !== 0 && branch.is_active !== false && Number(branch.id) > 0)
-  .map((branch) => ({ id: Number(branch.id), name: String(branch.name || branch.id) }))
 
 export default function ProductDetailReport({ productId, barcode, t, fmtUSD, fmtKHR, leadingPills, history = true, audit = false, createdAt = null, onBatchTotal, canViewCosts: costsAllowed }: {
   productId: number

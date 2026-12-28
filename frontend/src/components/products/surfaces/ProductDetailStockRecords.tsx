@@ -26,6 +26,9 @@ import {
 } from '../../../utils/entityRecords.ts'
 import { describesListedMovement, mergeStockRecords, recordTime } from '../../../utils/stockRecords.ts'
 import { useApp } from '../../../AppContext'
+import { getBranches } from '../../../api/branchTransport.ts'
+import { branchPickIds, useProductBranchChoice } from '../../../utils/productBranchChoice.ts'
+import BranchPick, { type BranchOption } from '../../shared/BranchPick.tsx'
 
 type Translate = (key: string) => string | undefined
 
@@ -69,6 +72,11 @@ async function readProductEdits(productId: number): Promise<{ records: RecordIte
   }
   return { records: auditPayloadToRecords(items).records, more: cursor !== '' }
 }
+
+/** The branches a window offers: the switched-on ones. */
+export const readBranchOptions = (answer: unknown): BranchOption[] => (Array.isArray(answer) ? answer : [])
+  .filter((branch) => branch && branch.is_active !== 0 && branch.is_active !== false && Number(branch.id) > 0)
+  .map((branch) => ({ id: Number(branch.id), name: String(branch.name || branch.id) }))
 
 export function useStockRecords({ productId, history, audit, open, branchIds = '', createdAt = null, reloadKey = 0 }: {
   productId: number
@@ -368,11 +376,22 @@ export default function StockRecordsFloat({ productId, subject, createdAt, onClo
   canViewCosts: boolean
 }) {
   const { can, getPermissionTier } = useApp() as { can?: (section: string, action: string) => boolean; getPermissionTier: (key: string) => string }
-  const data = useStockRecords({ productId, createdAt, open: true, history: !!can?.('products', 'history'), audit: getPermissionTier('audit_log') === 'full' })
+  const [branches, setBranches] = useState<BranchOption[]>([])
+  const [branchChoice, setBranchChoice] = useProductBranchChoice(productId)
+  useEffect(() => {
+    let cancelled = false
+    Promise.resolve()
+      .then(() => getBranches())
+      .then((answer) => { if (!cancelled) setBranches(readBranchOptions(answer)) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+  const branchIds = branchPickIds(branchChoice, branches.map((branch) => branch.id)).join(',')
+  const data = useStockRecords({ productId, createdAt, open: true, branchIds, history: !!can?.('products', 'history'), audit: getPermissionTier('audit_log') === 'full' })
   const value = t('stock_records')
   const heading = value && value !== 'stock_records' ? value : 'Stock records'
   return (
-    <Modal title={subject ? `${heading} · ${subject}` : heading} onClose={onClose} size="lg" unsavedChanges="read-only">
+    <Modal title={subject ? `${heading} · ${subject}` : heading} onClose={onClose} size="lg" unsavedChanges="read-only" headerExtra={<BranchPick branches={branches} value={branchChoice} onChange={setBranchChoice} t={t} />}>
       <StockRecordsList data={data} t={t} fmtUSD={fmtUSD} fmtKHR={fmtKHR} canViewCosts={canViewCosts} />
     </Modal>
   )
