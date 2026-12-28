@@ -23,11 +23,11 @@ function tablesWith(w, texts) {
 async function twoDays(w) {
   for (let quarter = 0; quarter < 2 * 24 * 4; quarter += 1) { w.later(15 * 60); await w.cron('*/15 * * * *') }
 }
-async function join(w, who) {
+async function join(w, who, phone = PHONE) {
   const browser = w.browser()
   const { token } = await browser.start()
   says(await w.telegram(who.presses(token)), /share your phone number/)
-  says(await w.telegram(who.shares(PHONE)), /Done/)
+  says(await w.telegram(who.shares(phone)), /Done/)
   assert.deepEqual(await browser.poll(), { status: 'signed_in' })
   return browser
 }
@@ -51,8 +51,9 @@ checks['kept with the account: phone, Telegram name, Telegram number, the agreem
 
 checks['Telegram is told nothing about the list or the purchases'] = async (w) => {
   const sokha = person(SOKHA, { first_name: 'Sokha' })
+  await join(w, sokha) // a Worker that has just started looks after the shop's tables once; that is not the bot asking
   const { calls } = await w.measure(async () => {
-    await join(w, sokha)
+    await join(w, person(5550003), '+855 12 345 679')
     const { token, code } = await w.browser().start()
     const question = says(await w.telegram(sokha.presses(token)), /^Sign in to the Example Shop website as Sokha\?/)
     says(await w.telegram(sokha.taps(rightButton(question, code))), /Signed in/)
