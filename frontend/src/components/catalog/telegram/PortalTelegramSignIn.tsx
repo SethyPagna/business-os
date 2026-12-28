@@ -10,7 +10,7 @@ import { PRODUCT_BAND_CLASS, PRODUCT_MUTED_TEXT_CLASS } from '../portalProductSu
 import { PORTAL_SHEET_CORNER_PAD } from '../PortalSheet.tsx'
 
 // "Continue with Telegram": this page starts a sign-in, the customer confirms it in Telegram, and this page asks the Worker until it has
-// signed this browser in. The sign-in is kept in memory only; a page that was reloaded starts again.
+// signed this browser in. After a reload the button goes on with the same sign-in: the Worker knows it by this browser's cookie.
 
 type CopyFn = (key: string, fallback?: string, fallbackKm?: string) => string
 type Step = 'idle' | 'starting' | 'waiting' | 'resting'
@@ -34,6 +34,7 @@ export default function PortalTelegramSignIn({ copy, language, onSignedIn, onUse
   const [error, setError] = useState('')
   const latest = useRef({ copy, onSignedIn })
   latest.current = { copy, onSignedIn }
+  const cancelled = useRef(false)
 
   const stop = (message = '') => { setStarted(null); setStep('idle'); setError(message) }
 
@@ -41,7 +42,8 @@ export default function PortalTelegramSignIn({ copy, language, onSignedIn, onUse
     setStep('starting')
     setError('')
     try {
-      setStarted(await startPortalTelegram(language === 'km' ? 'km' : 'en'))
+      setStarted(await startPortalTelegram(language === 'km' ? 'km' : 'en', cancelled.current))
+      cancelled.current = false
       setStep('waiting')
     } catch (failure) {
       stop(startError(copy, readPortalErrorCode(failure)))
@@ -84,6 +86,14 @@ export default function PortalTelegramSignIn({ copy, language, onSignedIn, onUse
     return () => { over = true; window.clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible) }
   }, [step, started])
 
+  // A page that stopped asking goes on when the customer comes back to it.
+  useEffect(() => {
+    if (step !== 'resting') return undefined
+    const onVisible = () => { if (document.visibilityState === 'visible') setStep('waiting') }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [step])
+
   if (started) {
     return (
       <div data-portal-telegram="waiting" className="space-y-4">
@@ -103,7 +113,7 @@ export default function PortalTelegramSignIn({ copy, language, onSignedIn, onUse
           {step === 'resting'
             ? <button type="button" onClick={() => setStep('waiting')} className={quietButtonClass}>{copy('telegramCheckAgain', 'Check again', 'ពិនិត្យម្ដងទៀត')}</button>
             : <p role="status" className={PRODUCT_MUTED_TEXT_CLASS}>{copy('telegramWaiting', 'Waiting for Telegram…', 'កំពុងរង់ចាំ Telegram…')}</p>}
-          <button type="button" onClick={() => stop()} className={quietButtonClass}>{copy('cancel', 'Cancel', 'បោះបង់')}</button>
+          <button type="button" onClick={() => { cancelled.current = true; stop() }} className={quietButtonClass}>{copy('cancel', 'Cancel', 'បោះបង់')}</button>
         </div>
       </div>
     )

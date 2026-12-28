@@ -181,8 +181,9 @@ export function getPortalAccountMe(): Promise<unknown> {
 export type PortalTelegramStart = { token: string; link: string; code: number; retryAfterMs: number; pollForMs: number }
 export type PortalTelegramPoll = { status: 'signed_in' | 'restart' } | { status: 'waiting'; retryAfterMs: number }
 
-export function startPortalTelegram(locale: 'en' | 'km'): Promise<PortalTelegramStart> {
-  return portalAuthRequest('/api/portal/auth/telegram/start', 'POST', { acceptTerms: true, ageConfirmed: true, locale }) as Promise<PortalTelegramStart>
+// A sign-in this browser still waits for goes on with the same number, also after a reload; `fresh` asks for another one.
+export function startPortalTelegram(locale: 'en' | 'km', fresh = false): Promise<PortalTelegramStart> {
+  return portalAuthRequest('/api/portal/auth/telegram/start', 'POST', { acceptTerms: true, ageConfirmed: true, locale, fresh }) as Promise<PortalTelegramStart>
 }
 
 export function pollPortalTelegram(token: string, attempt: number): Promise<PortalTelegramPoll> {

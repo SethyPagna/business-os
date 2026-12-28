@@ -45,7 +45,7 @@ checks['a new customer: button, bot, own number, signed in'] = async (w) => {
   const start = await w.measure(() => browser.start())
   assert.equal(start.written, 0, 'pressing the button writes nothing')
   const started = start.value
-  assert.deepEqual(Object.keys(started), ['token', 'link', 'code', 'expiresInSeconds', 'retryAfterMs', 'pollForMs'])
+  assert.deepEqual(Object.keys(started).sort(), ['code', 'expiresInSeconds', 'link', 'pollForMs', 'retryAfterMs', 'token'])
   assert.equal(started.link, `https://t.me/example_test_bot?start=${started.token}`)
   assert.ok(started.code >= 10 && started.code <= 99)
   assert.deepEqual(await browser.poll(), { status: 'waiting', retryAfterMs: 2000 })
@@ -100,7 +100,8 @@ checks['the waiting cookie, exactly'] = async (w) => {
   const answer = await w.browser().post(START, { acceptTerms: true, ageConfirmed: true, locale: 'en' })
   assert.equal(answer.cookies.length, 1)
   const [pair, ...attributes] = answer.cookies[0].split('; ')
-  assert.match(pair, /^bos_portal_tg=[A-Za-z0-9_-]{43}$/)
+  assert.match(pair, /^bos_portal_tg=[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{51}$/)
+  assert.ok(pair.endsWith(`.${answer.json.token}`))
   assert.deepEqual(attributes.sort(), ['HttpOnly', 'Max-Age=600', `Path=/api/portal/auth/telegram`, 'SameSite=Strict', 'Secure'])
   assert.equal(answer.header('cache-control'), 'private, no-store')
 }
@@ -234,7 +235,7 @@ checks['the wrong number: nothing is opened'] = async (w) => {
 
 checks['phone numbers: only the own number counts, a held number is refused, a new number keeps the account'] = async (w) => {
   const sokha = person(SOKHA)
-  await join(w, sokha)
+  const owner = await join(w, sokha)
   const thief = person(666001)
   const browser = w.browser()
   const { token } = await browser.start()
@@ -248,9 +249,15 @@ checks['phone numbers: only the own number counts, a held number is refused, a n
   assert.equal((await browser.poll()).status, 'waiting')
   assert.equal(count(w, 'portal_accounts'), 1, 'the number stays with its owner')
 
+  // Sokha changed the number inside Telegram: the account there is the same, and Telegram names no number when the customer taps.
+  const saved = { items: [{ id: 7 }] }
+  assert.equal((await owner.request('/api/portal/account/wishlist', { method: 'PUT', body: saved })).status, 200)
   const { browser: again, started, question } = await askedToConfirm(w, sokha)
   says(await w.telegram(sokha.taps(rightButton(question, started))), /Signed in/)
   assert.deepEqual(await again.poll(), { status: 'signed_in' })
+  assert.deepEqual((await again.me()).account, (await owner.me()).account, 'the same account, and the first device is still signed in')
+  assert.deepEqual((await again.get('/api/portal/account/wishlist')).json, (await owner.get('/api/portal/account/wishlist')).json)
+  assert.match((await again.get('/api/portal/account/wishlist')).text, /7/, 'the saved list is there')
   assert.deepEqual(w.rows('SELECT phone FROM portal_accounts'), [{ phone: STORED_PHONE }], 'a sign-in goes by the Telegram account; the shop keeps the number it knows')
 }
 
@@ -361,12 +368,53 @@ checks['two tabs: the older one does not spoil the newer one'] = async (w) => {
   const sokha = person(SOKHA)
   await join(w, sokha)
   const browser = w.browser()
-  const older = await browser.start()
+  const older = await browser.start({ locale: 'km' })
   const { started, question } = await askedToConfirm(w, sokha, browser)
   assert.deepEqual(await browser.poll(older.token), { status: 'restart' })
   says(await w.telegram(sokha.taps(rightButton(question, started))), /Signed in/)
   assert.deepEqual(await browser.poll(started.token), { status: 'signed_in' })
   assert.deepEqual(await browser.poll(older.token), { status: 'signed_in' }, 'the older tab learns that this browser is signed in')
+}
+
+checks['the page was dropped while Telegram was open: the button goes on with the same sign-in'] = async (w) => {
+  const sokha = person(SOKHA)
+  await join(w, sokha)
+  const { browser, started, question } = await askedToConfirm(w, sokha)
+  says(await w.telegram(sokha.taps(rightButton(question, started))), /Signed in/)
+  const again = await browser.start()
+  assert.deepEqual([again.token, again.link, again.code, again.retryAfterMs], [started.token, started.link, started.code, 0], 'the same number, asked at once')
+  assert.deepEqual(await browser.poll(), { status: 'signed_in' }, 'the tap made before the page was dropped counts')
+  assert.equal(count(w, 'portal_sessions'), 2, 'the first sign-in and this one')
+  assert.notEqual((await browser.start()).token, started.token, 'a finished sign-in is not taken up again')
+
+  const dara = person(5550002, { first_name: 'Dara' })
+  const phone = w.browser()
+  says(await w.telegram(dara.presses((await phone.start()).token)), /share your phone number/)
+  await phone.start()
+  says(await w.telegram(dara.shares('+855 12 777 666')), /Done/)
+  await phone.start()
+  assert.deepEqual(await phone.poll(), { status: 'signed_in' }, 'a new customer too')
+}
+
+checks['another number: after Cancel, in another language, in the last two minutes, and never for another browser'] = async (w) => {
+  const browser = w.browser()
+  const first = await browser.start()
+  const cancelled = await browser.start({ fresh: true })
+  assert.notEqual(cancelled.token, first.token)
+  const khmer = await browser.start({ locale: 'km' })
+  assert.notEqual(khmer.token, cancelled.token)
+  w.later(470)
+  const inTime = await browser.start({ locale: 'km' })
+  assert.equal(inTime.token, khmer.token)
+  assert.ok(inTime.expiresInSeconds <= 130, String(inTime.expiresInSeconds))
+  w.later(20)
+  assert.notEqual((await browser.start({ locale: 'km' })).token, khmer.token)
+
+  const other = w.browser()
+  const theirs = await other.start()
+  const [secret] = browser.jar.get('bos_portal_tg').value.split('.')
+  browser.jar.set('bos_portal_tg', { value: `${secret}.${theirs.token}`, path: '/api/portal/auth/telegram' })
+  assert.notEqual((await browser.start()).token, theirs.token, 'a link of another browser is not taken up')
 }
 
 checks['a link is not a session: nothing in it or made from it opens the account'] = async (w) => {
@@ -416,7 +464,10 @@ checks['no log line holds a person, a link or a secret'] = async (w) => {
 // ---------------------------------------------------------------- planted faults
 
 const faults = [
-  ['a forwarded link: only the browser that pressed the button can finish', 'routes/portalTelegram.ts', '(await cookieMatchesBinding(verified, browserSecret))', 'true'],
+  ['a forwarded link: only the browser that pressed the button can finish', 'routes/portalTelegram.ts', 'browserSecret && (await cookieMatchesBinding(verified, browserSecret))', 'browserSecret'],
+  ['another number: after Cancel, in another language, in the last two minutes, and never for another browser', 'routes/portalTelegram.ts', ' || !(await cookieMatchesBinding(verified, browserSecret))', ''],
+  ['another number: after Cancel, in another language, in the last two minutes, and never for another browser', 'routes/portalTelegram.ts', 'expiresInSeconds > RESUME_SECONDS_LEFT ?', 'expiresInSeconds > 0 ?'],
+  ['the page was dropped while Telegram was open: the button goes on with the same sign-in', 'routes/portalTelegram.ts', 'if (waiting) return answer(waiting, 0)', ''],
   ['a foreign call of the webhook: the answer of an address that does not exist, before any database call', 'routes/portalTelegram.ts', 'if (!verdict.ok) return c.notFound()', ''],
   ['a foreign call of the webhook: the answer of an address that does not exist, before any database call', 'routes/portalTelegram.ts', 'if (!isStaffHostname(new URL(c.req.url).hostname)) return c.notFound()', ''],
   ['a foreign call of the webhook: the answer of an address that does not exist, before any database call', 'lib/portalTelegramToken.ts', "headers.get('CF-Connecting-IP')", "headers.get('X-Forwarded-For')"],

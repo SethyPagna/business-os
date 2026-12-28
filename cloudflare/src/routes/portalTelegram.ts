@@ -81,6 +81,23 @@ function randomCode(): number {
   }
 }
 
+// The cookie holds this browser's secret and the sign-in it waits for.
+const waitingCookie = (c: Context) => {
+  const [secret, token] = (getCookie(c, START_COOKIE) ?? '').split('.')
+  return { browserSecret: parseCookieS(secret), token }
+}
+
+// A phone often drops the page while Telegram is open. The button pressed again then goes on with the sign-in that waits: the same number, and a
+// tap already made counts. Not in its last two minutes, not in another language, and not after Cancel.
+const RESUME_SECONDS_LEFT = 120
+async function waitingStart(c: PortalContext, env: TelegramSigninEnv, body: Record<string, unknown>) {
+  const { browserSecret, token } = waitingCookie(c)
+  const verified = browserSecret && body.fresh !== true ? await verifyStartToken(env, token) : null
+  if (!verified || !browserSecret || verified.locale !== body.locale || !(await cookieMatchesBinding(verified, browserSecret))) return null
+  const expiresInSeconds = verified.expiry - Math.floor(Date.now() / 1000)
+  return expiresInSeconds > RESUME_SECONDS_LEFT ? { token, code: verified.code, expiresInSeconds } : null
+}
+
 app.post('/auth/telegram/start', async (c, next) => {
   const env = signinEnv(c)
   const gate = await openGate(env)
@@ -96,20 +113,18 @@ app.post('/auth/telegram/start', async (c, next) => {
     return c.json({ error: 'Accept the terms and confirm your age first.', code: 'portal_telegram_bad_request' }, 400)
   }
   const limits = getPlanLimits(env)
+  const answer = (start: { token: string | null; code: number; expiresInSeconds: number }, retryAfterMs: number) => c.json({
+    ...start, link: `https://t.me/${gate.bot}?start=${start.token}`, retryAfterMs, pollForMs: limits.portalTelegramPollWindowMs,
+  })
+  const waiting = await waitingStart(c, env, body)
+  if (waiting) return answer(waiting, 0)
   const browserSecret = crypto.getRandomValues(new Uint8Array(32))
   const code = randomCode()
   const token = await mintStartToken(env, { locale, termsAccepted: true, ageConfirmed: true, code, binding: await startBinding(browserSecret) })
-  setCookie(c, START_COOKIE, b64url(browserSecret), {
+  setCookie(c, START_COOKIE, `${b64url(browserSecret)}.${token}`, {
     httpOnly: true, secure: true, sameSite: 'Strict', path: START_COOKIE_PATH, maxAge: limits.portalTelegramTokenTtlSeconds,
   })
-  return c.json({
-    token,
-    link: `https://t.me/${gate.bot}?start=${token}`,
-    code,
-    expiresInSeconds: limits.portalTelegramTokenTtlSeconds,
-    retryAfterMs: pollScheduleMs(limits)[0],
-    pollForMs: limits.portalTelegramPollWindowMs,
-  })
+  return answer({ token, code, expiresInSeconds: limits.portalTelegramTokenTtlSeconds }, pollScheduleMs(limits)[0])
 })
 
 // S-C1: the customer's tap left a ticket; the browser that started turns it into its session. One of two polls at once wins.
@@ -155,7 +170,7 @@ app.post('/auth/telegram/poll', async (c, next) => {
   if (refused) return refused
   const body = await jsonBody(c)
   const verified = await verifyStartToken(env, body.token)
-  const browserSecret = parseCookieS(getCookie(c, START_COOKIE))
+  const { browserSecret } = waitingCookie(c)
   if (verified && browserSecret && (await cookieMatchesBinding(verified, browserSecret))) {
     const ticket = await ticketValue(env, verified)
     if (ticket && (await claimTicket(c, ticket))) return c.json({ status: 'signed_in' })

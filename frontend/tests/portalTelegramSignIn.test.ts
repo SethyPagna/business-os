@@ -32,7 +32,7 @@ async function open(worker: { start?: Double; poll?: (call: number) => unknown; 
     component: 'components/catalog/CatalogAccountSection.tsx', app: {},
     doubles: {
       'api/portalPublicTransport.ts': {
-        startPortalTelegram: async (locale: string) => { asked.push(`start ${locale}`); return (worker.start ?? never('start'))() },
+        startPortalTelegram: async (locale: string, fresh: boolean) => { asked.push(`start ${locale}${fresh ? ' fresh' : ''}`); return (worker.start ?? never('start'))() },
         pollPortalTelegram: async (token: string, attempt: number) => { asked.push(`poll ${token} ${attempt}`); polls += 1; return (worker.poll ?? never('poll'))(polls) },
         getPortalDevices: async () => { asked.push('devices'); return (worker.devices ?? never('devices'))() },
         signOutOtherPortalDevices: async () => { asked.push('sign out others'); return (worker.signOutOthers ?? never('sign out others'))() },
@@ -112,10 +112,18 @@ await check('after three minutes the asking stops, and one button goes on', asyn
   await sheet.press('Check again')
   await wait(20_000)
   assert.equal(polls(sheet), 10)
+  await wait(900_000)
+  assert.ok(sheet.has('Check again'))
+  const rested = polls(sheet)
+  await act(async () => { pageEvents.dispatchEvent(new Event('visibilitychange')) })
+  await wait(20_000)
+  assert.equal(polls(sheet), rested + 1, 'coming back to a resting page goes on without a tap')
   await sheet.press('Cancel')
   assert.ok(sheet.has('Continue with Telegram'))
   await wait(900_000)
-  assert.equal(polls(sheet), 10)
+  assert.equal(polls(sheet), rested + 1)
+  await sheet.press('Continue with Telegram')
+  assert.deepEqual(sheet.asked.filter((call) => call.startsWith('start')), ['start en', 'start en fresh'], 'after Cancel another number')
   await sheet.unmount()
 })
 
