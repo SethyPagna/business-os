@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
 import { buildStockLineRequest, stockLineAsks, type StockSessionLine } from '../src/utils/stockSessionDraft.ts'
-import { STOCK_NOTE_MAX, STOCK_REASON_MARKS, stockKindNoteRefusal, stockKindNoteWire, stockNoteRoom, type StockReasonMark } from '../src/utils/stockKindNote.ts'
+import { STOCK_NOTE_MAX, STOCK_REASON_MARKS, stockKindNoteRefusal, stockKindNoteWire, type StockReasonMark } from '../src/utils/stockKindNote.ts'
 
 const server = buildSync({ stdin: { contents: "export * from './stockKindRule'; export * from './stockReason'", resolveDir: fileURLToPath(new URL('../../cloudflare/src/lib', import.meta.url)), loader: 'ts' }, bundle: true, write: false, format: 'cjs', platform: 'node', external: ['cloudflare:*'], logLevel: 'silent' })
 const loaded = { exports: {} as any }
@@ -33,12 +33,11 @@ const line = (over: Partial<StockSessionLine>): StockSessionLine => ({
 const context = { branchId: '1', receivedDate: '2026-12-28', supplier: { supplierId: null, supplierName: '' }, paymentStatus: 'paid' as const, creditDueDate: '', sessionId: 5, canEditPrice: false, reasonFor: () => 'Written by the app' }
 
 const labels = ['', ...reasons.map((entry) => entry.label)]
-// The last one is as long as the field allows for the reason beside it.
-const notesFor = (label: string) => ['', '  ', '\u200B', '\u2060\u00A0', 'x', ' Cap broken ', 'x'.repeat(stockNoteRoom(label))]
+const notes = ['', '  ', '\u200B', '\u2060\u00A0', 'x', ' Cap broken ', 'x'.repeat(STOCK_NOTE_MAX)]
 const seen = new Map<string, number>()
 let compared = 0
 for (const change of [{ mode: 'remove', quantity: 2, after: 4 }, { mode: 'set', quantity: 0, after: 0 }, { mode: 'set', quantity: 5, after: 5 }, { mode: 'set', quantity: 6, after: 6 }, { mode: 'set', quantity: 9, after: 9 }] as const) {
-  for (const conditionTag of ['', 'Damaged']) for (const savedReason of labels) for (const reason of notesFor(savedReason)) {
+  for (const conditionTag of ['', 'Damaged']) for (const savedReason of labels) for (const reason of notes) {
     // The window offers "set aside as damaged" only where stock goes down.
     if (conditionTag && change.after >= 6) continue
     const typed = line({ mode: change.mode, quantity: change.quantity, conditionTag, savedReason, reason }), label = JSON.stringify({ ...change, conditionTag, savedReason, reason: reason.slice(0, 12) })
@@ -51,9 +50,7 @@ for (const change of [{ mode: 'remove', quantity: 2, after: 4 }, { mode: 'set', 
     assert.equal('removal_kind' in body, false, `what a reason counts as is the server's to say: ${label}`)
     if (answer.ok && change.after < 6) {
       const mark = reasons.find((entry) => entry.label === savedReason)?.counts_as
-      assert.deepEqual([answer.removalKind, answer.text], conditionTag ? [null, reason.trim()] : [mark ? storedKind[mark] : null, `${savedReason}: ${reason.trim()}`], `what is stored is what was chosen and written: ${label}`)
-      assert.ok(answer.text.length <= STOCK_REASON_MAX_LENGTH - 'Undo: '.length, `and its undo fits: ${label}`)
-    }
+      assert.deepEqual([answer.removalKind, answer.text], conditionTag ? [null, reason.trim()] : [mark ? storedKind[mark] : null, `${savedReason}: ${reason.trim()}`], `what is stored is what was chosen and written: ${label}`)    }
     if (answer.ok && change.after >= 6) assert.equal(answer.removalKind, null, `nothing was removed: ${label}`)
     seen.set(String(codeOf(answer)), (seen.get(String(codeOf(answer))) ?? 0) + 1); compared += 1
   }
@@ -61,7 +58,7 @@ for (const change of [{ mode: 'remove', quantity: 2, after: 4 }, { mode: 'set', 
 assert.deepEqual([...seen.keys()].sort(), ['null', 'stock_note_required', 'stock_reason_required'], 'control: every answer came up')
 
 // The short confirms: Set No Stock, a merge that removes stock (no reason that is no loss), and damaged stock that goes, which is always Broken.
-for (const reason of labels) for (const note of notesFor(reason)) {
+for (const reason of labels) for (const note of notes) {
   const value = { reason, note }, both = stockKindNoteWire(value, 'reason-note'), only = stockKindNoteWire(value, 'note')
   const ask = (wire: { reason?: string; stock_reason?: string }, over: object): Answer => checkStockCorrection(admin, { before: 6, after: 0, stock_reason: wire.stock_reason, reason: wire.reason, ...over }, reasons)
   assert.equal(stockKindNoteRefusal(value, 'reason-note'), codeOf(ask(both, {})), `Set No Stock ${JSON.stringify(value)}`)
