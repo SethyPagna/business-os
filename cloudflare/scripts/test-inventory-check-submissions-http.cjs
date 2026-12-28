@@ -115,7 +115,7 @@ async function main() {
     const items = db.prepare('SELECT product_id,state,counted_quantity,reason,revision,updated_by,baseline_quantity FROM inventory_check_items ORDER BY product_id').all().map(row => ({ ...row }))
     assert.deepEqual(items, [
       { product_id: 910001, state: 'done', counted_quantity: 5, reason: null, revision: 1, updated_by: COUNTER, baseline_quantity: 5 },
-      { product_id: 910002, state: 'issue', counted_quantity: 3, reason: 'Two boxes missing', revision: 1, updated_by: COUNTER, baseline_quantity: 5 },
+      { product_id: 910002, state: 'issue', counted_quantity: 3, reason: 'Correction: Two boxes missing', revision: 1, updated_by: COUNTER, baseline_quantity: 5 },
       { product_id: 910003, state: 'done', counted_quantity: 7, reason: null, revision: 1, updated_by: COUNTER, baseline_quantity: 7 },
       { product_id: 910004, state: 'issue', counted_quantity: 9, reason: 'Count differs from stock', revision: 1, updated_by: COUNTER, baseline_quantity: 5 },
     ])
@@ -138,7 +138,7 @@ async function main() {
     const rows = (await products('branchId=1&pageSize=12', ADMIN)).body.items
     const byId = id => rows.find(row => row.id === id)
     assert.equal(byId(910001).check_status, 'ok'); assert.equal(byId(910001).check_counted_quantity, 5)
-    assert.equal(byId(910002).check_status, 'issue'); assert.equal(byId(910002).check_note, 'Short'); assert.equal(byId(910002).check_by, 'counter-one')
+    assert.equal(byId(910002).check_status, 'issue'); assert.equal(byId(910002).check_note, 'Correction: Short'); assert.equal(byId(910002).check_by, 'counter-one')
     assert.match(byId(910002).check_at, /^\d{4}-\d{2}-\d{2}T/)
     assert.equal(byId(910003).check_status, 'not_checked')
     const summary = (await products('branchId=1&pageSize=12', ADMIN)).body.summary

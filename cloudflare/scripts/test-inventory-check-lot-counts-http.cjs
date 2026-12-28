@@ -136,7 +136,7 @@ async function lotMain() {
     const response = await lotSubmit([lotLine(910001, [lot(910001, 5, 5), lot(920001, 2, 4)], { note: 'Two missing in the new lot' }), lotLine(910002, [lot(910002, 5, 5)], { checked: true })])
     assert.equal(response.status, 201, JSON.stringify(response.body)); assert.equal(response.body.created, true)
     assert.deepEqual(response.body.item.progress, { total: 2, unstarted: 0, done: 1, issue: 1 })
-    assert.deepEqual(itemOf(910001), { state: 'issue', counted_quantity: 7, baseline_quantity: 9, reason: 'Two missing in the new lot' }, 'counted = the sum of the lines, baseline = the sum of what was seen')
+    assert.deepEqual(itemOf(910001), { state: 'issue', counted_quantity: 7, baseline_quantity: 9, reason: 'Correction: Two missing in the new lot' }, 'counted = the sum of the lines, baseline = the sum of what was seen')
     assert.deepEqual(itemOf(910002), { state: 'done', counted_quantity: 5, baseline_quantity: 5, reason: null })
     assert.deepEqual(lotLines(), [
       { product_id: 910001, batch_id: 910001, scope: 'lot', seen_quantity: 5, counted_quantity: 5, seen_source: 'screen' },
