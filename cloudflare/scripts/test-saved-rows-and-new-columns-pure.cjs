@@ -31,7 +31,7 @@ const STARTS = [118, 180]
 const DECIDED = {
   'damaged_stock_lots.condition_tag': 'described', 'damaged_stock_lots.source': 'described', 'damaged_stock_lots.unit_cost_usd': 'described',
   'inventory_movements.free_quantity': 'described', 'inventory_movements.addressed_branch_name': 'described',
-  // Why a removal happened (0343). A merge or a stock-in session never writes it, and a person may sort an old removal later.
+  // Why a removal happened (0343). A merge writes it only on rows it makes itself, a stock-in session never, and a person may sort an old removal later.
   'inventory_movements.removal_kind': 'described',
   'product_batches.received_branch_name': 'described', 'product_batches.merge_deactivated_at': 'state',
   'product_cost_entries.previous_cost_usd': 'described',

@@ -1087,13 +1087,15 @@ check('held: outside deploy chain, after dependencies including0195; independent
     assert.equal(oldSalesMarkFile(text, migrationText + '\nUPDATE inventory_movements SET quantity = 0;'), false, 'control: a repair that writes movements is a dependency')
     assert.equal(oldSalesMarkFile(text, migrationText + '\nUPDATE sale_items SET product_id = 1;'), false, 'control: a repair that moves a product is a dependency')
   }
-  // 0343: three new nullable columns, one UPDATE that fills only the new inventory_movements.removal_kind from the row's own reason, and two read-only
-  // assertions. The repair never names the new columns and never writes a movement, so neither order changes what the other sees.
+  // 0343: three new nullable columns, one UPDATE that fills only the new inventory_movements.removal_kind from the row's own reason, one index of the rows it
+  // leaves empty, and two read-only assertions. The repair never names the new columns and never writes a movement, so neither order changes what the other sees.
   const removalKindFile = (text, repairText) => {
     const statements = splitStatements(sqlCode(text)).map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean)
     const assertion = /^SELECT CASE WHEN .+ THEN 1 ELSE json_extract\('\[\]','\$\[\w+\]'\) END$/
     const added = statements.slice(1, 4).map((s) => /^ALTER TABLE (inventory_movements|inventory_check_items) ADD COLUMN (\w+) (TEXT|INTEGER)$/.exec(s)?.[2])
+    const [index] = statements.splice(5, 1)
     return statements.length === 6 && assertion.test(statements[0]) && assertion.test(statements[5])
+      && index === "CREATE INDEX IF NOT EXISTS idx_inventory_movements_unsorted_loss ON inventory_movements (id) WHERE removal_kind IS NULL AND movement_type IN ('remove', 'write_off', 'delete') AND quantity > 0"
       && added.every((column) => column && !namedIn(repairText)(column))
       && /^UPDATE inventory_movements SET removal_kind = sorted\.kind FROM \(.+\) AS sorted WHERE sorted\.id = inventory_movements\.id AND sorted\.kind IS NOT NULL$/.test(statements[4])
       && !/\b(INSERT|DELETE FROM|REPLACE INTO|DROP|CREATE|PRAGMA)\b/i.test(statements.join(' ')) && (statements.join(' ').match(/\bUPDATE\b/gi) || []).length === 1
@@ -1109,6 +1111,7 @@ check('held: outside deploy chain, after dependencies including0195; independent
       ['a second column is written', text.replace('SET removal_kind = sorted.kind', 'SET removal_kind = sorted.kind, unit_cost_usd = 0')],
       ['a table the repair writes is read', text.replace('SELECT id, CASE', 'SELECT id, (SELECT MAX(cost_price_usd) FROM sale_items) AS c, CASE')],
       ['a new column with a name the repair reads', text.replace('ADD COLUMN found_batch_id INTEGER', 'ADD COLUMN cost_price_usd INTEGER')],
+      ['another index', text.replace('ON inventory_movements (id) WHERE', 'ON inventory_movements (id, unit_cost_usd) WHERE')],
     ]) {
       assert.notEqual(wrong, text, label)
       assert.equal(removalKindFile(wrong, migrationText), false, 'control: still a dependency: ' + label)

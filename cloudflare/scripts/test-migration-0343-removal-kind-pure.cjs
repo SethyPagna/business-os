@@ -58,7 +58,19 @@ const rows = (db) => db.prepare('SELECT * FROM inventory_movements ORDER BY id')
 check('the file is LF-only and additive', () => {
   assert.equal(sql.includes('\r'), false)
   const code = sql.split('\n').filter((line) => !line.startsWith('--')).join('\n')
-  assert.equal(/WITHOUT ROWID|\bANALYZE\b|\bDROP\b|\bDELETE FROM\b|\bCHECK\b|CREATE /i.test(code), false)
+  assert.equal(/WITHOUT ROWID|\bANALYZE\b|\bDROP\b|\bDELETE FROM\b|\bCHECK\b|CREATE (?!INDEX IF NOT EXISTS)/i.test(code), false)
+})
+
+check('the index holds exactly the losses that stay unsorted, and the administrator\'s list reads through it', () => {
+  const db = filled()
+  db.exec(sql)
+  const waiting = `m.removal_kind IS NULL AND ${losses.exports.removalLossMovementWhere('m')}`
+  const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT ${losses.exports.REMOVAL_LOSS_SELECT} ${losses.exports.REMOVAL_LOSS_FROM} WHERE ${waiting}`).all().map((row) => row.detail)
+  assert.ok(plan.some((detail) => detail === 'SCAN m USING INDEX idx_inventory_movements_unsorted_loss'), plan.join('; '))
+  const held = "removal_kind IS NULL AND movement_type IN ('remove', 'write_off', 'delete') AND quantity > 0"
+  const inIndex = db.prepare(`SELECT id FROM inventory_movements INDEXED BY idx_inventory_movements_unsorted_loss WHERE ${held}`).all().map((row) => row.id)
+  assert.deepEqual(inIndex, db.prepare(`SELECT id FROM inventory_movements NOT INDEXED WHERE ${held} ORDER BY id`).all().map((row) => row.id))
+  assert.equal(inIndex.length, REASONS.filter(([, kind]) => kind === null).length + 2, 'and the two rows that never are a loss: a revert and the dated count import')
 })
 
 check('each old removal gets the kind its own words say, and an unclear one stays empty', () => {
