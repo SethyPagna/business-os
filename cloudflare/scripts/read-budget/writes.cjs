@@ -65,6 +65,15 @@ async function stockUpSale(world, id) {
   await world.db.prepare("DELETE FROM system_flags WHERE key = 'stock_transaction_permit'").run()
 }
 
+// Removals from before migration 0343 whose words name no group: 40 with the text that is sorted, 40 with other words that wait on.
+async function oldRemovals(world) {
+  await world.db.prepare("INSERT OR REPLACE INTO system_flags(key, value) VALUES('stock_transaction_permit', 'legacy-separate-pool-v1')").run()
+  await world.db.prepare(`WITH RECURSIVE n(k) AS (SELECT 0 UNION ALL SELECT k+1 FROM n WHERE k<79)
+    INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,movement_type,quantity,unit_cost_usd,total_cost_usd,reason,user_id,user_name,created_at)
+    SELECT 1000+k,'Product',1,'Main Shop','remove',1,2,2,CASE WHEN k%2=0 THEN 'Budget shelf' ELSE 'Budget text '||k END,901,'Budget Admin',datetime(?,'-'||k||' days') FROM n`).bind(world.ctx.anchor).run()
+  await world.db.prepare("DELETE FROM system_flags WHERE key = 'stock_transaction_permit'").run()
+}
+
 const saleId = (r) => r?.json && (r.json.id || r.json.sale_id || r.json.sale?.id)
 async function createSale(world, label, rows, opts) {
   const body = await saleRequest(world, label, rows, opts)
@@ -306,7 +315,9 @@ function writeShapes() {
     { id: 'w-stock-clear-3-products', label: 'POST /api/inventory/clear (Set Out of Stock, 3 products)', method: 'POST', url: '/api/inventory/clear',
       prepare: async (world) => { const rows = await lots(world, 3, 1200); return Promise.all(rows.map(async (r) => ({ productId: r.pid, shown: Number((await world.all('SELECT stock_quantity AS q FROM products WHERE id = ?', r.pid))[0].q) }))) },
       run: async (world, send, products) => send('POST', '/api/inventory/clear', { client_request_id: key('clear'), reason: 'Bulk set out of stock', removal_kind: 'lost', products }) },
-    // ---- INV-A S2: the surgical Set (Inventory count / Products received-date edit). Self-contained block: the lead unions it with builder B's shapes. ----
+    { id: 'w-unsorted-losses-40-rows', label: 'POST /api/inventory/unsorted-losses one text with 40 rows, 80 rows wait', method: 'POST', url: '/api/inventory/unsorted-losses',
+      prepare: oldRemovals, run: async (world, send) => send('POST', '/api/inventory/unsorted-losses', { text: 'Budget shelf', removal_kind: 'lost' }) },
+    // ---- INV-A S2: the surgical Set(Inventory count / Products received-date edit). Self-contained block: the lead unions it with builder B's shapes. ----
     { id: 'w-adjust-set-lot', label: 'POST /api/inventory/adjust Set one received date (expectedLotQuantity)', method: 'POST', url: '/api/inventory/adjust',
       prepare: async (world) => { const r = (await lots(world, 1, 1100))[0]; const q = await world.all('SELECT quantity FROM branch_batch_stock WHERE batch_id = ? AND branch_id = 1', r.batch); return { ...r, was: Number(q[0].quantity) } },
       run: async (world, send, r) => send('POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: r.pid, branchId: 1, batchId: r.batch, quantity: r.was - 1, expectedLotQuantity: r.was, reason: 'Physical count', removal_kind: 'count', client_request_id: key('set-lot') }) },
