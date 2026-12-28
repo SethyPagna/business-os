@@ -23,8 +23,8 @@ export const PORTAL_TELEGRAM_TEXTS: Readonly<Record<PortalTelegramReplyId, Row>>
     km: 'ចូលទៅ {site}{who}? អ្នកបានចុច «បន្តជាមួយ Telegram» នៅម៉ោង {hm}។ សូមចុចលេខដែលគេហទំព័របង្ហាញ។ បើមិនមែនអ្នកទើបតែចុចដោយខ្លួនឯងទេ កុំចុច ព្រោះអាចមានអ្នកផ្សេងកំពុងព្យាយាមប្រើគណនីរបស់អ្នក។',
   },
   'R-SHARE': {
-    en: 'Tap the button below to share your phone number and finish signing in. Started {hm}.',
-    km: 'ចុចប៊ូតុងខាងក្រោមដើម្បីចែករំលែកលេខទូរស័ព្ទរបស់អ្នក ហើយបញ្ចប់ការចូលគណនី។ ចាប់ផ្តើមម៉ោង {hm}។',
+    en: 'You pressed Continue with Telegram at {hm}. Tap the button below to share your phone number and finish signing in. If you did not just press it yourself, do not share it.',
+    km: 'អ្នកបានចុច «បន្តជាមួយ Telegram» នៅម៉ោង {hm}។ ចុចប៊ូតុងខាងក្រោមដើម្បីចែករំលែកលេខទូរស័ព្ទរបស់អ្នក ហើយបញ្ចប់ការចូលគណនី។ បើមិនមែនអ្នកទើបតែចុចដោយខ្លួនឯងទេ កុំចែករំលែក។',
     button: { en: 'Share my phone number', km: 'ចែករំលែកលេខទូរស័ព្ទរបស់ខ្ញុំ' },
   },
   'R-JOINED': {
