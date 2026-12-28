@@ -24,7 +24,7 @@ async function main() {
       const env = {DB:{prepare(sql){calls.push(sql);events.push(sql);return raw.prepare(sql)},batch:items=>raw.batch(items)}};
       if(input.mode === 'graph' || input.mode === 'small-graph') {
         const schema = await discoverRestoreSchema(env);
-        return Response.json({tables:[...schema.tables],references:schema.references,hasCostReview:schema.hasCostReview,calls,backupTables:BACKUP_TABLES,bundle:SALE_REPLAY_RESTORE_BUNDLE,
+        return Response.json({tables:[...schema.tables],references:schema.references,calls,backupTables:BACKUP_TABLES,bundle:SALE_REPLAY_RESTORE_BUNDLE,
           decisions:input.documents.map(names=>restoreDependencyError(schema,new Set(names)))});
       }
       const key='backups/cloudflare/probe.json';
@@ -93,9 +93,7 @@ async function main() {
     const documents = [[], ['settings'], ['customers'], ['fees'], ['products'], names]
     const graph = await request({ mode: 'graph', documents })
     assert.deepEqual(graph.tables.slice().sort(), names.slice().sort(), 'complete relevant live set, including no-FK and custom_tables metadata')
-    assert.deepEqual(sort(graph.references.map(({has_cost_review, ...reference}) => reference)), sort(oldRows), 'exact old per-table graph including composite FK components')
-    assert.equal(graph.hasCostReview, true)
-    assert(graph.references.every(row => row.has_cost_review === 1))
+    assert.deepEqual(sort(graph.references), sort(oldRows), 'exact old per-table graph including composite FK components')
     assert(graph.references.some(r => r.fk_seq > 0), 'fully migrated schema exercises a real composite FK')
     assert(!graph.tables.includes('ct_child'), 'custom namespace and internal tables are never restore targets')
     assert.equal(graph.calls.length, 1)
@@ -105,7 +103,7 @@ async function main() {
       if (restored.size === live.size) return null
       if (graph.bundle.some(t => restored.has(t))) for (const t of graph.bundle) if (live.has(t) && !restored.has(t)) missing.add(t)
       for (const row of oldRows) if (live.has(row.table_name) && live.has(row.parent_table) && restored.has(row.table_name) !== restored.has(row.parent_table)) missing.add(restored.has(row.table_name) ? row.parent_table : row.table_name)
-      return missing.size ? 'Cannot restore this backup: missing dependency tables: ' + [...missing].sort().join(', ') + '. Choose a complete backup containing the related sales, stock and replay history, or recover this older backup in a separate compatible database. No database rows have been changed; unbacked live history will not be discarded.' : null
+      return missing.size ? 'missing dependency tables: ' + [...missing].sort().join(', ') : null
     }
     assert.deepEqual(graph.decisions, documents.map(oldDecision))
     const overflow = await request({ mode: 'overflow' })
@@ -116,9 +114,6 @@ async function main() {
       for (const name of ['fees','custom_tables','settings','d1_migrations','ct_ignore']) await small.prepare('DROP TABLE IF EXISTS "' + name + '"').run()
       await small.prepare('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)').run()
       await small.prepare("INSERT INTO settings VALUES('proof','LIVE')").run()
-      const oldSchema = await request({ mode: 'small-graph', documents: [] })
-      assert.equal(oldSchema.hasCostReview, false)
-      assert(oldSchema.references.every(row => row.has_cost_review === 0))
       let tables = { settings: { columns: ['key','value'], rows: [{ key: 'proof', value: 'RESTORED' }] } }
       if (mode === 'unknown') {
         await small.prepare('CREATE TABLE ct_ignore(id INTEGER PRIMARY KEY)').run()

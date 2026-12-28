@@ -157,7 +157,7 @@ async function check(name, fn) {
     const backupSrc = fs.readFileSync(path.join(cloudflareRoot, 'src', 'lib', 'backup.ts'), 'utf8')
     assert.match(backupSrc, /onProgress\?: \(progress: RestoreProgress\) => Promise<void>/)
     assert.match(backupSrc, /onProgress\?\.\(\{ phase: 'saving' \}\)/)
-    assert.match(backupSrc, /onProgress\?\.\(\{ phase: 'deleting' \}\)/)
+    assert.match(backupSrc, /onProgress\?\.\(\{ phase: 'deleting', \.\.\.\(saved \? \{ presentBackup: saved\.key \} : \{\}\) \}\)/)
     assert.match(backupSrc, /onProgress\?\.\(\{ phase: 'assets' \}\)/)
     const tablesBlock = backupSrc.slice(backupSrc.indexOf('export const BACKUP_TABLES'), backupSrc.indexOf(']', backupSrc.indexOf('export const BACKUP_TABLES')))
     assert.ok(!tablesBlock.includes("'system_flags'"), 'system_flags must never join BACKUP_TABLES')

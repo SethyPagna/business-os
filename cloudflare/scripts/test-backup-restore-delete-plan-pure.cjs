@@ -80,8 +80,9 @@ async function main() {
       await restoreOwned(f.env, created.key)
       const deleteBatches = batches.filter(batch => batch.some(text => /^DELETE FROM "?settings"?$/i.test(text.trim())))
       assert.equal(deleteBatches.length, 1, 'the whole plan fits one transaction: restore stays atomic while it can')
-      // One DELETE per backed-up table, the products update, the stock_crossing_alerts clear, plus the permit and release.
-      const expected = backup.BACKUP_TABLES.length + 1 + 1 + overhead
+      // One DELETE per backed-up table, the products update, the stock_crossing_alerts clear, the old cashier names kept from another restore, plus the permit
+      // and release. This shop has no accounts to put back at once, and nothing is saved first (that adds a comparison per 20 tables).
+      const expected = backup.BACKUP_TABLES.length + 1 + 1 + 1 + overhead
       assert.equal(deleteBatches[0].length, expected, 'the restore plan changed shape; update the model here and the completeness budget')
       assert.ok(deleteBatches[0].some(text => /DELETE FROM "?stock_crossing_alerts"?/i.test(text)), 'the crossing-log clear is part of the plan')
       assert.ok(expected <= backup.RESTORE_TRANSACTION_MAX_STATEMENTS, `a full restore needs ${expected} statements against ${backup.RESTORE_TRANSACTION_MAX_STATEMENTS}`)

@@ -42,6 +42,8 @@ export interface RestoreMaintenanceState {
   table?: string
   rowsDone?: number
   error?: string
+  /** The backup of the data this restore replaced, named from the first delete on: when it stops, that set is the way back. */
+  presentBackup?: string
   updatedAt: string
   // Read-time observation only; not persisted in the lease or used as owner.
   revision?: string
@@ -132,6 +134,7 @@ function parseState(raw: unknown): MaintenanceState | null {
     if (!['saving', 'deleting', 'inserting', 'assets', 'failed'].includes(value.phase)) return null
     if (value.table !== undefined && typeof value.table !== 'string') return null
     if (value.error !== undefined && typeof value.error !== 'string') return null
+    if (value.presentBackup !== undefined && typeof value.presentBackup !== 'string') return null
     if (value.rowsDone !== undefined && (typeof value.rowsDone !== 'number' || !Number.isFinite(value.rowsDone) || value.rowsDone < 0)) return null
     // Construct only validated fields; do not reflect unknown stored properties
     // (including a forged read-time revision) into the API or audit records.
@@ -139,6 +142,7 @@ function parseState(raw: unknown): MaintenanceState | null {
       startedAt: value.startedAt, startedBy: value.startedBy, updatedAt: value.updatedAt,
       phase: value.phase, ...(value.table !== undefined ? { table: value.table } : {}),
       ...(value.error !== undefined ? { error: value.error } : {}),
+      ...(value.presentBackup !== undefined ? { presentBackup: value.presentBackup } : {}),
       ...(value.rowsDone !== undefined ? { rowsDone: value.rowsDone } : {}) }
   } catch {
     return null
@@ -196,6 +200,8 @@ export async function beginMaintenance(env: Env, input: { backupKey: string; sta
     startedAt: new Date().toISOString(),
     startedBy: input.startedBy,
     phase: isHalfRestored(input.replaceStopped) ? 'deleting' : 'saving',
+    // What a half-restored shop holds is saved by nobody: the last real data is still the set the stopped run made first.
+    ...(isHalfRestored(input.replaceStopped) && input.replaceStopped?.presentBackup ? { presentBackup: input.replaceStopped.presentBackup } : {}),
     updatedAt: new Date().toISOString(),
   }
   await admitHold(env, state, input.replaceStopped)
@@ -258,7 +264,7 @@ export async function endDatabaseMove(env: Env, jobId: string, verifiedJobTable?
   return Number(result.meta.changes ?? 0) > 0
 }
 
-export async function updateMaintenance(env: Env, token: string, patch: Partial<Pick<RestoreMaintenanceState, 'phase' | 'table' | 'rowsDone' | 'error'>>): Promise<void> {
+export async function updateMaintenance(env: Env, token: string, patch: Partial<Pick<RestoreMaintenanceState, 'phase' | 'table' | 'rowsDone' | 'error' | 'presentBackup'>>): Promise<void> {
   if (!token.trim()) return
   const hook = (globalThis as unknown as Record<symbol, { rawD1Start?(count: number): void } | undefined>)[Symbol.for('business-os.request-metrics.v1')]
   hook?.rawD1Start?.(1)
@@ -272,7 +278,7 @@ export async function updateMaintenance(env: Env, token: string, patch: Partial<
   const statement = env.DB.prepare(`UPDATE system_flags SET value = json_patch(value, ?), updated_at = CURRENT_TIMESTAMP
     WHERE key = ? AND value = ?`)
     .bind(JSON.stringify({ phase: patch.phase, table: patch.table, rowsDone: patch.rowsDone,
-      error: patch.error, updatedAt: new Date().toISOString() }), MAINTENANCE_FLAG_KEY, row.value)
+      error: patch.error, presentBackup: patch.presentBackup, updatedAt: new Date().toISOString() }), MAINTENANCE_FLAG_KEY, row.value)
   await executeRawRestoreStockTransaction(env.DB, [statement], { token, backupKey: state.backupKey, snapshot: row.value })
 }
 

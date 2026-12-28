@@ -84,7 +84,7 @@ WHERE sorted.id = inventory_movements.id AND sorted.kind IS NOT NULL`,
 export async function repeatRowChanges(
   setColumns: ReadonlyMap<string, readonly string[]>,
   setMigration: number | null,
-  liveColumns: ReadonlyMap<string, ReadonlySet<string>>,
+  liveColumns: ReadonlyMap<string, { has(column: string): boolean }>,
   run: (statements: string[]) => Promise<void>,
 ): Promise<number[]> {
   const due = RESTORED_ROW_CHANGES.filter(({ migration, table, column, addsColumn }) => setColumns.has(table) && liveColumns.get(table)?.has(column)

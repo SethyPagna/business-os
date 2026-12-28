@@ -300,6 +300,9 @@ export const BACKUP_TABLES = [
   'custom_fields',
 ] as const
 
+/** Backed up until 31 Aug 2026: a set from then still holds them, and is no newer one for it. Their rows are passed over. */
+const RETIRED_BACKUP_TABLES: ReadonlySet<string> = new Set(['import_job_rows', 'promotion_product_links', 'portal_business_profile', 'portal_faqs'])
+
 // The migration that created each table above, so a restore can tell a table an older set never could hold from one it lost.
 // scripts/test-backup-restore-older-pure.cjs derives it from the migrations folder.
 export const BACKUP_TABLE_BORN: Record<string, number> = Object.fromEntries(Object.entries({
@@ -1698,14 +1701,12 @@ function resolveBackupKey(source: string): string {
 /** Opens a fresh read stream over a backup object, or throws if it is gone. */
 async function openBackupStream(env: Env, key: string): Promise<ReadableStream<Uint8Array>> {
   const object = await env.ASSETS.get(key)
-  if (!object) throw new Error(`Backup not found: ${key}`)
+  if (!object) throw new RestoreRefusedError(RESTORE_NOT_FOUND_CODE, RESTORE_NOT_FOUND_TEXT, { detail: key })
   // The writer stamps the format in customMetadata, so we can reject an
   // unsupported document without parsing it (the whole point of streaming).
   const format = object.customMetadata?.format
-  if (format && format !== 'business-os-cloudflare-backup') {
-    throw new Error('Unsupported backup format')
-  }
-  if (!object.body) throw new Error('Backup object has no body to stream')
+  if (format && format !== 'business-os-cloudflare-backup') throw unreadableSet('Unsupported backup format')
+  if (!object.body) throw unreadableSet('Backup object has no body to stream')
   return object.body
 }
 
@@ -1720,19 +1721,20 @@ async function openPinnedBackupSource(env: Env, key: string, expected?: BackupSo
     : await env.ASSETS.get(key)
   const body = object && 'body' in object && object.body instanceof ReadableStream ? object.body : null
   try {
-    if (!object || !body) throw new Error('Backup source is missing or changed; restart validation before restoring.')
+    if (!object && !expected) throw new RestoreRefusedError(RESTORE_NOT_FOUND_CODE, RESTORE_NOT_FOUND_TEXT, { detail: key })
+    if (!object || !body) throw unreadableSet('Backup source is missing or changed')
     if (object.key !== key || typeof object.etag !== 'string' || !object.etag.trim()
       || typeof object.version !== 'string' || !object.version.trim()
       || !Number.isSafeInteger(object.size) || object.size <= 0) {
-      throw new Error('Backup source identity is unavailable; no database rows have been changed.')
+      throw unreadableSet('Backup source identity is unavailable')
     }
     const identity: BackupSourceIdentity = Object.freeze({ key, etag: object.etag, version: object.version, size: object.size })
     if (expected && (identity.key !== expected.key || identity.etag !== expected.etag
       || identity.version !== expected.version || identity.size !== expected.size)) {
-      throw new Error('Backup source changed after validation; no database rows have been changed.')
+      throw unreadableSet('Backup source changed after validation')
     }
     const format = object.customMetadata?.format
-    if (format && format !== 'business-os-cloudflare-backup') throw new Error('Unsupported backup format')
+    if (format && format !== 'business-os-cloudflare-backup') throw unreadableSet('Unsupported backup format')
     return { identity, body }
   } catch (error) {
     await body?.cancel().catch(() => {})
@@ -1745,7 +1747,7 @@ async function openPinnedBackupSource(env: Env, key: string, expected?: BackupSo
 // flag's state so a crashed restore shows exactly where it died. Errors from
 // the callback are deliberately not caught: if progress cannot be recorded,
 // the restore's crash-visibility contract is already broken.
-export type RestoreProgress = { phase: 'saving' | 'deleting' | 'inserting' | 'assets'; table?: string; rowsDone?: number }
+export type RestoreProgress = { phase: 'saving' | 'deleting' | 'inserting' | 'assets'; table?: string; rowsDone?: number; presentBackup?: string }
 /** The data a restore is about to replace: back it up first or stop; back it up if that is possible; or leave it (a half-restored shop). */
 export type PresentData = 'save' | 'save-if-possible' | 'leave'
 
@@ -1801,8 +1803,11 @@ export const RESTORE_DELETE_STATEMENTS_PER_TRANSACTION = RESTORE_TRANSACTION_MAX
 // A restore is ONE invocation that deletes every row first and puts them back after. The platform ends an invocation at its call limit, and
 // whatever was not put back by then is gone, with the shop locked. So the need is counted from the set before anything is held or
 // deleted, and a set that does not fit is refused (RestoreTooLargeError).
-/** Rows per insert transaction, and insert transactions per progress write. */
-const RESTORE_ROWS_PER_BATCH = 80
+/** Rows, and characters, per insert transaction; what one statement of it carries as one JSON list; insert transactions per progress write. */
+const RESTORE_ROWS_PER_BATCH = 800
+const RESTORE_CHARS_PER_BATCH = 2_000_000
+const RESTORE_ROWS_PER_STATEMENT = 100
+const RESTORE_CHARS_PER_STATEMENT = 500_000 // a bound value may take 2 MB, and a Khmer letter takes three bytes
 const RESTORE_BATCHES_PER_PROGRESS = 10
 /** A running restore shows a sign of life at least this often; lib/maintenance.ts RESTORE_SILENT_MS is twenty times as long. */
 export const RESTORE_BEAT_MS = 30_000
@@ -1828,12 +1833,48 @@ export type RestoreRunNeed = {
 /** Calls of the backup a restore makes of the data it is about to replace: the columns and the pages of each table, and the file itself. */
 const presentBackupCalls = (tables: number, rows: number): number => 10 + 2 * tables + Math.ceil(rows / TABLE_PAGE_SIZE)
 
-/** The database calls one restore of these tables (rows per table) needs, against what one run may make on the plan in force. */
-export function restoreRunNeed(env: Env, tableRows: ReadonlyMap<string, number>, pictures = 0): RestoreRunNeed {
+const rowChars = (values: readonly unknown[]): number => values.reduce<number>((sum, value) => sum + (typeof value === 'string' ? value.length : 8), 0)
+const batchIsFull = (rows: number, chars: number): boolean => rows >= RESTORE_ROWS_PER_BATCH || chars >= RESTORE_CHARS_PER_BATCH
+
+/** A number of more than 15 digits and the character NUL do not come through a JSON list in SQLite unchanged: such a row is bound value by value. */
+const needsOwnStatement = (values: readonly unknown[]): boolean => values.some((value) => typeof value === 'number'
+  ? !Number.isInteger(value) && Number(value.toPrecision(15)) !== value
+  : typeof value === 'string' && value.includes('\0'))
+
+/** Puts these rows in, in their order, with as few statements as they fit into. */
+function insertStatements(env: Env, table: string, columns: readonly string[], rows: readonly unknown[][]): D1PreparedStatement[] {
+  const into = `INSERT INTO ${qid(table)} (${columns.map(qid).join(', ')})`
+  const asList = `${into} SELECT ${columns.map((_, index) => `json_extract(value, '$[${index}]')`).join(', ')} FROM json_each(?) ORDER BY key`
+  const statements: D1PreparedStatement[] = []
+  let list: string[] = [], chars = 0
+  const close = () => {
+    if (list.length) statements.push(env.DB.prepare(asList).bind(`[${list.join(',')}]`))
+    list = []
+    chars = 0
+  }
+  for (const values of rows) {
+    const row = JSON.stringify(values), size = row.length + 1
+    if (needsOwnStatement(values) || size > RESTORE_CHARS_PER_STATEMENT) {
+      close()
+      // sql-bound-params: one parameter per column, and no table has near 100 columns.
+      statements.push(env.DB.prepare(`${into} VALUES (${columns.map(() => '?').join(', ')})`).bind(...values))
+      continue
+    }
+    if (list.length >= RESTORE_ROWS_PER_STATEMENT || chars + size > RESTORE_CHARS_PER_STATEMENT) close()
+    list.push(row)
+    chars += size
+  }
+  close()
+  return statements
+}
+
+/** The database calls one restore of these tables (rows per table) needs, against what one run may make on the plan in force. `batches`: what was counted
+ *  from the rows themselves, for tables with long texts. */
+export function restoreRunNeed(env: Env, tableRows: ReadonlyMap<string, number>, pictures = 0, batchesOf?: ReadonlyMap<string, number>): RestoreRunNeed {
   let rows = 0
   let databaseCalls = RESTORE_FIXED_CALLS + 2 * Math.floor(tableRows.size / RESTORE_DELETE_STATEMENTS_PER_TRANSACTION)
-  for (const count of tableRows.values()) {
-    const batches = Math.ceil(count / RESTORE_ROWS_PER_BATCH)
+  for (const [table, count] of tableRows) {
+    const batches = Math.max(Math.ceil(count / RESTORE_ROWS_PER_BATCH), batchesOf?.get(table) ?? 0)
     rows += count
     databaseCalls += RESTORE_CALLS_PER_TABLE + 2 * batches + 2 * Math.floor(batches / RESTORE_BATCHES_PER_PROGRESS)
   }
@@ -1853,10 +1894,10 @@ export function restoreRunNeed(env: Env, tableRows: ReadonlyMap<string, number>,
 export const RESTORE_TOO_LARGE_CODE = 'restore_too_large'
 export const RESTORE_TOO_LARGE_TEXT = 'This backup is too large to restore here. Nothing was changed. To go back in time, ask your provider: the database keeps its own history (Cloudflare: 30 days, Free plan 7 days).'
 
-/** A restore refused before it touched anything; the page says it in the reader's language by its code. */
+/** A restore refused before it touched anything; the page says it in the reader's language by its code. `detail` names the place, for the history. */
 export class RestoreRefusedError extends Error {
-  constructor(readonly code: string, text: string, options?: ErrorOptions) {
-    super(text, options)
+  constructor(readonly code: string, text: string, options?: ErrorOptions & { detail?: string }) {
+    super(options?.detail ? `${text} (${options.detail})` : text, options)
     this.name = 'RestoreRefusedError'
   }
 }
@@ -1866,57 +1907,105 @@ export const RESTORE_NEWER_TEXT = 'This backup comes from a newer version of the
 export const RESTORE_UNREADABLE_CODE = 'restore_unreadable'
 export const RESTORE_UNREADABLE_TEXT = 'This backup file is incomplete or cannot be read. Nothing was changed. Choose another backup.'
 
+export const RESTORE_NOT_FOUND_CODE = 'restore_not_found'
+export const RESTORE_NOT_FOUND_TEXT = 'There is no backup with this name. Nothing was changed. Check the name.'
+export const RESTORE_PARTS_MISSING_CODE = 'restore_parts_missing'
+export const RESTORE_PARTS_MISSING_TEXT = 'This backup lacks tables that belong with the others. Nothing was changed. Choose a complete backup.'
+export const RESTORE_ROWS_REFUSED_CODE = 'restore_rows_refused'
+export const RESTORE_ROWS_REFUSED_TEXT = 'This backup holds rows that the system no longer accepts. Nothing was changed. Choose another backup.'
+
 export const RESTORE_BACKUP_FAILED_CODE = 'restore_backup_failed'
 export const RESTORE_BACKUP_FAILED_TEXT = 'A backup of the present data could not be made. No data was changed.'
+export const RESTORE_DATA_CHANGED_CODE = 'restore_data_changed'
+export const RESTORE_DATA_CHANGED_TEXT = 'Something was saved during the backup. No data was changed. Try again.'
+
+const unreadableSet = (detail?: string, cause?: unknown) => new RestoreRefusedError(RESTORE_UNREADABLE_CODE, RESTORE_UNREADABLE_TEXT, { detail, cause })
+
+/** Rows per table. */
+export type TableRows = ReadonlyMap<string, number>
+
+/** The rows each of these tables holds now: taken just before a backup is written, it is what that backup is compared with. */
+export async function countTableRows(env: Env, tables: readonly string[]): Promise<Map<string, number>> {
+  return new Map([...await captureRowidUpperBounds(env, tables, 'COUNT(*)')].map(([table, count]) => [table, count ?? 0]))
+}
+
+/**
+ * Reads a backup that was just written back from the store, to its end. Throws when it is not whole, or when a table has other than the rows counted
+ * just before (the history may have more: a refused request writes a line at any time). Otherwise it answers what a restore of it would answer: null, or
+ * the reason for which it would be refused.
+ */
+export async function readBackBackup(env: Env, key: string, counted: TableRows): Promise<RestoreRefusedError | null> {
+  const { reader, refusal } = await examineSet(env, key, await openBackupStream(env, key), { toTheEnd: true })
+  if (refusal?.code === RESTORE_UNREADABLE_CODE) throw refusal
+  for (const [table, rows] of counted) {
+    const held = reader.tableRows.get(table)
+    if (held === undefined || (table === 'audit_logs' ? held < rows : held !== rows)) throw new Error(`${table}: ${rows} rows counted, ${held ?? 'none'} in the backup`)
+  }
+  return refusal
+}
+
+/** Tables one comparison asks about: a D1 statement has a limited depth. */
+const ROW_GUARD_TABLES = 20
+
+/** For the transaction that deletes: it fails, and so deletes nothing, when a table no longer has the rows counted before its backup. */
+export function sameRowsGuard(env: Env, counted: TableRows): D1PreparedStatement[] {
+  const tables = [...counted].filter(([table]) => table !== 'audit_logs'), guards: D1PreparedStatement[] = []
+  for (let at = 0; at < tables.length; at += ROW_GUARD_TABLES) {
+    const same = tables.slice(at, at + ROW_GUARD_TABLES).map(([table, rows]) => `(SELECT COUNT(*) FROM ${qid(table)}) = ${Math.trunc(rows)}`).join(' AND ')
+    guards.push(env.DB.prepare(`SELECT CASE WHEN ${same} THEN 1 ELSE json('rows changed since the backup') END`))
+  }
+  return guards
+}
+
+/** After a delete that failed: whether a table has MORE rows than its backup holds, or fewer but not none. (None: an earlier part of the delete went through.) */
+async function rowsChangedSince(env: Env, counted: TableRows): Promise<boolean> {
+  const now = [...await countTableRows(env, [...counted.keys()])].filter(([table]) => table !== 'audit_logs')
+  return now.some(([table, rows]) => rows !== counted.get(table)) && !now.some(([table, rows]) => rows === 0 && counted.get(table)! > 0)
+}
+
+type SavedData = { key: string; counted: TableRows }
 
 // The backup a restore makes of what it is about to replace: the rows of the same tables, by the same function the resets use, and like theirs
-// without pictures (a restore deletes none). It is whole when this returns.
-async function savePresentData(env: Env, tables: readonly string[], need: RestoreRunNeed): Promise<string> {
+// without pictures (a restore deletes none). When this returns, it has been read back and holds every row counted before.
+async function savePresentData(env: Env, tables: readonly string[], need: RestoreRunNeed): Promise<SavedData> {
   try {
     // The rows that are really here, before any is read: a run that ends halfway through its own backup would only leave the shop locked.
-    const rows = [...(await captureRowidUpperBounds(env, tables, 'COUNT(*)')).values()].reduce<number>((sum, count) => sum + (count ?? 0), 0)
+    const counted = await countTableRows(env, tables)
+    const rows = [...counted.values()].reduce((sum, count) => sum + count, 0)
     const calls = need.serviceCalls - presentBackupCalls(need.tables, need.rows) + presentBackupCalls(tables.length, rows)
     if (calls > need.allowedServiceCalls) throw new Error(`Saving ${rows} rows and restoring needs ${calls} calls; one run may make ${need.allowedServiceCalls}`)
     // Two sets made in one second share a name: never write over another one, least of all the one that is about to be restored.
     while (await env.ASSETS.head(`${CLOUDFLARE_BACKUP_PREFIX}business-os-cloudflare-${stamp()}.json`)) await new Promise((resolve) => setTimeout(resolve, 200))
-    return (await createSectionBackup(env, tables, 'manual')).key
+    const { key } = await createSectionBackup(env, tables, 'manual')
+    const refusal = await readBackBackup(env, key, counted)
+    if (refusal) console.warn(`[backup] ${key} is whole, but a restore of it would be refused: ${refusal.message}`)
+    return { key, counted }
   } catch (error) {
     throw new RestoreRefusedError(RESTORE_BACKUP_FAILED_CODE, RESTORE_BACKUP_FAILED_TEXT, { cause: error })
   }
 }
 
-/** What a set says about itself and what it really holds, collected while its rows go by. */
-type SetContents = { format: string; formatVersion: number; summary: BackupPayload['summary'] | null; columns: Map<string, string[]>; rows: number }
+/** What a set says about itself and what it really holds. */
+type SetContents = { format: string; formatVersion: number; createdAt: string; source: string; summary: BackupPayload['summary'] | null; r2: BackupPayload['r2'] | null; columns: Map<string, string[]>; rows: number }
 
-const emptySetContents = (): SetContents => ({ format: '', formatVersion: 0, summary: null, columns: new Map(), rows: 0 })
-
-function collectSetContents(set: SetContents, event: BackupStreamEvent): void {
-  if (event.type === 'table') set.columns.set(event.table, event.columns)
-  else if (event.type === 'row') set.rows += 1
-  else if (event.key === 'format') set.format = String(event.value ?? '')
-  else if (event.key === 'formatVersion') set.formatVersion = Number(event.value)
-  else if (event.key === 'summary') set.summary = event.value as BackupPayload['summary']
+/** Why this set is not complete, or null. Complete means: the tables and rows it holds are the ones it was closed with. */
+function incompleteSet(set: SetContents): RestoreRefusedError | null {
+  if (set.format === 'business-os-cloudflare-backup' && set.formatVersion > 1) return new RestoreRefusedError(RESTORE_NEWER_CODE, RESTORE_NEWER_TEXT)
+  return set.format !== 'business-os-cloudflare-backup' || set.formatVersion !== 1 || !set.columns.size
+    || Number(set.summary?.tableCount) !== set.columns.size || Number(set.summary?.rowCount) !== set.rows ? unreadableSet() : null
 }
 
-/** Complete means: the tables and rows it holds are the ones it was closed with. Asked before the first delete. */
-function refuseIncompleteSet(set: SetContents): void {
-  if (set.format === 'business-os-cloudflare-backup' && set.formatVersion > 1) throw new RestoreRefusedError(RESTORE_NEWER_CODE, RESTORE_NEWER_TEXT)
-  if (set.format !== 'business-os-cloudflare-backup' || set.formatVersion !== 1 || !set.columns.size
-    || Number(set.summary?.tableCount) !== set.columns.size || Number(set.summary?.rowCount) !== set.rows) {
-    throw new RestoreRefusedError(RESTORE_UNREADABLE_CODE, RESTORE_UNREADABLE_TEXT)
-  }
-}
-
-type LiveVersion = { columns: ReadonlyMap<string, ReadonlySet<string>>; newest: string | null; highest: number | null }
+/** `columns`: table -> column -> its default, as SQL. */
+type LiveVersion = { columns: ReadonlyMap<string, ReadonlyMap<string, string | null>>; newest: string | null; highest: number | null }
 
 /** The columns of every table a backup may hold, and which migrations this database has had. */
-async function readLiveVersion(env: Env, hasMigrationList?: boolean): Promise<LiveVersion> {
-  const listed = await env.DB.prepare(`SELECT m.name AS table_name, c.name AS column_name FROM sqlite_master AS m JOIN pragma_table_info(m.name) AS c
-    WHERE m.type = 'table' AND m.name IN (SELECT value FROM json_each(?))`).bind(JSON.stringify([...BACKUP_TABLES, 'd1_migrations'])).all<{ table_name: string; column_name: string }>()
+async function readLiveVersion(env: Env): Promise<LiveVersion> {
+  const listed = await env.DB.prepare(`SELECT m.name AS table_name, c.name AS column_name, c.dflt_value AS preset FROM sqlite_master AS m JOIN pragma_table_info(m.name) AS c
+    WHERE m.type = 'table' AND m.name IN (SELECT value FROM json_each(?))`).bind(JSON.stringify([...BACKUP_TABLES, 'd1_migrations'])).all<{ table_name: string; column_name: string; preset: string | null }>()
   countRawRows(listed)
-  const columns = new Map<string, Set<string>>()
-  for (const { table_name, column_name } of listed.results || []) columns.set(table_name, (columns.get(table_name) ?? new Set()).add(column_name))
-  if (!(hasMigrationList ?? columns.has('d1_migrations'))) return { columns, newest: null, highest: null }
+  const columns = new Map<string, Map<string, string | null>>()
+  for (const { table_name, column_name, preset } of listed.results || []) columns.set(table_name, (columns.get(table_name) ?? new Map()).set(column_name, preset))
+  if (!columns.has('d1_migrations')) return { columns, newest: null, highest: null }
   const applied = await env.DB.prepare('SELECT name FROM d1_migrations ORDER BY id DESC').all<{ name: string }>()
   countRawRows(applied)
   const names = (applied.results || []).map((row) => row.name)
@@ -1926,19 +2015,15 @@ async function readLiveVersion(env: Env, hasMigrationList?: boolean): Promise<Li
 /**
  * A restore writes only the columns this database has, so a set from a newer version would lose what the newer ones hold. Migrations are not
  * applied in the order of their numbers (0343 came after 0345): a number above every one applied here, or a table or column unknown here, is newer.
- * No column or table a backup holds was ever removed (test-restore-across-migrations-pure.cjs), so an older set never looks newer.
- * Tables of the custom namespace are no restore targets and are passed over.
+ * No column a backup holds was ever removed (test-restore-across-migrations-pure.cjs), so an older set never looks newer. Tables that left the list
+ * and those of the custom namespace are no restore targets and are passed over.
  */
 function isNewerSet(columnsOfSet: ReadonlyMap<string, readonly string[]>, migration: string | null | undefined, live: LiveVersion): boolean {
   const number = migrationNumber(migration)
   return (number != null && live.highest != null && number > live.highest) || [...columnsOfSet].some(([table, columns]) => {
     const here = live.columns.get(table)
-    return here ? columns.some((column) => !here.has(column)) : !table.startsWith('ct_')
+    return here ? columns.some((column) => !here.has(column)) : !table.startsWith('ct_') && !RETIRED_BACKUP_TABLES.has(table)
   })
-}
-
-function refuseNewerSet(set: SetContents, live: LiveVersion): void {
-  if (isNewerSet(set.columns, set.summary?.schemaMigration, live)) throw new RestoreRefusedError(RESTORE_NEWER_CODE, RESTORE_NEWER_TEXT)
 }
 
 export class RestoreTooLargeError extends RestoreRefusedError {
@@ -1946,6 +2031,198 @@ export class RestoreTooLargeError extends RestoreRefusedError {
     super(RESTORE_TOO_LARGE_CODE, RESTORE_TOO_LARGE_TEXT)
     this.name = 'RestoreTooLargeError'
   }
+}
+
+// ------------------------------------------------- what the database would refuse
+// A row can stand in the shop and still be refused when it is inserted again: the guards of an UPDATE and of an INSERT differ. A restore would then stop
+// after it deleted everything. So the database's own guards are asked about the rows of the set before anything is touched.
+/** `when`: the condition of each guard, word for word; it speaks of the new row as NEW. */
+type InsertGuards = ReadonlyMap<string, { columns: string[]; guards: { name: string; when: string }[] }>
+const GUARD_ROWS_PER_QUESTION = 1_000
+
+/**
+ * The guards that refuse an INSERT by looking at the new row alone and do not rest during a restore. Those that look at other tables too are answered by
+ * SetReader (stock on what is switched off) or by the restore's own permit; test-restore-asks-every-guard-pure.cjs holds that there is no other.
+ */
+async function readInsertGuards(env: Env): Promise<InsertGuards> {
+  const listed = await env.DB.prepare(`SELECT name, tbl_name AS table_name, sql FROM sqlite_master WHERE type = 'trigger' AND sql LIKE '%RAISE%'
+    AND tbl_name IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(BACKUP_TABLES)).all<{ name: string; table_name: string; sql: string }>()
+  countRawRows(listed)
+  const found = new Map<string, { columns: string[]; guards: { name: string; when: string }[] }>()
+  for (const { name, table_name: table, sql } of listed.results || []) {
+    const when = /\bBEFORE\s+INSERT\s+ON\s+\S+\s+WHEN\b([\s\S]*)\bBEGIN\s+SELECT\s+RAISE\s*\(\s*ABORT\s*,\s*'[^']*'\s*\)\s*;\s*END\s*$/i.exec(sql.trim())?.[1]
+    if (!when || /\b(FROM|JOIN)\b/i.test(when)) continue
+    const entry = found.get(table) ?? { columns: [], guards: [] }
+    entry.guards.push({ name, when })
+    entry.columns = [...new Set([...entry.columns, ...[...when.matchAll(/\bNEW\s*\.\s*"?(\w+)"?/gi)].map((match) => match[1])])]
+    found.set(table, entry)
+  }
+  return found
+}
+
+/** Which guard refuses rows of this table, and how many. A column the set does not have takes its default, as in the restore. */
+async function askInsertGuards(env: Env, table: string, entry: { columns: string[]; guards: { name: string; when: string }[] }, held: readonly string[], rows: readonly unknown[][], live: LiveVersion): Promise<string | null> {
+  const asked = entry.columns.filter((column) => held.includes(column))
+  const columns = entry.columns.map((column) => `${held.includes(column) ? `json_extract(value, '$[${asked.indexOf(column)}]')` : `(${live.columns.get(table)?.get(column) ?? 'NULL'})`} AS ${qid(column)}`)
+  const counts = entry.guards.map(({ when }, index) => `COALESCE(SUM(CASE WHEN (${when}) THEN 1 ELSE 0 END), 0) AS g${index}`)
+  const answer = await env.DB.prepare(`SELECT ${counts.join(', ')} FROM (SELECT ${columns.join(', ')} FROM json_each(?)) AS NEW`).bind(JSON.stringify(rows)).all<Record<string, number>>()
+  countRawRows(answer)
+  const refusing = entry.guards.findIndex((_, index) => Number(answer.results?.[0]?.[`g${index}`] ?? 0) > 0)
+  return refusing < 0 ? null : `${table}: ${answer.results![0][`g${refusing}`]} rows, ${entry.guards[refusing].name}`
+}
+
+// ------------------------------------------------- one reader for every question
+/**
+ * Reads a set once and remembers what a restore has to know about it. The first reason to refuse it counts. The dry run, the question before the hold,
+ * the restore itself and the check of a backup just written all read through this, so they cannot answer differently
+ * (test-restore-refusals-agree-pure.cjs).
+ */
+class SetReader {
+  readonly contents: SetContents = { format: '', formatVersion: 0, createdAt: '', source: '', summary: null, r2: null, columns: new Map(), rows: 0 }
+  /** Rows of the tables a restore puts back. */
+  readonly tableRows = new Map<string, number>()
+  readonly accountRows = new Map<string, { columns: string[]; rows: Record<string, unknown>[] }>()
+  refusal: RestoreRefusedError | null = null
+  /** Full insert transactions each table takes, by the rule the inserts follow. */
+  readonly batches = new Map<string, number>()
+  private batch = { table: '', rows: 0, chars: 0 }
+  /** Rows waiting to be shown to the guards of their table. */
+  waiting: { table: string; rows: unknown[][] } | null = null
+  private readonly offProducts = new Set<number>()
+  private readonly lotsOfOffProducts = new Set<number>()
+  private readonly offLots = new Set<number>()
+
+  constructor(private readonly env: Env, private readonly guards: InsertGuards, private readonly pictures: number | null) {}
+
+  refuse(refusal: RestoreRefusedError | null): void { this.refusal ??= refusal }
+
+  see(event: BackupStreamEvent): void {
+    const { contents } = this
+    if (event.type === 'table') this.seeTable(event.table, event.columns)
+    else if (event.type === 'row') { contents.rows += 1; this.seeRow(event.table, event.row) }
+    else if (event.key === 'format') contents.format = String(event.value ?? '')
+    else if (event.key === 'formatVersion') contents.formatVersion = Number(event.value)
+    else if (event.key === 'createdAt') contents.createdAt = String(event.value || '')
+    else if (event.key === 'source') contents.source = String(event.value || '')
+    else if (event.key === 'summary') contents.summary = event.value as BackupPayload['summary']
+    else if (event.key === 'r2') contents.r2 = event.value as BackupPayload['r2']
+  }
+
+  private seeTable(table: string, columns: string[]): void {
+    if (this.contents.columns.has(table)) this.refuse(unreadableSet('a table appears twice in it')) // each time costs calls of its own
+    this.contents.columns.set(table, columns)
+    if (table === 'custom_tables' && !columns.includes('name')) this.refuse(unreadableSet('Invalid custom table metadata: missing name column'))
+    if (!(BACKUP_TABLES as readonly string[]).includes(table)) return
+    this.tableRows.set(table, this.tableRows.get(table) ?? 0)
+    if (RESTORE_ACCOUNT_TABLES.includes(table)) this.accountRows.set(table, { columns, rows: [] })
+  }
+
+  private seeRow(table: string, row: Record<string, unknown>): void {
+    const count = this.tableRows.get(table)
+    if (count === undefined) return
+    this.tableRows.set(table, count + 1)
+    if (this.refusal) return
+    this.batch = this.batch.table === table ? { table, rows: this.batch.rows + 1, chars: this.batch.chars + rowChars(Object.values(row)) } : { table, rows: 1, chars: rowChars(Object.values(row)) }
+    if (batchIsFull(this.batch.rows, this.batch.chars)) {
+      this.batch = { table: '', rows: 0, chars: 0 }
+      this.batches.set(table, (this.batches.get(table) ?? 0) + 1)
+      const need = restoreRunNeed(this.env, this.tableRows, this.pictures ?? 0, this.batches)
+      if (!need.fits) return this.refuse(new RestoreTooLargeError(need))
+    }
+    this.accountRows.get(table)?.rows.push(row)
+    // Custom metadata is backed up, but cannot authorize dropping an arbitrary system table during a later factory reset.
+    if (table === 'custom_tables') try { assertCustomTableName(row?.name) } catch (error) { return this.refuse(unreadableSet((error as Error).message, error)) }
+    this.refuseSwitchedOffStock(table, row)
+    const guarded = this.guards.get(table)
+    if (guarded) {
+      if (this.waiting?.table !== table) this.waiting = { table, rows: [] }
+      this.waiting.rows.push(guarded.columns.filter((column) => this.contents.columns.get(table)!.includes(column)).map((column) => row[column] ?? null))
+    }
+  }
+
+  /** Stock on a product or a received date that is switched off: the guards of 0154 and 0242 no longer let it in. */
+  private refuseSwitchedOffStock(table: string, row: Record<string, unknown>): void {
+    const off = row.is_active !== undefined && Number(row.is_active) !== 1
+    const refuse = () => this.refuse(new RestoreRefusedError(RESTORE_ROWS_REFUSED_CODE, RESTORE_ROWS_REFUSED_TEXT, { detail: `${table}: product_has_stock, on a product or a received date that is switched off` }))
+    if (table === 'products' && off) {
+      if (!Number.isSafeInteger(Number(row.id))) return this.refuse(unreadableSet('Invalid inactive product identity in backup'))
+      this.offProducts.add(Number(row.id))
+      if (Number(row.stock_quantity || 0) !== 0) refuse()
+    } else if (table === 'product_batches') {
+      if (this.offProducts.has(Number(row.variant_product_id))) this.lotsOfOffProducts.add(Number(row.id))
+      if (off) this.offLots.add(Number(row.id))
+    } else if ((table === 'branch_stock' && this.offProducts.has(Number(row.product_id)) && Number(row.quantity || 0) !== 0)
+      || (table === 'branch_batch_stock' && this.lotsOfOffProducts.has(Number(row.batch_id)) && Number(row.quantity || 0) !== 0)
+      || (table === 'branch_batch_stock' && this.offLots.has(Number(row.batch_id)) && Number(row.quantity || 0) > 0)
+      || (table === 'damaged_stock_lots' && this.offProducts.has(Number(row.product_id)) && Number(row.quantity_remaining || 0) !== 0)) refuse()
+  }
+}
+
+type RestorePlan = {
+  schema: RestoreSchema
+  live: LiveVersion
+  /** The number of the last migration the set had; null when it does not say. */
+  setMigration: number | null
+  /** What is put back, parents before children. */
+  tables: string[]
+  emptied: ReturnType<typeof tablesRestoreEmpties>
+  later: ReturnType<typeof laterAddedHandling>
+  need: RestoreRunNeed
+}
+type ExaminedSet = { reader: SetReader; lifecycle: BackupLifecycleState | null } & ({ refusal: RestoreRefusedError; plan: null } | { refusal: null; plan: RestorePlan })
+
+/**
+ * Everything that refuses a set, asked about its bytes and this database before anything is held or deleted. An older set is legitimate: its missing
+ * columns take their defaults, and what later migrations did to the rows is done again after the inserts. `known`: a refusal the caller has already
+ * found. `toTheEnd`: read on after a refusal, for a caller that describes the set or counts its rows.
+ */
+async function examineSet(env: Env, key: string, body: ReadableStream<Uint8Array>, options: { known?: RestoreRefusedError | null; toTheEnd?: boolean } = {}): Promise<ExaminedSet> {
+  let reader: SetReader, lifecycle: BackupLifecycleState | null, live: LiveVersion
+  const events = streamBackupEvents(body)
+  try {
+    lifecycle = await getCloudflareBackupState(env, key.slice(CLOUDFLARE_BACKUP_PREFIX.length).replace(/\.json$/, ''))
+    live = await readLiveVersion(env)
+    const guards = await readInsertGuards(env)
+    reader = new SetReader(env, guards, lifecycle?.copiedKeys.length ?? null)
+    reader.refuse(options.known ?? null)
+    const showGuards = async () => {
+      const { waiting } = reader
+      reader.waiting = null
+      if (!waiting?.rows.length || reader.refusal) return
+      const refused = await askInsertGuards(env, waiting.table, guards.get(waiting.table)!, reader.contents.columns.get(waiting.table)!, waiting.rows, live)
+      if (refused) reader.refuse(new RestoreRefusedError(RESTORE_ROWS_REFUSED_CODE, RESTORE_ROWS_REFUSED_TEXT, { detail: refused }))
+    }
+    while (options.toTheEnd || !reader.refusal) {
+      let next: IteratorResult<BackupStreamEvent>
+      try { next = await events.next() } catch (error) { reader.refuse(unreadableSet(undefined, error)); break }
+      if (reader.waiting && (next.done || next.value.type !== 'row' || reader.waiting.rows.length >= GUARD_ROWS_PER_QUESTION)) await showGuards()
+      if (next.done) break
+      reader.see(next.value)
+    }
+  } finally {
+    await events.return(undefined).catch(() => {})
+    await body.cancel().catch(() => {})
+  }
+  if (!reader.refusal) reader.refuse(incompleteSet(reader.contents))
+  if (!reader.refusal && isNewerSet(reader.contents.columns, reader.contents.summary?.schemaMigration, live)) reader.refuse(new RestoreRefusedError(RESTORE_NEWER_CODE, RESTORE_NEWER_TEXT))
+  if (reader.refusal) return { reader, lifecycle, refusal: reader.refusal, plan: null }
+
+  // Discovered once after the complete document has been read. Every decision about tables and their dependencies uses this one graph.
+  const schema = await discoverRestoreSchema(env)
+  const held = new Set(reader.contents.columns.keys()), setMigration = migrationNumber(reader.contents.summary?.schemaMigration)
+  const missing = restoreDependencyError(schema, held, setMigration)
+  if (missing) return { reader, lifecycle, refusal: new RestoreRefusedError(RESTORE_PARTS_MISSING_CODE, RESTORE_PARTS_MISSING_TEXT, { detail: missing }), plan: null }
+  const tables = BACKUP_TABLES.filter((table) => held.has(table) && schema.tables.has(table))
+  // The rows go in as they come: a child before its parent would stop the restore half-way.
+  const place = new Map([...held].map((table, index) => [table, index]))
+  if (schema.references.some(({ table_name: child, parent_table: parent }) => parent !== null && (place.get(parent) ?? -1) > (place.get(child) ?? Infinity))) {
+    return { reader, lifecycle, refusal: unreadableSet('tables are not in dependency order'), plan: null }
+  }
+  const batches = new Map([...reader.batches].map(([table, full]) => [table, full + 1]))
+  const need = restoreRunNeed(env, new Map(tables.map((table) => [table, reader.tableRows.get(table) ?? 0])), lifecycle?.copiedKeys.length ?? reader.contents.r2?.copiedKeys?.length ?? 0, batches)
+  if (!need.fits) return { reader, lifecycle, refusal: new RestoreTooLargeError(need), plan: null }
+  const emptied = tablesRestoreEmpties(schema, held, setMigration)
+  return { reader, lifecycle, refusal: null, plan: { schema, live, setMigration, tables, emptied, later: laterAddedHandling(schema, held, emptied.all), need } }
 }
 
 export const RESET_TOO_LARGE_CODE = 'reset_too_large'
@@ -2029,15 +2306,9 @@ async function countCostsTypedAfter(env: Env, createdAt: string | null): Promise
   return removedEntry('product_cost_entries', Number(result.results?.[0]?.n || 0))
 }
 
-type RestoreSchemaRow = { table_name: string; parent_table: string | null; fk_id: number | null; fk_seq: number | null; has_cost_review?: number }
-type RestoreSchema = { tables: ReadonlySet<string>; references: readonly RestoreSchemaRow[]; hasCostReview: boolean }
+type RestoreSchemaRow = { table_name: string; parent_table: string | null; fk_id: number | null; fk_seq: number | null }
+type RestoreSchema = { tables: ReadonlySet<string>; references: readonly RestoreSchemaRow[] }
 const MAX_RESTORE_SCHEMA_ROWS = 10000
-const MERGE_COST_RESTORE_UNSUPPORTED = 'Cannot restore this backup: merge cost review metadata needs validated restore support. Keep this backup and use a deployment with merge-cost review restore support. No database rows have been changed.'
-
-function hasMergeCostReviewEvent(row: Record<string, unknown>): boolean {
-  if (row.action !== 'cost_override' || row.entity !== 'product' || typeof row.details !== 'string') return false
-  try { return JSON.parse(row.details)?.cost_review?.version === 1 } catch { return false }
-}
 
 // One statement captures all relevant live tables and every FK component from
 // the same schema snapshot. LEFT JOIN retains tables with no foreign keys.
@@ -2045,8 +2316,7 @@ function hasMergeCostReviewEvent(row: Record<string, unknown>): boolean {
 // AND children. Internal D1/custom-data tables are not restore targets.
 async function discoverRestoreSchema(env: Env): Promise<RestoreSchema> {
   const result = await env.DB.prepare(`
-    SELECT m.name AS table_name, f."table" AS parent_table, f.id AS fk_id, f.seq AS fk_seq,
-      EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name='cost_review_key') AS has_cost_review
+    SELECT m.name AS table_name, f."table" AS parent_table, f.id AS fk_id, f.seq AS fk_seq
     FROM sqlite_master AS m LEFT JOIN pragma_foreign_key_list(m.name) AS f ON 1 = 1
     WHERE m.type = 'table' AND m.name IN (SELECT value FROM json_each(?))
     ORDER BY m.name, f.id, f.seq
@@ -2055,7 +2325,7 @@ async function discoverRestoreSchema(env: Env): Promise<RestoreSchema> {
   countRawRows(result)
   const references = result.results || []
   if (references.length > MAX_RESTORE_SCHEMA_ROWS) throw new Error('Restore schema exceeds the safe discovery limit; no database rows have been changed.')
-  return { tables: new Set(references.map(row => row.table_name)), references, hasCostReview: references.some(row => row.has_cost_review === 1) }
+  return { tables: new Set(references.map(row => row.table_name)), references }
 }
 
 /**
@@ -2116,10 +2386,7 @@ function restoreDependencyError(schema: RestoreSchema, documentTables: ReadonlyS
     if (restored.has(table) && newer.has(parent)) continue
     missing.add(restored.has(table) ? parent : table)
   }
-  if (!missing.size) return null
-  return `Cannot restore this backup: missing dependency tables: ${[...missing].sort().join(', ')}. `
-    + 'Choose a complete backup containing the related sales, stock and replay history, or recover this older backup in a separate compatible database. '
-    + 'No database rows have been changed; unbacked live history will not be discarded.'
+  return missing.size ? `missing dependency tables: ${[...missing].sort().join(', ')}` : null
 }
 
 export type RemovedRows = { table: string; label: string; rows: number }
@@ -2294,30 +2561,6 @@ async function restoreBackedUpAsset(env: Env, backedUpKey: string, originalKey: 
   }
 }
 
-function restoreStockAdmission() {
-  const inactiveProducts = new Set<number>()
-  const inactiveBatches = new Set<number>()
-  const MAX_IDENTITIES = 100000
-  const refuse = () => { throw new Error('product_has_stock: Cannot restore inactive products holding stock. No database rows have been changed.') }
-  return (table: string, row: Record<string, unknown>) => {
-    if (table === 'products' && Number(row.is_active === undefined ? 1 : row.is_active) !== 1) {
-      const id = Number(row.id)
-      if (!Number.isSafeInteger(id)) throw new Error('Invalid inactive product identity in backup.')
-      inactiveProducts.add(id)
-      if (Number(row.stock_quantity || 0) !== 0) refuse()
-    } else if (table === 'product_batches' && inactiveProducts.has(Number(row.variant_product_id))) {
-      inactiveBatches.add(Number(row.id))
-    } else if ((table === 'branch_stock' && inactiveProducts.has(Number(row.product_id)) && Number(row.quantity || 0) !== 0)
-      || (table === 'branch_batch_stock' && inactiveBatches.has(Number(row.batch_id)) && Number(row.quantity || 0) !== 0)
-      || (table === 'damaged_stock_lots' && inactiveProducts.has(Number(row.product_id)) && Number(row.quantity_remaining || 0) !== 0)) {
-      refuse()
-    }
-    if (inactiveProducts.size + inactiveBatches.size > MAX_IDENTITIES) {
-      throw new Error('Backup stock admission exceeds its bounded identity limit. No database rows have been changed.')
-    }
-  }
-}
-
 export async function restoreCloudflareBackup(env: Env, source: string, onProgress?: (progress: RestoreProgress) => Promise<void>, restoreToken?: string, presentData: PresentData = 'leave') {
   const key = resolveBackupKey(source)
 
@@ -2330,80 +2573,20 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
   //
   // Two passes, because foreign keys demand all DELETEs (children first) before
   // any INSERT (parents first), and streaming discovers tables one at a time:
-  //   Pass 1 -- read table headers only, to learn which backup tables exist
-  //             live and in what order, then DELETE them in reverse.
+  //   Pass 1 -- read the whole set and ask everything that could refuse it.
   //   Pass 2 -- stream rows and INSERT them in batches; capture the small
   //             r2/summary metadata (which follows the tables) for asset restore.
 
-  // Pass 1 validates the complete document and collects its table names and
-  // trailing summary. Resolve live table presence once after this pass, before
-  // pass 2 deletes anything; do not query D1 once per document table.
-  const documentTables = new Set<string>()
-  const documentRows = new Map<string, number>()
-  const accountRows = new Map<string, { columns: string[]; rows: Record<string, unknown>[] }>()
-  let documentPictures = 0
-  let setCreatedAt: string | null = null
-  const contents = emptySetContents()
-  const admitStockRow = restoreStockAdmission()
-  const stockTableOrder = ['products', 'product_batches', 'branch_stock', 'branch_batch_stock', 'damaged_stock_lots']
-  let lastStockTableIndex = -1
+  // The caller asked the same before it took its hold (planCloudflareRestore); this asks about the bytes that are really about to be restored.
   const validatedSource = await openPinnedBackupSource(env, key)
-  try {
-    for await (const ev of streamBackupEvents(validatedSource.body)) {
-      if (ev.type === 'table') {
-        if (documentTables.has(ev.table)) throw new Error('Cannot restore this backup: a table appears twice in it. No database rows have been changed.') // each time costs calls of its own
-        const index = stockTableOrder.indexOf(ev.table)
-        if (index >= 0) {
-          if (index < lastStockTableIndex) throw new Error('Cannot restore this backup: stock tables are not in dependency order. No database rows have been changed.')
-          lastStockTableIndex = index
-        }
-      }
-      collectSetContents(contents, ev)
-      if (ev.type === 'table' && RESTORE_ACCOUNT_TABLES.includes(ev.table)) accountRows.set(ev.table, { columns: ev.columns, rows: [] })
-      if (ev.type === 'row') accountRows.get(ev.table)?.rows.push(ev.row)
-      if (ev.type === 'row') { admitStockRow(ev.table, ev.row); documentRows.set(ev.table, (documentRows.get(ev.table) ?? 0) + 1) }
-      if (ev.type === 'meta' && ev.key === 'r2') documentPictures = (ev.value as BackupPayload['r2'] | null)?.copiedKeys?.length ?? 0
-      if (ev.type === 'row' && ((ev.table === 'products' && ev.row.cost_review_key != null)
-        || (ev.table === 'audit_logs' && hasMergeCostReviewEvent(ev.row)))) throw new Error(MERGE_COST_RESTORE_UNSUPPORTED)
-      // Custom metadata is backed up, but cannot authorize dropping an
-      // arbitrary system table during a later factory reset. Check ALL rows
-      // in pass 1, before even the first restore DELETE or progress write.
-      if (ev.type === 'table' && ev.table === 'custom_tables' && !ev.columns.includes('name')) {
-        throw new Error('Invalid custom table metadata: missing name column.')
-      }
-      if (ev.type === 'row' && ev.table === 'custom_tables') assertCustomTableName(ev.row?.name)
-      if (ev.type === 'table') documentTables.add(ev.table)
-      if (ev.type === 'meta' && ev.key === 'createdAt') setCreatedAt = String(ev.value || '') || null
-      // Only inactive product/lot identities are retained, with a hard cap.
-    }
-  } finally {
-    await validatedSource.body.cancel().catch(() => {})
-  }
-
-  // Discover once after the complete document has been validated. Every
-  // pre-destructive table/dependency/migration decision uses this live graph.
-  const liveSchema = await discoverRestoreSchema(env)
-  const presentTables = [...documentTables].filter(table => (BACKUP_TABLES as readonly string[]).includes(table) && liveSchema.tables.has(table))
-  if (presentTables.includes('products') || presentTables.includes('audit_logs')) {
-    const predicates = [
-      liveSchema.hasCostReview ? 'EXISTS(SELECT 1 FROM products WHERE cost_review_key IS NOT NULL)' : '',
-      liveSchema.tables.has('audit_logs') ? `EXISTS(SELECT 1 FROM audit_logs WHERE action='cost_override' AND entity='product'
-        AND json_extract(CASE WHEN json_valid(details) THEN details ELSE '{}' END,'$.cost_review.version')=1)` : '',
-    ].filter(Boolean)
-    if (predicates.length) {
-      const blocked = await env.DB.prepare(`SELECT ${predicates.join(' OR ')} AS blocked`).first<{ blocked: number }>()
-      if (blocked?.blocked) throw new Error(MERGE_COST_RESTORE_UNSUPPORTED)
-    }
-  }
-
-  // The same two questions planCloudflareRestore asked, about the bytes that are really about to be restored. An older set is legitimate:
-  // its missing columns take their defaults, and what later migrations did to the rows is done again after the inserts.
-  refuseIncompleteSet(contents)
-  const live = await readLiveVersion(env, liveSchema.tables.has('d1_migrations'))
-  refuseNewerSet(contents, live)
+  const { reader, lifecycle, refusal, plan } = await examineSet(env, key, validatedSource.body)
+  if (refusal) throw refusal
+  const { contents, accountRows } = reader
+  const { live, setMigration: backupMigrationNumber, tables: orderedTables, emptied, later, need } = plan
+  const documentTables = new Set(contents.columns.keys())
+  const setCreatedAt = contents.createdAt || null
   const backupMigration = contents.summary?.schemaMigration ?? null
   const liveMigration = live.newest
-  const backupMigrationNumber = migrationNumber(backupMigration)
   const schemaMismatch = backupMigration && liveMigration && backupMigration !== liveMigration
     ? { backup: backupMigration, live: liveMigration }
     : null
@@ -2412,44 +2595,22 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
   // the DOCUMENT doesn't carry (an older backup, from before that table
   // joined BACKUP_TABLES) is neither cleared nor restored -- its live rows
   // survive against otherwise-rolled-back data. That can leave e.g. the lot
-  // ledger describing stock the restored branch_stock no longer has. Refuse
-  // unsafe dependency gaps below; report any unrelated omitted tables rather
-  // than letting a scoped restore read as complete.
-  const emptied = tablesRestoreEmpties(liveSchema, documentTables, backupMigrationNumber)
-  const later = laterAddedHandling(liveSchema, documentTables, emptied.all)
+  // ledger describing stock the restored branch_stock no longer has. Unsafe
+  // dependency gaps were refused above; report any unrelated omitted tables
+  // rather than letting a scoped restore read as complete.
   const tablesNotInBackup = (BACKUP_TABLES as readonly string[]).filter((t) => !documentTables.has(t) && !emptied.all.includes(t)
     && !(later.keepAliases && t === 'user_aliases') && !(later.dropNewerCosts && t === 'product_cost_entries'))
 
-  // Recheck against the live schema even if the caller already validated the
-  // document. This MUST precede progress callbacks and every DELETE/write.
-  const dependencyError = restoreDependencyError(liveSchema, documentTables, backupMigrationNumber)
-  if (dependencyError) throw new Error(dependencyError)
-
-  // Order by BACKUP_TABLES (the writer's dependency order) so the reverse
-  // delete respects foreign keys regardless of the document's own order.
-  const orderedTables: string[] = BACKUP_TABLES.filter((t) => presentTables.includes(t))
-
-  // Pass 2 streams in document order. Reject an out-of-order document BEFORE
-  // any delete, rather than discover a child-before-parent FK error mid-restore.
-  if (presentTables.some((table, index) => table !== orderedTables[index])) {
-    throw new Error('Cannot restore this backup: tables are not in dependency order. No database rows have been changed.')
-  }
-  // The last refusal before the first delete: a run that cannot finish must not start. The caller asked planCloudflareRestore before it took its
-  // hold; this is the same question about the bytes that are really about to be restored.
-  const backupName = key.slice(CLOUDFLARE_BACKUP_PREFIX.length).replace(/\.json$/, '')
-  const lifecycle = await getCloudflareBackupState(env, backupName)
-  const need = restoreRunNeed(env, new Map(orderedTables.map((table) => [table, documentRows.get(table) ?? 0])), lifecycle?.copiedKeys.length ?? documentPictures)
-  if (!need.fits) throw new RestoreTooLargeError(need)
   await restoreStockAuthority(env, restoreToken || '', source)
 
   // Every refusal has been asked, and the hold keeps every other write out: this is the last state of the shop before the restore.
-  let presentBackup: string | null = null
+  let saved: SavedData | null = null
   if (presentData !== 'leave') {
     await onProgress?.({ phase: 'saving' })
     // Everything the delete plan below takes away, also what falls with it (old cashier names) or in part (cost prices typed since). Held by
     // scripts/test-restore-empties-what-it-saved-pure.cjs.
     const replaced = [...orderedTables, ...emptied.all, ...(later.keepAliases ? ['user_aliases'] : []), ...(later.dropNewerCosts ? ['product_cost_entries'] : [])]
-    try { presentBackup = await savePresentData(env, replaced, need) } catch (error) {
+    try { saved = await savePresentData(env, replaced, need) } catch (error) {
       const goOn = presentData === 'save-if-possible' && error instanceof RestoreRefusedError && error.code === RESTORE_BACKUP_FAILED_CODE
       if (!goOn) throw error
       console.error('[backup] the present data could not be backed up; restoring without it, as confirmed', (error.cause as Error)?.message || error)
@@ -2462,7 +2623,8 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
   const restoreSource = await openPinnedBackupSource(env, key, validatedSource.identity)
   try {
     let statementCount = 0
-    const deletes: D1PreparedStatement[] = []
+    // A write that was let in before the hold may still have landed after the backup: then nothing is deleted.
+    const deletes: D1PreparedStatement[] = saved ? sameRowsGuard(env, saved.counted) : []
     // Not a backup table, so the schema discovery above does not list it: ask for it directly (older databases lack it).
     const hasCrossingLog = orderedTables.includes('inventory_movements')
       && (await presentTableNames(env, [STOCK_CROSSING_ALERTS_TABLE])).has(STOCK_CROSSING_ALERTS_TABLE)
@@ -2503,41 +2665,43 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
       deletes.push(env.DB.prepare(`DELETE FROM ${qid(table)}`))
     }
     // The accounts come back in the transaction that deletes them: if this run stops later, somebody can still sign in and run it again.
-    for (const [table, held] of accountRows) {
-      if (!orderedTables.includes(table)) continue
-      const columns = held.columns
-      if (!columns.length) continue
-      const values = columns.map((_, index) => `json_extract(value, '$[${index}]')`).join(', ')
-      const insert = `INSERT INTO ${qid(table)} (${columns.map(qid).join(', ')}) SELECT ${values} FROM json_each(?) ORDER BY key`
-      for (let at = 0; at < held.rows.length; at += RESTORE_ROWS_PER_BATCH) {
-        deletes.push(env.DB.prepare(insert).bind(JSON.stringify(held.rows.slice(at, at + RESTORE_ROWS_PER_BATCH).map((row) => columns.map((column) => row[column] ?? null)))))
-      }
+    for (const [table, { columns, rows }] of accountRows) {
+      if (orderedTables.includes(table) && columns.length) deletes.push(...insertStatements(env, table, columns, rows.map((row) => columns.map((column) => row[column] ?? null))))
     }
-    await onProgress?.({ phase: 'deleting' })
-    statementCount += await runRestoreDeletePlan(env.DB, deletes, () => restoreStockAuthority(env, restoreToken || '', source))
+    // From here on the hold names the backup made first: if this run stops, that is the way back.
+    await onProgress?.({ phase: 'deleting', ...(saved ? { presentBackup: saved.key } : {}) })
+    try {
+      statementCount += await runRestoreDeletePlan(env.DB, deletes, () => restoreStockAuthority(env, restoreToken || '', source))
+    } catch (error) {
+      // The comparison stands in the first transaction, so when it was the reason, nothing has been deleted.
+      if (saved && await rowsChangedSince(env, saved.counted)) throw new RestoreRefusedError(RESTORE_DATA_CHANGED_CODE, RESTORE_DATA_CHANGED_TEXT, { cause: error })
+      throw error
+    }
 
     // Pass 2: stream rows and insert in bounded batches, per table.
-    let insertSql = ''
     let insertColumns: string[] = []
-    let batch: D1PreparedStatement[] = []
+    let batch: unknown[][] = []
+    let batchChars = 0
     let restoreTable = ''
-    let r2Meta: BackupPayload['r2'] | null = null
-    let summaryMeta: BackupPayload['summary'] | null = null
+    // A row of these may point at a later row of its own table (a closed branch at its successor): the check waits for the end of the transaction.
+    const pointsAtItself = new Set(plan.schema.references.filter((reference) => reference.parent_table === reference.table_name).map((reference) => reference.table_name))
 
-    // Progress throttle: report every 10th flush (~800 rows) rather than each
-    // one -- the maintenance-state write behind onProgress is one extra D1
-    // statement, and per-flush reporting would add ~1.25% statement overhead
-    // for no extra crash-visibility. A slow database reports by time instead (RESTORE_BEAT_MS): a hold that is silent reads as stopped.
+    // Progress throttle: report every 10th flush rather than each one -- the
+    // maintenance-state write behind onProgress is one extra D1 statement.
+    // A slow database reports by time instead (RESTORE_BEAT_MS): a hold that is silent reads as stopped.
     let tableRowsDone = 0
     let flushesSinceProgress = 0
     let lastSignMs = Date.now()
 
     const flush = async () => {
       if (!batch.length) return
-      await executeRawRestoreStockTransaction(env.DB, batch, await restoreStockAuthority(env, restoreToken || '', source))
-      statementCount += stockTransactionStatementCount(batch.length)
+      const statements = insertStatements(env, restoreTable, insertColumns, batch)
+      if (pointsAtItself.has(restoreTable)) statements.unshift(env.DB.prepare('PRAGMA defer_foreign_keys = ON'))
+      await executeRawRestoreStockTransaction(env.DB, statements, await restoreStockAuthority(env, restoreToken || '', source))
+      statementCount += stockTransactionStatementCount(statements.length)
       tableRowsDone += batch.length
       batch = []
+      batchChars = 0
       flushesSinceProgress += 1
       if (flushesSinceProgress >= RESTORE_BATCHES_PER_PROGRESS || Date.now() - lastSignMs >= RESTORE_BEAT_MS) {
         flushesSinceProgress = 0
@@ -2555,25 +2719,13 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
           lastSignMs = Date.now()
           await onProgress?.({ phase: 'inserting', table: ev.table, rowsDone: 0 })
         }
-        restoreTable = ''
-        if (!orderedTables.includes(ev.table) || accountRows.has(ev.table)) { insertSql = ''; insertColumns = []; continue }
-        insertColumns = ev.columns // every one is known here: refuseNewerSet
-        if (!insertColumns.length) { insertSql = ''; continue }
-        // sql-bound-params: bounded by construction -- one parameter per COLUMN,
-        // one statement per row, and a table has far fewer than 100 columns, so
-        // this never nears D1's 100-parameter cap.
-        const placeholders = insertColumns.map(() => '?').join(', ')
-        insertSql = `INSERT INTO ${qid(ev.table)} (${insertColumns.map(qid).join(', ')}) VALUES (${placeholders})`
-        restoreTable = ev.table
-      } else if (ev.type === 'row') {
-        if (!restoreTable || !insertSql) continue
-        if (restoreTable === 'custom_tables') assertCustomTableName(ev.row?.name)
-        const values = insertColumns.map((c) => ev.row[c] ?? null)
-        batch.push(env.DB.prepare(insertSql).bind(...values))
-        if (batch.length >= RESTORE_ROWS_PER_BATCH) await flush()
-      } else if (ev.type === 'meta') {
-        if (ev.key === 'r2') r2Meta = ev.value as BackupPayload['r2']
-        else if (ev.key === 'summary') summaryMeta = ev.value as BackupPayload['summary']
+        insertColumns = ev.columns // every one is known here: isNewerSet
+        restoreTable = orderedTables.includes(ev.table) && !accountRows.has(ev.table) && insertColumns.length ? ev.table : ''
+      } else if (ev.type === 'row' && restoreTable) {
+        const values = insertColumns.map((column) => ev.row[column] ?? null)
+        batch.push(values)
+        batchChars += rowChars(values)
+        if (batchIsFull(batch.length, batchChars)) await flush()
       }
     }
     await flush()
@@ -2612,6 +2764,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
     // that visible instead of silently claiming every image came back. Each
     // copy passes the upload gate first; what does not is withheld (see
     // RESTORE_ASSET_SCAN_MAX_BYTES above).
+    const r2Meta = contents.r2
     const copiedKeys = lifecycle?.copiedKeys || r2Meta?.copiedKeys || []
     const assetsPrefix = lifecycle?.assetsPrefix || r2Meta?.assetsPrefix
     // Pool layout: the bytes live in the shared pool under the name of (key + etag) from the asset list; an older backup
@@ -2652,7 +2805,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
     return {
       key,
       restoredAt: new Date().toISOString(),
-      summary: summaryMeta,
+      summary: contents.summary,
       tables: orderedTables.length,
       statements: statementCount,
       restoredAssets,
@@ -2664,7 +2817,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
       permissionRowsMaterialized: permissionRowsMaterialized || undefined,
       repeatedMigrations: repeatedMigrations.length ? repeatedMigrations : undefined,
       // The backup made of the data this restore replaced; null when there was none to make or it was confirmed to go on without.
-      presentBackup,
+      presentBackup: saved?.key ?? null,
       schemaMismatch: schemaMismatch || undefined,
       tablesNotInBackup: tablesNotInBackup.length ? tablesNotInBackup : undefined,
       ...removedRowsReport(removed, true),
@@ -2686,43 +2839,24 @@ async function readBackupSummaryTail(env: Env, key: string): Promise<BackupPaylo
   try { return JSON.parse(/"summary":(\{[^{}]*\})\}\s*$/.exec(text)?.[1] ?? 'null') } catch { return null }
 }
 
-// Whether one run can restore this set, asked BEFORE anything is held or deleted. The summary alone refuses the clear cases; otherwise the whole
-// document is read, its rows counted until they are too many, and an incomplete set or one from a newer version refused (RestoreRefusedError).
+/** The clear case, from the last bytes alone: more rows than one run can restore. */
+async function tooLargeByItsSummary(env: Env, key: string): Promise<RestoreTooLargeError | null> {
+  const summary = await readBackupSummaryTail(env, key)
+  if (!summary || !Number.isSafeInteger(summary.tableCount) || !Number.isSafeInteger(summary.rowCount)) return null
+  // As if every row were in one table: the fewest batches these rows can take.
+  const tables = Math.min(Math.max(summary.tableCount, 0), BACKUP_TABLES.length)
+  const least = restoreRunNeed(env, new Map(Array.from({ length: tables }, (_, index) => [`table ${index}`, index ? 0 : Math.max(summary.rowCount, 0)])))
+  return least.fits ? null : new RestoreTooLargeError(least)
+}
+
+/** Asked BEFORE anything is held or deleted: throws the reason for which this set would be refused (RestoreRefusedError). */
 export async function planCloudflareRestore(env: Env, source: string): Promise<RestoreRunNeed> {
   const key = resolveBackupKey(source)
-  const summary = await readBackupSummaryTail(env, key)
-  if (summary && Number.isSafeInteger(summary.tableCount) && Number.isSafeInteger(summary.rowCount)) {
-    // As if every row were in one table: the fewest batches these rows can take.
-    const tables = Math.min(Math.max(summary.tableCount, 0), BACKUP_TABLES.length)
-    const least = restoreRunNeed(env, new Map(Array.from({ length: tables }, (_, index) => [`table ${index}`, index ? 0 : Math.max(summary.rowCount, 0)])))
-    if (!least.fits) return least
-  }
-  const lifecycle = await getCloudflareBackupState(env, key.slice(CLOUDFLARE_BACKUP_PREFIX.length).replace(/\.json$/, ''))
-  let pictures = lifecycle?.copiedKeys.length ?? 0
-  const tableRows = new Map<string, number>()
-  const contents = emptySetContents()
-  const body = await openBackupStream(env, key)
-  try {
-    for await (const event of streamBackupEvents(body)) {
-      collectSetContents(contents, event)
-      if (event.type === 'table' && (BACKUP_TABLES as readonly string[]).includes(event.table)) tableRows.set(event.table, tableRows.get(event.table) ?? 0)
-      else if (event.type === 'row' && tableRows.has(event.table)) {
-        const count = tableRows.get(event.table)! + 1
-        tableRows.set(event.table, count)
-        if (count % (RESTORE_ROWS_PER_BATCH * RESTORE_BATCHES_PER_PROGRESS) === 0) {
-          const need = restoreRunNeed(env, tableRows, pictures)
-          if (!need.fits) return need
-        }
-      } else if (!lifecycle && event.type === 'meta' && event.key === 'r2') pictures = (event.value as BackupPayload['r2'] | null)?.copiedKeys?.length ?? 0
-    }
-  } catch (error) {
-    throw new RestoreRefusedError(RESTORE_UNREADABLE_CODE, RESTORE_UNREADABLE_TEXT, { cause: error })
-  } finally {
-    await body.cancel().catch(() => {})
-  }
-  refuseIncompleteSet(contents)
-  refuseNewerSet(contents, await readLiveVersion(env))
-  return restoreRunNeed(env, tableRows, pictures)
+  const refusal = await tooLargeByItsSummary(env, key)
+  if (refusal) throw refusal
+  const examined = await examineSet(env, key, await openBackupStream(env, key))
+  if (examined.refusal) throw examined.refusal
+  return examined.plan.need
 }
 
 /** The tables of a set that can be read to its end and whose own counts add up; otherwise null. */
@@ -2746,47 +2880,44 @@ export async function finishesStoppedRestore(env: Env, source: string, stoppedSo
   return [...live].every((table) => held.has(table) || (replaced !== null && !replaced.has(table)))
 }
 
-export async function validateCloudflareBackup(env: Env, source: string) {
-  const key = resolveBackupKey(source)
-  const setUsers = new Map<unknown, unknown>()
-  const streamed = await inspectCloudflareBackupStream(await openBackupStream(env, key), (table, row) => {
-    if (table === 'users') setUsers.set(row.id, row.username)
-  })
-  const schema = await discoverRestoreSchema(env)
-  const documentTables = new Set(streamed.tableNames)
-  const setMigration = migrationNumber(streamed.summary?.schemaMigration)
-  const dependencyError = restoreDependencyError(schema, documentTables, setMigration)
-  const emptied = tablesRestoreEmpties(schema, documentTables, setMigration).all
-  const later = laterAddedHandling(schema, documentTables, emptied)
-  const removed = dependencyError ? [] : await countRemovedRows(env, emptied)
-  if (!dependencyError && later.dropNewerCosts) removed.push(...await countCostsTypedAfter(env, streamed.createdAt || null))
-  if (!dependencyError && later.keepAliases) {
+/** What this restore would remove without putting anything in its place. */
+async function rowsRestoreRemoves(env: Env, reader: SetReader, { emptied, later }: RestorePlan): Promise<RemovedRows[]> {
+  const removed = await countRemovedRows(env, emptied.all)
+  if (later.dropNewerCosts) removed.push(...await countCostsTypedAfter(env, reader.contents.createdAt || null))
+  if (later.keepAliases) {
+    const setUsers = new Map(reader.accountRows.get('users')?.rows.map((user) => [user.id, user.username]))
     const named = await env.DB.prepare('SELECT u.id, u.username FROM user_aliases AS a JOIN users AS u ON u.id = a.user_id').all<{ id: number; username: string }>()
     countRawRows(named)
     removed.push(...removedEntry('user_aliases', (named.results || []).filter((user) => setUsers.get(user.id) !== user.username).length))
   }
-  const live = await readLiveVersion(env, schema.tables.has('d1_migrations'))
-  const backupName = key.slice(CLOUDFLARE_BACKUP_PREFIX.length).replace(/\.json$/, '')
-  const lifecycle = await getCloudflareBackupState(env, backupName)
-  const copiedCount = lifecycle?.copiedKeys.length ?? streamed.r2?.copiedKeys?.length ?? streamed.summary?.assetsBackedUp ?? 0
-  const need = restoreRunNeed(env, streamed.tableRows, copiedCount)
-  const restoreErrorCode = isNewerSet(streamed.tableColumns, streamed.summary?.schemaMigration, live) ? RESTORE_NEWER_CODE : need.fits ? undefined : RESTORE_TOO_LARGE_CODE
-  const assetCount = lifecycle?.assets.length ?? streamed.r2?.assets?.length ?? streamed.summary?.assetCount ?? 0
+  return removed
+}
+
+/** The dry run: describes the set and says what a restore would answer. A file that cannot be read has nothing to describe: that refusal is thrown. */
+export async function validateCloudflareBackup(env: Env, source: string) {
+  const key = resolveBackupKey(source)
+  const { reader, lifecycle, refusal, plan } = await examineSet(env, key, await openBackupStream(env, key), { known: await tooLargeByItsSummary(env, key), toTheEnd: true })
+  if (refusal?.code === RESTORE_UNREADABLE_CODE) throw refusal
+  const { contents } = reader
+  const removed = plan ? await rowsRestoreRemoves(env, reader, plan) : []
+  const copiedCount = lifecycle?.copiedKeys.length ?? contents.r2?.copiedKeys?.length ?? contents.summary?.assetsBackedUp ?? 0
+  const assetCount = lifecycle?.assets.length ?? contents.r2?.assets?.length ?? contents.summary?.assetCount ?? 0
   return {
     key,
-    createdAt: streamed.createdAt,
-    source: streamed.source,
-    summary: streamed.summary,
-    tables: streamed.tableCount,
+    createdAt: contents.createdAt,
+    source: contents.source,
+    summary: contents.summary,
+    tables: contents.columns.size,
     // Surfaces the asset-completeness gap described on summary.assetsSkipped
     // at validate/dry-run time too, not just after a real restore.
     assetsBackedUp: copiedCount,
     assetCount,
     status: lifecycle?.status || 'finalized',
     failedAssets: lifecycle?.failedKeys.length || 0,
-    restoreErrorCode,
-    restorable: (!lifecycle || lifecycle.status === 'finalized') && !dependencyError && !restoreErrorCode,
-    restoreError: dependencyError || undefined,
+    // Pictures that are missing or still being copied (status, failedAssets) do not stop a restore: it puts back what is there.
+    restorable: !refusal,
+    restoreErrorCode: refusal?.code,
+    restoreError: refusal?.message,
     ...removedRowsReport(removed, false),
   }
 }
@@ -2800,8 +2931,6 @@ export type StreamedBackupInspection = {
   tableCount: number
   rowCount: number
   tableNames: string[]
-  tableRows: Map<string, number>
-  tableColumns: Map<string, string[]>
 }
 
 /**
@@ -2810,10 +2939,7 @@ export type StreamedBackupInspection = {
  * one branch streams into R2 while this branch proves the format, version,
  * JSON structure and summary counts. Any corruption rejects the stage.
  */
-export async function inspectCloudflareBackupStream(
-  body: ReadableStream<Uint8Array>,
-  onRow?: (table: string, row: Record<string, unknown>) => void,
-): Promise<StreamedBackupInspection> {
+export async function inspectCloudflareBackupStream(body: ReadableStream<Uint8Array>): Promise<StreamedBackupInspection> {
   let format = ''
   let formatVersion = 0
   let createdAt = ''
@@ -2824,16 +2950,13 @@ export async function inspectCloudflareBackupStream(
   let tableCount = 0
   let rowCount = 0
   const tableNames: string[] = []
-  const tableRows = new Map<string, number>()
-  const tableColumns = new Map<string, string[]>()
   for await (const event of streamBackupEvents(body)) {
-    if (event.type !== 'meta') tableRows.set(event.table, (tableRows.get(event.table) ?? 0) + (event.type === 'row' ? 1 : 0))
     if (event.type === 'table' && event.table === 'custom_tables' && !event.columns.includes('name')) {
       throw new Error('Invalid custom table metadata: missing name column.')
     }
     if (event.type === 'row' && event.table === 'custom_tables') assertCustomTableName(event.row?.name)
-    if (event.type === 'table') { tableCount += 1; tableNames.push(event.table); tableColumns.set(event.table, event.columns) }
-    else if (event.type === 'row') { rowCount += 1; onRow?.(event.table, event.row) }
+    if (event.type === 'table') { tableCount += 1; tableNames.push(event.table) }
+    else if (event.type === 'row') rowCount += 1
     else if (event.key === 'format') format = String(event.value || '')
     else if (event.key === 'formatVersion') formatVersion = Number(event.value || 0)
     else if (event.key === 'createdAt') createdAt = String(event.value || '')
@@ -2851,7 +2974,7 @@ export async function inspectCloudflareBackupStream(
   if (Number(summary.tableCount) !== tableCount || Number(summary.rowCount) !== rowCount) {
     throw new Error('Backup summary counts do not match its streamed table data')
   }
-  return { createdAt, source, runtime, summary, r2, tableCount, rowCount, tableNames, tableRows, tableColumns }
+  return { createdAt, source, runtime, summary, r2, tableCount, rowCount, tableNames }
 }
 
 export async function storeSystemJob(env: Env, job: Record<string, unknown>) {

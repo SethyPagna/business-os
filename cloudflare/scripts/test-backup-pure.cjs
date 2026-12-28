@@ -164,6 +164,7 @@ function makeFakeD1(schema) {
     if (sql.includes('FROM sqlite_master AS m JOIN pragma_table_info(m.name)')) {
       return { all: () => ({ results: Object.entries(schema).flatMap(([table_name, { columns }]) => columns.map((column_name) => ({ table_name, column_name }))) }) }
     }
+    if (sql.includes("FROM sqlite_master WHERE type = 'trigger'")) return { all: () => ({ results: [] }) }
     if (sql === "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (SELECT value FROM json_each(?))") {
       const wanted = JSON.parse(values[0])
       return { all: () => ({ results: wanted.filter((name) => schema[name]).map((name) => ({ name })) }) }
@@ -889,7 +890,7 @@ async function main() {
     assert.deepStrictEqual(state.failedKeys, ['uploads/00-fail.png'])
     assert.strictEqual(state.attempts['uploads/00-fail.png'], 3)
     const validation = await validateCloudflareBackup(env, created.key)
-    assert.strictEqual(validation.restorable, false)
+    assert.strictEqual(validation.restorable, true, 'a restore puts the rows back and reports the missing picture, so the dry run may not say otherwise')
     assert.strictEqual(validation.failedAssets, 1)
   })
 

@@ -153,14 +153,28 @@ async function main() {
     world.env.ASSETS._set(broken, setWithout(text, 'products'), { customMetadata: { format: 'business-os-cloudflare-backup' } })
     world.setHold({ ...half, backupKey: broken })
     const rows = world.fingerprint(tables)
-    const later = await restore(broken)
-    assert.equal(later.status, 500, later.text)
-    assert.match(later.body.error, /missing dependency tables/)
+    const incomplete = await restore(broken)
+    assert.equal(incomplete.status, 409, incomplete.text)
+    assert.match(incomplete.body.error, /missing dependency tables/)
     assert.deepEqual(world.fingerprint(tables), rows)
-    assert.equal(JSON.parse(world.hold()).phase, 'failed', 'locked, and it can be cleared or run again at once')
-    world.setHold(null)
-    assert.equal((await restore(broken)).status, 500)
-    assert.equal(world.hold(), null, 'control: without a stopped restore before it, the same refusal releases the shop')
+    assert.deepEqual(JSON.parse(world.hold()), { ...half, backupKey: broken }, 'the old hold is untouched')
+    // The file changes between the question before the hold and the restore itself: that refusal comes under a hold of its own.
+    const swapped = 'backups/cloudflare/business-os-cloudflare-swapped.json'
+    const put = (content) => world.env.ASSETS._set(swapped, content, { customMetadata: { format: 'business-os-cloudflare-backup' } })
+    const get = world.env.ASSETS.get
+    const swapAfter = (reads) => { put(text); world.env.ASSETS.get = async function (key, ...rest) { const object = await get.call(this, key, ...rest); if (key === swapped && --reads === 0) put(setWithout(text, 'products')); return object } }
+    try {
+      world.setHold({ ...half, backupKey: swapped })
+      swapAfter(2) // the plan, and the question whether it finishes the stopped one
+      const later = await restore(swapped)
+      assert.equal(later.body.code, 'restore_parts_missing', later.text)
+      assert.deepEqual(world.fingerprint(tables), rows)
+      assert.equal(JSON.parse(world.hold()).phase, 'failed', 'locked, and it can be cleared or run again at once')
+      world.setHold(null)
+      swapAfter(1)
+      assert.equal((await restore(swapped)).body.code, 'restore_parts_missing')
+      assert.equal(world.hold(), null, 'control: without a stopped restore before it, the same refusal releases the shop')
+    } finally { world.env.ASSETS.get = get }
   })
 
   await check('a stopped restore is finished by the same set or by a complete one, never by a smaller one: that would unlock a shop with the rest missing', async () => {
@@ -174,7 +188,7 @@ async function main() {
     const half = held('inserting', STOPPED)
     for (const [name, key, code] of [
       ['only customers', section.key, 'restore_not_complete'],
-      ['every table but one', put('one-less', setWithout(text, 'suppliers')), 'restore_not_complete'],
+      ['every table but one', put('one-less', setWithout(text, 'suppliers')), 'restore_parts_missing'],
       ['every table, but its rows do not add up', put('miscounted', text.replace(/"rowCount":\d+/, '"rowCount":3')), 'restore_unreadable'],
     ]) {
       world.setHold(half)

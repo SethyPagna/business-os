@@ -271,8 +271,7 @@ app.post('/', finishWithoutCaller(async (c) => {
         return c.json({ code: error.code, error: error.message, ...(error instanceof RestoreTooLargeError ? { need: error.need } : {}) }, 409)
       }
       try {
-        const need = await planCloudflareRestore(c.env, sourceDir)
-        if (!need.fits) throw new RestoreTooLargeError(need)
+        await planCloudflareRestore(c.env, sourceDir)
       } catch (error) { return refused(error) }
       // One that stopped while it saved the present data has touched nothing: the shop is whole, and any backup may be restored.
       const halfRestored = isHalfRestored(stoppedRestore)
@@ -337,6 +336,8 @@ app.post('/', finishWithoutCaller(async (c) => {
           await updateMaintenance(c.env, maintenance.token, progress)
         }, maintenance.token, presentData)
       } catch (error) {
+        // A refusal says that nothing was deleted, also when it came from inside the delete's own transaction (something was saved in between).
+        if (error instanceof RestoreRefusedError) destructiveStarted = halfRestored
         // A restore refused before it deleted anything changed nothing, so it must not leave the app write-blocked:
         // release the hold it took and report the refusal. If the release itself fails, the hold stays and says why.
         if (!destructiveStarted && await endMaintenance(c.env, maintenance.token)) return refused(error)
@@ -348,6 +349,8 @@ app.post('/', finishWithoutCaller(async (c) => {
         await updateMaintenance(c.env, maintenance.token, { phase: destructiveStarted ? 'failed' : 'saving', error: message })
         throw error
       }
+      // A run that finishes a stopped one saves nothing itself: the set with the shop's last real data is the one the stopped run made.
+      restore.presentBackup ??= maintenance.presentBackup ?? null
       // The whole database just rolled back to this backup -- the single most
       // consequential action in the app. K10b: its record is part of the
       // operation, written while maintenance still holds every other write
