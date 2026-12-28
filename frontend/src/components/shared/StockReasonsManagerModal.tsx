@@ -70,7 +70,7 @@ export default function StockReasonsManagerModal({ initialTab = 'adjust', onClos
         value={entry.counts_as ?? ''}
         ariaLabel={`${tr('stock_reason_counts_as', 'Counts as')}: ${stockReasonWords(entry.label, tr)}`}
         className="shrink-0"
-        buttonClassName={`h-8 w-[6rem] px-2 py-0 text-xs ${entry.counts_as ? '' : '!border-amber-500 !text-amber-700 dark:!text-amber-300'}`}
+        buttonClassName={`h-8 w-[6.75rem] !rounded-md !px-2 !py-0 !text-xs ${entry.counts_as ? '' : '!border-amber-500 !text-amber-700 dark:!text-amber-300'}`}
         options={[
           ...(entry.counts_as ? [] : [{ value: '', label: tr('stock_reason_not_set', 'Not set'), disabled: true }]),
           ...STOCK_REASON_MARKS.map((mark) => ({ value: mark, label: tr(...MARK_WORDS[mark]) })),

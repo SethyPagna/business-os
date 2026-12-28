@@ -148,6 +148,7 @@ await browser.run('PASS Reason and Note in both languages: 320 px, a phone sidew
     const marks = await boxes('[data-reason-row] [data-app-select-button]'), rowBoxes = await boxes('[data-reason-row]'), names = await boxes('[data-reason-row] > div:first-child')
     assert.deepEqual(marks.map((box) => box.text), ['broken', 'no_loss', 'broken', 'not_set', 'lost', 'broken'].map((mark) => words[mark === 'broken' || mark === 'lost' ? `stock_kind_${mark}` : `stock_reason_${mark}`]), `reasons ${at}`)
     for (const [index, box] of marks.entries()) assert.ok(box.right <= rowBoxes[index].right && names[index].right <= box.left && names[index].right - names[index].left >= 70, `reasons ${at}: ${JSON.stringify([names[index], box])}`)
+    assert.deepEqual(await browser.evaluate("[...document.querySelectorAll('[data-reason-row] [data-app-select-selected]')].filter(word => word.scrollWidth > word.clientWidth + 1).map(word => word.textContent)"), [], `reasons ${at}: every word is whole`)
     assert.deepEqual(await tooWide(), [], `reasons ${at}: nothing is wider than its place`)
     if (lang === 'km') await browser.khmerRoom(`reasons ${at}`, '[data-reason-list-editor]', 5)
     await picture(`reasons ${at}`, width)
@@ -156,6 +157,8 @@ await browser.run('PASS Reason and Note in both languages: 320 px, a phone sidew
   // With the keyboard alone: the arrows open the list and choose, Escape closes only the list, Tab goes to the note, Escape goes back without an answer.
   await browser.open(1280, 'scene=question&lang=en', READY, 800)
   await browser.mouseClick(PRESS.question); await browser.pause(120)
+  // Out of the way: a pointer resting on the open list chooses the row under it.
+  await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 })
   await browser.press('ArrowDown'); await browser.pause(120)
   await browser.press('Escape'); await browser.pause(120)
   assert.deepEqual(await browser.evaluate("[document.querySelectorAll('[data-app-select-menu]').length, document.querySelectorAll('[role=dialog]').length]"), [0, 1], 'Escape closes the list, not the question')

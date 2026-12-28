@@ -63,6 +63,8 @@ if (!ssr) {
       assert.equal(reasonButton(surface), undefined, 'the question is gone')
       await surface.click(surface.button('Ask'))
       assert.equal(propsOf(note(surface)).value, '', 'the next question starts empty')
+      await surface.type(note(surface), 'x'.repeat(500)); await chooseReason(surface, 'Water damage')
+      assert.equal(String(propsOf(note(surface)).value).length, 500 - 'Water damage: '.length, 'a full note makes room for the reason in the same record, where the person sees it')
       await surface.click(surface.button('Cancel'))
       assert.equal(answered(surface), 'null', 'going back answers nothing')
       await surface.unmount()
