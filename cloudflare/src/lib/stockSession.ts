@@ -171,6 +171,14 @@ function stockSessionChangesProductImages(request: StockSessionRequest): boolean
   ))
 }
 
+/** Owner, 6 Oct 2026: a discount on a new product is a price, so it needs the price action (lib/productDiscountGate.ts). */
+function refuseDiscountWithoutPrice(user: SessionUser, request: StockSessionRequest): void {
+  if (getActionTier(user, 'products', 'price') === 'none'
+    && request.items.some((line) => line.kind === 'create_receive' && line.product && productDiscountChanged(null, line.product as unknown as Row))) {
+    fail('A product discount needs the product price permission.', 403, 'product_price_edit_required')
+  }
+}
+
 function fail(message: string, status: 400 | 403 | 404 | 409 = 409, code = 'stock_session_rejected', details?: Row): never {
   throw new StockSessionError(message, status, code, details)
 }
@@ -741,11 +749,7 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
   if (request.items.some((line) => line.kind === 'create_receive') && getActionTier(user, 'products', 'add') !== 'full') {
     fail('create_receive requires full product-add permission.', 403, 'permission_denied')
   }
-  // Owner, 6 Oct 2026: a discount on a new product is a price, so it needs the price action (lib/productDiscountGate.ts).
-  if (getActionTier(user, 'products', 'price') === 'none'
-    && request.items.some((line) => line.kind === 'create_receive' && line.product && productDiscountChanged(null, line.product as unknown as Row))) {
-    fail('A product discount needs the product price permission.', 403, 'product_price_edit_required')
-  }
+  refuseDiscountWithoutPrice(user, request)
   if (requiresProductImage && getActionTier(user, 'products', 'image') !== 'full') {
     fail('create_receive with images requires full product-image permission.', 403, 'permission_denied')
   }
@@ -1265,7 +1269,7 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
     SELECT @actor,@name,'stock_session_create','stock_session',id,receipt_json,'stock_session_operations',id,receipt_json
     FROM stock_session_operations WHERE id=@id`, params: { actor: user.id, name: actorSnapshot(user), id: operationId } })
   statements.push({ sql: 'DELETE FROM stock_session_guards', params: {} })
-  const replayStateSql = await stockReplayStateSql(env, true, db)
+  const replayStateSql = await stockReplayStateSql(env, null, db)
   statements.push(...captureReplayState(operationId, replayStateSql, true))
   checkBounds(statements, snapshot)
   try {
@@ -1363,12 +1367,17 @@ const REPLAY_EXPECTED_SQL = `(SELECT json_set(json_extract(payload_json,'$.expec
     WHERE json_extract(rev.value,'$.entity_type') NOT IN (${REPLAY_UNCOMPARED_REVISION_SQL}))))
   FROM undo_snapshots WHERE id=@snapshotId)`
 
-async function stockReplayStateSql(env: Env, memberBranchNamesCaptured = true, db = getDb(env)): Promise<string> {
+// The rows a replay compares whole (pinnedReplayState). `saved` is the postimage they are compared with: a column added to one of these tables since it was
+// saved is no later change of the session, so only the columns the saved rows know are read. scripts/test-saved-rows-and-new-columns-pure.cjs names the tables.
+const REPLAY_WHOLE_ROW_KEYS = ['images', 'members', 'movements'] as const
+
+async function stockReplayStateSql(env: Env, saved: Record<string, Row[]> | null, db = getDb(env)): Promise<string> {
   const fields: string[] = []
   for (const [key, [table, where]] of Object.entries(REPLAY_TABLES)) {
     const displayOnly = REPLAY_DISPLAY_ONLY_COLUMNS[key] ?? []
+    const savedRow = (REPLAY_WHOLE_ROW_KEYS as readonly string[]).includes(key) ? saved?.[key]?.[0] : undefined
     const columns = [...((await sessionColumns(env, db)).get(table) as Set<string>)]
-      .filter(column => memberBranchNamesCaptured || key !== 'members' || column !== 'branch_name')
+      .filter(column => !savedRow || Object.prototype.hasOwnProperty.call(savedRow, column))
       .filter(column => !displayOnly.includes(column)).sort()
     // Keep each json_object below SQLite's older function-argument ceiling.
     let row = "json('{}')"
@@ -1512,6 +1521,12 @@ export async function replayStockSession(env: Env, user: SessionUser, direction:
   if (request.items.some(line => line.quantity > 0) && getActionTier(user, 'inventory', 'adjust') !== 'full') fail('Inventory adjust permission is required.', 403)
   if (request.items.some(line => line.kind === 'create_receive') && getActionTier(user, 'products', 'add') !== 'full') fail('Product add permission is required to reverse this session.', 403)
   if (stockSessionChangesProductImages(request) && getActionTier(user, 'products', 'image') !== 'full') fail('Product image permission is required to reverse this session.', 403)
+  // A redo receives again: a cost or a discount in the session needs the right that entering it needed. An unset cost is not an entered one.
+  if (direction === 'redo') {
+    const entered = request.items.map(({ unit_cost_usd: cost, ...line }) => (cost == null ? line : { ...line, unit_cost_usd: cost }))
+    if (hasAcquisitionCostInput({ items: entered }, user)) fail('Entering receipt costs needs Edit product costs.', 403, 'product_cost_edit_required')
+    refuseDiscountWithoutPrice(user, request)
+  }
   const targetStatus = direction === 'undo' ? 'redoable' : 'undoable'
   const expectedStatus = direction === 'undo' ? 'undoable' : 'redoable'
   if (Number(op.generation) === generation + 1 && op.status === targetStatus) return
@@ -1526,8 +1541,7 @@ export async function replayStockSession(env: Env, user: SessionUser, direction:
   if (!Array.isArray(expectedMembers) || expectedMembers.length !== members.length) fail('Stock session member postimages are incomplete.')
   const memberBranchNamesCaptured = expectedMembers.some(row => Object.prototype.hasOwnProperty.call(row, 'branch_name'))
   if (memberBranchNamesCaptured && expectedMembers.some(row => !Object.prototype.hasOwnProperty.call(row, 'branch_name'))) fail('Stock session member postimages have inconsistent branch labels.')
-  // Pre-0226 postimages omit this display field; replay never rewrites member labels.
-  const stateSql = await stockReplayStateSql(env, memberBranchNamesCaptured, db)
+  const stateSql = await stockReplayStateSql(env, snapshot.expected as Record<string, Row[]>, db)
   // REVERT-SET (owner, 6 Oct 2026: "Revert should fully revert, never leaves a
   // stock effect behind"; lead: an Undo is refused only when later movements
   // took the units it needs, never by exact quantity). The session's recorded

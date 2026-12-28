@@ -940,6 +940,13 @@ export async function replayStockInLineEdit(
   const revision = JSON.parse(row.revision_json) as Revision
   const forwardBefore = JSON.parse(row.before_json) as EditState
   const forwardAfter = JSON.parse(row.after_json) as EditState
+  // An edit saved before the payload named a supplier change: the saved lots say it (the lot the line left, the lot it went to).
+  if (payload.requires_supplier_edit == null && getActionTier(user, 'products', 'supplier') === 'none') {
+    const left = forwardBefore.lots.find((lot) => lot.role === 'source'), reached = forwardAfter.lots.find((lot) => lot.role === 'target') ?? forwardAfter.lots.find((lot) => lot.role === 'source')
+    if (supplierKey(left?.supplierId ?? null, left?.supplierName ?? null) !== supplierKey(reached?.supplierId ?? null, reached?.supplierName ?? null)) {
+      throw new StockInLineEditReplayError(PRODUCT_SUPPLIER_REFUSAL.error, 403, PRODUCT_SUPPLIER_REFUSAL.code)
+    }
+  }
   const targetLotId = revision.targetCreated ? Number(revision.targetLotId) || null : null
   if (revision.targetCreated && !targetLotId) throw new StockInLineEditReplayError('The received date this edit created is unknown, so it cannot be reversed exactly.')
   // A target the forward write created is retained, empty, after an undo.

@@ -4,12 +4,12 @@ import type { UndoApplierEffects } from '../lib/undoAppliers'
 import { MERGE_REMOVE_STOCK_CODE, MERGE_REMOVE_STOCK_MESSAGE } from '../lib/productMerge'
 import { stockTransactionRefusal } from '../lib/stockTransaction'
 import { Hono, type Context } from 'hono'
-import { acquisitionCostResponses, hasAcquisitionCostInput, projectAcquisitionCosts } from '../lib/acquisitionCostAccess'
+import { SUPPLIER_VIEW_REFUSAL, acquisitionCostResponses, canViewSupplier, hasAcquisitionCostInput, projectAcquisitionCosts } from '../lib/acquisitionCostAccess'
 import { getDb } from '../lib/db'
 import { requireAuth, type SessionUser } from '../lib/auth'
 import { audit, buildAuditStatement } from '../lib/audit'
 import { getActionTier, hasPermission, isAdminControlUser, isSensitiveActionHistory, permissionForActionHistory } from '../lib/permissions'
-import { SALE_ADD_ITEMS_ACTION_KIND, branchCutoverClosureRefusal, isUndoClosedByMerge, UNDO_CLOSED_BY_MERGE_CODE, UNDO_CLOSED_BY_MERGE_MESSAGE, PRODUCT_MERGE_GROUP_ACTION_KIND, PRODUCT_MERGE_APPLIER_KINDS, isServerReplayable, resolveUndoApplier, applierPermissionTier, applierAlsoActionDenied, mergeReplayPermissionEffects, replayRefusalCode, UNDO_HISTORY_STALE_CODE, UNDO_NEEDS_ORIGINAL_TAB_CODE, type UndoApplierOutcome } from '../lib/undoAppliers'
+import { CONFLICTS_ACCESS_REFUSAL, SALE_ADD_ITEMS_ACTION_KIND, branchCutoverClosureRefusal, isUndoClosedByMerge, UNDO_CLOSED_BY_MERGE_CODE, UNDO_CLOSED_BY_MERGE_MESSAGE, PRODUCT_MERGE_GROUP_ACTION_KIND, PRODUCT_MERGE_APPLIER_KINDS, isServerReplayable, resolveUndoApplier, applierPermissionTier, applierAlsoActionDenied, mergeReplayPermissionEffects, replayRefusalCode, UNDO_HISTORY_STALE_CODE, UNDO_NEEDS_ORIGINAL_TAB_CODE, type UndoApplierOutcome } from '../lib/undoAppliers'
 import { PRODUCT_SUPPLIER_REFUSAL } from '../lib/productSupplierGate'
 import { CUSTOMER_GENDER_RESTORATION_KIND, announceCustomerGenderRestoration, canRestoreCustomerGender } from '../lib/customerGenderRestoration'
 import { PRODUCT_REMOVE_ACTION_KIND } from '../lib/productDelete'
@@ -582,7 +582,11 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
       ? !canReplayStockSessionPayload(user, payload)
       : applierPermissionTier(user, applier) !== 'full'
         || (replayChangesProductImages && getActionTier(user, 'products', 'image') !== 'full'))) {
-      return c.json({ success: false, error: 'You do not have permission to perform this action', ...(applierAlsoActionDenied(user, applier) ? { code: PRODUCT_SUPPLIER_REFUSAL.code } : {}) }, 403)
+      // The words name the right that is missing: seeing suppliers, changing them, or Conflicts.
+      const missingRight = !applierAlsoActionDenied(user, applier) ? null
+        : applier.alsoAction !== 'supplier' ? CONFLICTS_ACCESS_REFUSAL
+        : canViewSupplier(user) ? PRODUCT_SUPPLIER_REFUSAL : SUPPLIER_VIEW_REFUSAL
+      return c.json({ success: false, ...(missingRight ?? { error: 'You do not have permission to perform this action' }) }, 403)
     }
     // Refuse BEFORE any status flip: if the caller cannot replay the payload
     // itself (require_applied) and the Worker cannot either (no registered
@@ -618,7 +622,7 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
         // A grouped return action is one atomic batch whose size grows with its stock lines (see lib/returnBulkAction.ts).
         const returnBulkQueryBudget = applier.name === RETURN_BULK_ACTION_KIND && metrics
           ? { statementsUsed: () => (callCounting ? metrics.invocation.attemptedCalls : metrics.attemptedStatements) + 1, reserveStatements: 8, callCounting } : undefined
-        outcome = await applier.run(payload, { env: c.env, user, direction, historyId: existing.id, generation: body.expected_generation, stockSessionQueryBudget, returnBulkQueryBudget, effects })
+        outcome = await applier.run(payload, { env: c.env, user, direction, historyId: existing.id, recordedBy: existing.created_by_id ?? null, generation: body.expected_generation, stockSessionQueryBudget, returnBulkQueryBudget, effects })
         applied = true
         // Server-applied undo/redo rewrites product and stock rows, but the
         // appliers only BROADCAST; none bumps a cache version. Every reader
@@ -655,8 +659,8 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
         const saleCustomerReplay = SALE_BULK_UPDATE_KINDS.has(applier.name) && (payload.action === 'customer' || payload.action === 'customer_name' || applier.name === SINGLE_DELIVERY_UPDATE_KIND)
         const status = (stockReplay || saleCustomerReplay || genderReplay || legacyConvertReplay) && (code === 400 || code === 403 || code === 404 || code === 503) ? code : code === 409 ? 409 : 500
         // Every 409 refusal names a machine code, so the client can restate it
-        // in the operator's language.
-        const refusalCode = status === 409 ? replayRefusalCode(error) : null
+        // in the operator's language. A missing right (403) carries the code its refusal names.
+        const refusalCode = status === 409 || (status === 403 && typeof (error as { code?: unknown })?.code === 'string') ? replayRefusalCode(error) : null
         // RET-D: a stock applier that named the record it collided with
         // (lib/stockRefusalBlocker.ts) hands { reason, blocker, destination }
         // through, so the refusal can say WHY and link WHERE.
