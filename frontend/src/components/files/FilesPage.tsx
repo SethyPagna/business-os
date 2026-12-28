@@ -1582,14 +1582,14 @@ export default function FilesPage() {
           <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5">
             {canUseAiProviders ? (
               // Room for the open tab and "...": on the narrowest phones the buttons go under the tabs instead of over them.
-              <ChipRail label={tr('files', 'Files', 'ឯកសារ')} className="min-w-[7.5rem] flex-1">
+              <ChipRail label={tr('files', 'Files', 'ឯកសារ')} className="min-w-[8rem] flex-1">
                 {tabButton('assets', tr('files', 'Files', 'ឯកសារ'), FolderOpen)}
                 {tabButton('providers', tr('files_ai_keys', 'AI keys', 'កូនសោ AI'), KeyRound)}
                 {tabButton('responses', tr('files_ai_answers', 'AI answers', 'ចម្លើយ AI'), History)}
               </ChipRail>
             ) : null}
             <div className="ml-auto flex shrink-0 items-center gap-1.5">
-              <ButtonGuidePopover title={tr('files', 'Files', 'ឯកសារ')} entries={guideEntries} />
+              <ButtonGuidePopover title={tr('more_info', 'More Info', 'ព័ត៌មានបន្ថែម')} entries={guideEntries} />
               {activeTab === 'assets' ? <ActionHistoryBar history={actionHistory as unknown as ActionHistoryProp} t={t} /> : null}
               {/* Attaching named photos to products starts here, where the photos are. */}
               {activeTab === 'assets' && canManageLibrary && canWireImages ? (
@@ -1599,7 +1599,7 @@ export default function FilesPage() {
                 </button>
               ) : null}
               {activeTab === 'assets' && canManageLibrary ? (
-                <label htmlFor="library-upload-file" className="btn-primary inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap px-3 text-sm">
+                <label htmlFor="library-upload-file" className="btn-primary inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap px-2 text-sm sm:px-3">
                   <Upload className="h-4 w-4" />
                   {uploading ? tr('files_uploading', 'Uploading', 'កំពុងបង្ហោះ') : tr('files_upload', 'Upload', 'បង្ហោះ')}
                   {/* The Library stores only images and videos; the Worker refuses documents (lib/uploadSecurity.ts). */}
