@@ -53,7 +53,7 @@ function refusalFor(over: Partial<Parameters<typeof lineEntryRefusal>[0]>) {
 function bodyFor(mode: 'add' | 'remove' | 'set', batchChoice: 'new' | number = 4) {
   const line = {
     key: 'l', requestId: 'r', product: { id: 7, name: 'Soap' }, productName: 'Soap', mode, quantity: 0, freeQuantity: 0,
-    unitCost: '3', sellingPrice: '', freeGoods: false, expiryDate: '', batchChoice, batchLabel: '', reason: '',
+    unitCost: '3', sellingPrice: '', freeGoods: false, expiryDate: '', batchChoice, batchLabel: '', savedReason: '', reason: '',
     conditionTag: '', createdProduct: false, status: 'queued', detail: '',
   } as unknown as StockSessionLine
   return buildStockLineRequest(line, {
@@ -130,7 +130,7 @@ runTest('a set can target zero; an add or a remove of nothing still cannot', () 
   // Executed, not matched: an Add item with neither paid nor free units is refused at Next; free units alone are an item.
   const item = (quantity: number, freeQuantity: number): StockSessionLine => ({
     key: 'a', requestId: 'r', product: { id: 7, name: 'Serum' }, productName: 'Serum', mode: 'add', quantity, freeQuantity,
-    unitCost: '', sellingPrice: '', freeGoods: false, expiryDate: '', batchChoice: null, batchLabel: '', reason: '',
+    unitCost: '', sellingPrice: '', freeGoods: false, expiryDate: '', batchChoice: null, batchLabel: '', savedReason: '', reason: '',
     conditionTag: '', createdProduct: false, status: 'queued', detail: '',
   } as unknown as StockSessionLine)
   assert.equal(sessionLinesRefusal([item(0, 0)], { supplierName: 'Bong Long' })?.messageKey, 'fast_stockin_qty', 'an item of nothing is refused')
@@ -217,7 +217,8 @@ runTest('a zero cost awaiting its declaration rings the control that clears it',
   assert.equal(zeroCost?.gate, 'free_goods_required')
   assert.equal(zeroCost?.field, 'cost')
   assert.equal(refusalFor({ mode: 'add', quantity: '0', unitCost: '0' }), null, 'a Qty 0 item is declared free by its free row')
-  assert.match(modalSource, /const invalidField = refusal && \(addAttempted \|\| \(picked && refusal\.gate\)\) \? refusal\.field : null/, 'the gate rings its control before any click')
+  assert.match(modalSource, /const invalidField = refusal && addAttempted \? refusal\.field : null/, 'nothing is red before a press (owner, 29 Dec 2026)')
+  assert.match(modalSource, /setAddAttempted\(line\.key === linesInvalidKey\)/, 'the item Next stopped at opens with its gap marked')
   assert.match(lineEntrySource, /invalid=\{ring\('cost'\)\}/)
 })
 

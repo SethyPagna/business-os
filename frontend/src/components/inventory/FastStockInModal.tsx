@@ -641,8 +641,8 @@ export default function FastStockInModal({
       ? tr(STOCK_RECEIPT_GATE_KEYS[refusal.gate], STOCK_RECEIPT_GATE_FALLBACKS[refusal.gate])
       : Object.entries(refusal.params || {}).reduce((text, [name, value]) => text.replace(`{${name}}`, String(value)), tr(refusal.key, refusal.fallback)))
     : ''
-  // Ring a control for the receipt gate (it names the control to fix) or after a refused Add.
-  const invalidField = refusal && (addAttempted || (picked && refusal.gate)) ? refusal.field : null
+  // Nothing is red before Add or Next was refused.
+  const invalidField = refusal && addAttempted ? refusal.field : null
 
   // What clearing the row would throw away: typed values, as opposed to what picking the product (or loading the line
   // being edited) filled in. A scan asks this before it clears a picked item.
@@ -699,6 +699,7 @@ export default function FastStockInModal({
     setSavedReason(line.savedReason)
     // A line stopped at Next opens with what is missing marked.
     setKindRefusals(line.key === linesInvalidKey ? 1 : 0)
+    setAddAttempted(line.key === linesInvalidKey)
     setConditionTag(line.conditionTag || '')
     // Parked: the lots effect is about to re-key on this product.
     pendingBatchRestoreRef.current = line.batchChoice
