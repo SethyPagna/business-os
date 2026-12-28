@@ -9,7 +9,8 @@ const ONE_LINE = {
     trailing: 'min-[390px]:col-start-3',
   },
   sm: {
-    row: 'sm:grid-cols-[1fr_auto_1fr]',
+    // Beside the menu of a small tablet a long count needs the room: the pager then gives way by a few pixels, a button never lies on it.
+    row: 'sm:grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)]',
     leading: '',
     pager: 'sm:col-span-1 sm:col-start-2 sm:row-start-1',
     trailing: 'sm:col-start-3',
@@ -18,7 +19,7 @@ const ONE_LINE = {
 
 /**
  * Buttons at the two ends of a row and the pager on its exact centre line. When the three do not fit on one line the pager takes
- * its own centred line below; a button never does. Both side tracks are equal, so a missing button does not move the pager.
+ * its own centred line below; a button never does. Both side tracks are equal while there is room, so a missing button does not move the pager.
  * `inline-grid`, not `grid`: a phone-wide rule gives every `.grid` its own gap.
  */
 export default function ToolbarPagerRow({ leading, children, trailing, oneLineFrom }: {
