@@ -138,7 +138,7 @@ function seedAccount() {
   const r = rawDb.prepare(
     `INSERT INTO portal_accounts (
       membership_id, name, phone, password_hash, consent_version, consent_at, consent_locale, age_confirmed_at
-    ) VALUES (@m, @n, @p, @h, 'portal-legal-2026-10-20', CURRENT_TIMESTAMP, 'en', CURRENT_TIMESTAMP)`,
+    ) VALUES (@m, @n, @p, @h, 'portal-legal-2026-12-31', CURRENT_TIMESTAMP, 'en', CURRENT_TIMESTAMP)`,
   ).run({ m: `LC-9${String(seedSeq).padStart(4, '0')}`, n: 'Retention Test', p: `0709998${String(seedSeq).padStart(2, '0')}`, h: 'x' })
   return Number(r.meta?.last_row_id ?? 0)
 }
@@ -218,7 +218,7 @@ async function capSurvivesSweepScenario(sweepSourceText, { revokedTickets = fals
   const tg = 900010
   raw.prepare(
     `INSERT INTO portal_accounts (membership_id, name, phone, password_hash, consent_version, consent_at, consent_locale, age_confirmed_at, telegram_user_id)
-     VALUES ('LC-95002', 'Cap Test', '070999502', 'x', 'portal-legal-2026-10-20', CURRENT_TIMESTAMP, 'en', CURRENT_TIMESTAMP, @tg)`,
+     VALUES ('LC-95002', 'Cap Test', '070999502', 'x', 'portal-legal-2026-12-31', CURRENT_TIMESTAMP, 'en', CURRENT_TIMESTAMP, @tg)`,
   ).run({ tg })
   const MIN = 60_000
   // The first confirm is 12 minutes ago; every ticket (ten minutes of life) has expired by now and was never claimed.
@@ -251,7 +251,7 @@ async function sweepScenario(sweepSourceText, env = SHOP_WITH_BOT) {
   const retention = loadSweep(sweepDb, sweepSourceText)
   const accountId = Number(raw.prepare(
     `INSERT INTO portal_accounts (membership_id, name, phone, password_hash, consent_version, consent_at, consent_locale, age_confirmed_at)
-     VALUES ('LC-95001', 'Sweep Test', '070999501', 'x', 'portal-legal-2026-10-20', CURRENT_TIMESTAMP, 'en', CURRENT_TIMESTAMP)`,
+     VALUES ('LC-95001', 'Sweep Test', '070999501', 'x', 'portal-legal-2026-12-31', CURRENT_TIMESTAMP, 'en', CURRENT_TIMESTAMP)`,
   ).run({}).meta?.last_row_id ?? 0)
   const now = Date.now()
   // earlier the same UTC day: five seconds ago (a run within five seconds of midnight is the one flake, by design)
@@ -312,7 +312,7 @@ async function run() {
     assert.equal(sessionRow(tokenHash).last_seen_at, null)
     assert.equal(sessionRow(tokenHash).expires_at, beforeExpiry)
 
-    rawDb.prepare("UPDATE portal_accounts SET consent_version = 'portal-legal-2026-10-20', consent_at = CURRENT_TIMESTAMP, age_confirmed_at = CURRENT_TIMESTAMP WHERE id = ?").run([accountId])
+    rawDb.prepare("UPDATE portal_accounts SET consent_version = 'portal-legal-2026-12-31', consent_at = CURRENT_TIMESTAMP, age_confirmed_at = CURRENT_TIMESTAMP WHERE id = ?").run([accountId])
     const current = await session.getPortalAccountState(ctx)
     assert.equal(current.status, 'authenticated')
     assert.equal(current.account.id, accountId)

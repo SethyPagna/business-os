@@ -1,5 +1,5 @@
 // Storefront consent versions. Owner, 20 Oct 2026: the age-16 wording moved the
-// version to portal-legal-2026-10-20 and nothing earlier is accepted, so every
+// version to portal-legal-2026-10-20 (31 Dec 2026: portal-legal-2026-12-31, sign-in with Telegram) and nothing earlier is accepted, so every
 // account agrees again; an account is current only with that exact version AND
 // a stored age confirmation (age_confirmed_at, migration 0262).
 //
@@ -17,9 +17,9 @@ const Module = require('module')
 const { openDb } = require('./harness/d1compat.cjs')
 
 const MIGRATIONS_DIR = path.join(__dirname, '..', 'migrations')
-const CURRENT = 'portal-legal-2026-10-20'
-const EARLIER = 'portal-legal-2026-09-30'
-const OLDEST = 'portal-legal-2026-09-07'
+const CURRENT = 'portal-legal-2026-12-31'
+const EARLIER = 'portal-legal-2026-10-20'
+const OLDEST = 'portal-legal-2026-09-30'
 
 function wrap(rawDb) {
   return {

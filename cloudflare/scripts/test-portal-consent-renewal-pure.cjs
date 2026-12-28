@@ -137,7 +137,7 @@ async function run() {
   })
 
   await check('the Worker records the 20 Oct 2026 version', () => {
-    assert.strictEqual(accounts.PORTAL_CONSENT_VERSION, 'portal-legal-2026-10-20')
+    assert.strictEqual(accounts.PORTAL_CONSENT_VERSION, 'portal-legal-2026-12-31')
   })
 
   await check('sign-up stores age_confirmed_at in the same write as the consent record (new and existing-customer paths)', async () => {

@@ -110,7 +110,7 @@ async function scenarios(label, sources) {
     assert.equal(res.body.ok, true)
     assert.equal(res.body.renewed, true)
     assert.equal(res.body.account.memberCode, null)
-    assert.equal(h.raw.prepare('SELECT consent_version FROM portal_accounts LIMIT 1').get({}).consent_version, 'portal-legal-2026-10-20')
+    assert.equal(h.raw.prepare('SELECT consent_version FROM portal_accounts LIMIT 1').get({}).consent_version, 'portal-legal-2026-12-31')
   })
 }
 

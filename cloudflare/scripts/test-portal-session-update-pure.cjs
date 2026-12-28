@@ -23,7 +23,7 @@ function shop() {
   raw.exec("INSERT INTO customers (id, name, phone) VALUES (1, 'Customer One', '012000001')")
   const member = raw.prepare(`INSERT INTO portal_accounts (id, membership_id, name, phone, contact_id, status, consent_version, consent_at, age_confirmed_at)
     VALUES (?, ?, 'Member', ?, ?, ?, ?, '2026-11-01 08:00:00', '2026-11-01 08:00:00')`)
-  const current = 'portal-legal-2026-10-20'
+  const current = 'portal-legal-2026-12-31'
   member.run(1, 'LC-00001', '012000001', 1, 'active', current)
   member.run(2, 'LC-00002', '012000002', null, 'active', current)
   member.run(3, 'LC-00003', '012000003', null, 'suspended', current)

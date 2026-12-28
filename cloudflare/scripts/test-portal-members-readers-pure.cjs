@@ -17,7 +17,7 @@ const { loadAll } = require('./harness/load_migrations.cjs')
 const { loadRealPasswordHash, loadRealFailedSignInCost } = require('./harness/password_hash_stub.cjs')
 
 const SRC = path.join(__dirname, '..', 'src')
-const CONSENT_VERSION = 'portal-legal-2026-10-20'
+const CONSENT_VERSION = 'portal-legal-2026-12-31'
 
 function loadSource(text, relPath, overrides = {}) {
   const sourcePath = path.join(SRC, relPath)

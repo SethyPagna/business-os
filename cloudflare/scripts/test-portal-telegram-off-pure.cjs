@@ -57,7 +57,7 @@ const requests = (w) => {
 async function record(w) {
   const hash = createHash('sha256').update(MEMBER_TOKEN).digest('hex')
   w.raw.prepare(`INSERT INTO portal_accounts (id, name, phone, member_code, status, consent_version, consent_at, age_confirmed_at)
-    VALUES (1, 'Member One', '012000001', 'W-7KQ4-M9XD', 'active', 'portal-legal-2026-10-20', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run()
+    VALUES (1, 'Member One', '012000001', 'W-7KQ4-M9XD', 'active', 'portal-legal-2026-12-31', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run()
   // A young session: one near its end is renewed, and its cookie would carry the second of the request (test-portal-session-update-pure.cjs has those).
   w.raw.prepare('INSERT INTO portal_sessions (account_id, token_hash, expires_at, created_at, last_seen_at) VALUES (1, ?, ?, ?, NULL)')
     .run(hash, new Date(Date.now() + 398 * 86400e3).toISOString(), new Date(Date.now() - 86400e3).toISOString())

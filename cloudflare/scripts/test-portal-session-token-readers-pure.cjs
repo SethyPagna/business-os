@@ -147,7 +147,7 @@ function seedAccount(raw) {
   seq += 1
   const r = raw.prepare(
     `INSERT INTO portal_accounts (membership_id, name, phone, password_hash, consent_version, consent_at, consent_locale, age_confirmed_at)
-     VALUES (@m, 'Readers Test', @p, 'x', 'portal-legal-2026-10-20', CURRENT_TIMESTAMP, 'en', CURRENT_TIMESTAMP)`,
+     VALUES (@m, 'Readers Test', @p, 'x', 'portal-legal-2026-12-31', CURRENT_TIMESTAMP, 'en', CURRENT_TIMESTAMP)`,
   ).run({ m: `LC-6${String(seq).padStart(4, '0')}`, p: `0706665${String(seq).padStart(2, '0')}` })
   return Number(r.meta?.last_row_id ?? 0)
 }

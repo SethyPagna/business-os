@@ -187,7 +187,7 @@ async function verifyPortalMembersMigrationOnWorkerd() {
       const db = await mf.getD1Database(binding)
       await applyInChunks(db, names.filter(f => f < target))
       await db.batch([
-        db.prepare("INSERT INTO portal_accounts (id, membership_id, name, phone, password_hash, consent_version, consent_at, consent_locale, age_confirmed_at) VALUES (1, 'LC-00001', 'Synthetic One', '012000001', 'x', 'portal-legal-2026-10-20', '2026-10-21 08:00:00', 'en', '2026-10-21 08:00:00')"),
+        db.prepare("INSERT INTO portal_accounts (id, membership_id, name, phone, password_hash, consent_version, consent_at, consent_locale, age_confirmed_at) VALUES (1, 'LC-00001', 'Synthetic One', '012000001', 'x', 'portal-legal-2026-12-31', '2026-10-21 08:00:00', 'en', '2026-10-21 08:00:00')"),
         db.prepare("INSERT INTO portal_accounts (id, membership_id, name, phone, password_hash) VALUES (2, 'LC-00002', 'Synthetic Two', '012000002', 'x')"),
         db.prepare("INSERT INTO portal_accounts (id, membership_id, name, phone, password_hash, age_confirmed_at) VALUES (5, 'LC-00005', 'Synthetic Five', '012000005', 'x', '2026-10-22 08:00:00')"),
         db.prepare("INSERT INTO portal_accounts (id, membership_id, name, phone, password_hash) VALUES (6, 'LC-00006', 'Removed', '012000006', 'x')"),
