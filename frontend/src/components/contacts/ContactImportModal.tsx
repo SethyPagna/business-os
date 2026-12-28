@@ -232,6 +232,8 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
   const [postStartStep, setPostStartStep] = useState<'idle' | 'polling' | 'conflicts' | 'ready_to_approve'>('idle')
   const [postStartJobId, setPostStartJobId] = useState<string | number | null>(null)
   const [approving, setApproving] = useState(false)
+  // Counts up when the server asks about empty cells, so the window with that question reads its list again.
+  const [questionRead, setQuestionRead] = useState(0)
   // Cancels the next post-start status read, which waits for the tab to be
   // visible (F2). Attempts only count reads, so a hidden spell cannot use up
   // CONTACT_IMPORT_POST_START_MAX_ATTEMPTS.
@@ -324,6 +326,11 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
       notify(tr('contacts_import_approved', 'Approved -- applying now. Progress is shown in the top progress bar.'), 'success')
     } catch (error) {
       if (!aliveRef.current) return
+      if ((error as { code?: string } | null)?.code === 'import_contacts_emptied') {
+        setPostStartStep('conflicts')
+        setQuestionRead((count) => count + 1)
+        return
+      }
       notify(getErrorMessage(error, tr('import_apply_failed', 'Could not approve import')), 'error')
     } finally {
       if (aliveRef.current) setApproving(false)
@@ -490,11 +497,6 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
       return
     }
     const replaces = conflictMode === 'overwrite' || (conflictMode === 'merge' && fieldRules.__preset === 'use_imported')
-    const rules = replaces ? replaceRules(csvText) : null
-    if (rules?.refused) {
-      notify(tr('contacts_import_would_empty', 'This file does not hold the saved addresses or contact options, so replacing would empty them. Choose another action.'), 'error')
-      return
-    }
     if (!beginSingleAction(inFlightRef)) return
 
     setLoading(true)
@@ -506,7 +508,7 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
           policy: {
             source: 'contacts_modal',
             conflictMode,
-            fieldRules: { ...fieldRules, ...rules?.keep },
+            fieldRules: { ...fieldRules, ...(replaces ? replaceRules(csvText) : {}) },
           },
         }),
         'Contact import job',
@@ -560,6 +562,7 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
   if (postStartStep === 'conflicts' && postStartJobId !== null) {
     return (
       <ContactImportConflictsModal
+        key={questionRead}
         jobId={postStartJobId}
         entityLabel={typeLabel}
         t={t}

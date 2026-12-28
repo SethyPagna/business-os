@@ -55,13 +55,12 @@ export function readableContactFile(text: string): { text: string; optionsLeftOu
 
 const KEPT_WHEN_MISSING = ['phone', 'email', 'gender', 'company', 'contact_person', 'area', 'notes']
 /**
- * What replacing saved contacts with this file may do. A column the file does not have must not empty what is saved: those fields are kept.
- * The address and the contact options are one saved value, also holding the phone: without them in the file, replacing is refused.
+ * The rules for replacing saved contacts with this file: a column the file does not have keeps what is saved. The server holds the same rule for
+ * every way in, also for the address and the contact options, and asks before an empty cell empties a saved value.
  */
-export function replaceRules(text: string): { refused: boolean; keep: Record<string, 'keep_existing'> } {
+export function replaceRules(text: string): Record<string, 'keep_existing'> {
   const columns = new Set(headingsOf(text).map(normalizeCsvKey))
   const stored = columns.has('contact_options')
-  const hasAddress = stored || [...columns].some((column) => /^(address|area|contact_(address|area)(_\d+)?)$/.test(column))
   const missing = KEPT_WHEN_MISSING.filter((column) => !columns.has(column) && !(stored && ['phone', 'email', 'contact_person', 'area'].includes(column)))
-  return { refused: !hasAddress || (columns.has('options_shown') && !stored), keep: Object.fromEntries(missing.map((column) => [column, 'keep_existing' as const])) }
+  return Object.fromEntries(missing.map((column) => [column, 'keep_existing' as const]))
 }

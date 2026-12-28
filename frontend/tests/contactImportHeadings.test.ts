@@ -66,15 +66,12 @@ test('a file made by hand is not touched, also when one of its headings is a wor
   ]) assert.deepEqual(readableContactFile(text), { text, optionsLeftOut: false }, text)
 })
 
-test('replacing keeps what the file does not have, and is refused when it would empty the addresses', () => {
-  assert.equal(replaceRules('name,phone\nDara,012\n').refused, true)
-  assert.equal(replaceRules(readableContactFile('Name,Phone,Address,Contact options\nDara,012,St 1,[Home] Dara | St 2\n').text).refused, true)
-  assert.deepEqual(replaceRules('Name,Phone,Address\nDara,012,St 1\n'), { refused: false, keep: Object.fromEntries(['email', 'gender', 'company', 'contact_person', 'area', 'notes'].map((column) => [column, 'keep_existing'])) })
-  assert.deepEqual(replaceRules('name;contact_options;gender\n'), { refused: false, keep: Object.fromEntries(['company', 'notes'].map((column) => [column, 'keep_existing'])) })
-  assert.equal(replaceRules('name,contact_label_1,contact_address_1\n').refused, false)
+test('replacing keeps what the file does not have', () => {
+  assert.deepEqual(replaceRules('Name,Phone,Address\nDara,012,St 1\n'), Object.fromEntries(['email', 'gender', 'company', 'contact_person', 'area', 'notes'].map((column) => [column, 'keep_existing'])))
+  assert.deepEqual(replaceRules('name;contact_options;gender\n'), Object.fromEntries(['company', 'notes'].map((column) => [column, 'keep_existing'])))
   // Options in numbered columns are the contact options as well: no rule may tell the server to keep the saved ones instead.
   for (const columns of ['name,contact_label_1,contact_address_1', 'name,phone,address,contact_label_1,contact_phone_1,contact_label_2,contact_address_2', 'name,contact_options']) {
-    const { keep } = replaceRules(`${columns}\n`)
+    const keep = replaceRules(`${columns}\n`)
     assert.deepEqual(['contact_options', 'address'].filter((column) => column in keep), [], columns)
   }
 })
