@@ -195,9 +195,10 @@ test.describe('Contact panel', () => {
     ] }
     const shots = process.env.E2E_SHOTS_DIR
     for (const language of ['en', 'km'] as const) {
-      for (const width of [320, 390, 768, 1440]) {
+      for (const width of [320, 390, 768, 1024, 1440]) {
         const at = `${language} ${width}px`
         await openStorefront(page, width, several, language)
+        if (shots) await page.screenshot({ path: `${shots}/site-${testInfo.project.name}-${language}-${width}.png` })
         await trigger(page).click()
         await expect(rows(page), at).toHaveCount(3)
         const facebook = panel(page).locator('[data-portal-app-group="facebook"]')

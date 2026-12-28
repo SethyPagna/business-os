@@ -5,6 +5,7 @@ import { expect, test, type BrowserContext, type Locator, type Page } from '@pla
 import { ADMIN_ORIGIN, DEVICE_SETTINGS_KEY, collectPageHealth, expectNoRuntimeErrors, seedDeviceSettings } from './support/harness'
 import { E2E_ACCOUNTS, gotoAdminPage, signIn } from './support/session'
 import { shown } from './support/shown'
+import { oldFieldsOf, type SocialAccount } from '../src/components/catalog/portalSocialAccounts.ts'
 
 /**
  * website-editor.spec.ts -- the Website Editor round trip (AB-F; EDITOR-REDESIGN-FINAL E2E-4, E2E-5, AF-3, AF-9),
@@ -1003,7 +1004,8 @@ test.describe('Website Editor accounts: any number per app', () => {
 
   test('another device changed the accounts: both changes are shown, nothing is saved before the person looks', async ({ page, context }) => {
     // CATCHES: one of the two changes lost, or a second save that happens by itself.
-    const theirs = JSON.stringify({ rev: 1, items: [{ id: 'page-facebook', use: 'page', app: 'facebook', name: '', link: 'https://www.facebook.com/share/1ABCsample' }, { id: 'x1', use: 'page', app: 'tiktok', name: 'Theirs', link: 'https://www.tiktok.com/@sample' }] })
+    const items: SocialAccount[] = [{ id: 'page-facebook', use: 'page', app: 'facebook', name: '', link: 'https://www.facebook.com/share/1ABCsample' }, { id: 'x1', use: 'page', app: 'tiktok', name: 'Theirs', link: 'https://www.tiktok.com/@sample' }]
+    const theirs = { ...oldFieldsOf(items), [LIST]: JSON.stringify({ rev: 1, items }) }
     await openEditor(page, context, { seed: OLD_SHOP })
     await openSection(page, 'contact')
     await addFacebook(page, 'sample.two', 'Mine')
@@ -1012,7 +1014,7 @@ test.describe('Website Editor accounts: any number per app', () => {
       if (route.request().method() !== 'POST') return route.fallback()
       writes += 1
       if (writes > 1) return route.fallback()
-      return route.fulfill({ status: 409, json: { error: 'The accounts were changed on another device.', code: 'social_accounts_changed', conflict: true, currentSettings: { [LIST]: theirs } } })
+      return route.fulfill({ status: 409, json: { error: 'The accounts were changed on another device.', code: 'social_accounts_changed', conflict: true, currentSettings: theirs } })
     })
     await clickSave(page)
     await expect(pages(page).locator('[data-portal-account="tiktok"]')).toHaveCount(1)
@@ -1022,6 +1024,7 @@ test.describe('Website Editor accounts: any number per app', () => {
     const saved = listOf(await saveAndCapture(page))
     expect(saved.rev, 'the number after the one the other device stored').toBe(2)
     expect(saved.items.map((item) => item.name)).toEqual(expect.arrayContaining(['Theirs', 'Mine']))
+    expect(saved.items.map((item) => item.app), 'what they removed and I left alone stays removed').not.toContain('telegram')
   })
 
   for (const language of ['en', 'km'] as const) {
@@ -1029,7 +1032,7 @@ test.describe('Website Editor accounts: any number per app', () => {
       // CATCHES: rows that wrap into three or more lines, a control off the screen, or a Khmer word that pushes the row wider.
       await openEditor(page, context, { seed: { ...OLD_SHOP, customer_portal_instagram: 'https://www.instagram.com/sample_ig', customer_portal_show_instagram: 'true' }, language })
       await openSection(page, 'contact')
-      for (const [width, height, tallest] of [[320, 720, 112], [390, 844, 112], [768, 1024, 64], [1440, 900, 56]]) {
+      for (const [width, height, tallest] of [[320, 720, 112], [390, 844, 112], [768, 1024, 64], [1024, 768, 64], [1440, 900, 56]]) {
         await page.setViewportSize({ width, height })
         const row = accountRows(page).first()
         await row.scrollIntoViewIfNeeded()
