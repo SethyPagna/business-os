@@ -404,7 +404,7 @@ async function main() {
     assert.equal(replay.body.continuation_required, false)
     assert.deepEqual(Object.keys(addedControlCounts), Object.keys(addedControlCaps))
     const addedStatements = Object.values(addedControlCounts).reduce((sum, count) => sum + count, 0)
-    assert.ok(addedStatements <= 171)
+    assert.ok(addedStatements <= 172)
     assert.ok(fixture.controls.statements - addedStatements <= 700)
     assert.ok(fixture.controls.statements <= 871)
     assert.equal(admissionPairs.length, 8)

@@ -304,7 +304,10 @@ async function main() {
     Object.assign(baselineRequest.items[0], { supplier_id: 1, supplier_name: 'Baseline supplier', payment_status: 'credit', credit_due_date: '2026-09-30', notes: 'Pre-existing attribution' })
     await api.commitStockSession(f.env, user, baselineRequest)
     const baseline = f.sql.prepare('SELECT * FROM product_batches').all()
-    const r = await api.commitStockSession(f.env, user, receiveRequest('next-receipt-01', 2))
+    // The next delivery goes onto the baseline's received date because it is picked (owner, 27 Dec 2026: a new session is another time).
+    const second = receiveRequest('next-receipt-01', 2)
+    second.items[0].batch_id = baseline[0].id
+    const r = await api.commitStockSession(f.env, user, second)
     await replay(f, r, 'undo', 0)
     assert.deepEqual(f.sql.prepare('SELECT * FROM product_batches').all(), baseline)
     assert.equal(f.sql.prepare('SELECT stock_quantity FROM products').get().stock_quantity, 4)

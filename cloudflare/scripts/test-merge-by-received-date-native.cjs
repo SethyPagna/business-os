@@ -67,11 +67,12 @@ function world() {
     L(103, K, 'K-KEY-3', 3, 'K-LOT-3', '2026-11-10', null, 3.5, 1, 'credit', '2026-12-10', 6, 21)
     L(104, K, 'K-KEY-4', 4, 'K-LOT-4', '2026-11-12', '2027-06-30', 5.0, 1, 'paid', null, 3, 15)
     L(105, K, 'K-KEY-5', 5, 'K-LOT-5', '2026-11-04', null, 4.0, 1, 'paid', null, 3, 12)
-    L(201, D, 'D-KEY-1', 1, 'D-LOT-1', '2026-11-03', '2027-03-31', 2.4, 2, 'credit', '2026-12-03', 5, 12)
-    L(207, D, 'D-KEY-7', 2, 'D-LOT-7', '2026-11-03', '2027-12-31', 2.4, 2, 'paid', null, 2, 4.8)
-    L(202, D, 'D-KEY-2', 3, 'D-LOT-2', '2026-11-10', null, 3.0, 2, 'paid', null, 4, 12)
-    L(203, D, 'D-KEY-3', 4, 'D-LOT-3', '2026-11-12', '2027-02-28', 5.0, 2, 'credit', '2026-12-12', 1, 5)
-    L(206, D, 'D-KEY-6', 5, 'D-LOT-6', '2026-11-03 23:30:00', '2027-05-31', 0, 2, 'paid', null, 1, 0)
+    // Owner, 27 Dec 2026: lots join only on one supplier, payment and due date, so the lots this file folds are one delivery's.
+    L(201, D, 'D-KEY-1', 1, 'D-LOT-1', '2026-11-03', '2027-03-31', 2.4, 1, 'paid', null, 5, 12)
+    L(207, D, 'D-KEY-7', 2, 'D-LOT-7', '2026-11-03', '2027-12-31', 2.4, 1, 'paid', null, 2, 4.8)
+    L(202, D, 'D-KEY-2', 3, 'D-LOT-2', '2026-11-10', null, 3.0, 1, 'paid', null, 4, 12)
+    L(203, D, 'D-KEY-3', 4, 'D-LOT-3', '2026-11-12', '2027-02-28', 5.0, 1, 'paid', null, 1, 5)
+    L(206, D, 'D-KEY-6', 5, 'D-LOT-6', '2026-11-03 23:30:00', '2027-05-31', 0, 1, 'paid', null, 1, 0)
     L(204, D, 'D-KEY-4', 6, 'D-LOT-4', '2026-11-20', null, 6.0, 2, 'paid', null, 4, 24)
     L(205, D, 'K-KEY-1', 7, 'D-LOT-5', null, null, 0, 2, 'paid', null, 3, 0)
     const stock = db.prepare('INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(?,?,?)')
@@ -233,8 +234,8 @@ async function main() {
   })
 
   await check('every source lot is KEPT as an inactive record, empty, still its own supplier and money', () => {
-    for (const [id, expected] of [[201, ['D-LOT-1', 2, 'credit', '2026-12-03', 5, 12]], [207, ['D-LOT-7', 2, 'paid', null, 2, 4.8]], [202, ['D-LOT-2', 2, 'paid', null, 4, 12]],
-      [203, ['D-LOT-3', 2, 'credit', '2026-12-12', 1, 5]], [206, ['D-LOT-6', 2, 'paid', null, 1, 0]]]) {
+    for (const [id, expected] of [[201, ['D-LOT-1', 1, 'paid', null, 5, 12]], [207, ['D-LOT-7', 1, 'paid', null, 2, 4.8]], [202, ['D-LOT-2', 1, 'paid', null, 4, 12]],
+      [203, ['D-LOT-3', 1, 'paid', null, 1, 5]], [206, ['D-LOT-6', 1, 'paid', null, 1, 0]]]) {
       const row = byId(id)
       assert.equal(row.is_active, 0, `lot ${id} inactive`)
       assert.equal(row.variant_product_id, D, `lot ${id} stays on the discarded product`)

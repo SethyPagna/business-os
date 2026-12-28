@@ -125,15 +125,18 @@ async function historyAction(h, direction) {
   const response = await app.request('http://local/' + history.id + '/' + direction, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ require_applied: true, expected_generation: pointer && pointer.generation }) }, env, ctx)
   return { status: response.status, json: await response.json().catch(() => null) }
 }
+// Owner, 27 Dec 2026: two deliveries of one day join only when supplier, payment and due date agree too (time is in the lot key;
+// these worlds' keys carry none).
+const joinKey = (l) => { const d = bizDate(l.received); return d && JSON.stringify([d, l.sup || '', l.pay || '', l.due || '']) }
 function expected(lots) {
   const keeper = lots.filter((l) => l.product === K), dup = lots.filter((l) => l.product === D)
   const order = (a, b) => { const na = a.number == null ? Number.MAX_SAFE_INTEGER : a.number, nb = b.number == null ? Number.MAX_SAFE_INTEGER : b.number; return na !== nb ? na - nb : a.id - b.id }
   const byDate = new Map()
-  for (const l of [...keeper].filter((x) => x.active).sort(order)) { const d = bizDate(l.received); if (d && !byDate.has(d)) byDate.set(d, l) }
+  for (const l of [...keeper].filter((x) => x.active).sort(order)) { const d = joinKey(l); if (d && !byDate.has(d)) byDate.set(d, l) }
   const qty = (l) => Object.values(l.stock).reduce((a, b) => a + b, 0)
   const folds = new Map(), created = [], createdByDate = new Map(), untouched = lots.filter((l) => !l.active)
   for (const l of [...dup].filter((x) => x.active).sort(order)) {
-    const d = bizDate(l.received)
+    const d = joinKey(l)
     const t = d && (byDate.get(d) || createdByDate.get(d))
     if (t) { if (!folds.has(t.id)) folds.set(t.id, []); folds.get(t.id).push(l) } else { created.push(l); if (d) createdByDate.set(d, l) }
   }
@@ -226,9 +229,9 @@ async function checkRest(ctx) {
   for (const [b, q] of Object.entries(kLots)) if (q > (bsA[b] || 0)) issues.push('branch ' + b + ' lots ' + q + ' > branch_stock ' + bsA[b])
   for (const r of after.lotStock) { const l = lotA(r.batch_id); if (!l.is_active && r.quantity > 0) issues.push('stock ' + r.quantity + ' on inactive lot ' + l.id) }
   const activeByDate = {}
-  for (const l of after.lots.filter((x) => x.variant_product_id === K && x.is_active)) { const d = bizDate(l.received_at); if (d) (activeByDate[d] = activeByDate[d] || []).push(l.id) }
+  for (const l of after.lots.filter((x) => x.variant_product_id === K && x.is_active)) { const d = joinKey({ received: l.received_at, sup: l.supplier_id, pay: l.payment_status, due: l.credit_due_date }); if (d) (activeByDate[d] = activeByDate[d] || []).push(l.id) }
   const pre = {}
-  for (const l of lots.filter((x) => x.product === K && x.active)) { const d = bizDate(l.received); if (d) (pre[d] = pre[d] || []).push(l.id) }
+  for (const l of lots.filter((x) => x.product === K && x.active)) { const d = joinKey(l); if (d) (pre[d] = pre[d] || []).push(l.id) }
   ctx.newMulti = Object.entries(activeByDate).filter(([d, ids]) => ids.length > 1 && !((pre[d] || []).length > 1)).map(([d, ids]) => d + ':' + ids).join(' ')
   if (ctx.newMulti) issues.push('M3: more than one active lot per received date from the merge: ' + ctx.newMulti)
   const again = await h.request('POST', '/possible-duplicates/merge', { keepId: K, mergeId: D, stock: 'merge' })

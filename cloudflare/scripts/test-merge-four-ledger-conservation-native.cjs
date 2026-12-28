@@ -82,7 +82,8 @@ async function main() {
   await check('legitimate branch/lot/cache write_off records all removed quantities',async () => {
     const h=fixture();seed(h,'branch');seed(h,'lot');seed(h,'cache')
     const result=await pair(h,'write_off');assert.equal(result.status,200,JSON.stringify(result));assert.equal(result.json.quantityWrittenOff,3)
-    assert.equal(h.raw.prepare('SELECT SUM(quantity) n FROM inventory_movements').get().n,-3)
+    // 6.0.4340: removed stock is a loss line, written like every removal: 'write_off' with a positive quantity.
+    assert.deepEqual(h.raw.prepare('SELECT movement_type,SUM(quantity) n FROM inventory_movements GROUP BY movement_type').all().map((row) => [row.movement_type, row.n]),[['write_off',3]])
     assert.equal(h.raw.prepare('SELECT COUNT(*) n FROM branch_batch_stock').get().n,0)
   })
   await check('healthy branch stock includes an untracked gap and a separate damaged pool',async () => {

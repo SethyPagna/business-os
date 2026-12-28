@@ -59,6 +59,10 @@ async function receive(h, productId, receivedDate, batchLabel) {
   assert.equal(r.status, 200, JSON.stringify(r))
   const movement = h.raw.db.prepare("SELECT id, batch_id FROM inventory_movements WHERE product_id=? AND movement_type = 'add' ORDER BY id DESC LIMIT 1").get(productId)
   assert.ok(movement && movement.batch_id, 'the real receive stamped its lot on the movement: ' + JSON.stringify(movement))
+  // Owner, 27 Dec 2026: lots join only on one supplier, payment, due date and time: the keeper's lot of that day is made this delivery's.
+  fixtureWrite(h, () => h.raw.db.prepare(`UPDATE product_batches SET supplier_name='Acme',
+    batch_key=batch_key || (SELECT substr(batch_key, instr(batch_key, ':buy:')) FROM product_batches WHERE id=?)
+    WHERE id=101 AND instr(batch_key, ':buy:')=0 AND received_at=(SELECT received_at FROM product_batches WHERE id=?)`).run(movement.batch_id, movement.batch_id))
   return movement
 }
 const snapshot = (h) => JSON.stringify({

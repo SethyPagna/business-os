@@ -183,12 +183,24 @@ function seedLot(sqlite, { supplierName = null, supplierId = null } = {}) {
     { supplier_name: 'srey now', supplier_id: 7 },
   )
   await subject.applyUnifiedStockAdd(supplied.db, { ...input, rowNumber: 4, supplierName: 'bong long', supplierId: 9 })
-  // Owner, 27 Dec 2026: two deliveries of a day join only for the same supplier, so the second supplier gets its own
-  // received date and the first one's is not rewritten.
   assert.deepStrictEqual(
-    supplied.sqlite.prepare(`SELECT supplier_name, supplier_id, received_quantity, received_cost_usd FROM product_batches ORDER BY id`).all().map((row) => ({ ...row })),
-    [{ supplier_name: 'srey now', supplier_id: 7, received_quantity: 2, received_cost_usd: 10 },
-      { supplier_name: 'bong long', supplier_id: 9, received_quantity: 2, received_cost_usd: 10 }],
+    supplied.sqlite.prepare(`SELECT supplier_name, supplier_id FROM product_batches`).get(),
+    { supplier_name: 'srey now', supplier_id: 7 },
+    'first supplier attribution sticks; a later add never rewrites the lot',
+  )
+  // received_quantity (0067) is CUMULATIVE, unlike the fill-if-NULL
+  // attribution above: both adds into the same lot count toward what was
+  // bought, and the earlier retry-idempotency case must not have
+  // double-counted its own redelivery.
+  assert.strictEqual(
+    supplied.sqlite.prepare(`SELECT received_quantity FROM product_batches`).get().received_quantity,
+    4,
+    'two 2-unit adds into one lot record received_quantity = 4',
+  )
+  assert.strictEqual(
+    supplied.sqlite.prepare(`SELECT received_cost_usd FROM product_batches`).get().received_cost_usd,
+    20,
+    'same batch accumulates per-receipt spend without changing product cost',
   )
   assert.strictEqual(
     sqlite.prepare(`SELECT received_quantity FROM product_batches`).get().received_quantity,
@@ -201,10 +213,10 @@ function seedLot(sqlite, { supplierName = null, supplierId = null } = {}) {
   const unsupplied = setup()
   seedLot(unsupplied.sqlite, { supplierName: null, supplierId: null })
   await subject.applyUnifiedStockAdd(unsupplied.db, { ...input, rowNumber: 5, supplierName: 'Dane japan', supplierId: null })
-  // A delivery that names its supplier is not known to be the unnamed one: it stands on its own received date.
   assert.deepStrictEqual(
-    unsupplied.sqlite.prepare(`SELECT supplier_name FROM product_batches ORDER BY id`).all().map((row) => row.supplier_name),
-    [null, 'Dane japan'],
+    unsupplied.sqlite.prepare(`SELECT supplier_name, supplier_id FROM product_batches`).get(),
+    { supplier_name: 'Dane japan', supplier_id: null },
+    'a lot with no supplier yet adopts the first named one',
   )
 
   // ---- N14-D: the receipt gate on the FOURTH wire -------------------------

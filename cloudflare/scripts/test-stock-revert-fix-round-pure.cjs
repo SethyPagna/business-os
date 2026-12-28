@@ -99,7 +99,10 @@ async function main() {
     const f = fixture()
     try {
       await commitStockSession(f.env, user, receiveRequest('stock-request-race-a', 10))
-      const b = await commitStockSession(f.env, user, receiveRequest('stock-request-race-b', 10))
+      // The second delivery goes onto the first one's received date because it is picked (a new session is another time).
+      const second = receiveRequest('stock-request-race-b', 10)
+      second.items[0].batch_id = f.sql.prepare('SELECT id FROM product_batches ORDER BY id LIMIT 1').get().id
+      const b = await commitStockSession(f.env, user, second)
       const bRow = memberMovement(f, b.operationId)
       const lotId = f.sql.prepare('SELECT batch_id id FROM inventory_movements WHERE id=?').get(bRow).id
       const revision = f.sql.prepare("SELECT COALESCE((SELECT revision FROM stock_session_revisions WHERE entity_type='batch' AND entity_key=?),0) r").get(String(lotId)).r
