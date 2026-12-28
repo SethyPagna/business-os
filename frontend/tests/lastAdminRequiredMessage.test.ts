@@ -49,6 +49,18 @@ await runTest('the other two refusals of the same guard are told in both languag
   assert.equal(need().lastAdminRequiredMessage({ code: 'write_conflict' }, (_key, fallback) => fallback), null)
 })
 
+await runTest('a name somebody else signs in with is told in both languages, on the Users page and in My Profile', () => {
+  const server = read('../../cloudflare/src/routes/users.ts')
+  assert.match(server, /code: `\$\{field\}_taken`/)
+  for (const field of ['username', 'name', 'email', 'phone']) {
+    const code = `${field}_taken`
+    assert.ok(server.includes(`identityTaken('${field}', `))
+    for (const pack of [en, km]) assert.equal(need().lastAdminRequiredMessage({ code }, (key, fallback) => pack[key] ?? fallback), pack[code])
+    assert.ok(km[code] && km[code] !== en[code])
+  }
+  assert.ok(read('../src/components/users/UserProfileModal.tsx').includes('lastAdminRequiredMessage(error, tr) || getErrorMessage('))
+})
+
 // The app's tr: the pack value when present, else the call's fallback.
 const trFrom = (pack: Record<string, string>) => (key: string, fallback: string) => pack[key] ?? fallback
 

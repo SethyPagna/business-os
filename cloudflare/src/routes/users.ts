@@ -134,11 +134,17 @@ const ACCOUNT_CHANGED = 'account_changed'
 
 type IdentityRow = { id: number }
 
+type SignInNames = { username?: string; name?: string; email?: string | null; phoneLookup?: string | null }
+type IdentityConflict = { error: string; code: string }
+const identityTaken = (field: 'username' | 'name' | 'email' | 'phone', error: string): IdentityConflict => ({ error, code: `${field}_taken` })
+
+// `before`: the names the account has now. Somebody else may hold one of them from an older day; that never stops a save that leaves it alone.
 async function findUserIdentityConflict(
   c: Ctx,
-  input: { username?: string; name?: string; email?: string | null; phoneLookup?: string | null },
+  input: SignInNames,
   excludeUserId: number | string | null = null,
-): Promise<{ field: string; message: string } | null> {
+  before: SignInNames = {},
+): Promise<IdentityConflict | null> {
   const db = getDb(c.env)
   const excludeId = Number(excludeUserId || 0) || 0
 
@@ -147,7 +153,7 @@ async function findUserIdentityConflict(
     const row = await db.prepare(
       `SELECT id FROM users WHERE lower(trim(username)) = @username AND (@exclude = 0 OR id != @exclude) LIMIT 1`,
     ).get<IdentityRow>({ username: usernameLookup, exclude: excludeId })
-    if (row) return { field: 'username', message: 'Username already exists' }
+    if (row) return identityTaken('username', 'Username already exists')
   }
 
   const nameLookup = normalizeLookup(input.name)
@@ -155,7 +161,7 @@ async function findUserIdentityConflict(
     const row = await db.prepare(
       `SELECT id FROM users WHERE lower(trim(name)) = @name AND (@exclude = 0 OR id != @exclude) LIMIT 1`,
     ).get<IdentityRow>({ name: nameLookup, exclude: excludeId })
-    if (row) return { field: 'name', message: 'Name already exists' }
+    if (row) return identityTaken('name', 'Name already exists')
   }
 
   const emailLookup = normalizeLookup(input.email)
@@ -163,17 +169,29 @@ async function findUserIdentityConflict(
     const row = await db.prepare(
       `SELECT id FROM users WHERE lower(trim(email)) = @email AND (@exclude = 0 OR id != @exclude) LIMIT 1`,
     ).get<IdentityRow>({ email: emailLookup, exclude: excludeId })
-    if (row) return { field: 'email', message: 'Email already exists' }
+    if (row) return identityTaken('email', 'Email already exists')
   }
 
   if (input.phoneLookup) {
     const row = await db.prepare(
       `SELECT id FROM users WHERE phone_lookup = @phone AND (@exclude = 0 OR id != @exclude) LIMIT 1`,
     ).get<IdentityRow>({ phone: input.phoneLookup, exclude: excludeId })
-    if (row) return { field: 'phone', message: 'Phone number already exists' }
+    if (row) return identityTaken('phone', 'Phone number already exists')
   }
 
-  return null
+  // Everybody signs in with their username, name, e-mail or phone (routes/auth.ts, /login). So a new one of these may not be any of the four of somebody
+  // else: with that person's e-mail as a username, the e-mail would open the new owner's sign-in and never again the right one.
+  const digits = (value: unknown) => (/^[\d\s+().-]+$/.test(String(value || '').trim()) ? normalizePhoneLookup(value) : '')
+  const taken: Array<[IdentityConflict, string[]]> = []
+  if (usernameLookup && usernameLookup !== normalizeLookup(before.username)) taken.push([identityTaken('username', 'Username already exists'), [usernameLookup, digits(usernameLookup)]])
+  if (nameLookup && nameLookup !== normalizeLookup(before.name)) taken.push([identityTaken('name', 'Name already exists'), [nameLookup, digits(nameLookup)]])
+  if (emailLookup && emailLookup !== normalizeLookup(before.email)) taken.push([identityTaken('email', 'Email already exists'), [emailLookup]])
+  if (input.phoneLookup && input.phoneLookup !== before.phoneLookup) taken.push([identityTaken('phone', 'Phone number already exists'), [input.phoneLookup]])
+  if (!taken.length) return null
+  const row = await db.prepare(`SELECT k.key AS nth FROM json_each(@wanted) k, json_each(k.value) w JOIN users u
+      ON w.value <> '' AND (lower(trim(u.username)) = w.value OR lower(trim(COALESCE(u.name, ''))) = w.value OR lower(trim(COALESCE(u.email, ''))) = w.value OR u.phone_lookup = w.value)
+    WHERE u.deleted_at IS NULL AND u.id != @exclude LIMIT 1`).get<{ nth: number }>({ wanted: JSON.stringify(taken.map(([, values]) => values)), exclude: excludeId })
+  return row ? taken[Number(row.nth)][0] : null
 }
 
 type SecurityContextRow = {
@@ -323,6 +341,10 @@ async function resolveDefaultOrg(c: Ctx, actor: SessionUser) {
     groupId = defaultGroup?.id || null
   }
   return { orgId, groupId }
+}
+
+function signInNamesOf(row: Record<string, unknown>): SignInNames {
+  return { username: String(row.username ?? ''), name: String(row.name ?? ''), email: String(row.email ?? ''), phoneLookup: normalizePhoneLookup(row.phone) }
 }
 
 function mapIdentityErrorMessage(message: string): string | null {
@@ -588,7 +610,7 @@ app.post('/users', async (c) => {
   const phone = String(body.phone || '').trim() || null
   const phoneLookup = phone ? normalizePhoneLookup(phone) : null
   const conflict = await findUserIdentityConflict(c, { username, name, email, phoneLookup })
-  if (conflict) return c.json({ success: false, error: conflict.message }, 409)
+  if (conflict) return c.json({ success: false, ...conflict }, 409)
   const avatar = await resolveAvatarWrite(c, body.avatar_path, null)
   if (!avatar.ok) return avatar.response
 
@@ -660,8 +682,8 @@ app.put('/users/:id', async (c) => {
   const name = String(body.name || username).trim()
   const phone = String(body.phone || '').trim() || null
   const phoneLookup = phone ? normalizePhoneLookup(phone) : null
-  const conflict = await findUserIdentityConflict(c, { username, name, email, phoneLookup }, id)
-  if (conflict) return c.json({ success: false, error: conflict.message }, 409)
+  const conflict = await findUserIdentityConflict(c, { username, name, email, phoneLookup }, id, signInNamesOf(existing))
+  if (conflict) return c.json({ success: false, ...conflict }, 409)
   const avatar = await resolveAvatarWrite(c, body.avatar_path, (existing.avatar_path as string | null) ?? null)
   if (!avatar.ok) return avatar.response
 
@@ -804,8 +826,8 @@ app.put('/users/:id/profile', async (c) => {
   const name = String(body.name || username).trim()
   const phone = String(body.phone || '').trim() || null
   const phoneLookup = phone ? normalizePhoneLookup(phone) : null
-  const conflict = await findUserIdentityConflict(c, { username, name, email, phoneLookup }, targetId)
-  if (conflict) return c.json({ success: false, error: conflict.message }, 409)
+  const conflict = await findUserIdentityConflict(c, { username, name, email, phoneLookup }, targetId, signInNamesOf(user))
+  if (conflict) return c.json({ success: false, ...conflict }, 409)
   const avatar = await resolveAvatarWrite(c, body.avatar_path, (user.avatar_path as string | null) ?? null)
   if (!avatar.ok) return avatar.response
   // Propagate a username change to every denormalized snapshot (see the admin

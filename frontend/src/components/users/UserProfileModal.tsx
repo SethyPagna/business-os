@@ -25,6 +25,7 @@ import ShiftHistoryPanel from '../shifts/ShiftHistoryPanel.tsx'
 import { UserAvatarImage } from './UserAvatar.tsx'
 import { createAvatarRemoveFlow, profileAvatarEventDetail, uploadAndAttachAvatar } from './avatarFlow.ts'
 import { currentPasswordRateLimitMessage } from './currentPasswordErrors.ts'
+import { lastAdminRequiredMessage } from './lastAdminErrors.ts'
 import { useOwnPassword } from './useOwnPassword.ts'
 import { settingsSaveSucceeded } from '../../utils/settingsSave.ts'
 import { sessionDurationRefusalMessage, SESSION_DURATION_PASSWORD_REQUIRED, type SessionDurationOutcome, type SessionDurationRefusal } from '../../utils/sessionDurationChange.ts'
@@ -783,7 +784,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
         label: tr('profile_updated', 'Profile updated'),
       })
     } catch (error) {
-      notify(currentPasswordRateLimitMessage(error, tr) || getErrorMessage(error, 'Failed to save profile'), 'error')
+      notify(currentPasswordRateLimitMessage(error, tr) || lastAdminRequiredMessage(error, tr) || getErrorMessage(error, 'Failed to save profile'), 'error')
     } finally {
       saveProfileInFlightRef.current = false
       setSavingProfile(false)
