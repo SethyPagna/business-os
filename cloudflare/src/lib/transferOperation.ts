@@ -359,6 +359,10 @@ export async function replayTransferOperation(env: Env, user: SessionUser, direc
   if (operation.generation !== generation || payload.generation !== generation || operation.replay_state !== oldState) throw new TransferConflictError('This transfer generation is stale. Refresh its history.')
   const members = await db.prepare(`SELECT * FROM transfer_operation_members WHERE receipt_id=@receipt ORDER BY ordinal`).all<Member>({ receipt: operation.id })
   if (!members.length) throw new TransferConflictError('This transfer has no exact allocation mapping.')
+  // A removed product takes no stock and has none to give back (migration 0347 lets one be removed): say that, not what a guard would.
+  const removed = await db.prepare(`SELECT 1 AS gone FROM transfer_operation_members m JOIN products p ON p.id IN (m.source_product_id,m.destination_product_id)
+    WHERE m.receipt_id=@receipt AND p.is_active IS NOT 1 LIMIT 1`).get({ receipt: operation.id })
+  if (removed) throw new TransferConflictError('A product of this transfer has been removed, so the transfer cannot be undone or redone. Nothing was changed.', 'transfer_product_removed')
   // A merge gives the record the kept product's id; the picture taken at the transfer keeps its own.
   if (direction === 'redo' && members.some(member => Number(JSON.parse(member.source_snapshot).id) !== Number(member.source_product_id)
     || Number(JSON.parse(member.destination_snapshot).id) !== Number(member.destination_product_id))) {

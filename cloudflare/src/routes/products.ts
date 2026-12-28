@@ -1,6 +1,6 @@
 import { UndoConflictError, UNDO_RECORD_CHANGED_CODE, costRoundedGraphState, mergeCostContinuationGuard, mergeFingerprintDiffersOnlyByCostRounding, mergeStateFingerprintMatches, readMergeReviewGroups, mergeReviewGroupGuards } from '../lib/undoAppliers'
 import { previewMergeCosts, MergeCostPreviewUnavailableError, type MergeCostStep, type MergeCostPreviewGraph, type MergeCostAuthority } from '../lib/productMergeCostPreview'
-import { PRODUCT_WAS_TRANSFERRED_CODE, transferredProductIds, assertProductStatusInput, assertProductsActive, catalogProductSql, productStockGuardStatement, productHasStockSql, productStockGuardError, openSaleProductIds, PRODUCT_IN_OPEN_SALE_CODE } from '../lib/productStockGuard'
+import { assertProductStatusInput, assertProductsActive, catalogProductSql, productStockGuardStatement, productHasStockSql, productStockGuardError, openSaleProductIds, PRODUCT_IN_OPEN_SALE_CODE } from '../lib/productStockGuard'
 import { Hono, type Context } from 'hono'
 import { executeStockTransaction, stockTransactionRefusal, stockTransactionStatementCount } from '../lib/stockTransaction'
 import { acquisitionCostResponses, canEditAcquisitionCosts, canViewAcquisitionCosts, hasCatalogCostWrite, SUPPLIER_VIEW_REFUSAL, canViewSupplier, copyUnseenSupplier, dropUnseenBlankSupplier } from '../lib/acquisitionCostAccess'
@@ -11191,7 +11191,6 @@ app.post('/zero-quantity-delete', async (c) => {
   })
   const rowById = new Map(rows.map((row) => [row.id, row]))
   const onOpenSale = new Set(await openSaleProductIds(db, rows.map((row) => Number(row.id))))
-  const moved = new Set(await transferredProductIds(db, rows.map((row) => Number(row.id))))
   // The days the person listed with: a product that moved since is left for a new list.
   const listedDays = Number.isSafeInteger(body.thresholdDays) && Number(body.thresholdDays) >= 0 ? Number(body.thresholdDays) : null
 
@@ -11211,10 +11210,6 @@ app.post('/zero-quantity-delete', async (c) => {
     }
     if (onOpenSale.has(id)) {
       skipped.push({ id, reason: PRODUCT_IN_OPEN_SALE_CODE })
-      continue
-    }
-    if (moved.has(id)) {
-      skipped.push({ id, reason: PRODUCT_WAS_TRANSFERRED_CODE })
       continue
     }
     if (listedDays !== null) {

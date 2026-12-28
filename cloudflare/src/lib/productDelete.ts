@@ -1,4 +1,4 @@
-import { PRODUCT_WAS_TRANSFERRED_CODE, PRODUCT_WAS_TRANSFERRED_MESSAGE, transferredProductIds, assertProductsHaveNoStock, stockedProductIds, PRODUCT_HAS_STOCK_CODE, PRODUCT_HAS_STOCK_MESSAGE, productStockGuardStatement, OPEN_SALE_PRODUCTS_SQL, PRODUCT_IN_OPEN_SALE_CODE, PRODUCT_IN_OPEN_SALE_MESSAGE } from './productStockGuard'
+import { assertProductsHaveNoStock, stockedProductIds, PRODUCT_HAS_STOCK_CODE, PRODUCT_HAS_STOCK_MESSAGE, productStockGuardStatement, OPEN_SALE_PRODUCTS_SQL, PRODUCT_IN_OPEN_SALE_CODE, PRODUCT_IN_OPEN_SALE_MESSAGE } from './productStockGuard'
 import type { SessionUser } from './auth'
 import { actorSnapshot } from './actorSnapshot'
 import { roundMoney4 } from './moneyPrecision'
@@ -106,9 +106,6 @@ export async function prepareProductRemovePlan(
     throw new ProductRemoveError('product_not_removable', 'Only an active non-group product can be removed.')
   }
   await assertProductsHaveNoStock(db, [productId])
-  if ((await transferredProductIds(db, [productId])).length) {
-    throw new ProductRemoveError(PRODUCT_WAS_TRANSFERRED_CODE, PRODUCT_WAS_TRANSFERRED_MESSAGE)
-  }
   // One statement for what else the plan must know: a conflict review plans many products against a statement budget.
   const lotCount = await db.prepare(`SELECT COUNT(*) AS count, ${undoableStockInSql('@product')} AS stock_in,
       EXISTS(${OPEN_SALE_PRODUCTS_SQL} AND si.product_id=@product) AS open_sale
@@ -165,7 +162,6 @@ export async function prepareProductRemoveReviewPlans(
     FROM product_batches pb JOIN json_each(@ids) selected ON CAST(selected.value AS INTEGER)=pb.variant_product_id
     GROUP BY pb.variant_product_id ORDER BY pb.variant_product_id`).all<Record<string, unknown>>({ ids: idsJson }))
   const stockedIds = new Set(await stockedProductIds(db, removals.map(row => row.product_id)))
-  const transferredIds = new Set(await transferredProductIds(db, removals.map(row => row.product_id)))
   const productById = new Map(products.map((row) => [Number(row.id), row]))
   const lotsById = new Map(lotCounts.map((row) => [Number(row.product_id), Number(row.lot_count) || 0]))
   const blocked = new Map<number, { code: string; message: string }>()
@@ -179,8 +175,6 @@ export async function prepareProductRemoveReviewPlans(
       blocked.set(removal.product_id, { code: 'product_not_removable', message: 'Only an active non-group product can be removed.' })
     } else if (stockedIds.has(removal.product_id)) {
       blocked.set(removal.product_id, { code: PRODUCT_HAS_STOCK_CODE, message: PRODUCT_HAS_STOCK_MESSAGE })
-    } else if (transferredIds.has(removal.product_id)) {
-      blocked.set(removal.product_id, { code: PRODUCT_WAS_TRANSFERRED_CODE, message: PRODUCT_WAS_TRANSFERRED_MESSAGE })
     } else if (lotCount > PRODUCT_REMOVE_MAX_LOTS) {
       blocked.set(removal.product_id, { code: 'remove_graph_too_large', message: 'This product has too many received dates for one reversible removal.' })
     } else if (retainedLots + lotCount > PRODUCT_REMOVE_MAX_REVIEW_LOTS) {
