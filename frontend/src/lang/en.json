@@ -8896,5 +8896,7 @@
   "pos_no_usd_price": "This product has no dollar price. It adds $0.",
   "bulk_price_skipped_no_usd": "Left out: no dollar price",
   "on_this_sale": "on this sale: {value}",
-  "customer_photo": "Customer photo"
+  "customer_photo": "Customer photo",
+  "contacts_import_would_empty": "This file does not hold the saved addresses or contact options, so replacing would empty them. Choose another action.",
+  "contacts_import_options_left_out": "Contact options in this file are not imported."
 }

@@ -13,7 +13,7 @@ import { countCsvDataRows } from '../../utils/csvRowCounter.ts'
 import { parseImportFile } from '../../utils/spreadsheetImport.ts'
 import { useImportFileRead } from '../shared/useImportFileRead.ts'
 import { parseCsvRows } from '../../utils/csvImport.ts'
-import { readableContactFile } from './contactImportHeadings.ts'
+import { readableContactFile, replaceRules } from './contactImportHeadings.ts'
 import { getBlankCsvHeaderColumns } from '../../utils/csvImport.ts'
 import { getImportJob, approveImportJob } from '../../api/importJobsTransport.ts'
 import { decideContactImportPostStartAction, type ContactImportPostStartJob } from './contactImportPostStartFlow.ts'
@@ -357,7 +357,7 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
   }, [])
 
   const loadCsvText = async (text: unknown, name: unknown): Promise<void> => {
-    const nextText = readableContactFile(String(text || ''))
+    const { text: nextText, optionsLeftOut } = readableContactFile(String(text || ''))
     const requestId = rowCountRequestRef.current + 1
     rowCountRequestRef.current = requestId
     setCsvText(nextText)
@@ -385,6 +385,7 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
     // a persistent warning banner -- non-blocking, matches this modal's
     // existing pattern (the zero-row check just above).
     else {
+      if (optionsLeftOut) notify(tr('contacts_import_options_left_out', 'Contact options in this file are not imported.'), 'warning')
       const blankColumns = getBlankCsvHeaderColumns(nextText)
       if (blankColumns.length) {
         notify(
@@ -488,6 +489,12 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
       notify(tr('contacts_import_choose_file_first', 'Choose a CSV file first.'), 'error')
       return
     }
+    const replaces = conflictMode === 'overwrite' || (conflictMode === 'merge' && fieldRules.__preset === 'use_imported')
+    const rules = replaces ? replaceRules(csvText) : null
+    if (rules?.refused) {
+      notify(tr('contacts_import_would_empty', 'This file does not hold the saved addresses or contact options, so replacing would empty them. Choose another action.'), 'error')
+      return
+    }
     if (!beginSingleAction(inFlightRef)) return
 
     setLoading(true)
@@ -499,7 +506,7 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
           policy: {
             source: 'contacts_modal',
             conflictMode,
-            fieldRules,
+            fieldRules: { ...fieldRules, ...rules?.keep },
           },
         }),
         'Contact import job',
