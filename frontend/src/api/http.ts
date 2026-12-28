@@ -479,6 +479,9 @@ export const FOREIGN_BODY_ERRORS = {
   failed: { key: 'request_failed_page', message: 'The request failed. Please try again.' },
 } as const
 
+/** A write whose answer cannot be read: it may have been done. */
+export const UNKNOWN_OUTCOME_MESSAGE = { key: 'write_outcome_unknown_bar', message: 'Result unknown. Check the record first.' } as const
+
 function foreignBodyError(status: number): { key: string; message: string } {
   if (status === 413) return FOREIGN_BODY_ERRORS.tooLarge
   if (status === 429) return FOREIGN_BODY_ERRORS.rateLimited
@@ -572,6 +575,17 @@ async function restateInKhmer(error: ApiRuntimeError): Promise<void> {
   const language = await import('./branchRefusalLanguage.ts')
   await language.restateBranchRefusal(error)
   await language.restateForeignBodyError(error)
+}
+
+/** A 200 that is a page and not JSON (a sign-in page of a network): the browser's "Unexpected token '<'" is replaced. It stays a SyntaxError, which the
+ *  callers that hold a request read as "unclear". */
+async function sayUnreadableAnswer(error: unknown, isMutation: boolean): Promise<never> {
+  if (error instanceof SyntaxError) {
+    const { key, message } = isMutation ? UNKNOWN_OUTCOME_MESSAGE : FOREIGN_BODY_ERRORS.failed
+    Object.assign(error, { message, messageKey: key })
+    await restateInKhmer(error as ApiRuntimeError)
+  }
+  throw error
 }
 
 function createApiError(status: number, parsed: LooseRecord | null, text: string): ApiRuntimeError {
@@ -1287,7 +1301,7 @@ async function apiFetchOnce(method: unknown, path: string, body?: unknown, timeo
     }
     // Any API answer proves D1 is serving again.
     if (_d1LimitActive && path.startsWith('/api/')) setD1DailyLimit(false)
-    const result = await res.json()
+    const result = await res.json().catch((error: unknown) => sayUnreadableAnswer(error, isMutation))
     if (isMutation) { invalidateAfterMutation(path); announceProductNotes(result) }
     if (establishesActor) {
       cookieUser = result?.user && typeof result.user === 'object' ? result.user : undefined
