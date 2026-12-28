@@ -1,6 +1,6 @@
 {
  "version": 16,
- "aggregate": "1939250d7aa42490b180",
+ "aggregate": "c6ea7018c4aecf86fbd0",
  "history": [
   {
    "version": 1,
@@ -64,7 +64,7 @@
   },
   {
    "version": 16,
-   "aggregate": "1939250d7aa42490b180"
+   "aggregate": "c6ea7018c4aecf86fbd0"
   }
  ],
  "files": {
@@ -324,8 +324,10 @@
     "const LOSS_GROUPS": "0e0c2db2a5d84dcb019e",
     "function lossGroupOf": "8d974741cacbb847bc74",
     "function quoted": "2e2ae4dc7d4512be2068",
-    "function removalLossMovementWhere": "7dcad94c69295d6289a6",
-    "const COST_ALREADY_IN_PROFIT": "8ebe0d865935248d7063",
+    "const bareNumber": "02f50c321fd3740e0ec9",
+    "function removalLossMovementWhere": "b26e598888d85a3608e5",
+    "const SALE_IN_PROFIT": "36b2833fb2ee445d5451",
+    "const COST_ALREADY_IN_PROFIT": "21644921d7f70f031db3",
     "const REMOVAL_LOSS_SELECT": "067ea2cc244322931095",
     "const REMOVAL_LOSS_FROM": "39427e13a8dad930d44c",
     "function groupFigures": "c0ceb30b4ade0b0bdb08",

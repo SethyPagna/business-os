@@ -125,6 +125,9 @@ function quoted(values: readonly string[]): string {
   return values.map((value) => `'${value.replace(/'/g, "''")}'`).join(', ')
 }
 
+/** A write-off made inside a return carries the return's number and nothing else; every other reference has a word in front ('damaged_lot:', 'product_remove:'). */
+const bareNumber = (reference: string): string => `CAST(${reference} AS TEXT) NOT GLOB '*[^0-9]*'`
+
 /**
  * The WHERE fragment selecting the loss-bearing removal movements under
  * `alias`. The caller AND-s its own date/branch window onto this.
@@ -163,7 +166,12 @@ function quoted(values: readonly string[]): string {
  *                                   'delete')` ONLY, so every other writer's
  *                                   behaviour (in particular guard 4 above,
  *                                   keyed on numeric id) is completely
- *                                   unchanged.
+ *                                   unchanged. A bare number is never such a
+ *                                   shared reference: it is the return that
+ *                                   threw the goods away, and 'revert:<number>'
+ *                                   is the taking back of the MOVEMENT with
+ *                                   that number. Taking the return back names
+ *                                   the write-off itself (guard 4).
  *
  *  plus the excluded-reason set above, and a removal a person called a count
  *  (removal_kind 'count'): a corrected figure, not goods that were lost.
@@ -188,26 +196,41 @@ export function removalLossMovementWhere(alias = 'm'): string {
          AND NOT EXISTS (SELECT 1 FROM inventory_movements next_revert
            WHERE next_revert.reference_id = 'revert:' || CAST(chain.id AS TEXT) AND next_revert.id > chain.id)
      )`,
-    `(${alias}.movement_type NOT IN ('write_off', 'delete') OR ${alias}.reference_id IS NULL
+    `(${alias}.movement_type NOT IN ('write_off', 'delete') OR ${alias}.reference_id IS NULL OR ${bareNumber(`${alias}.reference_id`)}
        OR NOT EXISTS (SELECT 1 FROM inventory_movements rv2
          WHERE rv2.reference_id = 'revert:' || CAST(${alias}.reference_id AS TEXT)))`,
   ].join(' AND ')
 }
+
+/** A sale whose cost profit counts: recognizedExpr and valuedSaleExpr of salesAnalytics.ts, word for word (the test compares them; this file imports nothing). */
+const SALE_IN_PROFIT = `COALESCE(NULLIF(sl.sale_status, ''), 'completed') <> 'cancelled' AND (COALESCE(sl.subtotal_usd, 0) > 0 AND (COALESCE(sl.subtotal_usd, 0) - COALESCE(sl.discount_usd, 0) - COALESCE(sl.membership_discount_usd, 0)) >= 0)`
 
 /**
  * 1 when profit already carries the cost of the units this row throws away, so that no loss may count it again.
  *
  * Goods a customer brought back broken stay in the sale's cost of goods (salesAnalytics.ts, correction b). Throwing them away, inside the return
  * (reference_id = the return) or later from the held row (reference_id = 'damaged_lot:<id>'), costs the shop nothing more.
- * Only while that sale counts: a cancelled sale has no cost in profit, and a return without a sale never had one. Then the row is a loss like any other.
- * A removed product's rows ('product_remove:...') do not name the held row, so they stay a loss.
+ * Only when profit really has it: the sale counts (not cancelled) and has a value (profit leaves a sale of $0 out, with its cost), and its line has a cost.
+ * Otherwise, and for a return without a sale, the row is a loss like any other, or a unit without a cost when nobody recorded one.
+ * So every removed unit stands in exactly one place; the table of all cases is in scripts/test-returned-goods-counted-once-pure.cjs.
+ *
+ * The line is the one of this product in the return, with the cost this row was written with: two lines of one product can differ in it. The cost itself is asked
+ * of the SALE line, because a person could type one into an old return whose sale line had none. (A row of a removed product, 'product_remove:...', is a loss.)
  */
 const COST_ALREADY_IN_PROFIT = `CASE WHEN m.movement_type = 'write_off' AND EXISTS (
-    SELECT 1 FROM returns rt JOIN sales sl ON sl.id = rt.sale_id
-    WHERE rt.id = CASE
-        WHEN m.reference_id LIKE 'damaged_lot:%' THEN (SELECT held.return_id FROM damaged_stock_lots held WHERE held.id = CAST(SUBSTR(m.reference_id, 13) AS INTEGER))
-        WHEN CAST(m.reference_id AS TEXT) NOT GLOB '*[^0-9]*' THEN CAST(m.reference_id AS INTEGER) END
-      AND COALESCE(rt.status, '') <> 'cancelled' AND COALESCE(rt.return_scope, 'customer') = 'customer' AND COALESCE(sl.sale_status, '') <> 'cancelled'
+    WITH thrown(return_id, cost) AS (
+      SELECT held.return_id, held.unit_cost_usd FROM damaged_stock_lots held WHERE m.reference_id LIKE 'damaged_lot:%' AND held.id = CAST(SUBSTR(m.reference_id, 13) AS INTEGER)
+      UNION ALL SELECT CAST(m.reference_id AS INTEGER), m.unit_cost_usd WHERE ${bareNumber('m.reference_id')}
+    )
+    SELECT 1 FROM thrown
+      CROSS JOIN returns rt ON rt.id = thrown.return_id
+      CROSS JOIN sales sl ON sl.id = rt.sale_id
+      CROSS JOIN return_items ri ON ri.return_id = rt.id AND ri.product_id = m.product_id AND ri.stock_action = 'damaged'
+      CROSS JOIN sale_items si ON si.id = ri.sale_item_id
+    WHERE COALESCE(rt.status, '') <> 'cancelled' AND COALESCE(rt.return_scope, 'customer') = 'customer'
+      AND ${SALE_IN_PROFIT} AND si.cost_price_usd IS NOT NULL
+      AND (ri.cost_price_usd IS thrown.cost OR NOT EXISTS (SELECT 1 FROM return_items same
+        WHERE same.return_id = rt.id AND same.product_id = m.product_id AND same.stock_action = 'damaged' AND same.cost_price_usd IS thrown.cost))
   ) THEN 1 ELSE 0 END`
 
 /**
