@@ -65,7 +65,7 @@ export default function StockKindNote({ value, onChange, asks, tr, lossOnly = fa
             id={`${id}-reason`}
             ariaLabel={reasonName}
             className="mt-1 w-full"
-            buttonClassName={`min-h-11 w-full ${red.reason ? INVALID_INPUT_CLASS : ''}`}
+            buttonClassName={`min-h-11 w-full !rounded-lg ${red.reason ? INVALID_INPUT_CLASS : value.reason ? '' : '!font-normal !text-gray-500 dark:!text-gray-400'}`}
             value={value.reason}
             options={[{ value: '', label: placeholder, disabled: true }, ...offered.map((entry) => ({ value: entry.label, label: stockReasonWords(entry.label, tr) }))]}
             onChange={(reason) => onChange({ ...value, reason })}
