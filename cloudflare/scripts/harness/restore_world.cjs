@@ -190,6 +190,8 @@ function openWorld({ planTier = 'paid', leaveOut = () => false } = {}) {
   sqlite.prepare('UPDATE roles SET is_system=1 WHERE id=?').run(adminRole)
   sqlite.prepare("DELETE FROM users WHERE lower(username)='admin'").run()
   sqlite.prepare("INSERT INTO users(id,username,name,password,role_id,permissions,is_active) VALUES(?,'admin','Admin','x',?,'{}',1)").run(ADMIN_ID, adminRole)
+  // The signed-in person as the session gives him: a reset compares him with the stored account once more.
+  Object.assign(env.USER, { permissions: '{}', role_permissions: sqlite.prepare('SELECT permissions FROM roles WHERE id=?').get(adminRole).permissions })
   return world
 }
 

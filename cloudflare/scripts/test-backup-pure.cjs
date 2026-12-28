@@ -180,6 +180,9 @@ function makeFakeD1(schema) {
     if ((m = sql.match(/^SELECT MAX\(rowid\) AS upper FROM "([^"]+)"$/))) {
       return { all: () => ({ results: [{ upper: schema[m[1]]?.rows.length || null }] }) }
     }
+    if ((m = sql.match(/^SELECT COUNT\(\*\) AS upper FROM "([^"]+)"$/))) {
+      return { all: () => ({ results: [{ upper: schema[m[1]]?.rows.length || 0 }] }) }
+    }
     if ((m = sql.match(/^SELECT rowid AS "([^"]+)", \* FROM "([^"]+)" WHERE (rowid > \? AND )?rowid <= \? ORDER BY rowid LIMIT \?$/))) {
       const [, alias, tableName, hasAfter] = m
       const [after, upper, limit] = hasAfter ? values : [0, ...values]

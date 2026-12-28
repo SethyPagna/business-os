@@ -300,10 +300,12 @@ async function main() {
     const accounts = world.count('users')
     assert.ok(accounts > 0)
     world.meter.log = []
+    world.meter.batches = []
     assert.equal((await restore()).status, 200)
-    const whole = world.meter.log
-    world.meter.log = null
-    const cleared = whole.findIndex((sql) => /^batch\((\d+)\)$/.test(sql) && Number(/\d+/.exec(sql)[0]) > 50) + 1
+    const { log, batches } = world.meter
+    world.meter.log = world.meter.batches = null
+    const deletes = batches.findIndex((statements) => statements.includes('DELETE FROM "users"'))
+    const cleared = log.map((sql, index) => (sql.startsWith('batch(') ? index + 1 : 0)).filter(Boolean)[deletes]
     assert.ok(cleared > 0, 'the transaction that deletes is found')
     for (const limit of [cleared, cleared + 1, cleared + 6, cleared + 20, cleared + 150]) {
       const cut = await restore(set.key, { limit })
