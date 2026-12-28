@@ -1,7 +1,7 @@
 'use strict'
-// The choices of a dated stock count (exact shop, the requests of its window): a new product is made once, however many rows
-// name it and however often the choices are sent; a price and a new product take the same rights as the product window.
-const { runImportCases, assert, SHOP, STORE } = require('./harness/exact-import.cjs')
+// The choices of a dated stock count (exact shop, the requests of its window): a price and a new product take the same rights
+// as the product window.
+const { runImportCases, assert } = require('./harness/exact-import.cjs')
 
 const HEAD = { date: '2026-12-20', branchName: 'Shop' }
 const NEW = { ...HEAD, productName: 'Rose Mist', barcode: '8850000999' }
@@ -17,38 +17,6 @@ const price = (w, id) => w.row('SELECT selling_price_usd AS price FROM products 
 const RIGHTS = { inventory: true, 'inventory:adjust': true, 'inventory:stock_count': true, products: true, branches: true }
 
 runImportCases({
-  async 'one new product on a row for each branch: one product, also when the choices are sent again'(s, w) {
-    const found = await resolve(s, [{ ...NEW, count: 6, sellingPriceUsd: 7.5 }, { ...NEW, branchName: 'Warehouse', count: 4 }])
-    const first = await decide(s, found, createAll(2, 3))
-    assert.equal(first.status, 200, JSON.stringify(first.json))
-    assert.deepEqual([made(w).length, first.json.productsCreated.length, new Set(first.json.resolved.map((row) => row.productId)).size], [1, 1, 1])
-    const again = await decide(s, found, createAll(2, 3))
-    assert.deepEqual([made(w).length, again.json.productsCreated.length, again.json.resolved], [1, 0, first.json.resolved])
-    const entries = again.json.resolved.map(({ date, productId, branchId, count }) => ({ date, productId, branchId, count }))
-    const applied = await s.call('POST', '/api/inventory/dated-stock-count/apply', { entries })
-    assert.equal(applied.status, 200, JSON.stringify(applied.json))
-    const id = made(w)[0].id
-    assert.deepEqual([s.stock(id, SHOP), s.stock(id, STORE), made(w)[0].price], [6, 4, 7.5])
-    s.assertLedgers('created once')
-  },
-  async 'two people send the same new product at once: one product'(s, w) {
-    const found = await resolve(s, [{ ...NEW, count: 6 }])
-    const answers = await Promise.all([decide(s, found, createAll(2)), decide(s, found, createAll(2))])
-    assert.deepEqual(answers.map((answer) => answer.status), [200, 200])
-    assert.deepEqual([made(w).length, new Set(answers.map((answer) => answer.json.resolved[0].productId)).size], [1, 1])
-  },
-  async 'the same name with another barcode is another product; without a barcode the SKU tells them apart'(s, w) {
-    const found = await resolve(s, [{ ...NEW, count: 1 }, { ...NEW, barcode: '8850000998', count: 2 },
-      { ...HEAD, productName: 'Plain Tin', sku: 'TIN-S', count: 3 }, { ...HEAD, productName: 'Plain Tin', sku: 'TIN-L', count: 4 }])
-    const answer = await decide(s, found, createAll(2, 3, 4, 5))
-    assert.deepEqual([made(w).length, made(w, 'Plain Tin').length, answer.json.errors], [2, 2, []])
-  },
-  async 'two counts of one product at one branch on one day: the first stands, the second row is named'(s) {
-    const found = await resolve(s, [{ ...NEW, count: 6 }, { ...NEW, count: 9 }, { ...HEAD, productName: 'Oat Soap', barcode: '8850000104', count: 50 }, { ...HEAD, productName: 'Oat Soap', barcode: '8850000104', count: 50 }])
-    const answer = await decide(s, found, createAll(2, 3))
-    assert.deepEqual(answer.json.resolved.map((row) => [row.rowNumber, row.count]).sort(), [[2, 6], [4, 50]])
-    assert.deepEqual(answer.json.errors, [{ rowNumber: 3, error: 'Row 2 already counts this product at Shop. Keep one count per product and branch.' }])
-  },
   async 'a price or a new product without the right: refused with the rows, nothing is written'(s, w) {
     const found = await resolve(s, [{ ...NEW, count: 6 }, { ...HEAD, productName: 'Night Cream', barcode: '8850000105', count: 10, sellingPriceUsd: 1 }], 'counter')
     const before = w.row('SELECT COUNT(*) AS n FROM products').n
