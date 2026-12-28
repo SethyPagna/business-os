@@ -73,11 +73,11 @@ await test('control: a cost reader exports COGS and profit in every file', async
 
 await test('the losses are in every file under their own names, with broken goods from returns and what had no cost', async () => {
   const { chartRowsWithLosses } = await import('../src/utils/lossView.ts')
-  const reader = context({ cost_usd: 12, profit_usd: 28, removal_loss_usd: 5, removal_loss_broken_usd: 3, removal_loss_lost_usd: 2, removal_loss_unsorted_usd: 0, removal_loss_returned_usd: 4, removal_loss_unvalued_rows: 1, removal_loss_returned_unvalued_rows: 2, revenue_after_losses_usd: 37, profit_after_losses_usd: 23 })
+  const reader = context({ cost_usd: 12, profit_usd: 28, removal_loss_usd: 5, removal_loss_broken_usd: 3, removal_loss_lost_usd: 2, removal_loss_unsorted_usd: 0, removal_loss_returned_usd: 4, removal_loss_unvalued_qty: 3, removal_loss_unvalued_rows: 1, removal_loss_returned_unvalued_rows: 2, revenue_after_losses_usd: 37, profit_after_losses_usd: 23 })
   for (const name of ['exportDashboardKpis', 'exportDashboardFull']) {
     const rows = Object.values((await run(name, reader)).xlsx!)[0], value = (metric: string) => rows.find((row) => row.Metric === metric)?.Value
     assert.deepEqual([value('Broken (USD)'), value('Lost (USD)'), value('Losses, stock removed (USD)'), value('Broken goods from returns, already in profit (USD)'), value('Revenue incl. losses (USD)'), value('Profit incl. losses (USD)')].map(Number), [3, 2, 5, 4, 37, 23], name)
-    assert.deepEqual([value('Losses without a cost (pcs)'), value('Broken goods from returns without a recorded cost (rows)')], [1, 2], name)
+    assert.deepEqual([value('Losses without a cost (pcs)'), value('Broken goods from returns without a recorded cost (rows)')], [3, 2], name)
   }
   // The rows as the page makes them: sales by day, joined with the losses by day; the 6th had nothing but goods brought back broken.
   const day = (period: string, returned: number, usd: number) => ({ period, removal_loss_usd: usd, removal_loss_broken_usd: usd, removal_loss_lost_usd: 0, removal_loss_unsorted_usd: 0, removal_loss_returned_usd: returned })

@@ -112,8 +112,8 @@ export function lossGroupRows(losses: LossFigures, tr: Translate): Array<{ key: 
 export function lossCard(losses: LossFigures, incl: { revenueUsd: number; profitUsd: number }, tr: Translate, fmtUsd: (value: number) => string) {
   const label = lossLabels(tr), groups = lossGroupRows(losses, tr)
   const units = (qty: number) => (qty === 1 ? tr('loss_units_one', '1 pc', '1 ឯកតា') : tr('loss_units', '{count} pcs', '{count} ឯកតា')).replace('{count}', String(qty))
-  // Goods from returns: the server counts their rows without a cost, not their units; with no money at all it is every unit.
-  const returnedNote = !losses.returnedUnvalued ? '' : `, ${losses.returnedUsd ? tr('loss_part_without_cost', 'part without a cost', 'ខ្លះគ្មានថ្លៃដើម') : withoutCostText(losses.returnedQty, tr)}`
+  // Goods from returns: the server counts their rows without a cost, not their units. Only a single unit is certain; of more, no number is made up.
+  const returnedNote = !losses.returnedUnvalued ? '' : `, ${losses.returnedQty === 1 && !losses.returnedUsd ? withoutCostText(1, tr) : tr('loss_part_without_cost', 'part without a cost', 'ខ្លះគ្មានថ្លៃដើម')}`
   return {
     label: label.losses,
     value: fmtUsd(losses.usd),

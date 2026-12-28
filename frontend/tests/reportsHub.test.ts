@@ -47,6 +47,7 @@ import {
   round2,
   rowsToCsvObjects,
   sortRows,
+  statementNoteText,
   sumTotals,
   toggleSort,
   visibleReportViews,
@@ -481,6 +482,17 @@ test('buildIncomeStatement: Not Paid is one positive memo below business totals'
     ['pending', 'losses'],
     'losses renders directly below the unpaid block on Overview, PeriodReport and GroupedReport alike',
   )
+})
+
+test('pieces without a cost: pieces and not rows, parts of a piece as they are, and days add up in pieces', () => {
+  const note = (totals: Record<string, unknown>) => {
+    const line = buildIncomeStatement({ sales: normalizeTotals({ ...adminTotals, removal_loss_usd: 12.5, removal_loss_qty: 5, revenue_after_losses_usd: 87.5, profit_after_losses_usd: -2.5, ...totals }), profitMode: 'gross', khrToUsd }).find((l) => l.key === 'removal_loss')
+    return line?.note ? statementNoteText(line.note, (_key, fallback) => fallback) : ''
+  }
+  assert.deepEqual([[3, 1], [2.5, 1], [0.4, 1], [1, 1], [0, 0]].map(([qty, rows]) => note({ removal_loss_unvalued_qty: qty, removal_loss_unvalued_rows: rows })),
+    ['3 pcs without a cost', '2.5 pcs without a cost', '0.4 pcs without a cost', '1 pc without a cost', ''])
+  const day = (qty: number) => ({ ...normalizeTotals({ ...adminTotals, removal_loss_usd: 1, removal_loss_qty: qty, removal_loss_unvalued_qty: qty, removal_loss_unvalued_rows: 1, revenue_after_losses_usd: 1, profit_after_losses_usd: 1 }) })
+  assert.equal(sumTotals([day(3), day(2)]).removal_loss_unvalued_qty, 5)
 })
 
 test('removal losses render as their own memo block below unpaid, and only when the server sent them', () => {
