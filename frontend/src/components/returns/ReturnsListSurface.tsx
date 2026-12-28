@@ -70,7 +70,7 @@ interface ReturnRecord {
 function SaleCancelledTag({ ret, tr }: { ret: ReturnRecord; tr: TranslateFn }) {
   if (!Number(ret.sale_cancelled)) return null
   return (
-    <span data-tag="sale-cancelled" className="ml-1 inline-flex items-center whitespace-nowrap rounded-full border border-gray-300 bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold text-gray-600 dark:border-zinc-600 dark:bg-zinc-700 dark:text-gray-300">
+    <span data-tag="sale-cancelled" className="ml-1 inline-flex items-center whitespace-nowrap rounded border border-gray-300 bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold text-gray-600 dark:border-zinc-600 dark:bg-zinc-700 dark:text-gray-300">
       {tr('record_kind_cancelled', 'Sale cancelled')}
     </span>
   )
@@ -243,16 +243,16 @@ export default function ReturnsListSurface({
                     />
                   ) : null}
                 </th>
-                <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('return_number', 'Return #')}</th>
-                <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('time', 'Time')}</th>
+                <th className="w-[6.5rem] xl:w-[10.5rem] px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('return_number', 'Return #')}</th>
+                <th className="w-14 px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('time', 'Time')}</th>
                 <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('reference', 'Reference')}</th>
                 <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{scope === SUPPLIER_SCOPE ? tr('supplier', 'Supplier') : tr('customer', 'Customer')}</th>
                 <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('reason', 'Reason')}</th>
                 <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('type', 'Type')}</th>
-                {cols.isVisible('status') ? <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('status', 'Status')}</th> : null}
+                {cols.isVisible('status') ? <th className="w-24 px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('status', 'Status')}</th> : null}
                 {cols.isVisible('branch') ? <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('branch', 'Branch')}</th> : null}
                 {cols.isVisible('cashier') ? <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('cashier', 'Cashier')}</th> : null}
-                <th className="px-4 py-3 text-right font-semibold text-gray-600 dark:text-gray-400">{tr('amount', 'Amount')}</th>
+                <th className="w-24 px-4 py-3 !text-right font-semibold text-gray-600 dark:text-gray-400">{tr('amount', 'Amount')}</th>
                 <th className="w-10 px-2 py-2 text-right"><ColumnChooser columns={chooserColumns} isVisible={cols.isVisible} toggle={cols.toggle} reset={cols.reset} label={tr('columns', 'Columns')} resetLabel={tr('reset', 'Reset')} /></th>
               </tr>
             </thead>
@@ -363,7 +363,7 @@ export default function ReturnsListSurface({
                                   value={ret.return_number || ''}
                                   copyLabel={tr('copy_return_id', 'Copy return ID')}
                                   copiedLabel={tr('copied', 'Copied')}
-                                  valueClassName="font-mono text-sm font-semibold text-gray-900 dark:text-white"
+                                  valueClassName="font-mono text-xs font-semibold text-gray-900 xl:text-sm dark:text-white"
                                 />
                                 {(ret.damaged_item_count || 0) > 0 ? (
                                   <span
@@ -394,11 +394,11 @@ export default function ReturnsListSurface({
                               <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text"><ReturnPartyLink ret={ret} supplier={retScope === SUPPLIER_SCOPE} tr={tr} plain={selectionModeActive} /></span></td>
                               <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text">{ret.reason || '-'}</span></td>
                               <td>
-                                <span className="rounded-md bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700 dark:bg-zinc-700 dark:text-gray-200">{typeLabel}</span>
+                                <span className="detail-scroll-text !w-fit rounded-md bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700 dark:bg-zinc-700 dark:text-gray-200">{typeLabel}</span>
                               </td>
                               {cols.isVisible('status') ? (
                                 <td>
-                                  <span className={`rounded-md px-2 py-0.5 text-xs font-medium ${(ret.status || 'completed') === 'cancelled' ? 'bg-gray-100 text-gray-500 dark:bg-zinc-700 dark:text-gray-400' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'}`}>{tr(`status_${ret.status || 'completed'}`, ret.status || 'completed')}</span>
+                                  <span className={`detail-scroll-text !w-fit rounded-md px-2 py-0.5 text-xs font-medium ${(ret.status || 'completed') === 'cancelled' ? 'bg-gray-100 text-gray-500 dark:bg-zinc-700 dark:text-gray-400' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'}`}>{tr(`status_${ret.status || 'completed'}`, ret.status || 'completed')}</span>
                                 </td>
                               ) : null}
                               {cols.isVisible('branch') ? (
@@ -534,7 +534,7 @@ export default function ReturnsListSurface({
                           </div>
                         </div>
                         {ret.receipt_number || ret.replacement_receipt_number ? (
-                          <div data-return-receipt-meta className="relative mt-1 flex min-w-0 flex-nowrapitems-center gap-2 overflow-x-auto overscroll-x-contain whitespace-nowrap text-xs text-gray-500 dark:text-gray-400 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                          <div data-return-receipt-meta className="relative mt-1 flex min-w-0 flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain whitespace-nowrap text-xs text-gray-500 dark:text-gray-400 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                             <span className="shrink-0"><ReturnReceiptLink saleId={ret.sale_id} receipt={ret.receipt_number} tr={tr} className="inline-block py-2" plain={selectionModeActive} /></span>
                             {ret.replacement_receipt_number ? (
                               <span className="flex shrink-0 items-center gap-1" title={tr('replacement_sale_receipt', 'Replacement Sale Receipt')}>
@@ -545,7 +545,7 @@ export default function ReturnsListSurface({
                           </div>
                         ) : null}
                         {/* The padding gives the name a 40px touch height; the margins take it back, so the card is no taller. */}
-                        <div data-return-secondary-meta className="-mb-3 -mt-2 py-3 flex min-w-0flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain whitespace-nowrap text-xs text-gray-500 dark:text-gray-400 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                        <div data-return-secondary-meta className="-mb-3 -mt-2 py-3 flex min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain whitespace-nowrap text-xs text-gray-500 dark:text-gray-400 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                           <span className="shrink-0" aria-label={`${tr('cashier', 'Cashier')}: ${ret.cashier_name || '-'}`}>{ret.cashier_name || '-'}</span>
                           <span aria-hidden="true" className="shrink-0">·</span>
                           <span className="shrink-0" aria-label={`${tr('branch', 'Branch')}: ${ret.branch_name || '-'}`}>{ret.branch_name || '-'}</span>

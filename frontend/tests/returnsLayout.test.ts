@@ -150,3 +150,8 @@ assert.match(saleDetailSource, /returned_quantity/, 'sale detail should tag retu
 assert.match(saleDetailSource, /source_return_id/, 'replacement sale detail should identify the source return')
 
 console.log('PASS returns can replace with any barcode-searched product and expose linked return/sale receipt tags')
+// A return number is 19 characters and the names of type and status are long in Khmer: in equal columns every row of the PC table was two or three lines high.
+assert.match(returnsSurfaceSource, /<th className="w-\[6\.5rem\] xl:w-\[10\.5rem\] [^>]*>\{tr\('return_number'/, 'the number column has room for its number')
+assert.match(returnsSurfaceSource, /<span className="detail-scroll-text !w-fit [^>]*>\{typeLabel\}/, 'the type tag stays on one line')
+assert.match(returnsSurfaceSource, /<span className=\{`detail-scroll-text !w-fit [^\n]*ret\.status/, 'the status tag stays on one line')
+assert.doesNotMatch(returnsSurfaceSource, /flex-nowrap[a-z]|\dflex-/, 'no two class names run into each other')
