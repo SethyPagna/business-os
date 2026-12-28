@@ -1,3 +1,4 @@
+import { readReasons, reasonNamed, splitCountReason, type InventoryReason } from './stockReason'
 import type { D1Compat } from './db'
 import { canApproveInventoryCounts } from './inventoryCheckAccess'
 import { getActionTier } from './permissions'
@@ -13,7 +14,6 @@ import { datesCannotTellSql, newestLotStatement } from './inventoryCheckLots'
 import { appliedUnits, plansOf, productOf, productsInFlight, type Plan } from './inventoryCheckPlan'
 import { DATED_STOCK_COUNT_REASON } from './datedStockCountImport'
 import { STOCK_IN_EDIT_REFERENCE_PREFIX } from './stockInSessionsQuery'
-import { REMOVAL_KINDS, type RemovalKind } from './removalLosses'
 import type { StockInCommitLine, StockInCommitLineResult } from '../routes/stockInCommit'
 
 /*
@@ -72,9 +72,9 @@ export type ApprovalDecision = 'approve' | 'reject' | 'close'
 export type ApprovalLimits = { takeoverSeconds: number }
 /** Why one line cannot be applied now. */
 type Refusal = { productId: number; code: string }
-type ItemFacts = { product_id: number; baseline_quantity: number | null; counted_quantity: number | null; state: 'unstarted' | 'done' | 'issue'; reason: string | null; removal_kind: string | null; found_batch_id: number | null; revision: number }
+type ItemFacts = { product_id: number; baseline_quantity: number | null; counted_quantity: number | null; state: 'unstarted' | 'done' | 'issue'; reason: string | null; found_batch_id: number | null; revision: number }
 /** What the approver says of one line when approving it: it stands over the counter's own. */
-type Choice = { removalKind?: RemovalKind; foundBatchId?: number; note?: string }
+type Choice = { stockReason?: string; foundBatchId?: number; note?: string }
 /** An item with the engine's reading of whether it is a line (`differs`: the creation rule, countDiffersSql), for an approval with no recorded set of lines. */
 type ItemRow = ItemFacts & { differs: number }
 /** One stock write of an approval: a received-date line of a count (scope 'lot'), or a branch-total line (scope 'branch', batchId 0; an older product-level count is one). `many`: the product has several. */
@@ -185,9 +185,9 @@ const recordedLines = (row: { line_set_json?: string | null }): number[] | null 
  * them (the same fallback as readFacts).
  */
 async function readLines(db: D1Compat, sessionId: string, branchId: number, only: number[] | null): Promise<ItemFacts[]> {
-  if (only) return only.length ? await db.prepare(`SELECT i.product_id,i.baseline_quantity,i.counted_quantity,i.state,i.reason,i.removal_kind,i.found_batch_id,i.revision
+  if (only) return only.length ? await db.prepare(`SELECT i.product_id,i.baseline_quantity,i.counted_quantity,i.state,i.reason,i.found_batch_id,i.revision
     FROM inventory_check_items i WHERE i.session_id=@id AND i.branch_id=@branchId AND i.product_id IN (SELECT value FROM json_each(@ids)) ORDER BY i.product_id`).all<ItemFacts>({ id: sessionId, branchId, ids: JSON.stringify(only) }) : []
-  const read = (dated: boolean) => db.prepare(`SELECT i.product_id,i.baseline_quantity,i.counted_quantity,i.state,i.reason,i.removal_kind,i.found_batch_id,i.revision,CASE WHEN ${countDiffersSql('i', '0.000000001', dated)} THEN 1 ELSE 0 END AS differs
+  const read = (dated: boolean) => db.prepare(`SELECT i.product_id,i.baseline_quantity,i.counted_quantity,i.state,i.reason,i.found_batch_id,i.revision,CASE WHEN ${countDiffersSql('i', '0.000000001', dated)} THEN 1 ELSE 0 END AS differs
     FROM inventory_check_items i WHERE i.session_id=@id AND i.branch_id=@branchId ORDER BY i.product_id`).all<ItemRow>({ id: sessionId, branchId })
   let items: ItemRow[]
   try { items = await read(true) } catch (error) {
@@ -300,7 +300,7 @@ export async function decideInventoryCheckApproval(db: D1Compat, principal: Inve
   let facts = await readFacts(db, session.branch_id, count, wanted, baselines, wanted.some(item => !storedProducts.has(item.product_id)) || Object.keys(stored).some(unitKey => !sent.has(stockId(stockKey, unitKey))), decisions)
   const freshProducts = wanted.filter(item => (facts.units.get(item.product_id) ?? []).some(unit => !held[unit.key] && !planned(unit)))
   if (freshProducts.length && !facts.since) facts = await readFacts(db, session.branch_id, count, wanted, baselines, true, decisions)
-  const { plans, refused } = freshProducts.length ? planProducts(facts, freshProducts, choices) : { plans: new Map<string, Plan>(), refused: [] as Refusal[] }
+  const { plans, refused } = freshProducts.length ? planProducts(facts, freshProducts, choices, await readReasons(db)) : { plans: new Map<string, Plan>(), refused: [] as Refusal[] }
   const refusedIds = new Set(refused.map(refusal => refusal.productId))
   // A line that cannot be applied is refused on its own; the others go on. When nothing is left to apply, the request itself is refused with the first reason, naming every refused line.
   const openProducts = wanted.filter(item => !refusedIds.has(item.product_id))
@@ -442,7 +442,7 @@ async function closeApproval(db: D1Compat, actor: Actor, session: { branch_id: n
   const unapplied = context.remaining.filter(item => !doneIds.has(item.product_id))
   const reasons = new Map<number, string>()
   if (unapplied.length && facts.since) {
-    try { for (const refusal of planProducts(facts, unapplied, new Map()).refused) reasons.set(refusal.productId, refusal.code) } catch { /* recorded without a reason */ }
+    try { for (const refusal of planProducts(facts, unapplied, new Map(), await readReasons(db)).refused) reasons.set(refusal.productId, refusal.code) } catch { /* recorded without a reason */ }
   }
   const appliedCount = Object.keys(folded.lines).length, status = appliedCount > 0 ? 'approved' : 'rejected'
   // Nothing applied and no line left to close: every remaining line was replaced by a newer count. It ends as replaced, with no person as its decider, exactly as an approval that finishes so does.
@@ -477,7 +477,7 @@ async function announce(onDecided: ApprovalDecided | undefined, decided: Paramet
 }
 
 /** The order reasons are reported in when several lines cannot be applied: the most fundamental first. */
-const REFUSAL_ORDER = ['inventory_check_product_retired', 'inventory_check_baseline_missing', 'inventory_check_target_not_whole', 'inventory_check_count_superseded', 'inventory_check_stock_adjusted', 'inventory_check_total_only', 'stock_kind_required', 'stock_note_required', 'stock_date_required', 'inventory_check_no_lot']
+const REFUSAL_ORDER = ['inventory_check_product_retired', 'inventory_check_baseline_missing', 'inventory_check_target_not_whole', 'inventory_check_count_superseded', 'inventory_check_stock_adjusted', 'inventory_check_total_only', 'stock_reason_required', 'stock_note_required', 'stock_date_required', 'inventory_check_no_lot']
 
 /**
  * The received dates of the products still to apply, from the count's own lines (one statement), and, when `plan` is asked for, what happened to those products since the count and the newest
@@ -543,7 +543,7 @@ function splitMoved(lines: Array<TypedLine & { was?: number }>): Array<TypedLine
   })
 }
 
-const CHOICE_KEYS = new Set(['productId', 'removal_kind', 'found_batch_id', 'note'])
+const CHOICE_KEYS = new Set(['productId', 'stock_reason', 'found_batch_id', 'note'])
 /** The approve request's choices: at most one per product. */
 function parseChoices(value: unknown, decision: ApprovalDecision): Map<number, Choice> {
   const choices = new Map<number, Choice>()
@@ -556,9 +556,9 @@ function parseChoices(value: unknown, decision: ApprovalDecision): Map<number, C
     if (Object.keys(entry).some(key => !CHOICE_KEYS.has(key))) invalid()
     const productId = id(entry.productId)
     if (choices.has(productId)) invalid()
-    const removalKind = entry.removal_kind === undefined ? undefined : REMOVAL_KINDS.find(kind => kind === entry.removal_kind) ?? invalid()
+    const stockReason = entry.stock_reason === undefined ? undefined : typeof entry.stock_reason === 'string' && entry.stock_reason.length <= 500 ? entry.stock_reason.trim() : invalid()
     const note = entry.note === undefined ? undefined : typeof entry.note === 'string' && entry.note.length <= 500 ? entry.note.trim() : fail(400, 'inventory_check_invalid_note')
-    choices.set(productId, { ...(removalKind ? { removalKind } : {}), ...(entry.found_batch_id === undefined ? {} : { foundBatchId: id(entry.found_batch_id) }), ...(note ? { note } : {}) })
+    choices.set(productId, { ...(stockReason ? { stockReason } : {}), ...(entry.found_batch_id === undefined ? {} : { foundBatchId: id(entry.found_batch_id) }), ...(note ? { note } : {}) })
   }
   return choices
 }
@@ -566,9 +566,10 @@ function parseChoices(value: unknown, decision: ApprovalDecision): Map<number, C
 /**
  * Plan the lines of these products. A product the approval cannot do safely is REFUSED ON ITS OWN, with its reason, and left out of the plans; the other products are planned normally, so one bad line
  * never keeps the rest of a count from being applied. A line is planned from the count's own figures: the received date it lands on, what was counted and what was seen.
- * A line below what was seen needs its Operation, and a total above it the received date a person named: the system chooses neither (A258).
+ * A line below what was seen needs a saved reason and a Note, the counter's or the approver's, and a total above it the received date a person named: the system chooses
+ * neither. Units that only moved between received dates were not lost and need no reason.
  */
-function planProducts(facts: Facts, products: ItemFacts[], choices: ReadonlyMap<number, Choice>): { plans: Map<string, Plan>; refused: Refusal[] } {
+function planProducts(facts: Facts, products: ItemFacts[], choices: ReadonlyMap<number, Choice>, reasons: readonly InventoryReason[]): { plans: Map<string, Plan>; refused: Refusal[] } {
   const since = (kind: string): number[] => (facts.since ?? []).filter(value => value.kind === kind).map(value => Number(value.product_id))
   const retired = since('retired'), superseded = since('superseded'), adjusted = since('adjusted'), totalOnly = since('total_only')
   const refused: Refusal[] = []
@@ -582,22 +583,25 @@ function planProducts(facts: Facts, products: ItemFacts[], choices: ReadonlyMap<
     if (adjusted.includes(item.product_id)) { refuse('inventory_check_stock_adjusted'); continue }
     if (totalOnly.includes(item.product_id)) { refuse('inventory_check_total_only'); continue }
     const choice = choices.get(item.product_id)
-    const chosen = choice?.removalKind ?? REMOVAL_KINDS.find(kind => kind === item.removal_kind)
+    const counter = splitCountReason(reasons, item.reason !== DEFAULT_COUNT_NOTE ? item.reason : null)
+    const chosen = choice?.stockReason !== undefined ? reasonNamed(reasons, choice.stockReason)?.label : counter.stock_reason ?? undefined
     const found = choice?.foundBatchId ?? item.found_batch_id ?? undefined
-    const note = choice?.note ?? (item.reason && item.reason !== DEFAULT_COUNT_NOTE ? item.reason : undefined)
+    const note = choice?.note ?? counter.note ?? undefined
     const lowers = (unit: Unit): boolean => unit.counted < (unit.seen as number)
     const raisesTotal = (unit: Unit): boolean => unit.scope === 'branch' && unit.counted > (unit.seen as number)
     const lost = units.some(unit => lowers(unit) && !unit.kind)
-    if (lost && !chosen) { refuse('stock_kind_required'); continue }
-    // A counter who named no Operation could not see the shortage, so nobody has said why yet: the approver does.
-    if (lost && !item.removal_kind && !note) { refuse('stock_note_required'); continue }
+    if (lost && !chosen) { refuse('stock_reason_required'); continue }
+    if (lost && !note) { refuse('stock_note_required'); continue }
     const newest = facts.newest.get(item.product_id)
     if (units.some(unit => unit.scope === 'branch') && newest === undefined) { refuse('inventory_check_no_lot'); continue }
     if (found === undefined && units.some(raisesTotal)) { refuse('stock_date_required'); continue }
     for (const unit of units) {
-      const kind = lowers(unit) ? unit.kind ?? chosen : undefined
+      // A date whose units only moved: a count. A lost one carries the reason; anything else only the words.
+      const kind = lowers(unit) ? unit.kind : undefined
+      const why = lowers(unit) && !unit.kind ? chosen : undefined
+      const said = why ? `${why}: ${note}` : note ?? (lowers(unit) ? undefined : counter.stock_reason ?? undefined)
       plans.set(unit.key, { lot: unit.scope === 'lot' ? unit.batchId : (raisesTotal(unit) ? found : newest) as number, scope: unit.scope, counted: unit.counted, seen: unit.seen as number,
-        ...(unit.was !== undefined ? { was: unit.was } : {}), ...(unit.said !== undefined ? { said: unit.said } : {}), ...(kind ? { kind } : {}), ...(note ? { note } : {}) })
+        ...(unit.was !== undefined ? { was: unit.was } : {}), ...(unit.said !== undefined ? { said: unit.said } : {}), ...(kind ? { kind } : {}), ...(why ? { stockReason: why } : {}), ...(said ? { note: said } : {}) })
     }
   }
   const rank = (code: string) => REFUSAL_ORDER.indexOf(code)
@@ -681,8 +685,8 @@ function stockLine(entry: Open, stockKey: string, branchId: number, sessionId: s
   // A line the approver modified says so, with both figures (the counter's and the approver's); the prefix is what every reader of "this approval's own writes" tells them by.
   const figure = plan.said ?? plan.counted
   const told = `Inventory check approved: ${plan.was !== undefined ? `modified to ${figure} (counted ${plan.was})` : `counted ${figure}`}${plan.note ? `. ${plan.note}` : ''}`
-  return { key: unit.key, wire: 'adjust', body: { type: 'set', setScope: plan.scope, productId: unit.productId, branchId, batchId: plan.lot, variance: { counted: plan.counted, seen: plan.seen },
-    ...(plan.kind ? { removal_kind: plan.kind } : {}), reason: cutReason(told), client_request_id: stockId(stockKey, unit.key), approvalClaim: { sessionId, key: stockKey } } }
+  return { key: unit.key, wire: 'adjust', body: { type: 'set', setScope: plan.scope, productId: unit.productId, branchId, batchId: plan.lot, variance: { counted: plan.counted, seen: plan.seen, ...(plan.kind === 'count' ? { moved: true } : {}) },
+    ...(plan.stockReason ? { stock_reason: plan.stockReason } : {}), reason: cutReason(told), client_request_id: stockId(stockKey, unit.key), approvalClaim: { sessionId, key: stockKey } } }
 }
 /** Room is left for the 'Undo: ' an undo puts in front; a character is never cut in half. */
 const cutReason = (text: string): string => text.slice(0, 500).replace(/[\uD800-\uDBFF]$/, '')
@@ -818,8 +822,7 @@ export async function decideInventoryCheckLine(db: D1Compat, principal: Inventor
     if (effective.some(entry => entry.seen === null)) fail(409, 'inventory_check_baseline_missing', { productIds: [productId] })
     // A figure that equals what the counter saw on every date applies nothing: the approver rejects the line instead.
     if (!effective.some(entry => Math.abs(entry.counted - (entry.seen as number)) > EPSILON)) fail(409, 'inventory_check_modify_matches_seen', { productIds: [productId] })
-    // The counter's own reason stands; without one the person changing the figure says why.
-    if (!parsed.note && (!line.reason || line.reason === DEFAULT_COUNT_NOTE)) fail(400, 'inventory_check_reason_required')
+    // Why is asked where every line is asked it: by the approval, and only of a figure that lowers stock.
     figure = effective.reduce((sum, entry) => sum + entry.counted, 0)
   }
   const nextDecisions = { ...decisions }

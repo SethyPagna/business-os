@@ -120,7 +120,8 @@ export type StockLotSetRequest = {
   expectedLotQuantity?: number
   expectedBranchQuantity?: number
   /** An approved count line: the target is computed from what the count found, inside this writer. Only under an approval claim. */
-  variance?: { counted: number; seen: number }
+  /** `moved`: these units only move to another received date in the same approval, so this Set is a count and asks no reason. */
+  variance?: { counted: number; seen: number; moved?: true }
 }
 
 /** `recorded`: the reason text and the group the Set stored, for the audit line. Not part of the answer. */
@@ -740,7 +741,7 @@ export async function applyStockLotSet(
   }
   // The figure the person set: the received date or the branch total. Units set aside as damaged are not lost yet, so they have a Note alone.
   const rule = await askStockCorrection(db, user, { before: request.setScope === 'lot' ? before.lotQuantity : before.branchQuantity, after: request.quantity,
-    stock_reason: request.stock_reason, reason: request.reason, receivedDate: 'existing', textAsSent: !!request.variance, ...(request.conditionTag ? { fixedKind: null } : {}) })
+    stock_reason: request.stock_reason, reason: request.reason, receivedDate: 'existing', textAsSent: !!request.variance, ...(request.conditionTag ? { fixedKind: null } : request.variance?.moved ? { fixedKind: 'count' as const } : {}) })
   if (!rule.ok) return rule
   const base = {
     success: true, branchId: request.branchId, productId: request.productId, productName: facts.product_name,
