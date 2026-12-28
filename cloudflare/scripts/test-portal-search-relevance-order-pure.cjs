@@ -132,12 +132,14 @@ const portalRoute = loadReal('routes/portal.ts', {
   '../lib/auth': { requireAuth: async (c, next) => next() },
   '../lib/permissions': { hasPermission: () => true },
   '../lib/audit': { audit: async () => {} },
-  '../lib/readSwitches': { readDataEpoch: async () => 'a'.repeat(32) },
+  '../lib/readSwitches': { readDataEpoch: async () => 'a'.repeat(32), readSwitch: async () => false },
+  '../lib/websiteList': {},
   '../lib/imageAudit': { enqueueImageNormalization: async () => {} },
   '../lib/rateLimit': { checkRateLimit: async () => ({ allowed: true }), getClientIp: () => '127.0.0.1', getClientNetworkKey: () => '127.0.0.1', peekRateLimit: async () => ({ allowed: true, retryAfterSeconds: 0 }), recordRateLimitEvent: async () => {} }, '../lib/planTier': { getPlanLimits: () => ({ portalAiDailyMax: 100, portalAiVisitorDailyMax: 10 }) }, '../lib/productPlan': { planHasFeature: () => true }, '../lib/businessDateWindow': { BUSINESS_UTC_OFFSET_MINUTES: 420, businessToday: () => '2026-01-01' },
   '../lib/portalAbuseKey': loadReal('lib/portalAbuseKey.ts'),
   '../lib/safeLinkUrl': loadReal('lib/safeLinkUrl.ts'),
   '../lib/portalText': loadReal('lib/portalText.ts'),
+  '../lib/portalSocialAccountsStore': loadReal('lib/portalSocialAccountsStore.ts', { './portalSocialAccounts': loadReal('lib/portalSocialAccounts.ts') }),
   ...(fs.existsSync(path.join(__dirname, '..', 'src', 'lib', 'portalImagePrivacy.ts'))
     ? { '../lib/portalImagePrivacy': loadReal('lib/portalImagePrivacy.ts') }
     : {}),

@@ -71,7 +71,7 @@ check('buildPortalCatalog fans out the stock-free page with the initials rail qu
 
 check('runPortalProductSearch fans out the stock-free page with its own initials rail query', () => {
   const block = sliceBetween(portalSource, 'async function runPortalProductSearch', "app.get('/catalog/products/search'", 'runPortalProductSearch')
-  assert.match(block, /const \[itemsWithoutStock, initials, promotionEdgeSeconds\] = await Promise\.all\(\[\s*withoutPortalStockFields\(/, 'expected the page and the initials query fanned out together')
+  assert.match(block, /const \[itemsWithoutStock, initials\] = await Promise\.all\(\[\s*withoutPortalStockFields\(/, 'expected the page and the initials query fanned out together')
 })
 
 check('runPortalProductSearch batches the fuzzy-fallback COUNT+page pair', () => {

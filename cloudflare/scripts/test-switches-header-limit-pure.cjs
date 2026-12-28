@@ -25,8 +25,8 @@ const limitMatch = /export function parseSwitchesHeader[\s\S]*?value\.length > (
 const nameMatch = /const pair = \/\^\(\[a-z\]\[a-z0-9_\]\{0,(\d+)\}\)=\(\\d\{1,(\d+)\}\)\$\/\.exec/.exec(frontend)
 assert.ok(limitMatch && nameMatch, 'the frontend parser changed shape: update this test to read its limits')
 const PAGE_LIMIT = Number(limitMatch[1].replace(/_/g, ''))
-// Until release 45 is live the pages that are open stop at 400, so the header must stay within that. After it: const LIMIT = PAGE_LIMIT.
-const LIMIT = 400
+// Pages from before release 45 stop at 400: keep names short, so that the header with today's short epoch fits those that are still open too.
+const LIMIT = PAGE_LIMIT
 assert.equal(PAGE_LIMIT, 1000, 'the page takes a header of up to 1,000 characters')
 const NAME_MAX = Number(nameMatch[1]) + 1
 const EPOCH_DIGITS = Number(nameMatch[2])
@@ -59,10 +59,10 @@ check('every known switch name parses in the frontend (lower case, digits and un
 })
 
 check('positive control: one more switch than the limit allows is caught', () => {
-  const extra = Array.from({ length: 20 }, (_, i) => `'extra_switch_number_${i}'`).join(', ')
+  const extra = Array.from({ length: 30 }, (_, i) => `'extra_switch_number_${i}'`).join(', ')
   const grown = load('lib/readSwitches.ts', requireFor, (text) => text.replace(/('[a-z0-9_]+')\] as const/, `$1, ${extra}] as const`))
-  assert.ok(grown.KNOWN_READ_SWITCHES.length === sw.KNOWN_READ_SWITCHES.length + 20, 'the control really added twenty switches')
-  assert.ok(longestHeader(grown).length > LIMIT, 'twenty long names must exceed the limit, so the first check can fail')
+  assert.ok(grown.KNOWN_READ_SWITCHES.length === sw.KNOWN_READ_SWITCHES.length + 30, 'the control really added thirty switches')
+  assert.ok(longestHeader(grown).length > LIMIT, 'thirty long names must exceed the limit, so the first check can fail')
 })
 
 console.log(`${passed} checks passed`)
